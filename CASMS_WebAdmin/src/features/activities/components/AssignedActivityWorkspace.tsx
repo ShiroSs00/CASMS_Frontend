@@ -5,7 +5,7 @@ import { Button, ButtonLink, Empty, Field, PageHeader } from '@/shared/ui'
 import { activityApi } from '../api/activity-api'
 import { activityStatusLabels, activityTime } from '../model/activity'
 import { ActivityFrame, ActivityState } from './ActivityUI'
-import styles from './AssignedActivities.module.css'
+import styles from '@/shared/ui/AssignedTasks.module.css'
 
 export function AssignedActivityWorkspace() {
   const access = useSessionAccess()
@@ -16,7 +16,7 @@ export function AssignedActivityWorkspace() {
   const rows = [...(query.data ?? [])].filter(item => !term || [item.name, item.location, item.code].some(text => text?.toLocaleLowerCase('vi').includes(term)))
     .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
   return <ActivityFrame>
-    <PageHeader title="Hoạt động được phân công" breadcrumb="Trên tàu" description="Kiểm tra thời gian, điểm tập trung và điểm danh khách đã đăng ký." actions={<Button tone="secondary" onClick={() => { query.retry(); cruises.retry() }}>Tải lại lịch</Button>} />
+    <PageHeader title="Hoạt động được phân công" actions={<Button tone="secondary" onClick={() => { query.retry(); cruises.retry() }}>Tải lại lịch</Button>} />
     <section className={styles.workspace} aria-label="Lịch hoạt động được giao">
       <div className={styles.filters}><Field htmlFor="assigned-activity-search" label="Tìm hoạt động hoặc địa điểm"><input id="assigned-activity-search" type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field></div>
       <ActivityState {...query} />

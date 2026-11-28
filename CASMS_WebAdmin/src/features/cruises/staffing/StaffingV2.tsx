@@ -254,12 +254,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
 
       {ship && !legacyShip && hasAreaPlanning && (
         <fieldset disabled={disabled} className={styles.fieldsetBox}>
-          <legend>Bước 1: Mở khu vực phục vụ</legend>
+          <legend>Mở khu vực phục vụ</legend>
           <div className={styles.stepSectionHead}>
             <div className={styles.stepSectionTitleGroup}>
-              <span className={`${styles.stepBadgeNum} ${activeAreas.length > 0 && !draft ? styles.stepBadgeDone : ''}`} aria-hidden="true">
-                {activeAreas.length > 0 && !draft ? '✓' : '1'}
-              </span>
               <strong>Chọn khu vực phục vụ mở cho chuyến</strong>
             </div>
             <Badge
@@ -381,11 +378,6 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         <div className={styles.subSection}>
           <div className={styles.stepSectionHead}>
             <div className={styles.stepSectionTitleGroup}>
-              {editingPlacement && (
-                <span className={`${styles.stepBadgeNum} ${posCoveredCount === activeAreas.length ? styles.stepBadgeDone : ''}`} aria-hidden="true">
-                  {posCoveredCount === activeAreas.length ? '✓' : '2'}
-                </span>
-              )}
               <h3>{editingPlacement ? 'Gán máy POS offline cho từng khu vực mở' : 'Khu vực mở và máy POS phục vụ'}</h3>
             </div>
             <Badge
@@ -448,11 +440,6 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         <div className={styles.subSection}>
           <div className={styles.stepSectionHead}>
             <div className={styles.stepSectionTitleGroup}>
-              {editingPlacement && (
-                <span className={`${styles.stepBadgeNum} ${servicesCoveredCount === state.plannedServices.length ? styles.stepBadgeDone : ''}`} aria-hidden="true">
-                  {servicesCoveredCount === state.plannedServices.length ? '✓' : '3'}
-                </span>
-              )}
               <h3>{editingPlacement ? 'Bố trí dịch vụ trên tàu vào khu vực đã có POS' : 'Dịch vụ trên tàu'}</h3>
             </div>
             <Badge

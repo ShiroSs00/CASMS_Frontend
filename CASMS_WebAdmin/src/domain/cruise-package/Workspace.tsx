@@ -19,7 +19,7 @@ import {
   useFormChanges,
   useWorkspaceChange,
 } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import {
   cruisePackageApi,
   type BenefitInput,
@@ -1950,12 +1950,6 @@ function TemplateWorkspace() {
         <div ref={pageHeading} tabIndex={-1}>
           <PageHeader
             title={pageTitle}
-            breadcrumb="Hoạt động và dịch vụ"
-            description={
-              !selected && !creatingTemplate
-                ? 'Cấu hình mẫu gói vé du thuyền kèm hạng phòng và quyền lợi (niêm yết theo VND) để áp dụng khi mở bán các chuyến khởi hành. Các gói dịch vụ lẻ/bổ sung nằm ở mục Gói dịch vụ bổ sung.'
-                : undefined
-            }
             actions={
               selected || creatingTemplate ? (
                 <Button
@@ -1993,7 +1987,7 @@ function TemplateWorkspace() {
         )}
 
         {showCatalog && !query.loading && !query.error && (
-          <Panel className={styles.panel}>
+          <section className={styles.catalogWorkspace} aria-label="Mẫu gói du thuyền">
             <div className={styles.catalogToolbar}>
               <div className={styles.catalogFiltersGroup}>
                 <div className={styles.catalogSearch}>
@@ -2069,7 +2063,7 @@ function TemplateWorkspace() {
             {rows.length > 0 && (
               <DataTable
                 label="Danh mục mẫu gói du thuyền"
-                headers={['Mẫu gói du thuyền', 'Tàu áp dụng', 'Hạng phòng từ tàu & Quyền lợi', 'Trạng thái phát hành', 'Bản nháp', 'Thao tác']}
+                headers={['Mẫu gói du thuyền', 'Tàu áp dụng', 'Hạng phòng và quyền lợi', 'Trạng thái phát hành', 'Bản nháp', 'Thao tác']}
               >
                 {rows.map(({ item, versions }) => {
                   const published = versions?.find(entry => entry.version.status === 'PUBLISHED')
@@ -2131,12 +2125,12 @@ function TemplateWorkspace() {
                       </td>
                       <td>
                         <Button
-                          tone="secondary"
+                          tone="text"
                           autoWidth
                           aria-label={`Mở mẫu ${item.code}`}
                           onClick={() => setSelected(item.id)}
                         >
-                          {primaryVersion ? 'Xem & cấu hình' : 'Soạn nội dung'}
+                          {primaryVersion ? 'Xem và cấu hình' : 'Soạn nội dung'}
                         </Button>
                       </td>
                     </tr>
@@ -2144,7 +2138,7 @@ function TemplateWorkspace() {
                 })}
               </DataTable>
             )}
-          </Panel>
+          </section>
         )}
 
         {creatingTemplate && canWrite && (

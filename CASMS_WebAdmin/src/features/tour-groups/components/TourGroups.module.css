@@ -78,8 +78,10 @@
 .capacityProgress { padding-top:12px; }
 @media(max-width:1200px) { .detailOverview { grid-template-columns:minmax(0,1fr); } }
 
-.excursionContext { border-left:3px solid var(--brand-teal); padding:24px; background:var(--surface-tinted); }
+.excursionContext { border-left:1px solid var(--brand-teal); padding:24px; background:var(--surface-tinted); }
 .formSection,.customization { padding:20px; border:1px solid var(--border-default); border-radius:14px; background:var(--surface-default); }
 .formSection h3 { font:600 16px/1.5 var(--font-family-heading); }
 .customization > summary { font-weight:600; }
 @media(max-width:600px) { .excursionContext,.formSection,.customization { padding:18px 16px; } }
+
+.listWorkspace { display:grid; gap:var(--space-4); min-width:0; }

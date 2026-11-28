@@ -2,8 +2,8 @@ import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
-import { Empty, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { DataTable, Empty, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
 import { useFleetQuery } from '../hooks/useFleetQuery'
 import { ShipInventory } from '../components/ShipInventory'
@@ -27,7 +27,7 @@ function StructurePage({ view: initialView }: { view: 'decks' | 'cabins' }) {
   const selectedId = params.get('ship') ?? ''
   const selected = ships.data?.find(ship => ship.id === selectedId)
   return <AdminShell><div className={styles.stack}>
-    <div className={styles.dashboardHeading}><PageHeader breadcrumb="Boong và phòng" title="Boong và phòng"  /></div>
+    <div className={styles.dashboardHeading}><PageHeader title="Boong và phòng"  /></div>
     {selected && <Panel className={styles.structureToolbar}><div className={styles.shipPicker}>
       <Field htmlFor="structure-ship" label="Tàu"><select id="structure-ship" value={selectedId} disabled={!ships.data?.length || ships.loading} onChange={event => { const next = new URLSearchParams({ view }); if (event.target.value) next.set('ship', event.target.value); setParams(next) }}><option value="">Chọn tàu</option>{ships.data?.map(ship => <option key={ship.id} value={ship.id}>{ship.name} · {ship.code}</option>)}</select></Field>
       <Link className={styles.textLink} to="/admin/decks">Tất cả tàu <span aria-hidden="true">↗</span></Link>
@@ -38,20 +38,15 @@ function StructurePage({ view: initialView }: { view: 'decks' | 'cabins' }) {
     {ships.error && <Notice title="Không tải được danh sách tàu" tone="error">{ships.error}</Notice>}
     {!ships.loading && !ships.error && ships.data?.length === 0 && <Empty title="Chưa có tàu" />}
     {!ships.loading && !ships.error && selectedId && ships.data && !selected && <Notice title="Không tìm thấy tàu đã chọn" tone="warning">Vui lòng chọn lại tàu trong danh sách.</Notice>}
-    {!selected && Boolean(ships.data?.length) && <Panel className={styles.shipSelection} title="Danh sách tàu">
-      <div className={styles.shipChoiceGrid}>{ships.data?.map(ship => <Link key={ship.id} to={`/admin/decks?${new URLSearchParams({ ship: ship.id, view })}`} className={styles.shipChoice} aria-label={`Xem boong và cabin của ${ship.name}`}>
-        <div className={styles.shipChoiceTop}>
-          <span className={styles.shipIcon} aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 12 12 9l8 3-2 6H6l-2-6Z"/><path d="M7 11V5h10v6M10 5V2h4v3M12 9v9M3 21c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"/></svg></span>
-          <StatusBadge status={ship.status} />
-        </div>
-        <div className={styles.shipChoiceIdentity}><h3>{ship.name}</h3><span>{ship.code}</span></div>
-        <dl className={styles.shipChoiceFacts}>
-          <div><dt>Boong</dt><dd>{ship.totalDecks}</dd></div>
-          <div><dt>Sức chứa</dt><dd>{ship.capacity.toLocaleString('vi-VN')} <span>khách</span></dd></div>
-        </dl>
-        <span className={styles.shipChoiceAction}>Quản lý boong & cabin <span aria-hidden="true">→</span></span>
-      </Link>)}</div>
-    </Panel>}
+    {!selected && Boolean(ships.data?.length) && <section aria-label="Chọn tàu để xem cấu trúc">
+      <DataTable label="Cấu trúc đội tàu" numericColumns={[1, 2]} headers={['Tàu', 'Số boong', 'Sức chứa', 'Trạng thái', 'Thao tác']}>
+        {ships.data?.map(ship => <tr key={ship.id}>
+          <th scope="row"><Link to={`/admin/decks?${new URLSearchParams({ ship: ship.id, view })}`}>{ship.name}</Link><small>{ship.code}</small></th>
+          <td data-numeric>{ship.totalDecks}</td><td data-numeric>{ship.capacity.toLocaleString('vi-VN')} khách</td>
+          <td><StatusBadge status={ship.status} /></td><td><Link to={`/admin/decks?${new URLSearchParams({ ship: ship.id, view })}`}>Xem boong và cabin</Link></td>
+        </tr>)}
+      </DataTable>
+    </section>}
     {selected && <nav className={styles.structureTabs} aria-label="Cấu trúc tàu">
       {([['decks', 'Boong', 'DECK_READ'], ['cabins', 'Cabin', 'CABIN_READ']] as const).filter(([, , permission])=>access.canDo(permission)).map(([tab, label])=><Link key={tab} to={`/admin/decks?${new URLSearchParams({ ship:selected.id, view:tab })}`} aria-current={view===tab?'page':undefined}>{label}</Link>)}
       {access.canDo('SHIP_CONFIGURATION_READ')&&<Link to={`/admin/ships/${selected.id}?tab=areas`}>Khu vực dịch vụ <span aria-hidden="true">↗</span></Link>}

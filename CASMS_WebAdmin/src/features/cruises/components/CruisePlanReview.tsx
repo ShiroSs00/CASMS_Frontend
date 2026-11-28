@@ -90,14 +90,13 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
     <strong>{packagePreparation ? 'Điều kiện khác của hồ sơ' : planConditionTitle(manager,data.planStatus)}</strong>
     <Badge label={packagePreparation ? `${blockers.length} điều kiện khác` : `Còn ${blockers.length} mục`} tone="warning" />
    </div>
-   <ol className={styles.conditionList}>
-    {blockers.map((code, index) => {
+   <ul className={styles.conditionList}>
+    {blockers.map(code => {
      const target = manager ? operationsConditionTarget(code) : null
      const destination = target && target !== 'review' && target !== 'overview' ? allowedDepartureSections(access).find(([key]) => key === target) : null
      const message = planConditionMessage(code,manager,data.planStatus)
      return (
       <li key={code}>
-       <span className={styles.conditionStepNumber} aria-hidden="true">{index + 1}</span>
        {message ? <div className={styles.conditionBody}><p>{message}</p></div>
         : <ProgramBlocker code={code} data={data} fixed={itineraryMode === 'FIXED'} />}
        {destination && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(destination[0])}>{destination[0] === 'fare-packages' ? 'Xem cấu hình gói' : `Mở ${destination[1].toLocaleLowerCase('vi-VN')}`}</Button>}
@@ -105,7 +104,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
       </li>
      )
     })}
-   </ol>
+   </ul>
   </div>
  )
  const editablePlan=Boolean(data&&crm&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus))

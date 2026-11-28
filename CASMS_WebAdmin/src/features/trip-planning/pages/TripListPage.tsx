@@ -2,7 +2,7 @@ import { businessCopy } from '@/shared/i18n/business-copy'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
 import { useReadQuery } from '@/shared/api'
-import { Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader } from '@/shared/ui'
 import { usePlanning } from '../hooks'
 import type { TripFilters } from '../api/gateway'
 import { type Trip } from '../model/plan'
@@ -32,18 +32,9 @@ export function TripListPage() {
 
   return (
     <>
-      <header className={styles.heading}>
-        <div>
-          <h1>Khung chuyến và lịch trình</h1>
-          <p className={styles.muted}>Xây dựng tuyến hành trình và chốt lịch trình mẫu. Mỗi chuyến khởi hành sử dụng một mẫu đã chốt; bản chỉnh sửa được quản lý riêng.</p>
-        </div>
-        {can('TRIP_CREATE') && !gateway.readOnly && (
-          <ButtonLink to={`${root}/new`}>Tạo khung chuyến</ButtonLink>
-        )}
-      </header>
-
-
-      <Panel className={styles.listPanel}>
+      <PageHeader title="Khung chuyến và lịch trình"
+        actions={can('TRIP_CREATE') && !gateway.readOnly ? <ButtonLink to={`${root}/new`}>Tạo khung chuyến</ButtonLink> : undefined} />
+      <section className={styles.listPanel} aria-label="Khung chuyến">
         <form
           className={`${styles.filters} ${styles.tripFilters}`}
           onSubmit={e => {
@@ -184,7 +175,7 @@ export function TripListPage() {
             </div>
           </div>
         )}
-      </Panel>
+      </section>
 
 
     </>

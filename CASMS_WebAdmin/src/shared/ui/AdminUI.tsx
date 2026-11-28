@@ -1,7 +1,7 @@
 import { Children, Fragment, cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { PermissionLink } from './PermissionLink'
-import { AdminShell } from './admin-v3'
+import { AdminShell } from './admin-shell'
 import styles from './AdminUI.module.css'
 export { Modal } from './Overlay'
 
@@ -27,7 +27,7 @@ export function Button({ tone = 'primary', size = 'regular', autoWidth = false, 
 export function ButtonLink({ to, children, tone = 'primary', size = 'regular', autoWidth = false, fullWidth = false, className = '' }: {
   to: string
   children: ReactNode
-  tone?: 'primary' | 'secondary' | 'danger'
+  tone?: 'primary' | 'secondary' | 'danger' | 'text'
   size?: 'regular' | 'compact'
   autoWidth?: boolean
   fullWidth?: boolean
@@ -37,14 +37,12 @@ export function ButtonLink({ to, children, tone = 'primary', size = 'regular', a
   const widthClass = fullWidth ? styles.fullWidth : autoWidth ? styles.autoWidth : ''
   return <PermissionLink hideWhenDenied to={to} className={`${styles.button} ${styles[tone]} ${styles.buttonLink} ${sizeClass} ${widthClass} ${className}`.trim()}>{children}</PermissionLink>
 }
-export function PageHeader({ title, description, breadcrumb, breadcrumbItems, actions }:
-  { title: string; description?: string; breadcrumb: string; breadcrumbItems?: ReadonlyArray<{ label: string; to?: string }>; actions?: ReactNode }) {
-  const items: ReadonlyArray<{ label: string; to?: string }> = breadcrumbItems ?? breadcrumb.split('/').map(segment => segment.trim()).filter(Boolean).map(label => ({ label }))
-  const ancestors = items.filter((item, index) => index !== items.length - 1 || item.label.toLocaleLowerCase('vi-VN') !== title.toLocaleLowerCase('vi-VN'))
+export function PageHeader({ title, description, breadcrumbItems = [], actions }:
+  { title: string; description?: string; breadcrumbItems?: ReadonlyArray<{ label: string; to: string }>; actions?: ReactNode }) {
+  const ancestors = breadcrumbItems.filter(item => item.label.toLocaleLowerCase('vi-VN') !== title.toLocaleLowerCase('vi-VN'))
   return <header className={styles.header}>
     {ancestors.length > 0 && <nav className={styles.breadcrumb} aria-label="Đường dẫn trang"><ol>{ancestors.map((item, index) => {
-      const isLast = index === items.length - 1
-      return <li key={`${item.label}-${index}`} aria-current={isLast ? 'page' : undefined}>{!isLast && item.to ? <Link to={item.to}>{item.label}</Link> : item.label}</li>
+      return <li key={`${item.label}-${index}`}><Link to={item.to}>{item.label}</Link></li>
     })}</ol></nav>}
     <div className={styles.headerBody}><div className={styles.headerCopy}><h1>{title}</h1>{description && <p>{description}</p>}</div>
       {actions && <div className={styles.actions}>{actions}</div>}
@@ -114,9 +112,9 @@ export function FormErrorSummary({ errors }: { errors: Record<string, string | u
     <Button tone="text" onClick={event => event.currentTarget.closest('form')?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()}>Đến trường cần kiểm tra</Button>
   </section>
 }
-export function DataTable({ headers, children, label }: { headers: string[]; children: ReactNode; label: string }) {
+export function DataTable({ headers, children, label, numericColumns = [] }: { headers: string[]; children: ReactNode; label: string; numericColumns?: readonly number[] }) {
   return <div className={styles.tableScroll} tabIndex={0} role="region" aria-label={label}>
-    <table className={styles.table}><caption className={styles.srOnly}>{label}</caption><thead><tr>{headers.map((header, index) => <th scope="col" key={`${header}-${index}`}>{header || <span className={styles.srOnly}>Thao tác</span>}</th>)}</tr></thead><tbody>{children}</tbody></table>
+    <table className={styles.table}><caption className={styles.srOnly}>{label}</caption><thead><tr>{headers.map((header, index) => <th scope="col" data-numeric={numericColumns.includes(index) || undefined} key={`${header}-${index}`}>{header || <span className={styles.srOnly}>Thao tác</span>}</th>)}</tr></thead><tbody>{children}</tbody></table>
   </div>
 }
 export function Loading({ label = 'Đang tải dữ liệu…' }: { label?: string }) {

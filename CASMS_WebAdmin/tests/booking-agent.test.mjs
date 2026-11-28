@@ -8,7 +8,7 @@ import { canManageBooking } from '../src/features/booking/model/booking-permissi
 import { bookingBirthDate, bookingWhen } from '../src/features/booking/model/real-booking-view.ts'
 import { ApiError, setApiAccessToken } from '../src/shared/api/client.ts'
 import { setSessionAccess } from '../src/shared/auth/session-access.ts'
-import { canRoleOpenAdminPath } from '../src/shared/ui/admin-v3/admin-navigation.ts'
+import { canRoleOpenAdminPath } from '../src/shared/ui/admin-shell/admin-navigation.ts'
 const booking={bookingId:'booking',bookingReference:'BK-QA',bookingStatus:'Draft',cruiseId:'cruise',cruiseName:'History cruise',passengers:[],installments:[],agreedFareAmount:100,requiredDepositAmount:30,currency:'VND',contractStatus:'Draft'}
 const actor=(permissions=[])=>({status:'ready',userId:'agent-a',roles:['BOOKING_AGENT'],permissions,has:p=>permissions.includes(p),canDo:p=>permissions.includes(p)})
 function setup(t){setSessionAccess(actor(['BOOKING_READ','BOOKING_CREATE','BOOKING_CONFIRM','BOOKING_CANCEL','BOOKING_CABIN_ASSIGN']));setApiAccessToken('test-only');t.after(()=>{setApiAccessToken(null);setSessionAccess({status:'anonymous',roles:[],permissions:[],userId:null,has:()=>false})})}

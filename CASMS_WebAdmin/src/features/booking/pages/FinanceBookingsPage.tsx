@@ -39,9 +39,9 @@ function FinanceWorkspace() {
   const canRate = access.roles.includes('FINANCE_OFFICER') && access.has('PAYMENT_REPORT')
 
   const tabs: { id: WorkspaceTab; label: string }[] = [
-    ...(canBookings || canPayments ? [{ id: 'payments' as const, label: 'Thu tiền & đặt chỗ' }] : []),
+    ...(canBookings || canPayments ? [{ id: 'payments' as const, label: 'Khoản thu' }] : []),
     ...(canPayments ? [{ id: 'reconciliation' as const, label: 'Đối soát VietQR / SePay' }] : []),
-    ...(canRefunds ? [{ id: 'refunds' as const, label: 'Hủy chỗ & hoàn tiền' }] : []),
+    ...(canRefunds ? [{ id: 'refunds' as const, label: 'Hủy chỗ và hoàn tiền' }] : []),
     ...(canRate ? [{ id: 'rate' as const, label: 'Tỷ giá USD tham khảo' }] : []),
   ]
   const [requestedTab, setRequestedTab] = useState<WorkspaceTab>('payments')
@@ -140,7 +140,6 @@ function FinanceWorkspace() {
 
   return <RealBookingFrame>
     <PageHeader
-      breadcrumb="TÀI CHÍNH"
       title="Thu tiền và đối soát"
       description=""
     />
@@ -159,7 +158,7 @@ function FinanceWorkspace() {
         aria-labelledby={tabs.length > 1 ? `${baseId}-tab-payments` : undefined}
         className={styles.financeTabPanel}
       >
-        {canPayments && !selected && <Panel title="Tra cứu khoản thu theo đặt chỗ">
+        {canPayments && !selected && <section className={styles.financeSearch} aria-label="Tra cứu khoản thu">
           <form className={styles.financeQuickLookupForm} noValidate onSubmit={event => void openLedger(event)}>
             <Field htmlFor="finance-booking-id" label="Mã đặt chỗ *" error={error || undefined}>
               <input id="finance-booking-id" required placeholder="Nhập mã đặt chỗ" value={bookingId} disabled={lookupBusy} onChange={event => { setBookingId(event.target.value); if (error) setError('') }} />
@@ -168,7 +167,7 @@ function FinanceWorkspace() {
               <Button type="submit" autoWidth busy={lookupBusy}>{lookupBusy ? 'Đang tìm…' : 'Mở khoản thu'}</Button>
             </div>
           </form>
-        </Panel>}
+        </section>}
 
         {selected && <section id="finance-selected-ledger" className={styles.financeDetailShell} aria-label={`Tài chính ${activeReference}`}>
           <div className={styles.financeDetailHeader}>
@@ -201,7 +200,6 @@ function FinanceWorkspace() {
             </div>
             {canBookings && <div className={styles.financeDetailSide}>
               <Panel title="Lịch thanh toán hợp đồng">
-                <BookingReadState {...detail} />
                 {detail.data && <BookingInstallments booking={detail.data} />}
                 {detail.error instanceof ApiError && detail.error.status === 403 && <Notice title="Chưa truy cập được hợp đồng" tone="warning">Tài khoản chưa được phép đọc chi tiết đặt chỗ này. Bạn vẫn có thể tra cứu khoản thu bằng quyền thanh toán của mình.</Notice>}
               </Panel>
@@ -214,10 +212,10 @@ function FinanceWorkspace() {
           </div>
         </section>}
 
-        {canBookings && !selected && <Panel title="Chọn đặt chỗ để kiểm tra khoản thu">
+        {canBookings && !selected && <section className={styles.financeTabPanel} aria-label="Đặt chỗ và khoản thu">
           <BookingReadState {...list} />
           {list.data && <>
-            {!list.data.content.length ? <Empty title="Chưa có đặt chỗ" /> : <DataTable label="Đặt chỗ và giá vé" headers={['Mã đặt chỗ', 'Tên chuyến', 'Trạng thái', 'Tổng giá vé', 'Thao tác']}>
+            {!list.data.content.length ? <Empty title="Chưa có đặt chỗ" /> : <DataTable label="Đặt chỗ và giá vé" numericColumns={[3]} headers={['Mã đặt chỗ', 'Tên chuyến', 'Trạng thái', 'Tổng giá vé', 'Thao tác']}>
               {list.data.content.map(item => {
                 const isSelected = selectedId === item.bookingId
                 return <tr key={item.bookingId} className={isSelected ? styles.selectedRow : undefined}>
@@ -230,7 +228,7 @@ function FinanceWorkspace() {
                   <td className={styles.numericCell}>{item.agreedFareAmount != null && item.currency ? bookingMoney(item.agreedFareAmount, item.currency) : 'Chưa có'}</td>
                   <td>
                     <Button
-                      tone={isSelected ? 'primary' : 'secondary'}
+                      tone="text"
                       size="compact"
                       autoWidth
                       aria-controls="finance-selected-ledger"
@@ -251,10 +249,10 @@ function FinanceWorkspace() {
             <div className={styles.financePagination}>
               <Button tone="secondary" size="compact" autoWidth disabled={page === 0} onClick={() => setPage(value => value - 1)}>Trang trước</Button>
               <span>Trang {page + 1} / {Math.max(1, list.data.totalPages)}</span>
-              <Button tone="secondary" size="compact" autoWidth disabled={page + 1 >= list.data.totalPages} onClick={() => setPage(value => value + 1)}>Trang sau →</Button>
+              <Button tone="secondary" size="compact" autoWidth disabled={page + 1 >= list.data.totalPages} onClick={() => setPage(value => value + 1)}>Trang sau</Button>
             </div>
           </>}
-        </Panel>}
+        </section>}
       </div>}
 
       {canPayments && activeTab === 'reconciliation' && <div

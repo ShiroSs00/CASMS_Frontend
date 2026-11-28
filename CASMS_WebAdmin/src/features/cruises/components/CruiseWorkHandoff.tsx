@@ -4,7 +4,7 @@ import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { canRoleOpenAdminPath } from '@/shared/ui/admin-v3'
+import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
 import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { staffingApi } from '../staffing/staffing-api'
@@ -383,7 +383,6 @@ export function CruiseWorkInboxPage() {
       <div className={styles.workspace}>
         <div className={styles.stack}>
           <PageHeader
-            breadcrumb={isShipManager ? 'Phối hợp & duyệt chuyến' : 'Quản lý hoạt động và dịch vụ'}
             title={isShipManager ? 'Xác nhận tàu' : 'Yêu cầu chuẩn bị chương trình'}
             description=""
             actions={<Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Làm mới</Button>}
@@ -552,7 +551,7 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
 
         <div className={styles.workMetaGrid}>
           <div className={styles.workMetaItem}>
-            <span className={styles.workMetaLabel}>Tàu &amp; sức chứa tàu</span>
+            <span className={styles.workMetaLabel}>Tàu và sức chứa</span>
             <span className={styles.workMetaValue}>{shipLabel}</span>
           </div>
           <div className={styles.workMetaItem}>
@@ -560,7 +559,7 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
             <span className={styles.workMetaValue}>{scheduleRange}</span>
           </div>
           <div className={styles.workMetaItem}>
-            <span className={styles.workMetaLabel}>Quy mô chuyến &amp; ngân sách</span>
+            <span className={styles.workMetaLabel}>Quy mô và ngân sách</span>
             <span className={styles.workMetaValue}>{scaleBudget}</span>
           </div>
           <div className={styles.workMetaItem}>
@@ -644,12 +643,11 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
             {task.group === 'ASM' && canOpenProgram && (
               <div className={styles.stepBox}>
                 <div className={styles.stepHeader}>
-                  <span className={styles.stepNum}>1</span>
-                  <h4 className={styles.stepTitle}>Thiết lập chương trình & dịch vụ</h4>
+                  <h4 className={styles.stepTitle}>Thiết lập chương trình và dịch vụ</h4>
                 </div>
                 <div className={styles.inlineActions}>
                   <ButtonLink to={cruisePath + programContext} tone="secondary" autoWidth>
-                    Mở chương trình chuyến →
+                    Mở chương trình chuyến
                   </ButtonLink>
                 </div>
               </div>
@@ -658,7 +656,6 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
             {task.group === 'SHIP' && (canOpenLocations || canOpenStaffingReview) && (
               <div className={styles.stepBox}>
                 <div className={styles.stepHeader}>
-                  <span className={styles.stepNum}>1</span>
                   <h4 className={styles.stepTitle}>Kiểm tra các đề nghị liên quan trên tàu</h4>
                 </div>
                 <div className={styles.inlineActions}>
@@ -678,7 +675,6 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
 
             <div className={styles.stepBox}>
               <div className={styles.stepHeader}>
-                <span className={styles.stepNum}>{task.group === 'ASM' && canOpenProgram ? '2' : '1'}</span>
                 <h4 className={styles.stepTitle}>
                   {task.group === 'ASM' ? 'Gửi kết quả bàn giao hoặc yêu cầu bổ sung' : 'Gửi quyết định xác nhận tàu'}
                 </h4>

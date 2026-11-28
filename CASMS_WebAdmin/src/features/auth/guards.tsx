@@ -1,5 +1,5 @@
 import { useSessionAccess } from '@/shared/auth'
-import { AdminShell, canEnterWorkspace, workspaceForPath, canRoleOpenAdminPath, staffRoleHome } from '@/shared/ui/admin-v3'
+import { AdminShell, canEnterWorkspace, workspaceForPath, canRoleOpenAdminPath, staffRoleHome } from '@/shared/ui/admin-shell'
 import { BrandLogo, Button, ButtonLink, Loading, Notice, PageHeader } from '@/shared/ui'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { useState } from 'react'
@@ -36,7 +36,7 @@ export function AdminGuard() {
   if (access.status === 'error') return <AdminShell><Notice title="Chưa tải được quyền truy cập" tone="error"><p>{access.error}</p><Button onClick={access.retry}>Thử lại</Button></Notice></AdminShell>
   if (!granted) {
     const home = staffRoleHome(access.roles,access)
-    return <AdminShell><PageHeader breadcrumb="OCEVIE / 403" title="Bạn không có quyền truy cập" description={home ? 'Tài khoản chưa được cấp quyền sử dụng chức năng này.' : 'Tài khoản chưa được cấp quyền truy cập chức năng.'} actions={home ? <ButtonLink to={home}>Về chức năng được phép</ButtonLink> : undefined} /></AdminShell>
+    return <AdminShell><PageHeader title="Bạn không có quyền truy cập" description={home ? 'Tài khoản chưa được cấp quyền sử dụng chức năng này.' : 'Tài khoản chưa được cấp quyền truy cập chức năng.'} actions={home ? <ButtonLink to={home}>Về chức năng được phép</ButtonLink> : undefined} /></AdminShell>
   }
   return <Outlet key={access.userId} />
 }

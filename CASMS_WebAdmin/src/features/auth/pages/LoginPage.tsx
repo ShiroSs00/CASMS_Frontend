@@ -1,6 +1,6 @@
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Loading, Notice } from '@/shared/ui'
-import { roleSafeAdminReturnTo } from '@/shared/ui/admin-v3'
+import { roleSafeAdminReturnTo } from '@/shared/ui/admin-shell'
 import { useEffect, useState } from 'react'
 import { authSession } from '../model/auth-session'
 import { Navigate, useSearchParams } from 'react-router'
@@ -19,8 +19,8 @@ export function LoginPage() {
   const expired = arrivedExpired || params.get('reason') === 'expired'
   useEffect(() => { authSession.acknowledgeExpiry() }, [])
   if (auth.user) {
-    if (access.status === 'error') return <AuthPageShell editorialTitle="Quyền truy cập" editorialDescription="Quyền được xác minh theo tài khoản đang đăng nhập."><div style={{ display: 'grid', gap: 'var(--space-4)' }}><Notice title="Chưa tải được quyền truy cập" tone="error"><p>{access.error}</p><div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3)', marginTop: 'var(--space-3)' }}><Button autoWidth onClick={access.retry}>Thử lại</Button><Button autoWidth tone="secondary" onClick={() => void auth.logout()}>Đăng xuất</Button></div></Notice><p id="auth-help" style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--muted)' }}>Liên hệ quản trị viên nếu lỗi tải quyền vẫn tiếp diễn.</p></div></AuthPageShell>
-    if (access.status !== 'ready' || access.userId !== auth.user.id) return <Loading label="Đang xác minh quyền tài khoản…" />
+    if (access.status === 'error') return <AuthPageShell><div style={{ display: 'grid', gap: 'var(--space-4)' }}><Notice title="Chưa tải được quyền truy cập" tone="error"><p>{access.error}</p><div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3)', marginTop: 'var(--space-3)' }}><Button autoWidth onClick={access.retry}>Thử lại</Button><Button autoWidth tone="secondary" onClick={() => void auth.logout()}>Đăng xuất</Button></div></Notice><p id="auth-help" style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--muted)' }}>Liên hệ quản trị viên nếu lỗi tải quyền vẫn tiếp diễn.</p></div></AuthPageShell>
+    if (access.status !== 'ready' || access.userId !== auth.user.id) return <AuthPageShell><Loading label="Đang xác minh quyền tài khoản…" /></AuthPageShell>
     return <Navigate to={destination(access.roles)} replace />
   }
   return <AuthPageShell expired={expired}><LoginForm expired={expired} login={auth.login} onSuccess={() => { /* Navigate only after /auth/me verifies the current permissions. */ }} /></AuthPageShell>

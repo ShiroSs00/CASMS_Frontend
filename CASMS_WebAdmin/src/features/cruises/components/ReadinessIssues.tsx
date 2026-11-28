@@ -1,6 +1,6 @@
 import {uniqueOperationsIssues} from '../model/operations-issues'
 import {useSessionAccess} from '@/shared/auth'
-import {canRoleOpenAdminPath} from '@/shared/ui/admin-v3'
+import {canRoleOpenAdminPath} from '@/shared/ui/admin-shell'
 import {Badge,ButtonLink,DataTable} from '@/shared/ui'
 import type {ReadinessIssueDto} from '../api/dto'
 import {readinessTarget} from '../model/readiness-target'

@@ -148,16 +148,16 @@ export function RegulationListPage() {
         {complianceError && <p role="alert">{complianceError}</p>}
         {compliance.loading && <p role="status">Đang tải tổng hợp…</p>}
         {compliance.error && <p role="alert">Chưa tải được tổng hợp. <Button onClick={compliance.retry}>Tải lại</Button></p>}
-        {compliance.data && <DataTable label="Tổng hợp quy định" headers={['Phạm vi', 'Hiệu lực', 'Sắp đến hạn', 'Hết hiệu lực']}>
+        {compliance.data && <DataTable label="Tổng hợp quy định" numericColumns={[1, 2, 3]} headers={['Phạm vi', 'Hiệu lực', 'Sắp đến hạn', 'Hết hiệu lực']}>
           {compliance.data.map(row => <tr key={row.scope}><td>{scopeLabels[row.scope]}</td>
-            <td>{row.active}</td><td>{row.upcoming}</td><td>{row.expired}</td></tr>)}
+            <td data-numeric>{row.active}</td><td data-numeric>{row.upcoming}</td><td data-numeric>{row.expired}</td></tr>)}
         </DataTable>}
         {compliance.data && !compliance.error && access.has('REPORT_GENERATE')
           && <Button tone="secondary" disabled={exporting} onClick={() => void exportCompliance()}>Xuất CSV quy định</Button>}
       </Panel>}
       <CollectionSummary count={loading || error ? null : items.length} filtered={Boolean(appliedQuery.search || appliedQuery.type !== 'ALL' || appliedQuery.scope !== 'ALL' || appliedQuery.status !== 'ALL' || appliedQuery.effectiveOnly)} label="Quy định trong kết quả" scope="Tra cứu theo thời điểm đã chọn" />
-      <Panel>
-        <ListFilters className={styles.regulationFilters} label="Bộ lọc quy định" onSubmit={applyFilters} actions={<><Button type="submit">Áp dụng bộ lọc</Button><Button onClick={resetFilters} tone="secondary">Xóa bộ lọc</Button></>}>
+      <section className={styles.listWorkspace} aria-label="Tra cứu quy định">
+        <ListFilters className={styles.regulationFilters} label="Bộ lọc quy định" onSubmit={applyFilters} actions={<><Button type="submit" tone="secondary">Áp dụng bộ lọc</Button><Button onClick={resetFilters} tone="secondary">Xóa bộ lọc</Button></>}>
           <Field htmlFor="reg-search" label="Tìm quy định">
             <input
               id="reg-search"
@@ -235,9 +235,9 @@ export function RegulationListPage() {
             />
           </Field></div>
         </ListFilters>
-      </Panel>
+      </section>
 
-      <Panel title={loading||error?'Danh sách quy định':`Danh sách quy định · ${items.length}`} >
+      <section className={styles.listWorkspace} aria-label="Danh sách quy định">
         {loading ? <LoadingPanel /> : null}
         {!loading && error ? (
           <Notice title="Không tải được dữ liệu" tone="error" role="alert">
@@ -273,22 +273,19 @@ export function RegulationListPage() {
                   {items.map((item) => (
                     <tr key={item.id}>
                       <td>
-                        <strong>{item.code}</strong>
-                        <br />
-                        {item.name}
+                        <strong>{item.name}</strong><small>{item.code}</small>
                       </td>
                       <td>{typeLabels[item.type]}</td>
                       <td>{scopeLabels[item.scope]}</td>
                       <td><StatusBadge status={item.status} /></td>
                       {appliedQuery.effectiveOnly&&<td><StatusBadge status={item.effectiveStatus} /></td>}
                       <td>
-                        <button
-                          className={styles.linkButton}
+                        <Button tone="text" size="compact" autoWidth
                           onClick={() => navigate(`/admin/regulations/${item.id}`)}
                           type="button"
                         >
                           Xem {item.code}
-                        </button>
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -297,7 +294,7 @@ export function RegulationListPage() {
             </DataTable>
           </>
         ) : null}
-      </Panel>
+      </section>
     </AdminFrame>
   )
 }

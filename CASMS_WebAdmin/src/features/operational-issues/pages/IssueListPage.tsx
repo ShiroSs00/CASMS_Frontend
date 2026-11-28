@@ -1,7 +1,8 @@
 import { CancellationQueue } from '@/shared/cancellation'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, ListFooter, PageHeader, Panel } from '@/shared/ui'
+import { Button, ButtonLink, ListFooter, PageHeader } from '@/shared/ui'
 
+import styles from '../components/OperationalIssues.module.css'
 import { AdminFrame } from '../components/AdminFrame'
 import { IssueListState } from '../components/IssueListState'
 import { IssueMetrics } from '../components/IssueMetrics'
@@ -36,7 +37,6 @@ export function IssueListPage() {
     <AdminFrame>
       <PageHeader
         title="Sự cố vận hành"
-        breadcrumb="VẬN HÀNH / SỰ CỐ"
         actions={
           canCreate ? (
             <ButtonLink to="/admin/issues/new">Báo cáo sự cố</ButtonLink>
@@ -63,7 +63,7 @@ export function IssueListPage() {
         onReset={resetQuery}
       />
 
-      <Panel title="Danh sách sự cố">
+      <section className={styles.listWorkspace} aria-label="Sự cố vận hành">
         {state.status === 'loading' && !state.data ? <IssueListState kind="loading" /> : null}
         {state.status === 'error' ? (
           <IssueListState kind="error" message={state.error} onRetry={retry} />
@@ -110,7 +110,7 @@ export function IssueListPage() {
             </ListFooter>
           </>
         ) : null}
-      </Panel>
+      </section>
     </AdminFrame>
   )
 }

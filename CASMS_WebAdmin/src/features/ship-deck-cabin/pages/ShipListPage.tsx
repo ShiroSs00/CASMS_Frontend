@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, PermissionLink } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, PermissionLink } from '@/shared/ui'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { PageControls } from '../ship-types/Catalog'
 import { shipError, shipTypesApi } from '../ship-types/api'
 import { StatusBadge } from '../components/Common'
@@ -86,19 +86,18 @@ export function ShipListPage() {
   function reset() { setParams(shipListParams(blankFilters, 0)) }
 
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
-    <PageHeader breadcrumb="Quản lý tàu" title="Danh sách tàu"
+    <PageHeader title="Danh sách tàu"
       description=""
       actions={access.roles.includes('SHIP_MANAGER') && <ButtonLink to="/admin/ships/new">Thêm tàu</ButtonLink>} />
     {state?.archivedShipName && <Notice title="Đã lưu trữ tàu" tone="success">{state.archivedShipName}</Notice>}
     {types.error && <Notice tone="warning" title="Chưa tải được toàn bộ danh mục loại tàu">
       Danh sách tàu vẫn tra cứu được. <Button tone="text" onClick={types.retry}>Tải lại danh mục</Button>
     </Notice>}
-    <Panel>
-      <div className={styles.stack}>
+    <section className={styles.stack} aria-label="Tra cứu tàu">
         <Filters key={shipListParams(filters, 0).toString()} filters={filters} options={typeOptions} canViewArchive={canViewArchive}
           onSubmit={value => setParams(shipListParams(value, 0))} onReset={reset} />
         <section className={styles.shipListTable} aria-labelledby="ship-list-heading" aria-busy={result.loading}>
-          <div className={styles.listHeading}><div className={styles.shipListTitle}><h2 id="ship-list-heading">{filters.archived ? 'Tàu đã lưu trữ' : 'Đội tàu'}</h2>
+          <div className={styles.listHeading}><div className={styles.shipListTitle}><span id="ship-list-heading">{filters.archived ? 'Tàu đã lưu trữ' : 'Kết quả'}</span>
             {result.data && <span aria-live="polite">{result.data.totalElements.toLocaleString('vi-VN')} tàu</span>}</div>
             <Button tone="text" busy={result.loading} onClick={result.retry}>Làm mới</Button></div>
           {result.loading && <Loading label="Đang tải danh sách tàu…" />}
@@ -106,10 +105,10 @@ export function ShipListPage() {
           {result.data && <>
           {page > 0 && page >= totalPages ? <Empty title="Trang này không còn kết quả">
             <Button tone="text" onClick={() => setParams(shipListParams(filters, Math.max(0, totalPages - 1)))}>Về trang còn dữ liệu</Button>
-          </Empty> : result.data.content.length ? <DataTable label="Danh sách tàu"
-            headers={['Mã tàu', 'Tên tàu', 'Loại tàu', 'Sức chứa (khách)', 'Số boong', 'Trạng thái', 'Thao tác']}>
+          </Empty> : result.data.content.length ? <DataTable label="Danh sách tàu" numericColumns={[2, 3]}
+            headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Số boong', 'Trạng thái', 'Thao tác']}>
             {result.data.content.map(ship => <tr key={ship.id}>
-              <td>{ship.code}</td><th scope="row">{ship.name}</th>
+              <th scope="row"><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
               <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : '—'}</td>
               <td className={styles.number}>{ship.capacity.toLocaleString('vi-VN')}</td>
               <td className={styles.number}>{ship.totalDecks}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
@@ -123,7 +122,6 @@ export function ShipListPage() {
           {result.data.totalPages > 1 && page < result.data.totalPages && <PageControls page={result.data} label="tàu" onPage={value => setParams(shipListParams(filters, value))} />}
           </>}
         </section>
-      </div>
-    </Panel>
+    </section>
   </div></AdminShell>
 }

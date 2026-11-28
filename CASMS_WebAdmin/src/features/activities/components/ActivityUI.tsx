@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ApiError } from '@/shared/api'
 import { Button, Loading, Notice } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import styles from './Activities.module.css'
 export function ActivityFrame({ children }: { children: ReactNode }) { return <AdminShell><div className={styles.content}>{children}</div></AdminShell> }
 export function ActivityState({ loading, error, retry }: { loading: boolean; error: Error | null; retry: () => void }) {

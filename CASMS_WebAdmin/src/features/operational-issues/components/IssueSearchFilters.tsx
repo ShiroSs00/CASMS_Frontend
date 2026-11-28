@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Button, Field, ListFilters, Panel } from '@/shared/ui'
+import { Button, Field, ListFilters } from '@/shared/ui'
 
+import styles from './OperationalIssues.module.css'
 import { ISSUE_SEVERITIES, ISSUE_STATUSES, issueSeverityLabels, issueStatusLabels } from '../model/issue'
 import { DEFAULT_ISSUE_QUERY, type IssueQuery } from '../model/issue-query'
 import type { CruiseReference, PersonReference, ShipReference } from '../model/issue'
@@ -44,8 +45,8 @@ export function IssueSearchFilters({
   }
 
   return (
-    <Panel title="Bộ lọc">
-      <ListFilters label="Bộ lọc sự cố" onSubmit={() => onChange(draft)} actions={<><Button type="submit">Áp dụng bộ lọc</Button><Button tone="secondary" onClick={reset}>Xóa bộ lọc</Button></>}>
+    <section className={styles.listFilters} aria-label="Tra cứu sự cố">
+      <ListFilters label="Bộ lọc sự cố" onSubmit={() => onChange(draft)} actions={<><Button type="submit" tone="secondary">Áp dụng bộ lọc</Button>{(draft.search||draft.severity||draft.status||draft.shipId||draft.cruiseId||draft.handlerId)&&<Button tone="text" onClick={reset}>Xóa bộ lọc</Button>}</>}>
         <Field htmlFor="issue-filter-search" label="Tìm kiếm">
           <input
             id="issue-filter-search"
@@ -122,6 +123,6 @@ export function IssueSearchFilters({
           </select>
         </Field>
       </ListFilters>
-    </Panel>
+    </section>
   )
 }

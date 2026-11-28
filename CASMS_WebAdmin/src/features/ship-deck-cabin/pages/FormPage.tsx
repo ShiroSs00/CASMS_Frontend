@@ -10,11 +10,11 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import {readinessContextReturn} from '@/shared/lib/cruise-context'
 import { Button, Notice, PageHeader, Panel } from '@/shared/ui'
 import { useFormChanges } from '@/shared/ui/useUnsavedFormGuard'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useAdminData, useEntity, useMutation } from '../hooks/useAdminData'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
 import { validateShip, validateDeck, validateCabin, deckValidationContextError, cabinValidationContextError } from '../model/validation'
-import { cabinStatuses, cabinTypes, kindLabels, sectionLabels, shipStatuses } from '../model/types'
+import { cabinStatuses, cabinTypes, kindLabels, shipStatuses } from '../model/types'
 import type { Cabin, CabinDraft, CabinStatus, CabinType, DataSnapshot, Deck, DeckDraft, EntityKind, FieldErrors, Ship, ShipDraft, ShipStatus } from '../model/types'
 import { DataState, InputField, NotFound, SelectField } from '../components/Common'
 import styles from '../components/Management.module.css'
@@ -60,7 +60,7 @@ function FormContent({ kind, data, ship, deck, cabin, hostId, deckId }:
   const deckNumberLimit = deckShip?.deckNumberLimit ?? deckShip?.totalDecks
   const hostOptions = <><option value="">Chọn tàu</option>{data.ships.map((row) => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</>
   return <>
-    <PageHeader breadcrumb={`Vận hành / Tàu & đội tàu / ${sectionLabels[kind]} / ${source ? 'Chỉnh sửa' : 'Tạo mới'}`} title={`${source ? 'Chỉnh sửa' : kind === 'ships' ? 'Tạo' : 'Thêm'} ${kindLabels[kind]}`}
+    <PageHeader title={`${source ? 'Chỉnh sửa' : kind === 'ships' ? 'Tạo' : 'Thêm'} ${kindLabels[kind]}`}
        />
     <div className={styles.stack}>
       {mutation.error && <Notice title="Không lưu được dữ liệu" tone="error">{mutation.error}</Notice>}

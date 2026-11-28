@@ -1,8 +1,8 @@
 import { useContext } from 'react'
 import { Link, useResolvedPath, type LinkProps } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
-import { AdminRoleContext } from './admin-v3/admin-account-context'
-import { canRoleOpenAdminPath } from './admin-v3/admin-navigation'
+import { AdminRoleContext } from './admin-shell/admin-account-context'
+import { canRoleOpenAdminPath } from './admin-shell/admin-navigation'
 
 /** Protected links use the same route requirements as the guard. */
 export function PermissionLink({ hideWhenDenied = true, children, ...props }: LinkProps & { hideWhenDenied?: boolean }) {

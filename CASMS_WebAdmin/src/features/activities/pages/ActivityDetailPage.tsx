@@ -16,7 +16,9 @@ function ActivityRelated({ activity }: { activity: Activity }) {
   const available = useReadQuery('activity-availability:' + id, useCallback(signal => activityApi.availability(id, signal), [id]))
   const schedule = useReadQuery('activity-schedule:' + id, useCallback(signal => activityApi.schedule(id, signal), [id]))
   return <>
-    <Panel title="Sức chứa & lịch hoạt động"><ActivityState {...available} />{available.data && <p>Còn {available.data.availableSeats} / {available.data.capacity} chỗ.</p>}<ActivityState {...schedule} />{schedule.data && <p>{schedule.data.conflictFree ? 'Chưa phát hiện xung đột lịch.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}</Panel>
+    <section className={styles.scheduleFacts} aria-label="Sức chứa và lịch hoạt động"><h2>Khả năng tiếp nhận</h2><ActivityState {...available} />{available.data && <RecordFacts entries={[
+      ['Chỗ còn lại', available.data.availableSeats], ['Sức chứa', available.data.capacity],
+    ]} />}<ActivityState {...schedule} />{schedule.data && <p>{schedule.data.conflictFree ? 'Chưa phát hiện xung đột lịch.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}</section>
     {activity.cruiseId && access.can({mode:'ANY',permissions:['ACTIVITY_ATTENDANCE','ACTIVITY_REGISTRATION']}) && <RegistrationPanel key={activity.id + activity.status} context={{kind: 'activities', id, cruiseId: activity.cruiseId, status: activity.status, startTime: activity.startTime, endTime: activity.endTime}} />}
   </>
 }
@@ -34,7 +36,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
   const query = useReadQuery('activity:' + access.userId + ':' + activityId, useCallback(signal => activityApi.read(activityId, signal), [activityId]))
   const activity = query.data
   if (access.roles.includes('ONBOARD_STAFF')) return <Frame>
-    <PageHeader breadcrumb="Trên tàu / Hoạt động được giao" title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to="/admin/activities">Về lịch hoạt động</ButtonLink>} />
+    <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to="/admin/activities">Về lịch hoạt động</ButtonLink>} />
     <ActivityState {...query} />
     {activity && activity.catalogEntry !== true && <>
       <Panel title="Nhiệm vụ và địa điểm"><RecordFacts entries={[
@@ -54,7 +56,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
       const editAction = access.canDo('ACTIVITY_UPDATE') && <ButtonLink tone={embedded ? 'secondary' : 'primary'} to={`/admin/activities/${activity.id}/edit`}>Chỉnh sửa</ButtonLink>
       return embedded
         ? (editAction || deleteAction) && <div className={styles.actions}>{editAction}{deleteAction}</div>
-        : <PageHeader breadcrumb="DỊCH VỤ TÀU / DANH MỤC" title={activity.name} actions={<>
+        : <PageHeader title={activity.name} actions={<>
           <ButtonLink tone="secondary" to="/admin/activities">Danh mục hoạt động</ButtonLink>
           {editAction}
           {deleteAction}
@@ -69,7 +71,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
       ['Mô tả', activity.description || 'Chưa có mô tả'],
     ]} /><p>Giờ và địa điểm phục vụ được chọn khi lập chương trình cho chuyến khởi hành.</p></Panel>
   </Frame>
-  return <Frame>{!embedded && <PageHeader breadcrumb="DỊCH VỤ TÀU / HOẠT ĐỘNG" title={activity?.name ?? 'Chi tiết hoạt động'}  actions={<><ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink></>} />}<ActivityState {...query} />
+  return <Frame>{!embedded && <PageHeader title={activity?.name ?? 'Chi tiết hoạt động'}  actions={<><ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink></>} />}<ActivityState {...query} />
     {activity && <><div className={styles.detailLayout}><Panel title="Thông tin hoạt động"><RecordFacts entries={[
       ['Mã hoạt động', activity.code], ['Trạng thái', <Badge label={activityStatusLabels[activity.status] ?? activity.status} tone={activity.status === 'CANCELLED' ? 'error' : activity.status === 'IN_PROGRESS' ? 'info' : activity.status === 'COMPLETED' ? 'success' : 'neutral'} />],
       ['Thời gian', `${activityTime(activity.startTime)} → ${activityTime(activity.endTime)}`], ['Địa điểm', [activity.deckName||(activity.deckNumber!=null?`Boong ${activity.deckNumber}`:null),activity.cabinNumber?`Cabin ${activity.cabinNumber}`:null].filter(Boolean).join(' · ') || 'Chưa có địa điểm được liên kết'],

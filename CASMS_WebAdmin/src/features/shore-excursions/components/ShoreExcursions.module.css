@@ -55,3 +55,5 @@
 
 .recordName { display:block; color:var(--brand-navy); font-weight:600; line-height:1.6; }
 .recordCode { display:block; color:var(--text-secondary); font-size:12px; margin-top:4px; font-weight:400; }
+
+.listWorkspace { display:grid; gap:var(--space-4); min-width:0; }

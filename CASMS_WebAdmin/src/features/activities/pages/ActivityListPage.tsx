@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
-import { Badge, Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
+import { Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { activityApi } from '../api/activity-api'
 import { ActivityFrame, ActivityState } from '../components/ActivityUI'
 import { activityTime, activityStatusLabels } from '../model/activity'
 import styles from '../components/Activities.module.css'
+import { ActivitySchedule } from '../components/ActivitySchedule'
 import { AssignedActivityWorkspace } from '../components/AssignedActivityWorkspace'
 
 export function ActivityListPage() {
@@ -72,12 +73,11 @@ function ManagedActivityList() {
   return (
     <ActivityFrame>
       <PageHeader
-        breadcrumb="QUẢN LÝ HOẠT ĐỘNG VÀ DỊCH VỤ"
         title="Hoạt động trên tàu"
         actions={
           <>
             <ButtonLink tone="secondary" to="/admin/activity-registrations">
-              Đăng ký & điểm danh
+              Đăng ký và điểm danh
             </ButtonLink>
             {canCreate && (
               view === 'catalog' ? (
@@ -110,7 +110,7 @@ function ManagedActivityList() {
       >
         {view === 'catalog' ? (
           <>
-            <Panel title="Danh sách hoạt động mẫu">
+            <section className={styles.listWorkspace} aria-label="Danh mục hoạt động">
               <ListFilters
                 label="Tìm trong kho hoạt động mẫu"
                 actions={
@@ -144,23 +144,23 @@ function ManagedActivityList() {
                 </Empty>
               )}
               {catalogItems.length > 0 && (
-                <DataTable label="Kho hoạt động mẫu" headers={['Hoạt động mẫu', 'Sức chứa mặc định', 'Giá tham chiếu', 'Thao tác']}>
+                <DataTable label="Kho hoạt động mẫu" numericColumns={[1, 2]} headers={['Hoạt động mẫu', 'Sức chứa mặc định', 'Giá tham chiếu', 'Thao tác']}>
                   {catalogItems.map(item => (
                     <tr key={item.id}>
                       <td>
                         <span className={styles.recordName}>{item.name}</span>
                         <span className={styles.recordCode}>{item.code}</span>
                       </td>
-                      <td>{item.capacity ?? 'Chưa cấu hình'}</td>
-                      <td>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currencyCode ?? ''}`}</td>
+                      <td data-numeric>{item.capacity ?? 'Chưa cấu hình'}</td>
+                      <td data-numeric>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currencyCode ?? ''}`}</td>
                       <td>
-                        <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>
+                        <ButtonLink tone="text" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>
                       </td>
                     </tr>
                   ))}
                 </DataTable>
               )}
-            </Panel>
+            </section>
           </>
         ) : (
           <>
@@ -170,13 +170,12 @@ function ManagedActivityList() {
               filtered={Boolean(search || status || cruiseFilter)}
               label="Buổi hoạt động theo chuyến"
             />
-            <Panel title="Tìm kiếm & bộ lọc">
+            <section className={styles.listWorkspace} aria-label="Lọc lịch hoạt động">
               <ListFilters
                 label="Bộ lọc hoạt động theo chuyến"
-                actions={
+                actions={(search || status || cruiseFilter) ?
                   <Button
                     tone="secondary"
-                    disabled={!search && !status && !cruiseFilter}
                     onClick={() => {
                       setSearch('')
                       setStatus('')
@@ -184,7 +183,7 @@ function ManagedActivityList() {
                     }}
                   >
                     Xóa bộ lọc
-                  </Button>
+                  </Button> : undefined
                 }
               >
                 <Field htmlFor="activity-search" label="Tên hoạt động hoặc mã chuyến">
@@ -219,9 +218,9 @@ function ManagedActivityList() {
                   </select>
                 </Field>
               </ListFilters>
-            </Panel>
+            </section>
 
-            <Panel title="Danh sách lịch hoạt động theo chuyến">
+            <section className={styles.listWorkspace} aria-label="Lịch hoạt động">
               <ActivityState {...query} />
               {query.data && !items.length && (
                 <Empty title={query.data.length ? 'Không có hoạt động khớp bộ lọc' : 'Chưa có buổi hoạt động nào được xếp lịch theo chuyến'}>
@@ -240,68 +239,9 @@ function ManagedActivityList() {
                 </Empty>
               )}
               {query.data && items.length > 0 && (
-                <DataTable
-                  label="Lịch hoạt động theo chuyến"
-                  headers={['Hoạt động', 'Chuyến khởi hành', 'Thời gian', 'Địa điểm', 'Sức chứa', 'Trạng thái', 'Thao tác']}
-                >
-                  {items.map(item => {
-                    const cruiseInfo = item.cruiseId ? cruiseMap.get(item.cruiseId) : undefined
-                    return (
-                      <tr key={item.id}>
-                        <td>
-                          <span className={styles.recordName}>{item.name}</span>
-                          <span className={styles.recordCode}>{item.code}</span>
-                        </td>
-                        <td>
-                          {cruiseInfo ? (
-                            <>
-                              <span className={styles.recordName}>{cruiseInfo.code}</span>
-                              <span className={styles.recordCode}>{cruiseInfo.name}</span>
-                            </>
-                          ) : (
-                            <span className={styles.recordCode}>Chưa gắn chuyến</span>
-                          )}
-                        </td>
-                        <td>
-                          {activityTime(item.startTime)}
-                          <span className={styles.recordCode}>đến {activityTime(item.endTime)}</span>
-                        </td>
-                        <td>{item.location || 'Chưa xác định'}</td>
-                        <td>{item.capacity}</td>
-                        <td>
-                          <Badge
-                            label={activityStatusLabels[item.status] ?? item.status}
-                            tone={
-                              item.status === 'CANCELLED'
-                                ? 'error'
-                                : item.status === 'COMPLETED'
-                                  ? 'success'
-                                  : item.status === 'IN_PROGRESS'
-                                    ? 'info'
-                                    : 'neutral'
-                            }
-                          />
-                        </td>
-                        <td>
-                          <div className={styles.rowActions}>
-                            <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>
-                            {item.cruiseId && (
-                              <ButtonLink
-                                tone="secondary"
-                                size="compact"
-                                to={`/admin/cruises/${encodeURIComponent(item.cruiseId)}?work=program&programKind=activities`}
-                              >
-                                Chương trình
-                              </ButtonLink>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </DataTable>
+                <ActivitySchedule items={items} cruises={cruiseMap} />
               )}
-            </Panel>
+            </section>
           </>
         )}
       </section>
@@ -309,10 +249,8 @@ function ManagedActivityList() {
       {pickerOpen && (
         <Modal
           title="Chọn chuyến khởi hành để xếp lịch hoạt động"
-          description="Chọn chuyến cần cấu hình để mở thẳng mục Hoạt động trên tàu trong Chương trình của chuyến."
           protectChanges={false}
           onClose={() => setPickerOpen(false)}
-          footer={<Button tone="secondary" onClick={() => setPickerOpen(false)}>Đóng</Button>}
         >
           <div className={styles.cruisePicker}>
             <Field htmlFor="activity-cruise-picker-search" label="Tìm chuyến khởi hành">
@@ -349,7 +287,7 @@ function ManagedActivityList() {
                         navigate(`/admin/cruises/${encodeURIComponent(item.cruiseId)}?work=program&programKind=activities&openCreate=1`)
                       }}
                     >
-                      Xếp lịch hoạt động →
+                      Xếp lịch hoạt động
                     </Button>
                   </li>
                 ))}

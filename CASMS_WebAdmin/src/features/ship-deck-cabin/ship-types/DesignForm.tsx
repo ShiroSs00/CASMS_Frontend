@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, ButtonLink, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { ShipViewerContext } from './viewer-context'
 import { shipTypesApi, shipError, unknownOutcome, type DesignManifest, type StoredDesign } from './api'
 import { DesignPreviewContent } from './DesignPreview'
@@ -128,7 +128,6 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
 
   return <div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title={id ? 'Cập nhật thiết kế loại tàu' : 'Tạo loại tàu'}
-      breadcrumb={'Cấu hình tàu / Loại tàu / ' + (id ? 'Cập nhật thiết kế' : 'Tạo mới')}
       description={id ? 'Chọn thiết kế thay thế và kiểm tra thông tin trước khi áp dụng.' : 'Chọn thiết kế và kiểm tra thông tin trước khi tạo loại tàu.'}
       actions={<ButtonLink to={returnPath} tone="secondary" autoWidth><span aria-hidden="true">←</span> {id ? 'Về chi tiết loại tàu' : 'Về danh sách loại tàu'}</ButtonLink>} />
     {!canUpload && <Notice title="Chưa có quyền nhập thiết kế" tone="warning">Tài khoản cần quyền tạo loại tàu và đọc mô hình.</Notice>}

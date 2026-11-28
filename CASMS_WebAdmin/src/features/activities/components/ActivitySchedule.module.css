@@ -1,0 +1,5 @@
+.schedule { display:grid; gap:var(--space-5); min-width:0; }
+.zone { margin:0; color:var(--text-secondary); font-size:var(--text-sm); }
+.day { display:grid; gap:var(--space-3); min-width:0; }
+.day h2 { margin:0; font:600 var(--text-lg)/var(--leading-body) var(--font-family-heading); }
+.time { width:10rem; font-variant-numeric:tabular-nums; }

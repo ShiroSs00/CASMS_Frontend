@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, ButtonLink, DataTable, Empty, Field, FormErrorSummary, Loading, Notice, PageHeader } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { shipTypesApi, shipError, importIssues, provisionedShipId, type PendingProvision, type ShipType } from './api'
 import { DesignFacts, PageControls } from './Catalog'
 import { ProfileFacts, ProfileFields } from './ProfileFields'
@@ -101,7 +101,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   const payload = profilePayload(profile)
   const isFormValid = Boolean(name.trim() && name.trim().length <= 100 && Object.keys(validateProfile(profile)).length === 0)
   return <div className={`${styles.stack} ${styles.designPage}`}>
-    <PageHeader title="Thêm tàu" breadcrumb="Quản lý tàu / Thêm tàu"
+    <PageHeader title="Thêm tàu"
       description=""
       actions={<ButtonLink to="/admin/ships" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách tàu</ButtonLink>} />
     {failure ? <Notice title="Chưa thực hiện được thao tác" tone="error">

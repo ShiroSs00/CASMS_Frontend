@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 
 import { Badge, Button, DataTable, Empty, Field, Loading, Notice } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useSessionAccess } from '@/shared/auth'
 import managerStyles from './ManagerWorkspace.module.css'
 import { cruiseListProgress } from '../model/cruise-status-presentation'
@@ -62,7 +62,7 @@ export function CruiseFilters({ query, ships, onChange, onReset, bookingOnly=fal
     {bookingOnly ? <div className={styles.saleFilterState}><span>Trạng thái bán</span><Badge label="Đang nhận đặt chỗ" tone="success"/></div> : <Field htmlFor="cruise-status" label="Trạng thái chuyến" hint="Theo vòng đời chuyến; tiến độ hồ sơ và mở bán được hiển thị riêng."><select id="cruise-status" value={query.status} onChange={(event) => onChange({ status: event.target.value as CruiseStatus | '' })}><option value="">Tất cả trạng thái chuyến</option>{Object.entries(cruiseStatusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></Field>}
     <Field htmlFor="cruise-type" label="Loại chuyến"><select id="cruise-type" value={query.cruiseType} onChange={(event) => onChange({ cruiseType: event.target.value as CruiseType | '' })}><option value="">Tất cả</option>{Object.entries(cruiseTypeLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></Field>
     <Field htmlFor="cruise-ship" label="Tàu"><select id="cruise-ship" value={query.shipId} onChange={(event) => onChange({ shipId: event.target.value })}><option value="">Tất cả</option><option value="UNASSIGNED">Chưa gán tàu</option>{ships.map((ship) => <option value={ship.shipId} key={ship.shipId}>{ship.shipName}</option>)}</select></Field>
-    <div className={styles.filterActions}><Button tone="secondary" disabled={!hasFilters} onClick={onReset}>Xóa bộ lọc</Button></div>
+    {hasFilters && <div className={styles.filterActions}><Button tone="secondary" onClick={onReset}>Xóa bộ lọc</Button></div>}
   </section>
 }
 

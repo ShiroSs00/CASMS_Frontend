@@ -5,7 +5,7 @@ import { useParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { RecordFacts, Badge, Button, ButtonLink, DataTable, Empty, Notice, PageHeader, Panel } from '@/shared/ui'
-import { AdminRoleContext, canRoleOpenAdminPath, staffRoleHome } from '@/shared/ui/admin-v3'
+import { AdminRoleContext, canRoleOpenAdminPath, staffRoleHome } from '@/shared/ui/admin-shell'
 import { servicePackageApi } from '../api/service-package-api'
 import { CatalogFrame, CatalogState } from '../components/CatalogUI'
 import { CatalogActions } from '../components/CatalogActions'
@@ -76,7 +76,7 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
   const back=canRoleOpenAdminPath(roles,config.route,'',access)?config.route:staffRoleHome(roles,access)??'/admin'
   const query = useReadQuery(access.userId + ':' + kind + ':' + id, useCallback(signal => servicePackageApi.get(kind, id, signal), [kind, id]))
   const item = query.data
-  return <Frame>{!embedded && <Link className={styles.backLink} to={back}>← {back === config.route ? config.label : 'Về trang quản lý'}</Link>}{!embedded ? <PageHeader breadcrumb={'DỊCH VỤ TÀU / ' + config.label.toLocaleUpperCase('vi')} title={item?.name ?? 'Chi tiết ' + config.label.toLocaleLowerCase('vi')}  actions={item && <div className={styles.detailToolbar}><div className={styles.recordStatus}><span>Trạng thái</span><Badge label={statusLabels[item.status] ?? item.status} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></div><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>} /> : item && <div className={styles.detailToolbar}><Badge label={statusLabels[item.status] ?? item.status} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>}<CatalogState {...query} />
+  return <Frame>{!embedded && <Link className={styles.backLink} to={back}>← {back === config.route ? config.label : 'Về trang quản lý'}</Link>}{!embedded ? <PageHeader title={item?.name ?? 'Chi tiết ' + config.label.toLocaleLowerCase('vi')}  actions={item && <div className={styles.detailToolbar}><div className={styles.recordStatus}><span>Trạng thái</span><Badge label={statusLabels[item.status] ?? item.status} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></div><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>} /> : item && <div className={styles.detailToolbar}><Badge label={statusLabels[item.status] ?? item.status} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>}<CatalogState {...query} />
     {item && <><Panel title="Thông tin chi tiết"><RecordFacts entries={[
       ['Mã', item.code], ['Loại', formatCatalogType(item.type)],
       ['Giá', item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`],
@@ -105,7 +105,7 @@ export function ServiceRequestDetailPage() {
   const query = useReadQuery('service-request:' + access.userId + ':' + id, useCallback(signal => servicePackageApi.request(id, signal), [id]))
   const request = query.data
   if (access.roles.includes('ONBOARD_STAFF')) return <CatalogFrame>
-    <PageHeader breadcrumb="Trên tàu / Công việc" title={request?.serviceName || 'Yêu cầu dịch vụ được giao'} description={request ? [request.cruiseName, request.shipName].filter(Boolean).join(' · ') : undefined} actions={<ButtonLink tone="secondary" to="/admin/service-requests">Về công việc phục vụ</ButtonLink>} />
+    <PageHeader title={request?.serviceName || 'Yêu cầu dịch vụ được giao'} description={request ? [request.cruiseName, request.shipName].filter(Boolean).join(' · ') : undefined} actions={<ButtonLink tone="secondary" to="/admin/service-requests">Về công việc phục vụ</ButtonLink>} />
     <CatalogState {...query} />
     {query.error && <Button tone="secondary" onClick={query.retry}>Tải lại yêu cầu</Button>}
     {request && <>
@@ -126,7 +126,7 @@ export function ServiceRequestDetailPage() {
       ]} /></Panel>}
     </>}
   </CatalogFrame>
-  return <CatalogFrame><Link className={styles.backLink} to="/admin/service-requests">← Yêu cầu dịch vụ</Link><PageHeader breadcrumb="DỊCH VỤ TÀU / YÊU CẦU" title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
+  return <CatalogFrame><Link className={styles.backLink} to="/admin/service-requests">← Yêu cầu dịch vụ</Link><PageHeader title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
     {request && <><ServiceRequestActions key={request.id} request={request} onChanged={query.retry} /><Panel title="Thông tin yêu cầu"><RecordFacts entries={[
       ['Trạng thái', statusLabels[request.status] ?? request.status], ['Số lượng', request.quantity],
       ['Giá tham chiếu danh mục', request.unitPriceSnapshot != null && request.currencySnapshot ? `${Number(request.unitPriceSnapshot).toLocaleString('vi-VN')} ${request.currencySnapshot}` : 'Chưa ghi nhận'],

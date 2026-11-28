@@ -12,8 +12,8 @@
 .autoWidth { width:auto; min-width:0; }
 .fullWidth { width:100%; }
 .buttonLink { text-decoration:none; }
-.header { margin-block-end:var(--space-5); padding-block-end:var(--space-4); border-block-end:1px solid var(--border-default); }
-.headerBody { display:flex; align-items:flex-start; justify-content:space-between; gap:var(--space-4); min-width:0; }
+.header { margin-block-end:var(--space-5); padding-block-end:var(--space-2); }
+.headerBody { display:flex; align-items:center; justify-content:space-between; gap:var(--space-4); min-width:0; }
 .headerCopy { min-width:0; flex:1; }
 .header h1 { margin:0; color:var(--text-primary); font:600 var(--text-2xl)/var(--leading-tight) var(--font-family-heading); overflow-wrap:anywhere; text-wrap:balance; }
 .header p { max-width:75ch; margin:var(--space-2) 0 0; color:var(--text-secondary); font-size:var(--text-sm); line-height:var(--leading-body); }
@@ -71,10 +71,11 @@
 .table td small { display:block; margin-block-start:var(--space-1); color:var(--text-secondary); font-size:var(--text-xs); }
 .table td > a:not([class]) { display:inline-flex; align-items:center; min-height:var(--control-height-default); }
 .table td :is(.button,.buttonLink) { min-width:max-content; }
-.empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--space-3); min-height:160px; padding:var(--space-6) var(--space-4); text-align:center; color:var(--text-secondary); font-size:var(--text-sm); }
+.table td[data-numeric],.table th[data-numeric] { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--space-3); min-height:var(--control-height-large); padding:var(--space-5) var(--space-4); text-align:center; color:var(--text-secondary); font-size:var(--text-sm); }
 .empty > strong { color:var(--text-primary); font-size:var(--text-base); }
 .empty > p { max-width:65ch; margin:0; }
-.loadingState { min-height:160px; }
+.loadingState { min-height:var(--control-height-large); flex-direction:row; justify-content:flex-start; padding:var(--space-4) 0; }
 .spinner,.btnSpinner { display:inline-block; flex:none; width:24px; height:24px; border:2px solid var(--border-default); border-top-color:var(--brand-teal); border-radius:var(--radius-pill); animation:spin .8s linear infinite; }
 .btnSpinner { width:14px; height:14px; border-color:currentColor; border-right-color:transparent; }
 .errorSummary { padding:var(--space-4); border:1px solid var(--danger); border-radius:var(--radius-control); background:color-mix(in srgb,var(--danger) 5%,var(--surface-default)); color:var(--danger); font-size:var(--text-sm); }

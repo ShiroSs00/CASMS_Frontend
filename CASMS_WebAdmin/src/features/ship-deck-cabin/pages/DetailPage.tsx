@@ -5,10 +5,10 @@ import { entityPermission, operationPermission } from '../model/permissions'
 import { useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { Button, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useApiQuery, useEntity, useMutation } from '../hooks/useAdminData'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
-import { entityName, kindLabels, sectionLabels } from '../model/types'
+import { entityName, kindLabels } from '../model/types'
 import type { Entity, EntityKind } from '../model/types'
 import { DataState, NotFound } from '../components/Common'
 import { ShipInfo, DeckInfo, CabinInfo } from '../components/EntityDetails'
@@ -35,7 +35,7 @@ function DetailPage({ kind }: { kind: EntityKind }) {
   const open = (next: Operation) => { if (!access.canDo(operationPermission(kind, next))) return; mutation.clear(); setOperation(next) }
   const hostId = 'shipId' in item ? item.shipId : ''
   return <>
-    <PageHeader breadcrumb={`Vận hành / Tàu & đội tàu / ${sectionLabels[kind]} / Chi tiết`} title={entityName(item)}
+    <PageHeader title={entityName(item)}
       actions={<>
         {access.canDo(entityPermission(kind, 'UPDATE')) && <Link className={styles.link} to={`/admin/${kind}/${id}/edit`}>Chỉnh sửa</Link>}
         {'status' in item && (access.canDo(operationPermission(kind, 'status')) ? <Button disabled={!access.canDo(operationPermission(kind, 'status'))} onClick={() => open('status')}>Đổi trạng thái</Button> : null)}
@@ -48,7 +48,7 @@ function DetailPage({ kind }: { kind: EntityKind }) {
         </>}
         <Button tone="secondary" onClick={() => navigate(`/admin/${kind}${hostId ? `?ship=${hostId}` : ''}`)}>Về danh sách</Button>
       </>} />
-    {(location.state as { saved?: boolean } | null)?.saved && <Panel title="Kết quả lưu"><Notice title="Đã lưu thành công" tone="success">Thông tin đã được cập nhật trong hệ thống.</Notice></Panel>}
+    {(location.state as { saved?: boolean } | null)?.saved && <Notice title="Đã lưu thay đổi" tone="success">Thông tin đã được cập nhật trong hệ thống.</Notice>}
     {'code' in item ? <ShipInfo ship={item} /> : 'deckId' in item ? <CabinInfo cabin={item} /> : <DeckInfo deck={item} />}
     {kind==='ships'&&<CruisePackageCabinMapping shipId={id}/>}
     {access.canDo(entityPermission(kind, 'DELETE')) && <Panel title={`Xóa ${kindLabels[kind]} chưa sử dụng`}>

@@ -1,10 +1,10 @@
-import { Fragment, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { domainStatus } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { mainflowApi, type PlanView } from '../api/mainflow-api'
 import { saleTermsApi, type SaleTermsSetup } from '../api/sale-terms'
 import { CruiseShipTag, ShipHullIcon } from '../components/CruiseShipTag'
@@ -44,64 +44,6 @@ function statusTone(status: PlanView['planStatus']): 'neutral' | 'success' | 'wa
   if (status === 'REJECTED') return 'error'
   if (status === 'SUBMITTED' || status === 'REVISION_REQUESTED') return 'warning'
   return 'neutral'
-}
-
-function QueueStepIcon({ kind }: { kind: 'groups' | 'tour' | 'fees' | 'clock' | 'check' | 'return' | 'refresh' }) {
-  if (kind === 'groups') {
-    return (
-      <svg className={styles.queueIcon} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <rect x="3" y="3.5" width="6" height="6" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
-        <rect x="11" y="3.5" width="6" height="6" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
-        <rect x="3" y="11.5" width="6" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
-        <path d="M11 14h6M14 11.5v5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (kind === 'tour') {
-    return (
-      <svg className={styles.queueIcon} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path d="M4 3.5h9l3 3v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-        <path d="M6.5 9.5h7M6.5 12.5h4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (kind === 'fees') {
-    return (
-      <svg className={styles.queueIcon} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <rect x="2.5" y="5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="1.6" />
-        <circle cx="10" cy="10" r="2.2" stroke="currentColor" strokeWidth="1.6" />
-      </svg>
-    )
-  }
-  if (kind === 'clock') {
-    return (
-      <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M8 5v3.25l2.25 1.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (kind === 'check') {
-    return (
-      <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M5.5 8.25l1.75 1.75 3.5-3.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (kind === 'return') {
-    return (
-      <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M6.5 5.5L4 8l2.5 2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M4.5 8h5a2.5 2.5 0 0 1 0 5H7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  return (
-    <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.88M13.5 3v3.5H10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
 }
 
 export function CruisePlanQueuePage() {
@@ -279,19 +221,6 @@ export function CruisePlanQueuePage() {
     setPage(1)
   }
 
-  function handleModeTabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    let nextIndex = -1
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % queueTabs.length
-    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + queueTabs.length) % queueTabs.length
-    else if (event.key === 'Home') nextIndex = 0
-    else if (event.key === 'End') nextIndex = queueTabs.length - 1
-    if (nextIndex < 0) return
-    event.preventDefault()
-    selectMode(queueTabs[nextIndex].id)
-    const list = event.currentTarget.closest('[role="tablist"]')
-    list?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus()
-  }
-
   const renderPlanRow = (plan: PlanView) => {
     const blockerCount = planQueueConditions(plan).length
     const revNumber = plan.submittedRevision ?? plan.revision
@@ -339,7 +268,7 @@ export function CruisePlanQueuePage() {
         </td>
         <td className={styles.queueActionCell}>
           <ButtonLink
-            tone={filter === 'pending' ? 'primary' : 'secondary'}
+            tone="text"
             size="compact"
             autoWidth
             to={`/admin/cruises/${encodeURIComponent(plan.cruiseId)}?work=review&step=review&section=overview`}
@@ -362,13 +291,10 @@ export function CruisePlanQueuePage() {
     <CruiseFrame>
       <div className={styles.content}>
         <PageHeader
-          breadcrumb="Vận hành"
           title="Xét duyệt và kiểm soát chuyến"
-          description="Tiếp nhận kế hoạch, xác nhận của các bộ phận và yêu cầu thuế, phí cảng. Quyết định kế hoạch không tự mở bán hoặc cho phép xuất bến."
           actions={
             allowed ? (
               <Button tone="secondary" size="compact" onClick={refreshAll}>
-                <QueueStepIcon kind="refresh" />
                 <span>Làm mới dữ liệu</span>
               </Button>
             ) : undefined
@@ -381,39 +307,13 @@ export function CruisePlanQueuePage() {
           <>
             {saved && <Notice tone="success" title={`Đã lưu thuế và phí cảng cho ${saved}`}>{null}</Notice>}
 
-            {/* THANH TAB CHUYỂN NHÓM CÔNG VIỆC GỌN GÀNG (CHUẨN OCEVIE) */}
-            <div className={styles.opsQueueTabBar} role="tablist" aria-label="Nhóm công việc xét duyệt hồ sơ">
-              {queueTabs.map((tab, index) => {
-                const active = activeMode === tab.id
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    id={`ops-queue-tab-${tab.id}`}
-                    aria-controls={`ops-queue-panel-${tab.id}`}
-                    className={styles.opsQueueTabBtn}
-                    aria-selected={active}
-                    tabIndex={active ? 0 : -1}
-                    onClick={() => selectMode(tab.id)}
-                    onKeyDown={event => handleModeTabKeys(event, index)}
-                  >
-                    <QueueStepIcon kind={tab.icon} />
-                    <span>{tab.label}</span>
-                    {tab.badge && <span
-                      className={`${styles.opsQueueTabBadge} ${tab.pending ? styles.opsQueueTabBadgePending : ''}`}
-                    >
-                      {tab.badge}
-                    </span>}
-                  </button>
-                )
-              })}
-            </div>
+            <Tabs id="ops-queue" label="Nhóm công việc xét duyệt" value={activeMode} onChange={selectMode}
+              items={queueTabs.map(tab => ({ key: tab.id, label: <>{tab.label}{tab.badge && <span className={styles.queueCount}> ({tab.badge})</span>}</> }))} />
 
             <div role="tabpanel" id={`ops-queue-panel-${activeMode}`} aria-labelledby={`ops-queue-tab-${activeMode}`}>
 
-            {/* HÀNG ĐỢI 1: NHÓM HỒ SƠ BỘ PHẬN */}
-            {activeMode === 'operating-budgets' && canConfirmGroups && <Panel><OperatingBudgetQueue /></Panel>}
+
+            {activeMode === 'operating-budgets' && canConfirmGroups && <OperatingBudgetQueue />}
             {activeMode === 'section-groups' && canConfirmGroups && (
               <SubmittedPreparationGroups
                 externalGroups={groupsQuery.data}
@@ -423,12 +323,9 @@ export function CruisePlanQueuePage() {
               />
             )}
 
-            {/* HÀNG ĐỢI 2: HỒ SƠ TOÀN TOUR */}
+
             {activeMode === 'tour-dossiers' && (
-              <Panel
-                title={`Danh sách ${filterLabels[filter].toLocaleLowerCase('vi-VN')}`}
-                subtitle=""
-              >
+              <section className={styles.queueWorkspace} aria-label="Hồ sơ kế hoạch">
                 {/* Status Filter Segmented Controls & Ship Grouping Toggle (no nested tablist) */}
                 <div className={styles.queueStatusBar}>
                   <div className={styles.queueTabs} role="group" aria-label="Lọc theo tiến độ xét duyệt">
@@ -443,9 +340,6 @@ export function CruisePlanQueuePage() {
                           aria-pressed={active}
                           onClick={() => selectFilter(key)}
                         >
-                          <QueueStepIcon
-                            kind={key === 'pending' ? 'clock' : key === 'reviewed' ? 'check' : 'return'}
-                          />
                           <span>{filterLabels[key]}</span>
                           {!query.loading && !query.error && query.data !== null && <span className={styles.queueTabCount}>{count}</span>}
                         </button>
@@ -711,7 +605,7 @@ export function CruisePlanQueuePage() {
                     </div>
                   </>
                 )}
-              </Panel>
+              </section>
             )}
 
             {/* HÀNG ĐỢI 3: YÊU CẦU CẤU HÌNH THUẾ VÀ PHÍ CẢNG */}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSessionAccess } from '@/shared/auth'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { ButtonLink, PageHeader } from '@/shared/ui'
 import { ApiError } from '@/shared/api/client'
 import { supplierApi } from '../api/supplier-api'
@@ -53,7 +53,7 @@ export function SupplierListPage() {
   return (
     <AdminShell>
       <div className={styles.content}>
-        <PageHeader breadcrumb="ĐỐI TÁC / NHÀ CUNG CẤP" title="Nhà cung cấp"  actions={access.canDo('SUPPLIER_CREATE') && <ButtonLink to="/admin/suppliers/new">Thêm nhà cung cấp</ButtonLink>} />
+        <PageHeader title="Nhà cung cấp"  actions={access.canDo('SUPPLIER_CREATE') && <ButtonLink to="/admin/suppliers/new">Thêm nhà cung cấp</ButtonLink>} />
 
         <SupplierListView
           rows={rows}
