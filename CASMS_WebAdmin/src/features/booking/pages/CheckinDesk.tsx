@@ -109,14 +109,14 @@ function PassengerCheckinContent({ passengerId, fullName, bookingStatus, initial
     ]} /> : canStart ? <p>Chưa bắt đầu làm thủ tục.</p> : null}
     {result?.checkinStatus === 'BoardingReady' && <p className={styles.helper}>Hành khách đã đủ điều kiện lên tàu theo lần kiểm tra này. Đây chưa phải xác nhận hành khách đã lên tàu.</p>}
     {result?.boardingBlockReason&&<Notice title="Điều kiện còn thiếu" tone="warning">{result.boardingBlockReason}</Notice>}
-    {error&&<Notice title="Chưa thực hiện được" tone="error">{error}</Notice>}
+    {error&&!action&&<Notice title="Chưa đọc được hồ sơ thủ tục" tone="error">{error}</Notice>}
     {uncertain&&<Notice title="Cần đối chiếu hồ sơ Check-in" tone="warning">Đọc lại trạng thái hành khách trước khi tiếp tục; chưa gửi lại thao tác.</Notice>}
     <div className={styles.formActions}>
     {canRead&&access.canDo('CHECKIN_CREATE')&&canStart&&<Button disabled={busy||reading||uncertain||bookingStatus!=='Confirmed'} onClick={openContact}>Bắt đầu làm thủ tục</Button>}
     {canRead&&access.canDo('CHECKIN_CREATE')&&result?.checkinStatus==='InProgress'&&<Button tone="secondary" disabled={busy||reading||uncertain||bookingStatus!=='Confirmed'} onClick={openContact}>{!result.emergencyContactName || !result.emergencyContactPhone ? 'Bổ sung liên hệ khẩn cấp' : 'Chỉnh sửa liên hệ khẩn cấp'}</Button>}
     {canRead&&access.canDo('CHECKIN_UPDATE')&&result?.checkinStatus==='InProgress'&&<Button disabled={busy||reading||uncertain||bookingStatus!=='Confirmed'} onClick={()=>{setError('');setAction('complete')}}>Kiểm tra điều kiện lên tàu</Button>}
     </div>
-    {action&&<Modal quiet title={action==='start'?(canStart?'Bắt đầu làm thủ tục':'Liên hệ khẩn cấp'):'Kiểm tra điều kiện lên tàu'} description={fullName} busy={busy}
+    {action&&<Modal quiet title={action==='start'?(canStart?'Bắt đầu làm thủ tục':'Liên hệ khẩn cấp'):'Kiểm tra điều kiện lên tàu'} description={fullName} busy={busy} protectChanges={action==='start'&&Boolean(emergencyName||emergencyPhone)}
       onClose={()=>{if(!busy)setAction(null)}}
       footer={<><Button tone="secondary" autoWidth disabled={busy} data-overlay-dismiss onClick={()=>setAction(null)}>Quay lại</Button><Button autoWidth disabled={uncertain||(action==='start'&&(!emergencyName.trim()||!emergencyPhone.trim()))} busy={busy} onClick={()=>void submit()}>{action === 'start' ? canStart ? 'Bắt đầu làm thủ tục' : 'Lưu liên hệ khẩn cấp' : 'Kiểm tra và ghi nhận'}</Button></>}>
       <p>{action === 'start' ? 'Ghi nhận người liên hệ khẩn cấp cho hành khách này.' : 'Hệ thống kiểm tra hợp đồng, khoản phải thu trước khởi hành và liên hệ khẩn cấp. Chỉ ghi nhận đủ điều kiện lên tàu khi các kiểm tra đạt.'}</p>

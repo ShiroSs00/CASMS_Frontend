@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import controls from './Controls.module.css'
 import styles from './Overlay.module.css'
@@ -96,13 +97,13 @@ export function Modal({ title, description, onClose, busy = false, wide = false,
     onCancel={event => { event.preventDefault(); event.stopPropagation(); if (confirmDiscard) continueEditing(); else requestClose() }}>
     <div className={`${styles.frame} ${confirmDiscard ? styles.confirming : ''}`}>
       <header className={styles.header}><div><h2 id={titleId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</div>
-        <button ref={closeControl} type="button" aria-label="Đóng hộp thoại" disabled={busy} className={styles.close} onClick={requestClose}>{quiet ? 'Đóng' : '×'}</button>
+        <button ref={closeControl} type="button" aria-label="Đóng hộp thoại" disabled={busy} className={styles.close} onClick={requestClose}>{quiet ? 'Đóng' : <Icon name="x"/>}</button>
       </header>
       <div className={styles.body} inert={confirmDiscard}>{children}</div>
       {footer && <footer className={styles.footer} inert={confirmDiscard}>{footer}</footer>}
       {confirmDiscard && <section className={styles.discard} aria-label="Thay đổi chưa lưu">
         <div className={styles.discardHeading}>
-          <span className={styles.discardIcon} aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 4h.01"/></svg></span>
+          <span className={styles.discardIcon} aria-hidden="true"><Icon name="triangleAlert" /></span>
           <p id={discardId}>Bỏ thay đổi chưa lưu?</p>
         </div>
         <div className={styles.discardActions}>

@@ -42,6 +42,7 @@ export function IssueFormPage() {
   const [loading, setLoading] = useState(isEdit)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [fieldErrors,setFieldErrors]=useState<Record<string,string>>({})
   const lock = useRef(false)
   const ships = useReadQuery('issue-ships', issueLocationApi.ships)
   const cruises = useReadQuery('issue-cruises', issueLocationApi.cruises)
@@ -102,11 +103,12 @@ export function IssueFormPage() {
     if (lock.current || isBlockedEdit || !allowed) return
 
     const locationError = !isEdit ? validateIssueLocation(form.shipId, form.cruiseId, form.cabinId, contextReady ? { ships: ships.data ?? [], cruises: cruises.data ?? [], cabins: cabins.data ?? [] } : null) : ''
-    if (locationError) { setError(locationError); return }
-    if (!form.description.trim()) {
-      setError('Vui lòng nhập mô tả sự cố.')
-      return
-    }
+    const fields:Record<string,string>={}
+    const locationField=!form.shipId?'ship-id':form.cabinId?'cabin-id':form.cruiseId?'cruise-id':'ship-id'
+    if(locationError)fields[locationField]=locationError
+    if(!form.description.trim())fields['issue-description']='Nhập mô tả sự cố.'
+    setFieldErrors(fields)
+    if(Object.keys(fields).length){document.getElementById(Object.keys(fields)[0])?.focus();return}
 
     lock.current = true
     setBusy(true)
@@ -174,57 +176,78 @@ export function IssueFormPage() {
       )}
 
       {!loading && (!isEdit || !isBlockedEdit) && (
-        <EditorLayout ><form noValidate onSubmit={handleSubmit}>
-          <Panel title="Thông tin cơ bản">
-            {isEdit && existingIssue && (
-              <div className={styles.readonlySummary}>
-                <span>Mã sự cố: <strong>{existingIssue.code}</strong> (chỉ đọc)</span>
-                <span>Trạng thái: <Badge label={issueStatusLabels[existingIssue.status]} tone="warning" /></span>
-                <span>Người báo cáo: <strong>{existingIssue.reportedBy.name}</strong></span>
+        <EditorLayout><form noValidate onSubmit={handleSubmit}>
+          <Panel>
+            {isEdit && existingIssue ? (
+              <>
+                <div className={styles.readonlySummary}>
+                  <span>Mã sự cố: <strong>{existingIssue.code}</strong></span>
+                  <span>Loại sự cố: <strong>{issueTypeLabels[existingIssue.type]}</strong></span>
+                  <span>Trạng thái: <Badge label={issueStatusLabels[existingIssue.status]} tone="warning" /></span>
+                  <span>Người báo cáo: <strong>{existingIssue.reportedBy.name}</strong></span>
+                  <span>Tàu: <strong>{existingIssue.ship.name || 'Chưa tải được tên tàu'}</strong></span>
+                  {existingIssue.cruise?.name && <span>Chuyến: <strong>{existingIssue.cruise.name}</strong></span>}
+                  {existingIssue.cabin && <span>Cabin: <strong>{existingIssue.cabin}</strong></span>}
+                </div>
+                <div className={styles.formGrid}>
+                  <Field htmlFor="issue-severity" label="Mức độ nghiêm trọng *">
+                    <select
+                      id="issue-severity"
+                      disabled={busy}
+                      value={form.severity}
+                      onChange={(e) => setForm((curr) => ({ ...curr, severity: e.target.value as IssueSeverity }))}
+                    >
+                      {ISSUE_SEVERITIES.map((sev) => (
+                        <option key={sev} value={sev}>{issueSeverityLabels[sev]}</option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+              </>
+            ) : (
+              <div className={styles.formGrid}>
+                <Field htmlFor="issue-type" label="Loại sự cố *">
+                  <select
+                    id="issue-type"
+                    disabled={busy}
+                    value={form.issueType}
+                    onChange={(e) => setForm((curr) => ({ ...curr, issueType: e.target.value as IssueType }))}
+                  >
+                    {ISSUE_TYPES.map((type) => (
+                      <option key={type} value={type}>{issueTypeLabels[type]}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field htmlFor="issue-severity" label="Mức độ nghiêm trọng *">
+                  <select
+                    id="issue-severity"
+                    disabled={busy}
+                    value={form.severity}
+                    onChange={(e) => setForm((curr) => ({ ...curr, severity: e.target.value as IssueSeverity }))}
+                  >
+                    {ISSUE_SEVERITIES.map((sev) => (
+                      <option key={sev} value={sev}>{issueSeverityLabels[sev]}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field htmlFor="ship-id" label="Tàu *" error={fieldErrors['ship-id']}>
+                  <select id="ship-id" required disabled={busy || ships.loading || Boolean(ships.error)} value={form.shipId} onChange={event => setForm(current => ({ ...current, shipId: event.target.value, cruiseId: '', cabinId: '' }))}><option value="">Chọn tàu</option>{ships.data?.map(ship => <option key={ship.shipId} value={ship.shipId}>{ship.shipName} · {ship.shipCode}</option>)}</select>
+                </Field>
+
+                <Field htmlFor="cruise-id" label="Chuyến liên quan" error={fieldErrors['cruise-id']}>
+                  <select id="cruise-id" disabled={busy || !form.shipId || cruises.loading || Boolean(cruises.error)} value={form.cruiseId} onChange={event => setForm(current => ({ ...current, cruiseId: event.target.value }))}><option value="">Không gắn chuyến</option>{cruises.data?.filter(cruise => cruise.shipId === form.shipId).map(cruise => <option key={cruise.cruiseId} value={cruise.cruiseId}>{cruise.cruiseName} · {cruise.cruiseCode}</option>)}</select>
+                </Field>
+
+                <Field htmlFor="cabin-id" label="Cabin liên quan" error={fieldErrors['cabin-id']}>
+                  <select id="cabin-id" disabled={busy || !form.shipId || cabins.loading || Boolean(cabins.error)} value={form.cabinId} onChange={event => setForm(current => ({ ...current, cabinId: event.target.value }))}><option value="">Không gắn cabin</option>{cabins.data?.filter(cabin => cabin.shipId === form.shipId).map(cabin => <option key={cabin.cabinId} value={cabin.cabinId}>Cabin {cabin.cabinNumber}</option>)}</select>
+                </Field>
               </div>
             )}
 
-            <div className={styles.formGrid}>
-              <Field htmlFor="issue-type" label="Loại sự cố *">
-                <select
-                  id="issue-type"
-                  disabled={isEdit || busy}
-                  value={form.issueType}
-                  onChange={(e) => setForm((curr) => ({ ...curr, issueType: e.target.value as IssueType }))}
-                >
-                  {ISSUE_TYPES.map((type) => (
-                    <option key={type} value={type}>{issueTypeLabels[type]}</option>
-                  ))}
-                </select>
-              </Field>
-
-              <Field htmlFor="issue-severity" label="Mức độ nghiêm trọng *">
-                <select
-                  id="issue-severity"
-                  value={form.severity}
-                  onChange={(e) => setForm((curr) => ({ ...curr, severity: e.target.value as IssueSeverity }))}
-                >
-                  {ISSUE_SEVERITIES.map((sev) => (
-                    <option key={sev} value={sev}>{issueSeverityLabels[sev]}</option>
-                  ))}
-                </select>
-              </Field>
-
-              <Field htmlFor="ship-id" label="Tàu *">
-                {isEdit ? <p>{existingIssue?.ship.name || 'Chưa tải được tên tàu'} (không đổi)</p> : <select id="ship-id" required disabled={busy || ships.loading || Boolean(ships.error)} value={form.shipId} onChange={event => setForm(current => ({ ...current, shipId: event.target.value, cruiseId: '', cabinId: '' }))}><option value="">Chọn tàu</option>{ships.data?.map(ship => <option key={ship.shipId} value={ship.shipId}>{ship.shipName} · {ship.shipCode}</option>)}</select>}
-              </Field>
-
-              <Field htmlFor="cruise-id" label="Chuyến liên quan (không bắt buộc)">
-                {isEdit ? <p>{existingIssue?.cruise?.name || 'Không gắn chuyến'} (không đổi)</p> : <select id="cruise-id" disabled={busy || !form.shipId || cruises.loading || Boolean(cruises.error)} value={form.cruiseId} onChange={event => setForm(current => ({ ...current, cruiseId: event.target.value }))}><option value="">Không gắn chuyến</option>{cruises.data?.filter(cruise => cruise.shipId === form.shipId).map(cruise => <option key={cruise.cruiseId} value={cruise.cruiseId}>{cruise.cruiseName} · {cruise.cruiseCode}</option>)}</select>}
-              </Field>
-
-              <Field htmlFor="cabin-id" label="Cabin liên quan (không bắt buộc)">
-                {isEdit ? <p>{existingIssue?.cabin ? `Cabin ${existingIssue.cabin}` : 'Không gắn cabin'} (không đổi)</p> : <select id="cabin-id" disabled={busy || !form.shipId || cabins.loading || Boolean(cabins.error)} value={form.cabinId} onChange={event => setForm(current => ({ ...current, cabinId: event.target.value }))}><option value="">Không gắn cabin</option>{cabins.data?.filter(cabin => cabin.shipId === form.shipId).map(cabin => <option key={cabin.cabinId} value={cabin.cabinId}>Cabin {cabin.cabinNumber}</option>)}</select>}
-              </Field>
-            </div>
-
             <div style={{ marginTop: '1rem' }}>
-              <Field htmlFor="issue-description" label="Mô tả sự cố *">
+              <Field htmlFor="issue-description" label="Mô tả sự cố *" error={fieldErrors['issue-description']}>
                 <textarea
                   id="issue-description"
                   required

@@ -23,6 +23,8 @@ export function BookingSaleCatalogue({ inDrawer = false }: { inDrawer?: boolean 
   const [availability, setAvailability] = useState('all')
   const [search, setSearch] = useState('')
   const [departure, setDeparture] = useState('')
+  const hasFilters=Boolean(search||departure||availability!=='all')
+  const resetFilters=()=>{setSearch('');setDeparture('');setAvailability('all')}
   const cruises = result.data?.filter(cruise => (availability === 'all' || cruise.sellable === (availability === 'available'))
     && (!search.trim() || [cruise.cruiseName, cruise.cruiseCode, cruise.shipName].some(value => value?.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi'))))
     && (!departure || new Date(cruise.departureDatetime).toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }) === departure))
@@ -44,7 +46,7 @@ export function BookingSaleCatalogue({ inDrawer = false }: { inDrawer?: boolean 
           </select>
         </Field>
         <Button tone="secondary" autoWidth onClick={result.retry}>Tải lại chuyến</Button>
-        {(search || departure || availability !== 'all') && <Button tone="text" autoWidth onClick={() => { setSearch(''); setDeparture(''); setAvailability('all') }}>Xóa bộ lọc</Button>}
+        {(search || departure || availability !== 'all') && <Button tone="text" autoWidth onClick={resetFilters}>Xóa bộ lọc</Button>}
       </div>
       </div>
       <div className={styles.registerResults}>
@@ -68,9 +70,9 @@ export function BookingSaleCatalogue({ inDrawer = false }: { inDrawer?: boolean 
               to={'/admin/bookings/new?cruiseId=' + encodeURIComponent(cruise.cruiseId)}>Tạo đặt chỗ</ButtonLink>}
           </div>
         </li>)}
-      </ul> : <Empty className={styles.registerEmpty} title={availability === 'all' ? 'Chưa có chuyến mở bán trong phạm vi xem' : 'Không có chuyến phù hợp bộ lọc'}>
-        {availability === 'all' ? 'Tải lại danh sách khi cần kiểm tra tình trạng nhận đặt chỗ.' :
-          <Button tone="secondary" onClick={() => setAvailability('all')}>Xóa bộ lọc</Button>}
+      </ul> : <Empty className={styles.registerEmpty} title={!hasFilters ? 'Chưa có chuyến mở bán trong phạm vi xem' : 'Không có chuyến phù hợp bộ lọc'}>
+        {!hasFilters ? 'Tải lại danh sách khi cần kiểm tra tình trạng nhận đặt chỗ.' :
+          <Button tone="secondary" onClick={resetFilters}>Xóa bộ lọc</Button>}
       </Empty>)}
       </div>
     </section>

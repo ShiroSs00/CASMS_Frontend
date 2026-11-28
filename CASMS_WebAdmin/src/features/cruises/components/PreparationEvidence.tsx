@@ -3,7 +3,7 @@ import { ApiError, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { useSessionAccess } from '@/shared/auth'
 import { businessCopy } from '@/shared/i18n/business-copy'
-import { Badge, Button, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, Field, Icon, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import {
   preparationApi,
   preparationActionAllowed,
@@ -73,20 +73,7 @@ const checks: Record<string, string> = {
 }
 
 function CheckStateSvg({ pass }: { pass: boolean }) {
-  if (pass) {
-    return (
-      <svg className={styles.prepCheckSvgPass} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M5.25 8.25l1.8 1.8 3.7-3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  return (
-    <svg className={styles.prepCheckSvgWarn} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M8 5v3.5M8 11h.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  )
+  return <Icon name={pass ? 'circleCheck' : 'circleAlert'} size={16} className={pass ? styles.prepCheckSvgPass : styles.prepCheckSvgWarn} />
 }
 
 export function PreparationEvidence({

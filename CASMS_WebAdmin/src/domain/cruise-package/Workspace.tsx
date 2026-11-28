@@ -1,10 +1,12 @@
 import { SourceDefinitionEditor } from './SourceDefinitionEditor'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Ref, type ReactNode } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime, SHIP_TIME_ZONE } from '@/shared/lib/journey-time'
 import {
+  Icon,
+  FormSection,
   Badge,
   Button,
   DataTable,
@@ -45,57 +47,9 @@ function suggestCodeFromName(input: string): string {
     .slice(0, 32)
 }
 
-function StepIcon({ kind }: { kind: 'info' | 'cabin' | 'benefit' | 'plus' | 'check' | 'trash' | 'spark' }) {
-  if (kind === 'info') {
-    return (
-      <svg className={styles.iconSvg} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <rect x="3" y="3" width="14" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-        <path d="M6.5 7.5h7M6.5 10.5h7M6.5 13.5h4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (kind === 'cabin') {
-    return (
-      <svg className={styles.iconSvg} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path d="M3 14.5V6.5A1.5 1.5 0 0 1 4.5 5h11A1.5 1.5 0 0 1 17 6.5v8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        <path d="M2 14.5h16M5.5 11.5v-2a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (kind === 'benefit') {
-    return (
-      <svg className={styles.iconSvg} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path d="M10 2.75l2.12 4.3 4.74.69-3.43 3.34.81 4.72L10 13.57l-4.24 2.23.81-4.72L3.14 7.74l4.74-.69L10 2.75Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (kind === 'plus') {
-    return (
-      <svg className={styles.iconSvgSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (kind === 'check') {
-    return (
-      <svg className={styles.iconSvgSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M3.5 8.25l3 3 6-6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (kind === 'trash') {
-    return (
-      <svg className={styles.iconSvgSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M3.5 4.5h9M6 4.5V3.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75V4.5m-5.25 0v8a1 1 0 0 0 1 1h4.5a1 1 0 0 0 1-1v-8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  return (
-    <svg className={styles.iconSvgSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M8 5.5v3l2 1.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  )
+function StepIcon({ kind }: { kind:'info'|'cabin'|'benefit'|'plus'|'check'|'trash'|'spark' }) {
+  const names={info:'info',cabin:'bedDouble',benefit:'gift',plus:'plus',check:'check',trash:'trash',spark:'clock'} as const
+  return <Icon name={names[kind]} />
 }
 
 export function QueryState({ loading, error }: { loading: boolean; error: Error | null }) {
@@ -283,9 +237,6 @@ function BenefitEditor({
           <StepIcon kind="plus" />
           <span>Thêm quyền lợi đi kèm</span>
         </Button>
-        <span className={styles.helper}>
-          Thêm hoạt động trên tàu, tour tham quan bờ hoặc dịch vụ ăn uống / tiện ích vào gói.
-        </span>
       </div>
     )
   }
@@ -294,10 +245,7 @@ function BenefitEditor({
     <div className={styles.benefitBuilderBox}>
       <div className={styles.benefitBuilderHeader}>
         <div>
-          <h4>Thiết lập quyền lợi đi kèm mới</h4>
-          <p className={styles.helper}>
-            Chọn dịch vụ hoặc hoạt động từ danh mục chuẩn, sau đó xác định mức bao gồm trong gói.
-          </p>
+          <h4>Thêm quyền lợi đi kèm</h4>
         </div>
         {pending && <Badge label="Đang nhập quyền lợi" tone="warning" />}
       </div>
@@ -306,7 +254,7 @@ function BenefitEditor({
         <legend className={styles.srOnly}>Cấu hình quyền lợi mới</legend>
 
         <div className={styles.fieldGrid}>
-          <Field htmlFor="fare-benefit-type" label="1. Nhóm quyền lợi *">
+          <Field htmlFor="fare-benefit-type" label="Nhóm quyền lợi *">
             <select
               id="fare-benefit-type"
               value={type}
@@ -345,14 +293,14 @@ function BenefitEditor({
             allowCreate
             onSourcePending={setSourcePending}
             onSourceOpen={setSourceOpen}
-            label="2. Nội dung từ danh mục *"
+            label="Nội dung từ danh mục *"
           />
         </div>
 
         {resourceId && !sourceOpen && (
           <>
             <div className={styles.fieldGrid}>
-              <Field htmlFor="fare-inclusion" label="3. Chính sách áp dụng trong gói *">
+              <Field htmlFor="fare-inclusion" label="Chính sách áp dụng *">
                 <select
                   id="fare-inclusion"
                   value={inclusion}
@@ -454,7 +402,6 @@ function BenefitEditor({
               <Field
                 htmlFor="fare-benefit-eligibility"
                 label="4. Điều kiện sử dụng hiển thị cho khách *"
-                hint="Hiển thị trong chi tiết gói để hành khách nắm rõ quy định sử dụng."
               >
                 <textarea
                   rows={2}
@@ -770,14 +717,6 @@ function ShipCabinSelection({
         </p>
       )}
 
-      {!ship && !ships.loading && Boolean(ships.data?.length) && (
-        <div className={styles.emptyBenefitNotice}>
-          <p>
-            <strong>Chưa chọn tàu áp dụng.</strong> Hãy chọn một chiếc tàu ở trên để hệ thống hiển thị các hạng phòng và danh sách cabin thực tế đang có trên tàu đó.
-          </p>
-        </div>
-      )}
-
       {ship && cabins.loading && <Loading label="Đang tải danh mục hạng phòng và cabin thực tế trên tàu…" />}
       {ship && cabins.error && (
         <Notice title="Chưa tải được hạng phòng trên tàu" tone="error">
@@ -801,10 +740,9 @@ function ShipCabinSelection({
               <legend>Hạng phòng áp dụng từ tàu {ship.name} *</legend>
             </div>
             <div className={styles.shipCabinBulkActions}>
-              <Badge
-                label={`Đã chọn ${validSelectedTypes.length}/${cabinOptions.length} hạng (${selectedCabinCount} phòng)`}
-                tone={validSelectedTypes.length > 0 ? 'info' : 'neutral'}
-              />
+              <span className={styles.helper}>
+                Đã chọn {validSelectedTypes.length}/{cabinOptions.length} hạng ({selectedCabinCount} phòng)
+              </span>
               {!allSelected && (
                 <Button type="button" tone="secondary" size="compact" autoWidth disabled={disabled} onClick={selectAllAvailable}>
                   Chọn tất cả hạng của tàu
@@ -895,6 +833,43 @@ function ShipCabinSelection({
       )}
     </div>
   )
+}
+
+type CompositionBenefit = BenefitInput & { resourceName:string }
+function TemplateComposer({ name, description, selection, benefits, disabled, onName, onDescription, onBenefits, onPending, onError, codeField, nameRef, actions }: {
+  name:string; description:string; selection:ReturnType<typeof useShipCabinSelection>; benefits:CompositionBenefit[]; disabled:boolean;
+  onName:(value:string)=>void; onDescription:(value:string)=>void; onBenefits:(value:CompositionBenefit[])=>void;
+  onPending:(value:boolean)=>void; onError:(value:string)=>void; codeField?:ReactNode; nameRef?:Ref<HTMLInputElement>; actions?:ReactNode
+}) {
+  return <div className={styles.composerLayout}>
+    <div className={styles.composerFields}>
+      <FormSection title="Nội dung gói">
+        {actions}
+        <Field htmlFor="fare-version-name" label="Tên gói hiển thị cho khách *"><input ref={nameRef} id="fare-version-name" required maxLength={200} value={name} disabled={disabled} onChange={event=>onName(event.target.value)}/></Field>
+        {codeField}
+        <Field htmlFor="fare-version-description" label="Mô tả"><textarea id="fare-version-description" rows={3} maxLength={10000} value={description} disabled={disabled} onChange={event=>onDescription(event.target.value)}/></Field>
+      </FormSection>
+      <FormSection title="Tàu và hạng phòng"><ShipCabinSelection selection={selection} disabled={disabled}/></FormSection>
+      <FormSection title="Quyền lợi">
+        {benefits.length===0?<p className={styles.helper}>Chưa thêm quyền lợi.</p>:<ul className={styles.benefitList} aria-label="Quyền lợi đã chọn">
+          {benefits.map((benefit,index)=><li key={`${benefit.resourceType}:${benefit.resourceId}`} className={styles.benefitRowItem}>
+            <div className={styles.benefitRowMain}><strong>{benefit.resourceName}</strong><p className={styles.helper}>{resourceLabels[benefit.resourceType]} · {inclusionLabels[benefit.inclusion]}{benefit.quantityLimit!=null?` · ${benefitQuantity(benefit.quantityLimit,benefit)}`:''}</p>{benefit.eligibility&&<p className={styles.helper}>{benefit.eligibility}</p>}</div>
+            <Button tone="text" autoWidth disabled={disabled} aria-label={`Gỡ quyền lợi ${benefit.resourceName}`} onClick={()=>onBenefits(benefits.filter((_,i)=>i!==index))}><Icon name="trash"/>Gỡ</Button>
+          </li>)}
+        </ul>}
+        <BenefitEditor disabled={disabled} onPendingChange={onPending} onAdd={benefit=>{
+          if(benefits.some(row=>row.resourceType===benefit.resourceType&&row.resourceId===benefit.resourceId)){onError('Quyền lợi này đã có trong bản soạn.');return false}
+          onError('');onBenefits([...benefits,benefit]);return true
+        }}/>
+      </FormSection>
+    </div>
+    <aside className={styles.composerPreview} aria-label="Tóm tắt bản soạn">
+      <h3>{name.trim()||'Gói chưa đặt tên'}</h3>
+      {description.trim()&&<p>{description}</p>}
+      <dl><dt>Tàu áp dụng</dt><dd>{selection.ship?.name??'Chưa chọn tàu'}</dd><dt>Hạng phòng</dt><dd>{selection.types.length?selection.types.map(type=>cabinTypeLabel(type)).join(', '):'Chưa chọn hạng phòng'}</dd><dt>Quyền lợi</dt><dd>{benefits.length} quyền lợi trong bản soạn</dd></dl>
+      <p className={styles.helper}>Bản nháp chưa được dùng để mở bán. Phát hành phiên bản sau khi lưu và kiểm tra.</p>
+    </aside>
+  </div>
 }
 
 function TemplateVersions({
@@ -1117,7 +1092,7 @@ function TemplateVersions({
                     Quay lại
                   </Button>
                   <Button disabled={!canPublish} onClick={publishVersion}>
-                    Xác nhận phát hành phiên bản
+                    Phát hành phiên bản
                   </Button>
                 </>
               }
@@ -1141,7 +1116,7 @@ function TemplateVersions({
             <div className={styles.editorTitleRow}>
               <h2 ref={editorHeading} tabIndex={-1}>
                 {versions.length === 0
-                  ? `Thiết lập nội dung gói (${template.code})`
+                  ? `Soạn nội dung gói (${template.code})`
                   : `Soạn phiên bản mới (${template.code})`}
               </h2>
             </div>
@@ -1185,7 +1160,7 @@ function TemplateVersions({
                       usageEndsAt: b.usageEndsAt,
                     })),
                   }),
-                'Đã lưu phiên bản nháp thành công. Nhấn "Phát hành phiên bản" khi sẵn sàng sử dụng cho chuyến khởi hành.',
+                'Đã lưu phiên bản nháp.',
               )
               if (ok) {
                 clearDraft()
@@ -1199,155 +1174,9 @@ function TemplateVersions({
               </Notice>
             )}
 
-            {/* BƯỚC 1: THÔNG TIN GÓI */}
-            <section className={styles.stepSection} aria-labelledby="step-1-package-info">
-              <div className={styles.stepSectionHeader}>
-                <div className={styles.stepSectionTitle}>
-                  <div>
-                    <h3 id="step-1-package-info">Thông tin gói du thuyền</h3>
-                    <p className={styles.helper}>
-                      Tên thương mại và mô tả tổng quan sẽ hiển thị trực tiếp cho hành khách khi chọn gói.
-                    </p>
-                  </div>
-                </div>
-                {latestVersion && !name && (
-                  <Button type="button" tone="secondary" autoWidth onClick={prefillFromLatest}>
-                    Sao chép từ phiên bản {latestVersion.version.versionNumber}
-                  </Button>
-                )}
-              </div>
-
-              <div className={styles.stepSectionBody}>
-                <Field
-                  htmlFor="fare-version-name"
-                  label="Tên gói du thuyền hiển thị cho hành khách *"
-                  hint="Ví dụ: Gói Hoàng Gia Trọn Gói (Royal All-Inclusive)."
-                >
-                  <input
-                    id="fare-version-name"
-                    required
-                    maxLength={200}
-                    placeholder="Nhập tên gói du thuyền..."
-                    value={name}
-                    disabled={disabled}
-                    onChange={e => setName(e.target.value)}
-                  />
-                </Field>
-                <Field
-                  htmlFor="fare-version-description"
-                  label="Mô tả gói du thuyền"
-                  hint="Giới thiệu ngắn gọn điểm nổi bật, trải nghiệm ẩm thực, nghỉ dưỡng hoặc đối tượng khách phù hợp."
-                >
-                  <textarea
-                    rows={3}
-                    id="fare-version-description"
-                    maxLength={10000}
-                    placeholder="Nhập mô tả chi tiết cho gói du thuyền..."
-                    value={description}
-                    disabled={disabled}
-                    onChange={e => setDescription(e.target.value)}
-                  />
-                </Field>
-              </div>
-            </section>
-
-            {/* BƯỚC 2: HẠNG PHÒNG */}
-            <section className={styles.stepSection} aria-labelledby="step-2-cabin-categories">
-              <div className={styles.stepSectionHeader}>
-                <div className={styles.stepSectionTitle}>
-                  <div>
-                    <h3 id="step-2-cabin-categories">Tàu và hạng phòng áp dụng</h3>
-                    <p className={styles.helper}>
-                      Chọn chiếc tàu cụ thể trong đội tàu, sau đó đánh dấu các hạng phòng và cabin thực tế có trên tàu đó.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className={styles.stepSectionBody}>
-                <ShipCabinSelection selection={cabinSelection} disabled={disabled} />
-              </div>
-            </section>
-
-            {/* BƯỚC 3: QUYỀN LỢI ĐI KÈM */}
-            <section className={styles.stepSection} aria-labelledby="step-3-benefits">
-              <div className={styles.stepSectionHeader}>
-                <div className={styles.stepSectionTitle}>
-                  <div>
-                    <h3 id="step-3-benefits">Quyền lợi đi kèm trong gói</h3>
-                    <p className={styles.helper}>
-                      Cấu hình các hoạt động trên tàu, tour bờ và dịch vụ đi kèm cho hành khách mua gói.
-                    </p>
-                  </div>
-                </div>
-                <Badge label={`${benefits.length} quyền lợi đã thêm`} tone={benefits.length > 0 ? 'info' : 'neutral'} />
-              </div>
-
-              <div className={styles.stepSectionBody}>
-                {benefits.length === 0 ? (
-                  <div className={styles.emptyBenefitNotice}>
-                    <p>
-                      <strong>Chưa có quyền lợi đi kèm nào trong bản soạn này.</strong> Bạn có thể nhấn <em>Thêm quyền lợi đi kèm</em> bên dưới để bổ sung hoạt động, tour bờ hoặc dịch vụ.
-                    </p>
-                  </div>
-                ) : (
-                  <ul className={styles.benefitList} aria-label="Danh sách quyền lợi đã thêm">
-                    {benefits.map((benefit, index) => (
-                      <li key={`${benefit.resourceType}:${benefit.resourceId}`} className={styles.benefitRowItem}>
-                        <div className={styles.benefitRowMain}>
-                          <div className={styles.benefitRowHeader}>
-                            <strong>{benefit.resourceName}</strong>
-                            <Badge label={resourceLabels[benefit.resourceType]} tone="neutral" />
-                            <Badge
-                              label={
-                                benefit.quantityLimit != null
-                                  ? `${inclusionLabels[benefit.inclusion]} · ${benefitQuantity(benefit.quantityLimit, benefit)}`
-                                  : inclusionLabels[benefit.inclusion]
-                              }
-                              tone={
-                                benefit.inclusion === 'INCLUDED' || benefit.inclusion === 'LIMITED_INCLUDED'
-                                  ? 'success'
-                                  : 'warning'
-                              }
-                            />
-                          </div>
-                          <p className={styles.helper}>Điều kiện áp dụng: {benefit.eligibility}</p>
-                        </div>
-                        <Button
-                          type="button"
-                          tone="secondary"
-                          autoWidth
-                          disabled={disabled}
-                          aria-label={`Bỏ quyền lợi ${benefit.resourceName}`}
-                          onClick={() => setBenefits(v => v.filter((_, i) => i !== index))}
-                        >
-                          <StepIcon kind="trash" />
-                          <span>Bỏ quyền lợi</span>
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <BenefitEditor
-                  disabled={disabled}
-                  onPendingChange={setBenefitPending}
-                  onAdd={benefit => {
-                    if (
-                      benefits.some(
-                        b => b.resourceType === benefit.resourceType && b.resourceId === benefit.resourceId,
-                      )
-                    ) {
-                      setLocalError('Quyền lợi này đã có trong danh sách của phiên bản đang soạn.')
-                      return false
-                    }
-                    setLocalError('')
-                    setBenefits(v => [...v, benefit])
-                    return true
-                  }}
-                />
-              </div>
-            </section>
+            <TemplateComposer name={name} description={description} selection={cabinSelection} benefits={benefits} disabled={disabled}
+              onName={setName} onDescription={setDescription} onBenefits={setBenefits} onPending={setBenefitPending} onError={setLocalError}
+              actions={latestVersion&&!name&&<Button tone="secondary" autoWidth onClick={prefillFromLatest}>Sao chép phiên bản {latestVersion.version.versionNumber}</Button>} />
 
             <footer className={styles.formFooter}>
               <Button
@@ -1494,41 +1323,10 @@ function UnifiedNewTemplateWizard({
           }, 'Đã khởi tạo mẫu gói và lưu phiên bản nháp đầu tiên.')
         }}
       >
-        {/* BƯỚC 1 */}
-        <section className={styles.stepSection} aria-labelledby="new-tpl-step-1">
-          <div className={styles.stepSectionHeader}>
-            <div className={styles.stepSectionTitle}>
-              <div>
-                <h3 id="new-tpl-step-1">Thông tin gói du thuyền</h3>
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.stepSectionBody}>
-            <div className={styles.fieldGrid}>
-              <Field
-                htmlFor="fare-version-name"
-                label="Tên gói du thuyền (hiển thị cho khách) *"
-                hint="Ví dụ: Gói Hoàng Gia Trọn Gói 3N2Đ."
-              >
-                <input
-                  ref={nameInput}
-                  id="fare-version-name"
-                  required
-                  maxLength={200}
-                  placeholder="Nhập tên thương mại của gói..."
-                  value={name}
-                  disabled={disabled}
-                  onChange={e => {
-                    const nextName = e.target.value
-                    setName(nextName)
-                    if (!codeManuallyEdited) {
-                      setCode(suggestCodeFromName(nextName))
-                    }
-                  }}
-                />
-              </Field>
-
+        <TemplateComposer name={name} description={description} selection={cabinSelection} benefits={benefits} disabled={disabled}
+          onName={nextName=>{setName(nextName);if(!codeManuallyEdited)setCode(suggestCodeFromName(nextName))}}
+          onDescription={setDescription} onBenefits={setBenefits} onPending={setBenefitPending} onError={setLocalError}
+          nameRef={nameInput} codeField={
               <Field
                 htmlFor="fare-template-code"
                 label="Mã định danh mẫu *"
@@ -1553,114 +1351,7 @@ function UnifiedNewTemplateWizard({
                   }}
                 />
               </Field>
-            </div>
-
-            <Field
-              htmlFor="fare-version-description"
-              label="Mô tả gói du thuyền"
-            >
-              <textarea
-                rows={3}
-                id="fare-version-description"
-                maxLength={10000}
-                placeholder="Nhập mô tả chi tiết cho gói du thuyền..."
-                value={description}
-                disabled={disabled}
-                onChange={e => setDescription(e.target.value)}
-              />
-            </Field>
-          </div>
-        </section>
-
-        {/* BƯỚC 2 */}
-        <section className={styles.stepSection} aria-labelledby="new-tpl-step-2">
-          <div className={styles.stepSectionHeader}>
-            <div className={styles.stepSectionTitle}>
-              <div>
-                <h3 id="new-tpl-step-2">Tàu và hạng phòng áp dụng</h3>
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.stepSectionBody}>
-            <ShipCabinSelection selection={cabinSelection} disabled={disabled} />
-          </div>
-        </section>
-
-        {/* BƯỚC 3 */}
-        <section className={styles.stepSection} aria-labelledby="new-tpl-step-3">
-          <div className={styles.stepSectionHeader}>
-            <div className={styles.stepSectionTitle}>
-              <div>
-                <h3 id="new-tpl-step-3">Quyền lợi đi kèm</h3>
-              </div>
-            </div>
-            <Badge label={`${benefits.length} quyền lợi đã thêm`} tone={benefits.length > 0 ? 'info' : 'neutral'} />
-          </div>
-
-          <div className={styles.stepSectionBody}>
-            {benefits.length === 0 ? (
-              <div className={styles.emptyBenefitNotice}>
-                <p>
-                  <strong>Chưa thêm quyền lợi đi kèm.</strong> Nhấn <em>Thêm quyền lợi đi kèm</em> bên dưới để chọn hoạt động, tour bờ hoặc dịch vụ cho gói.
-                </p>
-              </div>
-            ) : (
-              <ul className={styles.benefitList} aria-label="Danh sách quyền lợi đã thêm">
-                {benefits.map((benefit, index) => (
-                  <li key={`${benefit.resourceType}:${benefit.resourceId}`} className={styles.benefitRowItem}>
-                    <div className={styles.benefitRowMain}>
-                      <div className={styles.benefitRowHeader}>
-                        <strong>{benefit.resourceName}</strong>
-                        <Badge label={resourceLabels[benefit.resourceType]} tone="neutral" />
-                        <Badge
-                          label={
-                            benefit.quantityLimit != null
-                              ? `${inclusionLabels[benefit.inclusion]} · ${benefitQuantity(benefit.quantityLimit, benefit)}`
-                              : inclusionLabels[benefit.inclusion]
-                          }
-                          tone={
-                            benefit.inclusion === 'INCLUDED' || benefit.inclusion === 'LIMITED_INCLUDED'
-                              ? 'success'
-                              : 'warning'
-                          }
-                        />
-                      </div>
-                      <p className={styles.helper}>Điều kiện áp dụng: {benefit.eligibility}</p>
-                    </div>
-                    <Button
-                      type="button"
-                      tone="secondary"
-                      autoWidth
-                      disabled={disabled}
-                      aria-label={`Bỏ quyền lợi ${benefit.resourceName}`}
-                      onClick={() => setBenefits(v => v.filter((_, i) => i !== index))}
-                    >
-                      <StepIcon kind="trash" />
-                      <span>Bỏ quyền lợi</span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <BenefitEditor
-              disabled={disabled}
-              onPendingChange={setBenefitPending}
-              onAdd={benefit => {
-                if (
-                  benefits.some(b => b.resourceType === benefit.resourceType && b.resourceId === benefit.resourceId)
-                ) {
-                  setLocalError('Quyền lợi này đã có trong danh sách đang soạn.')
-                  return false
-                }
-                setLocalError('')
-                setBenefits(v => [...v, benefit])
-                return true
-              }}
-            />
-          </div>
-        </section>
+          } />
 
         <footer className={styles.formFooter}>
           <Button
@@ -1675,7 +1366,7 @@ function UnifiedNewTemplateWizard({
           <div className={styles.formFooterRight}>
             {benefitPending && (
               <p className={styles.validationHint}>
-                Hoàn tất hoặc hủy quyền lợi đang nhập dở ở Bước 3 trước khi lưu mẫu gói.
+                Hoàn tất hoặc hủy quyền lợi đang nhập trước khi lưu mẫu gói.
               </p>
             )}
             <Button

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, Empty, Field, PageHeader } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Empty, Field, PageHeader } from '@/shared/ui'
 import { servicePackageApi } from '../api/service-package-api'
 import { catalogTime, formatUnitCode } from '../model/catalog'
 import { CatalogFrame, CatalogState } from './CatalogUI'
@@ -38,7 +38,7 @@ export function OnboardTaskWorkspace() {
         {visible.map(task => <li key={task.id} data-progress={task.status === 'IN_PROGRESS' ? 'current' : undefined}>
           <div className={styles.time}><span>{task.scheduledStart ? 'Giờ phục vụ' : 'Yêu cầu lúc'}</span><strong>{catalogTime(task.scheduledStart ?? task.requestTime)}</strong>{task.scheduledEnd && <small>Đến {catalogTime(task.scheduledEnd)}</small>}</div>
           <div className={styles.content}>
-            <div className={styles.taskHeading}><h2>{task.serviceName || 'Yêu cầu dịch vụ được giao'}</h2><span>{states[task.status] ?? 'Cần kiểm tra trạng thái'}</span></div>
+            <div className={styles.taskHeading}><h2>{task.serviceName || 'Yêu cầu dịch vụ được giao'}</h2><Badge label={states[task.status] ?? 'Cần kiểm tra trạng thái'} tone={task.status === 'IN_PROGRESS' ? 'info' : task.status === 'COMPLETED' ? 'success' : task.status === 'REJECTED' || task.status === 'CANCELLED' ? 'neutral' : 'warning'} /></div>
             <p className={styles.context}>{task.cruiseName || 'Chưa có tên chuyến'}{task.shipName && ` · ${task.shipName}`}</p>
             <dl><div><dt>Phục vụ khách</dt><dd>{task.passengerName || 'Chưa có tên khách'}</dd></div><div><dt>Địa điểm</dt><dd>{task.location || 'Chưa ghi địa điểm phục vụ'}</dd></div><div><dt>Số lượng</dt><dd>{task.quantity} {formatUnitCode(task.unitCode) || ''}</dd></div></dl>
             {task.note && <p className={styles.note}><strong>Khách lưu ý: </strong>{task.note}</p>}

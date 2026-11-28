@@ -249,7 +249,7 @@ export function ShipAreaPosConfig({
                 <ul className={styles.assignedList}>
                   {areaServicesQuery.data.map(row => (
                     <li key={row.serviceId} className={styles.assignedRow}>
-                      <span>{serviceNameById.get(row.serviceId) ?? row.serviceId}</span>
+                      <span>{serviceNameById.get(row.serviceId) ?? 'Chưa tải được tên dịch vụ'}</span>
                       <Button tone="text" disabled={areaBusy} onClick={() => void unassignService(row.serviceId)}>
                         Gỡ
                       </Button>

@@ -344,11 +344,24 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     <div className={styles.layout}>
       <nav className={`${styles.rail} ${styles.dayNavigator}`} aria-label="Hành trình">
         <h2>Hành trình {content.days.length} ngày</h2>
-        <ol className={styles.routeDays}>{routeDays.map(({day: routeDay, role, place, points}) => (
+        <ol className={styles.routeDays}>{routeDays.map(({day: routeDay, role, place, points}) => {
+          const dayErrorCount = violationRows.filter(issue => {
+            if (issue.severity !== 'ERROR') return false
+            const t = violationTarget(issue, content)
+            const stop = t.key ? content.stops.find(s => s.clientKey === t.key) : undefined
+            const entry = t.key ? content.entries.find(e => e.clientKey === t.key) : undefined
+            const issueDay = t.dayNumber ?? stop?.arrivalDayNumber ?? entry?.startDayNumber
+            return issueDay === routeDay.dayNumber
+          }).length
+          return (
           <li key={routeDay.key}>
             <button type="button" className={styles.dayButton} aria-current={day?.key === routeDay.key} aria-controls="planning-day-panel" onClick={() => setSelected(routeDay.dayNumber)}>
               <span className={styles.routeNumber} aria-hidden="true">{routeDay.dayNumber}</span>
-              <span className={styles.routeDayInfo}><small>Ngày {routeDay.dayNumber}{role && ` — ${role}`}</small>
+              <span className={styles.routeDayInfo}>
+                <span className={styles.routeDayHead}>
+                  <small>Ngày {routeDay.dayNumber}{role && ` — ${role}`}</small>
+                  {dayErrorCount > 0 && <span className={styles.routeErrorBadge} title={`${dayErrorCount} lỗi cần sửa`}>{dayErrorCount}</span>}
+                </span>
                 {points.length ? points.map(point => <span className={styles.routePoint} key={point.key}>
                   <strong>{point.name}</strong>
                   <small className={styles.routePointTime}>
@@ -358,7 +371,8 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
               </span>
             </button>
           </li>
-        ))}</ol>
+          )
+        })}</ol>
         {editable && (canAddDay || canRemoveDay) && <div className={styles.manageDays}>
           {canAddDay && <Button
             tone="secondary"

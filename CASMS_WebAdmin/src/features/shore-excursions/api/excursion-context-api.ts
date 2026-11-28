@@ -40,6 +40,8 @@ export const excursionContextApi = {
             label: `${itinerary.itineraryName} · Lần ghé ${item.stopOrder ?? 'chưa có thứ tự'} · ${port?.portName ?? 'Chưa tải được tên cảng'}` }
         })
     }))
+    const failed=settled.find(result=>result.status==='rejected')
+    if(failed?.status==='rejected') throw failed.reason
     return settled
       .flatMap(result => result.status === 'fulfilled' ? result.value : [])
       .sort((a, b) => Date.parse(b.plannedArrival) - Date.parse(a.plannedArrival))
@@ -53,15 +55,20 @@ export function excursionWindow(stop: StopOption | undefined) {
   return Number.isFinite(earliestStart) && Number.isFinite(returnDeadline) && returnDeadline > earliestStart ? { earliestStart, returnDeadline } : null
 }
 
-export function validateExcursionWindow(start: string, end: string, stop: StopOption | undefined): Partial<Record<keyof ExcursionFormValues, string>> {
+export function validateExcursionWindow(start: string, end: string, stop: StopOption | undefined, checkTimingPolicy = true): Partial<Record<keyof ExcursionFormValues, string>> {
   if (!stop) return { cruiseStopId: 'Chọn điểm dừng từ danh sách đã tải.' }
   if (!validTimeZone(stop.timeZoneId)) return { cruiseStopId: 'Cảng chưa có múi giờ hợp lệ.' }
   const zone = stop.timeZoneId
   const window = excursionWindow(stop)
   if (!window) return { cruiseStopId: 'Điểm dừng chưa có khung giờ tham quan hợp lệ. Cần cập nhật giờ lưu cảng và trung chuyển.' }
   const errors: Partial<Record<keyof ExcursionFormValues, string>> = {}
-  if (Date.parse(start) < window.earliestStart || Date.parse(start) >= window.returnDeadline) errors.startTime = `Bắt đầu từ ${journeyTime(new Date(window.earliestStart).toISOString(), zone)} và trước hạn trở về.`
-  if (Date.parse(end) >= window.returnDeadline) errors.plannedReturnTime = `Phải trở về trước ${journeyTime(new Date(window.returnDeadline).toISOString(), zone)}.`
+  const startMs = Date.parse(start), endMs = Date.parse(end)
+  if (startMs < window.earliestStart || startMs >= window.returnDeadline) errors.startTime = `Bắt đầu từ ${journeyTime(new Date(window.earliestStart).toISOString(), zone)} và trước hạn trở về.`
+  if (endMs >= window.returnDeadline) errors.plannedReturnTime = `Phải trở về trước ${journeyTime(new Date(window.returnDeadline).toISOString(), zone)}.`
+  else if (checkTimingPolicy && Number.isFinite(startMs) && Number.isFinite(endMs)) {
+    if (endMs - startMs <= 60 * 60000) errors.plannedReturnTime = 'Thời lượng tour phải lớn hơn 60 phút.'
+    else if (endMs > window.returnDeadline - 60 * 60000) errors.plannedReturnTime = 'Tour phải trở về trước hạn cuối ít nhất 60 phút (dành cho thủ tục và hành lý).'
+  }
   return errors
 }
 
@@ -76,8 +83,9 @@ export function suggestExcursionTimes(stop: StopOption | undefined, occupied: Sh
   const zone = stop?.timeZoneId
   if (!window || !validTimeZone(zone)) return null
   const minute = 60000
+  const minDurationMs = 61 * minute
   let begin = Math.ceil(window.earliestStart / minute) * minute
-  const latest = (Math.ceil(window.returnDeadline / minute) - 1) * minute
+  const latest = Math.floor((window.returnDeadline - 60 * minute) / minute) * minute
   const times = (end: number) => ({
     startTime: zonedInput(begin, zone).slice(0, 16),
     plannedReturnTime: zonedInput(end, zone).slice(0, 16),
@@ -88,8 +96,8 @@ export function suggestExcursionTimes(stop: StopOption | undefined, occupied: Sh
     const start = Date.parse(item.startTime), end = Date.parse(item.plannedReturnTime)
     if (end <= begin) continue
     const gapEnd = Math.min(latest, Math.floor(start / minute) * minute)
-    if (gapEnd > begin) return times(gapEnd)
+    if (gapEnd - begin >= minDurationMs) return times(gapEnd)
     begin = Math.max(begin, Math.ceil(end / minute) * minute)
   }
-  return latest > begin ? times(latest) : null
+  return latest - begin >= minDurationMs ? times(latest) : null
 }

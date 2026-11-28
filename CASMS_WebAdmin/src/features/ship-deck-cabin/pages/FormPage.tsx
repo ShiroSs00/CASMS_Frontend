@@ -8,7 +8,7 @@ import { entityPermission } from '../model/permissions'
 import { useRef, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import {readinessContextReturn} from '@/shared/lib/cruise-context'
-import { Button, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Button, Notice, PageHeader, Panel, RecordFacts } from '@/shared/ui'
 import { useFormChanges } from '@/shared/ui/useUnsavedFormGuard'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { useAdminData, useEntity, useMutation } from '../hooks/useAdminData'
@@ -64,34 +64,53 @@ function FormContent({ kind, data, ship, deck, cabin, hostId, deckId }:
        />
     <div className={styles.stack}>
       {mutation.error && <Notice title="Không lưu được dữ liệu" tone="error">{mutation.error}</Notice>}
-      <EditorLayout ><form noValidate ref={form} onSubmit={submit}>
-        <Panel title={`Thông tin ${kindLabels[kind]}`}>
+      <EditorLayout><form noValidate ref={form} onSubmit={submit}>
+        <Panel>
           <FormErrorSummary errors={errors} />
           <div className={styles.grid}>
-            {kind === 'ships' ? <FormSection title="Cấu hình tàu" >
-              <InputField label="Tên tàu *" value={shipDraft.name} maxLength={100} disabled={mutation.busy} error={errors.name} onChange={(event) => changeShip('name', event.target.value)} />
-              <SelectField label="Trạng thái *" value={shipDraft.status} disabled={mutation.busy || Boolean(ship)} error={errors.status} onChange={(value) => changeShip('status', value as ShipStatus)}>{Object.entries(shipStatuses).filter(([value]) => Boolean(ship) || (value !== 'DRAFT' && value !== 'IN_SERVICE')).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectField>
-              <InputField label="Sức chứa hành khách *" type="number" min={1} step={1} value={shipDraft.capacity ?? ''} disabled={mutation.busy} error={errors.capacity} onChange={(event) => changeShip('capacity', Number(event.target.value))} />
-              <InputField label="Số boong hành khách *" type="number" min={MIN_PASSENGER_DECKS} max={MAX_PASSENGER_DECKS} step={1} hint={passengerDeckCountHint} value={shipDraft.totalDecks ?? ''} disabled={mutation.busy} error={errors.totalDecks} onChange={(event) => changeShip('totalDecks', Number(event.target.value))} />
-              <InputField label="Ngày đưa vào hoạt động" type="date" value={shipDraft.commissionDate} disabled={mutation.busy} error={errors.commissionDate} onChange={(event) => changeShip('commissionDate', event.target.value)} />
-              <ShipProfileFields profile={shipDraft} errors={errors} disabled={mutation.busy} onChange={changeShip} />
-            </FormSection> : kind === 'decks' ? <FormSection title="Boong và tàu liên kết" >
-              <SelectField label="Tàu *" value={deckDraft.shipId} disabled={mutation.busy || Boolean(deck)} error={errors.shipId} onChange={(value) => changeDeck('shipId', value)}>{hostOptions}</SelectField>
-              <InputField label="Số hiệu boong" type="number" min={1} step={1} max={deckNumberLimit} value={deckDraft.number} disabled={mutation.busy} error={errors.number} onChange={(event) => changeDeck('number', event.target.value === '' ? '' : Number(event.target.value))} hint={deckNumberLimit != null ? `Để trống để tự đánh số. Số hiệu tối đa: ${deckNumberLimit}.` : 'Chọn tàu trước khi nhập số hiệu boong.'} />
+            {kind === 'ships' ? <>
+              <FormSection title="Thông tin nhận diện">
+                <div data-span="full"><InputField label="Tên tàu *" value={shipDraft.name} maxLength={100} disabled={mutation.busy} error={errors.name} onChange={(event) => changeShip('name', event.target.value)} /></div>
+                {ship ? <div data-span="full"><RecordFacts entries={[['Mã tàu', ship.code], ['Trạng thái khai thác', shipStatuses[ship.status] ?? ship.status]]} /></div>
+                  : <SelectField label="Trạng thái *" value={shipDraft.status} disabled={mutation.busy} error={errors.status} onChange={(value) => changeShip('status', value as ShipStatus)}>{Object.entries(shipStatuses).filter(([value]) => value !== 'DRAFT' && value !== 'IN_SERVICE').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectField>}
+                <InputField label="Ngày đưa vào hoạt động" type="date" value={shipDraft.commissionDate} disabled={mutation.busy} error={errors.commissionDate} onChange={(event) => changeShip('commissionDate', event.target.value)} />
+              </FormSection>
+              <FormSection title="Thông số cấu trúc">
+                <div data-size="compact"><InputField label="Sức chứa *" type="number" min={1} step={1} value={shipDraft.capacity ?? ''} disabled={mutation.busy} error={errors.capacity} onChange={(event) => changeShip('capacity', Number(event.target.value))} /></div>
+                <div data-size="compact"><InputField label="Số boong *" type="number" min={MIN_PASSENGER_DECKS} max={MAX_PASSENGER_DECKS} step={1} hint={passengerDeckCountHint} value={shipDraft.totalDecks ?? ''} disabled={mutation.busy} error={errors.totalDecks} onChange={(event) => changeShip('totalDecks', Number(event.target.value))} /></div>
+              </FormSection>
+              <FormSection title="Hồ sơ vận hành và đăng kiểm">
+                <ShipProfileFields profile={shipDraft} errors={errors} disabled={mutation.busy} onChange={changeShip} />
+              </FormSection>
+            </> : kind === 'decks' ? <FormSection title="Thông tin boong">
+              {deck ? <div data-span="full"><RecordFacts entries={[['Tàu', deckShip ? `${deckShip.code} · ${deckShip.name}` : deck.shipId]]} /></div>
+                : <div data-span="full"><SelectField label="Tàu *" value={deckDraft.shipId} disabled={mutation.busy} error={errors.shipId} onChange={(value) => changeDeck('shipId', value)}>{hostOptions}</SelectField></div>}
+              <InputField label="Số hiệu boong" type="number" min={1} step={1} max={deckNumberLimit} value={deckDraft.number} disabled={mutation.busy} error={errors.number} onChange={(event) => changeDeck('number', event.target.value === '' ? '' : Number(event.target.value))} hint={deckNumberLimit != null ? `Để trống để tự đánh số (tối đa ${deckNumberLimit}).` : 'Chọn tàu trước khi nhập số hiệu boong.'} />
               <InputField label="Tên boong" maxLength={50} value={deckDraft.name} disabled={mutation.busy} error={errors.name} onChange={(event) => changeDeck('name', event.target.value)} />
-            </FormSection> : <FormSection title="Cấu hình cabin" >
-              <SelectField label="Tàu *" value={cabinDraft.shipId} disabled={mutation.busy || Boolean(cabin)} error={errors.shipId} onChange={(value) => changeCabin('shipId', value)}>{hostOptions}</SelectField>
-              <SelectField label="Boong *" value={cabinDraft.deckId} disabled={mutation.busy || Boolean(cabin) || !cabinDraft.shipId} error={errors.deckId} onChange={(value) => changeCabin('deckId', value)}><option value="">Chọn boong</option>{data.decks.filter((row) => row.shipId === cabinDraft.shipId).map((row) => <option value={row.id} key={row.id}>Boong {row.number} · {row.name || 'Chưa đặt tên'}</option>)}</SelectField>
-              <InputField label="Số cabin *" maxLength={10} value={cabinDraft.number} readOnly={Boolean(cabin)} disabled={mutation.busy} error={errors.number} onChange={(event) => changeCabin('number', event.target.value)} />
-              <SelectField label="Loại phòng *" value={cabinDraft.type} disabled={mutation.busy || Boolean(cabin)} error={errors.type} onChange={(value) => changeCabin('type', value as CabinType)}>{Object.entries(cabinTypes).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</SelectField>
-              <InputField label="Sức chứa *" type="number" min={1} step={1} value={cabinDraft.capacity ?? ''} disabled={mutation.busy || cabin?.status === 'OCCUPIED'} hint={cabin?.status === 'OCCUPIED' ? 'Không thể thay đổi sức chứa khi cabin đang có khách sử dụng.' : undefined} error={errors.capacity} onChange={(event) => changeCabin('capacity', Number(event.target.value))} />
-              <SelectField label="Trạng thái *" value={cabinDraft.status} disabled={mutation.busy || Boolean(cabin)} error={errors.status} onChange={(value) => changeCabin('status', value as CabinStatus)}>{Object.entries(cabinStatuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</SelectField>
-              <label className={`${styles.check} ${styles.full}`}><input type="checkbox" checked={cabinDraft.accessible} aria-invalid={Boolean(errors.accessible)} disabled={mutation.busy || cabin?.status === 'OCCUPIED'} onChange={(event) => changeCabin('accessible', event.target.checked)} />Hỗ trợ người khuyết tật / tiếp cận</label>
+            </FormSection> : cabin ? <FormSection title="Cập nhật cabin">
+              <div data-span="full"><RecordFacts entries={[
+                ['Tàu', (() => { const s = data.ships.find(r => r.id === cabin.shipId); return s ? `${s.code} · ${s.name}` : cabin.shipId })()],
+                ['Boong', (() => { const d = data.decks.find(r => r.id === cabin.deckId); return d ? `Boong ${d.number}${d.name ? ` · ${d.name}` : ''}` : cabin.deckId })()],
+                ['Số cabin', cabin.number],
+                ['Loại phòng', cabinTypes[cabin.type] ?? cabin.type],
+                ['Trạng thái', cabinStatuses[cabin.status] ?? cabin.status],
+              ]} /></div>
+              <InputField label="Sức chứa *" type="number" min={1} step={1} value={cabinDraft.capacity ?? ''} disabled={mutation.busy || cabin.status === 'OCCUPIED'} hint={cabin.status === 'OCCUPIED' ? 'Không thể thay đổi sức chứa khi cabin đang có khách sử dụng.' : undefined} error={errors.capacity} onChange={(event) => changeCabin('capacity', Number(event.target.value))} />
+              <label className={`${styles.check} ${styles.full}`}><input type="checkbox" checked={cabinDraft.accessible} aria-invalid={Boolean(errors.accessible)} disabled={mutation.busy || cabin.status === 'OCCUPIED'} onChange={(event) => changeCabin('accessible', event.target.checked)} />Hỗ trợ người khuyết tật / tiếp cận</label>
+              {errors.accessible && <Notice title="Thông tin tiếp cận chưa hợp lệ" tone="error">{errors.accessible}</Notice>}
+            </FormSection> : <FormSection title="Thông tin cabin">
+              <SelectField label="Tàu *" value={cabinDraft.shipId} disabled={mutation.busy} error={errors.shipId} onChange={(value) => changeCabin('shipId', value)}>{hostOptions}</SelectField>
+              <SelectField label="Boong *" value={cabinDraft.deckId} disabled={mutation.busy || !cabinDraft.shipId} error={errors.deckId} onChange={(value) => changeCabin('deckId', value)}><option value="">Chọn boong</option>{data.decks.filter((row) => row.shipId === cabinDraft.shipId).map((row) => <option value={row.id} key={row.id}>Boong {row.number} · {row.name || 'Chưa đặt tên'}</option>)}</SelectField>
+              <InputField label="Số cabin *" maxLength={10} value={cabinDraft.number} disabled={mutation.busy} error={errors.number} onChange={(event) => changeCabin('number', event.target.value)} />
+              <SelectField label="Loại phòng *" value={cabinDraft.type} disabled={mutation.busy} error={errors.type} onChange={(value) => changeCabin('type', value as CabinType)}>{Object.entries(cabinTypes).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</SelectField>
+              <InputField label="Sức chứa *" type="number" min={1} step={1} value={cabinDraft.capacity ?? ''} disabled={mutation.busy} error={errors.capacity} onChange={(event) => changeCabin('capacity', Number(event.target.value))} />
+              <SelectField label="Trạng thái *" value={cabinDraft.status} disabled={mutation.busy} error={errors.status} onChange={(value) => changeCabin('status', value as CabinStatus)}>{Object.entries(cabinStatuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</SelectField>
+              <label className={`${styles.check} ${styles.full}`}><input type="checkbox" checked={cabinDraft.accessible} aria-invalid={Boolean(errors.accessible)} disabled={mutation.busy} onChange={(event) => changeCabin('accessible', event.target.checked)} />Hỗ trợ người khuyết tật / tiếp cận</label>
               {errors.accessible && <Notice title="Thông tin tiếp cận chưa hợp lệ" tone="error">{errors.accessible}</Notice>}
               {!data.decks.some((row) => row.shipId === cabinDraft.shipId) && cabinDraft.shipId && <div className={styles.full}><Notice title="Tàu chưa có boong" tone="warning">Tạo boong cho tàu trước khi thêm cabin. <Link className={styles.link} to={`/admin/decks/new?ship=${cabinDraft.shipId}`}>Thêm boong</Link></Notice></div>}
             </FormSection>}
           </div>
-          <div className={styles.actions}><Button type="submit" disabled={mutation.busy || !permitted}>{mutation.busy ? 'Đang lưu…' : `Lưu ${kindLabels[kind]}`}</Button><Button tone="secondary" disabled={mutation.busy} onClick={() => navigate(source ? `/admin/${kind}/${source.id}` : `/admin/${kind}${hostId && kind !== 'ships' ? `?ship=${hostId}` : ''}`)}>Hủy</Button></div>
+          <div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => navigate(source ? `/admin/${kind}/${source.id}` : `/admin/${kind}${hostId && kind !== 'ships' ? `?ship=${hostId}` : ''}`)}>Hủy</Button><Button type="submit" disabled={mutation.busy || !permitted}>{mutation.busy ? 'Đang lưu…' : source ? 'Lưu thay đổi' : `Tạo ${kindLabels[kind]}`}</Button></div>
         </Panel>
       </form></EditorLayout>
     </div>

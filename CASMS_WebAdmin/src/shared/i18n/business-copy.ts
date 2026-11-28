@@ -16,7 +16,7 @@ export function cabinTypeLabel(value: string): string {
   if (Object.values(cabinTypeLabels).includes(trimmed) || !/^[A-Z0-9_]+$/.test(trimmed)) {
     return trimmed
   }
-  return `Chưa xác định (${trimmed})`
+  return 'Hạng phòng chưa có nhãn'
 }
 export function domainStatus(domain: string, status: string): string {
   const key = `${domain}.${status}`

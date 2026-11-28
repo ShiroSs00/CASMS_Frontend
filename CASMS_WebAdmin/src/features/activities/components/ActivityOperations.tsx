@@ -117,7 +117,7 @@ export function ActivityOperations({ activity, onChanged, onDeleted, renderCatal
           <>
             <Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={() => setWeatherOpen(false)}>Hủy</Button>
             <Button busy={busy} disabled={busy || !weatherLocation.trim() || !weatherReason.trim()} onClick={() => void submitWeatherReschedule()}>
-              Xác nhận dời lịch & báo khách
+              Dời lịch & báo khách
             </Button>
           </>
         }

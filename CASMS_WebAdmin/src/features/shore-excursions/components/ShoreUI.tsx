@@ -40,9 +40,9 @@ function errorMessage(error: unknown) {
 export function ShoreLayout({ children }: { children: ReactNode }) {
   return <AdminShell><div className={styles.page}>{children}</div></AdminShell>
 }
-export function ShoreError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function ShoreError({ error, onRetry, title }: { error: unknown; onRetry?: () => void; title?: string }) {
   const status = error instanceof ApiError ? error.status : undefined
-  return <Notice tone="error" title={status === 403 ? 'Bạn không có quyền thực hiện thao tác này' : status === 401 ? 'Phiên đăng nhập không hợp lệ' : status === 404 ? 'Không tìm thấy chuyến tham quan' : 'Không thể thực hiện yêu cầu'}>
+  return <Notice tone="error" title={status === 403 ? 'Bạn không có quyền thực hiện thao tác này' : status === 401 ? 'Phiên đăng nhập không hợp lệ' : status === 404 ? 'Không tìm thấy chuyến tham quan' : (title ?? 'Không cập nhật được tour trên bờ')}>
     <p>{errorMessage(error)}</p>
     {status === 0 && <p>Không thể kết nối máy chủ hoặc dữ liệu yêu cầu chưa hợp lệ.</p>}
     {status === 403 && <p>Liên hệ quản trị viên để kiểm tra quyền truy cập chuyến tham quan bờ.</p>}

@@ -60,9 +60,9 @@ function errorMessage(error: unknown) {
   return error.message
 }
 export function TourLayout({ children }: { children: ReactNode }) { return <AdminShell><div className={styles.page}>{children}</div></AdminShell> }
-export function TourError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function TourError({ error, onRetry, title }: { error: unknown; onRetry?: () => void; title?: string }) {
   const status = error instanceof ApiError ? error.status : undefined
-  return <Notice tone="error" title={status === 403 ? 'Bạn không có quyền thực hiện thao tác này' : status === 401 ? 'Phiên đăng nhập không hợp lệ' : status === 404 ? 'Không tìm thấy dữ liệu' : 'Không thể thực hiện yêu cầu'}>
+  return <Notice tone="error" title={status === 403 ? 'Bạn không có quyền thực hiện thao tác này' : status === 401 ? 'Phiên đăng nhập không hợp lệ' : status === 404 ? 'Không tìm thấy dữ liệu' : (title ?? 'Không cập nhật được nhóm khách')}>
     <p>{errorMessage(error)}</p>{status !== undefined && <p>{status ? `HTTP ${status}` : 'Lỗi kết nối hoặc dữ liệu yêu cầu'}</p>}
     {status === 403 && <p>Liên hệ quản trị viên để kiểm tra quyền truy cập nhóm tour.</p>}
     {onRetry && <Button tone="secondary" onClick={onRetry}>Thử lại</Button>}

@@ -1,4 +1,4 @@
-.content { max-width: 1260px; margin-inline: auto; }
+.content { min-width:0; }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin-block: 0 22px; }
 .filters label { display: grid; gap: 6px; min-width: 220px; }
 .definition { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr; gap: var(--space-3); }
@@ -51,3 +51,10 @@
 .catalogFields { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
 
 .listWorkspace { display:grid; gap:var(--space-4); min-width:0; }
+
+.operatingWindowList { display:grid; gap:var(--space-3); }
+.operatingWindow { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:end; padding:var(--space-3); background:var(--surface-subtle); border:1px solid var(--border-default); border-radius:var(--radius-sm); }
+.operatingWindow > div { flex:0 1 11rem; min-width:0; }
+.advancedConfig { grid-column:1/-1; border-top:1px solid var(--border-default); padding-top:var(--space-4); }
+.advancedConfig > summary { cursor:pointer; font-weight:600; color:var(--fg-2, #0e6b7a); padding-block:var(--space-2); }
+.advancedConfigBody { margin-top:var(--space-3); }

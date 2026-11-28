@@ -1,3 +1,4 @@
+import { ServiceHoursEditor } from '../components/ServiceHoursEditor'
 import {apiRequest} from '@/shared/api'
 import {mutationOutcomeUnknown} from '@/shared/lib/mutation-outcome'
 import { EditorLayout,useUnsavedFormGuard } from '@/shared/ui'
@@ -10,7 +11,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { Button, ButtonLink, Field, FormSection, Notice, PageHeader, Panel } from '@/shared/ui'
 import { servicePackageApi } from '../api/service-package-api'
 import { CatalogFrame, CatalogState } from '../components/CatalogUI'
-import { catalogConfig, servicePurchaseFlags, serviceUsagePolicyLabels, type CatalogItem, type CatalogKind } from '../model/catalog'
+import { formatCatalogType, catalogConfig, servicePurchaseFlags, serviceUsagePolicyLabels, type CatalogItem, type CatalogKind } from '../model/catalog'
 import { catalogDraft, packageTypes, serviceTypes, productTypes, catalogPermission, emptyCatalogDraft, validateCatalogDraft, catalogMatchesDraft, type CatalogDraft } from '../model/catalog-editor'
 import styles from '../components/Catalog.module.css'
 
@@ -95,19 +96,11 @@ function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: Catalog
   const knownTypes = useReadQuery(`catalog-types:${access.userId}:${kind}:${canReadTypes}`, useCallback(signal => canReadTypes ? servicePackageApi.list(kind, signal) : Promise.resolve([]), [kind, canReadTypes]))
   const categories=useReadQuery(`service-category-options:${access.userId}:${kind}`,useCallback(signal=>kind==='services'?apiRequest<{id:string;name:string}[]>('/servicepackage/service-categories',{signal}):Promise.resolve([]),[kind]))
   const typeOptions = new Map(Object.entries(kind === 'packages' ? packageTypes : kind === 'services' ? serviceTypes : productTypes))
-  for (const row of knownTypes.data ?? []) if (row.type.trim() && row.type.length <= 50 && !typeOptions.has(row.type)) typeOptions.set(row.type, row.type)
-  if (initial?.type && !typeOptions.has(initial.type)) typeOptions.set(initial.type, initial.type)
+  for (const row of knownTypes.data ?? []) if (row.type.trim() && row.type.length <= 50 && !typeOptions.has(row.type)) typeOptions.set(row.type, formatCatalogType(row.type))
+  if (initial?.type && !typeOptions.has(initial.type)) typeOptions.set(initial.type, formatCatalogType(initial.type))
   const currencyLabel = draft.currency.trim() || 'VND'
   const showCurrencySelect = Boolean(initial && draft.currency && draft.currency !== 'VND')
   const kindLabelLower = catalogConfig[kind].label.toLocaleLowerCase('vi')
-  const fields: { key: keyof CatalogDraft; label: string; type?: string; maxLength?: number }[] = [
-    { key: 'name', label: 'Tên *', maxLength: 200 },
-    { key: 'type', label: 'Loại *', maxLength: 50 },
-    { key: 'price', label: kind === 'services' ? `Giá (${currencyLabel})` : `Giá (${currencyLabel}) *`, type: 'number' },
-    ...(showCurrencySelect ? [{ key: 'currency' as const, label: 'Đơn vị tiền tệ' }] : []),
-    ...(kind === 'services' ? [{ key: 'capacity' as const, label: 'Sức chứa tối đa', type: 'number' }, { key: 'defaultRequiredStaff' as const, label: 'Nhân viên phục vụ mặc định *', type: 'number' }] : []),
-    ...(kind === 'packages' ? [{ key: 'startDate' as const, label: 'Có hiệu lực từ', type: 'date' }, { key: 'endDate' as const, label: 'Đến hết ngày', type: 'date' }] : []),
-  ]
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (lock.current || !allowed || uncertain) return
@@ -130,69 +123,96 @@ function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: Catalog
     }catch(reason){setError(reason instanceof Error?reason.message:'Chưa đối chiếu được dữ liệu.')}
     finally{lock.current=false;setBusy(false)}
   }
-  return <EditorLayout ><Panel title={`Thông tin ${kindLabelLower}`}><form ref={form} onSubmit={submit} noValidate className={styles.editor}><fieldset disabled={busy||uncertain} className={styles.catalogFields}>
+  const currencyField = showCurrencySelect && (
+    <Field htmlFor="catalog-currency" label="Đơn vị tiền tệ" error={errors.currency}>
+      <select id="catalog-currency" name="currency" disabled={busy} value={draft.currency || 'VND'} onChange={event => setDraft({ ...draft, currency: event.target.value })}>
+        <option value="VND">VND · Đồng Việt Nam</option>
+        {draft.currency === 'USD' && <option value="USD">USD · Đô la Mỹ (dữ liệu cũ)</option>}
+      </select>
+    </Field>
+  )
+  return <EditorLayout><Panel><form ref={form} onSubmit={submit} noValidate className={styles.editor}><fieldset disabled={busy||uncertain} className={styles.catalogFields}>
     <div className={styles.fullRow}><FormErrorSummary errors={errors} /></div>
     {knownTypes.error && <Notice title="Chưa cập nhật được các loại đang dùng" tone="warning">Bạn vẫn có thể chọn các loại có sẵn.<Button tone="secondary" onClick={knownTypes.retry}>Tải lại loại</Button></Notice>}
     {!allowed && <Notice title="Chưa có quyền lưu" tone="warning">{access.error || 'Đang tải quyền hoặc tài khoản chưa được cấp quyền thao tác này.'}</Notice>}
-    {[
-      { title: 'Thông tin cơ bản', keys: ['name', 'type'] },
-      { title: kind === 'services' ? 'Giá, sức chứa và nhân sự' : 'Giá bán (VND)', keys: ['price', 'currency', 'capacity', 'defaultRequiredStaff'] },
-      { title: 'Thời gian hiệu lực', keys: ['startDate', 'endDate'] },
-    ].filter(group => fields.some(field => group.keys.includes(field.key))).map(group => <FormSection key={group.title} title={group.title} >
-    {fields.filter(field => group.keys.includes(field.key)).map(field => <Field key={field.key} htmlFor={`catalog-${field.key}`} label={field.label} error={errors[field.key]}>
-      {field.key === 'type' ? <select id={`catalog-${field.key}`} name={field.key} required aria-invalid={Boolean(errors.type)} value={draft.type} disabled={busy} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="">Chọn loại {kindLabelLower}</option>{[...typeOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-        : field.key === 'currency' ? <select id="catalog-currency" name="currency" disabled={busy} value={draft.currency || 'VND'} onChange={event => setDraft({ ...draft, currency: event.target.value })}><option value="VND">VND · Đồng Việt Nam</option>{draft.currency === 'USD' && <option value="USD">USD · Đô la Mỹ (dữ liệu cũ)</option>}</select>
-          : <input id={`catalog-${field.key}`} name={field.key} type={field.type ?? 'text'} maxLength={field.maxLength} min={field.key === 'capacity' || field.key === 'defaultRequiredStaff' ? 1 : field.type === 'number' ? 0 : undefined} step={field.key === 'capacity' || field.key === 'defaultRequiredStaff' ? 1 : field.type === 'number' ? 'any' : undefined} disabled={busy} value={draft[field.key]} aria-invalid={Boolean(errors[field.key])} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} />}
-    </Field>)}
-    </FormSection>)}
-    {kind==='services'&&<FormSection title="Cách phục vụ">
-      <Field htmlFor="catalog-schedule" label="Đặt dịch vụ theo lịch" error={errors.requiresSchedule}><select id="catalog-schedule" name="requiresSchedule" disabled={busy} value={draft.requiresSchedule} onChange={e=>setDraft({...draft,requiresSchedule:e.target.value})}><option value="">{initial ? 'Giữ cấu hình hiện tại' : 'Không bắt buộc đặt lịch (mặc định)'}</option><option value="true">Bắt buộc đặt lịch trước</option><option value="false">Không bắt buộc đặt lịch trước</option></select></Field>
-      <Field htmlFor="catalog-category" label="Nhóm dịch vụ"><select id="catalog-category" disabled={busy||categories.loading||Boolean(categories.error)} value={draft.categoryId} onChange={e=>setDraft({...draft,categoryId:e.target.value})}><option value="">Chưa chọn nhóm</option>{categories.data?.map(c=><option key={c.id} value={c.id}>{localizeCategoryName(c.name)}</option>)}</select>{categories.error&&<Button tone="text" onClick={categories.retry}>Tải lại nhóm dịch vụ</Button>}</Field>
-      <Field htmlFor="catalog-unit" label="Đơn vị tính" error={errors.unitCode}>
-        <input id="catalog-unit" name="unitCode" list="catalog-unit-presets" maxLength={30} placeholder="VD: Buổi, Giờ, Ngày, Món…" disabled={busy} value={draft.unitCode} onChange={e=>setDraft({...draft,unitCode:e.target.value})}/>
-        <datalist id="catalog-unit-presets">
-          {serviceUnitPresets.map(unit => <option key={unit.code} value={unit.code}>{unit.label}</option>)}
-        </datalist>
-      </Field>
-    </FormSection>}
-    {kind === 'services' && <details className={styles.fullRow} open={Boolean(initial || errors.preCruiseUsageLimit || errors.usageTimeZone)}>
-      <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--fg-2, #0e6b7a)', paddingBlock: '8px' }}>
-        Cấu hình nâng cao (kênh phục vụ &amp; định mức)
-      </summary>
-      <div style={{ marginTop: '12px' }}>
-        <FormSection title="Kênh phục vụ và định mức">
-          {(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key =>
-            <Field key={key} htmlFor={`catalog-${key}`} label={servicePurchaseFlags[key]} error={errors[key]}>
-              <select id={`catalog-${key}`} name={key} value={draft[key]} onChange={e => setDraft({...draft,[key]:e.target.value})}>
-                <option value="">{initial ? 'Giữ cấu hình hiện tại' : 'Theo quy tắc hệ thống'}</option><option value="true">Có</option><option value="false">Không</option>
+
+    {kind === 'services' && <>
+      <FormSection title="Thông tin dịch vụ">
+        <div data-span="full"><Field htmlFor="catalog-name" label="Tên dịch vụ *" error={errors.name}><input id="catalog-name" name="name" maxLength={200} required disabled={busy} value={draft.name} aria-invalid={Boolean(errors.name)} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field></div>
+        <Field htmlFor="catalog-type" label="Loại dịch vụ *" error={errors.type}><select id="catalog-type" name="type" required aria-invalid={Boolean(errors.type)} value={draft.type} disabled={busy} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="">Chọn loại dịch vụ</option>{[...typeOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+        <Field htmlFor="catalog-category" label="Nhóm dịch vụ"><select id="catalog-category" disabled={busy||categories.loading||Boolean(categories.error)} value={draft.categoryId} onChange={e=>setDraft({...draft,categoryId:e.target.value})}><option value="">Chưa chọn nhóm</option>{categories.data?.map(c=><option key={c.id} value={c.id}>{localizeCategoryName(c.name)}</option>)}</select>{categories.error&&<Button tone="text" onClick={categories.retry}>Tải lại nhóm dịch vụ</Button>}</Field>
+        <Field htmlFor="catalog-unit" label="Đơn vị tính" error={errors.unitCode}>
+          <input id="catalog-unit" name="unitCode" list="catalog-unit-presets" maxLength={30} placeholder="VD: Buổi, Giờ, Ngày, Món…" disabled={busy} value={draft.unitCode} onChange={e=>setDraft({...draft,unitCode:e.target.value})}/>
+          <datalist id="catalog-unit-presets">{serviceUnitPresets.map(unit => <option key={unit.code} value={unit.code}>{unit.label}</option>)}</datalist>
+        </Field>
+        <Field htmlFor="catalog-schedule" label="Đặt dịch vụ theo lịch" error={errors.requiresSchedule}><select id="catalog-schedule" name="requiresSchedule" disabled={busy} value={draft.requiresSchedule} onChange={e=>setDraft({...draft,requiresSchedule:e.target.value})}><option value="">{initial ? 'Giữ cấu hình hiện tại' : 'Không bắt buộc đặt lịch (mặc định)'}</option><option value="true">Bắt buộc đặt lịch trước</option><option value="false">Không bắt buộc đặt lịch trước</option></select></Field>
+        <Field htmlFor="catalog-description" label="Mô tả" error={errors.description}><textarea id="catalog-description" name="description" maxLength={1000} disabled={busy} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></Field>
+      </FormSection>
+      <FormSection title="Giá, sức chứa và nhân sự" columns={showCurrencySelect ? 2 : 3}>
+        <div data-size="compact"><Field htmlFor="catalog-price" label={`Giá (${currencyLabel})`} error={errors.price}><input id="catalog-price" name="price" type="number" min={0} step="any" disabled={busy} value={draft.price} aria-invalid={Boolean(errors.price)} onChange={event => setDraft({ ...draft, price: event.target.value })} /></Field></div>
+        {currencyField}
+        <div data-size="compact"><Field htmlFor="catalog-capacity" label="Sức chứa" error={errors.capacity}><input id="catalog-capacity" name="capacity" type="number" min={1} step={1} disabled={busy} value={draft.capacity} aria-invalid={Boolean(errors.capacity)} onChange={event => setDraft({ ...draft, capacity: event.target.value })} /></Field></div>
+        <div data-size="compact"><Field htmlFor="catalog-defaultRequiredStaff" label="Nhân sự mặc định *" error={errors.defaultRequiredStaff}><input id="catalog-defaultRequiredStaff" name="defaultRequiredStaff" type="number" min={1} step={1} disabled={busy} value={draft.defaultRequiredStaff} aria-invalid={Boolean(errors.defaultRequiredStaff)} onChange={event => setDraft({ ...draft, defaultRequiredStaff: event.target.value })} /></Field></div>
+      </FormSection>
+      <div className={styles.fullRow}><ServiceHoursEditor value={draft.operatingWindows} periods={initial?.operatingPeriods} error={errors.operatingWindows} onChange={operatingWindows=>setDraft({...draft,operatingWindows})}/></div>
+      <details className={styles.advancedConfig} open={Boolean(initial || errors.preCruiseUsageLimit || errors.usageTimeZone)}>
+        <summary>Kênh phục vụ và định mức trước chuyến</summary>
+        <div className={styles.advancedConfigBody}>
+          <FormSection>
+            {(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key =>
+              <Field key={key} htmlFor={`catalog-${key}`} label={servicePurchaseFlags[key]} error={errors[key]}>
+                <select id={`catalog-${key}`} name={key} value={draft[key]} onChange={e => setDraft({...draft,[key]:e.target.value})}>
+                  <option value="">{initial ? 'Giữ cấu hình hiện tại' : 'Theo quy tắc hệ thống'}</option><option value="true">Có</option><option value="false">Không</option>
+                </select>
+              </Field>)}
+            <Field htmlFor="catalog-usage-policy" label="Định mức trước chuyến">
+              <select id="catalog-usage-policy" value={draft.preCruiseUsagePolicy} onChange={e => setDraft({...draft,preCruiseUsagePolicy:e.target.value as CatalogDraft['preCruiseUsagePolicy']})}>
+                <option value="">{initial ? 'Giữ cấu hình hiện tại' : 'Không giới hạn (mặc định)'}</option>
+                {Object.entries(serviceUsagePolicyLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-            </Field>)}
-          <Field htmlFor="catalog-usage-policy" label="Định mức trước chuyến">
-            <select id="catalog-usage-policy" value={draft.preCruiseUsagePolicy} onChange={e => setDraft({...draft,preCruiseUsagePolicy:e.target.value as CatalogDraft['preCruiseUsagePolicy']})}>
-              <option value="">{initial ? 'Giữ cấu hình hiện tại' : 'Không giới hạn (mặc định)'}</option>
-              {Object.entries(serviceUsagePolicyLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </Field>
-          {draft.preCruiseUsagePolicy && draft.preCruiseUsagePolicy !== 'UNLIMITED' && <Field htmlFor="catalog-usage-limit" label="Định mức tối đa *" error={errors.preCruiseUsageLimit}>
-            <input id="catalog-usage-limit" name="preCruiseUsageLimit" type="number" min={1} step={1} required value={draft.preCruiseUsageLimit} onChange={e=>setDraft({...draft,preCruiseUsageLimit:e.target.value})} />
-          </Field>}
-          <Field htmlFor="catalog-usage-zone" label="Múi giờ tính định mức" error={errors.usageTimeZone}>
-            <select id="catalog-usage-zone" name="usageTimeZone" disabled={busy} value={draft.usageTimeZone} onChange={e => setDraft({ ...draft, usageTimeZone: e.target.value })}>
-              <option value="">Giờ Việt Nam (UTC+7 · mặc định)</option>
-              {draft.usageTimeZone && !serviceTimeZoneOptions.some(tz => tz.value === draft.usageTimeZone) && (
-                <option value={draft.usageTimeZone}>{draft.usageTimeZone}</option>
-              )}
-              {serviceTimeZoneOptions.map(tz => (
-                <option key={tz.value} value={tz.value}>{tz.label}</option>
-              ))}
-            </select>
-          </Field>
-        </FormSection>
-      </div>
-    </details>}
-    <div className={styles.fullRow}><Field htmlFor="catalog-description" label="Mô tả" error={errors.description}><textarea id="catalog-description" name="description" maxLength={1000} disabled={busy} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></Field></div>
+            </Field>
+            {draft.preCruiseUsagePolicy && draft.preCruiseUsagePolicy !== 'UNLIMITED' && <Field htmlFor="catalog-usage-limit" label="Định mức tối đa *" error={errors.preCruiseUsageLimit}>
+              <input id="catalog-usage-limit" name="preCruiseUsageLimit" type="number" min={1} step={1} required value={draft.preCruiseUsageLimit} onChange={e=>setDraft({...draft,preCruiseUsageLimit:e.target.value})} />
+            </Field>}
+            <Field htmlFor="catalog-usage-zone" label="Múi giờ tính định mức" error={errors.usageTimeZone}>
+              <select id="catalog-usage-zone" name="usageTimeZone" disabled={busy} value={draft.usageTimeZone} onChange={e => setDraft({ ...draft, usageTimeZone: e.target.value })}>
+                <option value="">Giờ Việt Nam (UTC+7 · mặc định)</option>
+                {draft.usageTimeZone && !serviceTimeZoneOptions.some(tz => tz.value === draft.usageTimeZone) && (
+                  <option value={draft.usageTimeZone}>{draft.usageTimeZone}</option>
+                )}
+                {serviceTimeZoneOptions.map(tz => (
+                  <option key={tz.value} value={tz.value}>{tz.label}</option>
+                ))}
+              </select>
+            </Field>
+          </FormSection>
+        </div>
+      </details>
+    </>}
+
+    {kind === 'products' && <FormSection title="Thông tin mặt hàng">
+      <div data-span="full"><Field htmlFor="catalog-name" label="Tên mặt hàng *" error={errors.name}><input id="catalog-name" name="name" maxLength={200} required disabled={busy} value={draft.name} aria-invalid={Boolean(errors.name)} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field></div>
+      <Field htmlFor="catalog-type" label="Loại mặt hàng *" error={errors.type}><select id="catalog-type" name="type" required aria-invalid={Boolean(errors.type)} value={draft.type} disabled={busy} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="">Chọn loại mặt hàng</option>{[...typeOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+      <Field htmlFor="catalog-price" label={`Giá bán (${currencyLabel}) *`} error={errors.price}><input id="catalog-price" name="price" type="number" min={0} step="any" required disabled={busy} value={draft.price} aria-invalid={Boolean(errors.price)} onChange={event => setDraft({ ...draft, price: event.target.value })} /></Field>
+      {currencyField}
+      <Field htmlFor="catalog-description" label="Mô tả" error={errors.description}><textarea id="catalog-description" name="description" maxLength={1000} disabled={busy} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></Field>
+    </FormSection>}
+
+    {kind === 'packages' && <>
+      <FormSection title="Thông tin gói dịch vụ">
+        <div data-span="full"><Field htmlFor="catalog-name" label="Tên gói dịch vụ *" error={errors.name}><input id="catalog-name" name="name" maxLength={200} required disabled={busy} value={draft.name} aria-invalid={Boolean(errors.name)} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field></div>
+        <Field htmlFor="catalog-type" label="Loại gói *" error={errors.type}><select id="catalog-type" name="type" required aria-invalid={Boolean(errors.type)} value={draft.type} disabled={busy} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="">Chọn loại gói</option>{[...typeOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+        <Field htmlFor="catalog-price" label={`Giá gói (${currencyLabel}) *`} error={errors.price}><input id="catalog-price" name="price" type="number" min={0} step="any" required disabled={busy} value={draft.price} aria-invalid={Boolean(errors.price)} onChange={event => setDraft({ ...draft, price: event.target.value })} /></Field>
+        {currencyField}
+        <Field htmlFor="catalog-description" label="Mô tả" error={errors.description}><textarea id="catalog-description" name="description" maxLength={1000} disabled={busy} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></Field>
+      </FormSection>
+      <FormSection title="Thời gian hiệu lực">
+        <Field htmlFor="catalog-startDate" label="Có hiệu lực từ" error={errors.startDate}><input id="catalog-startDate" name="startDate" type="date" disabled={busy} value={draft.startDate} aria-invalid={Boolean(errors.startDate)} onChange={event => setDraft({ ...draft, startDate: event.target.value })} /></Field>
+        <Field htmlFor="catalog-endDate" label="Đến hết ngày" error={errors.endDate}><input id="catalog-endDate" name="endDate" type="date" disabled={busy} value={draft.endDate} aria-invalid={Boolean(errors.endDate)} onChange={event => setDraft({ ...draft, endDate: event.target.value })} /></Field>
+      </FormSection>
+    </>}
     </fieldset>{error && <Notice title={`Chưa lưu được ${kindLabelLower}`} tone="error">{error}{uncertain&&<Button tone="secondary" disabled={busy} onClick={()=>void reconcile()}>Kiểm tra lại trạng thái vừa gửi</Button>}</Notice>}
-    <div className={styles.editorActions}><ButtonLink tone="secondary" to={catalogConfig[kind].route}>Hủy</ButtonLink><Button type="submit" busy={busy} disabled={uncertain || !allowed}>{busy ? 'Đang lưu…' : `Lưu ${kindLabelLower}`}</Button></div>
+    <div className={styles.editorActions}><ButtonLink tone="secondary" to={returnTo??(initial?`${catalogConfig[kind].route}/${initial.id}`:catalogConfig[kind].route)}>Hủy</ButtonLink><Button type="submit" busy={busy} disabled={uncertain || !allowed}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : `Tạo ${kindLabelLower}`}</Button></div>
   </form></Panel>{guard.prompt}</EditorLayout>
 }
 export function ServiceFormPage() { return <CatalogFormPage kind="services" /> }

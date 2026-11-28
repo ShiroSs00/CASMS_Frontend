@@ -1,3 +1,4 @@
+import { serviceHoursLabel } from '../model/service-hours'
 import { PermissionLink as Link } from '@/shared/ui'
 import { ServiceSchedules } from '../components/ServiceSchedules'
 import { Fragment, useCallback, useContext, useState } from 'react'
@@ -11,7 +12,7 @@ import { CatalogFrame, CatalogState } from '../components/CatalogUI'
 import { CatalogActions } from '../components/CatalogActions'
 import { PackageBenefitsEditor } from '../components/PackageBenefitsEditor'
 import { ServiceRequestActions } from '../components/ServiceRequestActions'
-import { benefitLabels, catalogTime, catalogConfig, formatCatalogType, formatUnitCode, servicePurchaseFlags, serviceUsagePolicyLabels, statusLabels, type CatalogKind } from '../model/catalog'
+import { benefitLabels, catalogTime, catalogConfig, formatCatalogType, formatUnitCode, servicePurchaseFlags, serviceUsagePolicyLabels, catalogStatusLabel, requestStatusLabels, type CatalogKind } from '../model/catalog'
 import styles from '../components/Catalog.module.css'
 function ServiceAvailability({ id, unitCode }: { id: string; unitCode?: string | null }) {
   const query = useReadQuery('service-availability:' + id, useCallback(signal => servicePackageApi.availability(id, signal), [id]))
@@ -28,13 +29,13 @@ function PackageBenefits({ id, showComponents = true }: { id: string; showCompon
     {showComponents && <>
     {!query.data.services.length && !query.data.activities.length && !query.data.excursions.length && <Empty title="Gói chưa có dịch vụ, hoạt động hoặc tham quan liên kết" />}
     <ul className={styles.benefits}>
-      {query.data.services.map(item => <li key={'service-' + item.serviceId}>{canServices ? <Link to={'/admin/services/' + item.serviceId}>{names.data?.find(s => s.id === item.serviceId)?.name ?? 'Dịch vụ liên kết'}</Link> : 'Dịch vụ trong gói'} · {benefitLabels[item.benefitType] ?? item.benefitType}</li>)}
-      {query.data.activities.map(item => <li key={'activity-' + item.activityId}><Link to={'/admin/activities/' + item.activityId}>Xem hoạt động liên kết</Link> · {benefitLabels[item.benefitType] ?? item.benefitType}</li>)}
-      {query.data.excursions.map(item => <li key={'excursion-' + item.excursionId}><Link to={'/admin/shore-excursions/' + item.excursionId}>Xem tham quan bờ liên kết</Link> · {benefitLabels[item.benefitType] ?? item.benefitType}</li>)}
+      {query.data.services.map(item => <li key={'service-' + item.serviceId}>{canServices ? <Link to={'/admin/services/' + item.serviceId}>{names.data?.find(s => s.id === item.serviceId)?.name ?? 'Dịch vụ liên kết'}</Link> : 'Dịch vụ trong gói'} · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
+      {query.data.activities.map(item => <li key={'activity-' + item.activityId}><Link to={'/admin/activities/' + item.activityId}>Xem hoạt động liên kết</Link> · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
+      {query.data.excursions.map(item => <li key={'excursion-' + item.excursionId}><Link to={'/admin/shore-excursions/' + item.excursionId}>Xem tham quan bờ liên kết</Link> · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
     </ul></>}{query.data.entitlements && query.data.entitlements.length > 0 && <DataTable label="Ưu đãi theo nhóm dịch vụ" headers={['Nhóm dịch vụ', 'Quyền lợi', 'Định mức', 'Giảm giá']}>
       {query.data.entitlements.map(item => {
         const rawCategoryName = categories.data?.find(c => c.id === item.categoryId)?.name
-        return <tr key={item.id}><td>{rawCategoryName ? formatCatalogType(rawCategoryName) : 'Nhóm dịch vụ trong gói'}</td><td>{benefitLabels[item.benefitType] ?? item.benefitType}</td><td>{item.quantityLimit == null ? 'Chưa có định mức' : `${item.quantityLimit}${item.unitCode ? ` ${formatUnitCode(item.unitCode)}` : ''}`}</td><td>{item.discountPercent == null ? '—' : `${item.discountPercent}%`}</td></tr>
+        return <tr key={item.id}><td>{rawCategoryName ? formatCatalogType(rawCategoryName) : 'Nhóm dịch vụ trong gói'}</td><td>{benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</td><td>{item.quantityLimit == null ? 'Chưa có định mức' : `${item.quantityLimit}${item.unitCode ? ` ${formatUnitCode(item.unitCode)}` : ''}`}</td><td>{item.discountPercent == null ? '—' : `${item.discountPercent}%`}</td></tr>
       })}
     </DataTable>}
   </>}</Panel>
@@ -76,20 +77,21 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
   const back=canRoleOpenAdminPath(roles,config.route,'',access)?config.route:staffRoleHome(roles,access)??'/admin'
   const query = useReadQuery(access.userId + ':' + kind + ':' + id, useCallback(signal => servicePackageApi.get(kind, id, signal), [kind, id]))
   const item = query.data
-  return <Frame>{!embedded && <Link className={styles.backLink} to={back}>← {back === config.route ? config.label : 'Về trang quản lý'}</Link>}{!embedded ? <PageHeader title={item?.name ?? 'Chi tiết ' + config.label.toLocaleLowerCase('vi')}  actions={item && <div className={styles.detailToolbar}><div className={styles.recordStatus}><span>Trạng thái</span><Badge label={statusLabels[item.status] ?? item.status} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></div><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>} /> : item && <div className={styles.detailToolbar}><Badge label={statusLabels[item.status] ?? item.status} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>}<CatalogState {...query} />
-    {item && <><Panel title="Thông tin chi tiết"><RecordFacts entries={[
+  return <Frame>{!embedded && <Link className={styles.backLink} to={back}>← {back === config.route ? config.label : 'Quay lại'}</Link>}{!embedded ? <PageHeader title={item?.name ?? config.label} actions={item && <div className={styles.detailToolbar}><Badge label={catalogStatusLabel(kind, item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>} /> : item && <div className={styles.detailToolbar}><Badge label={catalogStatusLabel(kind, item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>}<CatalogState {...query} />
+    {item && <><Panel><RecordFacts entries={[
       ['Mã', item.code], ['Loại', formatCatalogType(item.type)],
       ['Giá', item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`],
-      ...(kind === 'services' ? [['Sức chứa cấu hình', item.capacity ?? 'Chưa cấu hình'] as const,['Nhân viên phục vụ mặc định', `${item.defaultRequiredStaff ?? 1} nhân viên`] as const,['Lịch đặt trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa xác định'] as const,['Nhóm dịch vụ',localizeCategoryName(item.categoryName)] as const,['Đơn vị phục vụ',formatUnitCode(item.unitCode) || 'Chưa cấu hình'] as const] : []),
+      ...(kind === 'services' ? [['Sức chứa', item.capacity ?? 'Không giới hạn'] as const,['Nhân sự mặc định', `${item.defaultRequiredStaff ?? 1} nhân viên`] as const,['Đặt lịch trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'] as const,['Nhóm dịch vụ',localizeCategoryName(item.categoryName)] as const,['Đơn vị tính',formatUnitCode(item.unitCode) || '—'] as const] : []),
       ...(kind === 'services' ? [
         ...(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key =>
-          [servicePurchaseFlags[key], item[key] == null ? 'Chưa xác định' : item[key] ? 'Có' : 'Không'] as const),
-        ['Định mức trước chuyến', item.preCruiseUsagePolicy ? serviceUsagePolicyLabels[item.preCruiseUsagePolicy] : 'Chưa xác định'] as const,
+          [servicePurchaseFlags[key], item[key] == null ? 'Theo mặc định' : item[key] ? 'Có' : 'Không'] as const),
+        ['Định mức trước chuyến', item.preCruiseUsagePolicy ? serviceUsagePolicyLabels[item.preCruiseUsagePolicy] : 'Không giới hạn'] as const,
         ['Số lượng tối đa', item.preCruiseUsageLimit ?? '—'] as const,
-        ['Múi giờ tính định mức', item.usageTimeZone ?? 'Chưa cấu hình'] as const,
+        ['Múi giờ', item.usageTimeZone ?? 'Asia/Ho_Chi_Minh'] as const,
+        ['Giờ hoạt động', serviceHoursLabel(item.operatingWindows,item.operatingPeriods)] as const,
       ] : []),
-      ...(kind === 'packages' ? [['Thời hạn sử dụng', `${item.startDate ?? 'Chưa xác định'} → ${item.endDate ?? 'Chưa xác định'}`] as const] : []),
-      ['Mô tả', item.description || 'Chưa có mô tả'],
+      ...(kind === 'packages' ? [['Hiệu lực', `${item.startDate ?? '—'} → ${item.endDate ?? '—'}`] as const] : []),
+      ...(item.description ? [['Mô tả', item.description] as const] : []),
     ]} /></Panel>
       {kind === 'packages' && access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']}) && <PackageBenefitsEditor key={item.id} packageId={item.id} status={item.status} onChanged={() => setBenefitsVersion(version => version + 1)} />}
       {kind === 'services' && <><ServiceAvailability id={item.id} unitCode={item.unitCode} /><ServiceSchedules key={item.id} serviceId={item.id} /></>}{kind === 'packages' && <PackageBenefits key={`${item.id}:${benefitsVersion}`} id={item.id} showComponents={!access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})} />}
@@ -115,7 +117,7 @@ export function ServiceRequestDetailPage() {
         ['Số lượng yêu cầu', `${request.quantity} ${formatUnitCode(request.unitCode) || ''}`],
         ['Giờ phục vụ', request.scheduledStart ? catalogTime(request.scheduledStart) : 'Chưa đặt khung giờ'],
         ['Kết thúc dự kiến', request.scheduledEnd ? catalogTime(request.scheduledEnd) : 'Chưa đặt khung giờ'],
-        ['Trạng thái', statusLabels[request.status] ?? 'Cần tải lại trạng thái'],
+        ['Trạng thái', requestStatusLabels[request.status] ?? 'Trạng thái chưa được hỗ trợ'],
         ['Mã đặt chỗ', request.bookingReference || 'Chưa liên kết đặt chỗ'],
         ['Lưu ý của khách', request.note || 'Không có lưu ý'],
       ]} /></Panel>
@@ -128,7 +130,7 @@ export function ServiceRequestDetailPage() {
   </CatalogFrame>
   return <CatalogFrame><Link className={styles.backLink} to="/admin/service-requests">← Yêu cầu dịch vụ</Link><PageHeader title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
     {request && <><ServiceRequestActions key={request.id} request={request} onChanged={query.retry} /><Panel title="Thông tin yêu cầu"><RecordFacts entries={[
-      ['Trạng thái', statusLabels[request.status] ?? request.status], ['Số lượng', request.quantity],
+      ['Trạng thái', requestStatusLabels[request.status] ?? 'Trạng thái chưa được hỗ trợ'], ['Số lượng', request.quantity],
       ['Giá tham chiếu danh mục', request.unitPriceSnapshot != null && request.currencySnapshot ? `${Number(request.unitPriceSnapshot).toLocaleString('vi-VN')} ${request.currencySnapshot}` : 'Chưa ghi nhận'],
       ['Kênh sử dụng', request.usageMode === 'PRE_CRUISE' ? 'Trước chuyến' : request.usageMode === 'ONBOARD' ? 'Trên tàu' : 'Yêu cầu cũ'],
       ['Quyền lợi trong gói', request.fareBenefitSnapshotId ? 'Đã liên kết quyền lợi gói du thuyền' : 'Chưa ghi nhận quyền lợi gói du thuyền'],

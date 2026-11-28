@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
-import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import {
   positionLabels, staffingStatusLabel, staffingApi, staffingCabinStatusLabels, staffingError, staffingMissing, staffingShipStatusLabels,
@@ -109,6 +109,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const [stale, setStale] = useState(false)
   const [reason, setReason] = useState('')
   const [returning, setReturning] = useState(false)
+  const [onlyShortfall, setOnlyShortfall] = useState(false)
   const [confirmation, setConfirmation] = useState<{ message: string; revision: number; run: () => void }>()
   const [draft, setDraft] = useState<{ areas: string[]; needs: (Omit<NeedInput, 'requiredCount'> & { count: string })[] }>()
   const state = latest && latest.key === refreshKey && latest.data.request.revision > (details.data?.request.revision ?? 0)
@@ -499,7 +500,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   <div className={styles.rowMain}>
                     <div className={styles.rowMeta}>
                       <strong>{service.name}</strong>
-                      <Badge label={`ASM yêu cầu: ${service.requiredStaffCount ?? 1} nhân viên`} tone="info" />
+                      <Badge label={`Cần ${service.requiredStaffCount ?? 1} nhân sự`} tone="info" />
                     </div>
                     {proposal}
                     {candidates.length === 0 && (
@@ -546,8 +547,17 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     ...needs.flatMap(item => item.assignedUserIds),
   ])
 
+  const visibleServiceNeeds = onlyShortfall
+    ? serviceNeeds.filter(item => item.assignedUserIds.length < item.requiredCount)
+    : serviceNeeds
+  const visibleAreaNeeds = onlyShortfall
+    ? needs.filter(need => need.assignedUserIds.length < need.requiredCount)
+    : needs
+  const shortfallRowCount = serviceNeeds.filter(item => item.assignedUserIds.length < item.requiredCount).length
+    + needs.filter(need => need.assignedUserIds.length < need.requiredCount).length
+
   const staffingAssignmentPanel = !ship && (
-    <Panel title={hr ? '1. Phân công nhân sự theo Dịch vụ (tự đồng bộ Khu vực & POS)' : 'Định biên dịch vụ và nhân viên đã phân công'}>
+    <Panel title={hr ? 'Phân công nhân sự theo dịch vụ và khu vực' : 'Định biên dịch vụ và nhân sự đã phân công'}>
       <div className={styles.section}>
         {options.error && (
           <Notice title="Chưa tải được nhân viên" tone="error">
@@ -556,9 +566,25 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         )}
         {!serviceNeeds.length && !needs.length && <p className={styles.statusNote}>Chuyến này chưa có nhu cầu nhân sự tại dịch vụ hoặc khu vực.</p>}
 
-        {serviceNeeds.length > 0 && (
+        {(serviceNeeds.length > 0 || needs.length > 0) && shortfallRowCount > 0 && (
+          <div className={styles.inboxToolbar}>
+            <div className={styles.inboxTabs} role="group" aria-label="Lọc theo tình trạng định biên">
+              <Button size="compact" autoWidth tone={!onlyShortfall ? 'primary' : 'secondary'} onClick={() => setOnlyShortfall(false)}>
+                Tất cả ({serviceNeeds.length + needs.length})
+              </Button>
+              <Button size="compact" autoWidth tone={onlyShortfall ? 'primary' : 'secondary'} onClick={() => setOnlyShortfall(true)}>
+                Còn thiếu ({shortfallRowCount})
+              </Button>
+            </div>
+            <span className={styles.subtle}>
+              Đã phân công <strong>{totalAssigned}/{totalRequired}</strong> nhân sự
+            </span>
+          </div>
+        )}
+
+        {visibleServiceNeeds.length > 0 && (
           <ul className={styles.rows}>
-            {serviceNeeds.map(item => {
+            {visibleServiceNeeds.map(item => {
               const assigned = item.assignedUserIds
               const gap = Math.max(0, item.requiredCount - assigned.length)
               const candidates = (options.data?.users ?? []).filter(user =>
@@ -577,9 +603,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                       />
                     </div>
                     <div className={styles.rowMeta}>
-                      <span className={styles.subtle}>{assigned.length}/{item.requiredCount} nhân viên phục vụ (theo yêu cầu Quản lý dịch vụ)</span>
+                      <span className={styles.subtle}>{assigned.length}/{item.requiredCount} nhân sự</span>
                       <Badge
-                        label={gap === 0 ? 'Đủ người' : `Thiếu ${gap} người`}
+                        label={gap === 0 ? 'Đủ người' : `Thiếu ${gap}`}
                         tone={gap === 0 ? 'success' : 'warning'}
                       />
                     </div>
@@ -608,7 +634,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                                   disabled={disabled}
                                   onClick={() => void mutate(() => staffingApi.assignServiceNeed(current, item.serviceId, userId, false))}
                                 >
-                                  Bỏ khỏi dịch vụ
+                                  Gỡ
                                 </Button>
                               )}
                             </div>
@@ -621,7 +647,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                     <div className={styles.rowControl}>
                       <Field
                         htmlFor={`hire-svc-${item.serviceId}`}
-                        label="Chọn nhân viên phục vụ"
+                        label="Phân công nhân viên"
                         hint={candidates.length ? `${candidates.length} nhân viên khả dụng` : 'Chưa có thêm nhân viên phù hợp'}
                       >
                         <select
@@ -650,15 +676,15 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           </ul>
         )}
 
-        {needs.length > 0 && (
+        {visibleAreaNeeds.length > 0 && (
           <div className={styles.subSection}>
-            {serviceNeeds.length > 0 && (
+            {visibleServiceNeeds.length > 0 && (
               <div className={styles.sectionHeadingRow}>
-                <h3>Vị trí bổ sung tại khu vực (Quản lý tàu đề xuất)</h3>
+                <h3>Vị trí bổ sung tại khu vực</h3>
               </div>
             )}
             <ul className={styles.rows}>
-              {needs.map(need => {
+              {visibleAreaNeeds.map(need => {
                 const assigned = need.assignedUserIds
                 const gap = Math.max(0, need.requiredCount - assigned.length)
                 const candidates = (options.data?.users ?? []).filter(user => user.allowedRoles.includes(need.positionCode)
@@ -670,7 +696,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                       <div className={styles.rowMeta}>
                         <span className={styles.subtle}>{assigned.length}/{need.requiredCount} đã phân công</span>
                         <Badge
-                          label={gap === 0 ? 'Đủ người' : `Thiếu ${gap} người`}
+                          label={gap === 0 ? 'Đủ người' : `Thiếu ${gap}`}
                           tone={gap === 0 ? 'success' : 'warning'}
                         />
                       </div>
@@ -699,7 +725,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                                     disabled={disabled}
                                     onClick={() => void mutate(() => staffingApi.assignNeed(current, need.needId, userId, false))}
                                   >
-                                    Bỏ khỏi nhu cầu
+                                    Gỡ
                                   </Button>
                                 )}
                               </div>
@@ -712,7 +738,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                       <div className={styles.rowControl}>
                         <Field
                           htmlFor={`hire-${need.needId}`}
-                          label="Chọn nhân viên"
+                          label="Phân công nhân viên"
                           hint={candidates.length ? `${candidates.length} nhân viên khả dụng` : 'Chưa có thêm nhân viên phù hợp'}
                         >
                           <select
@@ -776,28 +802,25 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
 
   return (
     <div className={styles.stack}>
-      {current.workflowVersion === 'V2' && (
-        <>
-          <RecordFacts entries={[
-            ['Trạng thái phương án', staffingStatusLabel(current)],
-            ['Phiên bản phương án', current.revision],
-            ...(stageGuide ? [['Bộ phận đang xử lý', stageGuide.actor]] as const : []),
-            ...(current.returnReason ? [['Lý do trả lại', current.returnReason]] as const : []),
-          ]} />
-          {stageGuide && (
-            <div className={styles.stageGuideBanner} role="region" aria-label="Hướng dẫn thao tác bước hiện tại">
-              <div className={styles.stageGuideMain}>
-                <p className={styles.stageGuideTitle}>{stageGuide.title}</p>
-                <p className={styles.stageGuideText}>{stageGuide.detail}</p>
-              </div>
-              <div className={styles.stageRoutePill}>
-                <span>{stageGuide.actor}</span>
-                <span className={styles.stageRouteArrow} aria-hidden="true">→</span>
-                <span>{stageGuide.next}</span>
-              </div>
+      {current.workflowVersion === 'V2' && stageGuide && (
+        <div className={styles.stageGuideBanner} role="region" aria-label="Trạng thái bước hiện tại">
+          <div className={styles.stageGuideMain}>
+            <div className={styles.rowMeta}>
+              <Badge label={staffingStatusLabel(current)} tone={current.status === 'OPS_APPROVED' ? 'success' : 'info'} />
+              <span className={styles.subtle}>Bản #{current.revision}</span>
             </div>
-          )}
-        </>
+            <p className={styles.stageGuideTitle}>{stageGuide.title}</p>
+            <p className={styles.stageGuideText}>{stageGuide.detail}</p>
+          </div>
+          <div className={styles.stageRoutePill}>
+            <span>{stageGuide.actor}</span>
+            <span className={styles.stageRouteArrow} aria-hidden="true">→</span>
+            <span>{stageGuide.next}</span>
+          </div>
+        </div>
+      )}
+      {current.workflowVersion === 'V2' && current.returnReason && (
+        <Notice tone="warning" title="Yêu cầu bổ sung từ bước trước">{current.returnReason}</Notice>
       )}
 
       <div className={styles.summaryStrip} role="region" aria-label="Tổng quan phương án tàu và nhân sự">
@@ -945,49 +968,27 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               areaMap.set('__activities__', { name: 'Khu vực hoạt động & tour bờ', required: actReq, assigned: actAsg })
             }
             const areaRows = [...areaMap.values()]
+            if (!areaRows.length) return null
             return (
-              <Panel title="Tổng hợp nhu cầu & phân công theo khu vực">
-                <div className={styles.section}>
-                  <div className={styles.workforceKpiStrip} role="region" aria-label="Tổng hợp định biên nhân sự">
-                    <div className={styles.workforceKpiCard}>
-                      <span>Nhu cầu nhân sự</span>
-                      <strong>{totalRequired}</strong>
-                    </div>
-                    <div className={styles.workforceKpiCard}>
-                      <span>Đã phân công</span>
-                      <strong>{totalAssigned}</strong>
-                    </div>
-                    <div className={styles.workforceKpiCard}>
-                      <span>Còn thiếu</span>
-                      <strong className={missingStaffCount > 0 ? styles.queueGap : styles.queueReady}>{missingStaffCount}</strong>
-                    </div>
-                  </div>
-                  {areaRows.length > 0 && (
-                    <DataTable label="Phân bổ nhân sự theo khu vực" headers={['Khu vực', 'Nhu cầu', 'Đã phân công', 'Tình trạng']}>
-                      {areaRows.map(row => {
-                        const rowGap = Math.max(0, row.required - row.assigned)
-                        return (
-                          <tr key={row.name}>
-                            <th scope="row">{row.name}</th>
-                            <td>{row.required}</td>
-                            <td>{row.assigned}</td>
-                            <td>
-                              <Badge
-                                label={rowGap === 0 ? 'Đủ số lượng' : `Thiếu ${rowGap}`}
-                                tone={rowGap === 0 ? 'success' : 'warning'}
-                              />
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </DataTable>
-                  )}
-                  {missingStaffCount > 0 && (
-                    <p className={styles.queueGap}>
-                      Còn thiếu {missingStaffCount} nhân viên theo nhu cầu đã xác định.
-                    </p>
-                  )}
-                </div>
+              <Panel title="Ma trận định biên theo khu vực">
+                <DataTable label="Phân bổ nhân sự theo khu vực" headers={['Khu vực', 'Nhu cầu', 'Đã phân công', 'Tình trạng']}>
+                  {areaRows.map(row => {
+                    const rowGap = Math.max(0, row.required - row.assigned)
+                    return (
+                      <tr key={row.name}>
+                        <th scope="row">{row.name}</th>
+                        <td>{row.required}</td>
+                        <td>{row.assigned}</td>
+                        <td>
+                          <Badge
+                            label={rowGap === 0 ? 'Đủ số lượng' : `Thiếu ${rowGap}`}
+                            tone={rowGap === 0 ? 'success' : 'warning'}
+                          />
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
               </Panel>
             )
           })()}

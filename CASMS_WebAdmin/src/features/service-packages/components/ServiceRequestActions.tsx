@@ -87,7 +87,6 @@ export function ServiceRequestActions({ request, onChanged }: { request: Service
     {!onboard && !needsReview && request.status === 'REQUESTED' && (access.canDo('SERVICE_REQUEST_CREATE') || (access.canDo('SERVICE_REQUEST_EXECUTE') && (ownAssignment || access.roles.includes('ACTIVITY_SERVICE_MANAGER')))) && <ButtonLink tone="secondary" to={`/admin/service-requests/${request.id}/edit`}>Sửa số lượng và ghi chú</ButtonLink>}
     {actions.filter(allowed).map(action => <Button key={action} tone={action === 'cancel' || action === 'reject' ? 'danger' : onboard ? 'primary' : 'secondary'} disabled={busy || needsReview || !allowed(action)} onClick={() => { setAction(action); setError('');setRecoveryNotice('') }}>{labels[action]}</Button>)}
     {!ownAssignment && ['ACCEPTED', 'IN_PROGRESS'].includes(request.status) && <p>Chỉ người được phân công mới có thể bắt đầu hoặc hoàn thành yêu cầu.</p>}
-    {!onboard && <p>Nhận xử lý gắn yêu cầu với tài khoản của bạn. Chỉ bắt đầu hoặc hoàn thành yêu cầu đã được giao cho bạn.</p>}
     {action && allowed(action) && <Modal title={labels[action]} busy={busy} onClose={() => setAction(null)} footer={<>
       <Button tone="secondary" data-overlay-dismiss disabled={busy} onClick={() => setAction(null)}>Hủy</Button>
       <Button tone={action === 'cancel' || action === 'reject' ? 'danger' : 'primary'} busy={busy} disabled={busy || needsReview || !allowed(action)} onClick={() => void confirm()}>{labels[action]}</Button>

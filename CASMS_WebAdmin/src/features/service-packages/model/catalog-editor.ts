@@ -1,3 +1,4 @@
+import { validOperatingWindows, sameOperatingWindows, type ServiceOperatingWindow } from './service-hours'
 import { servicePurchaseFlags, type CatalogItem, type CatalogKind, type ServiceUsagePolicy } from './catalog'
 export const packageTypes: Record<string, string> = { BASIC: 'Cơ bản', PLUS: 'Tiêu chuẩn nâng cao', PREMIUM: 'Cao cấp', PREMIUM_PLUS: 'Cao cấp đặc biệt', ADVANCED: 'Nâng cao', ADD_ON: 'Dịch vụ bổ sung' }
 // Values present in the backend catalog seed; additional persisted values are merged by the form.
@@ -6,11 +7,11 @@ export const productTypes: Record<string, string> = { SOUVENIR: 'Quà lưu niệ
 
 type PurchaseFlag = keyof typeof servicePurchaseFlags
 const purchaseFlags = Object.keys(servicePurchaseFlags) as PurchaseFlag[]
-export type CatalogDraft = Record<PurchaseFlag, string> & { preCruiseUsagePolicy: ServiceUsagePolicy | ''; preCruiseUsageLimit: string; usageTimeZone: string; requiresSchedule:string;categoryId:string;unitCode:string; defaultRequiredStaff: string; code: string; name: string; description: string; type: string; price: string; currency: string; capacity: string; startDate: string; endDate: string }
-export const emptyCatalogDraft: CatalogDraft = {canBuyPreCruise:'',canBuyOnboard:'',canSellIndependently:'',preCruiseUsagePolicy:'',preCruiseUsageLimit:'',usageTimeZone:'',requiresSchedule:'',categoryId:'',unitCode:'', defaultRequiredStaff: '1', code: '', name: '', description: '', type: '', price: '', currency: '', capacity: '', startDate: '', endDate: '' }
+export type CatalogDraft = Record<PurchaseFlag, string> & { operatingWindows: ServiceOperatingWindow[] | null; preCruiseUsagePolicy: ServiceUsagePolicy | ''; preCruiseUsageLimit: string; usageTimeZone: string; requiresSchedule:string;categoryId:string;unitCode:string; defaultRequiredStaff: string; code: string; name: string; description: string; type: string; price: string; currency: string; capacity: string; startDate: string; endDate: string }
+export const emptyCatalogDraft: CatalogDraft = {operatingWindows:null,canBuyPreCruise:'',canBuyOnboard:'',canSellIndependently:'',preCruiseUsagePolicy:'',preCruiseUsageLimit:'',usageTimeZone:'',requiresSchedule:'',categoryId:'',unitCode:'', defaultRequiredStaff: '1', code: '', name: '', description: '', type: '', price: '', currency: '', capacity: '', startDate: '', endDate: '' }
 export function catalogDraft(item: CatalogItem): CatalogDraft {
   const choice = (value: boolean | undefined) => value == null ? '' : String(value)
-  return {canBuyPreCruise:choice(item.canBuyPreCruise),canBuyOnboard:choice(item.canBuyOnboard),canSellIndependently:choice(item.canSellIndependently),
+  return {operatingWindows:item.operatingWindows == null ? null : item.operatingWindows.map(row=>({...row})),canBuyPreCruise:choice(item.canBuyPreCruise),canBuyOnboard:choice(item.canBuyOnboard),canSellIndependently:choice(item.canSellIndependently),
     preCruiseUsagePolicy:item.preCruiseUsagePolicy??'',preCruiseUsageLimit:item.preCruiseUsageLimit?.toString()??'',usageTimeZone:item.usageTimeZone??'',requiresSchedule:item.requiresSchedule===true?'true':item.requiresSchedule===false?'false':'',categoryId:item.categoryId??'',unitCode:item.unitCode??'', defaultRequiredStaff: String(item.defaultRequiredStaff ?? 1), code: item.code, name: item.name, description: item.description ?? '', type: item.type, price: item.price == null ? '' : String(item.price), currency: item.currency ?? '', capacity: item.capacity == null ? '' : String(item.capacity), startDate: item.startDate ?? '', endDate: item.endDate ?? '' }
 }
 export function validateCatalogDraft(kind: CatalogKind, draft: CatalogDraft): Record<string, string> {
@@ -31,6 +32,7 @@ export function validateCatalogDraft(kind: CatalogKind, draft: CatalogDraft): Re
   }
   if(kind==='services'&&draft.unitCode.length>30)errors.unitCode='Đơn vị tối đa 30 ký tự.'
   if (kind === 'services') {
+    if (!validOperatingWindows(draft.operatingWindows)) errors.operatingWindows = 'Nhập giờ hợp lệ; giờ bắt đầu và kết thúc phải khác nhau. Khung giờ có thể qua nửa đêm.'
     if (draft.canBuyPreCruise === 'false' && draft.canBuyOnboard === 'false') errors.canBuyPreCruise = 'Chọn ít nhất một giai đoạn phục vụ.'
     if (draft.preCruiseUsagePolicy === 'PER_DAY' && draft.requiresSchedule !== 'true') errors.requiresSchedule = 'Định mức theo ngày cần lịch đặt dịch vụ.'
     if (draft.preCruiseUsagePolicy && draft.preCruiseUsagePolicy !== 'UNLIMITED') {
@@ -49,6 +51,7 @@ export function serializeCatalogDraft(kind: CatalogKind, draft: CatalogDraft) {
   const description = draft.description.trim() || null
   const currencyCode = draft.currency.trim() || null
   if (kind === 'services') return {
+    operatingWindows: draft.operatingWindows ?? undefined,
     ...Object.fromEntries(purchaseFlags.filter(key => draft[key] !== '').map(key => [key, draft[key] === 'true'])),
     preCruiseUsagePolicy: draft.preCruiseUsagePolicy || undefined,
     preCruiseUsageLimit: !draft.preCruiseUsagePolicy ? undefined : draft.preCruiseUsagePolicy === 'UNLIMITED' ? null : Number(draft.preCruiseUsageLimit),
@@ -62,7 +65,7 @@ export function catalogMatchesDraft(kind:CatalogKind,item:CatalogItem,draft:Cata
     ||(item.description??'')!==draft.description.trim()
     ||item.price!==(draft.price.trim()?Number(draft.price):kind==='services'?0:null)
     ||(item.currency??'')!==draft.currency.trim())return false
-  if(kind==='services')return (item.capacity??null)===(draft.capacity.trim()?Number(draft.capacity):null)
+  if(kind==='services')return (draft.operatingWindows === null || sameOperatingWindows(item.operatingWindows,draft.operatingWindows)) && (item.capacity??null)===(draft.capacity.trim()?Number(draft.capacity):null)
     &&(item.defaultRequiredStaff??1)===(draft.defaultRequiredStaff.trim()?Number(draft.defaultRequiredStaff):1)
     &&(!draft.requiresSchedule||item.requiresSchedule===(draft.requiresSchedule==='true'))
     &&(!draft.categoryId||item.categoryId===draft.categoryId)

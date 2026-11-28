@@ -1,3 +1,4 @@
+import { Icon } from '@/shared/ui'
 import { UNASSIGNED_SHIP_LABEL } from '../model/ship-grouping'
 import styles from './Cruises.module.css'
 
@@ -19,15 +20,7 @@ function hashShipKey(key: string): number {
 
 export function ShipHullIcon({ className }: { className?: string }) {
   return (
-    <svg className={className ?? styles.shipTagIcon} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M3 8.5L8 6.5l5 2-1.2 4.2a1 1 0 0 1-.96.73H5.16a1 1 0 0 1-.96-.73L3 8.5Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <path d="M5.5 6.9V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2.4M8 3.5V2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
+    <Icon name="ship" className={className ?? styles.shipTagIcon} />
   )
 }
 

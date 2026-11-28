@@ -139,10 +139,7 @@ function FinanceWorkspace() {
   const activeStatus = detail.data?.bookingStatus ?? selected?.status
 
   return <RealBookingFrame>
-    <PageHeader
-      title="Thu tiền và đối soát"
-      description=""
-    />
+    <PageHeader title="Thu tiền và đối soát" />
 
     {!canBookings && <Notice title="Danh sách đặt chỗ chưa khả dụng">
       {access.status === 'loading' ? 'Đang kiểm tra quyền truy cập…' : 'Tài khoản cần quyền xem đặt chỗ để mở danh sách và hợp đồng.'}
@@ -391,24 +388,28 @@ function BookingInvoiceSettlementPanel({ bookingId, bookingReference, amount, cu
       {invoices.loading && <p role="status">Đang tải danh sách hóa đơn…</p>}
       {invoices.error && <Notice title="Chưa tải được danh sách hóa đơn" tone="error"><Button tone="secondary" size="compact" autoWidth onClick={invoices.retry}>Tải lại</Button></Notice>}
       {invoices.data && (invoices.data.length > 0 ? (
-        <DataTable label="Hóa đơn của đặt chỗ" headers={['Số hóa đơn', 'Loại chứng từ', 'Trạng thái', 'Tổng tiền', 'Ngày phát hành', 'Nội dung']}>
-          {invoices.data.map(inv => (
-            <tr key={inv.invoiceId}>
-              <td className={styles.monoCode}>{inv.invoiceReference ?? 'Chưa có số chứng từ'}{inv.versionNo != null && <small>Phiên bản {inv.versionNo}</small>}</td>
-              <td>{({ BookingInvoice: 'Hóa đơn đặt chỗ', PreliminaryFolio: 'Bảng kê tạm tính', FinalStatement: 'Bảng quyết toán', AdjustmentStatement: 'Chứng từ điều chỉnh' } as Record<string, string>)[inv.documentType ?? ''] ?? 'Chưa xác định'}</td>
-              <td>{({ Draft: 'Bản nháp', Issued: 'Đã phát hành', Superseded: 'Đã được thay thế', Voided: 'Đã hủy hiệu lực' } as Record<string, string>)[inv.status ?? ''] ?? 'Chưa có trạng thái phát hành'}</td>
-              <td className={styles.numericCell}>{inv.snapshotTotalAmount != null && inv.currency ? bookingMoney(inv.snapshotTotalAmount, inv.currency) : 'Chưa có số tiền'}</td>
-              <td>{inv.issuedAt ? bookingWhen(inv.issuedAt) : '—'}</td>
-              <td><Button tone="text" size="compact" autoWidth aria-expanded={expandedInvoice === inv.invoiceId} onClick={() => setExpandedInvoice(expandedInvoice === inv.invoiceId ? null : inv.invoiceId)}>{expandedInvoice === inv.invoiceId ? 'Đóng chi tiết' : 'Xem chứng từ'}</Button></td>
-            </tr>
-          ))}
+        <DataTable label="Hóa đơn của đặt chỗ" numericColumns={[3]} headers={['Số hóa đơn', 'Loại chứng từ', 'Trạng thái', 'Tổng tiền', 'Ngày phát hành', 'Nội dung']}>
+          {invoices.data.map(inv => {
+            const statusLabel = ({ Draft: 'Bản nháp', Issued: 'Đã phát hành', Superseded: 'Đã thay thế', Voided: 'Đã hủy hiệu lực' } as Record<string, string>)[inv.status ?? ''] ?? 'Chưa xác định'
+            const statusTone = inv.status === 'Issued' ? 'success' : inv.status === 'Draft' ? 'warning' : 'neutral'
+            return (
+              <tr key={inv.invoiceId}>
+                <td className={styles.monoCode}>{inv.invoiceReference ?? 'Chưa có số chứng từ'}{inv.versionNo != null && <small>Phiên bản {inv.versionNo}</small>}</td>
+                <td>{({ BookingInvoice: 'Hóa đơn đặt chỗ', PreliminaryFolio: 'Bảng kê tạm tính', FinalStatement: 'Bảng quyết toán', AdjustmentStatement: 'Chứng từ điều chỉnh' } as Record<string, string>)[inv.documentType ?? ''] ?? 'Chưa xác định'}</td>
+                <td><Badge label={statusLabel} tone={statusTone} /></td>
+                <td className={styles.numericCell}>{inv.snapshotTotalAmount != null && inv.currency ? bookingMoney(inv.snapshotTotalAmount, inv.currency) : 'Chưa có số tiền'}</td>
+                <td>{inv.issuedAt ? bookingWhen(inv.issuedAt) : '—'}</td>
+                <td><Button tone="text" size="compact" autoWidth aria-expanded={expandedInvoice === inv.invoiceId} onClick={() => setExpandedInvoice(expandedInvoice === inv.invoiceId ? null : inv.invoiceId)}>{expandedInvoice === inv.invoiceId ? 'Đóng chi tiết' : 'Xem chứng từ'}</Button></td>
+              </tr>
+            )
+          })}
         </DataTable>
       ) : (
         <p className={styles.helper}>Chưa có hóa đơn nào được phát hành cho đặt chỗ này.</p>
       ))}
       {inspectedInvoice && <section aria-label={`Nội dung ${inspectedInvoice.invoiceReference ?? 'chứng từ'}`}>
         <h3>{inspectedInvoice.invoiceReference ?? 'Nội dung chứng từ'}</h3>
-        {inspectedInvoice.lines?.length ? <DataTable label="Chi tiết chứng từ" headers={['Nội dung', 'Số lượng', 'Trước thuế', 'Thuế', 'Thành tiền']}>
+        {inspectedInvoice.lines?.length ? <DataTable label="Chi tiết chứng từ" numericColumns={[1, 2, 3, 4]} headers={['Nội dung', 'Số lượng', 'Trước thuế', 'Thuế', 'Thành tiền']}>
           {inspectedInvoice.lines.map(line => <tr key={line.invoiceLineId}><td>{line.descriptionSnapshot}</td><td className={styles.numericCell}>{line.quantitySnapshot}</td><td className={styles.numericCell}>{inspectedInvoice.currency && line.baseAmountSnapshot != null ? bookingMoney(line.baseAmountSnapshot, inspectedInvoice.currency) : 'Chưa có'}</td><td className={styles.numericCell}>{inspectedInvoice.currency && line.taxAmountSnapshot != null ? bookingMoney(line.taxAmountSnapshot, inspectedInvoice.currency) : 'Chưa có'}</td><td className={styles.numericCell}>{inspectedInvoice.currency && line.totalAmountSnapshot != null ? bookingMoney(line.totalAmountSnapshot, inspectedInvoice.currency) : 'Chưa có'}</td></tr>)}
         </DataTable> : <p>Chứng từ chưa có chi tiết khoản mục.</p>}
       </section>}

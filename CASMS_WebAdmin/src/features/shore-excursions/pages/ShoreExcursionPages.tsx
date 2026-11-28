@@ -19,7 +19,9 @@ const root = '/admin/shore-excursions'
 export function ShoreExcursionListPage() {
   const access = useSessionAccess()
   const canReadSuppliers = access.has('SUPPLIER_READ')
-  const stops = useReadQuery('excursion-filter-stops', excursionContextApi.stops)
+  const onboard = access.roles.includes('ONBOARD_STAFF') && !access.roles.some(role=>!['ONBOARD_STAFF','PASSENGER'].includes(role))
+  const canReadStops = !onboard && access.has('ITINERARY_READ') && access.has('CRUISE_STOP_READ') && access.has('PORT_READ')
+  const stops = useReadQuery(`excursion-filter-stops:${access.userId}:${canReadStops}`, useCallback(signal => canReadStops ? excursionContextApi.stops(signal) : Promise.resolve([]), [canReadStops]))
   const suppliers = useReadQuery(
     `excursion-filter-suppliers:${canReadSuppliers}`,
     useCallback((signal: AbortSignal) => canReadSuppliers ? excursionContextApi.suppliers(signal) : Promise.resolve([]), [canReadSuppliers]),
@@ -48,17 +50,17 @@ export function ShoreExcursionListPage() {
   }
   const hasFilters = Boolean(keyword || cruiseStopId || supplierId || rawStatus)
   return <ShoreLayout>
-    <PageHeader title="Chuyến tham quan bờ" actions={access.canDo("EXCURSION_CREATE") && <ButtonLink to={`${root}/new`}>Tạo tour trên bờ</ButtonLink>} />
-    {[stops, suppliers].map((lookup, index) => lookup.error && <Notice key={index} title="Chưa tải được danh mục lọc" tone="warning"><p>{lookup.error.message}</p><Button tone="secondary" size="compact" autoWidth onClick={lookup.retry}>Thử lại</Button></Notice>)}
+    <PageHeader title={onboard ? "Tour trên bờ được giao" : "Tour trên bờ"} actions={access.canDo("EXCURSION_CREATE") && <ButtonLink to={`${root}/new`}>Tạo tour trên bờ</ButtonLink>} />
+    {[stops, suppliers].map((lookup, index) => lookup.error && <Notice key={index} title={index===0?"Không tải được lần ghé cảng để lọc":"Không tải được nhà cung cấp để lọc"} tone="warning"><p>{lookup.error.message}</p><Button tone="secondary" size="compact" autoWidth onClick={lookup.retry}>Thử lại</Button></Notice>)}
     <section className={styles.listWorkspace} aria-label="Lịch tour trên bờ">
         <form key={search.toString()} noValidate onSubmit={filter}>
           <div className={styles.filters} style={{ alignItems: 'end' }}>
             <Field htmlFor="excursion-filter-q" label="Tìm kiếm">
               <input id="excursion-filter-q" name="q" type="search" defaultValue={keyword} placeholder="Tên tour, mã tour hoặc nhà cung cấp…" />
             </Field>
-            <Field htmlFor="excursion-filter-stop" label="Điểm dừng">
+            {canReadStops ? <Field htmlFor="excursion-filter-stop" label="Điểm dừng">
               <select id="excursion-filter-stop" key={`${cruiseStopId}:${stops.data?.length}`} name="cruiseStopId" defaultValue={cruiseStopId} disabled={stops.loading || Boolean(stops.error)}><option value="">Tất cả điểm dừng</option>{stops.data?.map(item => <option key={item.cruiseStopId} value={item.cruiseStopId}>{item.label}</option>)}</select>
-            </Field>
+            </Field> : cruiseStopId && <input type="hidden" name="cruiseStopId" value={cruiseStopId}/>}
             {canReadSuppliers && (
               <Field htmlFor="excursion-filter-supplier" label="Nhà cung cấp">
                 <select id="excursion-filter-supplier" key={`${supplierId}:${suppliers.data?.length}`} name="supplierId" defaultValue={supplierId} disabled={suppliers.loading || Boolean(suppliers.error)}><option value="">Tất cả nhà cung cấp</option>{suppliers.data?.map(item => <option key={item.supplierId} value={item.supplierId}>{item.supplierName}</option>)}</select>
@@ -73,7 +75,7 @@ export function ShoreExcursionListPage() {
             </div>
           </div>
         </form>
-        {query.loading ? <Loading label="Đang tải chuyến tham quan…" /> : query.error != null ? <ShoreError error={query.error} onRetry={query.reload} /> : query.data && (
+        {query.loading ? <Loading label="Đang tải chuyến tham quan…" /> : query.error != null ? <ShoreError title={onboard ? "Không tải được tour được phân công" : "Không tải được tour trên bờ"} error={query.error} onRetry={query.reload} /> : query.data && (
           !visibleItems.length ? <Empty title="Chưa có chuyến tham quan phù hợp" /> : <DataTable label="Danh sách chuyến tham quan bờ" numericColumns={[4]} headers={['Mã / tên', 'Nhà cung cấp', 'Bắt đầu', 'Trở về dự kiến', 'Chỗ còn lại', 'Trạng thái']}>
             {[...visibleItems].sort((a, b) => (Date.parse(b.createdAt ?? b.startTime) || 0) - (Date.parse(a.createdAt ?? a.startTime) || 0)).map((item) => <tr key={item.shoreExcursionId}><td><Link className={styles.link} to={`${root}/${item.shoreExcursionId}`}>{item.excursionName}</Link><div>{item.excursionCode ?? '—'}</div></td><td>{item.supplierName}</td><td>{displayTime(item.startTime)}</td><td>{displayTime(item.plannedReturnTime)}</td><td data-numeric>{item.availableCapacity} / {item.maximumCapacity}</td><td><ExcursionBadge status={item.status} /></td></tr>)}
           </DataTable>
@@ -115,11 +117,11 @@ function ExcursionDetail({ id }: { id: string }) {
     }
   }
   return <ShoreLayout>
-    <Link className={styles.link} to={root}>← Chuyến tham quan bờ</Link>
+    <Link className={styles.link} to={root}>← Tour trên bờ</Link>
     {destSuccess && <Notice title="Đã cập nhật" tone="success">{destSuccess}</Notice>}
     {query.loading ? <Loading label="Đang tải chi tiết…" /> : query.error != null ? <ShoreError error={query.error} onRetry={query.reload} /> : item && <>
-      <PageHeader title={item.excursionName} description={item.excursionCode ?? 'Chưa có mã chuyến tham quan'} actions={<div className={styles.detailToolbar}>
-        <div className={styles.recordStatus}><span>Trạng thái</span><ExcursionBadge status={item.status} /></div>
+      <PageHeader title={item.excursionName} description={item.excursionCode ?? undefined} actions={<div className={styles.detailToolbar}>
+        <ExcursionBadge status={item.status} />
         <ExcursionActions excursion={item} onRefresh={query.reload}>
           {canLinkDestination && <Button tone="secondary" onClick={() => { setDestId(''); setDestError(''); setDestOpen(true) }}>Gắn điểm đến</Button>}
           {canEditExcursion(item.status) && access.canDo('EXCURSION_UPDATE') && <ButtonLink tone="secondary" to={`${root}/${id}/edit`}>Chỉnh sửa</ButtonLink>}
@@ -154,31 +156,33 @@ function ExcursionDetail({ id }: { id: string }) {
         </Modal>
       )}
       {!item.cruiseStopId&&<Notice title="Tour chưa gắn với lần ghé cảng">Chưa có chuyến khởi hành để đăng ký hoặc điểm danh hành khách. Tour này không tự trở thành quyền lợi trong Gói du thuyền.</Notice>}
-      <Panel title="Thông tin liên quan"><nav className={styles.relatedLinks} aria-label="Thông tin liên quan chuyến tham quan">
-        <ButtonLink tone="secondary" to={`/admin/suppliers/${item.supplierId}`}>Xem nhà cung cấp</ButtonLink>
-        {item.cruiseStopId&&<ButtonLink tone="secondary" to={`/admin/tour-groups?excursionId=${item.shoreExcursionId}`}>Các nhóm tham quan</ButtonLink>}
-        {item.cruiseStopId&&(access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Đăng ký & điểm danh hành khách</ButtonLink>}
-      </nav></Panel>
+      <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
+        <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
+        {item.cruiseStopId&&<ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/tour-groups?excursionId=${item.shoreExcursionId}`}>Nhóm khách</ButtonLink>}
+        {item.cruiseStopId&&(access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Đăng ký & điểm danh</ButtonLink>}
+      </nav>
       {item.cruiseStopId&&<ExcursionAvailability excursion={item} />}
     </>}
   </ShoreLayout>
 }
 function ExcursionFacts({ item }: { item: ShoreExcursion }) {
   const facts: [string, string | number][] = [
-    ['Mã chuyến tham quan', item.excursionCode ?? 'Chưa có mã'], ['Nhà cung cấp', item.supplierName],
+    ...(item.excursionCode ? [['Mã tour', item.excursionCode] as [string, string]] : []),
+    ['Nhà cung cấp', item.supplierName],
     ['Bắt đầu', displayTime(item.startTime)], ['Trở về dự kiến', displayTime(item.plannedReturnTime)], ['Điểm tập trung', item.meetingPoint],
-    ['Số khách tối thiểu để tổ chức', item.minimumParticipants ?? 'Chưa đặt'], ['Sức chứa tối đa', item.maximumCapacity], ['Đã đăng ký', item.registeredParticipants], ['Chỗ còn lại', item.availableCapacity],
-    ['Giá', item.price === null ? 'Chưa đặt' : `${item.price.toLocaleString('vi-VN')}${item.currencyCode ? ` ${item.currencyCode}` : ''}`],
-    ['Lý do hủy', item.cancellationReason ?? '—'], ['Ngày tạo', displayTime(item.createdAt)], ['Cập nhật', displayTime(item.updatedAt)],
+    ['Khách tối thiểu', item.minimumParticipants ?? '—'], ['Sức chứa', item.maximumCapacity], ['Đã đăng ký', item.registeredParticipants], ['Chỗ còn lại', item.availableCapacity],
+    ['Giá', item.price === null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')}${item.currencyCode ? ` ${item.currencyCode}` : ''}`],
+    ...(item.cancellationReason ? [['Lý do hủy', item.cancellationReason] as [string, string]] : []),
+    ['Ngày tạo', displayTime(item.createdAt)], ['Cập nhật', displayTime(item.updatedAt)],
   ]
-  return <Panel title="Thông tin chuyến tham quan"><RecordFacts entries={facts} /><TechnicalDetails entries={[["Chuyến tham quan", item.shoreExcursionId], ["Điểm dừng", item.cruiseStopId], ["Nhà cung cấp", item.supplierId]]} /></Panel>
+  return <Panel><RecordFacts entries={facts} /><TechnicalDetails entries={[["Tour trên bờ", item.shoreExcursionId], ["Lần ghé cảng", item.cruiseStopId], ["Nhà cung cấp", item.supplierId]]} /></Panel>
 }
 
 export function ShoreExcursionFormPage() {
   const { excursionId } = useParams()
   const [params] = useSearchParams(), contextKey = JSON.stringify([excursionId, params.get('cruiseId'), params.get('cruiseStopId'), params.get('returnTo')])
   const returnTo = cruiseContextReturn(params.get('returnTo'), params.get('cruiseId'))
-  return <ShoreLayout><Link className={styles.link} to={returnTo ?? root}>← {returnTo ? 'Chuyến khởi hành' : 'Chuyến tham quan bờ'}</Link><PageHeader title={excursionId ? 'Chỉnh sửa chuyến tham quan' : 'Tạo chuyến tham quan'}  />{excursionId ? <EditExcursion key={contextKey} id={excursionId} /> : <SaveExcursion key={contextKey} />}</ShoreLayout>
+  return <ShoreLayout><Link className={styles.link} to={returnTo ?? root}>← {returnTo ? 'Chuyến khởi hành' : 'Tour trên bờ'}</Link><PageHeader title={excursionId ? 'Chỉnh sửa tour trên bờ' : 'Tạo tour trên bờ'} />{excursionId ? <EditExcursion key={contextKey} id={excursionId} /> : <SaveExcursion key={contextKey} />}</ShoreLayout>
 }
 function EditExcursion({ id }: { id: string }) {
   const load = useCallback((signal: AbortSignal) => shoreExcursionApi.get(id, signal), [id])

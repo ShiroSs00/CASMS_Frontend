@@ -628,8 +628,9 @@ export function EmployeesPage() {
           variant="drawer"
           large
           busy={saving}
+          protectChanges={Boolean(employeeCode || fullName || email || phone || gender || dateOfBirth || address || deptSelect || deptCustom || posSelect || posCustom || role)}
           title="Thêm nhân viên mới"
-          description="Tên đăng nhập của nhân viên sẽ là email công việc. Hệ thống tự gửi email kích hoạt tài khoản (hiệu lực 7 ngày)."
+          description="Email công việc là tên đăng nhập; hệ thống tự gửi liên kết kích hoạt (hiệu lực 7 ngày)."
           onClose={() => setCreating(false)}
           footer={
             <>
@@ -648,7 +649,22 @@ export function EmployeesPage() {
                 <Notice title="Chưa tạo được nhân viên" tone="error">{saveError}</Notice>
               </div>
             )}
-            <h3 className={styles.formHeading}>Tài khoản và vai trò</h3>
+            <h3 className={styles.formHeading}>Tài khoản truy cập</h3>
+            <Field htmlFor="emp-email" label="Email công việc *" hint="Dùng làm tên đăng nhập và nhận liên kết kích hoạt tài khoản." error={fieldErrors.email}>
+              <input
+                id="emp-email"
+                type="email"
+                required
+                maxLength={100}
+                value={email}
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.email)}
+                onChange={e => {
+                  setEmail(e.target.value)
+                  if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
+                }}
+              />
+            </Field>
             <Field htmlFor="emp-role" label="Vai trò phân công *" error={fieldErrors.role}>
               <select
                 id="emp-role"
@@ -696,7 +712,7 @@ export function EmployeesPage() {
                 </Button>
               </div>
             </Field>
-            <h3 className={styles.formHeading}>Thông tin nhân viên</h3>
+            <h3 className={styles.formHeading}>Thông tin cá nhân</h3>
             <Field htmlFor="emp-name" label="Họ và tên *" error={fieldErrors.fullName}>
               <input
                 id="emp-name"
@@ -708,21 +724,6 @@ export function EmployeesPage() {
                 onChange={e => {
                   setFullName(e.target.value)
                   if (fieldErrors.fullName) setFieldErrors(prev => ({ ...prev, fullName: undefined }))
-                }}
-              />
-            </Field>
-            <Field htmlFor="emp-email" label="Email công việc *" hint="Dùng làm tên đăng nhập và nhận liên kết kích hoạt tài khoản." error={fieldErrors.email}>
-              <input
-                id="emp-email"
-                type="email"
-                required
-                maxLength={100}
-                value={email}
-                disabled={saving}
-                aria-invalid={Boolean(fieldErrors.email)}
-                onChange={e => {
-                  setEmail(e.target.value)
-                  if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
                 }}
               />
             </Field>
@@ -830,6 +831,16 @@ export function EmployeesPage() {
           variant="drawer"
           large
           busy={editBusy}
+          protectChanges={
+            editFullName !== editingEmployee.fullName ||
+            editEmail !== editingEmployee.email ||
+            editPhone !== (editingEmployee.phone ?? '') ||
+            editGender !== (editingEmployee.gender ?? '') ||
+            editDateOfBirth !== (editingEmployee.dateOfBirth ?? '') ||
+            editAddress !== (editingEmployee.address ?? '') ||
+            resolveDepartmentValue(editDeptSelect, editDeptCustom) !== (editingEmployee.department ?? null) ||
+            resolvePositionValue(editPosSelect, editPosCustom) !== (editingEmployee.position ?? null)
+          }
           title={`Cập nhật hồ sơ · ${editingEmployee.employeeCode}`}
           description={
             editingEmployee.status === 'PENDING_ACTIVATION'
@@ -991,7 +1002,7 @@ export function EmployeesPage() {
                 Hủy
               </Button>
               <Button type="submit" form="inactivate-employee-form" tone="danger" busy={inactivateBusy} disabled={inactivateBusy}>
-                {inactivateBusy ? 'Đang xử lý…' : 'Xác nhận vô hiệu hóa'}
+                {inactivateBusy ? 'Đang xử lý…' : 'Vô hiệu hóa'}
               </Button>
             </>
           }

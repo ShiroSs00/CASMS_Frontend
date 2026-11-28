@@ -1,4 +1,4 @@
-.page { max-width: 1400px; margin-inline: auto; min-width: 0; }
+.page { min-width:0; }
 .filters, .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .filters label { display: flex; min-width: 0; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }

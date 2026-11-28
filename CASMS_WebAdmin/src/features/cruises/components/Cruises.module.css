@@ -151,7 +151,7 @@
   .filters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3); padding:var(--space-3); }
 }
 .departureTiming { grid-column:1 / -1; min-width:0; }
-.departureDateTime { grid-column:1 / -1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-4) var(--space-5); align-items:start; }
+.departureDateTime { grid-column:1/-1; display:grid; gap:var(--space-2); min-width:0; }
 .pickerField { display:grid; gap:var(--space-2); min-width:0; }
 .pickerField > :first-child { display:grid; grid-template-columns:minmax(9.5rem,1fr) auto; column-gap:var(--space-2); align-items:center; }
 .pickerField > :first-child > :is(label,div), .pickerExpanded { grid-column:1 / -1; }
@@ -996,3 +996,6 @@
 .workNavigation button:hover:not(:disabled) { background:var(--surface-tinted); }
 .workNavigation button:disabled { cursor:not-allowed; color:var(--text-secondary); }
 .workContext { display:flex; flex-wrap:wrap; gap:var(--space-4); padding-block:var(--space-2); color:var(--text-secondary); font-size:var(--text-sm); }
+
+.shipPickerOption input[type="radio"] { flex:none; width:18px; height:18px; min-height:0; accent-color:var(--brand-navy); }
+.shipPickerOption:focus-within { outline:2px solid var(--brand-teal); outline-offset:2px; }

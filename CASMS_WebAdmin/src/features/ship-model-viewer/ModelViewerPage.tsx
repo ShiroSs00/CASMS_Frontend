@@ -13,7 +13,7 @@ import {BleSetup} from './BleSetup'
 
 function Failure({error,retry}:{error:Error;retry:()=>void}) { return <Notice title="Chưa tải được dữ liệu" tone="error">{error.message}<Button tone="text" onClick={retry}>Thử lại</Button></Notice> }
 function Facts({rows}:{rows:Array<[string, string | number | undefined]>}) {return <dl className={styles.facts}>{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value??'Chưa cung cấp'}</dd></div>)}</dl>}
-function CabinDetails({cabin,manifest}:{cabin:Cabin;manifest:Manifest}) {return <><div className={styles.detailTitle}><h2>Phòng {cabin.cabinNumber}</h2><Badge label={cabinTypes[cabin.cabinType]??cabin.cabinType}/></div><Facts rows={[
+function CabinDetails({cabin,manifest}:{cabin:Cabin;manifest:Manifest}) {return <><div className={styles.detailTitle}><h2>Phòng {cabin.cabinNumber}</h2><Badge label={cabinTypes[cabin.cabinType]??'Hạng phòng chưa có nhãn'}/></div><Facts rows={[
   ['Boong',cabinDeckLabel(manifest,cabin.deckId)],['Sức chứa',cabin.capacity!=null?`${cabin.capacity} khách`:undefined],['Hạng phòng',cabin.gradeName],['Phòng hỗ trợ người khuyết tật',cabin.isAccessible==null?undefined:cabin.isAccessible?'Có':'Không'],['Diện tích',cabin.areaSquareMetres!=null?`${cabin.areaSquareMetres} m²`:undefined]
   ]}/></>}
 type AreaUsage = {
@@ -212,8 +212,7 @@ export function ModelViewerPage() {
     setParams(next)
   }
   const renderHeader = () => <div className={styles.lookupHeader}>
-    <PageHeader title="Thiết lập thiết bị định vị"
-      description="" />
+    <PageHeader title="Thiết bị định vị" />
     <div className={styles.shipSelector}>
       {typeOptions.size > 0 && (
         <Field htmlFor="positioning-type" label="Loại tàu">
@@ -232,7 +231,7 @@ export function ModelViewerPage() {
       </Field>
     </div>
   </div>
-  return <AdminShell><div className={styles.page}>
+  return <AdminShell width="spatial"><div className={styles.page}>
     {!ship && renderHeader()}
     {query.loading && <Loading label="Đang tải tàu…" />}
     {query.error && <Failure error={query.error} retry={query.retry} />}

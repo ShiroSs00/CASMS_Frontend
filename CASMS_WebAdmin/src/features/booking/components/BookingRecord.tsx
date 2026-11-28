@@ -12,11 +12,14 @@ export function BookingStatusBadge({ status }: { status: BookingDetail['bookingS
 
 export function BookingPaymentFacts({ booking }: { booking: BookingDetail }) {
   const money = (amount?: number | null) => amount == null ? 'Chưa cung cấp' : bookingMoney(amount, booking.currency)
+  const balanceClass = booking.outstandingBalance != null
+    ? (booking.outstandingBalance > 0 ? styles.balanceDue : styles.balanceSettled)
+    : undefined
   return <dl className={styles.financialSummary} aria-label="Số tiền theo đặt chỗ">
-    <div><dt>Tổng giá trị đặt chỗ</dt><dd>{money(booking.agreedFareAmount)}</dd></div>
-    <div><dt>Đã ghi nhận thanh toán</dt><dd>{money(booking.totalPaidAmount)}</dd></div>
-    <div><dt>Còn phải thu</dt><dd>{money(booking.outstandingBalance)}</dd></div>
-    <div><dt>Mức đặt cọc yêu cầu</dt><dd>{money(booking.requiredDepositAmount)}</dd></div>
+    <div><dt>Tổng giá trị</dt><dd>{money(booking.agreedFareAmount)}</dd></div>
+    <div><dt>Đã thanh toán</dt><dd>{money(booking.totalPaidAmount)}</dd></div>
+    <div><dt>Còn phải thu</dt><dd className={balanceClass}>{money(booking.outstandingBalance)}</dd></div>
+    <div><dt>Đặt cọc yêu cầu</dt><dd>{money(booking.requiredDepositAmount)}</dd></div>
   </dl>
 }
 
@@ -52,7 +55,7 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
     </Panel>
     <Panel id={summaryInHeader ? 'booking-contract' : undefined} title="Hợp đồng">
       <RecordFacts entries={[
-        ['Trạng thái hợp đồng', bookingContractStatus(booking.contractStatus)],
+        ['Trạng thái hợp đồng', <Badge label={bookingContractStatus(booking.contractStatus)} tone={booking.contractStatus === 'Accepted' || booking.contractStatus === 'Signed' ? 'success' : booking.contractStatus === 'Cancelled' || booking.contractStatus === 'Voided' ? 'neutral' : 'warning'} />],
         ['Mã hợp đồng', booking.contractReference ?? 'Chưa cung cấp'],
         ['Mã hồ sơ bản ký', booking.contractDocumentReference ?? 'Chưa cung cấp'],
         ['Ghi nhận bản ký lúc', bookingWhen(booking.contractAcceptedAt)],

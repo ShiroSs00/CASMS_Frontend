@@ -81,7 +81,7 @@ function StaffingInbox({ review }: { review: boolean }) {
   const shipWorkspace = !hr && ship && (!operations || selectedRequest?.status === 'PENDING_SHIP_REVIEW'
     || selectedRequest?.status === 'HR_SUBMITTED')
   const hrSubtaskTitle = activeTab === 'ship_manager'
-    ? 'Gắn Quản lý tàu'
+    ? 'Phân công quản lý tàu'
     : activeTab === 'tracking'
       ? 'Theo dõi tiến độ'
       : 'Phân công nhân viên'

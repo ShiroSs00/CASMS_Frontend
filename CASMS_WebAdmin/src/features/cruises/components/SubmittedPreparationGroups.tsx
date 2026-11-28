@@ -2,7 +2,7 @@ import { Fragment, useCallback, useMemo, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Icon, Loading, Modal, Notice } from '@/shared/ui'
 import {
   collectShipOptions,
   groupItemsByShip,
@@ -52,28 +52,7 @@ function badgeTone(status: GroupStatus) {
 }
 
 function StatusTabIcon({ status }: { status: GroupStatus }) {
-  if (status === 'SUBMITTED') {
-    return (
-      <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M8 5v3.25l2.25 1.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (status === 'CONFIRMED') {
-    return (
-      <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M5.5 8.25l1.75 1.75 3.5-3.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  return (
-    <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M6.5 5.5L4 8l2.5 2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M4.5 8h5a2.5 2.5 0 0 1 0 5H7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  )
+  return <Icon name={status === 'SUBMITTED' ? 'clock' : status === 'CONFIRMED' ? 'circleCheck' : 'arrowLeft'} size={16} className={styles.queueIconSm} />
 }
 
 export function SubmittedPreparationGroups({
