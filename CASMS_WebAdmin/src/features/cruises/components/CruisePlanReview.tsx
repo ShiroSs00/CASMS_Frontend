@@ -219,10 +219,9 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
     <dl>
       <div><dt>Phiên bản đã gửi</dt><dd>{data.submittedRevision == null ? 'Chưa có bản gửi' : `Bản ${data.submittedRevision}`}</dd></div>
       <div><dt>Thời điểm gửi</dt><dd>{data.submittedAt ? journeyTime(data.submittedAt,SHIP_TIME_ZONE) : 'Chưa có bản gửi'}</dd></div>
-      <div><dt>Người gửi</dt><dd>{data.submittedByName || 'Chưa có thông tin người gửi'}</dd></div>
-      <div><dt>Phạm vi quyết định</dt><dd>Kế hoạch chuyến khởi hành</dd></div>
+      <div><dt>Người gửi</dt><dd>{data.submittedByName ? (({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', hr_manager: 'Quản lý nhân sự', admin: 'Quản trị viên' } as Record<string, string>)[data.submittedByName.toLowerCase()] ?? data.submittedByName) : 'Chưa có thông tin'}</dd></div>
+      <div><dt>Trạng thái</dt><dd><Badge label={approvalNeedsReview?'Cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/></dd></div>
     </dl>
-    <p>Ngân sách, nhân sự, mở bán và xuất bến được kiểm tra, phê duyệt theo từng nghiệp vụ riêng.</p>
    </section>}
    {(mode!=='dossier'||data.submittedAt||data.reviewedAt)&&<div className={styles.reviewSummary}>
     {mode!=='dossier'&&<><Badge label={approvalNeedsReview?'Phê duyệt trước đó cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/>

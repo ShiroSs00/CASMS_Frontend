@@ -1,3 +1,4 @@
+import { useUnsavedFormGuard } from '@/shared/ui'
 import { EditorLayout } from '@/shared/ui'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
@@ -142,6 +143,7 @@ function MasterForm({ kind }: { kind: Kind }) {
   const copy = meta[kind]
   const navigate = useNavigate()
   const [draft, setDraft] = useState(EMPTY)
+  const [baseline,setBaseline]=useState(EMPTY)
   const [newCoordinatesSelected, setNewCoordinatesSelected] = useState(false)
   const [loadedId, setLoadedId] = useState<string | null>(null)
   const submitLock = useRef(false)
@@ -154,6 +156,8 @@ function MasterForm({ kind }: { kind: Kind }) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [loadAttempt, setLoadAttempt] = useState(0)
   const form = useRef<HTMLFormElement>(null)
+  const guard=useUnsavedFormGuard(!loading&&JSON.stringify(draft)!==JSON.stringify(baseline),busy)
+  function setLoadedDraft(value:MasterDraft){setDraft(value);setBaseline(value)}
   const timeZones = useReadQuery('port-timezones:' + draft.countryCode, useCallback(signal => kind === 'port' ? itineraryApi.portTimeZones(draft.countryCode, signal) : Promise.resolve([]), [kind, draft.countryCode]))
   const activeDestinations = useReadQuery(
     `port-create-destinations:${canLinkDestinationOnCreate}`,
@@ -171,25 +175,34 @@ function MasterForm({ kind }: { kind: Kind }) {
       if (controller.signal.aborted) return
       setError('')
       setLoadedId(id)
-      if (kind === 'port') { const port = item as Port; setDraft({ code: port.portCode, name: port.portName, city: '', countryCode: port.countryCode, timeZoneId: port.timeZoneId, latitude: port.latitude?.toString() ?? '', longitude: port.longitude?.toString() ?? '', description: port.description ?? '', status: port.status, coordinateSource: port.coordinateSource ?? null, destinationId: port.destinationId ?? '' }) }
-      else { const destination = item as Destination; setDraft({ ...EMPTY, name: destination.destinationName, countryCode: destination.countryCode, description: destination.description ?? '', domesticRegion: destination.domesticRegion ?? null, status: destination.status }) }
+      if (kind === 'port') { const port = item as Port; setLoadedDraft({ code: port.portCode, name: port.portName, city: '', countryCode: port.countryCode, timeZoneId: port.timeZoneId, latitude: port.latitude?.toString() ?? '', longitude: port.longitude?.toString() ?? '', description: port.description ?? '', status: port.status, coordinateSource: port.coordinateSource ?? null, destinationId: port.destinationId ?? '' }) }
+      else { const destination = item as Destination; setLoadedDraft({ ...EMPTY, name: destination.destinationName, countryCode: destination.countryCode, description: destination.description ?? '', domesticRegion: destination.domesticRegion ?? null, status: destination.status }) }
     }).catch((reason: unknown) => { if (!controller.signal.aborted) setError(kind === 'destination' ? destinationMessage(reason) : message(reason)) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [id, kind, loadAttempt])
 
-  function update(key: Exclude<keyof MasterDraft, 'coordinateSource'>, value: string) { setDraft((current) => ({ ...current, [key]: value })); if (kind === 'destination') setFieldErrors(current => ({ ...current, [key === 'name' ? 'destinationName' : key]: '' })) }
+  function update(key: Exclude<keyof MasterDraft, 'coordinateSource'>, value: string) { setDraft((current) => ({ ...current, [key]: value })); setFieldErrors(current => ({ ...current, [key === 'name' && kind === 'destination' ? 'destinationName' : key]: '' })) }
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!permitted || submitLock.current || !canSave) return
     setError('')
-    if (kind === 'port' && !editing && (!newCoordinatesSelected || !draft.coordinateSource)) { setError('Tra cứu và chọn địa danh để lấy tọa độ cùng thông tin nguồn trước khi tạo cảng.'); return }
-    if (kind === 'port' && ((draft.latitude === '') !== (draft.longitude === '') || (draft.latitude !== '' && (!Number.isFinite(Number(draft.latitude)) || Math.abs(Number(draft.latitude)) > 90)) || (draft.longitude !== '' && (!Number.isFinite(Number(draft.longitude)) || Math.abs(Number(draft.longitude)) > 180)))) { setError('Nhập đủ cặp tọa độ hợp lệ: vĩ độ -90 đến 90, kinh độ -180 đến 180.'); return }
+    if(kind==='port'){
+      const errors:Record<string,string>={}
+      if(!draft.name.trim())errors.name='Nhập tên cảng.'
+      if(!draft.code.trim())errors.code='Nhập mã cảng.'
+      if(draft.countryCode.trim().length!==2)errors.countryCode='Chọn quốc gia có mã 2 ký tự.'
+      if(!draft.timeZoneId.trim())errors.timeZoneId='Chọn múi giờ cảng.'
+      if(!editing&&(!newCoordinatesSelected||!draft.coordinateSource))errors.latitude='Tra cứu và chọn địa danh để lấy tọa độ cùng nguồn dữ liệu.'
+      if((draft.latitude==='')!==(draft.longitude==='')||(draft.latitude!==''&&(!Number.isFinite(Number(draft.latitude))||Math.abs(Number(draft.latitude))>90))||(draft.longitude!==''&&(!Number.isFinite(Number(draft.longitude))||Math.abs(Number(draft.longitude))>180)))errors.latitude='Chọn đủ cặp tọa độ hợp lệ: vĩ độ -90 đến 90, kinh độ -180 đến 180.'
+      setFieldErrors(errors)
+      if(Object.keys(errors).length){requestAnimationFrame(()=>form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());return}
+    }
     const destinationBody: DestinationDraft = { destinationName: draft.name.trim(), countryCode: draft.countryCode.trim().toUpperCase(), description: editing ? draft.description.trim() : draft.description.trim() || null, domesticRegion: draft.domesticRegion ?? undefined, status: draft.status }
     if (kind === 'destination') {
       const errors = validateDestinationDraft(destinationBody, editing)
       setFieldErrors(errors)
       if (Object.keys(errors).length) { requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()); return }
-    } else if (!draft.name.trim() || draft.countryCode.trim().length !== 2 || !draft.code.trim() || !draft.timeZoneId.trim()) { setError('Vui lòng nhập đủ trường bắt buộc; mã quốc gia phải đúng 2 ký tự.'); return }
+    }
     if (kind === 'port' && (timeZones.loading || timeZones.error)) { setError('Chưa tải được danh mục múi giờ cảng. Tải lại trước khi lưu.'); return }
     submitLock.current = true
     setBusy(true)
@@ -208,10 +221,10 @@ function MasterForm({ kind }: { kind: Kind }) {
           destinationId: !editing && draft.destinationId ? draft.destinationId : undefined,
         }
         const saved = editing && id ? await itineraryApi.updatePort(id, body, newCoordinatesSelected) : await itineraryApi.createPort(body)
-        navigate(`/admin/ports/${saved.portId}`)
+        guard.allowLeave(); navigate(`/admin/ports/${saved.portId}`)
       } else {
         const saved = editing && id ? await itineraryApi.updateDestination(id, destinationBody) : await itineraryApi.createDestination(destinationBody)
-        navigate(`/admin/destinations/${saved.destinationId}`)
+        guard.allowLeave(); navigate(`/admin/destinations/${saved.destinationId}`)
       }
     } catch (reason) {
       if (kind === 'destination' && reason instanceof ApiError && reason.code === 'DESTINATION_NAME_EXISTS') {
@@ -227,9 +240,9 @@ function MasterForm({ kind }: { kind: Kind }) {
     {loading ? <Loading label="Đang tải biểu mẫu…" /> : editing && !canSave ? <Notice title={`Không tải được ${copy.singular}`} tone="error"><p>{error}</p><Button onClick={retryLoad}>Thử lại</Button></Notice> : <EditorLayout><form ref={form} noValidate onSubmit={submit}>
       <Panel title={kind === 'destination' ? 'Thông tin điểm đến' : 'Thông tin cơ bản'}>
         <div className={`${styles.formGrid} ${kind === 'destination' ? styles.destinationGrid : ''}`}>
-          {kind === 'port' && <Field htmlFor="port-country" label="Quốc gia / vùng lãnh thổ *"><select id="port-country" required disabled={busy || editing} value={draft.countryCode} onChange={e => { setNewCoordinatesSelected(false); setDraft(current => ({ ...current, countryCode: e.target.value, city: '', latitude: '', longitude: '', timeZoneId: '', coordinateSource: null, destinationId: '' })) }}><option value="">Chọn quốc gia</option>{draft.countryCode && !portCountries.some(c => c.code === draft.countryCode) && <option value={draft.countryCode}>{draft.countryCode}</option>}{portCountries.map(c => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></Field>}
-          {kind === 'port' && <Field htmlFor="master-code" label="Mã cảng *"><input id="master-code" disabled={busy || editing} maxLength={50} required value={draft.code} onChange={event => update('code', event.target.value)} /></Field>}
-          <Field htmlFor="master-name" label={kind === 'port' ? 'Tên cảng *' : 'Tên điểm đến *'} error={kind === 'destination' ? fieldErrors.destinationName : undefined}>
+          {kind === 'port' && <Field htmlFor="port-country" label="Quốc gia / vùng lãnh thổ *" error={fieldErrors.countryCode}><select id="port-country" required disabled={busy || editing} value={draft.countryCode} onChange={e => { setNewCoordinatesSelected(false); setDraft(current => ({ ...current, countryCode: e.target.value, city: '', latitude: '', longitude: '', timeZoneId: '', coordinateSource: null, destinationId: '' })) }}><option value="">Chọn quốc gia</option>{draft.countryCode && !portCountries.some(c => c.code === draft.countryCode) && <option value={draft.countryCode}>{draft.countryCode}</option>}{portCountries.map(c => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></Field>}
+          {kind === 'port' && <Field htmlFor="master-code" label="Mã cảng *" error={fieldErrors.code}><input id="master-code" disabled={busy || editing} maxLength={50} required value={draft.code} onChange={event => update('code', event.target.value)} /></Field>}
+          <Field htmlFor="master-name" label={kind === 'port' ? 'Tên cảng *' : 'Tên điểm đến *'} error={kind === 'destination' ? fieldErrors.destinationName : fieldErrors.name}>
             <input id="master-name" aria-invalid={kind === 'destination' && Boolean(fieldErrors.destinationName)} disabled={busy} maxLength={200} required placeholder={kind === 'destination' ? 'Ví dụ: Hạ Long' : undefined} value={draft.name} onChange={event => update('name', event.target.value)} />
           </Field>
           {kind === 'destination' && <Field htmlFor="master-country" label="Quốc gia / vùng lãnh thổ *" error={fieldErrors.countryCode}>
@@ -240,7 +253,7 @@ function MasterForm({ kind }: { kind: Kind }) {
             </select>
           </Field>}
           {kind === 'port' && <>
-            <Field htmlFor="master-timezone" label="Múi giờ cảng *" error={timeZones.error?.message}><select id="master-timezone" required disabled={busy || timeZones.loading || Boolean(timeZones.error)} value={draft.timeZoneId} onChange={event => update('timeZoneId', event.target.value)}><option value="">{timeZones.loading ? 'Đang tải múi giờ…' : 'Chọn múi giờ cảng'}</option>{draft.timeZoneId && !timeZones.data?.some(zone => zone.timeZoneId === draft.timeZoneId) && <option value={draft.timeZoneId}>{draft.timeZoneId}</option>}{timeZones.data?.map(zone => <option key={zone.timeZoneId} value={zone.timeZoneId}>{zone.displayName}</option>)}</select>{timeZones.error && <Button type="button" tone="text" onClick={timeZones.retry}>Tải lại múi giờ</Button>}</Field>
+            <Field htmlFor="master-timezone" label="Múi giờ cảng *" error={fieldErrors.timeZoneId || timeZones.error?.message}><select id="master-timezone" required disabled={busy || timeZones.loading || Boolean(timeZones.error)} value={draft.timeZoneId} onChange={event => update('timeZoneId', event.target.value)}><option value="">{timeZones.loading ? 'Đang tải múi giờ…' : 'Chọn múi giờ cảng'}</option>{draft.timeZoneId && !timeZones.data?.some(zone => zone.timeZoneId === draft.timeZoneId) && <option value={draft.timeZoneId}>{draft.timeZoneId}</option>}{timeZones.data?.map(zone => <option key={zone.timeZoneId} value={zone.timeZoneId}>{zone.displayName}</option>)}</select>{timeZones.error && <Button type="button" tone="text" onClick={timeZones.retry}>Tải lại múi giờ</Button>}</Field>
           </>}
           {canLinkDestinationOnCreate && (
             <Field htmlFor="port-destination-create" label="Điểm đến liên kết (không bắt buộc)" hint={draft.countryCode ? 'Chỉ hiển thị điểm đến đang hoạt động cùng quốc gia với cảng.' : 'Chọn quốc gia trước để lọc điểm đến phù hợp.'}>
@@ -258,11 +271,11 @@ function MasterForm({ kind }: { kind: Kind }) {
             </Field>
           )}
           {kind === 'destination' && draft.countryCode === 'VN' && <Field htmlFor="destination-region" label="Miền nội địa"><select id="destination-region" disabled={busy} value={draft.domesticRegion ?? ''} onChange={e => update('domesticRegion', e.target.value)}><option value="">Chưa xác định</option><option value="BAC_BO">Miền Bắc</option><option value="TRUNG_BO">Miền Trung</option><option value="NAM_BO">Miền Nam</option></select></Field>}
-          <Field htmlFor="master-status" label="Trạng thái" error={kind === 'destination' ? fieldErrors.status : undefined}>
-            <select id="master-status" aria-invalid={kind === 'destination' && Boolean(fieldErrors.status)} disabled={busy || editing} value={draft.status} onChange={event => update('status', event.target.value)}>
+          {!editing && <Field htmlFor="master-status" label="Trạng thái" error={kind === 'destination' ? fieldErrors.status : undefined}>
+            <select id="master-status" aria-invalid={kind === 'destination' && Boolean(fieldErrors.status)} disabled={busy} value={draft.status} onChange={event => update('status', event.target.value)}>
               <option value="ACTIVE">{directoryStatusLabels.ACTIVE}</option><option value="INACTIVE">{directoryStatusLabels.INACTIVE}</option>
             </select>
-          </Field>
+          </Field>}
           <div className={styles.destinationDescription}>
             <Field htmlFor="master-description" label={kind === 'port' ? 'Mô tả cảng' : 'Mô tả điểm đến'} error={fieldErrors.description}>
               <textarea id="master-description" aria-invalid={Boolean(fieldErrors.description)} aria-describedby="destination-description-count" disabled={busy} maxLength={1000} rows={5} placeholder={kind === 'destination' ? 'Ví dụ: Vịnh Hạ Long - Di sản thế giới' : undefined} value={draft.description} onChange={event => update('description', event.target.value)} />
@@ -276,14 +289,15 @@ function MasterForm({ kind }: { kind: Kind }) {
           onCountry={() => undefined} onCity={city => setDraft(current => ({ ...current, city }))}
           onApply={place => { setNewCoordinatesSelected(true); setDraft(current => ({ ...current, latitude: String(place.latitude), longitude: String(place.longitude), coordinateSource: coordinateSourceOf(place) })) }} />
         <div className={styles.formGrid}>
-          <Field htmlFor="master-latitude" label="Vĩ độ"><input id="master-latitude" type="number" min={-90} max={90} step="any" disabled={busy} readOnly value={draft.latitude} /></Field>
+          <Field htmlFor="master-latitude" label="Vĩ độ" error={fieldErrors.latitude}><input id="master-latitude" type="number" min={-90} max={90} step="any" disabled={busy} readOnly value={draft.latitude} /></Field>
           <Field htmlFor="master-longitude" label="Kinh độ"><input id="master-longitude" type="number" min={-180} max={180} step="any" disabled={busy} readOnly value={draft.longitude} /></Field>
         </div>
         <CoordinateSourceInfo embedded source={draft.coordinateSource ?? null} />
       </Panel>}
       {error && <Notice title="Chưa thể lưu" tone="error"><p>{error}</p></Notice>}
-      <div className={styles.actions}><Button tone="secondary" disabled={busy} onClick={() => navigate(`/admin/${copy.route}`)}>Hủy</Button><Button type="submit" disabled={busy || !canSave || !permitted}>{busy ? 'Đang lưu…' : kind === 'destination' ? editing ? 'Lưu thay đổi' : 'Thêm điểm đến' : 'Lưu'}</Button></div>
+      <div className={styles.actions}><Button tone="secondary" disabled={busy} onClick={() => navigate(`/admin/${copy.route}`)}>Hủy</Button><Button type="submit" disabled={busy || !canSave || !permitted}>{busy ? 'Đang lưu…' : editing ? 'Lưu thay đổi' : `Thêm ${copy.singular}`}</Button></div>
     </form></EditorLayout>}
+    {guard.prompt}
   </ItineraryFrame>
 }
 
@@ -391,7 +405,7 @@ function MasterDetail({ kind }: { kind: Kind }) {
         footer={
           <div className={styles.modalActions}>
             <Button tone="secondary" disabled={busy} onClick={() => setStatusOpen(false)} data-overlay-dismiss>Hủy</Button>
-            <Button busy={busy} disabled={busy} onClick={() => void togglePort()}>Xác nhận thay đổi trạng thái</Button>
+            <Button busy={busy} disabled={busy} onClick={() => void togglePort()}>Cập nhật trạng thái</Button>
           </div>
         }
       >
@@ -407,7 +421,7 @@ function MasterDetail({ kind }: { kind: Kind }) {
         footer={
           <div className={styles.modalActions}>
             <Button tone="secondary" disabled={busy} onClick={() => setRemoveOpen(false)} data-overlay-dismiss>Quay lại</Button>
-            <Button tone="danger" busy={busy} disabled={busy} onClick={() => void remove()}>{busy ? 'Đang xóa…' : 'Xác nhận xóa'}</Button>
+            <Button tone="danger" busy={busy} disabled={busy} onClick={() => void remove()}>{busy ? 'Đang xóa…' : 'Xóa'}</Button>
           </div>
         }
       >

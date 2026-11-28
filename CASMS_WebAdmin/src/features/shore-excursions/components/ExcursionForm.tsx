@@ -14,7 +14,7 @@ import { emptyExcursionForm, excursionToForm, formToExcursionRequest, validateEx
 import styles from './ShoreExcursions.module.css'
 
 const fields: { key: keyof ExcursionFormValues; label: string; type?: string; maxLength?: number; required?: boolean }[] = [
-  { key: 'excursionName', label: 'Tên chuyến tham quan', maxLength: 250, required: true },
+  { key: 'excursionName', label: 'Tên tour trên bờ', maxLength: 250, required: true },
   { key: 'meetingPoint', label: 'Điểm tập trung', maxLength: 250, required: true },
   { key: 'startTime', label: 'Thời gian bắt đầu', type: 'datetime-local', required: true },
   { key: 'plannedReturnTime', label: 'Thời gian trở về dự kiến', type: 'datetime-local', required: true },
@@ -78,7 +78,8 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
         } catch (reason) { timeErrors[field] = reason instanceof Error ? reason.message : 'Nhập giờ cảng hợp lệ.' }
       }
     }
-    const next = { ...validateExcursionForm(converted), ...validateExcursionWindow(converted.startTime, converted.plannedReturnTime, stop), ...timeErrors }
+    const timeChanged = !initial || initial.cruiseStopId !== stopId || timeEdits.startTime !== undefined || timeEdits.plannedReturnTime !== undefined
+    const next = { ...validateExcursionForm(converted), ...validateExcursionWindow(converted.startTime, converted.plannedReturnTime, stop, timeChanged), ...timeErrors }
     if (!suppliers.data?.some(item => item.supplierId === values.supplierId && item.status === 'ACTIVE' && item.verificationStatus === 'VERIFIED')) next.supplierId = 'Chọn nhà cung cấp đang hoạt động và đã xác minh.'
     const conflict = occupied.find(item => Date.parse(converted.startTime) < Date.parse(item.plannedReturnTime) && Date.parse(converted.plannedReturnTime) > Date.parse(item.startTime))
     if (conflict && !next.startTime && !next.plannedReturnTime) next.startTime = `Trùng lịch ${conflict.excursionName} (${displayTime(conflict.startTime)} – ${displayTime(conflict.plannedReturnTime)}). Chọn khung giờ khác.`

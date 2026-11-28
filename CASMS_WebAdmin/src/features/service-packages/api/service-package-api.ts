@@ -1,3 +1,4 @@
+import { validOperatingWindows } from '../model/service-hours'
 import { decodeEntitlement } from '@/domain/cruise-package'
 import { ApiError, apiRequestRaw } from '@/shared/api'
 import type { Benefits, CatalogItem, CatalogKind, ServiceRequest } from '../model/catalog'
@@ -15,6 +16,9 @@ function record<T extends { id: string }>(value: unknown, status: number, reques
       || ('unitPriceSnapshot' in value && value.unitPriceSnapshot != null && (typeof value.unitPriceSnapshot !== 'number' || !Number.isFinite(value.unitPriceSnapshot) || value.unitPriceSnapshot < 0))
       || ('currencySnapshot' in value && value.currencySnapshot != null && (typeof value.currencySnapshot !== 'string' || !/^[A-Z]{3}$/.test(value.currencySnapshot)))))) throw new ApiError('Không đọc được thông tin dịch vụ.', status)
   if (!request && (
+    !validOperatingWindows((value as Record<string,unknown>).operatingWindows)
+    || ((value as Record<string,unknown>).operatingPeriods != null && (!Array.isArray((value as Record<string,unknown>).operatingPeriods) || !((value as Record<string,unknown>).operatingPeriods as unknown[]).every(period=>['DAYTIME','EVENING','NIGHTTIME'].includes(String(period)))))
+    ||
     ['canBuyPreCruise', 'canBuyOnboard', 'canSellIndependently', 'requiresSchedule'].some(key => {
       const flag = (value as Record<string, unknown>)[key]
       return flag != null && typeof flag !== 'boolean'

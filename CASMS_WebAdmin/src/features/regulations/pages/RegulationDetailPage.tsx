@@ -99,16 +99,16 @@ export function RegulationDetailPage() {
     {data && <>
       <PageHeader title={data.regulation.name} description={`${data.regulation.code} · ${typeLabels[data.regulation.type]}`} actions={<><Button tone="secondary" onClick={() => navigate('/admin/regulations')}>Về danh sách</Button>{data.regulation.status === 'ACTIVE'
         ? (access.canDo('REGULATION_CREATE') ? <Button busy={busy} disabled={busy} onClick={() => void handleCreateVersion()}>Tạo phiên bản mới</Button> : null)
-        : (access.canDo('REGULATION_UPDATE') ? <Button disabled={!access.canDo('REGULATION_UPDATE')} onClick={() => navigate(`/admin/regulations/${regulationId}/edit`)}>Chỉnh sửa quy định</Button> : null)}</>} />
+        : (access.canDo('REGULATION_UPDATE') ? <Button disabled={!access.canDo('REGULATION_UPDATE')} onClick={() => navigate(`/admin/regulations/${regulationId}/edit`)}>Chỉnh sửa</Button> : null)}</>} />
       <div className={styles.summaryBadges}><StatusBadge status={data.regulation.status} /></div>
       {error && !nextStatus && !deleteOpen && <Notice title="Chưa thể thực hiện" tone="error">{error}</Notice>}
       {success && <Notice title="Đã cập nhật" tone="success">{success}</Notice>}
       <div className={styles.regulationColumns}>
-        <Panel title="Thông tin quy định">
+        <Panel>
           <dl className={styles.regulationFacts}>
-            <dt>Thời gian hiệu lực · Giờ Việt Nam</dt><dd>{formatDateTime(data.regulation.effectiveFrom)} → {formatDateTime(data.regulation.effectiveTo)}</dd>
-            <dt>Phạm vi áp dụng</dt><dd>{scopeLabels[data.regulation.scope]}{data.regulation.scope==='GLOBAL'?<p className={styles.muted}>Tự động áp dụng khi có hiệu lực; không cần gán riêng.</p>:<p className={styles.muted}>Quản lý liên kết tại phần quy định của tàu hoặc chuyến khởi hành.</p>}</dd>
-            <dt>Giá trị quy định</dt><dd>{typeLabels[data.regulation.type]} = {regulationValue(data.regulation)}</dd>
+            <dt>Hiệu lực (giờ Việt Nam)</dt><dd>{formatDateTime(data.regulation.effectiveFrom)} → {formatDateTime(data.regulation.effectiveTo)}</dd>
+            <dt>Phạm vi</dt><dd>{scopeLabels[data.regulation.scope]}{data.regulation.scope==='GLOBAL'?<p className={styles.muted}>Tự động áp dụng khi có hiệu lực.</p>:<p className={styles.muted}>Gán riêng tại hồ sơ tàu hoặc chuyến khởi hành.</p>}</dd>
+            <dt>Giá trị</dt><dd>{typeLabels[data.regulation.type]} = {regulationValue(data.regulation)}</dd>
             {data.regulation.description && <><dt>Mô tả</dt><dd>{data.regulation.description}</dd></>}
           </dl>
         </Panel>
@@ -134,7 +134,7 @@ export function RegulationDetailPage() {
     </Modal>}
     {deleteOpen && access.canDo("REGULATION_DELETE") && data && <Modal busy={busy} title="Xóa quy định?" description={`${data.regulation.code} · ${data.regulation.name}`} onClose={() => { if (!busy) setDeleteOpen(false) }} footer={<div className={styles.modalActions}>
         <Button tone="secondary" disabled={busy} onClick={() => setDeleteOpen(false)} data-overlay-dismiss>Quay lại</Button>
-        <Button tone="danger" disabled={busy} onClick={() => void handleDelete()}>{busy ? 'Đang xóa…' : 'Xác nhận xóa'}</Button>
+        <Button tone="danger" disabled={busy} onClick={() => void handleDelete()}>{busy ? 'Đang xóa…' : 'Xóa quy định'}</Button>
       </div>}>
       <p>Chỉ có thể xóa quy định chưa có liên kết với tàu hoặc chuyến khởi hành.</p>
       {error && <Notice title="Không thể xóa" tone="error">{error}</Notice>}

@@ -11,3 +11,5 @@
 .menu button:hover:not(:disabled) { background:var(--surface-subtle); }
 .menu button:disabled { cursor:wait; color:var(--text-secondary); }
 @media(max-width:600px) { .username { display:none; } }
+
+.email { display:block; white-space:normal; overflow-wrap:anywhere; font-size:var(--text-sm); color:var(--text-secondary); }

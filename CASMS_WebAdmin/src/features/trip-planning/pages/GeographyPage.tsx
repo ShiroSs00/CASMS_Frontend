@@ -64,7 +64,7 @@ export function GeographyPage() {
   }
 
   return <>
-    <PageHeader title="Quản lý phạm vi" description="Chọn quốc gia và miền được phép sử dụng khi lập chuyến. Thay đổi ở đây không thay đổi lịch trình đã lưu."
+    <PageHeader title="Phạm vi khai thác" description="Thay đổi ở đây không ảnh hưởng lịch trình đã lưu."
       actions={<Button autoWidth disabled={busy || uncertain || !list.data || list.loading || Boolean(list.error)} onClick={() => { setAdding(true); setError('') }}>Thêm quốc gia</Button>} />
     {message && <p role="status">{message}</p>}
     {error && <Notice tone="error" title="Chưa xác nhận được thay đổi"><p>{error}</p><Button tone="secondary" disabled={busy} onClick={() => void reconcile()}>Tải lại để kiểm tra</Button></Notice>}

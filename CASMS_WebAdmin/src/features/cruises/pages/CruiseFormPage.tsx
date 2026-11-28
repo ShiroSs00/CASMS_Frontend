@@ -1,4 +1,4 @@
-import { departureWindowIncludes, departureWindowInputs, departureWindowLabel, parseDepartureMinute } from '@/domain/trip-departure-window'
+import { departureWindowIncludes, departureWindowInputs, parseDepartureMinute } from '@/domain/trip-departure-window'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { InheritedSourcePlan } from '../components/InheritedSourcePlan'
 import { Badge, EditorLayout } from '@/shared/ui'
@@ -474,7 +474,7 @@ export function CruiseFormPage() {
       {storedCruise && <CruiseSourceDetails cruise={storedCruise} />}
       {sourceId && source.loading && <Loading label="Đang tải mẫu lịch trình…" />}
       {sourceId && source.error && <Notice title="Chưa tải được mẫu lịch trình" tone="error">{source.error.message}<Button tone="secondary" onClick={source.retry}>Thử lại</Button><Button disabled={busy || uncertain} onClick={() => chooseSource('')}>Chọn mẫu khác</Button></Notice>}
-      {!editing && sourceId && source.data && <EditorLayout><form className={styles.departureCreateForm} onSubmit={submit} noValidate>
+      {!editing && sourceId && source.data && <EditorLayout width="wide"><form className={styles.departureCreateForm} onSubmit={submit} noValidate>
         <fieldset disabled={busy || uncertain} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <FormErrorSummary errors={errors} />
           <div className={styles.departureCreateLayout}>
@@ -485,63 +485,14 @@ export function CruiseFormPage() {
                 disabled={busy || uncertain}
                 onChangeSource={() => setChangeSourceOpen(true)}
               />
-              <div className={styles.sourceWindowSummary}>
-                <span>Khung giờ khởi hành</span>
-                <strong>{hasDepartureWindow ? departureWindowLabel(source.data) : 'Linh hoạt · Không giới hạn khung giờ'}</strong>
-              </div>
               {!previewScheduleData && <Button type="button" tone="secondary" fullWidth onClick={() => setScheduleDetailOpen(true)}>Xem lịch từng ngày</Button>}
             </Panel>
           </aside>
           <Panel className={styles.departureCreateMain}>
-            <FormSection title="Ngày khởi hành và tên chuyến">
-              {/* UX: Proximity & Error Prevention — surface allowed departure window right above date/time inputs */}
-              <div className={`${styles.departureWindowBanner} ${styles[`departureWindow_${windowStatus}`]}`} role="region" aria-label="Khung giờ khởi hành cho phép">
-                <div className={styles.departureWindowTop}>
-                  <div className={styles.departureWindowHeading}>
-                    <svg className={styles.windowIcon} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                      <rect x="3" y="4" width="18" height="18" rx="2" />
-                      <path d="M16 2v4M8 2v4M3 10h18" />
-                    </svg>
-                    <strong>{hasDepartureWindow ? 'Khung giờ khởi hành cho phép (giờ Việt Nam)' : 'Khung giờ khởi hành linh hoạt'}</strong>
-                  </div>
-                  <Badge
-                    tone={windowStatus === 'valid' ? 'success' : windowStatus === 'outside' ? 'error' : windowStatus === 'required' ? 'info' : 'neutral'}
-                    label={
-                      windowStatus === 'valid' ? 'Hợp lệ · Trong khung'
-                        : windowStatus === 'outside' ? 'Ngoài khung cho phép'
-                        : windowStatus === 'required' ? 'Bắt buộc trong khung'
-                        : 'Không giới hạn khung giờ'
-                    }
-                  />
-                </div>
-                {hasDepartureWindow && (
-                  <>
-                    <dl className={styles.departureWindowRange}>
-                      <div>
-                        <dt>Sớm nhất</dt>
-                        <dd>{windowBounds.earliestDeparture}</dd>
-                      </div>
-                      <div>
-                        <dt>Trễ nhất</dt>
-                        <dd>{windowBounds.latestDeparture}</dd>
-                      </div>
-                    </dl>
-                    {(windowStatus === 'required' || windowStatus === 'outside') && (
-                      <div className={styles.departureWindowActions}>
-                        {windowStatus === 'outside' && (
-                          <span className={styles.muted}>Giờ khởi hành nằm ngoài khung cho phép.</span>
-                        )}
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => applySuggestedDeparture(nearestAllowedDeparture())}>
-                          {windowStatus === 'outside' ? 'Đưa về giờ hợp lệ gần nhất' : 'Dùng giờ mở khung'}
-                        </Button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-
+            <FormSection title="Thông tin chuyến">
               <CruiseDateTimeFields key={`${dateFieldsGeneration}:${source.data.versionId}`} id="departure-time" label="khởi hành"
                 value={draft.departureDatetime} error={departureWindowError ?? errors.departureDatetime}
+                actions={hasDepartureWindow&&(windowStatus==='required'||windowStatus==='outside')&&<Button type="button" tone="text" autoWidth onClick={()=>applySuggestedDeparture(nearestAllowedDeparture())}>{windowStatus==='outside'?'Dùng giờ hợp lệ gần nhất':'Dùng giờ mở khung'}</Button>}
                 minClock={windowBounds.earliestDeparture || undefined}
                 maxClock={windowBounds.latestDeparture || undefined}
                 templateClock={hasDepartureWindow ? undefined : (source.data.days.find(day => day.dayNumber === 1)?.plannedDepartureTime ?? undefined)}
@@ -631,14 +582,11 @@ export function CruiseFormPage() {
                             const isSelected = selectedShip?.shipId === ship.shipId
                             const shipTitle = ship.shipName?.trim() || ship.shipCode || 'Tàu chưa đặt tên'
                             return (
-                              <button
+                              <label
                                 key={ship.shipId}
-                                type="button"
-                                role="radio"
-                                aria-checked={isSelected}
                                 className={`${styles.shipPickerOption} ${isSelected ? styles.shipPickerOptionSelected : ''}`.trim()}
-                                onClick={() => update('shipId', ship.shipId)}
                               >
+                                <input type="radio" name="departure-ship" value={ship.shipId} checked={isSelected} onChange={()=>update('shipId',ship.shipId)}/>
                                 <span className={styles.shipPickerOptionMain}>
                                   <strong>{shipTitle}</strong>
                                   <small>
@@ -647,7 +595,7 @@ export function CruiseFormPage() {
                                   </small>
                                 </span>
                                 {isSelected && <Badge tone="success" label="Đã chọn" />}
-                              </button>
+                              </label>
                             )
                           })}
                         </div>
@@ -661,15 +609,6 @@ export function CruiseFormPage() {
                 </div>
                 {eligibilityKey && eligible.data && !eligible.loading && !eligible.error && !suitableShips.length &&
                   <p className={styles.departureScheduleFull} role="status">Không có tàu đủ sức chứa hành khách và trống lịch.</p>}
-                {selectedShip && (
-                  <div className={styles.departureScheduleFull}>
-                    <RecordFacts entries={[
-                      ['Tàu đã chọn', selectedShip.shipName?.trim() || selectedShip.shipCode],
-                      ['Sức chứa hành khách', `${selectedShip.totalCapacity} hành khách`],
-                      ['Trạng thái tàu', shipStatusLabel(selectedShip.status)],
-                    ]} />
-                  </div>
-                )}
                 {eligibilityKey && eligible.loading && <Loading label="Đang tìm tàu phù hợp…" />}
                 {eligibilityKey && eligible.error && <div role="alert"><p>{eligible.error.message}</p><Button tone="secondary" onClick={eligible.retry}>Tải lại danh sách tàu</Button></div>}
             </FormSection>}
@@ -711,7 +650,7 @@ export function CruiseFormPage() {
           </div>
         </fieldset>
       </form></EditorLayout>}
-      {editing && <EditorLayout><form onSubmit={submit} noValidate>
+      {editing && <EditorLayout width="wide"><form onSubmit={submit} noValidate>
         <fieldset disabled={busy || uncertain} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><Panel title="Thông tin chuyến khởi hành">
           <FormErrorSummary errors={errors} />
           <div className={styles.journeyForm}><FormSection title="Tên và loại hành trình">
@@ -762,7 +701,7 @@ export function CruiseFormPage() {
           {detailError && <Notice title="Không tải được chuyến" tone="error"><p>{detailError}</p><Button type="button" tone="secondary" onClick={() => { setLoading(true); setDetailError(''); setDetailAttempt(value => value + 1) }}>Tải lại chuyến</Button></Notice>}
           {loadedId === cruiseId && currentStatus !== 'DRAFT' && <Notice title="Không thể sửa chuyến" tone="warning"><p>Chỉ chuyến khởi hành ở trạng thái Nháp mới được chỉnh sửa.</p></Notice>}
           {submitError && <Notice title="Chưa xác nhận được kết quả lưu" tone="error"><p>{submitError}</p>{cruiseId && <PermissionLink target="_blank" rel="noopener noreferrer" to={'/admin/cruises/' + encodeURIComponent(cruiseId)}>Xem bản đã lưu ở thẻ khác để đối chiếu</PermissionLink>}</Notice>}
-          <div className={styles.formActions}>{access.canDo('CRUISE_UPDATE_DRAFT') && <Button type="submit" tone="primary" value="draft" disabled={busy || !canSave}>{busy ? 'Đang lưu…' : 'Lưu thay đổi'}</Button>}<Button tone="secondary" disabled={busy} onClick={() => navigate(cruiseId ? `/admin/cruises/${cruiseId}` : '/admin/cruises')}>Hủy</Button></div>
+          <div className={styles.formActions}><Button type="button" tone="secondary" disabled={busy} onClick={() => navigate(cruiseId ? `/admin/cruises/${cruiseId}` : '/admin/cruises')}>Hủy</Button>{access.canDo('CRUISE_UPDATE_DRAFT') && <Button type="submit" tone="primary" value="draft" disabled={busy || !canSave}>{busy ? 'Đang lưu…' : 'Lưu thay đổi'}</Button>}</div>
         </Panel></fieldset>
       </form></EditorLayout>}
     </div>

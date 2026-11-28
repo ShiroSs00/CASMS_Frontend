@@ -39,7 +39,7 @@ export function CustomerModelScene({ shipId, modelId, manifest, cabins, selected
     if (target && decks.some(value => value.id === target.deckId)) { setNode(name); setDeck(target.deckId) }
   }
   return <section className={styles.explorer} aria-label="Khám phá tàu và cabin bằng mô hình 3D">
-    <header><p className={styles.eyebrow}>KHÔNG GIAN TRÊN TÀU · 3D</p><h2>{onSelectCabin ? 'Xem vị trí, chọn phòng của bạn' : 'Khám phá từng boong tàu'}</h2><p>Chọn boong, chạm vào cabin hoặc khu vực để xem chi tiết. Bạn cũng có thể chọn bằng danh sách bên dưới.</p></header>
+    <header><h2>{onSelectCabin ? 'Xem vị trí, chọn phòng của bạn' : 'Khám phá từng boong tàu'}</h2></header>
     <div className={styles.controls}>
       <Field htmlFor={`${id}-deck`} label="Boong đang xem"><select id={`${id}-deck`} value={deckId} onChange={event => { setDeck(event.target.value); setNode(''); setSearch('') }}><option value="">Tổng thể tàu</option>{decks.map(value => <option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field>
       <Field htmlFor={`${id}-search`} label="Tìm cabin hoặc khu vực"><input id={`${id}-search`} type="search" placeholder="Số phòng, nhà hàng, hồ bơi…" value={search} onChange={event => setSearch(event.target.value)} /></Field>

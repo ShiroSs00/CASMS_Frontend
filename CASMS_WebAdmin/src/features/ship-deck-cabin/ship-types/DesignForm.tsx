@@ -2,7 +2,7 @@ import { useCallback, useContext, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Button, ButtonLink, Field, Loading, Notice, PageHeader, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { ShipViewerContext } from './viewer-context'
 import { shipTypesApi, shipError, unknownOutcome, type DesignManifest, type StoredDesign } from './api'
@@ -39,6 +39,7 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
   const canUpload = Boolean(viewer) && access.roles.includes('ADMIN') && ['SHIP_CREATE', 'SHIP_MODEL_CREATE', 'SHIP_MODEL_READ'].every(access.canDo)
   const returnPath = id ? '/admin/ship-types/' + id : '/admin/ship-types'
   const actionLabel = id ? 'Áp dụng thiết kế' : 'Tạo loại tàu'
+  const guard = useUnsavedFormGuard(Boolean(design && !pending), Boolean(busy))
 
   async function run(label: string, action: () => Promise<void>) {
     if (locked.current || !canUpload) return
@@ -99,6 +100,7 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
       try {
         const result = id ? await shipTypesApi.replace(id, candidate) : await shipTypesApi.create(candidate)
         saveAttempt(storageKey, null)
+        guard.allowLeave()
         navigate('/admin/ship-types/' + result.shipTypeId, { replace: true })
       } catch (failure) {
         if (!unknownOutcome(failure)) {
@@ -128,7 +130,6 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
 
   return <div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title={id ? 'Cập nhật thiết kế loại tàu' : 'Tạo loại tàu'}
-      description={id ? 'Chọn thiết kế thay thế và kiểm tra thông tin trước khi áp dụng.' : 'Chọn thiết kế và kiểm tra thông tin trước khi tạo loại tàu.'}
       actions={<ButtonLink to={returnPath} tone="secondary" autoWidth><span aria-hidden="true">←</span> {id ? 'Về chi tiết loại tàu' : 'Về danh sách loại tàu'}</ButtonLink>} />
     {!canUpload && <Notice title="Chưa có quyền nhập thiết kế" tone="warning">Tài khoản cần quyền tạo loại tàu và đọc mô hình.</Notice>}
     {error && <Notice title="Chưa thực hiện được thao tác" tone="error">{error}</Notice>}
@@ -158,7 +159,6 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
             </div>
           </Field>
           <div className={styles.designFormActions}>
-            <p>{id ? 'Bạn sẽ kiểm tra thông tin và áp dụng thiết kế ở bước tiếp theo.' : 'Bạn sẽ kiểm tra thông tin và tạo loại tàu ở bước tiếp theo.'}</p>
             <Button type="submit" busy={Boolean(busy)} disabled={!canUpload}>{busy || 'Kiểm tra thiết kế'}</Button>
           </div>
         </form>
@@ -175,6 +175,7 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
         </div>
       </Panel>}
     </>}
+    {guard.prompt}
   </div>
 }
 

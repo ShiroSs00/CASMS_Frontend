@@ -314,11 +314,11 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
             </section>}
             {section==='resources'&&<section id={"departure-panel-resources"} role={"tabpanel"} aria-labelledby={"departure-tab-resources"} className={preparationStyles.content}>
               <div className={preparationStyles.resourcesLayout}>
-              {access.can({mode:'ANY',permissions:['SHIP_READ','CRUISE_ASSIGN_SHIP','CRUISE_CHANGE_SHIP','CRUISE_UNASSIGN_SHIP']}) && <Panel title="Tàu được phân công" subtitle={detail.ship ? `${({DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang khai thác',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng khai thác',RETIRED:'Đã ngừng khai thác'} as Record<string,string>)[detail.ship.status]??'Chưa xác định'} · ${detail.ship.totalCapacity} hành khách` : cruise.shipId?'Chưa tải được thông tin tàu':'Chưa gán tàu'}>
+              {access.can({mode:'ANY',permissions:['SHIP_READ','CRUISE_ASSIGN_SHIP','CRUISE_CHANGE_SHIP','CRUISE_UNASSIGN_SHIP']}) && <Panel title="Tàu được phân công">
                 {detail.ship&&<RecordFacts entries={[
                   ['Tên tàu khai thác', detail.ship.shipName],
                   ['Mã tàu', detail.ship.shipCode],
-                  ['Trạng thái tàu', ({READY:'Sẵn sàng hoạt động',IN_SERVICE:'Đang hoạt động',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng khai thác',RETIRED:'Đã ngừng khai thác'} as Record<string,string>)[detail.ship.status]??detail.ship.status],
+                  ['Trạng thái tàu', ({DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang khai thác',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng khai thác',RETIRED:'Đã ngừng khai thác'} as Record<string,string>)[detail.ship.status]??'Chưa xác định'],
                   ['Sức chứa hành khách', `${detail.ship.totalCapacity} hành khách`],
                 ]}/>}
                 {!detail.ship&&detail.shipAssignmentContext?.shipId&&<p>Tàu hiện tại: {detail.shipAssignmentContext.shipName??'Chưa tải được tên tàu'} · {detail.shipAssignmentContext.shipCode??'Chưa tải được mã tàu'}</p>}
@@ -357,7 +357,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                   eligible={state.status === 'ready' && cruise.status === 'PUBLISHED'}
                   refreshKey={checkEpoch} onChanged={() => void reload()} onScheduleChange={() => goSection('changes')} />}
               {access.canDo('OPERATIONAL_ISSUE_READ') && <Panel title={detail.supplementaryLoading || detail.supplementaryErrors?.issues ? 'Sự cố liên quan' : `Sự cố liên quan · ${detail.issues.filter((issue) => issue.status === 'OPEN' || issue.status === 'IN_PROGRESS').length} đang mở`}>
-            {detail.issues.length ? <ul className={styles.compactList}>{detail.issues.map((issue) => <li key={issue.issueId}><span><Badge label={issueSeverityVi[issue.severity] ?? issue.severity} tone={issue.severity === 'CRITICAL' ? 'error' : issue.severity === 'HIGH' ? 'warning' : 'info'} /> <strong>{issue.issueCode}</strong></span><span>{issue.description} · {issueStatusVi[issue.status] ?? issue.status}</span></li>)}</ul> : !detail.supplementaryLoading && !detail.supplementaryErrors?.issues && <Empty title="Không có sự cố liên quan" />}
+            {detail.issues.length ? <ul className={styles.compactList}>{detail.issues.map((issue) => <li key={issue.issueId}><span><Badge label={issueSeverityVi[issue.severity] ?? 'Chưa phân loại'} tone={issue.severity === 'CRITICAL' ? 'error' : issue.severity === 'HIGH' ? 'warning' : 'info'} /> <strong>{issue.issueCode}</strong></span><span>{issue.description} · {issueStatusVi[issue.status] ?? 'Chưa xác định'}</span></li>)}</ul> : !detail.supplementaryLoading && !detail.supplementaryErrors?.issues && <Empty title="Không có sự cố liên quan" />}
             <Link className={styles.inlineLink} to={`/admin/issues?cruise=${cruise.cruiseId}`}>Xem danh sách sự cố →</Link>
           </Panel>}
 </section>}
@@ -366,7 +366,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
             {section==='staff'&&<section id="departure-panel-staff" role="tabpanel" aria-labelledby="departure-tab-staff"><CruiseOperations key={cruise.cruiseId+':staff'} cruiseId={cruise.cruiseId} view="staff" onChanged={()=>void reload()}/></section>}
             {section==='preparation'&&<section id="departure-panel-preparation" role="tabpanel" aria-labelledby="departure-tab-preparation">{manager?<CruisePlanSubmission detail={detail} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onPrepare={()=>goSection('overview')} onSection={goSection}/>:<PreparationEvidence cruiseId={cruise.cruiseId} refreshKey={cruise.revision??0} onChanged={()=>void reload()} onNavigateSection={goSection}/>}</section>}
             {section==='changes'&&access.roles.includes('OPERATIONS_MANAGER')&&<section id="departure-panel-changes" aria-label="Thay đổi lịch và theo dõi xử lý" className={preparationStyles.content}><div className={preparationStyles.compactActions}><Button tone="text" onClick={()=>goSection('schedule')}>Quay lại lịch thực tế</Button></div><CruiseChangeTools cruise={cruise} onChanged={()=>void reload()}/></section>}
-            {!manager&&section==='sales'&&<section id={"departure-panel-sales"} role={"tabpanel"} aria-labelledby={"departure-tab-sales"} className={preparationStyles.content}><div className={preparationStyles.sectionIntro}><h2>{sectionLabel('sales')}</h2><p>{access.canDo('CRUISE_MANIFEST_READ')?'Theo dõi cabin, sức chứa và danh sách hành khách của chuyến khởi hành.':'Theo dõi tồn cabin và sức chứa của chuyến khởi hành.'}</p></div>
+            {!manager&&section==='sales'&&<section id={"departure-panel-sales"} role={"tabpanel"} aria-labelledby={"departure-tab-sales"} className={preparationStyles.content}>
               {section==='sales'&&<><DepartureInventory cruise={cruise}/></>}
               {access.canDo('CRUISE_VALIDATE') && <Panel title="Sức chứa hành khách"><div className={styles.capacityValue}>{detail.capacity.activePassengerCount ?? '—'} / {detail.capacity.shipTotalCapacity ?? '—'}</div><p>Còn {detail.capacity.remainingPassengerHeadroom ?? '—'} chỗ theo sức chứa tàu.</p><p className={styles.muted}>Không đồng nghĩa cabin hoặc hạng cabin còn khả dụng.</p></Panel>}
 
@@ -393,7 +393,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                   eligible={state.status === 'ready' && cruise.status === 'PUBLISHED'}
                   refreshKey={checkEpoch} onChanged={() => void reload()} onScheduleChange={() => goSection('changes')} />}
               {access.canDo('OPERATIONAL_ISSUE_READ') && <Panel title={detail.supplementaryLoading || detail.supplementaryErrors?.issues ? 'Sự cố liên quan' : `Sự cố liên quan · ${detail.issues.filter((issue) => issue.status === 'OPEN' || issue.status === 'IN_PROGRESS').length} đang mở`}>
-            {detail.issues.length ? <ul className={styles.compactList}>{detail.issues.map((issue) => <li key={issue.issueId}><span><Badge label={issueSeverityVi[issue.severity] ?? issue.severity} tone={issue.severity === 'CRITICAL' ? 'error' : issue.severity === 'HIGH' ? 'warning' : 'info'} /> <strong>{issue.issueCode}</strong></span><span>{issue.description} · {issueStatusVi[issue.status] ?? issue.status}</span></li>)}</ul> : !detail.supplementaryLoading && !detail.supplementaryErrors?.issues && <Empty title="Không có sự cố liên quan" />}
+            {detail.issues.length ? <ul className={styles.compactList}>{detail.issues.map((issue) => <li key={issue.issueId}><span><Badge label={issueSeverityVi[issue.severity] ?? 'Chưa phân loại'} tone={issue.severity === 'CRITICAL' ? 'error' : issue.severity === 'HIGH' ? 'warning' : 'info'} /> <strong>{issue.issueCode}</strong></span><span>{issue.description} · {issueStatusVi[issue.status] ?? 'Chưa xác định'}</span></li>)}</ul> : !detail.supplementaryLoading && !detail.supplementaryErrors?.issues && <Empty title="Không có sự cố liên quan" />}
             <Link className={styles.inlineLink} to={`/admin/issues?cruise=${cruise.cruiseId}`}>Xem danh sách sự cố →</Link>
           </Panel>}
 </>}

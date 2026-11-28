@@ -9,8 +9,8 @@ import {ApiError,apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
 import {businessErrorMessage} from '@/shared/api/business-errors'
 import {businessCopy} from '@/shared/i18n/business-copy'
-import {Button,Field,Loading,Notice,Panel, Tabs,Modal} from '@/shared/ui'
-import {journeyTime,SHIP_TIME_ZONE} from '@/shared/lib/journey-time'
+import {Badge,Button,Field,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
+import {journeyTime,SHIP_TIME_ZONE,zonedInput} from '@/shared/lib/journey-time'
 import {programInstant} from '../model/program-time'
 import {effectiveActivityAreas,programModelBlocker,programServiceLabel} from '../model/program-options'
 import {mainflowApi,type ProgramIssue} from '../api/mainflow-api'
@@ -24,7 +24,7 @@ import {ScopedProgramEditor,type EditableProgram} from './ScopedProgramEditor'
 import styles from './ManagerWorkspace.module.css'
 type Kind='activities'|'excursions'|'packages'|'serving-windows'
 type Choice={id:string;name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number}
-type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;responsibleUserId?:string|null;name:string;ownerCruiseId?:string|null;price?:number|null;currency?:string|null;currencyCode?:string|null;capacity?:number|null;requiredStaffCount?:number|null;location?:string;startsAt?:string;endsAt?:string;cruiseStopId?:string|null}
+type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;responsibleUserId?:string|null;name:string;ownerCruiseId?:string|null;price?:number|null;currency?:string|null;currencyCode?:string|null;capacity?:number|null;requiredStaffCount?:number|null;location?:string|null;startsAt?:string;endsAt?:string;cruiseStopId?:string|null}
 type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
 const titles:Record<Kind,string>={activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':businessCopy('program.SERVING_WINDOW')}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
@@ -38,7 +38,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
  const [repairing,setRepairing]=useState<string|null>(null),[repairSuccess,setRepairSuccess]=useState(false)
  const [areaEditing,setAreaEditing]=useState<ScopedActivity|null>(null)
  const [selectedArea,setSelectedArea]=useState('')
- const [creating,setCreating]=useState(false),[search,setSearch]=useState('')
+ const [creating,setCreating]=useState(false),[search,setSearch]=useState(''),[onlyIssues,setOnlyIssues]=useState(false)
  const [sourceId,setSourceId]=useState('')
  const canReadStaff=allowed&&access.canDo('CRUISE_STAFF_READ')
  const staff=useReadQuery(`program-staff:${access.userId}:${cruiseId}:${canReadStaff}`,useCallback(
@@ -209,59 +209,184 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
    </Notice>}
    <Tabs id="cruise-program" label={businessCopy('program.field.content')} value={kind}
      items={(Object.keys(titles) as Kind[]).filter(k=>!data.plan.unifiedPackageReview||k!=='packages').map(k=>({key:k,label:`${titles[k]} (${data.programs[k].length})`,disabled:busy||Boolean(editing)||Boolean(editingPackage)||Boolean(editingExcursion)}))}
-     onChange={next=>{setKind(next);setSearch('');setError('')}} />
+     onChange={next=>{setKind(next);setSearch('');setOnlyIssues(false);setError('')}} />
    <section id={`cruise-program-panel-${kind}`} role="tabpanel" aria-labelledby={`cruise-program-tab-${kind}`}>
-   {(data.programs[kind].length>0||canCreate)&&<div className={styles.programToolbar}>
-    {data.programs[kind].length>0&&<div>
-     <Field htmlFor="program-search" label="Tìm trong danh sách">
-      <input id="program-search" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={`Tìm ${titles[kind].toLocaleLowerCase('vi')}…`}/>
-     </Field>
-    </div>}
-    <div className={styles.programToolbarRight}>
-     {data.programs[kind].length>0&&<p role="status">Hiển thị {data.programs[kind].filter(p=>p.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi'))).length} / {data.programs[kind].length} mục</p>}
-     {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button autoWidth disabled={busy||uncertain||kind==='serving-windows'&&!data.options.services.some(s=>s.scheduled)} onClick={()=>{setError('');setSourceId('');setSelectedStopId('');setSelectedServiceId('');setCreating(true)}}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
-    </div>
-   </div>}
-   <ul className={styles.programList}>{data.programs[kind].filter(p=>p.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi'))).map(p=>{
-    const activity=kind==='activities'?data.activities.find(a=>a.id===p.id):null
-    const invalidArea=activity&&(!data.options.activityAreas.some(area=>area.id===activity.areaId)
-      ||data.plan.programIssues?.some(issue=>issue.itemId===activity.id&&issue.code==='ACTIVITY_AREA_REQUIRED'))
-    const invalidTime=activity&&data.plan.programIssues?.some(issue=>issue.itemId===activity.id&&issue.code==='ACTIVITY_OUTSIDE_CRUISE')
-    const servingWindow=kind==='serving-windows'?data.programs['serving-windows'].find(window=>window.id===p.id):null
-    const excursion=kind==='excursions'?data.excursions.find(e=>e.id===p.id):null
-    const excursionStop=excursion?.cruiseStopId?data.options.stops.find(stop=>stop.id===excursion.cruiseStopId):null
-    const servingZone=servingWindow?.cruiseStopId?data.options.stops.find(stop=>stop.id===servingWindow.cruiseStopId)?.timeZoneId:SHIP_TIME_ZONE
-    return <li key={p.id}><div className={styles.programInfo}><h3>{p.name}</h3>
-      {servingWindow&&<><p>{servingWindow.startsAt&&servingWindow.endsAt&&servingZone?`${journeyTime(servingWindow.startsAt,servingZone)} → ${journeyTime(servingWindow.endsAt,servingZone)}`:'Chưa đủ thời gian hoặc múi giờ'} · {servingWindow.cruiseStopId?'Giờ cảng':'Giờ tàu (Việt Nam)'}</p><p>{servingWindow.location||'Chưa có địa điểm'}</p></>}
-      {excursion&&<><p>{excursion.startsAt&&excursion.endsAt&&excursionStop?.timeZoneId?`${journeyTime(excursion.startsAt,excursionStop.timeZoneId)} → ${journeyTime(excursion.endsAt,excursionStop.timeZoneId)}`:'Chưa đủ thời gian hoặc múi giờ'} · Giờ cảng</p><p>{excursionStop?`Lần ${excursionStop.sequence} · ${excursionStop.name}`:'Chưa xác định lần ghé cảng'} · {excursion.location||'Chưa có điểm tập trung'}</p></>}
-      {(activity||servingWindow)&&<p>Người phụ trách · {(p as Program).responsibleUserId
-        ? staff.data?.find(row=>row.userId===(p as Program).responsibleUserId)?.username??'Đã gán nhân viên'
-        : 'Chưa phân công'}</p>}
-      {activity&&<><p>{journeyTime(activity.startTime)} → {journeyTime(activity.endTime)} · Giờ Việt Nam</p>{activity.meetingPoint&&<p>Điểm tập trung · {activity.meetingPoint}</p>}</>}
-      {activity&&<p>Khu vực hoạt động · {invalidArea?'Chưa có khu vực hợp lệ':data.options.activityAreas?.find(area=>area.id===activity.areaId)?.name??'Đã chọn khu vực'}</p>}
-      <div className={styles.programMeta}>{p.price!=null&&p.price>0?<span>{new Intl.NumberFormat('vi-VN').format(p.price)} {p.currency??'VND'}</span>:(kind==='activities'||kind==='excursions')?<span>Chưa thiết lập giá riêng · Theo gói du thuyền</span>:null}{p.capacity!=null?<span>{p.capacity} chỗ</span>:kind==='activities'?<span>Chưa có sức chứa</span>:null}{kind!=='packages'&&<span>Cần {p.requiredStaffCount??1} nhân viên phục vụ</span>}</div>{ops&&kind==='packages'&&<PackageContents cruiseId={cruiseId} packageId={p.id}/>}</div>
-      {editable&&<div className={styles.sectionActions}>
-       {(activity||servingWindow)&&canReadStaff&&<Button tone="secondary" disabled={busy||uncertain} onClick={()=>{
-        setError('');setResponsibleUserId((p as Program).responsibleUserId??'');setCoordinator({kind:activity?'activities':'serving-windows',row:p as Program,revision:data.plan.windows.expectedRevision})
-       }}>Chọn người phụ trách</Button>}
-       {activity&&invalidArea&&<Button tone="secondary" disabled={busy||uncertain} onClick={()=>{
-        setError('');setSelectedArea('');setAreaEditing(activity)
-       }}>Chọn khu vực hoạt động</Button>}
-       {activity&&invalidTime&&itineraryMode==='FIXED'&&<Button disabled={busy||uncertain} onClick={()=>{setRepairSuccess(false);setRepairing(activity.id)}}>Sửa giờ không hợp lệ</Button>}
-       {activity&&!editing&&<Button tone="secondary" aria-label={'Chỉnh sửa hoạt động: '+p.name} disabled={busy||uncertain} onClick={()=>setEditing({activity,revision:data.plan.windows.expectedRevision})}>Chỉnh sửa hoạt động</Button>}
-       {kind==='packages'&&'ownerCruiseId' in p&&p.ownerCruiseId===cruiseId&&!editingPackage&&<Button tone="secondary" aria-label={'Chỉnh sửa gói: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingPackage(p.id)}>Chỉnh sửa gói</Button>}
-       {kind==='excursions'&&!editingExcursion&&<Button tone="secondary" aria-label={'Cập nhật số chỗ: '+p.name} disabled={busy||uncertain} onClick={()=>{const entry=data.excursions.find(e=>e.id===p.id);if(entry)setEditingExcursion({entry,revision:data.plan.windows.expectedRevision})}}>Cập nhật số chỗ</Button>}
-       {!editingProgram&&(kind==='serving-windows'||kind==='excursions'&&itineraryMode==='CUSTOM')&&<Button tone="secondary" aria-label={'Chỉnh sửa lịch: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingProgram({kind,entry:p})}>Chỉnh sửa lịch</Button>}
+   {(()=>{
+    const allItems:Program[]=data.programs[kind] as Program[]
+    const totalCapacity=allItems.reduce((sum,item)=>sum+(item.capacity??0),0)
+    const totalStaff=kind==='packages'?0:allItems.reduce((sum,item)=>sum+(item.requiredStaffCount??1),0)
+    const itemHasIssue=(item:Program)=>{
+     if(kind==='activities'){
+      const act=data.activities.find(a=>a.id===item.id)
+      if(!act)return false
+      const badArea=!data.options.activityAreas.some(area=>area.id===act.areaId)||Boolean(data.plan.programIssues?.some(issue=>issue.itemId===act.id&&issue.code==='ACTIVITY_AREA_REQUIRED'))
+      const badTime=Boolean(data.plan.programIssues?.some(issue=>issue.itemId===act.id&&issue.code==='ACTIVITY_OUTSIDE_CRUISE'))
+      return badArea||badTime
+     }
+     return false
+    }
+    const issueCount=allItems.filter(itemHasIssue).length
+    const queryLower=search.trim().toLocaleLowerCase('vi')
+    const filtered=allItems.filter(p=>{
+     if(onlyIssues&&!itemHasIssue(p))return false
+     if(!queryLower)return true
+     return p.name.toLocaleLowerCase('vi').includes(queryLower)
+      ||(p.location??'').toLocaleLowerCase('vi').includes(queryLower)
+    })
+
+    const formatClock=(iso:string|undefined,tz:string|null|undefined)=>{
+     if(!iso||!tz)return ''
+     try{return zonedInput(iso,tz).slice(11,16)}catch{return ''}
+    }
+    const dayKeyFor=(iso:string|undefined,tz:string|null|undefined)=>{
+     if(!iso||!tz)return 'unscheduled'
+     try{return zonedInput(iso,tz).slice(0,10)}catch{return 'unscheduled'}
+    }
+    const formatDayHeading=(key:string)=>{
+     if(key==='unscheduled')return 'Chưa xác định ngày'
+     const [y,m,d]=key.split('-')
+     const depDay=departure?dayKeyFor(departure,SHIP_TIME_ZONE):null
+     if(depDay&&depDay!=='unscheduled'){
+      const diff=Math.round((Date.parse(`${key}T00:00:00Z`)-Date.parse(`${depDay}T00:00:00Z`))/86400000)
+      if(diff>=0&&diff<60)return `Ngày ${diff+1} · ${d}/${m}/${y}`
+     }
+     return `${d}/${m}/${y}`
+    }
+
+    const groupedDays=kind==='packages'?[]:(()=>{
+     const map=new Map<string,{dayKey:string;items:{program:Program;sortTs:number;startIso?:string;endIso?:string;tz:string|null|undefined;tzLabel:string}[]}>()
+     for(const p of filtered){
+      const activity=kind==='activities'?data.activities.find(a=>a.id===p.id):null
+      const excursion=kind==='excursions'?data.excursions.find(e=>e.id===p.id):null
+      const servingWindow=kind==='serving-windows'?p:null
+      const stop=excursion?.cruiseStopId?data.options.stops.find(s=>s.id===excursion.cruiseStopId):servingWindow?.cruiseStopId?data.options.stops.find(s=>s.id===servingWindow.cruiseStopId):null
+      const startIso=activity?.startTime??excursion?.startsAt??servingWindow?.startsAt
+      const endIso=activity?.endTime??excursion?.endsAt??servingWindow?.endsAt
+      const tz=activity?SHIP_TIME_ZONE:excursion?(stop?.timeZoneId??null):(servingWindow?.cruiseStopId?(stop?.timeZoneId??null):SHIP_TIME_ZONE)
+      const tzLabel=activity?'Giờ tàu':excursion?'Giờ cảng':(servingWindow?.cruiseStopId?'Giờ cảng':'Giờ tàu')
+      const dayKey=dayKeyFor(startIso,tz)
+      const sortTs=startIso?Date.parse(startIso)||0:Number.MAX_SAFE_INTEGER
+      const bucket=map.get(dayKey)??{dayKey,items:[]}
+      bucket.items.push({program:p,sortTs,startIso,endIso,tz,tzLabel})
+      map.set(dayKey,bucket)
+     }
+     return Array.from(map.values())
+      .sort((a,b)=>a.dayKey==='unscheduled'?1:b.dayKey==='unscheduled'?-1:a.dayKey.localeCompare(b.dayKey))
+      .map(group=>({...group,items:group.items.sort((a,b)=>a.sortTs-b.sortTs||a.program.name.localeCompare(b.program.name,'vi'))}))
+    })()
+
+    return <>
+     {allItems.length>0&&<div className={styles.programSummaryBar} aria-label="Tổng hợp chương trình">
+      <span><strong>{allItems.length}</strong> {titles[kind].toLocaleLowerCase('vi')}</span>
+      {kind!=='packages'&&<span>Tổng sức chứa: <strong>{totalCapacity}</strong> chỗ</span>}
+      {kind!=='packages'&&<span>Nhân sự yêu cầu: <strong>{totalStaff}</strong></span>}
+      {issueCount>0&&<span className={styles.programSummaryWarn}>Cần xử lý: {issueCount}</span>}
+     </div>}
+     {(allItems.length>0||canCreate)&&<div className={styles.programToolbar}>
+      {allItems.length>0&&<div className={styles.programSearchWrap}>
+       <input id="program-search" type="search" aria-label={`Tìm ${titles[kind].toLocaleLowerCase('vi')}`} value={search} onChange={e=>setSearch(e.target.value)} placeholder={`Tìm theo tên hoặc địa điểm…`}/>
       </div>}
-    </li>
-   })}</ul>
-   {!data.programs[kind].length&&(
-    <div className={styles.emptyProgram}>
-     <strong>Chưa có {titles[kind].toLocaleLowerCase('vi')} trong chuyến khởi hành này.</strong>
-     {crm&&!programWork&&<p style={{margin:'4px 0 0'}}>Bộ phận Quản lý hoạt động và dịch vụ chịu trách nhiệm cấu hình chi tiết {titles[kind].toLocaleLowerCase('vi')} theo yêu cầu chuẩn bị của chuyến.</p>}
-    </div>
-   )}
-   {data.programs[kind].length>0&&!data.programs[kind].some(p=>p.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))&&<p className={styles.emptyProgram}>Không có nội dung khớp với “{search}”. <Button tone="text" onClick={()=>setSearch('')}>Xóa tìm kiếm</Button></p>}
+      <div className={styles.programToolbarRight}>
+       {issueCount>0&&<div className={styles.programFilterGroup}>
+        <Button size="compact" autoWidth tone={!onlyIssues?'primary':'secondary'} onClick={()=>setOnlyIssues(false)}>Tất cả ({allItems.length})</Button>
+        <Button size="compact" autoWidth tone={onlyIssues?'primary':'secondary'} onClick={()=>setOnlyIssues(true)}>Cần xử lý ({issueCount})</Button>
+       </div>}
+       {allItems.length>0&&issueCount===0&&<p role="status">{filtered.length} / {allItems.length} mục</p>}
+       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain||kind==='serving-windows'&&!data.options.services.some(s=>s.scheduled)} onClick={()=>{setError('');setSourceId('');setSelectedStopId('');setSelectedServiceId('');setCreating(true)}}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
+      </div>
+     </div>}
+
+     {kind==='packages'?(
+      <ul className={styles.programList}>{filtered.map(p=>(
+       <li key={p.id}>
+        <div className={styles.programInfo}>
+         <h3>{p.name}</h3>
+         <div className={styles.programMeta}>
+          {p.price!=null&&p.price>0&&<span>{new Intl.NumberFormat('vi-VN').format(p.price)} {p.currency??'VND'}</span>}
+         </div>
+         {ops&&<PackageContents cruiseId={cruiseId} packageId={p.id}/>}
+        </div>
+        {editable&&'ownerCruiseId' in p&&p.ownerCruiseId===cruiseId&&!editingPackage&&(
+         <div className={styles.sectionActions}>
+          <Button size="compact" tone="secondary" aria-label={'Chỉnh sửa gói: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingPackage(p.id)}>Chỉnh sửa gói</Button>
+         </div>
+        )}
+       </li>
+      ))}</ul>
+     ):(
+      <div className={styles.agendaGroups}>{groupedDays.map(group=>(
+       <section key={group.dayKey} className={styles.agendaDayGroup} aria-label={formatDayHeading(group.dayKey)}>
+        <header className={styles.agendaDayHeader}>
+         <h3 className={styles.agendaDayTitle}>{formatDayHeading(group.dayKey)}</h3>
+         <span className={styles.agendaDayCount}>{group.items.length} khung giờ</span>
+        </header>
+        <ul className={styles.agendaRows}>{group.items.map(({program:p,startIso,endIso,tz,tzLabel})=>{
+         const activity=kind==='activities'?data.activities.find(a=>a.id===p.id):null
+         const invalidArea=activity&&(!data.options.activityAreas.some(area=>area.id===activity.areaId)
+          ||data.plan.programIssues?.some(issue=>issue.itemId===activity.id&&issue.code==='ACTIVITY_AREA_REQUIRED'))
+         const invalidTime=activity&&data.plan.programIssues?.some(issue=>issue.itemId===activity.id&&issue.code==='ACTIVITY_OUTSIDE_CRUISE')
+         const servingWindow=kind==='serving-windows'?p:null
+         const excursion=kind==='excursions'?data.excursions.find(e=>e.id===p.id):null
+         const excursionStop=excursion?.cruiseStopId?data.options.stops.find(stop=>stop.id===excursion.cruiseStopId):null
+         const startClock=formatClock(startIso,tz)
+         const endClock=formatClock(endIso,tz)
+         const multiDay=startIso&&endIso&&tz&&dayKeyFor(startIso,tz)!==dayKeyFor(endIso,tz)
+         const timeText=startClock&&endClock?(multiDay?`${journeyTime(startIso!,tz!)} → ${journeyTime(endIso!,tz!)}`:`${startClock} – ${endClock}`):'Chưa đủ giờ'
+         const areaName=activity?(invalidArea?'Chưa có khu vực hợp lệ':data.options.activityAreas?.find(area=>area.id===activity.areaId)?.name??'Đã chọn khu vực'):null
+         const coordinatorName=(activity||servingWindow)?(p.responsibleUserId?(staff.data?.find(row=>row.userId===p.responsibleUserId)?.username??'Đã gán nhân viên'):'Chưa phân công'):null
+         const hasIssue=Boolean(invalidArea||invalidTime)
+         return <li key={p.id} className={`${styles.agendaRow} ${hasIssue?styles.agendaRowIssue:''}`}>
+          <div className={styles.agendaTimeCol}>
+           <span className={styles.agendaTimeRange}>{timeText}</span>
+           <span className={styles.agendaTimeZone}>{tzLabel}</span>
+          </div>
+          <div className={styles.agendaMainCol}>
+           <div className={styles.agendaTitleRow}>
+            <h3>{p.name}</h3>
+            {invalidArea&&<Badge tone="error" label="Thiếu khu vực"/>}
+            {invalidTime&&<Badge tone="error" label="Lệch giờ chuyến"/>}
+           </div>
+           {activity&&<p className={styles.agendaSubline}>
+            {areaName}{activity.meetingPoint?` · Tập trung: ${activity.meetingPoint}`:''}
+           </p>}
+           {excursion&&<p className={styles.agendaSubline}>
+            {excursionStop?`Chặng ${excursionStop.sequence} · ${excursionStop.name}`:'Chưa chọn lần ghé cảng'}{excursion.location?` · ${excursion.location}`:''}
+           </p>}
+           {servingWindow&&<p className={styles.agendaSubline}>
+            {servingWindow.location||'Chưa có địa điểm'}
+           </p>}
+           {coordinatorName&&<p className={styles.agendaSubline}>Phụ trách: {coordinatorName}</p>}
+          </div>
+          <div className={styles.agendaMetricCol}>
+           <span><strong>{p.capacity!=null?`${p.capacity} chỗ`:'—'}</strong> · {p.requiredStaffCount??1} nhân sự</span>
+           {(kind==='activities'||kind==='excursions')&&<span>{p.price!=null&&p.price>0?`${new Intl.NumberFormat('vi-VN').format(p.price)} ${p.currency??'VND'}`:'Theo gói du thuyền'}</span>}
+          </div>
+          {editable&&<div className={styles.agendaActionsCol}>
+           {activity&&invalidArea&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{
+            setError('');setSelectedArea('');setAreaEditing(activity)
+           }}>Chọn khu vực</Button>}
+           {activity&&invalidTime&&itineraryMode==='FIXED'&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setRepairSuccess(false);setRepairing(activity.id)}}>Sửa giờ</Button>}
+           {(activity||servingWindow)&&canReadStaff&&<Button size="compact" tone="secondary" autoWidth disabled={busy||uncertain} onClick={()=>{
+            setError('');setResponsibleUserId(p.responsibleUserId??'');setCoordinator({kind:activity?'activities':'serving-windows',row:p,revision:data.plan.windows.expectedRevision})
+           }}>Phụ trách</Button>}
+           {activity&&!editing&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa hoạt động: '+p.name} disabled={busy||uncertain} onClick={()=>setEditing({activity,revision:data.plan.windows.expectedRevision})}>Sửa</Button>}
+           {kind==='excursions'&&!editingExcursion&&<Button size="compact" tone="secondary" autoWidth aria-label={'Cập nhật số chỗ: '+p.name} disabled={busy||uncertain} onClick={()=>{const entry=data.excursions.find(e=>e.id===p.id);if(entry)setEditingExcursion({entry,revision:data.plan.windows.expectedRevision})}}>Số chỗ</Button>}
+           {!editingProgram&&(kind==='serving-windows'||kind==='excursions'&&itineraryMode==='CUSTOM')&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa lịch: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingProgram({kind,entry:p})}>Sửa lịch</Button>}
+          </div>}
+         </li>
+        })}</ul>
+       </section>
+      ))}</div>
+     )}
+     {!allItems.length&&(
+      <div className={styles.emptyProgram}>
+       <strong>Chưa có {titles[kind].toLocaleLowerCase('vi')} trong chuyến khởi hành này.</strong>
+       {crm&&!programWork&&<p style={{margin:'4px 0 0'}}>Bộ phận Quản lý hoạt động và dịch vụ chịu trách nhiệm cấu hình chi tiết {titles[kind].toLocaleLowerCase('vi')} theo yêu cầu chuẩn bị của chuyến.</p>}
+      </div>
+     )}
+     {allItems.length>0&&!filtered.length&&<p className={styles.emptyProgram}>Không có nội dung phù hợp bộ lọc hiện tại. <Button tone="text" onClick={()=>{setSearch('');setOnlyIssues(false)}}>Xóa bộ lọc</Button></p>}
+    </>
+   })()}
    </section>
    {areaEditing&&editable&&<Modal busy={busy} title="Chọn khu vực hoạt động"
       description={areaEditing.name} onClose={()=>setAreaEditing(null)} footer={<>

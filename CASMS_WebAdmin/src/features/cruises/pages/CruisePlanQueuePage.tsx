@@ -4,7 +4,7 @@ import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { domainStatus } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Icon, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { mainflowApi, type PlanView } from '../api/mainflow-api'
 import { saleTermsApi, type SaleTermsSetup } from '../api/sale-terms'
 import { CruiseShipTag, ShipHullIcon } from '../components/CruiseShipTag'
@@ -258,9 +258,9 @@ export function CruisePlanQueuePage() {
                 tone={statusTone(plan.planStatus)}
               />
               {blockerCount === 0 ? (
-                <span className={styles.queueConditionText}>Không có điều kiện kế hoạch đang chặn</span>
+                <span className={styles.queueConditionText}>Sẵn sàng duyệt</span>
               ) : (
-                <span className={styles.queueConditionText}>{blockerCount} điều kiện cần đối chiếu</span>
+                <span className={styles.queueConditionText}>Còn {blockerCount} điều kiện</span>
               )}
             </div>
             {plan.reason && <span className={styles.muted}>{plan.planStatus === 'REVISION_REQUESTED' ? 'Nội dung cần bổ sung' : plan.planStatus === 'REJECTED' ? 'Lý do từ chối' : 'Ghi nhận quyết định'}: {plan.reason}</span>}
@@ -268,12 +268,12 @@ export function CruisePlanQueuePage() {
         </td>
         <td className={styles.queueActionCell}>
           <ButtonLink
-            tone="text"
+            tone={filter === 'pending' && blockerCount === 0 ? 'primary' : 'secondary'}
             size="compact"
             autoWidth
             to={`/admin/cruises/${encodeURIComponent(plan.cruiseId)}?work=review&step=review&section=overview`}
           >
-            {filter === 'pending' ? 'Xét duyệt kế hoạch' : 'Xem kế hoạch'}
+            {filter === 'pending' ? 'Xét duyệt' : 'Xem kế hoạch'}
           </ButtonLink>
         </td>
       </tr>
@@ -354,10 +354,7 @@ export function CruisePlanQueuePage() {
                       aria-pressed={groupByShip}
                       onClick={() => setGroupByShip(prev => !prev)}
                     >
-                      <svg className={styles.queueIconSm} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                        <path d="M2.5 5.25 8 2.5l5.5 2.75L8 8 2.5 5.25Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-                        <path d="M2.5 8.25 8 11l5.5-2.75M2.5 11.25 8 14l5.5-2.75" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
+                      <Icon name="layers" size={16} className={styles.queueIconSm} />
                       <span>{groupByShip ? 'Đang gom theo tàu' : 'Gom nhóm theo tàu'}</span>
                     </button>
                   </div>
@@ -414,7 +411,7 @@ export function CruisePlanQueuePage() {
                         <option value="ALL">Tất cả người gửi</option>
                         {senderOptions.map(sender => (
                           <option key={sender} value={sender}>
-                            {({ cruise_manager: 'Quản lý hành trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', admin: 'Quản trị viên' } as Record<string, string>)[sender.toLowerCase()] ?? sender}
+                            {({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', admin: 'Quản trị viên' } as Record<string, string>)[sender.toLowerCase()] ?? sender}
                           </option>
                         ))}
                       </select>

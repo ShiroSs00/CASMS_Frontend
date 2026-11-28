@@ -2,7 +2,7 @@
   display: grid;
   gap: var(--space-5, 24px);
   min-width: 0;
-  padding: var(--space-5, 24px);
+  padding: 0;
   color: var(--color-navy, #0b2a4a);
 }
 
@@ -971,3 +971,13 @@
 }
 
 .catalogWorkspace { display:grid; gap:var(--space-4); min-width:0; }
+
+.composerLayout { display:grid; grid-template-columns:minmax(0,1fr) minmax(15rem,.42fr); gap:var(--space-6); align-items:start; }
+.composerFields { display:grid; gap:var(--space-5); min-width:0; }
+.composerPreview { display:grid; gap:var(--space-3); position:sticky; top:var(--workspace-sticky-top); padding-left:var(--space-5); border-left:1px solid var(--border-default); min-width:0; }
+.composerPreview h3 { font-size:var(--text-xl); overflow-wrap:anywhere; }
+.composerPreview > p { white-space:pre-wrap; }
+.composerPreview dl { display:grid; gap:var(--space-2); margin:0; }
+.composerPreview dt { color:var(--text-secondary); font-size:var(--text-sm); }
+.composerPreview dd { margin:0 0 var(--space-3); overflow-wrap:anywhere; }
+@media(max-width:1100px) { .composerLayout { grid-template-columns:minmax(0,1fr); } .composerPreview { position:static; padding-left:0; padding-top:var(--space-4); border-left:0; border-top:1px solid var(--border-default); } }

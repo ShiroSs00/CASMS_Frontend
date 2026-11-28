@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { describeRouteDays, projectRoute } from '../model/route-order'
 import { SourcePicker } from './SourcePicker'
-import { Button, Field, Panel } from '@/shared/ui'
+import { Button, Field } from '@/shared/ui'
 import { domesticRegionLabel, kindLabels, shortTime, timeNumber, type Source, type Content, type Day, type Entry, type Stop, type Violation } from '../model/plan'
 import { violationTarget } from '../model/violation-target'
 import styles from '../Planning.module.css'
@@ -301,11 +301,11 @@ export function DayPane({
               {disembarkationStop && shoreTours(disembarkationStop)}
             </section>
           )}
-          {editable && <section className={styles.boundaryFields} aria-label="Thông tin trong ngày">
-          <h3>Nội dung trong ngày</h3>
+          {editable && <section className={styles.boundaryFields} aria-label="Cấu hình ngày">
+          <h3>Cấu hình ngày</h3>
           <div className={styles.grid}>
             {(!isLastDay || !day.dayType || fieldError('planning-day-type')) && (
-              <Field htmlFor="planning-day-type" label="Tàu ghé cảng hay đi trên biển?" error={fieldError('planning-day-type')}>
+              <Field htmlFor="planning-day-type" label="Loại ngày" error={fieldError('planning-day-type')}>
                 {isLastDay ? (
                   <input id="planning-day-type" readOnly aria-invalid={Boolean(fieldError('planning-day-type'))} value="Có cảng kết thúc" />
                 ) : (
@@ -317,14 +317,14 @@ export function DayPane({
                     onChange={e => onType(e.target.value as Day['dayType'])}
                   >
                     <option value="">Chọn loại ngày</option>
-                    <option value="SEA_DAY">Trên biển</option>
-                    <option value="PORT_DAY">Có ghé cảng</option>
+                    <option value="SEA_DAY">Ngày trên biển</option>
+                    <option value="PORT_DAY">Ghé cảng</option>
                   </select>
                 )}
               </Field>
             )}
 
-            <Field htmlFor="planning-day-title" label="Tên ngày (tùy chọn)" error={fieldError('planning-day-title')}>
+            <Field htmlFor="planning-day-title" label="Tiêu đề ngày (tùy chọn)" error={fieldError('planning-day-title')}>
               <input
                 id="planning-day-title"
                 aria-invalid={Boolean(fieldError('planning-day-title'))}
@@ -338,9 +338,9 @@ export function DayPane({
           </section>}
 
       {(canConfigurePort || visits.length > 0) && (
-          <Panel>
+          <section className={styles.boundaryFields} aria-label="Điểm ghé cảng trong ngày">
             <div className={styles.sectionTitle}>
-              <h3 style={{ margin: 0 }}>{day.dayType === 'SEA_DAY' ? 'Di chuyển trên biển' : 'Các điểm ghé cảng trong ngày'}</h3>
+              <h3 style={{ margin: 0 }}>{day.dayType === 'SEA_DAY' ? 'Di chuyển trên biển' : 'Điểm ghé cảng trong ngày'}</h3>
               {editable && canConfigurePort && (
                 <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => onStop()}>
                   {isFirstDay || isLastDay ? '+ Thêm cảng trung gian' : '+ Thêm cảng ghé'}
@@ -354,6 +354,13 @@ export function DayPane({
                 {visits.map(stop => {
                   const position = route.rows.find(row => row.key === stop.clientKey)?.position
                   const stopErrors = violations.filter(issue => issue.clientKey === stop.clientKey)
+                  const metaParts = [
+                    stop.timeZoneId === 'Asia/Ho_Chi_Minh' ? 'Giờ Việt Nam (UTC+7)' : (stop.timeZoneId ?? 'Múi giờ cảng cần đối chiếu'),
+                    stop.callType === 'OVERNIGHT' ? 'Qua đêm' : stop.callType === 'LATE_NIGHT' ? 'Ghé ban đêm' : 'Thông thường',
+                    stop.countryCode === 'VN' ? domesticRegionLabel(stop.domesticRegion) : null,
+                    stop.isEmbarkation || stop.isDisembarkation ? stopRoleLabel(stop.isEmbarkation, stop.isDisembarkation) : null,
+                    stop.arrivalDayNumber < day.dayNumber ? `Tiếp diễn từ Ngày ${stop.arrivalDayNumber}` : null,
+                  ].filter(Boolean)
                   return (
                     <article
                       id={`planning-${stop.clientKey}`}
@@ -361,45 +368,44 @@ export function DayPane({
                       className={styles.item}
                     >
                       <div className={styles.cardHead}>
-                        <div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
                           <h3>
                             {stop.stopOrder || position}. {stop.portName ?? 'Cảng'}
                           </h3>
-                          {(stop.isEmbarkation || stop.isDisembarkation) && (
-                            <p>
-                              <strong>{stopRoleLabel(stop.isEmbarkation, stop.isDisembarkation)}</strong>
-                            </p>
-                          )}
-                          <p>
-                            Dự kiến: Ngày {stop.arrivalDayNumber} {shortTime(stop.plannedArrivalTime)} → Ngày {stop.departureDayNumber} {shortTime(stop.plannedDepartureTime)}
-                          </p>
-                          <p className={styles.muted}>
-                            {stop.timeZoneId === 'Asia/Ho_Chi_Minh' ? 'Giờ Việt Nam (UTC+7)' : (stop.timeZoneId ?? 'Múi giờ cảng cần đối chiếu')} · {stop.callType === 'OVERNIGHT' ? 'Qua đêm' : stop.callType === 'LATE_NIGHT' ? 'Ghé cảng ban đêm' : 'Thông thường'}
-                            {stop.isEmbarkation ? ' · Hành khách lên tàu' : ''}
-                            {stop.isDisembarkation ? ' · Hành khách kết thúc chuyến' : ''}
-                          </p>
-                          {stop.countryCode === 'VN' && <p className={styles.muted}>{domesticRegionLabel(stop.domesticRegion)}</p>}
-                          {stop.allAboardTime && !stop.isDisembarkation && <p>Hạn hành khách trở lại tàu: Ngày {stop.allAboardDayNumber} {shortTime(stop.allAboardTime)}</p>}
+                          <div className={styles.portTimingStrip}>
+                            <span>
+                              <small>Cập cảng</small>
+                              <strong>Ngày {stop.arrivalDayNumber} · {shortTime(stop.plannedArrivalTime)}</strong>
+                            </span>
+                            {stop.allAboardTime && !stop.isDisembarkation && (
+                              <span>
+                                <small>Hạn lên tàu</small>
+                                <strong>Ngày {stop.allAboardDayNumber} · {shortTime(stop.allAboardTime)}</strong>
+                              </span>
+                            )}
+                            <span>
+                              <small>Rời cảng</small>
+                              <strong>Ngày {stop.departureDayNumber} · {shortTime(stop.plannedDepartureTime)}</strong>
+                            </span>
+                          </div>
+                          <p className={styles.muted}>{metaParts.join(' · ')}</p>
                           {Boolean(stop.visits?.length) && (
                             <p className={styles.muted}>
                               Điểm tham quan: {stop.visits!.map(visit => visit.destinationName?.trim() || 'Điểm đến đã lưu').join(', ')}
                             </p>
                           )}
-                          {stop.arrivalDayNumber < day.dayNumber && <p className={styles.muted}>Tiếp diễn cùng lần ghé từ Ngày {stop.arrivalDayNumber}.</p>}
                           {stopErrors.map((issue, idx) => (
                             <p key={`${stop.clientKey}:${issue.code}:${idx}`} className={styles.error} role="alert">{issue.message}</p>
                           ))}
                         </div>
                         <div className={styles.actions}>
-                          <Button tone="text" disabled={busy} onClick={() => onStop(stop)}>
+                          <Button tone="text" size="compact" disabled={busy} onClick={() => onStop(stop)}>
                             {editable ? 'Chỉnh sửa' : 'Xem chi tiết'}
                           </Button>
                           {editable && (
-                            <>
-                              <Button tone="text" disabled={busy} onClick={() => onRemoveStop(stop)}>
-                                Xóa lần ghé
-                              </Button>
-                            </>
+                            <Button tone="text" size="compact" disabled={busy} onClick={() => onRemoveStop(stop)}>
+                              Xóa lần ghé
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -409,7 +415,7 @@ export function DayPane({
                 })}
               </div>
             )}
-          </Panel>
+          </section>
       )}
       {day.dayType === 'SEA_DAY' && !visits.length && <p className={styles.muted}>Ngày này tàu di chuyển trên biển, không ghé cảng.</p>}
       {legacyDeparture && shoreTours(legacyDeparture)}

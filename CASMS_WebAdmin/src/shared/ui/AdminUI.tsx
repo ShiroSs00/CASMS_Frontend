@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { Children, Fragment, cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { PermissionLink } from './PermissionLink'
@@ -56,11 +57,7 @@ export function Panel({ title, subtitle, children, className = '', id }: { title
 export function Notice({ title, children, tone = 'neutral', role }:
   { title: string; children: ReactNode; tone?: 'info' | 'success' | 'warning' | 'error' | 'neutral'; role?: 'alert' | 'status' }) {
   return <div className={`${styles.notice} ${styles[`notice_${tone}`]}`} role={role ?? (tone === 'error' ? 'alert' : 'status')}>
-    <span className={styles.noticeIcon} aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      {tone === 'warning'
-        ? <><path d="M12 3.5 2.8 19a1.2 1.2 0 0 0 1 1.8h16.4a1.2 1.2 0 0 0 1-1.8L12 3.5Z" /><path d="M12 9.5v4.5m0 3.2h.01" /></>
-        : <><circle cx="12" cy="12" r="9" />{tone === 'success' ? <path d="m8 12 3 3 5-6" /> : tone === 'error' ? <path d="m9 9 6 6m0-6-6 6" /> : <path d="M12 11v5m0-8h.01" />}</>}
-    </svg></span>
+    <span className={styles.noticeIcon} aria-hidden="true"><Icon name={tone==='warning'?'triangleAlert':tone==='success'?'circleCheck':tone==='error'?'circleAlert':'info'} size={22}/></span>
     <div className={styles.noticeContent}><strong>{title}</strong><div>{children}</div></div>
   </div>
 }

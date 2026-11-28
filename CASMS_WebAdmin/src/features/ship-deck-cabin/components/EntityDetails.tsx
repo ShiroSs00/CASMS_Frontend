@@ -1,3 +1,4 @@
+import { domainStatus } from '@/shared/i18n/business-copy'
 import { PermissionLink as Link } from '@/shared/ui'
 import { TechnicalDetails } from '@/shared/ui'
 import { shipProfileFacts } from '@/shared/lib/ship-profile'
@@ -24,22 +25,22 @@ export function ShipInfo({ ship }: { ship: Ship }) {
   const capacity = useApiQuery(`ship-capacity:${ship.id}`, loadCapacity)
   const current = useApiQuery(`current-cruise:${ship.id}`, loadCruise)
   return <>
-    <Panel title="Thông tin tàu"><Definition rows={[
+    <Panel title="Hồ sơ tàu"><Definition rows={[
       ['Mã tàu', ship.code], ['Tên tàu', ship.name], ['Trạng thái', <StatusBadge status={ship.status} />],
-      ['Sức chứa cấu hình', `${ship.capacity} khách`], ['Tổng số boong cấu hình', ship.totalDecks], ['Ngày đưa vào hoạt động', formatDate(ship.commissionDate)],
+      ['Sức chứa', `${ship.capacity} khách`], ['Số boong', ship.totalDecks], ['Ngày hoạt động', formatDate(ship.commissionDate)],
       ...shipProfileFacts(ship),
-      ['Ngày tạo', formatDate(ship.createdAt)], ['Cập nhật gần nhất', formatDate(ship.updatedAt)],
+      ['Ngày tạo', formatDate(ship.createdAt)], ['Cập nhật', formatDate(ship.updatedAt)],
     ]} /></Panel>
-    <ServicePanel title="Tổng hợp sức chứa" query={capacity}>{(value) => value ? <>
+    <ServicePanel title="Sức chứa và cấu trúc" query={capacity}>{(value) => value ? <>
       <Definition rows={[
-        ['Sức chứa cấu hình', `${value.configuredTotalCapacity} khách`], ['Boong thực tế / cấu hình', `${value.actualDeckCount} / ${value.configuredTotalDecks}`],
-        ['Số cabin thực tế', value.actualCabinCount], ['Cabin sẵn sàng', value.availableCabinCount],
+        ['Boong thực tế / cấu hình', `${value.actualDeckCount} / ${value.configuredTotalDecks}`],
+        ['Số cabin', value.actualCabinCount], ['Cabin sẵn sàng', value.availableCabinCount],
       ]} />
-      <div className={styles.actions}><Link className={styles.link} to={`/admin/decks?ship=${ship.id}`}>Quản lý boong</Link><Link className={styles.link} to={`/admin/cabins?ship=${ship.id}`}>Quản lý cabin</Link></div>
-    </> : <Notice title="Chưa nhận được thông tin tổng hợp" tone="warning">Hệ thống chưa trả báo cáo sức chứa.</Notice>}</ServicePanel>
+      <div className={styles.actions}><Link className={styles.link} to={`/admin/decks?ship=${ship.id}`}>Boong</Link><Link className={styles.link} to={`/admin/cabins?ship=${ship.id}`}>Cabin</Link></div>
+    </> : <Notice title="Chưa có dữ liệu sức chứa" tone="warning">Hệ thống chưa trả báo cáo sức chứa.</Notice>}</ServicePanel>
     <ServicePanel title="Chuyến hiện tại" query={current}>{(value) => value ? <Definition rows={[
-      ['Mã chuyến', value.code], ['Hành trình', value.name], ['Trạng thái', value.status], ['Khoảng thời gian', `${formatDate(value.departure)} → ${formatDate(value.returnAt)}`],
-    ]} /> : <Empty title="Tàu chưa có chuyến đang vận hành" />}</ServicePanel>
+      ['Mã chuyến', value.code], ['Hành trình', value.name], ['Trạng thái', domainStatus('cruise', value.status)], ['Thời gian', `${formatDate(value.departure)} → ${formatDate(value.returnAt)}`],
+    ]} /> : <Empty title="Chưa có chuyến đang vận hành" />}</ServicePanel>
   </>
 }
 export function DeckInfo({ deck }: { deck: Deck }) {
@@ -65,8 +66,8 @@ export function DeckInfo({ deck }: { deck: Deck }) {
     <ServicePanel title="Sức chứa boong" query={capacity}>{(value) => value ? <Definition rows={[
       ['Tổng số cabin', value.totalCabins], ['Cabin sẵn sàng', value.availableCabins], ['Tổng sức chứa hành khách', `${value.totalPassengerCapacity} khách`],
     ]} /> : <Notice title="Chưa nhận được thông tin sức chứa" tone="warning">Hệ thống chưa trả báo cáo boong.</Notice>}</ServicePanel>
-    <ServicePanel title={`Cabin trên boong ${deck.number}`} query={cabins}>{(rows) => rows?.length ? <DataTable label="Cabin trên boong" headers={['SỐ CABIN', 'LOẠI', 'SỨC CHỨA', 'TRẠNG THÁI', 'THAO TÁC']}>
-      {rows.map((row) => <tr key={row.id}><td>{row.number}</td><td>{cabinTypes[row.type]}</td><td>{row.capacity} khách</td><td><StatusBadge status={row.status} /></td><td><Link className={styles.link} to={`/admin/cabins/${row.id}`}>Xem chi tiết</Link></td></tr>)}
+    <ServicePanel title={`Cabin trên boong ${deck.number}`} query={cabins}>{(rows) => rows?.length ? <DataTable label="Cabin trên boong" numericColumns={[2]} headers={['Số cabin', 'Loại phòng', 'Sức chứa', 'Trạng thái', 'Thao tác']}>
+      {rows.map((row) => <tr key={row.id}><td>{row.number}</td><td>{cabinTypes[row.type]}</td><td data-numeric>{row.capacity} khách</td><td><StatusBadge status={row.status} /></td><td><Link className={styles.link} to={`/admin/cabins/${row.id}`}>Chi tiết</Link></td></tr>)}
     </DataTable> : <Empty title="Boong chưa có cabin"><Link className={styles.link} to={`/admin/cabins/new?ship=${deck.shipId}&deck=${deck.id}`}>Thêm cabin</Link></Empty>}</ServicePanel>
   </>
 }
@@ -94,7 +95,7 @@ export function CabinInfo({ cabin }: { cabin: Cabin }) {
         <DataState loading={parentDeck.loading} error={parentDeck.error} retry={parentDeck.retry} /></>],
       ['Sức chứa', `${cabin.capacity} khách`], ['Hỗ trợ tiếp cận', cabin.accessible ? 'Có' : 'Không'],
     ]} /></Panel>
-    <ServicePanel title="Lịch sử gán cabin" query={history}>{(rows) => rows?.length ? <DataTable label="Lịch sử gán cabin" headers={['HÀNH KHÁCH ĐẶT CHỖ', 'BẮT ĐẦU', 'KẾT THÚC', 'NGƯỜI GÁN', 'LÝ DO']}>
+    <ServicePanel title="Lịch sử gán cabin" query={history}>{(rows) => rows?.length ? <DataTable label="Lịch sử gán cabin" headers={['Hành khách', 'Bắt đầu', 'Kết thúc', 'Người gán', 'Lý do']}>
       {rows.map((row) => <tr key={row.id}><td><TechnicalDetails label="Định danh hành khách" entries={[["Hành khách trong đặt chỗ", row.passengerId]]} /></td><td>{formatDate(row.from)}</td><td>{row.to ? formatDate(row.to) : 'Đang hiệu lực'}</td><td>{row.actorId ? <TechnicalDetails label="Định danh người gán" entries={[["Người gán", row.actorId]]} /> : 'Chưa cập nhật'}</td><td>{row.reason || '—'}</td></tr>)}
     </DataTable> : <Empty title="Chưa có lịch sử gán cabin" />}</ServicePanel>
   </>

@@ -1,2 +1,4 @@
 .layout { display:block; }
 .content { min-width:0; }
+
+.form { max-width:var(--content-width-form); }

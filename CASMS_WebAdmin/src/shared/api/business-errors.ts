@@ -1,5 +1,11 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  SERVICE_OUTSIDE_OPERATING_HOURS:'Lần phục vụ nằm ngoài giờ hoạt động của dịch vụ. Chọn khung giờ phù hợp.',
+  SERVICE_USAGE_TIME_REQUIRED:'Chọn lịch phục vụ để kiểm tra giờ hoạt động của dịch vụ.',
+  ACTIVITY_DURATION_TOO_SHORT:'Thời lượng hoạt động phải lớn hơn 60 phút.',
+  ACTIVITY_TIME_WINDOW_TOO_SHORT:'Lịch hoạt động không đủ thời gian trước hạn kết thúc. Kiểm tra giờ bắt đầu và kết thúc.',
+  SHORE_EXCURSION_FINAL_PORT_WINDOW_TOO_SHORT:'Cần ít nhất 2 giờ từ lúc tàu cập cảng cuối đến lúc bắt đầu trả khách để tổ chức tour trên bờ.',
+  EXCURSION_DISEMBARKATION_OVERLAP:'Tour trên bờ phải kết thúc trước hoặc đúng giờ bắt đầu trả khách.',
   INVOICE_VERSION_CHANGED:'Đã có phiên bản hóa đơn mới. Danh sách đang được tải lại; đối chiếu chứng từ trước khi phát hành tiếp.',
   PAYMENT_SCHEDULE_UNAVAILABLE:'Hình thức thanh toán đã chọn không còn phù hợp với hạn thanh toán trước khởi hành. Chọn hình thức khác và yêu cầu báo giá mới; thông tin hành khách vẫn được giữ.',
   UNSYNCHRONIZED_OFFLINE_TRANSACTIONS:'Còn giao dịch chi tiêu trên tàu chưa đồng bộ hoặc có xung đột. Cần đối soát các giao dịch này trước khi lập quyết toán.',

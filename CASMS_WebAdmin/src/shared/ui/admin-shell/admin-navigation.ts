@@ -1,7 +1,8 @@
+import type { IconName } from '../Icon'
 import { hasPermissions, hasWorkScope, actionInWorkScope, ROLE_WORK_MODULES, type PermissionRequirement } from '@/shared/auth'
 import {businessCopy} from '@/shared/i18n/business-copy'
 /** Access = union of role work scopes AND current /auth/me permissions. */
-export type AdminNavigationItem = { label: string; to?: string; permissions?: readonly string[]; permissionMode?: 'ANY' | 'ALL'; roles?: readonly string[] }
+export type AdminNavigationItem = { icon: IconName; label: string; to?: string; permissions?: readonly string[]; permissionMode?: 'ANY' | 'ALL'; roles?: readonly string[] }
 export type WorkspaceId = 'schedule' | 'operations' | 'services'
 export type AdminAccess = { status: string; permissions: readonly string[]; roles?: readonly string[] }
 export type AdminWorkspace = {
@@ -10,40 +11,42 @@ export type AdminWorkspace = {
   action: { label: string; to: string; permission: string };
 }
 const tools: readonly AdminNavigationItem[] = [
-  { label:'Hồ sơ chuyến khởi hành', to:'/admin/cruise-plan-reviews', permissionMode:'ALL', permissions:['CRUISE_READ','ITINERARY_APPROVE'] },
-  { label:'Khung chuyến và lịch trình', to:'/admin/trips', permissionMode:'ALL', permissions:['TRIP_READ'] },
-  { label:'Hành khách trên tàu', to:'/admin/passenger-tracking', permissionMode:'ALL', permissions:['SHIP_READ','BLE_TELEMETRY_READ'] },
-  { label:'Thiết lập thiết bị định vị', to:'/admin/ship-models', permissionMode:'ALL', permissions:['SHIP_READ','SHIP_MODEL_READ'] },
-  { label:'Tổng quan tàu', to:'/admin/fleet-dashboard', permissionMode:'ANY', permissions:['SHIP_READ'] },
-  { label:'Loại tàu', to:'/admin/ship-types', permissionMode:'ALL', permissions:[], roles:['ADMIN'] },
-  { label:'Tài khoản nhân sự', to:'/admin/system', permissionMode:'ANY', permissions:['USER_READ'] },
-  { label:'Phân công nhân sự', to:'/admin/staffing', permissionMode:'ANY', permissions:['CRUISE_STAFF_ASSIGN'] },
-  { label:'Duyệt phương án nhân sự', to:'/admin/staffing-reviews', permissionMode:'ANY', permissions:['CRUISE_PREPARATION_READ','CRUISE_VALIDATE'] },
-  { label:'Bố trí dịch vụ', to:'/admin/service-locations', permissionMode:'ALL', permissions:['CRUISE_PREPARATION_READ'] },
-  { label:'Xét duyệt tàu cho chuyến', to:'/admin/preparation-requests', permissionMode:'ANY', permissions:['CRUISE_PREPARATION_READ','TOUR_PACKAGE_MANAGE'] },
-  { label:'Đặt chỗ', to:'/admin/bookings', permissionMode:'ANY', permissions:['BOOKING_READ'] },
-  { label:'Điểm đến', to:'/admin/destinations', permissionMode:'ANY', permissions:['DESTINATION_READ'] },
-  { label:'Cảng ghé', to:'/admin/ports', permissionMode:'ANY', permissions:['PORT_READ'] },
-  { label:'Danh sách tàu', to:'/admin/ships', permissionMode:'ANY', permissions:['SHIP_READ'] },
-  { label:'Boong', to:'/admin/decks', permissionMode:'ANY', permissions:['DECK_READ','CABIN_READ'] },
-  { label:'Cabin', to:'/admin/cabins', permissionMode:'ANY', permissions:['CABIN_READ'] },
-  { label:'Chuyến khởi hành', to:'/admin/cruises', permissionMode:'ANY', permissions:['CRUISE_READ'] },
-  { label:'Nhật ký thay đổi lịch trình', to:'/admin/itinerary-history', permissionMode:'ANY', permissions:['ITINERARY_CHANGE_READ'] },
-  { label:'Quy định', to:'/admin/regulations', permissionMode:'ANY', permissions:['REGULATION_READ'] },
-  { label:'Sự cố vận hành', to:'/admin/issues', permissionMode:'ANY', permissions:['OPERATIONAL_ISSUE_READ'] },
-  { label:'Nhà cung cấp', to:'/admin/suppliers', permissionMode:'ANY', permissions:['SUPPLIER_READ'] },
-  { label:'Chuyến tham quan bờ', to:'/admin/shore-excursions', permissionMode:'ANY', permissions:['EXCURSION_READ'] },
-  { label:'Nhóm tour', to:'/admin/tour-groups', permissionMode:'ANY', permissions:['TOUR_GROUP_READ'] },
-  { label:'Đăng ký và điểm danh', to:'/admin/activity-registrations', permissionMode:'ANY', permissions:['ACTIVITY_ATTENDANCE','ACTIVITY_REGISTRATION'] },
-  { label:'Hoạt động trên tàu', to:'/admin/activities', permissionMode:'ANY', permissions:['ACTIVITY_READ'] },
-  { label:'Dịch vụ', to:'/admin/services', permissionMode:'ANY', permissions:['SERVICE_READ'] },
-  { label:'Mặt hàng bán lẻ', to:'/admin/products', permissionMode:'ANY', permissions:['PRODUCT_MANAGE'] },
-  { label:'Gói dịch vụ bổ sung', to:'/admin/service-packages', permissionMode:'ANY', permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE'] },
-  { label:'Mẫu gói du thuyền', to:'/admin/cruise-package-templates', permissionMode:'ALL', permissions:['TOUR_PACKAGE_MANAGE'] },
-  { label:'Yêu cầu dịch vụ', to:'/admin/service-requests', permissionMode:'ANY', permissions:['SERVICE_REQUEST_READ','SERVICE_REQUEST_CREATE'] },
-  { label:'Phân bổ gói dịch vụ', to:'/admin/package-assignments', permissionMode:'ANY', permissions:['TOUR_PACKAGE_ASSIGN','BOOKING_READ'] },
-  { label:'Check-in', to:'/admin/staff/checkin', permissionMode:'ANY', permissions:['CHECKIN_READ','CHECKIN_CREATE','CHECKIN_UPDATE'] },
-  { label:'Tài chính', to:'/admin/staff/finance', permissionMode:'ANY', permissions:['PAYMENT_READ','PAYMENT_REPORT'] },
+  { icon: 'clipboardCheck', label:'Hồ sơ chuyến', to:'/admin/cruise-plan-reviews', permissionMode:'ALL', permissions:['CRUISE_READ','ITINERARY_APPROVE'] },
+  { icon: 'route', label:'Khung chuyến', to:'/admin/trips', permissionMode:'ALL', permissions:['TRIP_READ'] },
+  { icon: 'radar', label:'Hành khách trên tàu', to:'/admin/passenger-tracking', permissionMode:'ALL', permissions:['SHIP_READ','BLE_TELEMETRY_READ'] },
+  { icon: 'radar', label:'Thiết bị định vị', to:'/admin/ship-models', permissionMode:'ALL', permissions:['SHIP_READ','SHIP_MODEL_READ'] },
+  { icon: 'ship', label:'Tổng quan tàu', to:'/admin/fleet-dashboard', permissionMode:'ANY', permissions:['SHIP_READ'] },
+  { icon: 'layers', label:'Loại tàu', to:'/admin/ship-types', permissionMode:'ALL', permissions:[], roles:['ADMIN'] },
+  { icon: 'users', label:'Nhân viên', to:'/admin/system', permissionMode:'ANY', permissions:['USER_READ'] },
+  { icon: 'calendarCheck', label:'Phân công nhân sự', to:'/admin/staffing', permissionMode:'ANY', permissions:['CRUISE_STAFF_ASSIGN'] },
+  { icon: 'userRoundCheck', label:'Duyệt nhân sự', to:'/admin/staffing-reviews', permissionMode:'ANY', permissions:['CRUISE_PREPARATION_READ','CRUISE_VALIDATE'] },
+  { icon: 'mapPin', label:'Bố trí dịch vụ', to:'/admin/service-locations', permissionMode:'ALL', permissions:['CRUISE_PREPARATION_READ'] },
+  { icon: 'clipboardList', label:'Xét duyệt tàu cho chuyến', to:'/admin/preparation-requests', permissionMode:'ANY', permissions:['CRUISE_PREPARATION_READ','TOUR_PACKAGE_MANAGE'] },
+  { icon: 'bookOpen', label:'Danh sách đặt chỗ', to:'/admin/bookings', permissionMode:'ANY', permissions:['BOOKING_READ'] },
+  { icon:'calendarDays', label:'Chuyến mở bán', to:'/admin/bookings/cruises', permissionMode:'ANY', permissions:['BOOKING_READ'] },
+  { icon:'search', label:'Tra cứu đặt chỗ', to:'/admin/bookings/lookup', permissionMode:'ANY', permissions:['BOOKING_READ'] },
+  { icon: 'mapPin', label:'Điểm đến', to:'/admin/destinations', permissionMode:'ANY', permissions:['DESTINATION_READ'] },
+  { icon: 'anchor', label:'Cảng ghé', to:'/admin/ports', permissionMode:'ANY', permissions:['PORT_READ'] },
+  { icon: 'ship', label:'Danh sách tàu', to:'/admin/ships', permissionMode:'ANY', permissions:['SHIP_READ'] },
+  { icon: 'layers', label:'Boong', to:'/admin/decks', permissionMode:'ANY', permissions:['DECK_READ','CABIN_READ'] },
+  { icon: 'bedDouble', label:'Cabin', to:'/admin/cabins', permissionMode:'ANY', permissions:['CABIN_READ'] },
+  { icon: 'calendarDays', label:'Chuyến khởi hành', to:'/admin/cruises', permissionMode:'ANY', permissions:['CRUISE_READ'] },
+  { icon: 'history', label:'Lịch sử thay đổi', to:'/admin/itinerary-history', permissionMode:'ANY', permissions:['ITINERARY_CHANGE_READ'] },
+  { icon: 'shieldCheck', label:'Quy định', to:'/admin/regulations', permissionMode:'ANY', permissions:['REGULATION_READ'] },
+  { icon: 'triangleAlert', label:'Sự cố vận hành', to:'/admin/issues', permissionMode:'ANY', permissions:['OPERATIONAL_ISSUE_READ'] },
+  { icon: 'building2', label:'Nhà cung cấp', to:'/admin/suppliers', permissionMode:'ANY', permissions:['SUPPLIER_READ'] },
+  { icon: 'bus', label:'Tour trên bờ', to:'/admin/shore-excursions', permissionMode:'ANY', permissions:['EXCURSION_READ'] },
+  { icon: 'contactRound', label:'Nhóm khách', to:'/admin/tour-groups', permissionMode:'ANY', permissions:['TOUR_GROUP_READ'] },
+  { icon: 'ticket', label:'Đăng ký và điểm danh', to:'/admin/activity-registrations', permissionMode:'ANY', permissions:['ACTIVITY_ATTENDANCE','ACTIVITY_REGISTRATION'] },
+  { icon: 'calendarRange', label:'Hoạt động trên tàu', to:'/admin/activities', permissionMode:'ANY', permissions:['ACTIVITY_READ'] },
+  { icon: 'conciergeBell', label:'Dịch vụ', to:'/admin/services', permissionMode:'ANY', permissions:['SERVICE_READ'] },
+  { icon: 'package', label:'Mặt hàng', to:'/admin/products', permissionMode:'ANY', permissions:['PRODUCT_MANAGE'] },
+  { icon: 'gift', label:'Gói dịch vụ bổ sung', to:'/admin/service-packages', permissionMode:'ANY', permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE'] },
+  { icon: 'gift', label:'Mẫu gói du thuyền', to:'/admin/cruise-package-templates', permissionMode:'ALL', permissions:['TOUR_PACKAGE_MANAGE'] },
+  { icon: 'clipboardList', label:'Yêu cầu dịch vụ', to:'/admin/service-requests', permissionMode:'ANY', permissions:['SERVICE_REQUEST_READ','SERVICE_REQUEST_CREATE'] },
+  { icon: 'ticket', label:'Phân bổ gói dịch vụ', to:'/admin/package-assignments', permissionMode:'ANY', permissions:['TOUR_PACKAGE_ASSIGN','BOOKING_READ'] },
+  { icon: 'scanLine', label:'Check-in', to:'/admin/staff/checkin', permissionMode:'ANY', permissions:['CHECKIN_READ','CHECKIN_CREATE','CHECKIN_UPDATE'] },
+  { icon: 'wallet', label:'Tài chính', to:'/admin/staff/finance', permissionMode:'ANY', permissions:['PAYMENT_READ','PAYMENT_REPORT'] },
 ]
 export const adminWorkspaces: readonly AdminWorkspace[] = [
   { id:'schedule', title:'Quản lý lịch trình', shortTitle:'Lịch trình',
@@ -192,8 +195,9 @@ export function roleNavigationItems(roles: readonly string[], access: AdminAcces
   const ordered = sections.flatMap(section => tools.filter(item => item.to === '/admin/' + section))
   if (currentRoles.includes('CRUISE_MANAGER')) {
     const index = ordered.findIndex(item => item.to === '/admin/trips')
-    ordered.splice(index < 0 ? ordered.length : index + 1, 0, { label: 'Quản lý phạm vi', to: '/admin/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] })
+    ordered.splice(index < 0 ? ordered.length : index + 1, 0, { icon: 'globe', label: 'Phạm vi khai thác', to:'/admin/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] })
   }
+  if (currentRoles.includes('BOOKING_AGENT')) ordered.push(...tools.filter(item => ['/admin/bookings/cruises','/admin/bookings/lookup'].includes(item.to ?? '')))
   return ordered.filter(item=>canOpenAdminItem(item,access)&&canRoleOpenAdminPath(currentRoles,item.to!,'',access))
     .map(item=>primaryRole==='SHIP_MANAGER'&&item.to==='/admin/fleet-dashboard'?{...item,label:'Tàu được phân công'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/decks'?{...item,label:'Boong và phòng'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/preparation-requests'?{...item,label:'Xác nhận tàu'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/service-locations'?{...item,label:'Bố trí dịch vụ'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/staffing-reviews'?{...item,label:'Khu vực và nhân sự'}:item)
     .filter(item=>primaryRole!=='SHIP_MANAGER'||!['/admin/fleet-dashboard','/admin/decks','/admin/cabins'].includes(item.to!))
@@ -215,7 +219,7 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
     const tasks = [
       ['/admin/service-requests', 'Công việc phục vụ'],
       ['/admin/activities', 'Hoạt động được phân công'],
-      ['/admin/shore-excursions', 'Tour bờ được phân công'],
+      ['/admin/shore-excursions', 'Tour trên bờ được giao'],
       ['/admin/tour-groups', 'Nhóm khách được giao'],
     ]
     return tasks.flatMap(([path, label]) => items.filter(item => item.to === path).map(item => ({ id: path, label, items: [{ ...item, label }], direct: true })))
@@ -229,14 +233,14 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
         id: 'hr-staffing',
         label: 'Phân công nhân sự',
         items: [
-          { ...staffingItem, label: 'Gắn Quản lý tàu', to: '/admin/staffing?tab=ship-manager' },
+          { ...staffingItem, label: 'Phân công quản lý tàu', to: '/admin/staffing?tab=ship-manager' },
           { ...staffingItem, label: 'Phân công nhân viên', to: '/admin/staffing?tab=assign' },
           { ...staffingItem, label: 'Theo dõi tiến độ', to: '/admin/staffing?tab=tracking' },
         ],
       })
     }
     for (const item of items.filter(i => i.to !== '/admin/staffing')) {
-      const label = item.to === '/admin/system' ? 'Hồ sơ & tài khoản nhân sự' : item.label
+      const label = item.to === '/admin/system' ? 'Nhân viên' : item.label
       result.push({
         id: item.to!.replace('/admin/', ''),
         label,
@@ -271,7 +275,7 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
       item.to==='/admin/cruises'
         ? {...item,label:'Gói và dịch vụ theo chuyến'}
         : item.to==='/admin/preparation-requests'
-          ? {...item,label:'Yêu cầu chuẩn bị chương trình'}
+          ? {...item,label:'Chuẩn bị chương trình'}
           : item)
     const groups=[
       {id:'preparation',label:'Chuẩn bị cho chuyến',sections:['preparation-requests','cruises','activities','shore-excursions']},
@@ -302,7 +306,7 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
       { id: 'operations', label: 'Điều hành chuyến', paths: ['cruises', 'issues', 'itinerary-history', 'passenger-tracking'] },
       { id: 'reference', label: 'Cảng, đối tác và quy định', paths: ['destinations', 'ports', 'suppliers', 'regulations'] },
     ],
-    BOOKING_AGENT: [{ id: 'bookings', label: 'Đặt chỗ và đón khách', paths: ['bookings', 'staff/checkin'] }],
+    BOOKING_AGENT: [{ id: 'bookings', label: 'Đặt chỗ và đón khách', paths: ['bookings', 'bookings/cruises', 'bookings/lookup', 'staff/checkin'] }],
     CHECKIN_STAFF: [{ id: 'arrival', label: 'Đón khách', paths: ['staff/checkin', 'bookings', 'passenger-tracking'] }],
     CUSTOMER_SERVICE: [{ id: 'guests', label: 'Phục vụ hành khách', paths: ['bookings', 'service-requests', 'issues'] }],
     FINANCE_OFFICER: [{ id: 'finance', label: 'Thu tiền và đối soát', paths: ['staff/finance', 'bookings'] }],

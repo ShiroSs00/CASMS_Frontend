@@ -536,193 +536,152 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
   const templateList = shipTemplates.data ?? []
 
   return (
-    <Panel>
-      <div className={styles.section}>
-        <header className={styles.workCardHeader}>
-          <div className={styles.workCardTitleGroup}>
-            <h3 className={styles.workCardTitle}>{task.cruiseName}</h3>
-            <p className={styles.workCardSub}>
-              <strong>{task.cruiseCode}</strong> · {labels[task.group]}
-              {task.assignee ? ` · Phụ trách: ${task.assignee}` : ''}
-            </p>
-          </div>
+    <div className={styles.section}>
+      <header className={styles.workCardHeader}>
+        <div className={styles.workCardTitleGroup}>
+          <h3 className={styles.workCardTitle}>{task.cruiseName}</h3>
+          <p className={styles.workCardSub}>
+            <strong>{task.cruiseCode}</strong> · {labels[task.group]}
+            {task.assignee ? ` · Phụ trách: ${task.assignee}` : ''}
+          </p>
+        </div>
+        <div className={styles.inlineActions}>
           <Badge tone={statusTones[task.status]} label={statuses[task.status]} />
-        </header>
-
-        <div className={styles.workMetaGrid}>
-          <div className={styles.workMetaItem}>
-            <span className={styles.workMetaLabel}>Tàu và sức chứa</span>
-            <span className={styles.workMetaValue}>{shipLabel}</span>
-          </div>
-          <div className={styles.workMetaItem}>
-            <span className={styles.workMetaLabel}>Thời gian chạy</span>
-            <span className={styles.workMetaValue}>{scheduleRange}</span>
-          </div>
-          <div className={styles.workMetaItem}>
-            <span className={styles.workMetaLabel}>Quy mô và ngân sách</span>
-            <span className={styles.workMetaValue}>{scaleBudget}</span>
-          </div>
-          <div className={styles.workMetaItem}>
-            <span className={styles.workMetaLabel}>Lịch trình mẫu</span>
-            <span className={styles.workMetaValue}>{sourcePlanLabel}</span>
-          </div>
+          {task.canRespond && task.group === 'ASM' && canOpenProgram && (
+            <ButtonLink to={cruisePath + programContext} tone="secondary" size="compact" autoWidth>
+              Mở chương trình chuyến
+            </ButtonLink>
+          )}
+          {task.canRespond && task.group === 'SHIP' && canOpenLocations && (
+            <ButtonLink to={`/admin/service-locations?cruiseId=${encodeURIComponent(task.cruiseId)}`} tone="secondary" size="compact" autoWidth>
+              Đề nghị bố trí dịch vụ
+            </ButtonLink>
+          )}
+          {task.canRespond && task.group === 'SHIP' && canOpenStaffingReview && (
+            <ButtonLink to="/admin/staffing-reviews" tone="secondary" size="compact" autoWidth>
+              Phương án tàu
+            </ButtonLink>
+          )}
         </div>
+      </header>
 
-        {task.status === 'RETURNED' && task.response && (
-          <Notice tone="warning" title="Yêu cầu bổ sung">
-            {task.response}
-          </Notice>
-        )}
-
-        <div className={styles.workBriefBox}>
-          <span className={styles.workBriefLabel}>Yêu cầu từ Quản lý lịch trình</span>
-          <p className={styles.workBriefText}>{task.request}</p>
+      <div className={styles.workMetaGrid}>
+        <div className={styles.workMetaItem}>
+          <span className={styles.workMetaLabel}>Tàu và sức chứa</span>
+          <span className={styles.workMetaValue}>{shipLabel}</span>
         </div>
+        <div className={styles.workMetaItem}>
+          <span className={styles.workMetaLabel}>Thời gian chạy</span>
+          <span className={styles.workMetaValue}>{scheduleRange}</span>
+        </div>
+        <div className={styles.workMetaItem}>
+          <span className={styles.workMetaLabel}>Quy mô và ngân sách</span>
+          <span className={styles.workMetaValue}>{scaleBudget}</span>
+        </div>
+        <div className={styles.workMetaItem}>
+          <span className={styles.workMetaLabel}>Lịch trình mẫu</span>
+          <span className={styles.workMetaValue}>{sourcePlanLabel}</span>
+        </div>
+      </div>
 
-        {task.status !== 'RETURNED' && task.response && (
-          <div className={workspaceStyles.deptResponseBox}>
-            <strong>Kết quả đã bàn giao</strong>
-            <p>{task.response}</p>
-          </div>
-        )}
+      {task.status === 'RETURNED' && task.response && (
+        <Notice tone="warning" title="Yêu cầu bổ sung">
+          {task.response}
+        </Notice>
+      )}
 
-        {task.group === 'ASM' && task.shipId && (
-          <details className={styles.templateCollapse}>
-            <summary>
-              {shipTemplates.loading
-                ? 'Đang tải mẫu gói tham khảo theo tàu…'
-                : shipTemplates.error
-                  ? 'Chưa tải được danh sách mẫu gói theo tàu'
-                  : templateList.length > 0
-                    ? `Mẫu gói tham khảo theo tàu (${templateList.length} mẫu đã phát hành)`
-                    : 'Chưa có mẫu gói phát hành cho tàu này'}
-            </summary>
-            {templateList.length > 0 && (
-              <ul className={styles.templateList}>
-                {templateList.map((tpl, index) => (
-                  <li key={`${tpl.name}:${index}`}>
-                    <strong>{tpl.name}</strong>
-                    <span className={styles.subtle}>{tpl.cabinTypes.map(cabinTypeLabel).join(', ')}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </details>
-        )}
+      <div className={styles.workBriefBox}>
+        <span className={styles.workBriefLabel}>Yêu cầu từ Quản lý lịch trình</span>
+        <p className={styles.workBriefText}>{task.request}</p>
+      </div>
 
-        {task.group === 'ASM' && (task.staffingStatus === 'PENDING_ASM' || task.staffingStatus === 'PENDING_SHIP_REVIEW') && (
-          task.shipAssigned === false ? (
-            <Notice tone="warning" title="Lưu ý về Quản lý tàu">
-              Chuyến chưa phân công Quản lý tàu. Bạn có thể chuẩn bị chương trình. Khi đã phân công, Quản lý tàu sẽ nhận kết quả trong mục Chuẩn bị phương án tàu.
-            </Notice>
-          ) : (
-            <p className={styles.statusNote}>
-              Sau khi bạn hoàn tất chương trình, Quản lý tàu sẽ nhận được thông tin trong mục Chuẩn bị phương án tàu.
-            </p>
-          )
-        )}
+      {task.status !== 'RETURNED' && task.response && (
+        <div className={workspaceStyles.deptResponseBox}>
+          <strong>Kết quả đã bàn giao</strong>
+          <p>{task.response}</p>
+        </div>
+      )}
 
-        {task.group === 'ASM' && task.status === 'COMPLETED' && task.staffingStatus === null && (
-          <Notice tone="info" title="Đã gửi kết quả chương trình cho Quản lý lịch trình">
-            Để bàn giao sang luồng phân công nhân sự, Quản lý lịch trình sẽ khởi tạo yêu cầu trong mục Chuẩn bị nhân sự.
-          </Notice>
-        )}
+      {task.group === 'ASM' && task.shipId && (
+        <details className={styles.templateCollapse}>
+          <summary>
+            {shipTemplates.loading
+              ? 'Đang tải mẫu gói tham khảo theo tàu…'
+              : shipTemplates.error
+                ? 'Chưa tải được danh sách mẫu gói theo tàu'
+                : templateList.length > 0
+                  ? `Mẫu gói tham khảo theo tàu (${templateList.length})`
+                  : 'Chưa có mẫu gói phát hành cho tàu này'}
+          </summary>
+          {templateList.length > 0 && (
+            <ul className={styles.templateList}>
+              {templateList.map((tpl, index) => (
+                <li key={`${tpl.name}:${index}`}>
+                  <strong>{tpl.name}</strong>
+                  <span className={styles.subtle}>{tpl.cabinTypes.map(cabinTypeLabel).join(', ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
 
-        {task.group === 'SHIP' && <PreparationEvidence cruiseId={task.cruiseId} sectionCode="TECHNICAL_NAUTICAL" refreshKey={task.revision} onChanged={onChanged} />}
+      {task.group === 'ASM' && (task.staffingStatus === 'PENDING_ASM' || task.staffingStatus === 'PENDING_SHIP_REVIEW') && task.shipAssigned === false && (
+        <Notice tone="warning" title="Chưa phân công Quản lý tàu">
+          Bạn vẫn có thể hoàn tất chương trình; kết quả sẽ tự động chuyển sang Quản lý tàu khi có người phụ trách.
+        </Notice>
+      )}
 
-        {task.canAccept && (
+      {task.group === 'SHIP' && <PreparationEvidence cruiseId={task.cruiseId} sectionCode="TECHNICAL_NAUTICAL" refreshKey={task.revision} onChanged={onChanged} />}
+
+      {task.canAccept && (
+        <div className={styles.inlineActions}>
+          <Button autoWidth busy={action.busy} onClick={() => respond('ACCEPT')}>
+            Tiếp nhận yêu cầu
+          </Button>
+        </div>
+      )}
+
+      {task.canRespond && (
+        <div className={styles.stepBox}>
+          <Field
+            htmlFor={field}
+            label={task.group === 'ASM' ? 'Tóm tắt kết quả bàn giao *' : 'Ghi chú xác nhận'}
+            hint={task.group === 'SHIP' ? 'Bắt buộc nhập lý do nếu chọn Yêu cầu bổ sung.' : undefined}
+          >
+            <textarea
+              id={field}
+              rows={3}
+              maxLength={2000}
+              placeholder={
+                task.group === 'ASM'
+                  ? 'VD: Đã hoàn tất lịch hoạt động trên tàu, tour bờ và đề nghị bố trí dịch vụ.'
+                  : 'VD: Tàu, cabin và các boong dịch vụ đáp ứng điều kiện khai thác.'
+              }
+              value={response}
+              disabled={action.busy}
+              onChange={event => setResponse(event.target.value)}
+            />
+          </Field>
           <div className={styles.inlineActions}>
-            <Button autoWidth busy={action.busy} onClick={() => respond('ACCEPT')}>
-              Tiếp nhận yêu cầu
+            <Button autoWidth busy={action.busy} disabled={task.group === 'ASM' && !response.trim()} onClick={() => respond('COMPLETE')}>
+              {task.group === 'ASM'
+                ? task.staffingStatus === 'PENDING_ASM' ? 'Hoàn tất chương trình' : 'Gửi kết quả bàn giao'
+                : 'Xác nhận đáp ứng'}
+            </Button>
+            <Button tone="secondary" autoWidth disabled={action.busy || !response.trim()} onClick={() => respond('RETURN')}>
+              Yêu cầu bổ sung
             </Button>
           </div>
-        )}
+        </div>
+      )}
 
-        {task.canRespond && (
-          <div className={styles.stepGrid}>
-            {task.group === 'ASM' && canOpenProgram && (
-              <div className={styles.stepBox}>
-                <div className={styles.stepHeader}>
-                  <h4 className={styles.stepTitle}>Thiết lập chương trình và dịch vụ</h4>
-                </div>
-                <div className={styles.inlineActions}>
-                  <ButtonLink to={cruisePath + programContext} tone="secondary" autoWidth>
-                    Mở chương trình chuyến
-                  </ButtonLink>
-                </div>
-              </div>
-            )}
-
-            {task.group === 'SHIP' && (canOpenLocations || canOpenStaffingReview) && (
-              <div className={styles.stepBox}>
-                <div className={styles.stepHeader}>
-                  <h4 className={styles.stepTitle}>Kiểm tra các đề nghị liên quan trên tàu</h4>
-                </div>
-                <div className={styles.inlineActions}>
-                  {canOpenLocations && (
-                    <ButtonLink to={`/admin/service-locations?cruiseId=${encodeURIComponent(task.cruiseId)}`} tone="secondary" size="compact" autoWidth>
-                      Xem đề nghị bố trí dịch vụ
-                    </ButtonLink>
-                  )}
-                  {canOpenStaffingReview && (
-                    <ButtonLink to="/admin/staffing-reviews" tone="secondary" size="compact" autoWidth>
-                      Chuẩn bị phương án tàu
-                    </ButtonLink>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className={styles.stepBox}>
-              <div className={styles.stepHeader}>
-                <h4 className={styles.stepTitle}>
-                  {task.group === 'ASM' ? 'Gửi kết quả bàn giao hoặc yêu cầu bổ sung' : 'Gửi quyết định xác nhận tàu'}
-                </h4>
-              </div>
-              <Field
-                htmlFor={field}
-                label={task.group === 'ASM' ? 'Tóm tắt kết quả đã chuẩn bị (hoặc nội dung cần bổ sung) *' : 'Ghi chú xác nhận (hoặc lý do trả lại)'}
-                hint={
-                  task.group === 'ASM'
-                    ? 'Nhập ngắn gọn các hạng mục đã hoàn tất để bật nút gửi phản hồi.'
-                    : 'Có thể xác nhận ngay; bắt buộc nhập lý do nếu chọn Yêu cầu bổ sung.'
-                }
-              >
-                <textarea
-                  id={field}
-                  rows={3}
-                  maxLength={2000}
-                  placeholder={
-                    task.group === 'ASM'
-                      ? 'VD: Đã hoàn tất lịch hoạt động trên tàu, tour bờ và gửi đề nghị bố trí dịch vụ trên boong.'
-                      : 'VD: Tàu, cabin và các boong dịch vụ đáp ứng đủ điều kiện khai thác.'
-                  }
-                  value={response}
-                  disabled={action.busy}
-                  onChange={event => setResponse(event.target.value)}
-                />
-              </Field>
-              <div className={styles.inlineActions}>
-                <Button autoWidth busy={action.busy} disabled={task.group === 'ASM' && !response.trim()} onClick={() => respond('COMPLETE')}>
-                  {task.group === 'ASM'
-                    ? task.staffingStatus === 'PENDING_ASM' ? 'Hoàn tất chương trình' : 'Gửi kết quả cho Quản lý lịch trình'
-                    : 'Xác nhận đáp ứng'}
-                </Button>
-                <Button tone="secondary" autoWidth disabled={action.busy || !response.trim()} onClick={() => respond('RETURN')}>
-                  Yêu cầu bổ sung
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {action.error && (
-          <Notice title="Chưa thể gửi phản hồi" tone="error">
-            <p>{action.error.message}</p>
-            {issues.length > 0 && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
-          </Notice>
-        )}
-      </div>
-    </Panel>
+      {action.error && (
+        <Notice title="Chưa thể gửi phản hồi" tone="error">
+          <p>{action.error.message}</p>
+          {issues.length > 0 && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
+        </Notice>
+      )}
+    </div>
   )
 }

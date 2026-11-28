@@ -1,3 +1,4 @@
+import { Icon } from '@/shared/ui'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiRequest, getApiAccessToken, getApiBaseUrl } from '@/shared/api'
@@ -211,7 +212,7 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
     <button className={styles.trigger} type="button" aria-haspopup="dialog" aria-expanded={open}
       aria-label={unreadCount===null?'Thông báo':`Thông báo, ${unreadCount} chưa đọc`}
       onClick={()=>{setOpen(true);void loadList()}}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5"/><path d="M9.5 17a2.5 2.5 0 0 0 5 0"/></svg>
+      <Icon name="bell" />
       {unreadCount!==null&&unreadCount>0&&<span className={styles.count} aria-hidden="true">{unreadCount>99?'99+':unreadCount}</span>}
     </button>
     {open&&<Modal title="Thông báo" variant="drawer" quiet protectChanges={false} busy={busy} onClose={()=>setOpen(false)}>
@@ -231,7 +232,7 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
           const target=candidate&&canRoleOpenAdminPath(access.roles,new URL(candidate,'https://ocevie.invalid').pathname,new URL(candidate,'https://ocevie.invalid').search,access)?candidate:null
           return <li key={item.notificationId} data-unread={unread}>
             <div className={styles.title}><h3>{cleanNotificationText(item.title)}</h3>{unread&&<span>Chưa đọc</span>}</div>
-            <p>{cleanNotificationText(item.content)}</p>
+            {cleanNotificationText(item.content).trim()!==cleanNotificationText(item.title).trim()&&<p>{cleanNotificationText(item.content)}</p>}
             <div className={styles.actions}><time dateTime={item.createdAt}>{formatNotifTime(item.createdAt)}</time>
               {target?<Button tone="text" size="compact" autoWidth disabled={busy} onClick={()=>void (async()=>{
                 if(unread&&!await markRead(item.notificationId))return

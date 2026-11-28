@@ -32,7 +32,7 @@ export function BookingContractAcceptance({ booking, onChanged, onRefresh }: { b
   if (!allowed) return null
   return <div className={styles.contractAction}>
     <p>Đối chiếu chữ ký và mã đặt chỗ trên hợp đồng trước khi ghi nhận bản ký.</p>
-    <form noValidate onSubmit={requestReview}><Field htmlFor="booking-contract-document" label="Mã hồ sơ bản ký *" hint="Chỉ lưu mã tham chiếu hồ sơ. Tối đa 255 ký tự." error={fieldError}><input required maxLength={255} value={reference} disabled={busy || unknown} onChange={event => { setReference(event.target.value); setFieldError('') }} /></Field>
+    <form noValidate onSubmit={requestReview}><Field htmlFor="booking-contract-document" label="Mã hồ sơ bản ký *" hint="Chỉ lưu mã tham chiếu hồ sơ. Tối đa 255 ký tự." error={fieldError}><input id="booking-contract-document" required maxLength={255} value={reference} disabled={busy || unknown} onChange={event => { setReference(event.target.value); setFieldError('') }} /></Field>
       <Button type="submit" autoWidth tone="secondary" disabled={busy || unknown}>Kiểm tra và ghi nhận bản ký</Button>
     </form>
     {unknown && <Notice title="Cần kiểm tra kết quả" tone="warning">Đối chiếu trạng thái hợp đồng trước khi gửi yêu cầu khác. <Button tone="text" onClick={onRefresh}>Tải lại hồ sơ</Button></Notice>}

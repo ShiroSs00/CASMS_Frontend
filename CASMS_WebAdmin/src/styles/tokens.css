@@ -41,6 +41,8 @@
   --radius-sm: 0.5rem;
   --radius-lg: 0.75rem;
   --content-width: 78rem;
+  --content-width-form: 64rem;
+  --content-width-reading: 48rem;
   --shadow-lg: 0 2rem 5rem rgb(0 0 0 / 24%);
   --surface-canvas: #F7F8FA;
   --surface-tinted: #EDF5F5;

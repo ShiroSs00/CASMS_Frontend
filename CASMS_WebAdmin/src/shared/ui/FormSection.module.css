@@ -4,6 +4,11 @@
 .section h3 { margin:0; font:600 var(--text-lg)/var(--leading-body) var(--font-family-heading); color:var(--text-primary); }
 .section p { margin:0; font-size:var(--text-sm); line-height:var(--leading-body); color:var(--text-secondary); }
 .fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-4) var(--space-5); align-items:start; }
+.cols1 { grid-template-columns:minmax(0,1fr); }
+.cols3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .fields > * { min-width:0; }
-.fields > div:has(> textarea) { grid-column:1/-1; }
-@media(max-width:700px) { .fields { grid-template-columns:minmax(0,1fr); } }
+.fields > div:has(> textarea), .fields > [data-span='full'] { grid-column:1/-1; }
+.fields > [data-size='compact'] :is(input,select) { max-width:14rem; }
+.fields > [data-size='medium'] :is(input,select) { max-width:22rem; }
+@media(max-width:900px) { .cols3 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:700px) { .fields, .cols3 { grid-template-columns:minmax(0,1fr); } .fields > [data-size] :is(input,select) { max-width:100%; } }

@@ -96,41 +96,38 @@ export function GroupForm({ initial, initialExcursionId = '', busy, onSave }: { 
     {contextError && <Notice title="Kiểm tra chuyến tham quan" tone="error">{contextError}</Notice>}
     <form className={styles.form} onSubmit={submit} noValidate><fieldset disabled={busy}>
       <div className={styles.fullRow}><FormErrorSummary errors={errors} /></div>
-      <div className={styles.fullRow}><Field htmlFor="group-shoreExcursionId" label="Chuyến tham quan *" error={errors.shoreExcursionId}>
+      <div className={styles.fullRow}><Field htmlFor="group-shoreExcursionId" label="Tour trên bờ *" error={errors.shoreExcursionId}>
         <select id="group-shoreExcursionId" name="shoreExcursionId" required value={excursionId} disabled={excursions.loading || Boolean(excursions.error)} onChange={event => { setExcursionId(event.target.value); resetInherited(true) }}>
-          <option value="">Chọn chuyến tham quan</option>
+          <option value="">Chọn tour trên bờ</option>
           {excursions.data?.map(item => <option key={item.shoreExcursionId} value={item.shoreExcursionId} disabled={!canUseGroupExcursion(item)}>{item.excursionName}{item.excursionCode ? ` · ${item.excursionCode}` : ''}{item.startTime ? ` · ${displayTime(item.startTime)}` : ''}{!canUseGroupExcursion(item) ? ' · Không khả dụng' : ''}</option>)}
         </select>
       </Field></div>
       {selected && <>
-        <section className={styles.excursionContext} aria-label="Thông tin từ chuyến tham quan">
-          <strong>Thông tin từ chuyến tham quan</strong>
+        <section className={styles.excursionContext} aria-label="Thông tin kế thừa từ tour trên bờ">
+          <strong>Thông tin từ tour trên bờ</strong>
           <dl className={styles.contextFacts}>
-            <div><dt>Chuyến tham quan</dt><dd>{selected.excursionName}</dd></div>
+            <div><dt>Tour trên bờ</dt><dd>{selected.excursionName}</dd></div>
             <div><dt>Sức chứa tối đa</dt><dd>{selected.maximumCapacity == null ? 'Chưa có — bổ sung bên dưới' : `${selected.maximumCapacity} khách`}</dd></div>
             <div><dt>Điểm tập trung</dt><dd>{selected.meetingPoint || 'Chưa có — bổ sung bên dưới'}</dd></div>
             <div><dt>Tập trung / khởi hành</dt><dd>{selected.startTime ? displayTime(selected.startTime) : 'Chưa có — bổ sung bên dưới'}</dd></div>
             <div><dt>Trở về dự kiến</dt><dd>{selected.plannedReturnTime ? displayTime(selected.plannedReturnTime) : 'Chưa có — bổ sung bên dưới'}</dd></div>
           </dl>
-          <p className={styles.hint}>{initial || customCount > 0 ? 'Nhóm đang có thông tin riêng. Mở phần điều chỉnh để xem hoặc thay đổi.' : 'Nhóm sẽ dùng các thông tin trên. Giờ tập trung mặc định bằng giờ bắt đầu chuyến tham quan.'} <Link className={styles.link} to={`/admin/shore-excursions/${selected.shoreExcursionId}`}>Xem chuyến tham quan</Link></p>
+          <p className={styles.hint}>{initial || customCount > 0 ? 'Nhóm đang có điều chỉnh riêng.' : 'Nhóm mặc định dùng thông tin của tour.'} <Link className={styles.link} to={`/admin/shore-excursions/${selected.shoreExcursionId}`}>Xem tour trên bờ</Link></p>
         </section>
         {missingFields.length > 0 && <section className={styles.formSection} aria-labelledby="group-missing-title">
           <h3 id="group-missing-title">Bổ sung thông tin còn thiếu</h3>
-          <p className={styles.hint}>Chuyến tham quan chưa có các thông tin này. Nhập một lần cho nhóm để hoàn thiện lịch trình.</p>
           <div className={styles.fieldGrid}>{missingFields.map(renderField)}</div>
         </section>}
         {adjustableFields.length > 0 && <details className={styles.customization} open={initial ? true : undefined}>
-          <summary>Điều chỉnh riêng cho nhóm{customCount > 0 && <span className={styles.customCount}>Đã điều chỉnh {customCount} thông tin</span>}</summary>
+          <summary>Điều chỉnh riêng cho nhóm{customCount > 0 && <span className={styles.customCount}>Đã điều chỉnh {customCount} mục</span>}</summary>
           <div className={styles.customizationBody}>
-            <p className={styles.hint}>Có thể giảm sức chứa để chia nhóm hoặc đổi điểm tập trung, lịch trình trong phạm vi chuyến tham quan.</p>
             <div className={styles.fieldGrid}>{adjustableFields.map(renderField)}</div>
-            <div className={styles.resetActions}><Button tone="secondary" onClick={() => resetInherited()}>Lấy lại thông tin chuyến tham quan</Button></div>
+            <div className={styles.resetActions}><Button tone="secondary" size="compact" autoWidth onClick={() => resetInherited()}>Khôi phục theo tour</Button></div>
           </div>
         </details>}
-        <div className={styles.fullRow}><Field htmlFor="group-notes" label="Ghi chú riêng cho nhóm (không bắt buộc)" error={errors.notes}><textarea id="group-notes" name="notes" maxLength={500} value={values.notes} aria-invalid={!!errors.notes} onChange={event => change('notes', event.target.value)} /></Field></div>
-        <p className={`${styles.hint} ${styles.fullRow}`}>Hướng dẫn viên và hành khách được phân công trong trang chi tiết sau khi tạo nhóm.</p>
+        <div className={styles.fullRow}><Field htmlFor="group-notes" label="Ghi chú riêng cho nhóm" error={errors.notes}><textarea id="group-notes" name="notes" maxLength={500} value={values.notes} aria-invalid={!!errors.notes} onChange={event => change('notes', event.target.value)} /></Field></div>
       </>}
-      <div className={styles.actions}><Link className={styles.link} to={initial ? `/admin/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/admin/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/admin/tour-groups'}>Quay lại</Link>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm tour'}</Button>}</div>
+      <div className={styles.actions}><ButtonLink tone="secondary" to={initial ? `/admin/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/admin/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/admin/tour-groups'}>Hủy</ButtonLink>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm'}</Button>}</div>
     </fieldset></form>
   </>
 }

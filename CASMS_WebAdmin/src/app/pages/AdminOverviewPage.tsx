@@ -8,7 +8,7 @@ export function AdminOverviewPage() {
   const home = staffRoleHome(access.roles, access)
   return home ? <Navigate to={home} replace /> : <AdminShell>
     <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
-      <PageHeader title="Tổng quan không gian làm việc" description="Các chức năng hiển thị theo vai trò được phân công cho tài khoản." />
+      <PageHeader title="Tổng quan" />
       <Notice title="Tài khoản chưa được cấp quyền truy cập chức năng" tone="warning">
         <p>Liên hệ quản trị hệ thống để được cấp quyền phù hợp với công việc, sau đó thử tải lại quyền.</p>
         <div style={{ marginTop: 'var(--space-3)' }}>

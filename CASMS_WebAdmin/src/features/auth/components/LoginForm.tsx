@@ -1,3 +1,4 @@
+import { Icon } from '@/shared/ui'
 import { useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '@/shared/api'
 import { Button, Field } from '@/shared/ui'
@@ -44,11 +45,7 @@ export function LoginForm({ expired, login, onSuccess }: {
         <div className={styles.passwordControl}>
           <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} disabled={busy} required aria-invalid={attempted && !password} aria-describedby={attempted && !password ? 'auth-password-hint' : undefined} onChange={(event) => setPassword(event.target.value)} />
           <button type="button" className={styles.passwordToggle} aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} aria-pressed={showPassword} aria-controls="auth-password" title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} disabled={busy} onClick={() => setShowPassword((visible) => !visible)}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-              <circle cx="12" cy="12" r="3" />
-              {showPassword && <path d="m3 3 18 18" />}
-            </svg>
+            <Icon name={showPassword?'eyeOff':'eye'} size={20}/>
           </button>
         </div>
       </Field>

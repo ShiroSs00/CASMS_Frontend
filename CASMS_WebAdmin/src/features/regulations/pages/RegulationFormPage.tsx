@@ -1,4 +1,4 @@
-import { EditorLayout } from '@/shared/ui'
+import { EditorLayout, useUnsavedFormGuard } from '@/shared/ui'
 import { FormErrorSummary, FormSection } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -106,6 +106,7 @@ export function RegulationFormPage() {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const submitLock = useRef(false)
+  const guard=useUnsavedFormGuard(!loading&&JSON.stringify(draft)!==JSON.stringify(source?toDraft(source):initialDraft),submitting)
 
   useEffect(() => {
     if (!regulationId) return
@@ -144,7 +145,7 @@ export function RegulationFormPage() {
     const nextErrors = validate(draft)
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length) {
-      document.querySelector<HTMLElement>('[data-form-error="true"]')?.focus()
+      document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       return
     }
     submitLock.current = true
@@ -158,7 +159,7 @@ export function RegulationFormPage() {
       } else {
         saved = await regulationsApi.create(draft)
       }
-      navigate(`/admin/regulations/${saved.id}`)
+      guard.allowLeave(); navigate(`/admin/regulations/${saved.id}`)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'DUPLICATE_CODE') {
         setErrors((current) => ({ ...current, code: 'Mã quy định đã tồn tại.' }))
@@ -241,11 +242,11 @@ export function RegulationFormPage() {
       />
       {submitError ? <Notice title="Không lưu được dữ liệu" tone="error" role="alert">{submitError}</Notice> : null}
 
-      <EditorLayout ><form noValidate onSubmit={(event) => void submit(event)}>
-        <Panel title="Thông tin quy định">
+      <EditorLayout><form noValidate onSubmit={(event) => void submit(event)}>
+        <Panel>
           <FormErrorSummary errors={errors} />
           <div className={styles.formGrid}><FormSection title="Nội dung và phạm vi">
-            <Field error={errors.name} htmlFor="name" label="Tên quy định *">
+            <div data-span="full"><Field error={errors.name} htmlFor="name" label="Tên quy định *">
               <input
                 aria-invalid={Boolean(errors.name)}
                 data-form-error={Boolean(errors.name)}
@@ -254,7 +255,7 @@ export function RegulationFormPage() {
                 onChange={(event) => setValue('name', event.target.value)}
                 value={draft.name}
               />
-            </Field>
+            </Field></div>
             <Field htmlFor="type" label="Loại quy định">
               <select
                 id="type"
@@ -279,6 +280,13 @@ export function RegulationFormPage() {
                 <option value="SHIP">Theo tàu</option>
                 <option value="CRUISE">Theo chuyến khởi hành</option>
               </select>
+            </Field>
+            <Field htmlFor="description" label="Mô tả">
+              <textarea
+                id="description"
+                onChange={(event) => setValue('description', event.target.value)}
+                value={draft.description}
+              />
             </Field>
             </FormSection><FormSection title="Giá trị và đơn vị"><Field error={errors.value} htmlFor="value" label="Giá trị *">
               <input aria-invalid={Boolean(errors.value)} data-form-error={Boolean(errors.value)} id="value" onChange={event=>setValue('value',event.target.value)} maxLength={100} value={draft.value}/>
@@ -324,20 +332,9 @@ export function RegulationFormPage() {
                 value={draft.effectiveTo ?? ''}
               />
             </Field>
-            </FormSection><div className={styles.fullWidth}>
-              <Field htmlFor="description" label="Mô tả">
-                <textarea
-                  id="description"
-                  onChange={(event) => setValue('description', event.target.value)}
-                  value={draft.description}
-                />
-              </Field>
-            </div>
+            </FormSection>
           </div>
           <div className={styles.formActions}>
-            {access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') && <Button disabled={submitting || !access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') || (isEdit && !source)} type="submit">
-              {submitting ? 'Đang lưu…' : 'Lưu quy định'}
-            </Button>}
             <Button
               disabled={submitting}
               onClick={() => navigate(source ? `/admin/regulations/${source.id}` : '/admin/regulations')}
@@ -345,9 +342,13 @@ export function RegulationFormPage() {
             >
               Hủy
             </Button>
+            {access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') && <Button disabled={submitting || !access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') || (isEdit && !source)} type="submit">
+              {submitting ? 'Đang lưu…' : isEdit ? 'Lưu thay đổi' : 'Tạo quy định'}
+            </Button>}
           </div>
         </Panel>
       </form></EditorLayout>
+      {guard.prompt}
     </AdminFrame>
   )
 }
