@@ -10,6 +10,7 @@ import {
 } from './staffing-api'
 import styles from './Staffing.module.css'
 import { placementGuidance, placementKey, requiresReviewReload, resetImpactCopy, servicePlacementChoices, shipReviewReady } from './ship-review'
+import { resolveStaffingNeedsView } from './staffing-filter'
 
 const actions = {
   PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ bổ sung chương trình' },
@@ -547,17 +548,12 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     ...needs.flatMap(item => item.assignedUserIds),
   ])
 
-  const visibleServiceNeeds = onlyShortfall
-    ? serviceNeeds.filter(item => item.assignedUserIds.length < item.requiredCount)
-    : serviceNeeds
-  const visibleAreaNeeds = onlyShortfall
-    ? needs.filter(need => need.assignedUserIds.length < need.requiredCount)
-    : needs
-  const shortfallRowCount = serviceNeeds.filter(item => item.assignedUserIds.length < item.requiredCount).length
-    + needs.filter(need => need.assignedUserIds.length < need.requiredCount).length
+  const needsView = resolveStaffingNeedsView(serviceNeeds, needs, onlyShortfall)
+  const visibleServiceNeeds = needsView.visibleServiceNeeds
+  const visibleAreaNeeds = needsView.visibleAreaNeeds
 
   const staffingAssignmentPanel = !ship && (
-    <Panel title={hr ? 'Phân công nhân sự theo dịch vụ và khu vực' : 'Định biên dịch vụ và nhân sự đã phân công'}>
+    <Panel title={hr ? 'Phân công nhân sự phục vụ' : 'Nhân sự phục vụ'}>
       <div className={styles.section}>
         {options.error && (
           <Notice title="Chưa tải được nhân viên" tone="error">
@@ -566,19 +562,28 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         )}
         {!serviceNeeds.length && !needs.length && <p className={styles.statusNote}>Chuyến này chưa có nhu cầu nhân sự tại dịch vụ hoặc khu vực.</p>}
 
-        {(serviceNeeds.length > 0 || needs.length > 0) && shortfallRowCount > 0 && (
+        {needsView.showFilterToolbar && (
           <div className={styles.inboxToolbar}>
-            <div className={styles.inboxTabs} role="group" aria-label="Lọc theo tình trạng định biên">
+            <div className={styles.inboxTabs} role="group" aria-label="Lọc theo tình trạng nhân sự">
               <Button size="compact" autoWidth tone={!onlyShortfall ? 'primary' : 'secondary'} onClick={() => setOnlyShortfall(false)}>
-                Tất cả ({serviceNeeds.length + needs.length})
+                Tất cả ({needsView.totalRows})
               </Button>
               <Button size="compact" autoWidth tone={onlyShortfall ? 'primary' : 'secondary'} onClick={() => setOnlyShortfall(true)}>
-                Còn thiếu ({shortfallRowCount})
+                Còn thiếu ({needsView.shortfallRowCount})
               </Button>
             </div>
             <span className={styles.subtle}>
               Đã phân công <strong>{totalAssigned}/{totalRequired}</strong> nhân sự
             </span>
+          </div>
+        )}
+
+        {needsView.allCoveredWhileFiltered && (
+          <div className={styles.statusNote} role="status">
+            <span>Tất cả vị trí dịch vụ và khu vực đã đủ nhân sự.</span>{' '}
+            <Button tone="text" size="compact" autoWidth onClick={() => setOnlyShortfall(false)}>
+              Xem tất cả ({needsView.totalRows})
+            </Button>
           </div>
         )}
 
@@ -597,10 +602,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   <div className={styles.rowMain}>
                     <div className={styles.rowMeta}>
                       <strong>{item.serviceName}</strong>
-                      <Badge
-                        label={`${item.areaName}${item.terminalName ? ` · ${item.terminalName}` : ''}`}
-                        tone="info"
-                      />
+                      <span className={styles.subtle}>
+                        {item.areaName}{item.terminalName ? ` · ${item.terminalName}` : ''}
+                      </span>
                     </div>
                     <div className={styles.rowMeta}>
                       <span className={styles.subtle}>{assigned.length}/{item.requiredCount} nhân sự</span>
@@ -776,8 +780,8 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             </div>
             <ul className={styles.rows}>
               {state.activities.map(activity => {
-                const required = activity.requiredStaffCount ?? 1
-                const covered = activity.staffIds.length >= required
+                const required = activity.requiredStaffCount
+                const covered = required != null && activity.staffIds.length >= required
                 return (
                   <li key={activity.activityId} className={styles.row}>
                     <div className={styles.rowMain}>
@@ -786,10 +790,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                         {formatActivityKind(activity.kind)} · {activity.staffIds.length > 0 ? `Phụ trách: ${activity.staffIds.map(name).join(', ')}` : 'Chưa phân ca'}
                       </small>
                     </div>
-                    <Badge
-                      label={`${activity.staffIds.length}/${required} nhân sự`}
-                      tone={covered ? 'success' : 'warning'}
-                    />
+                    {required != null ? (
+                      <Badge
+                        label={`${activity.staffIds.length}/${required} nhân sự`}
+                        tone={covered ? 'success' : 'warning'}
+                      />
+                    ) : (
+                      <span className={styles.subtle}>{activity.staffIds.length} nhân sự</span>
+                    )}
                   </li>
                 )
               })}
@@ -970,7 +978,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             const areaRows = [...areaMap.values()]
             if (!areaRows.length) return null
             return (
-              <Panel title="Ma trận định biên theo khu vực">
+              <Panel title="Nhu cầu nhân sự theo khu vực">
                 <DataTable label="Phân bổ nhân sự theo khu vực" headers={['Khu vực', 'Nhu cầu', 'Đã phân công', 'Tình trạng']}>
                   {areaRows.map(row => {
                     const rowGap = Math.max(0, row.required - row.assigned)

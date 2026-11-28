@@ -8,7 +8,7 @@ export const productTypes: Record<string, string> = { SOUVENIR: 'Quà lưu niệ
 type PurchaseFlag = keyof typeof servicePurchaseFlags
 const purchaseFlags = Object.keys(servicePurchaseFlags) as PurchaseFlag[]
 export type CatalogDraft = Record<PurchaseFlag, string> & { operatingWindows: ServiceOperatingWindow[] | null; preCruiseUsagePolicy: ServiceUsagePolicy | ''; preCruiseUsageLimit: string; usageTimeZone: string; requiresSchedule:string;categoryId:string;unitCode:string; defaultRequiredStaff: string; code: string; name: string; description: string; type: string; price: string; currency: string; capacity: string; startDate: string; endDate: string }
-export const emptyCatalogDraft: CatalogDraft = {operatingWindows:null,canBuyPreCruise:'',canBuyOnboard:'',canSellIndependently:'',preCruiseUsagePolicy:'',preCruiseUsageLimit:'',usageTimeZone:'',requiresSchedule:'',categoryId:'',unitCode:'', defaultRequiredStaff: '1', code: '', name: '', description: '', type: '', price: '', currency: '', capacity: '', startDate: '', endDate: '' }
+export const emptyCatalogDraft: CatalogDraft = {operatingWindows:[],canBuyPreCruise:'',canBuyOnboard:'',canSellIndependently:'',preCruiseUsagePolicy:'',preCruiseUsageLimit:'',usageTimeZone:'',requiresSchedule:'',categoryId:'',unitCode:'', defaultRequiredStaff: '1', code: '', name: '', description: '', type: '', price: '', currency: '', capacity: '', startDate: '', endDate: '' }
 export function catalogDraft(item: CatalogItem): CatalogDraft {
   const choice = (value: boolean | undefined) => value == null ? '' : String(value)
   return {operatingWindows:item.operatingWindows == null ? null : item.operatingWindows.map(row=>({...row})),canBuyPreCruise:choice(item.canBuyPreCruise),canBuyOnboard:choice(item.canBuyOnboard),canSellIndependently:choice(item.canSellIndependently),
@@ -65,7 +65,7 @@ export function catalogMatchesDraft(kind:CatalogKind,item:CatalogItem,draft:Cata
     ||(item.description??'')!==draft.description.trim()
     ||item.price!==(draft.price.trim()?Number(draft.price):kind==='services'?0:null)
     ||(item.currency??'')!==draft.currency.trim())return false
-  if(kind==='services')return (draft.operatingWindows === null || sameOperatingWindows(item.operatingWindows,draft.operatingWindows)) && (item.capacity??null)===(draft.capacity.trim()?Number(draft.capacity):null)
+  if(kind==='services')return sameOperatingWindows(item.operatingWindows,draft.operatingWindows) && (item.capacity??null)===(draft.capacity.trim()?Number(draft.capacity):null)
     &&(item.defaultRequiredStaff??1)===(draft.defaultRequiredStaff.trim()?Number(draft.defaultRequiredStaff):1)
     &&(!draft.requiresSchedule||item.requiresSchedule===(draft.requiresSchedule==='true'))
     &&(!draft.categoryId||item.categoryId===draft.categoryId)

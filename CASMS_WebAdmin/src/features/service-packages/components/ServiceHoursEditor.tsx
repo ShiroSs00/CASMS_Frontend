@@ -1,28 +1,129 @@
 import { useId } from 'react'
 import { Button, Field, FormSection, Icon } from '@/shared/ui'
-import { serviceHoursLabel, type ServiceOperatingPeriod, type ServiceOperatingWindow } from '../model/service-hours'
+import {
+  isOvernightWindow,
+  isServiceHoursRestricted,
+  serviceHoursLabel,
+  type ServiceOperatingPeriod,
+  type ServiceOperatingWindow,
+} from '../model/service-hours'
 import styles from './Catalog.module.css'
 
-export function ServiceHoursEditor({ value, periods, onChange, error }: { value:ServiceOperatingWindow[] | null; periods?:ServiceOperatingPeriod[] | null; onChange:(value:ServiceOperatingWindow[] | null)=>void; error?:string }) {
-  const id=useId()
-  return <FormSection title="Giờ hoạt động" columns={1}>
-    <Field htmlFor={id} label="Phạm vi giờ phục vụ" error={error} hint="Khung giờ lặp hằng ngày theo múi giờ áp dụng; giờ kết thúc nhỏ hơn giờ bắt đầu được tính qua nửa đêm.">
-      <select id={id} name="operatingWindows" value={value===null?'legacy':value.length?'windows':'unrestricted'} onChange={event=>onChange(event.target.value==='legacy'?null:event.target.value==='unrestricted'?[]:[{startsAt:'',endsAt:''}])}>
-        <option value="legacy">Giữ cấu hình đã có{value===null?` · ${serviceHoursLabel(null,periods)}`:''}</option>
-        <option value="unrestricted">Không giới hạn giờ (24/7)</option>
-        <option value="windows">Theo khung giờ cố định</option>
-      </select>
-    </Field>
-    {value && value.length > 0 && <div className={styles.operatingWindowList}>
-      {value.map((row,index)=>{
-        const overnight = Boolean(row.startsAt && row.endsAt && row.endsAt < row.startsAt)
-        return <div className={styles.operatingWindow} key={index}>
-          <Field htmlFor={`${id}-start-${index}`} label={`Khung ${index+1} · Bắt đầu`}><input id={`${id}-start-${index}`} type="time" step="any" value={row.startsAt} onChange={event=>onChange(value.map((item,i)=>i===index?{...item,startsAt:event.target.value}:item))}/></Field>
-          <Field htmlFor={`${id}-end-${index}`} label={`Kết thúc${overnight ? ' (qua đêm)' : ''}`}><input id={`${id}-end-${index}`} type="time" step="any" value={row.endsAt} onChange={event=>onChange(value.map((item,i)=>i===index?{...item,endsAt:event.target.value}:item))}/></Field>
-          <Button tone="text" size="compact" autoWidth aria-label={`Gỡ khung giờ ${index+1}`} onClick={()=>onChange(value.filter((_,i)=>i!==index))}><Icon name="trash" size={16}/><span>Gỡ</span></Button>
+type HoursMode = 'existing' | 'unrestricted' | 'windows'
+
+export function ServiceHoursEditor({
+  value,
+  periods,
+  allowKeepExisting = false,
+  onChange,
+  error,
+}: {
+  value: ServiceOperatingWindow[] | null
+  periods?: ServiceOperatingPeriod[] | null
+  allowKeepExisting?: boolean
+  onChange: (value: ServiceOperatingWindow[] | null) => void
+  error?: string
+}) {
+  const id = useId()
+  const hasRestrictedExisting = Boolean(allowKeepExisting && isServiceHoursRestricted(null, periods))
+  const mode: HoursMode = value === null
+    ? (hasRestrictedExisting ? 'existing' : 'unrestricted')
+    : value.length > 0
+      ? 'windows'
+      : 'unrestricted'
+
+  function handleModeChange(next: HoursMode) {
+    if (next === 'existing' && hasRestrictedExisting) {
+      onChange(null)
+      return
+    }
+    if (next === 'windows') {
+      onChange(value && value.length > 0 ? value : [{ startsAt: '', endsAt: '' }])
+      return
+    }
+    onChange([])
+  }
+
+  return (
+    <FormSection title="Giờ hoạt động" columns={1}>
+      <Field htmlFor={id} label="Giờ hoạt động" error={error}>
+        <select
+          id={id}
+          name="operatingWindows"
+          value={mode}
+          onChange={event => handleModeChange(event.target.value as HoursMode)}
+        >
+          {hasRestrictedExisting && (
+            <option value="existing">{`Giữ cấu hình hiện tại · ${serviceHoursLabel(null, periods)}`}</option>
+          )}
+          <option value="unrestricted">Không giới hạn</option>
+          <option value="windows">Theo khung giờ</option>
+        </select>
+      </Field>
+
+      {mode === 'windows' && value && value.length > 0 && (
+        <div className={styles.operatingWindowList}>
+          <div className={styles.operatingWindowHeader} aria-hidden="true">
+            <span>Bắt đầu</span>
+            <span>Kết thúc</span>
+            <span />
+          </div>
+          {value.map((row, index) => {
+            const overnight = isOvernightWindow(row)
+            const singleRow = value.length <= 1
+            return (
+              <div className={styles.operatingWindow} key={index}>
+                <input
+                  id={`${id}-start-${index}`}
+                  type="time"
+                  step="any"
+                  aria-label={`Bắt đầu khung giờ ${index + 1}`}
+                  value={row.startsAt}
+                  onChange={event => onChange(value.map((item, i) => (i === index ? { ...item, startsAt: event.target.value } : item)))}
+                />
+                <input
+                  id={`${id}-end-${index}`}
+                  type="time"
+                  step="any"
+                  aria-label={`Kết thúc khung giờ ${index + 1}`}
+                  value={row.endsAt}
+                  onChange={event => onChange(value.map((item, i) => (i === index ? { ...item, endsAt: event.target.value } : item)))}
+                />
+                <div className={styles.operatingWindowEndActions}>
+                  {overnight && <span className={styles.overnightTag}>Qua đêm</span>}
+                  <Button
+                    type="button"
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    disabled={singleRow}
+                    title={singleRow ? 'Cần giữ ít nhất 1 khung giờ. Chọn Không giới hạn nếu không áp dụng khung giờ.' : `Xóa khung giờ ${index + 1}`}
+                    aria-label={`Xóa khung giờ ${index + 1}`}
+                    onClick={() => {
+                      if (value.length > 1) onChange(value.filter((_, i) => i !== index))
+                    }}
+                  >
+                    <Icon name="trash" size={16} />
+                  </Button>
+                </div>
+              </div>
+            )
+          })}
+          <div>
+            <Button
+              type="button"
+              tone="secondary"
+              size="compact"
+              autoWidth
+              onClick={() => onChange([...value, { startsAt: '', endsAt: '' }])}
+            >
+              <Icon name="plus" size={16} />
+              <span>Thêm khung giờ</span>
+            </Button>
+          </div>
+          <p className={styles.operatingWindowHint}>Giờ kết thúc nhỏ hơn giờ bắt đầu được tính qua đêm.</p>
         </div>
-      })}
-      <div><Button tone="secondary" size="compact" autoWidth onClick={()=>onChange([...value,{startsAt:'',endsAt:''}])}><Icon name="plus" size={16}/><span>Thêm khung giờ</span></Button></div>
-    </div>}
-  </FormSection>
+      )}
+    </FormSection>
+  )
 }
