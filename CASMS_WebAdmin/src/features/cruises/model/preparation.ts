@@ -1,8 +1,8 @@
 import type { useSessionAccess } from '@/shared/auth'
 import type { CruiseDetailView, ReadinessCheck } from './cruise-view'
 export const departureSections = [
-  ['departure-start', 'Chuẩn bị xuất bến'], ['operation', 'Vận hành chuyến'], ['transaction-policy', 'Chính sách giao dịch'], ['overview', 'Tổng quan'], ['schedule', 'Lịch thực tế'], ['resources', 'Tàu và quy định'],
-  ['program', 'Chương trình và dịch vụ'], ['fare-packages', 'Gói du thuyền'], ['staff', 'Nhân sự chuyến khởi hành'], ['preparation', 'Hồ sơ chuẩn bị khởi hành'], ['sales', 'Cấu hình bán'], ['guidance', 'Hướng dẫn trước chuyến'], ['checks', 'Xác nhận và mở bán'], ['handoff', 'Bàn giao vận hành'], ['changes', 'Thay đổi lịch và theo dõi xử lý'],
+  ['departure-start', 'Chuẩn bị xuất bến'], ['operation', 'Vận hành chuyến'], ['transaction-policy', 'Chính sách giao dịch'], ['overview', 'Tổng quan'], ['schedule', 'Lịch trình'], ['resources', 'Tàu và quy định'],
+  ['program', 'Chương trình'], ['fare-packages', 'Gói du thuyền'], ['staff', 'Nhân sự chuyến khởi hành'], ['preparation', 'Hồ sơ xét duyệt'], ['sales', 'Cấu hình bán'], ['guidance', 'Hướng dẫn trước chuyến'], ['checks', 'Xác nhận và mở bán'], ['handoff', 'Bàn giao vận hành'], ['changes', 'Thay đổi lịch và theo dõi xử lý'],
 ] as const
 export type DepartureSection = typeof departureSections[number][0]
 export function preparationSection(value: string | null): DepartureSection {
@@ -55,7 +55,12 @@ export function allowedDepartureSections(access:ReturnType<typeof useSessionAcce
     ||key==='preparation'&&access.has('CRUISE_PREPARATION_READ')
     ||key==='sales'&&!manager&&['CRUISE_READ','BOOKING_READ','CRUISE_MANIFEST_READ'].some(p=>access.has(p))
     ||key==='checks'&&!manager&&(access.canDo('CRUISE_VALIDATE')||access.has('CRUISE_READ'))
-  ).map(([key,label])=>[key,manager&&key==='schedule'?'Lịch khởi hành':manager&&key==='preparation'?'Hồ sơ gửi Quản lý vận hành':manager&&key==='resources'&&!access.canDo('CRUISE_STAFF_READ')?(access.canDo('CRUISE_REGULATION_READ')?'Tàu và quy định':'Tàu'):label] as const)
+  ).map(([key,label])=>[
+    key,
+    manager&&key==='overview'?'Chuẩn bị chuyến'
+      :manager&&key==='resources'&&!access.canDo('CRUISE_STAFF_READ')?(access.canDo('CRUISE_REGULATION_READ')?'Tàu và quy định':'Tàu')
+      :label,
+  ] as const)
 }
 
 export const operationsPreparationSections:readonly DepartureSection[]=['resources','checks']

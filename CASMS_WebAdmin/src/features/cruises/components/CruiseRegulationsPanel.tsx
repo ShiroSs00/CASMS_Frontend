@@ -68,7 +68,7 @@ export function CruiseRegulationsPanel({
   const [snapshotOverride, setSnapshotOverride] = useState<SnapshotOverride | null>(null)
 
   const displayZone = validTimeZone(departurePort?.timeZoneId) ? departurePort.timeZoneId : SHIP_TIME_ZONE
-  const zoneLabel = displayZone === SHIP_TIME_ZONE ? 'Giờ Việt Nam' : `Giờ cảng đi (${displayZone})`
+  const zoneLabel = displayZone === SHIP_TIME_ZONE ? 'Giờ Việt Nam (UTC+7)' : `Giờ địa phương (${displayZone})`
   const scopeKey = `${cruise.cruiseId}:${cruise.shipId ?? 'none'}:${cruise.departureDatetime}:${checkEpoch}:${referenceMode}`
 
   useEffect(() => {

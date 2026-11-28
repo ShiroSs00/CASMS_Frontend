@@ -6,6 +6,15 @@ import { departureApi } from '../api/departure-api'
 import { ReadState } from './DepartureData'
 import styles from './ManagerWorkspace.module.css'
 
+const delayCategoryLabels: Record<string, string> = {
+  WEATHER: 'Thời tiết',
+  TECHNICAL: 'Kỹ thuật',
+  PORT_CONGESTION: 'Tắc nghẽn cảng',
+  OPERATIONAL: 'Vận hành',
+  SAFETY: 'An toàn',
+  OTHER: 'Khác',
+}
+
 export function DepartureDelayHistory({
   id,
   userId,
@@ -29,12 +38,14 @@ export function DepartureDelayHistory({
             <div>
               <strong>
                 {data.events.length === 0
-                  ? 'Chưa phát sinh lần dời giờ khởi hành nào'
+                  ? 'Chưa phát sinh lần dời giờ khởi hành'
                   : `Đã ghi nhận ${data.events.length} lần điều chỉnh giờ khởi hành`}
               </strong>
-              <span className={styles.sectionMeta}>
-                Tổng thời gian dời tích lũy: {data.totalDelayMinutes} phút
-              </span>
+              {data.events.length > 0 && (
+                <span className={styles.sectionMeta}>
+                  Tổng thời gian dời tích lũy: {data.totalDelayMinutes} phút
+                </span>
+              )}
             </div>
             <Badge
               label={data.events.length === 0 ? 'Đúng lịch gốc' : `Dời +${data.totalDelayMinutes} phút`}
@@ -60,7 +71,7 @@ export function DepartureDelayHistory({
                 <tr key={event.eventId}>
                   <td>{journeyTime(event.createdAt)}</td>
                   <td>{event.delayMinutes}</td>
-                  <td>{event.category}</td>
+                  <td>{delayCategoryLabels[event.category] ?? event.category}</td>
                   <td>{event.reason}</td>
                 </tr>
               ))}

@@ -1,19 +1,59 @@
-import { Button, Loading, Notice } from '@/shared/ui'
+import { Badge, Button, Loading, Notice } from '@/shared/ui'
 import type { PlanQuery } from '../hooks/plan-workspace-context'
+import { planReviewStates } from '../model/plan-review'
 import type { DepartureSection } from '../model/preparation'
 import styles from './ManagerWorkspace.module.css'
 
 export function CruiseManagerTasks({ plan, onSection, canOpenDossier }: {
-  plan: PlanQuery; onSection: (section: DepartureSection) => void; canOpenDossier: boolean
+  plan: PlanQuery
+  onSection: (section: DepartureSection) => void
+  canOpenDossier: boolean
 }) {
-  if (plan.loading) return <Loading label="Đang đọc tiến độ kế hoạch…" />
-  if (plan.error || !plan.data) return <Notice title="Chưa tải được tiến độ kế hoạch" tone="error"><Button onClick={plan.retry}>Tải lại</Button></Notice>
+  if (plan.loading) return <Loading label="Đang đọc tiến độ hồ sơ xét duyệt…" />
+  if (plan.error || !plan.data) {
+    return (
+      <Notice title="Chưa tải được tiến độ hồ sơ xét duyệt" tone="error">
+        <Button onClick={plan.retry}>Tải lại</Button>
+      </Notice>
+    )
+  }
   const data = plan.data
   const editable = ['DRAFT', 'WITHDRAWN', 'REVISION_REQUESTED'].includes(data.planStatus)
-  return <section className={styles.overviewPlan} aria-label="Tiến độ hồ sơ kế hoạch">
-    <div><h3>Hồ sơ kế hoạch chuyến</h3>
-      <p>{data.planStatus === 'SUBMITTED' ? 'Quản lý vận hành đang xét duyệt.' : editable ? 'Chuẩn bị chương trình, gói du thuyền và lịch nhận đặt chỗ.' : 'Theo dõi quyết định và phản hồi trong hồ sơ.'}</p>
-    </div>
-    {canOpenDossier && <Button tone="secondary" autoWidth onClick={() => onSection('preparation')}>{editable ? 'Hoàn thiện hồ sơ kế hoạch' : 'Xem hồ sơ và phản hồi'}</Button>}
-  </section>
+  const approvalStale = data.planStatus === 'APPROVED'
+    && ((data.planBlockers?.length ?? 0) > 0 || data.readyBlockers?.includes('PLAN_APPROVAL_REQUIRED'))
+  const statusMeta = approvalStale
+    ? { title: 'Kế hoạch cần đối chiếu lại', tone: 'warning' as const }
+    : planReviewStates[data.planStatus]
+  const blockerCount = data.planBlockers?.length ?? 0
+  const summaryText = data.planStatus === 'REVISION_REQUESTED' && data.reason
+    ? `Yêu cầu bổ sung: ${data.reason}`
+    : data.planStatus === 'SUBMITTED'
+      ? 'Hồ sơ đã nộp, đang chờ Quản lý vận hành xét duyệt.'
+      : blockerCount > 0
+        ? `Còn ${blockerCount} điều kiện cần hoàn thiện trước khi nộp hồ sơ.`
+        : editable
+          ? 'Đã đủ điều kiện tối thiểu; kiểm tra và nộp hồ sơ xét duyệt.'
+          : 'Theo dõi quyết định xét duyệt và phản hồi trong hồ sơ.'
+
+  return (
+    <section className={styles.prepTaskRow} aria-label="Tiến độ hồ sơ xét duyệt">
+      <header className={styles.prepTaskHead}>
+        <div className={styles.prepTaskIdentity}>
+          <h2>Hồ sơ xét duyệt chuyến</h2>
+          <span className={styles.prepTaskOwner}>Phụ trách: Quản lý lịch trình → Xét duyệt: Quản lý vận hành</span>
+        </div>
+        <div className={styles.prepTaskHeadActions}>
+          <Badge label={statusMeta.title} tone={statusMeta.tone} />
+          {canOpenDossier && (
+            <Button tone="secondary" size="compact" autoWidth onClick={() => onSection('preparation')}>
+              {editable ? 'Hoàn thiện & nộp hồ sơ' : 'Xem hồ sơ xét duyệt'}
+            </Button>
+          )}
+        </div>
+      </header>
+      <p className={blockerCount > 0 || data.planStatus === 'REVISION_REQUESTED' ? styles.prepTaskBlocker : styles.sectionMeta}>
+        {summaryText}
+      </p>
+    </section>
+  )
 }

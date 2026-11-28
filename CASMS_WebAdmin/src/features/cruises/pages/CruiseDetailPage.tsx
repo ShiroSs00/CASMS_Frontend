@@ -14,7 +14,6 @@ import {CruisePlanReview} from '../components/CruisePlanReview'
 import {DepartureSaleTerms} from '../components/DepartureSaleTerms'
 import {DeparturePricingPolicy} from '../components/DeparturePricingPolicy'
 import {CruisePrograms} from '../components/CruisePrograms'
-import {domainStatus} from '@/shared/i18n/business-copy'
 import {CruiseGuidance} from '../components/CruiseGuidance'
 import { PreparationEvidence } from '../components/PreparationEvidence'
 import { ServiceLocationRequests } from '../components/ServiceLocationRequests'
@@ -38,7 +37,7 @@ import { useSessionAccess } from '@/shared/auth'
 
 import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 
-import { CruiseFrame, CruiseStatusBadge } from '../components/CruiseUI'
+import { CruiseFrame } from '../components/CruiseUI'
 import { cruiseApi } from '../api/cruise-api'
 import styles from '../components/Cruises.module.css'
 import { useCruiseDetail } from '../hooks/useCruiseDetail'
@@ -258,17 +257,18 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
         return <>
           {detail.supplementaryLoading && <Loading label="Đang tải thông tin liên quan đến chuyến…" />}
           {Object.entries(detail.supplementaryErrors ?? {}).map(([key, message]) => <Notice key={key} title={`Chưa tải được ${{ ship: 'tàu', departurePort: 'cảng đi', returnPort: 'cảng về', readiness: 'điều kiện sẵn sàng', capacity: 'sức chứa', issues: 'sự cố', regulations: 'quy định', itinerary: 'lịch trình' }[key] ?? 'thông tin liên quan'}`} tone="error"><p>{message}</p><Button onClick={()=>void reload()}>Thử lại</Button></Notice>)}
-          <PageHeader title={cruise.cruiseName} description={`Mã chuyến: ${cruise.cruiseCode}`} actions={<>{showDepartureStart&&section!=='departure-start'&&<Button tone="secondary" onClick={()=>goSection('departure-start')}>Chuẩn bị xuất bến</Button>}<ButtonLink to={operations?'/admin/cruise-plan-reviews':cruiseListReturn(params.get('returnTo'))} tone="secondary">{operations?'Về hồ sơ đã tiếp nhận':'Danh sách chuyến khởi hành'}</ButtonLink>{!reviewStep&&(!manager||crmCanEdit)&&cruise.status === 'DRAFT' && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={`/admin/cruises/${cruise.cruiseId}/edit`} tone="secondary">Chỉnh sửa chuyến khởi hành</ButtonLink>}</>} />
-          {manager && <CruisePreparationOverview detail={detail} saleState={sellability.data?.publicSaleState} saleLoading={sellability.loading} saleError={sellability.error} plan={crmPlan.data} loading={crmPlan.loading} error={crmPlan.error} onRetry={crmPlan.retry}/>}
-          {!manager && (
-            <dl className={preparationStyles.departureIdentity}>
-              <div><dt>Khởi hành (giờ Việt Nam)</dt><dd>{formatDateTime(cruise.departureDatetime)}</dd></div>
-              <div><dt>Kết thúc (giờ Việt Nam)</dt><dd>{formatDateTime(cruise.returnDatetime)}</dd></div>
-              <div><dt>Tàu được phân công</dt><dd>{detail.ship?.shipName??(detail.supplementaryLoading?'Đang tải thông tin tàu…':cruise.shipId?'Chưa tải được thông tin tàu':'Chưa phân công')}</dd></div>
-              {cruise.sourceTripCode&&<div><dt>Lịch trình nguồn</dt><dd>{cruise.sourceTripCode}</dd></div>}
-              <div><dt>Trạng thái chuyến</dt><dd><CruiseStatusBadge status={cruise.status}/></dd></div>
-            </dl>
-          )}
+          <PageHeader title={cruise.cruiseName} description={cruise.cruiseCode} actions={<>{showDepartureStart&&section!=='departure-start'&&<Button tone="secondary" onClick={()=>goSection('departure-start')}>Chuẩn bị xuất bến</Button>}<ButtonLink to={operations?'/admin/cruise-plan-reviews':cruiseListReturn(params.get('returnTo'))} tone="secondary">{operations?'Về hồ sơ đã tiếp nhận':'Danh sách chuyến khởi hành'}</ButtonLink>{!reviewStep&&(!manager||crmCanEdit)&&cruise.status === 'DRAFT' && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={`/admin/cruises/${cruise.cruiseId}/edit`} tone="primary">Chỉnh sửa chuyến khởi hành</ButtonLink>}</>} />
+          <CruisePreparationOverview
+            detail={detail}
+            saleState={sellability.data?.publicSaleState}
+            saleLoading={sellability.loading}
+            saleError={sellability.error}
+            plan={manager ? crmPlan.data : operations ? salePlan.data : undefined}
+            loading={manager ? crmPlan.loading : operations ? salePlan.loading : false}
+            error={manager ? crmPlan.error : operations ? salePlan.error : null}
+            onRetry={manager ? crmPlan.retry : salePlan.retry}
+            showPlan={manager || operations}
+          />
           {operations&&<OperationsStatus id={cruise.cruiseId} refreshKey={checkEpoch}/>}
           {!manager&&(cruise.sourceVersionId||operations)&&<div id="departure-steps" className={preparationStyles.stepNavigation}><DepartureMilestones sourceConfigured={Boolean(cruise.sourceVersionId)} operationsStep={operations?operationsStep:undefined} onOperationsStepChange={operations?goOperationsStep:undefined} canAccessStep2={canOpsStep2} canAccessStep3={canOpsStep3} receivingBookings={sellability.data?.publicSaleState==='OPEN_FOR_SALE'} activeStep={manager?(reviewStep?3:2):undefined} onStepChange={manager?goPreparationStep:undefined} canReviewPreparation={canReviewPreparation}/></div>}
           {operations?<DepartureTabs section={section} onChange={goSection} excludeKeys={['checks','departure-start']}/>:!reviewStep&&section!=='changes'&&<DepartureTabs section={section} onChange={goSection} excludeKeys={['departure-start']}/>}
@@ -294,35 +294,45 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 onStop={access.has('CRUISE_STOP_SALE') && !cruise.stoppedAt &&
                   sellability.data?.publicSaleState === 'OPEN_FOR_SALE' ? ()=>setStopSaleModalOpen(true) : undefined}
               />}
-              {!manager && (
-                <Panel title="Thông tin chuyến khởi hành">
-                  <RecordFacts entries={[
-                    ['Cảng đi',detail.departurePort.portName],
-                    ['Cảng về',detail.returnPort.portName],
-                    ['Số hành khách dự kiến',cruise.expectedPassengerCount == null ? 'Chưa nhập' : `${cruise.expectedPassengerCount} hành khách`],
-                    ['Thời lượng chuyến',domainStatus('cruise.duration',cruise.cruiseType)],
-                    ['Loại tuyến',domainStatus('route.type',detail.itinerary?.itineraryType??'UNKNOWN')],
-                  ]}/>
-                </Panel>
-              )}
               {!operations&&<CruisePlanWorkspace cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onSection={goSection} sections={allowedDepartureSections(sectionAccess).map(([key])=>key)} itineraryMode={cruise.itineraryMode} coordinator={manager}/>}{!manager&&!cruise.sourceVersionId&&<PreparationOverview detail={detail} loading={state.status==='loading'} onSection={goSection}/>}
               {(access.roles.includes('ACTIVITY_SERVICE_MANAGER') && access.has('TOUR_PACKAGE_MANAGE') ||
                 access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')) &&
                 <ServiceLocationRequests key={cruise.cruiseId} cruiseId={cruise.cruiseId} />}
             </section>}
-            {section==='schedule'&&<section id={"departure-panel-schedule"} role={"tabpanel"} aria-labelledby={"departure-tab-schedule"} className={preparationStyles.content}>{operations&&section==='schedule'&&access.has('CRUISE_READ')&&<div className={preparationStyles.scheduleToolbar}><Button tone="secondary" onClick={()=>goSection('changes')}>Thay đổi lịch và theo dõi xử lý</Button></div>}{section==='schedule'&&access.has('CRUISE_READ')&&<><DisembarkationPlan key={cruise.cruiseId} cruiseId={cruise.cruiseId}/><DepartureScheduleRead key={checkEpoch} cruise={cruise}/>{cruise.status!=='DRAFT'&&<DepartureDelayHistory id={cruise.cruiseId} userId={access.userId ?? ''} refreshKey={checkEpoch}/>}</>}
-            </section>}
+            {section==='schedule'&&<section id={"departure-panel-schedule"} role={"tabpanel"} aria-labelledby={"departure-tab-schedule"} className={preparationStyles.content}>{section==='schedule'&&access.has('CRUISE_READ')&&<>
+              <DepartureScheduleRead
+                key={checkEpoch}
+                cruise={cruise}
+                embedded
+                toolbarAction={operations ? <Button tone="secondary" size="compact" autoWidth onClick={() => goSection('changes')}>Thay đổi lịch và theo dõi xử lý</Button> : undefined}
+              />
+              <DisembarkationPlan key={cruise.cruiseId} cruiseId={cruise.cruiseId}/>
+              {cruise.status!=='DRAFT'&&<DepartureDelayHistory id={cruise.cruiseId} userId={access.userId ?? ''} refreshKey={checkEpoch}/>}
+            </>}</section>}
             {section==='resources'&&<section id={"departure-panel-resources"} role={"tabpanel"} aria-labelledby={"departure-tab-resources"} className={preparationStyles.content}>
               <div className={preparationStyles.resourcesLayout}>
               {access.can({mode:'ANY',permissions:['SHIP_READ','CRUISE_ASSIGN_SHIP','CRUISE_CHANGE_SHIP','CRUISE_UNASSIGN_SHIP']}) && <Panel title="Tàu được phân công">
-                {detail.ship&&<RecordFacts entries={[
-                  ['Tên tàu khai thác', detail.ship.shipName],
-                  ['Mã tàu', detail.ship.shipCode],
-                  ['Trạng thái tàu', ({DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang khai thác',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng khai thác',RETIRED:'Đã ngừng khai thác'} as Record<string,string>)[detail.ship.status]??'Chưa xác định'],
-                  ['Sức chứa hành khách', `${detail.ship.totalCapacity} hành khách`],
-                ]}/>}
+                {detail.ship && (
+                  <>
+                    <div className={preparationStyles.shipCardHead}>
+                      <div>
+                        <strong className={preparationStyles.shipCardName}>{detail.ship.shipName}</strong>
+                        <span className={preparationStyles.shipCardCode}>{detail.ship.shipCode}</span>
+                      </div>
+                      <Badge
+                        label={({DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang khai thác',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng khai thác',RETIRED:'Đã ngừng khai thác'} as Record<string,string>)[detail.ship.status]??'Chưa xác định'}
+                        tone={detail.ship.status === 'READY' || detail.ship.status === 'IN_SERVICE' ? 'success' : detail.ship.status === 'RETIRED' ? 'error' : detail.ship.status === 'DRAFT' ? 'neutral' : 'warning'}
+                      />
+                    </div>
+                    <RecordFacts entries={[
+                      ['Sức chứa hành khách', `${detail.ship.totalCapacity} hành khách`],
+                      ['Hành khách dự kiến', cruise.expectedPassengerCount == null ? 'Chưa nhập' : `${cruise.expectedPassengerCount} hành khách`],
+                    ]}/>
+                  </>
+                )}
                 {!detail.ship&&detail.shipAssignmentContext?.shipId&&<p>Tàu hiện tại: {detail.shipAssignmentContext.shipName??'Chưa tải được tên tàu'} · {detail.shipAssignmentContext.shipCode??'Chưa tải được mã tàu'}</p>}
-                {detail.shipCompatibility&&(!detail.shipCompatibility.compatible ? <Notice title="Cần đối chiếu điều kiện tàu" tone="warning"><p>{detail.shipCompatibility.issues.join(' ')}</p></Notice> : <div style={{ marginTop: '8px' }}><Badge label="Đủ điều kiện" tone="success" /></div>)}
+                {!detail.ship && !detail.shipAssignmentContext?.shipId && <p className={preparationStyles.overviewStatusMeta}>Chuyến khởi hành chưa được phân công tàu.</p>}
+                {detail.shipCompatibility&&(!detail.shipCompatibility.compatible ? <Notice title="Cần đối chiếu điều kiện tàu" tone="warning"><p>{detail.shipCompatibility.issues.join(' ')}</p></Notice> : <div className={preparationStyles.shipCompatRow}><Badge label="Đủ điều kiện khai thác" tone="success" /></div>)}
                 {detail.ship&&access.has('SHIP_READ')&&<div className={preparationStyles.actionGroup}><ButtonLink tone="secondary" size="compact" to={`/admin/ships/${encodeURIComponent(detail.ship.shipId)}`}>Xem hồ sơ tàu</ButtonLink></div>}
               </Panel>}
               {access.canDo('CRUISE_REGULATION_READ') && (
@@ -342,7 +352,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
               </div>
             </section>}
             {section==='program'&&<section id={"departure-panel-program"} role={"tabpanel"} aria-labelledby={"departure-tab-program"} className={preparationStyles.content}>
-              {section==='program'&&<CruisePrograms cruiseId={cruise.cruiseId} departure={cruise.departureDatetime} arrival={cruise.returnDatetime} itineraryMode={cruise.itineraryMode} onChanged={()=>void reload()}/>}{!manager&&!operations&&<details className={preparationStyles.secondarySection}><summary>Gói áp dụng cho chuyến khởi hành</summary><div className={preparationStyles.secondaryBody}>{section==='program'&&<DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={()=>void reload()}/>}</div></details>}{!manager&&!operations&&<ProgramDestinations detail={detail}/>}{!manager&&!operations&&<details className={preparationStyles.secondarySection}><summary>Đồng bộ chương trình từ nguồn</summary><div className={preparationStyles.secondaryBody}>{section==='program'&&<DepartureProgramSync cruise={cruise} onChanged={()=>void reload()}/>}</div></details>}</section>}
+              {section==='program'&&<CruisePrograms embedded cruiseId={cruise.cruiseId} departure={cruise.departureDatetime} arrival={cruise.returnDatetime} itineraryMode={cruise.itineraryMode} onChanged={()=>void reload()}/>}{!manager&&!operations&&<details className={preparationStyles.secondarySection}><summary>Gói áp dụng cho chuyến khởi hành</summary><div className={preparationStyles.secondaryBody}>{section==='program'&&<DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={()=>void reload()}/>}</div></details>}{!manager&&!operations&&<ProgramDestinations detail={detail}/>}{!manager&&!operations&&<details className={preparationStyles.secondarySection}><summary>Đồng bộ chương trình từ nguồn</summary><div className={preparationStyles.secondaryBody}>{section==='program'&&<DepartureProgramSync cruise={cruise} onChanged={()=>void reload()}/>}</div></details>}</section>}
             {operations&&section==='operation'&&<section id="departure-panel-operation" role="tabpanel" aria-labelledby="departure-tab-operation" className={preparationStyles.content}>              {((cruise.status==='IN_PROGRESS'&&access.canDo('CRUISE_COMPLETE'))||(!['DRAFT','COMPLETED','CANCELLED'].includes(cruise.status)&&access.canDo('CRUISE_CANCEL'))) && <Panel title="Khởi hành và kết thúc chuyến" >
                 <div className={styles.lifecycleActions}>
                   {cruise.status === 'IN_PROGRESS' && (access.canDo('CRUISE_COMPLETE') ? <Button disabled={lifecycleBusy || !access.canDo('CRUISE_COMPLETE')} onClick={() => setLifecycleAction('complete')}>Kết thúc chuyến khởi hành</Button> : null)}
@@ -362,10 +372,10 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
           </Panel>}
 </section>}
             {section==='transaction-policy'&&operations&&<section id="departure-panel-transaction-policy" role="tabpanel" aria-labelledby="departure-tab-transaction-policy"><p>Chính sách cho các giao dịch tiếp theo. Phê duyệt hồ sơ gói và mở bán là các quyết định riêng.</p><DeparturePricingPolicy packageManaged={showSaleTerms} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()}/></section>}
-            {section==='fare-packages'&&<section id="departure-panel-fare-packages" role="tabpanel" aria-labelledby="departure-tab-fare-packages"><DepartureCruisePackages key={cruise.cruiseId} shipName={detail.ship?.shipName} cruiseId={cruise.cruiseId} onChanged={()=>void reload()} renderAssignment={onChanged=><DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged}/>}/></section>}
+            {section==='fare-packages'&&<section id={"departure-panel-fare-packages"} role={"tabpanel"} aria-labelledby={"departure-tab-fare-packages"}><DepartureCruisePackages embedded key={cruise.cruiseId} shipName={detail.ship?.shipName} cruiseId={cruise.cruiseId} onChanged={()=>void reload()} renderAssignment={onChanged=><DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged}/>}/></section>}
             {section==='staff'&&<section id="departure-panel-staff" role="tabpanel" aria-labelledby="departure-tab-staff"><CruiseOperations key={cruise.cruiseId+':staff'} cruiseId={cruise.cruiseId} view="staff" onChanged={()=>void reload()}/></section>}
             {section==='preparation'&&<section id="departure-panel-preparation" role="tabpanel" aria-labelledby="departure-tab-preparation">{manager?<CruisePlanSubmission detail={detail} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onPrepare={()=>goSection('overview')} onSection={goSection}/>:<PreparationEvidence cruiseId={cruise.cruiseId} refreshKey={cruise.revision??0} onChanged={()=>void reload()} onNavigateSection={goSection}/>}</section>}
-            {section==='changes'&&access.roles.includes('OPERATIONS_MANAGER')&&<section id="departure-panel-changes" aria-label="Thay đổi lịch và theo dõi xử lý" className={preparationStyles.content}><div className={preparationStyles.compactActions}><Button tone="text" onClick={()=>goSection('schedule')}>Quay lại lịch thực tế</Button></div><CruiseChangeTools cruise={cruise} onChanged={()=>void reload()}/></section>}
+            {section==='changes'&&access.roles.includes('OPERATIONS_MANAGER')&&<section id="departure-panel-changes" aria-label="Thay đổi lịch và theo dõi xử lý" className={preparationStyles.content}><div className={preparationStyles.compactActions}><Button tone="text" onClick={()=>goSection('schedule')}>Quay lại lịch trình</Button></div><CruiseChangeTools cruise={cruise} onChanged={()=>void reload()}/></section>}
             {!manager&&section==='sales'&&<section id={"departure-panel-sales"} role={"tabpanel"} aria-labelledby={"departure-tab-sales"} className={preparationStyles.content}>
               {section==='sales'&&<><DepartureInventory cruise={cruise}/></>}
               {access.canDo('CRUISE_VALIDATE') && <Panel title="Sức chứa hành khách"><div className={styles.capacityValue}>{detail.capacity.activePassengerCount ?? '—'} / {detail.capacity.shipTotalCapacity ?? '—'}</div><p>Còn {detail.capacity.remainingPassengerHeadroom ?? '—'} chỗ theo sức chứa tàu.</p><p className={styles.muted}>Không đồng nghĩa cabin hoặc hạng cabin còn khả dụng.</p></Panel>}

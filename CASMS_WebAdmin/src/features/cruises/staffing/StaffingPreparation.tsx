@@ -69,27 +69,31 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
 
   return (
     <section className={workspaceStyles.deptUnitBox} aria-label="Điều phối chuẩn bị chuyến">
-      <header className={workspaceStyles.deptUnitHeader}>
-        <div>
-          <div className={workspaceStyles.deptUnitTitle}>
-            <h4>Chương trình, tàu và nhân sự</h4>
-        {!providedQuery && <Badge
-          label={current ? staffingStatusLabel(current) : data.requiresReplanning ? 'Cần lập lại phương án' : 'Chưa bắt đầu'}
-          tone={
-            current?.status === 'OPS_APPROVED'
-              ? 'success'
-              : actionable
-                ? 'warning'
-                : 'neutral'
-          }
-        />}
+      {(!providedQuery || !active) && (
+        <header className={workspaceStyles.deptUnitHeader}>
+          <div>
+            {!providedQuery && (
+              <div className={workspaceStyles.deptUnitTitle}>
+                <h4>Chương trình, tàu và nhân sự</h4>
+                <Badge
+                  label={current ? staffingStatusLabel(current) : data.requiresReplanning ? 'Cần lập lại phương án' : 'Chưa bắt đầu'}
+                  tone={
+                    current?.status === 'OPS_APPROVED'
+                      ? 'success'
+                      : actionable
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                />
+              </div>
+            )}
+            {!active && <p className={workspaceStyles.sectionMeta}>Giao công việc chuẩn bị cho Dịch vụ, Tàu và Nhân sự.</p>}
           </div>
-          {!active && <p className={workspaceStyles.sectionMeta}>Giao công việc chuẩn bị cho Dịch vụ, Tàu và Nhân sự.</p>}
-          {active && v2 && v2WaitingCopy[current.status] && (
-            <p className={workspaceStyles.sectionMeta}>{v2WaitingCopy[current.status]}</p>
-          )}
-        </div>
-      </header>
+        </header>
+      )}
+      {active && v2 && v2WaitingCopy[current.status] && (
+        <p className={workspaceStyles.sectionMeta}>{v2WaitingCopy[current.status]}</p>
+      )}
       {current?.returnReason && <Notice title="Yêu cầu cần bổ sung" tone="warning">{current.returnReason}</Notice>}
       {active && v2 && actionable && (
         <StaffingV2

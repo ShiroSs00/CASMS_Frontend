@@ -227,5 +227,5 @@ test('CruisePrograms issue detection, filter recovery, timezone grouping, and se
   assert.equal(formatSessionStaff(null), 'Chưa định mức nhân sự')
   assert.equal(formatSessionStaff(2), '2 nhân sự')
   assert.equal(formatSessionPrice(0, 'VND'), '0 VND')
-  assert.equal(formatSessionPrice(null, 'VND'), 'Theo gói du thuyền')
+  assert.equal(formatSessionPrice(null, 'VND'), 'Chưa có giá riêng')
 })

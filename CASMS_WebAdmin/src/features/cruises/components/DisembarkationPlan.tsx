@@ -1,7 +1,7 @@
 import { useCallback, useId, useRef, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { journeyTime, validTimeZone, wallTimeToInstant, zonedInput } from '@/shared/lib/journey-time'
+import { journeyTime, SHIP_TIME_ZONE, validTimeZone, wallTimeToInstant, zonedInput } from '@/shared/lib/journey-time'
 import { Badge, Button, Field, Loading, Notice, Panel } from '@/shared/ui'
 import styles from './ManagerWorkspace.module.css'
 
@@ -136,9 +136,16 @@ function PlanForm({ plan, path, onSaved }: { plan: Plan; path: string; onSaved: 
       </div>
 
       {(!plan.startsAt || plan.needsUpdate) && !plan.canEdit && <p className={styles.sectionMeta}>
-        {operator ? 'Khung trả khách hiện chỉ xem ở trạng thái chuyến này.' : 'Quản lý vận hành lập và cập nhật khung giờ trả khách. Quản lý lịch trình theo dõi kết quả tại đây.'}
+        {operator ? 'Khung trả khách hiện chỉ xem ở trạng thái chuyến này.' : 'Khung trả khách do Quản lý vận hành thiết lập; theo dõi trạng thái tại đây.'}
       </p>}
-      <p className={styles.sectionMeta}>Các mốc hiển thị theo giờ địa phương của cảng{zone ? ` (${zone})` : '; chưa xác định được múi giờ cảng'}.</p>
+      <p className={styles.sectionMeta}>
+        Múi giờ cảng:{' '}
+        {zone === SHIP_TIME_ZONE
+          ? 'Giờ Việt Nam (UTC+7)'
+          : zone
+            ? `Giờ địa phương (${zone})`
+            : 'chưa xác định múi giờ cảng'}.
+      </p>
 
       {plan.canEdit && !zone && <p>Cập nhật múi giờ của cảng trước khi lập khung trả khách.</p>}
       {plan.canEdit && zone && (
@@ -170,33 +177,37 @@ function PlanForm({ plan, path, onSaved }: { plan: Plan; path: string; onSaved: 
             }
           }}
         >
-          <div className={styles.fieldGrid}>
-            <Field htmlFor={id + '-start'} label="Bắt đầu trả khách *" hint="Mặc định lấy theo giờ tàu cập cảng (giờ địa phương cảng)." error={fieldError}>
-              <input
-                id={id + '-start'}
-                type="datetime-local"
-                step={60}
-                min={arrivalWall || undefined}
-                max={endLimitWall || undefined}
-                value={start}
-                required
-                disabled={busy}
-                onChange={event => setStart(event.target.value)}
-              />
-            </Field>
-            <Field htmlFor={id + '-minutes'} label="Thời lượng dự kiến (phút) *" hint={availableMinutes > 0 ? `Tối đa ${availableMinutes} phút trong khung lịch cảng.` : undefined}>
-              <input
-                id={id + '-minutes'}
-                type="number"
-                min="1"
-                max={availableMinutes > 0 ? availableMinutes : undefined}
-                step="1"
-                value={minutes}
-                required
-                disabled={busy}
-                onChange={event => setMinutes(event.target.value)}
-              />
-            </Field>
+          <div className={styles.disembarkationFormRow}>
+            <div className={styles.disembarkationStartField}>
+              <Field htmlFor={id + '-start'} label="Bắt đầu trả khách *" hint="Theo giờ cập cảng cuối." error={fieldError}>
+                <input
+                  id={id + '-start'}
+                  type="datetime-local"
+                  step={60}
+                  min={arrivalWall || undefined}
+                  max={endLimitWall || undefined}
+                  value={start}
+                  required
+                  disabled={busy}
+                  onChange={event => setStart(event.target.value)}
+                />
+              </Field>
+            </div>
+            <div className={styles.disembarkationMinutesField}>
+              <Field htmlFor={id + '-minutes'} label="Thời lượng (phút) *" hint={availableMinutes > 0 ? `Tối đa ${availableMinutes} phút.` : undefined}>
+                <input
+                  id={id + '-minutes'}
+                  type="number"
+                  min="1"
+                  max={availableMinutes > 0 ? availableMinutes : undefined}
+                  step="1"
+                  value={minutes}
+                  required
+                  disabled={busy}
+                  onChange={event => setMinutes(event.target.value)}
+                />
+              </Field>
+            </div>
           </div>
           {valid ? (
             <p className={styles.sectionMeta} aria-live="polite">
