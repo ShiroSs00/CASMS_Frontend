@@ -154,7 +154,7 @@ function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: Catalog
         <div data-size="compact"><Field htmlFor="catalog-capacity" label="Sức chứa" error={errors.capacity}><input id="catalog-capacity" name="capacity" type="number" min={1} step={1} disabled={busy} value={draft.capacity} aria-invalid={Boolean(errors.capacity)} onChange={event => setDraft({ ...draft, capacity: event.target.value })} /></Field></div>
         <div data-size="compact"><Field htmlFor="catalog-defaultRequiredStaff" label="Nhân sự mặc định *" error={errors.defaultRequiredStaff}><input id="catalog-defaultRequiredStaff" name="defaultRequiredStaff" type="number" min={1} step={1} disabled={busy} value={draft.defaultRequiredStaff} aria-invalid={Boolean(errors.defaultRequiredStaff)} onChange={event => setDraft({ ...draft, defaultRequiredStaff: event.target.value })} /></Field></div>
       </FormSection>
-      <div className={styles.fullRow}><ServiceHoursEditor value={draft.operatingWindows} periods={initial?.operatingPeriods} error={errors.operatingWindows} onChange={operatingWindows=>setDraft({...draft,operatingWindows})}/></div>
+      <div className={styles.fullRow}><ServiceHoursEditor value={draft.operatingWindows} periods={initial?.operatingPeriods} allowKeepExisting={Boolean(initial && initial.operatingWindows == null)} error={errors.operatingWindows} onChange={operatingWindows=>setDraft({...draft,operatingWindows})}/></div>
       <details className={styles.advancedConfig} open={Boolean(initial || errors.preCruiseUsageLimit || errors.usageTimeZone)}>
         <summary>Kênh phục vụ và định mức trước chuyến</summary>
         <div className={styles.advancedConfigBody}>

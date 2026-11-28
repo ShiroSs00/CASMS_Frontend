@@ -81,13 +81,13 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
     {item && <><Panel><RecordFacts entries={[
       ['Mã', item.code], ['Loại', formatCatalogType(item.type)],
       ['Giá', item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`],
-      ...(kind === 'services' ? [['Sức chứa', item.capacity ?? 'Không giới hạn'] as const,['Nhân sự mặc định', `${item.defaultRequiredStaff ?? 1} nhân viên`] as const,['Đặt lịch trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'] as const,['Nhóm dịch vụ',localizeCategoryName(item.categoryName)] as const,['Đơn vị tính',formatUnitCode(item.unitCode) || '—'] as const] : []),
+      ...(kind === 'services' ? [['Sức chứa', item.capacity != null ? String(item.capacity) : 'Chưa thiết lập'] as const,['Nhân sự mặc định', item.defaultRequiredStaff != null ? `${item.defaultRequiredStaff} nhân viên` : 'Chưa thiết lập'] as const,['Đặt lịch trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'] as const,['Nhóm dịch vụ',localizeCategoryName(item.categoryName)] as const,['Đơn vị tính',formatUnitCode(item.unitCode) || '—'] as const] : []),
       ...(kind === 'services' ? [
         ...(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key =>
           [servicePurchaseFlags[key], item[key] == null ? 'Theo mặc định' : item[key] ? 'Có' : 'Không'] as const),
         ['Định mức trước chuyến', item.preCruiseUsagePolicy ? serviceUsagePolicyLabels[item.preCruiseUsagePolicy] : 'Không giới hạn'] as const,
         ['Số lượng tối đa', item.preCruiseUsageLimit ?? '—'] as const,
-        ['Múi giờ', item.usageTimeZone ?? 'Asia/Ho_Chi_Minh'] as const,
+        ['Múi giờ', item.usageTimeZone || 'Chưa cấu hình (mặc định Asia/Ho_Chi_Minh)'] as const,
         ['Giờ hoạt động', serviceHoursLabel(item.operatingWindows,item.operatingPeriods)] as const,
       ] : []),
       ...(kind === 'packages' ? [['Hiệu lực', `${item.startDate ?? '—'} → ${item.endDate ?? '—'}`] as const] : []),
