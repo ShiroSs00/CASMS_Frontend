@@ -58,7 +58,7 @@ export function IssueDetailPage() {
       ) : null}
       {state.status === 'ready' ? (
         <>
-          <PageHeader breadcrumb="VẬN HÀNH / SỰ CỐ" title={`${state.issue.code} · ${state.issue.displayTitle}`}
+          <PageHeader title={`${state.issue.code} · ${state.issue.displayTitle}`}
             description={`${state.issue.cruise ? `${state.issue.cruise.code} · ${state.issue.cruise.name}` : state.issue.ship.name} · tạo ${formatDate(state.issue.reportedAt)}`}
             actions={<>
 

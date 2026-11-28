@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import {readinessContextReturn} from '@/shared/lib/cruise-context'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { ApiError } from '@/shared/api/client'
 import { supplierApi } from '../api/supplier-api'
 import {

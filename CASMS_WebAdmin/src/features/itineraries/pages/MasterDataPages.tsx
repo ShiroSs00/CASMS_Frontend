@@ -93,9 +93,9 @@ function MasterList({ kind }: { kind: Kind }) {
   }, [kind, page, attempt, search, countryCode, status])
 
   return <ItineraryFrame>
-    <PageHeader breadcrumb="DANH MỤC VẬN HÀNH" title={copy.management} actions={access.roles.includes('OPERATIONS_MANAGER') && access.canDo(`${kind.toUpperCase()}_CREATE`) ? <ButtonLink to={`/admin/${copy.route}/new`}>Thêm {copy.singular}</ButtonLink> : undefined} />
+    <PageHeader title={copy.management} actions={access.roles.includes('OPERATIONS_MANAGER') && access.canDo(`${kind.toUpperCase()}_CREATE`) ? <ButtonLink to={`/admin/${copy.route}/new`}>Thêm {copy.singular}</ButtonLink> : undefined} />
     <CollectionSummary count={loading || error ? null : data?.total ?? null} visible={data?.items.length} filtered={activeOnly} label={`${copy.plural} trong kết quả`} scope="Tổng kết quả từ hệ thống" />
-    <Panel><ListFilters label={`Bộ lọc ${copy.singular}`} actions={activeOnly?<Button tone="secondary" onClick={()=>{setSearch('');setCountryCode('');setStatus('');setPage(1);setLoading(true)}}>Xóa bộ lọc</Button>:null}>
+    <section className={styles.listWorkspace} aria-label={copy.plural}><ListFilters label={`Bộ lọc ${copy.singular}`} actions={activeOnly?<Button tone="secondary" onClick={()=>{setSearch('');setCountryCode('');setStatus('');setPage(1);setLoading(true)}}>Xóa bộ lọc</Button>:null}>
         <Field htmlFor="directory-search" label={kind === 'port' ? 'Tìm theo tên hoặc mã cảng' : 'Tìm điểm đến'}><input id="directory-search" type="search" value={search} onChange={e => { setSearch(e.target.value); setPage(1); setLoading(true) }} /></Field>
         <Field htmlFor="directory-country" label="Quốc gia">
           <select id="directory-country" value={countryCode} onChange={e => { setCountryCode(e.target.value); setPage(1); setLoading(true) }}>
@@ -110,10 +110,10 @@ function MasterList({ kind }: { kind: Kind }) {
       {loading && <Loading label={`Đang tải ${copy.singular}…`} />}
       {error && <Notice title="Không tải được dữ liệu" tone="error"><p>{error}</p><Button onClick={load}>Thử lại</Button></Notice>}
       {!loading && !error && data && !data.items.length && <Empty title={activeOnly?`Không có ${copy.singular} phù hợp bộ lọc`:`Chưa có ${copy.singular}`} />}
-      {!loading && !error && data?.items.length && kind === 'port' ? <DataTable label="Danh sách cảng" headers={['Mã cảng', 'Tên cảng', 'Quốc gia', 'Múi giờ cảng', 'Trạng thái', 'Thao tác']}>{(data.items as Port[]).map((item) => <tr key={item.portId}><td><strong>{item.portCode}</strong></td><td>{item.portName}{item.coordinateSource?.locationName && <small className={styles.muted}> · {item.coordinateSource.locationName}</small>}</td><td>{formatCountry(item.countryCode)}</td><td>{formatTimeZone(item.timeZoneId)}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td style={{ whiteSpace: 'nowrap' }}><Link className={styles.link} style={{ whiteSpace: 'nowrap' }} to={`/admin/ports/${item.portId}`}>Chi tiết</Link></td></tr>)}</DataTable> : null}
+      {!loading && !error && data?.items.length && kind === 'port' ? <DataTable label="Danh sách cảng" headers={['Cảng', 'Quốc gia', 'Múi giờ cảng', 'Trạng thái', 'Thao tác']}>{(data.items as Port[]).map((item) => <tr key={item.portId}><th scope="row"><Link className={styles.link} to={`/admin/ports/${item.portId}`}>{item.portName}</Link><small>{item.portCode}</small>{item.coordinateSource?.locationName && <small className={styles.muted}> · {item.coordinateSource.locationName}</small>}</th><td>{formatCountry(item.countryCode)}</td><td>{formatTimeZone(item.timeZoneId)}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td style={{ whiteSpace: 'nowrap' }}><Link className={styles.link} style={{ whiteSpace: 'nowrap' }} to={`/admin/ports/${item.portId}`}>Chi tiết</Link></td></tr>)}</DataTable> : null}
       {!loading && !error && data?.items.length && kind === 'destination' ? <DataTable label="Danh sách điểm đến" headers={['Tên điểm đến', 'Quốc gia', 'Mô tả', 'Trạng thái', 'Thao tác']}>{(data.items as Destination[]).map((item) => <tr key={item.destinationId}><td><strong>{item.destinationName}</strong></td><td>{formatCountry(item.countryCode)}</td><td>{item.description || '—'}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td><Link className={styles.link} to={`/admin/destinations/${item.destinationId}`}>Chi tiết</Link></td></tr>)}</DataTable> : null}
       {data && data.pageCount > 1 && <div className={styles.pager}><span>{data.total} bản ghi</span><div><Button tone="secondary" disabled={loading || Boolean(error) || page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1) }}>Trước</Button> <Button tone="secondary" disabled={loading || Boolean(error) || page >= data.pageCount} onClick={() => { setLoading(true); setPage((value) => value + 1) }}>Sau</Button></div></div>}
-    </Panel>
+    </section>
   </ItineraryFrame>
 }
 
@@ -223,7 +223,7 @@ function MasterForm({ kind }: { kind: Kind }) {
 
   const retryLoad = () => { setLoading(true); setError(''); setLoadAttempt(value => value + 1) }
   return <ItineraryFrame>
-    <PageHeader breadcrumb="DANH MỤC VẬN HÀNH" title={`${editing ? 'Chỉnh sửa' : 'Thêm'} ${copy.singular}`} actions={<ButtonLink tone="secondary" to={`/admin/${copy.route}`}>Về danh sách</ButtonLink>} />
+    <PageHeader title={`${editing ? 'Chỉnh sửa' : 'Thêm'} ${copy.singular}`} actions={<ButtonLink tone="secondary" to={`/admin/${copy.route}`}>Về danh sách</ButtonLink>} />
     {loading ? <Loading label="Đang tải biểu mẫu…" /> : editing && !canSave ? <Notice title={`Không tải được ${copy.singular}`} tone="error"><p>{error}</p><Button onClick={retryLoad}>Thử lại</Button></Notice> : <EditorLayout><form ref={form} noValidate onSubmit={submit}>
       <Panel title={kind === 'destination' ? 'Thông tin điểm đến' : 'Thông tin cơ bản'}>
         <div className={`${styles.formGrid} ${kind === 'destination' ? styles.destinationGrid : ''}`}>
@@ -351,7 +351,7 @@ function MasterDetail({ kind }: { kind: Kind }) {
 
   const title = record ? (kind === 'port' ? (record as Port).portName : (record as Destination).destinationName) : copy.plural
   const status = record?.status
-  return <ItineraryFrame><PageHeader breadcrumb="DANH MỤC VẬN HÀNH" title={title} actions={record ? <div className={styles.detailActions} role="group" aria-label={`Thao tác ${copy.singular}`}>
+  return <ItineraryFrame><PageHeader title={title} actions={record ? <div className={styles.detailActions} role="group" aria-label={`Thao tác ${copy.singular}`}>
     <ButtonLink tone="secondary" autoWidth to={`/admin/${copy.route}`}>Về danh sách</ButtonLink>
     <Badge label={status ? directoryStatusLabels[status] : 'Chưa xác định'} tone={status === 'ACTIVE' ? 'success' : 'neutral'} />
     {can('UPDATE') && <Button tone="secondary" autoWidth disabled={busy} onClick={() => navigate(`/admin/${copy.route}/${id}/edit`)}>Chỉnh sửa</Button>}

@@ -315,80 +315,6 @@
   color: currentColor;
 }
 
-/* Compact OceVie Horizontal Queue Tab Bar (replaces tall 3-card switcher) */
-.opsQueueTabBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 4px;
-  margin-bottom: 14px;
-  background: var(--ui-surface, #ffffff);
-  border: 1px solid var(--cruise-border, #d5e0e4);
-  border-radius: var(--radius-md, 10px);
-}
-
-.opsQueueTabBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 6px 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 6px);
-  background: transparent;
-  color: var(--cruise-muted, #506777);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
-}
-
-.opsQueueTabBtn:hover {
-  background: var(--surface-warm, #f3ebdd);
-  color: var(--cruise-navy, #0b2a4a);
-}
-
-.opsQueueTabBtn[aria-selected=true] {
-  background: var(--cruise-navy, #0b2a4a);
-  color: #ffffff;
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgb(6 26 43 / 14%);
-}
-
-.opsQueueTabBtn:focus-visible {
-  outline: 2px solid var(--fg-2, #0e6b7a);
-  outline-offset: 2px;
-}
-
-.opsQueueTabBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background: rgb(11 42 74 / 8%);
-  color: var(--cruise-navy, #0b2a4a);
-}
-
-.opsQueueTabBadgePending {
-  background: #fef3c7;
-  color: #92400e;
-}
-
-.opsQueueTabBtn[aria-selected=true] .opsQueueTabBadge {
-  background: rgb(255 255 255 / 20%);
-  color: #ffffff;
-}
-
-.opsQueueTabBtn[aria-selected=true] .opsQueueTabBadgePending {
-  background: var(--ocevie-brand-gold, #d4af37);
-  color: #061a2b;
-}
-
 .queueStatusBar {
   display: flex;
   flex-wrap: wrap;
@@ -495,22 +421,10 @@
   outline-offset: 2px;
 }
 
-.queueFilterGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap: 10px 12px;
-  align-items: end;
-  padding: 12px 14px;
-  background: var(--ui-subtle, #f8fafc);
-  border: 1px solid var(--cruise-border, #d5e0e4);
-  border-radius: var(--radius-sm, 6px);
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.queueFilterGrid > * {
-  min-width: 0;
-}
+.queueWorkspace { display:grid; gap:var(--space-4); min-width:0; }
+.queueFilterGrid { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-3) var(--space-4); }
+.queueFilterGrid > * { min-width:0; flex:0 1 13rem; }
+.queueFilterGrid > .queueFilterSearch { flex-basis:20rem; }
 
 .queueAdvancedFilters {
   margin-top: 8px;

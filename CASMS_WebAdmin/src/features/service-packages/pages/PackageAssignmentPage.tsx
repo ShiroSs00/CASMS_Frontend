@@ -2,7 +2,7 @@ import { useCallback, useId, useRef, useState } from 'react'
 import { BookingPassengerPicker, type BookingContext, type BookingPassenger } from '@/domain/booking-context'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import {Badge,Button,ButtonLink,Empty,Field,Modal,Notice,PageHeader,Panel} from '@/shared/ui'
+import {Badge,Button,ButtonLink,Empty,Field,Modal,Notice,PageHeader} from '@/shared/ui'
 import { servicePackageApi } from '../api/service-package-api'
 import { CatalogFrame, CatalogState } from '../components/CatalogUI'
 import styles from '../components/PackageAssignment.module.css'
@@ -19,7 +19,7 @@ function dateLabel(value: string | null | undefined, includeTime = false) {
 const bookingLabels = { Draft: 'Chờ xác nhận', Confirmed: 'Đã xác nhận', Cancelled: 'Đã hủy' }
 
 export function PackageAssignmentPage() {
-  return <CatalogFrame><PageHeader breadcrumb="ĐẶT CHỖ / GÓI DỊCH VỤ" title="Phân bổ gói dịch vụ"
+  return <CatalogFrame><PageHeader title="Phân bổ gói dịch vụ"
 
     actions={<ButtonLink tone="secondary" to="/admin/service-packages">Danh mục gói</ButtonLink>} />
 
@@ -28,7 +28,7 @@ export function PackageAssignmentPage() {
 }
 export function BookingPackageAssignments({ bookingId, onChanged }: { bookingId?: string; onChanged?: () => void }) {
   const access = useSessionAccess()
-  const searchId = useId(), groupName = useId()
+  const searchId = useId(), groupName = useId(), contextId = useId(), packagesId = useId()
   const [booking, setBooking] = useState<BookingContext | null>(null), [passenger, setPassenger] = useState<BookingPassenger | null>(null)
   const [packageId, setPackageId] = useState(''), [search, setSearch] = useState('')
   const [method, setMethod] = useState<'POST' | 'PUT' | 'DELETE' | null>(null)
@@ -64,17 +64,18 @@ export function BookingPackageAssignments({ bookingId, onChanged }: { bookingId?
   return <>
     {success && <div className={styles.notice}><Notice title="Đã cập nhật phân bổ" tone="success">{success}</Notice></div>}
     <div className={styles.layout}>
-      <Panel title="1. Chọn hành khách" >
+      <section className={styles.passenger} aria-labelledby={contextId}>
+        <h2 id={contextId}>Hành khách</h2>
         <div className={styles.picker}><BookingPassengerPicker fixedBookingId={bookingId} initialBookingId={bookingId} value={passengerId ?? ''} disabled={busy}
           onChange={(person, context) => { setPassenger(person); setBooking(context); setMethod(null); setPackageId(''); setSearch(''); setError(''); setSuccess('') }} /></div>
         {passenger && booking && <>
           <div className={styles.context}>
-            <div className={styles.contextTop}><span className={styles.eyebrow}>Hành khách đã chọn</span><Badge label={bookingLabels[booking.bookingStatus]} tone={booking.bookingStatus === 'Draft' ? 'warning' : 'neutral'} /></div>
+            <div className={styles.contextTop}><Badge label={bookingLabels[booking.bookingStatus]} tone={booking.bookingStatus === 'Draft' ? 'warning' : 'neutral'} /></div>
             <strong>{passenger.fullName}</strong><p>{booking.bookingReference} · {booking.cruiseName}</p>
             {passenger.cabinNumber && <p>Cabin {passenger.cabinNumber}</p>}
           </div>
           <section className={styles.current} aria-label="Gói hiện tại">
-            <p className={styles.eyebrow}>Gói hiện tại</p>
+            <p className={styles.label}>Gói hiện tại</p>
             <CatalogState {...assignments} />
             {assignments.data && !assignments.error && (current ? <>
               <h3>{currentName}</h3>
@@ -86,13 +87,13 @@ export function BookingPackageAssignments({ bookingId, onChanged }: { bookingId?
           {hasPermission && booking.bookingStatus !== 'Draft' && <p className={styles.hint}>Đặt chỗ {booking.bookingStatus === 'Confirmed' ? 'đã xác nhận' : 'đã hủy'} chỉ cho phép xem. Gói được chốt cùng đặt chỗ. Bạn có thể gán, đổi hoặc gỡ gói khi đặt chỗ còn chờ xác nhận.</p>}
           {passenger.participationStatus !== 'Active' && <p className={styles.hint}>Hành khách đã hủy tham gia nên không thể cập nhật gói.</p>}
         </>}
-      </Panel>
-      <Panel title="2. Chọn gói dịch vụ" >
+      </section>
+      <section className={styles.packages} aria-labelledby={packagesId}>
+        <h2 id={packagesId}>Gói dịch vụ</h2>
         <div className={styles.search}><Field htmlFor={searchId} label="Tìm gói dịch vụ"><input id={searchId} type="search" placeholder="Nhập tên hoặc mã gói…" value={search} onChange={event => setSearch(event.target.value)} disabled={busy || packages.loading || Boolean(packages.error)} /></Field>
           {packages.data && <p className={styles.count}>{visiblePackages.length} gói đang hoạt động</p>}
         </div>
         <CatalogState {...packages} />
-        {!passenger && null}
         {packages.data && !packages.error && (visiblePackages.length ? <fieldset className={styles.options} disabled={busy || !allowed}>
           <legend className={styles.legend}>Các gói đang hoạt động</legend>
           {visiblePackages.map(item => <label className={`${styles.option} ${packageId === item.id ? styles.selected : ''}`} key={item.id}>
@@ -109,10 +110,10 @@ export function BookingPackageAssignments({ bookingId, onChanged }: { bookingId?
           {search.trim() && <Button tone="secondary" onClick={() => setSearch('')}>Xóa tìm kiếm</Button>}
         </Empty>)}
         <div className={styles.selection}>
-          <div><span className={styles.eyebrow}>Gói đã chọn</span><strong>{selectedPackage?.name ?? 'Chưa chọn gói'}</strong><p className={styles.hint}>{passenger ? `Phân bổ cho ${passenger.fullName}` : 'Vui lòng chọn hành khách trước'}</p></div>
+          <div><span className={styles.label}>Gói đã chọn</span><strong>{selectedPackage?.name ?? 'Chưa chọn gói'}</strong><p className={styles.hint}>{passenger ? `Phân bổ cho ${passenger.fullName}` : 'Vui lòng chọn hành khách trước'}</p></div>
           {hasPermission && <Button disabled={busy || !canSave} onClick={() => confirmChange(current ? 'PUT' : 'POST')}>{current ? 'Xem lại thay đổi' : 'Xem lại phân bổ'}</Button>}
         </div>
-      </Panel>
+      </section>
     </div>
     {method && hasPermission && <Modal title={method === 'DELETE' ? 'Gỡ gói của hành khách?' : method === 'PUT' ? 'Xác nhận đổi gói' : 'Xác nhận phân bổ gói'} busy={busy} protectChanges={false} onClose={() => setMethod(null)}
       footer={<div className={styles.actions}><Button tone="secondary" disabled={busy} onClick={() => setMethod(null)}>Quay lại</Button><Button tone={method === 'DELETE' ? 'danger' : 'primary'} disabled={busy || !allowed || (method !== 'DELETE' && !canSave)} onClick={() => void save()}>{busy ? 'Đang cập nhật…' : method === 'DELETE' ? 'Gỡ gói' : 'Xác nhận phân bổ'}</Button></div>}>

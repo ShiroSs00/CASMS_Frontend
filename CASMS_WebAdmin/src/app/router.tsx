@@ -21,7 +21,7 @@ const adminRoutes = [
   { path: '/admin/ship-types/:typeId/edit', lazy: shipPageWithViewer('ShipTypeDesignPage') },
   { path: '/admin/fleet-dashboard', lazy: featurePage(() => import('@/features/ship-deck-cabin'), 'FleetDashboardPage') },
   { path: '/admin/ship-import', lazy: featurePage(loadShipImportPage, 'ShipImportPage') },
-  { path: '/admin/system', lazy: featurePage(() => import('./pages/AdminSystemPage'), 'AdminSystemPage') },
+  { path: '/admin/system', lazy: featurePage(() => import('@/features/employees'), 'EmployeesPage') },
   { path: '/admin/staffing', lazy: featurePage(() => import('@/features/cruises'), 'StaffingInboxPage') },
   { path: '/admin/staffing-reviews', lazy: featurePage(() => import('@/features/cruises'), 'StaffingReviewInboxPage') },
   { path: '/admin/service-locations', lazy: featurePage(() => import('@/features/cruises'), 'ServiceLocationInboxPage') },

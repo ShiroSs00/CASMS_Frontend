@@ -55,11 +55,11 @@ export function RealBookingList() {
     const bookingAgent = access.roles.length === 1 && access.roles[0] === 'BOOKING_AGENT';
     const [openPanel, setOpenPanel] = useState<'lookup' | 'sale' | null>(null);
     return <RealBookingFrame><div className={agentStyles.workspace}>
-    <PageHeader title="Quản lý đặt chỗ" breadcrumb="" actions={<>{!bookingAgent && <><ButtonLink tone="secondary" to={root + '/cruises'}>Chuyến đang mở bán</ButtonLink><ButtonLink tone="secondary" to={root + '/lookup'}>Tra cứu bằng mã</ButtonLink></>}
+    <PageHeader title="Đặt chỗ" actions={<>{!bookingAgent && <><ButtonLink tone="secondary" to={root + '/cruises'}>Chuyến đang mở bán</ButtonLink><ButtonLink tone="secondary" to={root + '/lookup'}>Tra cứu bằng mã</ButtonLink></>}
         {access.roles.includes('BOOKING_AGENT') && access.canDo('BOOKING_CREATE') && <ButtonLink to={root + '/new'}>Đặt hộ tại quầy</ButtonLink>}</>}/>
     <section className={`${agentStyles.register} ${agentStyles.bookingTable}`} aria-labelledby="booking-register-heading">
       <div className={agentStyles.registerHeading}>
-        <div><h2 id="booking-register-heading">Danh sách đặt chỗ</h2>{!list.loading && !list.error && list.data && <p aria-live="polite">{normalizedSearch ? `${visibleBookings.length.toLocaleString('vi-VN')} / ${list.data.content.length.toLocaleString('vi-VN')} đặt chỗ trên trang hiện tại` : `${list.data.totalElements.toLocaleString('vi-VN')} đặt chỗ`}</p>}</div>
+        <div><span id="booking-register-heading">Kết quả</span>{!list.loading && !list.error && list.data && <p aria-live="polite">{normalizedSearch ? `${visibleBookings.length.toLocaleString('vi-VN')} / ${list.data.content.length.toLocaleString('vi-VN')} đặt chỗ trên trang hiện tại` : `${list.data.totalElements.toLocaleString('vi-VN')} đặt chỗ`}</p>}</div>
         {bookingAgent && access.canDo('BOOKING_READ') && <div className={agentStyles.toolbarActions}>
           <Button tone="secondary" autoWidth aria-haspopup="dialog" onClick={() => setOpenPanel('sale')}>Chuyến đang mở bán</Button>
           <Button tone="secondary" autoWidth aria-haspopup="dialog" onClick={() => setOpenPanel('lookup')}>Tra cứu nhanh</Button>
@@ -84,7 +84,7 @@ export function RealBookingList() {
       {list.data && !list.loading && !list.error && (visibleBookings.length ? <>
         <div className={agentStyles.desktopRows}>
           <p className={agentStyles.scrollHint}>Cuộn ngang để xem các cột còn lại.</p>
-          <DataTable label="Danh sách đặt chỗ" headers={['Mã đặt chỗ', 'Tên chuyến', 'Tạo lúc (giờ VN)', 'Khách', 'Tổng giá vé', 'Trạng thái', 'Thao tác']}>
+          <DataTable label="Danh sách đặt chỗ" numericColumns={[3, 4]} headers={['Mã đặt chỗ', 'Tên chuyến', 'Tạo lúc (giờ VN)', 'Khách', 'Tổng giá vé', 'Trạng thái', 'Thao tác']}>
           {visibleBookings.map(item => <tr key={item.bookingId}>
             <td><Link className={listStyles.reference} to={detailPath(item.bookingId)}>{item.bookingReference}</Link></td>
             <td><span className={listStyles.cruise}>{item.cruiseName}</span></td>
@@ -141,7 +141,7 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
         detail.retry();
     };
     return <RealBookingFrame><div className={agentStyles.workspace}>
-      <PageHeader title={booking?.bookingReference ?? 'Chi tiết đặt chỗ'} breadcrumb="Đặt chỗ / Chi tiết"
+      <PageHeader title={booking?.bookingReference ?? 'Chi tiết đặt chỗ'}
         description={booking?.cruiseName}
         actions={<ButtonLink tone="secondary" to={'/admin/bookings' + search}>Về danh sách đặt chỗ</ButtonLink>} />
       {booking && <div className={agentStyles.detailSummary}>
@@ -177,7 +177,7 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
 export function BookingLookupPage() {
     const [params] = useSearchParams();
     return <RealBookingFrame><div className={agentStyles.workspace}>
-      <PageHeader title="Tra cứu đặt chỗ" breadcrumb="" actions={<ButtonLink tone="secondary" to="/admin/bookings">Về danh sách đặt chỗ</ButtonLink>} />
+      <PageHeader title="Tra cứu đặt chỗ" actions={<ButtonLink tone="secondary" to="/admin/bookings">Về danh sách đặt chỗ</ButtonLink>} />
       <BookingLookup initialReference={params.get('reference') ?? ''} />
     </div></RealBookingFrame>;
 }

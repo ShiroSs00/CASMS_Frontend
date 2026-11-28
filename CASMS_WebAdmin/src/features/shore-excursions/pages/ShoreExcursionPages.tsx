@@ -48,10 +48,9 @@ export function ShoreExcursionListPage() {
   }
   const hasFilters = Boolean(keyword || cruiseStopId || supplierId || rawStatus)
   return <ShoreLayout>
-    <PageHeader breadcrumb="Dịch vụ bờ" title="Chuyến tham quan bờ" actions={access.canDo("EXCURSION_CREATE") && <ButtonLink to={`${root}/new`}>+ Tạo tour bờ</ButtonLink>} />
+    <PageHeader title="Chuyến tham quan bờ" actions={access.canDo("EXCURSION_CREATE") && <ButtonLink to={`${root}/new`}>Tạo tour trên bờ</ButtonLink>} />
     {[stops, suppliers].map((lookup, index) => lookup.error && <Notice key={index} title="Chưa tải được danh mục lọc" tone="warning"><p>{lookup.error.message}</p><Button tone="secondary" size="compact" autoWidth onClick={lookup.retry}>Thử lại</Button></Notice>)}
-    <Panel>
-      <div style={{ display: 'grid', gap: '16px' }}>
+    <section className={styles.listWorkspace} aria-label="Lịch tour trên bờ">
         <form key={search.toString()} noValidate onSubmit={filter}>
           <div className={styles.filters} style={{ alignItems: 'end' }}>
             <Field htmlFor="excursion-filter-q" label="Tìm kiếm">
@@ -69,18 +68,17 @@ export function ShoreExcursionListPage() {
               <select id="excursion-filter-status" name="status" defaultValue={rawStatus ?? ''}><option value="">Tất cả</option>{excursionStatuses.map((value) => <option key={value} value={value}>{statusLabels[value]}</option>)}</select>
             </Field>
             <div className={styles.actions}>
-              <Button type="submit" autoWidth>Lọc</Button>
+              <Button type="submit" tone="secondary" autoWidth>Lọc</Button>
               {hasFilters && <Button tone="secondary" autoWidth onClick={() => setSearch({})}>Xóa lọc</Button>}
             </div>
           </div>
         </form>
         {query.loading ? <Loading label="Đang tải chuyến tham quan…" /> : query.error != null ? <ShoreError error={query.error} onRetry={query.reload} /> : query.data && (
-          !visibleItems.length ? <Empty title="Chưa có chuyến tham quan phù hợp" /> : <DataTable label="Danh sách chuyến tham quan bờ" headers={['Mã / tên', 'Nhà cung cấp', 'Bắt đầu', 'Trở về dự kiến', 'Chỗ còn lại', 'Trạng thái']}>
-            {[...visibleItems].sort((a, b) => (Date.parse(b.createdAt ?? b.startTime) || 0) - (Date.parse(a.createdAt ?? a.startTime) || 0)).map((item) => <tr key={item.shoreExcursionId}><td><Link className={styles.link} to={`${root}/${item.shoreExcursionId}`}>{item.excursionName}</Link><div>{item.excursionCode ?? '—'}</div></td><td>{item.supplierName}</td><td>{displayTime(item.startTime)}</td><td>{displayTime(item.plannedReturnTime)}</td><td>{item.availableCapacity} / {item.maximumCapacity}</td><td><ExcursionBadge status={item.status} /></td></tr>)}
+          !visibleItems.length ? <Empty title="Chưa có chuyến tham quan phù hợp" /> : <DataTable label="Danh sách chuyến tham quan bờ" numericColumns={[4]} headers={['Mã / tên', 'Nhà cung cấp', 'Bắt đầu', 'Trở về dự kiến', 'Chỗ còn lại', 'Trạng thái']}>
+            {[...visibleItems].sort((a, b) => (Date.parse(b.createdAt ?? b.startTime) || 0) - (Date.parse(a.createdAt ?? a.startTime) || 0)).map((item) => <tr key={item.shoreExcursionId}><td><Link className={styles.link} to={`${root}/${item.shoreExcursionId}`}>{item.excursionName}</Link><div>{item.excursionCode ?? '—'}</div></td><td>{item.supplierName}</td><td>{displayTime(item.startTime)}</td><td>{displayTime(item.plannedReturnTime)}</td><td data-numeric>{item.availableCapacity} / {item.maximumCapacity}</td><td><ExcursionBadge status={item.status} /></td></tr>)}
           </DataTable>
         )}
-      </div>
-    </Panel>
+    </section>
   </ShoreLayout>
 }
 
@@ -120,7 +118,7 @@ function ExcursionDetail({ id }: { id: string }) {
     <Link className={styles.link} to={root}>← Chuyến tham quan bờ</Link>
     {destSuccess && <Notice title="Đã cập nhật" tone="success">{destSuccess}</Notice>}
     {query.loading ? <Loading label="Đang tải chi tiết…" /> : query.error != null ? <ShoreError error={query.error} onRetry={query.reload} /> : item && <>
-      <PageHeader breadcrumb="Dịch vụ bờ / Chuyến tham quan" title={item.excursionName} description={item.excursionCode ?? 'Chưa có mã chuyến tham quan'} actions={<div className={styles.detailToolbar}>
+      <PageHeader title={item.excursionName} description={item.excursionCode ?? 'Chưa có mã chuyến tham quan'} actions={<div className={styles.detailToolbar}>
         <div className={styles.recordStatus}><span>Trạng thái</span><ExcursionBadge status={item.status} /></div>
         <ExcursionActions excursion={item} onRefresh={query.reload}>
           {canLinkDestination && <Button tone="secondary" onClick={() => { setDestId(''); setDestError(''); setDestOpen(true) }}>Gắn điểm đến</Button>}
@@ -180,7 +178,7 @@ export function ShoreExcursionFormPage() {
   const { excursionId } = useParams()
   const [params] = useSearchParams(), contextKey = JSON.stringify([excursionId, params.get('cruiseId'), params.get('cruiseStopId'), params.get('returnTo')])
   const returnTo = cruiseContextReturn(params.get('returnTo'), params.get('cruiseId'))
-  return <ShoreLayout><Link className={styles.link} to={returnTo ?? root}>← {returnTo ? 'Chuyến khởi hành' : 'Chuyến tham quan bờ'}</Link><PageHeader breadcrumb="Dịch vụ bờ / Chuyến tham quan" title={excursionId ? 'Chỉnh sửa chuyến tham quan' : 'Tạo chuyến tham quan'}  />{excursionId ? <EditExcursion key={contextKey} id={excursionId} /> : <SaveExcursion key={contextKey} />}</ShoreLayout>
+  return <ShoreLayout><Link className={styles.link} to={returnTo ?? root}>← {returnTo ? 'Chuyến khởi hành' : 'Chuyến tham quan bờ'}</Link><PageHeader title={excursionId ? 'Chỉnh sửa chuyến tham quan' : 'Tạo chuyến tham quan'}  />{excursionId ? <EditExcursion key={contextKey} id={excursionId} /> : <SaveExcursion key={contextKey} />}</ShoreLayout>
 }
 function EditExcursion({ id }: { id: string }) {
   const load = useCallback((signal: AbortSignal) => shoreExcursionApi.get(id, signal), [id])

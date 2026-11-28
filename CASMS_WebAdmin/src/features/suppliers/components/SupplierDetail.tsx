@@ -55,7 +55,7 @@ export function SupplierDetail({ supplier, embedded = false, actionInProgress = 
     <ButtonLink tone="secondary" to={`/admin/shore-excursions?supplierId=${supplier.id}`}>Các chuyến tham quan</ButtonLink>
   </div>
   return <div className={styles.stack}>
-    {!embedded ? <PageHeader title={supplier.supplierName} breadcrumb="NHÀ CUNG CẤP" actions={actions} /> : actions}
+    {!embedded ? <PageHeader title={supplier.supplierName} actions={actions} /> : actions}
     {actionFeedback && !anyModalOpen && <Notice title={actionFeedback.type === 'error' ? 'Chưa thực hiện được' : 'Đã cập nhật'} tone={actionFeedback.type === 'error' ? 'error' : 'success'}>{actionFeedback.message}{onDismissFeedback && <Button tone="text" onClick={onDismissFeedback}>Đóng thông báo</Button>}</Notice>}
     <div className={styles.statuses}><Badge label={supplierStatusLabels[supplier.status]} tone={supplier.status === 'ACTIVE' ? 'success' : 'neutral'} /><Badge label={supplierVerificationLabels[supplier.verificationStatus]} tone={supplier.verificationStatus === 'VERIFIED' ? 'success' : supplier.verificationStatus === 'REJECTED' ? 'error' : 'warning'} /></div>
     {access.canDo('SUPPLIER_STATUS_CHANGE') && supplier.status === 'INACTIVE' && !canActivate && (

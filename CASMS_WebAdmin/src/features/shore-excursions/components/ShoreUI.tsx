@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ApiError } from '@/shared/api'
 import { Badge, Button, Notice } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { statusLabels, type ExcursionStatus } from '../model/shore-excursion'
 import styles from './ShoreExcursions.module.css'
 

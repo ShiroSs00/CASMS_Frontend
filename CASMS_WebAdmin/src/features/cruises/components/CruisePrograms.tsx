@@ -9,7 +9,7 @@ import {ApiError,apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
 import {businessErrorMessage} from '@/shared/api/business-errors'
 import {businessCopy} from '@/shared/i18n/business-copy'
-import {Button,Field,Loading,Notice,Panel,Modal} from '@/shared/ui'
+import {Button,Field,Loading,Notice,Panel, Tabs,Modal} from '@/shared/ui'
 import {journeyTime,SHIP_TIME_ZONE} from '@/shared/lib/journey-time'
 import {programInstant} from '../model/program-time'
 import {effectiveActivityAreas,programModelBlocker,programServiceLabel} from '../model/program-options'
@@ -207,16 +207,10 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
    {editable&&kind==='activities'&&(creating||Boolean(editing))&&programModelBlocker(data.options)&&<Notice title="Chưa thể chọn khu vực hoạt động" tone="warning">
     {programModelBlocker(data.options)}
    </Notice>}
-   <div className={styles.programKindTabs} role="tablist" aria-label={businessCopy('program.field.content')}>
-    {((Object.keys(titles) as Kind[]).filter(k=>!data.plan.unifiedPackageReview||k!=='packages')).map(k=>{
-     const active=kind===k
-     const count=data.programs[k].length
-     return <button key={k} type="button" role="tab" aria-selected={active} className={`${styles.programKindTab} ${active?styles.programKindTabActive:''}`} disabled={busy||Boolean(editing)||Boolean(editingPackage)||Boolean(editingExcursion)} onClick={()=>{setKind(k);setSearch('');setError('')}}>
-      <span>{titles[k]}</span>
-      <span className={styles.programKindCount}>{count}</span>
-     </button>
-    })}
-   </div>
+   <Tabs id="cruise-program" label={businessCopy('program.field.content')} value={kind}
+     items={(Object.keys(titles) as Kind[]).filter(k=>!data.plan.unifiedPackageReview||k!=='packages').map(k=>({key:k,label:`${titles[k]} (${data.programs[k].length})`,disabled:busy||Boolean(editing)||Boolean(editingPackage)||Boolean(editingExcursion)}))}
+     onChange={next=>{setKind(next);setSearch('');setError('')}} />
+   <section id={`cruise-program-panel-${kind}`} role="tabpanel" aria-labelledby={`cruise-program-tab-${kind}`}>
    {(data.programs[kind].length>0||canCreate)&&<div className={styles.programToolbar}>
     {data.programs[kind].length>0&&<div>
      <Field htmlFor="program-search" label="Tìm trong danh sách">
@@ -268,6 +262,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     </div>
    )}
    {data.programs[kind].length>0&&!data.programs[kind].some(p=>p.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))&&<p className={styles.emptyProgram}>Không có nội dung khớp với “{search}”. <Button tone="text" onClick={()=>setSearch('')}>Xóa tìm kiếm</Button></p>}
+   </section>
    {areaEditing&&editable&&<Modal busy={busy} title="Chọn khu vực hoạt động"
       description={areaEditing.name} onClose={()=>setAreaEditing(null)} footer={<>
         <Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>setAreaEditing(null)}>Hủy</Button>

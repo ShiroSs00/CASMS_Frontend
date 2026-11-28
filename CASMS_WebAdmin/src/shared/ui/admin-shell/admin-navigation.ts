@@ -15,14 +15,14 @@ const tools: readonly AdminNavigationItem[] = [
   { label:'Hành khách trên tàu', to:'/admin/passenger-tracking', permissionMode:'ALL', permissions:['SHIP_READ','BLE_TELEMETRY_READ'] },
   { label:'Thiết lập thiết bị định vị', to:'/admin/ship-models', permissionMode:'ALL', permissions:['SHIP_READ','SHIP_MODEL_READ'] },
   { label:'Tổng quan tàu', to:'/admin/fleet-dashboard', permissionMode:'ANY', permissions:['SHIP_READ'] },
-  { label:'Quản lý loại tàu', to:'/admin/ship-types', permissionMode:'ALL', permissions:[], roles:['ADMIN'] },
+  { label:'Loại tàu', to:'/admin/ship-types', permissionMode:'ALL', permissions:[], roles:['ADMIN'] },
   { label:'Tài khoản nhân sự', to:'/admin/system', permissionMode:'ANY', permissions:['USER_READ'] },
   { label:'Phân công nhân sự', to:'/admin/staffing', permissionMode:'ANY', permissions:['CRUISE_STAFF_ASSIGN'] },
   { label:'Duyệt phương án nhân sự', to:'/admin/staffing-reviews', permissionMode:'ANY', permissions:['CRUISE_PREPARATION_READ','CRUISE_VALIDATE'] },
   { label:'Bố trí dịch vụ', to:'/admin/service-locations', permissionMode:'ALL', permissions:['CRUISE_PREPARATION_READ'] },
   { label:'Xét duyệt tàu cho chuyến', to:'/admin/preparation-requests', permissionMode:'ANY', permissions:['CRUISE_PREPARATION_READ','TOUR_PACKAGE_MANAGE'] },
   { label:'Đặt chỗ', to:'/admin/bookings', permissionMode:'ANY', permissions:['BOOKING_READ'] },
-  { label:'Quản lý điểm đến', to:'/admin/destinations', permissionMode:'ANY', permissions:['DESTINATION_READ'] },
+  { label:'Điểm đến', to:'/admin/destinations', permissionMode:'ANY', permissions:['DESTINATION_READ'] },
   { label:'Cảng ghé', to:'/admin/ports', permissionMode:'ANY', permissions:['PORT_READ'] },
   { label:'Danh sách tàu', to:'/admin/ships', permissionMode:'ANY', permissions:['SHIP_READ'] },
   { label:'Boong', to:'/admin/decks', permissionMode:'ANY', permissions:['DECK_READ','CABIN_READ'] },
@@ -65,15 +65,12 @@ export const adminWorkspaces: readonly AdminWorkspace[] = [
     steps:['Chuẩn bị hoạt động trên tàu và tour ghé cảng.','Cấu hình dịch vụ, sản phẩm, gói và quyền lợi.','Quản lý đăng ký, phân nhóm và điểm danh.','Theo dõi yêu cầu phục vụ và trạng thái hoạt động.'],
     action:{label:'Tạo hoạt động mẫu',to:'/admin/activities/new',permission:'ACTIVITY_CREATE'} },
 ]
-export const adminNavigation = [{label:'CÔNG VIỆC VÀ TRA CỨU',items:tools}]
 export function canOpenAdminItem(item: AdminNavigationItem, access: AdminAccess) {
   return Boolean(item.to) && access.status==='ready' && Boolean(item.permissionMode && item.permissions && hasPermissions(access,{mode:item.permissionMode,permissions:item.permissions,roles:item.roles}))
 }
 export function canEnterWorkspace(workspace: AdminWorkspace, access: AdminAccess) {
   return access.status==='ready' && hasPermissions(access,{mode:'ANY',permissions:workspace.permissions})
 }
-export function workspaceUrl(workspace: AdminWorkspace) { return '/admin/workspaces/'+workspace.id }
-export function workspaceTools(workspace: AdminWorkspace) { return workspace.tools.map(tool=>tools.find(item=>item.to==='/admin/'+tool)!) }
 export function workspaceForPath(pathname: string) {
   const section=pathname.split('/')[2]
   if(pathname.split('/').includes('regulations')) return adminWorkspaces[1]
@@ -82,26 +79,8 @@ export function workspaceForPath(pathname: string) {
   if(['cruises','itineraries','itinerary-history'].includes(section)) return adminWorkspaces[1]
   return adminWorkspaces.find(w=>w.tools.includes(section))
 }
-export const adminToolDescriptions: Record<string,string> = {
-  trips:businessCopy('workspace.crm.tripDescription'),
-  cruises:'Ngày khởi hành, tàu được phân công và vòng đời chuyến đi.', itineraries:'Lịch từng ngày, cảng ghé và thời gian dừng.',
-  destinations:'Thông tin điểm đến và quốc gia trong tuyến đi.', ports:'Cảng ghé và thông tin phục vụ lịch trình.',
-  ships:'Trạng thái tàu và mức sẵn sàng vận hành.', decks:'Cấu trúc boong và liên kết với từng tàu.',
-  cabins:'Loại phòng, sức chứa và trạng thái sử dụng.', bookings:'Đặt chỗ, hành khách và hợp đồng.',
-  issues:'Ghi nhận, theo dõi và xử lý sự cố.', regulations:'Quy định áp dụng cho tàu và chuyến đi.',
-  suppliers:'Thông tin đối tác và dịch vụ cung ứng.', 'shore-excursions':'Chuyến tham quan theo lịch ghé cảng.',
-  'tour-groups':'Nhóm hành khách và điều phối tour.', activities:'Hoạt động, sức chứa và đăng ký trên tàu.',
-  services:'Danh mục dịch vụ, giá và trạng thái.', products:'Danh mục mặt hàng bán lẻ trên tàu, ví dụ quà lưu niệm.',
-  'service-packages':'Gói dịch vụ, thành phần và quyền lợi.', 'service-requests':'Yêu cầu, phân công và tiến độ phục vụ.',
-  'package-assignments':'Gói và quyền lợi của hành khách.',
-}
 const staffRolePriority=['ADMIN','CRUISE_MANAGER','HR_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER','ACTIVITY_SERVICE_MANAGER','ONBOARD_STAFF','BOOKING_AGENT','CUSTOMER_SERVICE','CHECKIN_STAFF','FINANCE_OFFICER'] as const
 export function primaryStaffRole(roles: readonly string[]) { return staffRolePriority.find(r=>roles.includes(r)) }
-export function roleWorkspace(roles: readonly string[]) {
-  const role=primaryStaffRole(roles)
-  const id=role==='CRUISE_MANAGER'?'schedule':role==='SHIP_MANAGER'||role==='OPERATIONS_MANAGER'?'operations':role==='ACTIVITY_SERVICE_MANAGER'?'services':undefined
-  return adminWorkspaces.find(w=>w.id===id)
-}
 export function staffRoleHome(roles: readonly string[], access?: AdminAccess) {
   if (!primaryStaffRole(access?.roles ?? roles) || access?.status !== 'ready') return null
   if (primaryStaffRole(access.roles ?? roles) === 'ONBOARD_STAFF') return roleNavigationItems(roles, access).find(item => item.to === '/admin/service-requests')?.to ?? null
@@ -216,7 +195,7 @@ export function roleNavigationItems(roles: readonly string[], access: AdminAcces
     ordered.splice(index < 0 ? ordered.length : index + 1, 0, { label: 'Quản lý phạm vi', to: '/admin/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] })
   }
   return ordered.filter(item=>canOpenAdminItem(item,access)&&canRoleOpenAdminPath(currentRoles,item.to!,'',access))
-    .map(item=>primaryRole==='SHIP_MANAGER'&&item.to==='/admin/fleet-dashboard'?{...item,label:'Tàu được phân công'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/decks'?{...item,label:'Boong và phòng'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/preparation-requests'?{...item,label:'Xác nhận tàu'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/service-locations'?{...item,label:'Bố trí dịch vụ'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/staffing-reviews'?{...item,label:'Khu vực & nhân sự'}:item)
+    .map(item=>primaryRole==='SHIP_MANAGER'&&item.to==='/admin/fleet-dashboard'?{...item,label:'Tàu được phân công'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/decks'?{...item,label:'Boong và phòng'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/preparation-requests'?{...item,label:'Xác nhận tàu'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/service-locations'?{...item,label:'Bố trí dịch vụ'}:primaryRole==='SHIP_MANAGER'&&item.to==='/admin/staffing-reviews'?{...item,label:'Khu vực và nhân sự'}:item)
     .filter(item=>primaryRole!=='SHIP_MANAGER'||!['/admin/fleet-dashboard','/admin/decks','/admin/cabins'].includes(item.to!))
 }
 export type AdminNavigationGroup = { id: string; label: string; items: AdminNavigationItem[]; direct?: boolean }
@@ -281,7 +260,7 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
     if (coordItems.length > 0) {
       result.push({
         id: 'ship-coordination',
-        label: 'Phối hợp & duyệt chuyến',
+        label: 'Phối hợp chuyến',
         items: coordItems,
       })
     }
@@ -296,7 +275,7 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
           : item)
     const groups=[
       {id:'preparation',label:'Chuẩn bị cho chuyến',sections:['preparation-requests','cruises','activities','shore-excursions']},
-      {id:'catalog',label:'Danh mục & mẫu gói',sections:['cruise-package-templates','services','products','service-packages','package-assignments']},
+      {id:'catalog',label:'Danh mục và mẫu gói',sections:['cruise-package-templates','services','products','service-packages','package-assignments']},
       {id:'fulfillment',label:'Đăng ký và phục vụ',sections:['activity-registrations','tour-groups','service-requests']},
       {id:'partners',label:'Đối tác',sections:['suppliers']},
     ]
@@ -304,6 +283,37 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
     const covered=new Set(result.flatMap(g=>g.items.map(i=>i.to)))
     const remaining=items.filter(i=>!covered.has(i.to))
     if(remaining.length)result.push({id:'other',label:'Công việc khác được cấp quyền',items:remaining})
+    return result
+  }
+  const role = primaryStaffRole(access.roles ?? roles)
+  const roleGroups: Record<string, readonly { id: string; label: string; paths: readonly string[] }[]> = {
+    ADMIN: [
+      { id: 'accounts', label: 'Tài khoản và phân quyền', paths: ['system'] },
+      { id: 'designs', label: 'Thiết kế tàu', paths: ['ship-types', 'ship-models'] },
+      { id: 'fleet', label: 'Tra cứu đội tàu', paths: ['ships', 'fleet-dashboard'] },
+    ],
+    CRUISE_MANAGER: [
+      { id: 'planning', label: 'Thiết kế hành trình', paths: ['trips', 'trips/geography'] },
+      { id: 'departures', label: 'Tổ chức chuyến', paths: ['cruises', 'staffing-reviews', 'itinerary-history'] },
+      { id: 'reference', label: 'Dữ liệu tham chiếu', paths: ['destinations', 'ports', 'suppliers', 'regulations'] },
+    ],
+    OPERATIONS_MANAGER: [
+      { id: 'decisions', label: 'Hồ sơ cần quyết định', paths: ['cruise-plan-reviews', 'staffing-reviews'] },
+      { id: 'operations', label: 'Điều hành chuyến', paths: ['cruises', 'issues', 'itinerary-history', 'passenger-tracking'] },
+      { id: 'reference', label: 'Cảng, đối tác và quy định', paths: ['destinations', 'ports', 'suppliers', 'regulations'] },
+    ],
+    BOOKING_AGENT: [{ id: 'bookings', label: 'Đặt chỗ và đón khách', paths: ['bookings', 'staff/checkin'] }],
+    CHECKIN_STAFF: [{ id: 'arrival', label: 'Đón khách', paths: ['staff/checkin', 'bookings', 'passenger-tracking'] }],
+    CUSTOMER_SERVICE: [{ id: 'guests', label: 'Phục vụ hành khách', paths: ['bookings', 'service-requests', 'issues'] }],
+    FINANCE_OFFICER: [{ id: 'finance', label: 'Thu tiền và đối soát', paths: ['staff/finance', 'bookings'] }],
+  }
+  const taskGroups = role ? roleGroups[role] : undefined
+  if (taskGroups) {
+    const items = roleNavigationItems(roles, access)
+    const result = taskGroups.map(group => ({ id: group.id, label: group.label, items: group.paths.flatMap(path => items.filter(item => item.to === '/admin/' + path)) })).filter(group => group.items.length)
+    const covered = new Set(result.flatMap(group => group.items.map(item => item.to)))
+    const remaining = items.filter(item => !covered.has(item.to))
+    if (remaining.length) result.push({ id: 'additional', label: 'Công việc được cấp thêm', items: remaining })
     return result
   }
   const groups=new Map<string,AdminNavigationGroup>()
@@ -327,17 +337,4 @@ export function roleSafeAdminReturnTo(roles: readonly string[], value: string | 
     const url = new URL(value,'https://ocevie.invalid')
     return url.origin === 'https://ocevie.invalid' && canRoleOpenAdminPath(roles,url.pathname,url.search,access) ? url.pathname + url.search + url.hash : home
   } catch { return home }
-}
-
-// Historical BE 15a113a snapshot; NOT used for landing, menu, routes or requests.
-export const backendRolePermissions: Record<string, readonly string[]> = {
-  ADMIN: 'SHIP_CREATE SHIP_READ SHIP_UPDATE BLE_ANCHOR_ACTIVATE BLE_ANCHOR_CREATE BLE_ANCHOR_DEACTIVATE BLE_ANCHOR_DELETE BLE_ANCHOR_INSTALL BLE_ANCHOR_READ BLE_ANCHOR_RETIRE BLE_ANCHOR_UPDATE BLE_ANCHOR_VALIDATE BLE_TELEMETRY_READ BLE_TELEMETRY_RECEIVE SHIP_CONFIGURATION_READ SHIP_CONFIGURATION_VALIDATE SHIP_MODEL_CREATE SHIP_MODEL_DELETE SHIP_MODEL_OBJECT_CREATE SHIP_MODEL_OBJECT_DELETE SHIP_MODEL_OBJECT_UPDATE SHIP_MODEL_PUBLISH SHIP_MODEL_READ SHIP_MODEL_UPDATE USER_CREATE USER_READ USER_ROLE_ASSIGN USER_STATUS_CHANGE USER_UPDATE'.split(' '),
-  CRUISE_MANAGER: 'BOOKING_READ CRUISE_ASSIGN_SHIP CRUISE_CANCEL CRUISE_CHANGE_SHIP CRUISE_COMPLETE CRUISE_CREATE CRUISE_DELETE_DRAFT CRUISE_PUBLISH CRUISE_READ CRUISE_REGULATION_ASSIGN CRUISE_REGULATION_READ CRUISE_REGULATION_REMOVE CRUISE_START CRUISE_STATUS_CHANGE CRUISE_STOP_ACTUAL_ARRIVAL CRUISE_STOP_ACTUAL_DEPARTURE CRUISE_STOP_ADD CRUISE_STOP_ALL_ABOARD CRUISE_STOP_OMIT CRUISE_STOP_READ CRUISE_STOP_REMOVE_DRAFT CRUISE_STOP_REORDER CRUISE_STOP_SUBSTITUTE CRUISE_STOP_TIME_MANAGE CRUISE_STOP_UPDATE CRUISE_STOP_VALIDATE CRUISE_UNASSIGN_SHIP CRUISE_UPDATE_DRAFT CRUISE_VALIDATE DESTINATION_READ EXCURSION_READ ITINERARY_APPLY_CHANGE ITINERARY_CANCEL ITINERARY_CHANGE_READ ITINERARY_CHANGE_RECORD ITINERARY_CREATE ITINERARY_DAY_CREATE ITINERARY_DAY_DELETE ITINERARY_DAY_READ ITINERARY_DAY_TIMEZONE_SET ITINERARY_DAY_TYPE_SET ITINERARY_DAY_UPDATE ITINERARY_DAYS_MANAGE ITINERARY_DELETE_DRAFT ITINERARY_PUBLISH ITINERARY_READ ITINERARY_SUBMIT ITINERARY_UPDATE_DRAFT ITINERARY_VALIDATE OPERATIONAL_ISSUE_READ PORT_READ REGULATION_READ REPORT_GENERATE SERVICE_READ SERVICE_REQUEST_READ SHIP_READ SUPPLIER_READ TOUR_GROUP_READ'.split(' '),
-  SHIP_MANAGER: 'BLE_ANCHOR_ACTIVATE BLE_ANCHOR_CREATE BLE_ANCHOR_DEACTIVATE BLE_ANCHOR_DELETE BLE_ANCHOR_INSTALL BLE_ANCHOR_READ BLE_ANCHOR_RETIRE BLE_ANCHOR_UPDATE BLE_ANCHOR_VALIDATE BLE_TELEMETRY_READ BLE_TELEMETRY_RECEIVE CABIN_ASSIGNMENTS_VIEW CABIN_AVAILABILITY CABIN_BLOCK CABIN_CREATE CABIN_DELETE CABIN_READ CABIN_RELEASE CABIN_SEARCH CABIN_STATUS_CHANGE CABIN_UPDATE CABIN_VALIDATE CRUISE_READ CRUISE_STOP_READ DECK_CABINS_VIEW DECK_CREATE DECK_DELETE DECK_READ DECK_UPDATE DECK_VALIDATE DESTINATION_READ ITINERARY_DAY_READ ITINERARY_READ PORT_READ REGULATION_READ REPORT_GENERATE SHIP_AFFECTED_CRUISES SHIP_CAPACITY_SUMMARY SHIP_CONFIGURATION_READ SHIP_CONFIGURATION_VALIDATE SHIP_CREATE SHIP_CURRENT_CRUISE SHIP_DELETE SHIP_MODEL_CREATE SHIP_MODEL_DELETE SHIP_MODEL_OBJECT_CREATE SHIP_MODEL_OBJECT_DELETE SHIP_MODEL_OBJECT_UPDATE SHIP_MODEL_PUBLISH SHIP_MODEL_READ SHIP_MODEL_UPDATE SHIP_READ SHIP_READINESS SHIP_REGULATION_ASSIGN SHIP_REGULATION_READ SHIP_REGULATION_REMOVE SHIP_SCHEDULE_CHECK SHIP_STATUS_CHANGE SHIP_UPDATE SHIP_VALIDATE'.split(' '),
-  OPERATIONS_MANAGER: 'BLE_ANCHOR_READ BLE_TELEMETRY_READ BOOKING_READ CABIN_AVAILABILITY CABIN_READ CABIN_SEARCH CRUISE_COMPLETE CRUISE_READ CRUISE_REGULATION_ASSIGN CRUISE_REGULATION_READ CRUISE_REGULATION_REMOVE CRUISE_STAFF_ASSIGN CRUISE_STAFF_READ CRUISE_STAFF_REMOVE CRUISE_START CRUISE_STATUS_CHANGE CRUISE_STOP_ACTUAL_ARRIVAL CRUISE_STOP_ACTUAL_DEPARTURE CRUISE_STOP_OMIT CRUISE_STOP_READ CRUISE_STOP_SUBSTITUTE CRUISE_STOP_TIME_MANAGE CRUISE_STOP_VALIDATE CRUISE_VALIDATE DECK_READ DESTINATION_CREATE DESTINATION_DELETE_UNUSED DESTINATION_PORTS_VIEW DESTINATION_READ DESTINATION_UPDATE DESTINATION_VALIDATE EXCURSION_READ ITINERARY_APPROVE ITINERARY_CHANGE_READ ITINERARY_CHANGE_RECORD ITINERARY_DAY_READ ITINERARY_DAYS_MANAGE ITINERARY_READ ITINERARY_REJECT OPERATIONAL_ISSUE_ASSIGN OPERATIONAL_ISSUE_CREATE OPERATIONAL_ISSUE_ESCALATE OPERATIONAL_ISSUE_READ OPERATIONAL_ISSUE_RESOLVE OPERATIONAL_ISSUE_UPDATE PORT_ACTIVATE PORT_CREATE PORT_DEACTIVATE PORT_DELETE_UNUSED PORT_READ PORT_UPDATE PORT_VALIDATE REGULATION_ACTIVATE REGULATION_CREATE REGULATION_DEACTIVATE REGULATION_DELETE REGULATION_READ REGULATION_UPDATE REGULATION_VALIDATE REPORT_EXPORT REPORT_GENERATE SERVICE_READ SHIP_AFFECTED_CRUISES SHIP_CAPACITY_SUMMARY SHIP_CONFIGURATION_READ SHIP_CURRENT_CRUISE SHIP_MODEL_READ SHIP_READ SHIP_READINESS SHIP_REGULATION_ASSIGN SHIP_REGULATION_READ SHIP_REGULATION_REMOVE SHIP_SCHEDULE_CHECK SHIP_STATUS_CHANGE SUPPLIER_CREATE SUPPLIER_READ SUPPLIER_STATUS_CHANGE SUPPLIER_UPDATE SUPPLIER_VALIDATE SUPPLIER_VERIFY TOUR_GROUP_PASSENGER_READ TOUR_GROUP_READ'.split(' '),
-  BOOKING_AGENT: 'BOOKING_CABIN_ASSIGN BOOKING_CANCEL BOOKING_CONFIRM BOOKING_CONTRACT_MANAGE BOOKING_CREATE BOOKING_READ BOOKING_UPDATE CABIN_ASSIGNMENTS_VIEW CABIN_AVAILABILITY CABIN_BLOCK CABIN_READ CABIN_RELEASE CABIN_SEARCH CABIN_STATUS_CHANGE CHECKIN_BOARDING CHECKIN_CREATE CHECKIN_DOCUMENT_VERIFY CHECKIN_IDENTITY_VERIFY CHECKIN_PAYMENT_VERIFY CHECKIN_READ CHECKIN_STEP_UPDATE CHECKIN_UPDATE CRUISE_READ CRUISE_STOP_READ DECK_CABINS_VIEW DECK_READ DESTINATION_READ ITINERARY_DAY_READ ITINERARY_READ NOTIFICATION_SEND PORT_READ REPORT_GENERATE SERVICE_READ SERVICE_REQUEST_READ SHIP_CONFIGURATION_READ SHIP_MODEL_READ SHIP_READ TOUR_PACKAGE_ASSIGN'.split(' '),
-  ACTIVITY_SERVICE_MANAGER: 'ACTIVITY_ATTENDANCE ACTIVITY_CREATE ACTIVITY_LIFECYCLE ACTIVITY_READ ACTIVITY_REGISTRATION ACTIVITY_UPDATE CRUISE_READ CRUISE_STOP_READ DECK_READ DESTINATION_READ EXCURSION_BOOKING EXCURSION_CREATE EXCURSION_DELETE_DRAFT EXCURSION_READ EXCURSION_STATUS_CHANGE EXCURSION_UPDATE EXCURSION_VALIDATE FEEDBACK_READ FEEDBACK_REVIEW ITINERARY_DAY_READ ITINERARY_READ NOTIFICATION_READ NOTIFICATION_SEND PACKAGE_COMPONENT_MANAGE PARTICIPATION_ATTENDANCE PORT_READ PRODUCT_MANAGE REGISTRATION_MANAGE REPORT_EXPORT REPORT_GENERATE SERVICE_ACTIVATE SERVICE_CREATE SERVICE_DELETE_UNUSED SERVICE_READ SERVICE_REQUEST_ASSIGN SERVICE_REQUEST_EXECUTE SERVICE_REQUEST_READ SERVICE_SUSPEND SERVICE_UPDATE SHIP_READ SUPPLIER_CREATE SUPPLIER_DELETE SUPPLIER_READ SUPPLIER_STATUS_CHANGE SUPPLIER_UPDATE SUPPLIER_VALIDATE SUPPLIER_VERIFY TOUR_GROUP_CREATE TOUR_GROUP_GUIDE_ASSIGN TOUR_GROUP_PASSENGER_ASSIGN TOUR_GROUP_PASSENGER_ATTENDANCE TOUR_GROUP_PASSENGER_MOVE TOUR_GROUP_PASSENGER_READ TOUR_GROUP_PASSENGER_REMOVE TOUR_GROUP_PASSENGER_VALIDATE TOUR_GROUP_READ TOUR_GROUP_STATUS_CHANGE TOUR_GROUP_UPDATE TOUR_GROUP_VALIDATE TOUR_PACKAGE_MANAGE'.split(' '),
-  ONBOARD_STAFF: 'ACTIVITY_ATTENDANCE ACTIVITY_READ BLE_TELEMETRY_READ CHECKOUT_PROCESS CRUISE_READ CRUISE_STOP_READ DECK_READ DESTINATION_READ EXCURSION_READ ITINERARY_DAY_READ ITINERARY_READ NOTIFICATION_SEND PARTICIPATION_ATTENDANCE PAYMENT_PROCESS PORT_READ PRODUCT_SALE SERVICE_READ SERVICE_REQUEST_ASSIGN SERVICE_REQUEST_EXECUTE SERVICE_REQUEST_READ SHIP_READ TOUR_GROUP_PASSENGER_ATTENDANCE TOUR_GROUP_PASSENGER_READ TOUR_GROUP_READ'.split(' '),
-  FINANCE_OFFICER: 'BOOKING_CONFIRM BOOKING_READ CHECKIN_READ CRUISE_READ CRUISE_STOP_READ INVOICE_GENERATE ITINERARY_DAY_READ ITINERARY_READ PAYMENT_PROCESS PAYMENT_READ PAYMENT_REFUND PAYMENT_REPORT REPORT_EXPORT REPORT_GENERATE SETTLEMENT_PROCESS'.split(' '),
-  PASSENGER: 'ACTIVITY_READ ACTIVITY_REGISTRATION BOOKING_CANCEL BOOKING_CREATE BOOKING_READ CABIN_READ CHECKIN_CREATE CHECKIN_READ CRUISE_READ CRUISE_STOP_READ DECK_CABINS_VIEW DECK_READ DESTINATION_READ EXCURSION_BOOKING EXCURSION_READ FEEDBACK_READ FEEDBACK_SUBMIT ITINERARY_CHANGE_READ ITINERARY_DAY_READ ITINERARY_READ NOTIFICATION_READ PAYMENT_READ PORT_READ SERVICE_READ SERVICE_REQUEST_CREATE SERVICE_REQUEST_READ SHIP_READ TOUR_PACKAGE_ASSIGN'.split(' '),
 }

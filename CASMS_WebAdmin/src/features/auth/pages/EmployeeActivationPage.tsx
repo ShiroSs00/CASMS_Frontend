@@ -39,7 +39,7 @@ export function EmployeeActivationPage() {
         : 'Chưa kích hoạt được tài khoản. Vui lòng thử lại hoặc liên hệ quản trị viên.')
     } finally { lock.current = false; setBusy(false) }
   }
-  return <AuthPageShell editorialTitle="Chào mừng bạn đến với OceVie" editorialDescription="Kích hoạt tài khoản để bắt đầu công việc được phân công.">
+  return <AuthPageShell>
     <div className={styles.loginCard}>
       <h1>{done ? 'Tài khoản đã được kích hoạt' : 'Kích hoạt tài khoản nhân viên'}</h1>
       {done ? <p role="status">Bạn có thể đăng nhập bằng email công việc và mật khẩu vừa đặt.</p> : !validToken ? <p role="alert">Liên kết kích hoạt không hợp lệ. Hãy mở lại liên kết trong email hoặc nhờ quản trị viên gửi lại.</p> : <>

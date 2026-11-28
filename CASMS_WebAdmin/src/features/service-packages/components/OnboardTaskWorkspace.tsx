@@ -5,7 +5,7 @@ import { Button, ButtonLink, Empty, Field, PageHeader } from '@/shared/ui'
 import { servicePackageApi } from '../api/service-package-api'
 import { catalogTime, formatUnitCode } from '../model/catalog'
 import { CatalogFrame, CatalogState } from './CatalogUI'
-import styles from './OnboardTasks.module.css'
+import styles from '@/shared/ui/AssignedTasks.module.css'
 
 const states: Record<string, string> = { REQUESTED: 'Chờ tiếp nhận', ACCEPTED: 'Chờ thực hiện', IN_PROGRESS: 'Đang phục vụ', COMPLETED: 'Đã phục vụ', REJECTED: 'Đã từ chối', CANCELLED: 'Đã hủy' }
 type Filter = 'active' | 'IN_PROGRESS' | 'COMPLETED' | 'all'
@@ -25,7 +25,7 @@ export function OnboardTaskWorkspace() {
     && (filter === 'all' || filter === 'active' ? filter === 'all' || ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(task.status) : task.status === filter)
     && (!term || [task.serviceName, task.passengerName, task.location, task.bookingReference, task.note].some(value => value?.toLocaleLowerCase('vi').includes(term))))
   return <CatalogFrame>
-    <PageHeader title="Công việc phục vụ" breadcrumb="Trên tàu" description="Yêu cầu dịch vụ được phân công cho bạn." actions={<Button tone="secondary" disabled={query.loading} onClick={query.retry}>Tải lại công việc</Button>} />
+    <PageHeader title="Công việc phục vụ" actions={<Button tone="secondary" disabled={query.loading} onClick={query.retry}>Tải lại công việc</Button>} />
     <section className={styles.workspace} aria-label="Yêu cầu dịch vụ được giao">
       <div className={styles.filters}>
         <Field htmlFor="onboard-task-search" label="Tìm công việc hoặc khách"><input id="onboard-task-search" type="search" value={search} placeholder="Dịch vụ, tên khách, địa điểm…" onChange={event => setSearch(event.target.value)} /></Field>

@@ -71,7 +71,7 @@ function CatalogFormPage({ kind }: { kind: CatalogKind }) {
   const [params]=useSearchParams(),returnTo=readinessContextReturn(params,kind==='packages'?'PACKAGE':kind.toUpperCase(),id)
   const load = useCallback((signal: AbortSignal) => id ? servicePackageApi.get(kind, id, signal) : Promise.resolve(null), [kind, id])
   const query = useReadQuery(`catalog-form:${access.userId}:${kind}:${id}`, load)
-  return <CatalogFrame><PageHeader breadcrumb="DỊCH VỤ TÀU / DANH MỤC" title={`${id ? 'Chỉnh sửa' : 'Tạo'} ${catalogConfig[kind].label.toLocaleLowerCase('vi')}`}  actions={<ButtonLink tone="secondary" to={returnTo??(id ? `${catalogConfig[kind].route}/${id}` : catalogConfig[kind].route)}>Quay lại</ButtonLink>} />
+  return <CatalogFrame><PageHeader title={`${id ? 'Chỉnh sửa' : 'Tạo'} ${catalogConfig[kind].label.toLocaleLowerCase('vi')}`}  actions={<ButtonLink tone="secondary" to={returnTo??(id ? `${catalogConfig[kind].route}/${id}` : catalogConfig[kind].route)}>Quay lại</ButtonLink>} />
     {id && <CatalogState {...query} />}
     {(!id || query.data) && (kind === 'packages' && query.data && query.data.status !== 'DRAFT' ? <Notice title="Không thể sửa gói này">Chỉ gói nháp chưa được phân bổ mới được chỉnh sửa.</Notice> : <CatalogEditor key={`${kind}:${id}`} kind={kind} initial={query.data ?? undefined} />)}
   </CatalogFrame>

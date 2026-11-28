@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, TechnicalDetails } from '@/shared/ui'
+import { Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, TechnicalDetails } from '@/shared/ui'
 
 import { itineraryApi, itineraryHistoryApi, type ItineraryHistoryEntry } from '../api/itinerary-api'
 import { ItineraryFrame } from '../components/ItineraryUI'
@@ -50,7 +50,6 @@ export function ItineraryHistoryPage() {
   const hasFilters = Boolean(itineraryId || changeType)
   return <ItineraryFrame>
     <PageHeader
-      breadcrumb="LẬP CHUYẾN / NHẬT KÝ"
       title="Nhật ký thay đổi lịch trình"
       actions={
         access.canDo('ITINERARY_CHANGE_RECORD') && Boolean(plans.data?.length) ? (
@@ -72,8 +71,7 @@ export function ItineraryHistoryPage() {
     />
     {plans.error && <Notice title="Không tải được danh sách lịch trình" tone="error">{plans.error.message}<Button onClick={plans.retry}>Thử lại</Button></Notice>}
     {success && <Notice title="Đã ghi nhật ký" tone="success">{success}</Notice>}
-    <Panel>
-      <div className={styles.historyContent}>
+    <section className={styles.historyContent} aria-label="Tra cứu nhật ký lịch trình">
         <div className={styles.historyFilters}>
           <Field htmlFor="history-itinerary" label="Lịch trình"><select id="history-itinerary" value={itineraryId} disabled={busy || plans.loading || Boolean(plans.error)} onChange={event => { setItineraryId(event.target.value); setStopId(''); setSelected(null); setConfirmed(false) }}><option value="">Tất cả lịch trình</option>{plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {item.startDate}</option>)}</select></Field>
           <Field htmlFor="history-type" label="Loại thay đổi"><select id="history-type" value={changeType} disabled={busy} onChange={event => { setChangeType(event.target.value); setConfirmed(false) }}><option value="">Tất cả loại thay đổi</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
@@ -99,7 +97,7 @@ export function ItineraryHistoryPage() {
                 <td><strong>{entry.changeSummary || 'Thay đổi lịch trình'}</strong></td>
                 <td>{entry.reason || '—'}</td>
                 <td>
-                  <Button tone="secondary" size="compact" autoWidth onClick={() => setSelected(entry.changeHistoryId)}>
+                  <Button tone="text" size="compact" autoWidth onClick={() => setSelected(entry.changeHistoryId)}>
                     Xem chi tiết
                   </Button>
                 </td>
@@ -107,8 +105,7 @@ export function ItineraryHistoryPage() {
             ))}
           </DataTable>
         )}
-      </div>
-    </Panel>
+    </section>
     {selected && <Modal title="Chi tiết nhật ký" onClose={() => setSelected(null)}>
       {detail.loading && <Loading label="Đang tải bản ghi…" />}
       {detail.error && <Notice tone="error" title="Không tải được bản ghi">{detail.error.message}<Button onClick={detail.retry}>Thử lại</Button></Notice>}

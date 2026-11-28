@@ -2,7 +2,7 @@ import {
   useId,
   type ReactNode,
 } from 'react'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { Badge, Button, Loading, Notice, Panel, PageHeader as SharedPageHeader, Field as SharedField, Modal as SharedModal } from '@/shared/ui'
 export { Button, Notice, Panel }
 
@@ -17,7 +17,7 @@ import {
 } from '../model/regulation'
 import styles from './Regulations.module.css'
 export function AdminFrame({ children }: { children: ReactNode }) {
-  return <AdminShell className={styles.appShell}>{children}</AdminShell>
+  return <AdminShell>{children}</AdminShell>
 }
 export function PageHeader({
   title,
@@ -28,7 +28,7 @@ export function PageHeader({
   description?: string
   actions?: ReactNode
 }) {
-  return <SharedPageHeader title={title} description={description} actions={actions} breadcrumb="VẬN HÀNH / QUY ĐỊNH" />
+  return <SharedPageHeader title={title} description={description} actions={actions} />
 }
 
 export function Field({ htmlFor, ...props }: { label: string; htmlFor?: string; hint?: string; error?: string; children: ReactNode }) {

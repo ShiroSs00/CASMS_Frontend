@@ -3,7 +3,7 @@ import { useParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, ListFooter, Loading, Modal, Notice, PageHeader, PermissionLink } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { shipTypesApi, shipError, type Page, type ShipType, type TypeStatus } from './api'
 import { DesignVersionFacts } from './DesignVersionFacts'
 import { manufacturingFields } from './design-metadata'
@@ -49,7 +49,7 @@ export function ShipTypeCatalogPage() {
   const result = useReadQuery('type-catalog:' + [page, q, status, access.userId].join(':'), load)
   const clearFilters = () => { setInput(''); setQ(''); setStatus(undefined); setPage(0) }
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
-    <PageHeader breadcrumb="Cấu hình tàu / Loại tàu" title="Quản lý loại tàu"
+    <PageHeader title="Loại tàu"
       description=""
       actions={<ButtonLink to="/admin/ship-types/new">Tạo loại tàu</ButtonLink>} />
     <section aria-label="Bộ lọc loại tàu">
@@ -65,12 +65,11 @@ export function ShipTypeCatalogPage() {
     {result.loading && <Loading label="Đang tải danh sách loại tàu…" />}
     {result.error && <Notice title="Chưa tải được danh sách loại tàu" tone="error">{shipError(result.error)} <Button tone="text" onClick={result.retry}>Thử lại</Button></Notice>}
     {result.data && <section className={`${styles.catalogList} ${styles.catalogTable}`} aria-labelledby="type-catalog-heading">
-      <div className={styles.listHeading}><h2 id="type-catalog-heading">Danh sách loại tàu</h2><span aria-live="polite">{result.data.totalElements.toLocaleString('vi-VN')} loại tàu</span></div>
-      {result.data.content.length > 0 && <p className={styles.tableHint}>Vuốt ngang bảng để xem đầy đủ thông tin.</p>}
-      {result.data.content.length ? <DataTable label="Danh sách loại tàu"
-        headers={['Mã loại', 'Tên loại tàu', 'Sức chứa (khách)', 'Boong hành khách', 'Số tàu', 'Trạng thái', 'Thao tác']}>
+      <div className={styles.listHeading}><span id="type-catalog-heading">Kết quả</span><span aria-live="polite">{result.data.totalElements.toLocaleString('vi-VN')} loại tàu</span></div>
+      {result.data.content.length ? <DataTable label="Danh sách loại tàu" numericColumns={[1, 2, 3]}
+        headers={['Loại tàu', 'Sức chứa (khách)', 'Boong hành khách', 'Số tàu', 'Trạng thái', 'Thao tác']}>
         {result.data.content.map(type => <tr key={type.shipTypeId}>
-          <td>{type.code}</td><th scope="row">{type.name}</th>
+          <th scope="row"><PermissionLink to={'/admin/ship-types/' + type.shipTypeId}>{type.name}</PermissionLink><small>{type.code}</small></th>
           <td className={styles.number}>{type.totalCapacity.toLocaleString('vi-VN')}</td><td className={styles.number}>{type.totalDecks}</td>
           <td className={styles.number}>{type.shipCount}</td>
           <td><TypeStatusBadge status={type.status} /></td>
@@ -133,7 +132,7 @@ function TypeDetail({ id }: { id: string }) {
     }
   }
   return <div className={`${styles.stack} ${styles.designPage}`}>
-    <PageHeader title={type?.name ?? 'Chi tiết loại tàu'} breadcrumb="Cấu hình tàu / Loại tàu / Chi tiết"
+    <PageHeader title={type?.name ?? 'Chi tiết loại tàu'}
       actions={<>
         {admin && <ButtonLink to="/admin/ship-types" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách loại tàu</ButtonLink>}
         {type && (admin ? <ButtonLink to={'/admin/ship-types/' + id + '/edit'} autoWidth>Cập nhật thiết kế</ButtonLink>

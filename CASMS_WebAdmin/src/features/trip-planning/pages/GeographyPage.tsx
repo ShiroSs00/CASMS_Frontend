@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { useReadQuery } from '@/shared/api'
-import { Button, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Button, Empty, Field, Loading, Modal, Notice, PageHeader } from '@/shared/ui'
 import { geographyApi, type GeographyItem } from '../api/geography'
 import styles from '../Planning.module.css'
 
@@ -64,14 +64,15 @@ export function GeographyPage() {
   }
 
   return <>
-    <PageHeader breadcrumb="" title="Quản lý phạm vi" description="Chọn quốc gia và miền được phép sử dụng khi lập chuyến. Thay đổi ở đây không thay đổi lịch trình đã lưu."
+    <PageHeader title="Quản lý phạm vi" description="Chọn quốc gia và miền được phép sử dụng khi lập chuyến. Thay đổi ở đây không thay đổi lịch trình đã lưu."
       actions={<Button autoWidth disabled={busy || uncertain || !list.data || list.loading || Boolean(list.error)} onClick={() => { setAdding(true); setError('') }}>Thêm quốc gia</Button>} />
     {message && <p role="status">{message}</p>}
     {error && <Notice tone="error" title="Chưa xác nhận được thay đổi"><p>{error}</p><Button tone="secondary" disabled={busy} onClick={() => void reconcile()}>Tải lại để kiểm tra</Button></Notice>}
-    <Panel>
+    <section aria-label="Phạm vi lập chuyến">
       <div className={styles.geographyToolbar}>
         <Field htmlFor="geography-search" label="Tìm quốc gia hoặc miền"><input id="geography-search" type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
         <Field htmlFor="geography-filter" label="Trạng thái sử dụng"><select id="geography-filter" value={filter} onChange={event => setFilter(event.target.value)}><option value="">Tất cả</option><option value="ACTIVE">Đang sử dụng</option><option value="INACTIVE">Ngừng sử dụng</option></select></Field>
+        {Boolean(search || filter) && <Button tone="secondary" autoWidth onClick={() => { setSearch(''); setFilter('') }}>Xóa lọc</Button>}
       </div>
       {adding && <Modal title="Thêm quốc gia vào phạm vi lập chuyến" busy={busy} onClose={() => { if (!busy) setAdding(false) }} footer={<><Button tone="secondary" disabled={busy} onClick={() => setAdding(false)}>Hủy</Button><Button type="submit" form="geography-add-country" busy={busy} disabled={!countryCode || uncertain || Boolean(countries.error) || countries.loading}>Thêm quốc gia</Button></>}>
       <form id="geography-add-country" className={styles.geographyAdd} onSubmit={event => { event.preventDefault(); void save() }}>
@@ -87,11 +88,11 @@ export function GeographyPage() {
           const items = visible.filter(item => item.kind === kind)
           return items.length > 0 && <section key={kind} className={styles.geographyGroup}><h2>{kind === 'REGION' ? 'Các miền Việt Nam' : 'Quốc gia'}</h2><ul>{items.map(item => <li key={item.code}>
             <strong>{item.label}</strong><span className={styles.muted}>{item.status === 'ACTIVE' ? 'Đang sử dụng' : 'Ngừng sử dụng'}</span>
-            <Button tone="secondary" size="compact" autoWidth disabled={busy || uncertain || item.kind === 'REGION' && !vietnamActive} onClick={() => { setTarget(item); setTargetStatus(item.status); setError('') }}>Chỉnh sửa</Button>
+            <Button tone="text" size="compact" autoWidth disabled={busy || uncertain || item.kind === 'REGION' && !vietnamActive} onClick={() => { setTarget(item); setTargetStatus(item.status); setError('') }}>Chỉnh sửa</Button>
           </li>)}</ul>{kind === 'REGION' && !vietnamActive && <p>Cho phép lựa chọn Việt Nam trước khi sử dụng các miền.</p>}</section>
         })}
       </>}
-    </Panel>
+    </section>
     {target && <Modal title={`Chỉnh sửa phạm vi: ${target.label}`} busy={busy} onClose={() => { if (!busy) setTarget(null) }} footer={<><Button tone="secondary" disabled={busy} onClick={() => setTarget(null)}>Hủy</Button><Button busy={busy} disabled={targetStatus === target.status} onClick={() => void save()}>Lưu thay đổi</Button></>}>
       <Field htmlFor="geography-edit-status" label="Trạng thái" hint="Áp dụng cho danh sách lựa chọn khi lập chuyến. Các lịch trình đã lưu được giữ nguyên."><select id="geography-edit-status" value={targetStatus} disabled={busy} onChange={event => setTargetStatus(event.target.value as GeographyItem['status'])}><option value="ACTIVE">Đang sử dụng</option><option value="INACTIVE">Ngừng sử dụng</option></select></Field>
       {target.kind === 'COUNTRY' && target.code === 'VN' && targetStatus !== target.status && <p>{targetStatus === 'INACTIVE' ? 'Các miền Việt Nam cũng sẽ chuyển sang Ngừng sử dụng.' : 'Sau khi sử dụng lại Việt Nam, chỉnh sửa trạng thái từng miền cần khai thác.'}</p>}

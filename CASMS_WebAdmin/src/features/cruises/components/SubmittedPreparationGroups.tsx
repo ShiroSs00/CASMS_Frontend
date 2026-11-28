@@ -2,7 +2,7 @@ import { Fragment, useCallback, useMemo, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
 import {
   collectShipOptions,
   groupItemsByShip,
@@ -208,7 +208,7 @@ export function SubmittedPreparationGroups({
       </td>
       <td className={styles.queueActionCell}>
         <Button
-          tone={group.status === 'SUBMITTED' ? 'primary' : 'secondary'}
+          tone="text"
           size="compact"
           autoWidth
           onClick={() => setSelected(group)}
@@ -220,10 +220,7 @@ export function SubmittedPreparationGroups({
   )
 
   return (
-    <Panel
-      title="Hồ sơ chuẩn bị từng bộ phận"
-      subtitle="Xác nhận hồ sơ do các bộ phận (Tàu, Nhân sự, Dịch vụ) gửi lên cho từng chuyến khởi hành."
-    >
+    <section className={styles.queueWorkspace} aria-label="Hồ sơ chuẩn bị từng bộ phận">
       {/* Status Filters & Ship Grouping Toggle (no nested tablist) */}
       <div className={styles.queueStatusBar}>
         <div className={styles.queueTabs} role="group" aria-label="Lọc hồ sơ chuẩn bị theo trạng thái">
@@ -501,7 +498,7 @@ export function SubmittedPreparationGroups({
           }}
         />
       )}
-    </Panel>
+    </section>
   )
 }
 

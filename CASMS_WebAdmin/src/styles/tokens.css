@@ -1,6 +1,6 @@
 @import "../../../design-systems/ocevie/tokens.css" layer(ocevie);
 
-/* OceVie Web Design Guidelines v1.0 — supplied brand reference. */
+/* Admin mappings: the shared OceVie contract remains available to both apps. */
 :root {
   --brand-midnight: var(--accent-active);
   --brand-navy: var(--fg);
@@ -15,7 +15,7 @@
   --text-primary: var(--brand-navy);
   --text-secondary: var(--muted);
   --surface-default: var(--surface);
-  --surface-subtle: #F4F7F8;
+  --surface-subtle: #F4F6F8;
   --surface-brand: var(--brand-navy);
   --border-default: var(--border-soft);
   --color-navy-950: var(--brand-midnight);
@@ -39,10 +39,10 @@
   --space-8: 5rem;
 
   --radius-sm: 0.5rem;
-  --radius-lg: 1.5rem;
+  --radius-lg: 0.75rem;
   --content-width: 78rem;
   --shadow-lg: 0 2rem 5rem rgb(0 0 0 / 24%);
-  --surface-canvas: #F3F6F7;
+  --surface-canvas: #F7F8FA;
   --surface-tinted: #EDF5F5;
   --border-control: var(--border);
   --radius-control: var(--ocevie-radius-sm);

@@ -36,7 +36,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
 
-import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 
 import { CruiseFrame, CruiseStatusBadge } from '../components/CruiseUI'
 import { cruiseApi } from '../api/cruise-api'
@@ -194,17 +194,16 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
         if (serviceWorkspace) {
           const steps = isProgramWork
             ? ([
-                { id: 'program', num: '1', label: 'Hoạt động, tour bờ & dịch vụ' },
-                { id: 'locations', num: '2', label: 'Bố trí dịch vụ trên boong' },
-                { id: 'packages', num: '3', label: 'Gói du thuyền & giá bán' },
+                { id: 'program', label: 'Hoạt động, tour và dịch vụ' },
+                { id: 'locations', label: 'Bố trí dịch vụ trên boong' },
+                { id: 'packages', label: 'Gói du thuyền và giá bán' },
               ] as const)
             : ([
-                { id: 'packages', num: '1', label: 'Gói du thuyền & giá bán' },
-                { id: 'locations', num: '2', label: 'Bố trí dịch vụ trên boong' },
+                { id: 'packages', label: 'Gói du thuyền và giá bán' },
+                { id: 'locations', label: 'Bố trí dịch vụ trên boong' },
               ] as const)
           return <>
             <PageHeader
-              breadcrumb={isProgramWork ? 'Chuẩn bị chương trình chuyến' : 'Gói và dịch vụ theo chuyến'}
               title={cruise.cruiseName}
               description={`${cruise.cruiseCode} · ${detail.ship?.shipName ?? (detail.supplementaryLoading ? 'Đang tải…' : 'Chưa gán tàu')} · ${formatDateTime(cruise.departureDatetime)}`}
               actions={isProgramWork
@@ -212,26 +211,9 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 : <ButtonLink to={cruiseListReturn(params.get('returnTo'))} tone="secondary">← Chọn chuyến khác</ButtonLink>}
             />
 
-            <nav className={staffingStyles.programStepBar} aria-label="Các bước cấu hình chương trình chuyến">
-              {steps.map(step => {
-                const active = asmTab === step.id
-                return (
-                  <button
-                    key={step.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`${staffingStyles.programStepBtn} ${active ? staffingStyles.programStepBtnActive : ''}`}
-                    onClick={() => setAsmTab(step.id)}
-                  >
-                    <span className={staffingStyles.programStepLabel}>
-                      <span className={staffingStyles.stepNum}>{step.num}</span>
-                      <span>{step.label}</span>
-                    </span>
-                  </button>
-                )
-              })}
-            </nav>
-
+            <Tabs id="asm-work" label="Công việc chương trình chuyến" value={asmTab} onChange={setAsmTab}
+              items={steps.map(step => ({ key: step.id, label: step.label }))} />
+            <section id={`asm-work-panel-${asmTab}`} role="tabpanel" aria-labelledby={`asm-work-tab-${asmTab}`}>
             {asmTab === 'program' && isProgramWork && (
               <CruisePrograms
                 cruiseId={cruise.cruiseId}
@@ -259,13 +241,14 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
               />
             )}
 
+            </section>
             {isProgramWork && (
               <div className={staffingStyles.programHandoffBar}>
                 <span>
                   Hoàn tất thiết lập cho <strong>{cruise.cruiseCode}</strong>?
                 </span>
                 <ButtonLink to="/admin/preparation-requests" size="compact" autoWidth>
-                  Bàn giao kết quả →
+                  Xem yêu cầu bàn giao
                 </ButtonLink>
               </div>
             )}
@@ -275,7 +258,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
         return <>
           {detail.supplementaryLoading && <Loading label="Đang tải thông tin liên quan đến chuyến…" />}
           {Object.entries(detail.supplementaryErrors ?? {}).map(([key, message]) => <Notice key={key} title={`Chưa tải được ${{ ship: 'tàu', departurePort: 'cảng đi', returnPort: 'cảng về', readiness: 'điều kiện sẵn sàng', capacity: 'sức chứa', issues: 'sự cố', regulations: 'quy định', itinerary: 'lịch trình' }[key] ?? 'thông tin liên quan'}`} tone="error"><p>{message}</p><Button onClick={()=>void reload()}>Thử lại</Button></Notice>)}
-          <PageHeader breadcrumb="Quản lý chuyến / Chuyến khởi hành" title={cruise.cruiseName} description={`Mã chuyến: ${cruise.cruiseCode}`} actions={<>{showDepartureStart&&section!=='departure-start'&&<Button tone="secondary" onClick={()=>goSection('departure-start')}>Chuẩn bị xuất bến</Button>}<ButtonLink to={operations?'/admin/cruise-plan-reviews':cruiseListReturn(params.get('returnTo'))} tone="secondary">{operations?'Về hồ sơ đã tiếp nhận':'Danh sách chuyến khởi hành'}</ButtonLink>{!reviewStep&&(!manager||crmCanEdit)&&cruise.status === 'DRAFT' && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={`/admin/cruises/${cruise.cruiseId}/edit`} tone="secondary">Chỉnh sửa chuyến khởi hành</ButtonLink>}</>} />
+          <PageHeader title={cruise.cruiseName} description={`Mã chuyến: ${cruise.cruiseCode}`} actions={<>{showDepartureStart&&section!=='departure-start'&&<Button tone="secondary" onClick={()=>goSection('departure-start')}>Chuẩn bị xuất bến</Button>}<ButtonLink to={operations?'/admin/cruise-plan-reviews':cruiseListReturn(params.get('returnTo'))} tone="secondary">{operations?'Về hồ sơ đã tiếp nhận':'Danh sách chuyến khởi hành'}</ButtonLink>{!reviewStep&&(!manager||crmCanEdit)&&cruise.status === 'DRAFT' && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={`/admin/cruises/${cruise.cruiseId}/edit`} tone="secondary">Chỉnh sửa chuyến khởi hành</ButtonLink>}</>} />
           {manager && <CruisePreparationOverview detail={detail} saleState={sellability.data?.publicSaleState} saleLoading={sellability.loading} saleError={sellability.error} plan={crmPlan.data} loading={crmPlan.loading} error={crmPlan.error} onRetry={crmPlan.retry}/>}
           {!manager && (
             <dl className={preparationStyles.departureIdentity}>
@@ -360,7 +343,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
             </section>}
             {section==='program'&&<section id={"departure-panel-program"} role={"tabpanel"} aria-labelledby={"departure-tab-program"} className={preparationStyles.content}>
               {section==='program'&&<CruisePrograms cruiseId={cruise.cruiseId} departure={cruise.departureDatetime} arrival={cruise.returnDatetime} itineraryMode={cruise.itineraryMode} onChanged={()=>void reload()}/>}{!manager&&!operations&&<details className={preparationStyles.secondarySection}><summary>Gói áp dụng cho chuyến khởi hành</summary><div className={preparationStyles.secondaryBody}>{section==='program'&&<DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={()=>void reload()}/>}</div></details>}{!manager&&!operations&&<ProgramDestinations detail={detail}/>}{!manager&&!operations&&<details className={preparationStyles.secondarySection}><summary>Đồng bộ chương trình từ nguồn</summary><div className={preparationStyles.secondaryBody}>{section==='program'&&<DepartureProgramSync cruise={cruise} onChanged={()=>void reload()}/>}</div></details>}</section>}
-            {operations&&section==='operation'&&<section id="departure-panel-operation" role="tabpanel" aria-labelledby="departure-tab-operation" className={preparationStyles.content}>              {((cruise.status==='DRAFT'&&!cruise.sourceVersionId&&access.canDo('CRUISE_PUBLISH'))||(cruise.status==='IN_PROGRESS'&&access.canDo('CRUISE_COMPLETE'))||(!['DRAFT','COMPLETED','CANCELLED'].includes(cruise.status)&&access.canDo('CRUISE_CANCEL'))) && <Panel title="Khởi hành và kết thúc chuyến" >
+            {operations&&section==='operation'&&<section id="departure-panel-operation" role="tabpanel" aria-labelledby="departure-tab-operation" className={preparationStyles.content}>              {((cruise.status==='IN_PROGRESS'&&access.canDo('CRUISE_COMPLETE'))||(!['DRAFT','COMPLETED','CANCELLED'].includes(cruise.status)&&access.canDo('CRUISE_CANCEL'))) && <Panel title="Khởi hành và kết thúc chuyến" >
                 <div className={styles.lifecycleActions}>
                   {cruise.status === 'IN_PROGRESS' && (access.canDo('CRUISE_COMPLETE') ? <Button disabled={lifecycleBusy || !access.canDo('CRUISE_COMPLETE')} onClick={() => setLifecycleAction('complete')}>Kết thúc chuyến khởi hành</Button> : null)}
                   {!['DRAFT', 'COMPLETED', 'CANCELLED'].includes(cruise.status) && (access.canDo('CRUISE_CANCEL') ? <Button tone="danger" disabled={lifecycleBusy || !access.canDo('CRUISE_CANCEL')} onClick={() => setLifecycleAction('cancel')}>Hủy chuyến khởi hành</Button> : null)}
@@ -396,7 +379,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
             {canViewChecks&&section==='checks'&&<section id={"departure-panel-checks"} role={"tabpanel"} aria-labelledby="departure-tab-checks" className={preparationStyles.content}>{operations&&section==='checks'&&params.get('stage')!=='sale'&&<CruisePlanReview itineraryMode={cruise.itineraryMode} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} mode="ready" onSection={goSection} onReview={()=>goOperationsStep(1)} onNextStep={()=>goOperationsStep(3)}/>}{section==='checks'&&(!operations||params.get('stage')==='sale')&&access.has('CRUISE_READ')&&<DepartureSaleReadiness key={cruise.cruiseId+':'+checkEpoch} cruise={cruise} onSection={goSection} onReview={operations?()=>goOperationsStep(1):undefined} onReady={operations?()=>goOperationsStep(2):undefined} onChanged={()=>void reload()}/>}{!operations&&section==='checks'&&access.canDo('CRUISE_VALIDATE')&&<ReadinessIssues items={detail.readiness.details} cruiseId={cruise.cruiseId} shipId={cruise.shipId}/>}
               {!operations&&(state.status==='loading'?<Loading label="Đang cập nhật điều kiện vận hành…"/>:<>{access.canDo('CRUISE_VALIDATE') && <><CruiseChecks key={cruise.cruiseId+':'+checkEpoch} cruiseId={cruise.cruiseId} /><Panel title="Điều kiện sẵn sàng vận hành" ><>{detail.readiness.evaluatedAt&&<p>Kiểm tra gần nhất: {formatDateTime(detail.readiness.evaluatedAt)}</p>}{detail.readiness.stale&&<Notice title="Kết quả cần kiểm tra lại" tone="warning">Dữ liệu chuyến khởi hành đã thay đổi sau thời điểm đánh giá. Tải lại để lấy kết quả mới.</Notice>}</><ul className={styles.compactList}>{detail.readiness.checks.map((check) => <li key={check.key}><span><Badge label={check.state === 'PASS' ? 'Đạt' : check.state === 'BLOCKED' ? 'Chưa đạt' : 'Chưa xác định'} tone={checkTone(check.state)} /> <strong>{check.label}</strong></span><span>{check.reason}</span>{check.state!=='PASS'&&<Button tone="text" onClick={()=>goSection(allowedDepartureSections(sectionAccess).some(([key])=>key===preparationIssueSection(check))?preparationIssueSection(check):'checks')}>Đi xử lý</Button>}</li>)}</ul>{detail.readiness.issues?.map((issue) => <Notice key={issue} title="Cần kiểm tra" tone="warning">{issue}</Notice>)}</Panel></>}
 </>)}
-              {!operations&&<>              {((cruise.status==='DRAFT'&&!cruise.sourceVersionId&&access.canDo('CRUISE_PUBLISH'))||(cruise.status==='IN_PROGRESS'&&access.canDo('CRUISE_COMPLETE'))||(!['DRAFT','COMPLETED','CANCELLED'].includes(cruise.status)&&access.canDo('CRUISE_CANCEL'))) && <Panel title="Khởi hành và kết thúc chuyến" >
+              {!operations&&<>              {((cruise.status==='IN_PROGRESS'&&access.canDo('CRUISE_COMPLETE'))||(!['DRAFT','COMPLETED','CANCELLED'].includes(cruise.status)&&access.canDo('CRUISE_CANCEL'))) && <Panel title="Khởi hành và kết thúc chuyến" >
                 <div className={styles.lifecycleActions}>
                   {cruise.status === 'IN_PROGRESS' && (access.canDo('CRUISE_COMPLETE') ? <Button disabled={lifecycleBusy || !access.canDo('CRUISE_COMPLETE')} onClick={() => setLifecycleAction('complete')}>Kết thúc chuyến khởi hành</Button> : null)}
                   {!['DRAFT', 'COMPLETED', 'CANCELLED'].includes(cruise.status) && (access.canDo('CRUISE_CANCEL') ? <Button tone="danger" disabled={lifecycleBusy || !access.canDo('CRUISE_CANCEL')} onClick={() => setLifecycleAction('cancel')}>Hủy chuyến khởi hành</Button> : null)}

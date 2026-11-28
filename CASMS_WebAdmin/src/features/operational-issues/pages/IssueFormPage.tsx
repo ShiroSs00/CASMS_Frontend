@@ -143,7 +143,6 @@ export function IssueFormPage() {
   return (
     <AdminFrame>
       <PageHeader
-        breadcrumb="SỰ CỐ VẬN HÀNH"
         title={isEdit ? `Chỉnh sửa sự cố ${existingIssue ? existingIssue.code : ''}` : 'Báo cáo sự cố mới'}
 
         actions={

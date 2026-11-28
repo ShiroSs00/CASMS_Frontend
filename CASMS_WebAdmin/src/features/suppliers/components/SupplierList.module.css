@@ -7,3 +7,4 @@
 .contact span { color:var(--ui-muted,var(--text-secondary)); overflow-wrap:anywhere; }
 .date { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .rowAction { display:inline-flex; align-items:center; min-height:44px; color:var(--ui-ink,var(--brand-navy)); font-weight:600; white-space:nowrap; text-underline-offset:4px; }
+.listWorkspace { display:grid; gap:var(--space-4); min-width:0; }

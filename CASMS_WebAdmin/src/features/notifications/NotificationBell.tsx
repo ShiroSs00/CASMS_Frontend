@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { apiRequest, getApiAccessToken, getApiBaseUrl } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Empty, Loading, Modal, Notice, Tabs } from '@/shared/ui'
-import { canRoleOpenAdminPath } from '@/shared/ui/admin-v3'
+import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
 import styles from './Notifications.module.css'
 
 type NotificationItem = {
@@ -167,7 +167,7 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
       } catch {
         setConnected(false)
       } finally {
-        if (!cancelled) void connectSse(5000)
+        if (!cancelled) { setConnected(false); void connectSse(5000) }
       }
     }
 
@@ -214,12 +214,12 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5"/><path d="M9.5 17a2.5 2.5 0 0 0 5 0"/></svg>
       {unreadCount!==null&&unreadCount>0&&<span className={styles.count} aria-hidden="true">{unreadCount>99?'99+':unreadCount}</span>}
     </button>
-    {open&&<Modal title="Thông báo" variant="drawer" quiet protectChanges={false} busy={busy} onClose={()=>setOpen(false)}
-      footer={<><Button tone="secondary" busy={loading} disabled={busy} onClick={()=>void loadList()}>Tải lại</Button><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>setOpen(false)}>Đóng</Button></>}>
+    {open&&<Modal title="Thông báo" variant="drawer" quiet protectChanges={false} busy={busy} onClose={()=>setOpen(false)}>
       <div className={styles.toolbar}>
-        <span>{connected?'Đang nhận cập nhật':'Đang kết nối lại cập nhật'}</span>
+        <Button tone="text" size="compact" busy={loading} disabled={busy} onClick={()=>void loadList()}>Tải lại</Button>
         {unreadCount!==null&&unreadCount>0&&<Button tone="text" size="compact" autoWidth busy={busy} onClick={()=>void markAllRead()}>Đánh dấu tất cả đã đọc</Button>}
       </div>
+      {!connected&&<p className={styles.reconnecting} role="status">Đang kết nối lại. Bạn có thể tải lại để xem thông báo mới.</p>}
       <Tabs id={tabsId} label="Lọc thông báo" value={tab} items={[{key:'all',label:'Tất cả'},{key:'unread',label:'Chưa đọc'}]} onChange={setTab}/>
       {error&&<Notice title="Chưa cập nhật được thông báo" tone="error">{error}</Notice>}
       <section id={`${tabsId}-panel-${tab}`} role="tabpanel" aria-labelledby={`${tabsId}-tab-${tab}`} tabIndex={0}>

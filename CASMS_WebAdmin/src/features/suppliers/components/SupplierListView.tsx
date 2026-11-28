@@ -1,5 +1,5 @@
 
-import { Badge, Button, ButtonLink, PermissionLink, DataTable, Empty, Field, ListFilters, ListFooter, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, PermissionLink, DataTable, Empty, Field, ListFilters, ListFooter, Loading, Notice } from '@/shared/ui'
 import { supplierStatusLabels, supplierTypeLabels, supplierUpdatedDate, supplierVerificationLabels, type SupplierFilters, type SupplierListItem } from '../model/supplier-list'
 import styles from './SupplierList.module.css'
 
@@ -17,8 +17,7 @@ type Props = {
 export function SupplierListView({ rows, filters, totalCount, loading = false, error, onFiltersChange, onReset, onRetry }: Props) {
   const filtered = Boolean(filters.search || filters.status !== 'ALL' || filters.verification !== 'ALL')
   return <>
-    <Panel>
-      <div style={{ display: 'grid', gap: '16px' }}>
+    <section className={styles.listWorkspace} aria-label="Nhà cung cấp">
         <ListFilters label="Bộ lọc nhà cung cấp" actions={filtered ? <Button tone="secondary" onClick={onReset}>Xóa lọc</Button> : undefined}>
           <Field htmlFor="supplier-search" label="Tìm kiếm"><input id="supplier-search" type="search" placeholder="Tên, loại hoặc thông tin liên hệ…" value={filters.search} onChange={event => onFiltersChange({ ...filters, search: event.target.value })} /></Field>
           <Field htmlFor="supplier-status" label="Trạng thái"><select id="supplier-status" value={filters.status} onChange={event => onFiltersChange({ ...filters, status: event.target.value as SupplierFilters['status'] })}>
@@ -42,14 +41,13 @@ export function SupplierListView({ rows, filters, totalCount, loading = false, e
               <td><Badge label={supplierStatusLabels[row.status]} tone={row.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
               <td><Badge label={supplierVerificationLabels[row.verificationStatus]} tone={row.verificationStatus === 'VERIFIED' ? 'success' : row.verificationStatus === 'REJECTED' ? 'error' : 'warning'} /></td>
               <td><time className={styles.date} dateTime={row.updatedAt}>{supplierUpdatedDate(row.updatedAt)}</time></td>
-              <td><ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${row.id}`}>Chi tiết</ButtonLink></td>
+              <td><ButtonLink tone="text" size="compact" autoWidth to={`/admin/suppliers/${row.id}`}>Chi tiết</ButtonLink></td>
             </tr>)}
           </DataTable>
         </> : <Empty title={totalCount ? 'Không tìm thấy nhà cung cấp phù hợp' : 'Chưa có nhà cung cấp'}>
           {filtered && <Button tone="secondary" onClick={onReset}>Xóa lọc</Button>}
         </Empty>}
         {!loading && !error && rows.length > 0 && <ListFooter summary={filtered ? `${rows.length} / ${totalCount} nhà cung cấp` : `${totalCount} nhà cung cấp`} />}
-      </div>
-    </Panel>
+    </section>
   </>
 }

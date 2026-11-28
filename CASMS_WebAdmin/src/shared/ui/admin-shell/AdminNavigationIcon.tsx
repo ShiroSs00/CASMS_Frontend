@@ -17,8 +17,9 @@ export function AdminNavigationIcon({ section }: { section: string }) {
     : section.includes('model') || section.includes('import') ? 'model'
     : section.includes('dashboard') ? 'dashboard'
     : section.includes('tracking') ? 'locations'
+    : section === 'system' || section.includes('staffing') ? 'system'
     : section.includes('staff') ? 'bookings'
-    : ['ships', 'decks', 'cabins'].includes(section) ? 'fleet'
+    : ['ships', 'ship-types', 'decks', 'cabins'].includes(section) ? 'fleet'
     : ['destinations', 'ports', 'suppliers'].includes(section) ? 'locations'
     : ['cruises', 'itineraries'].includes(section) ? 'schedule'
     : ['issues', 'regulations'].includes(section) ? 'operations' : section

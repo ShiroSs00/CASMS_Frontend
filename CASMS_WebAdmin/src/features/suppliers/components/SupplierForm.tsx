@@ -93,7 +93,7 @@ export function SupplierForm({
       aria-label={mode === 'create' ? 'Thêm nhà cung cấp' : 'Chỉnh sửa nhà cung cấp'}
     >
       {submitted && <FormErrorSummary errors={errors} />}
-      <FormSection title="01 · Nhà cung cấp" >
+      <FormSection title="Nhà cung cấp" >
         {input('supplierName')}
         <Field
           htmlFor="supplier-form-supplierType"
@@ -119,7 +119,7 @@ export function SupplierForm({
           </select>
         </Field>
       </FormSection>
-      <FormSection title="02 · Liên hệ chính" >
+      <FormSection title="Liên hệ chính" >
         {input('contactName')}
         {input('contactPhone')}
         {input('contactEmail')}

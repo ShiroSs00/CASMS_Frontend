@@ -65,31 +65,30 @@ function AssignmentTable({
       <table className={styles.table}>
         <thead>
           <tr>
-            <th scope="col">MÃ / TÊN QUY ĐỊNH</th>
-            <th>LOẠI</th>
-            <th>NGUỒN</th>
-            <th>TRẠNG THÁI KÍCH HOẠT</th><th>HIỆU LỰC KHI KIỂM TRA</th>
-            {showActions && <th>THAO TÁC</th>}
+            <th scope="col">Quy định</th>
+            <th scope="col">Loại</th>
+            <th scope="col">Nguồn</th>
+            <th scope="col">Trạng thái kích hoạt</th><th scope="col">Hiệu lực khi kiểm tra</th>
+            {showActions && <th scope="col">Thao tác</th>}
           </tr>
         </thead>
         <tbody>
           {rows.map((item) => (
             <tr key={`${item.sourceLabel}-${item.regulation.id}`}>
-              <td><strong>{item.regulation.code}</strong><br />{item.regulation.name}</td>
+              <td><strong>{item.regulation.name}</strong><br /><span className={styles.muted}>{item.regulation.code}</span></td>
               <td>{typeLabels[item.regulation.type]}</td>
               <td>{item.sourceLabel}</td>
               <td><StatusBadge status={item.regulation.status} /></td><td><StatusBadge status={getEffectiveStatus(item.regulation,checkedAt)}/><p className={styles.muted}>{formatDateTime(item.regulation.effectiveFrom)} → {formatDateTime(item.regulation.effectiveTo)}</p></td>
               {showActions && (
                 <td>
-                  <button
-                    className={styles.linkButton}
+                  <Button tone="text" size="compact" autoWidth
                     disabled={!item.capabilities.canRemove.allowed}
                     onClick={() => onRemove(item)}
                     title={item.capabilities.canRemove.reason}
                     type="button"
                   >
                     Gỡ liên kết
-                  </button>
+                  </Button>
                 </td>
               )}
             </tr>

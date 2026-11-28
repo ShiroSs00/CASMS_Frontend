@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { Button, Field, Loading, Notice, Panel } from '@/shared/ui'
-import styles from './AdminSystem.module.css'
+import styles from './Employees.module.css'
 
 type Account = {
   userId: string; username: string; email: string | null; status: string

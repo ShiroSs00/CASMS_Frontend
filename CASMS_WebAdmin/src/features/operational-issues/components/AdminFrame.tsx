@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 
 import styles from './OperationalIssues.module.css'
 

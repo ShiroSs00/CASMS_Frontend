@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { cruiseApi } from '../api/cruise-api'
 import { Notice, Button, ButtonLink, Loading, Panel, ReadinessIndicator, Tabs } from '@/shared/ui'
-import { canRoleOpenAdminPath } from '@/shared/ui/admin-v3'
+import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
 import { useSessionAccess } from '@/shared/auth'
 import type { CruiseDetailView } from '../model/cruise-view'
 import {

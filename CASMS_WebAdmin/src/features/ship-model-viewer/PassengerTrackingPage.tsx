@@ -2,8 +2,8 @@ import {useCallback,useEffect,useState} from 'react'
 import {useSearchParams} from 'react-router'
 import {useSessionAccess} from '@/shared/auth'
 import {useReadQuery} from '@/shared/api'
-import {AdminShell} from '@/shared/ui/admin-v3'
-import {Badge,Button,ButtonLink,Empty,Field,Loading,Notice,PageHeader,Panel} from '@/shared/ui'
+import {AdminShell} from '@/shared/ui/admin-shell'
+import {Badge,Button,ButtonLink,Empty,Field,Loading,Notice,PageHeader} from '@/shared/ui'
 import {viewerApi} from './api'
 import {bleApi,liveRegion,signalLabels,type Tracking} from './ble'
 import {formatTime,type Manifest} from './model'
@@ -23,11 +23,11 @@ function LivePassengers({ship,cruise,model,manifest}:{ship:string;cruise:string;
   const visible=passengers.filter(p=>(!search||`${p.fullName} ${p.tagName??''}`.toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi'))))
   const markers=regions.filter(({p})=>!deck||mapping.data?.find(m=>m.deckId===p.receiver?.deckId)?.modelDeckId===deck.id).flatMap(({region,p})=>region?[{...region,color:p.identityId===selected?'#e49a15':'#167f98'}]:[])
   return <div className={styles.page}>
-    <div className={styles.trackingStatus}><div><Badge label={paused?'Đã tạm dừng':state.error?'Mất kết nối':'Tự cập nhật mỗi 3 giây'} tone={state.error?'warning':paused?'neutral':'success'}/><span>{state.data?`Cập nhật ${formatTime(state.data.generatedAt)}`:'Đang kết nối…'}</span></div><div><Button tone="secondary" onClick={()=>setAttempt(n=>n+1)}>Làm mới</Button><Button tone="secondary" onClick={()=>setPaused(!paused)}>{paused?'Tiếp tục':'Tạm dừng'}</Button><Button onClick={()=>{setSelected('');setDeck('')}}>Xem tổng thể</Button></div></div>
+    <div className={styles.trackingStatus}><div><Badge label={paused?'Đã tạm dừng':state.error?'Mất kết nối':state.data?'Tự cập nhật mỗi 3 giây':'Đang kết nối'} tone={state.error?'warning':paused||!state.data?'neutral':'success'}/><span>{state.data?`Cập nhật ${formatTime(state.data.generatedAt)}`:'Đang kết nối…'}</span></div><div><Button tone="secondary" onClick={()=>setAttempt(n=>n+1)}>Làm mới</Button><Button tone="secondary" onClick={()=>setPaused(!paused)}>{paused?'Tiếp tục':'Tạm dừng'}</Button><Button onClick={()=>{setSelected('');setDeck('')}}>Xem tổng thể</Button></div></div>
     <Notice title="Vùng tín hiệu ước lượng" tone="info">Vòng tròn thể hiện phạm vi ước lượng quanh bộ thu tín hiệu trong 5 giây gần nhất, không phải tọa độ tuyệt đối của hành khách.</Notice>
     {state.error&&<Notice title="Chưa cập nhật được tín hiệu" tone="error">{state.error}</Notice>}{mapping.error&&<Notice title="Chưa tải được ánh xạ boong" tone="warning">{mapping.error.message}<Button onClick={mapping.retry}>Thử lại</Button></Notice>}
     {!state.data&&!state.error&&<Loading label="Đang tải hành khách và tín hiệu…"/>}
-    <div className={styles.bleWorkspace}><aside className={styles.inspector}><div className={styles.panelLabel}><h2>Hành khách</h2><span>{passengers.length}</span></div><Field htmlFor="tracking-search" label="Tìm hành khách"><input id="tracking-search" type="search" placeholder="Tên hành khách hoặc thẻ định vị" value={search} onChange={e=>setSearch(e.target.value)}/></Field><p className={styles.note}>{regions.length} vùng có tín hiệu mới</p><div className={styles.passengerList}>{visible.map(p=><button key={p.identityId} className={styles.anchorItem} aria-pressed={selected===p.identityId} onClick={()=>setSelected(p.identityId)}><strong>{p.fullName}</strong><small>{liveRegion(p,clock)?'Có tín hiệu':p.status==='LIVE'?'Tín hiệu đã cũ':signalLabels[p.status]??p.status}</small></button>)}</div>{state.data&&!passengers.length&&<Empty title="Chưa có hành khách được gán thẻ định vị"/>}</aside>
+    <div className={styles.bleWorkspace}><aside className={styles.inspector}><div className={styles.panelLabel}><h2>Hành khách</h2><span>{passengers.length}</span></div><Field htmlFor="tracking-search" label="Tìm hành khách"><input id="tracking-search" type="search" placeholder="Tên hành khách hoặc thẻ định vị" value={search} onChange={e=>setSearch(e.target.value)}/></Field><p className={styles.note}>{regions.length} vùng có tín hiệu mới</p><div className={styles.passengerList}>{visible.map(p=><button key={p.identityId} className={styles.anchorItem} aria-pressed={selected===p.identityId} onClick={()=>setSelected(p.identityId)}><strong>{p.fullName}</strong><small>{liveRegion(p,clock)?'Có tín hiệu':p.status==='LIVE'?'Tín hiệu đã cũ':signalLabels[p.status]??'Trạng thái chưa được hỗ trợ'}</small></button>)}</div>{state.data&&passengers.length>0&&!visible.length&&<Empty title="Không có hành khách khớp tìm kiếm"><Button tone="secondary" onClick={()=>setSearch('' )}>Xóa tìm kiếm</Button></Empty>}{state.data&&!passengers.length&&<Empty title="Chưa có hành khách được gán thẻ định vị"/>}</aside>
       <div className={styles.sceneColumn}><Field htmlFor="tracking-deck" label="Boong đang xem"><select id="tracking-deck" value={effectiveDeck} onChange={e=>{setSelected('');setDeck(e.target.value)}}><option value="">Tổng thể tàu</option>{manifest.decks.map(d=><option key={d.id} value={d.id}>Boong {d.number} · {d.name}</option>)}</select></Field><ModelCanvas key={`${model}:${deck?.asset??manifest.assets.exterior}`} ship={ship} model={model} file={deck?.asset??manifest.assets.exterior??manifest.assets.full??''} selected="" onPick={()=>{}} markers={markers} focusedMarker={focusRegion&&mapping.data?selected:undefined} onMarker={setSelected}/></div>
       {focus&&<aside className={styles.inspector}><h2>{focus.fullName}</h2><Badge label={focusRegion?'Đang có tín hiệu':'Chưa xác định vị trí'} tone={focusRegion?'success':'warning'}/><dl className={styles.facts}>{[['Thẻ định vị',focus.tagName??'Chưa đặt tên'],['Bộ thu tín hiệu',focus.receiver?.deviceName??'Chưa có'],['Boong ghi nhận',manifest.decks.find(d=>mapping.data?.find(m=>m.deckId===focus.receiver?.deckId)?.modelDeckId===d.id)?.name??'Chưa xác định'],['Khoảng cách ước lượng',focusRegion&&focus.proximity?.distanceMeters!=null?`≈ ${focus.proximity.distanceMeters.toFixed(1)} m${focus.proximity.distanceClamped?' (đã giới hạn)':''}`:'Chưa có tín hiệu mới'],['Tín hiệu gần nhất',focus.proximity?.lastSeen?formatTime(focus.proximity.lastSeen):'Chưa có'],['Hiệu chuẩn thiết bị',focus.proximity?.calibrated?'Đã hiệu chuẩn':'Chưa hiệu chuẩn']].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></aside>}
     </div>
@@ -67,23 +67,22 @@ export function PassengerTrackingPage({ backTo }: { backTo?: string }) {
   }
 
   return <AdminShell>
-    <PageHeader title="Hành khách trên tàu" breadcrumb="Quản lý tàu / Hành khách trên tàu"
+    <PageHeader title="Hành khách trên tàu"
       description=""
       actions={backTo && <ButtonLink to={backTo} tone="secondary" size="compact" autoWidth>Về danh sách hành khách</ButtonLink>} />
-    <Panel>
       <div className={styles.page}>
         {!allowed && <Notice title="Chưa đủ quyền theo dõi" tone="warning">Tài khoản chưa được cấp quyền xem tàu và dữ liệu định vị.</Notice>}
+        {query.loading && <Loading label="Đang tải tàu được phép theo dõi…" />}
         {query.error && <Notice title="Chưa tải được tàu" tone="error">{query.error.message}<Button onClick={query.retry}>Thử lại</Button></Notice>}
         <Field htmlFor="tracking-ship" label="Tàu">
-          <select id="tracking-ship" value={ship} onChange={event => selectShip(event.target.value)}>
+          <select id="tracking-ship" value={ship} disabled={!allowed || query.loading || Boolean(query.error)} onChange={event => selectShip(event.target.value)}>
             <option value="">Chọn tàu</option>
             {query.data?.map(s => <option key={s.shipId} value={s.shipId}>{s.shipCode} · {s.shipName}</option>)}
           </select>
         </Field>
         {validShip
           ? <ShipTracking key={ship} ship={ship} cruise={params.get('cruise') ?? ''} onCruise={selectCruise} />
-          : <Empty title="Chọn tàu để theo dõi vị trí hành khách" />}
+          : allowed && !query.loading && !query.error && <Empty title={query.data?.length === 0 ? 'Chưa có tàu được phép theo dõi' : 'Chọn tàu để theo dõi vị trí hành khách'} />}
       </div>
-    </Panel>
   </AdminShell>
 }

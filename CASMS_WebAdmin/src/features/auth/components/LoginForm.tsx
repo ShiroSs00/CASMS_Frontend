@@ -52,7 +52,6 @@ export function LoginForm({ expired, login, onSuccess }: {
           </button>
         </div>
       </Field>
-      <div className={styles.sessionHint}><a href="#auth-help">Cần hỗ trợ?</a></div>
       {error && <div className={styles.error} role="alert">{error}</div>}
       <Button type="submit" className={styles.loginButton} busy={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
     </form>

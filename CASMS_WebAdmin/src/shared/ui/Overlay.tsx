@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import experience from './Experience.module.css'
+import controls from './Controls.module.css'
 import styles from './Overlay.module.css'
 
 let openCount = 0
@@ -76,7 +76,7 @@ export function Modal({ title, description, onClose, busy = false, wide = false,
     }
   }
   return <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} aria-busy={busy || undefined}
-    className={`${experience.overlay} ${styles.dialog} ${large ? styles.large : wide ? styles.wide : ''} ${variant === 'drawer' ? styles.drawer : ''} ${quiet ? styles.quiet : ''}`}
+    className={`${controls.overlay} ${styles.dialog} ${large ? styles.large : wide ? styles.wide : ''} ${variant === 'drawer' ? styles.drawer : ''} ${quiet ? styles.quiet : ''}`}
     onChangeCapture={event => {
       const target = event.target
       const isSearchOrIgnored = (target instanceof HTMLInputElement && (target.type === 'search' || target.getAttribute('role') === 'searchbox'))

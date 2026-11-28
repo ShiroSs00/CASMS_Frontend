@@ -3,7 +3,8 @@
 .primaryLink{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:10px 18px;background:#102e47;color:white;border-radius:8px;text-decoration:none;font-weight:600}.primaryLink:focus-visible{outline:3px solid #bc9846;outline-offset:3px}
 /* Trip Planning owns its page rhythm; shared panels keep their existing defaults elsewhere. */
 .workspace{container:planning / inline-size;width:100%;min-width:0}
-.geographyToolbar{display:grid;grid-template-columns:minmax(0,2fr) minmax(14rem,1fr);align-items:end;gap:var(--space-4)}
+.geographyToolbar{display:flex;flex-wrap:wrap;align-items:end;gap:var(--space-3)}
+.geographyToolbar>div{flex:0 1 20rem;min-width:0}
 .geographyAdd{display:flex;flex-wrap:wrap;align-items:end;gap:var(--space-3);padding-block:var(--space-4);border-bottom:1px solid var(--ui-border)}
 .geographyAdd>div{flex:1;min-width:min(100%,16rem)}
 .geographyGroup{margin-top:var(--space-5);min-width:0}
@@ -23,9 +24,9 @@
 .workflow li:last-child{border-right:0}.workflow li>span{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;background:#efe9d8;border-radius:50%;font-size:13px;font-weight:700;color:#65562f}
 .workflow li[aria-current=step]{background:#f2f6f8}.workflow li[aria-current=step]>span{background:#102e47;color:white}
 .workflow strong,.workflow a{display:block;font-size:14px;font-weight:600;line-height:1.5;color:#102e47}.workflow small{display:block;font-size:12px;line-height:1.6;color:#687682;margin-top:3px}
-.page .listPanel{padding:0;gap:0;overflow:hidden;border-radius:12px}
+.listPanel{display:grid;min-width:0;gap:var(--space-4)}
 .filters{display:grid;grid-template-columns:1fr auto;align-items:end;gap:14px;padding:18px 24px;background:#fbfcfd;border-bottom:1px solid #e1e7eb}
-.tripFilters{grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)) auto}
+.filters.tripFilters{display:flex;flex-wrap:wrap;gap:var(--space-4);padding:0;background:transparent;border:0}.tripFilters>*{flex:0 1 13rem;min-width:0}.tripFilters>*:first-child{flex-basis:20rem}
 .versionChoices{display:grid;gap:var(--space-3);min-width:0}
 .versionChoices>div{display:grid;justify-items:start;gap:var(--space-1)}
 .versionChoices>div>span:last-child{font-size:var(--text-sm);line-height:var(--leading-body);color:var(--ui-muted);max-width:32ch}
@@ -40,7 +41,7 @@
 .pagination{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 24px;border-top:1px solid #e1e7eb;font-size:13px;color:#617183}
 .info{display:grid;gap:20px;max-width:900px}.info .workflow li{padding:14px 12px;gap:9px}.info .workflow small{font-size:11px}.info fieldset{border:1px solid #dbe3e8;border-radius:8px;padding:16px}.info legend{font-size:14px;font-weight:600;padding:0 6px}.formFooter{display:flex;justify-content:flex-end;align-items:center;gap:16px;border-top:1px solid #e1e7eb;margin-top:4px;padding-top:20px}.geoInput{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}.advanced{border:1px solid #e0e6ea;border-radius:8px;padding:0 12px}.advanced summary{font-size:13px;color:#556b7b}.advanced[open]{padding-bottom:14px}
 .versionPanel{padding:16px 20px}.versionBar{align-items:center;gap:18px}.versionBar>div:first-child{min-width:270px;flex:1}.versionBar details{margin-left:auto;font-size:12px;color:#687b89}.versionBar select{font-size:14px}
-.layout{grid-template-columns:190px minmax(0,1fr);gap:20px}.rail{padding:12px;gap:10px;background:#fffdf8}.dayButton{padding:8px 12px;min-height:44px;font-weight:600}.dayButton:focus-visible{outline:3px solid #0e6b7a;outline-offset:2px}.rail>button:not(.dayButton){min-width:0;width:100%;font-size:13px;padding:8px;min-height:40px}.rail small{line-height:1.5}.dayPane{gap:20px}.dayPane h3{line-height:1.5}.item .actions{align-self:flex-start}.item .actions button{font-size:13px;min-width:0}.sectionTitle{align-items:center;flex-wrap:wrap}.sectionTitle>span{max-width:65%}
+.layout{grid-template-columns:190px minmax(0,1fr);gap:20px}.rail{padding:var(--space-3);gap:var(--space-2);background:var(--surface-default)}.dayButton{padding:8px 12px;min-height:44px;font-weight:600}.dayButton:focus-visible{outline:3px solid #0e6b7a;outline-offset:2px}.rail>button:not(.dayButton){min-width:0;width:100%;font-size:13px;padding:8px;min-height:40px}.rail small{line-height:1.5}.dayPane{gap:20px}.dayPane h3{line-height:1.5}.item .actions{align-self:flex-start}.item .actions button{font-size:13px;min-width:0}.sectionTitle{align-items:center;flex-wrap:wrap}.sectionTitle>span{max-width:65%}
 .validation{border:1px solid #d5e0e4;border-radius:10px;background:white}.validation>summary{display:flex;align-items:center;gap:12px;padding:14px 20px;cursor:pointer;font-size:14px;font-weight:600}.validation>summary:before{content:'▸';color:#6c7f8d}.validation[open]>summary:before{content:'▾'}.validation>summary>span{font-size:12px;font-weight:400;color:#687b89}.validation>section{border:0;border-top:1px solid #e1e7eb;margin-bottom:0;border-radius:0 0 10px 10px}.footer{bottom:12px;border-radius:10px;padding:16px 20px}.footer .actions>button{min-width:0;font-size:13px}.note{margin:0}.single{align-items:start;grid-auto-rows:max-content}
 @container planning (max-width:1100px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters>div:first-child{grid-column:1/-1}.filters>button{justify-self:end}.tableActions{flex-wrap:wrap}.workflow li{padding:14px}.workflow small{font-size:11px}.item .cardHead{display:grid}.item .actions{justify-content:flex-start}}
 @container planning (max-width:740px){.workflow{grid-template-columns:1fr}.workflow li{border-right:0;border-bottom:1px solid #e7e1d1}.workflow li:last-child{border-bottom:0}.workflow small{font-size:12px}.layout{grid-template-columns:1fr}.rail{position:static;display:flex;overflow:auto;align-items:center}.dayButton{min-width:0;flex-shrink:0}.rail>button:not(.dayButton){width:auto;min-width:110px}.rail>small{display:none}.grid{grid-template-columns:1fr}.heading h1{font-size:24px}.versionBar>div:first-child{min-width:0;width:100%;flex-basis:100%}.versionBar details{margin-left:0}.sectionTitle>span{max-width:none}.formFooter{flex-wrap:wrap}.diff{grid-template-columns:1fr}}
@@ -77,14 +78,14 @@
 
 /* Compact planning workspace: the selected day is the primary working surface. */
 .page{gap:16px;padding-bottom:32px}
-.editorTop{display:grid;gap:10px;min-width:0}
+.editorTop{display:grid;gap:var(--space-4);min-width:0}
 .editorHeading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;min-width:0}
-.editorTitle{flex:1;min-width:0}.editorTitle h1{font-size:22px;line-height:1.35;margin:0 0 8px;overflow-wrap:anywhere}
+.editorTitle{flex:1;min-width:0}.editorTitle h1{font-size:var(--text-2xl);line-height:1.35;margin:0 0 8px;overflow-wrap:anywhere}
 .editorMeta{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:13px;color:#52697b}
 .editorVersionTools{display:flex;align-items:flex-end;justify-content:flex-end;gap:12px;flex-wrap:wrap;max-width:47%}
 .editorVersionTools>div{min-width:170px}
 .editorVersionTools>a,.versionLink{display:inline-flex;align-items:center;min-height:36px;font-size:13px;color:#244b66;text-underline-offset:3px}
-.versionContext{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;color:#52697b;font-size:13px}
+.versionContext{display:flex;align-items:end;justify-content:space-between;gap:var(--space-3) var(--space-4);flex-wrap:wrap;color:var(--text-secondary);font-size:var(--text-sm)}
 .versionContext .actions{gap:8px}.versionContext .actions>button{font-size:13px;min-height:34px;padding:6px 10px;min-width:0}
 .workflow.workflowCompact{background:transparent;border:0;border-top:1px solid #dce4ea;border-radius:0;padding-top:8px}
 .workflowCompact li{padding:5px 8px;gap:8px;border:0;background:transparent}.workflowCompact li[aria-current=step]{background:transparent}

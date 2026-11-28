@@ -2,164 +2,14 @@ import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
-import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader } from '@/shared/ui'
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useSearchParams } from 'react-router'
 import { AccountAccess } from './AccountAccess'
 import { EmployeeImportModal } from './EmployeeImportModal'
+import styles from './Employees.module.css'
 
-type UserLookup = { id: string; displayName?: string; username: string; status: string; roles?: string[]; capabilityLabel?: string }
-type EmployeeView = {
-  employeeId: string
-  userId: string
-  employeeCode: string
-  fullName: string
-  email: string
-  phone?: string | null
-  gender?: string | null
-  dateOfBirth?: string | null
-  address?: string | null
-  department?: string | null
-  position?: string | null
-  status: string
-  roles: string[]
-}
-
-const roleLabels: Record<string, string> = {
-  ADMIN: 'Quản trị hệ thống',
-  CRUISE_MANAGER: 'Quản lý lịch trình',
-  SHIP_MANAGER: 'Quản lý tàu',
-  HR_MANAGER: 'Quản lý nhân sự',
-  OPERATIONS_MANAGER: 'Quản lý vận hành',
-  ACTIVITY_SERVICE_MANAGER: 'Quản lý hoạt động & dịch vụ',
-  ONBOARD_STAFF: 'Nhân viên trên tàu',
-  BOOKING_AGENT: 'Nhân viên đặt chỗ',
-  CUSTOMER_SERVICE: 'Chăm sóc khách hàng',
-  CHECKIN_STAFF: 'Nhân viên làm thủ tục',
-  FINANCE_OFFICER: 'Nhân viên tài chính',
-}
-
-const activeFilterRoles = [
-  'ADMIN',
-  'CRUISE_MANAGER',
-  'SHIP_MANAGER',
-  'HR_MANAGER',
-  'OPERATIONS_MANAGER',
-  'ACTIVITY_SERVICE_MANAGER',
-  'ONBOARD_STAFF',
-  'BOOKING_AGENT',
-  'FINANCE_OFFICER',
-] as const
-
-const roleCodePrefixes: Record<string, string> = {
-  ADMIN: 'ADM',
-  CRUISE_MANAGER: 'CRM',
-  SHIP_MANAGER: 'SHP',
-  HR_MANAGER: 'HRM',
-  OPERATIONS_MANAGER: 'OPS',
-  ACTIVITY_SERVICE_MANAGER: 'ASM',
-  ONBOARD_STAFF: 'OBS',
-  BOOKING_AGENT: 'BKA',
-  FINANCE_OFFICER: 'FIN',
-}
-
-const CUSTOM_OPTION = '__CUSTOM__'
-
-const departmentPositions: Record<string, string[]> = {
-  'Quản trị hệ thống': ['Quản trị viên hệ thống', 'Kỹ sư vận hành hệ thống'],
-  'Điều hành & Vận hành': ['Quản lý vận hành', 'Điều phối viên vận hành'],
-  'Quản lý lịch trình': ['Quản lý lịch trình', 'Chuyên viên lập lịch trình'],
-  'Quản lý đội tàu': ['Quản lý tàu', 'Kỹ sư kỹ thuật tàu'],
-  'Quản lý nhân sự': ['Quản lý nhân sự', 'Chuyên viên nhân sự'],
-  'Hoạt động & Dịch vụ': ['Quản lý hoạt động & dịch vụ', 'Điều phối dịch vụ trên tàu'],
-  'Dịch vụ trên tàu': ['Nhân viên trên tàu', 'Tổ trưởng phục vụ trên tàu'],
-  'Kinh doanh & Đặt chỗ': ['Nhân viên đặt chỗ', 'Chuyên viên tư vấn hành trình'],
-  'Tài chính & Kế toán': ['Nhân viên tài chính', 'Kế toán đối soát'],
-}
-
-const hrDepartmentList = [
-  'Dịch vụ trên tàu',
-  'Quản lý đội tàu',
-  'Hoạt động & Dịch vụ',
-  'Kinh doanh & Đặt chỗ',
-  'Tài chính & Kế toán',
-] as const
-const departmentList = Object.keys(departmentPositions)
-const EMPLOYEE_CODE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,49}$/
-
-const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' }> = {
-  ACTIVE: { label: 'Đang hoạt động', tone: 'success' },
-  PENDING_ACTIVATION: { label: 'Chờ kích hoạt', tone: 'warning' },
-  INACTIVE: { label: 'Ngừng hoạt động', tone: 'neutral' },
-  LOCKED: { label: 'Đã khóa', tone: 'error' },
-  DISABLED: { label: 'Đã vô hiệu hóa', tone: 'neutral' },
-}
-
-type UnifiedStaffRow =
-  | {
-      kind: 'employee'
-      key: string
-      primaryName: string
-      secondaryLine: string
-      roleCodes: string[]
-      roleText: string
-      orgText: string
-      status: string
-      employee: EmployeeView
-    }
-  | {
-      kind: 'account'
-      key: string
-      primaryName: string
-      secondaryLine: string
-      roleCodes: string[]
-      roleText: string
-      orgText: string
-      status: string
-      user: UserLookup
-    }
-
-function accountStatus(status: string) {
-  return statusLabels[status] ?? { label: status, tone: 'neutral' as const }
-}
-
-function validatePhone(value: string): string | undefined {
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  if (trimmed.length > 30) return 'Số điện thoại tối đa 30 ký tự.'
-  return undefined
-}
-
-function suggestEmployeeCode(roleCode: string, existing: EmployeeView[]): string {
-  const prefix = `NV-${roleCodePrefixes[roleCode] ?? 'STAFF'}-`
-  const used = new Set(existing.map(item => item.employeeCode.toUpperCase()))
-  for (let i = 1; i <= 999; i++) {
-    const candidate = `${prefix}${String(i).padStart(2, '0')}`
-    if (!used.has(candidate)) return candidate
-  }
-  return `${prefix}${Date.now().toString().slice(-4)}`
-}
-
-function resolveOrgSelectState(dept: string | null | undefined, pos: string | null | undefined) {
-  const cleanDept = dept?.trim() ?? ''
-  const cleanPos = pos?.trim() ?? ''
-  const isKnownDept = Boolean(cleanDept && Object.hasOwn(departmentPositions, cleanDept))
-  const deptSelect = !cleanDept ? '' : isKnownDept ? cleanDept : CUSTOM_OPTION
-  const deptCustom = isKnownDept ? '' : cleanDept
-  const knownPositions = isKnownDept ? departmentPositions[cleanDept] : []
-  const isKnownPos = Boolean(cleanPos && knownPositions.includes(cleanPos))
-  const posSelect = !cleanPos ? '' : isKnownPos ? cleanPos : CUSTOM_OPTION
-  const posCustom = isKnownPos ? '' : cleanPos
-  return { deptSelect, deptCustom, posSelect, posCustom }
-}
-
-type EmployeeFieldErrors = {
-  employeeCode?: string
-  fullName?: string
-  email?: string
-  phone?: string
-  role?: string
-}
+import { roleLabels, activeFilterRoles, CUSTOM_OPTION, departmentPositions, hrDepartmentList, departmentList, EMPLOYEE_CODE_REGEX, statusLabels, accountStatus, validatePhone, suggestEmployeeCode, resolveOrgSelectState, type UserLookup, type EmployeeView, type UnifiedStaffRow, type EmployeeFieldErrors } from './employee-model'
 
 function apiErrorText(reason: unknown, fallback: string) {
   if (reason instanceof ApiError) {
@@ -172,7 +22,7 @@ function apiErrorText(reason: unknown, fallback: string) {
   return fallback
 }
 
-export function AdminSystemPage() {
+export function EmployeesPage() {
   const access = useSessionAccess()
   const [params, setParams] = useSearchParams()
   const selectedAccount = access.roles.includes('ADMIN') ? params.get('account') : null
@@ -562,8 +412,7 @@ export function AdminSystemPage() {
   return (
     <AdminShell>
       <PageHeader
-        breadcrumb={isAdmin ? 'HỆ THỐNG / TÀI KHOẢN' : 'QUẢN LÝ NHÂN SỰ'}
-        title={selectedAccount ? selectedRow?.primaryName ?? 'Chi tiết tài khoản' : isAdmin ? 'Tài khoản và quyền truy cập' : 'Hồ sơ & tài khoản nhân sự'}
+        title={selectedAccount ? selectedRow?.primaryName ?? 'Chi tiết tài khoản' : isAdmin ? 'Tài khoản và quyền truy cập' : 'Hồ sơ và tài khoản nhân sự'}
         description={selectedAccount ? selectedRow?.secondaryLine : ''}
         actions={
           selectedAccount ? <Button tone="secondary" onClick={() => setParams({})}>Về danh sách tài khoản</Button> : canCreateEmployee ? (
@@ -607,9 +456,8 @@ export function AdminSystemPage() {
       </>} />}
 
       {allowed && !selectedAccount && (
-        <Panel>
-          <div style={{ display: 'grid', gap: '16px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(12rem, 1fr))', gap: '12px 16px', alignItems: 'end' }}>
+        <section className={styles.listWorkspace} aria-label="Nhân sự và tài khoản">
+            <div className={styles.filters}>
               <Field htmlFor="system-search" label="Tìm kiếm">
                 <input
                   id="system-search"
@@ -697,9 +545,7 @@ export function AdminSystemPage() {
                       <th scope="row">
                         <div style={{ display: 'grid', gap: '2px' }}>
                           <span style={{ fontWeight: 600, color: 'var(--ui-ink)' }}>{row.primaryName}</span>
-                          {row.secondaryLine && (
-                            <span style={{ fontSize: 'var(--text-xs, 12px)', fontWeight: 400, color: 'var(--ui-muted)' }}>{row.secondaryLine}</span>
-                          )}
+                          {row.kind === 'employee' ? <><small className={styles.employeeCode}>{row.employee.employeeCode}</small><span className={styles.employeeEmail}>{row.employee.email}</span></> : row.secondaryLine && <span className={styles.employeeEmail}>{row.secondaryLine}</span>}
                         </div>
                       </th>
                       <td>{row.roleText}</td>
@@ -712,7 +558,7 @@ export function AdminSystemPage() {
                       <td>
                         {accSt ? <Badge label={accSt.label} tone={accSt.tone} /> : <span style={{ color: 'var(--ui-muted)' }}>—</span>}
                       </td>
-                      {access.roles.includes('ADMIN') ? <td><Button tone="secondary" size="compact" autoWidth onClick={() => setParams({ account: rowUserId })}>Xem tài khoản</Button></td> : showEmployeeActions && (
+                      {access.roles.includes('ADMIN') ? <td><Button tone="text" size="compact" autoWidth onClick={() => setParams({ account: rowUserId })}>Xem tài khoản</Button></td> : showEmployeeActions && (
                         <td>
                           {row.kind === 'employee' ? (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
@@ -774,13 +620,13 @@ export function AdminSystemPage() {
                 </div>
               </div>
             )}
-          </div>
-        </Panel>
+        </section>
       )}
 
       {creating && canCreateEmployee && (
         <Modal
-          wide
+          variant="drawer"
+          large
           busy={saving}
           title="Thêm nhân viên mới"
           description="Tên đăng nhập của nhân viên sẽ là email công việc. Hệ thống tự gửi email kích hoạt tài khoản (hiệu lực 7 ngày)."
@@ -796,12 +642,13 @@ export function AdminSystemPage() {
             </>
           }
         >
-          <form id="create-employee-form" noValidate onSubmit={submitEmployee} style={{ display: 'grid', gap: '16px' }}>
+          <form id="create-employee-form" noValidate onSubmit={submitEmployee} className={styles.employeeForm}>
             {saveError && (
-              <div ref={errorNoticeRef}>
+              <div ref={errorNoticeRef} className={styles.formMessage}>
                 <Notice title="Chưa tạo được nhân viên" tone="error">{saveError}</Notice>
               </div>
             )}
+            <h3 className={styles.formHeading}>Tài khoản và vai trò</h3>
             <Field htmlFor="emp-role" label="Vai trò phân công *" error={fieldErrors.role}>
               <select
                 id="emp-role"
@@ -849,6 +696,7 @@ export function AdminSystemPage() {
                 </Button>
               </div>
             </Field>
+            <h3 className={styles.formHeading}>Thông tin nhân viên</h3>
             <Field htmlFor="emp-name" label="Họ và tên *" error={fieldErrors.fullName}>
               <input
                 id="emp-name"
@@ -908,6 +756,7 @@ export function AdminSystemPage() {
             <Field htmlFor="emp-address" label="Địa chỉ">
               <input id="emp-address" maxLength={350} value={address} disabled={saving} placeholder="Số nhà, đường, quận/huyện, tỉnh/thành…" onChange={e => setAddress(e.target.value)} />
             </Field>
+            <h3 className={styles.formHeading}>Vị trí công tác</h3>
             <Field htmlFor="emp-dept" label="Phòng ban">
               <select
                 id="emp-dept"
@@ -978,7 +827,8 @@ export function AdminSystemPage() {
 
       {editingEmployee && canUpdateEmployee && (
         <Modal
-          wide
+          variant="drawer"
+          large
           busy={editBusy}
           title={`Cập nhật hồ sơ · ${editingEmployee.employeeCode}`}
           description={
@@ -998,8 +848,9 @@ export function AdminSystemPage() {
             </>
           }
         >
-          <form id="edit-employee-form" noValidate onSubmit={submitEditEmployee} style={{ display: 'grid', gap: '16px' }}>
-            {editError && <Notice title="Chưa cập nhật được nhân viên" tone="error">{editError}</Notice>}
+          <form id="edit-employee-form" noValidate onSubmit={submitEditEmployee} className={styles.employeeForm}>
+            {editError && <div className={styles.formMessage}><Notice title="Chưa cập nhật được nhân viên" tone="error">{editError}</Notice></div>}
+            <h3 className={styles.formHeading}>Thông tin nhân viên</h3>
             <Field htmlFor="edit-emp-name" label="Họ và tên *" error={editFieldErrors.fullName}>
               <input
                 id="edit-emp-name"
@@ -1059,6 +910,7 @@ export function AdminSystemPage() {
             <Field htmlFor="edit-emp-address" label="Địa chỉ">
               <input id="edit-emp-address" maxLength={350} value={editAddress} disabled={editBusy} placeholder="Số nhà, đường, quận/huyện, tỉnh/thành…" onChange={e => setEditAddress(e.target.value)} />
             </Field>
+            <h3 className={styles.formHeading}>Vị trí công tác</h3>
             <Field htmlFor="edit-emp-dept" label="Phòng ban">
               <select
                 id="edit-emp-dept"

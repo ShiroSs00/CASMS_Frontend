@@ -43,20 +43,20 @@ export function TourGroupListPage() {
     setSearch(next)
   }
   return <TourLayout>
-    <PageHeader breadcrumb="Dịch vụ bờ" title="Nhóm tour" actions={access.canDo("TOUR_GROUP_CREATE") && <ButtonLink to={`${root}/new${excursionId ? `?excursionId=${encodeURIComponent(excursionId)}` : ''}`}>Tạo nhóm tour</ButtonLink>} />
+    <PageHeader title="Nhóm tour" actions={access.canDo("TOUR_GROUP_CREATE") && <ButtonLink to={`${root}/new${excursionId ? `?excursionId=${encodeURIComponent(excursionId)}` : ''}`}>Tạo nhóm tour</ButtonLink>} />
     <CollectionSummary count={query.loading || query.error ? null : visibleGroups.length} filtered={Boolean(keyword || excursionId || guideId || rawStatus)} label="Nhóm tour" scope="Kết quả trả về theo bộ lọc" />
-    <Panel><ListFilters key={search.toString()} label="Bộ lọc nhóm tour" onSubmit={filter} actions={<><Button type="submit" tone="secondary">Lọc nhóm</Button><Button tone="secondary" disabled={!keyword&&!excursionId&&!guideId&&!rawStatus} onClick={()=>setSearch({})}>Xóa bộ lọc</Button><Button tone="text" onClick={query.reload}>Tải lại</Button></>}>
+    <section className={styles.listWorkspace} aria-label="Tra cứu nhóm tour"><ListFilters key={search.toString()} label="Bộ lọc nhóm tour" onSubmit={filter} actions={<><Button type="submit" tone="secondary">Lọc nhóm</Button>{(keyword||excursionId||guideId||rawStatus)&&<Button tone="secondary" onClick={()=>setSearch({})}>Xóa bộ lọc</Button>}<Button tone="text" onClick={query.reload}>Tải lại</Button></>}>
       <Field htmlFor="group-search" label="Mã nhóm, tour hoặc hướng dẫn viên"><input id="group-search" name="q" type="search" defaultValue={keyword}/></Field>
       <Field htmlFor="group-excursion" label="Tour trên bờ"><select id="group-excursion" key={`${excursionId}:${excursions.data?.length}`} name="excursionId" defaultValue={excursionId} disabled={excursions.loading||Boolean(excursions.error)}><option value="">Tất cả tour</option>{excursions.data?.map(item=><option key={item.shoreExcursionId} value={item.shoreExcursionId}>{item.excursionName}</option>)}</select></Field>
       <Field htmlFor="group-status" label="Trạng thái nhóm"><select id="group-status" name="status" defaultValue={rawStatus??''}><option value="">Tất cả</option>{groupStatuses.map(value=><option key={value} value={value}>{groupStatusLabels[value]}</option>)}</select></Field>
       {guideId&&<input type="hidden" name="guideId" value={guideId}/>}
-    </ListFilters>{guideId&&<p className={styles.text}>Đang lọc theo hướng dẫn viên từ liên kết.</p>}</Panel>
+    </ListFilters>{guideId&&<p className={styles.text}>Đang lọc theo hướng dẫn viên từ liên kết.</p>}</section>
     {excursions.error && <Notice title="Không tải được danh mục chuyến tham quan" tone="warning">{excursions.error.message}<Button onClick={excursions.retry}>Thử lại</Button></Notice>}
-    {query.loading ? <Loading label="Đang tải nhóm tour…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : query.data && <Panel title="Danh sách nhóm tour">
-      {!visibleGroups.length ? <Empty title={keyword||excursionId||guideId||rawStatus?'Không có nhóm tour phù hợp bộ lọc':'Chưa có nhóm tour'}/> : <DataTable label="Danh sách nhóm tour" headers={['Mã nhóm', 'Chuyến tham quan', 'Hướng dẫn viên', 'Đã phân công / tối đa', 'Chỗ còn lại', 'Trạng thái']}>
-        {[...visibleGroups].sort((a, b) => (Date.parse(b.plannedDepartureTime ?? '') || 0) - (Date.parse(a.plannedDepartureTime ?? '') || 0) || b.groupCode.localeCompare(a.groupCode, 'vi', { numeric: true })).map((group) => <tr key={group.tourGroupId}><td><Link className={styles.link} to={`${root}/${group.tourGroupId}`}>{group.groupCode}</Link></td><td>{group.excursionName}</td><td className={styles.text}>{group.guideId ? (group.guideName || 'Đã phân công · chưa có tên') : 'Chưa phân công'}</td><td>{group.assignedPassengers} / {group.maximumCapacity}</td><td>{group.availableCapacity}</td><td><GroupBadge status={group.status} /></td></tr>)}
+    {query.loading ? <Loading label="Đang tải nhóm tour…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : query.data && <section className={styles.listWorkspace} aria-label="Nhóm tour">
+      {!visibleGroups.length ? <Empty title={keyword||excursionId||guideId||rawStatus?'Không có nhóm tour phù hợp bộ lọc':'Chưa có nhóm tour'}/> : <DataTable label="Danh sách nhóm tour" numericColumns={[3, 4]} headers={['Mã nhóm', 'Chuyến tham quan', 'Hướng dẫn viên', 'Đã phân công / tối đa', 'Chỗ còn lại', 'Trạng thái']}>
+        {[...visibleGroups].sort((a, b) => (Date.parse(b.plannedDepartureTime ?? '') || 0) - (Date.parse(a.plannedDepartureTime ?? '') || 0) || b.groupCode.localeCompare(a.groupCode, 'vi', { numeric: true })).map((group) => <tr key={group.tourGroupId}><td><Link className={styles.link} to={`${root}/${group.tourGroupId}`}>{group.groupCode}</Link></td><td>{group.excursionName}</td><td className={styles.text}>{group.guideId ? (group.guideName || 'Đã phân công · chưa có tên') : 'Chưa phân công'}</td><td data-numeric>{group.assignedPassengers} / {group.maximumCapacity}</td><td data-numeric>{group.availableCapacity}</td><td><GroupBadge status={group.status} /></td></tr>)}
       </DataTable>}
-    </Panel>}
+    </section>}
   </TourLayout>
 }
 export function TourGroupDetailPage() {
@@ -71,7 +71,7 @@ function GroupDetail({ id }: { id: string }) {
   return <TourLayout><Link className={styles.link} to={group ? groupListFor(group.shoreExcursionId) : root}>← Nhóm tour</Link>
     {receipt && <Notice title="Đã cập nhật phân công"><p>{receipt.message}</p>{receipt.targetId && <Link className={styles.link} to={`${root}/${receipt.targetId}`}>Xem nhóm đích {receipt.targetCode}</Link>}</Notice>}
     {query.loading ? <Loading label="Đang tải chi tiết nhóm…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : group && <>
-      <PageHeader breadcrumb="Dịch vụ bờ / Nhóm tour" title={`Nhóm ${group.groupCode}`} description={group.excursionName} actions={<div className={styles.detailToolbar}>
+      <PageHeader title={`Nhóm ${group.groupCode}`} description={group.excursionName} actions={<div className={styles.detailToolbar}>
         <div className={styles.recordStatus}><span>Trạng thái</span><GroupBadge status={group.status} /></div>
         <GroupControls group={group} onRefresh={query.reload}>
           {canPrepareGroup(group.status) && access.canDo('TOUR_GROUP_UPDATE') && <ButtonLink tone="secondary" to={`${root}/${id}/edit`}>Chỉnh sửa</ButtonLink>}
@@ -97,7 +97,7 @@ export function TourGroupFormPage() {
   const [search] = useSearchParams()
   const excursionId = search.get('excursionId')?.trim() ?? ''
   const back = groupId ? `${root}/${groupId}` : isUuid(excursionId) ? groupListFor(excursionId) : root
-  return <TourLayout><Link className={styles.link} to={back}>← {groupId ? 'Chi tiết nhóm' : 'Nhóm tour'}</Link><PageHeader breadcrumb="Dịch vụ bờ / Nhóm tour" title={groupId ? 'Chỉnh sửa nhóm tour' : 'Tạo nhóm tour'}  />{groupId ? <EditGroup key={groupId} id={groupId} /> : <SaveGroup key={excursionId} initialExcursionId={excursionId} />}</TourLayout>
+  return <TourLayout><Link className={styles.link} to={back}>← {groupId ? 'Chi tiết nhóm' : 'Nhóm tour'}</Link><PageHeader title={groupId ? 'Chỉnh sửa nhóm tour' : 'Tạo nhóm tour'}  />{groupId ? <EditGroup key={groupId} id={groupId} /> : <SaveGroup key={excursionId} initialExcursionId={excursionId} />}</TourLayout>
 }
 function EditGroup({ id }: { id: string }) {
   const load = useCallback((signal: AbortSignal) => tourGroupApi.get(id, signal), [id])

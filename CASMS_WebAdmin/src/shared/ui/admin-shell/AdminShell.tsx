@@ -6,7 +6,7 @@ import { ConnectionNotice } from '../ConnectionNotice'
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import styles from './AdminShell.module.css'
-import experience from '../Experience.module.css'
+import controls from '../Controls.module.css'
 import { AdminAccountContext, AdminRoleContext } from './admin-account-context'
 
 const bookingNavigation = [
@@ -40,7 +40,7 @@ export function AdminShell({ children, className = '', topbar, contextNavigation
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
       document.documentElement.scrollTop = 0
       document.body.scrollTop = 0
-      const mainEl = document.getElementById('admin-v3-main')
+      const mainEl = document.getElementById('admin-shell-main')
       if (mainEl) {
         mainEl.scrollTop = 0
         if (mainEl.parentElement) mainEl.parentElement.scrollTop = 0
@@ -100,30 +100,30 @@ export function AdminShell({ children, className = '', topbar, contextNavigation
     <div className={styles.contextIdentity}><strong>{contextNavigation.label}</strong>{contextNavigation.description && <span>{contextNavigation.description}</span>}</div>
     {contextItems.map(item => <Link key={item.to} to={item.to} state={item.state}
       aria-current={item.active ? 'page' : undefined} className={`${styles.navItem} ${item.active ? styles.active : ''}`}
-      onClick={() => { setMenu({ path: pathname, open: false }); requestAnimationFrame(() => document.getElementById('admin-v3-main')?.focus()) }}>{item.label}</Link>)}
+      onClick={() => { setMenu({ path: pathname, open: false }); requestAnimationFrame(() => document.getElementById('admin-shell-main')?.focus()) }}>{item.label}</Link>)}
   </nav>
   function navigationItem(item: AdminNavigationItem, groupId: string, icon = false) {
     const parent = Boolean(contextParent && item.to === contextParent.to)
     const active = item.to === activeTo && !parent
     return <Fragment key={item.to}><Link to={parent ? contextNavigation?.parentHref ?? item.to! : item.to!} state={parent ? contextNavigation?.parentState : undefined}
-      aria-current={active ? 'page' : undefined} className={`${styles.navItem} ${active ? styles.active : ''} ${parent ? styles.contextParent : ''}`}>
-      {icon && <AdminNavigationIcon section={groupId} />}<span>{item.label}</span>
+      aria-current={active ? 'page' : undefined} className={`${styles.navItem} ${active ? styles.active : ''} ${parent ? styles.contextParent : ''}`}
+      onClick={() => { closeMenu(); if (menuOpen) requestAnimationFrame(() => document.getElementById('admin-shell-main')?.focus()) }}>
+      {icon && <AdminNavigationIcon section={item.to?.replace('/admin/', '') ?? groupId} />}<span>{item.label}</span>
     </Link>{parent && contextContent}</Fragment>
   }
-  return <div className={`${styles.shell} ${experience.admin} ${bookingWorkspace ? styles.bookingShell : ''} ${className}`.trim()}>
-    <a href="#admin-v3-main" className={styles.skipLink}>Chuyển đến nội dung chính</a>
-    <header className={styles.masthead} aria-label="Thanh thông tin quản trị">
-      <Link to="/admin" className={styles.brand} aria-label="Trang chủ OceVie"><BrandLogo variant="dark" /></Link>
-      {topbar ?? <div className={styles.context}><p>{pageLabel}</p></div>}
+  return <div className={`${styles.shell} ${controls.admin} ${className}`.trim()}>
+    <a href="#admin-shell-main" className={styles.skipLink}>Chuyển đến nội dung chính</a>
+    <header className={styles.masthead} aria-label="Thanh tài khoản">
+      <div className={styles.mobileBar}><button ref={menuButton} type="button" aria-expanded={menuOpen} aria-controls="admin-navigation" onClick={() => setMenu({ path: pathname, open: !menuOpen })}>{menuOpen ? 'Đóng menu' : 'Mở menu'}</button></div>
+      {topbar ?? <div className={styles.context}><p>{roleLabel}</p></div>}
       <div className={styles.account}>
         {account}
       </div>
-      <div className={styles.mobileBar}><button ref={menuButton} type="button" aria-expanded={menuOpen} aria-controls="admin-navigation" onClick={() => setMenu({ path: pathname, open: !menuOpen })}>{menuOpen ? 'Đóng menu' : 'Mở menu'}</button></div>
     </header>
     <aside id="admin-navigation" className={`${styles.sidebar} ${menuOpen ? styles.sidebarOpen : ''} ${contextNavigation ? styles.sidebarContextual : ''}`} aria-label="Điều hướng quản trị">
-      <div className={styles.workspaceContext}><strong>{roleLabel}</strong></div>
+      <Link to="/admin" className={styles.brand} aria-label="Trang chủ OceVie"><BrandLogo variant="light" /></Link>
       {!contextParent && contextContent}
-      {!bookingWorkspace && <label className={styles.navigationSearch}><span>Tìm chức năng</span><input type="search" value={navigationQuery} onChange={event => setNavigationQuery(event.target.value)} placeholder="Tên chức năng…" /></label>}
+      {!bookingWorkspace && currentGroups.reduce((count, group) => count + group.items.length, 0) > 12 && <label className={styles.navigationSearch}><span>Tìm chức năng</span><input type="search" value={navigationQuery} onChange={event => setNavigationQuery(event.target.value)} placeholder="Tên chức năng…" /></label>}
       <nav aria-label="Điều hướng khu vực" className={styles.navigation}>
         <div className={styles.navGroup}>
           {access.status==='loading' && <p className={styles.unavailable}>Đang kiểm tra quyền truy cập…</p>}
@@ -133,7 +133,7 @@ export function AdminShell({ children, className = '', topbar, contextNavigation
             onClick={() => {
               if (menuOpen) {
                 closeMenu()
-                requestAnimationFrame(() => document.getElementById('admin-v3-main')?.focus())
+                requestAnimationFrame(() => document.getElementById('admin-shell-main')?.focus())
               }
             }}><AdminNavigationIcon section={item.icon}/><span>{item.label}</span></Link>) : visibleGroups.map(group=>group.items.length===1
             ? group.items.map(item=>navigationItem(item,group.id,true))
@@ -146,11 +146,10 @@ export function AdminShell({ children, className = '', topbar, contextNavigation
           {!bookingWorkspace && query && currentGroups.length > 0 && !visibleGroups.length && <p className={styles.unavailable} role="status">Không tìm thấy chức năng phù hợp.</p>}
         </div>
       </nav>
-      <div className={styles.sidebarFooter}>OceVie · Điều hành du thuyền</div>
     </aside>
     <div className={styles.mainColumn}>
       <title>{`OceVie — ${roleLabel}${contextNavigation ? ' / '+contextNavigation.label : ''}${pageLabel!==roleLabel ? ' / '+pageLabel : ''}`}</title>
-      <main id="admin-v3-main" tabIndex={-1} className={styles.main}><ConnectionNotice />{children}</main>
+      <main id="admin-shell-main" tabIndex={-1} className={styles.main}><ConnectionNotice />{children}</main>
     </div>
   </div>
 }

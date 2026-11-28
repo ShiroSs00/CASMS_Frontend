@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { Badge } from '@/shared/ui'
-import { AdminShell } from '@/shared/ui/admin-v3'
+import { AdminShell } from '@/shared/ui/admin-shell'
 
 import type { ItineraryStatus } from '../model/itinerary'
 import { itineraryStatusLabels } from '../model/itinerary'

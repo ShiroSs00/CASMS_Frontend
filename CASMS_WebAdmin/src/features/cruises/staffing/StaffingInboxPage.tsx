@@ -110,7 +110,6 @@ function StaffingInbox({ review }: { review: boolean }) {
       <CruiseFrame>
         <div className={styles.workspace}>
           <div className={styles.detailHeader}><PageHeader
-            breadcrumb=""
             title={title}
             actions={
               <Button tone="secondary" size="compact" autoWidth onClick={() => openRequest('')}>
@@ -192,14 +191,13 @@ function StaffingInbox({ review }: { review: boolean }) {
       <div className={styles.workspace}>
         <div className={styles.stack}>
           <PageHeader
-            breadcrumb={hr ? 'Quản lý nhân sự / Phân công nhân sự' : ship ? 'Phối hợp & duyệt chuyến' : 'Quản lý vận hành'}
-            title={hr ? title : shipWorkspace ? 'Khu vực & nhân sự' : title}
+            title={hr ? title : shipWorkspace ? 'Khu vực và nhân sự' : title}
             description=""
             actions={
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Làm mới</Button>
             }
           />
-          <Panel title={hr || shipWorkspace ? undefined : ship && operations ? 'Yêu cầu chờ xử lý' : 'Phương án nhân sự chờ duyệt'}>
+          <section className={styles.inbox} aria-label="Công việc nhân sự">
             {!isSingleListShip && !canAssignShipManager && <Tabs id="staffing-inbox" label="Công việc nhân sự" value={activeTab}
               items={visibleTabs.map(key=>({key,label:key==='ship_manager'?'Phân công Quản lý tàu':key==='actionable'?(hr?'Phân công nhân viên':'Chờ xác nhận'):(hr?'Theo dõi tiến độ':'Đã xử lý')}))}
               onChange={switchTab} />}
@@ -396,11 +394,6 @@ function StaffingInbox({ review }: { review: boolean }) {
                   >
                     {filtered.map(request => {
                       const missing = staffingMissing(request)
-                      const servicesLabel = request.workflowVersion === 'V2' ? [
-                        ...(request.serviceNeeds ?? []).map(item => `${item.serviceName} (${item.assignedUserIds.length}/${item.requiredCount})`),
-                        ...(request.needs ?? []).map(need => `${need.areaName} · ${positionLabels[need.positionCode] ?? need.positionCode} (${need.assignedUserIds.length}/${need.requiredCount})`),
-                      ].join(', ')
-                        : request.requirements.map(item => `${item.serviceName} (${item.assigned}/${item.required})`).join(', ')
                       return (
                         <tr key={request.id}>
                           <td>
@@ -410,7 +403,10 @@ function StaffingInbox({ review }: { review: boolean }) {
                           <td>
                             <span className={styles.tableCellSub}>{date(request.departure)} – {date(request.returning)}</span>
                           </td>
-                          <td>{servicesLabel || '—'}</td>
+                          <td><ul className={styles.needSummary}>{(request.workflowVersion === 'V2' ? [
+                            ...(request.serviceNeeds ?? []).map(need => ({ id: need.serviceId, label: need.serviceName, assigned: need.assignedUserIds.length, required: need.requiredCount })),
+                            ...(request.needs ?? []).map(need => ({ id: need.needId, label: `${need.areaName} · ${positionLabels[need.positionCode] ?? need.positionCode}`, assigned: need.assignedUserIds.length, required: need.requiredCount })),
+                          ] : request.requirements.map(need => ({ id: need.serviceId, label: need.serviceName, assigned: need.assigned, required: need.required }))).map((need, index) => <li key={`${need.id}:${index}`}><span>{need.label}</span><span>{need.assigned} / {need.required}</span></li>)}</ul></td>
                           <td>
                             <span className={missing > 0 ? styles.queueGap : styles.queueReady}>
                               {request.status === 'PENDING_SHIP_REVIEW' ? 'Chờ xác nhận nhu cầu'
@@ -446,7 +442,7 @@ function StaffingInbox({ review }: { review: boolean }) {
               </>
             )}
             </section>
-          </Panel>
+          </section>
         </div>
       </div>
     </CruiseFrame>
