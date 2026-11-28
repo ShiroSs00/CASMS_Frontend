@@ -55,7 +55,7 @@ export function decodePreparation(value:PreparationDashboard,id:string){
  return value
 }
 export const preparationApi={
- operatingBudget: (id:string,signal:AbortSignal) =>
+ operatingBudget: (id:string,signal?:AbortSignal) =>
   apiRequest<OperatingBudget>(root(id)+'/operating-budget',{signal}),
  saveOperatingBudget: (id:string,expectedRevision:number,amountVnd:string) =>
   apiRequest<OperatingBudget>(root(id)+'/operating-budget',{method:'PUT',body:{expectedRevision,amountVnd}}),

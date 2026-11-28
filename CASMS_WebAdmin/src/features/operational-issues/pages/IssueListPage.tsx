@@ -45,7 +45,7 @@ export function IssueListPage() {
       />
 
       <CancellationQueue operations />
-      <IssueMetrics totals={state.data?.statusTotals ?? null} />
+      <IssueMetrics totals={state.status === 'ready' ? state.data?.statusTotals ?? null : null} />
       <IssueSearchFilters
         cruises={cruises}
         handlers={handlers}

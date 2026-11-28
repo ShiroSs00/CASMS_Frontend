@@ -171,152 +171,39 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
    <p>{businessCopy('cruise.plan.revision')}: {data?.revision}</p>{['reject','request-revision'].includes(action)&&<Field htmlFor="plan-reason" label={businessCopy(action==='reject'?'cruise.plan.rejectReason':'cruise.plan.revisionFeedback')}><textarea id="plan-reason" value={reason} onChange={e=>setReason(e.target.value)} required/></Field>}
   </Modal>
  if(mode==='ready'){
-  const isReady = data?.readyStatus === 'READY'
-  const isPlanApproved = data?.planStatus === 'APPROVED' && !data?.readyBlockers.includes('PLAN_APPROVAL_REQUIRED')
-  const hasPricingBlocker = Boolean(data?.readyBlockers.some(c => c.includes('PRICE') || c.includes('TERMS') || c.includes('COMMERCIAL') || c.includes('FARE')))
-  const hasBookingWindowBlocker = Boolean(!data?.windows?.bookingOpensAt || !data?.windows?.bookingClosesAt || data?.readyBlockers.includes('BOOKING_WINDOW_REQUIRED'))
-  const hasPortBlocker = Boolean(data?.readyBlockers.includes('PORTS_NOT_ACTIVE'))
-  const hasShipBlocker = Boolean(data?.readyBlockers.some(c => ['NO_SHIP_ASSIGNED', 'SHIP_NOT_ACTIVE', 'SHIP_NOT_CONFIGURED', 'SHIP_SCHEDULE_CONFLICT'].includes(c)))
-  const otherBlockers = data ? uniqueConditionCodes(data.readyBlockers.filter(c => !c.includes('PRICE') && !c.includes('TERMS') && !c.includes('COMMERCIAL') && !c.includes('FARE') && c !== 'PLAN_APPROVAL_REQUIRED' && c !== 'BOOKING_WINDOW_REQUIRED' && c !== 'PORTS_NOT_ACTIVE' && !['NO_SHIP_ASSIGNED', 'SHIP_NOT_ACTIVE', 'SHIP_NOT_CONFIGURED', 'SHIP_SCHEDULE_CONFLICT'].includes(c))) : []
-
-  return <Panel title="Bước 2: Xác nhận sẵn sàng mở bán">
-   {query.loading&&<Loading label="Đang kiểm tra điều kiện sẵn sàng…"/>}
-   {query.error&&<Notice title="Chưa kiểm tra được điều kiện sẵn sàng" tone="error">{safeError(query.error)}</Notice>}
-   {data&&<>
-    <div className={styles.planStatuses}>
-     <Badge label={isReady ? 'Đã sẵn sàng mở bán' : data.readyStatus === 'INVALIDATED' ? 'Cần xác nhận lại' : domainStatus('cruise.ready', data.readyStatus)} tone={isReady ? 'success' : data.readyStatus === 'INVALIDATED' ? 'warning' : 'neutral'}/>
+  const isReady = data?.readyStatus === 'READY' && !data.readyNeedsRefresh
+  const readyBlockers = uniqueConditionCodes(data?.readyBlockers ?? [])
+  return <Panel title="Điều kiện mở bán">
+   {query.loading&&<Loading label="Đang kiểm tra điều kiện mở bán…"/>}
+   {query.error&&<Notice title="Chưa kiểm tra được điều kiện mở bán" tone="error"><p>{safeError(query.error)}</p><Button tone="secondary" onClick={query.retry}>Tải lại điều kiện</Button></Notice>}
+   {data&&!query.loading&&!query.error&&<>
+    <RecordFacts entries={[
+      ['Hồ sơ kế hoạch', domainStatus('cruise.plan', data.planStatus)],
+      ['Xác nhận mở bán', data.readyNeedsRefresh ? 'Cần cập nhật xác nhận' : domainStatus('cruise.ready', data.readyStatus)],
+      ['Xác nhận lúc', data.readyAt ? journeyTime(data.readyAt, SHIP_TIME_ZONE) : 'Chưa xác nhận'],
+    ]}/>
+    <p className={styles.sectionMeta}>Xác nhận sẵn sàng không tự mở bán. Điều kiện khởi hành được kiểm tra riêng khi chuẩn bị xuất bến.</p>
+    {readyBlockers.length ? <section aria-label="Điều kiện mở bán cần xử lý">
+      <h3>Cần hoàn thiện</h3>
+      <ul className={styles.conditionList}>{readyBlockers.map(code=>{
+        const target=operationsConditionTarget(code)
+        const destination=target&&target!=='review'?allowedDepartureSections(access).find(([key])=>key===target):null
+        return <li key={code}>
+          <ProgramBlocker code={code} data={data} fixed={itineraryMode==='FIXED'}/>
+          {target==='review'&&onReview?<Button tone="secondary" size="compact" autoWidth onClick={onReview}>Xem hồ sơ xét duyệt</Button>
+            :destination&&onSection?<Button tone="secondary" size="compact" autoWidth onClick={()=>onSection(destination[0])}>Mở {destination[1].toLocaleLowerCase('vi-VN')}</Button>:null}
+        </li>
+      })}</ul>
+    </section>:<p>{isReady?'Đã ghi nhận xác nhận sẵn sàng mở bán.':'Kết quả kiểm tra hiện tại không có điều kiện cản trở. Có thể xác nhận khi hệ thống cho phép.'}</p>}
+    <div className={styles.planActions}>
+      <Button tone="secondary" disabled={busy} onClick={query.retry}>Kiểm tra lại</Button>
+      {availableActions.includes('ready')&&(!isReady||data.readyNeedsRefresh)&&<Button disabled={busy||uncertain||readyBlockers.length>0} onClick={()=>{setAction('ready');setReason('');setSuccess('')}}>{data.readyNeedsRefresh?'Cập nhật xác nhận sẵn sàng':'Xác nhận sẵn sàng mở bán'}</Button>}
+      {isReady&&onNextStep&&<Button onClick={onNextStep}>Xem phạm vi mở bán</Button>}
     </div>
-    {data.readyAt&&<p className={styles.sectionMeta}>Xác nhận lúc {journeyTime(data.readyAt,SHIP_TIME_ZONE)} · Giờ tàu (Việt Nam)</p>}
-
-    {isReady ? (
-     <Notice title="Chuyến khởi hành đã sẵn sàng mở bán" tone="success">
-      <p>Kế hoạch khởi hành và chính sách giá đã được Quản lý vận hành xác nhận. Chuyến khởi hành đủ điều kiện để tiến hành mở bán vé.</p>
-      {onNextStep && <div className={styles.planActions}><Button tone="primary" onClick={onNextStep}>Xem bước 3: Mở bán</Button></div>}
-      {data.readyNeedsRefresh&&availableActions.includes('ready')&&
-       <Button tone="secondary" disabled={busy||uncertain} onClick={()=>{setAction('ready');setReason('');setSuccess('')}}>
-        Cập nhật xác nhận sẵn sàng
-       </Button>}
-     </Notice>
-    ) : (
-     <>
-      <p className={styles.sectionMeta}>Quản lý vận hành đối chiếu 3 điều kiện thương mại và kế hoạch trước khi xác nhận sẵn sàng mở bán vé:</p>
-
-      <div className={styles.prepCardGrid} style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '16px', margin: '16px 0' }}>
-       {/* Hạng mục 1: Kế hoạch khởi hành */}
-       <div className={styles.prepCard}>
-        <div className={styles.prepCardHeader}>
-         <div>
-          <span className={styles.prepCardTitle}>1. Kế hoạch khởi hành & Tuyến đi</span>
-          <p className={styles.prepCardSubtitle}>Lịch trình chi tiết, điểm đón/trả và thời gian vận hành</p>
-         </div>
-         <Badge
-          label={isPlanApproved ? 'Đã phê duyệt' : 'Chưa phê duyệt'}
-          tone={isPlanApproved ? 'success' : 'warning'}
-         />
-        </div>
-        <div className={styles.prepCardBody}>
-         <p>{isPlanApproved ? '✓ Kế hoạch đã được Quản lý vận hành xét duyệt hợp lệ.' : 'Kế hoạch hành trình chưa được phê duyệt hoặc cần xét duyệt lại.'}</p>
-         {!isPlanApproved && onReview && (
-          <div style={{ marginTop: '8px' }}>
-           <Button tone="secondary" onClick={onReview}>Xét duyệt kế hoạch tại Bước 1 →</Button>
-          </div>
-         )}
-        </div>
-       </div>
-
-       {/* Hạng mục 2: Chính sách giá & Thương mại */}
-       <div className={styles.prepCard}>
-        <div className={styles.prepCardHeader}>
-         <div>
-          <span className={styles.prepCardTitle}>2. Chính sách giá & Sản phẩm thương mại</span>
-          <p className={styles.prepCardSubtitle}>Giá vé theo hạng cabin, bảng giá gói du thuyền và biểu giá mở bán</p>
-         </div>
-         <Badge
-          label={!hasPricingBlocker ? 'Đã phê duyệt' : 'Cần xét duyệt'}
-          tone={!hasPricingBlocker ? 'success' : 'warning'}
-         />
-        </div>
-        <div className={styles.prepCardBody}>
-         <p>{!hasPricingBlocker ? '✓ Chính sách giá và các gói du thuyền đã được phê duyệt.' : data.unifiedPackageReview ? 'Cần phê duyệt giá gói du thuyền cùng hồ sơ tại Bước 1.' : 'Chính sách giá cần được Quản lý vận hành phê duyệt trước khi mở bán.'}</p>
-         {hasPricingBlocker && onReview && (
-          <div style={{ marginTop: '8px' }}>
-           <Button tone="secondary" onClick={onReview}>Kiểm tra và duyệt chính sách giá →</Button>
-          </div>
-         )}
-        </div>
-       </div>
-
-       {/* Hạng mục 3: Cấu hình mở bán & Cơ sở vật chất */}
-       <div className={styles.prepCard}>
-        <div className={styles.prepCardHeader}>
-         <div>
-          <span className={styles.prepCardTitle}>3. Cấu hình mở bán & Cơ sở vật chất</span>
-          <p className={styles.prepCardSubtitle}>Khung thời gian nhận đặt chỗ, trạng thái tàu và cảng bến</p>
-         </div>
-         <Badge
-          label={!hasBookingWindowBlocker && !hasPortBlocker && !hasShipBlocker ? 'Đạt điều kiện' : 'Cần hoàn thiện'}
-          tone={!hasBookingWindowBlocker && !hasPortBlocker && !hasShipBlocker ? 'success' : 'warning'}
-         />
-        </div>
-        <div className={styles.prepCardBody}>
-         {data.windows?.bookingOpensAt && data.windows?.bookingClosesAt ? (
-          <p>✓ Thời gian mở nhận đặt chỗ: {journeyTime(data.windows.bookingOpensAt, SHIP_TIME_ZONE)} đến {journeyTime(data.windows.bookingClosesAt, SHIP_TIME_ZONE)}.</p>
-         ) : (
-          <p>Chưa cấu hình đầy đủ thời gian mở/đóng nhận đặt vé.</p>
-         )}
-         {hasPortBlocker && <p className={styles.prepCheckItemFail}>✕ Cảng xuất bến hoặc cập bến chưa được kích hoạt.</p>}
-         {hasShipBlocker && <p className={styles.prepCheckItemFail}>✕ Thông tin hoặc trạng thái tàu chưa sẵn sàng.</p>}
-        </div>
-       </div>
-      </div>
-
-      <p className={styles.sectionMeta}>
-       Bước xác nhận sẵn sàng chỉ xác nhận điều kiện thương mại để mở bán. Nhân sự thực tế, xác nhận hồ sơ vận hành và hoàn thành hướng dẫn an toàn của hành khách được kiểm tra riêng tại bước Xuất bến.
-      </p>
-
-      {/* Các điều kiện khác nếu có */}
-      {otherBlockers.length > 0 && (
-       <Notice title="Điều kiện kỹ thuật khác cần đối chiếu" tone="warning">
-        <ul className={styles.conditionList}>
-         {otherBlockers.map(code => {
-          const target = operationsConditionTarget(code)
-          const destination = target && target !== 'review' ? allowedDepartureSections(access).find(([key]) => key === target) : null
-          return (
-           <li key={code}>
-            <ProgramBlocker code={code} data={data} fixed={itineraryMode === 'FIXED'} />
-            {target === 'review' && onReview ? <Button tone="text" onClick={onReview}>Xem xét duyệt</Button> : destination && onSection ? <Button tone="text" onClick={() => onSection(destination[0])}>Mở {destination[1].toLocaleLowerCase('vi-VN')}</Button> : null}
-           </li>
-          )
-         })}
-        </ul>
-       </Notice>
-      )}
-
-      {data.readyBlockers.length === 0 && (
-       <Notice title="Không có mục cần xử lý trong kết quả kiểm tra sẵn sàng" tone="success">
-        <p>Đối chiếu hồ sơ trước khi xác nhận sẵn sàng. Xác nhận này không tự mở bán; bước mở bán còn kiểm tra điều kiện theo phạm vi gói đã chọn.</p>
-       </Notice>
-      )}
-
-      <div className={styles.planActions}>
-       <Button tone="secondary" disabled={busy || query.loading} onClick={() => query.retry()}>
-        Kiểm tra lại điều kiện
-       </Button>
-       {availableActions.includes('ready') && (
-        <Button
-         tone="primary"
-         disabled={busy || uncertain || query.loading || Boolean(query.error) || data.readyBlockers.length > 0}
-         onClick={() => { setAction('ready'); setReason(''); }}
-        >
-         Xác nhận sẵn sàng mở bán
-        </Button>
-       )}
-      </div>
-     </>
-    )}
    </>}
-   {success&&<Notice title={success} tone="success">Đã ghi nhận xác nhận sẵn sàng.</Notice>}{error&&!action&&<Notice title="Chưa xác nhận được chuyến sẵn sàng" tone="error">{error}</Notice>}
-   {uncertain&&!action&&<Notice title="Chưa xác định kết quả"><p>Đọc lại trạng thái đã lưu trước khi thao tác tiếp.</p><Button tone="secondary" disabled={busy} onClick={()=>void reconcile()}>Đối chiếu kết quả</Button></Notice>}
+   {success&&<Notice title="Đã cập nhật xác nhận" tone="success">{success}</Notice>}
+   {error&&!action&&<Notice title="Chưa xác nhận được kết quả" tone="error">{error}</Notice>}
+   {uncertain&&!action&&<Notice title="Chưa xác định kết quả"><p>Đọc lại trạng thái đã lưu trước khi thao tác tiếp.</p><Button tone="secondary" busy={busy} onClick={()=>void reconcile()}>Đối chiếu kết quả</Button></Notice>}
    {actionDialog}
   </Panel>
  }
@@ -369,13 +256,13 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
    {mode!=='dossier'&&data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
    {data.submittedSnapshot!=null&&(mode==='review'
      ? <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>
-     : <details className={styles.snapshotDisclosure}><summary>Nội dung kế hoạch đã gửi</summary><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={mode!=='submit'}/></details>)}
+     : <section className={styles.reviewEvidence} aria-label="Kế hoạch đã gửi"><h3>Kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={mode!=='submit'}/></section>)}
    {mode!=='dossier'&&preparationContent}
    {reviewActions}
    {mode==='dossier'&&<Button tone="text" size="compact" autoWidth disabled={busy||query.loading} onClick={query.retry}>Tải lại hồ sơ</Button>}
   </>}
   {success&&<Notice title={manager?'Kết quả gửi hồ sơ':'Đã ghi nhận quyết định'} tone="success">{success}</Notice>} {error&&!action&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}
-  {uncertain&&!action&&<Notice title="Hệ thống chưa xác nhận được kết quả"><Button onClick={()=>{setUncertain(false);setAction(null);setEpoch(n=>n+1);query.retry();onChanged?.()}}>Đối chiếu lại hồ sơ</Button></Notice>}
+  {uncertain&&!action&&<Notice title="Hệ thống chưa xác nhận được kết quả"><Button busy={busy} onClick={()=>void reconcile()}>Đối chiếu lại hồ sơ</Button></Notice>}
   {actionDialog}
  </Panel>
 }
@@ -394,26 +281,6 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
  const departureAt=departure.data?Date.parse(departure.data):null
  const precise=(instant:string)=>new Intl.DateTimeFormat('vi-VN',{timeZone:SHIP_TIME_ZONE,dateStyle:'short',timeStyle:'short'}).format(new Date(instant))
  const wallMinute=(instant:string|null)=>instant?preparationWallTime(instant).slice(0,16):''
- function applySuggestedWindows(){
-  if(departureAt===null)return
-  const now=Date.now()
-  const hour=3600_000,day=24*hour
-  const defaultOpen=Math.min(Math.max(now,departureAt-30*day),departureAt-3*hour)
-  const defaultClose=Math.max(defaultOpen+hour,departureAt-day)
-  const bookingClose=Math.min(defaultClose,departureAt-2*hour)
-  const bookingOpen=Math.min(defaultOpen,bookingClose-hour)
-  const guidanceOpen=bookingClose
-  const guidanceClose=Math.max(guidanceOpen+30*60_000,departureAt-hour)
-  const clampedGuidanceClose=Math.min(guidanceClose,departureAt)
-  setWindows(current=>({
-   ...current,
-   bookingOpensAt:new Date(bookingOpen).toISOString(),
-   bookingClosesAt:new Date(bookingClose).toISOString(),
-   guidanceOpensAt:new Date(guidanceOpen).toISOString(),
-   guidanceClosesAt:new Date(clampedGuidanceClose).toISOString(),
-  }))
-  setError('')
- }
  for(const [key] of fields)if(!windows[key])errors[key]='Nhập đầy đủ ngày và giờ.'
  if(windows.bookingOpensAt&&windows.bookingClosesAt&&Date.parse(windows.bookingOpensAt)>=Date.parse(windows.bookingClosesAt))errors.bookingClosesAt='Đóng nhận đặt chỗ phải sau thời điểm mở nhận đặt chỗ.'
  if(departureAt!==null&&windows.bookingClosesAt&&Date.parse(windows.bookingClosesAt)>=departureAt)errors.bookingClosesAt='Đóng nhận đặt chỗ phải trước giờ khởi hành: '+precise(departure.data!)+'.'
@@ -441,7 +308,7 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
    {departure.error&&<Notice title="Chưa tải được giờ khởi hành" tone="error"><Button tone="secondary" onClick={departure.retry}>Tải lại giờ khởi hành</Button></Notice>}
    {departure.data&&!departure.loading&&!departure.error&&<div className={styles.sectionActions} style={{alignItems:'center',justifyContent:'space-between'}}>
     <p style={{margin:0}}><strong>Khởi hành: {precise(departure.data)} · Giờ Việt Nam</strong></p>
-    <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy||uncertain} onClick={applySuggestedWindows}>Gợi ý mốc chuẩn trước giờ khởi hành</Button>
+    <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setWindows(data.windows);setTouched({});setAttempted(false);setError('')}}>Khôi phục mốc từ hồ sơ</Button>
    </div>}
    <form id="plan-windows-form" noValidate onSubmit={event=>{event.preventDefault();void save()}}>
     <fieldset className={styles.windowFields} disabled={busy||uncertain}><legend>Lịch nhận đặt chỗ và hướng dẫn</legend>{([['Nhận đặt chỗ',fields.slice(0,2)],['Khung hướng dẫn trước chuyến',fields.slice(2)]] as const).map(([title,group])=><section className={styles.windowGroup} key={title}><h3>{title}</h3><div className={styles.fieldGrid}>{group.map(([key,label])=>{

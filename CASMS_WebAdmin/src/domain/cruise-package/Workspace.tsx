@@ -34,12 +34,6 @@ import { benefitQuantity, formatServiceUnitCode } from './benefit-copy'
 import { lifecycle, resourceLabels, inclusionLabels } from './labels'
 import { useCruisePackageMutation } from './useCruisePackageMutation'
 
-const ELIGIBILITY_SUGGESTIONS = [
-  'Áp dụng cho tất cả hành khách thuộc gói.',
-  'Khách đăng ký trước theo lịch phục vụ trên chuyến.',
-  'Áp dụng 01 suất tiêu chuẩn cho mỗi hành khách.',
-]
-
 function suggestCodeFromName(input: string): string {
   return input
     .normalize('NFD')
@@ -344,9 +338,6 @@ function BenefitEditor({
               if (!inclusion) {
                 setInclusion('INCLUDED')
                 setReservation('true')
-                if (!eligibility.trim()) {
-                  setEligibility(ELIGIBILITY_SUGGESTIONS[0])
-                }
               }
             }}
             id="fare-benefit-resource"
@@ -469,24 +460,12 @@ function BenefitEditor({
                   rows={2}
                   id="fare-benefit-eligibility"
                   maxLength={4000}
-                  placeholder="Ví dụ: Áp dụng cho tất cả hành khách thuộc gói..."
+                  placeholder="Nhập điều kiện áp dụng của quyền lợi"
                   value={eligibility}
                   onChange={e => setEligibility(e.target.value)}
                 />
               </Field>
-              <div className={styles.quickChipGroup}>
-                <span className={styles.quickChipLabel}>Gợi ý nhanh:</span>
-                {ELIGIBILITY_SUGGESTIONS.map(sample => (
-                  <button
-                    key={sample}
-                    type="button"
-                    className={styles.quickChip}
-                    onClick={() => setEligibility(sample)}
-                  >
-                    + {sample}
-                  </button>
-                ))}
-              </div>
+
             </div>
 
             <div className={styles.fullWidth}>
@@ -1224,8 +1203,6 @@ function TemplateVersions({
             <section className={styles.stepSection} aria-labelledby="step-1-package-info">
               <div className={styles.stepSectionHeader}>
                 <div className={styles.stepSectionTitle}>
-                  <span className={styles.stepNumberBadge}>1</span>
-                  <StepIcon kind="info" />
                   <div>
                     <h3 id="step-1-package-info">Thông tin gói du thuyền</h3>
                     <p className={styles.helper}>
@@ -1278,10 +1255,8 @@ function TemplateVersions({
             <section className={styles.stepSection} aria-labelledby="step-2-cabin-categories">
               <div className={styles.stepSectionHeader}>
                 <div className={styles.stepSectionTitle}>
-                  <span className={styles.stepNumberBadge}>2</span>
-                  <StepIcon kind="cabin" />
                   <div>
-                    <h3 id="step-2-cabin-categories">Chọn tàu & Hạng phòng từ tàu hiện có</h3>
+                    <h3 id="step-2-cabin-categories">Tàu và hạng phòng áp dụng</h3>
                     <p className={styles.helper}>
                       Chọn chiếc tàu cụ thể trong đội tàu, sau đó đánh dấu các hạng phòng và cabin thực tế có trên tàu đó.
                     </p>
@@ -1298,8 +1273,6 @@ function TemplateVersions({
             <section className={styles.stepSection} aria-labelledby="step-3-benefits">
               <div className={styles.stepSectionHeader}>
                 <div className={styles.stepSectionTitle}>
-                  <span className={styles.stepNumberBadge}>3</span>
-                  <StepIcon kind="benefit" />
                   <div>
                     <h3 id="step-3-benefits">Quyền lợi đi kèm trong gói</h3>
                     <p className={styles.helper}>
@@ -1525,8 +1498,6 @@ function UnifiedNewTemplateWizard({
         <section className={styles.stepSection} aria-labelledby="new-tpl-step-1">
           <div className={styles.stepSectionHeader}>
             <div className={styles.stepSectionTitle}>
-              <span className={styles.stepNumberBadge}>1</span>
-              <StepIcon kind="info" />
               <div>
                 <h3 id="new-tpl-step-1">Thông tin gói du thuyền</h3>
               </div>
@@ -1605,10 +1576,8 @@ function UnifiedNewTemplateWizard({
         <section className={styles.stepSection} aria-labelledby="new-tpl-step-2">
           <div className={styles.stepSectionHeader}>
             <div className={styles.stepSectionTitle}>
-              <span className={styles.stepNumberBadge}>2</span>
-              <StepIcon kind="cabin" />
               <div>
-                <h3 id="new-tpl-step-2">Tàu & hạng phòng áp dụng</h3>
+                <h3 id="new-tpl-step-2">Tàu và hạng phòng áp dụng</h3>
               </div>
             </div>
           </div>
@@ -1622,8 +1591,6 @@ function UnifiedNewTemplateWizard({
         <section className={styles.stepSection} aria-labelledby="new-tpl-step-3">
           <div className={styles.stepSectionHeader}>
             <div className={styles.stepSectionTitle}>
-              <span className={styles.stepNumberBadge}>3</span>
-              <StepIcon kind="benefit" />
               <div>
                 <h3 id="new-tpl-step-3">Quyền lợi đi kèm</h3>
               </div>

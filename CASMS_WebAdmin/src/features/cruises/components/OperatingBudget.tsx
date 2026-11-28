@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '@/shared/api'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Field, Modal, Notice } from '@/shared/ui'
@@ -8,13 +9,13 @@ import styles from './ManagerWorkspace.module.css'
 
 export function OperatingBudget({
   cruiseId,
-  budget,
+  budget: sourceBudget,
   loading,
   loadError,
   retry,
   onSaved,
   prioritizeEntry = false,
-  reviewAllowed = true,
+  reviewAllowed = false,
 }: {
   cruiseId: string
   budget: Budget | null
@@ -26,6 +27,11 @@ export function OperatingBudget({
   reviewAllowed?: boolean
 }) {
   const access = useSessionAccess()
+  const [recovered, setRecovered] = useState<{ source: Budget | null; value: Budget } | null>(null)
+  const budget = recovered?.source === sourceBudget ? recovered.value : sourceBudget
+  const [uncertain, setUncertain] = useState(false)
+  const current = !loading && !loadError && !uncertain
+  const canEditBudget = current && Boolean(budget?.canEdit)
   const field = useId()
   const rejectField = useId()
   const [draft, setDraft] = useState<string | null>(null)
@@ -37,7 +43,7 @@ export function OperatingBudget({
   const [rejectError, setRejectError] = useState('')
   const lock = useRef(false)
   const input = useRef<HTMLInputElement>(null)
-  const entryRequired = prioritizeEntry && Boolean(budget?.canEdit && !budget.amountVnd)
+  const entryRequired = prioritizeEntry && canEditBudget && !budget?.amountVnd
   const explicitEditing = draft !== null
   const editing = explicitEditing || entryRequired
   useEffect(() => {
@@ -49,13 +55,13 @@ export function OperatingBudget({
   const value = operatingBudgetInput(text)
 
   const canSubmitBudget = Boolean(
-    budget?.amountVnd
+    canEditBudget && budget?.amountVnd
     && (budget.status === 'DRAFT' || budget.status === 'REJECTED')
     && access.roles.includes('CRUISE_MANAGER')
     && access.canDo('CRUISE_PREPARATION_SUBMIT'),
   )
   const canReviewBudget = Boolean(
-    reviewAllowed && budget?.status === 'SUBMITTED'
+    current && reviewAllowed && budget?.status === 'SUBMITTED'
     && access.roles.includes('OPERATIONS_MANAGER')
     && access.canDo('CRUISE_PREPARATION_CONFIRM'),
   )
@@ -71,6 +77,7 @@ export function OperatingBudget({
       setSuccess('Đã gửi ngân sách vận hành để Quản lý vận hành xét duyệt.')
       onSaved()
     } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) setUncertain(true)
       if (cause instanceof ApiError && cause.status === 409) retry()
       setError(
         cause instanceof ApiError
@@ -101,6 +108,7 @@ export function OperatingBudget({
       )
       onSaved()
     } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) setUncertain(true)
       if (cause instanceof ApiError && cause.status === 409) retry()
       const msg = cause instanceof ApiError
         ? businessErrorMessage(cause.code, cause.message)
@@ -111,6 +119,23 @@ export function OperatingBudget({
       lock.current = false
       setBusy(false)
     }
+  }
+
+  async function reconcile() {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    try {
+      const actual = await preparationApi.operatingBudget(cruiseId)
+      setRecovered({ source: sourceBudget, value: actual })
+      setUncertain(false)
+      setError('')
+      setRejectError('')
+      setSuccess('Đã đọc lại ngân sách. Kiểm tra số tiền và trạng thái trước khi thao tác tiếp.')
+      onSaved()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa đọc lại được ngân sách.')
+    } finally { lock.current = false; setBusy(false) }
   }
 
   function handleRejectSubmit(event: FormEvent<HTMLFormElement>) {
@@ -155,12 +180,12 @@ export function OperatingBudget({
             )}
           </div>
           <div className={styles.budgetActions}>
-            {budget.canEdit && (
+            {canEditBudget && (
               <Button
                 tone="secondary"
                 size="compact"
                 autoWidth
-                disabled={busy}
+                disabled={busy || !current}
                 onClick={() => {
                   setDraft(budget.amountVnd ?? '')
                   setError('')
@@ -175,7 +200,7 @@ export function OperatingBudget({
                 size="compact"
                 autoWidth
                 busy={busy}
-                disabled={busy}
+                disabled={busy || !current}
                 onClick={() => void submitBudgetForApproval()}
               >
                 Gửi duyệt ngân sách
@@ -187,7 +212,7 @@ export function OperatingBudget({
                   size="compact"
                   autoWidth
                   busy={busy}
-                  disabled={busy}
+                  disabled={busy || !current}
                   onClick={() => void reviewBudget('APPROVE')}
                 >
                   Duyệt ngân sách
@@ -196,7 +221,7 @@ export function OperatingBudget({
                   tone="secondary"
                   size="compact"
                   autoWidth
-                  disabled={busy}
+                  disabled={busy || !current}
                   onClick={() => {
                     setRejectOpen(true)
                     setRejectReason('')
@@ -216,7 +241,7 @@ export function OperatingBudget({
           noValidate
           onSubmit={async event => {
             event.preventDefault()
-            if (!value || value === budget.amountVnd || lock.current) return
+            if (!canEditBudget || !value || value === budget.amountVnd || lock.current) return
             lock.current = true
             setBusy(true)
             setError('')
@@ -227,10 +252,11 @@ export function OperatingBudget({
               setSuccess('Đã lưu ngân sách vận hành dự kiến.')
               onSaved()
             } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) setUncertain(true)
               if (cause instanceof ApiError && cause.status === 409) retry()
               setError(
                 cause instanceof ApiError && cause.status === 409
-                  ? 'Tour vừa được cập nhật. Kiểm tra ngân sách mới nhất rồi lưu lại.'
+                  ? 'Chuyến vừa được cập nhật. Kiểm tra ngân sách mới nhất rồi lưu lại.'
                   : cause instanceof ApiError
                     ? businessErrorMessage(cause.code, cause.message)
                     : 'Chưa lưu được ngân sách. Vui lòng thử lại.',
@@ -244,7 +270,7 @@ export function OperatingBudget({
           <Field
             htmlFor={field}
             label="Số tiền ngân sách vận hành dự kiến (VND) *"
-            hint={value ? formatOperatingBudget(value) : 'Ví dụ 18.000.000'}
+            hint={value ? formatOperatingBudget(value) : 'Số tiền VND nguyên dương, tối đa 18 chữ số.'}
             error={text && !value ? 'Nhập số tiền nguyên lớn hơn 0, tối đa 18 chữ số.' : undefined}
           >
             <div className={styles.budgetInputAction}><input
@@ -254,16 +280,16 @@ export function OperatingBudget({
               value={draft ?? ''}
               maxLength={24}
               required
-              disabled={busy}
+              disabled={busy || !current}
               onChange={event => setDraft(event.target.value)}
-            /><Button type="submit" autoWidth busy={busy} disabled={!value || value === budget.amountVnd}>Lưu ngân sách</Button></div>
+            /><Button type="submit" autoWidth busy={busy} disabled={!canEditBudget || !value || value === budget.amountVnd}>Lưu ngân sách</Button></div>
           </Field>
           <div className={styles.budgetActions}>
             {!entryRequired && <Button
               type="button"
               tone="secondary"
               autoWidth
-              disabled={busy}
+              disabled={busy || !current}
               onClick={() => {
                 setDraft(null)
                 setError('')
@@ -274,6 +300,10 @@ export function OperatingBudget({
           </div>
         </form>
       )}
+      {uncertain && <Notice tone="warning" title="Chưa xác định kết quả cập nhật">
+        <p>Đọc lại ngân sách đã lưu trước khi gửi tiếp. Nội dung đang nhập được giữ nguyên.</p>
+        <Button tone="secondary" busy={busy} onClick={()=>void reconcile()}>Đối chiếu ngân sách</Button>
+      </Notice>}
       {success && (
         <Notice tone="success" title="Đã cập nhật ngân sách">
           {success}
@@ -292,10 +322,10 @@ export function OperatingBudget({
           onClose={() => { if (!busy) setRejectOpen(false) }}
           footer={
             <>
-              <Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={() => setRejectOpen(false)}>
+              <Button tone="secondary" disabled={busy || !current} data-overlay-dismiss onClick={() => setRejectOpen(false)}>
                 Hủy
               </Button>
-              <Button type="submit" form="reject-operating-budget-form" tone="danger" busy={busy} disabled={busy}>
+              <Button type="submit" form="reject-operating-budget-form" tone="danger" busy={busy} disabled={busy || !current}>
                 {busy ? 'Đang gửi…' : 'Xác nhận từ chối'}
               </Button>
             </>
@@ -309,7 +339,7 @@ export function OperatingBudget({
                 required
                 rows={3}
                 maxLength={500}
-                disabled={busy}
+                disabled={busy || !current}
                 value={rejectReason}
                 onChange={event => {
                   setRejectReason(event.target.value)

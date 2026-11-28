@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { CancellationQueue } from '@/shared/cancellation'
 import { RefundHistory, RefundSummary } from '../components/RefundWorkspace'
 import { UsdDisplayRate } from '../components/UsdDisplayRate'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Badge, Button, DataTable, Empty, Field, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { realBookingApi } from '../api/real-booking-api'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { BookingInstallments } from '../components/BookingInstallments'
@@ -46,7 +46,6 @@ function FinanceWorkspace() {
   ]
   const [requestedTab, setRequestedTab] = useState<WorkspaceTab>('payments')
   const activeTab: WorkspaceTab = tabs.some(tab => tab.id === requestedTab) ? requestedTab : (tabs[0]?.id ?? 'payments')
-  const tabRefs = useRef<Partial<Record<WorkspaceTab, HTMLButtonElement | null>>>({})
 
   const [page, setPage] = useState(0)
   const [documentRevision, setDocumentRevision] = useState(0)
@@ -134,20 +133,6 @@ function FinanceWorkspace() {
     })
   }
 
-  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    if (tabs.length < 2) return
-    let nextIndex = -1
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length
-    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length
-    else if (event.key === 'Home') nextIndex = 0
-    else if (event.key === 'End') nextIndex = tabs.length - 1
-    if (nextIndex === -1) return
-    event.preventDefault()
-    const nextTab = tabs[nextIndex].id
-    setRequestedTab(nextTab)
-    tabRefs.current[nextTab]?.focus()
-  }
-
   const activeCurrency = detail.data?.currency ?? selected?.currency ?? ''
   const activeReference = detail.data?.bookingReference ?? selected?.reference ?? ''
   const activeCruiseName = detail.data?.cruiseName ?? selected?.cruiseName
@@ -165,21 +150,8 @@ function FinanceWorkspace() {
     </Notice>}
 
     <div className={styles.financeWorkbench}>
-      {tabs.length > 1 && <div className={styles.financeTabs} role="tablist" aria-label="Khu vực nghiệp vụ tài chính">
-        {tabs.map((tab, index) => <button
-          key={tab.id}
-          ref={node => { tabRefs.current[tab.id] = node }}
-          id={`${baseId}-tab-${tab.id}`}
-          type="button"
-          role="tab"
-          className={styles.financeTab}
-          aria-selected={activeTab === tab.id}
-          aria-controls={`${baseId}-panel-${tab.id}`}
-          tabIndex={activeTab === tab.id ? 0 : -1}
-          onClick={() => setRequestedTab(tab.id)}
-          onKeyDown={event => onTabKeyDown(event, index)}
-        >{tab.label}</button>)}
-      </div>}
+      {tabs.length > 1 && <Tabs id={baseId} label="Khu vực nghiệp vụ tài chính" value={activeTab}
+        items={tabs.map(tab => ({ key: tab.id, label: tab.label }))} onChange={setRequestedTab} />}
 
       {(canBookings || canPayments) && activeTab === 'payments' && <div
         id={`${baseId}-panel-payments`}
@@ -190,7 +162,7 @@ function FinanceWorkspace() {
         {canPayments && !selected && <Panel title="Tra cứu khoản thu theo đặt chỗ">
           <form className={styles.financeQuickLookupForm} noValidate onSubmit={event => void openLedger(event)}>
             <Field htmlFor="finance-booking-id" label="Mã đặt chỗ *" error={error || undefined}>
-              <input id="finance-booking-id" required placeholder="Ví dụ: DEMO-PAY-01" value={bookingId} disabled={lookupBusy} onChange={event => { setBookingId(event.target.value); if (error) setError('') }} />
+              <input id="finance-booking-id" required placeholder="Nhập mã đặt chỗ" value={bookingId} disabled={lookupBusy} onChange={event => { setBookingId(event.target.value); if (error) setError('') }} />
             </Field>
             <div className={styles.financeQuickLookupAction}>
               <Button type="submit" autoWidth busy={lookupBusy}>{lookupBusy ? 'Đang tìm…' : 'Mở khoản thu'}</Button>

@@ -5,7 +5,7 @@ import { useCallback, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, CollectionSummary, DataTable, Empty, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
 import { tourGroupApi } from '../api/tour-group-api'
 import { listExcursionOptions } from '../api/group-context-api'
 import { GroupCapacity } from '../components/GroupCapacity'
@@ -39,23 +39,21 @@ export function TourGroupListPage() {
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget), next = new URLSearchParams()
-    for (const key of ['q', 'excursionId', 'status']) { const value = String(form.get(key) ?? '').trim(); if (value) next.set(key, value) }
+    for (const key of ['q', 'excursionId', 'guideId', 'status']) { const value = String(form.get(key) ?? '').trim(); if (value) next.set(key, value) }
     setSearch(next)
   }
   return <TourLayout>
     <PageHeader breadcrumb="Dịch vụ bờ" title="Nhóm tour" actions={access.canDo("TOUR_GROUP_CREATE") && <ButtonLink to={`${root}/new${excursionId ? `?excursionId=${encodeURIComponent(excursionId)}` : ''}`}>Tạo nhóm tour</ButtonLink>} />
     <CollectionSummary count={query.loading || query.error ? null : visibleGroups.length} filtered={Boolean(keyword || excursionId || guideId || rawStatus)} label="Nhóm tour" scope="Kết quả trả về theo bộ lọc" />
-    <Panel title="Bộ lọc"><form key={search.toString()} noValidate onSubmit={filter}>
-      <div className={styles.filters}>
-        <label>Tìm mã nhóm hoặc tên tour<input name="q" type="search" defaultValue={keyword} placeholder="Mã nhóm, tên chuyến tham quan…" /></label>
-        <label>Chuyến tham quan<select key={`${excursionId}:${excursions.data?.length}`} name="excursionId" defaultValue={excursionId} disabled={excursions.loading || Boolean(excursions.error)}><option value="">Tất cả chuyến tham quan</option>{excursions.data?.map(item => <option key={item.shoreExcursionId} value={item.shoreExcursionId}>{item.excursionName}</option>)}</select></label>
-        <label>Trạng thái<select name="status" defaultValue={rawStatus ?? ''}><option value="">Tất cả</option>{groupStatuses.map((value) => <option key={value} value={value}>{groupStatusLabels[value]}</option>)}</select></label>
-      </div>
-      <div className={styles.actions}><Button type="submit">Áp dụng bộ lọc</Button><Button tone="secondary" onClick={() => setSearch({})}>Xóa bộ lọc</Button><Button tone="secondary" onClick={query.reload}>Tải lại</Button></div>
-    </form></Panel>
+    <Panel><ListFilters key={search.toString()} label="Bộ lọc nhóm tour" onSubmit={filter} actions={<><Button type="submit" tone="secondary">Lọc nhóm</Button><Button tone="secondary" disabled={!keyword&&!excursionId&&!guideId&&!rawStatus} onClick={()=>setSearch({})}>Xóa bộ lọc</Button><Button tone="text" onClick={query.reload}>Tải lại</Button></>}>
+      <Field htmlFor="group-search" label="Mã nhóm, tour hoặc hướng dẫn viên"><input id="group-search" name="q" type="search" defaultValue={keyword}/></Field>
+      <Field htmlFor="group-excursion" label="Tour trên bờ"><select id="group-excursion" key={`${excursionId}:${excursions.data?.length}`} name="excursionId" defaultValue={excursionId} disabled={excursions.loading||Boolean(excursions.error)}><option value="">Tất cả tour</option>{excursions.data?.map(item=><option key={item.shoreExcursionId} value={item.shoreExcursionId}>{item.excursionName}</option>)}</select></Field>
+      <Field htmlFor="group-status" label="Trạng thái nhóm"><select id="group-status" name="status" defaultValue={rawStatus??''}><option value="">Tất cả</option>{groupStatuses.map(value=><option key={value} value={value}>{groupStatusLabels[value]}</option>)}</select></Field>
+      {guideId&&<input type="hidden" name="guideId" value={guideId}/>}
+    </ListFilters>{guideId&&<p className={styles.text}>Đang lọc theo hướng dẫn viên từ liên kết.</p>}</Panel>
     {excursions.error && <Notice title="Không tải được danh mục chuyến tham quan" tone="warning">{excursions.error.message}<Button onClick={excursions.retry}>Thử lại</Button></Notice>}
-    {query.loading ? <Loading label="Đang tải nhóm tour…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : query.data && <Panel title={`Danh sách · ${visibleGroups.length}`}>
-      {!visibleGroups.length ? <Empty title="Chưa có nhóm tour phù hợp" /> : <DataTable label="Danh sách nhóm tour" headers={['Mã nhóm', 'Chuyến tham quan', 'Hướng dẫn viên', 'Đã phân công / tối đa', 'Chỗ còn lại', 'Trạng thái']}>
+    {query.loading ? <Loading label="Đang tải nhóm tour…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : query.data && <Panel title="Danh sách nhóm tour">
+      {!visibleGroups.length ? <Empty title={keyword||excursionId||guideId||rawStatus?'Không có nhóm tour phù hợp bộ lọc':'Chưa có nhóm tour'}/> : <DataTable label="Danh sách nhóm tour" headers={['Mã nhóm', 'Chuyến tham quan', 'Hướng dẫn viên', 'Đã phân công / tối đa', 'Chỗ còn lại', 'Trạng thái']}>
         {[...visibleGroups].sort((a, b) => (Date.parse(b.plannedDepartureTime ?? '') || 0) - (Date.parse(a.plannedDepartureTime ?? '') || 0) || b.groupCode.localeCompare(a.groupCode, 'vi', { numeric: true })).map((group) => <tr key={group.tourGroupId}><td><Link className={styles.link} to={`${root}/${group.tourGroupId}`}>{group.groupCode}</Link></td><td>{group.excursionName}</td><td className={styles.text}>{group.guideId ? (group.guideName || 'Đã phân công · chưa có tên') : 'Chưa phân công'}</td><td>{group.assignedPassengers} / {group.maximumCapacity}</td><td>{group.availableCapacity}</td><td><GroupBadge status={group.status} /></td></tr>)}
       </DataTable>}
     </Panel>}

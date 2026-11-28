@@ -1,8 +1,25 @@
 import type { EditableProfile, OperationalProfile } from './api'
 
+// ISO 3166 alpha-2 codes accepted by Java Locale.getISOCountries().
 export const SUPPORTED_FLAG_COUNTRY_CODES = [
-  'VN', 'SG', 'PA', 'BS', 'MT', 'MH', 'LR', 'BM', 'CY', 'NO', 'IT', 'FR', 'GB', 'US',
-  'JP', 'KR', 'TH', 'MY', 'ID', 'PH', 'CN', 'HK', 'TW', 'AU', 'NZ', 'GR', 'NL', 'DE',
+  'AD', 'AE', 'AF', 'AG', 'AI', 'AL', 'AM', 'AO', 'AQ', 'AR', 'AS', 'AT', 'AU', 'AW',
+  'AX', 'AZ', 'BA', 'BB', 'BD', 'BE', 'BF', 'BG', 'BH', 'BI', 'BJ', 'BL', 'BM', 'BN',
+  'BO', 'BQ', 'BR', 'BS', 'BT', 'BV', 'BW', 'BY', 'BZ', 'CA', 'CC', 'CD', 'CF', 'CG',
+  'CH', 'CI', 'CK', 'CL', 'CM', 'CN', 'CO', 'CR', 'CU', 'CV', 'CW', 'CX', 'CY', 'CZ',
+  'DE', 'DJ', 'DK', 'DM', 'DO', 'DZ', 'EC', 'EE', 'EG', 'EH', 'ER', 'ES', 'ET', 'FI',
+  'FJ', 'FK', 'FM', 'FO', 'FR', 'GA', 'GB', 'GD', 'GE', 'GF', 'GG', 'GH', 'GI', 'GL',
+  'GM', 'GN', 'GP', 'GQ', 'GR', 'GS', 'GT', 'GU', 'GW', 'GY', 'HK', 'HM', 'HN', 'HR',
+  'HT', 'HU', 'ID', 'IE', 'IL', 'IM', 'IN', 'IO', 'IQ', 'IR', 'IS', 'IT', 'JE', 'JM',
+  'JO', 'JP', 'KE', 'KG', 'KH', 'KI', 'KM', 'KN', 'KP', 'KR', 'KW', 'KY', 'KZ', 'LA',
+  'LB', 'LC', 'LI', 'LK', 'LR', 'LS', 'LT', 'LU', 'LV', 'LY', 'MA', 'MC', 'MD', 'ME',
+  'MF', 'MG', 'MH', 'MK', 'ML', 'MM', 'MN', 'MO', 'MP', 'MQ', 'MR', 'MS', 'MT', 'MU',
+  'MV', 'MW', 'MX', 'MY', 'MZ', 'NA', 'NC', 'NE', 'NF', 'NG', 'NI', 'NL', 'NO', 'NP',
+  'NR', 'NU', 'NZ', 'OM', 'PA', 'PE', 'PF', 'PG', 'PH', 'PK', 'PL', 'PM', 'PN', 'PR',
+  'PS', 'PT', 'PW', 'PY', 'QA', 'RE', 'RO', 'RS', 'RU', 'RW', 'SA', 'SB', 'SC', 'SD',
+  'SE', 'SG', 'SH', 'SI', 'SJ', 'SK', 'SL', 'SM', 'SN', 'SO', 'SR', 'SS', 'ST', 'SV',
+  'SX', 'SY', 'SZ', 'TC', 'TD', 'TF', 'TG', 'TH', 'TJ', 'TK', 'TL', 'TM', 'TN', 'TO',
+  'TR', 'TT', 'TV', 'TW', 'TZ', 'UA', 'UG', 'UM', 'US', 'UY', 'UZ', 'VA', 'VC', 'VE',
+  'VG', 'VI', 'VN', 'VU', 'WF', 'WS', 'YE', 'YT', 'ZA', 'ZM', 'ZW',
 ] as const
 
 export const CLASSIFICATION_SOCIETIES = [
@@ -28,7 +45,7 @@ export const profileGroups = [
     { key: 'registrationNumber', label: 'Số đăng ký', max: 50 },
     { key: 'classificationSociety', label: 'Tổ chức đăng kiểm', max: 150 },
     { key: 'classificationDate', label: 'Ngày đăng kiểm', kind: 'date' },
-    { key: 'classificationExpiryDate', label: 'Ngày hết hạn đăng kiểm', kind: 'date', hint: 'Phải sau ngày đăng kiểm.' },
+    { key: 'classificationExpiryDate', label: 'Ngày hết hạn đăng kiểm', kind: 'date', hint: 'Không trước ngày đăng kiểm.' },
   ] },
   { title: 'Tham chiếu hồ sơ', fields: [
     { key: 'certificateReferences', label: 'Chứng nhận', kind: 'references' },
@@ -127,14 +144,12 @@ export function validateProfile(draft: ProfileDraft, options?: { requireAll?: bo
 
   const country = draft.registrationCountry?.trim().toUpperCase()
   if (country && !(SUPPORTED_FLAG_COUNTRY_CODES as readonly string[]).includes(country)) {
-    errors.registrationCountry = 'Quốc gia đăng ký không nằm trong danh sách quốc kỳ được hỗ trợ.'
+    errors.registrationCountry = 'Chọn quốc gia hoặc vùng lãnh thổ có mã ISO hợp lệ.'
   }
   const regNum = draft.registrationNumber?.trim()
   if (country && !regNum) errors.registrationNumber = 'Vui lòng nhập số đăng ký tương ứng với quốc gia đăng ký.'
   if (!country && regNum) errors.registrationCountry = 'Vui lòng chọn quốc gia đăng ký cùng với số đăng ký.'
-  if (regNum && !/^[A-Za-z0-9][A-Za-z0-9 ./_-]{0,49}$/.test(regNum)) {
-    errors.registrationNumber = 'Số đăng ký chỉ cho phép chữ, số và dấu phân cách (1–50 ký tự).'
-  }
+
 
   const society = draft.classificationSociety?.trim()
   if (society === OTHER_CLASSIFICATION_VALUE) {
@@ -155,8 +170,8 @@ export function validateProfile(draft: ProfileDraft, options?: { requireAll?: bo
   if (delivery && expiry && expiry < delivery) {
     errors.classificationExpiryDate = 'Ngày hết hạn đăng kiểm không được trước ngày bàn giao.'
   }
-  if (classificationDate && expiry && expiry <= classificationDate) {
-    errors.classificationExpiryDate = 'Ngày hết hạn đăng kiểm phải sau ngày đăng kiểm.'
+  if (classificationDate && expiry && expiry < classificationDate) {
+    errors.classificationExpiryDate = 'Ngày hết hạn đăng kiểm không được trước ngày đăng kiểm.'
   }
 
   return errors

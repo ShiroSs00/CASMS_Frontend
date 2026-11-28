@@ -40,8 +40,9 @@ export function ButtonLink({ to, children, tone = 'primary', size = 'regular', a
 export function PageHeader({ title, description, breadcrumb, breadcrumbItems, actions }:
   { title: string; description?: string; breadcrumb: string; breadcrumbItems?: ReadonlyArray<{ label: string; to?: string }>; actions?: ReactNode }) {
   const items: ReadonlyArray<{ label: string; to?: string }> = breadcrumbItems ?? breadcrumb.split('/').map(segment => segment.trim()).filter(Boolean).map(label => ({ label }))
+  const ancestors = items.filter((item, index) => index !== items.length - 1 || item.label.toLocaleLowerCase('vi-VN') !== title.toLocaleLowerCase('vi-VN'))
   return <header className={styles.header}>
-    {items.length > 0 && <nav className={styles.breadcrumb} aria-label="Đường dẫn trang"><ol>{items.map((item, index) => {
+    {ancestors.length > 0 && <nav className={styles.breadcrumb} aria-label="Đường dẫn trang"><ol>{ancestors.map((item, index) => {
       const isLast = index === items.length - 1
       return <li key={`${item.label}-${index}`} aria-current={isLast ? 'page' : undefined}>{!isLast && item.to ? <Link to={item.to}>{item.label}</Link> : item.label}</li>
     })}</ol></nav>}
@@ -65,7 +66,7 @@ export function Notice({ title, children, tone = 'neutral', role }:
     <div className={styles.noticeContent}><strong>{title}</strong><div>{children}</div></div>
   </div>
 }
-function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, hint: string | undefined, error: string | undefined, state: { bound: boolean }): ReactNode {
+function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, hint: string | undefined, error: string | undefined, state: { bound: boolean; controlId?: string }): ReactNode {
   return Children.map(nodes, child => {
     if (!isValidElement<{ id?: string; children?: ReactNode; 'aria-describedby'?: string; 'aria-errormessage'?: string; 'aria-invalid'?: boolean | 'true' | 'false'; 'aria-required'?: boolean; required?: boolean }>(child)) return child
     if (child.type === Fragment || (typeof child.type === 'string' && !['input', 'select', 'textarea'].includes(child.type) && child.props.children !== undefined)) {
@@ -78,10 +79,12 @@ function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, 
     if (error) describedBy.add(`${htmlFor}-error`)
     else describedBy.delete(`${htmlFor}-error`)
     const assignId = !state.bound ? (child.props.id ?? htmlFor) : child.props.id
+    if (!state.bound) state.controlId = assignId
     state.bound = true
     return cloneElement(child, {
       id: assignId,
       'aria-invalid': error ? true : child.props['aria-invalid'],
+      'aria-errormessage': error ? `${htmlFor}-error` : undefined,
       'aria-describedby': [...describedBy].join(' ') || undefined,
       'aria-required': child.props['aria-required'] ?? (child.props.required || label.trim().endsWith('*') || undefined),
     })
@@ -89,7 +92,9 @@ function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, 
 }
 export function Field({ htmlFor, label, error, hint, children }:
   { htmlFor: string; label: string; error?: string; hint?: string; children: ReactNode }) {
-  return <div className={styles.field} data-invalid={Boolean(error)}><label htmlFor={htmlFor}>{label}</label>{connectFieldControls(children, htmlFor, label, hint, error, { bound: false })}
+  const binding = { bound: false, controlId: htmlFor }
+  const controls = connectFieldControls(children, htmlFor, label, hint, error, binding)
+  return <div className={styles.field} data-invalid={Boolean(error)}><label htmlFor={binding.controlId}>{label}</label>{controls}
     {(hint || error) && <div className={styles.fieldMessages}>
       {hint && <span id={`${htmlFor}-hint`} className={styles.muted}>{hint}</span>}
       {error && <span id={`${htmlFor}-error`} className={styles.error}>{error}</span>}
@@ -115,8 +120,8 @@ export function DataTable({ headers, children, label }: { headers: string[]; chi
   </div>
 }
 export function Loading({ label = 'Đang tải dữ liệu…' }: { label?: string }) {
-  return <div className={`${styles.empty} ${styles.loadingState}`} role="status"><span className={styles.spinner} aria-hidden="true" /><strong>{label}</strong><div className={styles.loadingLines} aria-hidden="true"><span /><span /></div></div>
+  return <div className={`${styles.empty} ${styles.loadingState}`} role="status"><span className={styles.spinner} aria-hidden="true" /><strong>{label}</strong></div>
 }
 export function Empty({ title = 'Không có kết quả phù hợp', children, className = '' }: { title?: string; children?: ReactNode; className?: string }) {
-  return <div className={`${styles.empty} ${className}`.trim()}><span className={styles.emptyMark} aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16v16H4zM4 14h5l2 3h2l2-3h5M8 8h8" /></svg></span><strong>{title}</strong>{children}</div>
+  return <div className={`${styles.empty} ${className}`.trim()}><strong>{title}</strong>{children}</div>
 }

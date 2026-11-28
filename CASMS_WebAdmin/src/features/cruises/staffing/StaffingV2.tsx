@@ -2,31 +2,23 @@ import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
-import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import {
-  positionLabels, staffingApi, staffingCabinStatusLabels, staffingError, staffingMissing, staffingShipStatusLabels,
+  positionLabels, staffingStatusLabel, staffingApi, staffingCabinStatusLabels, staffingError, staffingMissing, staffingShipStatusLabels,
   type NeedInput, type ReviewDetails, type StaffingAction, type StaffingRequest,
 } from './staffing-api'
 import styles from './Staffing.module.css'
 import { placementGuidance, placementKey, requiresReviewReload, resetImpactCopy, servicePlacementChoices, shipReviewReady } from './ship-review'
 
 const actions = {
-  PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận phương án tàu & chuyển HR', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ bổ sung chương trình' },
+  PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ bổ sung chương trình' },
   SHIP_REVIEWED: { approve: 'SEND_TO_HR', label: 'Gửi Quản lý nhân sự phân công', back: 'CRM_RETURN_SHIP', backLabel: 'Trả Quản lý tàu' },
   SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý tàu xác nhận', back: 'HR_RETURN_SHIP', backLabel: 'Báo thiếu hoặc yêu cầu kiểm tra lại tàu' },
   HR_SUBMITTED: { approve: 'SHIP_CONFIRMED', label: 'Xác nhận phương án sau phân công', back: 'RETURNED', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   SHIP_CONFIRMED: { approve: 'PLANNER_CONFIRMED', label: 'Gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   PLANNER_CONFIRMED: { approve: 'OPS_APPROVED', label: 'Duyệt phương án nhân sự', back: 'OPS_RETURN_CRM', backLabel: 'Trả Quản lý lịch trình' },
 } satisfies Record<string, { approve: StaffingAction; label: string; back: StaffingAction; backLabel: string }>
-
-const v2Steps = [
-  { id: 'asm', title: 'Chương trình & định biên', owner: 'Quản lý dịch vụ', statuses: ['PENDING_ASM'] },
-  { id: 'ship', title: 'Khu vực, POS & đặt dịch vụ', owner: 'Quản lý tàu', statuses: ['PENDING_SHIP_REVIEW', 'SHIP_REVIEWED'] },
-  { id: 'hr', title: 'Phân công nhân sự', owner: 'Quản lý nhân sự', statuses: ['SENT_TO_HR'] },
-  { id: 'ship-confirmation', title: 'Xác nhận sau phân công', owner: 'Quản lý tàu', statuses: ['HR_SUBMITTED'] },
-  { id: 'approval', title: 'Rà soát & phê duyệt', owner: 'Quản lý lịch trình → Quản lý vận hành', statuses: ['SHIP_CONFIRMED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'] },
-] as const
 
 const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; title: string; detail: string }>> = {
   PENDING_ASM: {
@@ -238,27 +230,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const missingActivitiesCount = Math.max(0, state.activities.length - activitiesCoveredCount)
   const draftHeadcount = working.needs.reduce((sum, item) => sum + (/^\d+$/.test(item.count) ? Number(item.count) : 0), 0)
 
-  const currentStepIndex = v2Steps.findIndex(step => (step.statuses as readonly string[]).includes(current.status))
   const stageGuide = stageGuideCopy[current.status]
-  const workflowSteps = (
-    <ol className={styles.workflowStepper} aria-label="Tiến độ quy trình chuẩn bị nhân sự">
-      {v2Steps.map((step, index) => {
-        const approved = current.status === 'OPS_APPROVED'
-        const done = approved || index < currentStepIndex
-        const active = !approved && index === currentStepIndex
-        return (
-          <li key={step.id} aria-current={active ? 'step' : undefined}
-            className={`${styles.workflowStep} ${done ? styles.workflowStepDone : active ? styles.workflowStepCurrent : ''}`}>
-            <span className={styles.workflowStepMarker} aria-hidden="true">{done ? '✓' : index + 1}</span>
-            <div className={styles.workflowStepBody}>
-              <strong>{step.title}</strong>
-              <span>{step.owner}</span>
-            </div>
-          </li>
-        )
-      })}
-    </ol>
-  )
 
   const shipProgramContent = (
     <div className={styles.section}>
@@ -819,19 +791,15 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     <div className={styles.stack}>
       {current.workflowVersion === 'V2' && (
         <>
-          <div className={styles.desktopWorkflow}>{workflowSteps}</div>
-          <details className={styles.mobileWorkflow}>
-            <summary>
-              {current.status === 'OPS_APPROVED' ? 'Đã duyệt phương án nhân sự'
-                : currentStepIndex >= 0 ? `Bước ${currentStepIndex + 1}/${v2Steps.length} · ${v2Steps[currentStepIndex].title}`
-                  : 'Tiến độ chuẩn bị nhân sự'}
-            </summary>
-            {workflowSteps}
-          </details>
+          <RecordFacts entries={[
+            ['Trạng thái phương án', staffingStatusLabel(current)],
+            ['Phiên bản phương án', current.revision],
+            ...(stageGuide ? [['Bộ phận đang xử lý', stageGuide.actor]] as const : []),
+            ...(current.returnReason ? [['Lý do trả lại', current.returnReason]] as const : []),
+          ]} />
           {stageGuide && (
             <div className={styles.stageGuideBanner} role="region" aria-label="Hướng dẫn thao tác bước hiện tại">
               <div className={styles.stageGuideMain}>
-                <span className={styles.stageGuideEyebrow}>Thao tác ở bước hiện tại · {stageGuide.actor}</span>
                 <p className={styles.stageGuideTitle}>{stageGuide.title}</p>
                 <p className={styles.stageGuideText}>{stageGuide.detail}</p>
               </div>

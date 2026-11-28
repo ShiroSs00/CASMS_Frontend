@@ -153,9 +153,12 @@ test('validates draft profiles, manifest metadata and error recovery decisions',
   assert.deepEqual(validateProfile({}), {})
   assert.ok(validateProfile({ imoNumber: '123' }).imoNumber)
   assert.ok(validateProfile({ registrationCountry: 'VN' }).registrationNumber)
-  assert.deepEqual(profilePayload({ imoNumber: 'IMO 1234567', registrationCountry: 'vn', registrationNumber: 'r1',
+  // Current ShipOperationalProfile validates the original 7 digits and checksum; it does not strip an IMO prefix.
+  assert.ok(validateProfile({ imoNumber: 'IMO 9074729' }).imoNumber)
+  assert.ok(validateProfile({ imoNumber: '9074728' }).imoNumber)
+  assert.deepEqual(profilePayload({ imoNumber: '9074729', registrationCountry: 'vn', registrationNumber: 'r1',
     manufacturerShipCode: 'CLIENT', shipyard: 'Client yard', buildCountry: 'US', buildYear: '2020' }),
-  { imoNumber: '1234567', registrationCountry: 'VN', registrationNumber: 'R1' })
+  { imoNumber: '9074729', registrationCountry: 'VN', registrationNumber: 'R1' })
   assert.deepEqual(metadataIssues(manifest), [])
   assert.match(metadataIssues({ ...manifest, shipManufacturerName: '' }).join(' '), /shipManufacturerName/)
   assert.match(metadataIssues({ ...manifest, engineType: '' }).join(' '), /engineType/)
@@ -163,7 +166,7 @@ test('validates draft profiles, manifest metadata and error recovery decisions',
   assert.match(metadataIssues({ ...manifest, manufacturerShipCode: 25, buildYear: '2000' }).join(' '), /manufacturerShipCode.*buildYear/)
   assert.throws(() => storedAssetPath(design, '../wrong.glb'))
   assert.deepEqual(missingProfileLabels({ missingGroups: ['certification', 'warranty'] }),
-    ['Đăng kiểm và hồ sơ chứng nhận', 'Hồ sơ bảo hành'])
+    ['Thông tin đăng kiểm', 'Hồ sơ bảo hành'])
   for (const status of [400, 403, 409, 410, 422]) {
     const error = new ApiError('Đã từ chối', status)
     assert.equal(unknownOutcome(error), false)
@@ -171,4 +174,18 @@ test('validates draft profiles, manifest metadata and error recovery decisions',
   }
   assert.equal(unknownOutcome(new ApiError('Timeout', 0)), true)
   assert.equal(unknownOutcome(new ApiError('Gateway timeout', 504)), true)
+})
+
+
+test('operational profile replacement follows current DTO and service requirements', () => {
+  const complete = { imoNumber: '9074729', registrationCountry: 'CH', registrationNumber: 'ĐK 001',
+    classificationSociety: 'DNV', deliveryDate: '2020-01-01', classificationDate: '2021-01-01', classificationExpiryDate: '2021-01-01' }
+  assert.deepEqual(validateProfile(complete, { requireAll: true }), {})
+  assert.ok(validateProfile({ ...complete, classificationExpiryDate: '2020-12-31' }).classificationExpiryDate)
+  assert.ok(validateProfile({ ...complete, registrationCountry: 'ZZ' }).registrationCountry)
+  for (const key of ['imoNumber','registrationCountry','registrationNumber','classificationSociety','deliveryDate','classificationDate','classificationExpiryDate']) {
+    assert.ok(validateProfile({ ...complete, [key]: '' }, { requireAll: true })[key], key)
+  }
+  // Provisioning may still save an empty draft profile; replacement is the strict operation.
+  assert.deepEqual(validateProfile({}), {})
 })

@@ -494,7 +494,7 @@
 .timelineItem,
 .historyItem {
   padding-left: 14px;
-  border-left: 3px solid var(--oim-info);
+  border-left:1px solid var(--border-default);
 }
 
 .timelineItem strong,
@@ -846,7 +846,7 @@
 .field { align-content:start; }
 
 .metricsGrid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:0 0 24px; }
-.metricCard { padding:18px 16px; gap:10px; border-top:3px solid var(--brand-teal); }
+.metricCard { padding:18px 16px; gap:10px; border-top:1px solid var(--border-default); }
 .metricCard:has(.statusOpen),.metricCard:has(.statusReview) { border-top-color:var(--oim-error); }
 .metricValue { font-family:var(--font-family-heading); letter-spacing:-.03em; }
 .metricHint { font-size:12px; line-height:1.6; }
@@ -854,3 +854,7 @@
 .actionRail { position:sticky; top:var(--workspace-sticky-top,24px); }
 @media(max-width:900px) { .actionRail { position:static; } }
 @media(max-width:820px) { .metricsGrid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; } .metricCard { padding:16px; } }
+.issueSummary { display:flex; flex-wrap:wrap; gap:var(--space-4) var(--space-6); margin:0 0 var(--space-5); padding-block:var(--space-4); border-block-end:1px solid var(--border-default); }
+.issueSummary > div { display:flex; align-items:baseline; gap:var(--space-2); }
+.issueSummary dt { color:var(--text-secondary); font-size:var(--text-sm); }
+.issueSummary dd { margin:0; color:var(--text-primary); font-size:var(--text-base); font-weight:600; font-variant-numeric:tabular-nums; }

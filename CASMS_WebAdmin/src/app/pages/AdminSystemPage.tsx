@@ -77,18 +77,6 @@ const departmentPositions: Record<string, string[]> = {
   'Tài chính & Kế toán': ['Nhân viên tài chính', 'Kế toán đối soát'],
 }
 
-const roleDefaultOrg: Record<string, { department: string; position: string }> = {
-  ADMIN: { department: 'Quản trị hệ thống', position: 'Quản trị viên hệ thống' },
-  OPERATIONS_MANAGER: { department: 'Điều hành & Vận hành', position: 'Quản lý vận hành' },
-  CRUISE_MANAGER: { department: 'Quản lý lịch trình', position: 'Quản lý lịch trình' },
-  SHIP_MANAGER: { department: 'Quản lý đội tàu', position: 'Quản lý tàu' },
-  HR_MANAGER: { department: 'Quản lý nhân sự', position: 'Quản lý nhân sự' },
-  ACTIVITY_SERVICE_MANAGER: { department: 'Hoạt động & Dịch vụ', position: 'Quản lý hoạt động & dịch vụ' },
-  ONBOARD_STAFF: { department: 'Dịch vụ trên tàu', position: 'Nhân viên trên tàu' },
-  BOOKING_AGENT: { department: 'Kinh doanh & Đặt chỗ', position: 'Nhân viên đặt chỗ' },
-  FINANCE_OFFICER: { department: 'Tài chính & Kế toán', position: 'Nhân viên tài chính' },
-}
-
 const hrDepartmentList = [
   'Dịch vụ trên tàu',
   'Quản lý đội tàu',
@@ -98,7 +86,6 @@ const hrDepartmentList = [
 ] as const
 const departmentList = Object.keys(departmentPositions)
 const EMPLOYEE_CODE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,49}$/
-const PHONE_REGEX = /^[+]?[0-9\s().-]{8,20}$/
 
 const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' }> = {
   ACTIVE: { label: 'Đang hoạt động', tone: 'success' },
@@ -139,10 +126,7 @@ function accountStatus(status: string) {
 function validatePhone(value: string): string | undefined {
   const trimmed = value.trim()
   if (!trimmed) return undefined
-  const digits = trimmed.replace(/\D/g, '')
-  if (!PHONE_REGEX.test(trimmed) || digits.length < 8 || digits.length > 15) {
-    return 'Số điện thoại không hợp lệ (cần 8–15 chữ số).'
-  }
+  if (trimmed.length > 30) return 'Số điện thoại tối đa 30 ký tự.'
   return undefined
 }
 
@@ -366,19 +350,6 @@ export function AdminSystemPage() {
   function handleRoleChange(nextRole: string) {
     setRole(nextRole)
     if (fieldErrors.role) setFieldErrors(prev => ({ ...prev, role: undefined }))
-    if (nextRole) {
-      if (!employeeCode.trim()) {
-        setEmployeeCode(suggestEmployeeCode(nextRole, employeesQuery.data ?? []))
-        if (fieldErrors.employeeCode) setFieldErrors(prev => ({ ...prev, employeeCode: undefined }))
-      }
-      const preset = roleDefaultOrg[nextRole]
-      if (preset && !deptSelect) {
-        setDeptSelect(preset.department)
-        setDeptCustom('')
-        setPosSelect(preset.position)
-        setPosCustom('')
-      }
-    }
   }
 
   function resolveDepartmentValue(selectValue: string, customValue: string) {
@@ -874,7 +845,7 @@ export function AdminSystemPage() {
                     if (fieldErrors.employeeCode) setFieldErrors(prev => ({ ...prev, employeeCode: undefined }))
                   }}
                 >
-                  Tự sinh mã
+                  Gợi ý mã
                 </Button>
               </div>
             </Field>
@@ -948,7 +919,7 @@ export function AdminSystemPage() {
                   if (next !== CUSTOM_OPTION) setDeptCustom('')
                   const nextList = departmentPositions[next] ?? []
                   if (posSelect && posSelect !== CUSTOM_OPTION && !nextList.includes(posSelect)) {
-                    setPosSelect(nextList[0] ?? '')
+                    setPosSelect('')
                   }
                 }}
               >
@@ -1099,7 +1070,7 @@ export function AdminSystemPage() {
                   if (next !== CUSTOM_OPTION) setEditDeptCustom('')
                   const nextList = departmentPositions[next] ?? []
                   if (editPosSelect && editPosSelect !== CUSTOM_OPTION && !nextList.includes(editPosSelect)) {
-                    setEditPosSelect(nextList[0] ?? '')
+                    setEditPosSelect('')
                   }
                 }}
               >

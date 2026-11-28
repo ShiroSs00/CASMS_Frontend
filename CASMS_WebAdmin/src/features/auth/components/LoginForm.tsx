@@ -36,9 +36,8 @@ export function LoginForm({ expired, login, onSuccess }: {
     finally { lock.current = false; setBusy(false) }
   }
   return <div className={styles.loginCard}>
-    <p className={styles.eyebrow}>{expired ? 'PHIÊN ĐĂNG NHẬP' : 'OCEVIE · CỔNG QUẢN TRỊ'}</p>
-    <h1>{expired ? 'Phiên của bạn đã hết hạn' : 'Không gian điều hành'}</h1>
-    <p>{expired ? 'Đăng nhập lại để tiếp tục.' : 'Đăng nhập dành cho quản trị viên, quản lý các bộ phận và nhân viên điều hành.'}</p>
+    <h1>{expired ? 'Phiên đăng nhập đã hết hạn' : 'Đăng nhập'}</h1>
+    <p>{expired ? 'Đăng nhập lại để tiếp tục công việc.' : 'Sử dụng tài khoản nhân viên OceVie.'}</p>
     <form className={styles.loginForm} onSubmit={(event) => void submit(event)} noValidate>
       <Field htmlFor="auth-username" label="Tên đăng nhập *" error={attempted && !username.trim() ? 'Nhập tên đăng nhập.' : undefined}><input id="auth-username" name="username" autoComplete="username" value={username} disabled={busy} required aria-invalid={attempted && !username.trim()} aria-describedby={attempted && !username.trim() ? 'auth-username-hint' : undefined} onChange={(event) => setUsername(event.target.value)} /></Field>
       <Field htmlFor="auth-password" label="Mật khẩu *" error={attempted && !password ? 'Nhập mật khẩu.' : undefined}>
@@ -55,9 +54,8 @@ export function LoginForm({ expired, login, onSuccess }: {
       </Field>
       <div className={styles.sessionHint}><a href="#auth-help">Cần hỗ trợ?</a></div>
       {error && <div className={styles.error} role="alert">{error}</div>}
-      <Button type="submit" className={styles.loginButton} disabled={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
+      <Button type="submit" className={styles.loginButton} busy={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
     </form>
-    <p className={styles.center}>Tài khoản được cấp và quản lý bởi hệ thống OceVie</p>
     <p className={styles.help} id="auth-help">Liên hệ quản trị viên nếu bạn không thể đăng nhập</p>
     {bookingUrl && lookupUrl && <p className={styles.center}>Bạn là hành khách? <a href={bookingUrl}>Đặt chuyến</a> hoặc <a href={lookupUrl}>tra cứu bằng mã đặt chỗ</a>, không cần đăng nhập.</p>}
   </div>
