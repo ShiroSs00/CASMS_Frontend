@@ -186,3 +186,9 @@
 .offerSourceFields h4,
 .offerSourceFields > p { margin: 0; }
 .offerSourceFields > p { color: var(--ui-muted); }
+.packagesToolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-3); }
+.packagesCount { margin:0; font-size:var(--text-base, 14px); color:var(--ui-muted); font-variant-numeric:tabular-nums; }
+.packagesCount strong { color:var(--ui-ink); }
+.packagesTableWrap { margin-bottom:var(--space-4); }
+.priceInputWrap { max-width:16rem; }
+.priceInputWrap input { width:100%; font-variant-numeric:tabular-nums; }

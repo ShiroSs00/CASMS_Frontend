@@ -214,6 +214,6 @@ export function formatSessionStaff(requiredStaffCount: number | null | undefined
 }
 
 export function formatSessionPrice(price: number | null | undefined, currency: string | null | undefined): string {
-  if (price == null) return 'Theo gói du thuyền'
+  if (price == null) return 'Chưa có giá riêng'
   return `${new Intl.NumberFormat('vi-VN').format(price)} ${currency ?? 'VND'}`
 }

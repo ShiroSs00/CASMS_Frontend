@@ -8,28 +8,47 @@
   .content dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 /* The operational schedule is a continuous read view: no arbitrarily privileged day. */
+.scheduleSummaryBar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-3); padding-bottom:var(--space-3); border-bottom:1px solid var(--ui-border); }
+.scheduleSummaryMeta { margin:0; font-size:var(--text-base, 14px); color:var(--ui-muted); font-variant-numeric:tabular-nums; }
+.scheduleSummaryMeta strong { color:var(--ui-ink); }
+.scheduleSummaryActions { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2); }
 .scheduleDays { display:grid; gap:var(--space-4); min-width:0; }
-.scheduleDay { min-width:0; border-bottom:1px solid var(--ui-border); }
-.dayHeader { display:flex; align-items:baseline; gap:var(--space-4); padding-block:var(--space-3); }
-.dayNumber { flex-shrink:0; font-weight:600; color:var(--ui-brand); }
-.dayHeading { min-width:0; }
-.dayHeading h3 { margin:0; font-size:var(--text-base); line-height:1.6; overflow-wrap:anywhere; }
-.dayHeading p, .portContext { margin:var(--space-1) 0; color:var(--ui-muted); font-size:var(--text-sm); line-height:1.6; overflow-wrap:anywhere; }
-.dayBody { padding:0 0 var(--space-4); }
-.dayBody h3 { margin:var(--space-3) 0 var(--space-1); font-size:var(--text-base); line-height:1.6; }
-.dayBody > p { color:var(--ui-muted); font-size:var(--text-sm); }
-.dayBody > div + div { border-top:1px solid var(--ui-border); margin-top:var(--space-4); padding-top:var(--space-2); }
-.dayDescription { white-space:pre-line; overflow-wrap:anywhere; }
-.stopTimes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--space-3); margin:var(--space-3) 0; }
+.scheduleDay { min-width:0; border-bottom:1px solid var(--ui-border); padding-bottom:var(--space-3); }
+.scheduleDay:last-of-type { border-bottom:0; padding-bottom:0; }
+.dayHeader { display:flex; align-items:center; gap:var(--space-3); padding-block:var(--space-2) var(--space-3); }
+.dayNumber { flex-shrink:0; padding:4px 10px; border-radius:999px; background:var(--ui-subtle); border:1px solid var(--ui-border); font-size:12px; font-weight:600; color:var(--ui-brand); font-variant-numeric:tabular-nums; }
+.dayHeading { min-width:0; display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
+.dayHeading h3 { margin:0; font-size:var(--text-base); line-height:1.5; overflow-wrap:anywhere; }
+.dayHeading p, .portContext { margin:2px 0; color:var(--ui-muted); font-size:var(--text-sm); line-height:1.5; overflow-wrap:anywhere; }
+.dayBody { display:grid; gap:var(--space-3); padding:0 0 var(--space-2); }
+.dayBody h3 { margin:var(--space-2) 0 var(--space-1); font-size:14px; font-weight:600; color:var(--ui-ink); }
+.dayEmptyNote { margin:0; color:var(--ui-muted); font-size:var(--text-sm); }
+.portCallCard { display:grid; gap:var(--space-3); padding:14px 16px; background:var(--ui-subtle); border:1px solid var(--ui-border); border-radius:var(--ui-radius, 6px); }
+.portCallHead { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:var(--space-2) var(--space-4); }
+.portCallHead h3 { margin:0; font-size:15px; line-height:1.4; color:var(--ui-ink); }
+.portVisits h4 { margin:0 0 6px; font-size:13px; font-weight:600; color:var(--ui-muted); }
+.portVisits ol { margin:0; padding-inline-start:18px; display:grid; gap:4px; font-size:13px; color:var(--ui-ink); }
+.dayDescription { white-space:pre-line; overflow-wrap:anywhere; margin:0; color:var(--ui-muted); font-size:var(--text-sm); }
+.stopTimes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--space-3); margin:0; padding:10px 12px; background:var(--ui-surface, #fff); border:1px solid var(--ui-border); border-radius:6px; }
 .stopTimes > div { display:grid; gap:var(--space-1); min-width:0; }
-.stopTimes dt { color:var(--ui-muted); font-size:var(--text-sm); }
-.stopTimes dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.scheduleEntries { list-style:none; padding:0; margin:var(--space-3) 0 0; display:grid; }
-.scheduleEntries > li { padding:var(--space-3) 0; border-top:1px solid var(--ui-border); min-width:0; }
-.scheduleEntries strong { font-size:var(--text-base); line-height:1.6; }
-.scheduleEntries p { margin:var(--space-1) 0 0; color:var(--ui-muted); font-size:var(--text-sm); line-height:1.6; overflow-wrap:anywhere; }
-.entryKind { display:block; color:var(--ui-muted); font-size:var(--text-sm); margin-top:var(--space-1); }
+.stopTimes dt { color:var(--ui-muted); font-size:12px; }
+.stopTimes dd { margin:0; font-weight:600; font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.dayEntriesBlock { display:grid; gap:8px; }
+.scheduleEntries { list-style:none; padding:0; margin:0; display:grid; }
+.scheduleEntries > li { display:grid; grid-template-columns:minmax(11rem, 15rem) minmax(0, 1fr); gap:8px 16px; padding:var(--space-3) 0; border-top:1px solid var(--ui-border); min-width:0; align-items:start; }
+.entryTimeSlot { display:grid; gap:2px; font-variant-numeric:tabular-nums; }
+.entryTimeSlot strong { font-size:13px; color:var(--ui-ink); line-height:1.4; }
+.entryTimeSlot span { font-size:12px; color:var(--ui-muted); }
+.entryZoneTag { font-size:12px; color:var(--ui-muted); }
+.entryDetails { display:grid; gap:2px; min-width:0; }
+.entryTitleRow { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; }
+.entryTitleRow strong { font-size:var(--text-base); line-height:1.45; color:var(--ui-ink); }
+.entryDetails p { margin:2px 0 0; color:var(--ui-muted); font-size:var(--text-sm); line-height:1.5; overflow-wrap:anywhere; }
+.entryKind { color:var(--ui-muted); font-size:12px; }
 .inventoryFacts { padding:0 var(--space-4); background:var(--ui-subtle); border-radius:var(--ui-panel-radius); margin-bottom:var(--space-5); }
+@media(max-width:720px) {
+  .scheduleEntries > li { grid-template-columns:minmax(0, 1fr); gap:4px; }
+}
 @media(max-width:600px) {
   .dayHeader { align-items:flex-start; gap:var(--space-3); }
   .stopTimes { grid-template-columns:minmax(0,1fr); gap:var(--space-2); }

@@ -28,7 +28,7 @@ type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;responsib
 type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
 const titles:Record<Kind,string>={activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':businessCopy('program.SERVING_WINDOW')}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
-export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false}:CruiseTimeRange&{cruiseId:string;itineraryMode?:'FIXED'|'CUSTOM';onChanged:()=>void;programWork?:boolean;initialKind?:Kind;autoOpenCreate?:boolean}){
+export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false}:CruiseTimeRange&{cruiseId:string;itineraryMode?:'FIXED'|'CUSTOM';onChanged:()=>void;programWork?:boolean;initialKind?:Kind;autoOpenCreate?:boolean;embedded?:boolean}){
  const access=useSessionAccess(),crm=access.roles.includes('CRUISE_MANAGER')&&access.has('CRUISE_UPDATE_DRAFT'),ops=access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_READ'),allowed=crm||ops||programWork,root=`/cruise-plans/${cruiseId}`
  const readPlan=useCallback((signal?:AbortSignal):Promise<ProgramContext> =>
   ops&&!programWork&&!crm?mainflowApi.get(cruiseId,signal):apiRequest(`/cruise-work/${cruiseId}/program-context`,{signal}),
@@ -195,7 +195,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
   }catch(reason){setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''));if(written||mutationOutcomeUnknown(reason))setUncertain(true)}finally{lock.current=false;setBusy(false)}
  }
  if(!allowed)return null
- return <Panel className={styles.programPanel} title={ops?'Chương trình và dịch vụ đã cấu hình':programWork?businessCopy('program.configuration'):'Chương trình của chuyến'}>
+ return <Panel className={styles.programPanel} title={embedded&&!programWork&&!ops?undefined:ops?'Chương trình và dịch vụ đã cấu hình':programWork?businessCopy('program.configuration'):'Chương trình của chuyến'}>
   {data?.plan.completionIssues && data.plan.completionIssues.length > 0 && <Notice title="Cần bổ sung trước khi hoàn tất chương trình" tone="warning">
     <ul>{data.plan.completionIssues.map((issue,index)=><li key={`${issue.code}:${issue.id}:${index}`}>{issue.message}</li>)}</ul>
     {data.plan.completionIssues.some(issue=>issue.kind==='SERVICE_WINDOW')&&<Button tone="secondary" autoWidth onClick={()=>{setKind('serving-windows');setSearch('')}}>Xem khung giờ phục vụ</Button>}
@@ -343,7 +343,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
      {!allItems.length&&(
       <div className={styles.emptyProgram}>
        <strong>Chưa có {titles[kind].toLocaleLowerCase('vi')} trong chuyến khởi hành này.</strong>
-       {crm&&!programWork&&<p style={{margin:'4px 0 0'}}>Bộ phận Quản lý hoạt động và dịch vụ chịu trách nhiệm cấu hình chi tiết {titles[kind].toLocaleLowerCase('vi')} theo yêu cầu chuẩn bị của chuyến.</p>}
+       {crm&&!programWork&&<p style={{margin:'4px 0 0'}}>Quản lý dịch vụ phụ trách cấu hình mục này theo yêu cầu chuẩn bị chuyến.</p>}
       </div>
      )}
      {allItems.length>0&&!filterView.filtered.length&&!filterView.allIssuesResolvedWhileFiltered&&(
@@ -383,7 +383,6 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
 
    {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}}/>}
    {kind==='packages'&&editable&&access.canDo('TOUR_PACKAGE_ASSIGN')&&<div className={styles.disclosureBody}><DeparturePackageManager cruiseId={cruiseId} onChanged={()=>{setEpoch(n=>n+1);onChanged()}}/></div>}
-   {crm&&!programWork&&data.programs[kind].length>0&&<div className={styles.programRoleHint}><strong>Phân công nghiệp vụ:</strong> Bộ phận Quản lý hoạt động và dịch vụ chịu trách nhiệm cấu hình chi tiết {titles[kind].toLocaleLowerCase('vi')} theo yêu cầu chuẩn bị của chuyến.</div>}
    {crm&&fixed&&(!fixedActivity||!data.options.ship.id)&&<Notice title={businessCopy('cruise.itinerary.FIXED')}>{fixedActivity?'Phân công tàu trước khi thêm hoạt động.':businessErrorMessage('FIXED_ITINERARY_READ_ONLY','')}</Notice>}
    {crm&&kind==='serving-windows'&&data.options.services.filter(s=>s.scheduled).length===0&&<Notice title={data.options.ship.id?'Tàu chưa có dịch vụ cần xếp khung phục vụ':'Chưa phân công tàu'}>{data.options.ship.id?'Quản lý tàu cần gán dịch vụ cho tàu trước khi Quản lý lịch trình xếp khung phục vụ.':'Phân công tàu tại mục Tàu và quy định trước khi chọn dịch vụ.'}</Notice>}
    {coordinator&&editable&&<Modal title="Người phụ trách" busy={busy} onClose={()=>setCoordinator(null)} footer={
@@ -412,7 +411,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     </Field>
     {catalog.loading&&<p className={styles.activitySourcePrice} role="status">Đang tải kho hoạt động mẫu…</p>}
     {catalog.error&&<Button tone="secondary" autoWidth onClick={catalog.retry}>Tải lại kho mẫu</Button>}
-    {source&&<p className={styles.activitySourcePrice}>Giá từ mẫu: <strong>{source.price == null || source.price === 0 ? 'Chưa thiết lập giá riêng · Theo gói du thuyền' :
+    {source&&<p className={styles.activitySourcePrice}>Giá từ mẫu: <strong>{source.price == null ? 'Chưa thiết lập giá riêng' :
       new Intl.NumberFormat('vi-VN', {maximumFractionDigits:4}).format(source.price)+' '+(source.currencyCode??'VND')}</strong></p>}
     </div>}
     {kind!=='serving-windows'&&!(kind==='activities'&&(sourceId||fixedActivity))&&<Field htmlFor="program-name" label={businessCopy('program.field.name')}><input id="program-name" name="name" required/></Field>}

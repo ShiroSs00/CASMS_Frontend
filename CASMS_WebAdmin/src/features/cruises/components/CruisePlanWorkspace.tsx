@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { businessCopy } from '@/shared/i18n/business-copy'
-import { Button, Panel } from '@/shared/ui'
+import { Badge, Button, Panel } from '@/shared/ui'
 import { type DepartureSection } from '../model/preparation'
 import { CruisePlanReview } from './CruisePlanReview'
 import { DeparturePricingPolicy } from './DeparturePricingPolicy'
@@ -9,12 +9,48 @@ import { useSessionAccess } from '@/shared/auth'
 import { StaffingPreparation } from '../staffing/StaffingPreparation'
 import { OperatingBudget } from './OperatingBudget'
 import { CruiseWorkHandoff, type Work } from './CruiseWorkHandoff'
-import { staffingApi } from '../staffing/staffing-api'
-import { CruisePreparationProgress } from './CruisePreparationProgress'
-import { preparationApi } from '../api/preparation-api'
+import { staffingApi, staffingStatusLabel } from '../staffing/staffing-api'
+import { preparationApi, type OperatingBudget as Budget } from '../api/preparation-api'
 import { usePlanQuery } from '../hooks/usePlanQuery'
 import { CruiseManagerTasks } from './CruiseManagerTasks'
 import styles from './ManagerWorkspace.module.css'
+
+function budgetStatusMeta(budget: Budget | null | undefined, loading: boolean, error: Error | null) {
+  if (loading) return { label: 'Đang kiểm tra…', tone: 'neutral' as const }
+  if (error) return { label: 'Chưa tải được', tone: 'error' as const }
+  if (!budget?.amountVnd) return { label: 'Chưa nhập dự kiến', tone: 'warning' as const }
+  switch (budget.status) {
+    case 'APPROVED':
+      return { label: 'Đã duyệt ngân sách', tone: 'success' as const }
+    case 'SUBMITTED':
+      return { label: 'Chờ duyệt ngân sách', tone: 'warning' as const }
+    case 'REJECTED':
+      return { label: 'Cần điều chỉnh ngân sách', tone: 'error' as const }
+    default:
+      return { label: 'Đã lưu dự kiến', tone: 'neutral' as const }
+  }
+}
+
+function coordinationStatusMeta(
+  staffingData: ReturnType<typeof staffingApi.preparation> extends Promise<infer T> ? T | null : never,
+  loading: boolean,
+  error: Error | null,
+) {
+  if (loading) return { label: 'Đang kiểm tra…', tone: 'neutral' as const }
+  if (error) return { label: 'Chưa tải được', tone: 'error' as const }
+  const req = staffingData?.request
+  if (!req || ['RETURNED', 'CANCELLED'].includes(req.status)) {
+    return staffingData?.requiresReplanning
+      ? { label: 'Cần lập lại phương án', tone: 'warning' as const }
+      : { label: 'Chưa bắt đầu', tone: 'neutral' as const }
+  }
+  const tone = req.status === 'OPS_APPROVED'
+    ? 'success' as const
+    : ['SHIP_REVIEWED', 'SHIP_CONFIRMED'].includes(req.status) || (req.shipPlanStale && req.status === 'PLANNER_CONFIRMED')
+      ? 'warning' as const
+      : 'neutral' as const
+  return { label: staffingStatusLabel(req), tone }
+}
 
 /** Task workspace: CRM's plan inputs and cross-team coordination have separate outcomes. */
 export function CruisePlanWorkspace({
@@ -47,36 +83,109 @@ export function CruisePlanWorkspace({
     ),
   )
 
-  const staffing = useReadQuery(`crm-preparation:${access.userId}:${cruiseId}:${refreshKey}:${budgetChanges}:${canPrepare}`,
-    useCallback(signal => canPrepare ? staffingApi.preparation(cruiseId, signal) : Promise.resolve(null), [canPrepare, cruiseId]))
-  const work = useReadQuery(`crm-work:${access.userId}:${cruiseId}:${refreshKey}:${handoffChanges}:${canPrepare}`,
-    useCallback(signal => canPrepare ? apiRequest<Work>(`/cruise-work/${encodeURIComponent(cruiseId)}`, {signal}) : Promise.resolve(null), [canPrepare, cruiseId]))
+  const staffing = useReadQuery(
+    `crm-preparation:${access.userId}:${cruiseId}:${refreshKey}:${budgetChanges}:${canPrepare}`,
+    useCallback(signal => (canPrepare ? staffingApi.preparation(cruiseId, signal) : Promise.resolve(null)), [canPrepare, cruiseId]),
+  )
+  const work = useReadQuery(
+    `crm-work:${access.userId}:${cruiseId}:${refreshKey}:${handoffChanges}:${canPrepare}`,
+    useCallback(
+      signal => (canPrepare ? apiRequest<Work>(`/cruise-work/${encodeURIComponent(cruiseId)}`, { signal }) : Promise.resolve(null)),
+      [canPrepare, cruiseId],
+    ),
+  )
 
   if (coordinator) {
-    return (
-      <section className={styles.planWorkspace} aria-label="Chuẩn bị chuyến khởi hành">
-        <header className={styles.planWorkspaceHeader}>
-          <h2>Việc cần chuẩn bị cho chuyến</h2>
-        </header>
+    const budgetBadge = budgetStatusMeta(budget.data, budget.loading, budget.error)
+    const coordBadge = coordinationStatusMeta(staffing.data, staffing.loading, staffing.error)
+    const coordBlockers: string[] = []
+    if (budget.data && !budget.data.amountVnd) {
+      coordBlockers.push('Cần lưu ngân sách dự kiến trước khi giao việc.')
+    }
+    if (work.data && !work.data.shipAssigned) {
+      coordBlockers.push('Quản lý nhân sự chưa phân công Quản lý tàu cho chuyến.')
+    }
 
-        <div className={styles.overviewLayout}><div className={styles.overviewMain}>
-        {canPrepare && <section className={`${styles.overviewBudget} ${budget.data && !budget.data.amountVnd ? styles.budgetPriority : ''}`} aria-labelledby="prep-budget-heading">
-          <div className={styles.overviewTaskLabel}><h3 id="prep-budget-heading">Ngân sách vận hành</h3><p>Ngân sách dự kiến cho các bộ phận chuẩn bị chuyến.</p></div>
-          <OperatingBudget key={cruiseId} cruiseId={cruiseId} budget={budget.data} loading={budget.loading}
-            loadError={budget.error} retry={budget.retry} prioritizeEntry
-            onSaved={() => { budget.retry(); setBudgetChanges(count => count + 1); onChanged() }} />
-        </section>}
-        <CruiseManagerTasks plan={plan} onSection={onSection} canOpenDossier={sections.includes('preparation')} />
-        {canPrepare && <section className={styles.overviewCoordination} aria-labelledby="department-work-heading">
-          <div className={styles.prepWorkflowStepHead}><h3 id="department-work-heading">Phối hợp các bộ phận</h3></div>
-          <div className={styles.departmentGrid}>
-            <StaffingPreparation providedQuery={staffing} key={cruiseId} cruiseId={cruiseId} refreshKey={`${refreshKey}:${budgetChanges}`}
-              onStarted={() => { staffing.retry(); work.retry(); setHandoffChanges(count => count + 1); onChanged() }} onBudgetRequired={budget.retry} />
-            <CruiseWorkHandoff providedQuery={work} coordinated key={`handoff:${cruiseId}:${handoffChanges}`} cruiseId={cruiseId}
-              budgetAmount={budget.data?.amountVnd ?? null} budgetLoading={budget.loading} budgetUnavailable={Boolean(budget.error)} />
-          </div>
-        </section>}
-        </div><CruisePreparationProgress budget={budget} plan={plan} staffing={staffing} work={work}/></div>
+    return (
+      <section className={styles.planWorkspace} aria-label="Danh sách việc chuẩn bị chuyến">
+        <div className={styles.prepTaskList}>
+          {canPrepare && (
+            <section
+              className={`${styles.prepTaskRow} ${budget.data && !budget.data.amountVnd ? styles.prepTaskRowPriority : ''}`}
+              aria-labelledby="prep-budget-heading"
+            >
+              <header className={styles.prepTaskHead}>
+                <div className={styles.prepTaskIdentity}>
+                  <h2 id="prep-budget-heading">Ngân sách vận hành</h2>
+                  <span className={styles.prepTaskOwner}>Phụ trách: Quản lý lịch trình · Xét duyệt: Quản lý vận hành</span>
+                </div>
+                <Badge label={budgetBadge.label} tone={budgetBadge.tone} />
+              </header>
+              {budget.data && !budget.data.amountVnd && (
+                <p className={styles.prepTaskBlocker}>Cần thiết lập số tiền dự kiến trước khi gửi yêu cầu chuẩn bị cho các bộ phận.</p>
+              )}
+              <div className={styles.prepTaskBody}>
+                <OperatingBudget
+                  key={cruiseId}
+                  cruiseId={cruiseId}
+                  budget={budget.data}
+                  loading={budget.loading}
+                  loadError={budget.error}
+                  retry={budget.retry}
+                  prioritizeEntry
+                  onSaved={() => {
+                    budget.retry()
+                    setBudgetChanges(count => count + 1)
+                    onChanged()
+                  }}
+                />
+              </div>
+            </section>
+          )}
+
+          {canPrepare && (
+            <section className={styles.prepTaskRow} aria-labelledby="department-work-heading">
+              <header className={styles.prepTaskHead}>
+                <div className={styles.prepTaskIdentity}>
+                  <h2 id="department-work-heading">Phối hợp Dịch vụ, Tàu và Nhân sự</h2>
+                  <span className={styles.prepTaskOwner}>Phụ trách: Dịch vụ · Tàu · Nhân sự</span>
+                </div>
+                <Badge label={coordBadge.label} tone={coordBadge.tone} />
+              </header>
+              {coordBlockers.length > 0 && (
+                <p className={styles.prepTaskBlocker}>{coordBlockers.join(' ')}</p>
+              )}
+              <div className={styles.prepTaskBody}>
+                <div className={styles.departmentGrid}>
+                  <StaffingPreparation
+                    providedQuery={staffing}
+                    key={cruiseId}
+                    cruiseId={cruiseId}
+                    refreshKey={`${refreshKey}:${budgetChanges}`}
+                    onStarted={() => {
+                      staffing.retry()
+                      work.retry()
+                      setHandoffChanges(count => count + 1)
+                      onChanged()
+                    }}
+                    onBudgetRequired={budget.retry}
+                  />
+                  <CruiseWorkHandoff
+                    providedQuery={work}
+                    coordinated
+                    key={`handoff:${cruiseId}:${handoffChanges}`}
+                    cruiseId={cruiseId}
+                    budgetAmount={budget.data?.amountVnd ?? null}
+                    budgetLoading={budget.loading}
+                    budgetUnavailable={Boolean(budget.error)}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+
+          <CruiseManagerTasks plan={plan} onSection={onSection} canOpenDossier={sections.includes('preparation')} />
+        </div>
       </section>
     )
   }

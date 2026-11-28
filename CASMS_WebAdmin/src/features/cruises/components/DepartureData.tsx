@@ -30,79 +30,297 @@ export function ReadState({ loading, error, retry }: { loading: boolean; error: 
   return null
 }
 
-export function ScheduleContents({ schedule, preview = false,cruiseId,entryTitles={},allowActions=true,selectedDay }: { schedule: DepartureSchedule; preview?: boolean;cruiseId?:string;entryTitles?:Record<string,string>;allowActions?:boolean;selectedDay?:number }) {
-  const access=useSessionAccess()
+function formatZoneLabel(zone: string | null) {
+  if (!zone) return 'Chưa xác định múi giờ'
+  if (zone === SHIP_TIME_ZONE) return 'Giờ Việt Nam (UTC+7)'
+  return validTimeZone(zone) ? `Giờ địa phương (${zone})` : `Chưa xác định múi giờ (${zone})`
+}
+
+export function ScheduleContents({
+  schedule,
+  preview = false,
+  cruiseId,
+  entryTitles = {},
+  allowActions = true,
+  selectedDay,
+  hideSummaryFacts = false,
+}: {
+  schedule: DepartureSchedule
+  preview?: boolean
+  cruiseId?: string
+  entryTitles?: Record<string, string>
+  allowActions?: boolean
+  selectedDay?: number
+  hideSummaryFacts?: boolean
+}) {
+  const access = useSessionAccess()
   const tripTimes = [
     [preview ? 'Bắt đầu dự kiến' : 'Khởi hành', time(schedule.departureDatetime, SHIP_TIME_ZONE)],
     [preview ? 'Kết thúc dự kiến' : 'Kết thúc', time(schedule.returnDatetime, SHIP_TIME_ZONE)],
   ] as const
-  return <div className={scheduleStyles.scheduleDays}>
-    {schedule.days.some(day=>day.shipTimeZoneId!==SHIP_TIME_ZONE)&&<Notice title="Cần đối chiếu cơ sở ngày của lịch" tone="warning">Múi giờ trong lịch trả về chưa khớp giờ tàu Việt Nam. Các thời điểm được giữ nguyên; cần xác nhận lịch từ hệ thống trước khi sử dụng.</Notice>}
-    {selectedDay === undefined && <RecordFacts entries={tripTimes} />}
-    {!schedule.days.length && <Empty title="Chưa có ngày trong lịch trình" />}
-    {schedule.days.filter(day => selectedDay === undefined || day.dayNumber === selectedDay).map(day => {
-      const role = itineraryDayRoleLabels[itineraryDayRole(day.dayNumber, schedule.days.length)]
-      const label = `Ngày ${day.dayNumber}`
-      const customTitle = day.title?.trim()
-      const title = customTitle && customTitle !== label ? customTitle : role
-      const type = day.dayType ? dayLabels[day.dayType] ?? day.dayType : 'Chưa xác định loại ngày'
-      const body = <div className={selectedDay === undefined ? scheduleStyles.dayBody : scheduleStyles.selectedDayBody}>
-      {day.description?.trim() && day.description.trim() !== title && <p className={scheduleStyles.dayDescription}>{day.description}</p>}
-      {day.stops.map((stop, index) => <div key={stop.sourceStopId ?? `${day.dayNumber}:${stop.stopOrder ?? index}`}>
-        <h3>Lần ghé {stop.stopOrder ?? index + 1} · {stop.portName ?? 'Chưa có tên cảng'}</h3>
-        <p className={scheduleStyles.portContext}>Giờ địa phương tại cảng · {stop.portTimeZoneId ?? 'Chưa xác định múi giờ'}</p>
-        <dl className={scheduleStyles.stopTimes}>
-          {[
-            ['Dự kiến đến', time(stop.plannedArrival, stop.portTimeZoneId)],
-            ['Hạn trở lại tàu', time(stop.allAboardTime, stop.portTimeZoneId)],
-            ['Dự kiến rời', time(stop.plannedDeparture, stop.portTimeZoneId)],
-          ].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
-        </dl>
-        <p className={scheduleStyles.portContext}>{stop.arrivalMethod === 'BERTH' ? 'Cập cầu cảng' : stop.arrivalMethod === 'ANCHOR_TENDER' ? 'Neo đậu, trung chuyển vào bờ' : 'Chưa xác định hình thức cập cảng'}{stop.arrivalMethod === 'ANCHOR_TENDER' && stop.tenderTransferMinutes != null ? ` · Trung chuyển ${stop.tenderTransferMinutes} phút` : ''}</p>
-        {stop.visits?.length?<section><h4>Các điểm tham quan</h4><ol>{stop.visits.map((visit,i)=><li key={visit.visitId??visit.clientKey??i}>{visit.destinationName??'Chưa có tên điểm đến đã lưu'}</li>)}</ol></section>:null}
-        {allowActions&&!preview&&cruiseId&&stop.cruiseStopId&&access.canDo('EXCURSION_CREATE')&&<ButtonLink tone="secondary" to={'/admin/shore-excursions/new?'+new URLSearchParams({cruiseId,cruiseStopId:stop.cruiseStopId,returnTo:'/admin/cruises/'+cruiseId+'?section=schedule'})}>Tạo tour cho lần ghé này</ButtonLink>}
-      </div>)}
-      {day.entries.length > 0 && <><h3>{preview ? 'Chương trình từ lịch trình nguồn' : 'Chương trình theo lịch'}</h3><ul className={scheduleStyles.scheduleEntries}>{day.entries.map((entry, index) => {
-        const zone=entry.timeZoneId??(entry.kind==='SHORE_EXCURSION'?day.stops.find(stop=>stop.stopOrder===entry.stopOrder)?.portTimeZoneId??null:SHIP_TIME_ZONE)
-        return <li key={entry.sourceEntryId ?? entry.clientKey ?? `${day.dayNumber}:${index}`}><strong>{entry.title||(entryTitles[entry.sourceEntryId??'']||entryTitles[entry.targetId??entry.clientKey??''])||`${entry.kind ? kindLabels[entry.kind] ?? entry.kind : 'Chương trình'} ${index+1}`}</strong>{(entryTitles[entry.sourceEntryId??'']||entryTitles[entry.targetId??entry.clientKey??''])&&<span className={scheduleStyles.entryKind}>{entry.kind?kindLabels[entry.kind]??entry.kind:''}</span>}<p>{time(entry.plannedStartTime, zone)} → {time(entry.plannedEndTime, zone)} · {entry.kind==='SHORE_EXCURSION'?'Giờ cảng':'Giờ tàu (Việt Nam)'}{entry.stopOrder != null ? ` · Lần ghé ${entry.stopOrder}` : ''}</p>{entry.locationText&&<p>Địa điểm: {entry.locationText}</p>}{entry.meetingPoint&&<p>Điểm tập trung: {entry.meetingPoint}</p>}{entry.notes&&<p>{entry.notes}</p>}</li>
-      })}</ul></>}
-      {!day.entries.length && <p>{day.dayType === 'SEA_DAY' && !day.stops.length ? 'Ngày trên biển · Chưa có chương trình trong lịch.' : !day.stops.length ? 'Chưa có lịch ghé cảng hoặc chương trình cho ngày này.' : 'Chưa có chương trình trong lịch ngày này.'}</p>}
-      </div>
 
-      if (selectedDay !== undefined) return <div className={scheduleStyles.selectedDay} key={day.dayNumber}>
-        <header><h3>{title}</h3><p>{type}</p></header>
-        {body}
-      </div>
+  return (
+    <div className={scheduleStyles.scheduleDays}>
+      {schedule.days.some(day => day.shipTimeZoneId !== SHIP_TIME_ZONE) && (
+        <Notice title="Cần đối chiếu cơ sở ngày của lịch" tone="warning">
+          Múi giờ trong lịch trả về chưa khớp giờ tàu Việt Nam. Các thời điểm được giữ nguyên; cần xác nhận lịch từ hệ thống trước khi sử dụng.
+        </Notice>
+      )}
+      {selectedDay === undefined && !hideSummaryFacts && <RecordFacts entries={tripTimes} />}
+      {!schedule.days.length && <Empty title="Chưa có ngày trong lịch trình" />}
+      {schedule.days
+        .filter(day => selectedDay === undefined || day.dayNumber === selectedDay)
+        .map(day => {
+          const role = itineraryDayRoleLabels[itineraryDayRole(day.dayNumber, schedule.days.length)]
+          const label = `Ngày ${day.dayNumber}`
+          const customTitle = day.title?.trim()
+          const title = customTitle && customTitle !== label ? customTitle : role
+          const type = day.dayType ? dayLabels[day.dayType] ?? day.dayType : 'Chưa xác định loại ngày'
+          const calendarDateText = day.calendarDate?.split('-').reverse().join('/') ?? 'Chưa có ngày'
 
-      return <section className={scheduleStyles.scheduleDay} key={day.dayNumber} aria-label={label}>
-        <header className={scheduleStyles.dayHeader}><span className={scheduleStyles.dayNumber}>{label}</span><div className={scheduleStyles.dayHeading}><h3>{title}</h3><p>{day.calendarDate?.split('-').reverse().join('/') ?? 'Chưa có ngày'} · {type}</p></div></header>
-        {body}
-      </section>
-    })}
-    {selectedDay !== undefined && <details className={scheduleStyles.tripTimes}>
-      <summary>Mốc giờ toàn chuyến</summary>
-      <RecordFacts entries={tripTimes} />
-    </details>}
-  </div>
+          const body = (
+            <div className={selectedDay === undefined ? scheduleStyles.dayBody : scheduleStyles.selectedDayBody}>
+              {day.description?.trim() && day.description.trim() !== title && (
+                <p className={scheduleStyles.dayDescription}>{day.description}</p>
+              )}
+
+              {day.stops.map((stop, index) => (
+                <div className={scheduleStyles.portCallCard} key={stop.sourceStopId ?? `${day.dayNumber}:${stop.stopOrder ?? index}`}>
+                  <div className={scheduleStyles.portCallHead}>
+                    <div>
+                      <h3>
+                        Chặng {stop.stopOrder ?? index + 1} · {stop.portName ?? 'Chưa có tên cảng'}
+                      </h3>
+                      <p className={scheduleStyles.portContext}>
+                        {formatZoneLabel(stop.portTimeZoneId)} ·{' '}
+                        {stop.arrivalMethod === 'BERTH'
+                          ? 'Cập cầu cảng'
+                          : stop.arrivalMethod === 'ANCHOR_TENDER'
+                            ? 'Neo đậu, trung chuyển vào bờ'
+                            : 'Chưa xác định hình thức cập cảng'}
+                        {stop.arrivalMethod === 'ANCHOR_TENDER' && stop.tenderTransferMinutes != null
+                          ? ` · Trung chuyển ${stop.tenderTransferMinutes} phút`
+                          : ''}
+                      </p>
+                    </div>
+                    {allowActions && !preview && cruiseId && stop.cruiseStopId && access.canDo('EXCURSION_CREATE') && (
+                      <ButtonLink
+                        tone="secondary"
+                        size="compact"
+                        to={'/admin/shore-excursions/new?' + new URLSearchParams({
+                          cruiseId,
+                          cruiseStopId: stop.cruiseStopId,
+                          returnTo: '/admin/cruises/' + cruiseId + '?section=schedule',
+                        })}
+                      >
+                        Tạo tour cho lần ghé này
+                      </ButtonLink>
+                    )}
+                  </div>
+
+                  <dl className={scheduleStyles.stopTimes}>
+                    {[
+                      ['Dự kiến đến', time(stop.plannedArrival, stop.portTimeZoneId)],
+                      ['Hạn trở lại tàu', time(stop.allAboardTime, stop.portTimeZoneId)],
+                      ['Dự kiến rời', time(stop.plannedDeparture, stop.portTimeZoneId)],
+                    ].map(([name, value]) => (
+                      <div key={name}>
+                        <dt>{name}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+
+                  {stop.visits?.length ? (
+                    <section className={scheduleStyles.portVisits}>
+                      <h4>Điểm tham quan dự kiến</h4>
+                      <ol>
+                        {stop.visits.map((visit, i) => (
+                          <li key={visit.visitId ?? visit.clientKey ?? i}>
+                            {visit.destinationName ?? 'Chưa có tên điểm đến đã lưu'}
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  ) : null}
+                </div>
+              ))}
+
+              {day.entries.length > 0 && (
+                <div className={scheduleStyles.dayEntriesBlock}>
+                  <h3>{preview ? 'Chương trình từ lịch trình nguồn' : 'Hoạt động & điểm dừng trong ngày'}</h3>
+                  <ul className={scheduleStyles.scheduleEntries}>
+                    {day.entries.map((entry, index) => {
+                      const zone = entry.timeZoneId
+                        ?? (entry.kind === 'SHORE_EXCURSION'
+                          ? day.stops.find(stop => stop.stopOrder === entry.stopOrder)?.portTimeZoneId ?? null
+                          : SHIP_TIME_ZONE)
+                      const resolvedTitle = entry.title
+                        || entryTitles[entry.sourceEntryId ?? '']
+                        || entryTitles[entry.targetId ?? entry.clientKey ?? '']
+                        || `${entry.kind ? kindLabels[entry.kind] ?? entry.kind : 'Chương trình'} ${index + 1}`
+                      const kindText = entry.kind ? kindLabels[entry.kind] ?? entry.kind : ''
+                      return (
+                        <li key={entry.sourceEntryId ?? entry.clientKey ?? `${day.dayNumber}:${index}`}>
+                          <div className={scheduleStyles.entryTimeSlot}>
+                            <strong>{time(entry.plannedStartTime, zone)}</strong>
+                            <span>→ {time(entry.plannedEndTime, zone)}</span>
+                            <span className={scheduleStyles.entryZoneTag}>
+                              {entry.kind === 'SHORE_EXCURSION' ? formatZoneLabel(zone) : 'Giờ tàu (UTC+7)'}
+                              {entry.stopOrder != null ? ` · Chặng ${entry.stopOrder}` : ''}
+                            </span>
+                          </div>
+                          <div className={scheduleStyles.entryDetails}>
+                            <div className={scheduleStyles.entryTitleRow}>
+                              <strong>{resolvedTitle}</strong>
+                              {kindText && <span className={scheduleStyles.entryKind}>{kindText}</span>}
+                            </div>
+                            {entry.locationText && <p>Địa điểm: {entry.locationText}</p>}
+                            {entry.meetingPoint && <p>Điểm tập trung: {entry.meetingPoint}</p>}
+                            {entry.notes && <p>{entry.notes}</p>}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {!day.entries.length && (
+                <p className={scheduleStyles.dayEmptyNote}>
+                  {day.dayType === 'SEA_DAY' && !day.stops.length
+                    ? 'Ngày trên biển · Chưa có chương trình trong lịch.'
+                    : !day.stops.length
+                      ? 'Chưa có lịch ghé cảng hoặc chương trình cho ngày này.'
+                      : 'Chưa có hoạt động chi tiết trong lịch ngày này.'}
+                </p>
+              )}
+            </div>
+          )
+
+          if (selectedDay !== undefined) {
+            return (
+              <div className={scheduleStyles.selectedDay} key={day.dayNumber}>
+                <header>
+                  <h3>{title}</h3>
+                  <p>{type}</p>
+                </header>
+                {body}
+              </div>
+            )
+          }
+
+          return (
+            <section className={scheduleStyles.scheduleDay} key={day.dayNumber} aria-label={label}>
+              <header className={scheduleStyles.dayHeader}>
+                <span className={scheduleStyles.dayNumber}>{label}</span>
+                <div className={scheduleStyles.dayHeading}>
+                  <h3>{title}</h3>
+                  <p>{calendarDateText} · {type}</p>
+                </div>
+              </header>
+              {body}
+            </section>
+          )
+        })}
+      {selectedDay !== undefined && (
+        <details className={scheduleStyles.tripTimes}>
+          <summary>Mốc giờ toàn chuyến</summary>
+          <RecordFacts entries={tripTimes} />
+        </details>
+      )}
+    </div>
+  )
 }
 
-export function DepartureScheduleRead({ cruise,readOnly=false }: { cruise: CruiseRecord;readOnly?:boolean }) {
-  const access=useSessionAccess()
-  const query = useReadQuery(`departure-schedule:${cruise.cruiseId}:${cruise.revision ?? cruise.updatedAt}`, useCallback(signal => departureApi.schedule(cruise.cruiseId, signal), [cruise.cruiseId]))
-  const canReadPrograms=access.roles.includes('CRUISE_MANAGER')&&access.has('CRUISE_UPDATE_DRAFT')
-  const programNames=useReadQuery(`schedule-program-names:${access.userId}:${cruise.cruiseId}:${cruise.revision}:${canReadPrograms}`,useCallback(async signal=>{
-    if(!canReadPrograms)return null
-    const root=`/cruise-plans/${encodeURIComponent(cruise.cruiseId)}`
-    const [activities,excursions]=await Promise.all([apiRequest<ScopedActivity[]>(root+'/activities',{signal}),apiRequest<ExcursionCommercial[]>(root+'/excursions',{signal})])
-    return Object.fromEntries([...decodeActivities(activities,cruise.cruiseId),...decodeCommercialExcursions(excursions)].map(entry=>[entry.id,entry.name]))
-  },[canReadPrograms,cruise.cruiseId]))
-  const entryTitles=programNames.data??{}
-  const mismatch = query.data && (query.data.sourceVersionId !== (cruise.sourceVersionId??null) || !query.data.departureDatetime || Date.parse(query.data.departureDatetime)!==Date.parse(cruise.departureDatetime) || !query.data.returnDatetime || Date.parse(query.data.returnDatetime)!==Date.parse(cruise.returnDatetime))
-  return <Panel title="Lịch theo ngày thực tế">
-    <ReadState {...query} />
-    {mismatch ? <Notice title="Lịch chưa khớp nguồn" tone="error">Phiên bản nguồn hoặc mốc thời gian trong lịch chưa khớp hồ sơ chuyến khởi hành. Tải lại để đối chiếu.</Notice> : query.data && <>{programNames.error&&<Notice title="Chưa tải được tên chương trình">Giờ và lần ghé vẫn hiển thị theo lịch thực tế.<Button tone="text" onClick={programNames.retry}>Thử tải lại tên</Button></Notice>}<ScheduleContents schedule={query.data} cruiseId={cruise.cruiseId} entryTitles={entryTitles} allowActions={!readOnly}/><div className={scheduleStyles.scheduleFooterBar} style={{ justifyContent: 'flex-end' }}><Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Tải lại lịch</Button></div></>}
-    {(!query.data || mismatch) && <div className={scheduleStyles.scheduleFooterBar}><Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Tải lại lịch</Button></div>}
-  </Panel>
+export function DepartureScheduleRead({
+  cruise,
+  readOnly = false,
+  embedded = false,
+  toolbarAction,
+}: {
+  cruise: CruiseRecord
+  readOnly?: boolean
+  embedded?: boolean
+  toolbarAction?: import('react').ReactNode
+}) {
+  const access = useSessionAccess()
+  const query = useReadQuery(
+    `departure-schedule:${cruise.cruiseId}:${cruise.revision ?? cruise.updatedAt}`,
+    useCallback(signal => departureApi.schedule(cruise.cruiseId, signal), [cruise.cruiseId]),
+  )
+  const canReadPrograms = access.roles.includes('CRUISE_MANAGER') && access.has('CRUISE_UPDATE_DRAFT')
+  const programNames = useReadQuery(
+    `schedule-program-names:${access.userId}:${cruise.cruiseId}:${cruise.revision}:${canReadPrograms}`,
+    useCallback(async signal => {
+      if (!canReadPrograms) return null
+      const root = `/cruise-plans/${encodeURIComponent(cruise.cruiseId)}`
+      const [activities, excursions] = await Promise.all([
+        apiRequest<ScopedActivity[]>(root + '/activities', { signal }),
+        apiRequest<ExcursionCommercial[]>(root + '/excursions', { signal }),
+      ])
+      return Object.fromEntries(
+        [...decodeActivities(activities, cruise.cruiseId), ...decodeCommercialExcursions(excursions)].map(entry => [entry.id, entry.name]),
+      )
+    }, [canReadPrograms, cruise.cruiseId]),
+  )
+  const entryTitles = programNames.data ?? {}
+  const mismatch = query.data && (
+    query.data.sourceVersionId !== (cruise.sourceVersionId ?? null)
+    || !query.data.departureDatetime
+    || Date.parse(query.data.departureDatetime) !== Date.parse(cruise.departureDatetime)
+    || !query.data.returnDatetime
+    || Date.parse(query.data.returnDatetime) !== Date.parse(cruise.returnDatetime)
+  )
+  const totalStops = query.data ? query.data.days.reduce((sum, day) => sum + day.stops.length, 0) : 0
+
+  return (
+    <Panel title={embedded ? undefined : 'Lịch theo ngày thực tế'}>
+      {query.data && !mismatch && (
+        <div className={scheduleStyles.scheduleSummaryBar}>
+          <p className={scheduleStyles.scheduleSummaryMeta}>
+            <strong>{query.data.days.length} ngày</strong> · {totalStops} lần ghé cảng
+          </p>
+          <div className={scheduleStyles.scheduleSummaryActions}>
+            {toolbarAction}
+            <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>
+              Tải lại lịch
+            </Button>
+          </div>
+        </div>
+      )}
+      <ReadState {...query} />
+      {mismatch ? (
+        <Notice title="Lịch chưa khớp nguồn" tone="error">
+          Phiên bản nguồn hoặc mốc thời gian trong lịch chưa khớp hồ sơ chuyến khởi hành. Tải lại để đối chiếu.
+        </Notice>
+      ) : query.data && (
+        <>
+          {programNames.error && (
+            <Notice title="Chưa tải được tên chương trình">
+              Giờ và lần ghé vẫn hiển thị theo lịch thực tế.
+              <Button tone="text" onClick={programNames.retry}>Thử tải lại tên</Button>
+            </Notice>
+          )}
+          <ScheduleContents
+            schedule={query.data}
+            cruiseId={cruise.cruiseId}
+            entryTitles={entryTitles}
+            allowActions={!readOnly}
+            hideSummaryFacts={embedded}
+          />
+        </>
+      )}
+      {(!query.data || mismatch) && (
+        <div className={scheduleStyles.scheduleFooterBar}>
+          {toolbarAction}
+          <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>
+            Tải lại lịch
+          </Button>
+        </div>
+      )}
+    </Panel>
+  )
 }
 
 export function DepartureInventory({ cruise }: { cruise: CruiseRecord }) {

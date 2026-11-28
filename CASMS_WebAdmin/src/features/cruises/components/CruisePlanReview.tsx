@@ -6,6 +6,7 @@ import {uniqueConditionCodes} from '../model/operations-issues'
 import {FrozenPlanPackages,PlanPackageSelection} from './PlanPackageSelection'
 import {allowedDepartureSections,type DepartureSection} from '../model/preparation'
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
+import type { CruiseDetailView } from '../model/cruise-view'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
@@ -26,7 +27,7 @@ import { bookingWindowsNeedAttention, packagePreparationBlockers } from '../mode
 import {coordinatorDossierSections,preparationApi,preparationStatusLabels} from '../api/preparation-api'
 const actionKeys={submit:'cruise.plan.SUBMIT_ACTION',withdraw:'cruise.plan.WITHDRAW_ACTION',approve:'cruise.plan.APPROVE_ACTION',reject:'cruise.plan.REJECT_ACTION','request-revision':'cruise.plan.REQUEST_REVISION_ACTION',ready:'cruise.ready.SET_READY_ACTION'} as const
 const safeError=(error:unknown)=>error instanceof ApiError&&error.code==='SELF_APPROVAL_FORBIDDEN'?'Bạn đã tham gia chuẩn bị hồ sơ hoặc điều khoản. Cần người xét duyệt khác.':businessErrorMessage(error instanceof ApiError?error.code:undefined,'')
-export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
+export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;cruiseDetail?:CruiseDetailView;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -223,41 +224,99 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
       <div><dt>Trạng thái</dt><dd><Badge label={approvalNeedsReview?'Cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/></dd></div>
     </dl>
    </section>}
-   {(mode!=='dossier'||data.submittedAt||data.reviewedAt)&&<div className={styles.reviewSummary}>
-    {mode!=='dossier'&&<><Badge label={approvalNeedsReview?'Phê duyệt trước đó cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/>
-    <p>{approvalNeedsReview?'Nội dung kế hoạch đã thay đổi hoặc còn thiếu. Cần yêu cầu Quản lý lịch trình bổ sung trước khi phê duyệt lại.':readyToSubmit?'Kế hoạch đã đủ thông tin. Đối chiếu hồ sơ chuẩn bị trước khi gửi.':mode==='review'&&data.planStatus==='SUBMITTED'?'Đối chiếu bản kế hoạch đã gửi bên dưới trước khi quyết định.':planReviewStates[data.planStatus].description}</p></>}
+   {mode!=='dossier'&&<div className={styles.reviewSummary}>
+    <Badge label={approvalNeedsReview?'Phê duyệt trước đó cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/>
+    <p>{approvalNeedsReview?'Nội dung kế hoạch đã thay đổi hoặc còn thiếu. Cần yêu cầu Quản lý lịch trình bổ sung trước khi phê duyệt lại.':readyToSubmit?'Kế hoạch đã đủ thông tin. Đối chiếu hồ sơ chuẩn bị trước khi gửi.':mode==='review'&&data.planStatus==='SUBMITTED'?'Đối chiếu bản kế hoạch đã gửi bên dưới trước khi quyết định.':planReviewStates[data.planStatus].description}</p>
     {mode!=='review'&&data.submittedAt&&<p className={styles.sectionMeta}>Đã gửi lúc {journeyTime(data.submittedAt,SHIP_TIME_ZONE)} · Giờ Việt Nam{data.submittedByName?' · Người gửi: '+((({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', hr_manager: 'Quản lý nhân sự', admin: 'Quản trị viên' } as Record<string, string>)[data.submittedByName.toLowerCase()]) ?? data.submittedByName):''}</p>}
     {data.reviewedAt&&<p className={styles.sectionMeta}>Phản hồi lúc {journeyTime(data.reviewedAt,SHIP_TIME_ZONE)} · Giờ Việt Nam</p>}
-    {mode!=='dossier'&&readyToSubmit&&<p className={styles.submitReady}>Đủ thông tin kế hoạch</p>}
-
+    {readyToSubmit&&<p className={styles.submitReady}>Đủ thông tin kế hoạch</p>}
    </div>}
    {!manager&&mode!=='review'&&<Badge label={data.readyStatus==='INVALIDATED'?'Cần xác nhận lại':domainStatus('cruise.ready',data.readyStatus)}/>}
    {makerReason&&mode==='review'&&data.planStatus==='SUBMITTED'&&<Notice title="Cần người xét duyệt khác">{makerReason}</Notice>}
    {evidenceMissing&&<Notice title="Bằng chứng thương mại chưa đầy đủ" tone="error">Tải lại bản hồ sơ để đối chiếu gói, phiên bản giá và thuế/phí trước khi phê duyệt.</Notice>}
    {data.reason&&<Notice title={data.planStatus==='APPROVED'?'Ghi nhận phê duyệt':'Phản hồi từ Quản lý vận hành'} tone={data.planStatus==='REJECTED'?'error':data.planStatus==='APPROVED'?'info':'warning'}>{data.reason}</Notice>}
-   {!(manager&&mode==='dossier')&&planConditions}
+   {mode==='dossier' ? <>
+    <div className={styles.dossierHeaderBar}>
+      <div className={styles.dossierStatusGroup}>
+        <div className={styles.dossierStatusTitle}>
+          <Badge label={approvalNeedsReview ? 'Kế hoạch cần đối chiếu lại' : planReviewStates[data.planStatus].title} tone={approvalNeedsReview ? 'warning' : planReviewStates[data.planStatus].tone} />
+          <span className={styles.dossierVersionTag}>
+            {data.submittedRevision != null ? `Bản đã gửi #${data.submittedRevision}` : `Bản nháp · Rev ${data.revision}`}
+          </span>
+        </div>
+        <p className={styles.dossierStatusDesc}>
+          {approvalNeedsReview
+            ? 'Nội dung kế hoạch đã thay đổi sau khi duyệt. Cần bổ sung và nộp lại để Quản lý vận hành xác nhận.'
+            : readyToSubmit
+              ? 'Đã đủ điều kiện tối thiểu. Kiểm tra lại gói du thuyền và khung thời gian trước khi nộp hồ sơ.'
+              : planReviewStates[data.planStatus].description}
+        </p>
+        {(data.submittedAt || data.reviewedAt) && (
+          <p className={styles.sectionMeta}>
+            {data.submittedAt ? `Đã gửi: ${journeyTime(data.submittedAt, SHIP_TIME_ZONE)} (UTC+7)` : ''}
+            {data.submittedAt && data.reviewedAt ? ' · ' : ''}
+            {data.reviewedAt ? `Phản hồi: ${journeyTime(data.reviewedAt, SHIP_TIME_ZONE)} (UTC+7)` : ''}
+          </p>
+        )}
+      </div>
+      <div className={styles.dossierHeaderActions}>
+        <Button tone="text" size="compact" autoWidth disabled={busy || query.loading} onClick={query.retry}>Tải lại</Button>
+        {availableActions.includes('withdraw') && (
+          <Button tone="secondary" size="compact" autoWidth disabled={busy || uncertain || query.loading || Boolean(query.error)} onClick={() => { setAction('withdraw'); setReason(''); setSuccess('') }}>
+            {actionLabel('withdraw')}
+          </Button>
+        )}
+        {availableActions.includes('submit') && (
+          <Button tone="primary" size="compact" autoWidth disabled={busy || uncertain || query.loading || Boolean(query.error) || data.planBlockers.length > 0} onClick={() => { setAction('submit'); setReason(''); setSuccess('') }}>
+            {submitLabel}
+          </Button>
+        )}
+      </div>
+    </div>
 
-   {mode==='dossier' ? <div className={styles.dossierColumns}>
-    <div>{preparationContent}</div>
-    <aside className={styles.dossierSupporting} aria-label="Gói và thời gian của hồ sơ">
-      {editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
-      {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
-      <section className={styles.dossierWindows}><h3>Nhận đặt chỗ và hướng dẫn</h3>
-        <PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={refreshPlan} editable={editablePlan}/>
+    {planConditions}
+
+    {cruiseDetail && (
+      <dl className={styles.dossierSummaryFacts}>
+        <div><dt>Chuyến</dt><dd>{cruiseDetail.cruise.cruiseCode} · {cruiseDetail.cruise.cruiseName}</dd></div>
+        <div><dt>Tàu khai thác</dt><dd>{cruiseDetail.ship?.shipName ?? 'Chưa phân công tàu'}</dd></div>
+        <div><dt>Lịch trình</dt><dd>{cruiseDetail.cruise.sourceTripCode ? `${cruiseDetail.cruise.sourceTripCode}${cruiseDetail.cruise.sourceVersionNumber != null ? ` · Phiên bản ${cruiseDetail.cruise.sourceVersionNumber}` : ''}` : 'Tùy chỉnh'}</dd></div>
+        <div><dt>Khách dự kiến</dt><dd>{cruiseDetail.cruise.expectedPassengerCount != null ? `${cruiseDetail.cruise.expectedPassengerCount} khách` : 'Chưa nhập'}</dd></div>
+      </dl>
+    )}
+
+    <div className={styles.dossierColumns}>
+      <div className={styles.dossierMainCol}>
+        {editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+        {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
+        {!data.unifiedPackageReview&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
+      </div>
+      <aside className={styles.dossierSupporting} aria-label="Khung thời gian nhận đặt chỗ và hướng dẫn">
+        <section className={styles.dossierWindowsCard}>
+          <h3>Nhận đặt chỗ và hướng dẫn</h3>
+          <PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={refreshPlan} editable={editablePlan}/>
+        </section>
+      </aside>
+    </div>
+
+    {data.submittedSnapshot != null && (
+      <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi">
+        <h3>Nội dung bản kế hoạch đã gửi</h3>
+        <PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} />
       </section>
-      {!data.unifiedPackageReview&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
-    </aside>
-   </div> : <>
+    )}
+    {data.planStatus === 'APPROVED' && preparationContent}
+   </> : <>
+   {planConditions}
    {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
    {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
-   </>}
-   {mode!=='dossier'&&data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
+   {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
    {data.submittedSnapshot!=null&&(mode==='review'
      ? <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>
      : <section className={styles.reviewEvidence} aria-label="Kế hoạch đã gửi"><h3>Kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={mode!=='submit'}/></section>)}
-   {mode!=='dossier'&&preparationContent}
+   {preparationContent}
    {reviewActions}
-   {mode==='dossier'&&<Button tone="text" size="compact" autoWidth disabled={busy||query.loading} onClick={query.retry}>Tải lại hồ sơ</Button>}
+   </>}
   </>}
   {success&&<Notice title={manager?'Kết quả gửi hồ sơ':'Đã ghi nhận quyết định'} tone="success">{success}</Notice>} {error&&!action&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}
   {uncertain&&!action&&<Notice title="Hệ thống chưa xác nhận được kết quả"><Button busy={busy} onClick={()=>void reconcile()}>Đối chiếu lại hồ sơ</Button></Notice>}
