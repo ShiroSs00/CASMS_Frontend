@@ -19,7 +19,7 @@ function ProfileEditor({ id, initial, onClose, onSave }: {
   const formId = useId()
   async function save() {
     if (lock.current) return
-    const validation = validateProfile(draft)
+    const validation = validateProfile(draft, { requireAll: true })
     setErrors(validation)
     if (Object.keys(validation).length) {
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
@@ -44,9 +44,9 @@ function ProfileEditor({ id, initial, onClose, onSave }: {
     <form id={formId} className={styles.profileEditor} ref={form} noValidate onSubmit={event => { event.preventDefault(); void save() }}>
       {error && <Notice title="Chưa lưu được hồ sơ" tone="error">{error}</Notice>}
       <FormErrorSummary errors={errors} />
-      <ProfileFields draft={draft} errors={errors} disabled={busy}
+      <ProfileFields required draft={draft} errors={errors} disabled={busy}
         onChange={(key, value) => { setDraft(current => ({ ...current, [key]: value })); setErrors(current => ({ ...current, [key]: undefined })) }}
-        onBlur={key => setErrors(current => ({ ...current, [key]: validateProfile(draft)[key] }))} />
+        onBlur={key => setErrors(current => ({ ...current, [key]: validateProfile(draft, { requireAll: true })[key] }))} />
     </form>
   </Modal>
 }

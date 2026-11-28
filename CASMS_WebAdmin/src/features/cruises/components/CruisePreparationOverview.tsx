@@ -2,7 +2,8 @@ import { domainStatus } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { Badge, Button, Loading, Notice, Panel } from '@/shared/ui'
 import type { PlanView } from '../api/mainflow-api'
-import { type CruiseDetailView } from '../model/cruise-view'
+import { cruiseStatusLabels, type CruiseDetailView } from '../model/cruise-view'
+import { saleStateLabel } from '../model/sale-state'
 import { planReviewStates } from '../model/plan-review'
 import styles from './DeparturePreparation.module.css'
 
@@ -11,38 +12,22 @@ export function CruisePreparationOverview({
   plan,
   loading,
   error,
-  onRetry,
+  onRetry, saleState, saleLoading = false, saleError,
 }: {
   detail: CruiseDetailView
   plan: PlanView | null | undefined
   loading: boolean
   error: unknown
   onRetry: () => void
+  saleState?: string | null
+  saleLoading?: boolean
+  saleError?: unknown
 }) {
   const { cruise } = detail
   const baseState = !loading && !error && plan ? plan.planStatus === 'APPROVED' &&
     ((plan.planBlockers?.length ?? 0) > 0 || plan.readyBlockers?.includes('PLAN_APPROVAL_REQUIRED'))
     ? { title: 'Kế hoạch cần đối chiếu lại', tone: 'warning' as const }
     : planReviewStates[plan.planStatus] : null
-  const state = (() => {
-    if (cruise.status === 'PUBLISHED' && cruise.stoppedAt) {
-      return { title: 'Đã tạm dừng mở bán', tone: 'error' as const }
-    }
-    if (cruise.status === 'PUBLISHED' && cruise.openedForSaleAt) {
-      return { title: 'Đang mở bán', tone: 'success' as const }
-    }
-    if (cruise.status === 'IN_PROGRESS') {
-      return { title: 'Đang vận hành', tone: 'info' as const }
-    }
-    if (cruise.status === 'COMPLETED') {
-      return { title: 'Hoàn thành', tone: 'success' as const }
-    }
-    if (cruise.status === 'CANCELLED') {
-      return { title: 'Đã hủy', tone: 'error' as const }
-    }
-    return baseState ? { title: baseState.title, tone: baseState.tone } : null
-  })()
-
   const durationSummary = [
     domainStatus('cruise.duration', cruise.cruiseType),
     detail.itinerary?.itineraryType ? domainStatus('route.type', detail.itinerary.itineraryType) : null,
@@ -54,7 +39,7 @@ export function CruisePreparationOverview({
     <Panel className={styles.managerOverview}>
       <div className={styles.managerOverviewHeading}>
         <h2>Thông tin chuyến khởi hành</h2>
-        {state && <Badge label={state.title} tone={state.tone} />}
+        <Badge label={cruiseStatusLabels[cruise.status]} />
       </div>
       {loading && <Loading label="Đang tải tiến độ hồ sơ…" />}
       {error != null && (
@@ -72,11 +57,11 @@ export function CruisePreparationOverview({
       <dl className={styles.managerJourney}>
         <div>
           <dt>Khởi hành · giờ Việt Nam</dt>
-          <dd><strong>{journeyTime(cruise.departureDatetime)}</strong><span>{detail.departurePort.portName}</span></dd>
+          <dd><strong>{journeyTime(cruise.departureDatetime)}</strong><span>{detail.departurePort?.portName || 'Chưa tải được cảng đi'}</span></dd>
         </div>
         <div>
           <dt>Kết thúc · giờ Việt Nam</dt>
-          <dd><strong>{journeyTime(cruise.returnDatetime)}</strong><span>{detail.returnPort.portName}</span></dd>
+          <dd><strong>{journeyTime(cruise.returnDatetime)}</strong><span>{detail.returnPort?.portName || 'Chưa tải được cảng về'}</span></dd>
         </div>
         <div>
           <dt>Tàu được phân công</dt>
@@ -84,6 +69,8 @@ export function CruisePreparationOverview({
         </div>
       </dl>
       <dl className={styles.managerReference}>
+        <div><dt>Hồ sơ kế hoạch</dt><dd>{baseState ? <Badge label={baseState.title} tone={baseState.tone}/> : loading ? 'Đang tải…' : 'Chưa đọc được hồ sơ'}</dd></div>
+        <div><dt>Nhận đặt chỗ</dt><dd>{saleLoading ? 'Đang tải…' : saleError ? 'Chưa đọc được trạng thái bán' : saleStateLabel(saleState)}</dd></div>
         <div><dt>Số hành khách dự kiến</dt><dd>{cruise.expectedPassengerCount == null ? 'Chưa nhập' : `${cruise.expectedPassengerCount} hành khách`}</dd></div>
         <div><dt>Thời lượng</dt><dd>{durationSummary || 'Chưa có thông tin'}</dd></div>
         {cruise.sourceTripCode && <div><dt>Lịch trình mẫu</dt><dd>{cruise.sourceTripCode}{cruise.sourceVersionNumber != null ? ` · Phiên bản ${cruise.sourceVersionNumber}` : ''}</dd></div>}

@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { CruiseStaffAssignments } from '../components/CruiseStaffAssignments'
@@ -200,59 +200,11 @@ function StaffingInbox({ review }: { review: boolean }) {
             }
           />
           <Panel title={hr || shipWorkspace ? undefined : ship && operations ? 'Yêu cầu chờ xử lý' : 'Phương án nhân sự chờ duyệt'}>
-            {!isSingleListShip && !canAssignShipManager && (
-              <div
-                className={styles.tourChipBar}
-                role="tablist"
-                aria-label="Phân loại công việc nhân sự"
-                onKeyDown={event => {
-                  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-                    event.preventDefault()
-                    const currentIndex = visibleTabs.indexOf(activeTab)
-                    const delta = event.key === 'ArrowRight' ? 1 : -1
-                    const nextIndex = (currentIndex + delta + visibleTabs.length) % visibleTabs.length
-                    switchTab(visibleTabs[nextIndex])
-                  }
-                }}
-              >
-                {canAssignShipManager && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'ship_manager'}
-                    tabIndex={activeTab === 'ship_manager' ? 0 : -1}
-                    className={styles.tourChip}
-                    onClick={() => switchTab('ship_manager')}
-                  >
-                    <span>Gắn Quản lý tàu</span>
-                    <span className={styles.tourChipCount}>{shipManagerItems.length}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'actionable'}
-                  tabIndex={activeTab === 'actionable' ? 0 : -1}
-                  className={styles.tourChip}
-                  onClick={() => switchTab('actionable')}
-                >
-                  <span>{hr ? 'Phân công nhân viên' : 'Chờ xác nhận'}</span>
-                  <span className={styles.tourChipCount}>{items.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'tracking'}
-                  tabIndex={activeTab === 'tracking' ? 0 : -1}
-                  className={styles.tourChip}
-                  onClick={() => switchTab('tracking')}
-                >
-                  <span>{hr ? 'Theo dõi tiến độ' : 'Đã xử lý'}</span>
-                  <span className={styles.tourChipCount}>{trackingItems.length}</span>
-                </button>
-              </div>
-            )}
-
+            {!isSingleListShip && !canAssignShipManager && <Tabs id="staffing-inbox" label="Công việc nhân sự" value={activeTab}
+              items={visibleTabs.map(key=>({key,label:key==='ship_manager'?'Phân công Quản lý tàu':key==='actionable'?(hr?'Phân công nhân viên':'Chờ xác nhận'):(hr?'Theo dõi tiến độ':'Đã xử lý')}))}
+              onChange={switchTab} />}
+            <section id={`staffing-inbox-panel-${activeTab}`} role={!isSingleListShip && !canAssignShipManager ? 'tabpanel' : undefined}
+              aria-labelledby={!isSingleListShip && !canAssignShipManager ? `staffing-inbox-tab-${activeTab}` : undefined} tabIndex={0}>
             {activeTab === 'ship_manager' ? (
               <div className={styles.section}>
                 {shipManagerSaved && (
@@ -493,6 +445,7 @@ function StaffingInbox({ review }: { review: boolean }) {
                 )}
               </>
             )}
+            </section>
           </Panel>
         </div>
       </div>

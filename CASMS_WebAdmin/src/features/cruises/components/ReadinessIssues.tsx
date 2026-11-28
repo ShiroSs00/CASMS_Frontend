@@ -1,7 +1,7 @@
 import {uniqueOperationsIssues} from '../model/operations-issues'
 import {useSessionAccess} from '@/shared/auth'
 import {canRoleOpenAdminPath} from '@/shared/ui/admin-v3'
-import {ButtonLink,Notice} from '@/shared/ui'
+import {Badge,ButtonLink,DataTable} from '@/shared/ui'
 import type {ReadinessIssueDto} from '../api/dto'
 import {readinessTarget} from '../model/readiness-target'
 import {validCruiseContextId} from '@/shared/lib/cruise-context'
@@ -12,7 +12,7 @@ export function ReadinessIssues({items,cruiseId,shipId}:{items:ReadinessIssueDto
   const access=useSessionAccess()
   if(!items?.length)return null
   const ordered=uniqueOperationsIssues(items,'readiness').sort((a,b)=>(a.severity==='BLOCKER'?0:a.severity==='WARNING'?1:2)-(b.severity==='BLOCKER'?0:b.severity==='WARNING'?1:2))
-  return <ul aria-label={businessCopy('cruise.readiness.details')}>{ordered.map((item,index)=>{
+  return <DataTable label={businessCopy('cruise.readiness.details')} headers={['Điều kiện cần xử lý','Mức độ / Phạm vi','Bộ phận phụ trách','Xử lý']}>{ordered.map((item,index)=>{
     const saleTerms = ['SALE_TAX_APPROVAL_REQUIRED','SALE_PORT_FEE_APPROVAL_REQUIRED'].includes(item.code ?? '')
     const target=saleTerms && item.targetId === cruiseId
       ? `/admin/cruises/${encodeURIComponent(cruiseId)}?section=overview&step=review&focus=sale-terms`
@@ -26,12 +26,12 @@ export function ReadinessIssues({items,cruiseId,shipId}:{items:ReadinessIssueDto
       : businessCopy(!validCruiseContextId(item.targetId)||!target?'cruise.readiness.targetUnavailable':'cruise.readiness.permissionUnavailable')
     const message=saleTerms ? item.code==='SALE_TAX_APPROVAL_REQUIRED' ? 'Thuế trong hồ sơ chưa được phê duyệt' : 'Phí cảng trong hồ sơ chưa được phê duyệt' : readinessMessage(item.code,item.message)
     const action=readinessAction(item.code)
-    return <li key={item.code+':'+item.targetId+':'+index}><Notice title={message} tone={item.severity==='BLOCKER'?'error':'warning'}>
-      <p>{domainStatus('cruise.readiness',item.severity??'UNKNOWN')} · {businessCopy('cruise.readiness.scope')}: {domainStatus('cruise.readiness.scope',item.scope??'UNKNOWN')}</p>
-      <p>{businessCopy('cruise.readiness.owner')}: {ownerName}</p>
-      {action&&<p>{action}</p>}
+    return <tr key={item.code+':'+item.targetId+':'+index}>
+      <th scope="row">{message}{action&&<small>{action}</small>}
       <details><summary>{businessCopy('cruise.readiness.technical')}</summary><code>{item.code}</code>{item.allowedAction&&<p>{item.allowedAction}</p>}{item.evidence&&<pre>{item.evidence}</pre>}</details>
-      {allowed&&target?<ButtonLink tone="secondary" to={target+(target.includes('?')?'&':'?')+new URLSearchParams({cruiseId,targetType:item.targetType??'',targetId:item.targetId??'',returnTo:'/admin/cruises/'+cruiseId+'?section=checks'})}>{saleTerms?'Xem hồ sơ và thuế/phí':businessCopy('cruise.readiness.resolve')}</ButtonLink>:<p>{unavailable}</p>}
-    </Notice></li>
-  })}</ul>
+      </th><td><Badge label={domainStatus('cruise.readiness',item.severity??'UNKNOWN')} tone={item.severity==='BLOCKER'?'error':'warning'}/><small>{domainStatus('cruise.readiness.scope',item.scope??'UNKNOWN')}</small></td>
+      <td>{ownerName}</td>
+      <td>{allowed&&target?<ButtonLink size="compact" autoWidth tone="secondary" to={target+(target.includes('?')?'&':'?')+new URLSearchParams({cruiseId,targetType:item.targetType??'',targetId:item.targetId??'',returnTo:'/admin/cruises/'+cruiseId+'?section=checks'})}>{saleTerms?'Xem hồ sơ và thuế/phí':businessCopy('cruise.readiness.resolve')}</ButtonLink>:<p>{unavailable}</p>}</td>
+    </tr>
+  })}</DataTable>
 }

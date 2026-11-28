@@ -146,7 +146,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
             <div className={styles.provisionTypeSummary}><dl><dt>Loại tàu đã chọn</dt><dd>{selected?.name}</dd></dl><p>Mã tàu cấp tự động khi tạo.</p></div>
           </div>
           <section className={styles.provisionProfileDetails} aria-labelledby="provision-profile-heading">
-            <h3 id="provision-profile-heading">Hồ sơ vận hành <span>(có thể bổ sung sau)</span></h3>
+            <h3 id="provision-profile-heading">Hồ sơ vận hành </h3>
             <div className={styles.provisionProfileGroups}><ProfileFields grouped draft={profile} errors={errors}
               onChange={(key, value) => { setProfile(current => ({ ...current, [key]: value })); setErrors(current => ({ ...current, [key]: undefined })) }}
               onBlur={key => setErrors(current => ({ ...current, [key]: validateProfile(profile)[key] }))} /></div>

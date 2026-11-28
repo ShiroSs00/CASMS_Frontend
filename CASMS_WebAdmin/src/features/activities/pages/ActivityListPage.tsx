@@ -1,14 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
-import { Badge, Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { activityApi } from '../api/activity-api'
 import { ActivityFrame, ActivityState } from '../components/ActivityUI'
 import { activityTime, activityStatusLabels } from '../model/activity'
 import styles from '../components/Activities.module.css'
-import { ActivityDetailPage } from './ActivityDetailPage'
 import { AssignedActivityWorkspace } from '../components/AssignedActivityWorkspace'
 
 export function ActivityListPage() {
@@ -24,24 +23,15 @@ function ManagedActivityList() {
   const [status, setStatus] = useState('')
   const [cruiseFilter, setCruiseFilter] = useState('')
   const catalog = useReadQuery(`activity-catalog:${access.userId}`, activityApi.catalog)
-  const [selected, setSelected] = useState<{ id: string; name: string } | null>(null)
-  const [view, setView] = useState<'catalog' | 'schedule'>('catalog')
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'schedule' ? 'schedule' : 'catalog'
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerSearch, setPickerSearch] = useState('')
-  const results = useRef<HTMLElement>(null)
-  const focusResults = useRef(false)
-
-  useLayoutEffect(() => {
-    if (!focusResults.current) return
-    focusResults.current = false
-    results.current?.focus()
-  }, [view])
-
-  function changeView(next: typeof view) {
-    if (next === view) return
-    focusResults.current = true
+  function changeView(next: 'catalog' | 'schedule') {
+    const query = new URLSearchParams(params)
+    query.set('view', next)
     setSearch('')
-    setView(next)
+    setParams(query, { preventScrollReset: true })
   }
 
   const cruiseMap = useMemo(() => {
@@ -92,7 +82,7 @@ function ManagedActivityList() {
             {canCreate && (
               view === 'catalog' ? (
                 <ButtonLink to="/admin/activities/new">
-                  + Tạo hoạt động mẫu
+                  Tạo hoạt động mẫu
                 </ButtonLink>
               ) : (
                 <Button
@@ -102,7 +92,7 @@ function ManagedActivityList() {
                     setPickerOpen(true)
                   }}
                 >
-                  + Xếp lịch hoạt động cho chuyến
+                  Xếp lịch cho chuyến
                 </Button>
               )
             )}
@@ -110,31 +100,12 @@ function ManagedActivityList() {
         }
       />
 
-      <div className={styles.actions} role="tablist" aria-label="Chế độ xem hoạt động">
-        <Button
-          role="tab"
-          tone={view === 'catalog' ? 'primary' : 'secondary'}
-          aria-selected={view === 'catalog'}
-          tabIndex={view === 'catalog' ? 0 : -1}
-          onClick={() => changeView('catalog')}
-        >
-          Kho hoạt động mẫu ({catalog.data?.length ?? 0})
-        </Button>
-        <Button
-          role="tab"
-          tone={view === 'schedule' ? 'primary' : 'secondary'}
-          aria-selected={view === 'schedule'}
-          tabIndex={view === 'schedule' ? 0 : -1}
-          onClick={() => changeView('schedule')}
-        >
-          Lịch hoạt động theo chuyến ({query.data?.length ?? 0})
-        </Button>
-      </div>
-
-      <section
-        ref={results}
-        tabIndex={-1}
-        aria-label={view === 'catalog' ? 'Kho hoạt động mẫu' : 'Lịch hoạt động theo chuyến'}
+      <Tabs id="activities" label="Chế độ xem hoạt động" value={view} onChange={changeView}
+        items={[
+          { key: 'catalog', label: 'Danh mục hoạt động' },
+          { key: 'schedule', label: 'Hoạt động theo chuyến' },
+        ]} />
+      <section id={`activities-panel-${view}`} role="tabpanel" aria-labelledby={`activities-tab-${view}`} tabIndex={0}
         className={styles.listResults}
       >
         {view === 'catalog' ? (
@@ -183,14 +154,7 @@ function ManagedActivityList() {
                       <td>{item.capacity ?? 'Chưa cấu hình'}</td>
                       <td>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currencyCode ?? ''}`}</td>
                       <td>
-                        <Button
-                          tone="secondary"
-                          size="compact"
-                          autoWidth
-                          onClick={() => setSelected({ id: item.id, name: item.name })}
-                        >
-                          Xem chi tiết
-                        </Button>
+                        <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>
                       </td>
                     </tr>
                   ))}
@@ -270,7 +234,7 @@ function ManagedActivityList() {
                         setPickerOpen(true)
                       }}
                     >
-                      + Xếp lịch hoạt động cho chuyến
+                      Xếp lịch cho chuyến
                     </Button>
                   )}
                 </Empty>
@@ -320,14 +284,7 @@ function ManagedActivityList() {
                         </td>
                         <td>
                           <div className={styles.rowActions}>
-                            <Button
-                              tone="secondary"
-                              size="compact"
-                              autoWidth
-                              onClick={() => setSelected({ id: item.id, name: item.name })}
-                            >
-                              Xem chi tiết
-                            </Button>
+                            <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>
                             {item.cruiseId && (
                               <ButtonLink
                                 tone="secondary"
@@ -348,20 +305,6 @@ function ManagedActivityList() {
           </>
         )}
       </section>
-
-      {selected && (
-        <Modal
-          title={selected.name}
-          large
-          protectChanges={false}
-          onClose={() => setSelected(null)}
-          footer={<Button tone="secondary" onClick={() => setSelected(null)}>Đóng</Button>}
-        >
-          <div>
-            <ActivityDetailPage recordId={selected.id} embedded onDeleted={() => { setSelected(null); catalog.retry(); query.retry() }} />
-          </div>
-        </Modal>
-      )}
 
       {pickerOpen && (
         <Modal

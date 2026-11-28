@@ -79,7 +79,7 @@ function ShipManagementContent({ id }: { id: string }) {
           {!archived && access.canDo('SHIP_UPDATE')&&<Button autoWidth disabled={query.loading} onClick={()=>{setSaved('');setDialog({type:'edit',target:{kind:'ships',item:ship}})}}>{ship.shipTypeId ? 'Sửa tên tàu' : 'Chỉnh sửa thông tin'}</Button>}
         </div>
       </div>
-      <div className={styles.detailIdentity}><div><span>{ship.code}</span><h1>{ship.name}</h1></div>{archived ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status}/>}</div>
+      <div className={styles.detailIdentity}><div><h1>{ship.name}</h1><span>{ship.code}</span></div>{archived ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status}/>}</div>
     </header>
     {query.error && <Notice title="Chưa cập nhật được dữ liệu tàu" tone="error">{query.error}</Notice>}
     {saved && <Notice title="Đã lưu thay đổi" tone="success">{saved}</Notice>}

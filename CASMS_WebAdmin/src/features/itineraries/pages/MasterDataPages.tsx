@@ -4,7 +4,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 
-import { Badge, Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, RecordFacts } from '@/shared/ui'
+import { Badge, Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Panel, RecordFacts } from '@/shared/ui'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 
@@ -95,7 +95,7 @@ function MasterList({ kind }: { kind: Kind }) {
   return <ItineraryFrame>
     <PageHeader breadcrumb="DANH MỤC VẬN HÀNH" title={copy.management} actions={access.roles.includes('OPERATIONS_MANAGER') && access.canDo(`${kind.toUpperCase()}_CREATE`) ? <ButtonLink to={`/admin/${copy.route}/new`}>Thêm {copy.singular}</ButtonLink> : undefined} />
     <CollectionSummary count={loading || error ? null : data?.total ?? null} visible={data?.items.length} filtered={activeOnly} label={`${copy.plural} trong kết quả`} scope="Tổng kết quả từ hệ thống" />
-    <Panel title={`Danh sách ${copy.singular}`}><div className={styles.formGrid}>
+    <Panel><ListFilters label={`Bộ lọc ${copy.singular}`} actions={activeOnly?<Button tone="secondary" onClick={()=>{setSearch('');setCountryCode('');setStatus('');setPage(1);setLoading(true)}}>Xóa bộ lọc</Button>:null}>
         <Field htmlFor="directory-search" label={kind === 'port' ? 'Tìm theo tên hoặc mã cảng' : 'Tìm điểm đến'}><input id="directory-search" type="search" value={search} onChange={e => { setSearch(e.target.value); setPage(1); setLoading(true) }} /></Field>
         <Field htmlFor="directory-country" label="Quốc gia">
           <select id="directory-country" value={countryCode} onChange={e => { setCountryCode(e.target.value); setPage(1); setLoading(true) }}>
@@ -106,12 +106,12 @@ function MasterList({ kind }: { kind: Kind }) {
           </select>
         </Field>
         <Field htmlFor="directory-status" label="Trạng thái"><select id="directory-status" value={status} onChange={e => { setStatus(e.target.value); setPage(1); setLoading(true) }}><option value="">Tất cả</option><option value="ACTIVE">Đang hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select></Field>
-      </div>
+      </ListFilters>
       {loading && <Loading label={`Đang tải ${copy.singular}…`} />}
       {error && <Notice title="Không tải được dữ liệu" tone="error"><p>{error}</p><Button onClick={load}>Thử lại</Button></Notice>}
-      {!loading && !error && data && !data.items.length && <Empty title={`Chưa có ${copy.singular}`} />}
-      {!loading && !error && data?.items.length && kind === 'port' ? <DataTable label="Danh sách cảng" headers={['Mã cảng', 'Tên cảng', 'Quốc gia', 'Múi giờ cảng', 'Trạng thái', 'Thao tác']}>{(data.items as Port[]).map((item) => <tr key={item.portId}><td><strong>{item.portCode}</strong></td><td>{item.portName}{item.coordinateSource?.locationName && <small className={styles.muted}> · {item.coordinateSource.locationName}</small>}</td><td>{formatCountry(item.countryCode)}</td><td>{formatTimeZone(item.timeZoneId)}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td style={{ whiteSpace: 'nowrap' }}><Link className={styles.link} style={{ whiteSpace: 'nowrap' }} to={`/admin/ports/${item.portId}`}>Mở →</Link></td></tr>)}</DataTable> : null}
-      {!loading && !error && data?.items.length && kind === 'destination' ? <DataTable label="Danh sách điểm đến" headers={['Tên điểm đến', 'Quốc gia', 'Mô tả', 'Trạng thái', 'Thao tác']}>{(data.items as Destination[]).map((item) => <tr key={item.destinationId}><td><strong>{item.destinationName}</strong></td><td>{formatCountry(item.countryCode)}</td><td>{item.description || '—'}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td><Link className={styles.link} to={`/admin/destinations/${item.destinationId}`}>Mở →</Link></td></tr>)}</DataTable> : null}
+      {!loading && !error && data && !data.items.length && <Empty title={activeOnly?`Không có ${copy.singular} phù hợp bộ lọc`:`Chưa có ${copy.singular}`} />}
+      {!loading && !error && data?.items.length && kind === 'port' ? <DataTable label="Danh sách cảng" headers={['Mã cảng', 'Tên cảng', 'Quốc gia', 'Múi giờ cảng', 'Trạng thái', 'Thao tác']}>{(data.items as Port[]).map((item) => <tr key={item.portId}><td><strong>{item.portCode}</strong></td><td>{item.portName}{item.coordinateSource?.locationName && <small className={styles.muted}> · {item.coordinateSource.locationName}</small>}</td><td>{formatCountry(item.countryCode)}</td><td>{formatTimeZone(item.timeZoneId)}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td style={{ whiteSpace: 'nowrap' }}><Link className={styles.link} style={{ whiteSpace: 'nowrap' }} to={`/admin/ports/${item.portId}`}>Chi tiết</Link></td></tr>)}</DataTable> : null}
+      {!loading && !error && data?.items.length && kind === 'destination' ? <DataTable label="Danh sách điểm đến" headers={['Tên điểm đến', 'Quốc gia', 'Mô tả', 'Trạng thái', 'Thao tác']}>{(data.items as Destination[]).map((item) => <tr key={item.destinationId}><td><strong>{item.destinationName}</strong></td><td>{formatCountry(item.countryCode)}</td><td>{item.description || '—'}</td><td><Badge label={directoryStatusLabels[item.status]} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td><Link className={styles.link} to={`/admin/destinations/${item.destinationId}`}>Chi tiết</Link></td></tr>)}</DataTable> : null}
       {data && data.pageCount > 1 && <div className={styles.pager}><span>{data.total} bản ghi</span><div><Button tone="secondary" disabled={loading || Boolean(error) || page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1) }}>Trước</Button> <Button tone="secondary" disabled={loading || Boolean(error) || page >= data.pageCount} onClick={() => { setLoading(true); setPage((value) => value + 1) }}>Sau</Button></div></div>}
     </Panel>
   </ItineraryFrame>

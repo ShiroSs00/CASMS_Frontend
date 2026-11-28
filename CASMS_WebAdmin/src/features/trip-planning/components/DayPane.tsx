@@ -151,8 +151,7 @@ export function DayPane({
   return (
     <section className={`${styles.dayPane} ${styles.dayWorkspace}`} aria-labelledby={heading}>
       <header className={styles.dayHeader}>
-        <p>Ngày {day.dayNumber}</p>
-        <h2 id={heading}>{day.title?.trim() && day.title.trim() !== `Ngày ${day.dayNumber}` ? day.title :
+        <h2 id={heading}>Ngày {day.dayNumber} · {day.title?.trim() && day.title.trim() !== `Ngày ${day.dayNumber}` ? day.title :
           isFirstDay && isLastDay ? 'Khởi hành và kết thúc' :
           isFirstDay ? legacyDeparture?.portName || day.departurePortName || 'Khởi hành' :
           isLastDay ? disembarkationStop?.portName || 'Cảng cuối' : daySummary?.place || `Lịch ngày ${day.dayNumber}`}</h2>

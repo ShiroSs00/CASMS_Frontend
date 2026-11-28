@@ -144,14 +144,13 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   // Appending also invalidates a point explicitly marked as the final disembarkation.
   const invalidFinal=!removeDay&&content.stops.some(s=>s.isDisembarkation)
   const canSubmit=editable&&canFinalize&&can('TRIP_PLAN_VALIDATE')
-  const [validationExpanded,setValidationExpanded]=useState(false)
   const showValidationResult=Boolean(fault?.violations.length||report)
   const maxDays=limits?.[1]??0
   const atMaxDays=Boolean(limits&&content.days.length>=maxDays)
   const canAddDay=structureAllowed&&!atMaxDays
   const canRemoveDay=Boolean(day&&structureAllowed&&content.days.length>(limits?.[0]??0)&&(gateway.supportsMiddleDayRemoval||day.dayNumber===content.days.length))
-  function showValidation(){setValidationExpanded(true);requestAnimationFrame(()=>{const section=document.getElementById('planning-validation');section?.scrollIntoView({block:'center'});section?.focus()})}
-  function invalidateCheck(){setReport(null);setValidationExpanded(false)}
+  function showValidation(){requestAnimationFrame(()=>{const section=document.getElementById('planning-validation');section?.scrollIntoView({block:'center'});section?.focus()})}
+  function invalidateCheck(){setReport(null)}
   function accept(saved:Version){invalidateCheck();setVersion(saved);setContent(normalizedContent(saved));setReport(null);setTrip(old=>({...old,status:saved.status==='PUBLISHED'&&old.status==='DRAFT'?'READY':old.status,versions:old.versions?.map(v=>v.versionId===saved.versionId?saved:v)}))}
   function edit(next:Content){if(!editable||lock.current)return;invalidateCheck();setContent({...next,stops:projectRoute(next).stops,days:normalizeBoundaryDays(next.days)});setShowMissingFields(false);setFault(null);setLocated(null);setMessage('')}
   async function run(label:string,work:()=>Promise<void>,mutation:boolean|(()=>boolean)=true,onFault?:(fault:PlanningFault)=>void){
@@ -199,7 +198,6 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         || target.dayNumber != null && content.days.some(day => day.dayNumber === target.dayNumber)
     })
     if (first) {
-      setValidationExpanded(false)
       locate(first)
     } else showValidation()
   }
@@ -381,12 +379,12 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     {version.status==='PUBLISHED'?<DepartureSourceSummary trip={trip} version={version}/>:<footer className={styles.footer} aria-label="Thao tác lịch trình" aria-busy={Boolean(busy)}>
       <div className={styles.saveState} role="status"><span>{busy||message||(version.status==='DRAFT'?'Lịch trình đang soạn':versionLabels[version.status])}</span></div>
       <div className={styles.actions}>
-        {showValidationResult&&<Button tone="text" size="compact" aria-expanded={validationExpanded} aria-controls={validationExpanded?'planning-validation':undefined} onClick={()=>validationExpanded?setValidationExpanded(false):showValidation()}>{validationExpanded?'Ẩn chi tiết':'Xem thông tin cần bổ sung'}</Button>}
+        {showValidationResult&&<Button tone="text" size="compact" aria-controls="planning-validation" onClick={showValidation}>Đến kết quả kiểm tra</Button>}
         {editable&&<Button tone="secondary" busy={Boolean(busy)} disabled={!dirty||Boolean(busy)||uncertain} onClick={()=>void saveDraft()}>Lưu nháp</Button>}
         {canSubmit&&<Button busy={Boolean(busy)} onClick={()=>void transition()}>{businessCopy('trip.template.FINALIZE_ACTION')}</Button>}
       </div>
     </footer>}
-    {showValidationResult&&validationExpanded&&<div id="planning-validation" className={styles.validation} tabIndex={-1}>
+    {showValidationResult&&<div id="planning-validation" className={styles.validation} tabIndex={-1}>
       <ValidationPanel report={fault?.violations.length?null:report} serverErrors={Boolean(fault?.violations.length)} violations={violationRows} onLocate={locate}/>
     </div>}
     {stopDrawer&&day&&<StopDrawer tripId={trip.tripId} tripRevision={trip.revision} tripInfo={trip.info} key={stopDrawer.stop?.clientKey??'new-stop'} content={content} dayNumber={day.dayNumber} readOnly={!editable||Boolean(busy)} stop={stopDrawer.stop} allAboardOnly={stopDrawer.allAboardOnly} violation={stopDrawer.violation} onClose={()=>setStopDrawer(null)} onApply={stop=>{edit({...content,stops:content.stops.some(s=>s.clientKey===stop.clientKey)?content.stops.map(s=>s.clientKey===stop.clientKey?stop:s):[...content.stops,stop]});setStopDrawer(null)}}/>}

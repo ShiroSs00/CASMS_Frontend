@@ -516,3 +516,17 @@
 .coordinatorEvidence .prepCardMeta { margin: var(--space-2) 0 0; line-height: var(--leading-body); }
 @media(max-width:700px) { .taskGrid { grid-template-columns: minmax(0,1fr); gap: var(--space-4); } }
 @media(max-width:700px){.coordinatorEvidence .prepCard{grid-template-columns:minmax(0,1fr);gap:var(--space-3)}}
+/* Preparation work stays flat; its sections can progress independently. */
+.planWorkspace .overviewBudget,.planWorkspace .overviewPlan,.planWorkspace .overviewCoordination { padding:var(--space-4) 0; border:0; border-block-end:1px solid var(--border-default); border-radius:0; background:transparent; }
+.planWorkspace .overviewBudget.budgetPriority { border-color:var(--border-default); background:transparent; }
+.planWorkspace .overviewBudget { grid-template-columns:minmax(0,1fr); gap:var(--space-3); }
+.progressSidebar { border:0; border-inline-start:1px solid var(--border-default); border-radius:0; padding:0 0 0 var(--space-5); background:transparent; }
+.progressSidebar li { padding-block:var(--space-3); }
+.overviewCoordination .departmentGrid { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-4); }
+.reviewEvidence { min-width:0; }
+.reviewEvidence > h3 { margin:var(--space-4) 0 var(--space-3); font-size:var(--text-lg); }
+.conditionList { list-style:none; margin:0; padding:0; }
+.conditionList > li { padding:var(--space-3) 0; border-block-end:1px solid var(--border-default); }
+.conditionStepNumber { display:none; }
+.dossierWindows { border:0; border-radius:0; padding:0; }
+@media(max-width:1100px) { .progressSidebar { border-inline-start:0; border-block-start:1px solid var(--border-default); padding:var(--space-4) 0 0; } }

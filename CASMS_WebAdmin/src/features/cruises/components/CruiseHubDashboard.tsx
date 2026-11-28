@@ -5,7 +5,7 @@ import { Badge, Button, Notice, Panel, RecordFacts } from '@/shared/ui'
 import { departureApi } from '../api/departure-api'
 import type { PlanView } from '../api/mainflow-api'
 import type { CruiseDetailView } from '../model/cruise-view'
-import { cruiseStatusLabels } from '../model/cruise-view'
+import { saleStateLabel } from '../model/sale-state'
 import { planEvidence } from '../model/plan-evidence'
 import { planReviewStates } from '../model/plan-review'
 import { type DepartureSection } from '../model/preparation'
@@ -37,9 +37,7 @@ export function CruiseHubDashboard({
   )
   const plan = salePlan.loading || salePlan.error ? null : salePlan.data
   const publicState = sellability.loading || sellability.error ? null : sellability.data?.publicSaleState
-  const saleState = publicState === 'OPEN_FOR_SALE' ? 'Đang mở bán'
-    : publicState === 'STOPPED' || cruise.stoppedAt ? 'Đã dừng bán'
-    : publicState === 'SOLD_OUT' ? 'Hết chỗ' : publicState ? 'Chưa mở bán' : 'Chưa xác định'
+  const saleState = saleStateLabel(publicState)
   const gate = departure.loading || departure.error ? null : departure.data
   const packageCount = planEvidence(plan?.submittedSnapshot).packages.length
   const issues = detail.issues.filter(issue => issue.status === 'OPEN' || issue.status === 'IN_PROGRESS')
@@ -49,7 +47,6 @@ export function CruiseHubDashboard({
   return <section className={styles.dashboard} aria-label="Tổng quan vận hành">
     <Panel title="Tình trạng chuyến">
       <RecordFacts entries={[
-        ['Chuyến khởi hành', cruiseStatusLabels[cruise.status]],
         ['Trạng thái bán công khai', saleState],
       ]}/>
       {cruise.stoppedAt && cruise.stopReason && <Notice title="Lý do dừng bán">{cruise.stopReason}</Notice>}
@@ -57,9 +54,9 @@ export function CruiseHubDashboard({
     </Panel>
     <div className={styles.workGrid}>
       {sections.includes('checks') && <Panel title="Sẵn sàng mở bán">
-        <p>{salePlan.loading ? 'Đang đối chiếu' : plan?.readyStatus === 'READY' ? 'Đạt' : plan ? 'Chưa đạt' : 'Chưa xác định'}</p>
+        <p>{salePlan.loading ? 'Đang đối chiếu' : plan?.readyStatus === 'READY' && !plan.readyNeedsRefresh ? 'Đã xác nhận' : plan?.readyNeedsRefresh ? 'Cần cập nhật xác nhận' : plan ? 'Chưa đạt' : 'Chưa xác định'}</p>
         {Boolean(plan?.readyBlockers.length) && <ul>{[...new Set(plan?.readyBlockers)].map(code => <li key={code}>{readinessMessage(code)}</li>)}</ul>}
-        <Button tone="secondary" autoWidth onClick={onSale}>Xem điều kiện mở bán</Button>
+        <Button tone={plan?.readyStatus === 'READY' && !plan.readyNeedsRefresh ? 'primary' : 'secondary'} autoWidth onClick={onSale}>Xem điều kiện mở bán</Button>
       </Panel>}
       {canRead && <Panel title="Sẵn sàng khởi hành">
         <p>{departure.loading ? 'Đang đối chiếu' : gate?.ready === true ? 'Đạt' : gate?.status === 'NOT_READY' ? 'Chưa đạt' : 'Chưa xác định'}</p>
@@ -87,7 +84,7 @@ export function CruiseHubDashboard({
       </Panel>
       <Panel title="Chuẩn bị và vận hành khởi hành">
         {sections.includes('operation') && <p>{detail.supplementaryLoading ? 'Đang tải sự cố…' : detail.supplementaryErrors?.issues ? 'Chưa đọc được sự cố' : `${issues.length} sự cố đang xử lý`}</p>}
-        <p className={styles.muted}>Sử dụng mục "Tra cứu thông tin chuyến" phía trên để mở Lịch thực tế, Nhân sự, Hồ sơ chuẩn bị, Hướng dẫn và Tồn cabin.</p>
+
         <div className={styles.actions}>
           {link('operation', 'Vận hành và sự cố')}
         </div>

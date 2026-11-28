@@ -1,4 +1,4 @@
-import {RecordFacts} from '@/shared/ui'
+import {DataTable,RecordFacts} from '@/shared/ui'
 import type {ReactNode} from 'react'
 import styles from './PlanSnapshot.module.css'
 import {domainStatus} from '@/shared/i18n/business-copy'
@@ -30,27 +30,30 @@ export function PlanSnapshot({snapshot,includePricing=true}:{snapshot:unknown;in
    ['Phạm vi',domainStatus('source.scope',String(c.planned_scope))],['Cấu trúc lịch',domainStatus('cruise.itinerary',String(c.itinerary_mode))],
   ]}/>
   </section>
-  <SnapshotGroup title="Lần ghé cảng" count={rows(s.stops).length} unit="lần ghé" initiallyOpen>
-  {rows(s.stops).length?[...rows(s.stops)].sort((a,b)=>(numeric(a.stop_order)??999)-(numeric(b.stop_order)??999)).map((stop,index)=>{const port=portFor(stop.port_id);return <RecordFacts key={String(stop.cruise_stop_id??index)} entries={[
-   ['Thứ tự ghé',value(stop.stop_order)],['Cảng',value(port?.port_name)],
-   ['Dự kiến đến',clock(stop.planned_arrival,port?.time_zone_id??null)],['Dự kiến rời',clock(stop.planned_departure,port?.time_zone_id??null)],
-   ['Hạn hành khách trở lại tàu',clock(stop.all_aboard_time,port?.time_zone_id??null)],
-  ]}/> }):<p>Chưa có lần ghé cảng trong kế hoạch đã gửi.</p>}
+  <SnapshotGroup title="Lần ghé cảng" count={rows(s.stops).length} unit="lần ghé">
+  {rows(s.stops).length?<DataTable label="Lần ghé cảng trong bản đã gửi" headers={['Thứ tự','Cảng','Dự kiến đến','Dự kiến rời','Hạn trở lại tàu']}>
+    {[...rows(s.stops)].sort((a,b)=>(numeric(a.stop_order)??999)-(numeric(b.stop_order)??999)).map((stop,index)=>{const port=portFor(stop.port_id);return <tr key={String(stop.cruise_stop_id??index)}>
+      <td>{value(stop.stop_order)}</td><th scope="row">{value(port?.port_name)}</th>
+      <td>{clock(stop.planned_arrival,port?.time_zone_id??null)}</td><td>{clock(stop.planned_departure,port?.time_zone_id??null)}</td><td>{clock(stop.all_aboard_time,port?.time_zone_id??null)}</td>
+    </tr>})}
+  </DataTable>:<p>Không có lần ghé cảng trong bản đã gửi.</p>}
   </SnapshotGroup>
   <SnapshotGroup title="Hoạt động trên tàu" count={rows(s.activities).length} unit="hoạt động">
-  {rows(s.activities).length?rows(s.activities).map((a,index)=><RecordFacts key={String(a.onboard_activity_id??index)} entries={[
-   ['Hoạt động',value(a.activity_name)],['Bắt đầu',clock(a.start_time)],['Kết thúc',clock(a.end_time)],['Sức chứa',value(a.capacity)],['Giá',money(a.price,a.currency_code)],
-  ]}/>):<p>Chưa có hoạt động trên tàu trong kế hoạch đã gửi.</p>}
+  {rows(s.activities).length?<DataTable label="Hoạt động trong bản đã gửi" headers={['Hoạt động','Bắt đầu','Kết thúc','Sức chứa','Giá']}>
+    {rows(s.activities).map((a,index)=><tr key={String(a.onboard_activity_id??index)}><th scope="row">{value(a.activity_name)}</th><td>{clock(a.start_time)}</td><td>{clock(a.end_time)}</td><td>{value(a.capacity)}</td><td>{money(a.price,a.currency_code)}</td></tr>)}
+  </DataTable>:<p>Không có hoạt động trên tàu trong bản đã gửi.</p>}
   </SnapshotGroup>
-  <SnapshotGroup title="Tour tham quan trên bờ" count={rows(s.excursions).length} unit="tour">
-  {rows(s.excursions).length?rows(s.excursions).map((e,index)=>{const stop=rows(s.stops).find(row=>row.cruise_stop_id===e.cruise_stop_id),port=portFor(stop?.port_id);return <RecordFacts key={String(e.shore_excursion_id??index)} entries={[
-   ['Tour',value(e.excursion_name)],['Cảng',value(port?.port_name)],['Bắt đầu',clock(e.start_time,port?.time_zone_id??null)],['Dự kiến trở lại tàu',clock(e.planned_return_time,port?.time_zone_id??null)],['Sức chứa tối đa',value(e.maximum_capacity)],['Giá',money(e.price,e.currency_code)],
-  ]}/> }):<p>Chưa có tour tham quan trên bờ trong kế hoạch đã gửi.</p>}
+  <SnapshotGroup title="Tour trên bờ" count={rows(s.excursions).length} unit="tour">
+  {rows(s.excursions).length?<DataTable label="Tour trên bờ trong bản đã gửi" headers={['Tour trên bờ','Cảng','Bắt đầu','Dự kiến trở lại tàu','Sức chứa','Giá']}>
+    {rows(s.excursions).map((e,index)=>{const stop=rows(s.stops).find(row=>row.cruise_stop_id===e.cruise_stop_id),port=portFor(stop?.port_id);return <tr key={String(e.shore_excursion_id??index)}>
+      <th scope="row">{value(e.excursion_name)}</th><td>{value(port?.port_name)}</td><td>{clock(e.start_time,port?.time_zone_id??null)}</td><td>{clock(e.planned_return_time,port?.time_zone_id??null)}</td><td>{value(e.maximum_capacity)}</td><td>{money(e.price,e.currency_code)}</td>
+    </tr>})}
+  </DataTable>:<p>Không có tour trên bờ trong bản đã gửi.</p>}
   </SnapshotGroup>
-  <SnapshotGroup title="Khung giờ phục vụ" count={rows(s.servingWindows).length} unit="khung giờ">
-  {rows(s.servingWindows).length?rows(s.servingWindows).map((w,index)=><RecordFacts key={String(w.service_schedule_id??index)} entries={[
-   ['Dịch vụ',value(rows(s.services).find(service=>service.service_id===w.service_id)?.service_name)],['Bắt đầu',clock(w.starts_at)],['Kết thúc',clock(w.ends_at)],['Địa điểm',value(w.location)],['Sức chứa',value(w.capacity)],
-  ]}/>):<p>Chưa có khung giờ phục vụ trong kế hoạch đã gửi.</p>}
+  <SnapshotGroup title="Lịch phục vụ" count={rows(s.servingWindows).length} unit="khung giờ">
+  {rows(s.servingWindows).length?<DataTable label="Lịch phục vụ trong bản đã gửi" headers={['Dịch vụ','Bắt đầu','Kết thúc','Địa điểm','Sức chứa']}>
+    {rows(s.servingWindows).map((w,index)=><tr key={String(w.service_schedule_id??index)}><th scope="row">{value(rows(s.services).find(service=>service.service_id===w.service_id)?.service_name)}</th><td>{clock(w.starts_at)}</td><td>{clock(w.ends_at)}</td><td>{value(w.location)}</td><td>{value(w.capacity)}</td></tr>)}
+  </DataTable>:<p>Không có lịch phục vụ trong bản đã gửi.</p>}
   </SnapshotGroup>
   {!Array.isArray(s.packageEvidence)&&<SnapshotGroup title="Gói dịch vụ áp dụng" count={rows(s.packages).length} unit="gói">
   {rows(s.packages).length?rows(s.packages).map((row,index)=>{const p=object(row.package);return <RecordFacts key={String(p.tour_package_id??index)} entries={[["Tên gói",value(p.package_name)],["Giá",money(p.price,p.currency_code)]]}/> }):<p>Chưa gắn gói dịch vụ trong kế hoạch đã gửi.</p>}
@@ -67,10 +70,10 @@ export function PlanSnapshot({snapshot,includePricing=true}:{snapshot:unknown;in
  </div>
 }
 
-function SnapshotGroup({title,count,unit,initiallyOpen=false,children}:{title:string;count:number;unit:string;initiallyOpen?:boolean;children:ReactNode}){
+function SnapshotGroup({title,count,unit,children}:{title:string;count:number;unit:string;children:ReactNode}){
  if(count===0)return <div className={styles.emptyGroup}><span>{title}</span><span>Không có trong bản đã gửi</span></div>
- return <details className={styles.group} open={initiallyOpen}>
-  <summary>{title}<span>{count} {unit}</span></summary>
+ return <section className={styles.group} aria-label={title}>
+  <header className={styles.groupHeading}><h4>{title}</h4><span>{count} {unit}</span></header>
   <div className={styles.groupBody}>{children}</div>
- </details>
+ </section>
 }

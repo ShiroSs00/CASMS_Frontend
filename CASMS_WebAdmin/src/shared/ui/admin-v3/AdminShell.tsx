@@ -114,18 +114,18 @@ export function AdminShell({ children, className = '', topbar, contextNavigation
     <a href="#admin-v3-main" className={styles.skipLink}>Chuyển đến nội dung chính</a>
     <header className={styles.masthead} aria-label="Thanh thông tin quản trị">
       <Link to="/admin" className={styles.brand} aria-label="Trang chủ OceVie"><BrandLogo variant="dark" /></Link>
-      {topbar ?? <div className={styles.context}><span className={styles.contextEyebrow}>Điều hành OceVie</span><p>{pageLabel}</p></div>}
-      <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '12px' }}>
+      {topbar ?? <div className={styles.context}><p>{pageLabel}</p></div>}
+      <div className={styles.account}>
         {account}
       </div>
       <div className={styles.mobileBar}><button ref={menuButton} type="button" aria-expanded={menuOpen} aria-controls="admin-navigation" onClick={() => setMenu({ path: pathname, open: !menuOpen })}>{menuOpen ? 'Đóng menu' : 'Mở menu'}</button></div>
     </header>
     <aside id="admin-navigation" className={`${styles.sidebar} ${menuOpen ? styles.sidebarOpen : ''} ${contextNavigation ? styles.sidebarContextual : ''}`} aria-label="Điều hướng quản trị">
-      <div className={styles.workspaceContext}>{!bookingWorkspace && <span>KHU VỰC LÀM VIỆC</span>}<strong>{roleLabel}</strong></div>
+      <div className={styles.workspaceContext}><strong>{roleLabel}</strong></div>
       {!contextParent && contextContent}
       {!bookingWorkspace && <label className={styles.navigationSearch}><span>Tìm chức năng</span><input type="search" value={navigationQuery} onChange={event => setNavigationQuery(event.target.value)} placeholder="Tên chức năng…" /></label>}
       <nav aria-label="Điều hướng khu vực" className={styles.navigation}>
-        <div className={styles.navGroup}>{!bookingWorkspace && <p className={styles.groupLabel}>CÔNG VIỆC VÀ TRA CỨU</p>}
+        <div className={styles.navGroup}>
           {access.status==='loading' && <p className={styles.unavailable}>Đang kiểm tra quyền truy cập…</p>}
           {bookingWorkspace ? bookingLinks.map(item => <Link key={item.to} to={item.to}
             aria-current={item === bookingSection ? (pathname === item.to ? 'page' : 'location') : undefined}
@@ -137,16 +137,16 @@ export function AdminShell({ children, className = '', topbar, contextNavigation
               }
             }}><AdminNavigationIcon section={item.icon}/><span>{item.label}</span></Link>) : visibleGroups.map(group=>group.items.length===1
             ? group.items.map(item=>navigationItem(item,group.id,true))
-            : <details key={group.id} className={styles.menuGroup} open={Boolean(query) || group.items.some(item=>item.to===activeTo)}>
-              <summary className={`${styles.menuSummary} ${group.items.some(item=>item.to===activeTo)?styles.menuCurrent:''}`}><AdminNavigationIcon section={group.id} /><span>{group.label}</span><span className={styles.menuChevron} aria-hidden="true">›</span></summary>
+            : <section key={group.id} className={styles.menuGroup} aria-label={group.label}>
+              <h2 className={styles.groupLabel}>{group.label}</h2>
               <div className={styles.subMenu}>{group.items.map(item=>navigationItem(item,group.id))}</div>
-            </details>)}
+            </section>)}
           {access.status === 'error' && <div className={styles.unavailable}><p>Chưa tải được quyền truy cập.</p><button type="button" onClick={access.retry}>Thử lại</button></div>}
           {access.status === 'ready' && !(bookingWorkspace ? bookingLinks.length : currentGroups.length) && <p className={styles.unavailable}>Tài khoản chưa được cấp quyền truy cập chức năng.</p>}
           {!bookingWorkspace && query && currentGroups.length > 0 && !visibleGroups.length && <p className={styles.unavailable} role="status">Không tìm thấy chức năng phù hợp.</p>}
         </div>
       </nav>
-      <div className={styles.sidebarFooter}><span>OceVie Cruises</span><span>Vietnamese Heritage · Ocean Luxury</span></div>
+      <div className={styles.sidebarFooter}>OceVie · Điều hành du thuyền</div>
     </aside>
     <div className={styles.mainColumn}>
       <title>{`OceVie — ${roleLabel}${contextNavigation ? ' / '+contextNavigation.label : ''}${pageLabel!==roleLabel ? ' / '+pageLabel : ''}`}</title>

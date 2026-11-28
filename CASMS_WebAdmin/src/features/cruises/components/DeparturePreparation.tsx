@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { cruiseApi } from '../api/cruise-api'
-import { Notice, Button, ButtonLink, Loading, Panel, ReadinessIndicator } from '@/shared/ui'
+import { Notice, Button, ButtonLink, Loading, Panel, ReadinessIndicator, Tabs } from '@/shared/ui'
 import { canRoleOpenAdminPath } from '@/shared/ui/admin-v3'
 import { useSessionAccess } from '@/shared/auth'
 import type { CruiseDetailView } from '../model/cruise-view'
@@ -23,64 +23,6 @@ const preparationGroups: readonly { code: string; title: string; destination: De
   { code: 'SAFETY_CREW', title: 'Nhân sự phục vụ trên tàu', destination: 'preparation' },
 ]
 
-function TabSectionIcon({ section }: { section: DepartureSection }) {
-  if (section === 'overview') {
-    return (
-      <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
-        <rect x="10" y="2.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
-        <rect x="2.5" y="10" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
-        <rect x="10" y="10" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
-      </svg>
-    )
-  }
-  if (section === 'schedule') {
-    return (
-      <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <rect x="2.5" y="3.5" width="13" height="12" rx="1.8" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M2.5 7h13M6 2v2.5M12 2v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (section === 'resources') {
-    return (
-      <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <path d="M3 11.5l1.5-5h9l1.5 5M2 11.5h14l-1.5 3.5h-11L2 11.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-        <path d="M6.5 6.5V4h5v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (section === 'program') {
-    return (
-      <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <path d="M9 2.5l1.8 3.65 4.03.58-2.91 2.84.69 4.01L9 11.68l-3.61 1.9.69-4.01-2.91-2.84 4.03-.58L9 2.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (section === 'fare-packages') {
-    return (
-      <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <path d="M2.5 6.5L9 3l6.5 3.5v5L9 15l-6.5-3.5v-5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-        <path d="M2.5 6.5L9 10l6.5-3.5M9 10v5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (section === 'preparation') {
-    return (
-      <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <path d="M4.5 2.5h6.5l3 3v10h-9.5v-13Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-        <path d="M6.8 9.5l1.6 1.6 3-3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  return (
-    <svg className={styles.tabIcon} viewBox="0 0 18 18" fill="none" aria-hidden="true">
-      <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M9 6v3l2 1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  )
-}
-
 export function DepartureTabs({
   section,
   onChange,
@@ -93,7 +35,6 @@ export function DepartureTabs({
   excludeKeys?: readonly DepartureSection[]
 }) {
   const access = useSessionAccess()
-  const manager = access.roles.includes('CRUISE_MANAGER') && !access.roles.includes('OPERATIONS_MANAGER')
   const tabs = allowedDepartureSections(access)
     .filter(
       ([key]) =>
@@ -109,41 +50,8 @@ export function DepartureTabs({
         ? operationsPreparationSections.indexOf(a[0]) - operationsPreparationSections.indexOf(b[0])
         : 0,
     )
-  return (
-    <div
-      role="tablist"
-      aria-label="Chuẩn bị chuyến khởi hành"
-      className={`${styles.tabs} ${manager ? styles.managerTabs : ''}`}
-    >
-      {tabs.map(([key, label], index) => (
-        <button
-          type="button"
-          role="tab"
-          key={key}
-          id={'departure-tab-' + key}
-          aria-selected={section === key}
-          aria-controls={'departure-panel-' + key}
-          tabIndex={section === key ? 0 : -1}
-          onClick={() => onChange(key)}
-          onKeyDown={event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-            event.preventDefault()
-            const next =
-              event.key === 'Home'
-                ? 0
-                : event.key === 'End'
-                  ? tabs.length - 1
-                  : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-            onChange(tabs[next][0])
-            document.getElementById('departure-tab-' + tabs[next][0])?.focus()
-          }}
-        >
-          <TabSectionIcon section={key} />
-          <span>{label}</span>
-        </button>
-      ))}
-    </div>
-  )
+  return <Tabs id="departure" label="Nội dung chuyến khởi hành" value={section}
+    items={tabs.map(([key, label]) => ({ key, label }))} onChange={onChange} />
 }
 
 export function PreparationOverview({
