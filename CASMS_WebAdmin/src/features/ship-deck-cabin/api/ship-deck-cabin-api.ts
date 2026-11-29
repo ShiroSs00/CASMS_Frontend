@@ -17,6 +17,7 @@ const ship = (dto: ShipDto): Ship => ({
   shipTypeId: dto.shipTypeId, shipTypeName: dto.shipTypeName, shipTypeCode: dto.shipTypeCode,
   designReference: dto.designReference,
   archivedAt: dto.archivedAt,
+  classificationExpiryDate: dto.classificationExpiryDate,
   capacity: dto.totalCapacity, totalDecks: dto.totalDecks, commissionDate: dto.commissionDate ?? '',
   manufacturerName: dto.manufacturerName, origin: dto.origin, productionYear: dto.productionYear, engineType: dto.engineType,
   createdAt: dto.createdAt, updatedAt: dto.updatedAt,

@@ -17,6 +17,7 @@ import { StatusBadge } from '../components/Common'
 import { formatDate, type Ship } from '../model/types'
 import { ShipSchedule } from '../components/ShipSchedule'
 import { ShipProfilePanel, ShipRenameDialog } from '../ship-types/ShipProfilePanel'
+import { OperationalRecords } from '../ship-types/OperationalRecords'
 import { DesignVersionFacts } from '../ship-types/DesignVersionFacts'
 import { manufacturingFields } from '../ship-types/design-metadata'
 import { ShipViewerContext } from '../ship-types/viewer-context'
@@ -58,7 +59,7 @@ function ShipManagementContent({ id }: { id: string }) {
   const backToDesign = admin && state?.from === 'design' && tab === 'model'
   const back = backToDesign ? (ship.shipTypeId ? '/admin/ship-types/' + ship.shipTypeId : '/admin/ship-models') : fleetPath
   const sections = [
-    { key: 'overview', label: 'Thông tin chung', visible: true },
+    { key: 'overview', label: 'Hồ sơ tàu', visible: true },
     { key: 'decks', label: 'Boong', visible: availableTabs.decks },
     { key: 'areas', label: 'Khu vực dịch vụ', visible: availableTabs.areas },
     { key: 'cabins', label: 'Cabin', visible: availableTabs.cabins },
@@ -75,27 +76,24 @@ function ShipManagementContent({ id }: { id: string }) {
           {access.canDo('SHIP_REGULATION_READ') && <ButtonLink tone="secondary" to={`/admin/ships/${id}/regulations`}>Quy định áp dụng</ButtonLink>}
           {!archived && manager && !admin && ship.status === 'DRAFT' && access.canDo('SHIP_ARCHIVE') && <ShipArchiveAction ship={ship} />}
           {!archived && ship.status !== 'RETIRED' && access.canDo('SHIP_STATUS_CHANGE')&&<Button tone="secondary" autoWidth disabled={query.loading} onClick={()=>setDialog({type:'operation',kind:'ships',item:ship,operation:'status'})}>Cập nhật trạng thái</Button>}
-          {!archived && manager && ship.shipTypeId && !access.canDo('SHIP_UPDATE') && <Button autoWidth onClick={() => setRenaming(true)}>Sửa tên tàu</Button>}
-          {!archived && access.canDo('SHIP_UPDATE')&&<Button autoWidth disabled={query.loading} onClick={()=>{setSaved('');setDialog({type:'edit',target:{kind:'ships',item:ship}})}}>{ship.shipTypeId ? 'Sửa tên tàu' : 'Chỉnh sửa thông tin'}</Button>}
+          {!archived && manager && ship.shipTypeId && !access.canDo('SHIP_UPDATE') && <Button autoWidth onClick={() => setRenaming(true)}>Đổi tên</Button>}
+          {!archived && access.canDo('SHIP_UPDATE')&&<Button autoWidth disabled={query.loading} onClick={()=>{setSaved('');setDialog({type:'edit',target:{kind:'ships',item:ship}})}}>{ship.shipTypeId ? 'Đổi tên' : 'Chỉnh sửa thông tin'}</Button>}
         </div>
       </div>
-      <div className={styles.detailIdentity}><div><h1>{ship.name}</h1><span>{ship.code}</span></div>{archived ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status}/>}</div>
+      <div className={styles.detailIdentity}><div><h1>{ship.name}</h1><span>{[ship.code, ship.shipTypeName || ship.shipTypeCode].filter(Boolean).join(' · ')}</span></div>{archived ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status}/>}</div>
     </header>
     {query.error && <Notice title="Chưa cập nhật được dữ liệu tàu" tone="error">{query.error}</Notice>}
     {saved && <Notice title="Đã lưu thay đổi" tone="success">{saved}</Notice>}
     {archived && <Notice title="Hồ sơ lưu trữ">Tàu được lưu trữ ngày {formatDate(ship.archivedAt)}. Hồ sơ ở chế độ tra cứu.</Notice>}
     <h2 className={styles.currentSectionHeading}>{sections.find(section => section.key === tab)?.label}</h2>
     {tab === 'overview' && <>
-      {ship.shipTypeId && <section className={styles.typeInformation} aria-labelledby="ship-type-information-heading">
-        <div className={styles.sectionHeading}><h3 id="ship-type-information-heading">Thông tin loại tàu</h3>
-        <Link to={'/admin/ship-types/' + ship.shipTypeId}>{ship.shipTypeName || ship.shipTypeCode || 'Xem loại tàu'}</Link>
-        </div>
-        {ship.designReference && (manufacturingFields.some(({ key }) => ship.designReference?.manufacturingMetadata?.[key] != null)
-          ? <DesignVersionFacts design={ship.designReference} showReference={false} />
-          : <p>Tệp thiết kế chưa cung cấp thông tin đóng tàu.</p>)}
-      </section>}
-      <ShipOverview ship={ship}/>
       {manager && ship.shipTypeId && <ShipProfilePanel id={id} readOnly={archived} />}
+      <ShipOverview ship={ship}/>
+      {ship.shipTypeId && ship.designReference && manufacturingFields.some(({ key }) => ship.designReference?.manufacturingMetadata?.[key] != null) &&
+        <section className={styles.typeInformation} aria-labelledby="ship-design-heading"><div className={styles.sectionHeading}>
+          <h3 id="ship-design-heading">Thiết kế</h3><Link to={'/admin/ship-types/' + ship.shipTypeId}>{ship.shipTypeName || ship.shipTypeCode}</Link>
+        </div><DesignVersionFacts design={ship.designReference} showReference={false} /></section>}
+      {manager && ship.shipTypeId && <OperationalRecords id={id} archived={archived} />}
     </>}
     {tab === 'model' && ShipRecordViewer && <Suspense fallback={<Loading label="Đang mở khung xem mô hình…" />}><ShipRecordViewer key={id} ship={id} /></Suspense>}
     {tab === 'schedule' && <ShipSchedule key={id} ship={ship} onDialog={setDialog} />}

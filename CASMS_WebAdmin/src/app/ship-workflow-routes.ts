@@ -2,7 +2,8 @@ import { createElement, lazy } from 'react'
 import { inspectBundle, fingerprintPreview, loadModelViewerPage } from '@/features/ship-model-viewer'
 
 const RecordViewer = lazy(async () => ({ default: (await loadModelViewerPage()).ShipRecordViewer }))
-const viewerComponents = { RecordViewer, readBundle: inspectBundle, fingerprint: fingerprintPreview }
+const DesignViewer = lazy(async () => ({ default: (await loadModelViewerPage()).StoredDesignViewer }))
+const viewerComponents = { RecordViewer, DesignViewer, readBundle: inspectBundle, fingerprint: fingerprintPreview }
 
 export function shipPageWithViewer(page: 'ShipDetailPage' | 'ShipTypeDetailPage' | 'ShipTypeDesignPage') {
   return async () => {

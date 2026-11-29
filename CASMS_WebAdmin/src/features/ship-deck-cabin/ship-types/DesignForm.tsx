@@ -1,11 +1,11 @@
-import { useCallback, useContext, useRef, useState } from 'react'
+import { Suspense, useCallback, useContext, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, ButtonLink, Field, Loading, Notice, PageHeader, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { ShipViewerContext } from './viewer-context'
-import { shipTypesApi, shipError, unknownOutcome, type DesignManifest, type StoredDesign } from './api'
+import { shipTypesApi, shipError, unknownOutcome, importIssues, type DesignManifest, type StoredDesign } from './api'
 import { DesignPreviewContent } from './DesignPreview'
 import { metadataIssues } from './design-metadata'
 import { loadAttempt, saveAttempt } from './attempt-storage'
@@ -22,6 +22,7 @@ function ExistingDesign({ id }: { id: string }) {
 function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) {
   const access = useSessionAccess()
   const viewer = useContext(ShipViewerContext)
+  const DesignViewer = viewer?.DesignViewer
   const navigate = useNavigate()
   const storageKey = 'ship-design-attempt:' + access.userId + ':' + (id ?? 'new')
   const [pending, setPending] = useState(() => loadAttempt<StoredDesign>(storageKey))
@@ -31,6 +32,7 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
   const [design, setDesign] = useState<StoredDesign | null>(null)
   const [preview, setPreview] = useState<{ manifest: DesignManifest; fingerprint: string } | null>(null)
   const [error, setError] = useState('')
+  const [issues, setIssues] = useState<ReturnType<typeof importIssues>>([])
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState('')
   const locked = useRef(false)
@@ -46,11 +48,13 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
     locked.current = true
     setBusy(label)
     setError('')
+    setIssues([])
     setStatus('')
     try {
       await action()
     } catch (failure) {
       setError(shipError(failure))
+      setIssues(importIssues(failure))
     } finally {
       locked.current = false
       setBusy('')
@@ -118,6 +122,7 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
         (await shipTypesApi.list(0, candidate.modelKey, undefined)).content.find(row => row.code === candidate.modelKey)
       if (record?.modelKey === candidate.modelKey && record.assetVersion === candidate.assetVersion) {
         saveAttempt(storageKey, null)
+        guard.allowLeave()
         navigate('/admin/ship-types/' + record.shipTypeId, { replace: true })
       } else if (!id && record) {
         setStatus('Mã loại đang dùng thiết kế khác. Mở danh sách loại tàu để đối chiếu.')
@@ -132,7 +137,9 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
     <PageHeader title={id ? 'Cập nhật thiết kế loại tàu' : 'Tạo loại tàu'}
       actions={<ButtonLink to={returnPath} tone="secondary" autoWidth><span aria-hidden="true">←</span> {id ? 'Về chi tiết loại tàu' : 'Về danh sách loại tàu'}</ButtonLink>} />
     {!canUpload && <Notice title="Chưa có quyền nhập thiết kế" tone="warning">Tài khoản cần quyền tạo loại tàu và đọc mô hình.</Notice>}
-    {error && <Notice title="Chưa thực hiện được thao tác" tone="error">{error}</Notice>}
+    {error && <Notice title="Chưa thực hiện được thao tác" tone="error">{error}
+      {issues.length > 0 && <ul>{issues.map((issue, index) => <li key={index}>{[issue.objectIdentifier, issue.message].filter(Boolean).join(' · ')}</li>)}</ul>}
+    </Notice>}
     {status && <Notice title="Kết quả kiểm tra" tone="info">{status}</Notice>}
     {pending ? <Panel title="Xác minh trạng thái lưu">
       <p>Mã {pending.modelKey}. Hệ thống sẽ kiểm tra thiết kế đã gửi.</p>
@@ -141,11 +148,8 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
         {checked && <Button tone="secondary" disabled={Boolean(busy)} onClick={() => confirm(pending)}>{actionLabel}</Button>}
       </div>
     </Panel> : <>
-      <ol className={`${styles.designSteps} ${styles.twoSteps}`} aria-label={id ? 'Tiến độ thay phiên bản thiết kế' : 'Tiến độ tạo loại tàu'}>
-        <li aria-current={design ? undefined : 'step'} data-complete={Boolean(design)}><span aria-hidden="true">1</span> Chọn thiết kế</li>
-        <li aria-current={design ? 'step' : undefined}><span aria-hidden="true">2</span> Kiểm tra thông tin</li>
-      </ol>
-      {!design && <Panel title="Thiết kế loại tàu">
+
+      {!design && <section className={styles.workflowSection} aria-label="Nhập thiết kế">
         <form onSubmit={event => { event.preventDefault(); upload() }}>
           <Field htmlFor="ship-bundle" label="Tệp thiết kế *" error={fileError} hint="Sử dụng gói thiết kế định dạng .zip.">
             <input ref={fileInput} hidden id="ship-bundle" type="file" accept=".zip,application/zip" disabled={Boolean(busy) || !canUpload}
@@ -162,18 +166,20 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
             <Button type="submit" busy={Boolean(busy)} disabled={!canUpload}>{busy || 'Kiểm tra thiết kế'}</Button>
           </div>
         </form>
-      </Panel>}
-      {design && <Panel>
+      </section>}
+      {design && <section className={styles.workflowSection}>
         <h2 ref={stepHeading} tabIndex={-1}>Thông tin loại tàu</h2>
         <p>Mã loại: {design.modelKey}</p>
         {preview && <DesignPreviewContent manifest={preview.manifest} />}
+        {preview && DesignViewer && metadataIssues(preview.manifest).length === 0 &&
+          <Suspense fallback={<Loading label="Đang mở mô hình thiết kế…" />}><DesignViewer design={design} /></Suspense>}
         <div className={styles.actions}>
           {preview ? <Button busy={Boolean(busy)} disabled={!canUpload || metadataIssues(preview.manifest).length > 0}
             onClick={() => confirm(design, preview)}>{actionLabel}</Button>
             : <Button busy={Boolean(busy)} onClick={() => void run('Đang đọc thông tin thiết kế…', () => loadPreview(design))}>Kiểm tra lại thiết kế</Button>}
           <Button tone="secondary" disabled={Boolean(busy)} onClick={() => { setFile(null); setDesign(null); setPreview(null); setError('') }}>Chọn thiết kế khác</Button>
         </div>
-      </Panel>}
+      </section>}
     </>}
     {guard.prompt}
   </div>

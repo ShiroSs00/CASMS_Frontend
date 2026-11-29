@@ -276,3 +276,21 @@ td.version { max-width: 13rem; }
   .designFilePicker p { flex-basis: auto; }
   .designFormActions > button { width: 100%; }
 }
+
+/* Operational forms follow data lengths; records share one document surface. */
+.customSociety { margin-block-start:var(--space-2); }
+.expiryWarning { margin-block-start:var(--space-3); }
+.shortField { max-inline-size:18rem; }
+.provisionForm input[type='date'], .profileEditor input[type='date'] { max-inline-size:18rem; }
+.provisionForm input[inputmode='numeric'], .profileEditor input[inputmode='numeric'] { max-inline-size:14rem; }
+.operationalRecords { display:grid;gap:var(--space-4);min-width:0;border-block-start:1px solid var(--border-default);padding-block-start:var(--space-6); }
+.operationalRecords h2,.operationalRecords h3 { margin:0; }
+.operationalRecords h2 { font-size:var(--text-xl); }
+.operationalRecords h3 { font-size:var(--text-lg); }
+.operationalRecords table td { vertical-align:top;white-space:normal;overflow-wrap:anywhere; }
+.historyChanges { display:grid;gap:var(--space-3);margin:0; }
+.historyChanges dt { color:var(--text-secondary);font-size:var(--text-sm); }
+.historyChanges dd { margin:var(--space-1) 0 0; }
+@media (min-width:1440px) {
+  .shipListFilters { grid-template-columns:minmax(14rem,1fr) minmax(28rem,2fr) auto;grid-template-areas:'search filters actions'; }
+}

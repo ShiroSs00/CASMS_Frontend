@@ -6120,5 +6120,41 @@
       "HR_MANAGER"
     ],
     "source": "com/casms/identity/controller/EmployeeAccountController.java:39"
+  },
+  {
+    "method": "GET",
+    "path": "/ships/{shipId}/operational-profile/history",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_READ"
+    ],
+    "roles": [
+      "SHIP_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/ShipOperationalRecordController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/ships/{shipId}/maintenance-records",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_READ"
+    ],
+    "roles": [
+      "SHIP_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/ShipOperationalRecordController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/ships/{shipId}/maintenance-records/{recordId}",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_READ"
+    ],
+    "roles": [
+      "SHIP_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/ShipOperationalRecordController.java"
   }
 ]

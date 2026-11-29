@@ -19,6 +19,7 @@ export type ShipDesignReference = {
 export type Ship = RecordBase & ShipProfile & {
   shipTypeId?: string | null; shipTypeName?: string | null; shipTypeCode?: string | null
   designReference?: ShipDesignReference | null
+  classificationExpiryDate?: string | null
   archivedAt?: string | null
   code: string; name: string; status: ShipStatus
   capacity: number; totalDecks: number; commissionDate: string
@@ -47,7 +48,7 @@ export type DeckCapacity = { totalCabins: number; availableCabins: number; total
 export type AvailableCabinQuery = { shipId?: string; deckId?: string; cabinType?: CabinType; minCapacity?: number; isAccessible?: boolean }
 
 export const shipStatuses: Record<ShipStatus,string> = {
-  DRAFT:'Đang thiết lập',READY:'Sẵn sàng hoạt động',IN_SERVICE:'Đang khai thác',
+  DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang hoạt động',
   MAINTENANCE:'Bảo trì',SUSPENDED:'Tạm đình chỉ',RETIRED:'Ngừng khai thác',
 }
 

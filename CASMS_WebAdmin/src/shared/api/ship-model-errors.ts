@@ -1,5 +1,12 @@
 /** Localize model API responses without discarding the server's specific reason. */
 const messages: Record<string,string> = {
+  'GLB has no node hierarchy':'Mô hình GLB thiếu cây đối tượng.',
+  'GLB contains a missing or duplicate deck/cabin model identifier':'Mô hình GLB có mã boong hoặc cabin bị thiếu hoặc trùng.',
+  'GLB deck/cabin identifiers do not match the manifest':'Mã boong hoặc cabin trong GLB không khớp manifest.json.',
+  'Manifest contains a missing or duplicate passenger deck identity':'Mã hoặc số boong hành khách bị thiếu hoặc trùng trong manifest.json.',
+  'Manifest contains a missing or duplicate service deck identity':'Mã boong dịch vụ bị thiếu hoặc trùng trong manifest.json.',
+  'Manifest contains a missing, duplicate or invalid cabin identity/deck reference':'Mã cabin bị thiếu, trùng hoặc tham chiếu boong không hợp lệ trong manifest.json.',
+  'Manifest contains a missing, duplicate or inconsistent cabin business identity':'Mã cabin bị thiếu, trùng hoặc không khớp boong trong manifest.json.',
   'Import contains invalid objects':'Hệ thống từ chối gói vì có đối tượng không hợp lệ. Kiểm tra các mục bên dưới.',
   'No editable model with this code':'Mô hình có mã này đang ở trạng thái không thể chỉnh sửa.',
   'Model code is not uploaded to the database':'Chưa có gói mô hình mang mã này. Chọn mô hình đã tải lên hoặc tải tệp ZIP.',
@@ -45,6 +52,9 @@ const messages: Record<string,string> = {
   'Manifest revision changed; register a new asset version':'Tệp mô tả mô hình đã thay đổi. Cập nhật lại gói mô hình.',
 }
 const patterns: Array<[RegExp,(value:string)=>string]> = [
+  [/^GLB object type does not match the manifest for (.+)$/, id=>`Loại đối tượng “${id}” trong GLB không khớp manifest.json.`],
+  [/^Missing or invalid ship type field: (.+)$/, field=>`Thiết kế thiếu thông tin hoặc có giá trị không hợp lệ: ${field}.`],
+  [/^Invalid GLB asset version: (.+)$/, file=>`Phiên bản GLB của tệp “${file}” không hợp lệ.`],
   [/^Duplicate asset path in ZIP: (.+)$/, file=>`Tệp ZIP có đường dẫn bị trùng: “${file}”.`],
   [/^Checksum mismatch or missing file: (.+)$/, file=>`Tệp “${file}” bị thiếu hoặc có mã kiểm tra không khớp.`],
   [/^Asset exceeds the per-file size limit: (.+)$/, file=>`Tệp “${file}” vượt giới hạn dung lượng cho mỗi tệp.`],
@@ -56,7 +66,7 @@ const patterns: Array<[RegExp,(value:string)=>string]> = [
   [/^ZIP is missing manifest asset: (.+)$/, file=>`Tệp ZIP thiếu tệp “${file}” được khai báo trong tệp mô tả mô hình.`],
 ]
 export function shipModelErrorMessage(path:string,message:string):string|undefined {
-  if(!/^\/(?:ship-model-assets(?:\/|$)|ships\/[^/]+\/(?:models|imports)(?:\/|$))/.test(path)) return undefined
+  if(!/^\/(?:ship-model-assets(?:\/|$)|ship-types(?:\/|$)|ships\/[^/]+\/(?:models|imports)(?:\/|$))/.test(path)) return undefined
   if(!message.trim()) return undefined
   if(messages[message]) return messages[message]
   for(const [pattern,translate] of patterns) {

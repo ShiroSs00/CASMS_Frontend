@@ -7,7 +7,7 @@ import { PageControls } from '../ship-types/Catalog'
 import { shipError, shipTypesApi } from '../ship-types/api'
 import { StatusBadge } from '../components/Common'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
-import { shipStatuses, type ShipStatus } from '../model/types'
+import { shipStatuses, formatDate, type ShipStatus } from '../model/types'
 import { readShipListFilters, readShipListPage, shipListParams, type ShipListFilters } from '../model/ship-list-filters'
 import { useFleetQuery } from '../hooks/useFleetQuery'
 import styles from '../ship-types/ShipWork.module.css'
@@ -40,9 +40,15 @@ function Filters({ filters, options, canViewArchive, onSubmit, onReset }: {
       </Field>
       <Field htmlFor="vessel-status-filter" label="Trạng thái">
         <select id="vessel-status-filter" value={draft.status} onChange={event => applyImmediate({ status: event.target.value as ShipStatus | '' })}>
-          <option value="">Tất cả trạng thái</option>{Object.entries(shipStatuses).filter(([code]) => code !== 'DRAFT').map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          <option value="">Tất cả trạng thái</option>{Object.entries(shipStatuses).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </select>
       </Field>
+      {canViewArchive && <Field htmlFor="vessel-archive-filter" label="Hồ sơ">
+        <select id="vessel-archive-filter" value={draft.archived ? 'archived' : 'current'}
+          onChange={event => applyImmediate({ archived: event.target.value === 'archived' })}>
+          <option value="current">Chưa lưu trữ</option><option value="archived">Đã lưu trữ</option>
+        </select>
+      </Field>}
       </div>
       <div className={styles.shipFilterActions}><Button type="submit" tone="secondary" autoWidth>Tìm kiếm</Button>
       {(filters.search || filters.type || filters.status || filters.archived || draft.search || draft.type || draft.status || draft.archived) &&
@@ -88,7 +94,7 @@ export function ShipListPage() {
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Danh sách tàu"
       description=""
-      actions={access.roles.includes('SHIP_MANAGER') && <ButtonLink to="/admin/ships/new">Thêm tàu</ButtonLink>} />
+      actions={access.roles.includes('SHIP_MANAGER') && <ButtonLink to="/admin/ships/new">Tạo tàu</ButtonLink>} />
     {state?.archivedShipName && <Notice title="Đã lưu trữ tàu" tone="success">{state.archivedShipName}</Notice>}
     {types.error && <Notice tone="warning" title="Chưa tải được toàn bộ danh mục loại tàu">
       Danh sách tàu vẫn tra cứu được. <Button tone="text" onClick={types.retry}>Tải lại danh mục</Button>
@@ -105,13 +111,13 @@ export function ShipListPage() {
           {result.data && <>
           {page > 0 && page >= totalPages ? <Empty title="Trang này không còn kết quả">
             <Button tone="text" onClick={() => setParams(shipListParams(filters, Math.max(0, totalPages - 1)))}>Về trang còn dữ liệu</Button>
-          </Empty> : result.data.content.length ? <DataTable label="Danh sách tàu" numericColumns={[2, 3]}
-            headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Số boong', 'Trạng thái', 'Thao tác']}>
+          </Empty> : result.data.content.length ? <DataTable label="Danh sách tàu" numericColumns={[2]}
+            headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Hạn đăng kiểm', 'Trạng thái', 'Thao tác']}>
             {result.data.content.map(ship => <tr key={ship.id}>
               <th scope="row"><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
               <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : '—'}</td>
               <td className={styles.number}>{ship.capacity.toLocaleString('vi-VN')}</td>
-              <td className={styles.number}>{ship.totalDecks}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
+              <td className={styles.number}>{ship.classificationExpiryDate ? formatDate(ship.classificationExpiryDate) : 'Chưa cung cấp'}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
               <td><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}
                 aria-label={'Chi tiết tàu ' + ship.name}>Chi tiết</PermissionLink></td>
             </tr>)}

@@ -28,7 +28,7 @@ export function ShipInventory({ ship, view, initialDeck = '', onDialog }: { ship
   const loadRooms=useCallback((signal:AbortSignal)=>view==='cabins'&&selectedDeck?shipDeckCabinApi.listDeckCabins(ship.id,selectedDeck.id,signal):shipDeckCabinApi.listShipCabins(ship.id,signal),[ship.id,view,selectedDeck])
   const rooms=useFleetQuery(`inventory-rooms:${ship.id}:${view}:${selectedDeck?.id??''}:${canReadDecks}`,loadRooms,access.canDo('CABIN_READ')&&(view==='decks'||Boolean(selectedDeck)||!canReadDecks))
   const deckPagination=paginateFleet(decks.data??[],page,12)
-  const counts = decks.data && rooms.data ? roomCounts(decks.data, rooms.data) : null
+  const counts = decks.data && rooms.data && !rooms.loading && !rooms.error ? roomCounts(decks.data, rooms.data) : null
   const filtered = filterRooms(rooms.data ?? [], filters)
   const pageCount = Math.max(1, Math.ceil(filtered.length / ROOMS_PER_PAGE))
   const currentPage = Math.min(page, pageCount)
@@ -37,7 +37,7 @@ export function ShipInventory({ ship, view, initialDeck = '', onDialog }: { ship
   const changeFilters = (next: typeof filters) => { setFilters(next); setPage(1) }
   const hasFilters = Boolean(filters.search || filters.status || filters.type)
   const primary = view === 'decks' ? decks : rooms
-  return <Panel className={view==='cabins'?styles.cabinInventory:styles.deckInventory} title={view === 'decks' ? 'Cấu trúc boong trên tàu' : 'Cabin vật lý trên tàu'}>
+  return <Panel className={view==='cabins'?styles.cabinInventory:styles.deckInventory}>
     <div className={styles.stack}>
       {view==='cabins'&&canReadDecks&&<div className={styles.roomDeckPicker}><Field htmlFor="fleet-room-deck" label="Boong"><select id="fleet-room-deck" value={selectedDeck?.id??''} disabled={!decks.data?.length||decks.loading} onChange={event=>changeFilters({...emptyRoomFilters,deck:event.target.value})}>{!decks.data?.length&&<option value="">{decks.loading?'Đang tải boong…':'Chưa có boong'}</option>}{decks.data?.map(deck=><option key={deck.id} value={deck.id}>Boong {deck.number} · {deck.name}</option>)}</select></Field></div>}
 
@@ -63,7 +63,7 @@ export function ShipInventory({ ship, view, initialDeck = '', onDialog }: { ship
         {deckPagination.pages > 1 && <FleetPagination pagination={deckPagination} onChange={setPage} label="boong" />}
       </> : <Empty title="Tàu chưa có boong" />)}
       {view === 'cabins' && (selectedDeck || !canReadDecks) && rooms.data && <>
-        <div className={styles.roomFilters} style={{ alignItems: 'end' }}>
+        <div className={styles.roomFilters} >
           <Field htmlFor="fleet-room-search" label="Tìm cabin"><input id="fleet-room-search" value={filters.search} placeholder="Nhập số cabin…" onChange={event => changeFilters({ ...filters, search: event.target.value })} /></Field>
           <Field htmlFor="fleet-room-status" label="Trạng thái vật lý"><select id="fleet-room-status" value={filters.status} onChange={event => changeFilters({ ...filters, status: event.target.value as CabinStatus | '' })}><option value="">Tất cả trạng thái</option>{Object.entries(cabinStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
           <Field htmlFor="fleet-room-type" label="Hạng cabin"><select id="fleet-room-type" value={filters.type} onChange={event => changeFilters({ ...filters, type: event.target.value as CabinType | '' })}><option value="">Tất cả hạng cabin</option>{Object.entries(roomTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
@@ -71,7 +71,7 @@ export function ShipInventory({ ship, view, initialDeck = '', onDialog }: { ship
         </div>
         {visibleRooms.length ? <div className={styles.inventoryTable}><DataTable label="Danh sách cabin vật lý" headers={['Số cabin', 'Hạng cabin', 'Sức chứa', 'Hỗ trợ tiếp cận', 'Trạng thái vật lý', 'Thao tác']}>
           {visibleRooms.map(room => <tr key={room.id}><th scope="row">{room.number}</th><td>{roomTypeLabels[room.type]}</td><td className={styles.inventoryNumber}>{room.capacity}</td><td>{room.accessible ? 'Có' : 'Không'}</td><td><StatusBadge status={room.status} /></td><td><div className={styles.inventoryRowActions}>
-            <Button tone="secondary" size="compact" autoWidth onClick={() => onDialog({ type: 'room', room, deckName: deckLabel(room.deckId) })}>Chi tiết</Button>
+            <Button tone="text" size="compact" autoWidth onClick={() => onDialog({ type: 'room', room, deckName: deckLabel(room.deckId) })}>Chi tiết</Button>
             {!ship.archivedAt && access.canDo('CABIN_UPDATE') && <Button tone="secondary" size="compact" autoWidth disabled={rooms.loading} onClick={() => onDialog({ type: 'edit', target: { kind: 'cabins', item: room } })}>Chỉnh sửa</Button>}
             {!ship.archivedAt && room.status === 'AVAILABLE' && access.canDo('CABIN_BLOCK') && <Button tone="secondary" size="compact" autoWidth disabled={rooms.loading} onClick={() => onDialog({ type: 'operation', kind: 'cabins', item: room, operation: 'block' })}>Khóa cabin</Button>}
             {!ship.archivedAt && ['MAINTENANCE', 'OUT_OF_SERVICE'].includes(room.status) && access.canDo('CABIN_RELEASE') && <Button tone="secondary" size="compact" autoWidth disabled={rooms.loading} onClick={() => onDialog({ type: 'operation', kind: 'cabins', item: room, operation: 'release' })}>Mở cabin</Button>}

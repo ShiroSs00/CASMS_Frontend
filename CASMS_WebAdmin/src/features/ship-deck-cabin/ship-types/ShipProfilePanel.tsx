@@ -39,7 +39,7 @@ function ProfileEditor({ id, initial, onClose, onSave }: {
       setBusy(false)
     }
   }
-  return <Modal wide title="Chỉnh sửa hồ sơ vận hành" description="Cập nhật thông tin bàn giao, đăng ký, đăng kiểm và tham chiếu hồ sơ." busy={busy} onClose={onClose}
+  return <Modal wide title="Cập nhật hồ sơ vận hành" busy={busy} onClose={onClose}
     footer={<><Button tone="secondary" data-overlay-dismiss disabled={busy} onClick={onClose}>Hủy</Button><Button type="submit" form={formId} busy={busy}>Lưu hồ sơ</Button></>}>
     <form id={formId} className={styles.profileEditor} ref={form} noValidate onSubmit={event => { event.preventDefault(); void save() }}>
       {error && <Notice title="Chưa lưu được hồ sơ" tone="error">{error}</Notice>}
@@ -58,7 +58,7 @@ export function ShipProfilePanel({ id, readOnly = false }: { id: string; readOnl
   const result = useReadQuery('operational-profile:' + id, load)
   return <Panel className={styles.profilePanel}>
     <div className={styles.profileHeader}><h3>Hồ sơ vận hành</h3>
-      {!readOnly && !result.loading && !result.error && <Button tone="secondary" autoWidth onClick={() => { setSaved(false); setEditing(true) }}>Chỉnh sửa hồ sơ</Button>}
+      {!readOnly && !result.loading && !result.error && <Button tone="secondary" autoWidth onClick={() => { setSaved(false); setEditing(true) }}>Cập nhật hồ sơ</Button>}
     </div>
     {result.loading && <Loading label="Đang tải hồ sơ…" />}
     {result.error && <Notice title="Chưa tải được hồ sơ" tone="error">{shipError(result.error)} <Button tone="text" onClick={result.retry}>Thử lại</Button></Notice>}
@@ -106,7 +106,7 @@ export function ShipRenameDialog({ id, initial, onClose }: { id: string; initial
     }
   }
   return <Modal
-    title="Sửa tên tàu"
+    title="Đổi tên tàu"
     busy={busy}
     onClose={() => { if (!busy) onClose() }}
     footer={<>

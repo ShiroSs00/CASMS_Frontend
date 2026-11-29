@@ -43,9 +43,9 @@ export const profileGroups = [
     { key: 'imoNumber', label: 'Số IMO', max: 7, hint: '7 chữ số hợp lệ theo chuẩn IMO (VD: 9074729).' },
     { key: 'registrationCountry', label: 'Quốc gia đăng ký', max: 2 },
     { key: 'registrationNumber', label: 'Số đăng ký', max: 50 },
-    { key: 'classificationSociety', label: 'Tổ chức đăng kiểm', max: 150 },
+    { key: 'classificationSociety', label: 'Đơn vị đăng kiểm', max: 150 },
     { key: 'classificationDate', label: 'Ngày đăng kiểm', kind: 'date' },
-    { key: 'classificationExpiryDate', label: 'Ngày hết hạn đăng kiểm', kind: 'date', hint: 'Không trước ngày đăng kiểm.' },
+    { key: 'classificationExpiryDate', label: 'Hạn đăng kiểm', kind: 'date', hint: 'Không trước ngày đăng kiểm.' },
   ] },
   { title: 'Tham chiếu hồ sơ', fields: [
     { key: 'certificateReferences', label: 'Chứng nhận', kind: 'references' },
@@ -67,7 +67,7 @@ export function toProfileDraft(profile?: OperationalProfile | null): ProfileDraf
 }
 
 const rows = (value: string) => value.split(/\r?\n/).map(item => item.trim()).filter(Boolean)
-const localDate = () => new Date().toLocaleDateString('sv-SE')
+const localDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())
 
 export function isValidImoChecksum(value: string): boolean {
   if (!/^[0-9]{7}$/.test(value)) return false
@@ -93,7 +93,7 @@ const requiredFieldMessages: Partial<Record<ProfileKey, string>> = {
   classificationExpiryDate: 'Vui lòng nhập ngày hết hạn đăng kiểm.',
 }
 
-export function validateProfile(draft: ProfileDraft, options?: { requireAll?: boolean }): ProfileErrors {
+export function validateProfile(draft: ProfileDraft, options?: { requireAll?: boolean; requireCurrent?: boolean }): ProfileErrors {
   const requireAll = Boolean(options?.requireAll)
   const errors: ProfileErrors = {}
   for (const { fields } of profileGroups) for (const field of fields) {
@@ -170,10 +170,18 @@ export function validateProfile(draft: ProfileDraft, options?: { requireAll?: bo
   if (delivery && expiry && expiry < delivery) {
     errors.classificationExpiryDate = 'Ngày hết hạn đăng kiểm không được trước ngày bàn giao.'
   }
-  if (classificationDate && expiry && expiry < classificationDate) {
-    errors.classificationExpiryDate = 'Ngày hết hạn đăng kiểm không được trước ngày đăng kiểm.'
+  if (classificationDate && expiry && expiry <= classificationDate) {
+    errors.classificationExpiryDate = 'Hạn đăng kiểm phải sau ngày đăng kiểm.'
   }
 
+  for (const key of ['deliveryDate', 'classificationDate', 'classificationExpiryDate'] as const) {
+    const value = draft[key]?.trim()
+    if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))
+      || new Date(value).toISOString().slice(0, 10) !== value)) errors[key] = 'Nhập ngày hợp lệ.'
+  }
+  if (options?.requireCurrent && isClassificationExpired(expiry)) {
+    errors.classificationExpiryDate = 'Đăng kiểm đã hết hạn. Cần hồ sơ còn hiệu lực để tạo tàu.'
+  }
   return errors
 }
 
@@ -189,6 +197,10 @@ export function profilePayload(draft: ProfileDraft): EditableProfile {
 }
 
 export function missingProfileLabels(details: unknown): string[] {
+  const missing = (details as { missingFields?: unknown } | undefined)?.missingFields
+  if (Array.isArray(missing)) {
+    return profileGroups.flatMap(group => group.fields.flatMap(field => missing.includes(field.key) ? [field.label] : []))
+  }
   const groups = (details as { missingGroups?: unknown } | undefined)?.missingGroups
   const labels: Record<string, string> = {
     certification: 'Thông tin đăng kiểm',
