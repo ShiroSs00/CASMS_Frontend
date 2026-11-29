@@ -45,8 +45,7 @@ def main():
                 raise RuntimeError('Unverified trace ' + str(file))
             with zipfile.ZipFile(file) as trace:
                 for name in trace.namelist():
-                    if pathlib.Path(name).suffix in TEXT:
-                        verify_text(name, trace.read(name))
+                    verify_text(name, trace.read(name))
         files.extend((file, 'evidence/'+run+'/'+str(file.relative_to(folder)).replace('\\', '/')) for file in folder.rglob('*') if file.is_file())
     audit = ARTIFACTS/args.audit
     if not audit.is_dir():
@@ -69,8 +68,7 @@ def main():
                     raise RuntimeError('Unverified trace ' + str(file))
                 with zipfile.ZipFile(file) as trace:
                     for entry in trace.namelist():
-                        if pathlib.Path(entry).suffix in TEXT:
-                            verify_text(name + '/' + entry, trace.read(entry))
+                        verify_text(name + '/' + entry, trace.read(entry))
             manifest.append({'path': name, 'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()})
             output.writestr(name, content)
         output.writestr('MANIFEST.json', json.dumps(manifest, ensure_ascii=False, indent=2))
