@@ -5,7 +5,6 @@ import {businessCopy} from '@/shared/i18n/business-copy'
 import {Button,Field,Notice,Modal} from '@/shared/ui'
 import {activityCapacityConflict,activityScheduleConflict,updateScopedActivity,type ScopedActivity,type ActivityInput} from '../api/scoped-activity'
 import {journeyTime,SHIP_TIME_ZONE,zonedInput,wallTimeToInstant} from '@/shared/lib/journey-time'
-import {ActivityMeetingPointField} from './CruiseActivityFields'
 import styles from './ManagerWorkspace.module.css'
 
 const shipTime=(value:string)=>zonedInput(value,SHIP_TIME_ZONE).slice(0,16)
@@ -30,7 +29,7 @@ export function CruiseActivityEditor({activity,revision,fixed,departure,arrival,
    }
   }
   // FIXED retains exact source fields, including seconds, null description and location IDs.
-  const body:ActivityInput={cruiseId:activity.cruiseId,activityName:fixed?activity.name:text('name'),description:fixed?activity.description:text('description'),location:activity.location,meetingPoint:text('meetingPoint'),startTime:start,endTime:end,deckId:activity.deckId,cabinId:activity.cabinId,capacity,requiredStaffCount,price:activity.price??0,currencyCode:activity.currencyCode??'VND'}
+  const body:ActivityInput={cruiseId:activity.cruiseId,activityName:fixed?activity.name:text('name'),description:fixed?activity.description:text('description'),location:activity.location,meetingPoint:activity.meetingPoint??null,startTime:start,endTime:end,deckId:activity.deckId,cabinId:activity.cabinId,capacity,requiredStaffCount,price:activity.price??0,currencyCode:activity.currencyCode??'VND'}
   lock.current=true;setBusy(true);setError('');setAllocated(null);setScheduleField(null)
   try{await updateScopedActivity(activity.cruiseId,activity.id,revision,body);onSaved()}
   catch(reason){setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''));setAllocated(activityCapacityConflict(reason));setScheduleField(activityScheduleConflict(reason));if(!(reason instanceof ApiError)||reason.status===0||reason.status>=500)setUncertain(true)}
@@ -47,7 +46,6 @@ export function CruiseActivityEditor({activity,revision,fixed,departure,arrival,
    <Field htmlFor="activity-edit-start" label={businessCopy('program.field.startShip')+' *'} error={scheduleField==='startTime'?businessErrorMessage('ACTIVITY_OUTSIDE_CRUISE',''):undefined}><input ref={startField} id="activity-edit-start" name="start" type="datetime-local" step={60} min={departure?shipTime(departure):undefined} max={arrival?shipTime(arrival):undefined} defaultValue={shipTime(activity.startTime)} disabled={fixed} required/></Field>
    <Field htmlFor="activity-edit-end" label={businessCopy('program.field.endShip')+' *'} error={scheduleField==='endTime'?businessErrorMessage('ACTIVITY_OUTSIDE_CRUISE',''):undefined}><input ref={endField} id="activity-edit-end" name="end" type="datetime-local" step={60} min={departure?shipTime(departure):undefined} max={arrival?shipTime(arrival):undefined} defaultValue={shipTime(activity.endTime)} disabled={fixed} required/></Field>
    </>}
-   <ActivityMeetingPointField id="activity-edit-meeting-point" value={activity.meetingPoint}/>
    <Field htmlFor="activity-edit-capacity" label={fixed?'Số người tham gia tối đa':businessCopy('program.field.capacity')} error={allocated===null?undefined:businessCopy('program.activity.capacityAllocated')+': '+allocated}><input ref={capacityField} id="activity-edit-capacity" name="capacity" type="number" min={1} step={1} defaultValue={activity.capacity??''} required/></Field>
    <Field htmlFor="activity-edit-staff" label="Số nhân viên phục vụ cần *"><input id="activity-edit-staff" name="requiredStaffCount" type="number" min={1} step={1} defaultValue={activity.requiredStaffCount??1} required/></Field>
    <p>Giá danh mục: <strong>{activity.price!=null&&activity.price>0?`${new Intl.NumberFormat('vi-VN').format(activity.price)} ${activity.currencyCode??'VND'}`:'Chưa thiết lập giá riêng · Theo gói du thuyền'}</strong> (do Quản lý dịch vụ & hoạt động cấu hình)</p>

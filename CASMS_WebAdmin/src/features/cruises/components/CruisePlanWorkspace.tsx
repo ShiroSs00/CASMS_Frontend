@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { businessCopy } from '@/shared/i18n/business-copy'
 import { Badge, Button, Panel } from '@/shared/ui'
@@ -95,6 +95,31 @@ export function CruisePlanWorkspace({
     ),
   )
 
+  const retryStaffing = staffing.retry
+  const retryWork = work.retry
+  const retryPlan = plan.retry
+  const retryBudget = budget.retry
+  const refreshCoordination = useCallback(() => {
+    retryStaffing()
+    retryWork()
+    retryPlan()
+    retryBudget()
+    onChanged()
+  }, [retryStaffing, retryWork, retryPlan, retryBudget, onChanged])
+
+  useEffect(() => {
+    if (!canPrepare) return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshCoordination()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refreshCoordination)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refreshCoordination)
+    }
+  }, [canPrepare, refreshCoordination])
+
   if (coordinator) {
     const budgetBadge = budgetStatusMeta(budget.data, budget.loading, budget.error)
     const coordBadge = coordinationStatusMeta(staffing.data, staffing.loading, staffing.error)
@@ -163,6 +188,7 @@ export function CruisePlanWorkspace({
                       onChanged()
                     }}
                     onBudgetRequired={budget.retry}
+                    onRefresh={refreshCoordination}
                   />
                   <CruiseWorkHandoff
                     providedQuery={work}

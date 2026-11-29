@@ -850,7 +850,10 @@ function TemplateComposer({ name, description, selection, benefits, disabled, on
         <th scope="row">{benefit.resourceName}<small>{resourceLabels[benefit.resourceType]}</small></th>
         <td>{inclusionLabels[benefit.inclusion]}</td>
         <td>{benefit.quantityLimit != null ? benefitQuantity(benefit.quantityLimit,benefit) : 'Không ghi số lượt'}</td>
-        <td>{benefit.eligibility || 'Chưa ghi điều kiện bổ sung'}</td>
+        <td>{benefit.eligibility && <p>{benefit.eligibility}</p>}
+          <p>{benefit.requiresReservation === true ? 'Phải đăng ký / yêu cầu phục vụ' : benefit.requiresReservation === false ? 'Không cần đăng ký' : 'Chưa cấu hình đăng ký'}</p>
+          {(benefit.usageStartsAt || benefit.usageEndsAt) && <small>Khoảng sử dụng: {benefit.usageStartsAt ? journeyTime(benefit.usageStartsAt, SHIP_TIME_ZONE) : 'Chưa có mốc bắt đầu'} – {benefit.usageEndsAt ? journeyTime(benefit.usageEndsAt, SHIP_TIME_ZONE) : 'Chưa có mốc kết thúc'} · Giờ Việt Nam</small>}
+        </td>
         <td><Button tone="text" autoWidth disabled={disabled} aria-label={`Gỡ quyền lợi ${benefit.resourceName}`} onClick={()=>onBenefits(benefits.filter(row=>row.resourceType!==benefit.resourceType||row.resourceId!==benefit.resourceId))}>Gỡ</Button></td>
       </tr>)}
     </DataTable> : <p className={styles.helper}>Chưa có mục nào.</p>

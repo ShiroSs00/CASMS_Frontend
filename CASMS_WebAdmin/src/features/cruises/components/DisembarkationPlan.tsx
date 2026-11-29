@@ -34,7 +34,6 @@ function DisembarkationContent({ cruiseId }: { cruiseId: string }) {
   return (
     <Panel
       title="Kế hoạch trả khách ở cảng cuối"
-      subtitle=""
     >
       {query.loading && <Loading label="Đang tải khung trả khách…" />}
       {query.error && (

@@ -139,7 +139,6 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   const isFormValid = Boolean(name.trim() && name.trim().length <= 100 && Object.keys(creationValidation(profile)).length === 0)
   return <div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Tạo tàu"
-      description=""
       actions={<ButtonLink to="/admin/ships" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách tàu</ButtonLink>} />
     {failure ? <Notice title="Chưa thực hiện được thao tác" tone="error">
       {shipError(failure)}

@@ -4,7 +4,7 @@ import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Modal, Notice, Panel, UnsavedForms, useFormChanges } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Modal, Notice, UnsavedForms, useFormChanges } from '@/shared/ui'
 import { cruisePackageApi, type Benefit, type CruisePackageContext, type CruisePackageOffer, type OfferInput } from './api'
 import {QueryState} from './Workspace'
 import {useShipPackageTemplates} from './ship-template-options'
@@ -280,15 +280,10 @@ function OfferForm({
           </div>
         )}
 
-        <p className={styles.stepDesc}>
-          Thời gian khách hàng có thể đặt mua gói du thuyền này. Khoảng thời gian bán cần nằm trong khung nhận đặt chỗ của chuyến khởi hành.
-        </p>
-
         <div className={styles.fieldGrid2}>
           <Field
             htmlFor={`fare-start-${prefix}`}
             label="Bắt đầu bán"
-            hint={context?.bookingOpensAt ? `Khung mở từ: ${journeyTime(context.bookingOpensAt)}` : 'Thời điểm mở nhận đặt chỗ cho gói'}
           >
             <input
               id={`fare-start-${prefix}`}
@@ -544,7 +539,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
   const data=query.data??(saved?.userId===access.userId?saved:null)
   const canManageTemplates=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.canDo('TOUR_PACKAGE_MANAGE')
   const templates = useShipPackageTemplates(canManageTemplates && data?.context.canConfigure ? data.context.shipId : null, epoch)
-  return <Panel title={embedded?undefined:'Gói du thuyền của chuyến khởi hành'}>
+  return <section className={styles.offerWorkspace} aria-label='Gói du thuyền của chuyến'>{!embedded&&<h2>Gói du thuyền của chuyến</h2>}
     <QueryState loading={query.loading} error={query.error}/>{!creatingOffer&&mutation.feedback}
     {query.error&&<Button tone="secondary" onClick={query.retry}>Tải lại gói du thuyền</Button>}
     {(embedded&&data?.offers.length||canManageTemplates)&&<div className={styles.packagesToolbar}>
@@ -592,7 +587,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
     {data?.offers.map(item=><OfferCard key={item.offer.id} item={item} context={data.context} shipName={shipName} disabled={disabled} run={mutation.run} feedback={mutation.feedback} templates={templates} defaultOpen={data.offers.length<=1}/>)}
     {creatingOffer&&<OfferForm key={data?.context.shipId} templates={templates} cruiseId={cruiseId} context={data?.context} shipName={shipName} disabled={disabled||!data?.context.canConfigure} run={mutation.run} busy={mutation.busy} feedback={mutation.feedback} onClose={()=>setCreatingOffer(false)}/>}
     <CruisePackageAddons cruiseId={cruiseId} locked={Boolean(data && !data.context.canConfigure)} onChanged={onChanged}/>
-  </Panel>
+  </section>
 }
 
 

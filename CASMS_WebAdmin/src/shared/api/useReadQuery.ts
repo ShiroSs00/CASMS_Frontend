@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 export function useReadQuery<T>(key: string, load: (signal: AbortSignal) => Promise<T>) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ key: string; attempt: number; data: T | null; error: Error | null } | null>(null)
+  const retry = useCallback(() => setAttempt(value => value + 1), [])
   useEffect(() => {
     const controller = new AbortController()
     void load(controller.signal).then(data => {
@@ -12,6 +13,13 @@ export function useReadQuery<T>(key: string, load: (signal: AbortSignal) => Prom
     })
     return () => controller.abort()
   }, [key, load, attempt])
-  const current = result?.key === key && result.attempt === attempt ? result : null
-  return { data: current?.data ?? null, error: current?.error ?? null, loading: !current, retry: () => setAttempt(value => value + 1) }
+  const exact = result?.key === key && result.attempt === attempt ? result : null
+  const staleData = result?.key === key && result.data !== null ? result.data : null
+  return {
+    data: exact ? exact.data : staleData,
+    error: exact ? exact.error : null,
+    loading: !exact && staleData === null,
+    refreshing: !exact && staleData !== null,
+    retry,
+  }
 }

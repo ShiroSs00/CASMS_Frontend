@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, TechnicalDetails } from '@/shared/ui'
+import { Button, Icon, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, TechnicalDetails } from '@/shared/ui'
 
 import { itineraryApi, itineraryHistoryApi, type ItineraryHistoryEntry } from '../api/itinerary-api'
 import { ItineraryFrame } from '../components/ItineraryUI'
@@ -50,7 +50,7 @@ export function ItineraryHistoryPage() {
   const hasFilters = Boolean(itineraryId || changeType)
   return <ItineraryFrame>
     <PageHeader
-      title="Nhật ký thay đổi lịch trình"
+      title="Lịch sử thay đổi"
       actions={
         access.canDo('ITINERARY_CHANGE_RECORD') && Boolean(plans.data?.length) ? (
           <Button
@@ -64,7 +64,7 @@ export function ItineraryHistoryPage() {
               setError('')
             }}
           >
-            + Ghi nhận điều chỉnh
+            <Icon name="plus"/> Ghi nhận điều chỉnh
           </Button>
         ) : undefined
       }

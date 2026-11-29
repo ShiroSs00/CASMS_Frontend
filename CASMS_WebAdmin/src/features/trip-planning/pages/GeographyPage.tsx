@@ -75,11 +75,11 @@ export function GeographyPage() {
         {Boolean(search || filter) && <Button tone="secondary" autoWidth onClick={() => { setSearch(''); setFilter('') }}>Xóa lọc</Button>}
       </div>
       {adding && <Modal title="Thêm quốc gia vào phạm vi lập chuyến" busy={busy} onClose={() => { if (!busy) setAdding(false) }} footer={<><Button tone="secondary" disabled={busy} onClick={() => setAdding(false)}>Hủy</Button><Button type="submit" form="geography-add-country" busy={busy} disabled={!countryCode || uncertain || Boolean(countries.error) || countries.loading}>Thêm quốc gia</Button></>}>
-      <form id="geography-add-country" className={styles.geographyAdd} onSubmit={event => { event.preventDefault(); void save() }}>
-        {countries.loading && <Loading label="Đang tải danh sách quốc gia…" />}
-        {countries.error && <Notice title="Chưa tải được quốc gia" tone="error"><Button tone="secondary" onClick={countries.retry}>Tải lại</Button></Notice>}
-        <Field htmlFor="geography-country" label="Quốc gia cần thêm"><select id="geography-country" value={countryCode} disabled={busy || countries.loading || Boolean(countries.error)} onChange={event => setCountryCode(event.target.value)}><option value="">Chọn quốc gia</option>{availableCountries.map(country => <option key={country.code} value={country.code}>{country.label}</option>)}</select></Field>
-      </form></Modal>}
+        <form id="geography-add-country" className={styles.geographyAdd} onSubmit={event => { event.preventDefault(); void save() }}>
+          {countries.loading && <Loading label="Đang tải danh sách quốc gia…" />}
+          {countries.error && <Notice title="Chưa tải được quốc gia" tone="error"><Button tone="secondary" onClick={countries.retry}>Tải lại</Button></Notice>}
+          <Field htmlFor="geography-country" label="Quốc gia cần thêm"><select id="geography-country" value={countryCode} disabled={busy || countries.loading || Boolean(countries.error)} onChange={event => setCountryCode(event.target.value)}><option value="">Chọn quốc gia</option>{availableCountries.map(country => <option key={country.code} value={country.code}>{country.label}</option>)}</select></Field>
+        </form></Modal>}
       {list.loading && <Loading label="Đang tải phạm vi…" />}
       {list.error && <Notice title="Chưa tải được phạm vi" tone="error"><p>{list.error.message}</p><Button tone="secondary" onClick={list.retry}>Tải lại</Button></Notice>}
       {list.data && !list.loading && !list.error && <>

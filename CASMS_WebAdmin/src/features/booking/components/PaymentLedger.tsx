@@ -173,7 +173,6 @@ function PaymentLedgerContent({
   return (
     <Panel
       title="Thu tiền & lịch sử giao dịch"
-      subtitle=""
     >
       {frozen && (
         <Notice title="Cần đối chiếu khoản thu trước khi tiếp tục" tone="warning">

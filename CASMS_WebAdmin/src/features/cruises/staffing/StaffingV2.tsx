@@ -1,3 +1,4 @@
+import { Icon } from '@/shared/ui'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -1063,26 +1064,26 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                 <>
                   <li className={styles.readinessItem}>
                     <span className={state.ship && state.ship.modelId ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
-                      {state.ship && state.ship.modelId ? '✓' : '•'}
+                      <Icon name={state.ship && state.ship.modelId ? 'check' : 'clock'} size={14}/>
                     </span>
                     <span>{state.ship && state.ship.modelId ? 'Tàu & mô hình 3D sẵn sàng' : 'Chưa có tàu hoặc mô hình 3D sẵn sàng'}</span>
                   </li>
                   <li className={styles.readinessItem}>
                     <span className={!draft && activeAreas.length > 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
-                      {!draft && activeAreas.length > 0 ? '✓' : '•'}
+                      <Icon name={!draft && activeAreas.length > 0 ? 'check' : 'clock'} size={14}/>
                     </span>
                     <span>{draft ? 'Cần lưu thay đổi ở Bước 1 trước' : `Đã lưu ${activeAreas.length} khu vực mở · Tổng định biên: ${totalRequired} người`}</span>
                   </li>
                   <li className={styles.readinessItem}>
                     <span className={posCoveredCount === activeAreas.length && activeAreas.length > 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
-                      {posCoveredCount === activeAreas.length && activeAreas.length > 0 ? '✓' : '•'}
+                      <Icon name={posCoveredCount === activeAreas.length && activeAreas.length > 0 ? 'check' : 'clock'} size={14}/>
                     </span>
                     <span>Gắn máy POS offline: {posCoveredCount}/{activeAreas.length} khu vực</span>
                   </li>
                   {state.plannedServices.length > 0 && (
                     <li className={styles.readinessItem}>
                       <span className={servicesCoveredCount === state.plannedServices.length ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
-                        {servicesCoveredCount === state.plannedServices.length ? '✓' : '•'}
+                        <Icon name={servicesCoveredCount === state.plannedServices.length ? 'check' : 'clock'} size={14}/>
                       </span>
                       <span>Bố trí dịch vụ vào khu vực có POS: {servicesCoveredCount}/{state.plannedServices.length} dịch vụ</span>
                     </li>
@@ -1093,7 +1094,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                 <>
                   <li className={styles.readinessItem}>
                     <span className={missingStaffCount === 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
-                      {missingStaffCount === 0 ? '✓' : '•'}
+                      <Icon name={missingStaffCount === 0 ? 'check' : 'clock'} size={14}/>
                     </span>
                     <span>
                       {missingStaffCount === 0
@@ -1104,7 +1105,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   {state.activities.length > 0 && (
                     <li className={styles.readinessItem}>
                       <span className={missingActivitiesCount === 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
-                        {missingActivitiesCount === 0 ? '✓' : '•'}
+                        <Icon name={missingActivitiesCount === 0 ? 'check' : 'clock'} size={14}/>
                       </span>
                       <span>
                         {unknownActivityDemand ? 'Cần bổ sung nhu cầu của từng ca hoạt động / tour bờ' : missingActivitiesCount === 0

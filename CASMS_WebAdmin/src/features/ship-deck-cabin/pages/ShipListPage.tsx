@@ -93,7 +93,6 @@ export function ShipListPage() {
 
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Danh sách tàu"
-      description=""
       actions={access.roles.includes('SHIP_MANAGER') && <ButtonLink to="/admin/ships/new">Tạo tàu</ButtonLink>} />
     {state?.archivedShipName && <Notice title="Đã lưu trữ tàu" tone="success">{state.archivedShipName}</Notice>}
     {types.error && <Notice tone="warning" title="Chưa tải được toàn bộ danh mục loại tàu">

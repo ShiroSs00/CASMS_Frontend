@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useShipPackageTemplates } from '@/domain/cruise-package'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -367,16 +367,31 @@ export function CruiseWorkInboxPage() {
 
   const pendingLocationCount = (locationInbox.data ?? []).reduce((sum, item) => sum + (item.pending ?? 0), 0)
   const pendingStaffingCount = (staffingInbox.data ?? []).filter(
-    req => req.status === 'PENDING_SHIP_REVIEW' || (req.workflowVersion !== 'V2' && req.status === 'HR_SUBMITTED'),
+    req => req.status === 'PENDING_SHIP_REVIEW' || req.status === 'HR_SUBMITTED',
   ).length
 
-  function refreshAll() {
-    query.retry()
+  const retryQuery = query.retry
+  const retryLocations = locationInbox.retry
+  const retryStaffingInbox = staffingInbox.retry
+  const refreshAll = useCallback(() => {
+    retryQuery()
     if (isShipManager) {
-      locationInbox.retry()
-      staffingInbox.retry()
+      retryLocations()
+      retryStaffingInbox()
     }
-  }
+  }, [retryQuery, isShipManager, retryLocations, retryStaffingInbox])
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshAll()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refreshAll)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refreshAll)
+    }
+  }, [refreshAll])
 
   return (
     <CruiseFrame>
@@ -384,7 +399,6 @@ export function CruiseWorkInboxPage() {
         <div className={styles.stack}>
           <PageHeader
             title={isShipManager ? 'Xác nhận tàu' : 'Yêu cầu chuẩn bị chương trình'}
-            description=""
             actions={<Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Làm mới</Button>}
           />
 
