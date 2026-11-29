@@ -630,7 +630,7 @@ export function EmployeesPage() {
           busy={saving}
           protectChanges={Boolean(employeeCode || fullName || email || phone || gender || dateOfBirth || address || deptSelect || deptCustom || posSelect || posCustom || role)}
           title="Thêm nhân viên mới"
-          description="Email công việc là tên đăng nhập; hệ thống tự gửi liên kết kích hoạt (hiệu lực 7 ngày)."
+          description="Liên kết kích hoạt có hiệu lực 7 ngày."
           onClose={() => setCreating(false)}
           footer={
             <>

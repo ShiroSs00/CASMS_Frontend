@@ -16,7 +16,7 @@ import {effectiveActivityAreas,programModelBlocker,programServiceLabel} from '..
 import {mainflowApi,type ProgramIssue} from '../api/mainflow-api'
 import {decodeActivities,type ScopedActivity} from '../api/scoped-activity'
 import {CruiseActivityEditor} from './CruiseActivityEditor'
-import {ActivityAreaField,ActivityMeetingPointField,ActivityTimeFields,type CruiseTimeRange,type CruiseVenueOptions} from './CruiseActivityFields'
+import {ActivityAreaField,ActivityTimeFields,type CruiseTimeRange,type CruiseVenueOptions} from './CruiseActivityFields'
 import {CruisePackageEditor} from './CruisePackageEditor'
 import {decodeCommercialExcursions,type ExcursionCommercial} from '../api/scoped-excursion'
 import {CruiseExcursionCommercialEditor} from './CruiseExcursionCommercialEditor'
@@ -154,7 +154,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
    setError('Chọn khu vực hoạt động trên tàu.')
    return
   }
-  const activityVenue={deckId:area?.deckId,location:area?.name,meetingPoint:text('meetingPoint')||null}
+  const activityVenue={deckId:area?.deckId,location:area?.name,meetingPoint:null}
   if((fixedActivity||fromCatalog)&&(!source||catalog.loading||catalog.error)){setError('Chọn hoạt động dùng chung hợp lệ.');return}
   const capacity=text('capacity')?Number(text('capacity')):null
   const requiredStaffRaw=text('requiredStaffCount')
@@ -178,8 +178,8 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
    if(!id||!actual)throw new ApiError('',502)
    if(kind==='activities'){
     const activity=actual as ScopedActivity
-    if(activity.areaId!==area?.id||(activity.meetingPoint??null)!==activityVenue.meetingPoint){
-     throw new ApiError('Chưa đối chiếu được khu vực và điểm tập trung đã lưu.',502)
+    if(activity.areaId!==area?.id){
+     throw new ApiError('Chưa đối chiếu được khu vực hoạt động đã lưu.',502)
     }
    }
    if(fromCatalog){
@@ -418,7 +418,6 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     {(kind==='activities'&&!sourceId&&!fixedActivity||kind==='packages')&&<Field htmlFor="program-description" label={businessCopy('program.field.description')}><textarea id="program-description" name="description"/></Field>}
     {kind==='activities'&&<>
       <div className={styles.activityFull}><ActivityAreaField options={data.options}/></div>
-      <ActivityMeetingPointField id="program-meeting-point"/>
       <Field htmlFor="program-capacity" label="Sức chứa">
         <input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1}
           placeholder={source?.capacity!=null?`Mặc định ${source.capacity} người`:undefined} required={!sourceId||source?.capacity==null}/>

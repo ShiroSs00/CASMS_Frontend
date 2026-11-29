@@ -14,9 +14,9 @@ const v2WaitingCopy: Record<string, string> = {
   PLANNER_CONFIRMED: 'Đã gửi Quản lý vận hành xem xét và phê duyệt phương án nhân sự.',
 }
 
-export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetRequired, providedQuery }: {
-  cruiseId: string; refreshKey: string; onStarted: () => void; onBudgetRequired: () => void
-  providedQuery?: { data: Preparation | null; loading: boolean; error: Error | null; retry: () => void }
+export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetRequired, onRefresh, providedQuery }: {
+  cruiseId: string; refreshKey: string; onStarted: () => void; onBudgetRequired: () => void; onRefresh?: () => void
+  providedQuery?: { data: Preparation | null; loading: boolean; refreshing?: boolean; error: Error | null; retry: () => void }
 }) {
   const provided = Boolean(providedQuery)
   const fallback = useReadQuery(
@@ -178,7 +178,10 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
         {!data.hasOperatingBudget && <p className={workspaceStyles.sectionMeta}>Lưu ngân sách dự kiến trước khi giao việc.</p>}
       </div>}
       {error && <Notice tone="error" title="Chưa hoàn tất thao tác">{error}</Notice>}
-      {current && <Button tone="text" size="compact" autoWidth disabled={busy} onClick={query.retry}>
+      {current && <Button tone="text" size="compact" autoWidth busy={Boolean(query.refreshing)} disabled={busy} onClick={() => {
+        if (onRefresh) onRefresh()
+        else query.retry()
+      }}>
         Cập nhật tiến độ
       </Button>}
     </section>

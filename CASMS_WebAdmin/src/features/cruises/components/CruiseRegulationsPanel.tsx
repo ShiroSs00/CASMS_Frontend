@@ -152,7 +152,6 @@ export function CruiseRegulationsPanel({
   return (
     <Panel
       title={`Quy định vận hành${countSuffix}`}
-      subtitle=""
     >
       <CruisePrivateRegulations cruiseId={cruise.cruiseId} canCreate={canAssign && cruise.status === 'DRAFT'} onSaved={handleAssigned}/>
       <div className={styles.regReferenceBar}>

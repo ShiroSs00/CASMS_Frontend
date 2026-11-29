@@ -132,6 +132,11 @@ export function DayPane({
       timeNumber(stop.allAboardDayNumber, stop.allAboardTime) > timeNumber(stop.arrivalDayNumber, stop.plannedArrivalTime) &&
       withinDeparture && hasPlannedDestination
     return <>
+      {terminalBlocker && <p className={styles.muted}>Hạn trở lại tàu: {stop.allAboardDayNumber && stop.allAboardTime
+        ? `Ngày ${stop.allAboardDayNumber} · ${shortTime(stop.allAboardTime)}`
+        : 'Chưa đặt hạn trở lại'}. {stop.disembarkationDayNumber && stop.disembarkationStartTime
+          ? `Bắt đầu trả khách: ngày ${stop.disembarkationDayNumber} · ${shortTime(stop.disembarkationStartTime)}.`
+          : ''}</p>}
       {editable && (canAddTour
         ? <Button tone="secondary" size="compact" disabled={busy} onClick={() => onEntry('SHORE_EXCURSION', undefined, stop.clientKey)}>Thêm tour bờ</Button>
         : <p className={hasDeadline && !withinDeparture ? styles.error : styles.muted} role={hasDeadline && !withinDeparture ? 'alert' : undefined}>

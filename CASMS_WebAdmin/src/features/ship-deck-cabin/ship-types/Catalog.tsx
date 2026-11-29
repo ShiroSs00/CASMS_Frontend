@@ -51,7 +51,6 @@ export function ShipTypeCatalogPage() {
   const clearFilters = () => { setInput(''); setQ(''); setStatus(undefined); setPage(0) }
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Loại tàu"
-      description=""
       actions={<ButtonLink to="/admin/ship-types/new">Tạo loại tàu</ButtonLink>} />
     <section aria-label="Bộ lọc loại tàu">
       <form className={styles.catalogFilters} role="search" noValidate onSubmit={event => { event.preventDefault(); setQ(input.trim()); setPage(0) }}>

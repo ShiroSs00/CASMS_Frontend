@@ -127,7 +127,6 @@ export function SepayReconciliationPanel({
     <div className={styles.stack}>
       <Panel
         title="Đối soát giao dịch VietQR / SePay"
-        subtitle=""
       >
         <div className={styles.financeToolbar}>
           <div className={styles.financeToolbarStats}>

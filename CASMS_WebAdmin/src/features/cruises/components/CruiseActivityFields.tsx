@@ -30,12 +30,6 @@ export function ActivityAreaField({ options }: { options: CruiseVenueOptions }) 
   </Field>
 }
 
-export function ActivityMeetingPointField({ id, value }: { id: string; value?: string | null }) {
-  return <Field htmlFor={id} label="Điểm tập trung">
-    <input id={id} name="meetingPoint" defaultValue={value ?? ''} placeholder="Ví dụ Sảnh chính" maxLength={255} />
-  </Field>
-}
-
 export function ActivityTimeFields({
   departure,
   arrival,

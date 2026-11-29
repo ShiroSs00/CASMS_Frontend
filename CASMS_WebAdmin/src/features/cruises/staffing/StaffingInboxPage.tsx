@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -88,11 +88,26 @@ function StaffingInbox({ review }: { review: boolean }) {
   const title = hr ? (canAssignShipManager ? hrSubtaskTitle : 'Phân công nhân sự') : shipWorkspace ? 'Phương án khu vực & nhân sự'
     : ship && operations && !selectedId ? 'Phương án tàu và nhân sự' : 'Duyệt phương án nhân sự'
 
-  function refreshAll() {
-    inbox.retry()
-    pipeline.retry()
-    if (canAssignShipManager) shipManagerQueue.retry()
-  }
+  const retryInbox = inbox.retry
+  const retryPipeline = pipeline.retry
+  const retryShipManagerQueue = shipManagerQueue.retry
+  const refreshAll = useCallback(() => {
+    retryInbox()
+    retryPipeline()
+    if (canAssignShipManager) retryShipManagerQueue()
+  }, [retryInbox, retryPipeline, canAssignShipManager, retryShipManagerQueue])
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshAll()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refreshAll)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refreshAll)
+    }
+  }, [refreshAll])
 
   function openRequest(id: string) {
     const next = new URLSearchParams(searchParams)
@@ -192,7 +207,6 @@ function StaffingInbox({ review }: { review: boolean }) {
         <div className={styles.stack}>
           <PageHeader
             title={hr ? title : shipWorkspace ? 'Khu vực và nhân sự' : title}
-            description=""
             actions={
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Làm mới</Button>
             }
@@ -559,6 +573,10 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
     )
   }
   if (request.data.workflowVersion === 'V2' || request.data.status === 'PENDING_SHIP_REVIEW') {
+    const syncHeaderOnly = () => {
+      request.retry()
+      onChanged()
+    }
     const syncAll = () => {
       setRefreshTick(tick => tick + 1)
       request.retry()
@@ -581,7 +599,7 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
           request={request.data}
           refreshKey={refreshTick}
           readOnly={readOnly}
-          onChanged={syncAll}
+          onChanged={syncHeaderOnly}
           onCompleted={onCompleted}
           activitySection={!review && !readOnly && request.data.status === 'SENT_TO_HR'
             ? <Assignments request={request.data} refresh={syncAll} activityOnly />

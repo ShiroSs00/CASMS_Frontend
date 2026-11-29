@@ -1,5 +1,5 @@
 import { OperationsPlanningTasks } from '../components/OperationsPlanningTasks'
-import { Fragment, useCallback, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -59,7 +59,7 @@ export function CruisePlanQueuePage() {
     `received-plans:${access.userId}:${allowed}`,
     useCallback(signal => (allowed ? mainflowApi.queue(signal, true) : Promise.resolve(null)), [allowed]),
   )
-  const shouldLoadGroups = canConfirmGroups && resolvedMode === 'section-groups'
+  const shouldLoadGroups = canConfirmGroups
   const groupsQuery = useReadQuery(
     `submitted-groups-overview:${access.userId}:${shouldLoadGroups}`,
     useCallback(
@@ -67,11 +67,31 @@ export function CruisePlanQueuePage() {
       [shouldLoadGroups],
     ),
   )
-  const shouldLoadFees = canSetFees && resolvedMode === 'port-fees'
+  const shouldLoadFees = canSetFees
   const requests = useReadQuery(
     `sale-terms-requests:${access.userId}:${shouldLoadFees}`,
     useCallback(signal => (shouldLoadFees ? saleTermsApi.setupRequests(signal) : Promise.resolve(null)), [shouldLoadFees]),
   )
+  const retryPlans = query.retry
+  const retryGroups = groupsQuery.retry
+  const retryFees = requests.retry
+  useEffect(() => {
+    if (!allowed) return
+    const refreshQueues = () => {
+      retryPlans()
+      if (canConfirmGroups) retryGroups()
+      if (canSetFees) retryFees()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshQueues()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refreshQueues)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refreshQueues)
+    }
+  }, [allowed, canConfirmGroups, canSetFees, retryPlans, retryGroups, retryFees])
   const [selected, setSelected] = useState<SaleTermsSetup | null>(null)
   const [saved, setSaved] = useState('')
   const selectMode = (next: QueueMode) => {
@@ -609,7 +629,6 @@ export function CruisePlanQueuePage() {
             {activeMode === 'port-fees' && canSetFees && (
               <Panel
                 title="Yêu cầu cấu hình thuế và phí cảng"
-                subtitle=""
               >
                 {requests.loading && <Loading label="Đang tải yêu cầu…" />}
                 {requests.error && (
