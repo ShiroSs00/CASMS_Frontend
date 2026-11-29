@@ -2,7 +2,7 @@ import { apiRequest } from '@/shared/api'
 import { journeyTime, validTimeZone, zonedInput } from '@/shared/lib/journey-time'
 import { type ExcursionFormValues, type ShoreExcursion } from '../model/shore-excursion'
 
-export type StopOption = { cruiseStopId: string; cruiseId?:string|null; timeZoneId?:string|null; label: string; plannedArrival: string; plannedDeparture: string; allAboardTime?: string | null; arrivalMethod?: string | null; tenderTransferMinutes?: number | null }
+export type StopOption = { isDisembarkation?:boolean; disembarkationStartsAt?:string|null; disembarkationEndsAt?:string|null; cruiseStopId: string; cruiseId?:string|null; timeZoneId?:string|null; portTimeZoneId?:string|null; label: string; plannedArrival: string; plannedDeparture: string; allAboardTime?: string | null; arrivalMethod?: string | null; tenderTransferMinutes?: number | null }
 export type SupplierOption = { supplierId: string; supplierName: string; status: string; verificationStatus: string }
 export type DestinationOption = { destinationId: string; destinationName: string; country?: string | null }
 async function plans(signal?: AbortSignal) {
@@ -35,7 +35,7 @@ export const excursionContextApi = {
         .filter(item => Boolean(item?.cruiseStopId) && Number.isFinite(Date.parse(item.plannedArrival)) && Number.isFinite(Date.parse(item.plannedDeparture)))
         .map(item => {
           const port = ports.find(port => port.portId === item.portId)
-          const zone = port?.timeZoneId
+          const zone = item.portTimeZoneId ?? port?.timeZoneId
           return { ...item, cruiseId: itinerary.cruiseId, timeZoneId: zone,
             label: `${itinerary.itineraryName} · Lần ghé ${item.stopOrder ?? 'chưa có thứ tự'} · ${port?.portName ?? 'Chưa tải được tên cảng'}` }
         })
@@ -48,10 +48,19 @@ export const excursionContextApi = {
   },
 }
 
+export function excursionFinalPortBlocker(stop:StopOption|undefined) {
+  if (!stop?.isDisembarkation) return ''
+  const start=Date.parse(stop.disembarkationStartsAt??''),arrival=Date.parse(stop.plannedArrival)
+  if (!Number.isFinite(start)||!Number.isFinite(arrival)) return 'Cần nhập giờ trả khách trước khi thêm tour.'
+  return start-arrival<120*60000?'Không đủ 2 giờ trước khi trả khách.':''
+}
+
 export function excursionWindow(stop: StopOption | undefined) {
-  if (!stop) return null
+  if (!stop || excursionFinalPortBlocker(stop)) return null
   const earliestStart = Date.parse(stop.plannedArrival) + Math.max(0, stop.tenderTransferMinutes ?? 0) * 60000
-  const returnDeadline = Date.parse(stop.allAboardTime || stop.plannedDeparture)
+  const portDeadline = Date.parse(stop.allAboardTime || stop.plannedDeparture)
+  const disembarkation = Date.parse(stop.disembarkationStartsAt ?? '')
+  const returnDeadline = Number.isFinite(disembarkation) ? Math.min(portDeadline,disembarkation) : portDeadline
   return Number.isFinite(earliestStart) && Number.isFinite(returnDeadline) && returnDeadline > earliestStart ? { earliestStart, returnDeadline } : null
 }
 

@@ -1,8 +1,9 @@
-import { useCallback, useId, useRef, useState } from 'react'
+import { Changes } from '@/shared/ui/form-change-context'
+import { useContext, useCallback, useId, useRef, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { journeyTime, SHIP_TIME_ZONE, validTimeZone, wallTimeToInstant, zonedInput } from '@/shared/lib/journey-time'
-import { Badge, Button, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Notice, Panel, useFormChanges, UnsavedForms } from '@/shared/ui'
 import styles from './ManagerWorkspace.module.css'
 
 type Plan = {
@@ -20,7 +21,11 @@ type Plan = {
   expectedPassengerCount: number | null
 }
 
-export function DisembarkationPlan({ cruiseId }: { cruiseId: string }) {
+export function DisembarkationPlan(props: {cruiseId:string}) {
+  const managed=useContext(Changes)
+  return managed?<DisembarkationContent {...props}/>:<UnsavedForms><DisembarkationContent {...props}/></UnsavedForms>
+}
+function DisembarkationContent({ cruiseId }: { cruiseId: string }) {
   const path = `/cruise/${encodeURIComponent(cruiseId)}/disembarkation`
   const query = useReadQuery(
     path,
@@ -64,12 +69,13 @@ function PlanForm({ plan, path, onSaved }: { plan: Plan; path: string; onSaved: 
   const availableMinutes = Number.isFinite(arrival) && Number.isFinite(endLimit) && endLimit > arrival
     ? Math.floor((endLimit - arrival) / 60_000)
     : 0
-  const suggestedMinutes = availableMinutes > 0 ? Math.min(60, availableMinutes) : ''
-  const [start, setStart] = useState(plan.startsAt && zone ? zonedInput(plan.startsAt, zone).slice(0, 16) : arrivalWall)
-  const [minutes, setMinutes] = useState(plan.durationMinutes?.toString() ?? (suggestedMinutes ? String(suggestedMinutes) : ''))
+  const [start, setStart] = useState(plan.startsAt && zone ? zonedInput(plan.startsAt, zone).slice(0, 16) : '')
+  const [minutes, setMinutes] = useState(plan.durationMinutes?.toString() ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
+  const originalStart=plan.startsAt&&zone?zonedInput(plan.startsAt,zone).slice(0,16):''
+  useFormChanges(start!==originalStart||minutes!==(plan.durationMinutes?.toString()??''),busy)
   let startsAt = ''
   let fieldError = ''
   if (zone && start) {
@@ -95,6 +101,7 @@ function PlanForm({ plan, path, onSaved }: { plan: Plan; path: string; onSaved: 
 
   return (
     <div className={styles.disembarkationBlock}>
+
       <div className={styles.disembarkationHeader}>
         <div>
           <strong>{plan.portName}</strong>
@@ -225,6 +232,10 @@ function PlanForm({ plan, path, onSaved }: { plan: Plan; path: string; onSaved: 
           {error && (
             <Notice title="Chưa lưu được khung trả khách" tone="error">
               {error}
+              <p>Nếu lịch đã thay đổi hoặc kết quả lưu chưa rõ, tải lại kế hoạch để đối chiếu trước khi gửi tiếp.</p>
+              <Button type="button" tone="secondary" disabled={busy} onClick={()=>{
+                if(window.confirm('Tải kế hoạch mới nhất và bỏ các mốc giờ đang nhập?'))onSaved()
+              }}>Tải lại kế hoạch</Button>
             </Notice>
           )}
         </form>

@@ -64,9 +64,8 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
     {!full&&<Notice title={trip?'Phạm vi chỉnh sửa hiện có':'Chức năng tạo đang chờ cập nhật'} tone="warning">{trip?'Chế độ hiện tại chỉ lưu tên và giới thiệu. Thời lượng, nhiều miền/quốc gia của biểu mẫu mới chưa có hợp đồng lưu đầy đủ.':'Chưa thể tạo khung chuyến ở đây. Bạn có thể quay lại danh sách và mở lịch trình của chuyến đã có.'}</Notice>}
     {!permitted&&<Notice title="Chỉ xem thông tin chuyến">Tài khoản hoặc trạng thái chuyến hiện tại không cho phép chỉnh sửa.</Notice>}
     {trip?.durationIssue&&<Notice title="Cần đối soát thời lượng" tone="warning">{trip.durationIssue}</Notice>}{locked&&<Notice title="Thời lượng đã khóa">Chuyến đi có mẫu đã chốt nên không thể đổi số ngày. Nếu cần đổi thời lượng, hãy <Link to={`${root}/new`}>tạo khung chuyến mới</Link>.</Notice>}
-    {recovery&&<OperationRecovery operation={operation} onClose={()=>setRecovery(false)}/>}<Panel title="Thiết lập khung chuyến"><form id="trip-info" className={styles.single} onSubmit={e=>void save(e)} noValidate>
-      <section className={styles.infoSection} aria-labelledby="trip-identity-heading">
-        <h3 id="trip-identity-heading">Nhận diện chuyến</h3>
+    {recovery&&<OperationRecovery operation={operation} onClose={()=>setRecovery(false)}/>}<Panel title="Khung chuyến"><form id="trip-info" className={styles.single} onSubmit={e=>void save(e)} noValidate>
+      <section className={styles.infoSection} aria-label="Tên và giới thiệu khung chuyến">
       <Field htmlFor="trip-name" label="Tên chuyến *" error={show('name')}><input id="trip-name" value={form.name} maxLength={200} required disabled={!permitted||busy} aria-invalid={Boolean(show('name'))} onBlur={()=>setTouched(t=>({...t,name:true}))} onChange={e=>change('name',e.target.value)}/></Field>
       <Field htmlFor="trip-description" label="Giới thiệu (tùy chọn)"><textarea id="trip-description" rows={4} value={form.description} disabled={!permitted||busy} onChange={e=>change('description',e.target.value)}/></Field>
       </section>
@@ -94,7 +93,7 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
       <section className={styles.infoSection} aria-labelledby="trip-departure-window">
         <h3 id="trip-departure-window">Khung giờ khởi hành</h3>
         {windowLocked && <p className={styles.muted}>Khung giờ khởi hành đã khóa.</p>}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(12rem, 1fr))', gap: '16px' }}>
+        <div className={styles.departureTimeFields}>
           {([
             ['earliestDeparture', 'Giờ khởi hành sớm nhất'],
             ['latestDeparture', 'Giờ khởi hành trễ nhất'],

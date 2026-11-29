@@ -2,7 +2,7 @@ import { validOperatingWindows, sameOperatingWindows, type ServiceOperatingWindo
 import { servicePurchaseFlags, type CatalogItem, type CatalogKind, type ServiceUsagePolicy } from './catalog'
 export const packageTypes: Record<string, string> = { BASIC: 'Cơ bản', PLUS: 'Tiêu chuẩn nâng cao', PREMIUM: 'Cao cấp', PREMIUM_PLUS: 'Cao cấp đặc biệt', ADVANCED: 'Nâng cao', ADD_ON: 'Dịch vụ bổ sung' }
 // Values present in the backend catalog seed; additional persisted values are merged by the form.
-export const serviceTypes: Record<string, string> = { DINING: 'Ẩm thực', BEVERAGE: 'Đồ uống', INTERNET: 'Internet', WELLNESS: 'Chăm sóc sức khỏe', SPA_WELLNESS: 'Spa & chăm sóc sức khỏe', SHORE_EXCURSION: 'Tham quan bờ', ENTERTAINMENT_ACTIVITY: 'Giải trí & hoạt động', PHOTOGRAPHY: 'Nhiếp ảnh', CABIN_SERVICE: 'Dịch vụ cabin', LAUNDRY: 'Giặt là', CHILDCARE_FAMILY: 'Trẻ em & gia đình', MEDICAL_ASSISTANCE: 'Hỗ trợ y tế', TRANSPORTATION: 'Đưa đón' }
+export { serviceTypes } from '@/shared/i18n/service-labels'
 export const productTypes: Record<string, string> = { SOUVENIR: 'Quà lưu niệm' }
 
 type PurchaseFlag = keyof typeof servicePurchaseFlags

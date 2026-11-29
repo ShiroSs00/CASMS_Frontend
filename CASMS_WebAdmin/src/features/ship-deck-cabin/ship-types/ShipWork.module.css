@@ -53,6 +53,16 @@ td.version { max-width: 13rem; }
 .catalogTable tr > :nth-child(n+3) { white-space:nowrap; }
 .catalogTable thead th:nth-child(n+3):nth-child(-n+5) { text-align:end; }
 .catalogTable tbody th { min-width:10rem; }
+.catalogTable tbody th small,
+.shipListTable tbody th small {
+  display:block;
+  margin-block-start:var(--space-1);
+  color:var(--text-secondary);
+  font-size:var(--text-xs);
+  font-weight:400;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
 .catalogTable tr > :first-child { min-width:7rem;white-space:nowrap; }
 .tableHint { display:none; }
 .typeStatusBar { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:var(--space-3);border-block-end:1px solid var(--border-default);padding-block-end:var(--space-4); }

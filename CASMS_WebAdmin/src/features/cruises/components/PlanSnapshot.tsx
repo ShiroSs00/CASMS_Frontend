@@ -1,3 +1,5 @@
+import { formatOperatingBudget } from '../api/preparation-api'
+import { regulationStatusLabels, regulationTypeLabels, formatRegulationValue, type SharedRegulationType, type SharedRegulationStatus } from '@/shared/i18n/regulation-labels'
 import {DataTable,RecordFacts} from '@/shared/ui'
 import type {ReactNode} from 'react'
 import styles from './PlanSnapshot.module.css'
@@ -25,11 +27,17 @@ export function PlanSnapshot({snapshot,includePricing=true}:{snapshot:unknown;in
  return <div className={styles.snapshot}>
   <section className={styles.overview} aria-label="Thông tin chuyến khởi hành đã gửi">
   <RecordFacts entries={[
+   ['Ngân sách vận hành',typeof c.operating_budget_vnd==='string'&&/^[1-9][0-9]{0,17}$/.test(c.operating_budget_vnd)?formatOperatingBudget(c.operating_budget_vnd):'Chưa có ngân sách chính xác trong bản đã gửi'],
    ['Mã chuyến khởi hành',value(c.cruise_code)],['Tên chuyến khởi hành',value(c.cruise_name)],
    ['Khởi hành',clock(c.departure_datetime)],['Kết thúc',clock(c.return_datetime)],
    ['Phạm vi',domainStatus('source.scope',String(c.planned_scope))],['Cấu trúc lịch',domainStatus('cruise.itinerary',String(c.itinerary_mode))],
   ]}/>
   </section>
+  {Array.isArray(s.regulations)&&<SnapshotGroup title="Quy định trong hồ sơ" count={rows(s.regulations).length} unit="quy định">
+    <DataTable label="Quy định đã gửi" headers={['Quy định','Loại','Giá trị','Phạm vi','Trạng thái']}>
+      {rows(s.regulations).map((rule,index)=><tr key={String(rule.regulation_id??index)}><th scope="row">{value(rule.name)}</th><td>{regulationTypeLabels[rule.regulation_type as SharedRegulationType]??'Chưa xác định loại'}</td><td>{formatRegulationValue(typeof rule.value==='string'?rule.value:null,typeof rule.unit==='string'?rule.unit:null)}</td><td>{rule.owning_cruise_id?'Riêng chuyến này':rule.scope==='GLOBAL'?'Toàn hệ thống':rule.scope==='SHIP'?'Theo tàu':'Được gán cho chuyến'}</td><td>{regulationStatusLabels[rule.status as SharedRegulationStatus]??'Chưa xác định trạng thái'}</td></tr>)}
+    </DataTable>
+  </SnapshotGroup>}
   <SnapshotGroup title="Lần ghé cảng" count={rows(s.stops).length} unit="lần ghé">
   {rows(s.stops).length?<DataTable label="Lần ghé cảng trong bản đã gửi" headers={['Thứ tự','Cảng','Dự kiến đến','Dự kiến rời','Hạn trở lại tàu']}>
     {[...rows(s.stops)].sort((a,b)=>(numeric(a.stop_order)??999)-(numeric(b.stop_order)??999)).map((stop,index)=>{const port=portFor(stop.port_id);return <tr key={String(stop.cruise_stop_id??index)}>

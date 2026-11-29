@@ -12,7 +12,7 @@ export function OperatingBudgetHistory({ cruiseId, refreshKey }: { cruiseId: str
   const access=useSessionAccess()
   const query=useReadQuery(`ops-budget-history:${access.userId}:${cruiseId}:${refreshKey}`,useCallback(signal=>apiRequest<BudgetEvent[]>(`/cruise-preparation-reviews/operating-budgets/${encodeURIComponent(cruiseId)}/history`,{signal}),[cruiseId]))
   return <section aria-label="Lịch sử ngân sách vận hành">
-    <h4>Lịch sử dự toán và xét duyệt</h4>
+    <h4>Lịch sử ngân sách (gồm quy trình trước đây)</h4>
     {query.loading&&<Loading label="Đang tải lịch sử ngân sách…"/>}
     {query.error&&<Notice title="Chưa tải được lịch sử ngân sách" tone="error"><p>{query.error.message}</p><Button tone="secondary" onClick={query.retry}>Tải lại lịch sử</Button></Notice>}
     {query.data&&!query.loading&&!query.error&&(query.data.length?<DataTable label="Lịch sử ngân sách" headers={['Thời gian · giờ Việt Nam','Người thực hiện','Thao tác','Số tiền dự toán','Phản hồi']}>

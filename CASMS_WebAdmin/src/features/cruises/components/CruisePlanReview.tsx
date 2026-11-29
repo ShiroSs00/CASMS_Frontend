@@ -1,3 +1,4 @@
+import { OperatingBudgetHistory } from './OperatingBudgetHistory'
 import type { ReactNode } from 'react'
 import {useNavigate} from 'react-router'
 import {usePlanQuery} from '../hooks/usePlanQuery'
@@ -6,7 +7,6 @@ import {uniqueConditionCodes} from '../model/operations-issues'
 import {FrozenPlanPackages,PlanPackageSelection} from './PlanPackageSelection'
 import {allowedDepartureSections,type DepartureSection} from '../model/preparation'
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
-import type { CruiseDetailView } from '../model/cruise-view'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
@@ -24,10 +24,10 @@ import styles from './ManagerWorkspace.module.css'
 import {planReviewActions,planReviewStates} from '../model/plan-review'
 import {planConditionMessage,planConditionTitle} from '../model/plan-condition-copy'
 import { bookingWindowsNeedAttention, packagePreparationBlockers } from '../model/package-selection-state'
-import {coordinatorDossierSections,preparationApi,preparationStatusLabels} from '../api/preparation-api'
+import {coordinatorDossierSections,formatOperatingBudget,preparationApi,preparationStatusLabels} from '../api/preparation-api'
 const actionKeys={submit:'cruise.plan.SUBMIT_ACTION',withdraw:'cruise.plan.WITHDRAW_ACTION',approve:'cruise.plan.APPROVE_ACTION',reject:'cruise.plan.REJECT_ACTION','request-revision':'cruise.plan.REQUEST_REVISION_ACTION',ready:'cruise.ready.SET_READY_ACTION'} as const
 const safeError=(error:unknown)=>error instanceof ApiError&&error.code==='SELF_APPROVAL_FORBIDDEN'?'Bạn đã tham gia chuẩn bị hồ sơ hoặc điều khoản. Cần người xét duyệt khác.':businessErrorMessage(error instanceof ApiError?error.code:undefined,'')
-export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;cruiseDetail?:CruiseDetailView;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
+export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -37,6 +37,8 @@ export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,o
  const [evidence,setEvidence]=useState('')
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
+ const readDossierBudget=allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
+ const dossierBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId]))
  const coordinatorSections=coordinatorDossierSections(dossier.data?.sections??[])
  const pendingSections=coordinatorSections.filter(section=>!['SUBMITTED','CONFIRMED'].includes(section.status))
  const dossierAllowed=Boolean(dossier.data&&!dossier.loading&&!dossier.error&&dossier.data.coordinatorUserId===access.userId&&access.has('CRUISE_PREPARATION_SUBMIT')&&pendingSections.every(section=>section.allowedActions.includes('SUBMIT')))
@@ -128,7 +130,7 @@ export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,o
  </>
  }
  const supplement=Boolean(data&&['SUBMITTED','APPROVED'].includes(data.planStatus))
- const submitLabel=supplement?'Gửi bổ sung cho Quản lý vận hành':'Nộp hồ sơ chuyến khởi hành'
+ const submitLabel=supplement?'Gửi bổ sung':'Gửi duyệt'
  const actionLabel=(value:MainflowAction)=>value==='ready'?'Xác nhận sẵn sàng mở bán':value==='approve'?'Phê duyệt kế hoạch':value==='reject'?'Từ chối kế hoạch':value==='request-revision'?'Yêu cầu chỉnh sửa kế hoạch':businessCopy(actionKeys[value])
  const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||Boolean(query.error)||(action==='approve'&&evidenceMissing)||(action==='submit'&&!dossierValid)||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
    {action==='submit'&&<>
@@ -240,17 +242,10 @@ export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,o
       <div className={styles.dossierStatusGroup}>
         <div className={styles.dossierStatusTitle}>
           <Badge label={approvalNeedsReview ? 'Kế hoạch cần đối chiếu lại' : planReviewStates[data.planStatus].title} tone={approvalNeedsReview ? 'warning' : planReviewStates[data.planStatus].tone} />
-          <span className={styles.dossierVersionTag}>
-            {data.submittedRevision != null ? `Bản đã gửi #${data.submittedRevision}` : `Bản nháp · Rev ${data.revision}`}
-          </span>
+          {data.submittedRevision != null && (
+            <span className={styles.dossierVersionTag}>Bản đã gửi #{data.submittedRevision}</span>
+          )}
         </div>
-        <p className={styles.dossierStatusDesc}>
-          {approvalNeedsReview
-            ? 'Nội dung kế hoạch đã thay đổi sau khi duyệt. Cần bổ sung và nộp lại để Quản lý vận hành xác nhận.'
-            : readyToSubmit
-              ? 'Đã đủ điều kiện tối thiểu. Kiểm tra lại gói du thuyền và khung thời gian trước khi nộp hồ sơ.'
-              : planReviewStates[data.planStatus].description}
-        </p>
         {(data.submittedAt || data.reviewedAt) && (
           <p className={styles.sectionMeta}>
             {data.submittedAt ? `Đã gửi: ${journeyTime(data.submittedAt, SHIP_TIME_ZONE)} (UTC+7)` : ''}
@@ -276,13 +271,24 @@ export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,o
 
     {planConditions}
 
-    {cruiseDetail && (
-      <dl className={styles.dossierSummaryFacts}>
-        <div><dt>Chuyến</dt><dd>{cruiseDetail.cruise.cruiseCode} · {cruiseDetail.cruise.cruiseName}</dd></div>
-        <div><dt>Tàu khai thác</dt><dd>{cruiseDetail.ship?.shipName ?? 'Chưa phân công tàu'}</dd></div>
-        <div><dt>Lịch trình</dt><dd>{cruiseDetail.cruise.sourceTripCode ? `${cruiseDetail.cruise.sourceTripCode}${cruiseDetail.cruise.sourceVersionNumber != null ? ` · Phiên bản ${cruiseDetail.cruise.sourceVersionNumber}` : ''}` : 'Tùy chỉnh'}</dd></div>
-        <div><dt>Khách dự kiến</dt><dd>{cruiseDetail.cruise.expectedPassengerCount != null ? `${cruiseDetail.cruise.expectedPassengerCount} khách` : 'Chưa nhập'}</dd></div>
-      </dl>
+    {readDossierBudget && data.submittedSnapshot == null && (
+      <div className={styles.dossierHeaderBar}>
+        <div className={styles.dossierStatusGroup}>
+          <span className={styles.prepTaskOwner}>Ngân sách vận hành gửi kèm hồ sơ</span>
+          <strong>
+            {dossierBudget.loading
+              ? 'Đang tải…'
+              : dossierBudget.data?.amountVnd
+                ? formatOperatingBudget(dossierBudget.data.amountVnd)
+                : 'Chưa nhập ngân sách vận hành'}
+          </strong>
+        </div>
+        {editablePlan && onSection && (
+          <Button tone="secondary" size="compact" autoWidth onClick={() => onSection('overview')}>
+            {dossierBudget.data?.amountVnd ? 'Chỉnh sửa ngân sách' : 'Nhập ngân sách'}
+          </Button>
+        )}
+      </div>
     )}
 
     <div className={styles.dossierColumns}>
@@ -320,6 +326,7 @@ export function CruisePlanReview({cruiseId,cruiseDetail,refreshKey=0,onChanged,o
   </>}
   {success&&<Notice title={manager?'Kết quả gửi hồ sơ':'Đã ghi nhận quyết định'} tone="success">{success}</Notice>} {error&&!action&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}
   {uncertain&&!action&&<Notice title="Hệ thống chưa xác nhận được kết quả"><Button busy={busy} onClick={()=>void reconcile()}>Đối chiếu lại hồ sơ</Button></Notice>}
+  {ops&&access.has('CRUISE_PREPARATION_CONFIRM')&&data&&data.planStatus!=='DRAFT'&&<OperatingBudgetHistory cruiseId={cruiseId} refreshKey={epoch}/>}
   {actionDialog}
  </Panel>
 }

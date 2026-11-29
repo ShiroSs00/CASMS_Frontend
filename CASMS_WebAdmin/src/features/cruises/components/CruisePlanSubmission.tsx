@@ -16,7 +16,6 @@ export function CruisePlanSubmission({ detail, refreshKey, onChanged, onSection 
       <CruisePlanReview
         itineraryMode={detail.cruise.itineraryMode}
         cruiseId={detail.cruise.cruiseId}
-        cruiseDetail={detail}
         refreshKey={refreshKey}
         onChanged={onChanged}
         mode="dossier"

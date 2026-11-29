@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { disembarkationErrors, disembarkationEndLabel, finalPortTourBlocker } from '../model/disembarkation'
 import { describeRouteDays, projectRoute } from '../model/route-order'
 import { SourcePicker } from './SourcePicker'
 import { Button, Field } from '@/shared/ui'
@@ -11,7 +12,7 @@ type Props = {
   departurePorts?: { data: Source[]; loading: boolean; error: string; retry: () => void }
   departureWindow?: { earliest?: string | null; latest?: string | null }
   onDeparture?: (value: Partial<Pick<Day, 'departurePortId' | 'departurePortName' | 'plannedDepartureTime'>>) => void
-  onDisembarkation?: (portId: string | null, times?: Partial<Pick<Stop, 'plannedArrivalTime' | 'plannedDepartureTime'>>) => void
+  onDisembarkation?: (portId: string | null, times?: Partial<Pick<Stop, 'plannedArrivalTime' | 'plannedDepartureTime' | 'disembarkationDayNumber' | 'disembarkationStartTime' | 'disembarkationMinutes'>>) => void
   content: Content
   day: Day
   editable: boolean
@@ -64,11 +65,10 @@ export function DayPane({
   const isFirstDay = day.dayNumber === 1
   const isLastDay = day.dayNumber === content.days.length
   const disembarkationStop = content.stops.find(s => s.isDisembarkation)
-  const hasEndingTours = Boolean(disembarkationStop && content.entries.some(entry => entry.kind === 'SHORE_EXCURSION' && entry.stopClientKey === disembarkationStop.clientKey))
   const legacyDeparture = isFirstDay ? stops.find(stop => stop.isEmbarkation) : undefined
   const visits = stops.filter(stop => !stop.isEmbarkation && (!stop.isDisembarkation || !isLastDay))
   const canConfigurePort = day.dayType === 'PORT_DAY'
-  const editEndingInline = editable && !hasEndingTours && (!disembarkationStop || disembarkationStop.callType === 'NORMAL')
+  const editEndingInline = editable
 
   function agendaRow(entry: Entry) {
     const continuation = entry.startDayNumber !== day.dayNumber
@@ -127,20 +127,21 @@ export function DayPane({
     const hasPlannedDestination = Boolean(stop.destinationId || stop.visits?.length)
     const withinDeparture = stop.allAboardDayNumber != null && Boolean(stop.allAboardTime) &&
       (!stop.plannedDepartureTime || timeNumber(stop.allAboardDayNumber, stop.allAboardTime) <= timeNumber(stop.departureDayNumber, stop.plannedDepartureTime))
-    const canAddTour = stop.allAboardDayNumber != null && Boolean(stop.allAboardTime && stop.plannedArrivalTime) &&
+    const terminalBlocker = finalPortTourBlocker(stop)
+    const canAddTour = !terminalBlocker && stop.allAboardDayNumber != null && Boolean(stop.allAboardTime && stop.plannedArrivalTime) &&
       timeNumber(stop.allAboardDayNumber, stop.allAboardTime) > timeNumber(stop.arrivalDayNumber, stop.plannedArrivalTime) &&
       withinDeparture && hasPlannedDestination
     return <>
       {editable && (canAddTour
         ? <Button tone="secondary" size="compact" disabled={busy} onClick={() => onEntry('SHORE_EXCURSION', undefined, stop.clientKey)}>Thêm tour bờ</Button>
         : <p className={hasDeadline && !withinDeparture ? styles.error : styles.muted} role={hasDeadline && !withinDeparture ? 'alert' : undefined}>
-            {hasDeadline && !withinDeparture
+            {terminalBlocker || (hasDeadline && !withinDeparture
               ? 'Hạn trở lại tàu đang vượt quá giờ kết thúc / giờ rời cảng. Hãy chỉnh lại hạn trở lại tàu.'
               : !hasDeadline
                 ? 'Đặt hạn trở lại tàu và thêm Điểm tham quan để thêm tour bờ.'
                 : !hasPlannedDestination
                   ? 'Thêm ít nhất một Điểm tham quan trong lần ghé cảng để thêm tour bờ.'
-                  : 'Cần đủ thời gian từ lúc tàu đến đến hạn trở lại để thêm tour bờ.'}
+                  : 'Cần đủ thời gian từ lúc tàu đến đến hạn trở lại để thêm tour bờ.')}
           </p>)}
       {tours.map(agendaRow)}
     </>
@@ -276,6 +277,30 @@ export function DayPane({
                   />
                 </Field>
               </div>
+              </div>}
+              {disembarkationStop && <div className={styles.timeGrid}>
+                {editable ? <>
+                  <Field htmlFor="planning-disembarkation-day" label="Ngày trả khách">
+                    <select id="planning-disembarkation-day" disabled={busy} value={disembarkationStop.disembarkationDayNumber ?? ''}
+                      onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationDayNumber: e.target.value ? Number(e.target.value) : null })}>
+                      <option value="">Chọn ngày</option>
+                      {content.days.filter(d => d.dayNumber >= disembarkationStop.arrivalDayNumber && d.dayNumber <= disembarkationStop.departureDayNumber).map(d => <option key={d.key} value={d.dayNumber}>Ngày {d.dayNumber}</option>)}
+                    </select>
+                  </Field>
+                  <Field htmlFor="planning-disembarkation-start" label="Bắt đầu trả khách *" error={disembarkationErrors(disembarkationStop).disembarkationStartTime}>
+                    <input id="planning-disembarkation-start" type="time" step="60" disabled={busy}
+                      value={disembarkationStop.disembarkationStartTime ?? ''}
+                      aria-invalid={Boolean(disembarkationErrors(disembarkationStop).disembarkationStartTime)}
+                      onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationStartTime: e.target.value || null })} />
+                  </Field>
+                  <Field htmlFor="planning-disembarkation-minutes" label="Thời lượng trả khách (phút) *" error={disembarkationErrors(disembarkationStop).disembarkationMinutes}>
+                    <input id="planning-disembarkation-minutes" type="number" min="1" step="1" disabled={busy}
+                      value={disembarkationStop.disembarkationMinutes ?? ''}
+                      aria-invalid={Boolean(disembarkationErrors(disembarkationStop).disembarkationMinutes)}
+                      onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationMinutes: e.target.value ? Number(e.target.value) : null })} />
+                  </Field>
+                </> : <div><small>Bắt đầu trả khách</small><p>{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber} ` : ''}{shortTime(disembarkationStop.disembarkationStartTime)}</p></div>}
+                <div><small>Kết thúc trả khách (tính từ thời lượng)</small><p>{disembarkationEndLabel(disembarkationStop)}</p></div>
               </div>}
               {Boolean(disembarkationStop?.visits?.length) && (
                 <p className={styles.muted}>

@@ -1,12 +1,11 @@
 import { SourceDefinitionEditor } from './SourceDefinitionEditor'
-import { useCallback, useEffect, useRef, useState, type Ref, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type Ref, type ReactNode } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime, SHIP_TIME_ZONE } from '@/shared/lib/journey-time'
 import {
   Icon,
-  FormSection,
   Badge,
   Button,
   DataTable,
@@ -841,34 +840,54 @@ function TemplateComposer({ name, description, selection, benefits, disabled, on
   onName:(value:string)=>void; onDescription:(value:string)=>void; onBenefits:(value:CompositionBenefit[])=>void;
   onPending:(value:boolean)=>void; onError:(value:string)=>void; codeField?:ReactNode; nameRef?:Ref<HTMLInputElement>; actions?:ReactNode
 }) {
-  return <div className={styles.composerLayout}>
-    <div className={styles.composerFields}>
-      <FormSection title="Nội dung gói">
-        {actions}
+  const prefix = useId()
+  const included = benefits.filter(item => item.inclusion === 'INCLUDED' || item.inclusion === 'LIMITED_INCLUDED')
+  const optional = benefits.filter(item => item.inclusion === 'OPTIONAL')
+  const excluded = benefits.filter(item => item.inclusion === 'NOT_INCLUDED')
+  function benefitTable(rows:CompositionBenefit[],label:string) {
+    return rows.length ? <DataTable label={label} headers={['Quyền lợi', 'Cách áp dụng', 'Giới hạn sử dụng', 'Điều kiện', 'Thao tác']}>
+      {rows.map(benefit => <tr key={`${benefit.resourceType}:${benefit.resourceId}`}>
+        <th scope="row">{benefit.resourceName}<small>{resourceLabels[benefit.resourceType]}</small></th>
+        <td>{inclusionLabels[benefit.inclusion]}</td>
+        <td>{benefit.quantityLimit != null ? benefitQuantity(benefit.quantityLimit,benefit) : 'Không ghi số lượt'}</td>
+        <td>{benefit.eligibility || 'Chưa ghi điều kiện bổ sung'}</td>
+        <td><Button tone="text" autoWidth disabled={disabled} aria-label={`Gỡ quyền lợi ${benefit.resourceName}`} onClick={()=>onBenefits(benefits.filter(row=>row.resourceType!==benefit.resourceType||row.resourceId!==benefit.resourceId))}>Gỡ</Button></td>
+      </tr>)}
+    </DataTable> : <p className={styles.helper}>Chưa có mục nào.</p>
+  }
+  return <div className={styles.composerWorkbench}>
+    <nav className={styles.composerNavigation} aria-label="Nội dung mẫu gói">
+      <a href={`#${prefix}-identity`}>Tên và mô tả</a>
+      <a href={`#${prefix}-cabins`}>Tàu và hạng cabin</a>
+      <a href={`#${prefix}-benefits`}>Quyền lợi bao gồm</a>
+      <a href={`#${prefix}-optional`}>Dịch vụ mua thêm</a>
+      <a href={`#${prefix}-editor`}>Thêm quyền lợi</a>
+    </nav>
+    <div className={styles.composerSections}>
+      <section id={`${prefix}-identity`} className={styles.composerSection} aria-label="Tên và mô tả gói">
+        <div className={styles.composerSectionHeading}><h3>Tên và mô tả gói</h3>{actions}</div>
         <Field htmlFor="fare-version-name" label="Tên gói hiển thị cho khách *"><input ref={nameRef} id="fare-version-name" required maxLength={200} value={name} disabled={disabled} onChange={event=>onName(event.target.value)}/></Field>
         {codeField}
         <Field htmlFor="fare-version-description" label="Mô tả"><textarea id="fare-version-description" rows={3} maxLength={10000} value={description} disabled={disabled} onChange={event=>onDescription(event.target.value)}/></Field>
-      </FormSection>
-      <FormSection title="Tàu và hạng phòng"><ShipCabinSelection selection={selection} disabled={disabled}/></FormSection>
-      <FormSection title="Quyền lợi">
-        {benefits.length===0?<p className={styles.helper}>Chưa thêm quyền lợi.</p>:<ul className={styles.benefitList} aria-label="Quyền lợi đã chọn">
-          {benefits.map((benefit,index)=><li key={`${benefit.resourceType}:${benefit.resourceId}`} className={styles.benefitRowItem}>
-            <div className={styles.benefitRowMain}><strong>{benefit.resourceName}</strong><p className={styles.helper}>{resourceLabels[benefit.resourceType]} · {inclusionLabels[benefit.inclusion]}{benefit.quantityLimit!=null?` · ${benefitQuantity(benefit.quantityLimit,benefit)}`:''}</p>{benefit.eligibility&&<p className={styles.helper}>{benefit.eligibility}</p>}</div>
-            <Button tone="text" autoWidth disabled={disabled} aria-label={`Gỡ quyền lợi ${benefit.resourceName}`} onClick={()=>onBenefits(benefits.filter((_,i)=>i!==index))}><Icon name="trash"/>Gỡ</Button>
-          </li>)}
-        </ul>}
+      </section>
+      <section id={`${prefix}-cabins`} className={styles.composerSection} aria-label="Tàu và hạng cabin">
+        <h3>Tàu và hạng cabin</h3><ShipCabinSelection selection={selection} disabled={disabled}/>
+      </section>
+      <section id={`${prefix}-benefits`} className={styles.composerSection} aria-label="Quyền lợi bao gồm">
+        <h3>Quyền lợi bao gồm</h3>{benefitTable(included,'Quyền lợi bao gồm trong mẫu gói')}
+      </section>
+      <section id={`${prefix}-optional`} className={styles.composerSection} aria-label="Quyền lợi tùy chọn">
+        <h3>Dịch vụ mua thêm</h3>{benefitTable(optional,'Dịch vụ mua thêm của mẫu gói')}
+        {excluded.length>0&&<><h4>Không bao gồm trong gói</h4>{benefitTable(excluded,'Quyền lợi không bao gồm')}</>}
+      </section>
+      <section id={`${prefix}-editor`} className={styles.composerSection} aria-label="Thêm quyền lợi">
+        <h3>Thêm quyền lợi</h3>
         <BenefitEditor disabled={disabled} onPendingChange={onPending} onAdd={benefit=>{
           if(benefits.some(row=>row.resourceType===benefit.resourceType&&row.resourceId===benefit.resourceId)){onError('Quyền lợi này đã có trong bản soạn.');return false}
           onError('');onBenefits([...benefits,benefit]);return true
         }}/>
-      </FormSection>
+      </section>
     </div>
-    <aside className={styles.composerPreview} aria-label="Tóm tắt bản soạn">
-      <h3>{name.trim()||'Gói chưa đặt tên'}</h3>
-      {description.trim()&&<p>{description}</p>}
-      <dl><dt>Tàu áp dụng</dt><dd>{selection.ship?.name??'Chưa chọn tàu'}</dd><dt>Hạng phòng</dt><dd>{selection.types.length?selection.types.map(type=>cabinTypeLabel(type)).join(', '):'Chưa chọn hạng phòng'}</dd><dt>Quyền lợi</dt><dd>{benefits.length} quyền lợi trong bản soạn</dd></dl>
-      <p className={styles.helper}>Bản nháp chưa được dùng để mở bán. Phát hành phiên bản sau khi lưu và kiểm tra.</p>
-    </aside>
   </div>
 }
 

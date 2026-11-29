@@ -4,6 +4,8 @@ import type {DepartureSection} from './preparation'
 
 /** Route each blocker to its actual task without changing the server's decision. */
 export function operationsConditionTarget(code:string):DepartureSection|'review'|null {
+ if(code==='PREPARATION_BUDGET_REQUIRED')return 'preparation'
+ if(code.startsWith('DISEMBARKATION_'))return 'schedule'
  if(code==='ELIGIBLE_FARE_OFFER_REQUIRED'||code==='CRUISE_PACKAGE_SELECTION_INELIGIBLE'||code.startsWith('FARE_')||code.startsWith('CABIN_MAPPING_')||code.startsWith('CABIN_CATEGORY_'))return 'fare-packages'
  if(['PORT_TIMEZONE_CHANGED','PORT_SNAPSHOT_UNAVAILABLE','PORT_NOT_ACTIVE','INVALID_PORT_CALL_TIME','INVALID_PORT_TIMEZONE'].includes(code))return 'schedule'
  if(code.startsWith('SALE_')||code==='UNIFIED_PLAN_REVIEW_REQUIRED')return 'review'

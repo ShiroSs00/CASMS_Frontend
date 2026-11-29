@@ -972,12 +972,14 @@
 
 .catalogWorkspace { display:grid; gap:var(--space-4); min-width:0; }
 
-.composerLayout { display:grid; grid-template-columns:minmax(0,1fr) minmax(15rem,.42fr); gap:var(--space-6); align-items:start; }
-.composerFields { display:grid; gap:var(--space-5); min-width:0; }
-.composerPreview { display:grid; gap:var(--space-3); position:sticky; top:var(--workspace-sticky-top); padding-left:var(--space-5); border-left:1px solid var(--border-default); min-width:0; }
-.composerPreview h3 { font-size:var(--text-xl); overflow-wrap:anywhere; }
-.composerPreview > p { white-space:pre-wrap; }
-.composerPreview dl { display:grid; gap:var(--space-2); margin:0; }
-.composerPreview dt { color:var(--text-secondary); font-size:var(--text-sm); }
-.composerPreview dd { margin:0 0 var(--space-3); overflow-wrap:anywhere; }
-@media(max-width:1100px) { .composerLayout { grid-template-columns:minmax(0,1fr); } .composerPreview { position:static; padding-left:0; padding-top:var(--space-4); border-left:0; border-top:1px solid var(--border-default); } }
+.composerWorkbench { display: grid; grid-template-columns: minmax(10rem, .22fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+.composerNavigation { display: grid; gap: var(--space-2); position: sticky; top: var(--workspace-sticky-top); }
+.composerNavigation a { padding: var(--space-2) var(--space-3); color: var(--ui-ink); text-decoration: underline; text-underline-offset: var(--space-1); }
+.composerNavigation a:hover { background: var(--ui-surface-soft); }
+.composerNavigation a:focus-visible { box-shadow: var(--focus-ring); outline: none; }
+.composerSections { min-width: 0; display: grid; gap: var(--space-6); }
+.composerSection { min-width: 0; display: grid; gap: var(--space-4); scroll-margin-top: var(--workspace-sticky-top); }
+.composerSection + .composerSection { padding-block-start: var(--space-5); border-top: 1px solid var(--border-soft); }
+.composerSectionHeading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3); }
+.composerSection th small { display: block; color: var(--ui-muted); font-weight: normal; }
+@media (max-width: 1000px) { .composerWorkbench { grid-template-columns: minmax(0, 1fr); } .composerNavigation { position: static; display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border-soft); padding-block-end: var(--space-3); } }
