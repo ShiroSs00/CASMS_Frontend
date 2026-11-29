@@ -83,6 +83,10 @@ function progressPercent(done: number, total: number) {
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)))
 }
 
+function knownDemand(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value > 0
+}
+
 function formatShipStatus(status: string) {
   return staffingShipStatusLabels[status] ?? status
 }
@@ -218,17 +222,21 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
       ? servicePlacementChoices(state, service).some(choice => placementKey(choice) === placementKey(placement))
       : activeAreas.some(area => area.areaId === placement.areaId))
   }).length
+  const unknownServiceDemand = serviceNeeds.length === 0
+    && state.plannedServices.some(item => !knownDemand(item.requiredStaffCount))
+  const unknownActivityDemand = state.activities.some(item => !knownDemand(item.requiredStaffCount))
   const totalServiceRequired = serviceNeeds.length > 0
     ? serviceNeeds.reduce((sum, item) => sum + item.requiredCount, 0)
-    : state.plannedServices.reduce((sum, item) => sum + (item.requiredStaffCount ?? 1), 0)
+    : state.plannedServices.reduce((sum, item) => sum + (knownDemand(item.requiredStaffCount) ? item.requiredStaffCount : 0), 0)
   const totalServiceAssigned = serviceNeeds.reduce((sum, item) => sum + item.assignedUserIds.length, 0)
   const totalAreaRequired = needs.reduce((sum, need) => sum + need.requiredCount, 0)
   const totalAreaAssigned = needs.reduce((sum, need) => sum + need.assignedUserIds.length, 0)
   const totalRequired = totalServiceRequired + totalAreaRequired
-  const noStaffingDemand = current.workflowVersion === 'V2' && totalRequired === 0 && state.activities.length === 0
+  const noStaffingDemand = current.workflowVersion === 'V2' && !unknownServiceDemand && totalRequired === 0 && state.activities.length === 0
   const totalAssigned = totalServiceAssigned + totalAreaAssigned
   const missingStaffCount = staffingMissing(current)
-  const activitiesCoveredCount = state.activities.filter(activity => activity.staffIds.length >= (activity.requiredStaffCount ?? 1)).length
+  const activitiesCoveredCount = state.activities.filter(activity => knownDemand(activity.requiredStaffCount)
+    && activity.staffIds.length >= activity.requiredStaffCount).length
   const missingActivitiesCount = Math.max(0, state.activities.length - activitiesCoveredCount)
   const draftHeadcount = working.needs.reduce((sum, item) => sum + (/^\d+$/.test(item.count) ? Number(item.count) : 0), 0)
 
@@ -484,7 +492,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                     <div className={styles.rowMain}>
                       <div className={styles.rowMeta}>
                         <strong>{service.name}</strong>
-                        <Badge label={`Cần ${service.requiredStaffCount ?? 1} nhân viên`} tone="info" />
+                        <span>{knownDemand(service.requiredStaffCount) ? `Cần ${service.requiredStaffCount} nhân viên` : 'Chưa có nhu cầu nhân sự'}</span>
                       </div>
                       {proposal}
                       {blocker && <small className={styles.subtle}>{blocker}</small>}
@@ -501,7 +509,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   <div className={styles.rowMain}>
                     <div className={styles.rowMeta}>
                       <strong>{service.name}</strong>
-                      <Badge label={`Cần ${service.requiredStaffCount ?? 1} nhân sự`} tone="info" />
+                      <span>{knownDemand(service.requiredStaffCount) ? `Cần ${service.requiredStaffCount} nhân viên` : 'Chưa có nhu cầu nhân sự'}</span>
                     </div>
                     {proposal}
                     {candidates.length === 0 && (
@@ -781,7 +789,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             <ul className={styles.rows}>
               {state.activities.map(activity => {
                 const required = activity.requiredStaffCount
-                const covered = required != null && activity.staffIds.length >= required
+                const covered = knownDemand(required) && activity.staffIds.length >= required
                 return (
                   <li key={activity.activityId} className={styles.row}>
                     <div className={styles.rowMain}>
@@ -790,13 +798,13 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                         {formatActivityKind(activity.kind)} · {activity.staffIds.length > 0 ? `Phụ trách: ${activity.staffIds.map(name).join(', ')}` : 'Chưa phân ca'}
                       </small>
                     </div>
-                    {required != null ? (
+                    {knownDemand(required) ? (
                       <Badge
                         label={`${activity.staffIds.length}/${required} nhân sự`}
                         tone={covered ? 'success' : 'warning'}
                       />
                     ) : (
-                      <span className={styles.subtle}>{activity.staffIds.length} nhân sự</span>
+                      <span className={styles.subtle}>Chưa có nhu cầu · Đã phân {activity.staffIds.length} người</span>
                     )}
                   </li>
                 )
@@ -903,13 +911,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         <div className={styles.summaryCell}>
           <span className={styles.summaryLabel}>Định biên & phân công nhân sự</span>
           <div className={styles.summaryValueRow}>
-            {!noStaffingDemand && <strong className={styles.summaryValue}>
-              {totalAssigned}/{totalRequired} nhân sự
+            {!noStaffingDemand && !unknownServiceDemand && <strong className={styles.summaryValue}>
+              {[...serviceNeeds,...needs].filter(need => need.assignedUserIds.length >= need.requiredCount).length}/{serviceNeeds.length+needs.length} nhóm nhu cầu đủ phân công
             </strong>}
             <Badge
               label={
+                unknownServiceDemand || unknownActivityDemand ? 'Chưa xác định đủ nhu cầu' :
                 noStaffingDemand ? (placementNotApplicable ? 'Không cần bố trí nhân sự' : 'Chưa có nhu cầu hoặc ca để phân công') :
-                totalRequired === 0 && state.activities.length === 0
+                unknownServiceDemand || unknownActivityDemand || totalRequired === 0 && state.activities.length === 0
                   ? 'Chưa định biên'
                   : missingStaffCount === 0 && missingActivitiesCount === 0
                     ? 'Đủ định biên & ca'
@@ -928,7 +937,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               }
             />
           </div>
-          {!noStaffingDemand && totalRequired > 0 && (
+          {!noStaffingDemand && !unknownServiceDemand && totalRequired > 0 && (
             <div className={styles.progressTrack} aria-hidden="true">
               <div
                 className={`${styles.progressFill} ${missingStaffCount === 0 && missingActivitiesCount === 0 ? styles.progressFillSuccess : styles.progressFillWarn}`}
@@ -954,42 +963,39 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
 
       {hr ? (
         <>
+          <div className={styles.hrPlanning}>
           {(() => {
-            const areaMap = new Map<string, { name: string; required: number; assigned: number }>()
+            const areaMap = new Map<string, { id: string; name: string; required: number; assigned: number }>()
             for (const svc of serviceNeeds) {
-              const key = svc.areaName || svc.serviceName
-              const entry = areaMap.get(key) ?? { name: key, required: 0, assigned: 0 }
-              entry.required += svc.requiredCount
-              entry.assigned += svc.assignedUserIds.length
+              const key = svc.areaId
+              const entry = areaMap.get(key) ?? { id: key, name: svc.areaName, required: 0, assigned: 0 }
+              entry.required += 1
+              entry.assigned += svc.assignedUserIds.length >= svc.requiredCount ? 1 : 0
               areaMap.set(key, entry)
             }
             for (const need of needs) {
-              const key = need.areaName
-              const entry = areaMap.get(key) ?? { name: key, required: 0, assigned: 0 }
-              entry.required += need.requiredCount
-              entry.assigned += need.assignedUserIds.length
+              const key = need.areaId
+              const entry = areaMap.get(key) ?? { id: key, name: need.areaName, required: 0, assigned: 0 }
+              entry.required += 1
+              entry.assigned += need.assignedUserIds.length >= need.requiredCount ? 1 : 0
               areaMap.set(key, entry)
-            }
-            if (state.activities.length > 0) {
-              const actReq = state.activities.reduce((sum, a) => sum + (a.requiredStaffCount ?? 1), 0)
-              const actAsg = state.activities.reduce((sum, a) => sum + a.staffIds.length, 0)
-              areaMap.set('__activities__', { name: 'Khu vực hoạt động & tour bờ', required: actReq, assigned: actAsg })
             }
             const areaRows = [...areaMap.values()]
             if (!areaRows.length) return null
             return (
-              <Panel title="Nhu cầu nhân sự theo khu vực">
-                <DataTable label="Phân bổ nhân sự theo khu vực" headers={['Khu vực', 'Nhu cầu', 'Đã phân công', 'Tình trạng']}>
+              <section className={styles.hrNeeds} aria-label="Nhu cầu nhân sự theo khu vực">
+                <h3>Nhu cầu theo khu vực</h3>
+                <DataTable label="Nhóm nhu cầu theo khu vực" headers={['Khu vực', 'Nhóm nhu cầu', 'Nhóm đủ phân công', 'Tình trạng']}>
                   {areaRows.map(row => {
                     const rowGap = Math.max(0, row.required - row.assigned)
                     return (
-                      <tr key={row.name}>
+                      <tr key={row.id}>
                         <th scope="row">{row.name}</th>
                         <td>{row.required}</td>
                         <td>{row.assigned}</td>
                         <td>
                           <Badge
-                            label={rowGap === 0 ? 'Đủ số lượng' : `Thiếu ${rowGap}`}
+                            label={rowGap === 0 ? 'Đủ phân công theo nhóm' : `${rowGap} nhóm chưa đủ`}
                             tone={rowGap === 0 ? 'success' : 'warning'}
                           />
                         </td>
@@ -997,10 +1003,11 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                     )
                   })}
                 </DataTable>
-              </Panel>
+              </section>
             )
           })()}
-          {staffingAssignmentPanel}
+          <div className={styles.hrAssignments}>{staffingAssignmentPanel}</div>
+          </div>
           {!stale && !current.shipPlanStale && activitySection}
           <details className={styles.details}>
             <summary>Xem cấu hình tàu, khu vực mở và dịch vụ</summary>
@@ -1100,7 +1107,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                         {missingActivitiesCount === 0 ? '✓' : '•'}
                       </span>
                       <span>
-                        {missingActivitiesCount === 0
+                        {unknownActivityDemand ? 'Cần bổ sung nhu cầu của từng ca hoạt động / tour bờ' : missingActivitiesCount === 0
                           ? `Đủ nhân sự phụ trách ca (${activitiesCoveredCount}/${state.activities.length} ca)`
                           : `Còn thiếu ${missingActivitiesCount} ca hoạt động / tour bờ`}
                       </span>
@@ -1132,10 +1139,15 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           })()}
           {hr && missingStaffCount > 0 && (
             <p className={styles.blockerHint}>
-              Còn thiếu {missingStaffCount} nhân sự theo định biên dịch vụ/khu vực. Hãy phân công đủ người trước khi gửi, hoặc bấm &ldquo;{action.backLabel}&rdquo; để báo thiếu / trả lại kiểm tra.
+              Còn {missingStaffCount} lượt phân công theo định biên dịch vụ/khu vực. Hãy phân công đủ người trước khi gửi, hoặc bấm &ldquo;{action.backLabel}&rdquo; để báo thiếu / trả lại kiểm tra.
             </p>
           )}
-          {hr && missingActivitiesCount > 0 && (
+          {hr && unknownActivityDemand && (
+            <p className={styles.blockerHint}>
+              Chưa xác định nhu cầu của một số ca hoạt động / tour bờ. Kiểm tra chương trình trước khi gửi phương án.
+            </p>
+          )}
+          {hr && !unknownActivityDemand && missingActivitiesCount > 0 && (
             <p className={styles.blockerHint}>
               Còn {missingActivitiesCount} ca hoạt động trên tàu / tour bờ chưa được phân ca. Hãy phân ca ở mục bên trên trước khi gửi phương án.
             </p>
@@ -1176,7 +1188,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   || Boolean(draft)
                   || current.shipPlanStale
                   || (ship && !ready)
-                  || (hr && (missingStaffCount > 0 || missingActivitiesCount > 0))
+                  || (hr && (unknownServiceDemand || unknownActivityDemand || missingStaffCount > 0 || missingActivitiesCount > 0))
                 }
                 busy={busy}
                 onClick={() => {

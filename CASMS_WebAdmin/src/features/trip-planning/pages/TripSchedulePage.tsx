@@ -163,10 +163,10 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   }
   function locate(v:Violation){
     const target=violationTarget(v,content),stop=content.stops.find(s=>s.clientKey===target.key),entry=content.entries.find(e=>e.clientKey===target.key)
-    const nextDay=target.dayNumber??stop?.arrivalDayNumber??entry?.startDayNumber??selected
+    const nextDay=target.fieldId?.startsWith('planning-disembarkation-')?content.days.length:target.dayNumber??stop?.arrivalDayNumber??entry?.startDayNumber??selected
     if(content.days.some(d=>d.dayNumber===nextDay))setSelected(nextDay)
     setLocated(v)
-    if(stop)setStopDrawer({stop,violation:v})
+    if(stop&&!target.fieldId?.startsWith('planning-disembarkation-'))setStopDrawer({stop,violation:v})
     else if(entry)setEntryDrawer({kind:entry.kind,entry,violation:v})
     else requestAnimationFrame(()=>{
       const notice=document.getElementById('planning-located-error')
@@ -235,7 +235,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         focusFinalizeIssue(error.violations)
     })
   }
-  function handleDisembarkation(portId: string | null, times: Partial<Pick<Stop, 'plannedArrivalTime' | 'plannedDepartureTime'>> = {}) {
+  function handleDisembarkation(portId: string | null, times: Partial<Pick<Stop, 'plannedArrivalTime' | 'plannedDepartureTime' | 'disembarkationDayNumber' | 'disembarkationStartTime' | 'disembarkationMinutes'>> = {}) {
     const endingDayNumber = content.days.length
     const existingIndex = content.stops.findIndex(s => s.isDisembarkation)
     const previous = content.stops[existingIndex]
@@ -292,6 +292,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         allAboardTime: null,
         isEmbarkation: false,
         isDisembarkation: true,
+        ...times,
       }
       edit({
         ...content,

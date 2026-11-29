@@ -239,15 +239,15 @@ function TripListRow({ trip }: { trip: Trip }) {
         {isArchived ? <span className={styles.muted}>Đã ngừng sử dụng</span>
           : needsContext && detail.loading ? <span role="status">Đang xác minh mẫu…</span>
           : detail.error ? <div><span>Chưa tải được mẫu đã chốt.</span><Button tone="text" size="compact" onClick={detail.retry}>Tải lại</Button></div>
-          : published !== undefined ? <Link className={styles.templateReference} to={`${root}/${trip.tripId}/schedule?view=published`}>Mẫu {published}<span>Đã chốt · Xem lịch trình</span></Link>
+          : published !== undefined ? <Link className={styles.templateReference} to={`${root}/${trip.tripId}/schedule?view=published`}>Mẫu {published}<span>Đã chốt</span></Link>
           : <span className={styles.muted}>Chưa có mẫu đã chốt</span>}
       </td>
       <td>
         <div className={styles.tripNextTask}>
           <span>{working !== undefined ? `${workingVersionLabel(workingStatus ?? 'DRAFT')} · Bản ${working}` : isArchived ? 'Tra cứu lịch trình đã lưu' : 'Chưa có bản chỉnh sửa'}</span>
-          <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${trip.tripId}/schedule`}>
-            {canContinueDraft ? 'Mở thiết kế hải trình' : 'Xem lịch trình'}
-          </ButtonLink>
+          {(canContinueDraft || published === undefined) && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${trip.tripId}/schedule`}>
+            {canContinueDraft ? 'Sửa bản nháp' : 'Xem lịch trình'}
+          </ButtonLink>}
         </div>
       </td>
     </tr>

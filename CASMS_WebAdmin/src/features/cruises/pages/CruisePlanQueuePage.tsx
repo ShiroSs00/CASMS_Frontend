@@ -1,3 +1,4 @@
+import { OperationsPlanningTasks } from '../components/OperationsPlanningTasks'
 import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
@@ -11,7 +12,6 @@ import { CruiseShipTag, ShipHullIcon } from '../components/CruiseShipTag'
 import { CruiseFrame } from '../components/CruiseUI'
 import { DepartureSaleTerms } from '../components/DepartureSaleTerms'
 import { SubmittedPreparationGroups, type SubmittedGroupItem } from '../components/SubmittedPreparationGroups'
-import { OperatingBudgetQueue } from '../components/OperatingBudgetQueue'
 import {
   collectShipOptions,
   groupItemsByShip,
@@ -118,7 +118,7 @@ export function CruisePlanQueuePage() {
       },
     ]
     if (canConfirmGroups) {
-      items.push({ id: 'operating-budgets', label: 'Ngân sách', icon: 'fees', badge: '', pending: false })
+      items.push({id: 'planning-tasks',label:'Trả khách và quy định',icon:'tour',badge:'',pending:false})
       items.push({
         id: 'section-groups',
         label: 'Chuẩn bị theo bộ phận',
@@ -313,7 +313,7 @@ export function CruisePlanQueuePage() {
             <div role="tabpanel" id={`ops-queue-panel-${activeMode}`} aria-labelledby={`ops-queue-tab-${activeMode}`}>
 
 
-            {activeMode === 'operating-budgets' && canConfirmGroups && <OperatingBudgetQueue />}
+            {activeMode === 'planning-tasks' && canConfirmGroups && <OperationsPlanningTasks/>}
             {activeMode === 'section-groups' && canConfirmGroups && (
               <SubmittedPreparationGroups
                 externalGroups={groupsQuery.data}

@@ -64,3 +64,5 @@
 .advancedConfig { grid-column:1/-1; border-top:1px solid var(--border-default); padding-top:var(--space-4); }
 .advancedConfig > summary { cursor:pointer; font-weight:600; color:var(--fg-2, #0e6b7a); padding-block:var(--space-2); }
 .advancedConfigBody { margin-top:var(--space-3); }
+
+.serviceChannels { grid-column: 1 / -1; min-width: 0; }

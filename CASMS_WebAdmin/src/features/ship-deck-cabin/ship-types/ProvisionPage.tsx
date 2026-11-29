@@ -135,6 +135,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   }
 
   const payload = profilePayload(profile)
+  const creating = busy === 'Đang tạo tàu…'
   const isFormValid = Boolean(name.trim() && name.trim().length <= 100 && Object.keys(creationValidation(profile)).length === 0)
   return <div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Tạo tàu"
@@ -146,10 +147,12 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
     </Notice> : null}
     {notice && <Notice title="Thông tin yêu cầu" tone="info">{notice}</Notice>}
     {restored.error ? <Notice title="Chưa xác minh được yêu cầu trước" tone="error">{restored.error}</Notice> : pending ? <section className={styles.workflowSection} aria-busy={Boolean(busy)}>
-      <h2>Xác minh yêu cầu tạo tàu</h2>
-      <p>Yêu cầu tạo tàu <strong>{pending.payload.shipName}</strong> đang được giữ để kiểm tra kết quả. Hãy xác minh trước khi tạo yêu cầu khác.</p>
+      <h2>{creating ? 'Đang tạo tàu' : 'Kiểm tra kết quả tạo tàu'}</h2>
+      <p>{creating
+        ? <>Đang tạo tàu <strong>{pending.payload.shipName}</strong>. Vui lòng chờ.</>
+        : <>Chưa xác định kết quả tạo tàu <strong>{pending.payload.shipName}</strong>. Kiểm tra kết quả trước khi gửi lại yêu cầu.</>}</p>
       <div className={styles.actions}>
-        <Button busy={Boolean(busy)} onClick={recover}>Kiểm tra kết quả</Button>
+        <Button busy={Boolean(busy)} onClick={recover}>{creating ? 'Đang tạo tàu…' : 'Kiểm tra kết quả'}</Button>
         {canRetry && <Button tone="secondary" disabled={Boolean(busy)} onClick={() => confirm(pending)}>Gửi lại yêu cầu</Button>}
       </div>
     </section> : <>

@@ -8,7 +8,7 @@ import {cruiseContextReturn, validCruiseContextId} from '@/shared/lib/cruise-con
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Field, FormErrorSummary, Loading, Notice } from '@/shared/ui'
-import { excursionContextApi, excursionWindow, scheduledExcursions, suggestExcursionTimes, validateExcursionWindow } from '../api/excursion-context-api'
+import { excursionContextApi, excursionFinalPortBlocker, excursionWindow, scheduledExcursions, suggestExcursionTimes, validateExcursionWindow } from '../api/excursion-context-api'
 import { shoreExcursionApi } from '../api/shore-excursion-api'
 import { emptyExcursionForm, excursionToForm, formToExcursionRequest, validateExcursionForm, type ExcursionFormValues, type ExcursionRequest, type ShoreExcursion } from '../model/shore-excursion'
 import styles from './ShoreExcursions.module.css'
@@ -41,6 +41,7 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
   const zone = stop?.timeZoneId
   const hasZone = validTimeZone(zone)
   const displayTime = (instant: string) => hasZone ? journeyTime(instant, zone) : 'Chưa có múi giờ cảng'
+  const terminalBlocker = excursionFinalPortBlocker(stop)
   const window = excursionWindow(stop)
   const occupied = scheduledExcursions(schedule.data ?? [], initial?.shoreExcursionId)
   const suggestion = schedule.data ? suggestExcursionTimes(stop, occupied) : null
@@ -98,6 +99,7 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
         <div className={styles.fullRow}><FormErrorSummary errors={errors} /></div>
         <Field htmlFor="excursion-cruiseStopId" label="Điểm dừng *" error={errors.cruiseStopId}><select id="excursion-cruiseStopId" name="cruiseStopId" required value={values.cruiseStopId} disabled={Boolean(requestedStop) || stops.loading || Boolean(stops.error)} onChange={event => change('cruiseStopId', event.target.value)}><option value="">Chọn lịch trình và cảng ghé</option>{stops.data?.map(item => <option key={item.cruiseStopId} value={item.cruiseStopId}>{item.label}</option>)}</select></Field>
         <Field htmlFor="excursion-supplierId" label="Nhà cung cấp *" error={errors.supplierId}><select id="excursion-supplierId" name="supplierId" required value={values.supplierId} disabled={suppliers.loading || Boolean(suppliers.error)} onChange={event => change('supplierId', event.target.value)}><option value="">Chọn nhà cung cấp</option>{suppliers.data?.map(item => <option key={item.supplierId} value={item.supplierId} disabled={item.status !== 'ACTIVE' || item.verificationStatus !== 'VERIFIED'}>{item.supplierName}{item.status !== 'ACTIVE' ? ' · Ngừng hoạt động' : item.verificationStatus !== 'VERIFIED' ? ' · Chưa xác minh' : ''}</option>)}</select></Field>
+        {terminalBlocker && <Notice title="Chưa thể bố trí tour tại cảng cuối" tone="warning">{terminalBlocker}</Notice>}
         {stop && <section className={styles.stopContext} aria-label="Khung giờ điểm dừng">
           <strong>Khung giờ tham quan tại điểm dừng</strong>
           <dl className={styles.windowFacts}><div><dt>Tàu đến cảng</dt><dd>{displayTime(stop.plannedArrival)}</dd></div><div><dt>Tàu rời cảng</dt><dd>{displayTime(stop.plannedDeparture)}</dd></div>{window && <><div><dt>Bắt đầu sớm nhất</dt><dd>{displayTime(new Date(window.earliestStart).toISOString())}{(stop.tenderTransferMinutes ?? 0) > 0 && ` (đã gồm ${stop.tenderTransferMinutes} phút trung chuyển)`}</dd></div><div><dt>Phải trở về trước</dt><dd>{displayTime(new Date(window.returnDeadline).toISOString())}</dd></div></>}</dl>
@@ -113,7 +115,7 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
             inputMode={key === 'price' ? 'decimal' : undefined} value={key === 'startTime' || key === 'plannedReturnTime' ? timeValue(key) : values[key]} disabled={type==='datetime-local'&&!hasZone} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? `excursion-${key}-hint` : undefined}
             onChange={(event) => change(key, event.target.value)} />
         </Field></div>)}
-        <div className={styles.actions}><Link className={styles.link} to={returnTo ?? (initial ? `/admin/shore-excursions/${initial.shoreExcursionId}` : '/admin/shore-excursions')}>Quay lại</Link>{access.canDo(initial ? 'EXCURSION_UPDATE' : 'EXCURSION_CREATE') && <Button type="submit" disabled={busy || stops.loading || suppliers.loading || Boolean(stops.error || suppliers.error) || !stops.data?.length}>{busy ? 'Đang lưu…' : 'Lưu chuyến tham quan'}</Button>}</div>
+        <div className={styles.actions}><Link className={styles.link} to={returnTo ?? (initial ? `/admin/shore-excursions/${initial.shoreExcursionId}` : '/admin/shore-excursions')}>Quay lại</Link>{access.canDo(initial ? 'EXCURSION_UPDATE' : 'EXCURSION_CREATE') && <Button type="submit" disabled={busy || Boolean(terminalBlocker) || stops.loading || suppliers.loading || Boolean(stops.error || suppliers.error) || !stops.data?.length}>{busy ? 'Đang lưu…' : 'Lưu chuyến tham quan'}</Button>}</div>
       </fieldset>
     </form></EditorLayout>
   </>

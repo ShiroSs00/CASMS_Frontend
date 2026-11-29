@@ -1,3 +1,4 @@
+import { CruisePrivateRegulations } from './CruisePrivateRegulations'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Badge, Button, ButtonLink, Loading, Notice, Panel } from '@/shared/ui'
 import { SHIP_TIME_ZONE, journeyTime, validTimeZone } from '@/shared/lib/journey-time'
@@ -153,6 +154,7 @@ export function CruiseRegulationsPanel({
       title={`Quy định vận hành${countSuffix}`}
       subtitle=""
     >
+      <CruisePrivateRegulations cruiseId={cruise.cruiseId} canCreate={canAssign && cruise.status === 'DRAFT'} onSaved={handleAssigned}/>
       <div className={styles.regReferenceBar}>
         <div className={styles.regReferenceMeta}>
           <span className={styles.regReferenceLabel}>

@@ -16,6 +16,30 @@ const admin = access('ADMIN', ['SHIP_READ', 'SHIP_CREATE', 'SHIP_MODEL_CREATE', 
 const manager = access('SHIP_MANAGER', ['SHIP_READ', 'SHIP_MODEL_READ'])
 const crm = access('CRUISE_MANAGER', ['SHIP_READ'])
 const design = { modelKey: 'test-vessel', assetVersion: 'zip-pinned' }
+
+test('rejected ship status changes display the Backend business reason and keep current data', async t => {
+  setSessionAccess(access('SHIP_MANAGER', ['SHIP_READ', 'SHIP_STATUS_CHANGE']))
+  setApiAccessToken('qa-test-token')
+  let rejection
+  t.mock.method(globalThis, 'fetch', async () => Response.json(rejection, { status: 409 }))
+  const revision = shipDeckCabinApi.getRevision()
+  for (const [code, serverMessage, expected] of [
+    ['SHIP_HAS_SCHEDULED_CRUISES', 'Không thể ngừng khai thác vĩnh viễn khi tàu vẫn còn chuyến đang hoặc sắp khai thác.',
+      'Không thể ngừng khai thác vĩnh viễn khi tàu vẫn còn chuyến đang hoặc sắp khai thác.'],
+    ['SHIP_ACTIVE_CRUISE', 'Không thể chuyển sang trạng thái MAINTENANCE khi tàu đang khai thác chuyến.',
+      'Tàu đang khai thác chuyến. Chưa thể chuyển sang trạng thái đã chọn.'],
+  ]) {
+    rejection = { success: false, code, error: serverMessage }
+    await assert.rejects(shipDeckCabinApi.changeShipStatus('ship-id', 'RETIRED'), error => {
+      assert.equal(error.code, code)
+      assert.equal(error.message, expected)
+      assert.equal(error.serverMessage, serverMessage)
+      return true
+    })
+    assert.equal(shipDeckCabinApi.getRevision(), revision)
+  }
+})
+
 const manifest = {
   modelId: design.modelKey, name: 'Test Vessel', shipManufacturerName: 'QA Shipyard',
   engineType: 'QA Engine', passengerCapacity: 12, deckCount: 8, length: 100, beam: 20,

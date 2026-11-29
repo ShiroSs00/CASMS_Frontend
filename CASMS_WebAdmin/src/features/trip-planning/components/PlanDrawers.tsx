@@ -1,3 +1,4 @@
+import { finalPortTourBlocker } from '../model/disembarkation'
 import { projectRoute } from '../model/route-order'
 import { useEffect, useState } from 'react'
 import { Button, Field, Modal, Notice } from '@/shared/ui'
@@ -300,6 +301,7 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
     }
 
     if(!validTimeZone(zone))errors.stop='Lần ghé cảng chưa có múi giờ hợp lệ.'
+    if(stop && finalPortTourBlocker(stop)) errors.stop = finalPortTourBlocker(stop)
     if(stop&&(!stop.allAboardDayNumber||!stop.allAboardTime))errors.stop='Cần bổ sung hạn trở lại tàu trong lần ghé trước khi thêm tham quan.'
     if(stop&&draft.plannedStartTime&&stopStartBound!=null&&timeNumber(draft.startDayNumber,draft.plannedStartTime)<stopStartBound){
       errors.plannedStartTime=`Tour bờ phải bắt đầu từ lúc tàu đến cảng (${shortTime(stop.plannedArrivalTime)}) trở đi.`

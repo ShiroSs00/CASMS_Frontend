@@ -20,6 +20,8 @@ const keys:Readonly<Record<string,BusinessCopyKey>>={
 }
 
 const explicitMessages:Readonly<Record<string,string>>={
+ PREPARATION_BUDGET_REQUIRED:'Lưu ngân sách vận hành hợp lệ trước khi gửi hồ sơ.',
+ SHORE_EXCURSION_FINAL_PORT_WINDOW_TOO_SHORT:'Không đủ 2 giờ trước khi trả khách để tổ chức tour trên bờ.',
  NO_ELIGIBLE_CRUISE_PACKAGE:'Chưa có gói du thuyền đủ điều kiện mở bán.',
  ELIGIBLE_FARE_OFFER_REQUIRED:'Chưa có gói du thuyền đủ điều kiện mở bán cho chuyến.',
  CRUISE_PACKAGE_SELECTION_INELIGIBLE:'Gói du thuyền đã chọn chưa đủ điều kiện mở bán.',

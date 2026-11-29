@@ -32,13 +32,7 @@ function ServiceScheduleWorkspace({ serviceId }: { serviceId: string }) {
   const cruiseMax = selectedCruise ? zonedInput(selectedCruise.returnDatetime, effectiveZone).slice(0, 16) : undefined
   function pickCruise(nextCruiseId: string) {
     setCruiseId(nextCruiseId); setStopId(''); setSupplierId(''); setError('')
-    const chosen = cruises.data?.find(item => item.cruiseId === nextCruiseId)
-    if (!chosen) { setStart(''); setEnd(''); return }
-    const depWall = zonedInput(chosen.departureDatetime, SHIP_TIME_ZONE).slice(0, 16)
-    const twoHoursLater = Math.min(Date.parse(chosen.departureDatetime) + 2 * 3600000, Date.parse(chosen.returnDatetime))
-    const endWall = zonedInput(twoHoursLater, SHIP_TIME_ZONE).slice(0, 16)
-    setStart(depWall)
-    setEnd(endWall)
+    setStart(''); setEnd('')
   }
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), lock = useRef(false)
   useFormChanges(Boolean(start||end||location||capacity),busy)
@@ -69,7 +63,7 @@ function ServiceScheduleWorkspace({ serviceId }: { serviceId: string }) {
         && slot.capacity === Number(capacity) && slot.location === location.trim())) {
         throw new Error('Chưa đối chiếu được khung giờ đã tạo. Tải lại lịch trước khi tạo lại.')
       }
-      slots.retry();options.retry(); setStart(''); setEnd('')
+      slots.retry();options.retry(); setStart(''); setEnd(''); setLocation(''); setCapacity('')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Chưa tạo được lịch dịch vụ.');if(saved||mutationOutcomeUnknown(reason))setUncertain(true);if(reason instanceof ApiError&&reason.code==='STALE_REVISION')options.retry() }
     finally { lock.current = false; setBusy(false) }
   }
@@ -80,14 +74,14 @@ function ServiceScheduleWorkspace({ serviceId }: { serviceId: string }) {
       const actual=await serviceSlots(serviceId),expected=pending.current
       const matches=actual.filter(s=>!expected.before.has(s.id)&&s.cruiseId===expected.cruiseId&&(s.cruiseStopId??'')===expected.stopId&&Date.parse(s.startsAt)===Date.parse(expected.startsAt)&&Date.parse(s.endsAt)===Date.parse(expected.endsAt)&&s.location===expected.location&&s.capacity===expected.capacity)
       if(matches.length!==1){setError('Chưa đối chiếu được duy nhất khung giờ vừa gửi. Không gửi lại khi chưa xác nhận kết quả.');slots.retry();return}
-      setUncertain(false);pending.current=null;setError('');setStart('');setEnd('');slots.retry();options.retry()
+      setUncertain(false);pending.current=null;setError('');setStart('');setEnd('');setLocation('');setCapacity('');slots.retry();options.retry()
     }catch(reason){setError(reason instanceof Error?reason.message:'Chưa đối chiếu được lịch.')}
     finally{lock.current=false;setBusy(false)}
   }
   return <Panel title="Lịch đang mở đặt dịch vụ"><CatalogState {...slots} />{slots.data && <DataTable label="Khung giờ dịch vụ" headers={['Chuyến khởi hành','Tàu / cảng','Thời gian', 'Địa điểm', 'Còn chỗ', 'Trạng thái']}>{slots.data.map(s => <tr key={s.id}><td>{s.cruiseName||cruises.data?.find(c=>c.cruiseId===s.cruiseId)?.cruiseName||'Chưa đọc được tên chuyến'}</td><td>{[s.shipName,s.portName].filter(Boolean).join(' · ') || 'Chưa có thông tin'}</td><td>{s.cruiseStopId && !validTimeZone(s.timeZoneId) ? 'Chưa có múi giờ cảng' : <>{journeyTime(s.startsAt,s.timeZoneId??SHIP_TIME_ZONE)} → {journeyTime(s.endsAt,s.timeZoneId??SHIP_TIME_ZONE)}</>}</td><td>{s.location}</td><td>{s.remainingCapacity}/{s.capacity}</td><td><Badge label={({OPEN:'Đang mở',CLOSED:'Đã đóng',CANCELLED:'Đã hủy'} as Record<string,string>)[s.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={s.status === 'OPEN' ? 'success' : 'neutral'} /></td></tr>)}</DataTable>}{slots.data?.length === 0 && <Empty title="Chưa có khung giờ được mở" />}
-    {canCreate && canCruise && <details><summary>Thêm khung giờ theo chuyến</summary><p>Dịch vụ phải được cấu hình cho phép đặt theo lịch trước khi mở khung giờ.</p><CatalogState {...cruises} /><form className={styles.editor} noValidate onSubmit={create}>
+    {canCreate && canCruise && <section aria-label="Thêm khung giờ theo chuyến"><h3>Thêm khung giờ theo chuyến</h3><p>Dịch vụ phải được cấu hình cho phép đặt theo lịch trước khi mở khung giờ.</p><CatalogState {...cruises} /><form className={styles.editor} noValidate onSubmit={create}>
       <Field htmlFor="slot-cruise" label="Chuyến *"><select id="slot-cruise" required disabled={busy || uncertain} value={cruiseId} onChange={e => pickCruise(e.target.value)}><option value="">Chọn chuyến</option>{cruises.data?.map(c => <option key={c.cruiseId} value={c.cruiseId}>{c.cruiseName}</option>)}</select></Field><CatalogState {...options}/>{options.data&&!options.data.services.some(s=>s.id===serviceId&&s.scheduled)&&<Notice title="Chưa cấu hình được lịch cho dịch vụ này" tone="warning">Kiểm tra dịch vụ đã được thêm cho tàu và đã bật đặt theo lịch.</Notice>}<Field htmlFor="slot-stop" label="Lần ghé cảng (nếu có)"><select id="slot-stop" value={stopId} disabled={busy||uncertain||options.loading} onChange={e=>{setStopId(e.target.value);setError('')}}><option value="">Không gắn lần ghé cảng</option>{options.data?.stops.map(s=><option key={s.id} value={s.id}>{s.sequence} · {s.name}</option>)}</select></Field><Field htmlFor="slot-supplier" label="Nhà cung cấp (nếu có)"><select id="slot-supplier" value={supplierId} disabled={busy||uncertain||options.loading} onChange={e=>setSupplierId(e.target.value)}><option value="">Chưa chọn nhà cung cấp</option>{options.data?.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field><p>{selectedCruise ? <><strong>Trong lịch chuyến · {stopId ? (zone ?? 'múi giờ cảng chưa được xác minh') : 'Giờ tàu (Việt Nam)'}</strong> {journeyTime(selectedCruise.departureDatetime, effectiveZone)} – {journeyTime(selectedCruise.returnDatetime, effectiveZone)}</> : <>Giờ nhập theo {zone??'múi giờ cảng chưa được xác minh'}.</>}</p><Field htmlFor="slot-location" label="Mô tả địa điểm phục vụ *"><input id="slot-location" maxLength={250} required disabled={busy} value={location} onChange={e => setLocation(e.target.value)} /></Field><Field htmlFor="slot-start" label="Bắt đầu *"><input id="slot-start" type="datetime-local" min={cruiseMin} max={cruiseMax} required disabled={busy} value={start} onChange={e => setStart(e.target.value)} /></Field><Field htmlFor="slot-end" label="Kết thúc *"><input id="slot-end" type="datetime-local" min={start || cruiseMin} max={cruiseMax} required disabled={busy} value={end} onChange={e => setEnd(e.target.value)} /></Field><Field htmlFor="slot-capacity" label="Sức chứa *"><input id="slot-capacity" type="number" min={1} step={1} required disabled={busy} value={capacity} onChange={e => setCapacity(e.target.value)} /></Field>{error && <Notice title="Chưa mở được khung giờ" tone="error">{error}</Notice>}<div className={styles.editorActions}><Button type="submit" busy={busy} disabled={uncertain || slots.loading || Boolean(slots.error) || !zone || !options.data?.services.some(s=>s.id===serviceId&&s.scheduled) || options.loading || Boolean(options.error) || cruises.loading || Boolean(cruises.error)}>Mở khung giờ</Button></div>
-    </form>{uncertain&&<Notice title="Cần đối chiếu trước khi tạo tiếp">Tải lại lịch dịch vụ để kiểm tra kết quả đã lưu; biểu mẫu gửi lại đang bị khóa.<Button tone="secondary" onClick={()=>void reconcile()}>Kiểm tra lại khung giờ vừa gửi</Button></Notice>}</details>}
+    </form>{uncertain&&<Notice title="Cần đối chiếu trước khi tạo tiếp">Tải lại lịch dịch vụ để kiểm tra kết quả đã lưu; biểu mẫu gửi lại đang bị khóa.<Button tone="secondary" onClick={()=>void reconcile()}>Kiểm tra lại khung giờ vừa gửi</Button></Notice>}</section>}
   </Panel>
 }
 export function ServiceSchedules(props:{serviceId:string}){return <UnsavedForms><ServiceScheduleWorkspace key={props.serviceId} {...props}/></UnsavedForms>}

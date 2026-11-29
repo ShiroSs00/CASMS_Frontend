@@ -92,7 +92,6 @@ export function OperationDialog({ item, kind, ships, shipChoicesState, operation
         } catch (failure) {
           if (failure instanceof ApiError && failure.code === 'SHIP_OPERATIONAL_PROFILE_INCOMPLETE') {
             setMissing(missingProfileLabels(failure.details))
-            throw new Error('Bổ sung các nhóm hồ sơ còn thiếu trong Thông tin chung trước khi đổi trạng thái.', { cause: failure })
           }
           throw failure
         }

@@ -12,7 +12,7 @@ import { CatalogFrame, CatalogState } from '../components/CatalogUI'
 import { CatalogActions } from '../components/CatalogActions'
 import { PackageBenefitsEditor } from '../components/PackageBenefitsEditor'
 import { ServiceRequestActions } from '../components/ServiceRequestActions'
-import { benefitLabels, catalogTime, catalogConfig, formatCatalogType, formatUnitCode, servicePurchaseFlags, serviceUsagePolicyLabels, catalogStatusLabel, requestStatusLabels, type CatalogKind } from '../model/catalog'
+import { benefitLabels, catalogTime, catalogConfig, formatCatalogType, formatUnitCode, servicePurchaseFlags, serviceUsagePolicyLabels, catalogStatusLabel, requestStatusLabels, type CatalogKind, type CatalogItem } from '../model/catalog'
 import styles from '../components/Catalog.module.css'
 function ServiceAvailability({ id, unitCode }: { id: string; unitCode?: string | null }) {
   const query = useReadQuery('service-availability:' + id, useCallback(signal => servicePackageApi.availability(id, signal), [id]))
@@ -68,6 +68,27 @@ const serviceCategoryLabelsVi: Record<string, string> = {
 }
 const localizeCategoryName = (name?: string | null) => name ? (serviceCategoryLabelsVi[name.trim().toLowerCase()] ?? formatCatalogType(name)) : 'Chưa chọn nhóm'
 
+function ServicePreparationFacts({item}:{item:CatalogItem}) {
+  return <>
+    <Panel title="Thông tin dịch vụ"><RecordFacts entries={[
+      ['Mã dịch vụ',item.code],['Loại',formatCatalogType(item.type)],['Nhóm dịch vụ',localizeCategoryName(item.categoryName)],
+      ['Đơn vị tính',formatUnitCode(item.unitCode)||'Chưa cấu hình'],
+      ...(item.description?[['Mô tả',item.description] as const]:[]),
+    ]}/></Panel>
+    <Panel title="Giá và nguồn lực tham chiếu"><RecordFacts entries={[
+      ['Giá danh mục',item.price==null?'Chưa cấu hình':`${item.price.toLocaleString('vi-VN')} ${item.currency??''}`],
+      ['Sức chứa danh mục',item.capacity??'Chưa cấu hình'],['Nhân sự mặc định',item.defaultRequiredStaff==null?'Chưa cấu hình':`${item.defaultRequiredStaff} nhân viên`],
+      ['Đặt lịch trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'],
+    ]}/><p>Sức chứa từng khung giờ được cấu hình riêng trong lịch phục vụ.</p></Panel>
+    <Panel title="Kênh phục vụ, định mức và giờ hoạt động"><RecordFacts entries={[
+      ...(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key=>[servicePurchaseFlags[key],item[key]==null?'Theo mặc định':item[key]?'Có':'Không'] as const),
+      ['Định mức trước chuyến',item.preCruiseUsagePolicy?serviceUsagePolicyLabels[item.preCruiseUsagePolicy]:'Chưa cấu hình'],
+      ['Số lượng tối đa',item.preCruiseUsageLimit??'—'],['Múi giờ',item.usageTimeZone||'Giờ Việt Nam (mặc định)'],
+      ['Giờ hoạt động',serviceHoursLabel(item.operatingWindows,item.operatingPeriods)],
+    ]}/></Panel>
+  </>
+}
+
 export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: { kind: CatalogKind; recordId?: string; embedded?: boolean; onDeleted?: () => void }) {
   const params = useParams(), id = recordId ?? params.id ?? '', config = catalogConfig[kind]
   const Frame = embedded ? Fragment : CatalogFrame
@@ -78,21 +99,12 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
   const query = useReadQuery(access.userId + ':' + kind + ':' + id, useCallback(signal => servicePackageApi.get(kind, id, signal), [kind, id]))
   const item = query.data
   return <Frame>{!embedded && <Link className={styles.backLink} to={back}>← {back === config.route ? config.label : 'Quay lại'}</Link>}{!embedded ? <PageHeader title={item?.name ?? config.label} actions={item && <div className={styles.detailToolbar}><Badge label={catalogStatusLabel(kind, item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>} /> : item && <div className={styles.detailToolbar}><Badge label={catalogStatusLabel(kind, item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>}<CatalogState {...query} />
-    {item && <><Panel><RecordFacts entries={[
-      ['Mã', item.code], ['Loại', formatCatalogType(item.type)],
-      ['Giá', item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`],
-      ...(kind === 'services' ? [['Sức chứa', item.capacity != null ? String(item.capacity) : 'Chưa thiết lập'] as const,['Nhân sự mặc định', item.defaultRequiredStaff != null ? `${item.defaultRequiredStaff} nhân viên` : 'Chưa thiết lập'] as const,['Đặt lịch trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'] as const,['Nhóm dịch vụ',localizeCategoryName(item.categoryName)] as const,['Đơn vị tính',formatUnitCode(item.unitCode) || '—'] as const] : []),
-      ...(kind === 'services' ? [
-        ...(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key =>
-          [servicePurchaseFlags[key], item[key] == null ? 'Theo mặc định' : item[key] ? 'Có' : 'Không'] as const),
-        ['Định mức trước chuyến', item.preCruiseUsagePolicy ? serviceUsagePolicyLabels[item.preCruiseUsagePolicy] : 'Không giới hạn'] as const,
-        ['Số lượng tối đa', item.preCruiseUsageLimit ?? '—'] as const,
-        ['Múi giờ', item.usageTimeZone || 'Chưa cấu hình (mặc định Asia/Ho_Chi_Minh)'] as const,
-        ['Giờ hoạt động', serviceHoursLabel(item.operatingWindows,item.operatingPeriods)] as const,
-      ] : []),
-      ...(kind === 'packages' ? [['Hiệu lực', `${item.startDate ?? '—'} → ${item.endDate ?? '—'}`] as const] : []),
-      ...(item.description ? [['Mô tả', item.description] as const] : []),
-    ]} /></Panel>
+    {item && <>{kind==='services'?<ServicePreparationFacts item={item}/>:<Panel title={kind==='products'?'Thông tin mặt hàng':'Thông tin gói dịch vụ bổ sung'}><RecordFacts entries={[
+      ['Mã',item.code],['Loại',formatCatalogType(item.type)],
+      ['Giá',item.price==null?'Chưa cấu hình':`${item.price.toLocaleString('vi-VN')} ${item.currency??''}`],
+      ...(kind==='packages'?[['Hiệu lực',`${item.startDate??'—'} → ${item.endDate??'—'}`] as const]:[]),
+      ...(item.description?[['Mô tả',item.description] as const]:[]),
+    ]}/></Panel>}
       {kind === 'packages' && access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']}) && <PackageBenefitsEditor key={item.id} packageId={item.id} status={item.status} onChanged={() => setBenefitsVersion(version => version + 1)} />}
       {kind === 'services' && <><ServiceAvailability id={item.id} unitCode={item.unitCode} /><ServiceSchedules key={item.id} serviceId={item.id} /></>}{kind === 'packages' && <PackageBenefits key={`${item.id}:${benefitsVersion}`} id={item.id} showComponents={!access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})} />}
     </>}

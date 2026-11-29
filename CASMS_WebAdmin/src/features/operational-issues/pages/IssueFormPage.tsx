@@ -42,7 +42,7 @@ export function IssueFormPage() {
   const [loading, setLoading] = useState(isEdit)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [fieldErrors,setFieldErrors]=useState<Record<string,string>>({})
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const lock = useRef(false)
   const ships = useReadQuery('issue-ships', issueLocationApi.ships)
   const cruises = useReadQuery('issue-cruises', issueLocationApi.cruises)
@@ -80,13 +80,13 @@ export function IssueFormPage() {
   const allowed = access.canDo(isEdit ? 'OPERATIONAL_ISSUE_UPDATE' : 'OPERATIONAL_ISSUE_CREATE')
   const baseline = existingIssue
     ? {
-        shipId: existingIssue.ship.id,
-        cruiseId: existingIssue.cruise?.id ?? '',
-        cabinId: existingIssue.cabinId ?? '',
-        issueType: existingIssue.type,
-        severity: existingIssue.severity,
-        description: existingIssue.description,
-      }
+      shipId: existingIssue.ship.id,
+      cruiseId: existingIssue.cruise?.id ?? '',
+      cabinId: existingIssue.cabinId ?? '',
+      issueType: existingIssue.type,
+      severity: existingIssue.severity,
+      description: existingIssue.description,
+    }
     : initialForm
   const isDirty = !loading && !busy && !isBlockedEdit && (
     form.shipId !== baseline.shipId
@@ -103,12 +103,12 @@ export function IssueFormPage() {
     if (lock.current || isBlockedEdit || !allowed) return
 
     const locationError = !isEdit ? validateIssueLocation(form.shipId, form.cruiseId, form.cabinId, contextReady ? { ships: ships.data ?? [], cruises: cruises.data ?? [], cabins: cabins.data ?? [] } : null) : ''
-    const fields:Record<string,string>={}
-    const locationField=!form.shipId?'ship-id':form.cabinId?'cabin-id':form.cruiseId?'cruise-id':'ship-id'
-    if(locationError)fields[locationField]=locationError
-    if(!form.description.trim())fields['issue-description']='Nhập mô tả sự cố.'
+    const fields: Record<string, string> = {}
+    const locationField = !form.shipId ? 'ship-id' : form.cabinId ? 'cabin-id' : form.cruiseId ? 'cruise-id' : 'ship-id'
+    if (locationError) fields[locationField] = locationError
+    if (!form.description.trim()) fields['issue-description'] = 'Nhập mô tả sự cố.'
     setFieldErrors(fields)
-    if(Object.keys(fields).length){document.getElementById(Object.keys(fields)[0])?.focus();return}
+    if (Object.keys(fields).length) { document.getElementById(Object.keys(fields)[0])?.focus(); return }
 
     lock.current = true
     setBusy(true)

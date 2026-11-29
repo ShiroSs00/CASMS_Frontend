@@ -21,11 +21,11 @@ function budgetStatusMeta(budget: Budget | null | undefined, loading: boolean, e
   if (!budget?.amountVnd) return { label: 'Chưa nhập dự kiến', tone: 'warning' as const }
   switch (budget.status) {
     case 'APPROVED':
-      return { label: 'Đã duyệt ngân sách', tone: 'success' as const }
+      return { label: 'Hồ sơ đã duyệt', tone: 'success' as const }
     case 'SUBMITTED':
-      return { label: 'Chờ duyệt ngân sách', tone: 'warning' as const }
+      return { label: 'Hồ sơ chờ duyệt', tone: 'warning' as const }
     case 'REJECTED':
-      return { label: 'Cần điều chỉnh ngân sách', tone: 'error' as const }
+      return { label: 'Hồ sơ cần chỉnh sửa', tone: 'error' as const }
     default:
       return { label: 'Đã lưu dự kiến', tone: 'neutral' as const }
   }
@@ -99,9 +99,6 @@ export function CruisePlanWorkspace({
     const budgetBadge = budgetStatusMeta(budget.data, budget.loading, budget.error)
     const coordBadge = coordinationStatusMeta(staffing.data, staffing.loading, staffing.error)
     const coordBlockers: string[] = []
-    if (budget.data && !budget.data.amountVnd) {
-      coordBlockers.push('Cần lưu ngân sách dự kiến trước khi giao việc.')
-    }
     if (work.data && !work.data.shipAssigned) {
       coordBlockers.push('Quản lý nhân sự chưa phân công Quản lý tàu cho chuyến.')
     }
@@ -117,13 +114,10 @@ export function CruisePlanWorkspace({
               <header className={styles.prepTaskHead}>
                 <div className={styles.prepTaskIdentity}>
                   <h2 id="prep-budget-heading">Ngân sách vận hành</h2>
-                  <span className={styles.prepTaskOwner}>Phụ trách: Quản lý lịch trình · Xét duyệt: Quản lý vận hành</span>
+                  <span className={styles.prepTaskOwner}>Phụ trách: Quản lý lịch trình · Gửi cùng hồ sơ chuyến</span>
                 </div>
                 <Badge label={budgetBadge.label} tone={budgetBadge.tone} />
               </header>
-              {budget.data && !budget.data.amountVnd && (
-                <p className={styles.prepTaskBlocker}>Cần thiết lập số tiền dự kiến trước khi gửi yêu cầu chuẩn bị cho các bộ phận.</p>
-              )}
               <div className={styles.prepTaskBody}>
                 <OperatingBudget
                   key={cruiseId}
