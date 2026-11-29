@@ -10,6 +10,7 @@ import { ModelCanvas } from './ModelCanvas'
 import { cabinDeckLabel, serviceName, serviceType, cabinTypes, selectedAreas, selectedCabins, type Area, type AssetInfo, type Cabin, type Manifest, type ShipChoice } from './model'
 import styles from './Viewer.module.css'
 import {BleSetup} from './BleSetup'
+import { storedAssetPath, type StoredDesignAsset } from '@/shared/lib/stored-design-asset'
 
 function Failure({error,retry}:{error:Error;retry:()=>void}) { return <Notice title="Chưa tải được dữ liệu" tone="error">{error.message}<Button tone="text" onClick={retry}>Thử lại</Button></Notice> }
 function Facts({rows}:{rows:Array<[string, string | number | undefined]>}) {return <dl className={styles.facts}>{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value??'Chưa cung cấp'}</dd></div>)}</dl>}
@@ -73,8 +74,8 @@ function AreaDetails({area,manifest}:{area:Area;manifest:Manifest}) {
   ]}/>{Boolean(area.interiorDetails?.length)&&<section className={styles.serviceContents}><h3>Tiện ích</h3><ul>{area.interiorDetails?.map(detail=><li key={detail}>{detail}</li>)}</ul></section>}</>
 }
 type ShipMappings = { decks: ReadonlySet<string>; cabins: ReadonlySet<string> }
-function Explore({ ship, model, manifest, mappings }: {
-  ship: string; model: string; manifest: Manifest; mappings?: ShipMappings
+function Explore({ ship, model, manifest, mappings, sourcePath }: {
+  ship: string; model: string; manifest: Manifest; mappings?: ShipMappings; sourcePath?: (file: string) => string
 }) {
   const [deckId,setDeck]=useState(''),[cabinId,setCabin]=useState(''),[areaId,setArea]=useState(''),[areaSearch,setAreaSearch]=useState(''),[search,setSearch]=useState(''),[full,setFull]=useState(false),[list,setList]=useState<'rooms'|'services'>('rooms')
   const decks=[...manifest.decks,...manifest.serviceDecks??[]]
@@ -86,7 +87,7 @@ function Explore({ ship, model, manifest, mappings }: {
   const chooseCabin=(value:Cabin)=>{setCabin(value.id);setArea('');setList('rooms');setDeck(value.deckId)}
   const chooseArea=(value:Area)=>{setArea(value.id);setCabin('');setList('services');setDeck(value.deckId)}
   const pick=(name:string)=>{const found=manifest.cabins.find(c=>c.nodeName===name);if(found){chooseCabin(found);return}const foundArea=manifest.areas?.find(a=>a.nodeName===name);if(foundArea)chooseArea(foundArea)}
-  return <div className={styles.workspace}>
+  return <div className={`${styles.workspace} ${styles.vesselWorkspace}`}>
     <aside className={styles.structure} aria-label="Cấu trúc tàu"><div className={styles.panelLabel}><h2>Cấu trúc tàu</h2></div>
       <Field htmlFor="structure-deck" label="Boong"><select id="structure-deck" value={deckId} onChange={event=>chooseDeck(event.target.value)}><option value="">Toàn tàu</option>{[...decks].sort((a,b)=>a.number-b.number).map(d=><option key={d.id} value={d.id}>Boong {d.number} · {d.name}</option>)}</select></Field>
       {deck&&<><div className={styles.listSwitch} aria-label="Danh sách trên tàu"><button type="button" aria-pressed={list==='rooms'} onClick={()=>setList('rooms')}>Phòng</button><button type="button" aria-pressed={list==='services'} onClick={()=>setList('services')}>Khu vực dịch vụ</button></div>
@@ -94,15 +95,15 @@ function Explore({ ship, model, manifest, mappings }: {
       <div className={`${styles.cabinList} ${styles.areaList}`} aria-label="Khu vực dịch vụ trên tàu">{areas.map(value=><button type="button" key={value.id} aria-pressed={areaId===value.id} onClick={()=>chooseArea(value)}><strong>{serviceName(value)}</strong></button>)}{!areas.length&&<p className={styles.note}>{manifest.areas===undefined?'Chưa có khu vực dịch vụ.':areaSearch?'Không có khu vực dịch vụ khớp tìm kiếm.':'Chưa có khu vực dịch vụ.'}</p>}</div>
 </>}
       {list==='rooms'&&<>      <div className={styles.cabinHeading}><h3>Phòng</h3><input type="search" aria-label="Tìm phòng" value={search} placeholder="Số phòng hoặc loại phòng" onChange={event=>setSearch(event.target.value)}/></div>
-      <div className={styles.cabinList}>{cabins.map(value=><button type="button" key={value.id} aria-pressed={cabinId===value.id} onClick={()=>chooseCabin(value)}><strong>{value.cabinNumber}</strong></button>)}{!cabins.length&&<p className={styles.note}>Không tìm thấy phòng.</p>}</div></>}
+      <div className={styles.cabinList} aria-label="Cabin trên boong">{cabins.map(value=><button type="button" key={value.id} aria-pressed={cabinId===value.id} onClick={()=>chooseCabin(value)}><strong>{value.cabinNumber}</strong><small>{cabinTypes[value.cabinType] ?? 'Chưa có hạng'} · {value.capacity} khách</small></button>)}{!cabins.length&&<p className={styles.note}>Không tìm thấy phòng.</p>}</div></>}
       </>}
     </aside>
     <div className={styles.sceneColumn}><div className={styles.sceneHeading}><div><h2>{deck ? `Boong ${deck.number} — ${deck.name}` : manifest.name}</h2></div>{!deck&&<label className={styles.toggle}><input type="checkbox" checked={full} onChange={event=>setFull(event.target.checked)}/>Toàn bộ cấu trúc</label>}</div>
 
-      {file?<ModelCanvas key={`${model}:${file}`} ship={ship} model={model} file={file} autoFocusSelection selectionLabel={(area?serviceName(area):undefined)??(cabin?`Phòng ${cabin.cabinNumber}`:deck?.name)} selectionContext={deck?`Boong ${deck.number} · ${deck.name}`:undefined} selected={area?.nodeName??cabin?.nodeName??deck?.nodeName??''} onPick={pick}/>:<Notice title="Chưa có sơ đồ 3D" tone="warning">Không có dữ liệu hiển thị.</Notice>}
+      {file?<ModelCanvas key={`${model}:${file}`} sourcePath={sourcePath?.(file)} ship={ship} model={model} file={file} autoFocusSelection selectionLabel={(area?serviceName(area):undefined)??(cabin?`Phòng ${cabin.cabinNumber}`:deck?.name)} selectionContext={deck?`Boong ${deck.number} · ${deck.name}`:undefined} selected={area?.nodeName??cabin?.nodeName??deck?.nodeName??''} onPick={pick}/>:<Notice title="Chưa có sơ đồ 3D" tone="warning">Không có dữ liệu hiển thị.</Notice>}
       <div className={styles.sceneLegend}><span><i/> {area?'Khu vực dịch vụ được chọn':cabin?'Phòng được chọn':'Đối tượng được chọn'}</span></div>
     </div>
-    <aside className={styles.inspector} aria-label="Chi tiết đối tượng">{area?<><button type="button" className={styles.clearSelection} onClick={()=>setArea('')}>← Thông tin boong</button><AreaDetails area={area} manifest={manifest}/><AreaActivityUsage key={area.id} ship={ship} areaId={area.id}/></>:cabin?<><button type="button" className={styles.clearSelection} onClick={()=>setCabin('')}>← Thông tin boong</button><CabinDetails cabin={cabin} manifest={manifest}/></>:<><div className={styles.detailTitle}><h2>{deck ? 'Thông tin boong' : 'Thông số tàu'}</h2></div><Facts rows={deck?[
+    <aside className={styles.inspector} aria-label="Chi tiết đối tượng">{area?<><button type="button" className={styles.clearSelection} onClick={()=>setArea('')}>← Thông tin boong</button><AreaDetails area={area} manifest={manifest}/>{ship && <AreaActivityUsage key={area.id} ship={ship} areaId={area.id}/>}</>:cabin?<><button type="button" className={styles.clearSelection} onClick={()=>setCabin('')}>← Thông tin boong</button><CabinDetails cabin={cabin} manifest={manifest}/></>:<><div className={styles.detailTitle}><h2>{deck ? 'Thông tin boong' : 'Thông số tàu'}</h2></div><Facts rows={deck?[
       ['Boong số',deck.number],['Cao độ',deck.elevationMetres!=null?`${deck.elevationMetres} m`:undefined],['Số khu vực dịch vụ',manifest.areas?.filter(a=>a.deckId===deck.id).length],['Số phòng',manifest.cabins.filter(c=>c.deckId===deck.id).length],
     ]:[['Số boong',decks.length],['Số khu vực dịch vụ',manifest.areas?.length],['Số phòng',manifest.cabins.length]]}/></>}
     {mappings && (cabin || deck) && <p role="status" className={styles.note}>
@@ -110,6 +111,17 @@ function Explore({ ship, model, manifest, mappings }: {
     </p>}</aside>
   </div>
 }
+export function StoredDesignViewer({ design }: { design: StoredDesignAsset }) {
+  const load = useCallback((signal: AbortSignal) => apiRequest<Manifest>(
+    '/ship-model-assets/' + encodeURIComponent(design.modelKey) + '/preview',
+    { query: { assetVersion: design.assetVersion }, signal }), [design.modelKey, design.assetVersion])
+  const result = useReadQuery('design-scene:' + design.modelKey + ':' + design.assetVersion, load)
+  if (result.loading) return <Loading label="Đang mở mô hình thiết kế…" />
+  if (result.error) return <Failure error={result.error} retry={result.retry} />
+  return result.data && <Explore key={design.modelKey + ':' + design.assetVersion} ship="" model={design.assetVersion}
+    manifest={result.data} sourcePath={file => storedAssetPath(design, file)} />
+}
+
 export function ShipRecordViewer({ ship }: { ship: string }) {
   const load = useCallback(async (signal: AbortSignal) => {
     const shipPath = '/ships/' + encodeURIComponent(ship)

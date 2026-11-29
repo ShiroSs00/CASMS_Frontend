@@ -1,10 +1,11 @@
-import { useCallback, useRef, useState } from 'react'
+import { Suspense, useCallback, useContext, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, ListFooter, Loading, Modal, Notice, PageHeader, PermissionLink } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { shipTypesApi, shipError, type Page, type ShipType, type TypeStatus } from './api'
+import { ShipViewerContext } from './viewer-context'
 import { DesignVersionFacts } from './DesignVersionFacts'
 import { manufacturingFields } from './design-metadata'
 import { StatusBadge } from '../components/Common'
@@ -54,7 +55,7 @@ export function ShipTypeCatalogPage() {
       actions={<ButtonLink to="/admin/ship-types/new">Tạo loại tàu</ButtonLink>} />
     <section aria-label="Bộ lọc loại tàu">
       <form className={styles.catalogFilters} role="search" noValidate onSubmit={event => { event.preventDefault(); setQ(input.trim()); setPage(0) }}>
-        <Field htmlFor="type-search" label="Tên hoặc mã loại tàu"><input type="search" placeholder="Nhập tên hoặc mã loại tàu" value={input} onChange={event => setInput(event.target.value)} /></Field>
+        <Field htmlFor="type-search" label="Tên hoặc mã loại tàu"><input type="search" placeholder="Nhập tên hoặc mã loại tàu" maxLength={100} value={input} onChange={event => setInput(event.target.value)} /></Field>
         <Field htmlFor="type-filter" label="Trạng thái"><select value={status ?? ''} onChange={event => {
           setStatus((event.target.value || undefined) as TypeStatus | undefined); setPage(0)
         }}><option value="">Tất cả trạng thái</option><option value="ACTIVE">Đang sử dụng</option><option value="INACTIVE">Ngừng sử dụng</option></select></Field>
@@ -89,7 +90,7 @@ function TypeVessels({ id }: { id: string }) {
   const result = useReadQuery('type-ships:' + id + ':' + page, load)
   return <section className={`${styles.catalogList} ${styles.typeVessels}`} aria-labelledby="type-vessels-heading">
     <div className={styles.typeVesselsHeading}><div className={styles.shipListTitle}><h2 id="type-vessels-heading">Danh sách tàu cùng loại</h2>{result.data && <span aria-live="polite">{result.data.totalElements.toLocaleString('vi-VN')} tàu</span>}</div>
-      <p>Các tàu sử dụng loại tàu này, trong phạm vi bạn được phép xem.</p></div>
+      </div>
     {result.loading && <Loading label="Đang tải danh sách tàu cùng loại…" />}
     {result.error && <Notice title="Chưa tải được danh sách tàu" tone="error">{shipError(result.error)} <Button tone="text" onClick={result.retry}>Thử lại</Button></Notice>}
     {!!result.data?.content.length && <p className={styles.tableHint}>Vuốt ngang bảng để xem đầy đủ thông tin.</p>}
@@ -106,6 +107,7 @@ function TypeVessels({ id }: { id: string }) {
 function TypeDetail({ id }: { id: string }) {
   const access = useSessionAccess()
   const admin = access.roles.includes('ADMIN')
+  const DesignViewer = useContext(ShipViewerContext)?.DesignViewer
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [statusTarget, setStatusTarget] = useState<TypeStatus | null>(null)
@@ -137,7 +139,7 @@ function TypeDetail({ id }: { id: string }) {
         {admin && <ButtonLink to="/admin/ship-types" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách loại tàu</ButtonLink>}
         {type && (admin ? <ButtonLink to={'/admin/ship-types/' + id + '/edit'} autoWidth>Cập nhật thiết kế</ButtonLink>
         : type.status === 'ACTIVE' && access.canDo('SHIP_READ') &&
-          <ButtonLink to={'/admin/ships/new?type=' + id}>Thêm tàu từ loại này</ButtonLink>)}
+          <ButtonLink to={'/admin/ships/new?type=' + id}>Tạo tàu từ loại này</ButtonLink>)}
       </>} />
     {result.loading && <Loading />}
     {result.error && <Notice title="Chưa tải được loại tàu" tone="error">{shipError(result.error)} <Button tone="text" onClick={result.retry}>Thử lại</Button></Notice>}
@@ -156,6 +158,10 @@ function TypeDetail({ id }: { id: string }) {
             : <p className={styles.sectionEmpty}>Tệp thiết kế chưa cung cấp thông tin đóng tàu.</p>}
         </section>
       </div>
+      {admin && DesignViewer && access.canDo('SHIP_MODEL_READ') && <section className={styles.workflowSection} aria-labelledby="type-design-heading">
+        <h2 id="type-design-heading">Thiết kế</h2>
+        <Suspense fallback={<Loading label="Đang mở khung xem thiết kế…" />}><DesignViewer design={type} /></Suspense>
+      </section>}
       {access.canDo('SHIP_READ') && <TypeVessels id={id} />}
     </>}
     {statusTarget && <Modal title={statusTarget === 'INACTIVE' ? 'Ngừng sử dụng loại tàu?' : 'Bật sử dụng loại tàu?'}

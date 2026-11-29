@@ -74,7 +74,7 @@ export function ProfileFields({ draft, errors, disabled, onChange, onBlur, group
           id, value: currentValue, disabled, required: isFieldRequired,
           onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onChange(field.key, event.target.value),
           onBlur: () => onBlur(field.key),
-          'aria-describedby': grouped ? `${prefix}-group-${groupIndex}` : undefined,
+          'aria-describedby': grouped && groupDescriptions[group.title] ? `${prefix}-group-${groupIndex}` : undefined,
         }
 
         if (field.key === 'classificationSociety') {
@@ -88,7 +88,7 @@ export function ProfileFields({ draft, errors, disabled, onChange, onBlur, group
                 value={selectVal}
                 disabled={disabled}
                 required={required}
-                aria-describedby={grouped ? `${prefix}-group-${groupIndex}` : undefined}
+                aria-describedby={grouped && groupDescriptions[group.title] ? `${prefix}-group-${groupIndex}` : undefined}
                 onChange={event => {
                   const chosen = event.target.value
                   if (chosen === OTHER_CLASSIFICATION_VALUE) {
@@ -101,11 +101,11 @@ export function ProfileFields({ draft, errors, disabled, onChange, onBlur, group
                 }}
                 onBlur={() => onBlur('classificationSociety')}
               >
-                <option value="">Chọn tổ chức đăng kiểm</option>
+                <option value="">Chọn đơn vị đăng kiểm</option>
                 {CLASSIFICATION_SOCIETIES.map(society => (
                   <option key={society} value={society}>{society}</option>
                 ))}
-                <option value={OTHER_CLASSIFICATION_VALUE}>Khác (nhập tên tổ chức)</option>
+                <option value={OTHER_CLASSIFICATION_VALUE}>Đơn vị khác</option>
               </select>
               {customSocietyMode && (
                 <input
@@ -114,11 +114,14 @@ export function ProfileFields({ draft, errors, disabled, onChange, onBlur, group
                   maxLength={150}
                   disabled={disabled}
                   required={required}
-                  placeholder="Nhập tên tổ chức đăng kiểm (2–150 ký tự)"
+                  aria-label="Tên đơn vị đăng kiểm khác"
+                  aria-invalid={Boolean(errors.classificationSociety)}
+                  aria-describedby={errors.classificationSociety ? `${id}-error` : undefined}
+                  placeholder="Nhập tên đơn vị đăng kiểm"
                   value={currentValue === OTHER_CLASSIFICATION_VALUE ? '' : currentValue}
                   onChange={event => onChange('classificationSociety', event.target.value || OTHER_CLASSIFICATION_VALUE)}
                   onBlur={() => onBlur('classificationSociety')}
-                  style={{ marginTop: '8px' }}
+                  className={styles.customSociety}
                 />
               )}
             </>
@@ -152,9 +155,9 @@ export function ProfileFields({ draft, errors, disabled, onChange, onBlur, group
       })}
     </div>
     {group.title === 'Đăng ký và đăng kiểm' && expiryExpired && (
-      <div style={{ marginTop: '12px' }}>
+      <div className={styles.expiryWarning}>
         <Notice title="Đăng kiểm đã hết hạn" tone="warning">
-          Ngày hết hạn đăng kiểm nhỏ hơn ngày hiện tại. Tàu sẽ không đủ điều kiện đưa vào khai thác hoặc gán chuyến đi cho đến khi gia hạn hồ sơ đăng kiểm.
+          Đăng kiểm đã hết hạn. Tàu sẽ không đủ điều kiện đưa vào khai thác hoặc gán chuyến đi cho đến khi gia hạn hồ sơ đăng kiểm.
         </Notice>
       </div>
     )}

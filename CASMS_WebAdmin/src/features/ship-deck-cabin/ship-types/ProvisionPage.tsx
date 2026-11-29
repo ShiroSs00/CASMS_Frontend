@@ -2,13 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, DataTable, Empty, Field, FormErrorSummary, Loading, Notice, PageHeader } from '@/shared/ui'
+import { Button, ButtonLink, DataTable, Empty, Field, FormErrorSummary, Loading, Notice, PageHeader, useUnsavedFormGuard } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
-import { shipTypesApi, shipError, importIssues, provisionedShipId, type PendingProvision, type ShipType } from './api'
+import { shipTypesApi, shipError, importIssues, provisionedShipId, unknownOutcome, missingProvisionResult, type PendingProvision, type ShipType } from './api'
 import { DesignFacts, PageControls } from './Catalog'
 import { ProfileFacts, ProfileFields } from './ProfileFields'
 import { profilePayload, validateProfile, type ProfileDraft } from './profile'
-import { saveAttempt } from './attempt-storage'
+import { restoreProvisionAttempt, saveAttempt } from './attempt-storage'
 import styles from './ShipWork.module.css'
 
 function TypePicker({ selected, onSelect }: { selected: ShipType | null; onSelect: (type: ShipType) => void }) {
@@ -61,8 +61,38 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   const headingRef = useRef<HTMLHeadingElement>(null)
   const issues = importIssues(failure)
 
-  // Clear any legacy pending provision verification state so users always see the direct form
-  useEffect(() => { saveAttempt(storageKey, null) }, [storageKey])
+  const [restored] = useState(() => restoreProvisionAttempt(storageKey))
+  const [pending, setPending] = useState<PendingProvision | null>(restored.attempt)
+  const [canRetry, setCanRetry] = useState(false)
+  const guard = useUnsavedFormGuard(Boolean(name.trim() || Object.values(profile).some(Boolean)), Boolean(busy))
+  const creationValidation = (draft: ProfileDraft) => validateProfile(draft, { requireAll: true, requireCurrent: true })
+  useEffect(() => {
+    if (!pending) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [pending])
+
+  function finish(id: string) {
+    saveAttempt(storageKey, null)
+    guard.allowLeave()
+    navigate('/admin/ships/' + id, { replace: true })
+  }
+
+  function recover() {
+    if (!pending) return
+    void run('Đang kiểm tra kết quả…', async () => {
+      try { finish(provisionedShipId(await shipTypesApi.result(pending))) }
+      catch (error) {
+        if (missingProvisionResult(error, pending.key)) {
+          setCanRetry(true)
+          setNotice('Chưa có kết quả đã lưu. Có thể gửi lại đúng yêu cầu với cùng mã xác nhận.')
+          return
+        }
+        throw error
+      }
+    })
+  }
 
   function move(next: number) {
     setStep(next)
@@ -85,10 +115,16 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
 
   function confirm(attempt: PendingProvision) {
     void run('Đang tạo tàu…', async () => {
+      if (!saveAttempt(storageKey, attempt)) throw new Error('Không lưu được mã xác nhận trong trình duyệt. Bật bộ nhớ phiên rồi thử lại.')
+      setPending(attempt)
+      setCanRetry(false)
       try {
-        const id = provisionedShipId(await shipTypesApi.provision(attempt))
-        navigate('/admin/ships/' + id, { replace: true })
+        finish(provisionedShipId(await shipTypesApi.provision(attempt)))
       } catch (error) {
+        if (!unknownOutcome(error) && !(error instanceof ApiError && error.code === 'IDEMPOTENCY_CONFLICT')) {
+          saveAttempt(storageKey, null)
+          setPending(null)
+        }
         if (error instanceof ApiError && error.code === 'SHIP_TYPE_INACTIVE') {
           setSelected(null)
           move(0)
@@ -99,9 +135,9 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   }
 
   const payload = profilePayload(profile)
-  const isFormValid = Boolean(name.trim() && name.trim().length <= 100 && Object.keys(validateProfile(profile)).length === 0)
+  const isFormValid = Boolean(name.trim() && name.trim().length <= 100 && Object.keys(creationValidation(profile)).length === 0)
   return <div className={`${styles.stack} ${styles.designPage}`}>
-    <PageHeader title="Thêm tàu"
+    <PageHeader title="Tạo tàu"
       description=""
       actions={<ButtonLink to="/admin/ships" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách tàu</ButtonLink>} />
     {failure ? <Notice title="Chưa thực hiện được thao tác" tone="error">
@@ -109,7 +145,14 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
       {issues.length > 0 && <ul>{issues.map((issue, index) => <li key={index}>{[issue.objectIdentifier, issue.message].filter(Boolean).join(' · ')}</li>)}</ul>}
     </Notice> : null}
     {notice && <Notice title="Thông tin yêu cầu" tone="info">{notice}</Notice>}
-    <>
+    {restored.error ? <Notice title="Chưa xác minh được yêu cầu trước" tone="error">{restored.error}</Notice> : pending ? <section className={styles.workflowSection} aria-busy={Boolean(busy)}>
+      <h2>Xác minh yêu cầu tạo tàu</h2>
+      <p>Yêu cầu tạo tàu <strong>{pending.payload.shipName}</strong> đang được giữ để kiểm tra kết quả. Hãy xác minh trước khi tạo yêu cầu khác.</p>
+      <div className={styles.actions}>
+        <Button busy={Boolean(busy)} onClick={recover}>Kiểm tra kết quả</Button>
+        {canRetry && <Button tone="secondary" disabled={Boolean(busy)} onClick={() => confirm(pending)}>Gửi lại yêu cầu</Button>}
+      </div>
+    </section> : <>
       <ol className={`${styles.designSteps} ${styles.provisionSteps}`} aria-label="Tiến độ tạo tàu">
         {[
           ['Chọn loại tàu', 'Chọn thông số có sẵn'],
@@ -130,7 +173,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
         <div className={styles.workflowHeading}><h2 id="provision-step-heading" ref={headingRef} tabIndex={-1}>Thông tin tàu</h2></div>
         <form className={styles.provisionForm} ref={formRef} noValidate onSubmit={event => {
           event.preventDefault()
-          const validation = { ...validateProfile(profile), ...(!name.trim() || name.trim().length > 100
+          const validation = { ...creationValidation(profile), ...(!name.trim() || name.trim().length > 100
             ? { shipName: 'Nhập tên riêng của tàu, tối đa 100 ký tự.' } : {}) }
           setErrors(validation)
           if (Object.keys(validation).length) {
@@ -147,9 +190,9 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
           </div>
           <section className={styles.provisionProfileDetails} aria-labelledby="provision-profile-heading">
             <h3 id="provision-profile-heading">Hồ sơ vận hành </h3>
-            <div className={styles.provisionProfileGroups}><ProfileFields grouped draft={profile} errors={errors}
+            <div className={styles.provisionProfileGroups}><ProfileFields required grouped draft={profile} errors={errors}
               onChange={(key, value) => { setProfile(current => ({ ...current, [key]: value })); setErrors(current => ({ ...current, [key]: undefined })) }}
-              onBlur={key => setErrors(current => ({ ...current, [key]: validateProfile(profile)[key] }))} /></div>
+              onBlur={key => setErrors(current => ({ ...current, [key]: creationValidation(profile)[key] }))} /></div>
           </section>
           <div className={styles.workflowActions}><Button tone="secondary" onClick={() => move(0)}>Quay lại: Chọn loại tàu</Button>
             <Button type="submit" autoWidth>Tiếp tục: Xác nhận</Button>
@@ -157,31 +200,30 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
         </form>
       </section>}
       {step === 2 && selected && (() => {
-        const todayIso = new Date().toISOString().slice(0, 10)
-        const expiredOnCreate = Boolean(payload.classificationExpiryDate && payload.classificationExpiryDate < todayIso)
         return <section className={styles.workflowSection} aria-labelledby="provision-step-heading">
-          <div className={styles.workflowHeading}><h2 id="provision-step-heading" ref={headingRef} tabIndex={-1}>Xác nhận tạo tàu</h2><p>{expiredOnCreate ? 'Hạn đăng kiểm đã qua nên tàu sẽ được khởi tạo ở trạng thái Bảo trì, kèm boong, cabin và mô hình theo loại tàu đã chọn.' : 'Tàu sẽ được khởi tạo ở trạng thái Sẵn sàng hoạt động, kèm boong, cabin và mô hình theo loại tàu đã chọn.'}</p></div>
+          <div className={styles.workflowHeading}><h2 id="provision-step-heading" ref={headingRef} tabIndex={-1}>Xác nhận tạo tàu</h2><p>Boong, cabin và mô hình được tạo theo phiên bản thiết kế đã chọn.</p></div>
           <dl className={styles.facts}>
             <div><dt>Tên tàu</dt><dd>{name.trim()}</dd></div>
             <div><dt>Loại tàu</dt><dd>{selected.name}</dd></div>
-            <div><dt>Trạng thái khi tạo</dt><dd>{expiredOnCreate ? 'Bảo trì (hết hạn đăng kiểm)' : 'Sẵn sàng hoạt động'}</dd></div>
+            <div><dt>Trạng thái khi tạo</dt><dd>Sẵn sàng khai thác</dd></div>
           </dl>
           <section className={styles.selectedTypeFacts}><h3>Thông số loại tàu: {selected.name}</h3><DesignFacts type={selected} /></section>
           <h3>Hồ sơ vận hành</h3>
-          {Object.keys(payload).length ? <div className={styles.confirmationProfile}><ProfileFacts profile={payload} onlyProvided /></div> : <p>Hồ sơ sẽ được bổ sung sau.</p>}
+          <div className={styles.confirmationProfile}><ProfileFacts profile={payload} onlyProvided /></div>
           <div className={styles.workflowActions}>
             <Button tone="secondary" disabled={Boolean(busy)} onClick={() => move(1)}>Quay lại: Thông tin tàu</Button>
             <Button busy={Boolean(busy)} disabled={!isFormValid} onClick={() => {
               if (!isFormValid) { move(1); return }
               confirm({
                 typeId: selected.shipTypeId, key: crypto.randomUUID(),
-                payload: { shipName: name.trim(), profile: Object.keys(payload).length ? payload : null },
+                payload: { shipName: name.trim(), profile: payload },
               })
             }}>{busy || 'Xác nhận tạo tàu'}</Button>
           </div>
         </section>
       })()}
-    </>
+    </>}
+    {guard.prompt}
   </div>
 }
 

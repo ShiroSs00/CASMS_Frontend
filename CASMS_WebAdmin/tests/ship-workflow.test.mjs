@@ -165,6 +165,7 @@ test('validates draft profiles, manifest metadata and error recovery decisions',
   assert.match(metadataIssues({ ...manifest, shipTypeManufacturingIssues: ['buildCountry'] }).join(' '), /buildCountry/)
   assert.match(metadataIssues({ ...manifest, manufacturerShipCode: 25, buildYear: '2000' }).join(' '), /manufacturerShipCode.*buildYear/)
   assert.throws(() => storedAssetPath(design, '../wrong.glb'))
+  assert.deepEqual(missingProfileLabels({ missingFields: ['deliveryDate', 'imoNumber'] }), ['Ngày bàn giao', 'Số IMO'])
   assert.deepEqual(missingProfileLabels({ missingGroups: ['certification', 'warranty'] }),
     ['Thông tin đăng kiểm', 'Hồ sơ bảo hành'])
   for (const status of [400, 403, 409, 410, 422]) {
@@ -179,13 +180,68 @@ test('validates draft profiles, manifest metadata and error recovery decisions',
 
 test('operational profile replacement follows current DTO and service requirements', () => {
   const complete = { imoNumber: '9074729', registrationCountry: 'CH', registrationNumber: 'ĐK 001',
-    classificationSociety: 'DNV', deliveryDate: '2020-01-01', classificationDate: '2021-01-01', classificationExpiryDate: '2021-01-01' }
+    classificationSociety: 'DNV', deliveryDate: '2020-01-01', classificationDate: '2021-01-01', classificationExpiryDate: '2021-01-02' }
   assert.deepEqual(validateProfile(complete, { requireAll: true }), {})
   assert.ok(validateProfile({ ...complete, classificationExpiryDate: '2020-12-31' }).classificationExpiryDate)
   assert.ok(validateProfile({ ...complete, registrationCountry: 'ZZ' }).registrationCountry)
   for (const key of ['imoNumber','registrationCountry','registrationNumber','classificationSociety','deliveryDate','classificationDate','classificationExpiryDate']) {
     assert.ok(validateProfile({ ...complete, [key]: '' }, { requireAll: true })[key], key)
   }
-  // Provisioning may still save an empty draft profile; replacement is the strict operation.
-  assert.deepEqual(validateProfile({}), {})
+  assert.ok(validateProfile({ ...complete, classificationExpiryDate: complete.classificationDate }).classificationExpiryDate)
+  assert.ok(validateProfile(complete, { requireAll: true, requireCurrent: true }).classificationExpiryDate)
+  assert.equal(Object.keys(validateProfile({}, { requireAll: true, requireCurrent: true })).length, 7)
+  assert.deepEqual(validateProfile({ ...complete, classificationExpiryDate: '2099-01-01', certificateReferences: '',
+    warrantyReferences: '', maintenanceReferences: '' }, { requireAll: true, requireCurrent: true }), {})
+})
+
+
+test('operational records use scoped roles and immutable maintenance PUT', async t => {
+  assert.equal(authorized(manager, 'GET', '/ships/id/operational-profile/history'), true)
+  assert.equal(authorized(admin, 'GET', '/ships/id/operational-profile/history'), false)
+  assert.equal(authorized(crm, 'PUT', '/ships/id/maintenance-records/record-id'), false)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init])
+    return Response.json({ success: true, data: {} })
+  })
+  setSessionAccess(manager)
+  setApiAccessToken('qa-test-token')
+  const data = { work: 'Bảo dưỡng máy', performedOn: '2025-01-01', result: 'Đã thực hiện', notes: '', documentReferences: [] }
+  await shipTypesApi.recordMaintenance('ship-id', 'record-id', data)
+  await shipTypesApi.recordMaintenance('ship-id', 'record-id', data)
+  assert.equal(calls[0][0], '/api/ships/ship-id/maintenance-records/record-id')
+  assert.equal(calls[0][1].method, 'PUT')
+  assert.deepEqual(JSON.parse(calls[0][1].body), data)
+  assert.equal(calls[0][0], calls[1][0])
+})
+
+
+test('import errors preserve object identity and show Vietnamese messages', async () => {
+  const { importIssues } = await import('../src/features/ship-deck-cabin/ship-types/api.ts')
+  const error = new ApiError('Rejected', 422, 'SHIP_MODEL_IMPORT_REJECTED', {
+    issues: [{ objectIdentifier: 'cabin-101', errorCode: 'INVALID_CABIN_ID', message: 'Cabin identifier is missing or duplicated' }],
+  })
+  assert.deepEqual(importIssues(error), [{ objectIdentifier: 'cabin-101', message: 'Mã cabin bị thiếu hoặc trùng.' }])
+})
+
+
+test('provision recovery retains the original key and blocks unreadable pending requests', async () => {
+  const { restoreProvisionAttempt, saveAttempt } = await import('../src/features/ship-deck-cabin/ship-types/attempt-storage.ts')
+  const previous = globalThis.window
+  const values = new Map()
+  globalThis.window = { sessionStorage: { getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } }
+  try {
+    const pending = { typeId: 'd86eb12b-2e3a-43d4-b164-4f859fc09a61', key: 'd86eb12b-2e3a-43d4-b164-4f859fc09a60',
+      payload: { shipName: 'Aurora 01', profile: null } }
+    assert.equal(saveAttempt('pending', pending), true)
+    assert.deepEqual(restoreProvisionAttempt('pending'), { attempt: pending, error: '' })
+    values.set('pending', '{invalid')
+    assert.ok(restoreProvisionAttempt('pending').error)
+    assert.equal(values.get('pending'), '{invalid')
+    assert.deepEqual(restoreProvisionAttempt('missing'), { attempt: null, error: '' })
+  } finally {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  }
 })
