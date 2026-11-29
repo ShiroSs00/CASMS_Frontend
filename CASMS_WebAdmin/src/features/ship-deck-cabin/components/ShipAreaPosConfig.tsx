@@ -48,6 +48,7 @@ export function ShipAreaPosConfig({
   const [posError, setPosError] = useState('')
   const [createdSecret, setCreatedSecret] = useState<{ code: string; name: string; secret: string } | null>(null)
   const [copiedSecret, setCopiedSecret] = useState(false)
+  const [secretVisible, setSecretVisible] = useState(false)
   const lock = useRef(false)
 
   const activeAreaId = areasOnDeck.some(a => a.id === selectedAreaId) ? selectedAreaId : ''
@@ -138,6 +139,7 @@ export function ShipAreaPosConfig({
     setPosBusy(true)
     setPosError('')
     setCreatedSecret(null)
+    setSecretVisible(false)
     try {
       const result = await apiRequest<PosCredential>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, {
         method: 'POST',
@@ -362,7 +364,12 @@ export function ShipAreaPosConfig({
         {createdSecret && (
           <Notice title={`Đã đăng ký ${createdSecret.name} (${createdSecret.code})`} tone="success">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-              <span>Mã kích hoạt thiết bị offline (chỉ hiển thị 1 lần): <code>{createdSecret.secret}</code></span>
+              <Field htmlFor="created-pos-secret" label="Mã kích hoạt thiết bị offline" hint="Chỉ có thể lấy mã trong phiên này. Sao chép để cấu hình thiết bị.">
+                <input id="created-pos-secret" type={secretVisible ? 'text' : 'password'} readOnly autoComplete="off" value={createdSecret.secret} />
+              </Field>
+              <Button type="button" tone="secondary" size="compact" autoWidth aria-pressed={secretVisible} onClick={() => setSecretVisible(value => !value)}>
+                {secretVisible ? 'Ẩn mã' : 'Hiện mã'}
+              </Button>
               <Button
                 type="button"
                 tone="secondary"

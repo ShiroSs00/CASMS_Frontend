@@ -7,6 +7,7 @@ import { departureApi } from '../api/departure-api'
 import { DepartureDelay } from '../components/DepartureDelay'
 import { DepartureDelayHistory } from '../components/DepartureDelayHistory'
 import {PlanWorkspace} from '../hooks/PlanWorkspace'
+import {usePageActivation} from '@/shared/lib/usePageActivation'
 import {usePlanQuery} from '../hooks/usePlanQuery'
 import {OperationsStatus} from '../components/OperationsStatus'
 import {useReadQuery} from '@/shared/api'
@@ -146,7 +147,8 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
     if(step===3&&!canOpsStep3)return
     const query=new URLSearchParams(params);query.delete('focus');query.set('section',step===1?'overview':'checks');if(step===1){query.set('step','review');query.delete('stage')}else{query.delete('step');query.set('stage',step===2?'ready':'sale')}setParams(query,{preventScrollReset:true})
   }
-  const reload=()=>{setCheckEpoch(value=>value+1);crmPlan.retry();salePlan.retry();sellability.retry();return refresh()}
+  const reload=()=>{setCheckEpoch(value=>value+1);if(manager)crmPlan.retry();else if(operations)salePlan.retry();sellability.retry();return refresh()}
+  usePageActivation(()=>{void reload()},Boolean(cruiseId)&&(manager||operations),['STAFFING_','CRUISE_'])
   const [lifecycleAction, setLifecycleAction] = useState<'complete' | 'cancel' | null>(null)
   const [cancelReason, setCancelReason] = useState('')
   const [lifecycleError, setLifecycleError] = useState('')
@@ -156,7 +158,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
 
   async function confirmLifecycle() {
     if (lifecycleAction==='cancel'&&state.data?.cruise.status==='DRAFT')return
-    if (!cruiseId || !lifecycleAction || mutationLock.current || !access.canDo(lifecyclePermissions[lifecycleAction])) return
+    if (state.status!=='ready' || !cruiseId || !lifecycleAction || mutationLock.current || !access.canDo(lifecyclePermissions[lifecycleAction])) return
     mutationLock.current = true
     setLifecycleSuccess('')
     setLifecycleBusy(true)

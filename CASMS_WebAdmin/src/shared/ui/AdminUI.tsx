@@ -25,8 +25,9 @@ export function Button({ tone = 'primary', size = 'regular', autoWidth = false, 
     {children}
   </button>
 }
-export function ButtonLink({ to, children, tone = 'primary', size = 'regular', autoWidth = false, fullWidth = false, className = '' }: {
+export function ButtonLink({ to, children, tone = 'primary', size = 'regular', autoWidth = false, fullWidth = false, className = '', 'aria-label': ariaLabel }: {
   to: string
+  'aria-label'?: string
   children: ReactNode
   tone?: 'primary' | 'secondary' | 'danger' | 'text'
   size?: 'regular' | 'compact'
@@ -36,7 +37,7 @@ export function ButtonLink({ to, children, tone = 'primary', size = 'regular', a
 }) {
   const sizeClass = size === 'compact' ? styles.compact : ''
   const widthClass = fullWidth ? styles.fullWidth : autoWidth ? styles.autoWidth : ''
-  return <PermissionLink hideWhenDenied to={to} className={`${styles.button} ${styles[tone]} ${styles.buttonLink} ${sizeClass} ${widthClass} ${className}`.trim()}>{children}</PermissionLink>
+  return <PermissionLink hideWhenDenied to={to} aria-label={ariaLabel} className={`${styles.button} ${styles[tone]} ${styles.buttonLink} ${sizeClass} ${widthClass} ${className}`.trim()}>{children}</PermissionLink>
 }
 export function PageHeader({ title, description, breadcrumbItems = [], actions }:
   { title: string; description?: string; breadcrumbItems?: ReadonlyArray<{ label: string; to: string }>; actions?: ReactNode }) {

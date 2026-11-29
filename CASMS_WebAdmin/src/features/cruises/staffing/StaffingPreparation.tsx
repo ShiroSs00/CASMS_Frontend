@@ -30,7 +30,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
   const data = query.data
   if (query.error instanceof ApiError && query.error.status === 403) return null
   if (query.loading && !data) return <Loading label="Đang tải phương án nhân sự…" />
-  if (query.error || !data) {
+  if (!data) {
     return (
       <Notice tone="error" title="Chưa tải được phương án nhân sự">
         <p>{staffingError(query.error)}</p>
@@ -45,7 +45,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
     || current?.status === 'OPS_APPROVED' || (current?.shipPlanStale && current.status === 'PLANNER_CONFIRMED')
 
   async function start() {
-    if (lock.current || !data?.hasOperatingBudget) return
+    if (lock.current || query.refreshing || query.error || !data?.hasOperatingBudget) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -69,6 +69,10 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
 
   return (
     <section className={workspaceStyles.deptUnitBox} aria-label="Điều phối chuẩn bị chuyến">
+      {query.error && <Notice tone="error" title="Chưa cập nhật được phương án nhân sự">
+        <p>Đang hiển thị phương án gần nhất. Tải lại thành công trước khi xác nhận hoặc chuyển bước.</p>
+        <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Thử lại</Button>
+      </Notice>}
       {(!providedQuery || !active) && (
         <header className={workspaceStyles.deptUnitHeader}>
           <div>
@@ -100,6 +104,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
           key={current.status}
           request={current}
           coordinator
+          unavailable={Boolean(query.refreshing || query.error)}
           onChanged={() => {}}
           onCompleted={query.retry}
         />
@@ -151,7 +156,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
             <strong>{row.serviceName}</strong><span>{row.assigned}/{row.required} đã bố trí</span>
           </li>)}
         </ul>
-        {current.status === 'SHIP_CONFIRMED' && !current.shipReviewWorkflow && <Button busy={busy} autoWidth
+        {current.status === 'SHIP_CONFIRMED' && !current.shipReviewWorkflow && <Button busy={busy} disabled={query.refreshing || Boolean(query.error)} autoWidth
           onClick={async () => {
             if (lock.current) return
             lock.current = true
@@ -172,7 +177,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
         {data.requiresReplanning && <Notice title="Phương án trước không còn hiệu lực" tone="warning">
           Khởi tạo lại phương án tàu và nhân sự theo chương trình hiện tại.
         </Notice>}
-        <Button busy={busy} disabled={!data.hasOperatingBudget} autoWidth onClick={() => void start()}>
+        <Button busy={busy} disabled={query.refreshing || Boolean(query.error) || !data.hasOperatingBudget} autoWidth onClick={() => void start()}>
             {data.requiresReplanning ? 'Lập lại phương án tàu và nhân sự' : 'Bắt đầu chuẩn bị chuyến'}
         </Button>
         {!data.hasOperatingBudget && <p className={workspaceStyles.sectionMeta}>Lưu ngân sách dự kiến trước khi giao việc.</p>}

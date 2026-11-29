@@ -8,6 +8,7 @@ import { Badge, Button, Loading, Notice, Panel } from '@/shared/ui'
 import { planPackages, type Choice } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
+import { offerConditionCopy } from '@/domain/cruise-package'
 import { SaleTermsSetupButton } from './SaleTermsSetupButton'
 
 export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, onPackages, refreshKey = '' }: { cruiseId: string; onSaved: () => void; preparation?: boolean; onPackages?: () => void; refreshKey?: string }) {
@@ -27,7 +28,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
     || draft.some(choice => !data!.selections.some(saved => saved.offerId === choice.offerId && saved.priceRevisionId === choice.priceRevisionId)))
 
   async function save() {
-    if (!editable || !data || !draft || lock.current || query.loading || query.error || invalidChoices.length) return
+    if (!editable || !data || !draft || lock.current || query.loading || query.refreshing || query.error || invalidChoices.length) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -58,13 +59,13 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
       const currentPrice = product.prices.find(item => item.id === eligiblePriceRevisionId)
       const canSelect = Boolean(eligiblePriceRevisionId && planEligibility.eligible)
       const staleSelection = choice && choice.priceRevisionId !== eligiblePriceRevisionId
-      const blockers = [...new Set(planEligibility.blockers.map(blocker => blocker.message))]
+      const blockers = [...new Set(planEligibility.blockers.map(blocker => offerConditionCopy[blocker.code] ?? blocker.message))]
       const benefits = product.template.benefits
       const priceLabel = price ? `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(Number(price.amount))} ${price.currencyCode}/người` : 'Chưa có giá'
       return <article key={id} className={styles.selectionItem}>
         <div className={styles.selectionHeader}>
           <label className={styles.selectionChoice}>
-            <input type="checkbox" checked={Boolean(choice)} disabled={!editable || busy || query.loading || Boolean(query.error) || Boolean(error) || !choice && !canSelect}
+            <input type="checkbox" checked={Boolean(choice)} disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error) || Boolean(error) || !choice && !canSelect}
               onChange={event => setDraft(event.target.checked && eligiblePriceRevisionId
                 ? [...selected, { offerId: id, priceRevisionId: eligiblePriceRevisionId }]
                 : selected.filter(item => item.offerId !== id))}/>
@@ -76,7 +77,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
           </div>
           {(!canSelect||staleSelection)&&<Badge label={staleSelection?'Cần chọn lại giá':'Chưa thể chọn'} tone="warning"/>}
         </div>
-        {staleSelection && canSelect && currentPrice && <Button tone="secondary" size="compact" autoWidth disabled={!editable || busy || query.loading || Boolean(query.error) || Boolean(error)} onClick={() => setDraft(selected.map(item => item.offerId === id ? { offerId: id, priceRevisionId: currentPrice.id } : item))}>Chọn giá hiện tại: {new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(Number(currentPrice.amount))} {currentPrice.currencyCode}/người</Button>}
+        {staleSelection && canSelect && currentPrice && <Button tone="secondary" size="compact" autoWidth disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error) || Boolean(error)} onClick={() => setDraft(selected.map(item => item.offerId === id ? { offerId: id, priceRevisionId: currentPrice.id } : item))}>Chọn giá hiện tại: {new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(Number(currentPrice.amount))} {currentPrice.currencyCode}/người</Button>}
         {blockers.length>0&&<div className={styles.selectionBlockers}>
           <strong>Chưa thể đưa vào hồ sơ</strong>
           <ul>{blockers.map(message=><li key={message}>{message}</li>)}</ul>
@@ -90,12 +91,12 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
       </article>
     })}
     {data && !query.loading && !query.error && selected.filter(choice => !data.offers.some(candidate => candidate.product.offer.id === choice.offerId)).map(choice =>
-      <p key={choice.offerId}>Gói đã chọn không còn khả dụng. <Button tone="secondary" disabled={!editable || busy || query.loading || Boolean(query.error)} onClick={() => setDraft(selected.filter(item => item.offerId !== choice.offerId))}>Bỏ gói khỏi hồ sơ</Button></p>)}
+      <p key={choice.offerId}>Gói đã chọn không còn khả dụng. <Button tone="secondary" disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error)} onClick={() => setDraft(selected.filter(item => item.offerId !== choice.offerId))}>Bỏ gói khỏi hồ sơ</Button></p>)}
     {((data?.offers.length ?? 0) > 0 || selected.length > 0) && (
       <div className={styles.selectionActions}>
         {!hasChanges && !query.loading && !query.error && !invalidChoices.length && selected.length > 0 && <p role="status">Đã lưu lựa chọn gói vào hồ sơ.</p>}
         {hasChanges && <p role="status">Lựa chọn chưa được lưu.</p>}
-        <Button autoWidth disabled={!editable || !hasChanges || busy || Boolean(error) || query.loading || Boolean(query.error) || invalidChoices.length > 0} onClick={() => void save()}>Lưu lựa chọn gói</Button>
+        <Button autoWidth disabled={!editable || !hasChanges || busy || Boolean(error) || query.loading || query.refreshing || Boolean(query.error) || invalidChoices.length > 0} onClick={() => void save()}>Lưu lựa chọn gói</Button>
       </div>
     )}
     {preparation ? <section className={styles.selectionTerms} aria-label="Thuế và phí cảng">

@@ -8,7 +8,7 @@ import { Badge, Button, ButtonLink, DataTable, Empty, Field, Modal, Notice, Unsa
 import { cruisePackageApi, type Benefit, type CruisePackageContext, type CruisePackageOffer, type OfferInput } from './api'
 import {QueryState} from './Workspace'
 import {useShipPackageTemplates} from './ship-template-options'
-import {inclusionLabels,lifecycle} from './labels'
+import {inclusionLabels,lifecycle,offerConditionCopy} from './labels'
 import {useCruisePackageMutation} from './useCruisePackageMutation'
 import styles from './Workspace.module.css'
 import {benefitQuantity} from './benefit-copy'
@@ -16,18 +16,7 @@ import { journeyTime, wallTimeToInstant, zonedInput, SHIP_TIME_ZONE } from '@/sh
 
 type Run=(action:()=>Promise<unknown>,message:string)=>Promise<boolean>
 
-const offerConditionCopy: Record<string,string> = {
-  OFFER_NOT_PUBLISHED:'Gói chưa được phát hành.',
-  TEMPLATE_NOT_PUBLISHED:'Cần dùng phiên bản mẫu đã phát hành.',
-  SHIP_CHANGED:'Cần kiểm tra lại gói sau khi đổi tàu.',
-  PRICE_NOT_APPROVED:'Giá cần được Quản lý vận hành duyệt.',
-  OUTSIDE_SALES_WINDOW:'Chưa ở trong thời gian bán của gói.',
-  CABIN_MAPPING_INVENTORY_UNAVAILABLE:'Hạng phòng chưa có cabin khả dụng.',
-  BENEFIT_OCCURRENCE_UNBOUND:'Cần chọn lần phục vụ cho quyền lợi còn thiếu.',
-  SERVICE_NOT_AVAILABLE_ON_SHIP:'Cần bố trí dịch vụ đang hoạt động trên tàu.',
-  BENEFIT_OCCURRENCE_WRONG_CRUISE:'Cần chọn lần phục vụ thuộc chuyến này.',
-  INCLUDED_BENEFIT_UNAVAILABLE:'Quyền lợi đi kèm chưa có suất phục vụ khả dụng.',
-}
+
 
 function toInputDateTime(iso?: string | null): string {
   if (!iso) return ''
@@ -535,7 +524,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
   },[cruiseId,access.userId]))
   const refresh=()=>setEpoch(v=>v+1),mutation=useCruisePackageMutation(refresh,onChanged)
   useFormChanges(false,mutation.busy)
-  const disabled=mutation.busy||mutation.needsReview||query.loading||Boolean(query.error)||!query.data
+  const disabled=mutation.busy||mutation.needsReview||query.loading||query.refreshing||Boolean(query.error)||!query.data
   const data=query.data??(saved?.userId===access.userId?saved:null)
   const canManageTemplates=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.canDo('TOUR_PACKAGE_MANAGE')
   const templates = useShipPackageTemplates(canManageTemplates && data?.context.canConfigure ? data.context.shipId : null, epoch)

@@ -12,3 +12,4 @@ export {CruisePackageEntitlements} from './Entitlements'
 
 export {CruisePackageCabinMapping} from './cabin-mapping'
 export { useShipPackageTemplates } from './ship-template-options'
+export { offerConditionCopy } from './labels'

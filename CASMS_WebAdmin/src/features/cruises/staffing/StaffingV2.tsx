@@ -67,9 +67,9 @@ const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; tit
   },
   OPS_APPROVED: {
     actor: 'Đã phê duyệt',
-    next: 'Sẵn sàng vận hành',
+    next: 'Kiểm tra điều kiện xuất bến',
     title: 'Phương án tàu và nhân sự đã được phê duyệt hoàn tất',
-    detail: 'Khu vực mở, máy POS offline và nhân sự phụ trách đã được chốt cho chuyến khởi hành này.',
+    detail: 'Khu vực mở, máy POS offline và nhân sự phụ trách đã được chốt cho chuyến. Điều kiện xuất bến được kiểm tra riêng.',
   },
 }
 
@@ -102,12 +102,12 @@ function formatActivityKind(kind: string) {
   return kind
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, refreshKey = 0, activitySection }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; refreshKey?: number; activitySection?: ReactNode
+export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, activitySection }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; activitySection?: ReactNode
 }) {
   const access = useSessionAccess()
   const details = useReadQuery(`staffing-review:${request.id}:${request.revision}:${refreshKey}`,
-    useCallback(signal => staffingApi.reviewDetails(request.id, signal), [request.id]))
+    useCallback(signal => staffingApi.reviewDetails(request.id, signal), [request.id]), `staffing-review:${request.id}`)
   const [latest, setLatest] = useState<{ key: number; data: ReviewDetails }>()
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
@@ -135,7 +135,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]))
 
   async function mutate(change: () => Promise<ReviewDetails | StaffingRequest>, finish = false) {
-    if (lock.current || stale) return
+    if (lock.current || stale || readOnly || unavailable || details.refreshing || details.error) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -204,7 +204,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     needs: needs.map(need => ({ areaId: need.areaId, positionCode: need.positionCode, count: String(need.requiredCount) })),
   }
   const invalid = working.needs.some(need => !/^\d+$/.test(need.count) || Number(need.count) < 1 || Number(need.count) > 2147483647)
-  const disabled = busy || stale || details.loading || Boolean(details.error) || current.revision < request.revision
+  const disabled = busy || stale || readOnly || unavailable || details.loading || details.refreshing || Boolean(details.error) || options.refreshing || Boolean(options.error) || current.revision < request.revision
   function confirmImpact(action: 'save' | StaffingAction, run: () => void) {
     const message = resetImpactCopy(current, action)
     if (message) setConfirmation({ message, revision: current.revision, run })
