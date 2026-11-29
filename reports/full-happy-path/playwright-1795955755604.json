@@ -1,0 +1,199 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "playwright/happy-path/playwright.config.ts",
+      "ship-to-public-sale.spec.ts"
+    ],
+    "configFile": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path\\playwright.config.ts",
+    "rootDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/playwright/happy-path",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/executions/1795955755604/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/playwright/happy-path",
+        "testIgnore": [],
+        "testMatch": [
+          "*.spec.ts"
+        ],
+        "timeout": 600000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795955755604\\test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "",
+        "testDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path",
+        "snapshotDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path",
+        "testIgnore": [],
+        "testMatch": "*.spec.ts",
+        "timeout": 600000,
+        "use": {
+          "baseURL": "http://127.0.0.1:5174",
+          "locale": "vi-VN",
+          "timezoneId": "Asia/Ho_Chi_Minh",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "screenshot": "only-on-failure",
+          "video": "on",
+          "actionTimeout": 20000,
+          "navigationTimeout": 30000
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "../../artifacts/happy-path/executions/1795955755604/results.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "ship-to-public-sale.spec.ts",
+      "file": "ship-to-public-sale.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "CASMS_FULL_HAPPY_PATH_SHIP_TO_PUBLIC_SALE",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 582682,
+                  "errors": [],
+                  "stdout": [
+                    {
+                      "text": "Opening isolated Ship Manager UI session\n"
+                    },
+                    {
+                      "text": "Ship Manager authenticated\n"
+                    },
+                    {
+                      "text": "Ship provision route opened\n"
+                    },
+                    {
+                      "text": "Active ship type selected\n"
+                    },
+                    {
+                      "text": "Ship operational profile entered\n"
+                    },
+                    {
+                      "text": "Created new trip 5d50f08a-cc9b-428e-93fe-a39b5a5b2678 for new ship 45dc6a53-d0d7-4889-803c-12cf81890576\n"
+                    },
+                    {
+                      "text": "Schedule finalized\n"
+                    },
+                    {
+                      "text": "Created same-ship cruise 98fda0a8-ea61-4c79-a076-28effcb465d8\n"
+                    },
+                    {
+                      "text": "ASM program completed and handed over\n"
+                    },
+                    {
+                      "text": "Ship plan handed over to HR\n"
+                    },
+                    {
+                      "text": "Crew plan confirmed by Ship Manager and forwarded by CRM\n"
+                    },
+                    {
+                      "text": "CRM submitted the same-cruise commercial dossier\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:35:56.483Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "run-state",
+                      "contentType": "application/json",
+                      "body": "eyJydW5JZCI6IkRFTU8tMTc5NTk1NTc1NjgzMyIsIm9mZmVyQW1vdW50IjoiMzkwMDAwMCIsIm9mZmVyQ3VycmVuY3kiOiJWTkQiLCJzaGlwVHlwZU5hbWUiOiJDYXJuaXZhbCBDb25xdWVzdCIsInNoaXBUeXBlSWQiOiIzMTRmNDA0OS1lYjNjLTQ5YTYtYmE5MC0zZTgxYjRjNzFlZmUiLCJzaGlwSWQiOiI0NWRjNmE1My1kMGQ3LTQ4ODktODAzYy0xMmNmODE4OTA1NzYiLCJzaGlwTmFtZSI6Ik9jZVZpZSBERU1PLTE3OTU5NTU3NTY4MzMiLCJzZXJ2aWNlRGVja0lkIjoiMzg5NzdiMGEtYTg2OC00NGFjLTkxZTEtZjkzOWNjOGNhNmI5Iiwic2VydmljZUFyZWFJZCI6ImQ5N2UyYWU3LWEyYTctNGJkMC1iZDdkLTg5MWVkMDMzMjYwZSIsInNlcnZpY2VBcmVhTmFtZSI6IkQwMSBHYW1lcyBMb3VuZ2UgMDciLCJ0cmlwSWQiOiI1ZDUwZjA4YS1jYzliLTQyOGUtOTNmZS1hMzliNWE1YjI2NzgiLCJ0b3VyTmFtZSI6IkjhuqEgTG9uZyDigJMgS2jDoW0gcGjDoSBsw6BuZyBjaMOgaSBD4butYSBW4bqhbiIsImRlcGFydHVyZURhdGUiOiIyMDI3LTA2LTMwIiwiY3J1aXNlSWQiOiI5OGZkYTBhOC1lYTYxLTRjNzktYTA3Ni0yOGVmZmNiNDY1ZDgiLCJzb3VyY2VWZXJzaW9uSWQiOiJlMGNhZmFkOC03ZGU4LTRiY2ItODg4Yi1lODI5Y2Y0YzhiMzUiLCJpdGluZXJhcnlJZCI6IjE2MzcwYTVhLWI4MzYtNDRkZi04MWJmLTdmMGQwMjJlOGU4OCIsInNhbGVzU3RhcnQiOiIyMDI2LTExLTI5VDAwOjAwIiwic2FsZXNFbmQiOiIyMDI3LTA2LTMwVDA2OjAwIiwiYWN0aXZpdHlTb3VyY2VJZCI6IjU2OGM1ZDUwLTgwZmEtNGIzZi1iYTcxLWQwZGRkNTdlNjIyMSIsImFjdGl2aXR5TmFtZSI6IlPhuq9jIFZp4buHdCBnaeG7r2EgxJDhuqFpIETGsMahbmciLCJhY3Rpdml0eUlkIjoiMjAxMGU0M2YtMmMxYy00MDVlLTljNWUtYTI1ZmE4ZTY4OTY4Iiwic2VydmljZUlkIjoiMTY3NWVjNGQtZTUzMy00NmU2LWI1ZWQtNzk4ZTNlOWI2MGIyIiwidGVtcGxhdGVJZCI6ImQyZjQxNTM3LTMwMGYtNDQ1YS05ZWJhLTBmY2NkZGY1NTc2ZSIsInRlbXBsYXRlVmVyc2lvbklkIjoiMDAxOWMwNTQtMThkZi00YTUzLWEzNGQtNjE5ODdjYTY5MmFkIiwib2ZmZXJJZCI6Ijc5YjYwNTJjLWMxYjctNGM2ZS1iODJhLTUxNjBlNTBkZWI5NiIsInByaWNlUmV2aXNpb25JZCI6IjFmMjdkMzUwLTZmZGQtNGM2My05NDkwLTE4MDI3YmY0NDgyMyIsInN0YWZmaW5nUmVxdWVzdElkIjoiMTdmYTRiOTctZDU4NS00YzdkLTlmZDEtMjQ5YWE1ZTI2NDBlIiwic2VydmljZVN0YWZmVXNlcm5hbWUiOiJzdGFmZjFAb2NldmllLnZuIn0="
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "d8e15dbc190c00c14b31-2f269b47891f64144f2c",
+          "file": "ship-to-public-sale.spec.ts",
+          "line": 13,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T12:35:55.619Z",
+    "duration": 586534.163,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

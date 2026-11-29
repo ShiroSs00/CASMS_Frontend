@@ -157,6 +157,7 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
                   if (currentEvent === 'notification' && payload.notification) {
                     const incoming = payload.notification
                     setItems(prev => [incoming, ...prev.filter(x => x.notificationId !== incoming.notificationId)])
+                    window.dispatchEvent(new CustomEvent('ocevie:domain-notification', { detail: { userId: access.userId, type: incoming.notificationType } }))
                   }
                 } catch { /* ignore malformed SSE payload */ }
               }
@@ -179,7 +180,7 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
       if (reconnectTimer) clearTimeout(reconnectTimer)
       activeController?.abort()
     }
-  }, [authenticated])
+  }, [authenticated, access.userId])
 
   async function markRead(id: string) {
     if (lock.current) return false

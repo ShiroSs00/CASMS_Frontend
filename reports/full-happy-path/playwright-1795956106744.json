@@ -1,0 +1,609 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "playwright/happy-path/playwright.config.ts",
+      "role-visual-audit.spec.ts",
+      "query-regression.spec.ts"
+    ],
+    "configFile": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path\\playwright.config.ts",
+    "rootDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/playwright/happy-path",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/executions/1795956106744/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/playwright/happy-path",
+        "testIgnore": [],
+        "testMatch": [
+          "*.spec.ts"
+        ],
+        "timeout": 600000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956106744\\test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "",
+        "testDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path",
+        "snapshotDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path",
+        "testIgnore": [],
+        "testMatch": "*.spec.ts",
+        "timeout": 600000,
+        "use": {
+          "baseURL": "http://127.0.0.1:5174",
+          "locale": "vi-VN",
+          "timezoneId": "Asia/Ho_Chi_Minh",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "screenshot": "only-on-failure",
+          "video": "on",
+          "actionTimeout": 20000,
+          "navigationTimeout": 30000
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "../../artifacts/happy-path/executions/1795956106744/results.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "query-regression.spec.ts",
+      "file": "query-regression.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "failed background refresh preserves data and disables mutation until recovery",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 1561,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:41:50.308Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956109575\\test-results\\query-regression-failed-ba-502af-les-mutation-until-recovery\\video.webm"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a0ea55deba77ea7beb63-94e766bfc8367f80205e",
+          "file": "query-regression.spec.ts",
+          "line": 8,
+          "column": 1
+        },
+        {
+          "title": "switching actors clears old data and ignores late response from previous actor",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3757,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:41:57.566Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956109575\\test-results\\query-regression-switching-13c17-esponse-from-previous-actor\\video.webm"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a0ea55deba77ea7beb63-2937bfd11f8f373af733",
+          "file": "query-regression.spec.ts",
+          "line": 24,
+          "column": 1
+        },
+        {
+          "title": "focus and visibility events from one activation trigger one refresh",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 7672,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:01.425Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956109575\\test-results\\query-regression-focus-and-799c8-ivation-trigger-one-refresh\\video.webm"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a0ea55deba77ea7beb63-786ae9c505723960ab4b",
+          "file": "query-regression.spec.ts",
+          "line": 36,
+          "column": 1
+        },
+        {
+          "title": "new revision retains the record while requiring a fresh read",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 1083,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:09.288Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956109575\\test-results\\query-regression-new-revis-b0387-hile-requiring-a-fresh-read\\video.webm"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a0ea55deba77ea7beb63-df3ed5853300da5ccbd6",
+          "file": "query-regression.spec.ts",
+          "line": 44,
+          "column": 1
+        },
+        {
+          "title": "changing the loader cannot leave old data authoritative",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 907,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:10.504Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956109575\\test-results\\query-regression-changing--61e06-eave-old-data-authoritative\\video.webm"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a0ea55deba77ea7beb63-bdfcdfc4a6085727daac",
+          "file": "query-regression.spec.ts",
+          "line": 54,
+          "column": 1
+        },
+        {
+          "title": "staffing updates refresh only the current account and subscribed domain",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 992,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:11.528Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795956109575\\test-results\\query-regression-staffing--67ed7-count-and-subscribed-domain\\video.webm"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a0ea55deba77ea7beb63-348d38d0bf54f7bbd2eb",
+          "file": "query-regression.spec.ts",
+          "line": 63,
+          "column": 1
+        }
+      ]
+    },
+    {
+      "title": "role-visual-audit.spec.ts",
+      "file": "role-visual-audit.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "four-width visual and keyboard audit: ADMIN",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 9287,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:12.647Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-1c9fc8159ee3317287dc",
+          "file": "role-visual-audit.spec.ts",
+          "line": 31,
+          "column": 27
+        },
+        {
+          "title": "four-width visual and keyboard audit: SHIP_MANAGER",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 10736,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:21.961Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-8487907310985bd1545c",
+          "file": "role-visual-audit.spec.ts",
+          "line": 31,
+          "column": 27
+        },
+        {
+          "title": "four-width visual and keyboard audit: HR_MANAGER",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 23342,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:32.725Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-1ec5c9cada724477fc23",
+          "file": "role-visual-audit.spec.ts",
+          "line": 31,
+          "column": 27
+        },
+        {
+          "title": "four-width visual and keyboard audit: ACTIVITY_SERVICE_MANAGER",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 11273,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:42:56.107Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-53a19555041296e65b26",
+          "file": "role-visual-audit.spec.ts",
+          "line": 31,
+          "column": 27
+        },
+        {
+          "title": "four-width visual and keyboard audit: CRUISE_MANAGER",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 21205,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:43:07.412Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-a79cc6974abc5fdecd68",
+          "file": "role-visual-audit.spec.ts",
+          "line": 31,
+          "column": 27
+        },
+        {
+          "title": "four-width visual and keyboard audit: OPERATIONS_MANAGER",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 28631,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:43:28.647Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-fa0b1cd0ec0d3f31de75",
+          "file": "role-visual-audit.spec.ts",
+          "line": 31,
+          "column": 27
+        },
+        {
+          "title": "public sale images and responsive detail use the same completed cruise",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 81894,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:43:57.321Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "b6ce6ce7f88beb14d2a5-d318b84502bdcaab9319",
+          "file": "role-visual-audit.spec.ts",
+          "line": 77,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T12:41:46.753Z",
+    "duration": 227980.52800000002,
+    "expected": 13,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

@@ -52,7 +52,7 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
  const defaultFares=eligibleFares?.filter(f=>f.eligibility.eligible).map(f=>f.offer.id)??[]
  const selectedFares=selectedFaresOverride??defaultFares
  const hasSelectedFares=selectedFares.length>0
- const canQuerySale=Boolean(plan.data&&!plan.loading&&!plan.error&&(!unified||hasSelectedFares))
+ const canQuerySale=Boolean(plan.data&&!plan.loading&&!plan.refreshing&&!plan.error&&(!unified||hasSelectedFares))
  const cruiseId=cruise.cruiseId
  const offerSelection=String(sortedCsv(selectedFares))
  const selection=scope==='SELECTED_PACKAGES'?String(sortedCsv(selected)):undefined
@@ -63,8 +63,9 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
  const publicUrl=externalAppUrl(import.meta.env.VITE_BOOKING_APP_URL,'/cruises/'+encodeURIComponent(cruise.cruiseId))
  const activated=Boolean(saleRecord.data?.cruiseId===cruise.cruiseId&&saleRecord.data.openedForSaleAt&&Number.isFinite(Date.parse(saleRecord.data.openedForSaleAt))&&saleRecord.data.status==='PUBLISHED')
  const data=query.data,needsFares=requiresCruisePackages(plan.data?.unifiedPackageReview,scope,data?.cabinOnlySalePermitted),saleAction=needsFares?'Mở bán các gói đã chọn':'Mở bán vé cabin'
+ const currentReadings=[plan,fares,sellability,packages,query,saleRecord].every(read=>!read.loading&&!read.refreshing&&!read.error)
  const scopeEffect=needsFares?scopeEffects[scope]:'Chuyến chỉ mở bán vé cabin.'
- const now=useReadinessClock(data?.validUntil),expired=!data?.validUntil||Date.parse(data.validUntil)<=now,blocked=needsFares&&(fares.loading||Boolean(fares.error)||!selectedFares.length||selectedFares.some(id=>!eligibleFares?.some(f=>f.offer.id===id&&f.eligibility.eligible)))||!windows||plan.data?.readyStatus!=='READY'||plan.loading||Boolean(plan.error)||!data?.ready||data.blockers==null||!data.fingerprint||data.cruiseRevision==null||Boolean(data.blockers?.length)||expired||(scope==='SELECTED_PACKAGES'&&!selected.length)
+ const now=useReadinessClock(data?.validUntil),expired=!data?.validUntil||Date.parse(data.validUntil)<=now,blocked=!currentReadings||needsFares&&(fares.loading||Boolean(fares.error)||!selectedFares.length||selectedFares.some(id=>!eligibleFares?.some(f=>f.offer.id===id&&f.eligibility.eligible)))||!windows||plan.data?.readyStatus!=='READY'||plan.loading||Boolean(plan.error)||!data?.ready||data.blockers==null||!data.fingerprint||data.cruiseRevision==null||Boolean(data.blockers?.length)||expired||(scope==='SELECTED_PACKAGES'&&!selected.length)
  const simpleBlockers=data?.blockers?.filter(code=>!data.details?.some(issue=>issue.code===code||issue.targetId===cruise.cruiseId&&canonicalConditionCode(issue.code??'')===canonicalConditionCode(code)))??[]
  const saleKeys:Record<string,string>={OPEN_FOR_SALE:'OPEN',NOT_YET_OPEN:'NOT_OPEN',DRAFT:'NOT_OPEN',STOPPED:'STOPPED',SOLD_OUT:'SOLD_OUT',CANCELLED:'CANCELLED',DEPARTED:'DEPARTED'}
  async function open(){
@@ -110,7 +111,7 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
   {!activated&&needsFares&&fares.error&&<Notice title="Chưa đọc được gói du thuyền" tone="error"><p>{fares.error.message}</p><Button onClick={fares.retry}>Tải lại gói du thuyền</Button></Notice>}
   {!activated&&needsFares&&!fares.loading&&!fares.error&&!plan.loading&&!plan.error&&plan.data&&<fieldset className={styles.salePackages}><legend>Gói du thuyền được mở bán</legend>
    {eligibleFares?.length===0&&<p>Chưa có gói du thuyền đủ điều kiện mở bán. Quản lý hoạt động và dịch vụ cần cấu hình gói và gửi giá để Quản lý vận hành xét duyệt.</p>}
-   {eligibleFares?.map(f=><div key={f.offer.id}><label><input type="checkbox" checked={activated?f.offer.saleEnabled:selectedFares.includes(f.offer.id)} disabled={busy||uncertain||activated||!f.eligibility.eligible} onChange={e=>{operation.current=null;setSelectedCruisePackages(old=>{const base=old??defaultFares;return e.target.checked?[...base,f.offer.id]:base.filter(id=>id!==f.offer.id)});setConfirm(false)}}/>{f.template.version.name} — {f.offer.logicalCategory}{!f.eligibility.eligible?' — Chưa đủ điều kiện bán':''}</label>
+   {eligibleFares?.map(f=><div key={f.offer.id}><label><input type="checkbox" checked={activated?f.offer.saleEnabled:selectedFares.includes(f.offer.id)} disabled={busy||uncertain||!currentReadings||activated||!f.eligibility.eligible} onChange={e=>{operation.current=null;setSelectedCruisePackages(old=>{const base=old??defaultFares;return e.target.checked?[...base,f.offer.id]:base.filter(id=>id!==f.offer.id)});setConfirm(false)}}/>{f.template.version.name} — {f.offer.logicalCategory}{!f.eligibility.eligible?' — Chưa đủ điều kiện bán':''}</label>
     {(()=>{const price=f.prices.find(p=>p.id===f.currentApprovedPriceRevisionId);return <p>{price?`${offerAmount(price.amount)} ${price.currencyCode}/người · Giá phiên bản ${price.revisionNumber}`:'Chưa có giá đã duyệt hiện hành'}</p>})()}
     {f.eligibility.blockers.length>0&&<ul>{f.eligibility.blockers.map((blocker,index)=><li key={`${blocker.code}:${index}`}>{blocker.message}</li>)}</ul>}
    </div>)}
@@ -121,7 +122,7 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
   {!plan.loading&&!plan.error&&!windows&&<Notice title="Cần kế hoạch đã được phê duyệt còn hiệu lực">Thời gian nhận đặt chỗ chỉ được lấy sau khi Quản lý vận hành phê duyệt kế hoạch.{onReview&&<Button tone="text" onClick={onReview}>Xem xét duyệt kế hoạch</Button>}</Notice>}
   {plan.data&&!plan.loading&&!plan.error&&!activated&&<p>Trạng thái sẵn sàng của chuyến: {domainStatus('cruise.ready',plan.data.readyStatus)}. Phát hành lịch trình và xác nhận sẵn sàng không tự mở bán.</p>}
   {windows&&!plan.loading&&!plan.error&&<RecordFacts entries={[["Mở nhận đặt chỗ · Kế hoạch đã duyệt",journeyTime(windows.bookingOpensAt,SHIP_TIME_ZONE)],["Đóng nhận đặt chỗ · Giờ Việt Nam",journeyTime(windows.bookingClosesAt,SHIP_TIME_ZONE)]]}/>}
-  {activated&&!cruise.stoppedAt&&sellability.data?.publicDisplayEligible!==true&&windows&&<p className={styles.help}>{now<Date.parse(windows.bookingOpensAt)?'Đã xác nhận mở bán, đang chờ đến giờ nhận đặt chỗ theo kế hoạch.':now>=Date.parse(windows.bookingClosesAt)?'Đã hết thời gian nhận đặt chỗ theo kế hoạch.':'Đã ghi nhận quyết định mở bán nhưng hiện chưa đủ điều kiện hiển thị công khai. Đối chiếu các điều kiện bên dưới.'}</p>}
+  {activated&&!cruise.stoppedAt&&!sellability.loading&&!sellability.refreshing&&!sellability.error&&sellability.data?.publicDisplayEligible===false&&windows&&<p className={styles.help}>{now<Date.parse(windows.bookingOpensAt)?'Đã xác nhận mở bán, đang chờ đến giờ nhận đặt chỗ theo kế hoạch.':now>=Date.parse(windows.bookingClosesAt)?'Đã hết thời gian nhận đặt chỗ theo kế hoạch.':'Đã ghi nhận quyết định mở bán nhưng hiện chưa đủ điều kiện hiển thị công khai. Đối chiếu các điều kiện bên dưới.'}</p>}
   {activated&&!sellability.loading&&!sellability.error&&sellability.data?.publicDisplayEligible===true&&publicUrl&&<p><a href={publicUrl} target="_blank" rel="noopener noreferrer">Xem chuyến khởi hành trên website khách hàng ↗</a></p>}
   {activated&&<ul>{fares.data?.filter(f=>f.offer.saleEnabled).map(f=><li key={f.offer.id}>{f.template.version.name} · {f.offer.logicalCategory}</li>)}</ul>}
   {sellability.data&&!sellability.loading&&!sellability.error&&<p>Nhận đặt chỗ: {sellability.data.sellable===true?'Đang nhận đặt chỗ':sellability.data.sellable===false?'Chưa nhận đặt chỗ':'Chưa xác định'}</p>}

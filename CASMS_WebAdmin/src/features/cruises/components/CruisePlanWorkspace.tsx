@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { businessCopy } from '@/shared/i18n/business-copy'
 import { Badge, Button, Panel } from '@/shared/ui'
@@ -95,30 +95,11 @@ export function CruisePlanWorkspace({
     ),
   )
 
-  const retryStaffing = staffing.retry
-  const retryWork = work.retry
-  const retryPlan = plan.retry
-  const retryBudget = budget.retry
   const refreshCoordination = useCallback(() => {
-    retryStaffing()
-    retryWork()
-    retryPlan()
-    retryBudget()
+    // The parent advances refreshKey for all four queries in one render.
     onChanged()
-  }, [retryStaffing, retryWork, retryPlan, retryBudget, onChanged])
+  }, [onChanged])
 
-  useEffect(() => {
-    if (!canPrepare) return
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refreshCoordination()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('focus', refreshCoordination)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('focus', refreshCoordination)
-    }
-  }, [canPrepare, refreshCoordination])
 
   if (coordinator) {
     const budgetBadge = budgetStatusMeta(budget.data, budget.loading, budget.error)
@@ -148,7 +129,7 @@ export function CruisePlanWorkspace({
                   key={cruiseId}
                   cruiseId={cruiseId}
                   budget={budget.data}
-                  loading={budget.loading}
+                  loading={budget.loading || budget.refreshing}
                   loadError={budget.error}
                   retry={budget.retry}
                   prioritizeEntry
@@ -196,7 +177,7 @@ export function CruisePlanWorkspace({
                     key={`handoff:${cruiseId}:${handoffChanges}`}
                     cruiseId={cruiseId}
                     budgetAmount={budget.data?.amountVnd ?? null}
-                    budgetLoading={budget.loading}
+                    budgetLoading={budget.loading || budget.refreshing}
                     budgetUnavailable={Boolean(budget.error)}
                   />
                 </div>

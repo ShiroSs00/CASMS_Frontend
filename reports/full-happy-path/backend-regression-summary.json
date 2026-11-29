@@ -1,0 +1,68 @@
+{
+  "run": {
+    "port": 55475,
+    "database": "casms75_test",
+    "cluster": "C:\\Users\\quanh\\OneDrive\\M\u00e1y t\u00ednh\\CASMS_Backend\\target\\happy-path-pg-20261129125046",
+    "tests": "GlobalExceptionHandlerTest,JwtAsyncDispatchTest,CorsConfigTest,StaffingWorkflowServiceTest,PortOperationTimingTest,SaleTermsInboxPostgresIntegrationTest,ItineraryProgramsPostgresIntegrationTest,FlywayMigrationPostgresIntegrationTest#freshDatabaseMigratesToLatestAndValidates+freshDatabaseMigratesWithProductionLocations+unknownChecksumDriftStillFailsValidation+upgradesV129WhilePreservingLegacyShipColumns",
+    "exitCode": 0,
+    "applicationDatabaseTouched": false
+  },
+  "suites": [
+    {
+      "name": "com.casms.common.exception.GlobalExceptionHandlerTest",
+      "tests": "12",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.security.jwt.JwtAsyncDispatchTest",
+      "tests": "2",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.config.CorsConfigTest",
+      "tests": "1",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.staffing.StaffingWorkflowServiceTest",
+      "tests": "16",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.ship.service.PortOperationTimingTest",
+      "tests": "5",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.ship.controller.SaleTermsInboxPostgresIntegrationTest",
+      "tests": "5",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.ship.service.ItineraryProgramsPostgresIntegrationTest",
+      "tests": "22",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "com.casms.config.flyway.FlywayMigrationPostgresIntegrationTest",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    }
+  ]
+}

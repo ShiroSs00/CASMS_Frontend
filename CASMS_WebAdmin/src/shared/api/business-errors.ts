@@ -1,5 +1,6 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  PROGRAM_DETAILS_REQUIRED:'Bổ sung số chỗ, giá dịch vụ riêng, tiền tệ và địa điểm trước khi hoàn tất chương trình.',
   SERVICE_OUTSIDE_OPERATING_HOURS:'Lần phục vụ nằm ngoài giờ hoạt động của dịch vụ. Chọn khung giờ phù hợp.',
   SERVICE_USAGE_TIME_REQUIRED:'Chọn lịch phục vụ để kiểm tra giờ hoạt động của dịch vụ.',
   ACTIVITY_DURATION_TOO_SHORT:'Thời lượng hoạt động phải lớn hơn 60 phút.',

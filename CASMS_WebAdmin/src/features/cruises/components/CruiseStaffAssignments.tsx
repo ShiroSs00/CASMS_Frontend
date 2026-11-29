@@ -10,18 +10,18 @@ import { operationsStaffRole, operationsStaffStatus } from '../model/operations-
 import { DepartureCommand } from './DepartureCommand'
 import styles from './CruiseStaffAssignments.module.css'
 
-function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false }: { cruiseId: string; onChanged?: () => void; embedded?: boolean }) {
+function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false, refreshKey = 0 }: { cruiseId: string; onChanged?: () => void; embedded?: boolean; refreshKey?: number }) {
   const access = useSessionAccess()
   const canRead = access.canDo('CRUISE_STAFF_READ')
   const canAssign = access.canDo('CRUISE_STAFF_ASSIGN')
   const canRemove = access.canDo('CRUISE_STAFF_REMOVE')
 
   const list = useReadQuery(
-    `cruise-staff:${cruiseId}:${canRead}`,
+    `cruise-staff:${cruiseId}:${canRead}:${refreshKey}`,
     useCallback(signal => (canRead ? cruiseStaffApi.list(cruiseId, signal) : Promise.resolve([])), [cruiseId, canRead])
   )
   const options = useReadQuery(
-    `cruise-staff-options:${cruiseId}:${canAssign}`,
+    `cruise-staff-options:${cruiseId}:${canAssign}:${refreshKey}`,
     useCallback(signal => (canAssign ? cruiseStaffApi.options(cruiseId, signal) : Promise.resolve(null)), [cruiseId, canAssign])
   )
 
@@ -53,8 +53,10 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false }: { 
       uncertain ||
       !canAssign ||
       list.loading ||
+      list.refreshing ||
       list.error ||
       options.loading ||
+      options.refreshing ||
       options.error ||
       !options.data ||
       !selected?.allowedRoles.includes(role) ||
@@ -192,7 +194,7 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false }: { 
                         tone="danger"
                         triggerTone="secondary"
                         permissions={['CRUISE_STAFF_REMOVE']}
-                        disabled={busy}
+                        disabled={busy || list.loading || list.refreshing || Boolean(list.error)}
                         run={() => cruiseStaffApi.remove(cruiseId, row.cruiseStaffId, row.userId)}
                         onChanged={refresh}
                         explanation={`Kết thúc phân công ${row.username} trên chuyến này. Lịch sử phân công được giữ nguyên; hồ sơ chuẩn bị được đánh giá lại.`}
@@ -297,8 +299,11 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false }: { 
                     busy ||
                     uncertain ||
                     list.loading ||
+                    list.refreshing ||
                     Boolean(list.error) ||
                     options.loading ||
+                    options.refreshing ||
+                    Boolean(options.error) ||
                     !selected?.allowedRoles.includes(role)
                   }
                 >
@@ -320,7 +325,7 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false }: { 
   )
 }
 
-export function CruiseStaffAssignments(props: { cruiseId: string; onChanged?: () => void; embedded?: boolean }) {
+export function CruiseStaffAssignments(props: { cruiseId: string; onChanged?: () => void; embedded?: boolean; refreshKey?: number }) {
   return (
     <UnsavedForms>
       <StaffAssignmentsWorkspace {...props} />

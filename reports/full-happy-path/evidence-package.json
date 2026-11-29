@@ -1,0 +1,14 @@
+{
+  "file": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\CASMS_FULL_HAPPY_PATH_EVIDENCE.zip",
+  "bytes": 634960718,
+  "sha256": "1912e85f1faaebe52c69e9dedc36334d9bff476c92e88b280b22cce1a23c653e",
+  "files": 444,
+  "runs": [
+    "DEMO-1795954844161",
+    "DEMO-1795955313104",
+    "DEMO-1795955756833"
+  ],
+  "audit": "AUDIT-1795956132630",
+  "credentialScanPassed": true,
+  "archiveVerified": true
+}

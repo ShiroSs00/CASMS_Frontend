@@ -9,7 +9,7 @@ import {ApiError,apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
 import {businessErrorMessage} from '@/shared/api/business-errors'
 import {businessCopy} from '@/shared/i18n/business-copy'
-import {Badge,Button,Field,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
+import {Badge,Button,ButtonLink,Field,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
 import {programInstant} from '../model/program-time'
 import {buildProgramAgenda,collectProgramItemIssues,formatSessionCapacity,formatSessionPrice,formatSessionStaff,resolveProgramFilterView} from '../model/program-agenda'
 import {effectiveActivityAreas,programModelBlocker,programServiceLabel} from '../model/program-options'
@@ -197,7 +197,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
  if(!allowed)return null
  return <Panel className={styles.programPanel} title={embedded&&!programWork&&!ops?undefined:ops?'Chương trình và dịch vụ đã cấu hình':programWork?businessCopy('program.configuration'):'Chương trình của chuyến'}>
   {data?.plan.completionIssues && data.plan.completionIssues.length > 0 && <Notice title="Cần bổ sung trước khi hoàn tất chương trình" tone="warning">
-    <ul>{data.plan.completionIssues.map((issue,index)=><li key={`${issue.code}:${issue.id}:${index}`}>{issue.message}</li>)}</ul>
+    <ul>{data.plan.completionIssues.map((issue,index)=><li key={`${issue.code}:${issue.id}:${index}`}>{businessErrorMessage(issue.code,issue.message)}</li>)}</ul>
     {data.plan.completionIssues.some(issue=>issue.kind==='SERVICE_WINDOW')&&<Button tone="secondary" autoWidth onClick={()=>{setKind('serving-windows');setSearch('')}}>Xem khung giờ phục vụ</Button>}
   </Notice>}
   {repairSuccess&&<Notice title="Đã sửa giờ hoạt động" tone="success">Giờ hợp lệ đã được khóa lại theo lịch trình cố định.</Notice>}
@@ -323,7 +323,9 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
            <span><strong>{formatSessionCapacity(p.capacity)}</strong> · {formatSessionStaff(p.requiredStaffCount)}</span>
            {(kind==='activities'||kind==='excursions')&&<span>{formatSessionPrice(p.price,p.currency)}</span>}
           </div>
-          {editable&&<div className={styles.agendaActionsCol}>
+          {(editable||activity&&access.canDo('ACTIVITY_READ'))&&<div className={styles.agendaActionsCol}>
+           {activity&&access.canDo('ACTIVITY_READ')&&<ButtonLink size="compact" tone="secondary" autoWidth to={`/admin/activities/${p.id}`} aria-label={'Điều hành hoạt động: '+p.name}>Điều hành</ButtonLink>}
+           {editable&&<>
            {activity&&invalidArea&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{
             setError('');setSelectedArea('');setAreaEditing(activity)
            }}>Chọn khu vực</Button>}
@@ -332,8 +334,9 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
             setError('');setResponsibleUserId(p.responsibleUserId??'');setCoordinator({kind:activity?'activities':'serving-windows',row:p,revision:data.plan.windows.expectedRevision})
            }}>Phụ trách</Button>}
            {activity&&!editing&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa hoạt động: '+p.name} disabled={busy||uncertain} onClick={()=>setEditing({activity,revision:data.plan.windows.expectedRevision})}>Sửa</Button>}
-           {kind==='excursions'&&!editingExcursion&&<Button size="compact" tone="secondary" autoWidth aria-label={'Cập nhật số chỗ: '+p.name} disabled={busy||uncertain} onClick={()=>{const entry=data.excursions.find(e=>e.id===p.id);if(entry)setEditingExcursion({entry,revision:data.plan.windows.expectedRevision})}}>Số chỗ</Button>}
+           {kind==='excursions'&&!editingExcursion&&<Button size="compact" tone="secondary" autoWidth aria-label={'Cập nhật số chỗ và giá: '+p.name} disabled={busy||uncertain} onClick={()=>{const entry=data.excursions.find(e=>e.id===p.id);if(entry)setEditingExcursion({entry,revision:data.plan.windows.expectedRevision})}}>Số chỗ và giá</Button>}
            {!editingProgram&&(kind==='serving-windows'||kind==='excursions'&&itineraryMode==='CUSTOM')&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa lịch: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingProgram({kind,entry:p})}>Sửa lịch</Button>}
+           </>}
           </div>}
          </li>
         })}</ul>

@@ -263,6 +263,7 @@ export function UnavailableCruise({ back }: { back: string }) {
 const serviceCategoryVi: Record<string, string> = {
   'dining': 'Ẩm thực',
   'food & beverage': 'Ẩm thực & Đồ uống',
+  'food beverage': 'Ẩm thực & Đồ uống',
   'beverage': 'Đồ uống',
   'spa': 'Spa & Thư giãn',
   'spa & wellness': 'Spa & Chăm sóc sức khỏe',
@@ -297,7 +298,8 @@ const serviceCategoryVi: Record<string, string> = {
 function translateExperienceCategory(raw?: string | null, fallback = 'Dịch vụ trên tàu') {
   const cleaned = (raw ?? '').trim()
   if (!cleaned) return fallback
-  return serviceCategoryVi[cleaned.toLowerCase()] ?? cleaned
+  const key = cleaned.toLowerCase().replace(/[_-]+/g, ' ')
+  return serviceCategoryVi[key] ?? (/^[A-Z][A-Z0-9_]+$/.test(cleaned) ? fallback : cleaned)
 }
 
 function isEntertainmentService(categoryName?: string | null) {

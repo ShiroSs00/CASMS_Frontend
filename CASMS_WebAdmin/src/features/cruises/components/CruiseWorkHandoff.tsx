@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
+import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { useShipPackageTemplates } from '@/domain/cruise-package'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -72,7 +73,7 @@ export function CruiseWorkHandoff({
   budgetLoading: boolean
   budgetUnavailable: boolean
   coordinated?: boolean
-  providedQuery?: { data: Work | null; loading: boolean; error: Error | null; retry: () => void }
+  providedQuery?: { data: Work | null; loading: boolean; refreshing?: boolean; error: Error | null; retry: () => void }
 }) {
   const access = useSessionAccess()
   const path = `${root}/${encodeURIComponent(cruiseId)}`
@@ -82,13 +83,14 @@ export function CruiseWorkHandoff({
     useCallback(signal => provided ? Promise.resolve(null) : apiRequest<Work>(path, { signal }), [path, provided]),
   )
   const read = providedQuery ?? fallback
+  const current = !read.loading && !read.refreshing && !read.error
   if (read.error instanceof ApiError && read.error.status === 403) return null
   return (
     <>
       {read.loading && <Loading label="Đang tải tiến độ…" />}
       {read.error && (
         <Notice title="Chưa tải được tiến độ" tone="error">
-          <Button onClick={read.retry}>Thử lại</Button>
+          Tiến độ gần nhất được giữ để đối chiếu. Tải lại thành công trước khi giao việc hoặc trả bổ sung. <Button onClick={read.retry}>Thử lại</Button>
         </Notice>
       )}
       {read.data && (
@@ -114,7 +116,7 @@ export function CruiseWorkHandoff({
             const task = read.data?.tasks.find(item => item.group === group)
             if (providedQuery && !task) return null
             if (coordinated && !task && (group === 'ASM' || read.data?.shipAssigned)) return null
-            const canSend = showStandaloneHandoff(Boolean(read.data?.canDispatch), coordinated, task?.status, read.data?.staffingRequestId)
+            const canSend = current && showStandaloneHandoff(Boolean(read.data?.canDispatch), coordinated, task?.status, read.data?.staffingRequestId)
             return (
               <section className={workspaceStyles.deptUnitBox} key={group} aria-label={teams[group]}>
                 <header className={workspaceStyles.deptUnitHeader}>
@@ -130,7 +132,7 @@ export function CruiseWorkHandoff({
                   </div>
                 </header>
                 {task ? <TaskStatus task={task} compact /> : null}
-                {task && group === 'ASM' && read.data?.canReopenAsm && (
+                {current && task && group === 'ASM' && read.data?.canReopenAsm && (
                   <ReopenProgram task={task} onChanged={read.retry} />
                 )}
                 {task && group === 'ASM' && task.status === 'COMPLETED' && read.data?.staffingRequestId && read.data.canDispatch && (
@@ -381,17 +383,7 @@ export function CruiseWorkInboxPage() {
     }
   }, [retryQuery, isShipManager, retryLocations, retryStaffingInbox])
 
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refreshAll()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('focus', refreshAll)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('focus', refreshAll)
-    }
-  }, [refreshAll])
+  usePageActivation(refreshAll)
 
   return (
     <CruiseFrame>
@@ -497,9 +489,10 @@ export function CruiseWorkInboxPage() {
               </aside>
               <div className={styles.detailPane}>
                 <WorkItem
-                  key={`${activeTask.cruiseId}:${activeTask.group}:${activeTask.revision}`}
+                  key={`${activeTask.cruiseId}:${activeTask.group}`}
                   task={activeTask}
-                  onChanged={refreshAll}
+                  current={!query.loading && !query.refreshing && !query.error}
+                  onChanged={() => { setSelectedKey(taskKey(activeTask)); refreshAll() }}
                 />
               </div>
             </div>
@@ -512,7 +505,7 @@ export function CruiseWorkInboxPage() {
   )
 }
 
-function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
+function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => void; current: boolean }) {
   const access = useSessionAccess()
   const cruisePath = `/admin/cruises/${encodeURIComponent(task.cruiseId)}`
   const programContext = '?work=program'
@@ -522,8 +515,8 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
   const shipTemplates = useShipPackageTemplates(task.group === 'ASM' ? task.shipId : null)
   const [response, setResponse] = useState('')
   const field = useId()
-  const action = useWorkMutation(`${root}/${task.cruiseId}/${task.group}`, onChanged)
-  const respond = (type: Action) => void action.run('PUT', { action: type, revision: task.revision, response: response.trim() })
+  const action = useWorkMutation(`${root}/${task.cruiseId}/${task.group}`, () => { setResponse(''); onChanged() })
+  const respond = (type: Action) => { if (current) void action.run('PUT', { action: type, revision: task.revision, response: response.trim() }) }
   const details = action.error instanceof ApiError && action.error.code === 'ITINERARY_PROGRAMS_INCOMPLETE'
     ? action.error.details : null
   const issues = details && typeof details === 'object' && 'issues' in details && Array.isArray(details.issues)
@@ -650,7 +643,7 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
 
       {task.canAccept && (
         <div className={styles.inlineActions}>
-          <Button autoWidth busy={action.busy} onClick={() => respond('ACCEPT')}>
+          <Button autoWidth busy={action.busy} disabled={!current} onClick={() => respond('ACCEPT')}>
             Tiếp nhận yêu cầu
           </Button>
         </div>
@@ -678,12 +671,12 @@ function WorkItem({ task, onChanged }: { task: Task; onChanged: () => void }) {
             />
           </Field>
           <div className={styles.inlineActions}>
-            <Button autoWidth busy={action.busy} disabled={task.group === 'ASM' && !response.trim()} onClick={() => respond('COMPLETE')}>
+            <Button autoWidth busy={action.busy} disabled={!current || task.group === 'ASM' && !response.trim()} onClick={() => respond('COMPLETE')}>
               {task.group === 'ASM'
                 ? task.staffingStatus === 'PENDING_ASM' ? 'Hoàn tất chương trình' : 'Gửi kết quả bàn giao'
                 : 'Xác nhận đáp ứng'}
             </Button>
-            <Button tone="secondary" autoWidth disabled={action.busy || !response.trim()} onClick={() => respond('RETURN')}>
+            <Button tone="secondary" autoWidth disabled={!current || action.busy || !response.trim()} onClick={() => respond('RETURN')}>
               Yêu cầu bổ sung
             </Button>
           </div>

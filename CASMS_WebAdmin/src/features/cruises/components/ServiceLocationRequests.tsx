@@ -23,11 +23,12 @@ export function ServiceLocationRequests({cruiseId,onChanged}:{cruiseId:string;on
   const [returnId,setReturnId]=useState(''),[reason,setReason]=useState('')
   const [busyId,setBusyId]=useState<string|null>(null),[error,setError]=useState<{target:string;message:string;code?:string}|null>(null)
   const lock=useRef(false), view=query.data, busy=busyId!==null
+  const current=!query.loading&&!query.refreshing&&!query.error
   const guard=useUnsavedFormGuard(selected.length>0||Boolean(reason),busy)
   const choices=useReadQuery(`${root}:options:${page}:${keyword}:${view?.canPropose}`,useCallback(signal=>view?.canPropose?apiRequest<Options>(`${root}/options`,{query:{page,size:10,keyword},signal}):Promise.resolve(null),[root,page,keyword,view?.canPropose]))
   function change(serviceId:string,key:'deckId'|'note',value:string){setSelected(old=>old.map(item=>item.id===serviceId?{...item,[key]:value}:item))}
   async function submit(url:string,body:object,target:string,done:()=>void){
-    if(lock.current)return
+    if(lock.current||!current)return
     lock.current=true;setBusyId(target);setError(null)
     try{await apiRequest<View>(url,{method:'POST',body});done();query.retry();choices.retry();onChanged?.()}
     catch(cause){setError({target,message:cause instanceof Error?cause.message:'Chưa lưu được đề nghị. Nội dung vẫn được giữ.',code:cause instanceof ApiError?cause.code:undefined});query.retry();choices.retry()}
@@ -55,7 +56,7 @@ export function ServiceLocationRequests({cruiseId,onChanged}:{cruiseId:string;on
             {choices.data.content.map(service=>{
               const alreadySelected=selected.some(item=>item.id===service.id)
               const sent=view.requests.some(item=>item.serviceId===service.id&&item.status!=='RETURNED')
-              return <tr key={service.id}><th scope="row">{service.name}</th><td>{serviceTypes[service.type] ?? 'Dịch vụ khác'}</td><td>{service.capacity??'Chưa cấu hình'}</td><td>{service.requiredStaff??'Không có nhu cầu'}</td><td><Button tone="secondary" size="compact" disabled={busy||alreadySelected||sent} onClick={()=>setSelected(old=>addProposalSelection(old,service))}>{sent?'Đã gửi':alreadySelected?'Đã chọn':'Thêm'}</Button></td></tr>
+              return <tr key={service.id}><th scope="row">{service.name}</th><td>{serviceTypes[service.type] ?? 'Dịch vụ khác'}</td><td>{service.capacity??'Chưa cấu hình'}</td><td>{service.requiredStaff??'Không có nhu cầu'}</td><td><Button tone="secondary" size="compact" disabled={busy||!current||alreadySelected||sent} onClick={()=>setSelected(old=>addProposalSelection(old,service))}>{sent?'Đã gửi':alreadySelected?'Đã chọn':'Thêm'}</Button></td></tr>
             })}
           </DataTable>:<Empty title="Không có dịch vụ phù hợp"/>)}
           {choices.data&&(choices.data.totalPages>1||page>0)&&<div className={styles.pagination}><span>{choices.data.totalElements} dịch vụ · Trang {page+1}{page<choices.data.totalPages?`/${choices.data.totalPages}`:''}</span><Button tone="secondary" size="compact" disabled={page===0||choices.loading} onClick={()=>setPage(n=>Math.max(0,n-1))}>Trang trước</Button><Button tone="secondary" size="compact" disabled={page+1>=choices.data!.totalPages||choices.loading} onClick={()=>setPage(n=>n+1)}>Trang sau</Button></div>}
@@ -64,22 +65,22 @@ export function ServiceLocationRequests({cruiseId,onChanged}:{cruiseId:string;on
           <h3>Dịch vụ đã chọn</h3>
           {!view.shipAssigned&&Boolean(selected.length||view.requests.some(item=>item.status==='PENDING'))&&<Notice title="Chờ phân công Quản lý tàu">Đề nghị được chuyển đến Quản lý tàu khi hoàn tất phân công.</Notice>}
           {selected.map(draft=><form key={draft.id} className={styles.draft} onSubmit={event=>{event.preventDefault();if(!view.canPropose||view.requests.some(item=>item.serviceId===draft.id&&item.status!=='RETURNED')||!view.decks.some(d=>d.id===draft.deckId)||!draft.note.trim())return;void submit(root,{serviceId:draft.id,deckId:draft.deckId,note:draft.note.trim()},draft.id,()=>setSelected(old=>old.filter(item=>item.id!==draft.id)))}}>
-            <div className={styles.heading}><h4>{draft.name}</h4><Button type="button" tone="text" disabled={busy} onClick={()=>{if(!draft.note&&!draft.deckId||window.confirm('Bỏ dịch vụ và nội dung bố trí đang nhập?'))setSelected(old=>old.filter(item=>item.id!==draft.id))}}>Bỏ chọn</Button></div>
-            <Field htmlFor={`${id}-${draft.id}-deck`} label="Boong đề xuất *"><select id={`${id}-${draft.id}-deck`} required value={draft.deckId} disabled={busy} onChange={e=>change(draft.id,'deckId',e.target.value)}><option value="">Chọn boong trên tàu</option>{view.decks.map(deck=><option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></Field>
-            <Field htmlFor={`${id}-${draft.id}-note`} label="Nhu cầu bố trí *"><textarea id={`${id}-${draft.id}-note`} required rows={2} maxLength={500} value={draft.note} disabled={busy} onChange={e=>change(draft.id,'note',e.target.value)}/></Field>
+            <div className={styles.heading}><h4>{draft.name}</h4><Button type="button" tone="text" disabled={busy||!current} onClick={()=>{if(!draft.note&&!draft.deckId||window.confirm('Bỏ dịch vụ và nội dung bố trí đang nhập?'))setSelected(old=>old.filter(item=>item.id!==draft.id))}}>Bỏ chọn</Button></div>
+            <Field htmlFor={`${id}-${draft.id}-deck`} label="Boong đề xuất *"><select id={`${id}-${draft.id}-deck`} required value={draft.deckId} disabled={busy||!current} onChange={e=>change(draft.id,'deckId',e.target.value)}><option value="">Chọn boong trên tàu</option>{view.decks.map(deck=><option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></Field>
+            <Field htmlFor={`${id}-${draft.id}-note`} label="Nhu cầu bố trí *"><textarea id={`${id}-${draft.id}-note`} required rows={2} maxLength={500} value={draft.note} disabled={busy||!current} onChange={e=>change(draft.id,'note',e.target.value)}/></Field>
             {error?.target===draft.id&&<Notice tone="error" title="Chưa gửi được đề nghị">{error.message}</Notice>}
             {view.requests.some(item=>item.serviceId===draft.id&&item.status!=='RETURNED')&&<p role="status">Dịch vụ đã có đề nghị trên máy chủ. Đối chiếu bảng đã gửi trước khi bỏ bản nhập này.</p>}
-            <Button type="submit" autoWidth busy={busyId===draft.id} disabled={busy||!view.canPropose||view.requests.some(item=>item.serviceId===draft.id&&item.status!=='RETURNED')||!view.decks.some(deck=>deck.id===draft.deckId)||!draft.note.trim()}>Gửi đề nghị</Button>
+            <Button type="submit" autoWidth busy={busyId===draft.id} disabled={busy||!current||!view.canPropose||view.requests.some(item=>item.serviceId===draft.id&&item.status!=='RETURNED')||!view.decks.some(deck=>deck.id===draft.deckId)||!draft.note.trim()}>Gửi đề nghị</Button>
           </form>)}
           {!selected.length&&!view.requests.length&&<p>{view.canPropose?'Chọn dịch vụ ở bảng trên để đề xuất boong và nhu cầu bố trí.':'Chưa có đề nghị bố trí dịch vụ.'}</p>}
           {view.requests.length>0&&<DataTable label="Đề nghị đã gửi" headers={['Dịch vụ','Boong đề xuất','Nhu cầu và phản hồi','Trạng thái','Thao tác']}>
             {view.requests.map(request=><tr key={request.serviceId}><th scope="row">{request.serviceName}</th><td>{request.deckName}</td><td><p>{request.note}</p>{request.reviewNote&&<p><strong>Phản hồi:</strong> {request.reviewNote}</p>}
               {error?.target===request.serviceId&&<Notice tone="error" title="Chưa cập nhật được bố trí"><p>{error.message}</p>{error.code==='SERVICE_LOCATION_NOT_AVAILABLE'&&<ButtonLink tone="secondary" size="compact" to={view.shipId?`/admin/ships/${encodeURIComponent(view.shipId)}?tab=areas`:'/admin/ships'}>Cấu hình khu vực trên tàu</ButtonLink>}</Notice>}
               {returnId===request.serviceId&&<form onSubmit={e=>{e.preventDefault();if(reason.trim())review(request,false)}}>
-                <Field htmlFor={`${id}-reason`} label="Lý do trả lại *"><textarea id={`${id}-reason`} required rows={2} maxLength={500} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></Field>
-                <Button type="submit" size="compact" disabled={busy||!reason.trim()}>Gửi trả lại</Button><Button type="button" tone="text" disabled={busy} onClick={()=>{setReturnId('');setReason('')}}>Hủy</Button>
+                <Field htmlFor={`${id}-reason`} label="Lý do trả lại *"><textarea id={`${id}-reason`} required rows={2} maxLength={500} value={reason} disabled={busy||!current} onChange={e=>setReason(e.target.value)}/></Field>
+                <Button type="submit" size="compact" disabled={busy||!current||!reason.trim()}>Gửi trả lại</Button><Button type="button" tone="text" disabled={busy||!current} onClick={()=>{setReturnId('');setReason('')}}>Hủy</Button>
               </form>}
-            </td><td><Badge label={request.status==='PENDING'&&view.shipAssigned===false?'Chờ phân công Quản lý tàu':statusLabels[request.status]} tone={statusTones[request.status]}/></td><td>{view.canReview&&request.status==='PENDING'&&returnId!==request.serviceId&&<div className={styles.actions}><Button size="compact" disabled={busy} busy={busyId===request.serviceId} onClick={()=>review(request,true)}>Xác nhận bố trí</Button><Button tone="text" disabled={busy} onClick={()=>{setReturnId(request.serviceId);setReason('');setError(null)}}>Trả lại</Button></div>}</td></tr>)}
+            </td><td><Badge label={request.status==='PENDING'&&view.shipAssigned===false?'Chờ phân công Quản lý tàu':statusLabels[request.status]} tone={statusTones[request.status]}/></td><td>{view.canReview&&request.status==='PENDING'&&returnId!==request.serviceId&&<div className={styles.actions}><Button size="compact" disabled={busy||!current} busy={busyId===request.serviceId} onClick={()=>review(request,true)}>Xác nhận bố trí</Button><Button tone="text" disabled={busy||!current} onClick={()=>{setReturnId(request.serviceId);setReason('');setError(null)}}>Trả lại</Button></div>}</td></tr>)}
           </DataTable>}
         </section>
       </>}
