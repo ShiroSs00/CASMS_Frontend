@@ -1,0 +1,247 @@
+✔ captures the fragment in memory and scrubs it without adding a history entry (5.3102ms)
+✔ missing/malformed/duplicated/oversized tokens never become usable; fragments are still scrubbed (3.9032ms)
+✔ query tokens are never accepted or forwarded to navigation (0.6264ms)
+✔ capture does not require browser storage and leaves unrelated booking fragments untouched (3.0702ms)
+✔ failure to scrub URL fails closed (0.7286ms)
+✔ refresh and back to the cleaned history entry cannot restore the token (2.328ms)
+✔ password required/8–24 character limits and confirmation mismatch (5.104ms)
+✔ UTF-8 boundary is checked without trimming or normalizing the password (0.9311ms)
+✔ password length counts UTF-16 code units like Backend Java validation (7.0467ms)
+✔ activation is exactly one public POST, no Authorization, and does not mutate the existing auth session (171.092ms)
+✔ safe activation error mapping: ACCOUNT_SETUP_INVALID/400 (24.6278ms)
+✔ safe activation error mapping: ACCOUNT_DISABLED/403 (9.2285ms)
+✔ safe activation error mapping: PASSWORD_TOO_LONG/400 (12.6108ms)
+✔ safe activation error mapping: UNKNOWN_CODE/400 (6.5567ms)
+✔ safe activation error mapping: UNKNOWN_CODE/503 (1.4708ms)
+✔ network interruption has an uncertain outcome and is not automatically retried (6.1764ms)
+✔ malformed success or a bare 204 cannot falsely confirm activation (18.7858ms)
+✖ booking wording follows the server status, including paid-but-contract-pending Draft (362.7563ms)
+✔ large real-world inventory stays bounded while all pages remain reachable (164.3659ms)
+✔ selection on a later page remains visible in the summary after navigating back (30.3483ms)
+✔ empty inventory offers a clear filter recovery without invented cabins (12.8599ms)
+✖ decodes and displays exact server installment projections and four-decimal booking amounts (554.4818ms)
+✔ missing projections remain unknown instead of zero or paid, independently at booking and installment level (104.9767ms)
+✔ invalid financial fields fail closed without coercion (19.0508ms)
+✔ a fully paid Draft remains Draft with an unsigned contract, not booking confirmation or email delivery (110.3968ms)
+✔ Confirmed does not imply fully paid and flags are not inferred from local arithmetic (85.764ms)
+✖ Cancelled/refund projections are displayed as supplied and never reset to zero or interpreted as a refund (27.2453ms)
+✔ duplicate installments, currency mismatch and unknown enums are rejected (5.446ms)
+✖ expired hold has a readable cancellation reason while financial warnings and supplied text remain intact (46.7159ms)
+✔ booking state does not carry activation token or unrelated response fields (0.5962ms)
+✔ four-decimal amounts outside safe JSON-number range fail closed instead of displaying rounded financial truth (4.265ms)
+✔ guest lookup retains contact proof and rejects another reference before rendering financial data (110.8198ms)
+✔ mixed-offer groups use intersection and retain both offers (11.7324ms)
+✔ partial inventory, insufficient capacity, missing revisions and category hold cannot become physical choices (2.8555ms)
+✔ discovery presents one title and no repeated promotional subtext (58.3244ms)
+✔ catalog sends server page/type and preserves an empty response (120.7756ms)
+✔ four stages preserve the three existing URLs (25.2049ms)
+✔ deep links stop at the first missing UI stage without changing validator semantics (366.5408ms)
+✔ catalog return accepts only local catalog queries (0.7122ms)
+✔ the first room key remains stable after physical cabin selection (7.7458ms)
+✔ deleting a passenger preserves the other identities and personal data (6.5219ms)
+✔ moving a person keeps their offer/contact and clears only their physical selection (0.9576ms)
+✖ quote identity and both unknown outcomes belong to the route-stable provider (205.1163ms)
+✔ quote/create keep readbacks, one idempotency key, USD and serializer privacy (360.1739ms)
+✔ tampered readback cannot become an intent or create (26.9183ms)
+✔ legacy package selection intersects active cruise links with ACTIVE catalog (39.2477ms)
+✔ unified quote and booking readback retain selected offer, revision, mapping and group (2.9873ms)
+✔ quote expires or invalidates on economic selection, never on personal edits (11.5441ms)
+✔ quote unknown and booking unknown take precedence over editable states (8.8684ms)
+✔ identity validation and category-hold serialization remain authoritative (316.7741ms)
+ℹ tests 50
+ℹ suites 0
+ℹ pass 45
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 14918.3928
+
+✖ failing tests:
+
+test at tests\account-activation\activation.test.mjs:156:1
+✖ booking wording follows the server status, including paid-but-contract-pending Draft (362.7563ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Thanh toán thành công chưa đồng nghĩa/. Input:
+  
+  '<div class="publicRecord"><div class="notice notice_info" role="status"><span class="noticeIcon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5m0-8h.01"></path></svg></span><div class="noticeContent"><strong>Đặt chỗ đang chờ xác nhận</strong><div>Đặt chỗ sẽ được xác nhận tự động khi OceVie nhận đủ khoản thanh toán yêu cầu và bạn đã chấp nhận hợp đồng điện tử.</div></div></div><section class="panel" aria-labelledby="_R_3_"><div class="panelHeading"><h2 id="_R_3_">Trạng thái đặt chỗ</h2></div><div class="sectionHeading"><h3>Fixture cruise</h3><span class="badge badge_warning">Chờ xác nhận</span></div><dl class="recordFacts"><div><dt>Mã đặt chỗ</dt><dd>FIXTURE</dd></div><div><dt>Thời gian · giờ Việt Nam</dt><dd>Chưa có thông tin → Chưa có thông tin</dd></div><div><dt>Hợp đồng</dt><dd>Chưa có · Bản nháp</dd></div><div><dt>Kế hoạch thanh toán</dt><dd>Thanh toán toàn bộ</dd></div></dl></section><section class="panel" aria-labelledby="_R_4_"><div class="panelHeading"><h2 id="_R_4_">Thanh toán</h2></div><dl class="recordFacts financialFacts"><div><dt>Tổng tiền đặt chỗ</dt><dd>NaN undefined</dd></div><div><dt>Đã thanh toán</dt><dd>Chưa cập nhật</dd></div><div><dt>Còn phải trả</dt><dd>Chưa cập nhật</dd></div><div><dt>Trạng thái thanh toán</dt><dd>Chưa cập nhật</dd></div></dl><div class="installmentWrap"><div class="paymentProgressCard" role="region" aria-label="Tiến độ thanh toán đặt chỗ"><div class="paymentProgressHead"><div><span class="helper">Tiến độ thanh toán</span><strong>0 undefined / 0 undefined</strong></div><span class="badge badge_success">Đã thanh toán đủ</span></div><div class="paymentProgressTrack" aria-hidden="true"><div class="paymentProgressFill" style="width:0%"></div></div><p class="helper">Đã hoàn thành <strong>0%</strong> tổng giá trị đặt chỗ</p></div><h3>Lịch thanh toán từng đợt (0 đợt)</h3><p>Chưa có lịch thanh toán. Liên hệ bộ phận đặt chỗ để được hỗ trợ.</p><ol class="installmentTimeline" aria-label="Các đợt thanh toán"></ol></div></section><section class="panel" aria-labelledby="_R_5_"><div class="panelHeading"><h2 id="_R_5_">Hành khách &amp; phòng</h2></div><div class="tableScroll" tabindex="0" role="region" aria-label="Hành khách đặt chỗ"><table class="table"><caption class="srOnly">Hành khách đặt chỗ</caption><thead><tr><th scope="col">Hành khách</th><th scope="col">Phòng</th><th scope="col">Gói đã chọn</th><th scope="col">Trạng thái</th></tr></thead><tbody></tbody></table></div></section></div>'
+  
+      at TestContext.<anonymous> (file:///C:/Users/quanh/OneDrive/M%C3%A1y%20t%C3%ADnh/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/booking-baseline/CASMS_WebBooking/tests/account-activation/activation.test.mjs:159:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '<div class="publicRecord"><div class="notice notice_info" role="status"><span class="noticeIcon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5m0-8h.01"></path></svg></span><div class="noticeContent"><strong>Đặt chỗ đang chờ xác nhận</strong><div>Đặt chỗ sẽ được xác nhận tự động khi OceVie nhận đủ khoản thanh toán yêu cầu và bạn đã chấp nhận hợp đồng điện tử.</div></div></div><section class="panel" aria-labelledby="_R_3_"><div class="panelHeading"><h2 id="_R_3_">Trạng thái đặt chỗ</h2></div><div class="sectionHeading"><h3>Fixture cruise</h3><span class="badge badge_warning">Chờ xác nhận</span></div><dl class="recordFacts"><div><dt>Mã đặt chỗ</dt><dd>FIXTURE</dd></div><div><dt>Thời gian · giờ Việt Nam</dt><dd>Chưa có thông tin → Chưa có thông tin</dd></div><div><dt>Hợp đồng</dt><dd>Chưa có · Bản nháp</dd></div><div><dt>Kế hoạch thanh toán</dt><dd>Thanh toán toàn bộ</dd></div></dl></section><section class="panel" aria-labelledby="_R_4_"><div class="panelHeading"><h2 id="_R_4_">Thanh toán</h2></div><dl class="recordFacts financialFacts"><div><dt>Tổng tiền đặt chỗ</dt><dd>NaN undefined</dd></div><div><dt>Đã thanh toán</dt><dd>Chưa cập nhật</dd></div><div><dt>Còn phải trả</dt><dd>Chưa cập nhật</dd></div><div><dt>Trạng thái thanh toán</dt><dd>Chưa cập nhật</dd></div></dl><div class="installmentWrap"><div class="paymentProgressCard" role="region" aria-label="Tiến độ thanh toán đặt chỗ"><div class="paymentProgressHead"><div><span class="helper">Tiến độ thanh toán</span><strong>0 undefined / 0 undefined</strong></div><span class="badge badge_success">Đã thanh toán đủ</span></div><div class="paymentProgressTrack" aria-hidden="true"><div class="paymentProgressFill" style="width:0%"></div></div><p class="helper">Đã hoàn thành <strong>0%</strong> tổng giá trị đặt chỗ</p></div><h3>Lịch thanh toán từng đợt (0 đợt)</h3><p>Chưa có lịch thanh toán. Liên hệ bộ phận đặt chỗ để được hỗ trợ.</p><ol class="installmentTimeline" aria-label="Các đợt thanh toán"></ol></div></section><section class="panel" aria-labelledby="_R_5_"><div class="panelHeading"><h2 id="_R_5_">Hành khách &amp; phòng</h2></div><div class="tableScroll" tabindex="0" role="region" aria-label="Hành khách đặt chỗ"><table class="table"><caption class="srOnly">Hành khách đặt chỗ</caption><thead><tr><th scope="col">Hành khách</th><th scope="col">Phòng</th><th scope="col">Gói đã chọn</th><th scope="col">Trạng thái</th></tr></thead><tbody></tbody></table></div></section></div>',
+    expected: /Thanh toán thành công chưa đồng nghĩa/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\booking-payment\financials.test.mjs:18:1
+✖ decodes and displays exact server installment projections and four-decimal booking amounts (554.4818ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(html.includes(value))
+  
+      at TestContext.<anonymous> (file:///C:/Users/quanh/OneDrive/M%C3%A1y%20t%C3%ADnh/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/booking-baseline/CASMS_WebBooking/tests/booking-payment/financials.test.mjs:23:102)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.start (node:internal/test_runner/test:1191:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\booking-payment\financials.test.mjs:66:1
+✖ Cancelled/refund projections are displayed as supplied and never reset to zero or interpreted as a refund (27.2453ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /950,4444 USD/. Input:
+  
+  '<div class="publicRecord"><section class="panel" aria-labelledby="_R_3_"><div class="panelHeading"><h2 id="_R_3_">Trạng thái đặt chỗ</h2></div><div class="sectionHeading"><h3>Chuyến A</h3><span class="badge badge_neutral">Đã hủy</span></div><dl class="recordFacts"><div><dt>Mã đặt chỗ</dt><dd>REF-A</dd></div><div><dt>Thời gian · giờ Việt Nam</dt><dd>Chưa có thông tin → Chưa có thông tin</dd></div><div><dt>Hợp đồng</dt><dd>Chưa có · Đã hủy</dd></div><div><dt>Kế hoạch thanh toán</dt><dd>Thanh toán theo đợt</dd></div></dl></section><section class="panel" aria-labelledby="_R_4_"><div class="panelHeading"><h2 id="_R_4_">Thanh toán</h2></div><dl class="recordFacts financialFacts"><div><dt>Tổng tiền đặt chỗ</dt><dd>1.000,57 USD</dd></div><div><dt>Đã thanh toán</dt><dd>50,12 USD</dd></div><div><dt>Còn phải trả</dt><dd>950,44 USD</dd></div><div><dt>Trạng thái thanh toán</dt><dd>Chưa thanh toán đủ</dd></div></dl><p>Đặt chỗ đã hủy. Số dư hiển thị không phải yêu cầu thanh toán hoặc xác nhận hoàn tiền.</p><div class="installmentWrap"><div class="paymentProgressCard" role="region" aria-label="Tiến độ thanh toán đặt chỗ"><div class="paymentProgressHead"><div><span class="helper">Tiến độ thanh toán</span><strong>50,12 USD / 1.000,57 USD</strong></div><span class="badge badge_neutral">Đặt chỗ đã hủy</span></div><div class="paymentProgressTrack" aria-hidden="true"><div class="paymentProgressFill" style="width:5%"></div></div><p class="helper">Đặt chỗ này đã hủy. Các đợt thanh toán chưa thu không còn hiệu lực.</p></div><h3>Lịch thanh toán từng đợt (3 đợt)</h3><ol class="installmentTimeline" aria-label="Các đợt thanh toán"><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">1</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 1 · Đã hủy</p><h4>Đợt 1 · Đặt cọc giữ chỗ</h4></div><span class="badge badge_neutral">Đã hủy</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 300 USD</strong></div></div></div></li><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">2</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 2 · Đã hủy</p><h4>Đợt 2 · Thanh toán giữa kỳ</h4></div><span class="badge badge_neutral">Đã hủy</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">400 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 400 USD</strong></div></div></div></li><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">3</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 3 · Đã hủy</p><h4>Đợt 3 · Tất toán phần còn lại</h4></div><span class="badge badge_neutral">Đã hủy</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300,57 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 300,57 USD</strong></div></div></div></li></ol></div></section><section class="panel" aria-labelledby="_R_5_"><div class="panelHeading"><h2 id="_R_5_">Hành khách &amp; phòng</h2></div><div class="tableScroll" tabindex="0" role="region" aria-label="Hành khách đặt chỗ"><table class="table"><caption class="srOnly">Hành khách đặt chỗ</caption><thead><tr><th scope="col">Hành khách</th><th scope="col">Phòng</th><th scope="col">Gói đã chọn</th><th scope="col">Trạng thái</th></tr></thead><tbody><tr><td>Fixture A</td><td>Chưa gán phòng</td><td>—</td><td>Đang tham gia</td></tr></tbody></table></div></section></div>'
+  
+      at TestContext.<anonymous> (file:///C:/Users/quanh/OneDrive/M%C3%A1y%20t%C3%ADnh/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/booking-baseline/CASMS_WebBooking/tests/booking-payment/financials.test.mjs:71:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '<div class="publicRecord"><section class="panel" aria-labelledby="_R_3_"><div class="panelHeading"><h2 id="_R_3_">Trạng thái đặt chỗ</h2></div><div class="sectionHeading"><h3>Chuyến A</h3><span class="badge badge_neutral">Đã hủy</span></div><dl class="recordFacts"><div><dt>Mã đặt chỗ</dt><dd>REF-A</dd></div><div><dt>Thời gian · giờ Việt Nam</dt><dd>Chưa có thông tin → Chưa có thông tin</dd></div><div><dt>Hợp đồng</dt><dd>Chưa có · Đã hủy</dd></div><div><dt>Kế hoạch thanh toán</dt><dd>Thanh toán theo đợt</dd></div></dl></section><section class="panel" aria-labelledby="_R_4_"><div class="panelHeading"><h2 id="_R_4_">Thanh toán</h2></div><dl class="recordFacts financialFacts"><div><dt>Tổng tiền đặt chỗ</dt><dd>1.000,57 USD</dd></div><div><dt>Đã thanh toán</dt><dd>50,12 USD</dd></div><div><dt>Còn phải trả</dt><dd>950,44 USD</dd></div><div><dt>Trạng thái thanh toán</dt><dd>Chưa thanh toán đủ</dd></div></dl><p>Đặt chỗ đã hủy. Số dư hiển thị không phải yêu cầu thanh toán hoặc xác nhận hoàn tiền.</p><div class="installmentWrap"><div class="paymentProgressCard" role="region" aria-label="Tiến độ thanh toán đặt chỗ"><div class="paymentProgressHead"><div><span class="helper">Tiến độ thanh toán</span><strong>50,12 USD / 1.000,57 USD</strong></div><span class="badge badge_neutral">Đặt chỗ đã hủy</span></div><div class="paymentProgressTrack" aria-hidden="true"><div class="paymentProgressFill" style="width:5%"></div></div><p class="helper">Đặt chỗ này đã hủy. Các đợt thanh toán chưa thu không còn hiệu lực.</p></div><h3>Lịch thanh toán từng đợt (3 đợt)</h3><ol class="installmentTimeline" aria-label="Các đợt thanh toán"><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">1</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 1 · Đã hủy</p><h4>Đợt 1 · Đặt cọc giữ chỗ</h4></div><span class="badge badge_neutral">Đã hủy</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 300 USD</strong></div></div></div></li><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">2</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 2 · Đã hủy</p><h4>Đợt 2 · Thanh toán giữa kỳ</h4></div><span class="badge badge_neutral">Đã hủy</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">400 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 400 USD</strong></div></div></div></li><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">3</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 3 · Đã hủy</p><h4>Đợt 3 · Tất toán phần còn lại</h4></div><span class="badge badge_neutral">Đã hủy</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300,57 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 300,57 USD</strong></div></div></div></li></ol></div></section><section class="panel" aria-labelledby="_R_5_"><div class="panelHeading"><h2 id="_R_5_">Hành khách &amp; phòng</h2></div><div class="tableScroll" tabindex="0" role="region" aria-label="Hành khách đặt chỗ"><table class="table"><caption class="srOnly">Hành khách đặt chỗ</caption><thead><tr><th scope="col">Hành khách</th><th scope="col">Phòng</th><th scope="col">Gói đã chọn</th><th scope="col">Trạng thái</th></tr></thead><tbody><tr><td>Fixture A</td><td>Chưa gán phòng</td><td>—</td><td>Đang tham gia</td></tr></tbody></table></div></section></div>',
+    expected: /950,4444 USD/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\booking-payment\financials.test.mjs:82:1
+✖ expired hold has a readable cancellation reason while financial warnings and supplied text remain intact (46.7159ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /650,4444 USD/. Input:
+  
+  '<div class="publicRecord"><section class="panel" aria-labelledby="_R_3_"><div class="panelHeading"><h2 id="_R_3_">Trạng thái đặt chỗ</h2></div><div class="sectionHeading"><h3>Chuyến A</h3><span class="badge badge_neutral">Đã hủy</span></div><dl class="recordFacts"><div><dt>Mã đặt chỗ</dt><dd>REF-A</dd></div><div><dt>Thời gian · giờ Việt Nam</dt><dd>Chưa có thông tin → Chưa có thông tin</dd></div><div><dt>Hợp đồng</dt><dd>Chưa có · Đã hủy</dd></div><div><dt>Kế hoạch thanh toán</dt><dd>Thanh toán theo đợt</dd></div></dl><p>Lý do hủy: Hết thời hạn giữ chỗ</p></section><section class="panel" aria-labelledby="_R_4_"><div class="panelHeading"><h2 id="_R_4_">Thanh toán</h2></div><dl class="recordFacts financialFacts"><div><dt>Tổng tiền đặt chỗ</dt><dd>1.000,57 USD</dd></div><div><dt>Đã thanh toán</dt><dd>350,12 USD</dd></div><div><dt>Còn phải trả</dt><dd>650,44 USD</dd></div><div><dt>Trạng thái thanh toán</dt><dd>Chưa thanh toán đủ</dd></div></dl><p>Đặt chỗ đã hủy. Số dư hiển thị không phải yêu cầu thanh toán hoặc xác nhận hoàn tiền.</p><div class="installmentWrap"><div class="paymentProgressCard" role="region" aria-label="Tiến độ thanh toán đặt chỗ"><div class="paymentProgressHead"><div><span class="helper">Tiến độ thanh toán</span><strong>350,12 USD / 1.000,57 USD</strong></div><span class="badge badge_neutral">Đặt chỗ đã hủy</span></div><div class="paymentProgressTrack" aria-hidden="true"><div class="paymentProgressFill" style="width:35%"></div></div><p class="helper">Đặt chỗ này đã hủy. Các đợt thanh toán chưa thu không còn hiệu lực.</p></div><h3>Lịch thanh toán từng đợt (3 đợt)</h3><ol class="installmentTimeline" aria-label="Các đợt thanh toán"><li class="installmentRow installmentRowPaid"><div class="installmentRail" aria-hidden="true"><span class="installmentNode">✓</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 1 · Theo lịch hợp đồng</p><h4>Đợt 1 · Đặt cọc giữ chỗ</h4></div><span class="badge badge_success">Đã thanh toán</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>300 USD / 0 USD</strong></div></div></div></li><li class="installmentRow installmentRowDue"><div class="installmentRail" aria-hidden="true"><span class="installmentNode">2</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 2 · Theo lịch hợp đồng</p><h4>Đợt 2 · Thanh toán giữa kỳ</h4></div><span class="badge badge_warning">Cần thanh toán</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">400 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>50,12 USD / 349,88 USD</strong></div></div><p class="helper">Chưa thanh toán đủ</p></div></li><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">3</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 3 · Theo lịch hợp đồng</p><h4>Đợt 3 · Tất toán phần còn lại</h4></div><span class="badge badge_info">Sắp đến hạn</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300,57 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 300,57 USD</strong></div></div><p class="helper">Chưa thanh toán đủ</p></div></li></ol></div></section><section class="panel" aria-labelledby="_R_5_"><div class="panelHeading"><h2 id="_R_5_">Hành khách &amp; phòng</h2></div><div class="tableScroll" tabindex="0" role="region" aria-label="Hành khách đặt chỗ"><table class="table"><caption class="srOnly">Hành khách đặt chỗ</caption><thead><tr><th scope="col">Hành khách</th><th scope="col">Phòng</th><th scope="col">Gói đã chọn</th><th scope="col">Trạng thái</th></tr></thead><tbody><tr><td>Fixture A</td><td>Chưa gán phòng</td><td>—</td><td>Đang tham gia</td></tr></tbody></table></div></section></div>'
+  
+      at TestContext.<anonymous> (file:///C:/Users/quanh/OneDrive/M%C3%A1y%20t%C3%ADnh/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/booking-baseline/CASMS_WebBooking/tests/booking-payment/financials.test.mjs:88:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '<div class="publicRecord"><section class="panel" aria-labelledby="_R_3_"><div class="panelHeading"><h2 id="_R_3_">Trạng thái đặt chỗ</h2></div><div class="sectionHeading"><h3>Chuyến A</h3><span class="badge badge_neutral">Đã hủy</span></div><dl class="recordFacts"><div><dt>Mã đặt chỗ</dt><dd>REF-A</dd></div><div><dt>Thời gian · giờ Việt Nam</dt><dd>Chưa có thông tin → Chưa có thông tin</dd></div><div><dt>Hợp đồng</dt><dd>Chưa có · Đã hủy</dd></div><div><dt>Kế hoạch thanh toán</dt><dd>Thanh toán theo đợt</dd></div></dl><p>Lý do hủy: Hết thời hạn giữ chỗ</p></section><section class="panel" aria-labelledby="_R_4_"><div class="panelHeading"><h2 id="_R_4_">Thanh toán</h2></div><dl class="recordFacts financialFacts"><div><dt>Tổng tiền đặt chỗ</dt><dd>1.000,57 USD</dd></div><div><dt>Đã thanh toán</dt><dd>350,12 USD</dd></div><div><dt>Còn phải trả</dt><dd>650,44 USD</dd></div><div><dt>Trạng thái thanh toán</dt><dd>Chưa thanh toán đủ</dd></div></dl><p>Đặt chỗ đã hủy. Số dư hiển thị không phải yêu cầu thanh toán hoặc xác nhận hoàn tiền.</p><div class="installmentWrap"><div class="paymentProgressCard" role="region" aria-label="Tiến độ thanh toán đặt chỗ"><div class="paymentProgressHead"><div><span class="helper">Tiến độ thanh toán</span><strong>350,12 USD / 1.000,57 USD</strong></div><span class="badge badge_neutral">Đặt chỗ đã hủy</span></div><div class="paymentProgressTrack" aria-hidden="true"><div class="paymentProgressFill" style="width:35%"></div></div><p class="helper">Đặt chỗ này đã hủy. Các đợt thanh toán chưa thu không còn hiệu lực.</p></div><h3>Lịch thanh toán từng đợt (3 đợt)</h3><ol class="installmentTimeline" aria-label="Các đợt thanh toán"><li class="installmentRow installmentRowPaid"><div class="installmentRail" aria-hidden="true"><span class="installmentNode">✓</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 1 · Theo lịch hợp đồng</p><h4>Đợt 1 · Đặt cọc giữ chỗ</h4></div><span class="badge badge_success">Đã thanh toán</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>300 USD / 0 USD</strong></div></div></div></li><li class="installmentRow installmentRowDue"><div class="installmentRail" aria-hidden="true"><span class="installmentNode">2</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 2 · Theo lịch hợp đồng</p><h4>Đợt 2 · Thanh toán giữa kỳ</h4></div><span class="badge badge_warning">Cần thanh toán</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">400 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>50,12 USD / 349,88 USD</strong></div></div><p class="helper">Chưa thanh toán đủ</p></div></li><li class="installmentRow "><div class="installmentRail" aria-hidden="true"><span class="installmentNode">3</span></div><div class="installmentCard"><div class="installmentCardHead"><div><p class="helper">Đợt 3 · Theo lịch hợp đồng</p><h4>Đợt 3 · Tất toán phần còn lại</h4></div><span class="badge badge_info">Sắp đến hạn</span></div><div class="installmentCardGrid"><div><span class="helper">Số tiền đợt này</span><strong class="installmentAmountMain">300,57 USD</strong></div><div><span class="helper">Hạn thanh toán (Giờ VN)</span><strong>Chưa có thông tin</strong></div><div><span class="helper">Đã thanh toán / Còn lại</span><strong>0 USD / 300,57 USD</strong></div></div><p class="helper">Chưa thanh toán đủ</p></div></li></ol></div></section><section class="panel" aria-labelledby="_R_5_"><div class="panelHeading"><h2 id="_R_5_">Hành khách &amp; phòng</h2></div><div class="tableScroll" tabindex="0" role="region" aria-label="Hành khách đặt chỗ"><table class="table"><caption class="srOnly">Hành khách đặt chỗ</caption><thead><tr><th scope="col">Hành khách</th><th scope="col">Phòng</th><th scope="col">Gói đã chọn</th><th scope="col">Trạng thái</th></tr></thead><tbody><tr><td>Fixture A</td><td>Chưa gán phòng</td><td>—</td><td>Đang tham gia</td></tr></tbody></table></div></section></div>',
+    expected: /650,4444 USD/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\booking-redesign\session-contract.test.mjs:7:1
+✖ quote identity and both unknown outcomes belong to the route-stable provider (205.1163ms)
+  AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /localStorage|sessionStorage|requestBookingQuote\(|createQuotedBooking\(/. Input:
+  
+  "import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'\r\n" +
+    "import { Outlet } from 'react-router'\r\n" +
+    "import { initialLiveBooking, LiveBookingContext } from '../model/live-booking-context'\r\n" +
+    "import type { BookingDetail, BookingDraft } from '../api/real-booking-api'\r\n" +
+    "import type { BookingQuoteIntent } from '../api/booking-quote-api'\r\n" +
+    "import { updateSelection } from '../model/booking-transaction'\r\n" +
+    '\r\n' +
+    "const DRAFT_STORAGE_KEY = 'ocevie:booking-draft:v1'\r\n" +
+    '\r\n' +
+    'type PersistedDraft = {\r\n' +
+    '  draft: BookingDraft\r\n' +
+    '  partyConfirmed: boolean\r\n' +
+    '  personIds: string[]\r\n' +
+    '}\r\n' +
+    '\r\n' +
+    'function readPersistedDraft(): PersistedDraft | null {\r\n' +
+    '  try {\r\n' +
+    '    const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY)\r\n' +
+    '    if (!raw) return null\r\n' +
+    '    const parsed = JSON.parse(raw) as Partial<PersistedDraft>\r\n' +
+    '    if (!parsed.draft || !Array.isArray(parsed.draft.passengers) || parsed.draft.passengers.length === 0) return null\r\n' +
+    '    const personIds = Array.isArray(parsed.personIds) && parsed.personIds.length === parsed.draft.passengers.length\r\n' +
+    '      ? parsed.personIds\r\n' +
+    '      : parsed.draft.passengers.map(() => crypto.randomUUID())\r\n' +
+    '    return { draft: parsed.draft, partyConfirmed: Boolean(parsed.partyConfirmed), personIds }\r\n' +
+    '  } catch {\r\n' +
+    '    return null\r\n' +
+    '  }\r\n' +
+    '}\r\n' +
+    '\r\n' +
+    'function clearPersistedDraft() {\r\n' +
+    '  try { window.sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch { /* ignore storage errors */ }\r\n' +
+    '}\r\n' +
+    '\r\n' +
+    'export function BookingProvider() {\r\n' +
+    '  const [selection, setSelection] = useState<{ draft: BookingDraft; intent: BookingQuoteIntent | null }>(() => {\r\n' +
+    '    const restored = readPersistedDraft()\r\n' +
+    '    return { draft: restored?.draft ?? initialLiveBooking(), intent: null }\r\n' +
+    '  })\r\n' +
+    '  const setLiveDraft = useCallback((update: SetStateAction<BookingDraft>) => setSelection(s => updateSelection(s, update)), [])\r\n' +
+    "  const setQuoteIntent = useCallback((update: SetStateAction<BookingQuoteIntent | null>) => setSelection(s => ({ ...s, intent: typeof update === 'function' ? update(s.intent) : update })), [])\r\n" +
+    '  const [saved, setSaved] = useState<BookingDetail | null>(null)\r\n' +
+    '  const [uncertain, setUncertain] = useState(false)\r\n' +
+    '  const [busy, setBusy] = useState(false)\r\n' +
+    "  const [submitError, setSubmitError] = useState('')\r\n" +
+    '  const [errors, setErrors] = useState<Record<string, string>>({})\r\n' +
+    '  const submissionLockRef = useRef(false)\r\n' +
+    '  const [quoteUnknown, setQuoteUnknown] = useState(false)\r\n' +
+    '  const [partyConfirmed, setPartyConfirmed] = useState(() => readPersistedDraft()?.partyConfirmed ?? false)\r\n' +
+    '  const [personIds, setPersonIds] = useState<string[]>(() => readPersistedDraft()?.personIds ?? [crypto.randomUUID()])\r\n' +
+    '\r\n' +
+    '  // BKG-UX-06: Persist booking wizard draft in sessionStorage across reloads; clear once completed.\r\n' +
+    '  useEffect(() => {\r\n' +
+    '    if (saved) {\r\n' +
+    '      clearPersistedDraft()\r\n' +
+    '      return\r\n' +
+    '    }\r\n' +
+    '    try {\r\n' +
+    '      window.sessionStorage.setItem(\r\n' +
+    '        DRAFT_STORAGE_KEY,\r\n' +
+    '        JSON.stringify({ draft: selection.draft, partyConfirmed, personIds }),\r\n' +
+    '      )\r\n' +
+    '    } catch { /* ignore quota/private-mode errors */ }\r\n' +
+    '  }, [selection.draft, partyConfirmed, personIds, saved])\r\n' +
+    '\r\n' +
+    '  useEffect(() => {\r\n' +
+    '    const onLogout = () => {\r\n' +
+    '      clearPersistedDraft()\r\n' +
+    '      setSelection({ draft: initialLiveBooking(), intent: null })\r\n' +
+    '      setSaved(null)\r\n' +
+    '      setUncertain(false)\r\n' +
+    '      setBusy(false)\r\n' +
+    "      setSubmitError('')\r\n" +
+    '      setErrors({})\r\n' +
+    '      submissionLockRef.current = false\r\n' +
+    '      setQuoteUnknown(false)\r\n' +
+    '      setPartyConfirmed(false)\r\n' +
+    '      setPersonIds([crypto.randomUUID()])\r\n' +
+    '    }\r\n' +
+    "    window.addEventListener('ocevie:customer-logout', onLogout)\r\n" +
+    "    return () => window.removeEventListener('ocevie:customer-logout', onLogout)\r\n" +
+    '  }, [])\r\n' +
+    '\r\n' +
+    '  return (\r\n' +
+    '    <LiveBookingContext value={{ draft: selection.draft, setDraft: setLiveDraft, saved, setSaved, uncertain, setUncertain, busy, setBusy, submitError, setSubmitError, errors, setErrors, submissionLockRef, quoteIntent: selection.intent, setQuoteIntent, quoteUnknown, setQuoteUnknown, partyConfirmed, setPartyConfirmed, personIds, setPersonIds }}><Outlet /></LiveBookingContext>\r\n' +
+    '  )\r\n' +
+    '}\r\n'
+  
+      at TestContext.<anonymous> (file:///C:/Users/quanh/OneDrive/M%C3%A1y%20t%C3%ADnh/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/booking-baseline/CASMS_WebBooking/tests/booking-redesign/session-contract.test.mjs:11:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.start (node:internal/test_runner/test:1191:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: "import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'\r\nimport { Outlet } from 'react-router'\r\nimport { initialLiveBooking, LiveBookingContext } from '../model/live-booking-context'\r\nimport type { BookingDetail, BookingDraft } from '../api/real-booking-api'\r\nimport type { BookingQuoteIntent } from '../api/booking-quote-api'\r\nimport { updateSelection } from '../model/booking-transaction'\r\n\r\nconst DRAFT_STORAGE_KEY = 'ocevie:booking-draft:v1'\r\n\r\ntype PersistedDraft = {\r\n  draft: BookingDraft\r\n  partyConfirmed: boolean\r\n  personIds: string[]\r\n}\r\n\r\nfunction readPersistedDraft(): PersistedDraft | null {\r\n  try {\r\n    const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY)\r\n    if (!raw) return null\r\n    const parsed = JSON.parse(raw) as Partial<PersistedDraft>\r\n    if (!parsed.draft || !Array.isArray(parsed.draft.passengers) || parsed.draft.passengers.length === 0) return null\r\n    const personIds = Array.isArray(parsed.personIds) && parsed.personIds.length === parsed.draft.passengers.length\r\n      ? parsed.personIds\r\n      : parsed.draft.passengers.map(() => crypto.randomUUID())\r\n    return { draft: parsed.draft, partyConfirmed: Boolean(parsed.partyConfirmed), personIds }\r\n  } catch {\r\n    return null\r\n  }\r\n}\r\n\r\nfunction clearPersistedDraft() {\r\n  try { window.sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch { /* ignore storage errors */ }\r\n}\r\n\r\nexport function BookingProvider() {\r\n  const [selection, setSelection] = useState<{ draft: BookingDraft; intent: BookingQuoteIntent | null }>(() => {\r\n    const restored = readPersistedDraft()\r\n    return { draft: restored?.draft ?? initialLiveBooking(), intent: null }\r\n  })\r\n  const setLiveDraft = useCallback((update: SetStateAction<BookingDraft>) => setSelection(s => updateSelection(s, update)), [])\r\n  const setQuoteIntent = useCallback((update: SetStateAction<BookingQuoteIntent | null>) => setSelection(s => ({ ...s, intent: typeof update === 'function' ? update(s.intent) : update })), [])\r\n  const [saved, setSaved] = useState<BookingDetail | null>(null)\r\n  const [uncertain, setUncertain] = useState(false)\r\n  const [busy, setBusy] = useState(false)\r\n  const [submitError, setSubmitError] = useState('')\r\n  const [errors, setErrors] = useState<Record<string, string>>({})\r\n  const submissionLockRef = useRef(false)\r\n  const [quoteUnknown, setQuoteUnknown] = useState(false)\r\n  const [partyConfirmed, setPartyConfirmed] = useState(() => readPersistedDraft()?.partyConfirmed ?? false)\r\n  const [personIds, setPersonIds] = useState<string[]>(() => readPersistedDraft()?.personIds ?? [crypto.randomUUID()])\r\n\r\n  // BKG-UX-06: Persist booking wizard draft in sessionStorage across reloads; clear once completed.\r\n  useEffect(() => {\r\n    if (saved) {\r\n      clearPersistedDraft()\r\n      return\r\n    }\r\n    try {\r\n      window.sessionStorage.setItem(\r\n        DRAFT_STORAGE_KEY,\r\n        JSON.stringify({ draft: selection.draft, partyConfirmed, personIds }),\r\n      )\r\n    } catch { /* ignore quota/private-mode errors */ }\r\n  }, [selection.draft, partyConfirmed, personIds, saved])\r\n\r\n  useEffect(() => {\r\n    const onLogout = () => {\r\n      clearPersistedDraft()\r\n      setSelection({ draft: initialLiveBooking(), intent: null })\r\n      setSaved(null)\r\n      setUncertain(false)\r\n      setBusy(false)\r\n      setSubmitError('')\r\n      setErrors({})\r\n      submissionLockRef.current = false\r\n      setQuoteUnknown(false)\r\n      setPartyConfirmed(false)\r\n      setPersonIds([crypto.randomUUID()])\r\n    }\r\n    window.addEventListener('ocevie:customer-logout', onLogout)\r\n    return () => window.removeEventListener('ocevie:customer-logout', onLogout)\r\n  }, [])\r\n\r\n  return (\r\n    <LiveBookingContext value={{ draft: selection.draft, setDraft: setLiveDraft, saved, setSaved, uncertain, setUncertain, busy, setBusy, submitError, setSubmitError, errors, setErrors, submissionLockRef, quoteIntent: selection.intent, setQuoteIntent, quoteUnknown, setQuoteUnknown, partyConfirmed, setPartyConfirmed, personIds, setPersonIds }}><Outlet /></LiveBookingContext>\r\n  )\r\n}\r\n",
+    expected: /localStorage|sessionStorage|requestBookingQuote\(|createQuotedBooking\(/,
+    operator: 'doesNotMatch',
+    diff: 'simple'
+  }

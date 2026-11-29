@@ -1,0 +1,75 @@
+
+> casms-web-admin@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 2834 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                   1.33 kB │ gzip:   0.56 kB
+dist/assets/trip-duration-BdocVt78.css            1.34 kB │ gzip:   0.53 kB
+dist/assets/CustomerShipExplorer-B7UXTteA.css     2.38 kB │ gzip:   0.84 kB
+dist/assets/employees-Bx7XN7s4.css                2.48 kB │ gzip:   0.85 kB
+dist/assets/AssignedTasks-CTZiF9cL.css            2.63 kB │ gzip:   0.87 kB
+dist/assets/shore-excursions-CBvUqqr5.css         4.21 kB │ gzip:   1.22 kB
+dist/assets/activities-BO8nsBix.css               4.39 kB │ gzip:   1.34 kB
+dist/assets/regulations-CZz0hxm6.css              4.66 kB │ gzip:   1.33 kB
+dist/assets/tour-groups-BZp3QfdE.css              6.95 kB │ gzip:   1.71 kB
+dist/assets/service-packages-Dmxj_ANX.css         9.74 kB │ gzip:   2.34 kB
+dist/assets/itineraries-DTWWm_gJ.css             10.37 kB │ gzip:   2.55 kB
+dist/assets/suppliers-B2JXzdJw.css               15.98 kB │ gzip:   3.12 kB
+dist/assets/operational-issues-x4q-foRA.css      20.15 kB │ gzip:   4.32 kB
+dist/assets/ModelCanvas-7_wt8wQO.css             23.64 kB │ gzip:   4.66 kB
+dist/assets/ui-BjMaZ1qo.css                      30.00 kB │ gzip:   5.82 kB
+dist/assets/trip-planning-Qq-DzDIM.css           38.98 kB │ gzip:   7.49 kB
+dist/assets/ship-deck-cabin-C1mn0tL5.css         49.05 kB │ gzip:   7.87 kB
+dist/assets/index-CMqNWFbI.css                   75.84 kB │ gzip:  14.15 kB
+dist/assets/cruises-BIcFq4O_.css                152.00 kB │ gzip:  23.73 kB
+dist/assets/CollectionSummary-UPgDOGvC.js         0.04 kB │ gzip:   0.06 kB
+dist/assets/cruise-packages-BiM4VY4H.js           0.06 kB │ gzip:   0.08 kB
+dist/assets/ShipImportPage-C-SLq8JK.js            0.15 kB │ gzip:   0.15 kB
+dist/assets/AssignedTasks.module-BDBm8ot9.js      0.29 kB │ gzip:   0.17 kB
+dist/assets/AdminCruiseDetailPage-BSkGOuOe.js     0.32 kB │ gzip:   0.22 kB
+dist/assets/stored-design-asset-CwPV2Pvz.js       0.34 kB │ gzip:   0.27 kB
+dist/assets/preview-proof-D0QkAkbo.js             0.41 kB │ gzip:   0.30 kB
+dist/assets/service-labels-Br2d1mOw.js            0.44 kB │ gzip:   0.38 kB
+dist/assets/AdminBookingPages-DltcfOAi.js         0.56 kB │ gzip:   0.29 kB
+dist/assets/AdminStaffFunctionPage-CH1bmyvA.js    0.77 kB │ gzip:   0.46 kB
+dist/assets/AdminOverviewPage-C7YgIhzI.js         0.81 kB │ gzip:   0.52 kB
+dist/assets/cruise-context-enywFrQN.js            0.87 kB │ gzip:   0.50 kB
+dist/assets/PassengerManifestPage-BjdNNoXU.js     0.88 kB │ gzip:   0.60 kB
+dist/assets/activity-catalog-CBVnBcJm.js          0.94 kB │ gzip:   0.50 kB
+dist/assets/api-Dcu47n7a.js                       0.99 kB │ gzip:   0.57 kB
+dist/assets/regulation-labels-BJxEQ76Z.js         1.08 kB │ gzip:   0.67 kB
+dist/assets/bundle-manifest-Yyr4kXoR.js           2.53 kB │ gzip:   1.30 kB
+dist/assets/ble-BLT3NFz9.js                       4.94 kB │ gzip:   1.95 kB
+dist/assets/model-_B_AdgCh.js                     7.11 kB │ gzip:   3.06 kB
+dist/assets/CustomerShipExplorer-DsxzXFQR.js      7.16 kB │ gzip:   2.84 kB
+dist/assets/trip-duration-BZ-KyAhQ.js             8.28 kB │ gzip:   3.03 kB
+dist/assets/PassengerTrackingPage-Busn67-l.js     9.59 kB │ gzip:   3.49 kB
+dist/assets/suppliers-DPGMr15m.js                25.72 kB │ gzip:   7.97 kB
+dist/assets/ModelViewerPage-CVh-2nP2.js          28.02 kB │ gzip:   8.68 kB
+dist/assets/employees-Bbpg10j5.js                39.93 kB │ gzip:  11.34 kB
+dist/assets/shore-excursions-BBv0Hyez.js         40.43 kB │ gzip:  12.61 kB
+dist/assets/regulations-DQe0DKJ5.js              48.24 kB │ gzip:  12.65 kB
+dist/assets/operational-issues-C2rwxI9o.js       49.02 kB │ gzip:  13.29 kB
+dist/assets/client-DWJP0Ksj.js                   51.81 kB │ gzip:  15.48 kB
+dist/assets/tour-groups-B6twbZsv.js              53.28 kB │ gzip:  14.47 kB
+dist/assets/activities-B6J7HUsj.js               66.38 kB │ gzip:  18.51 kB
+dist/assets/itineraries-CA8VV8Oz.js              74.84 kB │ gzip:  20.33 kB
+dist/assets/jsx-runtime-CWHZhnLM.js              87.53 kB │ gzip:  29.02 kB
+dist/assets/service-packages-Ch5wBD-s.js        102.25 kB │ gzip:  26.80 kB
+dist/assets/ship-deck-cabin-BDwhfb0p.js         175.30 kB │ gzip:  47.80 kB
+dist/assets/trip-planning-B3ohNZZo.js           177.33 kB │ gzip:  48.60 kB
+dist/assets/ui-BsUOXVJs.js                      218.89 kB │ gzip:  43.78 kB
+dist/assets/index-DoyffD5Z.js                   615.04 kB │ gzip: 170.99 kB
+dist/assets/ModelCanvas-Ls5IwfRp.js             646.35 kB │ gzip: 163.41 kB
+dist/assets/cruises-Cqd_0Pt6.js                 668.59 kB │ gzip: 171.31 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 2.33s

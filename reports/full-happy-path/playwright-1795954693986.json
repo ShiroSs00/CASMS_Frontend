@@ -1,0 +1,382 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "playwright/happy-path/playwright.config.ts",
+      "ship-to-public-sale.spec.ts",
+      "--repeat-each=3"
+    ],
+    "configFile": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path\\playwright.config.ts",
+    "rootDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/playwright/happy-path",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/artifacts/happy-path/executions/1795954693986/test-results",
+        "repeatEach": 3,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "C:/Users/quanh/OneDrive/Máy tính/CASMS_Frontend/CASMS_WebAdmin/playwright/happy-path",
+        "testIgnore": [],
+        "testMatch": [
+          "*.spec.ts"
+        ],
+        "timeout": 600000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954693986\\test-results",
+        "repeatEach": 3,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "",
+        "testDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path",
+        "snapshotDir": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path",
+        "testIgnore": [],
+        "testMatch": "*.spec.ts",
+        "timeout": 600000,
+        "use": {
+          "baseURL": "http://127.0.0.1:5174",
+          "locale": "vi-VN",
+          "timezoneId": "Asia/Ho_Chi_Minh",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "screenshot": "only-on-failure",
+          "video": "on",
+          "actionTimeout": 20000,
+          "navigationTimeout": 30000
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "../../artifacts/happy-path/executions/1795954693986/results.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "ship-to-public-sale.spec.ts",
+      "file": "ship-to-public-sale.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "CASMS_FULL_HAPPY_PATH_SHIP_TO_PUBLIC_SALE",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 133495,
+                  "error": {
+                    "message": "SyntaxError: Unexpected end of JSON input",
+                    "stack": "SyntaxError: Unexpected end of JSON input"
+                  },
+                  "errors": [
+                    {
+                      "message": "SyntaxError: Unexpected end of JSON input"
+                    },
+                    {
+                      "location": {
+                        "file": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path\\session.ts",
+                        "column": 154,
+                        "line": 61
+                      },
+                      "message": "Error: page.title: Target page, context or browser has been closed\n\n   at session.ts:61\n\n  59 |   }\n  60 |   return { context, page, errors, read, userId: identity.data.userId as string, close: async () => {\n> 61 |     fs.writeFileSync(path.join(evidence, 'final-page.json'), JSON.stringify({ role, actualRoles: identity.data.roles, url: page.url(), title: await page.title(), headings: await page.getByRole('heading').allTextContents(), text: await page.locator('main').innerText().catch(() => page.locator('body').innerText()) }, null, 2))\n     |                                                                                                                                                          ^\n  62 |     await capture(page, { path: path.join(evidence, 'final.png'), fullPage: true })\n  63 |     fs.writeFileSync(path.join(evidence, 'session.json'), JSON.stringify({ role, account, actualRoles: identity.data.roles, userId: identity.data.userId, url: page.url(), errors, network }, null, 2))\n  64 |     const raw = path.join(os.tmpdir(), `casms-demo-${role}-${Date.now()}.trace.zip`)\n    at Object.close (C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path\\session.ts:61:154)\n    at C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\playwright\\happy-path\\ship-to-public-sale.spec.ts:420:19"
+                    }
+                  ],
+                  "stdout": [
+                    {
+                      "text": "Opening isolated Ship Manager UI session\n"
+                    },
+                    {
+                      "text": "Ship Manager authenticated\n"
+                    },
+                    {
+                      "text": "Ship provision route opened\n"
+                    },
+                    {
+                      "text": "Active ship type selected\n"
+                    },
+                    {
+                      "text": "Ship operational profile entered\n"
+                    },
+                    {
+                      "text": "Created new trip 42760592-ddac-4b10-ba16-8d06ccd3be9c for new ship c3f0e25f-05e5-4e68-8de1-111bba2058e6\n"
+                    },
+                    {
+                      "text": "Schedule finalized\n"
+                    },
+                    {
+                      "text": "Created same-ship cruise 180e86a0-c47d-4e88-b2a4-d5b1d73d3cc3\n"
+                    },
+                    {
+                      "text": "ASM program completed and handed over\n"
+                    },
+                    {
+                      "text": "Ship plan handed over to HR\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:18:14.827Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-3.png"
+                    },
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-1.png"
+                    },
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-2.png"
+                    },
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-4.png"
+                    },
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-5.png"
+                    },
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-6.png"
+                    },
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\test-failed-7.png"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "C:\\Users\\quanh\\OneDrive\\Máy tính\\CASMS_Frontend\\CASMS_WebAdmin\\artifacts\\happy-path\\executions\\1795954694763\\test-results\\ship-to-public-sale-CASMS--995cf-PY-PATH-SHIP-TO-PUBLIC-SALE\\error-context.md"
+                    },
+                    {
+                      "name": "run-state",
+                      "contentType": "application/json",
+                      "body": "eyJydW5JZCI6IkRFTU8tMTc5NTk1NDY5NTEzMSIsIm9mZmVyQW1vdW50IjoiMzkwMDAwMCIsIm9mZmVyQ3VycmVuY3kiOiJWTkQiLCJzaGlwVHlwZU5hbWUiOiJDYXJuaXZhbCBDb25xdWVzdCIsInNoaXBUeXBlSWQiOiIzMTRmNDA0OS1lYjNjLTQ5YTYtYmE5MC0zZTgxYjRjNzFlZmUiLCJzaGlwSWQiOiJjM2YwZTI1Zi0wNWU1LTRlNjgtOGRlMS0xMTFiYmEyMDU4ZTYiLCJzaGlwTmFtZSI6Ik9jZVZpZSBERU1PLTE3OTU5NTQ2OTUxMzEiLCJzZXJ2aWNlRGVja0lkIjoiNjQxMTNmMGYtYjRkMy00NjIxLWFkYTMtYTViZmE0OGQ5YTU1Iiwic2VydmljZUFyZWFJZCI6ImU5ODI1MDM5LTJlZTYtNDMxOC04NWYwLTc5OWExOGViY2RmNSIsInNlcnZpY2VBcmVhTmFtZSI6IkQwMSBHYW1lcyBMb3VuZ2UgMDciLCJ0cmlwSWQiOiI0Mjc2MDU5Mi1kZGFjLTRiMTAtYmExNi04ZDA2Y2NkM2JlOWMiLCJ0b3VyTmFtZSI6IkjhuqEgTG9uZyDigJMgS2jDoW0gcGjDoSBsw6BuZyBjaMOgaSBD4butYSBW4bqhbiIsImRlcGFydHVyZURhdGUiOiIyMDI3LTA2LTIxIiwiY3J1aXNlSWQiOiIxODBlODZhMC1jNDdkLTRlODgtYjJhNC1kNWIxZDczZDNjYzMiLCJzb3VyY2VWZXJzaW9uSWQiOiIyZGYzOGY1MC04N2RhLTQ1ZWItODVlMS1kOWY5ZmVmMjdkYmIiLCJpdGluZXJhcnlJZCI6IjY1OTlhZDVmLWQ5MWUtNDk2Yi1hYTBkLTI1NTI2NjhkNjAyZCIsInNhbGVzU3RhcnQiOiIyMDI2LTExLTI5VDAwOjAwIiwic2FsZXNFbmQiOiIyMDI3LTA2LTIxVDA2OjAwIiwiYWN0aXZpdHlTb3VyY2VJZCI6IjU2OGM1ZDUwLTgwZmEtNGIzZi1iYTcxLWQwZGRkNTdlNjIyMSIsImFjdGl2aXR5TmFtZSI6IlPhuq9jIFZp4buHdCBnaeG7r2EgxJDhuqFpIETGsMahbmciLCJhY3Rpdml0eUlkIjoiZWEzNWE4NjUtM2UzMi00ZDM4LTgyZjMtMjMzMWNmYjE3MDA0Iiwic2VydmljZUlkIjoiMTY3NWVjNGQtZTUzMy00NmU2LWI1ZWQtNzk4ZTNlOWI2MGIyIiwidGVtcGxhdGVJZCI6IjMzOWI5MmVlLTY3MGMtNDQ4ZS1hYjA4LWYwMDMxYTE5Mjc0MSIsInRlbXBsYXRlVmVyc2lvbklkIjoiYzViMWI1MTAtMjRhYS00ZWJmLWIzNWQtNzg0NGYwYTBhMjBkIiwib2ZmZXJJZCI6IjI2ZmEwYWQ1LTEzZjAtNDMzNC04NzI5LTJhMzhjMTRmZWVlNSIsInByaWNlUmV2aXNpb25JZCI6Ijc2NzZlMmEwLTFlNzktNDk1Zi04NDMyLTViN2ZjOTU4ODkxNCIsInN0YWZmaW5nUmVxdWVzdElkIjoiY2RlZGQ3NGEtNDIzNS00YWRiLTlkMjUtNGM1YzA0MTE3Mjg4In0="
+                    }
+                  ]
+                }
+              ],
+              "status": "unexpected"
+            },
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 462848,
+                  "errors": [],
+                  "stdout": [
+                    {
+                      "text": "Opening isolated Ship Manager UI session\n"
+                    },
+                    {
+                      "text": "Ship Manager authenticated\n"
+                    },
+                    {
+                      "text": "Ship provision route opened\n"
+                    },
+                    {
+                      "text": "Active ship type selected\n"
+                    },
+                    {
+                      "text": "Ship operational profile entered\n"
+                    },
+                    {
+                      "text": "Created new trip 58d3f72e-c0d4-4abf-a87f-edc91b14bad0 for new ship 87a990da-6bbc-4039-8a67-7baa519d1bae\n"
+                    },
+                    {
+                      "text": "Schedule finalized\n"
+                    },
+                    {
+                      "text": "Created same-ship cruise 92fd0656-0451-4e4f-b1aa-dc5527462ea0\n"
+                    },
+                    {
+                      "text": "ASM program completed and handed over\n"
+                    },
+                    {
+                      "text": "Ship plan handed over to HR\n"
+                    },
+                    {
+                      "text": "Crew plan confirmed by Ship Manager and forwarded by CRM\n"
+                    },
+                    {
+                      "text": "CRM submitted the same-cruise commercial dossier\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:20:43.621Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "run-state",
+                      "contentType": "application/json",
+                      "body": "eyJydW5JZCI6IkRFTU8tMTc5NTk1NDg0NDE2MSIsIm9mZmVyQW1vdW50IjoiMzkwMDAwMCIsIm9mZmVyQ3VycmVuY3kiOiJWTkQiLCJzaGlwVHlwZU5hbWUiOiJDYXJuaXZhbCBDb25xdWVzdCIsInNoaXBUeXBlSWQiOiIzMTRmNDA0OS1lYjNjLTQ5YTYtYmE5MC0zZTgxYjRjNzFlZmUiLCJzaGlwSWQiOiI4N2E5OTBkYS02YmJjLTQwMzktOGE2Ny03YmFhNTE5ZDFiYWUiLCJzaGlwTmFtZSI6Ik9jZVZpZSBERU1PLTE3OTU5NTQ4NDQxNjEiLCJzZXJ2aWNlRGVja0lkIjoiODczNjI0MTgtMDEwZS00ZTk3LWE0ZTgtNTQyNzMzNTkwZTgyIiwic2VydmljZUFyZWFJZCI6ImViYTZhYmY0LWJkNjMtNDY0NC04NzlkLWYxMzFkN2EzYjUwYyIsInNlcnZpY2VBcmVhTmFtZSI6IkQwMSBHYW1lcyBMb3VuZ2UgMDciLCJ0cmlwSWQiOiI1OGQzZjcyZS1jMGQ0LTRhYmYtYTg3Zi1lZGM5MWIxNGJhZDAiLCJ0b3VyTmFtZSI6IkjhuqEgTG9uZyDigJMgS2jDoW0gcGjDoSBsw6BuZyBjaMOgaSBD4butYSBW4bqhbiIsImRlcGFydHVyZURhdGUiOiIyMDI3LTA2LTI0IiwiY3J1aXNlSWQiOiI5MmZkMDY1Ni0wNDUxLTRlNGYtYjFhYS1kYzU1Mjc0NjJlYTAiLCJzb3VyY2VWZXJzaW9uSWQiOiJmMDE0MmE3ZC0xMWU0LTRjN2QtODY2Ni01YWE0MDI3MGI0Y2UiLCJpdGluZXJhcnlJZCI6ImNiZDI4NzFlLTE3ZDItNDRhYS04YWU0LWNlZGM2MzhmZWM3MiIsInNhbGVzU3RhcnQiOiIyMDI2LTExLTI5VDAwOjAwIiwic2FsZXNFbmQiOiIyMDI3LTA2LTI0VDA2OjAwIiwiYWN0aXZpdHlTb3VyY2VJZCI6IjU2OGM1ZDUwLTgwZmEtNGIzZi1iYTcxLWQwZGRkNTdlNjIyMSIsImFjdGl2aXR5TmFtZSI6IlPhuq9jIFZp4buHdCBnaeG7r2EgxJDhuqFpIETGsMahbmciLCJhY3Rpdml0eUlkIjoiZTNjYTgxODAtNjA5YS00OTljLTgyNGEtMDliYTc0MGIwNmU3Iiwic2VydmljZUlkIjoiMTY3NWVjNGQtZTUzMy00NmU2LWI1ZWQtNzk4ZTNlOWI2MGIyIiwidGVtcGxhdGVJZCI6IjkzMzZkMGIyLTdjOTAtNDg4Zi1iNDg3LTdhNGE5YjE4ODZmYiIsInRlbXBsYXRlVmVyc2lvbklkIjoiODEzOTIxMmQtODA0ZS00MTYwLWFiOTQtNjgxMTNmZTgyMDBhIiwib2ZmZXJJZCI6ImI3ZjNiZDJiLTYwMTgtNGI4MC04NWM5LTc0ZTdlNzFmZmZmMyIsInByaWNlUmV2aXNpb25JZCI6IjdhYmJkZWEyLTkzOWEtNDI3OC1iZDZmLTExNzIxMGU4Njg5ZCIsInN0YWZmaW5nUmVxdWVzdElkIjoiY2ZkYTU3NmEtZGQxYS00MDAzLWE5N2MtNDIzMzg0MDk0NWFmIiwic2VydmljZVN0YWZmVXNlcm5hbWUiOiJzdGFmZjFAb2NldmllLnZuIn0="
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            },
+            {
+              "timeout": 600000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 370390,
+                  "errors": [],
+                  "stdout": [
+                    {
+                      "text": "Opening isolated Ship Manager UI session\n"
+                    },
+                    {
+                      "text": "Ship Manager authenticated\n"
+                    },
+                    {
+                      "text": "Ship provision route opened\n"
+                    },
+                    {
+                      "text": "Active ship type selected\n"
+                    },
+                    {
+                      "text": "Ship operational profile entered\n"
+                    },
+                    {
+                      "text": "Created new trip bf2d3300-1462-48e4-aa8a-e016aa8e31d4 for new ship 1928c4d3-3d85-445c-b4cd-f9170a913497\n"
+                    },
+                    {
+                      "text": "Schedule finalized\n"
+                    },
+                    {
+                      "text": "Created same-ship cruise 9a886b71-05f3-4ced-96ea-c080c2951ff0\n"
+                    },
+                    {
+                      "text": "ASM program completed and handed over\n"
+                    },
+                    {
+                      "text": "Ship plan handed over to HR\n"
+                    },
+                    {
+                      "text": "Crew plan confirmed by Ship Manager and forwarded by CRM\n"
+                    },
+                    {
+                      "text": "CRM submitted the same-cruise commercial dossier\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T12:28:30.051Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "run-state",
+                      "contentType": "application/json",
+                      "body": "eyJydW5JZCI6IkRFTU8tMTc5NTk1NTMxMzEwNCIsIm9mZmVyQW1vdW50IjoiMzkwMDAwMCIsIm9mZmVyQ3VycmVuY3kiOiJWTkQiLCJzaGlwVHlwZU5hbWUiOiJDYXJuaXZhbCBDb25xdWVzdCIsInNoaXBUeXBlSWQiOiIzMTRmNDA0OS1lYjNjLTQ5YTYtYmE5MC0zZTgxYjRjNzFlZmUiLCJzaGlwSWQiOiIxOTI4YzRkMy0zZDg1LTQ0NWMtYjRjZC1mOTE3MGE5MTM0OTciLCJzaGlwTmFtZSI6Ik9jZVZpZSBERU1PLTE3OTU5NTUzMTMxMDQiLCJzZXJ2aWNlRGVja0lkIjoiMTRlZmEwZDYtOTYwYS00OGIzLTkzOWUtYjQ5OTA4MzMyZDBmIiwic2VydmljZUFyZWFJZCI6ImQ5Yzg0ZTg2LWU5NmItNDcxYS04YzQxLWQ2MDhjYTc4NGNlMSIsInNlcnZpY2VBcmVhTmFtZSI6IkQwMSBHYW1lcyBMb3VuZ2UgMDciLCJ0cmlwSWQiOiJiZjJkMzMwMC0xNDYyLTQ4ZTQtYWE4YS1lMDE2YWE4ZTMxZDQiLCJ0b3VyTmFtZSI6IkjhuqEgTG9uZyDigJMgS2jDoW0gcGjDoSBsw6BuZyBjaMOgaSBD4butYSBW4bqhbiIsImRlcGFydHVyZURhdGUiOiIyMDI3LTA2LTI3IiwiY3J1aXNlSWQiOiI5YTg4NmI3MS0wNWYzLTRjZWQtOTZlYS1jMDgwYzI5NTFmZjAiLCJzb3VyY2VWZXJzaW9uSWQiOiJhMTc2MDM2Ni05MTBhLTQ5NDQtYjgwOC0yZDA0ZDgzYWZiYTgiLCJpdGluZXJhcnlJZCI6IjA2ZGM1NjZhLWExZDktNGI5Ny04Yzk1LWNhZjJiMjkwNzI5ZCIsInNhbGVzU3RhcnQiOiIyMDI2LTExLTI5VDAwOjAwIiwic2FsZXNFbmQiOiIyMDI3LTA2LTI3VDA2OjAwIiwiYWN0aXZpdHlTb3VyY2VJZCI6IjU2OGM1ZDUwLTgwZmEtNGIzZi1iYTcxLWQwZGRkNTdlNjIyMSIsImFjdGl2aXR5TmFtZSI6IlPhuq9jIFZp4buHdCBnaeG7r2EgxJDhuqFpIETGsMahbmciLCJhY3Rpdml0eUlkIjoiYTc1MGYzM2YtZTBhMy00NDU3LWEyODMtYTk2MWQ0NWE5NmVmIiwic2VydmljZUlkIjoiMTY3NWVjNGQtZTUzMy00NmU2LWI1ZWQtNzk4ZTNlOWI2MGIyIiwidGVtcGxhdGVJZCI6IjRiNjBlMWI2LWE4MGUtNDYxNi1iODAzLTM4NTk3MGVhN2I1NCIsInRlbXBsYXRlVmVyc2lvbklkIjoiNTg5NzhkZGItYTUzYi00ZDYzLTk5NzItMDIyYjY0NjBhOGJmIiwib2ZmZXJJZCI6ImVkNTI5MTdiLTAyY2MtNGEzYi1iNmRkLTg2MTJhNzQyYTYxMyIsInByaWNlUmV2aXNpb25JZCI6ImE0NWIwZmY1LTUyZjEtNDQyYi05NmJhLTBiN2Q2NGVhYzUwNiIsInN0YWZmaW5nUmVxdWVzdElkIjoiNTM5NGQzYTMtODMzNi00YWYxLTkyZTMtN2U4YjQ4ZjM0ZmE1Iiwic2VydmljZVN0YWZmVXNlcm5hbWUiOiJzdGFmZjFAb2NldmllLnZuIn0="
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "d8e15dbc190c00c14b31-2f269b47891f64144f2c",
+          "file": "ship-to-public-sale.spec.ts",
+          "line": 13,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T12:18:13.994Z",
+    "duration": 990619.176,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}
