@@ -9,6 +9,7 @@ import { passengerApi, usePassengerQuery } from './passenger-hooks';
 import { dateTime, money } from './passenger-model';
 import { matchingEntitlements, type Entitlement } from './onboard-contracts';
 import type { Service, ServiceSchedule } from './passenger-types';
+import { useNow } from '@/hooks/use-now';
 export function scheduleText(slot: ServiceSchedule) {
   return `${dateTime(slot.startsAt, slot.timeZoneId ?? 'UTC')} – ${dateTime(slot.endsAt, slot.timeZoneId ?? 'UTC')} · ${slot.location}`;
 }
@@ -25,6 +26,10 @@ export function ServiceDetail({ serviceId, cruiseId, personId, entitlements, can
   const slots = usePassengerQuery(['service-slots', cruiseId, personId, serviceId], signal => passengerApi.scopedSchedules(personId, cruiseId, serviceId, signal), passengerCataloguePermissions);
 
   const item = service.data;
+  const now = useNow();
+  const needsSchedule = item?.requiresSchedule || item?.preCruiseUsagePolicy === 'PER_DAY';
+  const availableSlot = slots.data?.some(slot => slot.cruiseId === cruiseId && slot.status === 'OPEN' && slot.remainingCapacity > 0 && Date.parse(slot.endsAt) > now);
+  const scheduleBlocked = !!needsSchedule && (slots.isFetching || !!slots.error || !availableSlot);
   const grants = matchingEntitlements(entitlements, personId, 'SERVICE', serviceId);
   return <PassengerSheet visible title={item?.name ?? 'Chi tiết dịch vụ'} onClose={onClose}>
     <ErrorNotice error={onboardError(service.error ?? slots.error)} retry={() => { void service.refetch(); void slots.refetch(); }} />
@@ -48,7 +53,10 @@ export function ServiceDetail({ serviceId, cruiseId, personId, entitlements, can
       {slots.isSuccess && !slots.data?.some(slot => slot.cruiseId === cruiseId) && <Text style={ui.body}>Chưa có lịch phục vụ được công bố cho chuyến này.</Text>}
       {!canRequest && <Text style={ui.body}>Cần hồ sơ hợp lệ trong chuyến đã chọn và quyền gửi yêu cầu.</Text>}
       {beforeDeparture && item.canBuyPreCruise === false && <Text style={ui.body}>Dịch vụ này không nhận yêu cầu trước chuyến.</Text>}
-      <PassengerButton label="Gửi yêu cầu dịch vụ" disabled={beforeDeparture && item.canBuyPreCruise === false || !canRequest || !!service.error || service.isFetching || item.status !== 'ACTIVE' || item.capacity === 0 || (!beforeDeparture && item.canBuyOnboard === false)} onPress={() => onRequest(item)} />
+      {!beforeDeparture && item.canBuyOnboard === false && <Text style={ui.body}>Dịch vụ này không nhận yêu cầu trên tàu.</Text>}
+      {scheduleBlocked && <Text style={ui.body}>{slots.isFetching ? 'Đang kiểm tra lịch trước khi gửi yêu cầu.' : 'Chưa xác minh được lịch còn chỗ và còn thời gian phục vụ. Hãy cập nhật lịch.'}</Text>}
+      {item.capacity === 0 && !needsSchedule && <Text style={ui.body}>Dịch vụ đã hết khả năng tiếp nhận.</Text>}
+      <PassengerButton label="Gửi yêu cầu dịch vụ" disabled={beforeDeparture && item.canBuyPreCruise === false || !canRequest || !!service.error || service.isFetching || item.status !== 'ACTIVE' || scheduleBlocked || (!needsSchedule && item.capacity === 0) || (!beforeDeparture && item.canBuyOnboard === false)} onPress={() => onRequest(item)} />
     </>}
     <PassengerButton label="Đóng chi tiết" variant="text" onPress={onClose} />
   </PassengerSheet>;

@@ -15,6 +15,7 @@ import { brand } from '@/constants/ocevie';
 import { VoyageSummaryCard, homeStyles } from './VoyageHomeParts';
 import { PassengerVoyageChooser } from './PassengerVoyageChooser';
 import { itineraryToday, nextRegisteredActivity, voyageLabel } from './voyage-home-model';
+import { passengerCataloguePermissions } from '@/features/passenger-actions/synced-contracts';
 
 export function PassengerLiveHomeScreen() {
   const { catalog, detail, canRead } = useLiveItinerary();
@@ -29,7 +30,7 @@ export function PassengerLiveHomeScreen() {
   const next = nextRegisteredActivity(voyage, now);
   const unread = inbox.error ? undefined : inbox.data?.find(item => !item.readAt);
   const status = cruise?.status ?? voyage?.cruiseStatus;
-  const canUseVoyage = voyageAllowsActions(status) && !booking.error && !catalog.error && (!booking.data || !!person);
+  const canUseVoyage = voyageAllowsActions(status) && !booking.error && !catalog.error && !!person && !booking.isFetching && !catalog.isFetching;
   const canReadActivities = context.can('ACTIVITY_READ') || context.can('EXCURSION_READ');
   const profile = context.ready ? context.me.data : undefined;
   const paused = context.me.fetchStatus === 'paused' || catalog.fetchStatus === 'paused';
@@ -111,7 +112,7 @@ export function PassengerLiveHomeScreen() {
           onPress={() => router.push({ pathname: '/check-in', params: { bookingId } })} />}
         {canReadActivities && <PassengerListItem compact title="Hoạt động và tour" supporting="" icon="explore"
           onPress={() => router.push({ pathname: '/passenger-activities', params: { bookingId } })} />}
-        {context.can('SERVICE_READ') && <PassengerListItem compact title="Dịch vụ trên tàu" supporting="" icon="room_service"
+        {passengerCataloguePermissions.some(context.can) && <PassengerListItem compact title="Dịch vụ trên tàu" supporting="" icon="room_service"
           onPress={() => router.navigate('/services')} />}
       </View>}
       {canReadBooking && (voyage || needsChoice) && <PassengerListItem compact title="Tất cả đặt chỗ" supporting="" icon="sailing" onPress={() => router.push('/passenger-bookings')} />}

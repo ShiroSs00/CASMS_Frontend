@@ -1,12 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
 import { ApiError, getApiUrl } from '@/lib/api';
 import { Choice, ConfirmAction, ErrorNotice, Input, LivePage, Loading } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
-import { dateTime } from './passenger-model';
+import { dateTime, voyagePassenger } from './passenger-model';
+import { emergencyContact } from './passenger-validation';
 import { chooseVoyage, resolveVoyage, useVoyageSelection } from './voyage-selection';
 
 const labels = {
@@ -33,7 +34,7 @@ export function PassengerCheckInScreen() {
   const booking = usePassengerQuery(['booking', ownBookingId], signal => passengerApi.booking(ownBookingId, signal),
     'BOOKING_READ', !!ownBookingId);
   const contractAccepted = booking.data && !booking.error ? booking.data.contractStatus === 'Accepted' : undefined;
-  const person = booking.data?.passengers.find(row => row.bookingPassengerId === chosen?.bookingPassengerId && row.participationStatus === 'Active');
+  const person = voyagePassenger(chosen, booking.error ? undefined : booking.data, context.me.data?.passengerId);
   return <LivePage title="Check-in trước chuyến" permission="CHECKIN_READ">
     {!context.can('BOOKING_READ') ? <Text style={ui.body}>Tài khoản cần quyền xem chuyến đã đặt để chọn hồ sơ check-in.</Text> : <>
       <ErrorNotice error={voyages.error} retry={() => { void voyages.refetch(); }} />
@@ -52,7 +53,7 @@ export function PassengerCheckInScreen() {
         <Text style={ui.body}>Đặt chỗ trong liên kết không khả dụng. Vui lòng chọn lại chuyến.</Text>}
       {chosen && person && <View style={ui.card}><Text style={ui.sectionTitle}>{person.fullName}</Text><Text style={ui.body}>{chosen.cruiseName}</Text><Text style={ui.body}>{booking.data?.shipName ?? 'Chưa có thông tin tàu'}</Text><Text style={ui.body}>{person.cabinNumber ? 'Phòng ' + person.cabinNumber : 'Chưa được gán phòng'}</Text></View>}
       {chosen && <PassengerCheckIn key={context.auth.session?.signedInAt + ':' + chosen.bookingPassengerId} passengerId={chosen.bookingPassengerId} bookingId={chosen.bookingId}
-        contractAccepted={contractAccepted} refreshingVoyages={voyages.isFetching || bookings.isFetching || !!bookings.error || booking.isFetching || !!booking.error || !person}
+        contractAccepted={contractAccepted} refreshingVoyages={voyages.isFetching || !!voyages.error || bookings.isFetching || !!bookings.error || booking.isFetching || !!booking.error || !person}
         closedVoyage={['COMPLETED', 'CANCELLED'].includes(chosen.cruiseStatus)} />}
     </>}
   </LivePage>;
@@ -81,6 +82,8 @@ function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshing
   const status = usePassengerQuery(['checkin', passengerId], signal => passengerApi.checkin(passengerId, signal), 'CHECKIN_READ');
   const action = usePassengerAction();
   const lock = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [confirm, setConfirm] = useState<'start' | 'complete'>();
@@ -91,7 +94,8 @@ function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshing
   const contactSaved = hasEmergencyContact(record);
   const mayStart = canStartCheckin(record, missing);
   const mayComplete = (current === 'InProgress' || current === 'Completed') && contactSaved && contractAccepted === true;
-  const valid = !!name.trim() && !!phone.trim();
+  const contact = emergencyContact(name, phone);
+  const valid = contact.valid;
   const ready = !closedVoyage && !refreshingVoyages && !status.isFetching && (!status.error || missing);
 
   async function submit() {
@@ -109,10 +113,11 @@ function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshing
           return undefined;
         });
         assertCurrent();
+        if (!mounted.current) throw new Error('Hồ sơ đã thay đổi. Vui lòng chọn lại trước khi tiếp tục.');
         const state = latest?.checkinStatus;
         if (step === 'start' && canStartCheckin(latest, absent)) {
           if (!__DEV__ && !getApiUrl().startsWith('https://')) throw new Error('Chưa thể gửi liên hệ khẩn cấp qua kết nối này.');
-          return passengerApi.startCheckin(passengerId, name.trim(), phone.trim());
+          return passengerApi.startCheckin(passengerId, contact.name, contact.phone);
         }
         if (step === 'complete' && state === 'BoardingReady') return latest;
         if (step === 'complete' && hasEmergencyContact(latest) && (state === 'InProgress' || state === 'Completed')) {
@@ -156,8 +161,10 @@ function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshing
       dirty={confirm === 'start' && !!(name || phone)} pending={action.isPending} error={action.error} disabled={!ready || (confirm === 'start' ? !valid || !mayStart : !mayComplete)}
       onClose={() => { if (!lock.current) setConfirm(undefined); }} onConfirm={() => { void submit(); }}>
       {confirm === 'start' && <>
-        <Input label="Họ tên người liên hệ" value={name} onChange={setName} maxLength={100} disabled={action.isPending} />
-        <Input label="Số điện thoại người liên hệ" value={phone} onChange={setPhone} disabled={action.isPending} phone />
+        <Input label="Họ tên người liên hệ" value={name} onChange={setName} disabled={action.isPending}
+          helper="Bắt buộc · Tối đa 255 ký tự." error={name ? contact.nameError : undefined} />
+        <Input label="Số điện thoại người liên hệ" value={phone} onChange={setPhone} disabled={action.isPending} phone
+          helper="Bắt buộc · Số Việt Nam bắt đầu bằng 0 hoặc số quốc tế có mã quốc gia." error={phone ? contact.phoneError : undefined} />
       </>}
     </ConfirmAction>
   </>;

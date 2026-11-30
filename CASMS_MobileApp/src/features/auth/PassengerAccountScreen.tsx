@@ -18,7 +18,7 @@ export function PassengerAccountScreen() {
   const profile = context.ready ? context.me.data : undefined;
   const name = profile?.fullName ?? profile?.username ?? 'Hành khách';
   const canUseVoyage = voyageAllowsActions(cruise?.status ?? voyage?.cruiseStatus)
-    && !booking.error && !catalog.error && (!booking.data || !!person);
+    && !booking.error && !catalog.error && !!person && !booking.isFetching && !catalog.isFetching;
   const [sheet, setSheet] = useState<'profile' | 'logout' | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);

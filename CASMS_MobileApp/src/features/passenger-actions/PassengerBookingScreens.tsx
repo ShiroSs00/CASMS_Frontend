@@ -7,6 +7,7 @@ import { passengerApi, usePassengerContext, usePassengerQuery } from './passenge
 import { dateTime, statusText } from './passenger-model';
 import { PassengerBookingFinancialSummary } from './PassengerBookingFinancialSummary';
 import { bookingFinancialMoney } from './booking-financials';
+import { passengerCataloguePermissions } from './synced-contracts';
 const paymentLabels = { Pending: 'Chờ xác nhận', Confirmed: 'Đã xác nhận', Failed: 'Thất bại', Cancelled: 'Đã hủy' };
 
 export function PassengerBookingsScreen() {
@@ -67,7 +68,7 @@ export function PassengerBookingDetailScreen() {
         <PassengerButton label="Quyền lợi đã mua" variant="secondary" onPress={() => router.push({ pathname: '/passenger-packages', params: { bookingId } })} />
         {context.can('CHECKIN_READ') && <PassengerButton label="Check-in trước chuyến" onPress={() => router.push({ pathname: '/check-in', params: { bookingId } })} />}
         {(context.can('ACTIVITY_READ') || context.can('EXCURSION_READ')) && <PassengerButton label="Hoạt động và tour của chuyến đi" variant="secondary" onPress={() => router.push({ pathname: '/passenger-activities', params: { bookingId } })} />}
-        {context.can('SERVICE_READ') && <PassengerButton label="Yêu cầu dịch vụ trên tàu" variant="secondary" onPress={() => router.push({ pathname: '/passenger-services', params: { bookingId } })} />}
+        {passengerCataloguePermissions.some(context.can) && <PassengerButton label="Yêu cầu dịch vụ trên tàu" variant="secondary" onPress={() => router.push({ pathname: '/passenger-services', params: { bookingId } })} />}
       </>}
       {data.cancellationReason && <Text style={ui.body}>Lý do hủy: {data.cancellationReason}</Text>}
       {data.bookingStatus !== 'Cancelled' && <Text selectable style={ui.body}>Để yêu cầu hủy đặt chỗ, vui lòng liên hệ nhân viên đặt chỗ.</Text>}

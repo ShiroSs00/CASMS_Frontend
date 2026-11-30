@@ -17,9 +17,11 @@ import { BookingSelection, ConfirmAction, ErrorNotice, Input, LivePage, Loading,
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
 import { canRegister, dateTime, money, positiveQuantity, quantityError, registrationActions, statusText } from './passenger-model';
 import type { Registration } from './passenger-types';
+import { registrationTimingError, sameProgramSchedule } from './passenger-validation';
 
-type Target = { id: string; name: string; kind: 'activity' | 'excursion'; endTime: string; status: string; available: number | null; cruiseStopId?: string };
-type Operation = { kind: 'register'; target: Target } | { kind: 'confirm' | 'edit' | 'cancel'; registration: Registration };
+type Target = { id: string; name: string; kind: 'activity' | 'excursion'; startTime: string; endTime: string; status: string; available: number | null; cruiseStopId?: string };
+type Program = { startTime: string; endTime: string; status: string };
+type Operation = { kind: 'register'; target: Target } | { kind: 'confirm' | 'edit' | 'cancel'; registration: Registration; schedule?: Program };
 export function PassengerActivitiesScreen() { return <ActivitiesWorkspace key={useOnboardKey()} />; }
 function ActivitiesWorkspace() {
   const params = useLocalSearchParams<{ bookingId?: string; view?: string }>();
@@ -41,15 +43,17 @@ function ActivitiesWorkspace() {
   const [success, setSuccess] = useState(false);
   const [pendingOperation, setPendingOperation] = useState<RegistrationOperation | null>(null);
   const [journalLoaded, setJournalLoaded] = useState(false);
+  const [journalError, setJournalError] = useState<unknown>(null);
+  const [journalAttempt, setJournalAttempt] = useState(0);
   const owner = context.owner, backend = getApiUrl(), signedInAt = context.auth.session?.signedInAt;
   useEffect(() => {
     let live = true;
     if (!owner || !context.ready) return;
     void readRegistrationOperation(owner, backend).then(saved => {
-      if (live) { setPendingOperation(saved); setJournalLoaded(true); }
-    }).catch(error => { if (live) setValidation(error); });
+      if (live) { setPendingOperation(saved); setJournalLoaded(true); setJournalError(null); }
+    }).catch(error => { if (live) setJournalError(error); });
     return () => { live = false; };
-  }, [owner, backend, context.ready]);
+  }, [owner, backend, context.ready, journalAttempt]);
   const uncertain = outcomeUnknown || !!pendingOperation || !journalLoaded;
   const activityId = operation?.kind === 'register' && operation.target.kind === 'activity' ? operation.target.id : '';
   const availability = usePassengerQuery(['activity-availability', cruiseId, selection.bookingPassengerId, activityId],
@@ -57,6 +61,11 @@ function ActivitiesWorkspace() {
   const activeActivities = (activities.data ?? []).filter(a => a.cruiseId === cruiseId);
   const hasBooking = selection.ready;
   const mine = (registrations.data ?? []).filter(row => row.bookingPassengerId === selection.bookingPassengerId);
+  function program(row: Registration): Program | undefined {
+    if (row.activityId) return activeActivities.find(item => item.id === row.activityId);
+    const item = excursions.data?.find(item => item.shoreExcursionId === row.excursionId);
+    return item ? { startTime: item.startTime, endTime: item.plannedReturnTime, status: item.status } : undefined;
+  }
   async function reconcile() {
     if (lock.current) return;
     lock.current = true; setReconciling(true);
@@ -84,12 +93,13 @@ function ActivitiesWorkspace() {
     } catch (error) { setValidation(error); } finally { lock.current = false; setReconciling(false); }
   }
   function open(value: Operation) {
-    if (lock.current || uncertain) return;
-    action.reset(); setSuccess(false); setValidation(null); setQuantity(value.kind === 'register' ? '1' : String(value.registration.quantity)); setReason(''); setOperation(value);
+    if (lock.current || uncertain || !selection.ready || registrations.isFetching || !!registrations.error) return;
+    action.reset(); setSuccess(false); setValidation(null); setQuantity(value.kind === 'register' ? '1' : String(value.registration.quantity)); setReason('');
+    setOperation(value.kind === 'register' ? value : { ...value, schedule: program(value.registration) });
   }
   function duplicate(target: Target) { return (registrations.data ?? []).some(r => r.bookingPassengerId === selection.bookingPassengerId && ['PENDING', 'CONFIRMED'].includes(r.status) && (target.kind === 'activity' ? r.activityId === target.id : r.excursionId === target.id)); }
   async function submit() {
-    if (!operation || lock.current || uncertain) return;
+    if (!operation || lock.current || uncertain || !selection.ready) return;
     let amount = 1;
     try { if (operation.kind === 'register' || operation.kind === 'edit') amount = positiveQuantity(quantity); }
     catch (error) { setValidation(error); return; }
@@ -107,16 +117,16 @@ function ActivitiesWorkspace() {
         if (existing.some(r => r.bookingPassengerId === person && ['PENDING','CONFIRMED'].includes(r.status) && (captured.target.kind === 'activity' ? r.activityId === captured.target.id : r.excursionId === captured.target.id))) throw new Error('Hồ sơ đã có đăng ký cho hoạt động hoặc tour này. Hãy cập nhật Đăng ký của tôi.');
         if (captured.target.kind === 'activity') {
           const current = await passengerApi.activity(captured.target.id); assertCurrent(); assertScope();
-          if (current.cruiseId !== cruiseId || current.endTime !== captured.target.endTime) throw new Error('Lịch hoạt động đã thay đổi. Hãy tải lại và xác nhận lịch mới.');
+          if (current.cruiseId !== cruiseId || !sameProgramSchedule(captured.target, current)) throw new Error('Lịch hoạt động đã thay đổi. Hãy tải lại và xác nhận lịch mới.');
           const latest = await passengerApi.activityAvailability(captured.target.id);
           if (latest.activityId !== captured.target.id) throw new Error('Không kiểm tra được chỗ trống.');
           available = latest.availableSeats; status = latest.status;
         } else {
           const current = await passengerApi.excursions(cruiseId); assertCurrent(); assertScope();
-          if (!current.some(e => e.shoreExcursionId === captured.target.id && e.cruiseStopId === captured.target.cruiseStopId && e.plannedReturnTime === captured.target.endTime)) throw new Error('Tour hoặc lịch cảng đã thay đổi. Hãy tải lại trước khi đăng ký.');
+          if (!current.some(e => e.shoreExcursionId === captured.target.id && e.cruiseStopId === captured.target.cruiseStopId && sameProgramSchedule(captured.target, { startTime: e.startTime, endTime: e.plannedReturnTime }))) throw new Error('Tour hoặc lịch cảng đã thay đổi. Hãy tải lại trước khi đăng ký.');
           const latest = await passengerApi.excursionAvailability(captured.target.id, amount);
           if (latest.shoreExcursionId !== captured.target.id) throw new Error('Không kiểm tra được chỗ trống của tour.');
-          if (latest.cruiseStopId !== captured.target.cruiseStopId || latest.plannedReturnTime !== captured.target.endTime) throw new Error('Tour đã thay đổi điểm dừng hoặc lịch. Vui lòng tải lại.');
+          if (latest.cruiseStopId !== captured.target.cruiseStopId || !sameProgramSchedule(captured.target, { startTime: latest.startTime, endTime: latest.plannedReturnTime })) throw new Error('Tour đã thay đổi điểm dừng hoặc lịch. Vui lòng tải lại.');
           available = latest.availableCapacity ?? null; status = latest.status;
         }
         if (!canRegister(status, captured.target.endTime, available, amount)) throw new Error('Hoạt động hoặc tour không còn mở hoặc không đủ chỗ cho số lượng này.');
@@ -145,11 +155,27 @@ function ActivitiesWorkspace() {
       if (latest.id !== captured.registration.id || latest.bookingPassengerId !== person || latest.activityId !== captured.registration.activityId || latest.excursionId !== captured.registration.excursionId) throw new Error('Đăng ký không khớp hồ sơ.');
       if (captured.kind === 'cancel' && latest.status === 'CANCELLED' || captured.kind === 'confirm' && latest.status === 'CONFIRMED') return latest;
       if (!registrationActions(latest).includes(captured.kind)) throw new Error('Trạng thái đăng ký đã thay đổi. Hãy tải lại.');
+      let resource: Program | undefined;
+      if (latest.activityId && context.can('ACTIVITY_READ')) {
+        const current = await passengerApi.activity(latest.activityId); assertCurrent(); assertScope();
+        if (current.cruiseId !== cruiseId) throw new Error('Hoạt động không thuộc chuyến đã chọn.');
+        resource = current;
+      } else if (latest.excursionId && context.can('EXCURSION_READ') && context.can('ITINERARY_READ') && context.can('CRUISE_STOP_READ')) {
+        const rows = await passengerApi.excursions(cruiseId); assertCurrent(); assertScope();
+        const current = rows.find(item => item.shoreExcursionId === latest.excursionId);
+        if (!current) throw new Error('Tour không còn thuộc hải trình đã chọn.');
+        resource = { startTime: current.startTime, endTime: current.plannedReturnTime, status: current.status };
+      }
+      if (captured.schedule && resource && !sameProgramSchedule(captured.schedule, resource))
+        throw new Error('Lịch đã thay đổi. Cập nhật và mở lại xác nhận để kiểm tra lịch mới.');
+      const timingError = registrationTimingError(captured.kind, resource);
+      if (timingError) throw new Error(timingError);
       sent = true;
       const result = captured.kind === 'confirm' ? await passengerApi.confirmRegistration(captured.registration.id)
-        : captured.kind === 'edit' ? await passengerApi.updateRegistration(captured.registration.id, amount)
+        : captured.kind === 'edit' ? await passengerApi.updateRegistration(captured.registration.id, amount, latest.notes)
           : await passengerApi.cancelRegistration(captured.registration.id, reason);
-      if (result?.id !== captured.registration.id || result.bookingPassengerId !== person || result.status !== (captured.kind === 'confirm' ? 'CONFIRMED' : captured.kind === 'cancel' ? 'CANCELLED' : 'PENDING') || (captured.kind === 'edit' && result.quantity !== amount)) throw new ApiError('Chưa xác nhận được đăng ký đã cập nhật.', 502);
+      assertCurrent(); assertScope();
+      if (result?.id !== captured.registration.id || result.activityId !== latest.activityId || result.excursionId !== latest.excursionId || result.bookingPassengerId !== person || result.status !== (captured.kind === 'confirm' ? 'CONFIRMED' : captured.kind === 'cancel' ? 'CANCELLED' : 'PENDING') || (captured.kind === 'edit' && result.quantity !== amount)) throw new ApiError('Chưa xác nhận được đăng ký đã cập nhật.', 502);
       return result;
     });
       setSuccess(true); setOperation(null); setTab('registrations');
@@ -161,7 +187,10 @@ function ActivitiesWorkspace() {
     <BookingSelection selection={selection} />
     <ErrorNotice error={selection.booking.error ?? entitlements.error} />
     {(activities.fetchStatus === 'paused' || excursions.fetchStatus === 'paused' || registrations.fetchStatus === 'paused') && <Text style={ui.body}>Đang chờ kết nối để cập nhật danh mục và đăng ký.</Text>}
-    {!journalLoaded && <Loading text="Đang kiểm tra đăng ký đang chờ…" />}
+    {!journalLoaded && !journalError && <Loading text="Đang kiểm tra đăng ký đang chờ…" />}
+    <ErrorNotice error={journalError} retry={() => { setJournalError(null); setJournalAttempt(value => value + 1); }} />
+    {!selection.ready && selection.voyage && <Text style={ui.body}>Chỉ đăng ký hoặc sửa khi hồ sơ chuyến đang hoạt động đã được xác minh. Chuyến đã kết thúc hoặc bị hủy chỉ có thể xem lại.</Text>}
+    {(registrations.isFetching || !!registrations.error) && <Text style={ui.caption}>Cần cập nhật đăng ký hiện tại trước khi gửi thay đổi.</Text>}
     {(outcomeUnknown || !!pendingOperation) && <View style={ui.card}><Text style={ui.body}>Đăng ký đang chờ được kiểm tra. Đối soát kết quả gốc trước khi tiếp tục. Nếu chưa tìm thấy, hồ sơ được giữ để quầy hỗ trợ kiểm tra.</Text><PassengerButton label="Đối soát đăng ký" loading={reconciling} onPress={() => { void reconcile(); }} /></View>}
     {!operation && <ErrorNotice error={onboardError(validation)} />}
     {success && <Text accessibilityLiveRegion="polite" style={ui.body}>Đã cập nhật đăng ký của bạn.</Text>}
@@ -171,7 +200,7 @@ function ActivitiesWorkspace() {
       {activities.isLoading && <CatalogueSkeleton />}
       {!!cruiseId && !activities.isPending && !activities.error && !activeActivities.length && <EmptyState title="Chưa có hoạt động" />}
       {activeActivities.map(item => {
-        const target: Target = { id: item.id, name: item.name, kind: 'activity', endTime: item.endTime, status: item.status, available: null };
+        const target: Target = { id: item.id, name: item.name, kind: 'activity', startTime: item.startTime, endTime: item.endTime, status: item.status, available: null };
         return <View key={item.id} style={ui.card}><StatusBadge status={item.status} /><Text style={ui.sectionTitle}>{item.name}</Text>
           <Text style={ui.body}>{dateTime(item.startTime, 'UTC')} – {dateTime(item.endTime, 'UTC')}</Text><Text style={ui.body}>{item.location ?? 'Địa điểm chưa cập nhật'}</Text>
           {!!item.description && <Text style={ui.body}>{item.description}</Text>}<Text style={ui.body}>Giá niêm yết: {money(item.price, item.currencyCode)}</Text><Text style={ui.caption}>Sức chứa: {item.capacity}. Chỗ còn lại được kiểm tra khi đăng ký.</Text>{item.meetingPoint && <Text style={ui.body}>Điểm tập trung: {item.meetingPoint}</Text>}{item.deckNumber != null && <Text style={ui.caption}>Tầng {item.deckNumber}{item.cabinNumber ? ` · Phòng ${item.cabinNumber}` : ''}</Text>}<PassengerButton label="Xem quyền lợi liên quan" variant="text" onPress={() => setDetail({ kind: 'ACTIVITY', id: item.id })} />
@@ -186,7 +215,7 @@ function ActivitiesWorkspace() {
         {!!cruiseId && excursions.isLoading && <CatalogueSkeleton />}
         {!!cruiseId && !excursions.isPending && !excursions.error && !excursions.data?.length && <EmptyState title="Chưa có tour" />}
         {excursions.data?.map(item => {
-          const target: Target = { id: item.shoreExcursionId, name: item.excursionName, kind: 'excursion', endTime: item.plannedReturnTime, status: item.status, available: item.availableCapacity ?? null, cruiseStopId: item.cruiseStopId };
+          const target: Target = { id: item.shoreExcursionId, name: item.excursionName, kind: 'excursion', startTime: item.startTime, endTime: item.plannedReturnTime, status: item.status, available: item.availableCapacity ?? null, cruiseStopId: item.cruiseStopId };
           return <View key={item.shoreExcursionId} style={ui.card}><StatusBadge status={item.status} /><Text style={ui.sectionTitle}>{item.excursionName}</Text>
             <Text style={ui.body}>{dateTime(item.startTime, item.portTimeZoneId ?? 'UTC')} – {dateTime(item.plannedReturnTime, item.portTimeZoneId ?? 'UTC')}</Text><Text style={ui.body}>{item.meetingPoint ?? 'Điểm tập trung chưa cập nhật'}</Text>{item.portName && <Text style={ui.body}>Cảng {item.portName}</Text>}
             <PassengerButton label="Xem quyền lợi liên quan" variant="text" onPress={() => setDetail({ kind: 'EXCURSION', id: item.shoreExcursionId })} /><Text style={ui.body}>Giá niêm yết: {money(item.price, item.currencyCode)}</Text>{item.availableCapacity != null && <Text style={ui.caption}>Còn {item.availableCapacity} chỗ</Text>}
@@ -202,9 +231,11 @@ function ActivitiesWorkspace() {
       {mine.map(row => <View key={row.id} style={ui.card}>
         <Text style={ui.sectionTitle}>{row.activityId ? activities.data?.find(a => a.id === row.activityId)?.name ?? 'Hoạt động trên tàu' : excursions.data?.find(e => e.shoreExcursionId === row.excursionId)?.excursionName ?? 'Tour trên bờ'}</Text>
         <Text style={ui.body}>{statusText(row.status)} · {row.quantity} chỗ</Text><Text style={ui.caption}>{dateTime(row.registeredAt)}</Text>
-        {registrationActions(row).includes('confirm') && <PassengerButton label="Xác nhận tham gia" onPress={() => open({ kind: 'confirm', registration: row })} />}
-        {registrationActions(row).includes('edit') && <PassengerButton label="Sửa số lượng" variant="secondary" onPress={() => open({ kind: 'edit', registration: row })} />}
-        {registrationActions(row).includes('cancel') && <PassengerButton label="Hủy đăng ký" variant="text" onPress={() => open({ kind: 'cancel', registration: row })} />}
+        {registrationActions(row).includes('cancel') && registrationTimingError('cancel', program(row), now) && <Text style={ui.caption}>{registrationTimingError('cancel', program(row), now)}</Text>}
+        {registrationActions(row).includes('confirm') && registrationTimingError('confirm', program(row), now) && <Text style={ui.caption}>{registrationTimingError('confirm', program(row), now)}</Text>}
+        {registrationActions(row).includes('confirm') && <PassengerButton label="Xác nhận tham gia" disabled={!hasBooking || uncertain || registrations.isFetching || !!registrations.error || !!registrationTimingError('confirm', program(row), now)} onPress={() => open({ kind: 'confirm', registration: row })} />}
+        {registrationActions(row).includes('edit') && <PassengerButton label="Sửa số lượng" variant="secondary" disabled={!hasBooking || uncertain || registrations.isFetching || !!registrations.error} onPress={() => open({ kind: 'edit', registration: row })} />}
+        {registrationActions(row).includes('cancel') && <PassengerButton label="Hủy đăng ký" variant="text" disabled={!hasBooking || uncertain || registrations.isFetching || !!registrations.error || !!registrationTimingError('cancel', program(row), now)} onPress={() => open({ kind: 'cancel', registration: row })} />}
       </View>)}
       <PassengerButton label="Cập nhật đăng ký" variant="text" loading={registrations.isFetching} onPress={() => { void registrations.refetch(); }} />
     </>)}
