@@ -49,6 +49,7 @@ export function ShipAreaPosConfig({
   const [createdSecret, setCreatedSecret] = useState<{ code: string; name: string; secret: string } | null>(null)
   const [copiedSecret, setCopiedSecret] = useState(false)
   const [secretVisible, setSecretVisible] = useState(false)
+  const [copyError, setCopyError] = useState('')
   const lock = useRef(false)
 
   const activeAreaId = areasOnDeck.some(a => a.id === selectedAreaId) ? selectedAreaId : ''
@@ -140,6 +141,8 @@ export function ShipAreaPosConfig({
     setPosError('')
     setCreatedSecret(null)
     setSecretVisible(false)
+    setCopiedSecret(false)
+    setCopyError('')
     try {
       const result = await apiRequest<PosCredential>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, {
         method: 'POST',
@@ -205,7 +208,7 @@ export function ShipAreaPosConfig({
                   ))}
                 </select>
               </Field>
-              <Field htmlFor="area-pos-select-service" label="Dịch vụ áp dụng">
+              <Field htmlFor="area-pos-select-service" label="Dịch vụ áp dụng" hint={!activeAreaId ? 'Chọn khu vực trên boong trước để gắn dịch vụ.' : servicesQuery.loading ? 'Đang tải danh mục dịch vụ.' : undefined}>
                 <select
                   id="area-pos-select-service"
                   value={serviceId}
@@ -375,13 +378,23 @@ export function ShipAreaPosConfig({
                 tone="secondary"
                 size="compact"
                 autoWidth
-                onClick={() => {
-                  void navigator.clipboard?.writeText(createdSecret.secret).then(() => setCopiedSecret(true))
+                onClick={async () => {
+                  setCopiedSecret(false)
+                  setCopyError('')
+                  try {
+                    if (!navigator.clipboard) throw new Error('Clipboard unavailable')
+                    await navigator.clipboard.writeText(createdSecret.secret)
+                    setCopiedSecret(true)
+                  } catch {
+                    setCopyError('Chưa sao chép được mã. Chọn Hiện mã để sao chép thủ công.')
+                  }
                 }}
               >
                 {copiedSecret ? 'Đã sao chép' : 'Sao chép mã bảo mật'}
               </Button>
             </div>
+            {copiedSecret && <p role="status">Đã sao chép mã kích hoạt.</p>}
+            {copyError && <p role="alert">{copyError}</p>}
           </Notice>
         )}
       </section>

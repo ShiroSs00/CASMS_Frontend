@@ -20,6 +20,7 @@ const fields: { key: keyof ExcursionFormValues; label: string; type?: string; ma
   { key: 'plannedReturnTime', label: 'Thời gian trở về dự kiến', type: 'datetime-local', required: true },
   { key: 'maximumCapacity', label: 'Sức chứa tối đa', type: 'number', required: true },
   { key: 'minimumParticipants', label: 'Số khách tối thiểu để tổ chức', type: 'number' },
+  { key: 'requiredStaffCount', label: 'Số nhân viên phục vụ cần', type: 'number', required: true },
   { key: 'price', label: 'Giá bán (VND)', type: 'text', required:true },
 ]
 export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial?: ShoreExcursion; busy: boolean;pending?:boolean; onSave: (request: ExcursionRequest,allowLeave:()=>void) => Promise<void> }) {

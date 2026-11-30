@@ -3,6 +3,7 @@ import { useReadQuery } from '@/shared/api'
 import type { CapturedCruisePackageBenefit, cruisePackageApi } from '@/domain/cruise-package'
 import { Badge, Button, ButtonLink, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { cabinTypeName } from '../model/booking-presentation'
+import { comparableLowest, priceUnits, publicPrice } from '../model/public-pricing'
 import { cabinPhotoForType } from '../model/cruise-port-photos'
 import { cruiseDetailSections } from '../model/live-booking-navigation'
 import { publicContentFailure } from '../model/public-content-feedback'
@@ -46,14 +47,6 @@ function offerBookingUrl(baseUrl: string | undefined, offerId: string) {
   if (!baseUrl) return undefined
   const separator = baseUrl.includes('?') ? '&' : '?'
   return `${baseUrl}${separator}offerId=${encodeURIComponent(offerId)}`
-}
-
-const money = (amount: number, currency: string) =>
-  `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: currency === 'VND' ? 0 : 2 }).format(amount)} ${currency}`
-
-function amountUnits(amount: string) {
-  const [whole, fraction = ''] = amount.split('.')
-  return BigInt(whole + fraction.padEnd(4, '0'))
 }
 
 function OfferCard({
@@ -101,7 +94,7 @@ function OfferCard({
       <div className={styles.offerPriceGroup}>
         <span className={styles.offerPriceLabel}>Giá từ</span>
         <p className={styles.offerPrice}>
-          <strong>{money(Number(selection.amount), offer.currencyCode)}</strong><span> / người</span>
+          <strong>{publicPrice(selection.amount, offer.currencyCode)}</strong><span> / người</span>
         </p>
       </div>
       <div className={styles.offerActions}>
@@ -149,10 +142,7 @@ export function PublicCruisePackages({
     ? [...groups.entries()]
     : [...groups.entries()].filter(([type]) => type === effectiveTab)
 
-  const lowestUnits = (query.data?.offers ?? []).reduce<bigint | undefined>((min, offer) => {
-    const units = amountUnits(offer.selection.amount)
-    return min === undefined || units < min ? units : min
-  }, undefined)
+  const lowestUnits = comparableLowest(query.data?.offers ?? [])
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number
@@ -218,7 +208,7 @@ export function PublicCruisePackages({
           <OfferCard
             key={offer.selection.offerId}
             offer={offer}
-            isLowest={Boolean(query.data && query.data.offers.length > 1 && lowestUnits !== undefined && amountUnits(offer.selection.amount) === lowestUnits)}
+            isLowest={Boolean(query.data && query.data.offers.length > 1 && lowestUnits !== undefined && priceUnits(offer.selection.amount) === lowestUnits)}
             bookingUrl={bookingUrl}
             onInspectBenefits={scrollToBenefits}
           />

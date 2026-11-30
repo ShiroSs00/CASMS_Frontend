@@ -1,4 +1,4 @@
-import { apiRequest } from '@/shared/api'
+import { ApiError, apiRequest } from '@/shared/api'
 import { journeyTime, validTimeZone, zonedInput } from '@/shared/lib/journey-time'
 import { type ExcursionFormValues, type ShoreExcursion } from '../model/shore-excursion'
 
@@ -40,8 +40,14 @@ export const excursionContextApi = {
             label: `${itinerary.itineraryName} · Lần ghé ${item.stopOrder ?? 'chưa có thứ tự'} · ${port?.portName ?? 'Chưa tải được tên cảng'}` }
         })
     }))
-    const failed=settled.find(result=>result.status==='rejected')
-    if(failed?.status==='rejected') throw failed.reason
+    const failed = settled.find(result => {
+      if (result.status !== 'rejected') return false
+      if (!cruiseId && result.reason instanceof ApiError && (result.reason.status === 403 || result.reason.status === 404)) {
+        return false
+      }
+      return true
+    })
+    if (failed?.status === 'rejected') throw failed.reason
     return settled
       .flatMap(result => result.status === 'fulfilled' ? result.value : [])
       .sort((a, b) => Date.parse(b.plannedArrival) - Date.parse(a.plannedArrival))

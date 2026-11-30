@@ -1,6 +1,7 @@
 import type { IconName } from '../Icon'
 import { hasPermissions, hasWorkScope, actionInWorkScope, ROLE_WORK_MODULES, type PermissionRequirement } from '@/shared/auth'
 import { businessCopy } from '@/shared/i18n/business-copy'
+import { roleLabels } from '@/shared/i18n/role-labels'
 /** Access = union of role work scopes AND current /auth/me permissions. */
 export type AdminNavigationItem = { icon: IconName; label: string; to?: string; permissions?: readonly string[]; permissionMode?: 'ANY' | 'ALL'; roles?: readonly string[] }
 export type WorkspaceId = 'schedule' | 'operations' | 'services'
@@ -98,13 +99,7 @@ export function staffRoleHome(roles: readonly string[], access?: AdminAccess) {
 }
 export function staffRoleLabel(roles: readonly string[]) {
   const role = primaryStaffRole(roles)
-  const labels: Record<string, string> = {
-    ADMIN: 'Quản trị hệ thống', CRUISE_MANAGER: 'Quản lý lịch trình', SHIP_MANAGER: 'Quản lý tàu', HR_MANAGER: 'Quản lý nhân sự',
-    OPERATIONS_MANAGER: 'Quản lý vận hành', ACTIVITY_SERVICE_MANAGER: 'Quản lý hoạt động và dịch vụ',
-    BOOKING_AGENT: 'Nhân viên đặt chỗ', CUSTOMER_SERVICE: 'Chăm sóc khách hàng',
-    CHECKIN_STAFF: 'Làm thủ tục', ONBOARD_STAFF: 'Nhân viên trên tàu', FINANCE_OFFICER: 'Nhân viên tài chính',
-  }
-  return role ? labels[role] : 'Khu vực nhân sự'
+  return role ? roleLabels[role] : 'Khu vực nhân sự'
 }
 const mutationPermissions: Record<string, readonly [readonly string[], readonly string[]]> = {
   trips: [['TRIP_READ', 'TRIP_CREATE'], ['TRIP_READ', 'TRIP_UPDATE']],

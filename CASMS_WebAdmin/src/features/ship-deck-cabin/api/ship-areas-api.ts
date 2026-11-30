@@ -16,8 +16,8 @@ export async function readShipAreas(shipId:string,signal?:AbortSignal,canReadDra
 }
 
 export type ServiceArea = {id:string;name:string|null;kind:string|null;deckId:string;deckName:string;deckNumber:number}
-export async function readShipServiceAreas(shipId:string,signal?:AbortSignal):Promise<ServiceArea[]> {
- const value=await apiRequest<unknown>(`/ships/${encodeURIComponent(shipId)}/areas`,{signal})
+export async function readShipServiceAreas(shipId:string,signal?:AbortSignal,shipModelId?:string):Promise<ServiceArea[]> {
+ const value=await apiRequest<unknown>(`/ships/${encodeURIComponent(shipId)}/areas`,{signal,query:shipModelId?{shipModelId}:undefined})
  if(!Array.isArray(value))throw new Error('Danh sách khu vực dịch vụ không hợp lệ.')
  const ids=new Set<string>()
  return value.map(row=>{

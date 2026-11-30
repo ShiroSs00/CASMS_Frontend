@@ -6,7 +6,7 @@ import type { AvailableCabin, BookingPersonDraft } from '../api/real-booking-api
 import { useLiveBooking } from '../model/live-booking-context'
 import { groupPassengers, personGroup } from '../model/booking-party'
 import { eligibleCabins } from '../model/booking-cabin-selection'
-import { cabinTypeName } from '../model/booking-presentation'
+import { bookingMoney, cabinTypeName } from '../model/booking-presentation'
 import { BookingCabinChoices } from './BookingCabinChoices'
 import type { BookingModelRenderer } from './BookingShipModel'
 import type { BookingPackageOption } from './LiveBookingFields'
@@ -95,7 +95,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
                     <span className={styles.offerPickMeta}>{cabinLabel}</span>
                     <strong>{o.selection.templateName}</strong>
                     <span className={styles.offerPickPrice}>
-                      {`${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: o.currencyCode === 'VND' ? 0 : 2 }).format(Number(o.selection.amount))} ${o.currencyCode}`} / người
+                      {bookingMoney(Number(o.selection.amount), o.currencyCode)} / khách
                     </span>
                   </button>
                 })}
@@ -104,37 +104,11 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
               {errors[`person-${index}-farePackageOfferId`] && <p className={styles.inlineError} role="alert">{errors[`person-${index}-farePackageOfferId`]}</p>}
             </div>
             {fare && <details className={styles.benefitDrawer}><summary>Quyền lợi bao gồm trong gói ({fare.benefits.length})</summary><ul>{fare.benefits.map(b => <li key={b.sourceBenefitId}>{b.resourceName} · {b.inclusion === 'INCLUDED' ? 'Đã bao gồm' : b.inclusion === 'LIMITED_INCLUDED' ? `Đã bao gồm, giới hạn ${b.quantityLimit} ${formatUnit(b.serviceUnitCode)}` : b.inclusion === 'OPTIONAL' ? 'Tùy chọn' : 'Không bao gồm'}{b.requiresReservation && ' · Cần đăng ký riêng'}</li>)}</ul></details>}
-            <div>
-              <p className={styles.choiceGroupLabel}>Cách nhận cabin *</p>
-              {group.members.length > 1 && <p className={styles.muted}>Áp dụng đồng nhất cho tất cả hành khách cùng ở {group.label.toLowerCase()}.</p>}
-              <div id={`person-${index}-cabinSelectionMode`} tabIndex={-1} className={styles.choiceCardGrid} role="group" aria-label={`Cách nhận cabin cho hành khách ${index + 1}`} aria-invalid={Boolean(errors[`person-${index}-cabinSelectionMode`])}>
-                {([
-                  ['PHYSICAL_CABIN', 'Chọn cabin cụ thể', 'Tự chọn số phòng trên danh sách cabin trống hoặc sơ đồ tàu 3D.'],
-                  ['CATEGORY_HOLD', 'Giữ chỗ theo hạng, chọn phòng sau', 'Hệ thống giữ suất theo hạng cabin đã chọn; số phòng cụ thể sẽ được phân bổ sau.'],
-                ] as const).map(([modeValue, modeTitle, modeDesc]) => {
-                  const active = p.cabinSelectionMode === modeValue
-                  return <button
-                    key={modeValue}
-                    type="button"
-                    className={`${styles.choiceCard} ${active ? styles.choiceCardActive : ''}`}
-                    aria-pressed={active}
-                    onClick={() => updateGroupMode(group.key, modeValue as CabinSelectionMode)}
-                  >
-                    <div className={styles.choiceCardHead}>
-                      <span className={styles.choiceCardTitle}>{modeTitle}</span>
-                      <span className={styles.choiceCardCheck} aria-hidden="true">✓</span>
-                    </div>
-                    <span className={styles.choiceCardDesc}>{modeDesc}</span>
-                  </button>
-                })}
-              </div>
-              {errors[`person-${index}-cabinSelectionMode`] && <p className={styles.inlineError} role="alert">{errors[`person-${index}-cabinSelectionMode`]}</p>}
-            </div>
-            {fare && p.cabinSelectionMode && group.members.length > 1 && <Button tone="text" onClick={() => { setApplyFrom(index); setTargets([]) }}>Áp dụng gói &amp; cách chọn phòng này cho khách khác trong phòng</Button>}
+            {fare && group.members.length > 1 && <Button tone="text" onClick={() => { setApplyFrom(index); setTargets([]) }}>Áp dụng cùng gói này cho khách khác trong phòng</Button>}
           </> : <>
             <Field htmlFor={`person-${index}-tourPackageId`} label="Gói dịch vụ (tùy chọn)" error={errors[`person-${index}-tourPackageId`]}>
               <select id={`person-${index}-tourPackageId`} value={p.tourPackageId} disabled={!packages && !p.tourPackageId} onChange={e => update(index, { tourPackageId: e.target.value })}>
-                <option value="">Không chọn gói</option>{packages?.map(pack => <option key={pack.id} value={pack.id} disabled={pack.currency !== draft.currency}>{pack.name} · {pack.price} {pack.currency}</option>)}
+                <option value="">Không chọn gói</option>{packages?.map(pack => <option key={pack.id} value={pack.id} disabled={pack.currency !== draft.currency}>{pack.name} · {bookingMoney(pack.price, pack.currency)}</option>)}
               </select>
             </Field>
             {p.tourPackageId && <CustomerPackageDetails id={p.tourPackageId} passenger={index + 1} />}
@@ -142,6 +116,37 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
           {errors[`person-${index}-cabinGroupKey`] && <p id={`person-${index}-cabinGroupKey`} tabIndex={-1} role="alert">{errors[`person-${index}-cabinGroupKey`]}</p>}
         </section>
       })}
+      {catalog.fareManaged && (() => {
+        const groupLeadIndex = group.members[0]
+        const groupMode = draft.passengers[groupLeadIndex]?.cabinSelectionMode
+        const modeError = group.members.map(i => errors[`person-${i}-cabinSelectionMode`]).find(Boolean)
+        return <div>
+          <p className={styles.choiceGroupLabel}>Phương án phân bổ phòng cho {group.label} *</p>
+          {group.members.length > 1 && <p className={styles.muted}>Áp dụng chung cho tất cả {group.members.length} hành khách ở {group.label.toLowerCase()}.</p>}
+          <div id={`person-${groupLeadIndex}-cabinSelectionMode`} tabIndex={-1} className={styles.choiceCardGrid} role="group" aria-label={`Phương án phân bổ phòng cho ${group.label}`} aria-invalid={Boolean(modeError)}>
+            {([
+              ['PHYSICAL_CABIN', 'Tự chọn phòng', 'Tự chọn số phòng cụ thể từ danh sách phòng trống hoặc sơ đồ tàu 3D.'],
+              ['CATEGORY_HOLD', 'Để OceVie bố trí phòng', 'OceVie sẽ bố trí phòng phù hợp theo hạng đã chọn sau khi đặt chỗ được xác nhận.'],
+            ] as const).map(([modeValue, modeTitle, modeDesc]) => {
+              const active = groupMode === modeValue
+              return <button
+                key={modeValue}
+                type="button"
+                className={`${styles.choiceCard} ${active ? styles.choiceCardActive : ''}`}
+                aria-pressed={active}
+                onClick={() => updateGroupMode(group.key, modeValue as CabinSelectionMode)}
+              >
+                <div className={styles.choiceCardHead}>
+                  <span className={styles.choiceCardTitle}>{modeTitle}</span>
+                  <span className={styles.choiceCardCheck} aria-hidden="true">✓</span>
+                </div>
+                <span className={styles.choiceCardDesc}>{modeDesc}</span>
+              </button>
+            })}
+          </div>
+          {modeError && <p className={styles.inlineError} role="alert">{modeError}</p>}
+        </div>
+      })()}
       {(() => {
         const physicalMemberIndex = group.members.find(i => !catalog.fareManaged || draft.passengers[i]?.cabinSelectionMode === 'PHYSICAL_CABIN')
         if (physicalMemberIndex !== undefined) {
@@ -152,8 +157,8 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
         }
         if (catalog.fareManaged && draft.passengers[group.members[0]]?.cabinSelectionMode === 'CATEGORY_HOLD') {
           return (
-            <Notice title={`${group.label}: Đang giữ chỗ theo hạng cabin`} tone="info">
-              Tất cả hành khách trong {group.label.toLowerCase()} đang dùng chế độ giữ chỗ theo hạng. Nếu muốn tự chọn số phòng cụ thể, hãy chuyển sang <strong>Chọn cabin cụ thể</strong> phía trên.
+            <Notice title={`${group.label}: Đã chọn để OceVie bố trí phòng`} tone="info">
+              Đây mới là lựa chọn dự kiến cho {group.label.toLowerCase()}, chưa phải giữ phòng thành công. Phòng chỉ được giữ sau khi bạn xem báo giá chính thức và xác nhận đặt chỗ. Nếu muốn tự chọn số phòng ngay, hãy chọn <strong>Tự chọn phòng</strong> phía trên.
             </Notice>
           )
         }
@@ -165,11 +170,11 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
       <p>Lựa chọn được cập nhật đồng thời trong danh sách cabin.</p>
       {renderModel({ shipId, cruiseId: draft.cruiseId, cabins: choices(modelPerson).map(c => ({ cabinId: c.cabinId, remainingCapacity: c.remainingCapacity })), selectedCabinId: draft.passengers[modelPerson]?.cabinId || undefined, onSelectCabin: id => select(modelPerson, id) })}
     </Modal>}
-    {applyFrom !== null && <Modal title="Áp dụng gói và cách chọn cabin" onClose={() => setApplyFrom(null)} footer={<><Button tone="secondary" data-overlay-dismiss onClick={() => setApplyFrom(null)}>Hủy</Button><Button disabled={!targets.length} onClick={() => {
+    {applyFrom !== null && <Modal title="Áp dụng cùng gói du thuyền" onClose={() => setApplyFrom(null)} footer={<><Button tone="secondary" data-overlay-dismiss onClick={() => setApplyFrom(null)}>Hủy</Button><Button disabled={!targets.length} onClick={() => {
       const source = draft.passengers[applyFrom]
-      setDraft(d => ({ ...d, passengers: d.passengers.map((p, i) => targets.includes(i) ? { ...p, farePackageOfferId: source.farePackageOfferId, farePackagePriceRevisionId: source.farePackagePriceRevisionId, cabinSelectionMode: source.cabinSelectionMode, cabinId: '', tourPackageId: '' } : p) }))
+      setDraft(d => ({ ...d, passengers: d.passengers.map((p, i) => targets.includes(i) ? { ...p, farePackageOfferId: source.farePackageOfferId, farePackagePriceRevisionId: source.farePackagePriceRevisionId, cabinId: '', tourPackageId: '' } : p) }))
       setErrors({}); setApplyFrom(null)
-    }}>Áp dụng cho {targets.length} người</Button></>}>
+    }}>Áp dụng cho {targets.length} khách</Button></>}>
       <div className={styles.section}>{groups.find(g => g.members.includes(applyFrom))?.members.filter(i => i !== applyFrom).map(i => <label className={styles.row} key={personIds[i]}><span>{draft.passengers[i].fullName || `Hành khách ${i + 1}`}</span><input type="checkbox" checked={targets.includes(i)} onChange={e => setTargets(ids => e.target.checked ? [...ids, i] : ids.filter(id => id !== i))} /></label>)}</div>
     </Modal>}
   </div>

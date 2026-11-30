@@ -13,6 +13,26 @@ import styles from './Staffing.module.css'
 import { placementGuidance, placementKey, requiresReviewReload, resetImpactCopy, servicePlacementChoices, shipReviewReady } from './ship-review'
 import { resolveStaffingNeedsView } from './staffing-filter'
 
+function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}: {
+  request:StaffingRequest;serviceId:string;external:{userId:string;username:string}[];used:Set<string>;disabled:boolean;onAssign:(id:string)=>void
+}) {
+  const crew=useReadQuery(`service-staff-choice:${request.id}:${serviceId}:${request.revision}`,
+    useCallback(signal=>staffingApi.candidates(request.cruiseId,'SERVICE',serviceId,signal),[request.cruiseId,serviceId]),
+    `service-staff-choice:${request.id}:${serviceId}:${request.status}`)
+  const known=new Set(crew.data?.map(user=>user.userId))
+  const choices=[...(crew.data??[]).filter(user=>user.status==='AVAILABLE'),...external.filter(user=>!known.has(user.userId))]
+    .filter(user=>!used.has(user.userId))
+  return <Field htmlFor={`hire-svc-${serviceId}`} label="Phân công nhân viên"
+    hint={crew.loading?'Đang kiểm tra nhân viên trong chuyến…':crew.error?'Chưa xác minh được nhân viên phù hợp.':choices.length?`${choices.length} nhân viên khả dụng`:'Chưa có thêm nhân viên phù hợp'}>
+    <select id={`hire-svc-${serviceId}`} value="" disabled={disabled||crew.loading||crew.refreshing||Boolean(crew.error)}
+      onChange={event=>{if(event.target.value)onAssign(event.target.value)}}>
+      <option value="" disabled>{choices.length?'Chọn nhân viên đủ điều kiện':'Chưa có người phù hợp'}</option>
+      {choices.map(user=><option key={user.userId} value={user.userId}>{user.username}</option>)}
+    </select>
+    {crew.error&&<Button tone="text" size="compact" onClick={crew.retry}>Thử lại danh sách nhân viên</Button>}
+  </Field>
+}
+
 const actions = {
   PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ bổ sung chương trình' },
   SHIP_REVIEWED: { approve: 'SEND_TO_HR', label: 'Gửi Quản lý nhân sự phân công', back: 'CRM_RETURN_SHIP', backLabel: 'Trả Quản lý tàu' },
@@ -50,8 +70,8 @@ const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; tit
   HR_SUBMITTED: {
     actor: 'Quản lý tàu',
     next: 'Quản lý lịch trình',
-    title: 'Kiểm tra phương án nhân sự sau khi HR phân công',
-    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu khai thác; xác nhận hoặc trả HR bổ sung trước khi CRM rà soát.',
+    title: 'Kiểm tra phương án nhân sự sau phân công',
+    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu khai thác; xác nhận hoặc trả Quản lý nhân sự bổ sung trước khi Quản lý lịch trình rà soát.',
   },
   SHIP_CONFIRMED: {
     actor: 'Quản lý lịch trình',
@@ -658,24 +678,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   </div>
                   {canAssignNeeds && assigned.length < item.requiredCount && (
                     <div className={styles.rowControl}>
-                      <Field
-                        htmlFor={`hire-svc-${item.serviceId}`}
-                        label="Phân công nhân viên"
-                        hint={candidates.length ? `${candidates.length} nhân viên khả dụng` : 'Chưa có thêm nhân viên phù hợp'}
-                      >
-                        <select
-                          id={`hire-svc-${item.serviceId}`}
-                          value=""
-                          disabled={disabled || options.loading}
-                          onChange={event => {
-                            const userId = event.target.value
-                            if (userId) void mutate(() => staffingApi.assignServiceNeed(current, item.serviceId, userId, true))
-                          }}
-                        >
-                          <option value="" disabled>{candidates.length ? 'Chọn nhân viên đủ điều kiện' : 'Chưa có người phù hợp'}</option>
-                          {candidates.map(user => <option key={user.userId} value={user.userId}>{user.username}</option>)}
-                        </select>
-                      </Field>
+                      <ServiceStaffChoice request={current} serviceId={item.serviceId} external={candidates}
+                        used={usedStaffAcrossPlan} disabled={disabled||options.loading}
+                        onAssign={userId=>void mutate(()=>staffingApi.assignServiceNeed(current,item.serviceId,userId,true))}/>
                       {candidates.length === 0 && access.canDo('USER_CREATE') && (
                         <ButtonLink to="/admin/system" tone="secondary" size="compact" autoWidth>
                           Bổ sung nhân viên mới →

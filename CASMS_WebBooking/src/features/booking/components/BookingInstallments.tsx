@@ -7,10 +7,12 @@ import styles from './LiveBooking.module.css'
 
 export function BookingInstallments({ booking }: { booking: BookingDetail }) {
   const installments = [...booking.installments].sort((a, b) => a.sequenceNo - b.sequenceNo)
-  const total = booking.agreedFareAmount || 0
-  const paid = Math.max(0, booking.totalPaidAmount ?? 0)
-  const remaining = Math.max(0, booking.outstandingBalance ?? Math.max(0, total - paid))
-  const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0
+  const total = booking.agreedFareAmount
+  const paidKnown = booking.totalPaidAmount != null
+  const remainingKnown = booking.outstandingBalance != null
+  const paid = paidKnown ? Math.max(0, booking.totalPaidAmount as number) : null
+  const remaining = remainingKnown ? Math.max(0, booking.outstandingBalance as number) : null
+  const pct = total > 0 && paid != null ? Math.min(100, Math.round((paid / total) * 100)) : null
   const isBookingCancelled = booking.bookingStatus === 'Cancelled'
   const firstUnpaidSeq = installments.find(i => i.status !== 'Cancelled' && !i.paid)?.sequenceNo ?? null
 
@@ -20,21 +22,31 @@ export function BookingInstallments({ booking }: { booking: BookingDetail }) {
         <div className={styles.paymentProgressHead}>
           <div>
             <span className={styles.helper}>Tiến độ thanh toán</span>
-            <strong>{bookingMoney(paid, booking.currency)} / {bookingMoney(total, booking.currency)}</strong>
+            <strong>{financialMoney(paid, booking.currency)} / {financialMoney(total, booking.currency)}</strong>
           </div>
           <Badge
-            label={isBookingCancelled ? 'Đặt chỗ đã hủy' : remaining === 0 ? 'Đã thanh toán đủ' : `Còn lại ${bookingMoney(remaining, booking.currency)}`}
+            label={
+              isBookingCancelled
+                ? 'Đặt chỗ đã hủy'
+                : remaining == null
+                  ? 'Chưa cập nhật số dư'
+                  : remaining === 0
+                    ? 'Đã thanh toán đủ'
+                    : `Còn lại ${financialMoney(remaining, booking.currency)}`
+            }
             tone={isBookingCancelled ? 'neutral' : remaining === 0 ? 'success' : 'info'}
           />
         </div>
         <div className={styles.paymentProgressTrack} aria-hidden="true">
-          <div className={styles.paymentProgressFill} style={{ width: `${pct}%` }} />
+          <div className={styles.paymentProgressFill} style={{ width: `${pct ?? 0}%` }} />
         </div>
         <p className={styles.helper}>
           {isBookingCancelled
             ? 'Đặt chỗ này đã hủy. Các đợt thanh toán chưa thu không còn hiệu lực.'
-            : <>Đã hoàn thành <strong>{pct}%</strong> tổng giá trị đặt chỗ
-                {booking.holdExpiresAt && remaining > 0 ? ` · Hạn giữ chỗ: ${bookingWhen(booking.holdExpiresAt)}` : ''}</>}
+            : pct == null
+              ? 'Trạng thái thanh toán đang được cập nhật từ máy chủ.'
+              : <>Đã hoàn thành <strong>{pct}%</strong> tổng giá trị đặt chỗ
+                  {booking.holdExpiresAt && (remaining == null || remaining > 0) ? ` · Hạn giữ chỗ: ${bookingWhen(booking.holdExpiresAt)}` : ''}</>}
         </p>
       </div>
 

@@ -7,8 +7,60 @@ export type Area = {id:string;nodeName:string;name:string;kind:string;deckId:str
 export type Manifest = { modelId: string; name: string; revision: string; units: string; length?: number; beam?: number; accuracy?: string; referenceSource?: string; referenceVersion?: string; gltfAxes?: { up?: string; bow?: string; port?: string }; assets: { full?: string; exterior?: string }; decks: Deck[]; serviceDecks?: Deck[]; cabins: Cabin[];areas?:Area[] }
 export type Job = { jobId: string; status: string; startedAt: string; finishedAt?: string; decksImported: number; cabinsImported: number; objectsFailed: number; requestedBy?: string }
 export type Issue = { issueId: string; objectIdentifier?: string; objectType: string; errorCode: string; message: string }
-export const modelStatus: Record<string, string> = { DRAFT: 'Bản nháp', PROCESSING: 'Đang xử lý', READY: 'Đã công bố', ACTIVE: 'Đang sử dụng', FAILED: 'Lỗi xử lý', ARCHIVED: 'Lưu trữ' }
+export const modelStatus: Record<string, string> = { DRAFT: 'Bản nháp', PROCESSING: 'Đang xử lý', READY: 'Sẵn sàng', ACTIVE: 'Đang sử dụng', FAILED: 'Lỗi xử lý', ARCHIVED: 'Lưu trữ' }
 import { cabinTypeLabels } from '@/shared/i18n/business-copy'
+/** UX70-DEC-01: intentionally separate from the internal technical manifest. */
+export type PublicDeck = { id: string; number: number; name: string; asset: string }
+export type PublicCabin = Pick<Cabin, 'id'|'nodeName'|'deckId'|'deckNumber'|'cabinNumber'|'cabinType'|'capacity'>
+export type PublicArea = { id: string; nodeName: string; deckId: string; deckNumber: number; publicLabel: string }
+export type PublicManifest = { assets: { exterior: string }; decks: PublicDeck[]; cabins: PublicCabin[]; areas: PublicArea[] }
+export function decodePublicManifest(value: unknown): PublicManifest {
+  const fail = (): never => { throw new Error('Mô hình dành cho khách chưa khả dụng.') }
+  const record = (item: unknown, allowed: string[]): Record<string, unknown> => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).some(key => !allowed.includes(key))) return fail()
+    return item as Record<string, unknown>
+  }
+  const text = (item: unknown): string => typeof item === 'string' && item.trim() ? item : fail()
+  const number = (item: unknown): number => typeof item === 'number' && Number.isFinite(item) ? item : fail()
+  const asset = (item: unknown): string => {
+    const path = text(item)
+    return path.startsWith('public/') && path.endsWith('.glb') && path.split('/').every(part => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..') ? path : fail()
+  }
+  const rows = (item: unknown): unknown[] => Array.isArray(item) ? item : fail()
+  const raw = record(value, ['assets','decks','cabins','areas']), files = record(raw.assets, ['exterior'])
+  const deckIds = new Set<string>(), ids = new Set<string>(), nodes = new Set<string>()
+  const unique = (id: string, node: string) => { if (ids.has(id) || nodes.has(node)) fail(); ids.add(id); nodes.add(node) }
+  const decks = rows(raw.decks).map(item => {
+    const row = record(item, ['id','number','name','asset']), id = text(row.id)
+    if (deckIds.has(id)) fail()
+    deckIds.add(id)
+    return { id, number: number(row.number), name: text(row.name), asset: asset(row.asset) }
+  })
+  const cabins = rows(raw.cabins).map(item => {
+    const row = record(item, ['id','nodeName','deckId','deckNumber','cabinNumber','cabinType','capacity'])
+    const id = text(row.id), nodeName = text(row.nodeName)
+    unique(id, nodeName)
+    const capacity = row.capacity === undefined ? undefined : number(row.capacity)
+    if (capacity !== undefined && (!Number.isSafeInteger(capacity) || capacity < 1)) fail()
+    return { id, nodeName, deckId: text(row.deckId), deckNumber: number(row.deckNumber), cabinNumber: text(row.cabinNumber), cabinType: text(row.cabinType), ...(capacity === undefined ? {} : { capacity }) }
+  })
+  const areas = rows(raw.areas).map(item => {
+    const row = record(item, ['id','nodeName','deckId','deckNumber','publicLabel'])
+    const id = text(row.id), nodeName = text(row.nodeName)
+    unique(id, nodeName)
+    return { id, nodeName, deckId: text(row.deckId), deckNumber: number(row.deckNumber), publicLabel: text(row.publicLabel) }
+  })
+  return { assets: { exterior: asset(files.exterior) }, decks, cabins, areas }
+}
+const publicSearch = (value: string) => value.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLocaleLowerCase('vi').trim()
+export function selectedPublicAreas(manifest: PublicManifest, deck: string, search: string) {
+  const term = publicSearch(search)
+  return manifest.areas.filter(area => (!deck || area.deckId === deck) && (!term || publicSearch(area.publicLabel).includes(term)))
+}
+export function selectedPublicCabins(manifest: PublicManifest, deck: string, search: string) {
+  const term = publicSearch(search)
+  return manifest.cabins.filter(cabin => (!deck || cabin.deckId === deck) && (!term || publicSearch(cabin.cabinNumber + ' ' + (cabinTypes[cabin.cabinType] ?? cabin.cabinType)).includes(term)))
+}
 export const cabinTypes: Record<string, string> = cabinTypeLabels
 export function assetPath(shipId: string, modelId: string, file: string) {
   if (!file || file.startsWith('/') || file.split('/').some(part=>!part || !/^[\w.-]+$/.test(part) || part==='.' || part==='..') || !/\.(glb|json)$/i.test(file)) throw new Error('Asset không thuộc gói mô hình hợp lệ.')

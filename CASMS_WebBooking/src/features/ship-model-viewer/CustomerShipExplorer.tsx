@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { Button, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { CustomerModelScene } from './CustomerModelScene'
-import { decodeManifest } from './model'
+import { decodePublicManifest } from './model'
 import { mapBookingCabins } from './customer-model-selection'
 
 export type CustomerShipExplorerProps = {
@@ -18,7 +18,7 @@ export function CustomerShipExplorer(props: CustomerShipExplorerProps) {
   const load = useCallback(async (signal: AbortSignal) => {
     const data = await apiRequest<{ shipId: string; modelId: string; manifest: unknown; cabinMappings: Mapping[] }>(`/ships/${encodeURIComponent(shipId)}/public-model`, { signal, authenticated: false })
     if (!data || data.shipId !== shipId || typeof data.modelId !== 'string' || !data.modelId) throw new Error('Mô hình không thuộc tàu đang xem.')
-    const manifest = decodeManifest(data.manifest), mappings = data.cabinMappings
+    const manifest = decodePublicManifest(data.manifest), mappings = data.cabinMappings
     if (!Array.isArray(mappings) || mappings.some(item => !item || typeof item.modelId !== 'string' || typeof item.cabinId !== 'string')) throw new Error('Ánh xạ cabin của mô hình chưa hợp lệ.')
     return { modelId: data.modelId, manifest, mappings }
   }, [shipId])
@@ -27,7 +27,7 @@ export function CustomerShipExplorer(props: CustomerShipExplorerProps) {
   if (query.error) {
     if (query.error instanceof ApiError && query.error.status === 404) {
       return (
-        <Empty title="Tàu chưa có mô hình 3D đang hoạt động">
+        <Empty title="Chưa có mô hình 3D để xem">
           <p>Bạn vẫn có thể xem thông tin hạng phòng và chọn cabin trực tiếp từ danh sách phòng trống.</p>
         </Empty>
       )

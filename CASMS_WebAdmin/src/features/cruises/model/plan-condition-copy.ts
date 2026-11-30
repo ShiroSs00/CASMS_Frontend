@@ -1,4 +1,5 @@
 import type { PlanView } from '../api/mainflow-api'
+import { readinessMessage } from './readiness-copy'
 
 export function planConditionTitle(manager: boolean, status: PlanView['planStatus']): string {
   if (status === 'SUBMITTED') return manager ? 'Hồ sơ đã gửi: các mục cần đối chiếu' : 'Cần xử lý trước khi phê duyệt'
@@ -7,6 +8,7 @@ export function planConditionTitle(manager: boolean, status: PlanView['planStatu
 }
 
 export function planConditionMessage(code: string, manager: boolean, status: PlanView['planStatus'] = 'DRAFT'): string | null {
+  if (code === 'PREPARATION_BUDGET_REQUIRED') return readinessMessage(code)
   const submitted = status === 'SUBMITTED' || status === 'APPROVED'
   if (manager && submitted && code === 'SALE_TERMS_REQUIRED') return 'Hồ sơ đã gửi còn thiếu cấu hình thuế và phí cảng. Đối chiếu với Quản lý vận hành phụ trách cấu hình; nếu cần sửa hồ sơ, chờ yêu cầu chỉnh sửa theo quy trình xét duyệt.'
   if (manager && submitted && code === 'FARE_PLAN_SELECTION_REQUIRED') return 'Hồ sơ đã gửi còn thiếu lựa chọn gói du thuyền. Quản lý lịch trình bổ sung khi hồ sơ được mở lại theo yêu cầu chỉnh sửa của Quản lý vận hành.'

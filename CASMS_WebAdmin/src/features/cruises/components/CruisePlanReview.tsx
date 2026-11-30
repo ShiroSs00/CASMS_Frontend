@@ -216,7 +216,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
  return <Panel className={`${styles.reviewPanel} ${mode==='review' ? styles.operationsReview : ''}`}>
   {mode!=='dossier'&&(<header className={styles.reviewHeader}><h2>{manager?'Hồ sơ chuyến khởi hành':'Xét duyệt hồ sơ chuyến khởi hành'}</h2><Button tone="text" disabled={busy||query.loading} onClick={query.retry}>Tải lại kế hoạch</Button></header>)}
 
-  {query.loading&&<Loading/>}{query.error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{safeError(query.error)}<Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
+  {query.loading&&<Loading/>}{query.error&&<Notice title="Chưa tải được hồ sơ xét duyệt" tone="error">Chưa xác minh được trạng thái và điều kiện của hồ sơ. Tải lại để đối chiếu dữ liệu mới nhất.<Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
   {data&&<>
    {mode==='review'&&<section className={styles.decisionContext} aria-label="Bản kế hoạch đang xét duyệt">
     <dl>
@@ -278,12 +278,15 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
           <strong>
             {dossierBudget.loading
               ? 'Đang tải…'
+              : dossierBudget.error
+                ? 'Chưa xác minh được ngân sách vận hành'
               : dossierBudget.data?.amountVnd
                 ? formatOperatingBudget(dossierBudget.data.amountVnd)
                 : 'Chưa nhập ngân sách vận hành'}
           </strong>
         </div>
-        {editablePlan && onSection && (
+        {dossierBudget.error && <Button tone="secondary" size="compact" autoWidth onClick={dossierBudget.retry}>Tải lại ngân sách</Button>}
+        {editablePlan && onSection && !dossierBudget.loading && !dossierBudget.error && (
           <Button tone="secondary" size="compact" autoWidth onClick={() => onSection('overview')}>
             {dossierBudget.data?.amountVnd ? 'Chỉnh sửa ngân sách' : 'Nhập ngân sách'}
           </Button>

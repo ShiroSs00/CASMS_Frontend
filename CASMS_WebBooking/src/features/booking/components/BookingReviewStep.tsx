@@ -6,6 +6,7 @@ import type { BookingQuoteIntent } from '../api/booking-quote-api'
 import type { BookingPackageOption } from './LiveBookingFields'
 import { groupPassengers } from '../model/booking-party'
 import { cabinTypeName } from '../model/booking-presentation'
+import { financialMoney } from '../model/booking-financials'
 import { bookingBirthDate, bookingNationalityName, bookingWhen } from '../model/real-booking-view'
 import { bookingPlanLabels } from '../model/live-booking-navigation'
 import { UsdReference } from './UsdReference'
@@ -19,9 +20,9 @@ function guestInitials(fullName: string, index: number) {
 }
 
 const planShortCopy: Record<BookingDraft['paymentPlan'], string> = {
-  FULL: '1 lần (100%) · Hạn đóng trong 2 ngày',
-  DEPOSIT: '2 đợt: Cọc 30% (trong 2 ngày) · Còn lại 70% trước ngày đi',
-  STAGES: '3 đợt: 30% (2 ngày) · 40% (giữa kỳ) · 30% (trước ngày đi)',
+  FULL: 'Thanh toán toàn bộ trong 1 đợt theo báo giá chính thức của chuyến.',
+  DEPOSIT: 'Đặt cọc đợt đầu và tất toán phần còn lại theo chính sách thương mại của chuyến.',
+  STAGES: 'Chia nhiều đợt thanh toán theo lịch chính thức do hệ thống tính toán.',
 }
 
 export function BookingReviewStep({
@@ -43,7 +44,7 @@ export function BookingReviewStep({
 }) {
   const quote = usable && intent ? intent.quote : null
   const currency = quote?.currency ?? draft.currency
-  const fmt = (amount: number) => `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: currency === 'VND' ? 0 : 2 }).format(amount)} ${currency}`
+  const fmt = (amount: number | null | undefined) => financialMoney(amount, currency)
   const eligiblePlans = quote?.eligiblePaymentPlans?.length ? quote.eligiblePaymentPlans : null
   const milestones = quote?.installments ?? []
 
@@ -80,7 +81,7 @@ export function BookingReviewStep({
                 </div>
                 <Badge
                   label={p.cabinSelectionMode === 'CATEGORY_HOLD'
-                    ? 'Giữ chỗ theo hạng'
+                    ? 'Để OceVie bố trí phòng'
                     : cabin ? `Cabin ${cabin.cabinNumber}` : 'Cần kiểm tra cabin'}
                   tone={p.cabinSelectionMode === 'CATEGORY_HOLD' ? 'info' : cabin ? 'success' : 'warning'}
                 />
@@ -89,6 +90,10 @@ export function BookingReviewStep({
                 {fare && <div>
                   <dt>Gói du thuyền</dt>
                   <dd>{fare.templateName} ({cabinTypeName(fare.cabinType)})</dd>
+                </div>}
+                {(quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
+                  <dt>Giá gói mỗi khách</dt>
+                  <dd>{fmt(quote?.lineItems?.[i]?.itemTotal ?? Number(fare?.amount))}</dd>
                 </div>}
                 {legacyPack && <div>
                   <dt>Gói dịch vụ</dt>
@@ -173,8 +178,8 @@ export function BookingReviewStep({
               <dd>{fmt(quote.taxesAndFeesAmount)}</dd>
             </div>}
             <div className={styles.quoteTotalRow}>
-              <dt>Tổng tiền đặt chỗ</dt>
-              <dd><p className={styles.price}>{fmt(quote.totalAmount ?? 0)}</p></dd>
+              <dt>Tổng báo giá chính thức</dt>
+              <dd><p className={styles.price}>{fmt(quote.totalAmount)}</p></dd>
             </div>
           </dl>
           <UsdReference amount={quote.totalAmount} currency={quote.currency} />
@@ -194,12 +199,14 @@ export function BookingReviewStep({
                           {m.label}{m.percentage != null ? ` (${m.percentage}%)` : ''}
                         </strong>
                         <span>
-                          Hạn thanh toán: <strong>{bookingWhen(m.dueAt)}</strong> · Giờ Việt Nam
+                          {idx === 0
+                            ? <>Hạn giữ phòng dự kiến: <strong>trong 30 phút sau khi xác nhận tạo đặt chỗ</strong> (mốc tham chiếu từ báo giá: {bookingWhen(m.dueAt)} · Giờ Việt Nam)</>
+                            : <>Hạn thanh toán: <strong>{bookingWhen(m.dueAt)}</strong> · Giờ Việt Nam</>}
                         </span>
                       </div>
                       <div className={styles.planMilestoneAmount}>
                         <strong>{fmt(m.amount)}</strong>
-                        <span>{idx === 0 ? 'Cần đóng để giữ cabin' : 'Đóng theo lịch hợp đồng'}</span>
+                        <span>{idx === 0 ? 'Thanh toán trong hạn giữ phòng sau khi tạo đặt chỗ' : 'Đóng theo lịch hợp đồng sau khi xác nhận'}</span>
                       </div>
                     </div>
                   </li>

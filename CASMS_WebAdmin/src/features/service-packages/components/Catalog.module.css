@@ -28,6 +28,8 @@
 .editorActions { grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--space-3); padding-top:16px; border-top:1px solid var(--border-default); }
 .editorActions button { width:auto; }
 .stack { display:grid; gap:16px; align-content:start; }
+.operationChoice { display:flex; align-items:center; gap:var(--space-3); min-height:44px; }
+.operationChoice input { flex:none; width:auto; }
 .detailActions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .detailActions > :is(button,a) { width:auto; flex:0 0 auto; }
 .backLink { display:inline-flex; align-items:center; min-height:44px; margin-bottom:8px; color:var(--ui-brand,var(--brand-navy)); font-size:14px; font-weight:600; text-underline-offset:4px; }

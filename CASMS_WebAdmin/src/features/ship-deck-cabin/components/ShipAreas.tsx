@@ -1,4 +1,5 @@
 import {useCallback,useRef,useState} from 'react'
+import {useSearchParams} from 'react-router'
 import {apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
 import {Button,DataTable,Empty,Field,Loading,Notice,Panel} from '@/shared/ui'
@@ -7,6 +8,7 @@ import {shipDeckCabinApi} from '../api/ship-deck-cabin-api'
 import {useFleetQuery} from '../hooks/useFleetQuery'
 import {serviceAreaName,serviceType} from '@/shared/i18n/service-area-copy'
 import {paginateFleet} from '../model/fleet-pagination'
+import {preferredAreaDeck} from '../model/area-deck-selection'
 import {FleetPagination} from './FleetPagination'
 import {ShipAreaPosConfig} from './ShipAreaPosConfig'
 import styles from './ShipAreas.module.css'
@@ -23,21 +25,20 @@ type AreaUsage = {
  model_status: string
  has_services: boolean
 }
+type AreaModel={shipModelId:string;shipId:string;status:string;version:string;createdAt:string}
 
-function ActivityAreaSetup({shipId,deckId}:{shipId:string;deckId:string}) {
+function ActivityAreaSetup({shipId,deckId,currentAreaIds,query}:{shipId:string;deckId:string;currentAreaIds:Set<string>;query:ReturnType<typeof useReadQuery<AreaUsage[]>>}) {
  const root = '/ships/'+encodeURIComponent(shipId)+'/areas'
- const query = useReadQuery('activity-areas:'+shipId,
-   useCallback(signal=>apiRequest<AreaUsage[]>(root+'/usages',{signal}),[root]))
  const [areaId,setAreaId] = useState('')
  const [saving,setSaving] = useState(false)
  const [error,setError] = useState('')
  const lock = useRef(false)
- const areas = query.data?.filter(area=>area.deck_id===deckId&&['DRAFT','READY'].includes(area.model_status)) ?? []
- const candidates = areas.filter(area=>area.area_usage==='OTHER'&&!area.has_services&&!area.cabin_id)
+ const areas = query.data?.filter(area=>currentAreaIds.has(area.id)&&area.deck_id===deckId&&['DRAFT','READY'].includes(area.model_status)) ?? []
+ const candidates = areas.filter(area=>area.model_status==='DRAFT'&&area.area_usage==='OTHER'&&!area.has_services&&!area.cabin_id)
  const configured = areas.filter(area=>area.area_usage==='ACTIVITY_SPACE')
 
  async function updateUsage(targetAreaId:string,usage:'ACTIVITY_SPACE'|'OTHER') {
-  if(lock.current||query.loading||query.error)return
+  if(lock.current||query.stale||!areas.some(area=>area.id===targetAreaId&&area.model_status==='DRAFT'))return
   lock.current=true
   setSaving(true)
   setError('')
@@ -57,7 +58,8 @@ function ActivityAreaSetup({shipId,deckId}:{shipId:string;deckId:string}) {
    <h3>Khu vực hoạt động</h3>
    {query.loading&&<Loading label="Đang tải khu vực trên boong…" />}
    {query.error&&<Notice title="Chưa tải được khu vực" tone="error"><Button onClick={query.retry}>Thử lại</Button></Notice>}
-   {configured.length>0&&<ul style={{display:'grid',gap:'8px',listStyle:'none',padding:0,margin:0}}>{configured.map(area=><li key={area.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'12px',flexWrap:'wrap'}}><span>{area.display_name??'Khu vực chưa đặt tên'}</span><Button tone="secondary" size="compact" autoWidth disabled={saving} onClick={()=>void updateUsage(area.id,'OTHER')}>Gỡ khu vực hoạt động</Button></li>)}</ul>}
+   {areas.some(area=>area.model_status==='READY')&&<p>Phân loại trên mô hình Sẵn sàng chỉ được xem. Việc gắn hoạt động theo chuyến do Quản lý hoạt động &amp; dịch vụ thực hiện trong chương trình chuyến.</p>}
+   {configured.length>0&&<ul style={{display:'grid',gap:'8px',listStyle:'none',padding:0,margin:0}}>{configured.map(area=><li key={area.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'12px',flexWrap:'wrap'}}><span>{area.display_name??'Khu vực chưa đặt tên'}</span>{area.model_status==='DRAFT'&&<Button tone="secondary" size="compact" autoWidth disabled={saving||query.stale} onClick={()=>void updateUsage(area.id,'OTHER')}>Gỡ khu vực hoạt động</Button>}</li>)}</ul>}
    {candidates.length>0&&<>
      <Field htmlFor="ship-activity-area" label="Khu vực để tổ chức hoạt động">
        <select id="ship-activity-area" value={areaId} disabled={saving} onChange={event=>setAreaId(event.target.value)}>
@@ -74,12 +76,30 @@ function ActivityAreaSetup({shipId,deckId}:{shipId:string;deckId:string}) {
 
 export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:string}) {
  const access=useSessionAccess()
+ const [params,setParams]=useSearchParams()
+ const requestedModel=params.get('shipModelId')??''
+ const canReadModels=access.canDo('SHIP_MODEL_READ')
+ const models=useReadQuery('area-models:'+shipId,useCallback(async signal=>{
+   if(!canReadModels)return [] as AreaModel[]
+   const value=await apiRequest<AreaModel[]>('/ships/'+encodeURIComponent(shipId)+'/models',{signal})
+   if(!Array.isArray(value)||value.some(model=>!model?.shipModelId||model.shipId!==shipId||typeof model.status!=='string'||!Number.isFinite(Date.parse(model.createdAt))))throw new Error('Chưa đối chiếu được phiên bản mô hình của tàu.')
+   return value.filter(model=>['READY','DRAFT'].includes(model.status)).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt))
+ },[shipId,canReadModels]))
+ const model=requestedModel?models.data?.find(value=>value.shipModelId===requestedModel)
+   :models.data?.find(value=>value.status==='READY')??models.data?.find(value=>value.status==='DRAFT')
+ const modelId=model?.shipModelId??''
  const [deck,setDeck]=useState(initialDeck),[search,setSearch]=useState(''),[kind,setKind]=useState(''),[page,setPage]=useState(1)
  const loadDecks=useCallback((signal:AbortSignal)=>shipDeckCabinApi.listShipDecks(shipId,signal),[shipId])
  const decks=useFleetQuery(`area-decks:${shipId}`,loadDecks,access.canDo('DECK_READ'))
- const selected=decks.data?.find(value=>value.id===deck) ?? decks.data?.[0]
- const loadAreas=useCallback((signal:AbortSignal)=>readShipServiceAreas(shipId,signal),[shipId])
- const areas=useFleetQuery(`service-areas:${shipId}`,loadAreas,access.canDo('SHIP_CONFIGURATION_READ'))
+ const loadAreas=useCallback((signal:AbortSignal)=>modelId?readShipServiceAreas(shipId,signal,modelId):Promise.resolve([]),[shipId,modelId])
+ const areas=useFleetQuery(`service-areas:${access.userId}:${shipId}:${modelId}`,loadAreas,Boolean(modelId)&&access.canDo('SHIP_CONFIGURATION_READ'))
+ const canReadUsages=Boolean(modelId)&&access.canDo('SHIP_CONFIGURATION_READ')
+ const usages=useReadQuery(`ship-area-usages:${shipId}:${modelId}`,useCallback(signal=>canReadUsages
+   ?apiRequest<AreaUsage[]>('/ships/'+encodeURIComponent(shipId)+'/areas/usages',{signal,query:{shipModelId:modelId}})
+   :Promise.resolve([]),[shipId,modelId,canReadUsages]))
+ const selected=decks.data?.find(value=>value.id===deck) ?? (!areas.loading&&!usages.loading
+   ?preferredAreaDeck(decks.data??[],areas.data??[],usages.data??[]):undefined)
+ const currentAreaIds=new Set((areas.data??[]).map(area=>area.id))
  const onDeck=areas.data?.filter(area=>area.deckId===selected?.id)??[]
  const term=search.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLocaleLowerCase('vi').trim()
  const rows=onDeck.filter(area=>(!kind||area.kind===kind)&&(!term||`${displayName(area)} ${area.name??''} ${areaKindLabel(area.kind)}`.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLocaleLowerCase('vi').includes(term)))
@@ -87,9 +107,21 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
  const kinds=[...new Set(onDeck.map(area=>area.kind).filter((value):value is string=>Boolean(value)))].sort()
  return <Panel title="Khu vực phục vụ theo boong">
   <div className={styles.stack}>
-   <div className={styles.deckPicker}><Field htmlFor="service-area-deck" label="Boong"><select id="service-area-deck" value={selected?.id??''} disabled={decks.loading||!decks.data?.length} onChange={event=>{setDeck(event.target.value);setSearch('');setKind('');setPage(1)}}>{!decks.data?.length&&<option value="">{decks.loading?'Đang tải boong…':'Chưa có boong'}</option>}{decks.data?.map(value=><option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field></div>
-   {access.canDo('POS_MANAGE')&&<ShipAreaPosConfig shipId={shipId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]}/>}
-   {selected&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<ActivityAreaSetup key={selected.id} shipId={shipId} deckId={selected.id}/>}
+   {models.loading&&<Loading label="Đang tải phiên bản mô hình…"/>}
+   {models.error&&<Notice title="Chưa đối chiếu được mô hình" tone="error"><Button onClick={models.retry}>Thử lại mô hình</Button></Notice>}
+   {!canReadModels&&<Notice title="Chưa có quyền xem phiên bản mô hình" tone="warning">Liên hệ người quản lý quyền truy cập để đối chiếu mô hình trước khi thao tác khu vực.</Notice>}
+   {models.data&&models.data.length===0&&<Empty title="Tàu chưa có mô hình sẵn sàng hoặc bản nháp để xem khu vực"/>}
+   {models.data&&models.data.length>0&&<Field htmlFor="ship-area-model" label="Phiên bản mô hình" hint="Khu vực và phân loại bên dưới thuộc đúng phiên bản đang chọn."><select id="ship-area-model" value={modelId} disabled={models.stale} onChange={event=>{
+     const next=new URLSearchParams(params);next.set('shipModelId',event.target.value);setParams(next,{replace:true});setDeck('');setSearch('');setKind('');setPage(1)
+   }}>{!model&&<option value="">Không tìm thấy phiên bản được yêu cầu</option>}{models.data.map(value=><option key={value.shipModelId} value={value.shipModelId} title={value.version}>{value.status==='READY'?'Sẵn sàng':'Bản nháp'} · {value.version}</option>)}</select></Field>}
+   {requestedModel&&!model&&!models.loading&&!models.error&&<Notice title="Phiên bản không thuộc danh sách đang quản lý" tone="warning"><Button onClick={()=>{const next=new URLSearchParams(params);next.delete('shipModelId');setParams(next,{replace:true});setDeck('')}}>Dùng mô hình hiện hành</Button></Notice>}
+   {model&&<>
+   <div className={styles.deckPicker}><Field htmlFor="service-area-deck" label="Boong"><select id="service-area-deck" value={selected?.id??''} disabled={decks.loading||areas.loading||usages.loading||!decks.data?.length} onChange={event=>{setDeck(event.target.value);setSearch('');setKind('');setPage(1)}}>{!selected&&<option value="">{decks.loading||areas.loading||usages.loading?'Đang đối chiếu boong…':'Chưa có boong'}</option>}{decks.data?.map(value=><option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field></div>
+   {usages.loading&&<Loading label="Đang đối chiếu phân loại khu vực…"/>}
+   {usages.error&&<Notice title="Chưa đối chiếu được phân loại khu vực" tone="error"><Button onClick={usages.retry}>Thử lại phân loại</Button></Notice>}
+   {model.status==='READY'&&access.canDo('POS_MANAGE')&&<ShipAreaPosConfig key={modelId} shipId={shipId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]}/>}
+   {model.status==='DRAFT'&&<p>Bản nháp dùng để rà soát phân loại. Gắn dịch vụ và đăng ký POS chỉ thực hiện trên mô hình Sẵn sàng.</p>}
+   {selected&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<ActivityAreaSetup key={selected.id} shipId={shipId} deckId={selected.id} currentAreaIds={currentAreaIds} query={usages}/>}
    {decks.error&&<Notice title="Không tải được danh sách boong" tone="error">{decks.error}</Notice>}
    {!access.canDo('DECK_READ')&&<Empty title="Chưa có quyền xem boong"/>}
    {!decks.loading&&!decks.error&&decks.data?.length===0&&<Empty title="Tàu chưa có boong"/>}
@@ -105,6 +137,7 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
       {pagination.items.map(area=><tr key={area.id}><th scope="row">{displayName(area)}</th><td>{areaKindLabel(area.kind)}</td></tr>)}
     </DataTable></div>:<Empty title={onDeck.length?'Không có khu vực dịch vụ phù hợp':'Boong chưa có khu vực dịch vụ'}/>}
     {rows.length > 0 && <FleetPagination pagination={pagination} onChange={setPage} label="khu vực"/>}
+   </>}
    </>}
   </div>
  </Panel>

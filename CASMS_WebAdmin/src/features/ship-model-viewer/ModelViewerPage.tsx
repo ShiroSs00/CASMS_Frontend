@@ -1,21 +1,23 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { apiRequest, ApiError, useReadQuery } from '@/shared/api'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { designNumber } from '@/shared/lib/design-number'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, TechnicalDetails } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { viewerApi } from './api'
 import { ModelCanvas } from './ModelCanvas'
-import { cabinDeckLabel, serviceName, serviceType, cabinTypes, selectedAreas, selectedCabins, type Area, type AssetInfo, type Cabin, type Manifest, type ShipChoice } from './model'
+import { cabinDeckLabel, serviceName, serviceType, cabinTypes, selectedAreas, selectedCabins, viewerErrorText, type Area, type AssetInfo, type Cabin, type Manifest, type ShipChoice } from './model'
 import styles from './Viewer.module.css'
 import {BleSetup} from './BleSetup'
+import { PublicDisclosurePanel } from './PublicDisclosurePanel'
 import { storedAssetPath, type StoredDesignAsset } from '@/shared/lib/stored-design-asset'
 
-function Failure({error,retry}:{error:Error;retry:()=>void}) { return <Notice title="Chưa tải được dữ liệu" tone="error">{error.message}<Button tone="text" onClick={retry}>Thử lại</Button></Notice> }
-function Facts({rows}:{rows:Array<[string, string | number | undefined]>}) {return <dl className={styles.facts}>{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value??'Chưa cung cấp'}</dd></div>)}</dl>}
-function CabinDetails({cabin,manifest}:{cabin:Cabin;manifest:Manifest}) {return <><div className={styles.detailTitle}><h2>Phòng {cabin.cabinNumber}</h2><Badge label={cabinTypes[cabin.cabinType]??'Hạng phòng chưa có nhãn'}/></div><Facts rows={[
-  ['Boong',cabinDeckLabel(manifest,cabin.deckId)],['Sức chứa',cabin.capacity!=null?`${cabin.capacity} khách`:undefined],['Hạng phòng',cabin.gradeName],['Phòng hỗ trợ người khuyết tật',cabin.isAccessible==null?undefined:cabin.isAccessible?'Có':'Không'],['Diện tích',cabin.areaSquareMetres!=null?`${cabin.areaSquareMetres} m²`:undefined]
+function Failure({error,retry,localized=false}:{error:Error;retry:()=>void;localized?:boolean}) { const text=localized?viewerErrorText(error.message):error.message;return <Notice title="Chưa tải được dữ liệu" tone="error">{text}<Button tone="text" onClick={retry}>Thử lại</Button>{text!==error.message&&<TechnicalDetails label="Chi tiết lỗi" entries={[["Thông tin chẩn đoán",error.message]]}/>}</Notice> }
+function Facts({rows,localized=false}:{rows:Array<[string, string | number | undefined]>;localized?:boolean}) {return <dl className={styles.facts}>{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{typeof value==='number'&&localized?designNumber(value):value??'Chưa cung cấp'}</dd></div>)}</dl>}
+function CabinDetails({cabin,manifest,localized=false}:{cabin:Cabin;manifest:Manifest;localized?:boolean}) {return <><div className={styles.detailTitle}><h2>Phòng {cabin.cabinNumber}</h2><Badge label={cabinTypes[cabin.cabinType]??'Hạng phòng chưa có nhãn'}/></div><Facts localized={localized} rows={[
+  ['Boong',cabinDeckLabel(manifest,cabin.deckId)],['Sức chứa',cabin.capacity!=null?`${localized?designNumber(cabin.capacity):cabin.capacity} khách`:undefined],['Hạng phòng',cabin.gradeName],['Phòng hỗ trợ người khuyết tật',cabin.isAccessible==null?undefined:cabin.isAccessible?'Có':'Không'],['Diện tích',cabin.areaSquareMetres!=null?`${localized?designNumber(cabin.areaSquareMetres):cabin.areaSquareMetres} m²`:undefined]
   ]}/></>}
 type AreaUsage = {
   id: string
@@ -74,52 +76,63 @@ function AreaDetails({area,manifest}:{area:Area;manifest:Manifest}) {
   ]}/>{Boolean(area.interiorDetails?.length)&&<section className={styles.serviceContents}><h3>Tiện ích</h3><ul>{area.interiorDetails?.map(detail=><li key={detail}>{detail}</li>)}</ul></section>}</>
 }
 type ShipMappings = { decks: ReadonlySet<string>; cabins: ReadonlySet<string> }
-function Explore({ ship, model, manifest, mappings, sourcePath }: {
-  ship: string; model: string; manifest: Manifest; mappings?: ShipMappings; sourcePath?: (file: string) => string
+function Explore({ ship, model, manifest, mappings, sourcePath, designWorkspace = false, summary }: {
+  ship: string; model: string; manifest: Manifest; mappings?: ShipMappings; sourcePath?: (file: string) => string; designWorkspace?: boolean; summary?:ReactNode
 }) {
-  const [deckId,setDeck]=useState(''),[cabinId,setCabin]=useState(''),[areaId,setArea]=useState(''),[areaSearch,setAreaSearch]=useState(''),[search,setSearch]=useState(''),[full,setFull]=useState(false),[list,setList]=useState<'rooms'|'services'>('rooms')
+  const [params,setParams]=useSearchParams()
+  const [localDeck,setDeck]=useState(''),[localCabin,setCabin]=useState(''),[localArea,setArea]=useState(''),[localAreaSearch,setAreaSearch]=useState(''),[localSearch,setSearch]=useState(''),[localFull,setFull]=useState(false),[localList,setList]=useState<'rooms'|'services'>('rooms')
   const decks=[...manifest.decks,...manifest.serviceDecks??[]]
+  const deckId=designWorkspace ? decks.find(d=>d.id===params.get('designDeck'))?.id??'' : localDeck
+  const cabinId=designWorkspace ? manifest.cabins.find(c=>c.id===params.get('designCabin')&&c.deckId===deckId)?.id??'' : localCabin
+  const areaId=designWorkspace ? manifest.areas?.find(a=>a.id===params.get('designArea')&&a.deckId===deckId)?.id??'' : localArea
+  const search=designWorkspace?params.get('designRoomQ')??'':localSearch,areaSearch=designWorkspace?params.get('designAreaQ')??'':localAreaSearch
+  const full=designWorkspace?params.get('designFull')==='true':localFull,list=designWorkspace?(params.get('designList')==='services'?'services':'rooms'):localList
+  const remember=(values:Record<string,string>)=>{if(designWorkspace)setParams(current=>{const next=new URLSearchParams(current);for(const [key,value]of Object.entries(values)){if(value)next.set(key,value);else next.delete(key)}return next},{replace:true,preventScrollReset:true,flushSync:true})}
   const deck=decks.find(d=>d.id===deckId),cabin=manifest.cabins.find(c=>c.id===cabinId)
   const cabins=selectedCabins(manifest,deckId,search)
   const areas=selectedAreas(manifest,deckId,areaSearch),area=manifest.areas?.find(a=>a.id===areaId)
   const file=deck?.asset??(full?manifest.assets.full:manifest.assets.exterior??manifest.assets.full)
-  const chooseDeck=(id:string)=>{setDeck(id);setCabin('');setArea('');setSearch('');setAreaSearch('');setList('rooms')}
-  const chooseCabin=(value:Cabin)=>{setCabin(value.id);setArea('');setList('rooms');setDeck(value.deckId)}
-  const chooseArea=(value:Area)=>{setArea(value.id);setCabin('');setList('services');setDeck(value.deckId)}
+  const chooseDeck=(id:string)=>{setDeck(id);setCabin('');setArea('');setSearch('');setAreaSearch('');setList('rooms');remember({designDeck:id,designCabin:'',designArea:'',designRoomQ:'',designAreaQ:'',designList:''})}
+  const chooseCabin=(value:Cabin)=>{setCabin(value.id);setArea('');setList('rooms');setDeck(value.deckId);remember({designDeck:value.deckId,designCabin:value.id,designArea:'',designList:''})}
+  const chooseArea=(value:Area)=>{setArea(value.id);setCabin('');setList('services');setDeck(value.deckId);remember({designDeck:value.deckId,designArea:value.id,designCabin:'',designList:'services'})}
+  const deckControl=<Field htmlFor="structure-deck" label="Boong"><select id="structure-deck" title={deck?`Boong ${deck.number} · ${deck.name}`:undefined} value={deckId} onChange={event=>chooseDeck(event.target.value)}><option value="">{designWorkspace?`Toàn tàu (${decks.length} boong${manifest.serviceDecks?.length?', gồm boong dịch vụ':''})`:'Toàn tàu'}</option>{[...decks].sort((a,b)=>a.number-b.number).map(d=><option key={d.id} value={d.id}>Boong {d.number} · {d.name}</option>)}</select></Field>
+  const fullControl=!deck&&<label className={styles.toggle}><input type="checkbox" checked={full} onChange={event=>{setFull(event.target.checked);remember({designFull:event.target.checked?'true':''})}}/>Toàn bộ cấu trúc</label>
   const pick=(name:string)=>{const found=manifest.cabins.find(c=>c.nodeName===name);if(found){chooseCabin(found);return}const foundArea=manifest.areas?.find(a=>a.nodeName===name);if(foundArea)chooseArea(foundArea)}
-  return <div className={`${styles.workspace} ${styles.vesselWorkspace}`}>
-    <aside className={styles.structure} aria-label="Cấu trúc tàu"><div className={styles.panelLabel}><h2>Cấu trúc tàu</h2></div>
-      <Field htmlFor="structure-deck" label="Boong"><select id="structure-deck" value={deckId} onChange={event=>chooseDeck(event.target.value)}><option value="">Toàn tàu</option>{[...decks].sort((a,b)=>a.number-b.number).map(d=><option key={d.id} value={d.id}>Boong {d.number} · {d.name}</option>)}</select></Field>
-      {deck&&<><div className={styles.listSwitch} aria-label="Danh sách trên tàu"><button type="button" aria-pressed={list==='rooms'} onClick={()=>setList('rooms')}>Phòng</button><button type="button" aria-pressed={list==='services'} onClick={()=>setList('services')}>Khu vực dịch vụ</button></div>
-      {list==='services'&&<>      <div className={styles.cabinHeading}><h3>Khu vực dịch vụ</h3><input type="search" aria-label="Tìm khu vực dịch vụ trên tàu" value={areaSearch} placeholder="Tên hoặc loại khu vực dịch vụ" onChange={event=>setAreaSearch(event.target.value)}/></div>
+  return <div className={`${styles.workspace} ${styles.vesselWorkspace} ${designWorkspace ? styles.designWorkspace : ''}`} data-has-deck={Boolean(deck)} data-has-object={Boolean(cabin||area)}>
+    {designWorkspace&&<div className={styles.workspaceControls}>{summary}{deckControl}{fullControl}</div>}
+    {(!designWorkspace||deck)&&<aside className={styles.structure} aria-label="Cấu trúc tàu"><div className={styles.panelLabel}><h2>{designWorkspace?`Boong ${deck?.number}`:'Cấu trúc tàu'}</h2></div>{designWorkspace&&deck&&<p className={styles.deckIdentity}>{deck.name}</p>}
+      {!designWorkspace&&deckControl}
+      {deck&&<><div className={styles.listSwitch} aria-label="Danh sách trên tàu"><button type="button" aria-pressed={list==='rooms'} onClick={()=>{setList('rooms');remember({designList:''})}}>Phòng</button><button type="button" aria-pressed={list==='services'} onClick={()=>{setList('services');remember({designList:'services'})}}>Khu vực dịch vụ</button></div>
+      {list==='services'&&<>      <div className={styles.cabinHeading}><h3>Khu vực dịch vụ</h3><input type="search" aria-label="Tìm khu vực dịch vụ trên tàu" value={areaSearch} placeholder="Tên hoặc loại khu vực dịch vụ" onChange={event=>{setAreaSearch(event.target.value);remember({designAreaQ:event.target.value})}}/></div>
       <div className={`${styles.cabinList} ${styles.areaList}`} aria-label="Khu vực dịch vụ trên tàu">{areas.map(value=><button type="button" key={value.id} aria-pressed={areaId===value.id} onClick={()=>chooseArea(value)}><strong>{serviceName(value)}</strong></button>)}{!areas.length&&<p className={styles.note}>{manifest.areas===undefined?'Chưa có khu vực dịch vụ.':areaSearch?'Không có khu vực dịch vụ khớp tìm kiếm.':'Chưa có khu vực dịch vụ.'}</p>}</div>
 </>}
-      {list==='rooms'&&<>      <div className={styles.cabinHeading}><h3>Phòng</h3><input type="search" aria-label="Tìm phòng" value={search} placeholder="Số phòng hoặc loại phòng" onChange={event=>setSearch(event.target.value)}/></div>
+      {list==='rooms'&&<>      <div className={styles.cabinHeading}><h3>Phòng</h3><input type="search" aria-label="Tìm phòng" value={search} placeholder="Số phòng hoặc loại phòng" onChange={event=>{setSearch(event.target.value);remember({designRoomQ:event.target.value})}}/></div>
       <div className={styles.cabinList} aria-label="Cabin trên boong">{cabins.map(value=><button type="button" key={value.id} aria-pressed={cabinId===value.id} onClick={()=>chooseCabin(value)}><strong>{value.cabinNumber}</strong><small>{cabinTypes[value.cabinType] ?? 'Chưa có hạng'} · {value.capacity} khách</small></button>)}{!cabins.length&&<p className={styles.note}>Không tìm thấy phòng.</p>}</div></>}
       </>}
-    </aside>
-    <div className={styles.sceneColumn}><div className={styles.sceneHeading}><div><h2>{deck ? `Boong ${deck.number} — ${deck.name}` : manifest.name}</h2></div>{!deck&&<label className={styles.toggle}><input type="checkbox" checked={full} onChange={event=>setFull(event.target.checked)}/>Toàn bộ cấu trúc</label>}</div>
+    </aside>}
+    <div className={styles.sceneColumn}>{!designWorkspace&&<div className={styles.sceneHeading}><div><h2>{deck ? `Boong ${deck.number} — ${deck.name}` : manifest.name}</h2></div>{fullControl}</div>}
 
-      {file?<ModelCanvas key={`${model}:${file}`} sourcePath={sourcePath?.(file)} ship={ship} model={model} file={file} autoFocusSelection selectionLabel={(area?serviceName(area):undefined)??(cabin?`Phòng ${cabin.cabinNumber}`:deck?.name)} selectionContext={deck?`Boong ${deck.number} · ${deck.name}`:undefined} selected={area?.nodeName??cabin?.nodeName??deck?.nodeName??''} onPick={pick}/>:<Notice title="Chưa có sơ đồ 3D" tone="warning">Không có dữ liệu hiển thị.</Notice>}
-      <div className={styles.sceneLegend}><span><i/> {area?'Khu vực dịch vụ được chọn':cabin?'Phòng được chọn':'Đối tượng được chọn'}</span></div>
+      {file?<ModelCanvas key={`${model}:${file}`} workspace={designWorkspace} sourcePath={sourcePath?.(file)} ship={ship} model={model} file={file} autoFocusSelection selectionLabel={(area?serviceName(area):undefined)??(cabin?`Phòng ${cabin.cabinNumber}`:deck?.name)} selectionContext={deck?`Boong ${deck.number} · ${deck.name}`:undefined} selected={area?.nodeName??cabin?.nodeName??deck?.nodeName??''} onPick={pick}/>:<Notice title="Chưa có sơ đồ 3D" tone="warning">Không có dữ liệu hiển thị.</Notice>}
+      {!designWorkspace&&<div className={styles.sceneLegend}><span><i/> {area?'Khu vực dịch vụ được chọn':cabin?'Phòng được chọn':'Đối tượng được chọn'}</span></div>}
     </div>
-    <aside className={styles.inspector} aria-label="Chi tiết đối tượng">{area?<><button type="button" className={styles.clearSelection} onClick={()=>setArea('')}>← Thông tin boong</button><AreaDetails area={area} manifest={manifest}/>{ship && <AreaActivityUsage key={area.id} ship={ship} areaId={area.id}/>}</>:cabin?<><button type="button" className={styles.clearSelection} onClick={()=>setCabin('')}>← Thông tin boong</button><CabinDetails cabin={cabin} manifest={manifest}/></>:<><div className={styles.detailTitle}><h2>{deck ? 'Thông tin boong' : 'Thông số tàu'}</h2></div><Facts rows={deck?[
-      ['Boong số',deck.number],['Cao độ',deck.elevationMetres!=null?`${deck.elevationMetres} m`:undefined],['Số khu vực dịch vụ',manifest.areas?.filter(a=>a.deckId===deck.id).length],['Số phòng',manifest.cabins.filter(c=>c.deckId===deck.id).length],
+    {(!designWorkspace||deck)&&<aside className={styles.inspector} aria-label="Chi tiết đối tượng">{area?<><button type="button" className={styles.clearSelection} onClick={()=>{setArea('');remember({designArea:''})}}>← Thông tin boong</button><AreaDetails area={area} manifest={manifest}/>{ship && <AreaActivityUsage key={area.id} ship={ship} areaId={area.id}/>}</>:cabin?<><button type="button" className={styles.clearSelection} onClick={()=>{setCabin('');remember({designCabin:''})}}>← Thông tin boong</button><CabinDetails cabin={cabin} manifest={manifest} localized={designWorkspace}/></>:<><div className={styles.detailTitle}><h2>{deck ? 'Thông tin boong' : 'Thông số tàu'}</h2></div><Facts localized={designWorkspace} rows={deck?[
+      ['Boong số',deck.number],['Cao độ',deck.elevationMetres!=null?`${designWorkspace?designNumber(deck.elevationMetres):deck.elevationMetres} m`:undefined],['Số khu vực dịch vụ',manifest.areas?.filter(a=>a.deckId===deck.id).length],['Số phòng',manifest.cabins.filter(c=>c.deckId===deck.id).length],
     ]:[['Số boong',decks.length],['Số khu vực dịch vụ',manifest.areas?.length],['Số phòng',manifest.cabins.length]]}/></>}
     {mappings && (cabin || deck) && <p role="status" className={styles.note}>
       {(cabin ? mappings.cabins.has(cabin.id) : deck && mappings.decks.has(deck.id)) ? 'Đã liên kết với cấu trúc của tàu' : 'Chưa có liên kết với cấu trúc của tàu'}
-    </p>}</aside>
+    </p>}</aside>}
   </div>
 }
-export function StoredDesignViewer({ design }: { design: StoredDesignAsset }) {
+export function StoredDesignViewer({ design, workspace = false, summary, onCabinCount }: { design: StoredDesignAsset; workspace?: boolean; summary?:ReactNode; onCabinCount?:(count:number,version:string)=>void }) {
   const load = useCallback((signal: AbortSignal) => apiRequest<Manifest>(
     '/ship-model-assets/' + encodeURIComponent(design.modelKey) + '/preview',
     { query: { assetVersion: design.assetVersion }, signal }), [design.modelKey, design.assetVersion])
   const result = useReadQuery('design-scene:' + design.modelKey + ':' + design.assetVersion, load)
-  if (result.loading) return <Loading label="Đang mở mô hình thiết kế…" />
-  if (result.error) return <Failure error={result.error} retry={result.retry} />
+  useEffect(()=>{if(result.data&&onCabinCount)onCabinCount(result.data.cabins.length,design.modelKey+':'+design.assetVersion)},[result.data,onCabinCount,design.modelKey,design.assetVersion])
+  if (result.loading) return <>{workspace&&summary}<Loading label="Đang mở mô hình thiết kế…" /></>
+  if (result.error) return <>{workspace&&summary}<Failure error={result.error} retry={result.retry} localized={workspace} /></>
   return result.data && <Explore key={design.modelKey + ':' + design.assetVersion} ship="" model={design.assetVersion}
-    manifest={result.data} sourcePath={file => storedAssetPath(design, file)} />
+    manifest={result.data} sourcePath={file => storedAssetPath(design, file)} designWorkspace={workspace} summary={summary} />
 }
 
 export function ShipRecordViewer({ ship }: { ship: string }) {
@@ -152,6 +165,7 @@ export function ShipRecordViewer({ ship }: { ship: string }) {
       <p>{result.data.mappings.decks.size} boong và {result.data.mappings.cabins.size} cabin đã liên kết với tàu.</p>
       <Explore key={ship + ':' + result.data.id} ship={ship} model={result.data.id} manifest={result.data.manifest}
         mappings={result.data.mappings} />
+      <PublicDisclosurePanel key={'disclosure:' + ship + ':' + result.data.id} shipId={ship} modelId={result.data.id} />
     </> : <Panel><Empty title="Tàu chưa có mô hình 3D" /></Panel>)}
   </div>
 }
@@ -186,6 +200,7 @@ function ShipModels({ ship, requested, onModel, renderHeader }: {
     </Empty>}
     {requested && !selected && !query.loading && models.length>0 && <Notice title="Không tìm thấy dữ liệu bố trí đã chọn" tone="warning"><Button tone="text" onClick={() => onModel('')}>Dùng dữ liệu hiện hành</Button></Notice>}
     {selected && <ModelDetail key={`${ship.shipId}:${selected.shipModelId}:${selected.updatedAt}`} ship={ship.shipId} id={selected.shipModelId} />}
+    {selected && <PublicDisclosurePanel key={`disclosure:${ship.shipId}:${selected.shipModelId}`} shipId={ship.shipId} modelId={selected.shipModelId} />}
   </>
 }
 export function ModelViewerPage() {

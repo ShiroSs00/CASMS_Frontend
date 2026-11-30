@@ -425,7 +425,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
         <input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1}
           placeholder={source?.capacity!=null?`Mặc định ${source.capacity} người`:undefined} required={!sourceId||source?.capacity==null}/>
       </Field>
-      <Field htmlFor="program-required-staff" label="Số nhân viên phục vụ cần *" hint="HR sẽ phân công đủ số nhân viên này cho ca hoạt động.">
+      <Field htmlFor="program-required-staff" label="Số nhân viên phục vụ cần *" hint="Quản lý nhân sự sẽ phân công đủ số nhân viên này cho ca hoạt động.">
         <input key={`act-staff:${sourceId}`} id="program-required-staff" name="requiredStaffCount" type="number" min={1} max={2147483647} step={1}
           defaultValue={source?.requiredStaffCount??1} required/>
       </Field>
@@ -458,7 +458,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
            label="Số nhân viên phục vụ cần *"
            hint={kind === 'serving-windows'
              ? `Mặc định theo danh mục dịch vụ: ${pickedService?.defaultRequiredStaff ?? 1} nhân viên. Có thể điều chỉnh theo quy mô khách chuyến này.`
-             : 'HR sẽ phân công đủ số nhân viên này phụ trách tour tham quan.'}
+             : 'Quản lý nhân sự sẽ phân công đủ số nhân viên này phụ trách tour tham quan.'}
          >
            <input
              key={`staff:${kind}:${selectedServiceId}`}
