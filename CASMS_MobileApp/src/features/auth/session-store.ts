@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { queryClient } from '@/lib/query-client';
 import { readSession, toSession, type LoginDto, type Session } from './session-model';
+import { logoutDeadline, outgoingRevocation } from './session-revocation';
 import { restoredVoyageSelection, scopedSelection, useVoyageSelection } from '../passenger-actions/voyage-selection';
 
 type AuthState = { status: 'restoring' | 'anonymous' | 'authenticated' | 'expired' | 'signed-out'; mode: 'live'; session: Session | null };
@@ -13,7 +14,7 @@ const KEY = 'aurora.auth.v1';
 let generation = 0;
 let lastSignedInAt = 0;
 let restoring: Promise<void> | undefined;
-let refreshing: Promise<void> | undefined;
+let refreshing: { generation: number; promise: Promise<void> } | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let writes: Promise<unknown> = Promise.resolve();
@@ -50,8 +51,9 @@ function clear(status: 'anonymous' | 'expired' | 'signed-out') {
   generation++; stopTimers(); api.setToken(null); queryClient.clear();
   useAuth.setState({ status, mode: 'live', session: null });
   useVoyageSelection.setState({ selection: null, handledRoutes: {} });
-  void save(null).catch(() => {});
-  return cleanup;
+  const persistence = save(null);
+  void persistence.catch(() => {});
+  return { cleanup, persistence };
 }
 function publish(session: Session) {
   api.setToken(session.accessToken);
@@ -117,12 +119,13 @@ export const authActions = {
     queryClient.clear(); publish(session);
   },
   refresh() {
-    if (refreshing) return refreshing;
+    if (refreshing?.generation === generation) return refreshing.promise;
     const version = generation;
     const session = useAuth.getState().session;
     if (!session) return Promise.resolve();
     clearTimeout(refreshTimer);
-    refreshing = (async () => {
+    const promise = (async () => {
+      let revalidatingGrants = false;
       try {
         const requestedAt = Date.now();
         const dto = await api.request<LoginDto>('/auth/refresh', { method: 'POST' });
@@ -130,27 +133,49 @@ export const authActions = {
         const next = toSession(dto, requestedAt, session.signedInAt);
         // A refresh may update grants, but must never switch the signed-in owner.
         if (next.user.id !== session.user.id) { clear('expired'); return; }
+        const grants = (value: Session) => JSON.stringify([
+          [...value.user.roles].sort(), value.user.effectivePermissions == null ? null : [...value.user.effectivePermissions].sort(),
+        ]);
+        if (grants(next) !== grants(session)) {
+          revalidatingGrants = true;
+          // Revalidate POS and Passenger context when the server changes grants.
+          void startSessionCleanup();
+          lastSignedInAt = Math.max(Date.now(), lastSignedInAt + 1);
+          next.signedInAt = lastSignedInAt;
+          queryClient.clear();
+          useVoyageSelection.setState({ selection: null, handledRoutes: {} });
+          // Withdraw old authority before awaiting native storage. Keep the
+          // verified new bearer available to an explicit logout during this gate.
+          stopTimers(); api.setToken(next.accessToken);
+          useAuth.setState({ status: 'restoring', mode: 'live', session: next });
+        }
         await save(next);
         if (version === generation) publish(next);
       } catch (error) {
         if (version !== generation) return;
-        if (Date.now() >= session.expiresAt || (error instanceof ApiError && error.status === 401)) clear('expired');
+        if (revalidatingGrants || Date.now() >= session.expiresAt || (error instanceof ApiError && error.status === 401)) clear('expired');
         else refreshTimer = setTimeout(() => { void authActions.refresh(); }, 15000);
-      } finally { refreshing = undefined; }
+      } finally { if (refreshing?.generation === version) refreshing = undefined; }
     })();
-    return refreshing;
+    refreshing = { generation: version, promise };
+    return promise;
   },
   resume() {
     const session = useAuth.getState().session;
     if (!session) return;
     const remaining = session.expiresAt - Date.now();
     if (remaining <= 0) clear('expired');
-    else if (remaining < 60000) void authActions.refresh();
+    else void authActions.refresh();
   },
   async logout() {
-    // The backend logout is stateless. Clear the token/caches locally immediately.
-    const cleanup = clear('signed-out');
-    await save(null).catch(() => {});
-    await cleanup;
+    const session = useAuth.getState().session;
+    const revoke = session ? outgoingRevocation(getApiUrl(), session.accessToken) : null;
+    // POS cleanup captures the outgoing bearer before clear withdraws local authority.
+    const { cleanup, persistence } = clear('signed-out');
+    const storage = logoutDeadline(persistence).then(() => true, () => false);
+    await logoutDeadline(cleanup).catch(() => {});
+    // Close POS first; revoking the employee JWT first would deny its close request.
+    const serverRevocation = revoke ? await revoke() : 'not-requested' as const;
+    return { serverRevocation, localStorageCleared: await storage };
   },
 };

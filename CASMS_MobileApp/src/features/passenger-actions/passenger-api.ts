@@ -175,7 +175,8 @@ export function createPassengerApi(client: Transport) {
       const value = decode(checkin, await client.request(`/checkin/passenger/${id(passengerId)}/start`, {
         method: 'POST', query: { emergencyContactName: name, emergencyContactPhone: phone },
       }));
-      if (value.bookingPassengerId !== passengerId || value.checkinStatus !== 'InProgress') throw new Error('Chưa xác nhận được hồ sơ check-in.');
+      // Backend startCheckin is idempotent once the existing record is BoardingReady.
+      if (value.bookingPassengerId !== passengerId || !['InProgress', 'BoardingReady'].includes(value.checkinStatus)) throw new Error('Chưa xác nhận được hồ sơ check-in.');
       return value;
     },
     async completeCheckin(passengerId: string) {
@@ -265,7 +266,7 @@ export function createPassengerApi(client: Transport) {
     registrationByOperationKey: (key: string, signal?: AbortSignal) => client.request('/activities/registrations/by-operation-key', { query: { key }, signal }).then(value => decodeOnboard(registrationSchema, value)),
     register: (kind: 'activity' | 'excursion', targetId: string, bookingPassengerId: string, quantity: number, operationKey?: string) => client.request<Registration>(kind === 'activity' ? `/activities/${id(targetId)}/registrations` : `/activities/excursions/${id(targetId)}/registrations`, { method: 'POST', idempotencyKey: operationKey, body: { bookingPassengerId: id(bookingPassengerId), quantity } }).then(value => decodeOnboard(registrationSchema, value)),
     confirmRegistration: (registrationId: string) => client.request<Registration>(`/activities/registrations/${id(registrationId)}/confirm`, { method: 'POST' }).then(value => decodeOnboard(registrationSchema, value)),
-    updateRegistration: (registrationId: string, quantity: number) => client.request<Registration>(`/activities/registrations/${id(registrationId)}`, { method: 'PUT', body: { quantity } }).then(value => decodeOnboard(registrationSchema, value)),
+    updateRegistration: (registrationId: string, quantity: number, notes?: string | null) => client.request<Registration>(`/activities/registrations/${id(registrationId)}`, { method: 'PUT', body: { quantity, ...(notes !== undefined ? { notes } : {}) } }).then(value => decodeOnboard(registrationSchema, value)),
     cancelRegistration: (registrationId: string, reason: string) => client.request<Registration>(`/activities/registrations/${id(registrationId)}/cancel`, { method: 'POST', query: reason.trim() ? { reason: reason.trim() } : undefined }).then(value => decodeOnboard(registrationSchema, value)),
     async packages(signal?: AbortSignal) { return array<Package>(await client.request('/servicepackage/packages', { signal }), 'id'); },
     benefits: (packageId: string, signal?: AbortSignal) => client.request<PackageBenefits>(`/servicepackage/packages/${id(packageId)}/benefits`, { signal }),

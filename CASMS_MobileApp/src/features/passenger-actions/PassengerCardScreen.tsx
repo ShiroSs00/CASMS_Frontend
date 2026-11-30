@@ -12,6 +12,7 @@ import { ApiError, getApiUrl } from '@/lib/api';
 import { LivePage, ErrorNotice, Loading } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerQuery } from './passenger-hooks';
 import { remainingClaimSeconds } from './card-contracts';
+import { voyageAllowsActions } from './passenger-model';
 
 export function PassengerCardScreen() {
   const catalog = useSelectedItinerary();
@@ -45,7 +46,8 @@ function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItin
   }, []);
   const remaining = claim ? remainingClaimSeconds(claim.expiresAt, now) : 0;
   useEffect(() => { if (!claim) return; const timer = setTimeout(() => { setClaim(undefined); setExpired(true); }, Math.max(0, Date.parse(claim.expiresAt) - Date.now())); return () => clearTimeout(timer); }, [claim]);
-  const eligible = context.ready && context.can('CHECKIN_READ') && !!person && !booking.error && !catalog.error && !catalog.isFetching && !booking.isFetching
+  const closedVoyage = !voyageAllowsActions(cruise?.status ?? voyage?.cruiseStatus);
+  const eligible = !closedVoyage && context.ready && context.can('CHECKIN_READ') && !!person && !booking.error && !catalog.error && !catalog.isFetching && !booking.isFetching
     && !status.error && !status.isFetching && status.data?.checkinStatus === 'BoardingReady'
     && !card.error && !card.isFetching && card.data?.status === 'NOT_ASSIGNED' && !assigned;
   async function requestClaim() {
@@ -78,7 +80,7 @@ function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItin
       {!!cruise?.shipName && <Text style={ui.body}>{cruise.shipName}</Text>}
       <Text style={ui.body}>{person?.cabinNumber ? 'Phòng ' + person.cabinNumber : 'Chưa có thông tin phòng'}</Text>
     </View>}
-    {!eligible && !assigned && <Text style={ui.body}>Chọn chuyến đi và hoàn tất hồ sơ check-in để yêu cầu mã nhận thẻ.</Text>}
+    {!eligible && !assigned && <Text style={ui.body}>{closedVoyage && voyage ? 'Chuyến đã kết thúc hoặc bị hủy. Thông tin thẻ chỉ có thể xem lại.' : 'Chọn chuyến đi và hoàn tất hồ sơ check-in để yêu cầu mã nhận thẻ.'}</Text>}
     {catalog.voyages.length > 0 && <PassengerButton label="Chọn chuyến đi" variant="secondary" onPress={() => setChoices(true)} />}
     {card.data?.status === 'NOT_ASSIGNED' && !card.error && <Text style={ui.body}>Chưa cấp thẻ hành khách.</Text>}
     {card.data?.status === 'UNAVAILABLE' && <Text style={ui.body}>Thẻ chưa khả dụng trong chuyến đã chọn.</Text>}

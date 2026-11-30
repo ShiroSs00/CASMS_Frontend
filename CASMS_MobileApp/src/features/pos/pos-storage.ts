@@ -20,7 +20,10 @@ registerSessionCleanup(() => {
   if (!saved || saved.backend !== getApiUrl() || saved.owner !== employee?.user.id
     || saved.signedInAt !== employee.signedInAt) return Promise.resolve();
   // request() captures the employee bearer synchronously before logout clears it.
-  return api.request('/pos/session', { method: 'DELETE', posSession: saved.session.sessionToken });
+  return Promise.all([
+    api.request('/pos/session', { method: 'DELETE', posSession: saved.session.sessionToken }),
+    clearPosSession(saved.owner, saved.signedInAt, saved.session.sessionToken),
+  ]);
 });
 
 function changeSession(work: () => Promise<void>) {

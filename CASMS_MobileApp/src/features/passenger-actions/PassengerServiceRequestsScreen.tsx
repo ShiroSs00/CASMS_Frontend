@@ -17,6 +17,7 @@ import { Choice, BookingSelection, ConfirmAction, ErrorNotice, Input, LivePage, 
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
 import { dateTime, money, positiveQuantity, quantityError, serviceRequestActions, serviceRequestInput } from './passenger-model';
 import type { Service, ServiceRequest } from './passenger-types';
+import { mayClearRejectedServiceIntent, verifyServiceRecovery } from './passenger-validation';
 
 type Operation = { kind: 'create'; service: Service } | { kind: 'edit'; request: ServiceRequest } | { kind: 'cancel'; request: ServiceRequest };
 export function PassengerServiceRequestsScreen({ embedded = false }: { embedded?: boolean }) {
@@ -42,6 +43,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const [slotId, setSlotId] = useState('');
   const [pendingOperation, setPendingOperation] = useState<PendingServiceOperation | null>(null);
   const [operationLoaded, setOperationLoaded] = useState(false);
+  const [journalError, setJournalError] = useState<unknown>(null);
+  const [journalAttempt, setJournalAttempt] = useState(0);
   const pendingRef = useRef<PendingServiceOperation | null>(null);
   const payloadRef = useRef<string | null>(null), submitLock = useRef(false);
   const serviceId = operation?.kind === 'create' ? operation.service.id : '';
@@ -57,12 +60,16 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       pendingRef.current = value;
       setPendingOperation(value);
       setOperationLoaded(true);
-    }).catch(error => { if (current) setValidation(error); });
+      setJournalError(null);
+    }).catch(error => { if (current) setJournalError(error); });
     return () => { current = false; };
-  }, [context.ready, context.owner]);
+  }, [context.ready, context.owner, journalAttempt]);
   async function recover() {
     const owner = context.owner, pending = pendingRef.current;
     if (!owner || !pending || submitLock.current) return;
+    if (pending.bookingId !== selection.bookingId || pending.bookingPassengerId !== selection.bookingPassengerId) {
+      setValidation(new Error('Chọn đúng chuyến và hồ sơ của yêu cầu đang chờ trước khi đối chiếu.')); return;
+    }
     submitLock.current = true;
     const epoch = context.auth.session?.signedInAt, backend = getApiUrl();
     setValidation(null);
@@ -70,8 +77,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       const saved = await passengerApi.requestByOperationKey(pending.key);
       assertScope();
       if (useAuth.getState().session?.user.id !== owner || useAuth.getState().session?.signedInAt !== epoch || getApiUrl() !== backend) return;
-      if (saved.serviceId !== pending.serviceId || saved.bookingPassengerId !== pending.bookingPassengerId)
-        throw new Error('Yêu cầu đã lưu chưa khớp thao tác của bạn.');
+      verifyServiceRecovery(saved, pending);
       await clearServiceOperation(owner, pending.key);
       assertScope();
       pendingRef.current = null; payloadRef.current = null; setPendingOperation(null);
@@ -93,7 +99,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const selectedPerson = selection.people.find(p => p.bookingPassengerId === selection.bookingPassengerId);
   const canCreate = selection.ready;
   function open(value: Operation) {
-    if (submitLock.current) return;
+    if (submitLock.current || !selection.ready || !operationLoaded || (value.kind !== 'create' && (!!pendingOperation || requests.isFetching || !!requests.error))) return;
     action.reset(); setValidation(null); setSlotId(''); setQuantity(value.kind === 'create' ? '1' : String(value.request.quantity)); setNote(value.kind === 'create' ? '' : value.request.note ?? ''); setOperation(value);
     const pending = pendingRef.current;
     if (value.kind === 'create' && pending?.serviceId === value.service.id && pending.bookingPassengerId === selection.bookingPassengerId && pending.payload) {
@@ -101,7 +107,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     }
   }
   function submit() {
-    if (!operation || action.isPending || submitLock.current || !operationLoaded || !context.can('SERVICE_REQUEST_CREATE')) return;
+    if (!operation || !selection.ready || action.isPending || submitLock.current || !operationLoaded || !context.can('SERVICE_REQUEST_CREATE')) return;
     let amount = 1;
     try { if (operation.kind !== 'cancel') amount = positiveQuantity(quantity); if (note.length > 500) throw new Error('Ghi chú tối đa 500 ký tự.'); }
     catch (error) { setValidation(error); return; }
@@ -109,6 +115,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     if (captured.kind === 'create') {
       const service = captured.service;
       if (beforeDeparture && service.canBuyPreCruise === false) { setValidation(new Error('Dịch vụ không nhận yêu cầu trước chuyến.')); return; }
+      if (!beforeDeparture && service.canBuyOnboard === false) { setValidation(new Error('Dịch vụ không nhận yêu cầu trên tàu.')); return; }
       if ((service.requiresSchedule || service.preCruiseUsagePolicy === 'PER_DAY') && !slotId) {
         setValidation(new Error('Chọn lịch phục vụ cho dịch vụ này.')); return;
       }
@@ -134,12 +141,13 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         throw new Error('Phiên hành khách đã thay đổi.');
       if (captured.kind !== 'create') {
         const latest = await passengerApi.request(captured.request.id); assertCurrent(); assertScope();
-        if (latest.bookingId !== selection.bookingId || latest.bookingPassengerId !== person) throw new Error('Yêu cầu không thuộc hồ sơ đang chọn.');
+        if (latest.bookingId !== selection.bookingId || latest.bookingPassengerId !== person || latest.serviceId !== captured.request.serviceId) throw new Error('Yêu cầu không thuộc hồ sơ đang chọn.');
         if (captured.kind === 'cancel' && latest.status === 'CANCELLED') return latest;
         if (!serviceRequestActions(latest.status).includes(captured.kind) || (captured.kind === 'edit' && latest.usageMode === 'ONBOARD')) throw new Error('Trạng thái yêu cầu vừa thay đổi. Hãy tải lại.');
         const result = captured.kind === 'cancel' ? await passengerApi.cancelRequest(latest.id) : await passengerApi.updateRequest(latest.id, amount, note);
         assertCurrent(); assertScope();
-        if (result.id !== latest.id || result.bookingPassengerId !== person || result.bookingId !== selection.bookingId
+        if (result.id !== latest.id || result.serviceId !== latest.serviceId || (result.scheduleId ?? null) !== (latest.scheduleId ?? null) || result.bookingPassengerId !== person || result.bookingId !== selection.bookingId
+          || (captured.kind === 'edit' && (result.note ?? '') !== note.trim())
           || (captured.kind === 'cancel' ? result.status !== 'CANCELLED' : result.status !== 'REQUESTED' || result.quantity !== amount)) throw new Error('Chưa xác nhận được kết quả cập nhật yêu cầu.');
         return result;
       }
@@ -149,6 +157,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
         assertCurrent(); assertScope();
         if (prior) {
+          verifyServiceRecovery(prior, pendingRef.current);
           if (!matchesRequestIntent(prior, { serviceId: captured.service.id, bookingPassengerId: person, bookingId: selection.bookingId, quantity: amount, scheduleId: slotId, note }))
             throw new Error('Yêu cầu đang chờ không khớp hồ sơ. Hãy đối chiếu trước khi tạo yêu cầu mới.');
           await clearServiceOperation(owner, pendingRef.current.key); assertCurrent(); assertScope();
@@ -158,7 +167,10 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       const scoped = await passengerApi.scopedServices(person, selection.cruiseId); assertCurrent(); assertScope();
       const fresh = scoped.find(row => row.id === captured.service.id);
       if (!fresh) throw new Error('Dịch vụ không còn khả dụng trong chuyến đang chọn.');
-      if (fresh.price !== captured.service.price || fresh.currency !== captured.service.currency || fresh.requiresSchedule !== captured.service.requiresSchedule)
+      const preDeparture = Date.now() < Date.parse(selection.booking.data!.departureDatetime);
+      if (fresh.status !== 'ACTIVE' || (preDeparture ? !fresh.canBuyPreCruise : fresh.canBuyOnboard === false))
+        throw new Error('Dịch vụ không còn nhận yêu cầu trong thời gian này. Hãy cập nhật danh mục.');
+      if (fresh.price !== captured.service.price || fresh.currency !== captured.service.currency || fresh.requiresSchedule !== captured.service.requiresSchedule || fresh.preCruiseUsagePolicy !== captured.service.preCruiseUsagePolicy)
         throw new Error('Giá hoặc điều kiện dịch vụ vừa thay đổi. Tải lại và mở lại xác nhận.');
       if (slotId) {
         const freshSlots = await passengerApi.scopedSchedules(person, selection.cruiseId, captured.service.id); assertCurrent(); assertScope();
@@ -174,9 +186,10 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       if (payloadRef.current && payloadRef.current !== payload)
         throw new Error('Giữ nguyên nội dung của yêu cầu đang chờ đối chiếu.');
       let pending = pendingRef.current;
+      const newKey = pending ? undefined : newServiceOperationKey();
       if (pending && (pending.serviceId !== captured.service.id || pending.bookingPassengerId !== person))
         throw new Error('Đối chiếu yêu cầu trước trước khi tạo yêu cầu cho dịch vụ khác.');
-      if (!pending) pending = { key: newServiceOperationKey(), serviceId: captured.service.id,
+      if (!pending) pending = { key: newKey!, serviceId: captured.service.id,
         bookingId: selection.bookingId, bookingPassengerId: person, payload: { quantity: amount, scheduleId: slotId || null, noteFingerprint: serviceNoteFingerprint(note) } };
       if (pending.payload && (pending.payload.quantity !== amount || (pending.payload.scheduleId ?? '') !== slotId || pending.payload.noteFingerprint !== serviceNoteFingerprint(note))) throw new Error('Giữ nguyên nội dung yêu cầu đang chờ đối chiếu.');
       pending = await beginServiceOperation(owner, pending);
@@ -194,15 +207,13 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         assertCurrent(); assertScope();
       } catch (error) {
         assertCurrent(); assertScope();
-        if (error instanceof ApiError && [400, 403, 422].includes(error.status)) {
+        if (error instanceof ApiError && mayClearRejectedServiceIntent(error.status, newKey, pending.key)) {
           await clearServiceOperation(owner, pending.key);
           pendingRef.current = null; payloadRef.current = null; setPendingOperation(null);
         }
         throw error;
       }
-      if (saved.serviceId !== captured.service.id || saved.bookingPassengerId !== person
-          || saved.quantity !== amount || (saved.scheduleId ?? '') !== slotId)
-        throw new Error('Chưa đối chiếu được kết quả gửi yêu cầu.');
+      verifyServiceRecovery(saved, pending);
       await clearServiceOperation(owner, pending.key);
       pendingRef.current = null; payloadRef.current = null; setPendingOperation(null);
       return saved;
@@ -215,6 +226,9 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     <PassengerButton compact label="Hoạt động và tour" variant="text" onPress={() => router.push('/passenger-activities')} />
     <PassengerButton compact label="Quyền lợi đã mua" variant="text" onPress={() => router.push('/passenger-packages')} />
     <BookingSelection selection={selection} />
+    {!selection.ready && selection.voyage && <Text style={ui.body}>Chỉ gửi hoặc sửa yêu cầu khi hồ sơ chuyến đang hoạt động đã được xác minh. Chuyến đã kết thúc hoặc bị hủy chỉ có thể xem lại.</Text>}
+    {!operationLoaded && !journalError && <Loading text="Đang kiểm tra yêu cầu đang chờ…" />}
+    <ErrorNotice error={journalError} retry={() => { setJournalError(null); setJournalAttempt(value => value + 1); }} />
     <Text style={ui.caption}>Dịch vụ và lịch phục vụ dành cho hồ sơ trong chuyến đã chọn. Điều kiện được kiểm tra lại khi gửi yêu cầu.</Text>
     <ErrorNotice error={selection.booking.error ?? entitlements.error} />
     {selection.voyage && <Text style={ui.body}>{selection.voyage.cruiseName} · {selectedPerson?.fullName ?? 'Đang xác minh hồ sơ'} · {requests.isSuccess && !requests.error ? `${own.filter(r => ['REQUESTED','ACCEPTED','IN_PROGRESS'].includes(r.status)).length} yêu cầu đang xử lý` : 'Chưa cập nhật yêu cầu'}</Text>}
@@ -252,8 +266,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         {request.unitPriceSnapshot != null && <Text style={ui.caption}>Giá tham chiếu lúc yêu cầu {money(request.unitPriceSnapshot, request.currencySnapshot ?? null)}</Text>}
         {!!request.completedAt && <Text style={ui.caption}>Hoàn tất {dateTime(request.completedAt)}</Text>}
         {!!request.note && <Text style={ui.body}>{request.note}</Text>}
-        {context.can('SERVICE_REQUEST_CREATE') && request.usageMode !== 'ONBOARD' && serviceRequestActions(request.status).includes('edit') && !!services.data?.some(s => s.id === request.serviceId && s.status === 'ACTIVE') && <PassengerButton label="Sửa yêu cầu" variant="secondary" onPress={() => open({ kind: 'edit', request })} />}
-        {context.can('SERVICE_REQUEST_CREATE') && serviceRequestActions(request.status).includes('cancel') && <PassengerButton label="Hủy yêu cầu" variant="text" onPress={() => open({ kind: 'cancel', request })} />}
+        {context.can('SERVICE_REQUEST_CREATE') && request.usageMode !== 'ONBOARD' && serviceRequestActions(request.status).includes('edit') && !!services.data?.some(s => s.id === request.serviceId && s.status === 'ACTIVE') && <PassengerButton label="Sửa yêu cầu" variant="secondary" disabled={!selection.ready || !operationLoaded || !!pendingOperation || requests.isFetching || !!requests.error} onPress={() => open({ kind: 'edit', request })} />}
+        {context.can('SERVICE_REQUEST_CREATE') && serviceRequestActions(request.status).includes('cancel') && <PassengerButton label="Hủy yêu cầu" variant="text" disabled={!selection.ready || !operationLoaded || !!pendingOperation || requests.isFetching || !!requests.error} onPress={() => open({ kind: 'cancel', request })} />}
       </View>)}
       <PassengerButton label="Cập nhật yêu cầu" variant="text" loading={requests.isFetching} onPress={() => { void requests.refetch(); }} />
     </>}

@@ -31,7 +31,7 @@ export const request = z.object({
   assignedUserId: optionalId, requestTime: instant, note: optionalText,
   bookingPassengerId: optionalId, scheduleId: optionalId,
   passengerId: optionalId, bookingId: optionalId, completedAt: optionalInstant,
-  usageMode: z.enum(['PRE_CRUISE','ONBOARD']).nullable().default(null),
+  usageMode: z.enum(['LEGACY','PRE_CRUISE','ONBOARD']).nullable().default(null),
   unitPriceSnapshot: amount.nullable().default(null), currencySnapshot: optionalText,
   fareBenefitSnapshotId: optionalId, fulfillmentUnitCode: optionalText,
   fulfilledQuantity: z.number().int().nonnegative().nullable().default(null),
