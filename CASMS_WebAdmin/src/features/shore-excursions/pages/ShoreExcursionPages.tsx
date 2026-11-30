@@ -2,6 +2,7 @@ import { PermissionLink as Link } from '@/shared/ui'
 import { TechnicalDetails, RecordFacts } from '@/shared/ui'
 import { useCallback, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { journeyTime, validTimeZone } from '@/shared/lib/journey-time'
 import {cruiseContextReturn} from '@/shared/lib/cruise-context'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -48,6 +49,14 @@ export function ShoreExcursionListPage() {
     for (const key of ['q', 'cruiseStopId', 'supplierId', 'status']) { const value = String(values.get(key) ?? '').trim(); if (value) next.set(key, value) }
     setSearch(next)
   }
+  const stopTimeZone = (stopId: string | null) => {
+    const zone = stopId ? stops.data?.find(s => s.cruiseStopId === stopId)?.timeZoneId : null
+    return validTimeZone(zone) ? zone : null
+  }
+  const formatExcursionTime = (instant: string, stopId: string | null) => {
+    const zone = stopTimeZone(stopId)
+    return zone ? journeyTime(instant, zone) : displayTime(instant)
+  }
   const hasFilters = Boolean(keyword || cruiseStopId || supplierId || rawStatus)
   return <ShoreLayout>
     <PageHeader title={onboard ? "Tour trên bờ được giao" : "Tour trên bờ"} actions={access.canDo("EXCURSION_CREATE") && <ButtonLink to={`${root}/new`}>Tạo tour trên bờ</ButtonLink>} />
@@ -77,7 +86,7 @@ export function ShoreExcursionListPage() {
         </form>
         {query.loading ? <Loading label="Đang tải chuyến tham quan…" /> : query.error != null ? <ShoreError title={onboard ? "Không tải được tour được phân công" : "Không tải được tour trên bờ"} error={query.error} onRetry={query.reload} /> : query.data && (
           !visibleItems.length ? <Empty title="Chưa có chuyến tham quan phù hợp" /> : <DataTable label="Danh sách chuyến tham quan bờ" numericColumns={[4]} headers={['Mã / tên', 'Nhà cung cấp', 'Bắt đầu', 'Trở về dự kiến', 'Chỗ còn lại', 'Trạng thái']}>
-            {[...visibleItems].sort((a, b) => (Date.parse(b.createdAt ?? b.startTime) || 0) - (Date.parse(a.createdAt ?? a.startTime) || 0)).map((item) => <tr key={item.shoreExcursionId}><td><Link className={styles.link} to={`${root}/${item.shoreExcursionId}`}>{item.excursionName}</Link><div>{item.excursionCode ?? '—'}</div></td><td>{item.supplierName}</td><td>{displayTime(item.startTime)}</td><td>{displayTime(item.plannedReturnTime)}</td><td data-numeric>{item.availableCapacity} / {item.maximumCapacity}</td><td><ExcursionBadge status={item.status} /></td></tr>)}
+            {[...visibleItems].sort((a, b) => (Date.parse(b.createdAt ?? b.startTime) || 0) - (Date.parse(a.createdAt ?? a.startTime) || 0)).map((item) => <tr key={item.shoreExcursionId}><td><Link className={styles.link} to={`${root}/${item.shoreExcursionId}`}>{item.excursionName}</Link><div>{item.excursionCode ?? '—'}</div></td><td>{item.supplierName}</td><td>{formatExcursionTime(item.startTime, item.cruiseStopId)}</td><td>{formatExcursionTime(item.plannedReturnTime, item.cruiseStopId)}</td><td data-numeric>{item.availableCapacity} / {item.maximumCapacity}</td><td><ExcursionBadge status={item.status} /></td></tr>)}
           </DataTable>
         )}
     </section>
@@ -170,7 +179,7 @@ function ExcursionFacts({ item }: { item: ShoreExcursion }) {
     ...(item.excursionCode ? [['Mã tour', item.excursionCode] as [string, string]] : []),
     ['Nhà cung cấp', item.supplierName],
     ['Bắt đầu', displayTime(item.startTime)], ['Trở về dự kiến', displayTime(item.plannedReturnTime)], ['Điểm tập trung', item.meetingPoint],
-    ['Khách tối thiểu', item.minimumParticipants ?? '—'], ['Sức chứa', item.maximumCapacity], ['Đã đăng ký', item.registeredParticipants], ['Chỗ còn lại', item.availableCapacity],
+    ['Khách tối thiểu', item.minimumParticipants ?? '—'], ['Sức chứa', item.maximumCapacity], ['Số nhân viên phục vụ cần', item.requiredStaffCount], ['Đã đăng ký', item.registeredParticipants], ['Chỗ còn lại', item.availableCapacity],
     ['Giá', item.price === null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')}${item.currencyCode ? ` ${item.currencyCode}` : ''}`],
     ...(item.cancellationReason ? [['Lý do hủy', item.cancellationReason] as [string, string]] : []),
     ['Ngày tạo', displayTime(item.createdAt)], ['Cập nhật', displayTime(item.updatedAt)],

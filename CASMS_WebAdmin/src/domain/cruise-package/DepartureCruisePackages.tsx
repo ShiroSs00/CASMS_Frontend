@@ -8,7 +8,7 @@ import { Badge, Button, ButtonLink, DataTable, Empty, Field, Modal, Notice, Unsa
 import { cruisePackageApi, type Benefit, type CruisePackageContext, type CruisePackageOffer, type OfferInput } from './api'
 import {QueryState} from './Workspace'
 import {useShipPackageTemplates} from './ship-template-options'
-import {inclusionLabels,lifecycle,offerConditionCopy} from './labels'
+import {inclusionLabels,lifecycle} from './labels'
 import {useCruisePackageMutation} from './useCruisePackageMutation'
 import styles from './Workspace.module.css'
 import {benefitQuantity} from './benefit-copy'
@@ -16,7 +16,18 @@ import { journeyTime, wallTimeToInstant, zonedInput, SHIP_TIME_ZONE } from '@/sh
 
 type Run=(action:()=>Promise<unknown>,message:string)=>Promise<boolean>
 
-
+const offerConditionCopy: Record<string,string> = {
+  OFFER_NOT_PUBLISHED:'Gói chưa được phát hành.',
+  TEMPLATE_NOT_PUBLISHED:'Cần dùng phiên bản mẫu đã phát hành.',
+  SHIP_CHANGED:'Cần kiểm tra lại gói sau khi đổi tàu.',
+  PRICE_NOT_APPROVED:'Giá cần được Quản lý vận hành duyệt.',
+  OUTSIDE_SALES_WINDOW:'Chưa ở trong thời gian bán của gói.',
+  CABIN_MAPPING_INVENTORY_UNAVAILABLE:'Hạng phòng chưa có cabin khả dụng.',
+  BENEFIT_OCCURRENCE_UNBOUND:'Cần chọn lần phục vụ cho quyền lợi còn thiếu.',
+  SERVICE_NOT_AVAILABLE_ON_SHIP:'Cần bố trí dịch vụ đang hoạt động trên tàu.',
+  BENEFIT_OCCURRENCE_WRONG_CRUISE:'Cần chọn lần phục vụ thuộc chuyến này.',
+  INCLUDED_BENEFIT_UNAVAILABLE:'Quyền lợi đi kèm chưa có suất phục vụ khả dụng.',
+}
 
 function toInputDateTime(iso?: string | null): string {
   if (!iso) return ''
@@ -361,12 +372,12 @@ function BenefitBinding({item,benefit,cruiseId,disabled,run}:{item:CruisePackage
     </div>
     {canPick&&<div className={styles.bindingAction}>
       {resources.loading&&<p className={styles.offerMeta} role="status">Đang tải lần phục vụ…</p>}
-      {resources.error&&<Button tone="secondary" autoWidth onClick={resources.retry}>Thử tải lại</Button>}
-      {resources.data&&options.length===0&&<p className={styles.offerMeta}>
-        {serviceId?'Cần bố trí dịch vụ trên tàu.':bindings.length===0?'Cần thêm lần phục vụ vào chương trình chuyến.':''}
+      {resources.error&&<Notice tone="error" title="Chưa tải được lần phục vụ"><p>Chưa xác minh được các lần phục vụ có thể liên kết. Tải lại trước khi chọn.</p><Button tone="secondary" autoWidth onClick={resources.retry}>Thử tải lại</Button></Notice>}
+      {!resources.loading&&!resources.error&&resources.data&&options.length===0&&<p className={styles.offerMeta}>
+        {serviceId?'Cần bố trí dịch vụ trên tàu.':bindings.length===0?'Cần thêm lần phục vụ vào chương trình chuyến.':'Đã liên kết các lần phục vụ hiện có.'}
       </p>}
-      {serviceId&&options.length>0&&<Button tone="secondary" autoWidth onClick={()=>void link(serviceId)}>Liên kết dịch vụ</Button>}
-      {!serviceId&&options.length>0&&<div className={styles.bindingControls}>
+      {!resources.loading&&!resources.error&&serviceId&&options.length>0&&<Button tone="secondary" autoWidth onClick={()=>void link(serviceId)}>Liên kết dịch vụ</Button>}
+      {!resources.loading&&!resources.error&&!serviceId&&options.length>0&&<div className={styles.bindingControls}>
         <Field htmlFor={`fare-binding-${item.offer.id}-${benefit.id}`} label="Lần phục vụ">
           <select id={`fare-binding-${item.offer.id}-${benefit.id}`} value={occurrence} onChange={event=>setOccurrence(event.target.value)}>
             <option value="">Chọn lần phục vụ</option>
@@ -524,9 +535,10 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
   },[cruiseId,access.userId]))
   const refresh=()=>setEpoch(v=>v+1),mutation=useCruisePackageMutation(refresh,onChanged)
   useFormChanges(false,mutation.busy)
-  const disabled=mutation.busy||mutation.needsReview||query.loading||query.refreshing||Boolean(query.error)||!query.data
+  const disabled=mutation.busy||mutation.needsReview||query.loading||Boolean(query.error)||!query.data
   const data=query.data??(saved?.userId===access.userId?saved:null)
   const canManageTemplates=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.canDo('TOUR_PACKAGE_MANAGE')
+  const lockedReviewState=data?.context.planStatus==='APPROVED'||data?.context.planStatus==='SUBMITTED'
   const templates = useShipPackageTemplates(canManageTemplates && data?.context.canConfigure ? data.context.shipId : null, epoch)
   return <section className={styles.offerWorkspace} aria-label='Gói du thuyền của chuyến'>{!embedded&&<h2>Gói du thuyền của chuyến</h2>}
     <QueryState loading={query.loading} error={query.error}/>{!creatingOffer&&mutation.feedback}
@@ -543,7 +555,11 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
         <Button tone="secondary" size="compact" onClick={templates.retry}>Tải lại mẫu gói</Button>
       </Notice>
     )}
-    {canManageTemplates&&data?.context.shipId&&!data.context.canConfigure&&<Notice title="Chưa thể thêm gói cho chuyến" tone="warning">Cấu hình gói chỉ khả dụng khi chuyến và hồ sơ đang cho phép chỉnh sửa.</Notice>}
+    {canManageTemplates&&data?.context.shipId&&!data.context.canConfigure&&<Notice
+      title={data.context.planStatus==='APPROVED'?'Hồ sơ đã phê duyệt · Chỉ xem':data.context.planStatus==='SUBMITTED'?'Hồ sơ đang chờ duyệt · Chỉ xem':'Chưa thể thêm gói cho chuyến'}
+      tone={lockedReviewState?'info':'warning'}>
+      {lockedReviewState?'Bạn có thể xem gói và phiên bản giá. Cấu hình gói đang được khóa theo trạng thái hồ sơ.':'Cấu hình gói chỉ khả dụng khi chuyến và hồ sơ đang cho phép chỉnh sửa.'}
+    </Notice>}
     {data&&!data.context.shipId&&<Notice title="Chưa được phân công tàu" tone="warning"><p>Cần có tàu trước khi cấu hình gói du thuyền của chuyến.</p></Notice>}
     {access.canDo('TOUR_PACKAGE_ASSIGN')&&renderAssignment?.(()=>{refresh();onChanged()})}
     {!creatingOffer&&data?.offers.length===0&&!access.canDo('TOUR_PACKAGE_ASSIGN')&&<Empty title="Chưa có gói du thuyền được gán"><p>{canManageTemplates ? 'Chọn phiên bản mẫu đã phát hành để thêm gói cho chuyến này.' : 'Đang chờ Quản lý hoạt động và dịch vụ cấu hình gói và gửi phiên bản giá.'}</p></Empty>}

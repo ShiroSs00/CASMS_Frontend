@@ -271,9 +271,15 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
             onRetry={manager ? crmPlan.retry : salePlan.retry}
             showPlan={manager || operations}
           />
-          {operations&&<OperationsStatus id={cruise.cruiseId} refreshKey={checkEpoch}/>}
           {!manager&&(cruise.sourceVersionId||operations)&&<div id="departure-steps" className={preparationStyles.stepNavigation}><DepartureMilestones sourceConfigured={Boolean(cruise.sourceVersionId)} operationsStep={operations?operationsStep:undefined} onOperationsStepChange={operations?goOperationsStep:undefined} canAccessStep2={canOpsStep2} canAccessStep3={canOpsStep3} receivingBookings={sellability.data?.publicSaleState==='OPEN_FOR_SALE'} activeStep={manager?(reviewStep?3:2):undefined} onStepChange={manager?goPreparationStep:undefined} canReviewPreparation={canReviewPreparation}/></div>}
-          {operations?<DepartureTabs section={section} onChange={goSection} excludeKeys={['checks','departure-start']}/>:!reviewStep&&section!=='changes'&&<DepartureTabs section={section} onChange={goSection} excludeKeys={['departure-start']}/>}
+          {operations?<details key={`${reviewStep}:${section}`} className={preparationStyles.secondarySection}
+            open={!reviewStep&&section!=='overview'&&section!=='checks'}>
+            <summary>Thông tin chuyến và vận hành{!reviewStep&&section!=='overview'&&section!=='checks'?` · ${sectionLabel(section)}`:''}</summary>
+            <div className={preparationStyles.secondaryBody}>
+              <OperationsStatus id={cruise.cruiseId} refreshKey={checkEpoch}/>
+              <DepartureTabs section={section} onChange={goSection} excludeKeys={['checks','departure-start']}/>
+            </div>
+          </details>:!reviewStep&&section!=='changes'&&<DepartureTabs section={section} onChange={goSection} excludeKeys={['departure-start']}/>}
           {operations&&!reviewStep&&section!=='checks'&&<Button tone="secondary" onClick={()=>goOperationsStep(operationsStep)}>Quay lại {operationsStep===1?'xét duyệt hồ sơ':operationsStep===2?'xác nhận sẵn sàng':'mở bán'}</Button>}
           <div id="departure-content">
           {reviewStep?(operations?<section className={preparationStyles.content} aria-label="Xét duyệt hồ sơ"><CruisePlanReview itineraryMode={cruise.itineraryMode} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} mode="review" onSection={goSection}/>{canReadSaleTerms&&salePlan.loading&&<Loading label="Đang xác định điều kiện mở bán…"/>}{canReadSaleTerms&&salePlan.error&&<Notice title="Chưa tải được thông tin chuyến" tone="error"><Button onClick={salePlan.retry}>Tải lại</Button></Notice>}{showSaleTerms&&<DepartureSaleTerms key={`${access.userId}:${cruise.cruiseId}`} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} unified={salePlan.data?.unifiedPackageReview} focusOnMount={params.get('focus')==='sale-terms'}/>}{salePlan.data&&!salePlan.data.unifiedPackageReview&&<DeparturePricingPolicy packageManaged={showSaleTerms} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()}/>}{opsPlanApproved&&<Button tone="secondary" onClick={()=>goOperationsStep(2)}>Kiểm tra điều kiện mở bán</Button>}</section>:<CruisePlanSubmission detail={detail} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onPrepare={()=>goPreparationStep(2)} onSection={goSection}/>):<>

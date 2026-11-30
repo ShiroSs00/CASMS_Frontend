@@ -278,8 +278,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border-default);
 }
 
 .roomCardHead h3 {
@@ -1016,6 +1014,11 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
+}
+.roomActionSlot {
+  min-width: 6.5rem;
+  display: flex;
+  justify-content: flex-end;
 }
 .summaryMedia {
   position: relative;

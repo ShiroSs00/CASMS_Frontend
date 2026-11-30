@@ -8,7 +8,7 @@ import workspaceStyles from '../components/ManagerWorkspace.module.css'
 
 const v2WaitingCopy: Record<string, string> = {
   PENDING_ASM: 'Quản lý dịch vụ đang phụ trách chuẩn bị chương trình và xác định số nhân viên cần cho từng dịch vụ, hoạt động.',
-  PENDING_SHIP_REVIEW: 'Đang chờ Quản lý tàu mở khu vực, gắn máy POS và bố trí dịch vụ (xong sẽ chuyển thẳng sang HR phân công).',
+  PENDING_SHIP_REVIEW: 'Đang chờ Quản lý tàu mở khu vực, gắn máy POS và bố trí dịch vụ, rồi chuyển Quản lý nhân sự phân công.',
   SENT_TO_HR: 'Đang chờ Quản lý nhân sự phân công đủ nhân viên cho từng dịch vụ, khu vực và ca hoạt động.',
   HR_SUBMITTED: 'Quản lý nhân sự đã gửi phương án. Đang chờ Quản lý tàu xác nhận sau phân công trước khi bạn rà soát.',
   PLANNER_CONFIRMED: 'Đã gửi Quản lý vận hành xem xét và phê duyệt phương án nhân sự.',

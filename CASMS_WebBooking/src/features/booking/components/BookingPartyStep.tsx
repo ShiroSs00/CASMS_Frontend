@@ -11,11 +11,12 @@ const partyPresets = [
   { label: 'Gia đình', sub: '4 khách · 2 phòng', rooms: [2, 2] },
 ] as const
 
-export function BookingPartyStep() {
+export function BookingPartyStep({ maxCabinCapacity }: { maxCabinCapacity?: number | null }) {
   const { draft, setDraft, personIds, setPersonIds, setErrors, setPartyConfirmed } = useLiveBooking()
   const [pending, setPending] = useState<(() => void) | null>(null)
   const [showAdvancedMove, setShowAdvancedMove] = useState(false)
   const groups = groupPassengers(draft.passengers)
+  const effectiveMaxPerRoom = typeof maxCabinCapacity === 'number' && maxCabinCapacity > 0 ? maxCabinCapacity : null
 
   function change(action: () => void, protect: boolean) {
     if (protect) setPending(() => action)
@@ -105,18 +106,24 @@ export function BookingPartyStep() {
 
   return <Panel title="Số phòng &amp; hành khách đi cùng">
     <div className={styles.section}>
+      <p className={styles.muted} role="status">
+        Tổng cộng: <strong>{draft.passengers.length} hành khách</strong> · <strong>{groups.length} phòng</strong>
+        {effectiveMaxPerRoom != null ? ` (tối đa ${effectiveMaxPerRoom} khách/phòng theo cabin trống hiện tại)` : ''}
+      </p>
       <div className={styles.presetGrid} role="group" aria-label="Chọn nhanh số khách và số phòng">
         {partyPresets.map(preset => {
           const active = currentShape === preset.rooms.join(',')
+          const exceedsCapacity = effectiveMaxPerRoom != null && preset.rooms.some(size => size > effectiveMaxPerRoom)
           return <button
             key={preset.label}
             type="button"
+            disabled={exceedsCapacity}
             className={`${styles.presetCard} ${active ? styles.presetCardActive : ''}`}
             aria-pressed={active}
             onClick={() => applyPreset(preset.rooms)}
           >
             <strong>{preset.label}</strong>
-            <span>{preset.sub}</span>
+            <span>{exceedsCapacity ? `Vượt sức chứa phòng (${effectiveMaxPerRoom} khách)` : preset.sub}</span>
           </button>
         })}
       </div>
@@ -126,6 +133,7 @@ export function BookingPartyStep() {
           const isLeadRoom = group.members.includes(0)
           const lastMemberIndex = group.members[group.members.length - 1]
           const canDecrease = draft.passengers.length > 1 && group.members.length > 1
+          const canIncrease = effectiveMaxPerRoom == null || group.members.length < effectiveMaxPerRoom
           return <section className={styles.roomCard} key={group.key} aria-label={group.label}>
             <div className={styles.roomCardHead}>
               <div className={styles.roomCardMeta}>
@@ -152,14 +160,19 @@ export function BookingPartyStep() {
                       type="button"
                       className={styles.stepperBtn}
                       aria-label={`Thêm 1 khách vào ${group.label}`}
+                      disabled={!canIncrease}
                       onClick={() => addGuestToGroup(group.key)}
                     >+</button>
                   </div>
                 </div>
-                {!isLeadRoom && (
-                  <Button tone="text" size="compact" autoWidth onClick={() => removeRoom(group.key)}>
-                    Xóa phòng
-                  </Button>
+                {groups.length > 1 && (
+                  <div className={styles.roomActionSlot}>
+                    {!isLeadRoom && (
+                      <Button tone="text" size="compact" autoWidth onClick={() => removeRoom(group.key)}>
+                        Xóa phòng
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

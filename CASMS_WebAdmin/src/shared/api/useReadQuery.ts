@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSessionAccess } from '../auth/session-access'
+import { ApiError } from './client'
 
 export function useReadQuery<T>(key: string, load: (signal: AbortSignal) => Promise<T>, retentionKey = key) {
   const access = useSessionAccess()
@@ -15,7 +16,7 @@ export function useReadQuery<T>(key: string, load: (signal: AbortSignal) => Prom
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) setResult(previous => ({
         key: scopedKey, retentionKey: scopedRetentionKey, load, attempt,
-        data: previous?.retentionKey === scopedRetentionKey ? previous.data : null,
+        data: !(error instanceof ApiError && [401, 403].includes(error.status)) && previous?.retentionKey === scopedRetentionKey ? previous.data : null,
         error: error instanceof Error ? error : new Error('Không tải được dữ liệu.'),
       }))
     })

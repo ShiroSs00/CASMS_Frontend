@@ -21,6 +21,7 @@ import type { Report } from '../model/plan'
 import styles from '../Planning.module.css'
 import { violationTarget } from '../model/violation-target'
 import { normalizeBoundaryDays } from '../model/day-labels'
+import { withKnownDisembarkationDay } from '../model/disembarkation'
 import { versionContext } from '../model/version-context'
 import { durationRules, supportedDuration } from '../model/duration'
 import { callTypeTimingViolations, callsAfterTerminal, consecutiveSamePortViolations, departureTimingViolations, stopTimingViolations, portScopeViolations, linkedTourViolations, routeOrderViolations, portMatchesScope } from '../model/port-rules'
@@ -95,7 +96,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   const normalizedContent=(target:Version)=>{
     const base=contentOf(target)
     return target.status==='DRAFT'&&can('TRIP_PLAN_WRITE')&&!gateway.readOnly&&trip.status!=='ARCHIVED'
-      ?{...base,days:normalizeBoundaryDays(base.days)}
+      ?{...base,days:normalizeBoundaryDays(base.days),stops:base.stops.map(stop=>withKnownDisembarkationDay(stop,base.days.length))}
       :base
   }
   const [version,setVersion]=useState(initial),[content,setContent]=useState<Content>(()=>normalizedContent(initial))
@@ -152,7 +153,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   function showValidation(){requestAnimationFrame(()=>{const section=document.getElementById('planning-validation');section?.scrollIntoView({block:'center'});section?.focus()})}
   function invalidateCheck(){setReport(null)}
   function accept(saved:Version){invalidateCheck();setVersion(saved);setContent(normalizedContent(saved));setReport(null);setTrip(old=>({...old,status:saved.status==='PUBLISHED'&&old.status==='DRAFT'?'READY':old.status,versions:old.versions?.map(v=>v.versionId===saved.versionId?saved:v)}))}
-  function edit(next:Content){if(!editable||lock.current)return;invalidateCheck();setContent({...next,stops:projectRoute(next).stops,days:normalizeBoundaryDays(next.days)});setShowMissingFields(false);setFault(null);setLocated(null);setMessage('')}
+  function edit(next:Content){if(!editable||lock.current)return;invalidateCheck();setContent({...next,stops:projectRoute(next).stops.map(stop=>withKnownDisembarkationDay(stop,next.days.length)),days:normalizeBoundaryDays(next.days)});setShowMissingFields(false);setFault(null);setLocated(null);setMessage('')}
   async function run(label:string,work:()=>Promise<void>,mutation:boolean|(()=>boolean)=true,onFault?:(fault:PlanningFault)=>void){
     if(lock.current)return;lock.current=true;setBusy(label);setFault(null);setMessage('')
     try{await work()}catch(e){const error=failure(e);setFault(error);if((typeof mutation==='function'?mutation():mutation)&&(error.status===0||error.status===409||error.status>=500))setUncertain(true);onFault?.(error)}finally{lock.current=false;setBusy('')}

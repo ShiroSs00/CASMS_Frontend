@@ -1,5 +1,72 @@
 [
   {
+    "method": "GET",
+    "path": "/operation-permissions",
+    "mode": "ANY",
+    "permissions": ["SERVICE_READ", "ACTIVITY_READ", "POS_MANAGE"],
+    "source": "com/casms/pos/ResourceOperationController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/servicepackage/services/{id}/permissions",
+    "mode": "ANY",
+    "permissions": ["SERVICE_READ", "POS_MANAGE"],
+    "source": "com/casms/pos/ResourceOperationController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/servicepackage/services/{id}/permissions",
+    "mode": "ALL",
+    "permissions": ["SERVICE_UPDATE"],
+    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "source": "com/casms/pos/ResourceOperationController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/ships/{shipId}/models/{modelId}/public-disclosure",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_MODEL_READ"
+    ],
+    "source": "com/casms/ship/controller/ShipModelPublicDisclosureController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/ships/{shipId}/models/{modelId}/areas/{areaId}/public-disclosure",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_MODEL_PUBLIC_VISIBILITY_UPDATE"
+    ],
+    "source": "com/casms/ship/controller/ShipModelPublicDisclosureController.java",
+    "roles": [
+      "ADMIN"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/ships/{shipId}/models/{modelId}/public-release/approve",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_MODEL_PUBLIC_REVIEW"
+    ],
+    "source": "com/casms/ship/controller/ShipModelPublicDisclosureController.java",
+    "roles": [
+      "ADMIN"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/ships/{shipId}/models/{modelId}/public-release/revoke",
+    "mode": "ALL",
+    "permissions": [
+      "SHIP_MODEL_PUBLIC_REVIEW"
+    ],
+    "source": "com/casms/ship/controller/ShipModelPublicDisclosureController.java",
+    "roles": [
+      "ADMIN"
+    ]
+  },
+  {
     "method": "PATCH",
     "path": "/trip-planning/catalogs/geography/{kind}/{code}/status",
     "mode": "ANY",
@@ -530,15 +597,23 @@
     "method": "GET",
     "path": "/cruise-preparation-reviews/operating-budgets",
     "mode": "ALL",
-    "permissions": ["CRUISE_PREPARATION_CONFIRM"],
-    "roles": ["OPERATIONS_MANAGER"]
+    "permissions": [
+      "CRUISE_PREPARATION_CONFIRM"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ]
   },
   {
     "method": "GET",
     "path": "/cruise-preparation-reviews/operating-budgets/{cruiseId}/history",
     "mode": "ALL",
-    "permissions": ["CRUISE_PREPARATION_CONFIRM"],
-    "roles": ["OPERATIONS_MANAGER"]
+    "permissions": [
+      "CRUISE_PREPARATION_CONFIRM"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ]
   },
   {
     "method": "GET",
@@ -6157,146 +6232,146 @@
     ],
     "source": "com/casms/ship/controller/ShipOperationalRecordController.java"
   },
-{
-  "method": "GET",
-  "path": "/cruise/{cruiseId}/regulations/private",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_READ"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java"
-},
-{
-  "method": "POST",
-  "path": "/cruise/{cruiseId}/regulations/private",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_ASSIGN"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "CRUISE_MANAGER",
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "PUT",
-  "path": "/cruise/{cruiseId}/regulations/private/{regulationId}",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_ASSIGN"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "CRUISE_MANAGER",
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "DELETE",
-  "path": "/cruise/{cruiseId}/regulations/private/{regulationId}",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_REMOVE"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "CRUISE_MANAGER",
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "POST",
-  "path": "/cruise/{cruiseId}/regulations/private/{regulationId}/activate",
-  "mode": "ALL",
-  "permissions": [
-    "REGULATION_ACTIVATE"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "GET",
-  "path": "/cruises/{cruiseId}/regulations/private",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_READ"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java"
-},
-{
-  "method": "POST",
-  "path": "/cruises/{cruiseId}/regulations/private",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_ASSIGN"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "CRUISE_MANAGER",
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "PUT",
-  "path": "/cruises/{cruiseId}/regulations/private/{regulationId}",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_ASSIGN"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "CRUISE_MANAGER",
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "DELETE",
-  "path": "/cruises/{cruiseId}/regulations/private/{regulationId}",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_REGULATION_REMOVE"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "CRUISE_MANAGER",
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "POST",
-  "path": "/cruises/{cruiseId}/regulations/private/{regulationId}/activate",
-  "mode": "ALL",
-  "permissions": [
-    "REGULATION_ACTIVATE"
-  ],
-  "source": "com/casms/ship/controller/CruiseRegulationController.java",
-  "roles": [
-    "OPERATIONS_MANAGER"
-  ]
-},
-{
-  "method": "GET",
-  "path": "/cruise/{cruiseId}/service-locations/options",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_READ",
-    "TOUR_PACKAGE_MANAGE"
-  ],
-  "source": "com/casms/ship/controller/CruiseServiceLocationController.java"
-},
-{
-  "method": "GET",
-  "path": "/cruise-preparation-reviews/planning-tasks",
-  "mode": "ALL",
-  "permissions": [
-    "CRUISE_PREPARATION_CONFIRM"
-  ],
-  "roles": [
-    "OPERATIONS_MANAGER"
-  ],
-  "source": "com/casms/ship/controller/CruisePreparationReviewController.java"
-}
+  {
+    "method": "GET",
+    "path": "/cruise/{cruiseId}/regulations/private",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_READ"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise/{cruiseId}/regulations/private",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_ASSIGN"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise/{cruiseId}/regulations/private/{regulationId}",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_ASSIGN"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/cruise/{cruiseId}/regulations/private/{regulationId}",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_REMOVE"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/cruise/{cruiseId}/regulations/private/{regulationId}/activate",
+    "mode": "ALL",
+    "permissions": [
+      "REGULATION_ACTIVATE"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/cruises/{cruiseId}/regulations/private",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_READ"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruises/{cruiseId}/regulations/private",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_ASSIGN"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/cruises/{cruiseId}/regulations/private/{regulationId}",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_ASSIGN"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/cruises/{cruiseId}/regulations/private/{regulationId}",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_REGULATION_REMOVE"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/cruises/{cruiseId}/regulations/private/{regulationId}/activate",
+    "mode": "ALL",
+    "permissions": [
+      "REGULATION_ACTIVATE"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationController.java",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/cruise/{cruiseId}/service-locations/options",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_READ",
+      "TOUR_PACKAGE_MANAGE"
+    ],
+    "source": "com/casms/ship/controller/CruiseServiceLocationController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-preparation-reviews/planning-tasks",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_PREPARATION_CONFIRM"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/CruisePreparationReviewController.java"
+  }
 ]

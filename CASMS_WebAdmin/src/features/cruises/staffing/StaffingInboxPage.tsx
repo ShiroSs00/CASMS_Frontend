@@ -413,7 +413,7 @@ function StaffingInbox({ review }: { review: boolean }) {
                             ...(request.needs ?? []).map(need => ({ id: need.needId, label: `${need.areaName} · ${positionLabels[need.positionCode] ?? need.positionCode}`, assigned: need.assignedUserIds.length, required: need.requiredCount })),
                           ] : request.requirements.map(need => ({ id: need.serviceId, label: need.serviceName, assigned: need.assigned, required: need.required }))).map((need, index) => <li key={`${need.id}:${index}`}><span>{need.label}</span><span>{need.assigned} / {need.required}</span></li>)}</ul></td>
                           <td>
-                            <span className={missing > 0 ? styles.queueGap : styles.queueReady}>
+                            <span className={request.status === 'PENDING_SHIP_REVIEW' ? styles.subtle : missing > 0 ? styles.queueGap : styles.queueReady}>
                               {request.status === 'PENDING_SHIP_REVIEW' ? 'Chờ xác nhận nhu cầu'
                                 : missing > 0 ? `Còn thiếu ${missing} người` : request.workflowVersion === 'V2' ? 'Đủ theo nhu cầu khu vực' : 'Đủ dịch vụ · Kiểm tra thêm phân ca'}
                             </span>
@@ -435,7 +435,7 @@ function StaffingInbox({ review }: { review: boolean }) {
                               {hr && request.status === 'SENT_TO_HR'
                                 ? 'Phân công'
                                 : isSingleListShip && actionableIds.has(request.id)
-                                  ? 'Xử lý'
+                                  ? request.status === 'PENDING_SHIP_REVIEW' ? 'Chuẩn bị nhu cầu' : 'Xác nhận nhân sự'
                                   : 'Xem chi tiết'}
                             </Button>
                           </td>
@@ -722,6 +722,7 @@ function useStaffCandidates(cruiseId: string, kind: WorkPlan['windows'][number][
       signal => (kind && resourceId ? staffingApi.candidates(cruiseId, kind, resourceId, signal) : Promise.resolve([])),
       [cruiseId, kind, resourceId],
     ),
+    `staffing-candidates:${cruiseId}:${kind}:${resourceId}`,
   )
 }
 
@@ -732,6 +733,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
   const optionsQuery = useReadQuery(
     `staffing-cruise-options:${cruiseId}:${request.revision}`,
     useCallback(signal => cruiseStaffApi.options(cruiseId, signal), [cruiseId]),
+    `staffing-cruise-options:${cruiseId}`,
   )
   const shifts = (plan.data?.windows ?? []).filter(w => w.kind === 'ONBOARD' || w.kind === 'SHORE')
   const firstOpenService = activityOnly

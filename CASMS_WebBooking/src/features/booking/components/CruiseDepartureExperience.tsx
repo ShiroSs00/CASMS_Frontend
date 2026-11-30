@@ -13,7 +13,7 @@ import { publicContentFailure } from '../model/public-content-feedback'
 import { PublicCruiseItinerary, type PublicItineraryRead } from './PublicCruiseInformation'
 import { IncludedBenefits, PublicCruisePackages, type CruisePackageRead } from './PublicCruisePackages'
 import { useBookingModelRenderer } from './BookingModelIntegration'
-import { useUsdReference, type DisplayRate } from './usd-reference'
+import { comparableLowest, experiencePrice, priceUnits, publicPrice } from '../model/public-pricing'
 import styles from './CruiseDetail.module.css'
 
 const departureTime = new Intl.DateTimeFormat('vi-VN', {
@@ -45,13 +45,10 @@ function journeyFacts(itinerary: PublicItineraryRead['data']) {
 }
 
 function startingPrice(offers: NonNullable<CruisePackageRead['data']>['offers']) {
-  let lowest: { amount: string; currency: string; units: bigint } | undefined
-  for (const { selection: { amount }, currencyCode } of offers) {
-    const [whole, fraction = ''] = amount.split('.')
-    const units = BigInt(whole + fraction.padEnd(4, '0'))
-    if (!lowest || units < lowest.units) lowest = { amount, currency: currencyCode, units }
-  }
-  return lowest && `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: lowest.currency === 'VND' ? 0 : 2 }).format(Number(lowest.amount))} ${lowest.currency}`
+  const lowest = comparableLowest(offers)
+  if (lowest === undefined) return undefined
+  const offer = offers.find(item => priceUnits(item.selection.amount) === lowest)
+  return offer && publicPrice(offer.selection.amount, offer.currencyCode)
 }
 
 function routeStops(cruise: LiveCruise, ports: ReturnType<typeof journeyFacts>['ports']) {
@@ -171,23 +168,23 @@ function ShipExperience({ cruise, facts, offers }: {
           <p className={styles.shipTitle}>{cruise.ship ?? 'Chưa có thông tin tàu'}</p>
           <p className={styles.shipSubtitle}>
             {cruise.ship
-              ? 'Không gian lưu trú, ẩm thực, giải trí và hồ bơi hướng biển được phân bổ đồng bộ theo chuyến khởi hành này.'
+              ? 'Xem các dịch vụ, hoạt động và quyền lợi được công bố cho chuyến khởi hành này.'
               : 'Thông tin tàu cho chuyến khởi hành này đang được cập nhật.'}
           </p>
         </div>
       </div>
-      <div className={styles.shipVisualStrip} aria-label="Không gian nổi bật trên du thuyền">
+      <div className={styles.shipVisualStrip} aria-label="Ảnh minh họa trải nghiệm du thuyền">
         <figure className={styles.shipVisualCard}>
-          <img src={experiencePhotos.dining} alt="Nhà hàng & Ẩm thực hướng biển" width="640" height="360" loading="lazy" />
-          <figcaption>Nhà hàng &amp; Ẩm thực quốc tế</figcaption>
+          <img src={experiencePhotos.dining} alt="Ảnh minh họa không gian ẩm thực" width="640" height="360" loading="lazy" />
+          <figcaption>Ảnh minh họa · Ẩm thực</figcaption>
         </figure>
         <figure className={styles.shipVisualCard}>
-          <img src={experiencePhotos.spaWellness} alt="Hồ bơi vô cực & Spa thư giãn" width="640" height="360" loading="lazy" />
-          <figcaption>Boong hồ bơi &amp; Spa hướng biển</figcaption>
+          <img src={experiencePhotos.spaWellness} alt="Ảnh minh họa không gian thư giãn" width="640" height="360" loading="lazy" />
+          <figcaption>Ảnh minh họa · Thư giãn</figcaption>
         </figure>
         <figure className={styles.shipVisualCard}>
-          <img src={experiencePhotos.entertainment} alt="Sân khấu giải trí & Lounge buổi tối" width="640" height="360" loading="lazy" />
-          <figcaption>Sân khấu giải trí &amp; Lounge</figcaption>
+          <img src={experiencePhotos.entertainment} alt="Ảnh minh họa không gian giải trí" width="640" height="360" loading="lazy" />
+          <figcaption>Ảnh minh họa · Giải trí</figcaption>
         </figure>
       </div>
       {cruise.shipId && renderShipModel && (
@@ -263,7 +260,6 @@ export function UnavailableCruise({ back }: { back: string }) {
 const serviceCategoryVi: Record<string, string> = {
   'dining': 'Ẩm thực',
   'food & beverage': 'Ẩm thực & Đồ uống',
-  'food beverage': 'Ẩm thực & Đồ uống',
   'beverage': 'Đồ uống',
   'spa': 'Spa & Thư giãn',
   'spa & wellness': 'Spa & Chăm sóc sức khỏe',
@@ -298,8 +294,7 @@ const serviceCategoryVi: Record<string, string> = {
 function translateExperienceCategory(raw?: string | null, fallback = 'Dịch vụ trên tàu') {
   const cleaned = (raw ?? '').trim()
   if (!cleaned) return fallback
-  const key = cleaned.toLowerCase().replace(/[_-]+/g, ' ')
-  return serviceCategoryVi[key] ?? (/^[A-Z][A-Z0-9_]+$/.test(cleaned) ? fallback : cleaned)
+  return serviceCategoryVi[cleaned.toLowerCase()] ?? cleaned
 }
 
 function isEntertainmentService(categoryName?: string | null) {
@@ -309,25 +304,7 @@ function isEntertainmentService(categoryName?: string | null) {
 
 function cleanCustomerDescription(raw?: string | null) {
   const text = (raw ?? '').trim()
-  if (!text) return null
-  if (/(^illustrative\b|^demo\b|catalog placeholder|requires a valid cruise stop|do not treat as a real|included entertainment example|placeholder;)/i.test(text)) {
-    return null
-  }
-  return text
-}
-
-function formatExpMoney(price: number | null, currencyCode: string, rate?: DisplayRate | null) {
-  if (price == null || price === 0) return 'Miễn phí / Theo gói'
-  const curr = (currencyCode || 'VND').toUpperCase()
-  try {
-    if (curr === 'USD' && rate) {
-      const approxVnd = Math.round(price * rate.vndPerUsd)
-      return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(approxVnd)} VND`
-    }
-    return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: curr === 'VND' ? 0 : 2 }).format(price)} ${curr}`
-  } catch {
-    return `${price.toLocaleString('vi-VN')} ${curr}`
-  }
+  return text || null
 }
 
 function CruiseServicesAndActivitiesSection({
@@ -373,8 +350,6 @@ function CruiseServicesAndActivitiesSection({
   const nonEntertainmentServices = dedupedServices.filter(item => !isEntertainmentService(item.categoryName))
   const activitiesTabCount = activities.length + entertainmentServices.length
   const totalCount = dedupedServices.length + activities.length
-  const hasUsdItem = [...dedupedServices, ...activities].some(item => (item.currencyCode || '').toUpperCase() === 'USD' && item.price != null && item.price > 0)
-  const { rate } = useUsdReference(hasUsdItem)
 
   const visibleServices = tab === 'all'
     ? dedupedServices
@@ -442,7 +417,7 @@ function CruiseServicesAndActivitiesSection({
                 {desc && <p className={styles.expDesc}>{desc}</p>}
               </div>
               <div className={styles.expCardFoot}>
-                <span className={styles.expPrice}>{formatExpMoney(item.price, item.currencyCode, rate)}</span>
+                <span className={styles.expPrice}>{experiencePrice(item.price, item.currencyCode)}</span>
                 <span className={styles.timeNote}>
                   {item.canBuyPreCruise && item.canBuyOnboard ? 'Đặt trước hoặc trên tàu' : item.canBuyOnboard ? 'Phục vụ trên tàu' : 'Theo lịch chuyến'}
                 </span>
@@ -467,7 +442,7 @@ function CruiseServicesAndActivitiesSection({
                 {desc && <p className={styles.expDesc}>{desc}</p>}
               </div>
               <div className={styles.expCardFoot}>
-                <span className={styles.expPrice}>{formatExpMoney(act.price, act.currencyCode, rate)}</span>
+                <span className={styles.expPrice}>{experiencePrice(act.price, act.currencyCode)}</span>
                 {act.startTime && <span className={styles.timeNote}>{departureTime.format(new Date(act.startTime))}</span>}
               </div>
             </div>
@@ -490,8 +465,6 @@ function CruiseShoreExcursionsSection({
   onRetry?: () => void
 }) {
   const excursions = experiences?.shoreExcursions ?? []
-  const hasUsdExcursion = excursions.some(ex => (ex.currencyCode || '').toUpperCase() === 'USD' && ex.price != null && ex.price > 0)
-  const { rate } = useUsdReference(hasUsdExcursion)
   return <section id="cruise-excursions" className={styles.section} aria-labelledby="cruise-excursions-heading">
     <div className={styles.sectionHeading}>
       <div>
@@ -537,7 +510,7 @@ function CruiseShoreExcursionsSection({
                 </p>
               )}
               <div className={styles.expCardFoot}>
-                <span className={styles.expPrice}>{formatExpMoney(ex.price, ex.currencyCode, rate)}</span>
+                <span className={styles.expPrice}>{experiencePrice(ex.price, ex.currencyCode)}</span>
               </div>
             </div>
           </li>
@@ -572,7 +545,6 @@ export function CruiseDepartureExperience({ cruise, back }: { cruise: LiveCruise
   const photos = photosForPorts([cruise.departurePort, cruise.returnPort, ...facts.ports.map(port => port.portName)])
   const heroPhoto = photos[0] ?? primaryPhotoForCruise(cruise)
   const stops = routeStops(cruise, facts.ports)
-  const [renderedAt] = useState(() => Date.now())
   const [copied, setCopied] = useState(false)
   const handledAnchor = useRef('')
   const content = useRef<HTMLDivElement>(null)
@@ -756,14 +728,10 @@ export function CruiseDepartureExperience({ cruise, back }: { cruise: LiveCruise
           <BookingPrice price={price} />
           {(() => {
             const offerCurrency = offers[0]?.currencyCode?.toUpperCase() ?? 'VND'
-            const daysUntilDeparture = (Date.parse(cruise.departure) - renderedAt) / 86_400_000
-            const depositLikelyAvailable = Number.isFinite(daysUntilDeparture) && daysUntilDeparture > 7
             return (
               <ul className={styles.summaryPerks} aria-label="Chính sách thanh toán áp dụng">
                 <li>
-                  {depositLikelyAvailable
-                    ? '✓ Hỗ trợ thanh toán 1 lần hoặc chia đợt theo thời điểm khởi hành'
-                    : '✓ Thanh toán toàn bộ theo chính sách chuyến khởi hành gần ngày'}
+                  Phương án thanh toán đủ điều kiện được xác định trong báo giá.
                 </li>
                 <li>
                   {offerCurrency === 'VND'

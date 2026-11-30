@@ -21,6 +21,7 @@ import { bookingStagePaths, bookingPlanLabels, catalogReturn, type BookingStage 
 import { groupPassengers } from '../model/booking-party'
 import { eligibleCabins } from '../model/booking-cabin-selection'
 import { bookingNow, quoteUsable, transactionState } from '../model/booking-transaction'
+import { financialMoney } from '../model/booking-financials'
 import { bookingWhen } from '../model/real-booking-view'
 import { primaryPhotoForCruise } from '../model/cruise-port-photos'
 import styles from '../components/LiveBooking.module.css'
@@ -332,8 +333,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }, 0)
   const hasEstimatedTotal = selectedOfferTotal > 0 && draft.passengers.every(p => Boolean(p.farePackageOfferId))
   const summaryCurrency = quoteIntent?.quote.currency ?? selected?.saleCurrency ?? draft.currency
-  const formatSummaryMoney = (amount: number) =>
-    `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: summaryCurrency === 'VND' ? 0 : 2 }).format(amount)} ${summaryCurrency}`
+  const formatSummaryMoney = (amount: number | null | undefined) => financialMoney(amount, summaryCurrency)
+  const maxCabinCapacity = cabins.data?.length
+    ? Math.max(...cabins.data.map(c => c.remainingCapacity).filter(n => Number.isFinite(n) && n > 0))
+    : null
   return <RealBookingFrame><BookingFlowLayout stage={step} available={available} locked={locked} path={path} back={back} headingRef={heading} summary={<>
     {selectedPhoto && <div className={flow.summaryMedia}>
       <img src={selectedPhoto.image} alt={selected?.cruiseName ?? selectedPhoto.caption} width="800" height="500" />
@@ -379,10 +382,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         </div>}
       </div>}
       <div className={flow.summaryTotalCard}>
-        <span>{usable && quoteIntent ? 'Tổng tiền đặt chỗ' : hasEstimatedTotal ? 'Tạm tính gói du thuyền' : 'Tổng tiền dự kiến'}</span>
+        <span>{usable && quoteIntent ? 'Tổng báo giá chính thức' : hasEstimatedTotal ? 'Tạm tính tiền gói' : 'Tổng tiền dự kiến'}</span>
         <strong>
           {usable && quoteIntent
-            ? formatSummaryMoney(quoteIntent.quote.totalAmount ?? 0)
+            ? formatSummaryMoney(quoteIntent.quote.totalAmount)
             : hasEstimatedTotal
               ? formatSummaryMoney(selectedOfferTotal)
               : 'Chọn gói để xem tạm tính'}
@@ -445,7 +448,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
               </div>
             </Panel>
           )}
-          <BookingPartyStep />
+          <BookingPartyStep maxCabinCapacity={maxCabinCapacity} />
         </>}
         {step === 2 && <>
           <BookingReadState {...cabins} publicResource="phòng trống" /><BookingReadState {...fares} publicResource="gói du thuyền" />

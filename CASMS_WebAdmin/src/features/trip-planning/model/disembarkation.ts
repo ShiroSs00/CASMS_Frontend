@@ -1,6 +1,14 @@
 import type { Stop } from './plan'
 import { timeNumber } from './plan'
 
+/** Derive only the sole permitted day; never replace an explicit or cross-day choice. */
+export function withKnownDisembarkationDay(stop: Stop, totalDays: number): Stop {
+  if (!stop.isDisembarkation || stop.disembarkationDayNumber != null
+    || stop.arrivalDayNumber !== stop.departureDayNumber
+    || stop.arrivalDayNumber < 1 || stop.arrivalDayNumber > totalDays) return stop
+  return { ...stop, disembarkationDayNumber: stop.arrivalDayNumber }
+}
+
 export function disembarkationErrors(stop: Stop): Record<string, string> {
   if (!stop.isDisembarkation) return {}
   const errors: Record<string, string> = {}
@@ -8,11 +16,12 @@ export function disembarkationErrors(stop: Stop): Record<string, string> {
     errors.disembarkationStartTime = 'Nhập ngày và giờ bắt đầu trả khách.'
   if (!Number.isInteger(stop.disembarkationMinutes) || !stop.disembarkationMinutes || stop.disembarkationMinutes < 1)
     errors.disembarkationMinutes = 'Nhập số phút nguyên dương.'
-  if (!Object.keys(errors).length) {
+  // Check each known relationship even while another required field is still empty.
+  if (!errors.disembarkationStartTime) {
     const start = timeNumber(stop.disembarkationDayNumber!, stop.disembarkationStartTime!)
     if (stop.plannedArrivalTime && start < timeNumber(stop.arrivalDayNumber, stop.plannedArrivalTime))
       errors.disembarkationStartTime = 'Bắt đầu trả khách phải từ giờ tàu cập cảng.'
-    if (stop.plannedDepartureTime && start + stop.disembarkationMinutes! * 60 > timeNumber(stop.departureDayNumber, stop.plannedDepartureTime))
+    if (!errors.disembarkationMinutes && stop.plannedDepartureTime && start + stop.disembarkationMinutes! * 60 > timeNumber(stop.departureDayNumber, stop.plannedDepartureTime))
       errors.disembarkationMinutes = 'Kết thúc trả khách vượt giờ kết thúc chuyến dự kiến.'
   }
   return errors

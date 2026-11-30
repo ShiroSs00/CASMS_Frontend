@@ -18,7 +18,7 @@ function ActivityRelated({ activity }: { activity: Activity }) {
   return <>
     <section className={styles.scheduleFacts} aria-label="Sức chứa và lịch hoạt động"><h2>Khả năng tiếp nhận</h2><ActivityState {...available} />{available.data && <RecordFacts entries={[
       ['Chỗ còn lại', available.data.availableSeats], ['Sức chứa', available.data.capacity],
-    ]} />}<ActivityState {...schedule} />{schedule.data && <p>{schedule.data.conflictFree ? 'Chưa phát hiện xung đột lịch.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}</section>
+    ]} />}<ActivityState {...schedule} />{schedule.data && <p>{schedule.data.conflictFree ? 'Khu vực cho phép dùng chung theo lịch hoạt động. Nhân sự và các điều kiện tài nguyên khác được kiểm tra riêng.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}</section>
     {activity.cruiseId && access.can({mode:'ANY',permissions:['ACTIVITY_ATTENDANCE','ACTIVITY_REGISTRATION']}) && <RegistrationPanel key={activity.id + activity.status} context={{kind: 'activities', id, cruiseId: activity.cruiseId, status: activity.status, startTime: activity.startTime, endTime: activity.endTime}} />}
   </>
 }

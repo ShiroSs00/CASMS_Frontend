@@ -47,7 +47,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
 
   return <Panel title="Gói du thuyền gửi duyệt" className={styles.selectionPanel}>
     {query.loading && <Loading/>}
-    {(query.error || error) && <Notice tone="error" title="Cần đối chiếu lựa chọn"><p>{error || 'Không tải được gói du thuyền.'}</p><Button tone="secondary" onClick={() => { setDraft(null); setError(''); query.retry() }}>Tải lại gói</Button></Notice>}
+    {(query.error || error) && <Notice tone="error" title="Cần đối chiếu lựa chọn"><p>{error || 'Không tải được gói du thuyền.'}</p><Button tone="secondary" onClick={() => { setError(''); query.retry() }}>Tải lại gói</Button></Notice>}
     {!query.loading && !query.error && selectionState && <div className={styles.selectionContext}>
       <div><strong>{selectionState.title}</strong><p>{selectionState.description}</p></div>
       {onPackages && Boolean(data?.offers.length) && <Button tone="secondary" size="compact" autoWidth onClick={onPackages}>Xem gói của chuyến</Button>}

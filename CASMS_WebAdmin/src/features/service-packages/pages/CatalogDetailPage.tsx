@@ -1,6 +1,7 @@
 import { serviceHoursLabel } from '../model/service-hours'
 import { PermissionLink as Link } from '@/shared/ui'
 import { ServiceSchedules } from '../components/ServiceSchedules'
+import { ServiceOperationsPanel } from '../components/ServiceOperationsPanel'
 import { Fragment, useCallback, useContext, useState } from 'react'
 import { useParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
@@ -106,7 +107,7 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
       ...(item.description?[['Mô tả',item.description] as const]:[]),
     ]}/></Panel>}
       {kind === 'packages' && access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']}) && <PackageBenefitsEditor key={item.id} packageId={item.id} status={item.status} onChanged={() => setBenefitsVersion(version => version + 1)} />}
-      {kind === 'services' && <><ServiceAvailability id={item.id} unitCode={item.unitCode} /><ServiceSchedules key={item.id} serviceId={item.id} /></>}{kind === 'packages' && <PackageBenefits key={`${item.id}:${benefitsVersion}`} id={item.id} showComponents={!access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})} />}
+      {kind === 'services' && <><ServiceOperationsPanel key={'operations:' + item.id} serviceId={item.id} /><ServiceAvailability id={item.id} unitCode={item.unitCode} /><ServiceSchedules key={item.id} serviceId={item.id} /></>}{kind === 'packages' && <PackageBenefits key={`${item.id}:${benefitsVersion}`} id={item.id} showComponents={!access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})} />}
     </>}
   </Frame>
 }

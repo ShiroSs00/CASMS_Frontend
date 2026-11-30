@@ -7,19 +7,19 @@ export const statusLabels: Record<ExcursionStatus, string> = {
 export type ShoreExcursion = {
   shoreExcursionId: string; cruiseStopId: string | null; supplierId: string; supplierName: string
   excursionCode: string | null; excursionName: string; startTime: string; plannedReturnTime: string; meetingPoint: string
-  minimumParticipants: number | null; maximumCapacity: number; registeredParticipants: number; availableCapacity: number
+  minimumParticipants: number | null; maximumCapacity: number; requiredStaffCount: number; registeredParticipants: number; availableCapacity: number
   price: number | null; currencyCode: string | null; status: ExcursionStatus; cancellationReason: string | null
   createdAt: string; updatedAt: string
 }
 export type ExcursionRequest = {
-  cruiseStopId: string; supplierId: string; excursionCode?: string; excursionName: string
+  cruiseStopId: string; supplierId: string; excursionName: string
   startTime: string; plannedReturnTime: string; meetingPoint: string
-  minimumParticipants?: number; maximumCapacity: number; price?: number; currencyCode?: string
+  minimumParticipants?: number; maximumCapacity: number; requiredStaffCount?: number; price?: number; currencyCode?: string
 }
 export type ExcursionFormValues = Record<keyof ExcursionRequest, string>
 export const emptyExcursionForm: ExcursionFormValues = {
-  cruiseStopId: '', supplierId: '', excursionCode: '', excursionName: '', startTime: '', plannedReturnTime: '',
-  meetingPoint: '', minimumParticipants: '', maximumCapacity: '', price: '', currencyCode: '',
+  cruiseStopId: '', supplierId: '', excursionName: '', startTime: '', plannedReturnTime: '',
+  meetingPoint: '', minimumParticipants: '', maximumCapacity: '', requiredStaffCount: '1', price: '', currencyCode: '',
 }
 export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 export const displayTime = (value: string) => new Date(value).toLocaleString('vi-VN')
@@ -52,6 +52,7 @@ export function normalizeExcursion(value: unknown): ShoreExcursion {
     shoreExcursionId: id('shoreExcursionId'), cruiseStopId: row.cruiseStopId == null ? null : id('cruiseStopId'), supplierId: id('supplierId'), supplierName: text('supplierName'),
     excursionCode: optionalText('excursionCode'), excursionName: text('excursionName'), startTime: date('startTime'), plannedReturnTime: date('plannedReturnTime'), meetingPoint: text('meetingPoint'),
     minimumParticipants: row.minimumParticipants == null ? null : number('minimumParticipants', 1), maximumCapacity: number('maximumCapacity', 1),
+    requiredStaffCount: row.requiredStaffCount == null ? 1 : number('requiredStaffCount', 1),
     registeredParticipants: number('registeredParticipants', 0), availableCapacity: number('availableCapacity', 0),
     price: row.price == null ? null : number('price', 0, false), currencyCode: optionalText('currencyCode'), status,
     cancellationReason: optionalText('cancellationReason'), createdAt: date('createdAt'), updatedAt: date('updatedAt'),
@@ -68,9 +69,10 @@ export function toLocalTime(value: string): string {
 }
 export function excursionToForm(value: ShoreExcursion): ExcursionFormValues {
   return {
-    cruiseStopId: value.cruiseStopId ?? '', supplierId: value.supplierId, excursionCode: value.excursionCode ?? '', excursionName: value.excursionName,
+    cruiseStopId: value.cruiseStopId ?? '', supplierId: value.supplierId, excursionName: value.excursionName,
     startTime: toLocalTime(value.startTime), plannedReturnTime: toLocalTime(value.plannedReturnTime), meetingPoint: value.meetingPoint,
     minimumParticipants: value.minimumParticipants?.toString() ?? '', maximumCapacity: String(value.maximumCapacity),
+    requiredStaffCount: String(value.requiredStaffCount ?? 1),
     price: value.price?.toString() ?? '', currencyCode: value.currencyCode ?? '',
   }
 }
@@ -79,10 +81,9 @@ export function validateExcursionForm(values: ExcursionFormValues): Partial<Reco
   if (!isUuid(values.cruiseStopId.trim())) errors.cruiseStopId = 'Vui lòng chọn điểm dừng hợp lệ từ danh sách.'
   if (!isUuid(values.supplierId.trim())) errors.supplierId = 'Vui lòng chọn nhà cung cấp hợp lệ từ danh sách.'
   for (const key of ['excursionName', 'meetingPoint'] as const) if (!values[key].trim() || values[key].trim().length > 250) errors[key] = 'Nhập nội dung từ 1 đến 250 ký tự.'
-  if (values.excursionCode.trim().length > 50) errors.excursionCode = 'Tối đa 50 ký tự.'
   for (const key of ['startTime', 'plannedReturnTime'] as const) if (!values[key] || !Number.isFinite(Date.parse(values[key]))) errors[key] = 'Nhập thời gian hợp lệ.'
   if (!errors.startTime && !errors.plannedReturnTime && Date.parse(values.plannedReturnTime) <= Date.parse(values.startTime)) errors.plannedReturnTime = 'Thời gian trở về phải sau thời gian bắt đầu.'
-  for (const key of ['maximumCapacity', 'minimumParticipants'] as const) {
+  for (const key of ['maximumCapacity', 'minimumParticipants', 'requiredStaffCount'] as const) {
     if (key === 'minimumParticipants' && !values[key].trim()) continue
     if (!/^\d+$/.test(values[key]) || Number(values[key]) < 1 || Number(values[key]) > 2147483647) errors[key] = 'Nhập số nguyên dương hợp lệ.'
   }
@@ -96,9 +97,10 @@ export function formToExcursionRequest(values: ExcursionFormValues): ExcursionRe
   if (Object.keys(validateExcursionForm(values)).length) throw new Error('Vui lòng kiểm tra các trường chưa hợp lệ.')
   return {
     cruiseStopId: values.cruiseStopId.trim(), supplierId: values.supplierId.trim(), excursionName: values.excursionName.trim(),
-    excursionCode: values.excursionCode.trim() || undefined, meetingPoint: values.meetingPoint.trim(),
+    meetingPoint: values.meetingPoint.trim(),
     startTime: new Date(values.startTime).toISOString(), plannedReturnTime: new Date(values.plannedReturnTime).toISOString(),
     maximumCapacity: Number(values.maximumCapacity), minimumParticipants: values.minimumParticipants.trim() ? Number(values.minimumParticipants) : undefined,
+    requiredStaffCount: values.requiredStaffCount.trim() ? Number(values.requiredStaffCount) : 1,
     price: values.price.trim() ? Number(values.price) : undefined, currencyCode: values.currencyCode.trim() || undefined,
   }
 }

@@ -42,7 +42,7 @@ export function ServiceLocationInboxPage() {
               </Button>
             }
           />
-          <div className={styles.locationWorkspace}>
+          <div className={current ? styles.locationWorkspace : styles.stack}>
           <section className={styles.locationQueue} aria-label="Chuyến có đề nghị bố trí">
             {!query.loading && !query.error && <p className={styles.resultCount}>{pending.length} chuyến · {totalPending} đề nghị chờ</p>}
             {query.loading && <Loading label="Đang tải các chuyến chờ phản hồi…" />}

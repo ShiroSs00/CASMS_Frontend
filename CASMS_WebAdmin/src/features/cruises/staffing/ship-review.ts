@@ -6,7 +6,7 @@ export const placementGuidance: Record<PlacementBlocker, string> = {
   DECK_SERVICE_REQUIRED: 'Quản lý tàu hoặc Quản trị hệ thống cần gán dịch vụ cho boong phù hợp trong hồ sơ tàu.',
   AREA_SERVICE_REQUIRED: 'Quản trị hệ thống cần gắn dịch vụ vào khu vực phục vụ trong mô hình 3D của tàu.',
   SERVICE_AREA_POS_REQUIRED: 'Quản trị hệ thống cần đăng ký và liên kết máy POS đang hoạt động cho khu vực phục vụ.',
-  SERVICE_POS_PERMISSION_REQUIRED: 'Quản trị hệ thống cần cấp quyền đọc/phục vụ dịch vụ cho máy POS tại khu vực.',
+  SERVICE_POS_PERMISSION_REQUIRED: 'Quản lý hoạt động và dịch vụ cần kiểm tra thao tác cho phép của dịch vụ; Quản trị hệ thống đối chiếu giới hạn khu vực và POS.',
   ACTIVE_AREA_POS_SELECTION_REQUIRED: 'Quản lý tàu cần mở khu vực và chọn đúng máy POS đã cấu hình cho dịch vụ.',
 }
 
