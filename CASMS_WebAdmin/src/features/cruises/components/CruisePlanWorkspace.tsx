@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
-import { apiRequest, useReadQuery } from '@/shared/api'
+import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessCopy } from '@/shared/i18n/business-copy'
-import { Badge, Button, Panel } from '@/shared/ui'
+import { Badge, Button, Notice, Panel } from '@/shared/ui'
 import { type DepartureSection } from '../model/preparation'
 import { CruisePlanReview } from './CruisePlanReview'
 import { DeparturePricingPolicy } from './DeparturePricingPolicy'
@@ -104,6 +104,8 @@ export function CruisePlanWorkspace({
   if (coordinator) {
     const budgetBadge = budgetStatusMeta(budget.data, budget.loading, budget.error)
     const coordBadge = coordinationStatusMeta(staffing.data, staffing.loading, staffing.error)
+    const is403 = (err: unknown) => err instanceof ApiError && err.status === 403
+    const coordinatorScopeForbidden = canPrepare && (is403(budget.error) || is403(staffing.error) || is403(work.error))
     const coordBlockers: string[] = []
     if (work.data && !work.data.shipAssigned) {
       coordBlockers.push('Quản lý nhân sự chưa phân công Quản lý tàu cho chuyến.')
@@ -112,7 +114,12 @@ export function CruisePlanWorkspace({
     return (
       <section className={styles.planWorkspace} aria-label="Danh sách việc chuẩn bị chuyến">
         <div className={styles.prepTaskList}>
-          {canPrepare && (
+          {coordinatorScopeForbidden && (
+            <Notice tone="warning" title="Chuyến thuộc phạm vi điều phối viên khác">
+              Ngân sách vận hành và điều phối chuẩn bị liên phòng ban chỉ cho phép Quản lý lịch trình được phân công điều phối chuyến này thao tác.
+            </Notice>
+          )}
+          {canPrepare && !is403(budget.error) && (
             <section
               className={`${styles.prepTaskRow} ${budget.data && !budget.data.amountVnd ? styles.prepTaskRowPriority : ''}`}
               aria-labelledby="prep-budget-heading"
@@ -143,7 +150,7 @@ export function CruisePlanWorkspace({
             </section>
           )}
 
-          {canPrepare && (
+          {canPrepare && !(is403(staffing.error) && is403(work.error)) && (
             <section className={styles.prepTaskRow} aria-labelledby="department-work-heading">
               <header className={styles.prepTaskHead}>
                 <div className={styles.prepTaskIdentity}>

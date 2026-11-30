@@ -784,6 +784,24 @@
     "source": "ASM source/guide contract; Backend validates actual role/resource scope"
   },
   {
+    "method": "GET",
+    "path": "/shore-excursions/definitions",
+    "mode": "ANY",
+    "permissions": [
+      "EXCURSION_READ"
+    ],
+    "source": "ShoreExcursionController.listDefinitions"
+  },
+  {
+    "method": "GET",
+    "path": "/shore-excursions/definitions/{id}",
+    "mode": "ANY",
+    "permissions": [
+      "EXCURSION_READ"
+    ],
+    "source": "ShoreExcursionController.getDefinition"
+  },
+  {
     "method": "POST",
     "path": "/shore-excursions/definitions",
     "mode": "ALL",
@@ -791,6 +809,42 @@
       "EXCURSION_CREATE"
     ],
     "source": "ASM source/guide contract; Backend validates actual role/resource scope"
+  },
+  {
+    "method": "PUT",
+    "path": "/shore-excursions/definitions/{id}",
+    "mode": "ALL",
+    "permissions": [
+      "EXCURSION_UPDATE"
+    ],
+    "source": "ShoreExcursionController.updateDefinition"
+  },
+  {
+    "method": "PATCH",
+    "path": "/shore-excursions/definitions/{id}/status",
+    "mode": "ALL",
+    "permissions": [
+      "EXCURSION_UPDATE"
+    ],
+    "source": "ShoreExcursionController.changeDefinitionStatus"
+  },
+  {
+    "method": "POST",
+    "path": "/shore-excursions/from-definition",
+    "mode": "ANY",
+    "permissions": [
+      "EXCURSION_CREATE"
+    ],
+    "source": "ShoreExcursionController.createFromDefinition"
+  },
+  {
+    "method": "PATCH",
+    "path": "/shore-excursions/{id}/reopen",
+    "mode": "ANY",
+    "permissions": [
+      "EXCURSION_STATUS_CHANGE"
+    ],
+    "source": "ShoreExcursionController.reopen"
   },
   {
     "method": "PATCH",

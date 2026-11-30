@@ -10,7 +10,7 @@ export function SourceScheduleDialog({versionId,source,onClose}:{versionId:strin
  return <Modal large title={query.data?query.data.tripName:'Lịch trình nguồn'} protectChanges={false} onClose={onClose} footer={<Button tone="secondary" onClick={onClose}>Đóng</Button>}>
   {query.loading&&<Loading label="Đang tải lịch trình đã chốt…"/>}
   {query.error&&<Notice title="Chưa tải được lịch trình" tone="error">{query.error.message}<Button tone="secondary" onClick={query.retry}>Tải lại mẫu</Button></Notice>}
-  {query.data&&!query.loading&&!query.error&&<><p>{query.data.tripCode} · {query.data.days.length} ngày</p>{query.data.tripStatus==='ARCHIVED'&&<p>Khung chuyến đã ngừng sử dụng.</p>}{query.data.description&&<p>{query.data.description}</p>}<TemplateSchedule days={query.data.days} stops={query.data.stops} entries={query.data.entries}/></>}
+  {query.data&&!query.loading&&!query.error&&<><p>{query.data.tripCode} · {query.data.days.length} ngày</p>{query.data.tripStatus==='ARCHIVED'&&<p>Khung chuyến đã ngừng sử dụng.</p>}{query.data.description&&<p>{query.data.description}</p>}<TemplateSchedule days={query.data.days} stops={query.data.stops} entries={query.data.entries} departureWindow={{earliestDeparture:query.data.earliestDeparture,latestDeparture:query.data.latestDeparture}}/></>}
  </Modal>
 }
 

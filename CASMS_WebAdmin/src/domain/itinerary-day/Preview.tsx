@@ -1,5 +1,5 @@
 import {useId,useState,type ReactNode} from 'react'
-import {itineraryDayRole,itineraryDayRoleLabels} from './roles'
+import {itineraryDayRole,itineraryDayRoleLabels,templateDepartureSummary,type TemplateDepartureWindow} from './roles'
 import styles from './Preview.module.css'
 
 type PreviewDay = { dayNumber: number; title?: string | null; calendarDate?: string | null }
@@ -33,7 +33,7 @@ type Day=PreviewDay&{dayType:string|null;description?:string|null;departurePortN
 const clock=(value:string|null|undefined)=>value?(value.endsWith(':00')?value.slice(0,5):value):'Chưa có giờ'
 const stamp=(day:number,time:string|null|undefined,currentDay:number)=>day===currentDay?clock(time):`Ngày ${day} · ${clock(time)}`
 const kinds:Record<string,string>={ONBOARD_ACTIVITY:'Hoạt động trên tàu',SHORE_EXCURSION:'Tour tham quan trên bờ',SERVING_WINDOW:'Khung phục vụ'}
-export function TemplateSchedule({days,stops,entries}:{days:readonly Day[];stops:readonly Stop[];entries:readonly Entry[]}){
+export function TemplateSchedule({days,stops,entries,departureWindow}:{days:readonly Day[];stops:readonly Stop[];entries:readonly Entry[];departureWindow?:TemplateDepartureWindow}){
  return <ItineraryDayBrowser days={days}>{number=>{
   const day=days.find(item=>item.dayNumber===number)!
   const calls=stops.filter(stop=>stop.arrivalDayNumber<=number&&stop.departureDayNumber>=number).toSorted((a,b)=>a.stopOrder-b.stopOrder)
@@ -45,7 +45,7 @@ export function TemplateSchedule({days,stops,entries}:{days:readonly Day[];stops
     <p>{day.dayType === 'SEA_DAY' ? 'Trên biển' : day.dayType === 'PORT_DAY' ? 'Ghé cảng' : 'Chưa chọn loại ngày'}</p>
    </header>
    {day.description&&<p>{day.description}</p>}
-   {number===1&&day.departurePortName&&<p><strong>Khởi hành: {day.departurePortName}</strong> · {clock(day.plannedDepartureTime)} · Giờ Việt Nam</p>}
+   {number===1&&(day.departurePortName||day.plannedDepartureTime||(departureWindow?.earliestDeparture&&departureWindow?.latestDeparture))&&<p><strong>Khởi hành{day.departurePortName?`: ${day.departurePortName}`:''}</strong> · {templateDepartureSummary(day,departureWindow)}</p>}
    {(number===days.length||(days.length===1&&number===1))&&stops.find(s=>s.isDisembarkation)&&<p><strong>Cảng kết thúc: {stops.find(s=>s.isDisembarkation)?.portName||'Chưa có tên cảng'}</strong> · {clock(stops.find(s=>s.isDisembarkation)?.plannedDepartureTime||stops.find(s=>s.isDisembarkation)?.plannedArrivalTime)}</p>}
    <h4>Tuyến trong ngày</h4>
    {!calls.length&&<p>{day.dayType==='SEA_DAY'?'Không ghé cảng trong ngày này.':'Chưa có lần ghé cảng.'}</p>}

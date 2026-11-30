@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { apiRequest, useReadQuery } from '@/shared/api'
+import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Empty, Loading, Notice, PageHeader } from '@/shared/ui'
 import { CruiseFrame } from '../components/CruiseUI'
@@ -17,8 +17,9 @@ export function ServiceLocationInboxPage() {
   const [params, setParams] = useSearchParams()
   const requestedId = params.get('cruiseId')
   const pending = query.data ?? []
+  const denied = query.error instanceof ApiError && [401, 403].includes(query.error.status)
   const savedSelection = selected?.cruiseId === requestedId ? selected : null
-  const current = requestedId ? pending.find(item => item.cruiseId === requestedId) ?? savedSelection : pending[0]
+  const current = denied ? undefined : requestedId ? pending.find(item => item.cruiseId === requestedId) ?? savedSelection : pending[0]
   const options = savedSelection && !pending.some(item => item.cruiseId === savedSelection.cruiseId)
     ? [...pending, savedSelection] : pending
   const totalPending = pending.reduce((sum, item) => sum + (item.pending ?? 0), 0)
@@ -44,21 +45,23 @@ export function ServiceLocationInboxPage() {
           />
           <div className={current ? styles.locationWorkspace : styles.stack}>
           <section className={styles.locationQueue} aria-label="Chuyến có đề nghị bố trí">
-            {!query.loading && !query.error && <p className={styles.resultCount}>{pending.length} chuyến · {totalPending} đề nghị chờ</p>}
+            {!query.stale && <p className={styles.resultCount}>{pending.length} chuyến · {totalPending} đề nghị chờ</p>}
+            {query.refreshing && <Loading label="Đang cập nhật hàng đợi…" />}
             {query.loading && <Loading label="Đang tải các chuyến chờ phản hồi…" />}
             {query.error && (
-              <Notice tone="error" title="Chưa tải được danh sách chuyến">
+              <Notice tone={denied ? 'warning' : 'error'} title={denied ? 'Chưa có quyền xem hàng đợi bố trí dịch vụ' : 'Chưa tải được danh sách chuyến'}>
+                <p>{denied ? 'Quyền truy cập hiện tại không cho phép xem hàng đợi này.' : 'Chưa xác minh được hàng đợi hiện tại. Hãy tải lại trước khi xử lý đề nghị.'}</p>
                 <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Thử lại</Button>
               </Notice>
             )}
-            {query.data && requestedId && !current && (
+            {!query.stale && query.data && requestedId && !current && (
               <Empty title="Chuyến này hiện không có đề nghị nào chờ phản hồi">
                 <Button tone="secondary" size="compact" autoWidth onClick={() => openTour(null)}>
                   Xem tất cả chuyến đang chờ
                 </Button>
               </Empty>
             )}
-            {query.data && !requestedId && !pending.length && (
+            {!query.stale && query.data && !requestedId && !pending.length && (
               <Empty title="Chưa có đề nghị bố trí dịch vụ nào đang chờ duyệt">
                 <p>Khi Quản lý dịch vụ gửi đề nghị bố trí mới cho tàu bạn phụ trách, danh sách sẽ hiển thị tại đây.</p>
               </Empty>
@@ -74,6 +77,7 @@ export function ServiceLocationInboxPage() {
             <ServiceLocationRequests
               key={current.cruiseId}
               cruiseId={current.cruiseId}
+              unavailable={query.stale}
               onChanged={() => {
                 if (!requestedId) openTour(current.cruiseId)
                 setSelected(current)

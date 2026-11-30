@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { ApiError } from '@/shared/api'
 import { Badge, Button, Notice } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
-import { statusLabels, type ExcursionStatus } from '../model/shore-excursion'
+import { definitionStatusLabels, statusLabels, type ExcursionDefinitionStatus, type ExcursionStatus } from '../model/shore-excursion'
 import styles from './ShoreExcursions.module.css'
 
 const backendMessages: Record<string, string> = {
@@ -20,6 +20,7 @@ const backendMessages: Record<string, string> = {
   'Cannot delete an excursion with registrations.': 'Không thể xóa chuyến tham quan đã có đăng ký.',
   'Only PLANNED excursions can be deleted.': 'Chỉ có thể xóa chuyến tham quan đang lên kế hoạch.',
   'Only OPEN or FULL excursions can be closed.': 'Chỉ có thể đóng đăng ký khi chuyến tham quan đang mở hoặc đủ khách.',
+  'Only CLOSED excursions can be reopened.': 'Chỉ có thể mở lại đăng ký cho chuyến tham quan đang đóng.',
   'Only OPEN or FULL excursions can start.': 'Chỉ có thể bắt đầu chuyến tham quan đang mở đăng ký hoặc đủ khách.',
   'Current time is outside the excursion time window.': 'Thời điểm hiện tại nằm ngoài khoảng thời gian diễn ra chuyến tham quan.',
   'Completed or cancelled excursion cannot be cancelled.': 'Không thể hủy chuyến tham quan đã hoàn thành hoặc đã hủy.',
@@ -29,9 +30,13 @@ const backendMessages: Record<string, string> = {
 
 function errorMessage(error: unknown) {
   if (!(error instanceof Error)) return 'Đã xảy ra lỗi. Vui lòng thử lại.'
+  if (error instanceof ApiError && error.code && error.message && error.message !== 'Không thể hoàn tất thao tác. Vui lòng tải lại và thử lại.') {
+    return error.message
+  }
   if (backendMessages[error.message]) return backendMessages[error.message]
-  if (error.message.startsWith('Shore excursion not found:')) return 'Không tìm thấy chuyến tham quan.'
+  if (error.message.startsWith('Shore excursion not found:') || error.message.startsWith('Shore excursion definition not found:') || error.message.startsWith('Scheduled shore excursion not found:')) return 'Không tìm thấy chuyến tham quan.'
   if (error.message.startsWith('Supplier not found:')) return 'Không tìm thấy nhà cung cấp.'
+  if (error.message.startsWith('Destination not found:')) return 'Không tìm thấy điểm đến.'
   if (error.message.startsWith('Excursion cannot be edited in status') || error.message.startsWith('Expected status')) return 'Trạng thái hiện tại không cho phép thao tác này. Vui lòng tải lại chi tiết chuyến tham quan.'
   if (error.message.startsWith('Excursion is unavailable or has insufficient capacity.')) return 'Chuyến tham quan chưa mở đăng ký hoặc không đủ chỗ cho số khách yêu cầu.'
   return error.message
@@ -51,4 +56,7 @@ export function ShoreError({ error, onRetry, title }: { error: unknown; onRetry?
 }
 export function ExcursionBadge({ status }: { status: ExcursionStatus }) {
   return <Badge label={statusLabels[status]} tone={status === 'CANCELLED' ? 'error' : status === 'COMPLETED' ? 'success' : 'neutral'} />
+}
+export function DefinitionBadge({ status }: { status: ExcursionDefinitionStatus }) {
+  return <Badge label={definitionStatusLabels[status]} tone={status === 'ACTIVE' ? 'success' : status === 'ARCHIVED' ? 'warning' : 'neutral'} />
 }

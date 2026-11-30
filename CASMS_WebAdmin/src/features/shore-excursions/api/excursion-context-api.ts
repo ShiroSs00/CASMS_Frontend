@@ -2,9 +2,9 @@ import { ApiError, apiRequest } from '@/shared/api'
 import { journeyTime, validTimeZone, zonedInput } from '@/shared/lib/journey-time'
 import { type ExcursionFormValues, type ShoreExcursion } from '../model/shore-excursion'
 
-export type StopOption = { isDisembarkation?:boolean; disembarkationStartsAt?:string|null; disembarkationEndsAt?:string|null; cruiseStopId: string; cruiseId?:string|null; timeZoneId?:string|null; portTimeZoneId?:string|null; label: string; plannedArrival: string; plannedDeparture: string; allAboardTime?: string | null; arrivalMethod?: string | null; tenderTransferMinutes?: number | null }
+export type StopOption = { isDisembarkation?:boolean; disembarkationStartsAt?:string|null; disembarkationEndsAt?:string|null; cruiseStopId: string; cruiseId?:string|null; timeZoneId?:string|null; portTimeZoneId?:string|null; portName?:string|null; label: string; plannedArrival: string; plannedDeparture: string; allAboardTime?: string | null; arrivalMethod?: string | null; tenderTransferMinutes?: number | null }
 export type SupplierOption = { supplierId: string; supplierName: string; status: string; verificationStatus: string }
-export type DestinationOption = { destinationId: string; destinationName: string; country?: string | null }
+export type DestinationOption = { destinationId: string; destinationName: string; country?: string | null; status?: string | null }
 async function plans(signal?: AbortSignal) {
   const items: { itineraryId: string; itineraryName: string;cruiseId?:string|null }[] = []
   for (let page = 0, count = 1; page < count; page++) {
@@ -24,6 +24,10 @@ export const excursionContextApi = {
     const data = await apiRequest<DestinationOption[]>('/destinations', { signal })
     return Array.isArray(data) ? data.filter(item => Boolean(item?.destinationId && item?.destinationName)) : []
   },
+  async activeDestinations(signal?: AbortSignal): Promise<DestinationOption[]> {
+    const data = await apiRequest<DestinationOption[]>('/destinations/active', { signal })
+    return Array.isArray(data) ? data.filter(item => Boolean(item?.destinationId && item?.destinationName)) : []
+  },
   async stops(signal?: AbortSignal,cruiseId?:string): Promise<StopOption[]> {
     const [itineraries, ports] = await Promise.all([plans(signal), apiRequest<{ portId: string; portName: string; timeZoneId?: string | null }[]>('/ports/active', { signal })])
     if (!Array.isArray(ports)) throw new Error('Không đọc được tên cảng.')
@@ -36,8 +40,9 @@ export const excursionContextApi = {
         .map(item => {
           const port = ports.find(port => port.portId === item.portId)
           const zone = item.portTimeZoneId ?? port?.timeZoneId
+          const portLabel = item.portName ?? port?.portName ?? 'Chưa tải được tên cảng'
           return { ...item, cruiseId: itinerary.cruiseId, timeZoneId: zone,
-            label: `${itinerary.itineraryName} · Lần ghé ${item.stopOrder ?? 'chưa có thứ tự'} · ${port?.portName ?? 'Chưa tải được tên cảng'}` }
+            label: `${itinerary.itineraryName} · Lần ghé ${item.stopOrder ?? 'chưa có thứ tự'} · ${portLabel}` }
         })
     }))
     const failed = settled.find(result => {

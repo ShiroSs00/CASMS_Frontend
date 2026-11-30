@@ -236,7 +236,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         focusFinalizeIssue(error.violations)
     })
   }
-  function handleDisembarkation(portId: string | null, times: Partial<Pick<Stop, 'plannedArrivalTime' | 'plannedDepartureTime' | 'disembarkationDayNumber' | 'disembarkationStartTime' | 'disembarkationMinutes'>> = {}) {
+  function handleDisembarkation(portId: string | null, times: Partial<Pick<Stop, 'arrivalDayNumber' | 'plannedArrivalTime' | 'plannedDepartureTime' | 'disembarkationDayNumber' | 'disembarkationStartTime' | 'disembarkationMinutes'>> = {}) {
     const endingDayNumber = content.days.length
     const existingIndex = content.stops.findIndex(s => s.isDisembarkation)
     const previous = content.stops[existingIndex]
