@@ -16,6 +16,8 @@ export function SourceDefinitionEditor({ type, onCreated, onPendingChange, onOpe
   const [supplier, setSupplier] = useState('')
   const [meetingPoint, setMeetingPoint] = useState('')
   const [destination,setDestination]=useState('')
+  const [estimatedDurationMinutes, setEstimatedDurationMinutes] = useState('120')
+  const [defaultRequiredStaffCount, setDefaultRequiredStaffCount] = useState('1')
   const canReadDestination=access.has('DESTINATION_READ')
   const destinations=useReadQuery(`source-definition-destinations:${access.userId}:${open}:${type}:${canReadDestination}`,useCallback(async signal=>{
     if(!open||type!=='EXCURSION'||!canReadDestination)return []
@@ -37,15 +39,24 @@ export function SourceDefinitionEditor({ type, onCreated, onPendingChange, onOpe
     setDescription('')
     setSupplier('')
     setMeetingPoint('');setDestination('')
+    setEstimatedDurationMinutes('120')
+    setDefaultRequiredStaffCount('1')
     setConfirmDiscard(false)
     setOpen(false)
   }
+  const durationNum = Number(estimatedDurationMinutes)
+  const staffNum = Number(defaultRequiredStaffCount)
+  const validExcursionFields = Boolean(
+    supplier && meetingPoint.trim() && destinations.data?.some(row => row.destinationId === destination)
+    && Number.isSafeInteger(durationNum) && durationNum >= 1
+    && Number.isSafeInteger(staffNum) && staffNum >= 1,
+  )
   async function create() {
-    if (!name.trim() || type === 'EXCURSION' && (!supplier || !meetingPoint.trim() || !destinations.data?.some(row=>row.destinationId===destination))) return
+    if (!name.trim() || (type === 'EXCURSION' && !validExcursionFields)) return
     await mutation.run(async () => {
-      const saved = await apiRequest<{ id: string; name: string }>(type === 'ACTIVITY' ? '/activities/definitions' : '/shore-excursions/definitions', { method: 'POST', body: type === 'ACTIVITY' ? { name: name.trim(), description } : { name: name.trim(), supplierId: supplier, meetingPoint: meetingPoint.trim(), destinationId: destination } })
+      const saved = await apiRequest<{ id: string; name: string }>(type === 'ACTIVITY' ? '/activities/definitions' : '/shore-excursions/definitions', { method: 'POST', body: type === 'ACTIVITY' ? { name: name.trim(), description } : { name: name.trim(), supplierId: supplier, meetingPoint: meetingPoint.trim(), destinationId: destination, estimatedDurationMinutes: durationNum, defaultRequiredStaffCount: staffNum, status: 'ACTIVE' } })
       if (!saved.id || saved.name !== name.trim()) throw new Error('Chưa đối chiếu được nội dung nguồn vừa tạo. Không gửi lại trước khi kiểm tra danh mục.')
-      onCreated(saved.id, saved.name); setName(''); setDescription(''); setSupplier(''); setMeetingPoint('');setDestination(''); setOpen(false)
+      onCreated(saved.id, saved.name); setName(''); setDescription(''); setSupplier(''); setMeetingPoint('');setDestination(''); setEstimatedDurationMinutes('120'); setDefaultRequiredStaffCount('1'); setOpen(false)
     }, 'Đã tạo nội dung dùng chung; chưa tạo lịch phục vụ trên chuyến.')
   }
   return <div>{mutation.feedback}{!open && <Button tone="text" disabled={mutation.busy || mutation.needsReview} aria-expanded={open} onClick={() => setOpen(true)}>Tạo nội dung dùng chung</Button>}
@@ -58,11 +69,13 @@ export function SourceDefinitionEditor({ type, onCreated, onPendingChange, onOpe
       {type === 'ACTIVITY' ? <Field htmlFor="definition-description" label="Mô tả"><textarea id="definition-description" maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} /></Field> : <>
         <Field htmlFor="definition-supplier" label="Nhà cung cấp đã xác minh *"><select id="definition-supplier" disabled={suppliers.loading || Boolean(suppliers.error)} value={supplier} onChange={e => setSupplier(e.target.value)}><option value="">Chọn nhà cung cấp</option>{suppliers.data?.filter(s => s.status === 'ACTIVE' && s.verificationStatus === 'VERIFIED').map(s => <option key={s.supplierId} value={s.supplierId}>{s.supplierName}</option>)}</select>{suppliers.error && <Notice title="Chưa tải được nhà cung cấp" tone="error"><p>{suppliers.error.message}</p><Button onClick={suppliers.retry}>Tải lại</Button></Notice>}</Field>
         <Field htmlFor="definition-meeting" label="Điểm tập trung theo nội dung tour *"><input id="definition-meeting" maxLength={250} value={meetingPoint} onChange={e => setMeetingPoint(e.target.value)} /></Field>
+        <Field htmlFor="definition-duration" label="Thời lượng dự kiến (phút) *"><input id="definition-duration" type="number" min={1} step={1} value={estimatedDurationMinutes} onChange={e => setEstimatedDurationMinutes(e.target.value)} /></Field>
+        <Field htmlFor="definition-staff" label="Nhân viên phục vụ mặc định *"><input id="definition-staff" type="number" min={1} step={1} value={defaultRequiredStaffCount} onChange={e => setDefaultRequiredStaffCount(e.target.value)} /></Field>
       </>}
       <p>Đây là nội dung dùng chung. Ngày giờ, địa điểm trên tàu và sức chứa sẽ được cấu hình khi lập lần phục vụ thực tế.</p>
       {type === 'ACTIVITY' && <p>Hoạt động tạo tại đây chưa có sức chứa. Bổ sung sức chứa trong danh mục hoặc nhập khi lập lịch cho chuyến.</p>}
       {type === 'ACTIVITY' && access.canDo('ACTIVITY_READ') && <ButtonLink tone="secondary" to="/admin/activities">Mở danh mục hoạt động</ButtonLink>}
-      <Button tone="secondary" disabled={!name.trim() || type === 'EXCURSION' && (!supplier || !meetingPoint.trim() || !destinations.data?.some(row=>row.destinationId===destination))} onClick={() => void create()}>Tạo và chọn nội dung</Button>
+      <Button tone="secondary" disabled={!name.trim() || (type === 'EXCURSION' && !validExcursionFields)} onClick={() => void create()}>Tạo và chọn nội dung</Button>
       <Button tone="text" onClick={() => { if (pending) setConfirmDiscard(true); else discardAndClose() }}>Hủy tạo nội dung</Button>
     </fieldset>}
     {confirmDiscard && (

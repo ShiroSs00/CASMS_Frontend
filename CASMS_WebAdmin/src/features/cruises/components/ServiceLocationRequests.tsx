@@ -14,7 +14,7 @@ type Options={content:ServiceChoice[];page:number;totalPages:number;totalElement
 const statusLabels={PENDING:'Chờ Quản lý tàu',CONFIRMED:'Đã xác nhận',RETURNED:'Cần bổ sung'} as const
 const statusTones={PENDING:'warning',CONFIRMED:'success',RETURNED:'error'} as const
 
-export function ServiceLocationRequests({cruiseId,onChanged}:{cruiseId:string;onChanged?:()=>void}) {
+export function ServiceLocationRequests({cruiseId,onChanged,unavailable=false}:{cruiseId:string;onChanged?:()=>void;unavailable?:boolean}) {
   const access=useSessionAccess(), id=useId()
   const root=`/cruise/${encodeURIComponent(cruiseId)}/service-locations`
   const query=useReadQuery(`${root}:${access.userId}`,useCallback(signal=>apiRequest<View>(root,{signal}),[root]))
@@ -23,7 +23,7 @@ export function ServiceLocationRequests({cruiseId,onChanged}:{cruiseId:string;on
   const [returnId,setReturnId]=useState(''),[reason,setReason]=useState('')
   const [busyId,setBusyId]=useState<string|null>(null),[error,setError]=useState<{target:string;message:string;code?:string}|null>(null)
   const lock=useRef(false), view=query.data, busy=busyId!==null
-  const current=!query.loading&&!query.refreshing&&!query.error
+  const current=!unavailable&&!query.loading&&!query.refreshing&&!query.error
   const guard=useUnsavedFormGuard(selected.length>0||Boolean(reason),busy)
   const choices=useReadQuery(`${root}:options:${page}:${keyword}:${view?.canPropose}`,useCallback(signal=>view?.canPropose?apiRequest<Options>(`${root}/options`,{query:{page,size:10,keyword},signal}):Promise.resolve(null),[root,page,keyword,view?.canPropose]))
   function change(serviceId:string,key:'deckId'|'note',value:string){setSelected(old=>old.map(item=>item.id===serviceId?{...item,[key]:value}:item))}

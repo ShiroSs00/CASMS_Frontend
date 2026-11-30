@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { departureWindowLabel } from '@/domain/trip-departure-window'
-import { disembarkationErrors, disembarkationEndLabel, finalPortTourBlocker } from '../model/disembarkation'
+import { disembarkationDayChoices, disembarkationErrors, disembarkationEndLabel, finalPortTourBlocker } from '../model/disembarkation'
 import { describeRouteDays, projectRoute } from '../model/route-order'
 import { SourcePicker } from './SourcePicker'
 import { Button, Field } from '@/shared/ui'
@@ -13,7 +13,7 @@ type Props = {
   departurePorts?: { data: Source[]; loading: boolean; error: string; retry: () => void }
   departureWindow?: { earliest?: string | null; latest?: string | null }
   onDeparture?: (value: Partial<Pick<Day, 'departurePortId' | 'departurePortName' | 'plannedDepartureTime'>>) => void
-  onDisembarkation?: (portId: string | null, times?: Partial<Pick<Stop, 'plannedArrivalTime' | 'plannedDepartureTime' | 'disembarkationDayNumber' | 'disembarkationStartTime' | 'disembarkationMinutes'>>) => void
+  onDisembarkation?: (portId: string | null, times?: Partial<Pick<Stop, 'arrivalDayNumber' | 'plannedArrivalTime' | 'plannedDepartureTime' | 'disembarkationDayNumber' | 'disembarkationStartTime' | 'disembarkationMinutes'>>) => void
   content: Content
   day: Day
   editable: boolean
@@ -48,11 +48,12 @@ export function DayPane({
 }: Props) {
   const heading = useId()
   const [touched,setTouched]=useState<Record<string,boolean>>({})
+  const [arrivalDayExpanded, setArrivalDayExpanded] = useState(false)
   const touch=(field:string)=>()=>setTouched(previous=>({...previous,[field]:true}))
   const target = violation ? violationTarget(violation) : null
   const fieldError = (id: string) => {
     if (target?.dayNumber === day.dayNumber && target.fieldId === id) return violation?.message
-    const field = id === 'planning-disembarkation-arrival' ? 'plannedArrivalTime' : id === 'planning-disembarkation-time' ? 'plannedDepartureTime' : (id === 'planning-ending-port-info' || id === 'planning-disembarkation-port') ? 'portId' : null
+    const field = id === 'planning-disembarkation-arrival-day' ? 'arrivalDayNumber' : id === 'planning-disembarkation-arrival' ? 'plannedArrivalTime' : id === 'planning-disembarkation-time' ? 'plannedDepartureTime' : (id === 'planning-ending-port-info' || id === 'planning-disembarkation-port') ? 'portId' : null
     return violations.find(issue => {
       const location = violationTarget(issue, content)
       return location.dayNumber === day.dayNumber && location.fieldId === id
@@ -73,7 +74,7 @@ export function DayPane({
   const visits = stops.filter(stop => !stop.isEmbarkation && (!stop.isDisembarkation || !isLastDay))
   const canConfigurePort = day.dayType === 'PORT_DAY'
   const editEndingInline = editable
-  const disembarkationDays=content.days.filter(d=>disembarkationStop&&d.dayNumber>=disembarkationStop.arrivalDayNumber&&d.dayNumber<=disembarkationStop.departureDayNumber)
+  const disembarkationDays=content.days.filter(d=>disembarkationStop&&disembarkationDayChoices(disembarkationStop,content.days.length).includes(d.dayNumber))
   const disembarkationError=(field:'disembarkationStartTime'|'disembarkationMinutes')=>{
     if(!disembarkationStop)return undefined
     const id=field==='disembarkationStartTime'?'planning-disembarkation-start':'planning-disembarkation-minutes'
@@ -138,11 +139,12 @@ export function DayPane({
     const withinDeparture = stop.allAboardDayNumber != null && Boolean(stop.allAboardTime) &&
       (!stop.plannedDepartureTime || timeNumber(stop.allAboardDayNumber, stop.allAboardTime) <= timeNumber(stop.departureDayNumber, stop.plannedDepartureTime))
     const terminalBlocker = finalPortTourBlocker(stop)
+    const showAllAboardSummary = Boolean(terminalBlocker && (stop.allAboardTime || tours.length > 0))
     const canAddTour = !terminalBlocker && stop.allAboardDayNumber != null && Boolean(stop.allAboardTime && stop.plannedArrivalTime) &&
       timeNumber(stop.allAboardDayNumber, stop.allAboardTime) > timeNumber(stop.arrivalDayNumber, stop.plannedArrivalTime) &&
       withinDeparture && hasPlannedDestination
     return <>
-      {terminalBlocker && <p className={styles.muted}>Hạn trở lại tàu: {stop.allAboardDayNumber && stop.allAboardTime
+      {showAllAboardSummary && <p className={styles.muted}>Hạn trở lại tàu: {stop.allAboardDayNumber && stop.allAboardTime
         ? `Ngày ${stop.allAboardDayNumber} · ${shortTime(stop.allAboardTime)}`
         : 'Chưa đặt hạn trở lại'}. {stop.disembarkationDayNumber && stop.disembarkationStartTime
           ? `Bắt đầu trả khách: ngày ${stop.disembarkationDayNumber} · ${shortTime(stop.disembarkationStartTime)}.`
@@ -233,7 +235,7 @@ export function DayPane({
               <h3>Cảng cuối và giờ kết thúc chuyến</h3>
               {!editEndingInline && <div className={styles.portSummary}>
                 <strong>{disembarkationStop?.portName || 'Chưa chọn cảng'}</strong>
-                <div><small>Giờ tàu cập cảng cuối</small><b>{shortTime(disembarkationStop?.plannedArrivalTime)}</b></div>
+                <div><small>Giờ tàu cập cảng cuối</small><b>{disembarkationStop && disembarkationStop.arrivalDayNumber !== disembarkationStop.departureDayNumber ? `Ngày ${disembarkationStop.arrivalDayNumber} · ` : ''}{shortTime(disembarkationStop?.plannedArrivalTime)}</b></div>
                 <div><small>Giờ kết thúc chuyến dự kiến</small><b>{shortTime(disembarkationStop?.plannedDepartureTime)}</b></div>
               </div>}
               {editEndingInline && <div className={styles.boundaryEditor}>
@@ -254,6 +256,17 @@ export function DayPane({
                   error={fieldError('planning-ending-port-info')}
                   onChange={id => onDisembarkation?.(id || null)}
                 />
+              {disembarkationStop && content.days.length > 1 && <div className={styles.actions}>
+                {arrivalDayExpanded || disembarkationStop.arrivalDayNumber !== disembarkationStop.departureDayNumber || fieldError('planning-disembarkation-arrival-day') ?
+                  <Field htmlFor="planning-disembarkation-arrival-day" label="Ngày tàu cập cảng cuối" error={fieldError('planning-disembarkation-arrival-day')}>
+                    <select id="planning-disembarkation-arrival-day" value={disembarkationStop.arrivalDayNumber} disabled={busy}
+                      aria-invalid={Boolean(fieldError('planning-disembarkation-arrival-day'))}
+                      onChange={event => onDisembarkation?.(disembarkationStop.portId, { arrivalDayNumber: Number(event.target.value) })}>
+                      {!content.days.some(item => item.dayNumber === disembarkationStop.arrivalDayNumber) && <option value={disembarkationStop.arrivalDayNumber} disabled>Ngày {disembarkationStop.arrivalDayNumber} · Cần kiểm tra</option>}
+                      {content.days.filter(item => item.dayNumber <= disembarkationStop.departureDayNumber).map(item => <option key={item.key} value={item.dayNumber}>Ngày {item.dayNumber}</option>)}
+                    </select>
+                  </Field> : <Button tone="text" size="compact" disabled={busy} onClick={() => setArrivalDayExpanded(true)}>Cập cảng trước ngày kết thúc</Button>}
+              </div>}
               <div className={styles.timeGrid}>
                 <Field
                   htmlFor="planning-disembarkation-arrival"
@@ -296,7 +309,7 @@ export function DayPane({
               {disembarkationStop && <div className={styles.timeGrid}>
                 {editable ? <>
                   <Field htmlFor="planning-disembarkation-day" label="Ngày trả khách">
-                    {disembarkationDays.length===1&&disembarkationStop.disembarkationDayNumber===disembarkationDays[0].dayNumber?<output id="planning-disembarkation-day">Ngày {disembarkationStop.disembarkationDayNumber}</output>:<select id="planning-disembarkation-day" disabled={busy} value={disembarkationStop.disembarkationDayNumber ?? ''}
+                    {disembarkationDays.length===0?<output id="planning-disembarkation-day">{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber}` : 'Chưa xác định'} · Kiểm tra khung giờ trả khách</output>:disembarkationDays.length===1&&disembarkationStop.disembarkationDayNumber===disembarkationDays[0].dayNumber?<output id="planning-disembarkation-day">Ngày {disembarkationStop.disembarkationDayNumber}</output>:<select id="planning-disembarkation-day" disabled={busy} value={disembarkationStop.disembarkationDayNumber ?? ''}
                       onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationDayNumber: e.target.value ? Number(e.target.value) : null })}>
                       <option value="">Chọn ngày</option>
                       {disembarkationStop.disembarkationDayNumber!=null&&!disembarkationDays.some(d=>d.dayNumber===disembarkationStop.disembarkationDayNumber)&&<option value={disembarkationStop.disembarkationDayNumber} disabled>Ngày {disembarkationStop.disembarkationDayNumber} · Cần kiểm tra</option>}
@@ -328,19 +341,29 @@ export function DayPane({
               {disembarkationStop && violations.filter(issue => issue.clientKey === disembarkationStop.clientKey && issue.field === 'allAboardTime').map((issue, idx) => (
                 <p key={`${disembarkationStop.clientKey}:allAboard:${idx}`} className={styles.error} role="alert">{issue.message}</p>
               ))}
-              {disembarkationStop && (
-                <div className={styles.actions}>
-                  <Button
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    disabled={busy || (editEndingInline && (!disembarkationStop.plannedArrivalTime || !disembarkationStop.plannedDepartureTime))}
-                    onClick={() => onStop(disembarkationStop, editEndingInline)}
-                  >
-                    {editEndingInline ? 'Hạn trở lại, cập bến & điểm tham quan' : editable ? 'Chỉnh cảng và giờ kết thúc' : 'Xem chi tiết cảng kết thúc'}
-                  </Button>
-                </div>
-              )}
+              {disembarkationStop && (() => {
+                const terminalBlocked = Boolean(finalPortTourBlocker(disembarkationStop))
+                const hasExistingTourSetup = Boolean(
+                  disembarkationStop.allAboardTime
+                  || disembarkationStop.visits?.length
+                  || entries.some(entry => entry.kind === 'SHORE_EXCURSION' && entry.stopClientKey === disembarkationStop.clientKey),
+                )
+                return (
+                  <div className={styles.actions}>
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={busy || (editEndingInline && (!disembarkationStop.plannedArrivalTime || !disembarkationStop.plannedDepartureTime))}
+                      onClick={() => onStop(disembarkationStop, editEndingInline)}
+                    >
+                      {editEndingInline
+                        ? (terminalBlocked && !hasExistingTourSetup ? 'Cách cập bến & xuống tàu' : 'Hạn trở lại, cập bến & điểm tham quan')
+                        : editable ? 'Chỉnh cảng và giờ kết thúc' : 'Xem chi tiết cảng kết thúc'}
+                    </Button>
+                  </div>
+                )
+              })()}
               {disembarkationStop && shoreTours(disembarkationStop)}
             </section>
           )}

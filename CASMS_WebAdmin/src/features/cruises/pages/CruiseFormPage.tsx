@@ -26,6 +26,7 @@ import { CruiseSourceDetails } from '../components/CruiseSourceDetails'
 import { CruiseDateTimeFields } from '../components/CruiseDateTimeFields'
 import styles from '../components/Cruises.module.css'
 import type { CruiseDraft, CruiseRecord, CruiseStatus, CruiseType, PortRecord } from '../model/cruise-record'
+import type { CruiseDetailView } from '../model/cruise-view'
 import { validateCruiseDraft, localCruiseInput, type CruiseFormErrors } from '../model/cruise-validation'
 
 const EMPTY_DRAFT: CruiseDraft = {
@@ -73,7 +74,7 @@ export function CruiseFormPage() {
   const { cruiseId } = useParams()
   const editing = Boolean(cruiseId)
   const canChooseInitialShip = access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_ASSIGN_SHIP') && access.canDo('SHIP_READ')
-  const initialShips = useReadQuery(`create-departure-ships:${access.userId}:${canChooseInitialShip}`, useCallback(signal => canChooseInitialShip ? cruiseApi.listShips(signal) : Promise.resolve([]), [canChooseInitialShip]))
+  const canManageEditShip = access.roles.includes('CRUISE_MANAGER') && access.can({ mode: 'ANY', permissions: ['CRUISE_ASSIGN_SHIP', 'CRUISE_CHANGE_SHIP', 'CRUISE_UNASSIGN_SHIP'] }) && access.canDo('SHIP_READ')
   const navigate = useNavigate()
   const location = useLocation()
   const restored = !editing ? creationReturn(location.state, access.userId, new URLSearchParams(location.search).get('sourceVersionId')) : null
@@ -116,9 +117,12 @@ export function CruiseFormPage() {
   const [params, setParams] = useSearchParams()
   const requestedSource = params.get('sourceVersionId')
   const invalidSource = !editing && params.has('sourceVersionId') && !requestedSource?.trim()
+  const [storedCruise, setStoredCruise] = useState<CruiseRecord | null>(null)
   const sourceId = editing ? null : uncertain && createIntent.record ? createIntent.record.payload.sourceVersionId ?? null : requestedSource
-  const source = useReadQuery('cruise-source:' + sourceId, useCallback(signal => sourceId ? readPublishedSource(sourceId, signal) : Promise.resolve(null), [sourceId]))
-  const activeSource = !source.loading && !source.error && source.data?.versionId === sourceId ? source.data : null
+  const editSourceVersionId = editing ? (storedCruise?.sourceVersionId ?? null) : null
+  const effectiveSourceVersionId = sourceId ?? editSourceVersionId
+  const source = useReadQuery('cruise-source:' + effectiveSourceVersionId + ':' + editing, useCallback(signal => effectiveSourceVersionId ? readPublishedSource(effectiveSourceVersionId, signal, editing) : Promise.resolve(null), [effectiveSourceVersionId, editing]))
+  const activeSource = !source.loading && !source.error && source.data?.versionId === effectiveSourceVersionId ? source.data : null
   const outsideDepartureWindow = Boolean(activeSource && draft.departureDatetime &&
     !departureWindowIncludes(activeSource, draft.departureDatetime))
   const departureWindowError = outsideDepartureWindow ? businessErrorMessage('DEPARTURE_OUTSIDE_TRIP_WINDOW', '') : undefined
@@ -185,7 +189,17 @@ export function CruiseFormPage() {
   }, [sourceId, draft.departureDatetime, scheduleKey, activeSource, outsideDepartureWindow])
 
   const displayName = !editing && sourceId && source.data && !nameEdited ? source.data.tripName : draft.cruiseName
-  const [storedCruise, setStoredCruise] = useState<CruiseRecord | null>(null)
+  const [assignmentCapabilities, setAssignmentCapabilities] = useState<CruiseDetailView['assignmentCapabilities']>({
+    assign: { allowed: false, reason: 'Chưa có điều kiện phân công hiện hành từ hệ thống.' },
+    change: { allowed: false, reason: 'Chưa có điều kiện đổi tàu hiện hành từ hệ thống.' },
+    unassign: { allowed: false, reason: 'Chưa có điều kiện gỡ tàu hiện hành từ hệ thống.' },
+  })
+  const editShipCandidates = useReadQuery(
+    `edit-departure-ships:${access.userId}:${cruiseId ?? ''}:${storedCruise?.revision ?? ''}:${Boolean(storedCruise?.shipId)}:${canManageEditShip}`,
+    useCallback(signal => editing && cruiseId && storedCruise && canManageEditShip
+      ? cruiseApi.getShipCandidates(cruiseId, Boolean(storedCruise.shipId), signal)
+      : Promise.resolve([]), [editing, cruiseId, storedCruise, canManageEditShip]),
+  )
   const sourceEditing = editing && Boolean(storedCruise?.sourceVersionId)
   const [ports, setPorts] = useState<PortRecord[]>([])
   const [portsPending, setPortsLoading] = useState(true)
@@ -218,7 +232,7 @@ export function CruiseFormPage() {
   const suitableShips = eligibilityKey && eligible.data?.expectedPassengerCount === passengerCount &&
     eligible.data?.sourceVersionId === sourceId && eligible.data?.sourceVersionRevision === previewRevision &&
     Date.parse(eligible.data.departureDatetime) === scheduleInstant(draft.departureDatetime).getTime() ? eligible.data.ships : []
-  const canSave = !outsideDepartureWindow && (!sourceId || appliedPreview === JSON.stringify([sourceId, draft.departureDatetime]) && previewRevision != null && source.data?.revision === previewRevision) && (editing || Boolean(sourceId)) && (editing || !canChooseInitialShip || suitableShips.some(ship => ship.shipId === draft.shipId)) && !uncertain && !invalidSource && createIntent.owner === (access.userId ?? '') && (!sourceId || !source.loading && !source.error && source.data?.versionId === sourceId) && !portsLoading && !portsError && access.canDo(editing ? 'CRUISE_UPDATE_DRAFT' : 'CRUISE_CREATE') && (!editing || (loadedId === cruiseId && currentStatus === 'DRAFT'))
+  const canSave = !outsideDepartureWindow && (!sourceId || appliedPreview === JSON.stringify([sourceId, draft.departureDatetime]) && previewRevision != null && source.data?.revision === previewRevision) && (editing || Boolean(sourceId)) && (editing || validPassengerCount) && (editing || !canChooseInitialShip || suitableShips.some(ship => ship.shipId === draft.shipId)) && !uncertain && !invalidSource && createIntent.owner === (access.userId ?? '') && (!sourceId || !source.loading && !source.error && source.data?.versionId === sourceId) && !portsLoading && !portsError && access.canDo(editing ? 'CRUISE_UPDATE_DRAFT' : 'CRUISE_CREATE') && (!editing || (loadedId === cruiseId && currentStatus === 'DRAFT'))
 
   useEffect(() => {
     if (!cruiseId) return
@@ -240,6 +254,7 @@ export function CruiseFormPage() {
       })
       setStoredPorts([detail.departurePort, detail.returnPort])
       setStoredCruise(detail.cruise)
+      setAssignmentCapabilities(detail.assignmentCapabilities)
       setErrors({})
       setHasSubmitted(false)
       setCurrentStatus(detail.cruise.status)
@@ -343,7 +358,7 @@ export function CruiseFormPage() {
     const mayReplay = !editing && replay && createIntent.record?.status === 'unknown' && !createIntent.storageError && createIntent.owner === (access.userId ?? '') && access.canDo('CRUISE_CREATE')
     if (submitLock.current || (!canSave && !mayReplay)) return
     if (editing && storedCruise && !storedCruise.sourceVersionId && !storedCruise.sourceTripId && !['DOMESTIC', 'INTERNATIONAL'].includes(draft.plannedScope ?? '')) { setSubmitError('Chọn phạm vi hành trình trước khi lưu chuyến khởi hành nhập trực tiếp.'); return }
-    const input = mayReplay ? createIntent.record!.payload : { ...draft, cruiseName: displayName, ...(!editing && sourceId && source.data ? { itineraryMode: draft.itineraryMode || ('FIXED' as const), sourceVersionId: sourceId, expectedSourceVersionRevision: previewRevision, creationPayloadVersion: canChooseInitialShip ? 3 as const : 2 as const, ...(canChooseInitialShip ? {expectedPassengerCount:passengerCount} : {}), cruiseType: source.data.durationDays === 1 ? 'ONE_DAY' as const : 'MULTI_DAYS' as const } : {}) }
+    const input = mayReplay ? createIntent.record!.payload : { ...draft, cruiseName: displayName, ...(!editing && sourceId && source.data ? { itineraryMode: draft.itineraryMode || ('FIXED' as const), sourceVersionId: sourceId, expectedSourceVersionRevision: previewRevision, creationPayloadVersion: 3 as const, expectedPassengerCount: passengerCount, cruiseType: source.data.durationDays === 1 ? 'ONE_DAY' as const : 'MULTI_DAYS' as const } : {}) }
     if (!editing && !mayReplay && canChooseInitialShip && (eligible.loading || eligible.error || !suitableShips.some(ship => ship.shipId === input.shipId))) { setSubmitError('Nhập số khách dự kiến và chọn tàu đủ chỗ, còn lịch trống.'); return }
     if (sourceEditing && storedCruise && (draft.departurePortId !== storedCruise.departurePortId || draft.returnPortId !== storedCruise.returnPortId)) { setSubmitError('Cảng đi và cảng về được kế thừa cố định từ lịch trình mẫu.'); return }
     setHasSubmitted(true)
@@ -359,9 +374,76 @@ export function CruiseFormPage() {
     submitLock.current = true
     setBusy(true)
     try {
-      const saved = editing && cruiseId
-        ? await cruiseApi.updateCruise(cruiseId, input, storedCruise ?? undefined)
-        : await createIntent.execute(input, cruiseApi.createCruise)
+      if (editing && cruiseId && storedCruise) {
+        const draftFieldsChanged = Boolean(
+          input.cruiseName.trim() !== storedCruise.cruiseName
+          || input.departureDatetime !== localCruiseInput(storedCruise.departureDatetime)
+          || input.returnDatetime !== localCruiseInput(storedCruise.returnDatetime)
+          || input.departurePortId !== storedCruise.departurePortId
+          || input.returnPortId !== storedCruise.returnPortId
+          || (!storedCruise.sourceVersionId && !storedCruise.sourceTripId && (
+            input.cruiseType !== storedCruise.cruiseType
+            || input.plannedScope !== (storedCruise.plannedScope ?? undefined)
+            || input.itineraryMode !== storedCruise.itineraryMode
+          )),
+        )
+        const nextShipId = input.shipId ?? null
+        const prevShipId = storedCruise.shipId ?? null
+        const shipChanged = nextShipId !== prevShipId
+        if (shipChanged) {
+          const op = !prevShipId ? 'assign' : !nextShipId ? 'unassign' : 'change'
+          const capability = assignmentCapabilities[op]
+          if (!capability?.allowed) {
+            const reason = capability?.reason || 'Không được phép thay đổi phân công tàu ở trạng thái hiện tại.'
+            setErrors(current => ({ ...current, shipId: reason }))
+            setSubmitError(reason)
+            return
+          }
+        }
+        let persisted = storedCruise
+        let draftSaved = false
+        if (draftFieldsChanged) {
+          persisted = await cruiseApi.updateCruise(cruiseId, input, storedCruise)
+          draftSaved = true
+        }
+        if (shipChanged) {
+          try {
+            if (!prevShipId && nextShipId) {
+              persisted = await cruiseApi.assignShip(cruiseId, nextShipId)
+            } else if (prevShipId && !nextShipId) {
+              persisted = await cruiseApi.unassignShip(cruiseId)
+            } else if (prevShipId && nextShipId) {
+              const expectedRev = persisted.revision ?? draft.revision
+              if (expectedRev == null) throw new ApiError('Thiếu phiên bản chuyến để đổi tàu. Tải lại trang trước khi thử lại.', 409, 'STALE_REVISION')
+              const changed = await cruiseApi.changeShip(cruiseId, nextShipId, expectedRev, 'Đổi tàu trên hồ sơ chuyến nháp')
+              persisted = { ...persisted, shipId: changed.afterShipId, revision: changed.revision }
+            }
+          } catch (shipError) {
+            if (draftSaved) {
+              setStoredCruise(persisted)
+              setDraft(current => ({
+                ...current,
+                revision: persisted.revision ?? current.revision,
+                cruiseName: persisted.cruiseName,
+                departureDatetime: localCruiseInput(persisted.departureDatetime),
+                returnDatetime: localCruiseInput(persisted.returnDatetime),
+                departurePortId: persisted.departurePortId,
+                returnPortId: persisted.returnPortId,
+                shipId: persisted.shipId,
+              }))
+              setDetailAttempt(value => value + 1)
+              const reason = shipError instanceof Error ? shipError.message : 'Chưa cập nhật được phân công tàu.'
+              setErrors(current => ({ ...current, shipId: reason }))
+              setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng thay đổi tàu chưa thành công: ${reason}`)
+              return
+            }
+            throw shipError
+          }
+        }
+        guard.allowLeave(); navigate(`/admin/cruises/${persisted.cruiseId}`, { replace: false })
+        return
+      }
+      const saved = await createIntent.execute(input, cruiseApi.createCruise)
       if (!editing && input.sourceVersionId && saved.sourceVersionId !== input.sourceVersionId) { setUncertain(true); setSubmitError('Hệ thống đã tạo bản ghi nhưng phản hồi chưa xác nhận đúng phiên bản nguồn. Mở bản ghi để đối chiếu trước khi thực hiện tiếp.'); return }
       guard.allowLeave(); navigate(`/admin/cruises/${saved.cruiseId}`, { replace: !editing })
     } catch (error) {
@@ -540,7 +622,7 @@ export function CruiseFormPage() {
                 </div>
               )}
             </FormSection>
-            {canChooseInitialShip && <FormSection title="Hành khách và tàu">
+            <FormSection title={canChooseInitialShip ? 'Hành khách và tàu' : 'Hành khách dự kiến'}>
                 <Field htmlFor="departure-passengers" label="Số hành khách dự kiến *"
                   error={passengerInput && !validPassengerCount ? 'Nhập số nguyên lớn hơn 0.' : undefined}>
                   <input id="departure-passengers" inputMode="numeric" required placeholder="Nhập số hành khách phục vụ" value={passengerInput} onChange={event => {
@@ -548,7 +630,7 @@ export function CruiseFormPage() {
                     if (draft.shipId) update('shipId', null)
                   }} />
                 </Field>
-                <div className={styles.shipPickerBlock}>
+                {canChooseInitialShip && <><div className={styles.shipPickerBlock}>
                   <Field htmlFor="departure-ship-search" label="Tàu cho chuyến *" error={errors.shipId}>
                     <input
                       id="departure-ship-search"
@@ -611,7 +693,8 @@ export function CruiseFormPage() {
                   <p className={styles.departureScheduleFull} role="status">Không có tàu đủ sức chứa hành khách và trống lịch.</p>}
                 {eligibilityKey && eligible.loading && <Loading label="Đang tìm tàu phù hợp…" />}
                 {eligibilityKey && eligible.error && <div role="alert"><p>{eligible.error.message}</p><Button tone="secondary" onClick={eligible.retry}>Tải lại danh sách tàu</Button></div>}
-            </FormSection>}
+                </>}
+            </FormSection>
             {scheduleDetailOpen && (
               <Modal
                 wide
@@ -633,7 +716,7 @@ export function CruiseFormPage() {
                     )}
                   </ItineraryDayBrowser>
                 ) : (
-                  <TemplateSchedule days={source.data.days} stops={source.data.stops} entries={source.data.entries} />
+                  <TemplateSchedule days={source.data.days} stops={source.data.stops} entries={source.data.entries} departureWindow={{earliestDeparture:source.data.earliestDeparture,latestDeparture:source.data.latestDeparture}} />
                 )}
               </Modal>
             )}
@@ -675,7 +758,16 @@ export function CruiseFormPage() {
             )}
           </FormSection>
             <FormSection title="Thời gian khởi hành">
-              <CruiseDateTimeFields key={loadedId} id="departure-time" label="khởi hành" value={draft.departureDatetime} error={errors.departureDatetime} onChange={value => update('departureDatetime', value)} />
+              <CruiseDateTimeFields
+                key={loadedId}
+                id="departure-time"
+                label="khởi hành"
+                value={draft.departureDatetime}
+                error={departureWindowError ?? errors.departureDatetime}
+                minClock={windowBounds.earliestDeparture || undefined}
+                maxClock={windowBounds.latestDeparture || undefined}
+                onChange={value => update('departureDatetime', value)}
+              />
               {sourceEditing || sourceId
                 ? <RecordFacts entries={[[ 'Kết thúc (giờ Việt Nam)', calendarLabel(draft.returnDatetime) ]]} />
                 : <CruiseDateTimeFields key={loadedId + ':return'} id="return-time" label="kết thúc" value={draft.returnDatetime} error={errors.returnDatetime} onChange={value => update('returnDatetime', value)} />}
@@ -683,18 +775,47 @@ export function CruiseFormPage() {
             {!sourceEditing && <FormSection title="Cảng đi và về"><Field htmlFor="departure-port" label="Cảng khởi hành" error={errors.departurePortId}><select id="departure-port" disabled={busy || sourceEditing || portsLoading || Boolean(portsError)} value={draft.departurePortId} aria-invalid={Boolean(errors.departurePortId)} aria-describedby={errors.departurePortId ? 'departure-port-hint' : undefined} onChange={(event) => update('departurePortId', event.target.value)}><option value="">Chọn cảng khởi hành</option>{portOptions.map(port => <option value={port.portId} key={port.portId}>{port.portName}{port.countryCode ? ` · ${port.countryCode}` : ''}{port.status === 'INACTIVE' ? ' · Cảng đã lưu, không còn hoạt động' : port.status === 'UNKNOWN' ? ' · Chưa xác định trạng thái' : ''}</option>)}</select></Field>
               <Field htmlFor="return-port" label="Cảng trở về" error={errors.returnPortId}><select id="return-port" disabled={busy || sourceEditing || portsLoading || Boolean(portsError)} value={draft.returnPortId} aria-invalid={Boolean(errors.returnPortId)} aria-describedby={errors.returnPortId ? 'return-port-hint' : undefined} onChange={(event) => update('returnPortId', event.target.value)}><option value="">Chọn cảng trở về</option>{portOptions.map(port => <option value={port.portId} key={port.portId}>{port.portName}{port.countryCode ? ` · ${port.countryCode}` : ''}{port.status === 'INACTIVE' ? ' · Cảng đã lưu, không còn hoạt động' : port.status === 'UNKNOWN' ? ' · Chưa xác định trạng thái' : ''}</option>)}</select></Field>
             </FormSection>}
-            {!canChooseInitialShip && <p>Tàu phân công: <strong>{currentShip}</strong></p>}
-            {canChooseInitialShip && (
-              <Field htmlFor="edit-departure-ship" label="Tàu phân công *" error={errors.shipId}>
-                <select id="edit-departure-ship" value={draft.shipId ?? ''} aria-invalid={Boolean(errors.shipId)} disabled={initialShips.loading || Boolean(initialShips.error)} onChange={event => update('shipId', event.target.value || null)}>
-                  <option value="">Chọn tàu phân công</option>
-                  {draft.shipId && !initialShips.data?.some(ship => ship.shipId === draft.shipId) && <option value={draft.shipId}>Tàu đã chọn · cần tải lại</option>}
-                  {initialShips.data?.map(ship => <option key={ship.shipId} value={ship.shipId} disabled={!['READY', 'IN_SERVICE'].includes(ship.status)}>
-                    {ship.shipName} · {ship.shipCode}{Number.isSafeInteger(ship.totalCapacity) && ship.totalCapacity >= 0 ? ` · ${ship.totalCapacity} khách` : ''}
-                  </option>)}
-                </select>
-              </Field>
-            )}
+            {!canManageEditShip && <p>Tàu phân công: <strong>{currentShip}</strong></p>}
+            {canManageEditShip && (() => {
+              const hasAssigned = Boolean(storedCruise?.shipId)
+              const canChangeOrAssign = hasAssigned ? assignmentCapabilities.change.allowed : assignmentCapabilities.assign.allowed
+              const canUnassign = hasAssigned && assignmentCapabilities.unassign.allowed
+              const shipCapabilityHint = !canChangeOrAssign && !canUnassign
+                ? (hasAssigned ? assignmentCapabilities.change.reason || assignmentCapabilities.unassign.reason : assignmentCapabilities.assign.reason)
+                : undefined
+              return (
+                <Field htmlFor="edit-departure-ship" label="Tàu phân công *" error={errors.shipId} hint={shipCapabilityHint ?? undefined}>
+                  <select
+                    id="edit-departure-ship"
+                    value={draft.shipId ?? ''}
+                    aria-invalid={Boolean(errors.shipId)}
+                    disabled={editShipCandidates.loading || Boolean(editShipCandidates.error) || (!canChangeOrAssign && !canUnassign)}
+                    onChange={event => update('shipId', event.target.value || null)}
+                  >
+                    <option value="" disabled={hasAssigned && !canUnassign}>
+                      {hasAssigned ? (canUnassign ? 'Gỡ phân công tàu' : 'Không thể gỡ tàu hiện tại') : 'Chọn tàu phân công'}
+                    </option>
+                    {draft.shipId && !editShipCandidates.data?.some(candidate => candidate.ship.shipId === draft.shipId) && (
+                      <option value={draft.shipId}>{currentShip}</option>
+                    )}
+                    {editShipCandidates.data?.map(candidate => {
+                      const isCurrent = candidate.ship.shipId === storedCruise?.shipId
+                      const disabled = !isCurrent && (!canChangeOrAssign || candidate.state !== 'AVAILABLE')
+                      return (
+                        <option key={candidate.ship.shipId} value={candidate.ship.shipId} disabled={disabled}>
+                          {candidate.ship.shipName} · {candidate.ship.shipCode}
+                          {Number.isSafeInteger(candidate.ship.totalCapacity) && candidate.ship.totalCapacity >= 0 ? ` · ${candidate.ship.totalCapacity} khách` : ''}
+                          {!isCurrent && candidate.state !== 'AVAILABLE' ? ` · ${candidate.reasons[0] ?? 'Không khả dụng'}` : ''}
+                        </option>
+                      )
+                    })}
+                  </select>
+                  {editShipCandidates.error && (
+                    <Button type="button" tone="text" onClick={editShipCandidates.retry}>Tải lại danh sách tàu</Button>
+                  )}
+                </Field>
+              )
+            })()}
           </div>
           {portsLoading && !portsError && <Loading label="Đang tải danh sách cảng…" />}
           {portsError && <Notice title="Không tải được danh sách cảng" tone="error"><p>{portsError}</p><Button type="button" tone="secondary" onClick={() => { setPortsLoading(true); setPortsError(''); setPortsAttempt(value => value + 1) }}>Tải lại danh sách cảng</Button></Notice>}

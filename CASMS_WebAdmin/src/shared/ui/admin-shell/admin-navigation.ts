@@ -196,7 +196,7 @@ export function roleNavigationItems(roles: readonly string[], access: AdminAcces
   const ordered = sections.flatMap(section => tools.filter(item => item.to === '/admin/' + section))
   if (currentRoles.includes('CRUISE_MANAGER')) {
     const index = ordered.findIndex(item => item.to === '/admin/trips')
-    ordered.splice(index < 0 ? ordered.length : index + 1, 0, { icon: 'globe', label: 'Phạm vi khai thác', to: '/admin/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] })
+    ordered.splice(index < 0 ? ordered.length : index + 1, 0, { icon: 'globe', label: 'Phạm vi tour', to: '/admin/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] })
   }
   if (currentRoles.includes('BOOKING_AGENT')) ordered.push(...tools.filter(item => ['/admin/bookings/cruises', '/admin/bookings/lookup'].includes(item.to ?? '')))
   return ordered.filter(item => canOpenAdminItem(item, access) && canRoleOpenAdminPath(currentRoles, item.to!, '', access))

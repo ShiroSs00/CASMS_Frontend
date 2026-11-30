@@ -335,7 +335,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
 }
 function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>void;editable?:boolean}){
  const [open,setOpen]=useState(false),[attempted,setAttempted]=useState(false),[touched,setTouched]=useState<Record<string,boolean>>({})
- const [windows,setWindows]=useState(data.windows),[error,setError]=useState(''),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),lock=useRef(false)
+ const [windows,setWindows]=useState(data.windows),[staleServer,setStaleServer]=useState<PlanView['windows']|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),lock=useRef(false)
  const fields=[['bookingOpensAt','cruise.window.bookingOpen'],['bookingClosesAt','cruise.window.bookingClose'],['guidanceOpensAt','cruise.window.guidanceOpen'],['guidanceClosesAt','cruise.window.guidanceClose']] as const
  type WindowField=typeof fields[number][0]
  const departure=useReadQuery(`window-departure:${data.cruiseId}:${data.windows.expectedRevision}:${open}`,useCallback(async signal=>{
@@ -362,14 +362,30 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
   const invalid=fields.find(([key])=>errors[key])
   if(invalid){document.getElementById(invalid[0])?.focus();return}
   lock.current=true;setBusy(true);setError('')
-  try{await mainflowApi.windows(data,windows);setOpen(false);onSaved()}
-  catch(e){setError(e instanceof ApiError&&e.code==='INVALID_WINDOWS'?'Khung thời gian chưa khớp giờ khởi hành hiện tại. Tải lại giờ khởi hành để đối chiếu rồi chỉnh các mốc trước khi lưu.':safeError(e));if(e instanceof ApiError&&e.code==='INVALID_WINDOWS')departure.retry();if(!(e instanceof ApiError)||e.status===0||e.status>=500)setUncertain(true)}
+  try{await mainflowApi.windows(data,windows);setStaleServer(null);setOpen(false);onSaved()}
+  catch(e){
+   if(e instanceof ApiError&&(e.status===409||e.code==='STALE_REVISION')){
+    try{
+     const latest=await mainflowApi.get(data.cruiseId)
+     setStaleServer(latest.windows)
+     setWindows(current=>({...current,expectedRevision:latest.windows.expectedRevision}))
+     departure.retry()
+     setError('Hồ sơ chuyến đã được cập nhật lên phiên bản '+latest.windows.expectedRevision+'. Đối chiếu các mốc hiện hành trên hệ thống bên dưới trước khi bấm lưu lại — nội dung bạn vừa nhập vẫn được giữ nguyên.')
+    }catch{
+     setError('Hồ sơ chuyến đã thay đổi trên hệ thống nhưng chưa tải lại được phiên bản mới nhất. Tải lại trang trước khi lưu tiếp.')
+    }
+   }else{
+    setError(e instanceof ApiError&&e.code==='INVALID_WINDOWS'?'Khung thời gian chưa khớp giờ khởi hành hiện tại. Tải lại giờ khởi hành để đối chiếu rồi chỉnh các mốc trước khi lưu.':safeError(e))
+    if(e instanceof ApiError&&e.code==='INVALID_WINDOWS')departure.retry()
+    if(!(e instanceof ApiError)||e.status===0||e.status>=500)setUncertain(true)
+   }
+  }
   finally{lock.current=false;setBusy(false)}
  }
  return <>
   <p className={styles.sectionMeta}>Các mốc nhận đặt chỗ và hướng dẫn hiển thị theo giờ Việt Nam (UTC+7).</p>
   <RecordFacts entries={fields.map(([key,label])=>[businessCopy(label),data.windows[key]?journeyTime(data.windows[key]!,SHIP_TIME_ZONE):'Chưa thiết lập'] as const)}/>
-  {editable&&<Button tone="secondary" disabled={busy||uncertain} onClick={()=>{setWindows(data.windows);setError('');setAttempted(false);setTouched({});setOpen(true)}}>Tùy chỉnh thời gian nhận đặt chỗ và hướng dẫn</Button>}
+  {editable&&<Button tone="secondary" disabled={busy||uncertain} onClick={()=>{setWindows(data.windows);setStaleServer(null);setError('');setAttempted(false);setTouched({});setOpen(true)}}>Tùy chỉnh thời gian nhận đặt chỗ và hướng dẫn</Button>}
   {open&&<Modal wide busy={busy} title={businessCopy('cruise.window.title')} description="Tất cả ngày giờ bên dưới theo giờ Việt Nam." onClose={()=>setOpen(false)} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setOpen(false)} data-overlay-dismiss>Hủy</Button><Button type="submit" form="plan-windows-form" disabled={busy||uncertain||departure.loading||Boolean(departure.error)||!departure.data}>{busy?'Đang lưu…':businessCopy('cruise.window.save')}</Button></>}>
    {departure.loading&&<Loading label="Đang tải giờ khởi hành để đối chiếu…"/>}
    {departure.error&&<Notice title="Chưa tải được giờ khởi hành" tone="error"><Button tone="secondary" onClick={departure.retry}>Tải lại giờ khởi hành</Button></Notice>}
@@ -386,6 +402,10 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
      return <Field key={key} htmlFor={key} label={businessCopy(label)} error={fieldError} hint={hint}><input id={key} type="datetime-local" required step={60} min={minBound||undefined} max={maxBound||undefined} value={wallMinute(windows[key])} onBlur={()=>setTouched(current=>({...current,[key]:true}))} onChange={e=>{try{setWindows({...windows,[key]:preparationInstant(e.target.value)});setTouched(current=>({...current,[key]:true}));setError('')}catch{setError(businessCopy('program.time.invalid'))}}}/></Field>
     })}</div></section>)}</fieldset>
    </form>
+   {staleServer&&<Notice title={`Mốc hiện hành trên hệ thống (phiên bản ${staleServer.expectedRevision})`} tone="warning">
+    <RecordFacts entries={fields.map(([key,label])=>[businessCopy(label),staleServer[key]?journeyTime(staleServer[key]!,SHIP_TIME_ZONE):'Chưa thiết lập'] as const)}/>
+    <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setWindows(staleServer);setStaleServer(null);setError('')}}>Lấy mốc hiện hành từ hệ thống</Button>
+   </Notice>}
    {error&&<Notice title="Chưa lưu được khung thời gian" tone="error">{error}</Notice>}
    {uncertain&&<Notice title={businessCopy('cruise.window.unconfirmed')}>{businessCopy('cruise.window.reloadBeforeRetry')}</Notice>}
   </Modal>}

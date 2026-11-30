@@ -150,6 +150,24 @@ export function callTypeTimingViolations(stops: readonly Stop[]): Violation[] {
   return violations
 }
 
+/** Calendar choices follow the selected call type; known clocks use the existing validator. */
+export function portCallDepartureDays(stop: Stop, totalDays: number): number[] {
+  if (stop.isDisembarkation) return totalDays >= stop.arrivalDayNumber ? [totalDays] : []
+  const choices: number[] = []
+  for (let day = Math.max(1, stop.arrivalDayNumber); day <= totalDays; day++) {
+    if (stop.callType === 'NORMAL' && day !== stop.arrivalDayNumber) continue
+    if (stop.callType === 'LATE_NIGHT' && day > stop.arrivalDayNumber + 1) continue
+    if (stop.callType === 'OVERNIGHT' && day <= stop.arrivalDayNumber) continue
+    const candidate = { ...stop, departureDayNumber: day }
+    if (stop.plannedArrivalTime && stop.plannedDepartureTime) {
+      if (timeNumber(day, stop.plannedDepartureTime) <= timeNumber(stop.arrivalDayNumber, stop.plannedArrivalTime)) continue
+      if (callTypeTimingViolations([candidate]).length) continue
+    }
+    choices.push(day)
+  }
+  return choices
+}
+
 export function callsAfterTerminal(stops: readonly Stop[]): Violation[] {
   const terminal = stops.find(stop => stop.isDisembarkation)
   if (!terminal?.plannedArrivalTime) return []
