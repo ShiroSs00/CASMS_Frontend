@@ -59,14 +59,48 @@ export function money(amount: number | null | undefined, currency: string | null
   try { return new Intl.NumberFormat('vi-VN', { style: 'currency', currency }).format(amount); }
   catch { return `${amount.toLocaleString('vi-VN')} ${currency}`; }
 }
+export function priceLabel(amount: number | null | undefined, currency: string | null | undefined) {
+  if (amount === 0) return 'Miễn phí';
+  return money(amount, currency);
+}
 export function dateTime(value: string | null | undefined, timeZone?: string) {
   if (!value || !Number.isFinite(Date.parse(value))) return 'Chưa cập nhật';
+  const date = new Date(value);
+  if (!timeZone) {
+    try {
+      const timePart = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+      const datePart = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
+      return `${timePart} · ${datePart}`;
+    } catch {
+      return `${new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).format(date)}`;
+    }
+  }
   const options = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
   try {
-    return new Intl.DateTimeFormat('vi-VN', { ...options, ...(timeZone ? { timeZone } : {}), timeZoneName: 'shortOffset' }).format(new Date(value)).replace('GMT', 'UTC');
+    return new Intl.DateTimeFormat('vi-VN', { ...options, timeZone, timeZoneName: 'shortOffset' }).format(date).replace('GMT', 'UTC');
   } catch {
-    return `${new Intl.DateTimeFormat('vi-VN', { ...options, timeZone: 'UTC' }).format(new Date(value))} UTC`;
+    return `${new Intl.DateTimeFormat('vi-VN', { ...options, timeZone: 'UTC' }).format(date)} UTC`;
   }
 }
+const programStatuses: Record<string, string> = {
+  PLANNED: 'Sắp diễn ra',
+  OPEN: 'Đang nhận đăng ký',
+  FULL: 'Hết chỗ',
+  CLOSED: 'Đã đóng đăng ký',
+  IN_PROGRESS: 'Đang diễn ra',
+  COMPLETED: 'Đã kết thúc',
+  CANCELLED: 'Đã hủy',
+};
+export const programStatusLabel = (status: string) => programStatuses[status.toUpperCase()] ?? statusText(status);
+
+const serviceRequestStatuses: Record<string, string> = {
+  REQUESTED: 'Đang chờ tiếp nhận',
+  ACCEPTED: 'Đã tiếp nhận',
+  IN_PROGRESS: 'Đang phục vụ',
+  COMPLETED: 'Hoàn tất',
+  REJECTED: 'Đã từ chối',
+  CANCELLED: 'Đã hủy',
+};
+export const serviceRequestStatusLabel = (status: string) => serviceRequestStatuses[status.toUpperCase()] ?? statusText(status);
 const statuses: Record<string, string> = { BASIC: 'Cơ bản', PREMIUM: 'Cao cấp', ADVANCED: 'Nâng cao', DINING: 'Ẩm thực', WELLNESS: 'Thư giãn', LAUNDRY: 'Giặt ủi', Draft: 'Nháp', Confirmed: 'Đã xác nhận', Cancelled: 'Đã hủy', REQUESTED: 'Đang chờ', ACCEPTED: 'Đã tiếp nhận', IN_PROGRESS: 'Đang thực hiện', COMPLETED: 'Hoàn tất', REJECTED: 'Đã từ chối', CANCELLED: 'Đã hủy', PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', OPEN: 'Đang mở', FULL: 'Hết chỗ', PLANNED: 'Đã lên kế hoạch', ACTIVE: 'Đang hoạt động', INACTIVE: 'Ngừng hoạt động', PAID: 'Đã thanh toán', OVERDUE: 'Quá hạn', INTERIOR: 'Phòng trong', OCEAN_VIEW: 'Phòng cửa sổ biển', BALCONY: 'Phòng ban công', SUITE: 'Suite', INCLUDED: 'Đã bao gồm', OPTIONAL: 'Tùy chọn' };
 export const statusText = (status: string) => statuses[status] ?? status;
