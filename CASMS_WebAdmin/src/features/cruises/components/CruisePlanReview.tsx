@@ -72,7 +72,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
   if(action==='ready'?!(access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_VALIDATE')):['submit','withdraw'].includes(action)?!crm:!ops)return
   if(action==='submit'&&!dossierValid)return
   lock.current=true;setBusy(true);setError('');setSuccess('')
-  try{const actual=await mainflowApi.action(data,action,reason,action==='submit'&&dossier.data?{preparationEvidence:evidence.trim(),pendingPreparationCodes:pendingSections.map(section=>section.sectionCode),preparationRevisions:Object.fromEntries(coordinatorSections.map(section=>[section.sectionCode,section.revision]))}:undefined,action==='request-revision'?{recallPackages,recallSaleTerms}:undefined);setAction(null);if(action==='submit')setEvidence('');if(action==='request-revision'){setRecallPackages(false);setRecallSaleTerms(false)}if(action==='request-revision'&&mode==='review'){void navigate('/admin/cruise-plan-reviews?mode=tour-dossiers&filter=returned');return}setSuccess(action==='submit'?'Đã gửi hồ sơ chuyến khởi hành':action==='ready'?domainStatus('cruise.ready',actual.readyStatus):domainStatus('cruise.plan',actual.planStatus));setEpoch(n=>n+1);query.retry();onChanged?.()}
+  try{const actual=await mainflowApi.action(data,action,reason,action==='submit'&&dossier.data?{preparationEvidence:evidence.trim(),pendingPreparationCodes:pendingSections.map(section=>section.sectionCode),preparationRevisions:Object.fromEntries(coordinatorSections.map(section=>[section.sectionCode,section.revision]))}:undefined,action==='request-revision'?{recallPackages,recallSaleTerms}:undefined);setAction(null);if(action==='submit')setEvidence('');if(action==='request-revision'){setRecallPackages(false);setRecallSaleTerms(false)}if(action==='request-revision'&&mode==='review'){void navigate('/admin/cruise-plan-reviews?mode=tour-dossiers&filter=returned');return}if(actual.readbackUnverified){setUncertain(true);setSuccess('Thao tác đã được máy chủ tiếp nhận, nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại hồ sơ trước khi tiếp tục.')}else{setSuccess(actual.subsequentlyUpdated?'Thao tác đã được xác nhận; hồ sơ vừa có cập nhật mới hơn từ hệ thống và đã được tải lại.':action==='submit'?'Đã gửi hồ sơ chuyến khởi hành':action==='ready'?domainStatus('cruise.ready',actual.readyStatus):domainStatus('cruise.plan',actual.planStatus))}setEpoch(n=>n+1);query.retry();onChanged?.()}
   catch(e){
    if(e instanceof ApiError&&e.status===409){
     setError('Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.')
@@ -200,7 +200,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
     <div className={styles.planActions}>
       <Button tone="secondary" disabled={busy} onClick={query.retry}>Kiểm tra lại</Button>
       {availableActions.includes('ready')&&(!isReady||data.readyNeedsRefresh)&&<Button disabled={busy||uncertain||readyBlockers.length>0} onClick={()=>{setAction('ready');setReason('');setSuccess('')}}>{data.readyNeedsRefresh?'Cập nhật xác nhận sẵn sàng':'Xác nhận sẵn sàng mở bán'}</Button>}
-      {isReady&&onNextStep&&<Button onClick={onNextStep}>Xem phạm vi mở bán</Button>}
+      {isReady&&onNextStep&&<Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)} onClick={onNextStep}>Xem phạm vi mở bán</Button>}
     </div>
    </>}
    {success&&<Notice title="Đã cập nhật xác nhận" tone="success">{success}</Notice>}

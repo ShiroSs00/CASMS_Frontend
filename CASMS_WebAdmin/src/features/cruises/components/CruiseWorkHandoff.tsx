@@ -687,6 +687,11 @@ function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => v
         <Notice title="Chưa thể gửi phản hồi" tone="error">
           <p>{action.error.message}</p>
           {issues.length > 0 && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
+          {action.error instanceof ApiError && action.error.code === 'HANDOFF_CHANGED' && (
+            <Button tone="secondary" size="compact" autoWidth onClick={onChanged}>
+              Tải lại yêu cầu mới nhất
+            </Button>
+          )}
         </Notice>
       )}
     </div>

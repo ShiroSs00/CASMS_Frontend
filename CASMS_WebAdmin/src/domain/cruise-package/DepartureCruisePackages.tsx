@@ -431,7 +431,8 @@ function OfferCard({item,context,disabled,run,shipName,feedback,templates,defaul
   ].includes(code))
   const canStartPrice=context.canCreatePrice&&(!price||price.status==='RETURNED'||price.status==='APPROVED')
   const closePrice=()=>{setAmount('');setAddingPrice(false)}
-  const validAmount=/^\d{1,15}(\.\d{1,4})?$/.test(amount)
+  const vndCurrency=context.currency==='VND'
+  const validAmount=vndCurrency?/^[1-9]\d{0,14}$/.test(amount.trim()):(/^\d{1,15}(\.\d{1,4})?$/.test(amount.trim())&&Number(amount.trim())>0)
   const benefits=item.template.benefits
   const linkedCount=benefits.filter(benefit=>item.bindings.some(binding=>binding.benefitId===benefit.id)).length
   return <article className={styles.offerCard}>
@@ -514,8 +515,8 @@ function OfferCard({item,context,disabled,run,shipName,feedback,templates,defaul
         if(ok)closePrice()
       }}>
         <div className={styles.priceInputWrap}>
-          <Field htmlFor={`fare-price-${item.offer.id}`} label={`Giá mới (${context.currency}/người)`}>
-            <input id={`fare-price-${item.offer.id}`} required inputMode="decimal" value={amount}
+          <Field htmlFor={`fare-price-${item.offer.id}`} label={`Giá mới (${context.currency}/người)`} hint={vndCurrency?'Nhập số đồng nguyên dương (VND).':'Nhập số tiền dương (tối đa 4 chữ số thập phân).'}>
+            <input id={`fare-price-${item.offer.id}`} required inputMode={vndCurrency?'numeric':'decimal'} value={amount}
               onChange={event=>setAmount(event.target.value)}/>
           </Field>
         </div>

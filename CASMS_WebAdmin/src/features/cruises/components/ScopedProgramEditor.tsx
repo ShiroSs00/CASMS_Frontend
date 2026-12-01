@@ -7,7 +7,7 @@ import {programInstant} from '../model/program-time'
 import styles from './ManagerWorkspace.module.css'
 
 export type EditableProgram={id:string;name:string;serviceId?:string;cruiseStopId?:string|null;supplierId?:string|null;startsAt?:string;endsAt?:string;location?:string|null;capacity?:number|null;requiredStaffCount?:number|null}
-type Excursion={shoreExcursionId:string;cruiseStopId:string;supplierId:string;excursionName:string;meetingPoint:string;startTime:string;plannedReturnTime:string;minimumParticipants:number|null;maximumCapacity:number;requiredStaffCount?:number|null;price:number|null;currencyCode:string|null}
+type Excursion={shoreExcursionId:string;cruiseStopId:string;destinationId?:string|null;supplierId:string;excursionName:string;meetingPoint:string;startTime:string;plannedReturnTime:string;minimumParticipants:number|null;maximumCapacity:number;requiredStaffCount?:number|null;price:number|null;currencyCode:string|null}
 type Choice={id:string;name:string;scheduled?:boolean;sequence?:number;timeZoneId?:string|null}
 export function ScopedProgramEditor({cruiseId,kind,entry,revision,options,departure,arrival,onClose,onSaved}:{cruiseId:string;kind:'excursions'|'serving-windows';entry:EditableProgram;revision:number;options:{services:Choice[];suppliers:Choice[];stops:Choice[]};departure?:string;arrival?:string;onClose:()=>void;onSaved:()=>void}){
  const root=`/cruise-plans/${encodeURIComponent(cruiseId)}/${kind}`,shore=kind==='excursions'
@@ -39,7 +39,8 @@ export function ScopedProgramEditor({cruiseId,kind,entry,revision,options,depart
    setError('Chọn giờ bắt đầu trước giờ kết thúc và nằm trong khoảng thời gian của chuyến đi.')
    return
   }
-  const body=shore?{cruiseStopId:stopId,supplierId:text('supplier'),excursionName:text('name'),meetingPoint:text('location'),startTime:start,plannedReturnTime:end,minimumParticipants:tour?.minimumParticipants??null,maximumCapacity:Number(text('capacity')),requiredStaffCount:reqStaff,price:tour?.price??null,currencyCode:tour?.currencyCode??'VND'}:{serviceId:text('service'),cruiseStopId:stopId,supplierId:text('supplier')||null,startsAt:start,endsAt:end,location:text('location'),capacity:Number(text('capacity')),requiredStaffCount:reqStaff}
+  const preservedDestination=stopId===tour?.cruiseStopId?(tour?.destinationId??null):null
+  const body=shore?{cruiseStopId:stopId,...(preservedDestination?{destinationId:preservedDestination}:{}),supplierId:text('supplier'),excursionName:text('name'),meetingPoint:text('location'),startTime:start,plannedReturnTime:end,minimumParticipants:tour?.minimumParticipants??null,maximumCapacity:Number(text('capacity')),requiredStaffCount:reqStaff,price:tour?.price??null,currencyCode:tour?.currencyCode??'VND'}:{serviceId:text('service'),cruiseStopId:stopId,supplierId:text('supplier')||null,startsAt:start,endsAt:end,location:text('location'),capacity:Number(text('capacity')),requiredStaffCount:reqStaff}
   lock.current=true;setBusy(true);setError('')
   try{
    const saved=await apiRequest<{id?:string;shoreExcursionId?:string}>(root+'/'+encodeURIComponent(entry.id),{method:'PUT',ifMatch:revision,body})

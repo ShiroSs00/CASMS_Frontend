@@ -52,6 +52,7 @@ function PassengerOnlineCheckinRow({
   passengerId,
   fullName,
   cabinNumber,
+  cabinSelectionMode,
   canCheckinWindow,
   departed,
   shouldAutoLoad,
@@ -59,6 +60,7 @@ function PassengerOnlineCheckinRow({
   passengerId: string
   fullName: string
   cabinNumber: string | null
+  cabinSelectionMode: string | null
   canCheckinWindow: boolean
   departed: boolean
   shouldAutoLoad: boolean
@@ -155,6 +157,7 @@ function PassengerOnlineCheckinRow({
   }
 
   const status = record?.checkinStatus ?? 'NotStarted'
+  const awaitingCabinAllocation = !cabinNumber && cabinSelectionMode === 'CATEGORY_HOLD'
 
   return (
     <div
@@ -173,7 +176,11 @@ function PassengerOnlineCheckinRow({
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <strong>{fullName}</strong>
-          {cabinNumber && <span style={{ color: 'var(--muted, #506777)', fontSize: '13px' }}>· Cabin {cabinNumber}</span>}
+          {cabinNumber ? (
+            <span style={{ color: 'var(--muted, #506777)', fontSize: '13px' }}>· Cabin {cabinNumber}</span>
+          ) : awaitingCabinAllocation ? (
+            <Badge label="Đang chờ phân bổ cabin vật lý" tone="warning" />
+          ) : null}
           <Badge
             label={
               loading
@@ -185,6 +192,11 @@ function PassengerOnlineCheckinRow({
             tone={forbiddenSelfOnly ? 'neutral' : checkinTone(status)}
           />
         </div>
+        {awaitingCabinAllocation && status !== 'BoardingReady' && (
+          <small style={{ color: 'var(--warn, #995700)' }}>
+            Bạn có thể khai báo liên hệ khẩn cấp trước. Hệ thống yêu cầu phân bổ cabin vật lý trước khi hoàn tất check-in (Sẵn sàng lên tàu).
+          </small>
+        )}
         {record?.boardingBlockReason && (
           <small style={{ color: 'var(--warn, #995700)' }}>{record.boardingBlockReason}</small>
         )}
@@ -206,7 +218,7 @@ function PassengerOnlineCheckinRow({
           <Button
             size="compact"
             autoWidth
-            disabled={loading || busy || !canCheckinWindow}
+            disabled={loading || busy || !canCheckinWindow || !cabinNumber}
             onClick={() => { setError(''); setFieldErrors({}); setModalAction('complete') }}
           >
             Hoàn tất Check-in online
@@ -342,6 +354,7 @@ export function OnlineCheckinPanel({ booking }: { booking: BookingDetail }) {
             passengerId={person.bookingPassengerId}
             fullName={person.fullName}
             cabinNumber={person.cabinNumber ?? null}
+            cabinSelectionMode={person.cabinSelectionMode ?? null}
             canCheckinWindow={inWindow}
             departed={departed}
             shouldAutoLoad={true}

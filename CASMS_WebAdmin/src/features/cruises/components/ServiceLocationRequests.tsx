@@ -1,6 +1,7 @@
 import { useCallback, useId, useRef, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { serviceTypes } from '@/shared/i18n/service-labels'
 import { formatOperatingBudget } from '../api/preparation-api'
@@ -31,7 +32,18 @@ export function ServiceLocationRequests({cruiseId,onChanged,unavailable=false}:{
     if(lock.current||!current)return
     lock.current=true;setBusyId(target);setError(null)
     try{await apiRequest<View>(url,{method:'POST',body});done();query.retry();choices.retry();onChanged?.()}
-    catch(cause){setError({target,message:cause instanceof Error?cause.message:'Chưa lưu được đề nghị. Nội dung vẫn được giữ.',code:cause instanceof ApiError?cause.code:undefined});query.retry();choices.retry()}
+    catch(cause){
+      const uncertain = mutationOutcomeUnknown(cause)
+      setError({
+        target,
+        message: uncertain
+          ? 'Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại danh sách để đối chiếu trước khi gửi lại.'
+          : cause instanceof Error ? cause.message : 'Chưa lưu được đề nghị. Nội dung vẫn được giữ.',
+        code: cause instanceof ApiError ? cause.code : undefined,
+      })
+      query.retry()
+      choices.retry()
+    }
     finally{lock.current=false;setBusyId(null)}
   }
   function review(request:Request,confirm:boolean){void submit(`${root}/${encodeURIComponent(request.serviceId)}/review`,{revision:request.revision,confirm,note:confirm?undefined:reason.trim()},request.serviceId,()=>{setReturnId('');setReason('')})}
@@ -80,7 +92,10 @@ export function ServiceLocationRequests({cruiseId,onChanged,unavailable=false}:{
                 <Field htmlFor={`${id}-reason`} label="Lý do trả lại *"><textarea id={`${id}-reason`} required rows={2} maxLength={500} value={reason} disabled={busy||!current} onChange={e=>setReason(e.target.value)}/></Field>
                 <Button type="submit" size="compact" disabled={busy||!current||!reason.trim()}>Gửi trả lại</Button><Button type="button" tone="text" disabled={busy||!current} onClick={()=>{setReturnId('');setReason('')}}>Hủy</Button>
               </form>}
-            </td><td><Badge label={request.status==='PENDING'&&view.shipAssigned===false?'Chờ phân công Quản lý tàu':statusLabels[request.status]} tone={statusTones[request.status]}/></td><td>{view.canReview&&request.status==='PENDING'&&returnId!==request.serviceId&&<div className={styles.actions}><Button size="compact" disabled={busy||!current} busy={busyId===request.serviceId} onClick={()=>review(request,true)}>Xác nhận bố trí</Button><Button tone="text" disabled={busy||!current} onClick={()=>{setReturnId(request.serviceId);setReason('');setError(null)}}>Trả lại</Button></div>}</td></tr>)}
+            </td><td><Badge label={request.status==='PENDING'&&view.shipAssigned===false?'Chờ phân công Quản lý tàu':statusLabels[request.status]} tone={statusTones[request.status]}/></td><td>
+              {view.canReview&&request.status==='PENDING'&&returnId!==request.serviceId&&<div className={styles.actions}><Button size="compact" disabled={busy||!current} busy={busyId===request.serviceId} onClick={()=>review(request,true)}>Xác nhận bố trí</Button><Button tone="text" disabled={busy||!current} onClick={()=>{setReturnId(request.serviceId);setReason('');setError(null)}}>Trả lại</Button></div>}
+              {view.canPropose&&request.status==='RETURNED'&&!selected.some(item=>item.id===request.serviceId)&&<Button size="compact" tone="secondary" disabled={busy||!current} onClick={()=>{const matched=choices.data?.content.find(c=>c.id===request.serviceId);setSelected(old=>old.some(item=>item.id===request.serviceId)?old:[...old,{id:request.serviceId,name:request.serviceName,type:matched?.type??'OTHER',capacity:matched?.capacity??null,requiredStaff:matched?.requiredStaff??null,createdAt:matched?.createdAt??null,deckId:'',note:request.note}])}}>Đề xuất lại</Button>}
+            </td></tr>)}
           </DataTable>}
         </section>
       </>}

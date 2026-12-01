@@ -16,9 +16,10 @@ import { resolveStaffingNeedsView } from './staffing-filter'
 function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}: {
   request:StaffingRequest;serviceId:string;external:{userId:string;username:string}[];used:Set<string>;disabled:boolean;onAssign:(id:string)=>void
 }) {
-  const crew=useReadQuery(`service-staff-choice:${request.id}:${serviceId}:${request.revision}`,
+  const access=useSessionAccess()
+  const crew=useReadQuery(`service-staff-choice:${access.userId}:${request.id}:${serviceId}:${request.revision}`,
     useCallback(signal=>staffingApi.candidates(request.cruiseId,'SERVICE',serviceId,signal),[request.cruiseId,serviceId]),
-    `service-staff-choice:${request.id}:${serviceId}:${request.status}`)
+    `service-staff-choice:${access.userId}:${request.id}:${serviceId}:${request.status}`)
   const known=new Set(crew.data?.map(user=>user.userId))
   const choices=[...(crew.data??[]).filter(user=>user.status==='AVAILABLE'),...external.filter(user=>!known.has(user.userId))]
     .filter(user=>!used.has(user.userId))
@@ -126,8 +127,8 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; activitySection?: ReactNode
 }) {
   const access = useSessionAccess()
-  const details = useReadQuery(`staffing-review:${request.id}:${request.revision}:${refreshKey}`,
-    useCallback(signal => staffingApi.reviewDetails(request.id, signal), [request.id]), `staffing-review:${request.id}`)
+  const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
+    useCallback(signal => staffingApi.reviewDetails(request.id, signal), [request.id]), `staffing-review:${access.userId}:${request.id}`)
   const [latest, setLatest] = useState<{ key: number; data: ReviewDetails }>()
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
@@ -151,7 +152,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const crm = coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
   const ops = !coordinator && stage === 'PLANNER_CONFIRMED'
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
-  const options = useReadQuery('staffing-need-candidates:' + request.cruiseId,
+  const options = useReadQuery(`staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]))
 
   async function mutate(change: () => Promise<ReviewDetails | StaffingRequest>, finish = false) {

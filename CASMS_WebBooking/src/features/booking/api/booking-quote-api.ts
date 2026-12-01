@@ -49,3 +49,8 @@ export async function createQuotedBooking(draft:BookingDraft,intent:BookingQuote
  if(saved.cruiseId!==draft.cruiseId||saved.currency!==actual.currency||saved.agreedFareAmount!==actual.totalAmount||!matchesBookedFares(actual,saved))throw new ApiError('',502)
  return saved
 }
+export async function recoverQuotedBooking(intent:{cruiseId:string;idempotencyKey:string;guestToken?:string},signal?:AbortSignal){
+ const saved=decodeBookingDetail(await apiRequest('/booking/recovery',{query:{idempotencyKey:intent.idempotencyKey},guestToken:intent.guestToken,signal}))
+ if(saved.cruiseId!==intent.cruiseId)throw new ApiError('Kết quả phục hồi chưa khớp chuyến đã gửi. Không tạo lại đặt chỗ.',502)
+ return saved
+}
