@@ -8,10 +8,12 @@ import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
+import { ImageCardSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { brand, contentLayout, controls, lightTheme, spacing, statusColors, typeScale } from '@/constants/ocevie';
 import { resolveCruiseMedia } from '@/constants/passenger-media';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { authActions } from '@/features/auth/session-store';
 import { formatDay } from '@/features/itinerary/api-format';
 import { ErrorNotice } from '@/features/passenger-actions/PassengerActionUI';
@@ -68,11 +70,10 @@ export function PassengerVoyagePickerScreen() {
     router.replace('/home');
   }
 
-  function refresh() {
+  const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
     setNotice(undefined);
-    void active.context.me.refetch();
-    void active.source.refetch();
-  }
+    await Promise.allSettled([active.context.me.refetch(), active.source.refetch()]);
+  });
 
   const loading = active.status === 'resolving' && active.source.fetchStatus !== 'paused';
   const paused = active.context.me.fetchStatus === 'paused' || active.source.fetchStatus === 'paused';
@@ -111,8 +112,8 @@ export function PassengerVoyagePickerScreen() {
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
-            refreshing={active.source.isRefetching}
-            onRefresh={refresh}
+            refreshing={manualRefreshing}
+            onRefresh={onRefresh}
             tintColor={brand.teal}
           />
         }
@@ -148,16 +149,11 @@ export function PassengerVoyagePickerScreen() {
             )}
             {!paused && active.status === 'unavailable' && (
               <View style={styles.stateCard}>
-                <ErrorNotice error={active.context.error ?? active.source.error} retry={refresh} />
+                <ErrorNotice error={active.context.error ?? active.source.error} retry={onRefresh} />
                 <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
               </View>
             )}
-            {loading && (
-              <View style={styles.skeletonGroup} accessible accessibilityLabel="Đang tải danh sách chuyến đi" accessibilityState={{ busy: true }}>
-                <View style={styles.skeletonCard} />
-                <View style={styles.skeletonCard} />
-              </View>
-            )}
+            {loading && <ImageCardSkeleton count={2} />}
             {!loading && !paused && active.status === 'no-voyage' && (
               <View style={styles.stateCard}>
                 <EmptyState

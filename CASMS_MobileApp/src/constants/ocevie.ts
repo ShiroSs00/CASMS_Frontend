@@ -79,3 +79,33 @@ export const appEntryTokens = {
     caption: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
   },
 } as const;
+/** Scoped OceVie brand and surface tokens for the Passenger experience (isolated from POS). */
+export const passengerBrandTokens = {
+  header: {
+    background: lightTheme.background,
+    border: lightTheme.divider,
+    accent: brand.gold,
+    height: 60,
+  },
+  nav: {
+    background: lightTheme.surface,
+    border: lightTheme.divider,
+    activeBackground: brand.tealSoft,
+    activeTint: brand.teal,
+    inactiveTint: lightTheme.textSecondary,
+    indicator: brand.teal,
+  },
+  skeleton: {
+    base: '#E7ECEE',
+    subtle: '#EEF2F4',
+    border: lightTheme.divider,
+  },
+  overlay: {
+    scrim: 'rgba(6, 26, 43, 0.74)',
+    scrimLight: 'rgba(6, 26, 43, 0.56)',
+  },
+  surface: {
+    card: lightTheme.surface,
+    subtle: '#F2EFE4',
+  },
+} as const;

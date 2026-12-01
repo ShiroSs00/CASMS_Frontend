@@ -8,13 +8,15 @@ import { useRef, useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerListItem } from '@/components/passenger/PassengerListItem';
+import { ListItemSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { PassengerSheet, EmptyState, ui } from '@/components/passenger/PassengerUI';
-import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
+import { ErrorNotice, LivePage, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { passengerApi, passengerKey, usePassengerAction } from '@/features/passenger-actions/passenger-hooks';
 import { dateTime } from '@/features/passenger-actions/passenger-model';
 import type { PassengerNotification } from '@/features/passenger-actions/passenger-api';
 import { useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
 import { useAuth } from '@/features/auth/session-store';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 
 export function PassengerNotificationsScreen({ embedded = false }: { embedded?: boolean }) {
   const { trip, inbox, scopedRows, unreadRows } = useVoyageNotifications();
@@ -95,7 +97,9 @@ export function PassengerNotificationsScreen({ embedded = false }: { embedded?: 
   const destination = selected
     ? notificationDestination(selected, trip.voyage ? [trip.voyage] : [], trip.voyage?.bookingPassengerId)
     : undefined;
-  const refresh = () => { void inbox.refetch(); void trip.refetch(); };
+  const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
+    await Promise.allSettled([inbox.refetch(), trip.refetch()]);
+  });
 
   const voyageReady = trip.voyageStatus === 'ready';
   const showDisconnectedNotice = voyageReady && (syncStatus === 'retrying' || syncStatus === 'denied');
@@ -107,21 +111,21 @@ export function PassengerNotificationsScreen({ embedded = false }: { embedded?: 
   return <LivePage title="Thông báo" permission="NOTIFICATION_READ" detail={!embedded} selected="notifications" scroll={false}>
     <FlatList data={showList ? scopedRows : []} keyExtractor={item => item.notificationId}
       style={{ flex: 1 }} contentContainerStyle={ui.content} contentInsetAdjustmentBehavior="automatic"
-      keyboardShouldPersistTaps="handled" initialNumToRender={12} onRefresh={refresh} refreshing={inbox.isRefetching}
+      keyboardShouldPersistTaps="handled" initialNumToRender={12} onRefresh={onRefresh} refreshing={manualRefreshing}
       ListHeaderComponent={<View style={{ gap: 16 }}>
         {!voyageReady ? (
           <SingleVoyageStatusView
             status={trip.voyageStatus}
             error={trip.error}
             paused={trip.fetchStatus === 'paused'}
-            onRetry={refresh}
+            onRetry={onRefresh}
           />
         ) : showPaused ? (
           <EmptyState title="Chưa thể kết nối" description="Kết nối mạng rồi kéo xuống để tải lại thông báo." />
         ) : inbox.error ? (
-          <ErrorNotice error={inbox.error} retry={refresh} />
+          <ErrorNotice error={inbox.error} retry={onRefresh} />
         ) : showLoading ? (
-          <Loading text="Đang tải thông báo…" />
+          <ListItemSkeleton count={4} />
         ) : showEmpty ? (
           <EmptyState icon="notifications" title="Chưa có thông báo" />
         ) : (
@@ -132,7 +136,7 @@ export function PassengerNotificationsScreen({ embedded = false }: { embedded?: 
               </Text>
             )}
             <Text style={ui.sectionTitle}>Chưa đọc: {unreadRows.length}</Text>
-            <ErrorNotice error={batchRead.error} retry={refresh} />
+            <ErrorNotice error={batchRead.error} retry={onRefresh} />
             {unreadRows.length > 0 && (
               <PassengerButton
                 label="Đánh dấu đã đọc tất cả"
