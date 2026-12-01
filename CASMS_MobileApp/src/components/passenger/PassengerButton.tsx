@@ -1,16 +1,26 @@
 import { useEffect } from 'react';
-import { motion } from '@/constants/motion';
-import { useMotionPreference } from './useMotionPreference';
-import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
+import { motion } from '@/constants/motion';
+import { appEntryTokens as entry, brand, controls } from '@/constants/ocevie';
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
-import { brand, controls } from '@/constants/ocevie';
 
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
+import { useMotionPreference } from './useMotionPreference';
 
-export function PassengerButton({ label, onPress, icon, variant = 'filled', disabled = false, loading = false, compact = false }: {
+export function PassengerButton({
+  label,
+  loadingLabel,
+  onPress,
+  icon,
+  variant = 'filled',
+  disabled = false,
+  loading = false,
+  compact = false,
+}: {
   label: string;
+  loadingLabel?: string;
   onPress: () => void;
   icon?: MaterialIconName;
   variant?: 'filled' | 'text' | 'secondary' | 'premium';
@@ -20,48 +30,122 @@ export function PassengerButton({ label, onPress, icon, variant = 'filled', disa
 }) {
   const scale = useSharedValue(1);
   const reduceMotion = useMotionPreference();
-  const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }], borderRadius: controls.radius, overflow: 'hidden' as const }));
   const blocked = disabled || loading;
-  useEffect(() => { if (blocked || reduceMotion) scale.set(1); }, [blocked, reduceMotion, scale]);
-  const textColor = blocked ? colors.onSurfaceVariant : variant === 'text' || variant === 'secondary' ? colors.secondary : variant === 'premium' ? colors.onTertiaryContainer : colors.onPrimary;
+  const shouldScale = !reduceMotion && variant !== 'text';
+
+  useEffect(() => {
+    if (blocked || !shouldScale) {
+      cancelAnimation(scale);
+      scale.set(1);
+    }
+  }, [blocked, scale, shouldScale]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+    borderRadius: controls.radius,
+    overflow: 'hidden' as const,
+  }));
+
+  const textColor = blocked
+    ? loading && variant === 'filled'
+      ? entry.button.primaryText
+      : entry.disabled.text
+    : variant === 'text' || variant === 'secondary'
+      ? colors.secondary
+      : variant === 'premium'
+        ? colors.onTertiaryContainer
+        : colors.onPrimary;
+
+  const rippleColor = variant === 'text' || variant === 'secondary'
+    ? entry.button.textRipple
+    : variant === 'premium'
+      ? entry.button.premiumRipple
+      : entry.button.primaryRipple;
+
+  const displayLabel = loading ? (loadingLabel ?? 'Đang xử lý…') : label;
 
   return (
     <Animated.View style={animatedStyle}>
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={loading ? `${label}, đang xử lý` : label}
-      accessibilityState={{ disabled: blocked, busy: loading }}
-      disabled={blocked}
-      onPress={onPress}
-      onPressIn={() => { scale.set(withTiming(reduceMotion ? 1 : .985, { duration: reduceMotion ? 0 : motion.pressIn, easing: Easing.bezier(...motion.easeOut) })); }}
-      onPressOut={() => { scale.set(withTiming(1, { duration: reduceMotion ? 0 : motion.pressOut, easing: Easing.bezier(...motion.easeOut) })); }}
-      android_ripple={{ color: variant === 'text' ? colors.secondaryContainer : '#FFFFFF24' }}
-      style={({ pressed }) => [
-        styles.base,
-        variant === 'text' ? styles.text : styles.filled,
-        variant === 'secondary' && styles.secondary,
-        variant === 'premium' && styles.premium,
-        compact && styles.compact,
-        blocked && variant !== 'text' && styles.disabled,
-        pressed && variant === 'text' && styles.pressed,
-      ]}>
-      {loading && <ActivityIndicator color={textColor} />}
-      {icon && variant === 'text' && !loading && <MaterialIcon name={icon} color={textColor} size={20} />}
-      <Text style={[styles.label, { color: textColor }]}>{loading ? 'Đang xử lý…' : label}</Text>
-      {icon && variant !== 'text' && !loading && <MaterialIcon name={icon} color={textColor} />}
-    </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={loading ? `${label}, đang xử lý` : label}
+        accessibilityState={{ disabled: blocked, busy: loading }}
+        disabled={blocked}
+        onPress={onPress}
+        onPressIn={() => {
+          if (!shouldScale) return;
+          scale.set(withTiming(0.985, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
+        }}
+        onPressOut={() => {
+          if (!shouldScale) return;
+          scale.set(withTiming(1, { duration: motion.pressOut, easing: Easing.bezier(...motion.easeOut) }));
+        }}
+        android_ripple={{ color: rippleColor }}
+        style={({ pressed }) => [
+          styles.base,
+          variant === 'text' ? styles.text : styles.filled,
+          variant === 'secondary' && styles.secondary,
+          variant === 'premium' && styles.premium,
+          compact && styles.compact,
+          disabled && !loading && variant !== 'text' && styles.disabled,
+          loading && variant === 'filled' && styles.loadingFilled,
+          blocked && variant === 'text' && styles.disabledText,
+          pressed && variant === 'text' && !blocked && styles.pressed,
+        ]}>
+        <View style={styles.content}>
+          {loading && (
+            <View style={styles.slot}>
+              <ActivityIndicator size="small" color={textColor} />
+            </View>
+          )}
+          {icon && variant === 'text' && !loading && (
+            <View style={styles.slot}>
+              <MaterialIcon name={icon} color={textColor} size={18} />
+            </View>
+          )}
+          <Text style={[styles.label, { color: textColor }]}>
+            {displayLabel}
+          </Text>
+          {icon && variant !== 'text' && !loading && (
+            <View style={styles.slot}>
+              <MaterialIcon name={icon} color={textColor} size={20} />
+            </View>
+          )}
+        </View>
+      </Pressable>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  base: { borderRadius: controls.radius, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, overflow: 'hidden' },
+  base: {
+    borderRadius: controls.radius,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  content: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 22,
+  },
+  slot: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   filled: { minHeight: controls.buttonHeight, paddingVertical: 14, backgroundColor: colors.primary },
-  secondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: brand.teal },
+  secondary: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: brand.teal },
   premium: { backgroundColor: colors.tertiaryContainer },
-  text: { minHeight: controls.touch, paddingVertical: 8 },
+  text: { minHeight: controls.touch, paddingHorizontal: 12, paddingVertical: 8 },
   compact: { minHeight: controls.touch, paddingHorizontal: 16, paddingVertical: 10 },
-  disabled: { backgroundColor: colors.surfaceContainerHighest },
+  disabled: { backgroundColor: entry.disabled.background, borderColor: entry.disabled.border },
+  loadingFilled: { opacity: 0.9 },
+  disabledText: { opacity: 0.55 },
   pressed: { backgroundColor: colors.secondaryContainer },
-  label: { fontSize: 14, lineHeight: 20, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  label: { fontSize: 15, lineHeight: 22, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
 });

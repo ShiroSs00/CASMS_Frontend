@@ -1,16 +1,30 @@
 import { useState, type Ref } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, View } from 'react-native';
 
+import { appEntryTokens as entry, controls } from '@/constants/ocevie';
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
-import { lightTheme } from '@/constants/ocevie';
 
 import { MaterialIcon } from './MaterialIcon';
 
-export function OutlinedField({ label, value, onChangeText, helper, error, password = false, username = false, disabled = false, onBlur, onSubmitEditing, inputRef }: {
+export function OutlinedField({
+  label,
+  value,
+  onChangeText,
+  helper = '',
+  placeholder,
+  error,
+  password = false,
+  username = false,
+  disabled = false,
+  onBlur,
+  onSubmitEditing,
+  inputRef,
+}: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
-  helper: string;
+  helper?: string;
+  placeholder?: string;
   error?: string;
   password?: boolean;
   username?: boolean;
@@ -21,18 +35,40 @@ export function OutlinedField({ label, value, onChangeText, helper, error, passw
 }) {
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
-  const accent = error ? colors.error : focused ? colors.secondary : lightTheme.controlBorder;
+  const borderColor = disabled
+    ? entry.disabled.border
+    : error
+      ? entry.error.foreground
+      : focused
+        ? entry.focus.border
+        : entry.border.control;
+  const iconColor = disabled
+    ? entry.disabled.text
+    : error
+      ? entry.error.foreground
+      : focused
+        ? entry.focus.border
+        : colors.onSurfaceVariant;
+  const fieldBackground = disabled
+    ? entry.disabled.background
+    : focused
+      ? entry.focus.surface
+      : entry.surface.light;
 
   return (
     <View style={styles.group}>
-      <Text style={styles.label}>{label}</Text>
-      <View style={[styles.field, { borderColor: accent, borderWidth: focused ? 2 : 1 }]}>
-        <MaterialIcon name={password ? 'lock' : username ? 'assignment_ind' : 'mail'} color={colors.onSurfaceVariant} />
+      <Text style={[styles.label, disabled && styles.labelDisabled]}>{label}</Text>
+      <View style={[styles.field, { borderColor, backgroundColor: fieldBackground }]}>
+        <MaterialIcon
+          name={password ? 'lock' : username ? 'person' : 'mail'}
+          color={iconColor}
+          size={20}
+        />
         <TextInput
-          placeholder={label}
+          placeholder={placeholder}
           placeholderTextColor={colors.placeholder}
           ref={inputRef}
-          style={styles.input}
+          style={[styles.input, disabled && styles.inputDisabled]}
           value={value}
           onChangeText={onChangeText}
           onFocus={() => setFocused(true)}
@@ -40,7 +76,8 @@ export function OutlinedField({ label, value, onChangeText, helper, error, passw
           onSubmitEditing={onSubmitEditing}
           editable={!disabled}
           accessibilityLabel={label}
-          accessibilityHint={error || helper}
+          accessibilityHint={error || helper || undefined}
+          accessibilityState={{ disabled }}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType={password || username ? 'default' : 'email-address'}
@@ -49,35 +86,72 @@ export function OutlinedField({ label, value, onChangeText, helper, error, passw
           secureTextEntry={password && !visible}
           returnKeyType={password ? 'go' : 'next'}
           submitBehavior={password ? 'blurAndSubmit' : 'submit'}
-          selectionColor={colors.primary}
+          selectionColor={colors.secondary}
         />
         {password && (
           <Pressable
             disabled={disabled}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityState={{ disabled }}
             accessibilityLabel={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-            onPress={() => setVisible(!visible)}
+            accessibilityHint={visible ? 'Chạm để ẩn mật khẩu' : 'Chạm để hiện mật khẩu'}
+            onPress={() => setVisible(current => !current)}
             android_ripple={{ color: colors.secondaryContainer, borderless: true }}
-            style={({ pressed }) => [styles.eye, pressed && styles.eyePressed]}>
-            <MaterialIcon name={visible ? 'visibility_off' : 'visibility'} color={colors.onSurfaceVariant} />
+            style={({ pressed }) => [styles.eye, pressed && !disabled && styles.eyePressed]}>
+            <MaterialIcon
+              name={visible ? 'visibility_off' : 'visibility'}
+              color={disabled ? entry.disabled.text : colors.onSurfaceVariant}
+              size={20}
+            />
           </Pressable>
         )}
       </View>
-      {!!(error || helper) && <Text style={[styles.helper, error && styles.error]} accessibilityLiveRegion="polite">
-        {error || helper}
-      </Text>}
+      {!!(error || helper) && (
+        <Text
+          style={[styles.helper, error && styles.error]}
+          accessibilityRole={error ? 'alert' : undefined}
+          accessibilityLiveRegion="polite">
+          {error || helper}
+        </Text>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   group: { gap: 6 },
-  field: { minHeight: 56, borderRadius: 14, backgroundColor: colors.surfaceContainerLow, paddingLeft: 16, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  input: { outlineWidth: 0, flex: 1, minWidth: 0, minHeight: 54, color: colors.onSurface, fontSize: 16, paddingVertical: 12 },
-  label: { fontSize: 14, lineHeight: 20, fontWeight: '500', color: colors.onSurface },
-  helper: { paddingHorizontal: 16, fontSize: 12, lineHeight: 18, color: colors.onSurfaceVariant },
-  error: { color: colors.error },
-  eye: { width: 48, height: 48, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  eyePressed: { backgroundColor: colors.secondaryContainer, transform: [{ scale: 0.96 }] },
+  field: {
+    minHeight: 54,
+    borderRadius: entry.radius.field,
+    borderWidth: 1.5,
+    paddingLeft: 14,
+    paddingRight: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  input: {
+    outlineWidth: 0,
+    flex: 1,
+    minWidth: 0,
+    minHeight: controls.touch,
+    color: colors.onSurface,
+    fontSize: 16,
+    lineHeight: 22,
+    paddingVertical: 12,
+  },
+  inputDisabled: { color: entry.disabled.text },
+  label: { ...entry.typography.label, color: colors.onSurface },
+  labelDisabled: { color: entry.disabled.text },
+  helper: { paddingHorizontal: 4, ...entry.typography.helper, color: colors.onSurfaceVariant },
+  error: { color: entry.error.foreground },
+  eye: {
+    width: controls.touch,
+    height: controls.touch,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eyePressed: { backgroundColor: colors.secondaryContainer },
 });
