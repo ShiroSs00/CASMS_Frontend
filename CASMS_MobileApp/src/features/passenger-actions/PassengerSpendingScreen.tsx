@@ -3,6 +3,7 @@ import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
+import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { AmountRow, EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
@@ -169,7 +170,7 @@ export function PassengerSpendingScreen() {
             ) : (
               <>
                 {voyage && (
-                  <View style={styles.heroCard}>
+                  <OceVieSignatureSurface variant="financial-overview">
                     <View style={styles.heroTop}>
                       <OceVieBrand variant="horizontal" dark scale={0.76} />
                       {account.data && !account.error && (
@@ -189,7 +190,7 @@ export function PassengerSpendingScreen() {
                     {voyage.cruiseStatus === 'COMPLETED' && (
                       <Text style={styles.heroMeta}>Chuyến đã kết thúc. Bạn có thể xem lại sao kê.</Text>
                     )}
-                  </View>
+                  </OceVieSignatureSurface>
                 )}
 
                 {loading && !data && <Loading text="Đang tải chi tiêu cá nhân…" />}

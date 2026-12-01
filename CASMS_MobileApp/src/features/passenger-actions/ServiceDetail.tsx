@@ -1,11 +1,11 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { PassengerImage } from '@/components/passenger/PassengerImage';
+import { PassengerMediaGallery } from '@/components/passenger/PassengerMediaGallery';
 import { CatalogueSkeleton as SharedCatalogueSkeleton, DetailSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
-import { resolveServiceMedia } from '@/constants/passenger-media';
+import { resolveEntityGallery, resolveServiceMedia } from '@/constants/passenger-media';
 import { formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
@@ -105,14 +105,12 @@ export function ServiceDetail({
 
       {item && media && (
         <View style={styles.section}>
-          <View style={styles.heroWrap}>
-            <PassengerImage
-              media={media}
-              aspectRatio={16 / 9}
-              recyclingKey={`service-detail-${item.id}`}
-              accessibilityLabel={media.alt}
-            />
-          </View>
+          <PassengerMediaGallery
+            items={resolveEntityGallery(media)}
+            aspectRatio={16 / 9}
+            recyclingPrefix={`service-detail-${item.id}`}
+            title={item.name}
+          />
 
           <View style={styles.metaRow}>
             {!!item.categoryName && (

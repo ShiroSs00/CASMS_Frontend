@@ -1,10 +1,10 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { PassengerImage } from '@/components/passenger/PassengerImage';
+import { PassengerMediaGallery } from '@/components/passenger/PassengerMediaGallery';
 import { PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
-import { resolveActivityMedia, resolveDestinationMedia } from '@/constants/passenger-media';
+import { resolveActivityMedia, resolveEntityGallery, resolveExcursionMedia } from '@/constants/passenger-media';
 import { formatDeviceTimeRange, formatTime, timeZoneLabel, validTimeZone } from '@/features/itinerary/api-format';
 
 import { EntitlementSummary } from './EntitlementSummary';
@@ -67,9 +67,7 @@ export function PassengerProgramDetail({
 
   const media = isActivity
     ? resolveActivityMedia({ id, kind: 'activity', name: title })
-    : item.excursion.portName
-      ? resolveDestinationMedia(item.excursion.portName)
-      : resolveActivityMedia({ id, kind: 'excursion', name: title });
+    : resolveExcursionMedia({ id, portName: item.excursion.portName, name: title });
 
   const portZone = !isActivity ? validTimeZone(item.excursion.portTimeZoneId) : null;
   const grants = matchingEntitlements(entitlements, personId, item.kind, id);
@@ -77,14 +75,12 @@ export function PassengerProgramDetail({
   return (
     <PassengerSheet expanded visible contentKey={`${item.kind}-${id}`} title={title} onClose={onClose}>
       <View style={styles.section}>
-        <View style={styles.heroWrap}>
-          <PassengerImage
-            media={media}
-            aspectRatio={16 / 9}
-            recyclingKey={`program-detail-${item.kind}-${id}`}
-            accessibilityLabel={media.alt}
-          />
-        </View>
+        <PassengerMediaGallery
+          items={resolveEntityGallery(media)}
+          aspectRatio={16 / 9}
+          recyclingPrefix={`program-detail-${item.kind}-${id}`}
+          title={title}
+        />
 
         <View style={styles.metaRow}>
           <View style={[styles.statusPill, { backgroundColor: tone.background }]}>
