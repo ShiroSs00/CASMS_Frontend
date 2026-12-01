@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ApiError } from '../../lib/api/api-client';
+export { readPublicShipModel, type PublicShipModel } from '../ship-explorer/public-model-contracts';
 const asset = z.string().min(1).max(500).refine(value => /^[a-zA-Z0-9_./-]+\.glb$/.test(value)
   && !value.startsWith('/') && value.split('/').every(part => part && part !== '.' && part !== '..'));
 const deck = z.object({ id: z.string().min(1), number: z.number().int(), name: z.string(), asset });

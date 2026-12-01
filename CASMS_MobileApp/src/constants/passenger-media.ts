@@ -10,19 +10,42 @@ export type PassengerMediaCategory =
   | 'destinations'
   | 'fallback';
 
+export type PassengerMediaKind =
+  | 'official-photo'
+  | 'model-render'
+  | 'destination-photo'
+  | 'licensed-experience'
+  | 'brand-artwork'
+  | 'fallback';
+
+export type PassengerMediaSourceKind =
+  | 'project'
+  | 'wikimedia'
+  | 'pexels'
+  | 'unsplash'
+  | 'model-render'
+  | 'brand';
+
 export type PassengerMediaEntry = {
   id: string;
   category: PassengerMediaCategory;
+  mediaKind?: PassengerMediaKind;
+  sourceKind?: PassengerMediaSourceKind;
   asset: ImageSource;
   source: string;
   sourceUrl: string;
   author: string;
   license: string;
+  licenseUrl?: string;
   alt: string;
   width: number;
   height: number;
   illustrative: boolean;
   attributionRequired: boolean;
+  modified?: boolean;
+  destinationCode?: string;
+  cabinTypeId?: string;
+  shipTypeId?: string;
 };
 
 /** Centralized verified media registry for OceVie Passenger App (offline-ready bundled WebP). */
@@ -642,9 +665,74 @@ export function resolveFacilityMedia(nameOrType?: string | null): PassengerMedia
   return pickFrom(mediaByCategory('facilities'), text || 'facility');
 }
 
-export function formatMediaAttribution(entry: PassengerMediaEntry): string {
-  if (entry.attributionRequired && entry.author && entry.license) {
-    return `Ảnh minh họa · ${entry.author} (${entry.license})`;
+/** Classify provenance truthfully without ever promoting illustrative media to official photography. */
+export function resolveMediaKind(entry: PassengerMediaEntry): PassengerMediaKind {
+  if (entry.mediaKind) return entry.mediaKind;
+  if (entry.category === 'fallback') return 'fallback';
+  if (entry.category === 'destinations' && entry.source === 'Wikimedia Commons' && entry.sourceUrl) {
+    return 'destination-photo';
   }
-  return entry.illustrative ? 'Ảnh minh họa' : '';
+  if (entry.source === 'Wikimedia Commons' && entry.sourceUrl) {
+    return 'licensed-experience';
+  }
+  return 'brand-artwork';
+}
+
+/** Entity-aware ship resolver: deterministic, never claims illustrative photos are official ship photos. */
+export function resolveShipMedia(input: {
+  shipId?: string | null;
+  shipTypeId?: string | null;
+  shipName?: string | null;
+  cruiseId?: string | null;
+  cruiseStatus?: string | null;
+}): PassengerMediaEntry {
+  const seed = input.shipId ?? input.shipTypeId ?? input.cruiseId ?? input.shipName ?? '';
+  if (!seed) return mediaById.get('cruise-sea-day')!;
+  return resolveCruiseMedia({ cruiseId: seed, cruiseStatus: input.cruiseStatus });
+}
+
+/** Strict destination-first excursion resolver: uses verified destination photo only when port matches. */
+export function resolveExcursionMedia(input: {
+  id?: string;
+  portName?: string | null;
+  destinationName?: string | null;
+  name?: string | null;
+}): PassengerMediaEntry {
+  const place = input.destinationName ?? input.portName;
+  if (place) {
+    const dest = resolveDestinationMedia(place);
+    if (dest.category === 'destinations') return dest;
+  }
+  return resolveActivityMedia({ id: input.id, kind: 'excursion', name: input.name });
+}
+
+/** Deduplicate verified media entries for galleries; never fabricate a multi-photo gallery by repeating one image. */
+export function resolveEntityGallery(
+  primary: PassengerMediaEntry,
+  extras: readonly (PassengerMediaEntry | null | undefined)[] = [],
+): PassengerMediaEntry[] {
+  const seen = new Set<string>([primary.id]);
+  const result: PassengerMediaEntry[] = [primary];
+  for (const item of extras) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  return result;
+}
+
+export function formatMediaAttribution(entry: PassengerMediaEntry): string {
+  const kind = resolveMediaKind(entry);
+  const prefix =
+    kind === 'destination-photo'
+      ? 'Ảnh địa danh'
+      : kind === 'model-render'
+        ? 'Mô hình không gian'
+        : kind === 'official-photo'
+          ? 'Ảnh chính thức'
+          : 'Ảnh minh họa';
+  if (entry.attributionRequired && entry.author && entry.license) {
+    return `${prefix} · ${entry.author} (${entry.license})`;
+  }
+  return entry.illustrative ? prefix : '';
 }

@@ -5,7 +5,7 @@ import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { DetailSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing } from '@/constants/ocevie';
-import { resolveCabinMedia, resolveCruiseMedia, resolveServiceMedia } from '@/constants/passenger-media';
+import { resolveCabinMedia, resolveServiceMedia, resolveShipMedia } from '@/constants/passenger-media';
 import { formatDay, formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { Facts } from '@/features/itinerary/ItineraryUI';
@@ -119,8 +119,14 @@ export function PassengerDestinationScreen() {
 
           <PassengerImageCard
             variant="hero"
-            media={resolveCruiseMedia({ cruiseId: voyage.cruiseId, cruiseStatus: status ?? voyage.cruiseStatus })}
-            recyclingKey={`ship-hero-${voyage.cruiseId}`}
+            media={resolveShipMedia({
+              shipId,
+              shipTypeId: ship?.shipTypeId,
+              shipName,
+              cruiseId: voyage.cruiseId,
+              cruiseStatus: status ?? voyage.cruiseStatus,
+            })}
+            recyclingKey={`ship-hero-${shipId || voyage.cruiseId}`}
             title={shipName ?? voyage.cruiseName}
             subtitle={shipName ? voyage.cruiseName : undefined}
             badge={{
@@ -148,6 +154,13 @@ export function PassengerDestinationScreen() {
                 ],
               ]}
             />
+            {!!shipId && (
+              <PassengerButton
+                label="Khám phá tàu 3D"
+                icon="directions_boat"
+                onPress={() => { nav.openDetail('/ship-explorer'); }}
+              />
+            )}
           </PassengerImageCard>
 
           {!!shipId && context.can('SHIP_READ') && (

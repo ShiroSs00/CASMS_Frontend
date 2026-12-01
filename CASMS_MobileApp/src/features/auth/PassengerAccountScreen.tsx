@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
+import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { ActionRow, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
@@ -89,7 +90,7 @@ export function PassengerAccountScreen() {
           />
 
           {voyage && (
-            <View style={styles.idCard}>
+            <OceVieSignatureSurface variant="passenger-identity">
               <View style={styles.idCardTop}>
                 <OceVieBrand variant="horizontal" dark scale={0.78} />
                 <View style={styles.idBadge}>
@@ -114,7 +115,7 @@ export function PassengerAccountScreen() {
                   <MaterialIcon name="arrow_forward" color={brand.pearl} size={18} />
                 </Pressable>
               )}
-            </View>
+            </OceVieSignatureSurface>
           )}
 
           {voyage && (

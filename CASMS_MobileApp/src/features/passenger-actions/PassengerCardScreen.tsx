@@ -5,6 +5,7 @@ import QRCode from 'react-native-qrcode-svg';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
+import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
@@ -176,7 +177,7 @@ function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItin
           {card.fetchStatus === 'paused' && <Text style={ui.body}>Đang chờ kết nối để xác minh thẻ.</Text>}
 
           {voyage && (
-            <View style={styles.identityCard}>
+            <OceVieSignatureSurface variant="passenger-identity">
               <View style={styles.identityTop}>
                 <OceVieBrand variant="horizontal" dark scale={0.82} />
                 <View style={styles.statusChip}>
@@ -192,7 +193,7 @@ function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItin
                     : 'Chưa có số phòng'}
                 </Text>
               </View>
-            </View>
+            </OceVieSignatureSurface>
           )}
 
           {assigned ? (
