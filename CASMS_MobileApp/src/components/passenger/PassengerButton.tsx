@@ -23,7 +23,7 @@ export function PassengerButton({
   loadingLabel?: string;
   onPress: () => void;
   icon?: MaterialIconName;
-  variant?: 'filled' | 'text' | 'secondary' | 'premium';
+  variant?: 'filled' | 'text' | 'secondary' | 'premium' | 'danger';
   disabled?: boolean;
   loading?: boolean;
   compact?: boolean;
@@ -38,6 +38,10 @@ export function PassengerButton({
       cancelAnimation(scale);
       scale.set(1);
     }
+    return () => {
+      cancelAnimation(scale);
+      scale.set(1);
+    };
   }, [blocked, scale, shouldScale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -50,17 +54,21 @@ export function PassengerButton({
     ? loading && variant === 'filled'
       ? entry.button.primaryText
       : entry.disabled.text
-    : variant === 'text' || variant === 'secondary'
-      ? colors.secondary
-      : variant === 'premium'
-        ? colors.onTertiaryContainer
-        : colors.onPrimary;
+    : variant === 'danger'
+      ? colors.error
+      : variant === 'text' || variant === 'secondary'
+        ? colors.secondary
+        : variant === 'premium'
+          ? colors.onTertiaryContainer
+          : colors.onPrimary;
 
-  const rippleColor = variant === 'text' || variant === 'secondary'
-    ? entry.button.textRipple
-    : variant === 'premium'
-      ? entry.button.premiumRipple
-      : entry.button.primaryRipple;
+  const rippleColor = variant === 'danger'
+    ? colors.errorContainer
+    : variant === 'text' || variant === 'secondary'
+      ? entry.button.textRipple
+      : variant === 'premium'
+        ? entry.button.premiumRipple
+        : entry.button.primaryRipple;
 
   const displayLabel = loading ? (loadingLabel ?? 'Đang xử lý…') : label;
 
@@ -86,11 +94,12 @@ export function PassengerButton({
           variant === 'text' ? styles.text : styles.filled,
           variant === 'secondary' && styles.secondary,
           variant === 'premium' && styles.premium,
+          variant === 'danger' && styles.danger,
           compact && styles.compact,
           disabled && !loading && variant !== 'text' && styles.disabled,
           loading && variant === 'filled' && styles.loadingFilled,
           blocked && variant === 'text' && styles.disabledText,
-          pressed && variant === 'text' && !blocked && styles.pressed,
+          pressed && (variant === 'text' || variant === 'danger') && !blocked && (variant === 'danger' ? styles.pressedDanger : styles.pressed),
         ]}>
         <View style={styles.content}>
           {loading && (
@@ -141,11 +150,13 @@ const styles = StyleSheet.create({
   filled: { minHeight: controls.buttonHeight, paddingVertical: 14, backgroundColor: colors.primary },
   secondary: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: brand.teal },
   premium: { backgroundColor: colors.tertiaryContainer },
+  danger: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.error },
   text: { minHeight: controls.touch, paddingHorizontal: 12, paddingVertical: 8 },
   compact: { minHeight: controls.touch, paddingHorizontal: 16, paddingVertical: 10 },
   disabled: { backgroundColor: entry.disabled.background, borderColor: entry.disabled.border },
   loadingFilled: { opacity: 0.9 },
   disabledText: { opacity: 0.55 },
   pressed: { backgroundColor: colors.secondaryContainer },
+  pressedDanger: { backgroundColor: colors.errorContainer },
   label: { fontSize: 15, lineHeight: 22, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
 });

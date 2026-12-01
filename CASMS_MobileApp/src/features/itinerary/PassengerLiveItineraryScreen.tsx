@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
@@ -9,18 +10,20 @@ import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerSheet } from '@/components/passenger/PassengerSheet';
 import { TimelineSkeleton } from '@/components/passenger/PassengerSkeleton';
-import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { motion } from '@/constants/motion';
 import { brand, statusColors } from '@/constants/ocevie';
 import { resolveActivityMedia, resolveCruiseMedia, resolveDestinationMedia } from '@/constants/passenger-media';
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
 import { useAuth } from '@/features/auth/session-store';
-import { itineraryDaySelection } from '@/features/home/voyage-home-model';
+import { itineraryDaySelection, voyageLabel } from '@/features/home/voyage-home-model';
 import { errorText, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { passengerApi, passengerKey, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
 import { priceLabel } from '@/features/passenger-actions/passenger-model';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, readErrorMessage } from '@/lib/api';
 
@@ -48,6 +51,18 @@ function sectionError(error: unknown, section: string) {
     : readErrorMessage(error, section);
 }
 
+function stopStatusLabel(status: string) {
+  const key = status.toUpperCase();
+  if (key === 'COMPLETED') return 'Đã hoàn tất chặng';
+  if (key === 'SCHEDULED' || key === 'PLANNED') return 'Theo lịch';
+  if (key === 'ARRIVED') return 'Đã cập cảng';
+  if (key === 'DEPARTED') return 'Đã rời cảng';
+  if (key === 'OMITTED') return 'Không ghé cảng';
+  if (key === 'SUBSTITUTED') return 'Điểm dừng thay thế';
+  if (key === 'CANCELLED') return 'Đã hủy';
+  return statusLabel(status);
+}
+
 function stopBadgeColors(status: string) {
   if (status === 'OMITTED' || status === 'SUBSTITUTED' || status === 'CANCELLED') {
     return { backgroundColor: statusColors.warning.background, textColor: statusColors.warning.foreground };
@@ -60,6 +75,9 @@ function stopBadgeColors(status: string) {
 
 export function PassengerLiveItineraryScreen() {
   const { detail: detailParam } = useLocalSearchParams<{ detail?: string }>();
+  const nav = usePassengerNavigation();
+  const { fontScale, stackActions } = usePassengerLayout();
+  const reduced = useMotionPreference();
   const authStatus = useAuth(state => state.status);
   const authSession = useAuth(state => state.session);
   const context = usePassengerContext();
@@ -72,6 +90,8 @@ export function PassengerLiveItineraryScreen() {
   const [groupId, setGroupId] = useState<string>();
   const [layout, setLayout] = useState<'daily' | 'ports'>('daily');
   const [localSheet, setSheet] = useState<Sheet | null>(null);
+  const [dayBarWidth, setDayBarWidth] = useState(0);
+  const dayOpacity = useSharedValue(1);
 
   const selectedScope = JSON.stringify(
     passengerKey(context.owner, authSession?.signedInAt, catalog.activationSeq, catalog.itineraryId, catalog.voyage?.bookingPassengerId),
@@ -89,6 +109,27 @@ export function PassengerLiveItineraryScreen() {
   const now = useNow(60000);
   const data = detail.data;
   const { today, day, removedDay } = itineraryDaySelection(data?.days ?? [], dayId, now);
+  const activeDayId = day?.itineraryDayId;
+
+  useEffect(() => {
+    if (!activeDayId) return;
+    if (reduced) {
+      cancelAnimation(dayOpacity);
+      dayOpacity.set(1);
+      return;
+    }
+    cancelAnimation(dayOpacity);
+    dayOpacity.set(0.65);
+    dayOpacity.set(withTiming(1, { duration: motion.content, easing: Easing.bezier(...motion.easeOut) }));
+    return () => {
+      cancelAnimation(dayOpacity);
+      dayOpacity.set(1);
+    };
+  }, [activeDayId, dayOpacity, reduced]);
+
+  const dayAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: dayOpacity.get(),
+  }));
   const dayStops = day && data ? stopsForDay(day, data.stops) : [];
   const stop = stopId ? dayStops.find(value => value.cruiseStopId === stopId) : dayStops[0];
   const removedStop = !!stopId && !!data && !data.stops.some(value => value.cruiseStopId === stopId);
@@ -160,6 +201,12 @@ export function PassengerLiveItineraryScreen() {
 
   const voyageTitle = catalog.voyage?.cruiseName ?? data?.cruise?.cruiseName ?? data?.itinerary.itineraryName ?? 'Lịch trình hải trình';
   const shipSubtitle = data?.cruise?.shipName ?? catalog.cruise?.shipName ?? null;
+  const verifiedCruiseStatus = data?.cruise?.status ?? catalog.cruise?.status ?? catalog.voyage?.cruiseStatus;
+  const headerStatusText = verifiedCruiseStatus && verifiedCruiseStatus in voyageLabel
+    ? voyageLabel[verifiedCruiseStatus as keyof typeof voyageLabel]
+    : data?.itinerary.status
+      ? statusLabel(data.itinerary.status)
+      : '';
   const heading = (title: string, subtitle: string) => <SheetHeading title={title} subtitle={subtitle} />;
 
   function tourList() {
@@ -411,9 +458,11 @@ export function PassengerLiveItineraryScreen() {
             <View style={styles.headerCard}>
               <View style={styles.headerTop}>
                 <Text style={styles.ship}>{voyageTitle}</Text>
-                <View style={styles.statusPill}>
-                  <Text style={styles.statusPillText}>{statusLabel(data.itinerary.status)}</Text>
-                </View>
+                {!!headerStatusText && (
+                  <View style={styles.statusPill}>
+                    <Text style={styles.statusPillText}>{headerStatusText}</Text>
+                  </View>
+                )}
               </View>
               {!!shipSubtitle && <Text style={styles.cruiseText}>{shipSubtitle}</Text>}
               <Text style={styles.cruiseText}>
@@ -423,6 +472,18 @@ export function PassengerLiveItineraryScreen() {
                 <SmallButton label="Giờ theo thiết bị" icon="explore" onPress={() => setSheet('clock')} />
                 {context.can('NOTIFICATION_READ') && (
                   <SmallButton label="Thay đổi lịch trình" icon="notifications" onPress={() => setSheet('history')} />
+                )}
+                {layout === 'daily' && today && day?.itineraryDayId !== today.itineraryDayId && (
+                  <SmallButton
+                    label="Về hôm nay"
+                    icon="sailing"
+                    active
+                    onPress={() => {
+                      setDayId(today.itineraryDayId);
+                      setStopId(undefined);
+                      setTourId(undefined);
+                    }}
+                  />
                 )}
               </View>
             </View>
@@ -460,7 +521,7 @@ export function PassengerLiveItineraryScreen() {
                         recyclingKey={`port-stop-${value.cruiseStopId}`}
                         title={value.destinationName ?? value.portName ?? `Điểm dừng ${value.stopOrder}`}
                         subtitle={value.portName && value.portName !== value.destinationName ? value.portName : undefined}
-                        badge={{ label: statusLabel(value.status), ...badgeColor }}
+                        badge={{ label: stopStatusLabel(value.status), ...badgeColor }}
                         secondaryBadge={{ label: `Điểm ${value.stopOrder}`, backgroundColor: brand.pearl, textColor: brand.navy }}
                         onPress={() => openStop(value)}>
                         <Text style={styles.bodyText}>
@@ -480,74 +541,100 @@ export function PassengerLiveItineraryScreen() {
               )
             ) : (
               <>
-                <View style={styles.dayBarHeader}>
-                  <Text style={styles.sectionTitle}>Lịch trình từng ngày</Text>
-                  {today && day?.itineraryDayId !== today.itineraryDayId && (
-                    <SmallButton
-                      label="Về hôm nay"
-                      icon="sailing"
-                      active
-                      onPress={() => {
-                        setDayId(today.itineraryDayId);
-                        setStopId(undefined);
-                        setTourId(undefined);
-                      }}
-                    />
-                  )}
-                </View>
+                {data.days.length === 1 && day ? (
+                  <View style={styles.daySingleHeader}>
+                    <Text style={styles.rowTitle}>Ngày {day.dayNumber} · {formatDay(day.date)}</Text>
+                    {today?.itineraryDayId === day.itineraryDayId && (
+                      <Text style={styles.todayDot}>Hôm nay</Text>
+                    )}
+                  </View>
+                ) : data.days.length >= 2 ? (
+                  <View onLayout={event => setDayBarWidth(event.nativeEvent.layout.width)}>
+                    {(() => {
+                      const count = data.days.length;
+                      const minSlotWidth = 84;
+                      const gapTotal = Math.max(0, count - 1) * 8;
+                      const distributeDays =
+                        count <= 4 &&
+                        fontScale < 1.35 &&
+                        (dayBarWidth === 0 || (dayBarWidth - gapTotal) / count >= minSlotWidth);
 
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.dayStrip}
-                  accessibilityRole="tablist"
-                  accessibilityLabel="Chọn ngày hải trình">
-                  {data.days.map(value => {
-                    const selected = day?.itineraryDayId === value.itineraryDayId;
-                    const isToday = today?.itineraryDayId === value.itineraryDayId;
-                    return (
-                      <Pressable
-                        key={value.itineraryDayId}
-                        accessibilityRole="tab"
-                        aria-selected={selected}
-                        accessibilityState={{ selected }}
-                        onPress={() => {
-                          setDayId(value.itineraryDayId);
-                          setStopId(undefined);
-                          setTourId(undefined);
-                        }}
-                        style={[styles.dayPill, selected && styles.dayPillSelected]}>
-                        <Text style={[styles.dayPillTitle, selected && styles.dayPillTitleSelected]}>Ngày {value.dayNumber}</Text>
-                        <Text style={[styles.dayPillSub, selected && styles.dayPillSubSelected]}>{formatShortDay(value.date)}</Text>
-                        {isToday && <Text style={[styles.todayDot, selected && styles.todayDotSelected]}>Hôm nay</Text>}
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                      const pills = data.days.map(value => {
+                        const selected = day?.itineraryDayId === value.itineraryDayId;
+                        const isToday = today?.itineraryDayId === value.itineraryDayId;
+                        return (
+                          <Pressable
+                            key={value.itineraryDayId}
+                            accessibilityRole="tab"
+                            aria-selected={selected}
+                            accessibilityState={{ selected }}
+                            onPress={() => {
+                              setDayId(value.itineraryDayId);
+                              setStopId(undefined);
+                              setTourId(undefined);
+                            }}
+                            style={[
+                              styles.dayPill,
+                              distributeDays && styles.dayPillDistributed,
+                              selected && styles.dayPillSelected,
+                            ]}>
+                            <Text style={[styles.dayPillTitle, selected && styles.dayPillTitleSelected]} numberOfLines={1}>
+                              Ngày {value.dayNumber}
+                            </Text>
+                            <Text style={[styles.dayPillSub, selected && styles.dayPillSubSelected]} numberOfLines={1}>
+                              {formatShortDay(value.date)}
+                            </Text>
+                            {isToday && <Text style={[styles.todayDot, selected && styles.todayDotSelected]}>Hôm nay</Text>}
+                          </Pressable>
+                        );
+                      });
+
+                      if (distributeDays) {
+                        return (
+                          <View
+                            style={styles.dayRowDistributed}
+                            accessibilityRole="tablist"
+                            accessibilityLabel="Chọn ngày hải trình">
+                            {pills}
+                          </View>
+                        );
+                      }
+
+                      return (
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.dayStrip}
+                          accessibilityRole="tablist"
+                          accessibilityLabel="Chọn ngày hải trình">
+                          {pills}
+                        </ScrollView>
+                      );
+                    })()}
+                  </View>
+                ) : null}
 
                 {!day ? (
                   data.daysDenied ? null : <Notice text="Lịch từng ngày chưa được cập nhật." />
                 ) : (
-                  <VoyageEntrance key={day.itineraryDayId} duration={motion.content}>
-                    <View style={styles.panel}>
+                  <Animated.View style={[styles.panel, dayAnimatedStyle]}>
                       {day.dayType === 'SEA_DAY' ? (
                         <PassengerImageCard
                           variant="hero"
                           media={resolveCruiseMedia({ cruiseId: catalog.voyage?.cruiseId ?? data.cruise?.cruiseId, cruiseStatus: 'IN_PROGRESS' })}
                           recyclingKey={`sea-day-${day.itineraryDayId}`}
                           title="Ngày trên biển"
-                          subtitle={`Ngày ${day.dayNumber} · ${formatDay(day.date)}`}
-                          badge={{ label: 'Ngày trên biển', backgroundColor: brand.teal, textColor: brand.pearl }}
-                          secondaryBadge={today?.itineraryDayId === day.itineraryDayId ? { label: 'Hôm nay', backgroundColor: brand.gold, textColor: brand.midnight } : undefined}>
+                          subtitle={formatDay(day.date)}
+                          badge={{ label: 'Ngày trên biển', backgroundColor: brand.teal, textColor: brand.pearl }}>
                           <Text style={styles.bodyText}>
                             {day.description || 'Tàu di chuyển trên biển, không ghé cảng trong ngày này. Bạn có thể tận hưởng dịch vụ và hoạt động trên tàu.'}
                           </Text>
-                          <View style={styles.ctaRow}>
-                            <View style={styles.ctaHalf}>
-                              <PassengerButton label="Dịch vụ trên tàu" onPress={() => router.push('/services')} />
+                          <View style={[styles.ctaRow, stackActions && { flexDirection: 'column' }]}>
+                            <View style={stackActions ? undefined : styles.ctaHalf}>
+                              <PassengerButton label="Dịch vụ trên tàu" onPress={() => { nav.openTab('/services'); }} />
                             </View>
-                            <View style={styles.ctaHalf}>
-                              <PassengerButton label="Hoạt động & tour" variant="secondary" onPress={() => router.push('/passenger-activities')} />
+                            <View style={stackActions ? undefined : styles.ctaHalf}>
+                              <PassengerButton label="Hoạt động & tour" variant="secondary" onPress={() => { nav.openDetail('/passenger-activities'); }} />
                             </View>
                           </View>
                         </PassengerImageCard>
@@ -576,10 +663,9 @@ export function PassengerLiveItineraryScreen() {
                                 variant="hero"
                                 media={resolveDestinationMedia(stop.destinationName ?? stop.portName)}
                                 recyclingKey={`port-hero-${stop.cruiseStopId}`}
-                                title={stop.destinationName ?? stop.portName ?? `Ngày ${day.dayNumber}`}
-                                subtitle={`${stop.portName && stop.portName !== stop.destinationName ? `${stop.portName} · ` : ''}${formatDay(day.date)}`}
-                                badge={{ label: statusLabel(stop.status), ...stopBadgeColors(stop.status) }}
-                                secondaryBadge={{ label: today?.itineraryDayId === day.itineraryDayId ? `Ngày ${day.dayNumber} · Hôm nay` : `Ngày ${day.dayNumber}`, backgroundColor: brand.pearl, textColor: brand.navy }}
+                                title={stop.destinationName ?? stop.portName ?? 'Điểm dừng trong ngày'}
+                                subtitle={stop.portName && stop.portName !== stop.destinationName ? stop.portName : formatDay(day.date)}
+                                badge={{ label: stopStatusLabel(stop.status), ...stopBadgeColors(stop.status) }}
                                 onPress={() => setSheet('port')}>
                                 {!!day.description && <Text style={styles.bodyText}>{day.description}</Text>}
                                 <Text style={styles.small}>Chạm để xem chi tiết điểm dừng</Text>
@@ -640,8 +726,7 @@ export function PassengerLiveItineraryScreen() {
                           {tourList()}
                         </View>
                       )}
-                    </View>
-                  </VoyageEntrance>
+                  </Animated.View>
                 )}
               </>
             )}
@@ -659,7 +744,7 @@ export function PassengerLiveItineraryScreen() {
             variant="secondary"
             onPress={() => {
               close();
-              router.push({ pathname: '/passenger-activities', params: { view: 'excursions' } });
+              nav.openDetail({ pathname: '/passenger-activities', params: { view: 'excursions' } });
             }}
           />
         )}

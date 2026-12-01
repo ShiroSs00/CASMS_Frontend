@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { brand, lightTheme, overlays } from '@/constants/ocevie';
@@ -17,6 +17,7 @@ export function PassengerSheet({ visible, title, children, onClose, dismissible 
   const sessionEpoch = useAuth(state => state.session?.signedInAt ?? 0);
   const activationSeq = useVoyageSelection(state => state.selection?.activationSeq ?? 0);
   const scopeKey = `${sessionEpoch}:${activationSeq}`;
+  const closingRef = useRef(false);
 
   const [progress] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
@@ -26,6 +27,10 @@ export function PassengerSheet({ visible, title, children, onClose, dismissible 
     contentKey,
     scopeKey,
   });
+
+  useEffect(() => {
+    closingRef.current = false;
+  }, [visible, contentKey, scopeKey]);
 
   // Drop any retained exit snapshot immediately if the authenticated session or Active Voyage changed.
   if (snapshot.scopeKey !== scopeKey) {
@@ -52,7 +57,11 @@ export function PassengerSheet({ visible, title, children, onClose, dismissible 
   }, [visible, mounted, reduced, progress]);
 
   const displayed = visible ? { title, children, contentKey } : snapshot;
-  function close() { if (visible && dismissible) onClose(); }
+  function close() {
+    if (!visible || !dismissible || closingRef.current) return;
+    closingRef.current = true;
+    onClose();
+  }
   return <Modal visible={visible || mounted} transparent animationType="none" statusBarTranslucent onRequestClose={close}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.overlay, { paddingTop: insets.top }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: overlays.modal, opacity: progress }]} />

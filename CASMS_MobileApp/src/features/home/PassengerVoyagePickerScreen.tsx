@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -13,6 +13,7 @@ import { EmptyState, ui } from '@/components/passenger/PassengerUI';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { brand, contentLayout, controls, lightTheme, spacing, statusColors, typeScale } from '@/constants/ocevie';
 import { resolveCruiseMedia } from '@/constants/passenger-media';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { authActions } from '@/features/auth/session-store';
 import { formatDay } from '@/features/itinerary/api-format';
@@ -36,8 +37,18 @@ const statusChip: Record<PersonalVoyage['cruiseStatus'], { label: string; bg: st
 
 export function PassengerVoyagePickerScreen() {
   const active = useActiveVoyage();
+  const nav = usePassengerNavigation();
   const [notice, setNotice] = useState<string>();
   const [selectingKey, setSelectingKey] = useState<string | null>(null);
+  const selectingRef = useRef(false);
+  const logoutLockRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      selectingRef.current = false;
+      logoutLockRef.current = false;
+    };
+  }, []);
 
   const canReturnToActive = active.status === 'ready' && !!active.voyage && router.canGoBack();
 
@@ -52,14 +63,24 @@ export function PassengerVoyagePickerScreen() {
     return result;
   }, [active.eligibleVoyages]);
 
+  function handleLogout() {
+    if (logoutLockRef.current || selectingRef.current) return;
+    logoutLockRef.current = true;
+    void authActions.logout().finally(() => {
+      logoutLockRef.current = false;
+    });
+  }
+
   function handleSelect(item: PersonalVoyage) {
-    if (selectingKey) return;
+    if (selectingRef.current || selectingKey) return;
+    selectingRef.current = true;
     setNotice(undefined);
     const key = `${item.bookingId}:${item.bookingPassengerId}`;
     setSelectingKey(key);
     const result = active.selectVoyage(item.bookingId, item.bookingPassengerId);
-    setSelectingKey(null);
     if (!result.ok) {
+      selectingRef.current = false;
+      setSelectingKey(null);
       setNotice(
         result.reason === 'busy'
           ? 'Đang có thao tác cần hoàn tất trước khi đổi chuyến. Vui lòng đợi trong giây lát.'
@@ -67,7 +88,11 @@ export function PassengerVoyagePickerScreen() {
       );
       return;
     }
-    router.replace('/home');
+    const navigated = nav.replaceScreen('/home');
+    if (!navigated) {
+      selectingRef.current = false;
+      setSelectingKey(null);
+    }
   }
 
   const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
@@ -88,7 +113,7 @@ export function PassengerVoyagePickerScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Quay lại chuyến hiện tại"
-            onPress={() => router.back()}
+            onPress={() => { if (!selectingRef.current) nav.goBack('/home'); }}
             style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
             <MaterialIcon name="arrow_back" color={brand.navy} size={22} />
           </Pressable>
@@ -100,7 +125,8 @@ export function PassengerVoyagePickerScreen() {
           compact
           variant="text"
           label="Hỗ trợ"
-          onPress={() => router.push('/support')}
+          disabled={selectingKey !== null}
+          onPress={() => { nav.openDetail('/support'); }}
         />
       </View>
 
@@ -142,15 +168,15 @@ export function PassengerVoyagePickerScreen() {
                   title="Chưa được cấp quyền xem chuyến đi"
                   description="Vui lòng liên hệ hỗ trợ để kiểm tra quyền truy cập tài khoản của bạn."
                   action="Liên hệ hỗ trợ"
-                  onPress={() => router.push('/support')}
+                  onPress={() => { nav.openDetail('/support'); }}
                 />
-                <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+                <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
               </View>
             )}
             {!paused && active.status === 'unavailable' && (
               <View style={styles.stateCard}>
                 <ErrorNotice error={active.context.error ?? active.source.error} retry={onRefresh} />
-                <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+                <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
               </View>
             )}
             {loading && <ImageCardSkeleton count={2} />}
@@ -160,9 +186,9 @@ export function PassengerVoyagePickerScreen() {
                   title="Chưa có chuyến đi khả dụng"
                   description="Hành trình của bạn sẽ hiển thị tại đây sau khi đặt chỗ được xác nhận."
                   action="Liên hệ hỗ trợ"
-                  onPress={() => router.push('/support')}
+                  onPress={() => { nav.openDetail('/support'); }}
                 />
-                <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+                <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
               </View>
             )}
           </View>
@@ -226,7 +252,7 @@ export function PassengerVoyagePickerScreen() {
         ListFooterComponent={
           !loading && sections.length > 0 && !canReturnToActive ? (
             <View style={styles.footer}>
-              <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+              <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
             </View>
           ) : undefined
         }

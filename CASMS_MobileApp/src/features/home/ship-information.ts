@@ -13,3 +13,29 @@ export function readPublicModel(value: unknown, shipId: string) {
   if (!parsed.success || parsed.data.shipId !== shipId) throw new ApiError('Sơ đồ không khớp tàu hoặc metadata chưa hợp lệ.', 502, 'SHIP_MODEL_INVALID');
   return parsed.data;
 }
+
+const shipDetailSchema = z.object({
+  shipId: z.guid(),
+  shipName: z.string().min(1),
+  shipTypeId: z.string().nullish(),
+  shipTypeName: z.string().nullish(),
+  totalCapacity: z.number().finite().nonnegative().nullish(),
+  totalDecks: z.number().int().nonnegative().nullish(),
+  lengthMeters: z.number().finite().positive().nullish(),
+  beamMeters: z.number().finite().positive().nullish(),
+  productionYear: z.number().int().positive().nullish(),
+  commissionDate: z.string().nullish(),
+  manufacturerName: z.string().nullish(),
+  origin: z.string().nullish(),
+  engineType: z.string().nullish(),
+});
+
+export type ShipDetail = z.infer<typeof shipDetailSchema>;
+
+export function readShipDetail(value: unknown, expectedShipId: string): ShipDetail {
+  const parsed = shipDetailSchema.safeParse(value);
+  if (!parsed.success || parsed.data.shipId.toLowerCase() !== expectedShipId.toLowerCase()) {
+    throw new ApiError('Thông tin tàu không khớp với chuyến đi hiện tại.', 502, 'SHIP_DETAIL_INVALID');
+  }
+  return parsed.data;
+}

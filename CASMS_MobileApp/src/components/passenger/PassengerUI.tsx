@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { brand, contentLayout, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { PassengerButton } from './PassengerButton';
 
@@ -40,6 +41,26 @@ export function SearchField({ value, onChangeText, placeholder }: { value: strin
   </View></View>;
 }
 export function FilterChips<T extends string>({ items, selected, onSelect }: { items: readonly { key: T; label: string }[]; selected: T; onSelect: (key: T) => void }) {
+  const { isCompact } = usePassengerLayout();
+  const distribute = items.length >= 2 && items.length <= 3 && !isCompact;
+  if (distribute) {
+    return (
+      <View style={ui.chipsDistributed}>
+        {items.map(item => (
+          <Pressable
+            key={item.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: item.key === selected }}
+            onPress={() => onSelect(item.key)}
+            style={[ui.chip, ui.chipFlex, item.key === selected && ui.chipSelected]}>
+            <Text style={[ui.chipText, item.key === selected && ui.chipTextSelected]} numberOfLines={2}>
+              {item.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ui.chips}>
     {items.map(item => <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: item.key === selected }}
       onPress={() => onSelect(item.key)} style={[ui.chip, item.key === selected && ui.chipSelected]}>
@@ -73,8 +94,10 @@ export const ui = StyleSheet.create({
   searchInput: { outlineWidth: 0, flex: 1, minWidth: 0, paddingVertical: spacing.md, fontSize: 16, color: brand.navy },
   clear: { minHeight: controls.touch, minWidth: controls.touch, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', gap: 8 },
-  chip: { minHeight: controls.touch, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, backgroundColor: lightTheme.surface, borderWidth: 1, borderColor: lightTheme.divider, alignItems: 'center', justifyContent: 'center' },
+  chipsDistributed: { flexDirection: 'row', gap: 8, width: '100%' },
+  chip: { minHeight: controls.touch, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: lightTheme.surface, borderWidth: 1, borderColor: lightTheme.divider, alignItems: 'center', justifyContent: 'center' },
+  chipFlex: { flex: 1, paddingHorizontal: 10 },
   chipSelected: { backgroundColor: brand.tealSoft, borderColor: brand.teal },
-  chipText: { fontSize: 13, lineHeight: 20, color: lightTheme.textSecondary },
+  chipText: { fontSize: 13, lineHeight: 19, color: lightTheme.textSecondary, textAlign: 'center' },
   chipTextSelected: { color: brand.tealDark, fontWeight: '600' },
 });

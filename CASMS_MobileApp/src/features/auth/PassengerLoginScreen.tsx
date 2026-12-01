@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
@@ -19,6 +18,7 @@ import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 
 import { mapLoginError, validateLogin, type LoginCredentials, type LoginStatus } from './login-model';
 import { authActions } from './session-store';
@@ -30,6 +30,7 @@ export function PassengerLoginScreen({
   initialStatus?: LoginStatus;
   signIn?: (credentials: LoginCredentials) => Promise<void>;
 }) {
+  const nav = usePassengerNavigation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState({ username: false, password: false });
@@ -157,7 +158,7 @@ export function PassengerLoginScreen({
                   label="Quên mật khẩu?"
                   variant="text"
                   disabled={busy}
-                  onPress={() => router.push('/forgot-password')}
+                  onPress={() => { nav.openDetail('/forgot-password'); }}
                 />
               </View>
               <PassengerButton
@@ -173,7 +174,7 @@ export function PassengerLoginScreen({
                 label="Hỗ trợ đăng nhập"
                 variant="text"
                 disabled={busy}
-                onPress={() => router.push('/support')}
+                onPress={() => { nav.openDetail('/support'); }}
               />
             </View>
           </View>

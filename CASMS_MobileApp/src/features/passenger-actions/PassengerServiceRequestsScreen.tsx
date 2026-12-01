@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -12,6 +12,8 @@ import { useAuth } from '@/features/auth/session-store';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
 
@@ -56,7 +58,9 @@ export function PassengerServiceRequestsScreen({ embedded = false }: { embedded?
 }
 
 function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
-  const params = useLocalSearchParams<{ bookingId?: string }>();
+  const params = useLocalSearchParams<{ bookingId?: string; tab?: string }>();
+  const nav = usePassengerNavigation();
+  const { stackActions } = usePassengerLayout();
   const selection = useOnboardSelection(typeof params.bookingId === 'string' ? params.bookingId : '');
   const context = usePassengerContext();
   const assertScope = useOnboardGuard(selection);
@@ -81,7 +85,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     requestPermissions,
   );
   const now = useNow(60000);
-  const [tab, setTab] = useState<'catalog' | 'requests'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'requests'>(params.tab === 'requests' ? 'requests' : 'catalog');
   const [search, setSearch] = useState('');
   const [operation, setOperation] = useState<Operation | null>(null);
   const [quantity, setQuantity] = useState('1');
@@ -401,17 +405,17 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         />
       ) : (
         <>
-          <View style={styles.shortcutRow}>
+          <View style={[styles.shortcutRow, stackActions && styles.shortcutColumn]}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push('/passenger-activities')}
+              onPress={() => { nav.openDetail('/passenger-activities'); }}
               style={({ pressed }) => [styles.shortcutPill, pressed && styles.pressed]}>
               <MaterialIcon name="explore" color={brand.teal} size={18} />
               <Text style={styles.shortcutText}>Hoạt động & tour</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push('/passenger-packages')}
+              onPress={() => { nav.openDetail('/passenger-packages'); }}
               style={({ pressed }) => [styles.shortcutPill, pressed && styles.pressed]}>
               <MaterialIcon name="account_balance_wallet" color={brand.teal} size={18} />
               <Text style={styles.shortcutText}>Quyền lợi của bạn</Text>
@@ -445,7 +449,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
               <Text style={ui.body}>
                 Thiết bị đang lưu một yêu cầu dịch vụ chưa rõ kết quả thuộc hồ sơ khác. Hệ thống giữ nguyên bản ghi để tránh gửi trùng; vui lòng liên hệ hỗ trợ để kiểm tra.
               </Text>
-              <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+              <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
             </View>
           )}
           <ErrorNotice error={onboardError(validation)} />
@@ -515,7 +519,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                         ? { label: 'Chọn khung giờ', backgroundColor: brand.pearl, textColor: brand.navy }
                         : undefined
                     }
-                    onPress={() => setDetailId(service.id)}>
+                    onPress={() => { if (!detailId && !operation) setDetailId(service.id); }}>
                     {!!service.description && (
                       <Text style={ui.body} numberOfLines={2}>
                         {service.description}
@@ -566,12 +570,12 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                 return (
                   <View key={request.id} style={styles.requestCard}>
                     <View style={styles.requestHeader}>
-                      <Text style={styles.requestTitle}>{serviceName}</Text>
                       <View style={[styles.statusPill, { backgroundColor: tone.background }]}>
                         <Text style={[styles.statusText, { color: tone.foreground }]}>
                           {serviceRequestStatusLabel(request.status)}
                         </Text>
                       </View>
+                      <Text style={styles.requestTitle}>{serviceName}</Text>
                     </View>
                     <Text style={ui.caption}>
                       Số lượng: {request.quantity} · {formatDeviceDateTime(request.requestTime, deviceTz)}
@@ -584,30 +588,36 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                         Ghi chú: {request.note}
                       </Text>
                     )}
-                    <View style={styles.requestActions}>
-                      <PassengerButton
-                        compact
-                        label="Chi tiết"
-                        variant="text"
-                        onPress={() => setInspectRequest(request)}
-                      />
-                      {canEdit && (
+                    <View style={[styles.requestActions, stackActions && styles.requestActionsStacked]}>
+                      <View style={stackActions ? undefined : styles.actionSlot}>
                         <PassengerButton
                           compact
-                          label="Sửa"
-                          variant="secondary"
-                          disabled={actionDisabled}
-                          onPress={() => open({ kind: 'edit', request })}
+                          label="Chi tiết"
+                          variant="text"
+                          onPress={() => { if (!inspectRequest && !operation) setInspectRequest(request); }}
                         />
+                      </View>
+                      {canEdit && (
+                        <View style={stackActions ? undefined : styles.actionSlot}>
+                          <PassengerButton
+                            compact
+                            label="Sửa"
+                            variant="secondary"
+                            disabled={actionDisabled}
+                            onPress={() => open({ kind: 'edit', request })}
+                          />
+                        </View>
                       )}
                       {canCancel && (
-                        <PassengerButton
-                          compact
-                          label="Hủy"
-                          variant="text"
-                          disabled={actionDisabled}
-                          onPress={() => open({ kind: 'cancel', request })}
-                        />
+                        <View style={stackActions ? undefined : styles.actionSlot}>
+                          <PassengerButton
+                            compact
+                            label="Hủy"
+                            variant="danger"
+                            disabled={actionDisabled}
+                            onPress={() => open({ kind: 'cancel', request })}
+                          />
+                        </View>
                       )}
                     </View>
                   </View>
@@ -780,6 +790,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
   },
+  shortcutColumn: {
+    flexDirection: 'column',
+  },
   shortcutPill: {
     flex: 1,
     minHeight: 44,
@@ -848,17 +861,14 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   requestHeader: {
-    flexDirection: 'row',
+    gap: 6,
     alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
   },
   requestTitle: {
     fontSize: 16,
     lineHeight: 22,
     fontWeight: '700',
     color: brand.navy,
-    flex: 1,
   },
   statusPill: {
     paddingHorizontal: 10,
@@ -873,10 +883,17 @@ const styles = StyleSheet.create({
   requestActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    flexWrap: 'wrap',
     gap: spacing.sm,
-    paddingTop: 4,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: lightTheme.divider,
+  },
+  requestActionsStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  actionSlot: {
+    flex: 1,
   },
   detailStack: { gap: spacing.md },
   detailBox: {

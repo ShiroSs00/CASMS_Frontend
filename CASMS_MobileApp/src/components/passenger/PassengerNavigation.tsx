@@ -23,13 +23,48 @@ export function PassengerTabBar({ state, emitter, navigateToTab }: BottomTabBarP
   const current = state.routes[state.index];
   const selected = passengerDestinations.find(item => item.route === current.name)?.key ?? 'home';
   const { unreadCount } = useVoyageNotifications();
+  const pendingTargetRef = useRef<string | null>(null);
+  const unlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    pendingTargetRef.current = null;
+    if (unlockTimerRef.current !== null) {
+      clearTimeout(unlockTimerRef.current);
+      unlockTimerRef.current = null;
+    }
+  }, [current.key]);
+
+  useEffect(() => {
+    return () => {
+      pendingTargetRef.current = null;
+      if (unlockTimerRef.current !== null) {
+        clearTimeout(unlockTimerRef.current);
+        unlockTimerRef.current = null;
+      }
+    };
+  }, []);
 
   return <PassengerNavigation selected={selected} unreadNotifications={unreadCount} onSelect={key => {
     const destination = passengerDestinations.find(item => item.key === key);
     const target = state.routes.find(item => item.name === destination?.route);
-    if (!target) return;
+    if (!target || target.key === current.key) return;
+    if (pendingTargetRef.current !== null) return;
+    pendingTargetRef.current = target.key;
+    if (unlockTimerRef.current !== null) clearTimeout(unlockTimerRef.current);
+    unlockTimerRef.current = setTimeout(() => {
+      pendingTargetRef.current = null;
+      unlockTimerRef.current = null;
+    }, 400);
     const event = emitter.emit({ type: 'tabPress', target: target.key, canPreventDefault: true });
-    if (!event.defaultPrevented && current.key !== target.key) navigateToTab(target.key);
+    if (event.defaultPrevented) {
+      pendingTargetRef.current = null;
+      if (unlockTimerRef.current !== null) {
+        clearTimeout(unlockTimerRef.current);
+        unlockTimerRef.current = null;
+      }
+      return;
+    }
+    navigateToTab(target.key);
   }} />;
 }
 
@@ -41,7 +76,11 @@ function NotificationBadge({ count }: { count: number }) {
   useEffect(() => {
     const increased = count > previousCount.current;
     previousCount.current = count;
-    if (!increased || reduced) return;
+    if (!increased || reduced) {
+      cancelAnimation(scale);
+      scale.set(1);
+      return;
+    }
     cancelAnimation(scale);
     scale.set(
       withSequence(
@@ -49,7 +88,10 @@ function NotificationBadge({ count }: { count: number }) {
         withTiming(1, { duration: motion.pressOut, easing: Easing.bezier(...motion.easeOut) }),
       ),
     );
-    return () => cancelAnimation(scale);
+    return () => {
+      cancelAnimation(scale);
+      scale.set(1);
+    };
   }, [count, reduced, scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({

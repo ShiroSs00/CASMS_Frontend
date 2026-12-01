@@ -3,6 +3,7 @@ import { MaterialIcon, type MaterialIconName } from '@/components/passenger/Mate
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
 import { brand, controls, lightTheme, spacing, statusColors, typeScale } from '@/constants/ocevie';
 import { voyage } from '@/constants/voyage';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
 
 export function InfoRow({ title, subtitle, icon, onPress, timeline = false, selected }: { title: string; subtitle: string; icon: MaterialIconName; onPress?: () => void; timeline?: boolean; selected?: boolean }) {
   const content = <>{timeline ? <View accessible={false} style={styles.timelineTrack}><View style={styles.timelineDot} /><View style={styles.timelineLine} /></View>
@@ -55,10 +56,13 @@ export function SmallButton({ label, icon, onPress, active = false }: { label: s
 }
 
 export function Facts({ items }: { items: [string, string][] }) {
+  const { isCompact } = usePassengerLayout();
+  const validItems = items.filter(([, value]) => Boolean(value));
+  if (!validItems.length) return null;
   return (
-    <View style={styles.facts}>
-      {items.map(([label, value]) => (
-        <View key={label} style={styles.fact}>
+    <View style={[styles.facts, isCompact && styles.factsSingle]}>
+      {validItems.map(([label, value]) => (
+        <View key={label} style={[styles.fact, isCompact && styles.factSingle]}>
           <Text style={styles.small}>{label}</Text>
           <Text style={styles.value}>{value}</Text>
         </View>
@@ -138,11 +142,24 @@ export const styles = StyleSheet.create({
   selectedSegment: { backgroundColor: brand.navy },
   segmentText: { fontSize: 14, fontWeight: '600', color: lightTheme.textSecondary },
   selectedSegmentText: { color: brand.pearl },
-  dayBarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  dayBarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 40 },
+  daySingleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: lightTheme.surface,
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+  },
+  dayRowDistributed: { flexDirection: 'row', gap: 8, width: '100%' },
   dayStrip: { gap: 8, paddingVertical: 2 },
   dayPill: {
-    minWidth: 88,
-    minHeight: 64,
+    minWidth: 92,
+    minHeight: 68,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
@@ -152,6 +169,11 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
+  },
+  dayPillDistributed: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 8,
   },
   dayPillSelected: {
     backgroundColor: brand.navy,
@@ -210,7 +232,9 @@ export const styles = StyleSheet.create({
   sheetTitle: { fontFamily: voyage.heading, fontWeight: '600', fontSize: 22, lineHeight: 30, letterSpacing: -0.4, color: brand.navy },
   sheetImage: { borderRadius: 14, overflow: 'hidden' },
   facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, padding: 16, borderRadius: 16, backgroundColor: lightTheme.surfaceHover, borderWidth: 1, borderColor: lightTheme.divider },
-  fact: { flex: 1, minWidth: 120, gap: 4 },
+  factsSingle: { flexDirection: 'column', flexWrap: 'nowrap', gap: 12 },
+  fact: { width: '46%', flexGrow: 1, gap: 4 },
+  factSingle: { width: '100%', flexGrow: 0 },
   value: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: brand.navy },
   change: { gap: 6, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: lightTheme.divider },
   metaNote: { fontSize: 12, lineHeight: 18, color: lightTheme.placeholder },

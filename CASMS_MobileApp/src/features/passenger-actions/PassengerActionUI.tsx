@@ -1,10 +1,11 @@
 import { type ReactNode, useState } from 'react';
-import { Redirect, router, useLocalSearchParams, usePathname } from 'expo-router';
+import { Redirect, useLocalSearchParams, usePathname } from 'expo-router';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { type PassengerTab, PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { EmptyState, PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, lightTheme, statusColors } from '@/constants/ocevie';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { statusText } from './passenger-model';
 import { usePassengerContext } from './passenger-hooks';
 import type { SingleVoyageStatus } from './voyage-selection';
@@ -81,6 +82,7 @@ export function SingleVoyageStatusView({
   routeMismatch?: boolean;
   onRetry?: () => void;
 }) {
+  const nav = usePassengerNavigation();
   if (routeMismatch) {
     return (
       <View style={ui.card}>
@@ -88,8 +90,8 @@ export function SingleVoyageStatusView({
           title="Liên kết không thuộc chuyến đi hiện tại."
           description="Bạn có thể quay về trang chủ hoặc đổi sang chuyến đi phù hợp."
         />
-        <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
-        <PassengerButton label="Về trang chủ" variant="secondary" onPress={() => router.dismissTo('/home')} />
+        <PassengerButton label="Chọn chuyến đi" onPress={() => { nav.openDetail('/select-voyage'); }} />
+        <PassengerButton label="Về trang chủ" variant="secondary" onPress={() => { nav.dismissToTab('/home'); }} />
       </View>
     );
   }
@@ -114,7 +116,7 @@ export function SingleVoyageStatusView({
           title="Chọn chuyến đi của bạn"
           description="Chọn hành trình bạn muốn sử dụng để tiếp tục."
         />
-        <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
+        <PassengerButton label="Chọn chuyến đi" onPress={() => { nav.openDetail('/select-voyage'); }} />
       </View>
     );
   }
@@ -125,7 +127,7 @@ export function SingleVoyageStatusView({
           title="Chuyến đi của bạn chưa khả dụng."
           description="Thông tin chuyến đi sẽ hiển thị sau khi hồ sơ hành khách được xác nhận."
           action="Liên hệ hỗ trợ"
-          onPress={() => router.push('/support')}
+          onPress={() => { nav.openDetail('/support'); }}
         />
       </View>
     );
@@ -137,7 +139,7 @@ export function SingleVoyageStatusView({
           title="Bạn chưa thể sử dụng các tiện ích của chuyến đi này."
           description="Vui lòng liên hệ đội ngũ hỗ trợ để kiểm tra quyền truy cập tài khoản."
           action="Liên hệ hỗ trợ"
-          onPress={() => router.push('/support')}
+          onPress={() => { nav.openDetail('/support'); }}
         />
       </View>
     );
@@ -154,7 +156,7 @@ export function SingleVoyageStatusView({
           />
         )}
         {!error && onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
-        <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+        <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
       </View>
     );
   }
@@ -164,7 +166,7 @@ export function Input({ label, value, onChange, multiline = false, numeric = fal
   label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; maxLength?: number; disabled?: boolean; email?: boolean; phone?: boolean; helper?: string; error?: string;
 }) {
   const [focused, setFocused] = useState(false);
-  return <View style={{ gap: 6 }}><Text style={ui.caption}>{label}</Text><TextInput accessibilityLabel={label} accessibilityHint={error || helper} accessibilityState={{ disabled }} value={value} onChangeText={onChange} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline={multiline} keyboardType={phone ? 'phone-pad' : numeric ? 'number-pad' : email ? 'email-address' : 'default'} autoCapitalize={email || phone ? 'none' : 'sentences'} autoCorrect={!email && !phone} maxLength={maxLength} editable={!disabled} style={[styles.input, focused && { borderColor: brand.teal, borderWidth: 2 }, error && { borderColor: statusColors.error.foreground }, multiline && { minHeight: 86, textAlignVertical: 'top' }, disabled && { opacity: .6 }]} />{!!(error || helper) && <Text accessibilityLiveRegion="polite" style={[ui.caption, error && { color: statusColors.error.foreground }]}>{error || helper}</Text>}</View>;
+  return <View style={{ gap: 6 }}><Text style={ui.caption}>{label}</Text><TextInput accessibilityLabel={label} accessibilityHint={error || helper} accessibilityState={{ disabled }} value={value} onChangeText={onChange} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline={multiline} keyboardType={phone ? 'phone-pad' : numeric ? 'number-pad' : email ? 'email-address' : 'default'} autoCapitalize={email || phone ? 'none' : 'sentences'} autoCorrect={!email && !phone} maxLength={maxLength} editable={!disabled} style={[styles.input, focused && { borderColor: brand.teal }, error && { borderColor: statusColors.error.foreground }, multiline && { minHeight: 86, textAlignVertical: 'top' }, disabled && { opacity: .6 }]} />{!!(error || helper) && <Text accessibilityLiveRegion="polite" style={[ui.caption, error && { color: statusColors.error.foreground }]}>{error || helper}</Text>}</View>;
 }
 export function Choice({ label, value, items, onChange, disabled = false }: { label: string; value: string; items: { id: string; label: string }[]; onChange: (id: string) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -200,7 +202,7 @@ export const styles = StyleSheet.create({
   badgeText: { fontSize: 12, lineHeight: 18, fontWeight: '600' },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
-  input: { borderWidth: 1, borderColor: lightTheme.controlBorder, borderRadius: 12, padding: 14, minHeight: 50, color: brand.navy, backgroundColor: lightTheme.surface, fontSize: 16 },
+  input: { borderWidth: 1.5, borderColor: lightTheme.controlBorder, borderRadius: 12, padding: 14, minHeight: 50, color: brand.navy, backgroundColor: lightTheme.surface, fontSize: 16 },
   option: { minHeight: 56, padding: 16, borderRadius: 14, borderWidth: 1, borderColor: lightTheme.divider, flexDirection: 'row', alignItems: 'center', gap: 12 },
   error: { padding: 14, gap: 8, borderRadius: 12, backgroundColor: statusColors.error.background }, errorText: { fontSize: 14, lineHeight: 22, color: statusColors.error.foreground },
 });
