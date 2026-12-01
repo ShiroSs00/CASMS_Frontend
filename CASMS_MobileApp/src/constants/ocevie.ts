@@ -38,3 +38,74 @@ export const controls = { touch: 48, radius: 14, cardRadius: 18, buttonHeight: 5
 /** Widths describe available space, including split windows; not device models. */
 export const contentLayout = { passenger: 600, pos: 1120, form: 600, split: 840, pane: 320 } as const;
 export const overlays = { hero: '#061A2BE6', modal: 'rgba(6,26,43,.46)', shadow: '0px 4px 16px rgba(6,26,43,.06)' } as const;
+/** Scoped semantic tokens for App Entry (Splash, Loading, Login, Login Support). */
+export const appEntryTokens = {
+  background: { dark: brand.midnight, light: lightTheme.background },
+  surface: { dark: darkTheme.surface, light: lightTheme.surface, subtle: '#F2EFE4' },
+  text: { onDark: brand.pearl, onDarkSecondary: darkTheme.textSecondary, onLight: brand.navy, onLightSecondary: lightTheme.textSecondary },
+  focus: { border: brand.teal, surface: '#F6FAFA', ring: lightTheme.focus },
+  border: { light: lightTheme.border, control: lightTheme.controlBorder, dark: darkTheme.border },
+  error: {
+    foreground: statusColors.error.foreground,
+    background: statusColors.error.background,
+    border: '#F3C4BF',
+    onDarkBackground: '#2D1A24',
+    onDarkBorder: '#6E3544',
+    onDarkText: '#FFDAD6',
+  },
+  info: { foreground: brand.tealDark, background: brand.tealSoft, border: '#B9DFDF' },
+  disabled: { background: '#E9EEF1', text: '#5D7180', border: '#CFD9DF' },
+  loading: { onDark: brand.tealLight, onLight: brand.teal, onPrimary: brand.white },
+  button: {
+    primaryBackground: brand.navy,
+    primaryText: brand.white,
+    primaryRipple: '#FFFFFF24',
+    secondaryBackground: lightTheme.surface,
+    secondaryBorder: brand.teal,
+    secondaryText: brand.teal,
+    textRipple: brand.tealSoft,
+    premiumRipple: '#0B2A4A1F',
+  },
+  accent: { hairline: brand.gold },
+  radius: { sheet: 28, card: 18, field: 14, button: 14, notice: 14 },
+  spacing: { screenX: 24, heroTop: 28, heroBottom: 24, sectionGap: 24, formGap: 16, cardPadding: 20 },
+  typography: {
+    title: { fontSize: 26, lineHeight: 34, fontWeight: '700' as const, letterSpacing: -0.4 },
+    subtitle: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
+    sectionTitle: { fontSize: 17, lineHeight: 24, fontWeight: '600' as const },
+    body: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
+    label: { fontSize: 14, lineHeight: 20, fontWeight: '600' as const },
+    helper: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
+    caption: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
+  },
+} as const;
+/** Scoped OceVie brand and surface tokens for the Passenger experience (isolated from POS). */
+export const passengerBrandTokens = {
+  header: {
+    background: lightTheme.background,
+    border: lightTheme.divider,
+    accent: brand.gold,
+    height: 60,
+  },
+  nav: {
+    background: lightTheme.surface,
+    border: lightTheme.divider,
+    activeBackground: brand.tealSoft,
+    activeTint: brand.teal,
+    inactiveTint: lightTheme.textSecondary,
+    indicator: brand.teal,
+  },
+  skeleton: {
+    base: '#E7ECEE',
+    subtle: '#EEF2F4',
+    border: lightTheme.divider,
+  },
+  overlay: {
+    scrim: 'rgba(6, 26, 43, 0.74)',
+    scrimLight: 'rgba(6, 26, 43, 0.56)',
+  },
+  surface: {
+    card: lightTheme.surface,
+    subtle: '#F2EFE4',
+  },
+} as const;

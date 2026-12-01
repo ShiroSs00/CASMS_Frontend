@@ -39,8 +39,13 @@ function save(session: Session | null) {
     if (!session) return SecureStore.deleteItemAsync(KEY);
     const scope = sessionScope(session);
     const selection = scopedSelection(scope, useVoyageSelection.getState().selection);
+    // Stored voyage is a user preference only; it is re-verified against /itineraries/mine on restore.
     return SecureStore.setItemAsync(KEY, JSON.stringify({
-      backend: scope.apiUrl, session, voyage: selection && { bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId },
+      backend: scope.apiUrl,
+      session,
+      voyage: selection
+        ? { bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId, cruiseId: selection.cruiseId }
+        : null,
     }), { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   });
   return writes;
@@ -75,7 +80,9 @@ useVoyageSelection.subscribe((next, previous) => {
     const stored = JSON.parse(raw);
     if (stored.backend !== scope.apiUrl || stored.session?.user?.id !== scope.owner || stored.session?.signedInAt !== scope.signedInAt) return;
     const selection = scopedSelection(scope, useVoyageSelection.getState().selection);
-    stored.voyage = selection && { bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId };
+    stored.voyage = selection
+      ? { bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId, cruiseId: selection.cruiseId }
+      : null;
     await SecureStore.setItemAsync(KEY, JSON.stringify(stored), { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   });
   void writes.catch(() => {});
@@ -93,7 +100,12 @@ export const authActions = {
         if (version !== generation) return;
         if (session && session.expiresAt > Date.now()) {
           lastSignedInAt = session.signedInAt;
-          useVoyageSelection.setState({ selection: restoredVoyageSelection(sessionScope(session), stored.voyage) });
+          // Restore saved preference; resolveSingleVoyage re-verifies it against live /itineraries/mine.
+          useVoyageSelection.setState({
+            selection: restoredVoyageSelection(sessionScope(session), stored.voyage),
+            handledRoutes: {},
+            switching: false,
+          });
           publish(session);
         }
         else clear(session ? 'expired' : 'anonymous');

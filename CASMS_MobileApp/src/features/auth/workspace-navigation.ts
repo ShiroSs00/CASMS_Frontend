@@ -12,7 +12,7 @@ export function workspaceDestination(user: Parameters<typeof posDestination>[0])
 }
 
 const passengerRoutes = new Set(['/home', '/account', '/itinerary', '/services', '/notifications', '/cruise',
-  '/passenger-bookings', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
+  '/ship-explorer', '/select-voyage', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
   '/check-in', '/spending']);
 const posRoutes = new Set(['/staff-pos', '/staff-pos/activities', '/staff-pos/requests', '/staff-pos/scanner',
   '/staff-pos/services', '/staff-pos/usage']);
@@ -27,10 +27,6 @@ export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefi
       return { pathname: route, params: { bookingId } };
     }
     return path as Href;
-  }
-  const match = /^\/passenger-bookings\/([^/]+)$/.exec(path);
-  if (match && bookingIdPattern.test(match[1])) {
-    return { pathname: '/passenger-bookings/[bookingId]', params: { bookingId: match[1] } };
   }
 }
 

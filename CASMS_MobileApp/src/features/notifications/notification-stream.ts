@@ -96,8 +96,8 @@ export function startNotificationStream(options: {
           const row = event.notification, key = `${row.notificationId}:${row.createdAt}:${row.readAt ?? ''}`;
           if (seen.has(key)) return;
           seen.add(key); if (seen.size > 256) seen.delete(seen.values().next().value!);
-          // Only the verified schedule type has a business-query mapping.
-          if (row.notificationType === 'CRUISE_SCHEDULE_CHANGE') { queue('all'); return; }
+          // Verified operational and financial notification types trigger broader Passenger query invalidation.
+          if (['CRUISE_SCHEDULE_CHANGE', 'WEATHER_RESCHEDULE', 'PAYMENT_REMINDER', 'PAYMENT_OVERDUE'].includes(row.notificationType)) { queue('all'); return; }
         }
         queue();
       });

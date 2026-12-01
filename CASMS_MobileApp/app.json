@@ -31,8 +31,8 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#061A2B",
-          "image": "./assets/ocevie/ios-app-icon-1024.png",
-          "imageWidth": 120
+          "image": "./assets/ocevie/ocevie-stacked-dark-no-tagline.png",
+          "imageWidth": 220
         }
       ],
       "expo-secure-store",

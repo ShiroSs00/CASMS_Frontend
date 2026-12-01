@@ -1,43 +1,68 @@
-import { router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, type TextInputInstance, View } from 'react-native';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  type TextInputInstance,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
-
-import { validateLogin, type LoginCredentials, type LoginStatus } from './login-model';
-import { authActions } from './session-store';
-import { brand, darkTheme, lightTheme } from '@/constants/ocevie';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
-import { OceVieBrand } from '@/components/passenger/OceVieBrand';
-import { voyage } from '@/constants/voyage';
-import { ApiError } from '@/lib/api';
+import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 
-export function PassengerLoginScreen({ initialStatus = 'default', signIn = ({ username, password }) => authActions.login(username, password) }: {
+import { mapLoginError, validateLogin, type LoginCredentials, type LoginStatus } from './login-model';
+import { authActions } from './session-store';
+
+export function PassengerLoginScreen({
+  initialStatus = 'default',
+  signIn = ({ username, password }) => authActions.login(username, password),
+}: {
   initialStatus?: LoginStatus;
   signIn?: (credentials: LoginCredentials) => Promise<void>;
 }) {
+  const nav = usePassengerNavigation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState({ username: false, password: false });
   const [apiMessage, setApiMessage] = useState<string>();
   const [status, setStatus] = useState<LoginStatus>(initialStatus);
-  const emailRef = useRef<TextInputInstance>(null);
+  const usernameRef = useRef<TextInputInstance>(null);
   const passwordRef = useRef<TextInputInstance>(null);
   const submitting = useRef(false);
   const errors = validateLogin({ username, password });
   const valid = !errors.username && !errors.password;
   const busy = status === 'loading';
 
+  function clearSubmissionNotice() {
+    if (apiMessage) setApiMessage(undefined);
+    if (status === 'error' || status === 'offline') setStatus('default');
+  }
+
+  function handleUsernameChange(value: string) {
+    setUsername(value);
+    clearSubmissionNotice();
+  }
+
+  function handlePasswordChange(value: string) {
+    setPassword(value);
+    clearSubmissionNotice();
+  }
+
   async function submit() {
     if (submitting.current || busy) return;
     setTouched({ username: true, password: true });
     if (!valid) {
-      (errors.username ? emailRef : passwordRef).current?.focus();
+      (errors.username ? usernameRef : passwordRef).current?.focus();
       return;
     }
     submitting.current = true;
@@ -48,51 +73,110 @@ export function PassengerLoginScreen({ initialStatus = 'default', signIn = ({ us
       await signIn({ username: username.trim(), password });
       setPassword('');
     } catch (error) {
-      setApiMessage(error instanceof ApiError && error.status >= 500 ? 'Chưa đăng nhập được. Vui lòng thử lại.'
-        : error instanceof Error ? error.message : 'Đăng nhập thất bại. Vui lòng thử lại.');
-      setStatus(error instanceof ApiError && error.status === 0 ? 'offline' : 'error');
+      const mapped = mapLoginError(error);
+      setApiMessage(mapped.message);
+      setStatus(mapped.status);
     } finally {
       submitting.current = false;
     }
   }
 
-  const message = apiMessage ?? (status === 'expired' ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
-    : status === 'offline' ? 'Không thể kết nối. Kiểm tra mạng rồi thử lại.'
-      : status === 'error' ? 'Đăng nhập chưa thành công. Kiểm tra thông tin rồi thử lại.' : undefined);
+  const message = apiMessage ?? (
+    status === 'expired'
+      ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+      : status === 'offline'
+        ? 'Chưa thể kết nối. Vui lòng kiểm tra mạng và thử lại.'
+        : status === 'error'
+          ? 'Không thể đăng nhập lúc này. Vui lòng thử lại.'
+          : undefined
+  );
+
+  const isErrorNotice = status === 'error';
 
   return (
-    <SafeAreaView style={styles.screen} onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
+    <SafeAreaView
+      style={styles.screen}
+      edges={['top', 'left', 'right']}
+      onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
       <StatusBar style="light" />
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" bounces={false}>
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
+          bounces={false}>
           <View style={styles.hero}>
-            <View style={styles.brand}><OceVieBrand dark /></View>
+            <OceVieBrand variant="horizontal" dark scale={1.08} />
+            <View style={styles.hairline} accessible={false} />
           </View>
-          <View style={styles.middle}>
-            <VoyageEntrance delay={60}><View style={styles.intro}>
-              <Text style={styles.title} accessibilityRole="header">Đăng nhập</Text>
-            </View></VoyageEntrance>
-            {message && <View style={[styles.notice, status === 'error' && styles.errorNotice]}>
-              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.noticeText, status === 'error' && styles.errorText]}>{message}</Text>
-            </View>}
-            <View style={styles.form}>
-              <OutlinedField label="Tên đăng nhập" value={username} onChangeText={setUsername} helper="" username
-                error={touched.username ? errors.username : undefined} disabled={busy} inputRef={emailRef}
-                onBlur={() => setTouched(value => ({ ...value, username: true }))}
-                onSubmitEditing={() => passwordRef.current?.focus()} />
-              <OutlinedField label="Mật khẩu" value={password} onChangeText={setPassword} helper="" password
-                error={touched.password ? errors.password : undefined} disabled={busy} inputRef={passwordRef}
-                onBlur={() => setTouched(value => ({ ...value, password: true }))}
-                onSubmitEditing={() => { void submit(); }} />
-              <View style={styles.forgot}>
-                <PassengerButton label="Quên mật khẩu?" variant="text" disabled={busy} onPress={() => router.push('/forgot-password')} />
+          <View style={styles.sheet}>
+            <VoyageEntrance delay={40}>
+              <View style={styles.intro}>
+                <Text style={styles.title} accessibilityRole="header">Chào mừng bạn</Text>
+                <Text style={styles.subtitle}>
+                  Đăng nhập bằng tài khoản được cấp cho chuyến đi của bạn.
+                </Text>
               </View>
-              <PassengerButton label={status === 'offline' ? 'Thử lại' : 'Đăng nhập'} icon="arrow_forward"
-                disabled={!valid && !busy} loading={busy} onPress={() => { void submit(); }} />
+            </VoyageEntrance>
+            {message && (
+              <View style={[styles.notice, isErrorNotice && styles.errorNotice]}>
+                <Text
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                  style={[styles.noticeText, isErrorNotice && styles.errorNoticeText]}>
+                  {message}
+                </Text>
+              </View>
+            )}
+            <View style={styles.form}>
+              <OutlinedField
+                label="Tên đăng nhập"
+                value={username}
+                onChangeText={handleUsernameChange}
+                username
+                error={touched.username ? errors.username : undefined}
+                disabled={busy}
+                inputRef={usernameRef}
+                onBlur={() => setTouched(value => ({ ...value, username: true }))}
+                onSubmitEditing={() => passwordRef.current?.focus()}
+              />
+              <OutlinedField
+                label="Mật khẩu"
+                value={password}
+                onChangeText={handlePasswordChange}
+                password
+                error={touched.password ? errors.password : undefined}
+                disabled={busy}
+                inputRef={passwordRef}
+                onBlur={() => setTouched(value => ({ ...value, password: true }))}
+                onSubmitEditing={() => { void submit(); }}
+              />
+              <View style={styles.forgot}>
+                <PassengerButton
+                  label="Quên mật khẩu?"
+                  variant="text"
+                  disabled={busy}
+                  onPress={() => { nav.openDetail('/forgot-password'); }}
+                />
+              </View>
+              <PassengerButton
+                label={status === 'offline' ? 'Thử lại' : 'Đăng nhập'}
+                loadingLabel="Đang đăng nhập…"
+                icon="arrow_forward"
+                loading={busy}
+                onPress={() => { void submit(); }}
+              />
             </View>
-          <View style={styles.footer}>
-            <PassengerButton label="Liên hệ hỗ trợ" variant="text" disabled={busy} onPress={() => router.push('/support')} />
-          </View>
+            <View style={styles.footer}>
+              <PassengerButton
+                label="Hỗ trợ đăng nhập"
+                variant="text"
+                disabled={busy}
+                onPress={() => { nav.openDetail('/support'); }}
+              />
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -101,20 +185,80 @@ export function PassengerLoginScreen({ initialStatus = 'default', signIn = ({ us
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 }, screen: { flex: 1, backgroundColor: brand.midnight },
-  content: { flexGrow: 1, width: '100%', maxWidth: 600, alignSelf: 'center' },
-  hero: { paddingHorizontal: 24, paddingTop: 32, paddingBottom: 32, gap: 16 },
-  brand: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 },
-  heroTitle: { color: brand.pearl, fontFamily: voyage.heading, fontSize: 32, lineHeight: 40, fontWeight: '600', letterSpacing: -.5 },
-  heroDescription: { color: darkTheme.textSecondary, fontSize: 13, lineHeight: 22, maxWidth: 300 },
-  middle: { flexGrow: 1, backgroundColor: lightTheme.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, gap: 24 },
-  intro: { gap: 8 }, tagline: { fontSize: 12, lineHeight: 18, letterSpacing: 1.3, color: brand.teal, fontWeight: '600' },
-  title: { color: brand.navy, fontSize: 26, lineHeight: 34, fontWeight: '700' },
-  description: { fontSize: 14, lineHeight: 22, color: lightTheme.textSecondary },
-  form: { gap: 16 }, forgot: { alignItems: 'flex-end', marginTop: -8, marginBottom: -4 },
-  footer: { alignItems: 'center', gap: 12, marginTop: 4 },
-  passenger: { fontSize: 12, lineHeight: 16, letterSpacing: 1.2, color: lightTheme.textSecondary, textAlign: 'center' },
-  notice: { padding: 16, borderRadius: 14, backgroundColor: colors.secondaryContainer },
-  noticeText: { fontSize: 14, lineHeight: 22, color: colors.onSecondaryContainer },
-  errorNotice: { backgroundColor: colors.errorContainer }, errorText: { color: colors.onErrorContainer },
+  flex: { flex: 1 },
+  screen: { flex: 1, backgroundColor: entry.background.dark },
+  content: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: contentLayout.form,
+    alignSelf: 'center',
+  },
+  hero: {
+    paddingHorizontal: entry.spacing.screenX,
+    paddingTop: entry.spacing.heroTop,
+    paddingBottom: entry.spacing.heroBottom,
+    alignItems: 'center',
+    gap: 14,
+  },
+  hairline: {
+    width: 36,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: entry.accent.hairline,
+    opacity: 0.85,
+  },
+  sheet: {
+    flexGrow: 1,
+    backgroundColor: entry.background.light,
+    borderTopLeftRadius: entry.radius.sheet,
+    borderTopRightRadius: entry.radius.sheet,
+    paddingHorizontal: entry.spacing.screenX,
+    paddingTop: 28,
+    paddingBottom: 32,
+    gap: 20,
+  },
+  intro: {
+    gap: 6,
+  },
+  title: {
+    ...entry.typography.title,
+    color: entry.text.onLight,
+  },
+  subtitle: {
+    ...entry.typography.subtitle,
+    color: entry.text.onLightSecondary,
+  },
+  notice: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: entry.radius.notice,
+    backgroundColor: entry.info.background,
+    borderWidth: 1,
+    borderColor: entry.info.border,
+  },
+  noticeText: {
+    ...entry.typography.body,
+    fontSize: 14,
+    lineHeight: 20,
+    color: entry.info.foreground,
+  },
+  errorNotice: {
+    backgroundColor: entry.error.background,
+    borderColor: entry.error.border,
+  },
+  errorNoticeText: {
+    color: entry.error.foreground,
+  },
+  form: {
+    gap: entry.spacing.formGap,
+  },
+  forgot: {
+    alignItems: 'flex-end',
+    marginTop: -6,
+    marginBottom: -4,
+  },
+  footer: {
+    alignItems: 'center',
+    marginTop: 4,
+  },
 });

@@ -9,11 +9,12 @@ import { AppState, Platform, ScrollView } from 'react-native';
 
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
-import { passengerColors } from '@/constants/passenger-theme';
+import { appEntryTokens as entry } from '@/constants/ocevie';
 import { passengerLightColors } from '@/constants/passenger-light-theme';
 import { queryClient } from '@/lib/query-client';
 import { syncAppQueryFocus } from '@/lib/app-query-focus';
 import { authActions } from '@/features/auth/session-store';
+import { usePassengerNavigationLifecycle } from '@/hooks/use-passenger-navigation';
 import { apiConfiguration } from '@/lib/api';
 
 void SplashScreen.preventAutoHideAsync().catch(console.warn);
@@ -29,8 +30,10 @@ export default function RootLayout() {
   }
   return <MotionPreferenceProvider><RootContent /></MotionPreferenceProvider>;
 }
+
 function RootContent() {
   const reduced = useMotionPreference();
+  usePassengerNavigationLifecycle();
   useEffect(() => {
     void authActions.restore();
     syncAppQueryFocus(AppState.currentState, Platform.OS);
@@ -40,18 +43,52 @@ function RootContent() {
     });
     return () => subscription.remove();
   }, []);
+
   const pathname = usePathname();
-  const splash = pathname === '/splash' || pathname === '/loading';
+  const darkEntry = pathname === '/' || pathname === '/splash' || pathname === '/loading' || pathname === '/login';
+  const fadeAnimation = reduced ? 'none' : 'fade';
+
   return (
     <QueryClientProvider client={queryClient}>
       <NotificationSync />
-      <StatusBar style={splash ? 'light' : 'dark'} />
+      <StatusBar style={darkEntry ? 'light' : 'dark'} />
       <Stack screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: splash ? passengerColors.primaryContainer : passengerLightColors.surface },
+        contentStyle: { backgroundColor: darkEntry ? entry.background.dark : passengerLightColors.surface },
         animation: reduced ? 'none' : 'slide_from_right',
       }}>
-        <Stack.Screen name="(passenger)" options={{ animation: reduced ? 'none' : 'fade' }} />
+        <Stack.Screen
+          name="index"
+          options={{ animation: 'none', contentStyle: { backgroundColor: entry.background.dark } }}
+        />
+        <Stack.Screen
+          name="splash"
+          options={{ animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
+        />
+        <Stack.Screen
+          name="login"
+          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
+        />
+        <Stack.Screen
+          name="loading"
+          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
+        />
+        <Stack.Screen
+          name="select-voyage"
+          options={{ animation: fadeAnimation, contentStyle: { backgroundColor: passengerLightColors.surface } }}
+        />
+        <Stack.Screen
+          name="forgot-password"
+          options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: passengerLightColors.surface } }}
+        />
+        <Stack.Screen
+          name="support"
+          options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: passengerLightColors.surface } }}
+        />
+        <Stack.Screen
+          name="(passenger)"
+          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: passengerLightColors.surface } }}
+        />
       </Stack>
     </QueryClientProvider>
   );

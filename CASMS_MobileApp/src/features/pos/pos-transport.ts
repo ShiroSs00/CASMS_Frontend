@@ -63,7 +63,7 @@ export function createScopedPosApi(client: Transport, sessionToken: string) {
       const value = decode(registration, await call(`/activities/${activityId}/registrations`, {
         method: 'POST', body: { bookingPassengerId: passengerId, quantity: z.number().int().positive().max(2147483647).parse(quantity) },
       }));
-      if (value.activityId !== activityId || value.excursionId || value.bookingPassengerId !== passengerId || value.quantity !== quantity || value.status !== 'PENDING') throw new ApiError('Đăng ký không khớp.', 502, 'POS_INVALID_RESPONSE');
+      if (value.activityId.toLowerCase() !== activityId.toLowerCase() || value.excursionId || value.bookingPassengerId.toLowerCase() !== passengerId.toLowerCase() || value.quantity !== quantity || value.status !== 'PENDING') throw new ApiError('Đăng ký không khớp.', 502, 'POS_INVALID_RESPONSE');
       return value;
     },
     updateRegistration: async (id: string, quantity: number, notes?: string | null) => decode(registration, await call(`/activity-registrations/${uuid.parse(id)}`, { method: 'PUT', body: { quantity: z.number().int().positive().max(2147483647).parse(quantity), notes: notes ?? null } })),
@@ -88,7 +88,7 @@ export function createScopedPosApi(client: Transport, sessionToken: string) {
     statement: async (account: string, passenger: string, signal?: AbortSignal) => {
       const result = decode(statement,
         await call(`/accounts/${uuid.parse(account)}/passengers/${uuid.parse(passenger)}/statement`, { signal }));
-      if (result.budget.accountId !== account) throw new ApiError('Sao kê không khớp tài khoản.', 502, 'POS_INVALID_RESPONSE');
+      if (result.budget.accountId.toLowerCase() !== account.toLowerCase()) throw new ApiError('Sao kê không khớp tài khoản.', 502, 'POS_INVALID_RESPONSE');
       return result;
     },
   };

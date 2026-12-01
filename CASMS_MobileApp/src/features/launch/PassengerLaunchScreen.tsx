@@ -1,65 +1,77 @@
 import * as SplashScreen from 'expo-splash-screen';
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { passengerColors } from '@/constants/passenger-theme';
-
-import { LaunchIndicator } from './LaunchIndicator';
-import { useAuth } from '@/features/auth/session-store';
-import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
-import { voyage } from '@/constants/voyage';
+import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import { motion } from '@/constants/motion';
+import { appEntryTokens as entry } from '@/constants/ocevie';
+import { useAuth } from '@/features/auth/session-store';
 
 export function PassengerLaunchScreen({ restoringOnly = false }: { restoringOnly?: boolean }) {
   const status = useAuth(state => state.status);
+
   useEffect(() => {
     if (status === 'restoring' || restoringOnly) return;
-    router.replace(status === 'authenticated' ? '/loading'
+    router.replace(status === 'authenticated'
+      ? '/loading'
       : { pathname: '/login', params: { state: status } });
   }, [status, restoringOnly]);
+
   return (
     <SafeAreaView
       style={styles.screen}
       onLayout={() => {
-        // Reveal P00 immediately after layout, with no simulated progress.
         void SplashScreen.hideAsync().catch(console.warn);
       }}>
-      <ScrollView contentContainerStyle={styles.content} bounces={false}>
-        <View style={styles.center}>
-          <VoyageEntrance><OceVieBrand variant="stacked" /></VoyageEntrance>
-          <View style={styles.loading}>
-            <View
-              style={styles.indicator}
-              accessible={false}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants">
-              <LaunchIndicator />
-            </View>
-            <Text
-              style={styles.description}
-              accessibilityRole="progressbar"
-              accessibilityLiveRegion="polite">
-              Đang chuẩn bị hành trình…
-            </Text>
+      <View style={styles.center}>
+        <VoyageEntrance variant="scale" duration={motion.splashLogo}>
+          <View style={styles.brand}>
+            <OceVieBrand variant="stacked" />
           </View>
+        </VoyageEntrance>
+        <View
+          style={styles.status}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel="Đang mở ứng dụng"
+          accessibilityLiveRegion="polite"
+          accessibilityState={{ busy: true }}>
+          <ActivityIndicator size="small" color={entry.loading.onDark} accessible={false} />
+          <Text style={styles.caption}>Đang mở ứng dụng…</Text>
         </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: passengerColors.primaryContainer },
-  content: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 24 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 28, paddingVertical: 32 },
-  kicker: { fontSize: 12, lineHeight: 18, letterSpacing: 2.8, color: voyage.gold },
-  headline: { fontFamily: voyage.heading, fontWeight: '600', fontSize: 36, lineHeight: 46, textAlign: 'center', color: voyage.cream, marginTop: 18 },
-  horizon: { height: 1, backgroundColor: passengerColors.outlineVariant, width: '75%', alignSelf: 'center', marginBottom: 20 },
-  brand: { alignItems: 'center', gap: 12 },
-  description: { fontSize: 13, lineHeight: 22, fontWeight: '400', color: passengerColors.onSurfaceVariant, textAlign: 'center' },
-  loading: { alignItems: 'center', gap: 16 },
-  indicator: { width: 80, height: 80, alignItems: 'center', justifyContent: 'center' },
-  passenger: { fontSize: 12, lineHeight: 18, fontWeight: '500', letterSpacing: 1.6, color: passengerColors.onSurfaceVariant, textAlign: 'center' },
+  screen: {
+    flex: 1,
+    backgroundColor: entry.background.dark,
+  },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: entry.spacing.screenX,
+    gap: 32,
+  },
+  brand: {
+    alignItems: 'center',
+  },
+  status: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    minHeight: 24,
+  },
+  caption: {
+    ...entry.typography.caption,
+    color: entry.text.onDarkSecondary,
+    textAlign: 'center',
+  },
 });

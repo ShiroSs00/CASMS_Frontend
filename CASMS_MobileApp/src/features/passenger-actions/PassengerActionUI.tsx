@@ -5,8 +5,10 @@ import { type PassengerTab, PassengerScaffold } from '@/components/passenger/Pas
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { EmptyState, PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, lightTheme, statusColors } from '@/constants/ocevie';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { statusText } from './passenger-model';
-import { usePassengerContext, type useBookingSelection } from './passenger-hooks';
+import { usePassengerContext } from './passenger-hooks';
+import type { SingleVoyageStatus } from './voyage-selection';
 import { ApiError } from '@/lib/api';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
@@ -67,29 +69,104 @@ export function LivePage({ title, permission, children, detail = true, selected 
       : <View style={{ flex: 1 }}>{content}</View>}
   </PassengerScaffold>;
 }
-export function BookingSelection({ selection, draft = false }: { selection: ReturnType<typeof useBookingSelection>; draft?: boolean }) {
-  const context = usePassengerContext();
-  if (!context.can('BOOKING_READ')) return <Text style={ui.body}>Tài khoản cần quyền xem đặt chỗ để chọn hồ sơ hành khách.</Text>;
-  const error = selection.source.error ?? (draft ? selection.booking.error : null);
-  return <View style={ui.card}>
-    <ErrorNotice error={error} retry={() => { void selection.source.refetch(); if (selection.ownBooking) void selection.booking.refetch(); }} />
-    {selection.source.isPending || (draft && selection.bookingId && selection.booking.isPending) ? <Loading /> : null}
-    {!selection.source.isPending && !selection.source.error && !selection.options.length ? <Text style={ui.body}>{draft ? 'Chưa có chuyến đi đủ điều kiện chọn gói.' : 'Cần có đặt chỗ đã xác nhận.'}</Text> : null}
-    {!!selection.options.length && <Choice label="Đặt chỗ" value={selection.bookingId} items={selection.options.map(b => ({ id: b.bookingId, label: `${b.bookingReference} · ${b.cruiseName}` }))} onChange={selection.choose} />}
-    {!!selection.options.length && !selection.bookingId && <Text style={ui.body}>{selection.invalidSelection
-      ? 'Đặt chỗ đã chọn không còn khả dụng. Vui lòng chọn lại.'
-      : 'Chọn đặt chỗ bạn muốn sử dụng.'}</Text>}
-    {!!selection.bookingId && (!draft || !!selection.booking.data) && (selection.people.length > 0
-      ? <Choice label="Hành khách" value={selection.bookingPassengerId} items={selection.people.map(p => ({ id: p.bookingPassengerId, label: `${p.fullName}${p.cabinNumber ? ` · Phòng ${p.cabinNumber}` : ''}` }))} onChange={selection.choosePerson} />
-      : <Text style={ui.body}>Không có hồ sơ hành khách khả dụng cho thao tác này.</Text>)}
-
-  </View>;
+export function SingleVoyageStatusView({
+  status,
+  error,
+  paused = false,
+  routeMismatch = false,
+  onRetry,
+}: {
+  status: SingleVoyageStatus;
+  error?: unknown;
+  paused?: boolean;
+  routeMismatch?: boolean;
+  onRetry?: () => void;
+}) {
+  const nav = usePassengerNavigation();
+  if (routeMismatch) {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Liên kết không thuộc chuyến đi hiện tại."
+          description="Bạn có thể quay về trang chủ hoặc đổi sang chuyến đi phù hợp."
+        />
+        <PassengerButton label="Chọn chuyến đi" onPress={() => { nav.openDetail('/select-voyage'); }} />
+        <PassengerButton label="Về trang chủ" variant="secondary" onPress={() => { nav.dismissToTab('/home'); }} />
+      </View>
+    );
+  }
+  if (paused) {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Chưa thể kết nối. Vui lòng thử lại."
+          description="Kiểm tra kết nối mạng để tải thông tin chuyến đi của bạn."
+        />
+        {onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
+      </View>
+    );
+  }
+  if (status === 'resolving' || status === 'switching') {
+    return <Loading text="Đang tải thông tin chuyến đi…" />;
+  }
+  if (status === 'selection-required') {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Chọn chuyến đi của bạn"
+          description="Chọn hành trình bạn muốn sử dụng để tiếp tục."
+        />
+        <PassengerButton label="Chọn chuyến đi" onPress={() => { nav.openDetail('/select-voyage'); }} />
+      </View>
+    );
+  }
+  if (status === 'no-voyage') {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Chuyến đi của bạn chưa khả dụng."
+          description="Thông tin chuyến đi sẽ hiển thị sau khi hồ sơ hành khách được xác nhận."
+          action="Liên hệ hỗ trợ"
+          onPress={() => { nav.openDetail('/support'); }}
+        />
+      </View>
+    );
+  }
+  if (status === 'access-denied') {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Bạn chưa thể sử dụng các tiện ích của chuyến đi này."
+          description="Vui lòng liên hệ đội ngũ hỗ trợ để kiểm tra quyền truy cập tài khoản."
+          action="Liên hệ hỗ trợ"
+          onPress={() => { nav.openDetail('/support'); }}
+        />
+      </View>
+    );
+  }
+  if (status === 'unavailable') {
+    return (
+      <View style={ui.card}>
+        {error ? (
+          <ErrorNotice error={error} retry={onRetry} />
+        ) : (
+          <EmptyState
+            title="Chuyến đi của bạn chưa khả dụng."
+            description="Không thể xác minh thông tin chuyến đi hiện tại. Vui lòng thử lại hoặc liên hệ hỗ trợ."
+          />
+        )}
+        {!error && onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
+        <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
+      </View>
+    );
+  }
+  return null;
 }
 export function Input({ label, value, onChange, multiline = false, numeric = false, maxLength, disabled = false, email = false, phone = false, helper, error }: {
   label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; maxLength?: number; disabled?: boolean; email?: boolean; phone?: boolean; helper?: string; error?: string;
 }) {
   const [focused, setFocused] = useState(false);
-  return <View style={{ gap: 6 }}><Text style={ui.caption}>{label}</Text><TextInput accessibilityLabel={label} accessibilityHint={error || helper} accessibilityState={{ disabled }} value={value} onChangeText={onChange} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline={multiline} keyboardType={phone ? 'phone-pad' : numeric ? 'number-pad' : email ? 'email-address' : 'default'} autoCapitalize={email || phone ? 'none' : 'sentences'} autoCorrect={!email && !phone} maxLength={maxLength} editable={!disabled} style={[styles.input, focused && { borderColor: brand.teal, borderWidth: 2 }, error && { borderColor: statusColors.error.foreground }, multiline && { minHeight: 86, textAlignVertical: 'top' }, disabled && { opacity: .6 }]} />{!!(error || helper) && <Text accessibilityLiveRegion="polite" style={[ui.caption, error && { color: statusColors.error.foreground }]}>{error || helper}</Text>}</View>;
+  return <View style={{ gap: 6 }}><Text style={ui.caption}>{label}</Text><TextInput accessibilityLabel={label} accessibilityHint={error || helper} accessibilityState={{ disabled }} value={value} onChangeText={onChange} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline={multiline} keyboardType={phone ? 'phone-pad' : numeric ? 'number-pad' : email ? 'email-address' : 'default'} autoCapitalize={email || phone ? 'none' : 'sentences'} autoCorrect={!email && !phone} maxLength={maxLength} editable={!disabled} style={[styles.input, focused && { borderColor: brand.teal }, error && { borderColor: statusColors.error.foreground }, multiline && { minHeight: 86, textAlignVertical: 'top' }, disabled && { opacity: .6 }]} />{!!(error || helper) && <Text accessibilityLiveRegion="polite" style={[ui.caption, error && { color: statusColors.error.foreground }]}>{error || helper}</Text>}</View>;
 }
 export function Choice({ label, value, items, onChange, disabled = false }: { label: string; value: string; items: { id: string; label: string }[]; onChange: (id: string) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -125,7 +202,7 @@ export const styles = StyleSheet.create({
   badgeText: { fontSize: 12, lineHeight: 18, fontWeight: '600' },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
-  input: { borderWidth: 1, borderColor: lightTheme.controlBorder, borderRadius: 12, padding: 14, minHeight: 50, color: brand.navy, backgroundColor: lightTheme.surface, fontSize: 16 },
+  input: { borderWidth: 1.5, borderColor: lightTheme.controlBorder, borderRadius: 12, padding: 14, minHeight: 50, color: brand.navy, backgroundColor: lightTheme.surface, fontSize: 16 },
   option: { minHeight: 56, padding: 16, borderRadius: 14, borderWidth: 1, borderColor: lightTheme.divider, flexDirection: 'row', alignItems: 'center', gap: 12 },
   error: { padding: 14, gap: 8, borderRadius: 12, backgroundColor: statusColors.error.background }, errorText: { fontSize: 14, lineHeight: 22, color: statusColors.error.foreground },
 });

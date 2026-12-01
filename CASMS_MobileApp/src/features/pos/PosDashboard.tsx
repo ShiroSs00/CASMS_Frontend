@@ -16,7 +16,7 @@ export function PosDashboard() {
     queryKey: [...pos.key, 'cruise-label'], queryFn: ({ signal }) => readCruiseLabel(scope.cruiseId, signal),
     enabled: pos.employeePermissions.includes('CRUISE_READ'), retry: false,
   });
-  const cruiseLabel = !cruise.error && cruise.data?.cruiseId === scope.cruiseId && cruise.data.shipId === shipId
+  const cruiseLabel = !cruise.error && cruise.data?.cruiseId.toLowerCase() === scope.cruiseId.toLowerCase() && cruise.data.shipId?.toLowerCase() === shipId.toLowerCase()
     ? cruise.data : undefined;
   const ship = useQuery({
     queryKey: [...pos.key, 'ship-label'], queryFn: ({ signal }) => readShipLabel(shipId, signal),
@@ -26,7 +26,7 @@ export function PosDashboard() {
     queryKey: [...pos.key, 'area-label'], queryFn: ({ signal }) => readAreaLabel(shipId, areaId, signal),
     enabled: pos.employeePermissions.includes('SHIP_CONFIGURATION_READ'), retry: false,
   });
-  const shipLabel = !ship.error && ship.data?.shipId === shipId ? ship.data.shipName : undefined;
+  const shipLabel = !ship.error && ship.data?.shipId.toLowerCase() === shipId.toLowerCase() ? ship.data.shipName : undefined;
   const activities = usePosActivities();
   const confirm = usePosConfirmation(() => {}, true, false);
   const can = (permission: string) => scope.services.some(service => service.permissions.includes(permission));
@@ -43,7 +43,13 @@ export function PosDashboard() {
     });
   }
 
-  return <PosPage title="Ca làm việc" standalone wide refresh={pos.refreshSession} refreshing={!pos.verified && !pos.sessionError}>
+  const reload = () => {
+    pos.refreshSession();
+    if (can('SERVICE_REQUEST_READ')) void requests.refetch();
+    if (canActivities) void activities.refetch();
+  };
+
+  return <PosPage title="Ca làm việc" standalone wide refresh={reload} refreshing={(!pos.verified && !pos.sessionError) || requests.isRefetching || activities.isRefetching}>
     <PosColumns><View style={posPane}>
     <View style={styles.context}>
       <Text accessibilityRole="header" style={styles.title}>{scope.terminal.name}</Text>
@@ -60,7 +66,7 @@ export function PosDashboard() {
       <QueryState query={requests} />
       {!!requests.data && !requests.error && <Text style={ui.body}>Yêu cầu chờ tiếp nhận: {requests.data.filter(row => row.status === 'REQUESTED').length} · Đang xử lý: {requests.data.filter(row => ['ACCEPTED','IN_PROGRESS'].includes(row.status)).length}</Text>}
     </>}
-    {(can('SERVICE_READ') || can('SERVICE_REQUEST_READ') || hasActivities || hasUsage) && <View style={ui.actionList}>
+    {(can('SERVICE_READ') || can('SERVICE_REQUEST_READ') || canActivities || hasUsage) && <View style={ui.actionList}>
     {can('SERVICE_READ') && <ActionRow title="Danh mục dịch vụ" icon="room_service" onPress={() => router.navigate('/staff-pos/services')} />}
     {can('SERVICE_REQUEST_READ') && <ActionRow title="Yêu cầu dịch vụ" icon="assignment_ind" onPress={() => router.navigate('/staff-pos/requests')} />}
     {canActivities && <ActionRow title="Hoạt động trên tàu" icon="explore" onPress={() => router.navigate('/staff-pos/activities')} />}

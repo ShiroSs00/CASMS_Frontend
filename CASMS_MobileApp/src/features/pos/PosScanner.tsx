@@ -22,7 +22,7 @@ export function PosScanner() {
 
       <PassengerButton label="Cấp thẻ bằng QR" variant={mode === 'issue' ? 'secondary' : 'text'} onPress={() => setMode('issue')} />
       <PassengerButton label="Tra cứu thẻ NFC" variant={mode === 'lookup' ? 'secondary' : 'text'} onPress={() => setMode('lookup')} />
-      {mode === 'issue' ? <ScannerCamera key={JSON.stringify([pos.key, pos.verified])} enabled={pos.verified} preview={code => { pos.assertReady(); return pos.client.previewCard(code); }} />
+      {mode === 'issue' ? <ScannerCamera key={JSON.stringify(pos.key)} enabled={pos.verified} preview={code => { pos.assertReady(); return pos.client.previewCard(code); }} />
         : pos.verified ? <PosCardAction key={JSON.stringify(pos.key)} /> : <Notice>Cần xác minh phiên POS trước khi đọc thẻ.</Notice>}
 
     </> : <Notice tone="neutral">Phiên này chưa có nghiệp vụ cần dùng mã hành khách.</Notice>}

@@ -1,30 +1,210 @@
-import { Text, View } from 'react-native';
-import { spacing } from '@/constants/ocevie';
+import { StyleSheet, Text, View } from 'react-native';
+
 import { ui } from '@/components/passenger/PassengerUI';
-import { dateTime } from './passenger-model';
+import { brand, lightTheme, spacing, statusColors } from '@/constants/ocevie';
+import { formatDeviceDateTime } from '@/features/itinerary/api-format';
+import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
+
 import type { Entitlement } from './onboard-contracts';
 
-const inclusions: Record<string, string> = { INCLUDED: 'Đã bao gồm', UNLIMITED_INCLUDED: 'Đã bao gồm, không giới hạn theo gói', LIMITED_INCLUDED: 'Đã bao gồm theo định mức', OPTIONAL: 'Cần xác nhận mua thêm', NOT_INCLUDED: 'Không bao gồm trong gói' };
-const entitlementStates: Record<string, string> = { ACTIVE: 'Đang hiệu lực', INACTIVE: 'Không còn hiệu lực' };
-const operationStates: Record<string, string> = { PENDING: 'Đang chờ xác nhận', CONFIRMED: 'Đã xác nhận, chờ tham gia', REQUESTED: 'Đang chờ tiếp nhận', ACCEPTED: 'Đã tiếp nhận', IN_PROGRESS: 'Đang thực hiện', COMPLETED: 'Đã hoàn tất', CANCELLED: 'Đã hủy', REJECTED: 'Đã từ chối' };
-export function EntitlementSummary({ rows }: { rows: Entitlement[] }) {
-  return <>{rows.map(row => <View key={row.grantId} style={{ gap: spacing.sm }}>
-    <Text style={ui.sectionTitle}>{row.benefitName}</Text>
-    {!!row.sourcePackageName && <Text style={ui.body}>{row.sourcePackageName}</Text>}
-    <Text style={ui.body}>{inclusions[row.inclusion] ?? 'Quyền lợi cần được kiểm tra tại quầy'}</Text>
-    <Text style={ui.body}>Trạng thái: {entitlementStates[row.status] ?? 'Cần kiểm tra tại quầy'}</Text>
-    <Text style={ui.body}>Được cấp: {row.grantedQuantity ?? 'Chưa có số liệu'} · Đã dùng: {row.usedQuantity ?? 'Chưa có số liệu'} · Còn lại: {row.remainingQuantity ?? 'Chưa có số liệu'}</Text>
-    {!!(row.serviceUnitCode || row.usageUnit) && <Text style={ui.caption}>Đơn vị: {row.serviceUnitCode ?? row.usageUnit}</Text>}
-    {(row.usageStartsAt || row.usageEndsAt) && <Text style={ui.caption}>Thời hạn: {dateTime(row.usageStartsAt)} – {dateTime(row.usageEndsAt)}</Text>}
-    {row.occurrences.map(resource => <Text key={resource.resourceType + resource.resourceId} style={ui.body}>
-      {resource.resourceType === 'SERVICE' ? 'Dịch vụ' : resource.resourceType === 'ACTIVITY' ? 'Hoạt động' : 'Tour'}: {resource.name}
-    </Text>)}
-    {!!row.registrations.length && <Text style={ui.caption}>Các lượt đăng ký và yêu cầu liên quan (số lượng theo từng thao tác):</Text>}
-    {row.registrations.map(operation => <Text key={operation.operation_type + operation.operation_id} style={ui.body}>
-      {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
-      {' · '}{operationStates[operation.status] ?? 'Cần kiểm tra trạng thái tại quầy'}{' · Số lượng '}{operation.quantity}
-    </Text>)}
-    <Text style={ui.caption}>{row.canRegister ? 'Hệ thống xác nhận quyền lợi đang đủ điều kiện đăng ký.' : 'Quyền lợi hiện chưa đủ điều kiện đăng ký.'}</Text>
-    {row.blockers.map((blocker, index) => <Text key={blocker.code + index} style={ui.body}>{blocker.message}</Text>)}
-  </View>)}</>;
+export const entitlementInclusions: Record<string, string> = {
+  INCLUDED: 'Đã bao gồm trong gói',
+  UNLIMITED_INCLUDED: 'Không giới hạn theo gói',
+  LIMITED_INCLUDED: 'Bao gồm theo định mức',
+  OPTIONAL: 'Cần xác nhận mua thêm',
+  NOT_INCLUDED: 'Không bao gồm trong gói',
+};
+
+export const entitlementStates: Record<string, string> = {
+  ACTIVE: 'Đang hiệu lực',
+  INACTIVE: 'Không còn hiệu lực',
+};
+
+const operationStates: Record<string, string> = {
+  PENDING: 'Đang chờ xác nhận',
+  CONFIRMED: 'Đã xác nhận, chờ tham gia',
+  REQUESTED: 'Đang chờ tiếp nhận',
+  ACCEPTED: 'Đã tiếp nhận',
+  IN_PROGRESS: 'Đang thực hiện',
+  COMPLETED: 'Đã hoàn tất',
+  CANCELLED: 'Đã hủy',
+  REJECTED: 'Đã từ chối',
+};
+
+export function entitlementTone(status: string) {
+  return status === 'ACTIVE' ? statusColors.success : statusColors.neutral;
 }
+
+export function EntitlementSummary({
+  rows,
+  variant = 'detail',
+}: {
+  rows: Entitlement[];
+  variant?: 'compact' | 'detail';
+}) {
+  const deviceTz = useDeviceTimeZone();
+
+  return (
+    <>
+      {rows.map(row => {
+        const isUnlimited = row.inclusion === 'UNLIMITED_INCLUDED';
+        const tone = entitlementTone(row.status);
+        const unit = row.serviceUnitCode ?? row.usageUnit ?? '';
+        const hasQuotaNumbers =
+          !isUnlimited &&
+          row.grantedQuantity != null &&
+          row.grantedQuantity > 0 &&
+          row.usedQuantity != null &&
+          row.usedQuantity >= 0;
+        const usedRatio = hasQuotaNumbers
+          ? Math.min(100, Math.round((row.usedQuantity! / row.grantedQuantity!) * 100))
+          : null;
+
+        return (
+          <View key={row.grantId} style={styles.container}>
+            <View style={styles.header}>
+              <View style={[styles.badge, { backgroundColor: tone.background }]}>
+                <Text style={[styles.badgeText, { color: tone.foreground }]}>
+                  {entitlementStates[row.status] ?? 'Cần kiểm tra tại quầy'}
+                </Text>
+              </View>
+              <Text style={styles.title}>{row.benefitName}</Text>
+              {!!row.sourcePackageName && <Text style={ui.caption}>{row.sourcePackageName}</Text>}
+            </View>
+
+            <View style={styles.quotaBox}>
+              <Text style={styles.inclusionText}>
+                {entitlementInclusions[row.inclusion] ?? 'Quyền lợi cần được kiểm tra tại quầy'}
+              </Text>
+              {isUnlimited ? (
+                <Text style={ui.caption}>Không giới hạn số lượt theo điều kiện gói đã áp dụng.</Text>
+              ) : (
+                <>
+                  <View style={styles.metricsRow}>
+                    {row.grantedQuantity != null && (
+                      <View style={styles.metric}>
+                        <Text style={ui.caption}>Được cấp</Text>
+                        <Text style={styles.metricValue}>
+                          {row.grantedQuantity}
+                          {unit ? ` ${unit}` : ''}
+                        </Text>
+                      </View>
+                    )}
+                    {row.usedQuantity != null && (
+                      <View style={styles.metric}>
+                        <Text style={ui.caption}>Đã dùng</Text>
+                        <Text style={styles.metricValue}>
+                          {row.usedQuantity}
+                          {unit ? ` ${unit}` : ''}
+                        </Text>
+                      </View>
+                    )}
+                    {row.remainingQuantity != null && (
+                      <View style={styles.metric}>
+                        <Text style={ui.caption}>Còn lại</Text>
+                        <Text style={[styles.metricValue, { color: brand.teal }]}>
+                          {row.remainingQuantity}
+                          {unit ? ` ${unit}` : ''}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  {row.grantedQuantity == null && row.usedQuantity == null && row.remainingQuantity == null && (
+                    <Text style={ui.caption}>Chưa có số liệu định mức cụ thể từ hệ thống.</Text>
+                  )}
+                  {usedRatio !== null && (
+                    <View
+                      accessibilityRole="progressbar"
+                      accessibilityLabel="Tỷ lệ quyền lợi đã sử dụng"
+                      accessibilityValue={{ min: 0, max: 100, now: usedRatio }}
+                      style={styles.track}>
+                      <View style={[styles.fill, { width: `${usedRatio}%` }]} />
+                    </View>
+                  )}
+                </>
+              )}
+            </View>
+
+            {variant === 'detail' && (row.usageStartsAt || row.usageEndsAt) && (
+              <Text style={ui.caption}>
+                Thời hạn áp dụng: {row.usageStartsAt ? formatDeviceDateTime(row.usageStartsAt, deviceTz) : 'Từ khi bắt đầu'} –{' '}
+                {row.usageEndsAt ? formatDeviceDateTime(row.usageEndsAt, deviceTz) : 'Đến hết chuyến'}
+              </Text>
+            )}
+
+            {variant === 'detail' && row.occurrences.length > 0 && (
+              <View style={styles.subSection}>
+                <Text style={styles.subHeading}>Áp dụng cho</Text>
+                {row.occurrences.map(resource => (
+                  <Text key={resource.resourceType + resource.resourceId} style={ui.body}>
+                    • {resource.resourceType === 'SERVICE' ? 'Dịch vụ' : resource.resourceType === 'ACTIVITY' ? 'Hoạt động' : 'Tour'}: {resource.name}
+                  </Text>
+                ))}
+              </View>
+            )}
+
+            {variant === 'detail' && row.registrations.length > 0 && (
+              <View style={styles.subSection}>
+                <Text style={styles.subHeading}>Lượt đăng ký & yêu cầu liên quan</Text>
+                {row.registrations.map(operation => (
+                  <Text key={operation.operation_type + operation.operation_id} style={ui.body}>
+                    • {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
+                    {' · '}{operationStates[operation.status] ?? 'Cần kiểm tra tại quầy'}
+                    {' · '}Số lượng {operation.quantity}
+                  </Text>
+                ))}
+              </View>
+            )}
+
+            <Text style={ui.caption}>
+              {row.canRegister
+                ? 'Đủ điều kiện sử dụng theo xác nhận của hệ thống.'
+                : 'Cần kiểm tra thêm điều kiện sử dụng.'}
+            </Text>
+
+            {row.blockers.length > 0 && (
+              <View style={styles.blockerBox}>
+                {row.blockers.map((blocker, index) => (
+                  <Text key={blocker.code + index} style={styles.blockerText}>
+                    {blocker.message}
+                  </Text>
+                ))}
+              </View>
+            )}
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { gap: spacing.sm },
+  header: { gap: 4, alignItems: 'flex-start' },
+  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  badgeText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
+  title: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: brand.navy },
+  quotaBox: {
+    backgroundColor: lightTheme.surfaceHover,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  inclusionText: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: brand.navy },
+  metricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  metric: { minWidth: 78, gap: 2 },
+  metricValue: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: brand.navy, fontVariant: ['tabular-nums'] },
+  track: { height: 7, borderRadius: 4, backgroundColor: lightTheme.divider, overflow: 'hidden' },
+  fill: { height: '100%', backgroundColor: brand.teal, borderRadius: 4 },
+  subSection: { gap: 4 },
+  subHeading: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: brand.navy },
+  blockerBox: {
+    backgroundColor: statusColors.warning.background,
+    borderRadius: 12,
+    padding: spacing.md,
+    gap: 4,
+  },
+  blockerText: { fontSize: 13, lineHeight: 19, color: statusColors.warning.foreground },
+});

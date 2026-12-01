@@ -30,7 +30,7 @@ export const requestSchema = z.object({
 }).passthrough();
 export const activitySchema = z.object({
   id: uuid, code: z.string(), name: z.string().min(1), description: text, startTime: stamp, endTime: stamp,
-  location: text, capacity: integer, price: amount, currencyCode: currency, cruiseId: uuid,
+  location: text, capacity: integer.nullable().default(null), price: amount, currencyCode: currency, cruiseId: uuid,
   status: z.enum(['PLANNED','OPEN','FULL','IN_PROGRESS','COMPLETED','CANCELLED']),
   meetingPoint: text, deckNumber: z.number().int().nullish(), deckName: text, cabinNumber: text,
 });
@@ -81,13 +81,28 @@ export function matchesRequestIntent(row: { serviceId: string; bookingId: string
     && row.quantity === expected.quantity && (row.scheduleId ?? '') === (expected.scheduleId ?? '') && (row.note ?? '') === expected.note.trim();
 }
 
-type ActionScope = { backend: string; owner?: string; epoch?: number; bookingId: string; bookingPassengerId: string };
-export function onboardScopeIsCurrent(expected: ActionScope, current: { backend: string; owner?: string; epoch?: number; expiresAt?: number; authenticated: boolean },
-  selected: { apiUrl: string; owner: string; signedInAt: number; bookingId: string; bookingPassengerId: string } | null, now: number) {
-  return !!expected.owner && !!expected.bookingId && !!expected.bookingPassengerId && current.authenticated
-    && current.backend === expected.backend && current.owner === expected.owner && current.epoch === expected.epoch && (current.expiresAt ?? 0) > now
-    && (!selected || selected.apiUrl === expected.backend && selected.owner === expected.owner && selected.signedInAt === expected.epoch
-      && selected.bookingId === expected.bookingId && selected.bookingPassengerId === expected.bookingPassengerId);
+type ActionScope = { backend: string; owner?: string; epoch?: number; bookingId: string; bookingPassengerId: string; activationSeq?: number };
+export function onboardScopeIsCurrent(
+  expected: ActionScope,
+  current: { backend: string; owner?: string; epoch?: number; expiresAt?: number; authenticated: boolean },
+  selected: { apiUrl: string; owner: string; signedInAt: number; bookingId: string; bookingPassengerId: string; activationSeq?: number } | null,
+  now: number,
+) {
+  return !!expected.owner
+    && !!expected.bookingId
+    && !!expected.bookingPassengerId
+    && current.authenticated
+    && current.backend === expected.backend
+    && current.owner === expected.owner
+    && current.epoch === expected.epoch
+    && (current.expiresAt ?? 0) > now
+    && !!selected
+    && selected.apiUrl === expected.backend
+    && selected.owner === expected.owner
+    && selected.signedInAt === expected.epoch
+    && selected.bookingId === expected.bookingId
+    && selected.bookingPassengerId === expected.bookingPassengerId
+    && (expected.activationSeq === undefined || selected.activationSeq === expected.activationSeq);
 }
 
 /** Advisory draft identity only; Backend SHA-256/idempotency remains authoritative. No raw note is persisted. */

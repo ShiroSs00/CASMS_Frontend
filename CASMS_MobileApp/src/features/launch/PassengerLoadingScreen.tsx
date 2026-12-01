@@ -1,92 +1,272 @@
-import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { type ReactNode, useEffect } from 'react';
-import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle,  useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import { type ReactNode, useRef } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { passengerColors as colors } from '@/constants/passenger-theme';
-import { voyage } from '@/constants/voyage';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
-import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
-
-import { LaunchIndicator } from './LaunchIndicator';
+import { PassengerButton } from '@/components/passenger/PassengerButton';
+import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { landingLink, loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
-import { usePassengerContext, usePassengerQuery, passengerApi } from '@/features/passenger-actions/passenger-hooks';
-import { ErrorNotice } from '@/features/passenger-actions/PassengerActionUI';
-import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { EmptyState } from '@/components/passenger/PassengerUI';
+import { passengerApi, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
+import { resolveSingleVoyage, useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
+import { ApiError, getApiUrl } from '@/lib/api';
 
-/** Restore the session before opening the passenger workspace. */
+function loadingErrorCopy(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return {
+        title: 'Phiên đăng nhập đã hết hạn',
+        description: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        canRetry: false,
+        signOutLabel: 'Đăng nhập lại',
+      };
+    }
+    if (error.status === 403) {
+      return {
+        title: 'Chưa được cấp quyền truy cập',
+        description: 'Tài khoản này chưa có quyền mở thông tin chuyến đi. Vui lòng liên hệ đơn vị cấp tài khoản.',
+        canRetry: false,
+        signOutLabel: 'Đăng xuất',
+      };
+    }
+    if (error.status === 0) {
+      return {
+        title: 'Chưa thể kết nối',
+        description: 'Chưa thể kết nối. Vui lòng kiểm tra mạng và thử lại.',
+        canRetry: true,
+        signOutLabel: 'Đăng xuất',
+      };
+    }
+  }
+  return {
+    title: 'Không thể tải thông tin chuyến đi',
+    description: 'Đã có sự cố khi tải dữ liệu chuyến đi. Vui lòng thử lại sau ít phút.',
+    canRetry: true,
+    signOutLabel: 'Đăng xuất',
+  };
+}
+
+/** Restore the session and load voyage context before opening the passenger workspace. */
 export function PassengerLoadingScreen() {
-  const auth = useAuth();
+  const nav = usePassengerNavigation();
+  const status = useAuth(state => state.status);
+  const session = useAuth(state => state.session);
+  const savedSelection = useVoyageSelection(state => state.selection);
   const { returnTo, bookingId } = useLocalSearchParams<{ returnTo?: string; bookingId?: string }>();
   const context = usePassengerContext();
   const voyages = usePassengerQuery(['voyages'], passengerApi.voyages, 'BOOKING_READ');
-  if (auth.status === 'restoring') return <PassengerJourneyLoading />;
-  if (auth.status !== 'authenticated') return <Redirect href={loginLink(auth.status, returnTo ?? '', bookingId)} />;
-  const landing = landingLink(auth.session?.user, returnTo, bookingId);
-  if (workspaceDestination(auth.session?.user) === '/staff-pos' && landing) return <Redirect href={landing} />;
-  if (!landing) return <PassengerJourneyLoading>
-    <EmptyState title="Tài khoản chưa có quyền truy cập Mobile" description="Liên hệ bộ phận hỗ trợ để kiểm tra vai trò tài khoản." />
-    <PassengerButton label="Đăng xuất" onPress={() => { void authActions.logout(); }} />
-  </PassengerJourneyLoading>;
+  const logoutLockRef = useRef(false);
+
+  const { refreshing: retrying, onRefresh: retryAll } = usePassengerRefresh(async () => {
+    const tasks: Promise<unknown>[] = [];
+    if (context.error || context.me.fetchStatus === 'paused') tasks.push(context.me.refetch());
+    if (voyages.error || voyages.fetchStatus === 'paused' || context.can('BOOKING_READ')) tasks.push(voyages.refetch());
+    await Promise.allSettled(tasks);
+  });
+
+  function handleLogout() {
+    if (logoutLockRef.current) return;
+    logoutLockRef.current = true;
+    void authActions.logout().finally(() => {
+      logoutLockRef.current = false;
+    });
+  }
+
+  if (status === 'restoring') {
+    return <PassengerEntryLoading caption="Đang mở ứng dụng…" />;
+  }
+  if (status !== 'authenticated') {
+    return <Redirect href={loginLink(status, returnTo ?? '', bookingId)} />;
+  }
+
+  const landing = landingLink(session?.user, returnTo, bookingId);
+  if (workspaceDestination(session?.user) === '/staff-pos' && landing) {
+    return <Redirect href={landing} />;
+  }
+
+  if (!landing) {
+    return (
+      <PassengerEntryLoading>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle} accessibilityRole="header">Tài khoản chưa được cấp quyền</Text>
+          <Text style={styles.cardBody}>
+            Tài khoản này chưa thể truy cập ứng dụng hành khách. Vui lòng liên hệ đơn vị cấp tài khoản để kiểm tra.
+          </Text>
+          <View style={styles.actions}>
+            <PassengerButton label="Đăng xuất" onPress={handleLogout} />
+          </View>
+        </View>
+      </PassengerEntryLoading>
+    );
+  }
+
   const error = context.error ?? voyages.error;
-  if (error) return <PassengerJourneyLoading>
-    <ErrorNotice error={error} retry={() => {
-      if (context.error) void context.me.refetch(); else void voyages.refetch();
-    }} />
-    <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
-  </PassengerJourneyLoading>;
-  if (context.me.fetchStatus === 'paused' || voyages.fetchStatus === 'paused') return <PassengerJourneyLoading>
-    <EmptyState title="Đang chờ kết nối" description="Kiểm tra kết nối mạng để tiếp tục." />
-    <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
-  </PassengerJourneyLoading>;
-  if (context.ready && (!context.can('BOOKING_READ') || voyages.isSuccess)) return <Redirect href={landing} />;
-  return <PassengerJourneyLoading />;
-}
-function PassengerJourneyLoading({ children }: { children?: ReactNode }) {
-  const showProgress = !children;
-  const progress = useSharedValue(-60);
-  const reduceMotion = useMotionPreference();
-  useEffect(() => {
-    function update(state: string | null | undefined) {
-      cancelAnimation(progress);
-      progress.set(-60);
-      if (showProgress && !reduceMotion && state === 'active') progress.set(withRepeat(withTiming(150, { duration: 1400, easing: Easing.bezier(.2, 0, 0, 1) }), -1));
+  if (error) {
+    const copy = loadingErrorCopy(error);
+    return (
+      <PassengerEntryLoading>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle} accessibilityRole="header">{copy.title}</Text>
+          <Text style={styles.cardBody} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {copy.description}
+          </Text>
+          <View style={styles.actions}>
+            {copy.canRetry && (
+              <PassengerButton
+                label="Thử lại"
+                loading={retrying}
+                onPress={retryAll}
+              />
+            )}
+            <PassengerButton
+              label={copy.signOutLabel}
+              variant={copy.canRetry ? 'text' : 'filled'}
+              onPress={handleLogout}
+            />
+          </View>
+        </View>
+      </PassengerEntryLoading>
+    );
+  }
+
+  if (context.me.fetchStatus === 'paused' || voyages.fetchStatus === 'paused') {
+    return (
+      <PassengerEntryLoading>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle} accessibilityRole="header">Chưa thể kết nối</Text>
+          <Text style={styles.cardBody} accessibilityLiveRegion="polite">
+            Chưa thể kết nối. Vui lòng kiểm tra mạng và thử lại.
+          </Text>
+          <View style={styles.actions}>
+            <PassengerButton
+              label="Thử lại"
+              loading={retrying}
+              onPress={retryAll}
+            />
+            <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
+          </View>
+        </View>
+      </PassengerEntryLoading>
+    );
+  }
+
+  if (context.ready && (!context.can('BOOKING_READ') || voyages.isSuccess)) {
+    if (context.can('BOOKING_READ') && session) {
+      const resolution = resolveSingleVoyage(
+        { owner: session.user.id, apiUrl: getApiUrl(), signedInAt: session.signedInAt },
+        savedSelection,
+        voyages.data ?? [],
+      );
+      if (resolution.status === 'selection-required') {
+        return <Redirect href="/select-voyage" />;
+      }
+      if (resolution.status === 'no-voyage') {
+        return (
+          <PassengerEntryLoading>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle} accessibilityRole="header">Chưa có chuyến đi khả dụng</Text>
+              <Text style={styles.cardBody}>
+                Hành trình của bạn sẽ hiển thị sau khi đặt chỗ được xác nhận và liên kết với tài khoản.
+              </Text>
+              <View style={styles.actions}>
+                <PassengerButton label="Thử lại" loading={retrying} onPress={retryAll} />
+                <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
+                <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
+              </View>
+            </View>
+          </PassengerEntryLoading>
+        );
+      }
     }
-    update(AppState.currentState);
-    const subscription = AppState.addEventListener('change', update);
-    return () => { subscription.remove(); cancelAnimation(progress); };
-  }, [progress, reduceMotion, showProgress]);
-  const moving = useAnimatedStyle(() => ({ transform: [{ translateX: reduceMotion ? 35 : progress.get() }] }));
-  return <SafeAreaView style={styles.screen} onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
-    <ScrollView contentContainerStyle={styles.content} bounces={false}>
-      <View style={{ alignItems: 'center' }}><OceVieBrand variant="symbol" /></View>
-      <View style={styles.center}>{children ?? <>
-        <VoyageEntrance><View style={styles.orbit} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <View style={styles.indicator}><LaunchIndicator /></View><View style={styles.dot} />
-        </View></VoyageEntrance>
-        <View style={styles.track} accessibilityRole="progressbar" accessibilityLabel="Đang tải hành trình" accessibilityState={{ busy: true }}><Animated.View style={[styles.segment, moving]} /></View>
-        <Text style={styles.caption} accessibilityLiveRegion="polite">Đang mở chuyến đi…</Text>
-      </>}</View>
-    </ScrollView>
-  </SafeAreaView>;
+    return <Redirect href={landing} />;
+  }
+
+  return <PassengerEntryLoading caption="Đang tải thông tin chuyến đi…" />;
+}
+
+function PassengerEntryLoading({ caption, children }: { caption?: string; children?: ReactNode }) {
+  return (
+    <SafeAreaView
+      style={styles.screen}
+      onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
+      <ScrollView contentContainerStyle={styles.content} bounces={false}>
+        <View style={styles.center}>
+          <View style={styles.brand}>
+            <OceVieBrand variant="stacked" scale={children ? 0.82 : 1} />
+          </View>
+          {children ?? (
+            <View
+              style={styles.status}
+              accessible
+              accessibilityRole="progressbar"
+              accessibilityLabel={caption ?? 'Đang tải thông tin chuyến đi'}
+              accessibilityLiveRegion="polite"
+              accessibilityState={{ busy: true }}>
+              <ActivityIndicator size="small" color={entry.loading.onDark} accessible={false} />
+              <Text style={styles.caption}>{caption ?? 'Đang tải thông tin chuyến đi…'}</Text>
+            </View>
+          )}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.surface },
-  content: { flexGrow: 1, padding: 28 },
-  kicker: { color: voyage.gold, fontSize: 12, lineHeight: 18, letterSpacing: 2, marginBottom: 14 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 60 },
-  orbit: { width: 160, height: 160, borderRadius: 80, borderWidth: 1, borderColor: colors.outlineVariant, justifyContent: 'center', alignItems: 'center', marginBottom: 40 },
-  indicator: { transform: [{ scale: 1.8 }] },
-  dot: { width: 16, height: 16, borderRadius: 8, backgroundColor: voyage.gold, position: 'absolute', top: 14, right: 18 },
-  title: { fontFamily: voyage.heading, fontWeight: '600', fontSize: 38, lineHeight: 47, letterSpacing: -1, color: colors.onSurface, textAlign: 'center', marginBottom: 16 },
-  description: { fontSize: 15, lineHeight: 24, color: colors.onSurfaceVariant, textAlign: 'center' },
-  track: { width: 145, height: 3, backgroundColor: colors.surfaceContainerHigh, borderRadius: 4, overflow: 'hidden', marginTop: 32, marginBottom: 16 },
-  segment: { width: 60, height: 3, borderRadius: 4, backgroundColor: colors.primary },
-  caption: { fontSize: 12, lineHeight: 18, color: colors.onSurfaceVariant },
+  screen: {
+    flex: 1,
+    backgroundColor: entry.background.dark,
+  },
+  content: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: contentLayout.form,
+    alignSelf: 'center',
+    paddingHorizontal: entry.spacing.screenX,
+    paddingVertical: entry.spacing.sectionGap,
+  },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 32,
+  },
+  brand: {
+    alignItems: 'center',
+  },
+  status: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    minHeight: 24,
+  },
+  caption: {
+    ...entry.typography.caption,
+    color: entry.text.onDarkSecondary,
+    textAlign: 'center',
+  },
+  card: {
+    width: '100%',
+    backgroundColor: entry.surface.light,
+    borderRadius: entry.radius.card,
+    padding: entry.spacing.cardPadding,
+    gap: 12,
+  },
+  cardTitle: {
+    ...entry.typography.sectionTitle,
+    color: entry.text.onLight,
+  },
+  cardBody: {
+    ...entry.typography.body,
+    color: entry.text.onLightSecondary,
+  },
+  actions: {
+    marginTop: 4,
+    gap: 8,
+  },
 });

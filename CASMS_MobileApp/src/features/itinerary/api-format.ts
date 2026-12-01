@@ -20,6 +20,59 @@ export function formatTime(value: string | null | undefined, timeZone: string | 
   if (!value || !Number.isFinite(Date.parse(value))) return 'Chưa cập nhật';
   return new Intl.DateTimeFormat('vi-VN', { timeZone: validTimeZone(timeZone) ?? 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(includeDate ? { day: '2-digit', month: '2-digit', year: 'numeric' } as const : {}) }).format(new Date(value));
 }
+
+/** Presentation formatter: HH:mm in the device OS timezone. */
+export function formatDeviceTime(value: string | null | undefined, timeZone = deviceTimeZone()) {
+  if (!value || !Number.isFinite(Date.parse(value))) return 'Chưa cập nhật';
+  const tz = validTimeZone(timeZone) ?? deviceTimeZone();
+  return new Intl.DateTimeFormat('vi-VN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value));
+}
+
+/** Presentation formatter: concise date & time in the device OS timezone (no raw IANA/UTC suffix). */
+export function formatDeviceDateTime(value: string | null | undefined, timeZone = deviceTimeZone()) {
+  if (!value || !Number.isFinite(Date.parse(value))) return 'Chưa cập nhật';
+  const tz = validTimeZone(timeZone) ?? deviceTimeZone();
+  const date = new Date(value);
+  const timePart = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+  const datePart = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, day: 'numeric', month: 'numeric', year: 'numeric' }).format(date);
+  return `${timePart} · ${datePart}`;
+}
+
+/** Presentation formatter: readable time range in the device OS timezone without duplicate dates/offsets. */
+export function formatDeviceTimeRange(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  timeZone = deviceTimeZone(),
+) {
+  const validStart = !!start && Number.isFinite(Date.parse(start));
+  const validEnd = !!end && Number.isFinite(Date.parse(end));
+  if (!validStart && !validEnd) return 'Chưa cập nhật';
+  const tz = validTimeZone(timeZone) ?? deviceTimeZone();
+  if (!validStart) return formatDeviceDateTime(end, tz);
+  if (!validEnd) return formatDeviceDateTime(start, tz);
+
+  const startDate = new Date(start);
+  const endDate = new Date(end);
+  const startKey = dateAt(start, tz);
+  const endKey = dateAt(end, tz);
+  const startTime = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(startDate);
+  const endTime = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(endDate);
+
+  if (startKey === endKey) {
+    const dayMonth = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, day: 'numeric', month: 'long' }).format(startDate);
+    return `${startTime} – ${endTime} · ${dayMonth}`;
+  }
+  const startShort = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, day: 'numeric', month: 'numeric' }).format(startDate);
+  const endShort = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, day: 'numeric', month: 'numeric' }).format(endDate);
+  return `${startTime}, ${startShort} – ${endTime}, ${endShort}`;
+}
+
+/** Format a local ISO date (YYYY-MM-DD) as compact day/month (e.g. 01/12). */
+export function formatShortDay(value: string) {
+  const [, month, day] = value.split('-');
+  return month && day ? `${day}/${month}` : value;
+}
+
 export function formatDay(value: string) {
   const [year, month, day] = value.split('-');
   return year && month && day ? `${day}/${month}/${year}` : value;
