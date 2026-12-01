@@ -43,6 +43,7 @@ export function usePosActivities() {
   return useQuery({
     queryKey: [...pos.key, 'activities'], queryFn: ({ signal }) => pos.client.activities(signal),
     enabled: pos.scope.terminal.permissions.includes('ACTIVITY_READ'), retry: false,
+    refetchInterval: pos.verified ? 20_000 : false, refetchIntervalInBackground: false,
   });
 }
 
@@ -51,6 +52,7 @@ export function usePosRequests(pos: Workspace, enabled: boolean) {
     queryKey: [...pos.key, 'requests'], queryFn: ({ signal }) => pos.client.requests(signal),
     enabled: enabled && pos.scope.services.some(service => service.permissions.includes('SERVICE_REQUEST_READ')),
     retry: false,
+    refetchInterval: pos.verified ? 20_000 : false, refetchIntervalInBackground: false,
   });
 }
 
@@ -140,9 +142,10 @@ function ActiveSession({ owner, signedInAt, username, employeePermissions, sessi
   const now = useNow();
   const reduced = useMotionPreference();
   const client = useMemo(() => scopedPos(owner, signedInAt, session.sessionToken), [owner, signedInAt, session.sessionToken]);
+  const backend = getApiUrl();
   const key = useMemo(() => [
-    'pos', getApiUrl(), owner, session.terminal.terminalId, session.terminal.areaId, session.cruiseId, signedInAt, session.expiresAt,
-  ] as const, [owner, signedInAt, session.terminal.terminalId, session.terminal.areaId, session.cruiseId, session.expiresAt]);
+    'pos', backend, owner, session.terminal.terminalId, session.terminal.areaId, session.cruiseId, signedInAt, session.expiresAt,
+  ] as const, [backend, owner, signedInAt, session.terminal.terminalId, session.terminal.areaId, session.cruiseId, session.expiresAt]);
   const query = useQuery({ queryKey: [...key, 'context'], queryFn: ({ signal }) => client.context(signal), retry: false });
   const { refetch, data, error } = query;
   const scopeChanged = !!data && !matchesPosSession(data, session);
@@ -189,9 +192,13 @@ function ActiveSession({ owner, signedInAt, username, employeePermissions, sessi
     closed.current = true;
     setEnding(true);
     setCloseError(undefined);
-    let note: string | undefined;
     try { await client.close(); }
     catch (error) {
+      if (signOut) {
+        await clearPosSession(owner, signedInAt, session.sessionToken).catch(() => {});
+        await authActions.logout();
+        return;
+      }
       closed.current = false; setEnding(false); setCloseError(error);
       void refetch();
       throw error;
@@ -209,7 +216,7 @@ function ActiveSession({ owner, signedInAt, username, employeePermissions, sessi
       }
       return;
     }
-    onEnd(note);
+    onEnd(undefined);
     if (signOut) await authActions.logout();
   }
 

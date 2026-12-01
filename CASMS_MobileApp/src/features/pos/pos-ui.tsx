@@ -39,6 +39,15 @@ const errors: Record<string, string> = {
   POS_REVERIFY: 'Phiên POS hoặc dữ liệu cần được kiểm tra lại. Hãy đóng xác nhận và tải lại trước khi thực hiện tiếp.',
   POS_JOURNAL: 'Không đọc được hồ sơ chờ trên thiết bị. Chưa gửi giao dịch này.',
   POS_DEVICE_ROLE: 'Hãy dùng tài khoản thiết bị chỉ có vai trò POS.',
+  POS_DEVICE_CREDENTIALS_INVALID: 'Nhập đầy đủ tên tài khoản và mật khẩu thiết bị POS.',
+  POS_CHOICE_REVOKED: 'Khu vực hoặc chuyến đã chọn không còn khả dụng. Vui lòng cập nhật và chọn lại.',
+  POS_PRICE_CONFIRMATION_REQUIRED: 'Hồ sơ chưa có đơn giá và loại tiền đã xác nhận. Liên hệ quản lý để đối soát.',
+  POS_CURRENCY_MISMATCH: 'Đơn giá và hạn mức dùng khác loại tiền. Không tự quy đổi tiền tệ.',
+  POS_QUANTITY_INVALID: 'Số chỗ phải là số nguyên dương hợp lệ.',
+  POS_SESSION_REQUIRED: 'Phiên POS chưa sẵn sàng hoặc đã hết hạn. Mở lại phiên để tiếp tục.',
+  POS_CARD_IDENTITY_CHANGED: 'Hồ sơ hành khách của mã QR đã thay đổi. Vui lòng quét lại mã mới.',
+  POS_CARD_IDENTITY_MISMATCH: 'Thẻ không khớp với hồ sơ hành khách đang xác nhận. Liên hệ quản lý để đối soát.',
+  POS_JOURNAL_CORRUPTED: 'Hồ sơ giao dịch chờ trên thiết bị không đọc được. Liên hệ quản lý để đối soát trước khi bán mới.',
   POS_PRICE_CHANGED: 'Đơn giá đã thay đổi. Hãy mở lại bước xác nhận để xem giá mới.',
   POS_ALLOWANCE_RECHECK: 'Cần tra lại sao kê và kiểm tra hạn mức trước khi ghi nhận.',
   SERVICE_NOT_RETAIL_ONBOARD: 'Dịch vụ này chưa được phép ghi nhận riêng trên tàu.',
@@ -129,7 +138,7 @@ export function Field({ label, error, helper, ...props }: TextInputProps & { lab
   </View>;
 }
 
-type Operation = { title: string; description: string; content?: (pending: boolean) => ReactNode; run: () => Promise<unknown> };
+type Operation = { title: string; description: string; content?: (pending: boolean, clearFailure: () => void) => ReactNode; run: () => Promise<unknown> };
 export function usePosConfirmation(after: () => void, enabled = true, showSuccess = true) {
   const [operation, setOperation] = useState<Operation | null>(null);
   const [pending, setPending] = useState(false);
@@ -151,7 +160,7 @@ export function usePosConfirmation(after: () => void, enabled = true, showSucces
       <PassengerSheet visible={operation !== null} title={operation?.title ?? 'Xác nhận'}
         dismissible={!pending} onClose={() => { if (!lock.current) setOperation(null); }}>
         <Text style={ui.body}>{operation?.description}</Text>
-        {operation?.content?.(pending)}
+        {operation?.content?.(pending, () => setFailure(undefined))}
         {!!failure && <Notice tone="error">{failure}</Notice>}
         <PassengerButton label="Xác nhận" loading={pending} disabled={!!failure || !enabled} onPress={async () => {
           if (!operation || lock.current || failure || !enabled) return;

@@ -18,7 +18,7 @@ export function PassengerSpendingScreen() {
   const trip = useSelectedItinerary();
   const { voyage, person } = trip;
   const bookingId = voyage?.bookingId, cruiseId = voyage?.cruiseId, passengerId = person?.passengerId;
-  const ready = !!voyage && !!person && !trip.error && !trip.booking.error && !trip.isFetching && !trip.booking.isFetching;
+  const ready = !!voyage && !!person && !trip.error && !trip.booking.error && !trip.isPending && !trip.booking.isPending;
   const scope = [bookingId, voyage?.bookingPassengerId, cruiseId, passengerId];
   const account = usePassengerQuery(['folio-account', ...scope], signal => {
     if (!bookingId || !cruiseId) throw new Error('Chọn chuyến đi trước khi xem chi tiêu.');

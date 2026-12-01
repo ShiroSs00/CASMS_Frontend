@@ -89,6 +89,8 @@ function ActivitiesWorkspace() {
       if (result.error || !result.data) throw new Error('Chưa cập nhật được đăng ký.');
       if (context.can('ACTIVITY_READ')) void activities.refetch();
       if (context.can('EXCURSION_READ') && context.can('ITINERARY_READ') && context.can('CRUISE_STOP_READ')) void excursions.refetch();
+      if (context.can('BOOKING_READ')) void entitlements.refetch();
+      void selection.source.refetch();
       setOutcomeUnknown(false); setOperation(null); setTab('registrations'); setValidation(null); action.reset();
     } catch (error) { setValidation(error); } finally { lock.current = false; setReconciling(false); }
   }
@@ -203,7 +205,7 @@ function ActivitiesWorkspace() {
         const target: Target = { id: item.id, name: item.name, kind: 'activity', startTime: item.startTime, endTime: item.endTime, status: item.status, available: null };
         return <View key={item.id} style={ui.card}><StatusBadge status={item.status} /><Text style={ui.sectionTitle}>{item.name}</Text>
           <Text style={ui.body}>{dateTime(item.startTime, 'UTC')} – {dateTime(item.endTime, 'UTC')}</Text><Text style={ui.body}>{item.location ?? 'Địa điểm chưa cập nhật'}</Text>
-          {!!item.description && <Text style={ui.body}>{item.description}</Text>}<Text style={ui.body}>Giá niêm yết: {money(item.price, item.currencyCode)}</Text><Text style={ui.caption}>Sức chứa: {item.capacity}. Chỗ còn lại được kiểm tra khi đăng ký.</Text>{item.meetingPoint && <Text style={ui.body}>Điểm tập trung: {item.meetingPoint}</Text>}{item.deckNumber != null && <Text style={ui.caption}>Tầng {item.deckNumber}{item.cabinNumber ? ` · Phòng ${item.cabinNumber}` : ''}</Text>}<PassengerButton label="Xem quyền lợi liên quan" variant="text" onPress={() => setDetail({ kind: 'ACTIVITY', id: item.id })} />
+          {!!item.description && <Text style={ui.body}>{item.description}</Text>}<Text style={ui.body}>Giá niêm yết: {money(item.price, item.currencyCode)}</Text>{item.capacity != null && <Text style={ui.caption}>Sức chứa: {item.capacity}. Chỗ còn lại được kiểm tra khi đăng ký.</Text>}{item.meetingPoint && <Text style={ui.body}>Điểm tập trung: {item.meetingPoint}</Text>}{item.deckNumber != null && <Text style={ui.caption}>Tầng {item.deckNumber}{item.cabinNumber ? ` · Phòng ${item.cabinNumber}` : ''}</Text>}<PassengerButton label="Xem quyền lợi liên quan" variant="text" onPress={() => setDetail({ kind: 'ACTIVITY', id: item.id })} />
           {context.can('ACTIVITY_REGISTRATION') && <PassengerButton label={duplicate(target) ? 'Đã có đăng ký' : 'Đăng ký hoạt động'} disabled={!hasBooking || duplicate(target) || !canRegister(item.status, item.endTime, null, 1, now) || uncertain || registrations.isFetching || !!registrations.error} onPress={() => open({ kind: 'register', target })} />}
         </View>;
       })}

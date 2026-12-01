@@ -38,6 +38,7 @@ export function PosActivities() {
   if (detail) return <ActivityDetail key={detail.activity.id} item={detail} onBack={() => setSelected('')} reloadActivities={reload}
     refreshing={query.isFetching} activitiesError={query.error} />;
   return <PosPage title="Hoạt động trên tàu" refresh={reload} refreshing={query.isRefetching}>
+    {!!pos.sessionError && <Notice tone="error" retry={pos.refreshSession}>{posError(pos.sessionError)}</Notice>}
     <QueryState query={query} empty={query.data?.length === 0 ? 'Chưa có hoạt động được phân công.' : undefined} />
     {!denied && query.data?.map(item => <View key={item.activity.id} style={ui.card}>
       <ActivitySummary item={item} />
@@ -52,7 +53,7 @@ function ActivitySummary({ item }: { item: PosActivity }) {
     <Text style={ui.eyebrow}>{activity.code}</Text>
     <Text style={ui.sectionTitle}>{activity.name}</Text>
     <StatusBadge status={activity.status} />
-    <Text style={ui.body}>{dateTime(activity.startTime, 'UTC')} – {dateTime(activity.endTime, 'UTC')}</Text>
+    <Text style={ui.body}>{dateTime(activity.startTime)} – {dateTime(activity.endTime)}</Text>
     {!!activity.location && <Text style={ui.body}>{activity.location}</Text>}
     {!!activity.meetingPoint && <Text style={ui.body}>Điểm tập trung: {activity.meetingPoint}</Text>}
     {activity.capacity !== null && <Text style={ui.caption}>Sức chứa cấu hình: {activity.capacity}</Text>}
@@ -77,10 +78,12 @@ function ActivityDetail({ item, onBack, reloadActivities, refreshing, activities
   const registrations = useQuery({
     queryKey: [...pos.key, 'registrations', activity.id], queryFn: ({ signal }) => pos.client.registrations(activity.id, signal),
     enabled: canRegister || canAttend, retry: false,
+    refetchInterval: pos.verified ? 20_000 : false, refetchIntervalInBackground: false,
   });
   const participation = useQuery({
     queryKey: [...pos.key, 'participations', activity.id], queryFn: ({ signal }) => pos.client.participations(activity.id, signal),
     enabled: canAttend, retry: false,
+    refetchInterval: pos.verified ? 20_000 : false, refetchIntervalInBackground: false,
   });
   function reload() {
     reloadActivities();
@@ -164,8 +167,10 @@ function ActivityDetail({ item, onBack, reloadActivities, refreshing, activities
       <Text accessibilityRole="header" style={ui.sectionTitle}>Đăng ký hành khách</Text>
       {passengerOptions.length > 0 && <Choice label="Hành khách từ yêu cầu trong phiên" value={passenger}
         items={passengerOptions} onChange={setPassenger} disabled={!pos.verified || confirm.pending} />}
-      <Field label="Mã hồ sơ hành khách" value={passenger} onChangeText={setPassenger} maxLength={36} />
-      <Field label="Số chỗ" value={seats} onChangeText={setSeats} keyboardType="number-pad" maxLength={10} />
+      <Field label="Mã hồ sơ hành khách" value={passenger} onChangeText={setPassenger} maxLength={36}
+        error={passenger.trim() && !uuid.safeParse(passenger.trim()).success ? 'Mã hồ sơ hành khách phải là UUID hợp lệ.' : undefined} />
+      <Field label="Số chỗ" value={seats} onChangeText={setSeats} keyboardType="number-pad" maxLength={10}
+        error={seats.trim() && (!/^\d+$/.test(seats.trim()) || !Number.isInteger(quantity) || quantity < 1 || quantity > 2147483647) ? 'Số chỗ phải là số nguyên dương hợp lệ.' : undefined} />
       {duplicate && <Notice tone="warning">Hành khách đã có đăng ký cho hoạt động này.</Notice>}
       <PassengerButton label="Xem lại đăng ký" disabled={!valid || !registrationReady} onPress={() => confirm.open({
         title: 'Đăng ký hoạt động',
@@ -191,9 +196,10 @@ function ActivityDetail({ item, onBack, reloadActivities, refreshing, activities
       {!registrations.error && registrations.data?.map(row => <View style={ui.card} key={row.id}>
         <Text style={ui.body}>{passengerReference(row.bookingPassengerId, passengerOptions)}</Text>
         <Text style={ui.caption}>Số chỗ {row.quantity}</Text>
+        {!!row.notes && <Text style={ui.caption}>{row.notes}</Text>}
         <StatusBadge status={row.status} />
         {canRegister && activity.status !== 'CANCELLED' && (row.status === 'PENDING' || row.status === 'CONFIRMED') && <>
-          {row.status === 'PENDING' && <PassengerButton label="Sửa số chỗ" variant="secondary" disabled={!registrationReady} onPress={() => { changedSeats.current = String(row.quantity); confirm.open({ title: 'Sửa số chỗ đăng ký', description: activity.name, content: pending => <RegistrationSeatsField initial={String(row.quantity)} disabled={pending} onChange={value => { changedSeats.current = value; }} />, run: () => changeRegistration(row.id, 'update') }); }} />}
+          {row.status === 'PENDING' && <PassengerButton label="Sửa số chỗ" variant="secondary" disabled={!registrationReady} onPress={() => { changedSeats.current = String(row.quantity); confirm.open({ title: 'Sửa số chỗ đăng ký', description: activity.name, content: (pending, clearFailure) => <RegistrationSeatsField initial={String(row.quantity)} disabled={pending} onChange={value => { changedSeats.current = value; clearFailure(); }} />, run: () => changeRegistration(row.id, 'update') }); }} />}
           {row.status === 'PENDING' && ['OPEN', 'FULL'].includes(activity.status) && Date.parse(activity.endTime) > now &&
             <PassengerButton label="Duyệt đăng ký" disabled={!registrationReady} onPress={() => confirm.open({
               title: 'Duyệt đăng ký', description: `${activity.name} · ${passengerReference(row.bookingPassengerId, passengerOptions)}`,
@@ -213,7 +219,8 @@ function ActivityDetail({ item, onBack, reloadActivities, refreshing, activities
         const person = passengerByRegistration.get(row.registrationId);
         return <View style={ui.card} key={row.id}>
           <Text style={ui.body}>{person ? passengerReference(person, passengerOptions) : 'Chưa có thông tin hồ sơ hành khách'}</Text>
-          <Text style={ui.body}>{attendanceStatus[row.status] ?? row.status}</Text>
+          <StatusBadge status={row.status} />
+          <Text style={ui.caption}>{attendanceStatus[row.status] ?? row.status}</Text>
           {!!row.checkInTime && <Text style={ui.caption}>Vào {dateTime(row.checkInTime)}</Text>}
           {!!row.checkOutTime && <Text style={ui.caption}>Rời {dateTime(row.checkOutTime)}</Text>}
           {attendanceActions(row, activity, now).map(action => <PassengerButton compact key={action} label={attendanceLabels[action]} variant="secondary"
@@ -230,5 +237,10 @@ function ActivityDetail({ item, onBack, reloadActivities, refreshing, activities
 
 function RegistrationSeatsField({ initial, disabled, onChange }: { initial: string; disabled: boolean; onChange(value: string): void }) {
   const [value, setValue] = useState(initial);
-  return <Field label="Số chỗ đăng ký" keyboardType="number-pad" maxLength={10} editable={!disabled} value={value} onChangeText={next => { setValue(next); onChange(next); }} />;
+  const trimmed = value.trim();
+  const parsed = Number(trimmed);
+  const error = !trimmed || !/^\d+$/.test(trimmed) || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > 2147483647
+    ? 'Số chỗ phải là số nguyên dương hợp lệ.'
+    : undefined;
+  return <Field label="Số chỗ đăng ký" keyboardType="number-pad" maxLength={10} editable={!disabled} value={value} error={error} onChangeText={next => { setValue(next); onChange(next); }} />;
 }

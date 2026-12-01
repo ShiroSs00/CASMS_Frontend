@@ -30,7 +30,7 @@ export const requestSchema = z.object({
 }).passthrough();
 export const activitySchema = z.object({
   id: uuid, code: z.string(), name: z.string().min(1), description: text, startTime: stamp, endTime: stamp,
-  location: text, capacity: integer, price: amount, currencyCode: currency, cruiseId: uuid,
+  location: text, capacity: integer.nullable().default(null), price: amount, currencyCode: currency, cruiseId: uuid,
   status: z.enum(['PLANNED','OPEN','FULL','IN_PROGRESS','COMPLETED','CANCELLED']),
   meetingPoint: text, deckNumber: z.number().int().nullish(), deckName: text, cabinNumber: text,
 });

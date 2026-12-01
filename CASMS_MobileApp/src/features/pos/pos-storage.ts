@@ -94,20 +94,34 @@ useAuth.subscribe((next, previous) => {
 
 const journal = pendingSale.safeExtend({ terminalId: uuid.optional(), owner: uuid, areaId: uuid, cruiseId: uuid, signedInAt: z.number().optional() });
 export type SaleScope = { owner: string; terminalId: string; areaId: string; cruiseId: string; signedInAt?: number };
-export type PendingRecord = { kind: 'own'; sale: PendingSale; previousSession?: boolean } | { kind: 'blocked' };
+export type PendingRecord =
+  | { kind: 'own'; sale: PendingSale; previousSession?: boolean }
+  | { kind: 'blocked' }
+  | { kind: 'corrupted' };
 
 const terminalKey = (terminalId: string) => `ocevie.pos.pending-terminal.${terminalId}`;
 const legacyKey = ({ owner, terminalId, areaId, cruiseId }: SaleScope) => `ocevie.pos.pending.${owner}.${terminalId}.${areaId}.${cruiseId}`;
 
+function safeParseJson<T>(raw: string, schema: z.ZodType<T>): T | null {
+  try {
+    const parsed = schema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readPendingSale(scope: SaleScope, backend = getApiUrl()): Promise<PendingRecord | null> {
   const rawJournal = await SecureStore.getItemAsync(terminalKey(scope.terminalId));
   if (rawJournal) {
-    const saved = journal.parse(JSON.parse(rawJournal));
+    const saved = safeParseJson(rawJournal, journal);
+    if (!saved) return { kind: 'corrupted' };
     if (saved.backend !== backend || saved.owner !== scope.owner || saved.terminalId && saved.terminalId !== scope.terminalId
       || saved.areaId !== scope.areaId || saved.cruiseId !== scope.cruiseId) return { kind: 'blocked' };
     const legacy = await SecureStore.getItemAsync(legacyKey(scope));
     if (legacy) {
-      const prior = pendingSale.parse(JSON.parse(legacy));
+      const prior = safeParseJson(legacy, pendingSale);
+      if (!prior) return { kind: 'corrupted' };
       if (prior.backend !== backend || !samePendingSale(prior, saved)) return { kind: 'blocked' };
     }
     return { kind: 'own', sale: { ...(saved.state ? { state: saved.state } : {}), ...(saved.version ? { version: saved.version } : {}), ...(saved.endpoint ? { endpoint: saved.endpoint } : {}), ...(saved.originalRequest ? { originalRequest: saved.originalRequest } : {}), input: saved.input, serviceName: saved.serviceName, ...(saved.reviewPrice ? { reviewPrice: saved.reviewPrice } : {}) },
@@ -115,7 +129,8 @@ export async function readPendingSale(scope: SaleScope, backend = getApiUrl()): 
   }
   const raw = await SecureStore.getItemAsync(legacyKey(scope));
   if (!raw) return null;
-  const saved = pendingSale.parse(JSON.parse(raw));
+  const saved = safeParseJson(raw, pendingSale);
+  if (!saved) return { kind: 'corrupted' };
   if (saved.backend !== backend) return { kind: 'blocked' };
   return { kind: 'own', sale: { ...(saved.state ? { state: saved.state } : {}), ...(saved.version ? { version: saved.version } : {}), ...(saved.endpoint ? { endpoint: saved.endpoint } : {}), ...(saved.originalRequest ? { originalRequest: saved.originalRequest } : {}), input: saved.input, serviceName: saved.serviceName, ...(saved.reviewPrice ? { reviewPrice: saved.reviewPrice } : {}) },
     ...(scope.signedInAt !== undefined ? { previousSession: true } : {}) };

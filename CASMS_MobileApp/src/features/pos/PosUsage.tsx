@@ -140,13 +140,13 @@ export function PosUsage() {
       setAccount(result.onboardAccountId);
       setPassenger(result.bookingPassengerId);
       setLookup({ account: result.onboardAccountId, passenger: result.bookingPassengerId });
-      void cache.invalidateQueries({ queryKey: pos.key });
       try {
         await clearPendingSale(saleScope, input.input.idempotencyKey);
         updatePending(null);
       } catch {
         setIssue('Giao dịch đã được xác nhận nhưng còn hồ sơ chờ trên thiết bị. Đọc lại kết quả để đối soát.');
       }
+      void cache.invalidateQueries({ queryKey: pos.key });
     } finally { saleLocks.delete(terminalId); }
   }
 
@@ -183,8 +183,13 @@ export function PosUsage() {
           if (saved?.kind !== 'own' || saved.sale.input.idempotencyKey !== work.input.idempotencyKey)
             throw new ApiError('Hồ sơ chờ đã thay đổi.', 409, 'POS_JOURNAL');
           const result = await recoverPendingSale(pos.client, saved.sale, { terminalId, areaId, owner: pos.owner }); assertScope();
-          await clearPendingSale(saleScope, saved.sale.input.idempotencyKey); assertScope();
-          updatePending(null); setReceipt(result); setIssue(undefined);
+          setReceipt(result); setIssue(undefined);
+          try {
+            await clearPendingSale(saleScope, saved.sale.input.idempotencyKey); assertScope();
+            updatePending(null);
+          } catch {
+            setIssue('Giao dịch đã được đối soát nhưng còn hồ sơ chờ trên thiết bị. Thử lại hoặc liên hệ quản lý.');
+          }
           void cache.invalidateQueries({ queryKey: pos.key });
         } catch (error) {
           setIssue(error instanceof ApiError && error.status === 404
@@ -211,6 +216,7 @@ export function PosUsage() {
   function reload() {
     pos.refreshSession();
     void pending.refetch();
+    if (canReadRequests) void requests.refetch();
     if (lookup) void statement.refetch();
     if (selectedSale) void detail.refetch();
   }
@@ -221,6 +227,8 @@ export function PosUsage() {
     <QueryState query={pending} />
     {pending.data?.kind === 'blocked' &&
       <Notice tone="warning">Thiết bị còn giao dịch chờ thuộc phiên khác. Nhờ nhân viên đã lập giao dịch hoặc quản lý đối soát trước khi ghi nhận thêm.</Notice>}
+    {pending.data?.kind === 'corrupted' &&
+      <Notice tone="error">{posError(new ApiError('Hồ sơ giao dịch chờ trên thiết bị không đọc được. Liên hệ quản lý để đối soát; chưa thể tạo giao dịch mới.', 409, 'POS_JOURNAL_CORRUPTED'))}</Notice>}
     {!!issue && <Notice tone="warning">{issue}</Notice>}
     {pending.data?.kind === 'own' && pending.data.previousSession && <Notice tone="warning">Giao dịch được lập trong lần đăng nhập trước của bạn. Kiểm tra hồ sơ trước khi đối soát cùng mã.</Notice>}
     {recovery && <View style={ui.card}>
@@ -241,8 +249,10 @@ export function PosUsage() {
       {passengerOptions.length > 0 && <Choice label="Hành khách từ yêu cầu trong phiên" value={bookingPassengerId}
         onChange={updatePassenger} disabled={!pos.verified || confirm.pending}
         items={passengerOptions} />}
-      <Field label="Mã hồ sơ hành khách" value={passenger} onChangeText={updatePassenger} maxLength={36} />
-      <Field label="Mã tài khoản trên tàu" value={account} onChangeText={updateAccount} maxLength={36} />
+      <Field label="Mã hồ sơ hành khách" value={passenger} onChangeText={updatePassenger} maxLength={36}
+        error={passenger.trim() && !uuid.safeParse(bookingPassengerId).success ? 'Mã hồ sơ hành khách phải là UUID hợp lệ.' : undefined} />
+      <Field label="Mã tài khoản trên tàu" value={account} onChangeText={updateAccount} maxLength={36}
+        error={account.trim() && !uuid.safeParse(accountId).success ? 'Mã tài khoản trên tàu phải là UUID hợp lệ.' : undefined} />
       <PassengerButton label="Tra sao kê" variant="secondary" disabled={!validIds || !pos.verified || confirm.pending}
         loading={statement.isFetching} onPress={() => {
           if (matched) void statement.refetch();
@@ -257,7 +267,8 @@ export function PosUsage() {
         ? `Đơn giá hiện tại ${money(service.unitPrice, service.currency)} · 1 lượt` : 'Dịch vụ chưa có giá hợp lệ.'}</Text>}
       {existingRequest && <Notice tone="warning">Hành khách đang có yêu cầu cho dịch vụ này. Kiểm tra mục Yêu cầu dịch vụ trước khi bán thêm; thao tác này tạo khoản phí mới.</Notice>}
       <Disclosure title="Nhập mã lịch phục vụ"><Field label="Mã lịch phục vụ (tùy chọn)" value={schedule} onChangeText={setSchedule} maxLength={36}
-        editable={!!service && !pending.data && !confirm.pending} /></Disclosure>
+        editable={!!service && !pending.data && !confirm.pending}
+        error={schedule.trim() && !uuid.safeParse(schedule.trim()).success ? 'Mã lịch phục vụ phải là UUID hợp lệ.' : undefined} /></Disclosure>
       {!!fundsIssue && <Notice tone="warning">{fundsIssue}</Notice>}
       {!!service && !selectedPrice.success && <Notice tone="warning">Đơn giá hoặc loại tiền chưa được xác nhận để ghi nhận giao dịch. Không tự quy đổi tiền tệ.</Notice>}
       <PassengerButton label="Xem lại giao dịch bán mới" disabled={!canReview || !pos.verified || confirm.pending} onPress={review} />
@@ -277,8 +288,8 @@ export function PosUsage() {
           <Text style={ui.sectionTitle}>{historyLabels[row.type] ?? row.type}</Text>
           <Text style={ui.body}>{money(row.amount, statement.data.budget.currency)} · {dateTime(row.recordedAt)}</Text>
           {row.sourceType === 'POS_SALE' && row.sourceReferenceId &&
-            <PassengerButton label="Xem bản ghi POS" variant="text" disabled={!pos.verified}
-              onPress={() => setSelectedSale(row.sourceReferenceId ?? '')} />}
+            <PassengerButton label={selectedSale === row.sourceReferenceId ? 'Ẩn bản ghi POS' : 'Xem bản ghi POS'} variant="text" disabled={!pos.verified}
+              onPress={() => setSelectedSale(current => current === row.sourceReferenceId ? '' : (row.sourceReferenceId ?? ''))} />}
           {row.sourceType === 'POS_SALE' && row.sourceReferenceId === selectedSale && <>
             <QueryState query={detail} />
             {detail.data && !detail.error && <SaleSummary sale={detail.data} />}

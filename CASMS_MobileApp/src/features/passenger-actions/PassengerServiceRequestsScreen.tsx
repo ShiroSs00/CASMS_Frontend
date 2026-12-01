@@ -83,6 +83,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       pendingRef.current = null; payloadRef.current = null; setPendingOperation(null);
       selection.choose(saved.bookingId ?? pending.bookingId, pending.bookingPassengerId);
       setOperation(null); setTab('requests'); await requests.refetch();
+      if (context.can('BOOKING_READ')) void entitlements.refetch();
+      if (context.can('SERVICE_READ')) void services.refetch();
     } catch (error) {
       if (useAuth.getState().session?.user.id !== owner || useAuth.getState().session?.signedInAt !== epoch || getApiUrl() !== backend) return;
       setValidation(error instanceof ApiError && error.status === 404

@@ -20,7 +20,9 @@ export function PosCardAction({ preview, onIdentified }: { preview?: Preview; on
   const generation = useRef(0), lock = useRef(false);
   const uncertain = useRef(false);
   const clearNative = useCallback(() => {
-    generation.current++; setIdentifier(undefined); setConfirm(false);
+    generation.current++;
+    if (!uncertain.current) setIdentifier(undefined);
+    setConfirm(false);
     setPhase(uncertain.current ? 'uncertain' : 'idle');
     void cardReader.cancel().catch(() => {});
   }, []);
@@ -61,13 +63,13 @@ export function PosCardAction({ preview, onIdentified }: { preview?: Preview; on
       const latest = await pos.client.previewCard(preview.code);
       if (version !== generation.current) return;
       pos.assertReady();
-      if (latest.bookingPassengerId !== preview.bookingPassengerId) throw new Error('identity changed');
+      if (latest.bookingPassengerId !== preview.bookingPassengerId) throw new ApiError('Thông tin hành khách trên mã nhận thẻ đã thay đổi.', 409, 'POS_CARD_IDENTITY_CHANGED');
       // From this point the server may commit even if the connection is lost.
       sent = true; uncertain.current = true;
       const result = await pos.client.confirmCard(preview.code, identifier);
       if (version !== generation.current) return;
       pos.assertReady();
-      if (result.bookingPassengerId !== preview.bookingPassengerId) throw new Error('identity mismatch');
+      if (result.bookingPassengerId !== preview.bookingPassengerId) throw new ApiError('Thẻ không khớp với hồ sơ hành khách đã xem trước.', 409, 'POS_CARD_IDENTITY_MISMATCH');
       uncertain.current = false; setIdentifier(undefined); setName(result.passengerName); setPhase('done'); setConfirm(false);
     } catch (error) {
       if (version !== generation.current) return;
@@ -82,7 +84,7 @@ export function PosCardAction({ preview, onIdentified }: { preview?: Preview; on
       pos.assertReady(); const result = await pos.client.lookupCard(identifier);
       if (version !== generation.current) return;
       pos.assertReady();
-      if (result.bookingPassengerId !== preview.bookingPassengerId) throw new Error('identity mismatch');
+      if (result.bookingPassengerId !== preview.bookingPassengerId) throw new ApiError('Thẻ không khớp với hồ sơ hành khách đã xem trước.', 409, 'POS_CARD_IDENTITY_MISMATCH');
       uncertain.current = false; setName(result.passengerName); setPhase('done'); setIdentifier(undefined); setMessage(undefined);
     } catch {
       if (version === generation.current) { setPhase('uncertain'); setMessage('Chưa đối soát được thẻ cho hồ sơ này. Liên hệ quản lý; không gửi lại lệnh cấp thẻ.'); }
@@ -90,7 +92,7 @@ export function PosCardAction({ preview, onIdentified }: { preview?: Preview; on
   }
   return <>
     {!!message && <Notice tone="warning">{message}</Notice>}
-    {phase === 'done' ? <><Notice tone="success">{preview ? 'Hệ thống đã xác nhận thẻ được gán cho hành khách.' : 'Hệ thống đã tìm thấy thẻ trong chuyến của POS.'}</Notice>{name && <Text style={ui.sectionTitle}>{name}</Text>}</>
+    {phase === 'done' ? <><Notice tone="success">{preview ? 'Hệ thống đã xác nhận thẻ được gán cho hành khách.' : 'Hệ thống đã tìm thấy thẻ trong chuyến của POS.'}</Notice>{name && <Text style={ui.sectionTitle}>{name}</Text>}{!preview && <PassengerButton label="Đọc thẻ khác" variant="secondary" disabled={!pos.verified} onPress={() => { void read(); }} />}</>
       : phase === 'uncertain' ? <>{identifier && <PassengerButton label="Đối soát bằng tra cứu thẻ" onPress={() => { void reconcile(); }} />}</>
         : <>
           <Text style={ui.body}>{phase === 'reading' ? 'Giữ một thẻ gần vùng đọc NFC.' : identifier ? 'Đã đọc thẻ. Xác nhận đúng người nhận trước khi cấp.' : preview ? 'Mã đã xác minh. Thẻ chưa được cấp.' : 'Đọc thẻ để tra cứu hành khách trong phạm vi chuyến. Kết quả này không cho phép tự ghi nhận giao dịch.'}</Text>
@@ -101,6 +103,6 @@ export function PosCardAction({ preview, onIdentified }: { preview?: Preview; on
         </>}
     <ConfirmAction visible={confirm} title="Xác nhận cấp thẻ" description={'Cấp thẻ vừa đọc cho ' + (preview?.passengerName ?? '') + '. Chỉ tiếp tục sau khi đã xác nhận đúng người nhận.'}
       pending={phase === 'confirming'} error={null} disabled={!pos.verified || !identifier || phase === 'uncertain'}
-      onClose={() => setConfirm(false)} onConfirm={() => { void issue(); }} />
+      onClose={() => { if (phase !== 'confirming') setConfirm(false); }} onConfirm={() => { void issue(); }} />
   </>;
 }

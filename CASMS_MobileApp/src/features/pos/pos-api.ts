@@ -33,7 +33,7 @@ export async function readShipLabel(shipId: string, signal?: AbortSignal) {
 export async function readAreaLabel(shipId: string, areaId: string, signal?: AbortSignal) {
   const areas = decode(z.array(z.object({ shipId: uuid, id: uuid, name: text })),
     await api.request(`/ships/${uuid.parse(shipId)}/areas`, { signal }));
-  return areas.find(area => area.shipId === shipId && area.id === areaId)?.name ?? null;
+  return areas.find(area => area.shipId.toLowerCase() === shipId.toLowerCase() && area.id.toLowerCase() === areaId.toLowerCase())?.name ?? null;
 }
 
 export async function deviceCredential(username: string, password: string): Promise<Credential> {
@@ -102,7 +102,7 @@ export async function readRequestEntitlement(owner: string, signedInAt: number, 
   const result = decode(z.object({ operationId: uuid, entitlement: entitlementSchema.nullable().default(null) }),
     await api.request(`/servicepackage/requests/${uuid.parse(requestId)}/fare-entitlement`, { signal }));
   requireEmployee(owner, signedInAt);
-  if (backend !== getApiUrl() || result.operationId !== requestId || result.entitlement && result.entitlement.bookingPassengerId !== bookingPassengerId)
+  if (backend !== getApiUrl() || result.operationId.toLowerCase() !== requestId.toLowerCase() || result.entitlement && result.entitlement.bookingPassengerId.toLowerCase() !== bookingPassengerId.toLowerCase())
     throw new ApiError('Quyền lợi không khớp yêu cầu.', 502, 'POS_INVALID_RESPONSE');
   return result;
 }

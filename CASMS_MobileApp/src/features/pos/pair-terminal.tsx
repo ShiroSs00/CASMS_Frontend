@@ -16,7 +16,7 @@ export function PairTerminal({ owner, signedInAt, username, employeePermissions,
   owner: string; signedInAt: number; username: string; employeePermissions: string[]; message?: string; onOpened: (session: PosSession) => void;
 }) {
   const [selection, setSelection] = useState('');
-  const terminals = useQuery({ queryKey: ['pos-terminals', getApiUrl(), owner, signedInAt],
+  const terminals = useQuery({ queryKey: ['pos-terminals', getApiUrl(), owner, signedInAt, [...employeePermissions].sort().join(',')],
     queryFn: ({ signal }) => readTerminals(signal, employeePermissions), retry: false, staleTime: 0 });
   const selected = !terminals.error ? selectedTerminalChoice(terminals.data ?? [], selection) : undefined;
   const [legacy, setLegacy] = useState(false);
@@ -25,11 +25,8 @@ export function PairTerminal({ owner, signedInAt, username, employeePermissions,
   const [pending, setPending] = useState(false);
   const lock = useRef(false);
   const [failure, setFailure] = useState<string>();
-  // Reset only this component's invalid selection before its children can use it.
-  if (!terminals.isFetching && !terminals.error && terminals.data && selection && !selected) {
-    setSelection('');
-    setFailure('Khu vực hoặc chuyến đã chọn không còn khả dụng. Vui lòng chọn lại.');
-  }
+  const revokedSelection = !terminals.isFetching && !terminals.error && !!terminals.data && !!selection && !selected;
+  const displayFailure = failure ?? (revokedSelection ? 'Khu vực hoặc chuyến đã chọn không còn khả dụng. Vui lòng chọn lại.' : undefined);
   const credentialErrors = validateLogin({ username: deviceUser, password: credential });
   const valid = !!selected && !terminals.isFetching && (legacy ? !!credential.trim() : !credentialErrors.username && !credentialErrors.password);
 
@@ -57,7 +54,7 @@ export function PairTerminal({ owner, signedInAt, username, employeePermissions,
       onOpened(session);
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) { setSelection(''); void terminals.refetch(); }
-      setFailure(error instanceof ApiError && error.status === 403
+      setFailure(error instanceof ApiError && error.status === 403 && error.code !== 'POS_CHOICE_REVOKED'
         ? 'Không mở được phiên. Kiểm tra tài khoản thiết bị, mã POS và phân công khu vực hoặc chuyến.'
         : posError(error));
     } finally {
@@ -72,7 +69,7 @@ export function PairTerminal({ owner, signedInAt, username, employeePermissions,
     {!!message && <Notice tone="warning">{message}</Notice>}
     <View style={ui.card}>
       <QueryState query={terminals} empty={terminals.data?.length === 0 ? 'Chưa có thiết bị POS được phân công cho bạn.' : undefined} />
-      <Choice label="Thiết bị POS, khu vực và chuyến" value={selected ? selection : ''} onChange={setSelection} disabled={pending || terminals.isFetching || !!terminals.error}
+      <Choice label="Thiết bị POS, khu vực và chuyến" value={selected ? selection : ''} onChange={value => { setFailure(undefined); setSelection(value); }} disabled={pending || terminals.isFetching || !!terminals.error}
         items={terminalChoiceItems(terminals.error ? [] : terminals.data ?? [])} />
       <PassengerButton label="Cập nhật thiết bị" variant="text" disabled={pending} onPress={() => { void terminals.refetch(); }} />
       {!legacy && <Field label="Tên tài khoản thiết bị" value={deviceUser} onChangeText={setDeviceUser} editable={!pending}
@@ -84,7 +81,7 @@ export function PairTerminal({ owner, signedInAt, username, employeePermissions,
       <PassengerButton label={legacy ? 'Dùng tài khoản thiết bị' : 'Dùng mã thiết bị cũ'} variant="text" disabled={pending}
         onPress={() => { setCredential(''); setFailure(undefined); setLegacy(!legacy); }} />
     </View>
-    {!!failure && <Notice tone="error">{failure}</Notice>}
+    {!!displayFailure && <Notice tone="error">{displayFailure}</Notice>}
     <PassengerButton label="Đăng xuất nhân viên" variant="text" disabled={pending} onPress={() => { void authActions.logout(); }} />
   </PosPage>;
 }
