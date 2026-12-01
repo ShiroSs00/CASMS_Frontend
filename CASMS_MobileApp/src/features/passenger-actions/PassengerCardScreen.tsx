@@ -11,7 +11,7 @@ import { ApiError, getApiUrl } from '@/lib/api';
 import { LivePage, ErrorNotice, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerQuery } from './passenger-hooks';
 import { remainingClaimSeconds } from './card-contracts';
-import { voyageAllowsActions } from './passenger-model';
+import { dateTime, voyageAllowsActions } from './passenger-model';
 
 export function PassengerCardScreen() {
   const catalog = useSelectedItinerary();
@@ -93,7 +93,7 @@ function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItin
       {!eligible && !assigned && <Text style={ui.body}>{closedVoyage && voyage ? 'Chuyến đã kết thúc hoặc bị hủy. Thông tin thẻ chỉ có thể xem lại.' : 'Hoàn tất thủ tục lên tàu để yêu cầu mã nhận thẻ hành khách.'}</Text>}
       {card.data?.status === 'NOT_ASSIGNED' && !card.error && <Text style={ui.body}>Chưa cấp thẻ hành khách.</Text>}
       {card.data?.status === 'UNAVAILABLE' && <Text style={ui.body}>Thẻ chưa khả dụng trong chuyến này.</Text>}
-      {assigned ? <Text accessibilityLiveRegion="polite" style={ui.body}>Hồ sơ này đã được cấp thẻ.{card.data?.confirmedAt ? ` Xác nhận lúc ${new Date(card.data.confirmedAt).toLocaleString('vi-VN')}.` : ''} Liên hệ quầy nếu cần kiểm tra thẻ.</Text> : <>
+      {assigned ? <Text accessibilityLiveRegion="polite" style={ui.body}>Hồ sơ này đã được cấp thẻ.{card.data?.confirmedAt ? ` Xác nhận lúc ${dateTime(card.data.confirmedAt)}.` : ''} Liên hệ quầy nếu cần kiểm tra thẻ.</Text> : <>
         <ErrorNotice error={action.error} />
         {eligible && !claim && !expired && <Text style={ui.body}>Bạn chưa có mã nhận thẻ đang hiển thị. Yêu cầu mã khi sẵn sàng đến quầy.</Text>}
         {eligible && claim && remaining > 0 && <View style={[ui.card, { alignItems: 'center', padding: spacing.xxl, backgroundColor: brand.white }]}>
