@@ -82,12 +82,26 @@ export function matchesRequestIntent(row: { serviceId: string; bookingId: string
 }
 
 type ActionScope = { backend: string; owner?: string; epoch?: number; bookingId: string; bookingPassengerId: string };
-export function onboardScopeIsCurrent(expected: ActionScope, current: { backend: string; owner?: string; epoch?: number; expiresAt?: number; authenticated: boolean },
-  selected: { apiUrl: string; owner: string; signedInAt: number; bookingId: string; bookingPassengerId: string } | null, now: number) {
-  return !!expected.owner && !!expected.bookingId && !!expected.bookingPassengerId && current.authenticated
-    && current.backend === expected.backend && current.owner === expected.owner && current.epoch === expected.epoch && (current.expiresAt ?? 0) > now
-    && (!selected || selected.apiUrl === expected.backend && selected.owner === expected.owner && selected.signedInAt === expected.epoch
-      && selected.bookingId === expected.bookingId && selected.bookingPassengerId === expected.bookingPassengerId);
+export function onboardScopeIsCurrent(
+  expected: ActionScope,
+  current: { backend: string; owner?: string; epoch?: number; expiresAt?: number; authenticated: boolean },
+  selected: { apiUrl: string; owner: string; signedInAt: number; bookingId: string; bookingPassengerId: string } | null,
+  now: number,
+) {
+  return !!expected.owner
+    && !!expected.bookingId
+    && !!expected.bookingPassengerId
+    && current.authenticated
+    && current.backend === expected.backend
+    && current.owner === expected.owner
+    && current.epoch === expected.epoch
+    && (current.expiresAt ?? 0) > now
+    && !!selected
+    && selected.apiUrl === expected.backend
+    && selected.owner === expected.owner
+    && selected.signedInAt === expected.epoch
+    && selected.bookingId === expected.bookingId
+    && selected.bookingPassengerId === expected.bookingPassengerId;
 }
 
 /** Advisory draft identity only; Backend SHA-256/idempotency remains authoritative. No raw note is persisted. */

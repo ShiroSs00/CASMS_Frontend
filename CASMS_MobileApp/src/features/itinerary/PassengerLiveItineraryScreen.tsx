@@ -9,7 +9,7 @@ import { PassengerSheet } from '@/components/passenger/PassengerSheet';
 import { motion } from '@/constants/motion';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { errorText } from '@/features/passenger-actions/PassengerActionUI';
+import { errorText, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
 import { passengerApi, passengerKey, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
@@ -19,7 +19,6 @@ import { queryClient } from '@/lib/query-client';
 import { ApiError, readErrorMessage } from '@/lib/api';
 import { dateAt, formatDay, formatTime, statusLabel, stopsForDay, timeZoneLabel, validTimeZone } from './api-format';
 import { itineraryApi, useLiveItinerary, type StopDto, type TourDto } from './itinerary-api';
-import { PassengerVoyageChooser } from '@/features/home/PassengerVoyageChooser';
 import { Facts, InfoRow, Notice, SheetHeading, SmallButton, styles } from './ItineraryUI';
 
 type Sheet = 'port' | 'tour' | 'groups' | 'group' | 'history' | 'clock';
@@ -38,7 +37,6 @@ export function PassengerLiveItineraryScreen() {
   const [groupId, setGroupId] = useState<string>();
   const [layout, setLayout] = useState<'daily' | 'ports'>('daily');
   const [localSheet, setSheet] = useState<Sheet | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const selectedScope = JSON.stringify(passengerKey(context.owner, auth.session?.signedInAt, catalog.itineraryId, catalog.voyage?.bookingPassengerId));
   const [selectedItinerary, setSelectedItinerary] = useState(selectedScope);
   if (selectedItinerary !== selectedScope) {
@@ -152,18 +150,22 @@ export function PassengerLiveItineraryScreen() {
   const error = context.error ?? catalog.error ?? detail.error;
   return <PassengerScaffold selected="itinerary">
     <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={catalog.isRefetching || detail.isRefetching} onRefresh={refresh} tintColor={colors.primary} />}>
-      {error && <><Notice tone="error" text={`${errorText(error)}${data ? ' Đang hiển thị dữ liệu đã tải trước đó.' : ''}`} /><PassengerButton label="Thử lại" onPress={refresh} /></>}
-      {(catalog.voyages.length > 1 || (catalog.voyages.length === 1 && !catalog.voyage)) && <PassengerButton
-        label={catalog.voyage ? 'Đổi chuyến đi' : 'Chọn chuyến đi'} variant="secondary" onPress={() => setChoosing(true)} />}
-      <PassengerVoyageChooser catalog={catalog} visible={choosing} onClose={() => setChoosing(false)} />
-      {!error && (auth.status === 'restoring' || (context.live && !context.ready)
-        || (context.can('BOOKING_READ') && catalog.isPending) || (catalog.itineraryId && canRead && detail.isPending))
-        ? <Notice text="Đang tải hải trình…" />
-        : !error && (!context.can('BOOKING_READ') || !canRead)
-          ? <Notice text="Tài khoản chưa có quyền xem hải trình." />
-          : !catalog.itineraryId && !error && <Notice text={catalog.voyage
-            ? 'Lịch trình của chuyến này đang được cập nhật.' : catalog.voyages.length
-              ? 'Chọn chuyến đi.' : 'Chưa có chuyến đi đã xác nhận.'} />}
+      {catalog.voyageStatus !== 'ready' ? (
+        <SingleVoyageStatusView
+          status={catalog.voyageStatus}
+          error={context.error ?? catalog.error}
+          paused={catalog.fetchStatus === 'paused'}
+          onRetry={refresh}
+        />
+      ) : <>
+        {error && <><Notice tone="error" text={`${errorText(error)}${data ? ' Đang hiển thị dữ liệu đã tải trước đó.' : ''}`} /><PassengerButton label="Thử lại" onPress={refresh} /></>}
+        {!error && (auth.status === 'restoring' || (context.live && !context.ready)
+          || (catalog.itineraryId && canRead && detail.isPending))
+          ? <Notice text="Đang tải hải trình…" />
+          : !error && !canRead
+            ? <Notice text="Tài khoản chưa có quyền xem hải trình." />
+            : !catalog.itineraryId && !error && <Notice text="Lịch trình của chuyến đi này đang được cập nhật." />}
+      </>}
       {data && <>
         {removedStop && <Notice tone="warning" text="Điểm dừng đang xem không còn trong lịch mới. Chọn lại điểm dừng trước khi xem tour." />}
         {removedDay && <Notice tone="warning" text="Ngày đang xem không còn trong lịch mới. Đang hiển thị ngày khả dụng; hãy chọn lại ngày cần xem." />}
@@ -202,7 +204,7 @@ export function PassengerLiveItineraryScreen() {
       {sheet === 'groups' && <PassengerButton label="Quay lại chi tiết tour" variant="text" onPress={() => setSheet('tour')} />}
       {sheet === 'tour' && context.can('EXCURSION_BOOKING') && !!catalog.voyage && <PassengerButton label="Xem tour trong chuyến này" variant="secondary" onPress={() => {
         close();
-        router.push({ pathname: '/passenger-activities', params: { view: 'excursions', bookingId: catalog.voyage?.bookingId } });
+        router.push({ pathname: '/passenger-activities', params: { view: 'excursions' } });
       }} />}
       <PassengerButton label="Quay lại hải trình" onPress={close} />
     </PassengerSheet>

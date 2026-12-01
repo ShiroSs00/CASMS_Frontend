@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { Disclosure, EmptyState, FilterChips, SearchField, ui } from '@/components/passenger/PassengerUI';
-import { Choice, BookingSelection, ConfirmAction, ErrorNotice, Input, LivePage, Loading, StatusBadge } from './PassengerActionUI';
+import { Choice, ConfirmAction, ErrorNotice, Input, LivePage, Loading, SingleVoyageStatusView, StatusBadge } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
 import { dateTime, money, positiveQuantity, quantityError, serviceRequestActions, serviceRequestInput } from './passenger-model';
 import type { Service, ServiceRequest } from './passenger-types';
@@ -64,11 +64,17 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     }).catch(error => { if (current) setJournalError(error); });
     return () => { current = false; };
   }, [context.ready, context.owner, journalAttempt]);
+  const pendingBelongsToCurrent = !!pendingOperation
+    && pendingOperation.bookingId === selection.bookingId
+    && pendingOperation.bookingPassengerId === selection.bookingPassengerId;
+  const foreignPendingOperation = !!pendingOperation && !!selection.bookingId && !pendingBelongsToCurrent;
+
   async function recover() {
     const owner = context.owner, pending = pendingRef.current;
     if (!owner || !pending || submitLock.current) return;
     if (pending.bookingId !== selection.bookingId || pending.bookingPassengerId !== selection.bookingPassengerId) {
-      setValidation(new Error('Chọn đúng chuyến và hồ sơ của yêu cầu đang chờ trước khi đối chiếu.')); return;
+      setValidation(new Error('Yêu cầu đang chờ thuộc hồ sơ chuyến đi khác. Vui lòng liên hệ quầy dịch vụ hành khách để kiểm tra.'));
+      return;
     }
     submitLock.current = true;
     const epoch = context.auth.session?.signedInAt, backend = getApiUrl();
@@ -81,7 +87,6 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       await clearServiceOperation(owner, pending.key);
       assertScope();
       pendingRef.current = null; payloadRef.current = null; setPendingOperation(null);
-      selection.choose(saved.bookingId ?? pending.bookingId, pending.bookingPassengerId);
       setOperation(null); setTab('requests'); await requests.refetch();
       if (context.can('BOOKING_READ')) void entitlements.refetch();
       if (context.can('SERVICE_READ')) void services.refetch();
@@ -98,8 +103,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const own = ownRequests(requests.data ?? [], selection.bookingId, selection.bookingPassengerId);
   const visibleRequests = own.filter(row => requestFilter === 'all' || (requestFilter === 'active' ? ['REQUESTED','ACCEPTED','IN_PROGRESS'].includes(row.status) : row.status === 'COMPLETED'));
   const beforeDeparture = !!selection.booking.data && now < Date.parse(selection.booking.data.departureDatetime);
-  const selectedPerson = selection.people.find(p => p.bookingPassengerId === selection.bookingPassengerId);
-  const canCreate = selection.ready;
+  const selectedPerson = selection.person;
+  const canCreate = selection.ready && !foreignPendingOperation;
   function open(value: Operation) {
     if (submitLock.current || !selection.ready || !operationLoaded || (value.kind !== 'create' && (!!pendingOperation || requests.isFetching || !!requests.error))) return;
     action.reset(); setValidation(null); setSlotId(''); setQuantity(value.kind === 'create' ? '1' : String(value.request.quantity)); setNote(value.kind === 'create' ? '' : value.request.note ?? ''); setOperation(value);
@@ -224,21 +229,32 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   }
 
   return <LivePage title="Dịch vụ trên tàu" permission={passengerCataloguePermissions} detail={!embedded} selected="services"
-    onRefresh={() => { void services.refetch(); void requests.refetch(); void entitlements.refetch(); void selection.source.refetch(); }} refreshing={services.isFetching || requests.isFetching}>
+    onRefresh={() => { void services.refetch(); void requests.refetch(); void entitlements.refetch(); void selection.source.refetch(); if (selection.bookingId) void selection.booking.refetch(); }} refreshing={services.isFetching || requests.isFetching}>
+    {selection.status !== 'ready' || selection.routeMismatch ? (
+      <SingleVoyageStatusView
+        status={selection.status}
+        error={selection.source.error}
+        paused={selection.source.fetchStatus === 'paused'}
+        routeMismatch={selection.routeMismatch}
+        onRetry={() => { void selection.source.refetch(); }}
+      />
+    ) : <>
     <PassengerButton compact label="Hoạt động và tour" variant="text" onPress={() => router.push('/passenger-activities')} />
     <PassengerButton compact label="Quyền lợi đã mua" variant="text" onPress={() => router.push('/passenger-packages')} />
-    <BookingSelection selection={selection} />
-    {!selection.ready && selection.voyage && <Text style={ui.body}>Chỉ gửi hoặc sửa yêu cầu khi hồ sơ chuyến đang hoạt động đã được xác minh. Chuyến đã kết thúc hoặc bị hủy chỉ có thể xem lại.</Text>}
+    {!selection.allowsActions && selection.voyage && <Text style={ui.body}>Chuyến đi đã kết thúc hoặc bị hủy. Bạn chỉ có thể xem lại dịch vụ và yêu cầu trước đó.</Text>}
     {!operationLoaded && !journalError && <Loading text="Đang kiểm tra yêu cầu đang chờ…" />}
     <ErrorNotice error={journalError} retry={() => { setJournalError(null); setJournalAttempt(value => value + 1); }} />
-    <Text style={ui.caption}>Dịch vụ và lịch phục vụ dành cho hồ sơ trong chuyến đã chọn. Điều kiện được kiểm tra lại khi gửi yêu cầu.</Text>
-    <ErrorNotice error={selection.booking.error ?? entitlements.error} />
-    {selection.voyage && <Text style={ui.body}>{selection.voyage.cruiseName} · {selectedPerson?.fullName ?? 'Đang xác minh hồ sơ'} · {requests.isSuccess && !requests.error ? `${own.filter(r => ['REQUESTED','ACCEPTED','IN_PROGRESS'].includes(r.status)).length} yêu cầu đang xử lý` : 'Chưa cập nhật yêu cầu'}</Text>}
+    <ErrorNotice error={selection.booking.error ?? entitlements.error} retry={() => { if (selection.bookingId) void selection.booking.refetch(); void entitlements.refetch(); }} />
     {(services.fetchStatus === 'paused' || requests.fetchStatus === 'paused') && <Text style={ui.body}>Đang chờ kết nối. Kiểm tra mạng và kéo xuống để cập nhật; chưa gửi thêm yêu cầu khi kết quả cũ chưa rõ.</Text>}
-    {pendingOperation && <View style={ui.card}>
+    {pendingBelongsToCurrent && <View style={ui.card}>
       <Text style={ui.sectionTitle}>Yêu cầu cần đối chiếu</Text>
       <Text style={ui.body}>Lần gửi trước chưa rõ kết quả. Kiểm tra trước khi gửi tiếp. Nếu cần gửi lại, giữ nguyên số lượng, lịch và nhập lại đúng ghi chú trước đó.</Text>
       <PassengerButton label="Kiểm tra yêu cầu đã lưu" disabled={action.isPending} onPress={() => { void recover(); }} />
+    </View>}
+    {foreignPendingOperation && <View style={ui.card}>
+      <Text style={ui.sectionTitle}>Yêu cầu trước cần hỗ trợ kiểm tra</Text>
+      <Text style={ui.body}>Thiết bị đang lưu một yêu cầu dịch vụ chưa rõ kết quả thuộc hồ sơ khác. Hệ thống giữ nguyên bản ghi để tránh gửi trùng; vui lòng liên hệ hỗ trợ để kiểm tra.</Text>
+      <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
     </View>}
     <ErrorNotice error={onboardError(validation)} />
     <FilterChips items={[{ key: 'catalog', label: 'Dịch vụ' }, { key: 'requests', label: 'Yêu cầu của tôi' }]} selected={tab} onSelect={setTab} />
@@ -260,7 +276,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       {!selection.source.isPending && !selection.source.error && !!selection.bookingId && !requests.isPending && !requests.error && !visibleRequests.length && <EmptyState title="Chưa có yêu cầu" />}
       {visibleRequests.map(request => <View key={request.id} style={ui.card}>
         <Text style={ui.sectionTitle}>{services.data?.find(s => s.id === request.serviceId)?.name ?? 'Yêu cầu dịch vụ'}</Text>
-        <StatusBadge status={request.status} />{request.bookingPassengerId && <Text style={ui.caption}>{selection.booking.data?.passengers.find(p => p.bookingPassengerId === request.bookingPassengerId)?.fullName ?? 'Hành khách trong chuyến đi'}</Text>}<Text style={ui.body}>Số lượng {request.quantity}</Text><Text style={ui.caption}>{dateTime(request.requestTime)}</Text>
+        <StatusBadge status={request.status} /><Text style={ui.body}>Số lượng {request.quantity}</Text><Text style={ui.caption}>{dateTime(request.requestTime)}</Text>
         {request.fareBenefitSnapshotId && <Text style={ui.body}>Đã liên kết quyền lợi gói du thuyền.</Text>}
         <Text style={ui.body}>Đã phục vụ {request.fulfilledQuantity ?? 'chưa ghi nhận'} {request.fulfillmentUnitCode ?? ''}</Text>
         {request.usageMode && request.usageMode !== 'LEGACY' && <Text style={ui.caption}>{request.usageMode === 'PRE_CRUISE' ? 'Trước chuyến' : 'Trên tàu'}</Text>}
@@ -293,5 +309,6 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       {operation?.kind !== 'cancel' && <><Input label="Số lượng" value={quantity} onChange={setQuantity} numeric maxLength={10} disabled={action.isPending || !!pendingOperation?.payload} error={quantityError(quantity)} /><Input label="Ghi chú nếu có" value={note} onChange={setNote} multiline maxLength={500} disabled={action.isPending} /></>}
       <ErrorNotice error={onboardError(validation)} />
     </ConfirmAction>
+    </>}
   </LivePage>;
 }

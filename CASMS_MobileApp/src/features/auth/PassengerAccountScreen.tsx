@@ -6,9 +6,8 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, spacing, typeScale } from '@/constants/ocevie';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
-import { ErrorNotice, LivePage, Loading } from '@/features/passenger-actions/PassengerActionUI';
+import { ErrorNotice, LivePage, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { voyageAllowsActions } from '@/features/passenger-actions/passenger-model';
-import { PassengerVoyageChooser } from '@/features/home/PassengerVoyageChooser';
 import { voyageLabel } from '@/features/home/voyage-home-model';
 import { authActions } from './session-store';
 
@@ -17,10 +16,10 @@ export function PassengerAccountScreen() {
   const { context, voyage, person, cruise, booking } = catalog;
   const profile = context.ready ? context.me.data : undefined;
   const name = profile?.fullName ?? profile?.username ?? 'Hành khách';
-  const canUseVoyage = voyageAllowsActions(cruise?.status ?? voyage?.cruiseStatus)
+  const canUseVoyage = catalog.voyageStatus === 'ready'
+    && voyageAllowsActions(cruise?.status ?? voyage?.cruiseStatus)
     && !booking.error && !catalog.error && !!person && !booking.isFetching && !catalog.isFetching;
   const [sheet, setSheet] = useState<'profile' | 'logout' | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
 
   return <LivePage title="Tài khoản" detail={false} selected="account">
@@ -30,28 +29,31 @@ export function PassengerAccountScreen() {
         {!!profile?.email && <Text selectable style={ui.caption}>{profile.email}</Text>}</View>
     </View>
     <View style={styles.section}><SectionHeading title="Chuyến đi của bạn" />
-      <ErrorNotice error={catalog.error} retry={() => { void catalog.refetch(); }} />
-      <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={() => {
-        if (booking.error) void booking.refetch(); else void catalog.refetchCruise();
-      }} />
-      {catalog.fetchStatus === 'paused' && <Text style={ui.body}>Đang chờ kết nối để tải chuyến đi.</Text>}
-      {context.can('BOOKING_READ') && catalog.isLoading && <Loading text="Đang tải chuyến đi…" />}
-      {voyage && <PassengerListItem title={voyage.cruiseName}
-        supporting={[voyageLabel[cruise?.status ?? voyage.cruiseStatus], person?.cabinNumber && `Phòng ${person.cabinNumber}`].filter(Boolean).join(' · ')}
-        icon="sailing" onPress={() => router.push('/cruise')} />}
-      {context.can('BOOKING_READ') && catalog.isSuccess && !catalog.voyages.length && <Text style={ui.body}>Chưa có chuyến đi khả dụng.</Text>}
-      {(catalog.voyages.length > 1 || (!voyage && catalog.voyages.length === 1)) && <PassengerButton
-        label={voyage ? 'Đổi chuyến đi' : 'Chọn chuyến đi'} variant="secondary" onPress={() => setChoosing(true)} />}
-      {context.can('BOOKING_READ') && <PassengerListItem compact title="Chuyến đi của tôi" supporting="" icon="sailing" onPress={() => router.push('/passenger-bookings')} />}
-      {canUseVoyage && voyage && (context.can('ACTIVITY_READ') || context.can('EXCURSION_READ')) && <PassengerListItem compact
-        title="Hoạt động và tour của tôi" supporting="" icon="explore"
-        onPress={() => router.push({ pathname: '/passenger-activities', params: { bookingId: voyage.bookingId } })} />}
-      {context.can('BOOKING_READ') && <PassengerListItem compact title="Quyền lợi đã mua" supporting="" icon="restaurant" onPress={() => router.push('/passenger-packages')} />}
-      {canUseVoyage && voyage && context.can('CHECKIN_READ') && <PassengerListItem title="Check-in trước chuyến"
-        supporting="Xem tình trạng và hoàn tất hồ sơ" icon="assignment_ind"
-        onPress={() => router.push({ pathname: '/check-in', params: { bookingId: voyage.bookingId } })} />}
-      {context.can('NOTIFICATION_READ') && <PassengerListItem title="Thông báo" supporting="Tin nhắn dành cho tài khoản của bạn" icon="notifications" onPress={() => router.push('/notifications')} />}
-      {voyage && <PassengerListItem compact title="Chi tiêu của tôi" supporting="Hạn mức cá nhân và lịch sử giao dịch" icon="room_service" onPress={() => router.push('/spending')} />}
+      {catalog.voyageStatus !== 'ready' ? (
+        <SingleVoyageStatusView
+          status={catalog.voyageStatus}
+          error={catalog.error}
+          paused={catalog.fetchStatus === 'paused'}
+          onRetry={() => { void catalog.refetch(); }}
+        />
+      ) : <>
+        <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={() => {
+          if (booking.error) void booking.refetch(); else void catalog.refetchCruise();
+        }} />
+        {voyage && <PassengerListItem title={voyage.cruiseName}
+          supporting={[voyageLabel[cruise?.status ?? voyage.cruiseStatus], person?.cabinNumber && `Phòng ${person.cabinNumber}`].filter(Boolean).join(' · ')}
+          icon="sailing" onPress={() => router.push('/cruise')} />}
+        {canUseVoyage && voyage && (context.can('ACTIVITY_READ') || context.can('EXCURSION_READ')) && <PassengerListItem compact
+          title="Hoạt động và tour của tôi" supporting="" icon="explore"
+          onPress={() => router.push('/passenger-activities')} />}
+        {context.can('BOOKING_READ') && <PassengerListItem compact title="Quyền lợi đã mua" supporting="" icon="restaurant" onPress={() => router.push('/passenger-packages')} />}
+        {canUseVoyage && voyage && context.can('CHECKIN_READ') && <PassengerListItem title="Thủ tục lên tàu"
+          supporting="Xem tình trạng và hoàn tất hồ sơ" icon="assignment_ind"
+          onPress={() => router.push('/check-in')} />}
+        {context.can('CHECKIN_READ') && voyage && <PassengerListItem compact title="Thẻ hành khách" supporting="" icon="assignment_ind" onPress={() => router.push('/passenger-qr')} />}
+        {voyage && <PassengerListItem compact title="Chi tiêu của tôi" supporting="Hạn mức cá nhân và lịch sử giao dịch" icon="room_service" onPress={() => router.push('/spending')} />}
+      </>}
+      {context.can('NOTIFICATION_READ') && <PassengerListItem title="Thông báo" supporting="Tin nhắn thuộc chuyến đi của bạn" icon="notifications" onPress={() => router.push('/notifications')} />}
     </View>
     <View style={styles.section}><SectionHeading title="Tài khoản & hỗ trợ" />
       <PassengerListItem compact title="Thông tin cá nhân" supporting="" icon="assignment_ind" onPress={() => setSheet('profile')} />
@@ -59,7 +61,6 @@ export function PassengerAccountScreen() {
       <PassengerListItem compact title="An toàn trên tàu" supporting="Hướng dẫn khẩn cấp" icon="error" onPress={() => router.push({ pathname: '/support', params: { topic: 'safety' } })} />
     </View>
     <PassengerButton label="Đăng xuất" variant="text" onPress={() => setSheet('logout')} />
-    <PassengerVoyageChooser catalog={catalog} visible={choosing} onClose={() => setChoosing(false)} />
     <PassengerSheet dismissible={!busy} visible={sheet !== null}
       title={sheet === 'profile' ? 'Thông tin cá nhân' : 'Kết thúc phiên?'} onClose={() => setSheet(null)}>
       {sheet === 'profile' ? <>

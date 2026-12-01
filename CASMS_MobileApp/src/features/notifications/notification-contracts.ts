@@ -14,9 +14,39 @@ export function uniqueNotifications(rows: z.infer<typeof notificationSchema>[]) 
   }
   return [...map.values()].sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
-export function notificationDestination(item: z.infer<typeof notificationSchema>, voyages: readonly { bookingPassengerId: string; bookingId: string; cruiseId: string; itineraryId?: string | null }[], currentBP?: string) {
-  if (item.notificationType !== 'CRUISE_SCHEDULE_CHANGE' || !item.bookingPassengerId) return { kind: 'unavailable' as const };
-  const voyage = voyages.find(row => row.bookingPassengerId === item.bookingPassengerId);
+
+/** Explicit account-level safety/system types allowed when bookingPassengerId is null. */
+const allowedAccountNotificationTypes = new Set([
+  'SAFETY_ALERT',
+  'EMERGENCY_ALERT',
+  'SYSTEM_ALERT',
+  'SECURITY_ALERT',
+]);
+
+/** Keep only notifications for the verified voyage passenger or verified account-level safety alerts. */
+export function filterVoyageNotifications<T extends { bookingPassengerId: string | null; notificationType: string }>(
+  rows: readonly T[],
+  currentBP?: string,
+): T[] {
+  return rows.filter(item => {
+    if (item.bookingPassengerId) {
+      return !!currentBP && item.bookingPassengerId === currentBP;
+    }
+    return allowedAccountNotificationTypes.has(item.notificationType);
+  });
+}
+
+/** Single Voyage destination: only opens itinerary for the active verified voyage; never switches voyages. */
+export function notificationDestination(
+  item: z.infer<typeof notificationSchema>,
+  voyages: readonly { bookingPassengerId: string; bookingId: string; cruiseId: string; itineraryId?: string | null }[],
+  currentBP?: string,
+) {
+  if (item.notificationType !== 'CRUISE_SCHEDULE_CHANGE' || !item.bookingPassengerId || !currentBP) {
+    return { kind: 'unavailable' as const };
+  }
+  if (item.bookingPassengerId !== currentBP) return { kind: 'unavailable' as const };
+  const voyage = voyages.find(row => row.bookingPassengerId === currentBP);
   if (!voyage?.itineraryId) return { kind: 'unavailable' as const };
-  return { kind: currentBP === voyage.bookingPassengerId ? 'itinerary' as const : 'switch' as const, voyage };
+  return { kind: 'itinerary' as const, voyage };
 }
