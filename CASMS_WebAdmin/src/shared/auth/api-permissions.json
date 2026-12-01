@@ -5322,6 +5322,30 @@
   },
   {
     "method": "GET",
+    "path": "/booking/{bookingId}/cabin-allocation-options",
+    "mode": "ALL",
+    "permissions": [
+      "BOOKING_CABIN_ASSIGN"
+    ],
+    "roles": [
+      "BOOKING_AGENT"
+    ],
+    "source": "com/casms/booking/controller/BookingController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/booking/{bookingId}/cabin-allocations/{groupKey}",
+    "mode": "ALL",
+    "permissions": [
+      "BOOKING_CABIN_ASSIGN"
+    ],
+    "roles": [
+      "BOOKING_AGENT"
+    ],
+    "source": "com/casms/booking/controller/BookingController.java"
+  },
+  {
+    "method": "GET",
     "path": "/destinations/active",
     "mode": "PUBLIC",
     "permissions": [],

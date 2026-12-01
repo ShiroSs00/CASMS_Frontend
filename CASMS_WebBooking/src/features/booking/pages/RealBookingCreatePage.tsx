@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
-import { apiRequest, useReadQuery } from '@/shared/api'
+import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, Field, Notice, Panel } from '@/shared/ui'
 import { cruisePackageApi } from '@/domain/cruise-package'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, realBookingApi } from '../api/real-booking-api'
-import { createQuotedBooking, quoteSelection, requestBookingQuote } from '../api/booking-quote-api'
+import { createQuotedBooking, quoteSelection, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
 import { PassengerDetailsFields } from '../components/LiveBookingFields'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { CruisePackageCabinSelection } from '../components/CruisePackageCabinSelection'
@@ -290,7 +290,34 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
 
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [termsError, setTermsError] = useState('')
+  const [recovering, setRecovering] = useState(false)
+  const [recoveryFeedback, setRecoveryFeedback] = useState('')
   const termsCheckboxRef = useRef<HTMLInputElement>(null)
+  async function handleRecoverBooking() {
+    if (!quoteIntent || recovering || submissionLockRef.current) return
+    setRecovering(true)
+    setRecoveryFeedback('')
+    try {
+      const recovered = await recoverQuotedBooking({
+        cruiseId: draft.cruiseId,
+        idempotencyKey: quoteIntent.idempotencyKey,
+        guestToken: quoteIntent.guestToken,
+      })
+      setSaved(recovered)
+      setUncertain(false)
+      setError('')
+    } catch (value) {
+      if (value instanceof ApiError && value.status === 404) {
+        setUncertain(false)
+        setError('')
+        setRecoveryFeedback('Hệ thống xác nhận yêu cầu trước chưa được ghi nhận. Bạn có thể bấm gửi lại với cùng mã giao dịch.')
+      } else {
+        setRecoveryFeedback(value instanceof Error ? value.message : 'Chưa đối chiếu được kết quả từ máy chủ. Vui lòng thử lại.')
+      }
+    } finally {
+      setRecovering(false)
+    }
+  }
   async function next(event: FormEvent) {
     event.preventDefault()
     if (locked || submissionLockRef.current) return
@@ -399,7 +426,8 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       )}
     </div>
   </>}>
-    {(uncertain || quoteUnknown) && <div ref={recovery} tabIndex={-1} role="region" aria-label="Cần đối chiếu kết quả"><Notice title={uncertain ? 'Cần kiểm tra kết quả trước khi đặt lại' : 'Chưa nhận được kết quả báo giá'} tone="warning"><p>{uncertain ? 'Hệ thống có thể đã tiếp nhận yêu cầu. Đã khóa gửi lại để tránh tạo trùng. Nếu chưa có mã, liên hệ bộ phận hỗ trợ để kiểm tra bằng thông tin người đại diện.' : 'Chưa có mã báo giá để đối chiếu. Thông tin đã nhập được giữ; vui lòng liên hệ bộ phận hỗ trợ trước khi tiếp tục.'}</p><ButtonLink tone="secondary" to="/booking/lookup">Tra cứu khi đã có mã</ButtonLink></Notice></div>}
+    {(uncertain || quoteUnknown) && <div ref={recovery} tabIndex={-1} role="region" aria-label="Cần đối chiếu kết quả"><Notice title={uncertain ? 'Cần kiểm tra kết quả trước khi đặt lại' : 'Chưa nhận được kết quả báo giá'} tone="warning"><p>{uncertain ? 'Hệ thống có thể đã tiếp nhận yêu cầu. Đã khóa gửi lại để tránh tạo trùng. Bấm đối chiếu kết quả bằng mã giao dịch trước khi thử lại.' : 'Chưa có mã báo giá để đối chiếu. Thông tin đã nhập được giữ; vui lòng liên hệ bộ phận hỗ trợ trước khi tiếp tục.'}</p>{recoveryFeedback && <p role="alert">{recoveryFeedback}</p>}<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>{uncertain && quoteIntent && <Button tone="primary" disabled={recovering} onClick={() => void handleRecoverBooking()}>{recovering ? 'Đang đối chiếu…' : 'Đối chiếu kết quả đặt chỗ'}</Button>}<ButtonLink tone="secondary" to="/booking/lookup">Tra cứu khi đã có mã</ButtonLink></div></Notice></div>}
+    {!uncertain && recoveryFeedback && <Notice title="Đã đối chiếu trạng thái" tone="info">{recoveryFeedback}</Notice>}
     {error && !uncertain && !quoteUnknown && <Notice title="Chưa hoàn tất yêu cầu" tone="error">{error}</Notice>}
     <form noValidate onSubmit={next}>
       {Object.keys(errors).length > 0 && <Notice title="Vui lòng kiểm tra thông tin" tone="error"><ul>{Object.entries(errors).map(([id, message]) => <li key={id}><button type="button" className={styles.errorLink} onClick={() => { const field = document.getElementById(id); if (field) field.focus(); else showInvalid({ [id]: message }) }}>{message}</button></li>)}</ul></Notice>}

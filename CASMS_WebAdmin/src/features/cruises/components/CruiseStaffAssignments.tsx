@@ -17,11 +17,11 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false, refr
   const canRemove = access.canDo('CRUISE_STAFF_REMOVE')
 
   const list = useReadQuery(
-    `cruise-staff:${cruiseId}:${canRead}:${refreshKey}`,
+    `cruise-staff:${access.userId}:${cruiseId}:${canRead}:${refreshKey}`,
     useCallback(signal => (canRead ? cruiseStaffApi.list(cruiseId, signal) : Promise.resolve([])), [cruiseId, canRead])
   )
   const options = useReadQuery(
-    `cruise-staff-options:${cruiseId}:${canAssign}:${refreshKey}`,
+    `cruise-staff-options:${access.userId}:${cruiseId}:${canAssign}:${refreshKey}`,
     useCallback(signal => (canAssign ? cruiseStaffApi.options(cruiseId, signal) : Promise.resolve(null)), [cruiseId, canAssign])
   )
 

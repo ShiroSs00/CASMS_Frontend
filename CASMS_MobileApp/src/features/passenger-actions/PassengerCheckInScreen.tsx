@@ -51,9 +51,9 @@ export function PassengerCheckInScreen() {
         }} />}
       {!!requested && requestedRows.length === 0 && !!options.length && !chosen &&
         <Text style={ui.body}>Đặt chỗ trong liên kết không khả dụng. Vui lòng chọn lại chuyến.</Text>}
-      {chosen && person && <View style={ui.card}><Text style={ui.sectionTitle}>{person.fullName}</Text><Text style={ui.body}>{chosen.cruiseName}</Text><Text style={ui.body}>{booking.data?.shipName ?? 'Chưa có thông tin tàu'}</Text><Text style={ui.body}>{person.cabinNumber ? 'Phòng ' + person.cabinNumber : 'Chưa được gán phòng'}</Text></View>}
+      {chosen && person && <View style={ui.card}><Text style={ui.sectionTitle}>{person.fullName}</Text><Text style={ui.body}>{chosen.cruiseName}</Text><Text style={ui.body}>{booking.data?.shipName ?? 'Chưa có thông tin tàu'}</Text><Text style={ui.body}>{person.cabinNumber ? 'Phòng ' + person.cabinNumber : 'Đang chờ phân bổ cabin vật lý'}</Text></View>}
       {chosen && <PassengerCheckIn key={context.auth.session?.signedInAt + ':' + chosen.bookingPassengerId} passengerId={chosen.bookingPassengerId} bookingId={chosen.bookingId}
-        contractAccepted={contractAccepted} refreshingVoyages={voyages.isFetching || !!voyages.error || bookings.isFetching || !!bookings.error || booking.isFetching || !!booking.error || !person}
+        contractAccepted={contractAccepted} hasAssignedCabin={Boolean(person?.cabinNumber)} refreshingVoyages={voyages.isFetching || !!voyages.error || bookings.isFetching || !!bookings.error || booking.isFetching || !!booking.error || !person}
         closedVoyage={['COMPLETED', 'CANCELLED'].includes(chosen.cruiseStatus)} />}
     </>}
   </LivePage>;
@@ -75,8 +75,8 @@ function canStartCheckin(record: CheckInRecord | undefined, missing: boolean) {
     || (record.checkinStatus === 'InProgress' && !hasEmergencyContact(record));
 }
 
-function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshingVoyages, closedVoyage }: {
-  passengerId: string; bookingId: string; contractAccepted?: boolean; refreshingVoyages: boolean; closedVoyage: boolean;
+function PassengerCheckIn({ passengerId, bookingId, contractAccepted, hasAssignedCabin, refreshingVoyages, closedVoyage }: {
+  passengerId: string; bookingId: string; contractAccepted?: boolean; hasAssignedCabin: boolean; refreshingVoyages: boolean; closedVoyage: boolean;
 }) {
   const context = usePassengerContext();
   const status = usePassengerQuery(['checkin', passengerId], signal => passengerApi.checkin(passengerId, signal), 'CHECKIN_READ');
@@ -93,7 +93,7 @@ function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshing
   const current = record?.checkinStatus;
   const contactSaved = hasEmergencyContact(record);
   const mayStart = canStartCheckin(record, missing);
-  const mayComplete = (current === 'InProgress' || current === 'Completed') && contactSaved && contractAccepted === true;
+  const mayComplete = (current === 'InProgress' || current === 'Completed') && contactSaved && contractAccepted === true && hasAssignedCabin;
   const contact = emergencyContact(name, phone);
   const valid = contact.valid;
   const ready = !closedVoyage && !refreshingVoyages && !status.isFetching && (!status.error || missing);
@@ -147,6 +147,7 @@ function PassengerCheckIn({ passengerId, bookingId, contractAccepted, refreshing
         onPress={() => router.push({ pathname: '/passenger-qr', params: { bookingId } })} />}
       {current === 'NeedsReview' && <Text style={ui.body}>Vui lòng gặp quầy dịch vụ hành khách để kiểm tra hồ sơ.</Text>}
       {contractAccepted === false && current !== 'BoardingReady' && <Text style={ui.body}>Bạn có thể hoàn tất check-in sau khi hợp đồng được chấp thuận.</Text>}
+      {!hasAssignedCabin && current !== 'BoardingReady' && <Text style={ui.body}>Cần được phân bổ cabin vật lý trước khi hoàn tất check-in lên tàu. Bạn vẫn có thể khai báo liên hệ khẩn cấp trước.</Text>}
       {mayStart && context.can('CHECKIN_CREATE') && <PassengerButton label="Khai báo liên hệ khẩn cấp"
         disabled={!ready} onPress={() => { action.reset(); setConfirm('start'); }} />}
       {mayComplete && context.can('CHECKIN_UPDATE') && <PassengerButton label="Hoàn tất check-in"

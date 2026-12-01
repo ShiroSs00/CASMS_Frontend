@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
 import { Button, DataTable, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { serviceAreaName, serviceType } from '@/shared/i18n/service-area-copy'
 import type { ServiceArea } from '../api/ship-areas-api'
@@ -20,6 +21,11 @@ const DEFAULT_POS_PERMISSIONS = [
   'ACTIVITY_REGISTRATION',
   'ACTIVITY_ATTENDANCE',
 ]
+const ACTIVITY_POS_PERMISSIONS = [
+  'ACTIVITY_READ',
+  'ACTIVITY_REGISTRATION',
+  'ACTIVITY_ATTENDANCE',
+]
 
 const areaLabel = (area: ServiceArea) =>
   serviceAreaName({ name: area.name ?? (area.kind ? serviceType(area.kind) : 'Khu vực chưa đặt tên'), kind: area.kind ?? '' })
@@ -29,12 +35,15 @@ export function ShipAreaPosConfig({
   deckId,
   areasOnDeck,
   allAreas,
+  areaUsageById,
 }: {
   shipId: string
   deckId: string
   areasOnDeck: ServiceArea[]
   allAreas: ServiceArea[]
+  areaUsageById?: ReadonlyMap<string, string>
 }) {
+  const access = useSessionAccess()
   const [selectedAreaId, setSelectedAreaId] = useState('')
   const [serviceId, setServiceId] = useState('')
   const [areaBusy, setAreaBusy] = useState(false)
@@ -52,11 +61,13 @@ export function ShipAreaPosConfig({
   const [copyError, setCopyError] = useState('')
   const lock = useRef(false)
 
-  const activeAreaId = areasOnDeck.some(a => a.id === selectedAreaId) ? selectedAreaId : ''
+  const serviceEligibleAreas = areasOnDeck.filter(a => areaUsageById?.get(a.id) !== 'ACTIVITY_SPACE')
+  const activeAreaId = serviceEligibleAreas.some(a => a.id === selectedAreaId) ? selectedAreaId : ''
   const activePosAreaId = areasOnDeck.some(a => a.id === posAreaId) ? posAreaId : ''
+  const isActivityPosArea = areaUsageById?.get(activePosAreaId) === 'ACTIVITY_SPACE'
 
   const servicesQuery = useReadQuery(
-    'ship-pos-services-catalog',
+    `ship-pos-services-catalog:${access.userId}`,
     useCallback(async signal => {
       const rows = await apiRequest<ServiceOption[]>('/servicepackage/services', { signal })
       return Array.isArray(rows) ? rows.filter(r => r && r.id && (!r.status || r.status === 'ACTIVE')) : []
@@ -64,7 +75,7 @@ export function ShipAreaPosConfig({
   )
 
   const areaServicesQuery = useReadQuery(
-    `ship-area-services:${shipId}:${activeAreaId}`,
+    `ship-area-services:${access.userId}:${shipId}:${activeAreaId}`,
     useCallback(
       async signal => {
         if (!activeAreaId) return [] as AreaServiceRow[]
@@ -78,7 +89,7 @@ export function ShipAreaPosConfig({
   )
 
   const terminalsQuery = useReadQuery(
-    `ship-pos-terminals:${shipId}`,
+    `ship-pos-terminals:${access.userId}:${shipId}`,
     useCallback(
       signal => apiRequest<PosTerminalRow[]>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, { signal }),
       [shipId],
@@ -150,7 +161,7 @@ export function ShipAreaPosConfig({
           areaId: activePosAreaId,
           code: posCode.trim(),
           name: posName.trim(),
-          permissions: DEFAULT_POS_PERMISSIONS,
+          permissions: isActivityPosArea ? ACTIVITY_POS_PERMISSIONS : DEFAULT_POS_PERMISSIONS,
           enabled: true,
         },
       })
@@ -201,7 +212,7 @@ export function ShipAreaPosConfig({
                   }}
                 >
                   <option value="">Chọn khu vực 3D</option>
-                  {areasOnDeck.map(area => (
+                  {serviceEligibleAreas.map(area => (
                     <option key={area.id} value={area.id}>
                       {areaLabel(area)}
                     </option>
@@ -310,7 +321,11 @@ export function ShipAreaPosConfig({
         {deckId && areasOnDeck.length > 0 ? (
           <form className={styles.stack} noValidate onSubmit={createTerminal}>
             <div className={styles.posFormGrid}>
-              <Field htmlFor="pos-terminal-area" label="Khu vực đặt máy *">
+              <Field
+                htmlFor="pos-terminal-area"
+                label="Khu vực đặt máy *"
+                hint={isActivityPosArea ? 'Khu vực hoạt động: máy POS sẽ chỉ được cấp quyền điểm danh và quản lý hoạt động.' : undefined}
+              >
                 <select
                   id="pos-terminal-area"
                   value={activePosAreaId}

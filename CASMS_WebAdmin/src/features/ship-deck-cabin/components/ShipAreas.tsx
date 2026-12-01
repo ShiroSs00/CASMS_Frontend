@@ -79,7 +79,7 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
  const [params,setParams]=useSearchParams()
  const requestedModel=params.get('shipModelId')??''
  const canReadModels=access.canDo('SHIP_MODEL_READ')
- const models=useReadQuery('area-models:'+shipId,useCallback(async signal=>{
+ const models=useReadQuery(`area-models:${access.userId}:${shipId}`,useCallback(async signal=>{
    if(!canReadModels)return [] as AreaModel[]
    const value=await apiRequest<AreaModel[]>('/ships/'+encodeURIComponent(shipId)+'/models',{signal})
    if(!Array.isArray(value)||value.some(model=>!model?.shipModelId||model.shipId!==shipId||typeof model.status!=='string'||!Number.isFinite(Date.parse(model.createdAt))))throw new Error('Chưa đối chiếu được phiên bản mô hình của tàu.')
@@ -94,9 +94,10 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
  const loadAreas=useCallback((signal:AbortSignal)=>modelId?readShipServiceAreas(shipId,signal,modelId):Promise.resolve([]),[shipId,modelId])
  const areas=useFleetQuery(`service-areas:${access.userId}:${shipId}:${modelId}`,loadAreas,Boolean(modelId)&&access.canDo('SHIP_CONFIGURATION_READ'))
  const canReadUsages=Boolean(modelId)&&access.canDo('SHIP_CONFIGURATION_READ')
- const usages=useReadQuery(`ship-area-usages:${shipId}:${modelId}`,useCallback(signal=>canReadUsages
+ const usages=useReadQuery(`ship-area-usages:${access.userId}:${shipId}:${modelId}`,useCallback(signal=>canReadUsages
    ?apiRequest<AreaUsage[]>('/ships/'+encodeURIComponent(shipId)+'/areas/usages',{signal,query:{shipModelId:modelId}})
    :Promise.resolve([]),[shipId,modelId,canReadUsages]))
+ const areaUsageById=new Map((usages.data??[]).map(item=>[item.id,item.area_usage]))
  const selected=decks.data?.find(value=>value.id===deck) ?? (!areas.loading&&!usages.loading
    ?preferredAreaDeck(decks.data??[],areas.data??[],usages.data??[]):undefined)
  const currentAreaIds=new Set((areas.data??[]).map(area=>area.id))
@@ -119,9 +120,9 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
    <div className={styles.deckPicker}><Field htmlFor="service-area-deck" label="Boong"><select id="service-area-deck" value={selected?.id??''} disabled={decks.loading||areas.loading||usages.loading||!decks.data?.length} onChange={event=>{setDeck(event.target.value);setSearch('');setKind('');setPage(1)}}>{!selected&&<option value="">{decks.loading||areas.loading||usages.loading?'Đang đối chiếu boong…':'Chưa có boong'}</option>}{decks.data?.map(value=><option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field></div>
    {usages.loading&&<Loading label="Đang đối chiếu phân loại khu vực…"/>}
    {usages.error&&<Notice title="Chưa đối chiếu được phân loại khu vực" tone="error"><Button onClick={usages.retry}>Thử lại phân loại</Button></Notice>}
-   {model.status==='READY'&&access.canDo('POS_MANAGE')&&<ShipAreaPosConfig key={modelId} shipId={shipId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]}/>}
+   {model.status==='READY'&&access.canDo('POS_MANAGE')&&<ShipAreaPosConfig key={modelId} shipId={shipId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]} areaUsageById={areaUsageById}/>}
    {model.status==='DRAFT'&&<p>Bản nháp dùng để rà soát phân loại. Gắn dịch vụ và đăng ký POS chỉ thực hiện trên mô hình Sẵn sàng.</p>}
-   {selected&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<ActivityAreaSetup key={selected.id} shipId={shipId} deckId={selected.id} currentAreaIds={currentAreaIds} query={usages}/>}
+   {selected&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<ActivityAreaSetup key={selected.id} shipId={shipId} deckId={selected.id} currentAreaIds={currentAreaIds} query={usages}/>}
    {decks.error&&<Notice title="Không tải được danh sách boong" tone="error">{decks.error}</Notice>}
    {!access.canDo('DECK_READ')&&<Empty title="Chưa có quyền xem boong"/>}
    {!decks.loading&&!decks.error&&decks.data?.length===0&&<Empty title="Tàu chưa có boong"/>}

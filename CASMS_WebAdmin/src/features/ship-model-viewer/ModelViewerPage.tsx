@@ -27,18 +27,18 @@ type AreaUsage = {
   cabin_id?: string | null
 }
 
-function AreaActivityUsage({ship,areaId}:{ship:string;areaId:string}) {
+function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:string}) {
   const access = useSessionAccess()
   const canRead = access.has('SHIP_CONFIGURATION_READ') || (access.roles.includes('CRUISE_MANAGER') && access.has('CRUISE_UPDATE_DRAFT'))
-  const canUpdate = access.has('SHIP_MODEL_OBJECT_UPDATE')
+  const canUpdate = access.roles.includes('ADMIN') && access.has('SHIP_MODEL_OBJECT_UPDATE')
   const root = '/ships/'+encodeURIComponent(ship)+'/areas'
-  const query = useReadQuery('viewer-area-usage:'+access.userId+':'+ship,
-    useCallback(signal=>canRead ? apiRequest<AreaUsage[]>(root+'/usages',{signal}) : Promise.resolve([]),[canRead,root]))
+  const query = useReadQuery('viewer-area-usage:'+access.userId+':'+ship+':'+model,
+    useCallback(signal=>canRead ? apiRequest<AreaUsage[]>(root+'/usages',{signal,query:model?{shipModelId:model}:undefined}) : Promise.resolve([]),[canRead,root,model]))
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const lock = useRef(false)
   const area = query.data?.find(item=>item.id===areaId)
-  const eligible = area && ['DRAFT','READY'].includes(area.model_status) && !area.cabin_id && !area.has_services
+  const eligible = area && area.model_status==='DRAFT' && !area.cabin_id && !area.has_services
   async function configure() {
     if(!canUpdate||!eligible||query.loading||query.error||lock.current)return
     lock.current=true
@@ -115,7 +115,7 @@ function Explore({ ship, model, manifest, mappings, sourcePath, designWorkspace 
       {file?<ModelCanvas key={`${model}:${file}`} workspace={designWorkspace} sourcePath={sourcePath?.(file)} ship={ship} model={model} file={file} autoFocusSelection selectionLabel={(area?serviceName(area):undefined)??(cabin?`Phòng ${cabin.cabinNumber}`:deck?.name)} selectionContext={deck?`Boong ${deck.number} · ${deck.name}`:undefined} selected={area?.nodeName??cabin?.nodeName??deck?.nodeName??''} onPick={pick}/>:<Notice title="Chưa có sơ đồ 3D" tone="warning">Không có dữ liệu hiển thị.</Notice>}
       {!designWorkspace&&<div className={styles.sceneLegend}><span><i/> {area?'Khu vực dịch vụ được chọn':cabin?'Phòng được chọn':'Đối tượng được chọn'}</span></div>}
     </div>
-    {(!designWorkspace||deck)&&<aside className={styles.inspector} aria-label="Chi tiết đối tượng">{area?<><button type="button" className={styles.clearSelection} onClick={()=>{setArea('');remember({designArea:''})}}>← Thông tin boong</button><AreaDetails area={area} manifest={manifest}/>{ship && <AreaActivityUsage key={area.id} ship={ship} areaId={area.id}/>}</>:cabin?<><button type="button" className={styles.clearSelection} onClick={()=>{setCabin('');remember({designCabin:''})}}>← Thông tin boong</button><CabinDetails cabin={cabin} manifest={manifest} localized={designWorkspace}/></>:<><div className={styles.detailTitle}><h2>{deck ? 'Thông tin boong' : 'Thông số tàu'}</h2></div><Facts localized={designWorkspace} rows={deck?[
+    {(!designWorkspace||deck)&&<aside className={styles.inspector} aria-label="Chi tiết đối tượng">{area?<><button type="button" className={styles.clearSelection} onClick={()=>{setArea('');remember({designArea:''})}}>← Thông tin boong</button><AreaDetails area={area} manifest={manifest}/>{ship && <AreaActivityUsage key={area.id} ship={ship} model={model} areaId={area.id}/>}</>:cabin?<><button type="button" className={styles.clearSelection} onClick={()=>{setCabin('');remember({designCabin:''})}}>← Thông tin boong</button><CabinDetails cabin={cabin} manifest={manifest} localized={designWorkspace}/></>:<><div className={styles.detailTitle}><h2>{deck ? 'Thông tin boong' : 'Thông số tàu'}</h2></div><Facts localized={designWorkspace} rows={deck?[
       ['Boong số',deck.number],['Cao độ',deck.elevationMetres!=null?`${designWorkspace?designNumber(deck.elevationMetres):deck.elevationMetres} m`:undefined],['Số khu vực dịch vụ',manifest.areas?.filter(a=>a.deckId===deck.id).length],['Số phòng',manifest.cabins.filter(c=>c.deckId===deck.id).length],
     ]:[['Số boong',decks.length],['Số khu vực dịch vụ',manifest.areas?.length],['Số phòng',manifest.cabins.length]]}/></>}
     {mappings && (cabin || deck) && <p role="status" className={styles.note}>

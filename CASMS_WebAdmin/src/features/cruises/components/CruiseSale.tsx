@@ -22,18 +22,13 @@ import {departureApi} from '../api/departure-api'
 import {cruisePackageApi} from '@/domain/cruise-package'
 import {decodeSaleReadiness} from '../model/departure-contract'
 import {useReadinessClock} from '../hooks/useReadinessClock'
-import {CRUISE_STATUSES,type CruiseRecord} from '../model/cruise-record'
-import type {CruiseOpenSaleResponseDto} from '../api/dto'
+import {type CruiseRecord} from '../model/cruise-record'
+import {decodeSaleRecord,executeOpenSale,reconcilePendingOpenSale,type SaleRecord,type SaleScope} from '../model/sale-reconciliation'
 import { ResumeSale } from './ResumeSale'
 import {StopSaleModal} from './StopSaleModal'
-type SaleRecord={cruiseId:string;revision:number;status:string;saleScope:string|null;openedForSaleAt:string|null;saleEventIdentity?:string|null}
-function decodeSaleRecord(value:SaleRecord,id:string):SaleRecord{
- if(!value||value.cruiseId!==id||!Number.isSafeInteger(value.revision)||value.revision<0||!CRUISE_STATUSES.includes(value.status as typeof CRUISE_STATUSES[number])||value.saleScope!=null&&!['WHOLE_CRUISE','CABIN_ONLY','SELECTED_PACKAGES'].includes(value.saleScope)||value.openedForSaleAt!=null&&(typeof value.openedForSaleAt!=='string'||!Number.isFinite(Date.parse(value.openedForSaleAt))))throw new ApiError('Chưa đọc được quyết định mở bán của đúng chuyến. Tải lại dữ liệu.',502)
- return{...value,openedForSaleAt:value.openedForSaleAt??null,saleScope:value.saleScope??null}
-}
 const scopeLabels={WHOLE_CRUISE:'Bán kèm tất cả gói tour đang hoạt động',CABIN_ONLY:'Không bán kèm gói tour',SELECTED_PACKAGES:'Chọn gói tour bán kèm'} as const
 const scopeEffects={WHOLE_CRUISE:'Bật bán tất cả gói tour đang hoạt động đã gắn với chuyến.',CABIN_ONLY:'Chuyến mở bán các gói du thuyền đã chọn ở trên.',SELECTED_PACKAGES:'Tích chọn các gói tour muốn bán kèm chuyến.'} as const
-type Scope='WHOLE_CRUISE'|'CABIN_ONLY'|'SELECTED_PACKAGES'
+type Scope=SaleScope
 const offerAmount=(value:string|number)=>new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(value))
 const sortedCsv=(values:readonly string[])=>[...values].sort().join(',')
 export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise:CruiseRecord;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onReady?:()=>void;onChanged?:()=>void}){
@@ -61,7 +56,7 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
  const query=useReadQuery(`scoped-sale:${access.userId}:${plan.data?.revision}:${key}`,fetchSaleReadiness)
  const saleRecord=useReadQuery(`sale-record:${cruise.cruiseId}:${epoch}:${cruise.revision}`,useCallback(signal=>apiRequest<SaleRecord>(`/cruise/${cruise.cruiseId}`,{signal}).then(value=>decodeSaleRecord(value,cruise.cruiseId)),[cruise.cruiseId]))
  const publicUrl=externalAppUrl(import.meta.env.VITE_BOOKING_APP_URL,'/cruises/'+encodeURIComponent(cruise.cruiseId))
- const activated=Boolean(saleRecord.data?.cruiseId===cruise.cruiseId&&saleRecord.data.openedForSaleAt&&Number.isFinite(Date.parse(saleRecord.data.openedForSaleAt))&&saleRecord.data.status==='PUBLISHED')
+ const activated=Boolean(saleRecord.data?.cruiseId===cruise.cruiseId&&saleRecord.data.openedForSaleAt&&Number.isFinite(Date.parse(saleRecord.data.openedForSaleAt))&&saleRecord.data.status==='PUBLISHED'&&!saleRecord.data.stoppedAt&&!cruise.stoppedAt)
  const data=query.data,needsFares=requiresCruisePackages(plan.data?.unifiedPackageReview,scope,data?.cabinOnlySalePermitted),saleAction=needsFares?'Mở bán các gói đã chọn':'Mở bán vé cabin'
  const currentReadings=[plan,fares,sellability,packages,query,saleRecord].every(read=>!read.loading&&!read.refreshing&&!read.error)
  const scopeEffect=needsFares?scopeEffects[scope]:'Chuyến chỉ mở bán vé cabin.'
@@ -76,25 +71,52 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
    const operationKey=JSON.stringify([cruise.cruiseId,data.cruiseRevision,data.fingerprint,scope,selection,offerSelection])
    if(!operation.current||operation.current.key!==operationKey)operation.current={key:operationKey,id:crypto.randomUUID()}
    const eventIdentity=operation.current.id
-   const saved=await apiRequest<CruiseOpenSaleResponseDto>(`/cruise/${cruise.cruiseId}/open-sale`,{method:'POST',body:{expectedRevision:data.cruiseRevision,saleScope:scope,packageIds:scope==='SELECTED_PACKAGES'?selected:[],cruisePackageOfferIds:needsFares?[...selectedFares].sort():[],fingerprint:data.fingerprint,eventIdentity}})
-   const actual=await apiRequest<SaleRecord>(`/cruise/${cruise.cruiseId}`)
-   if(needsFares){
-    const actualCruisePackages=(await cruisePackageApi.offers(cruise.cruiseId)).filter(f=>f.offer.saleEnabled).map(f=>f.offer.id).sort()
-    if(JSON.stringify(actualCruisePackages)!==JSON.stringify([...selectedFares].sort()))throw new ApiError('Chưa xác nhận đúng phạm vi gói du thuyền mở bán.',502)
+   const result=await executeOpenSale({
+    cruiseId:cruise.cruiseId,
+    expectedRevision:data.cruiseRevision!,
+    saleScope:scope,
+    packageIds:scope==='SELECTED_PACKAGES'?selected:[],
+    cruisePackageOfferIds:needsFares?[...selectedFares].sort():[],
+    needsFares,
+    fingerprint:data.fingerprint!,
+    eventIdentity,
+   })
+   if(result.outcome==='SUBSEQUENTLY_STOPPED'){
+    setError('Quyết định mở bán đã được ghi nhận nhưng chuyến hiện đang ở trạng thái tạm dừng mở bán. Dữ liệu đã được tải lại.')
+    setConfirm(false);setEpoch(n=>n+1);plan.retry();saleRecord.retry();sellability.retry();onChanged?.()
+    return
    }
-   if (
-    saved.cruiseId !== cruise.cruiseId || saved.status !== 'PUBLISHED'
-    || saved.saleEventIdentity !== eventIdentity || saved.saleScope !== scope
-    || !Number.isSafeInteger(saved.revision) || saved.revision < 0
-    || !saved.openedForSaleAt || !Number.isFinite(Date.parse(saved.openedForSaleAt))
-    || actual.cruiseId !== saved.cruiseId || actual.revision !== saved.revision
-    || actual.status !== saved.status || actual.saleScope !== scope
-    || actual.saleEventIdentity !== eventIdentity
-    || !actual.openedForSaleAt || Date.parse(actual.openedForSaleAt) !== Date.parse(saved.openedForSaleAt)
-   ) throw new ApiError('Chưa đối chiếu được quyết định mở bán đã lưu.', 502)
-   setSuccess(needsFares?'Đã ghi nhận quyết định mở bán và phạm vi gói du thuyền.':'Đã ghi nhận quyết định mở bán vé cabin.')
+   if(result.outcome==='READBACK_UNVERIFIED'){
+    setUncertain(true)
+    setSuccess('Máy chủ đã ghi nhận mở bán nhưng chưa tải lại được trạng thái hiện tại. Vui lòng bấm “Đối chiếu trạng thái hiện tại” trước khi thao tác tiếp.')
+    setConfirm(false);setEpoch(n=>n+1);plan.retry();saleRecord.retry();sellability.retry();onChanged?.()
+    return
+   }
+   setSuccess(result.outcome==='CONFIRMED_WITH_NEWER_REVISION'
+    ?'Đã xác nhận mở bán; chuyến vừa có cập nhật mới hơn từ hệ thống và đã được tải lại.'
+    :needsFares?'Đã ghi nhận quyết định mở bán và phạm vi gói du thuyền.':'Đã ghi nhận quyết định mở bán vé cabin.')
    setConfirm(false);setEpoch(n=>n+1);plan.retry();onChanged?.()
   }catch(reason){setError(reason instanceof ApiError&&!reason.code?reason.message:businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''));if(mutationOutcomeUnknown(reason))setUncertain(true)}finally{lock.current=false;setBusy(false)}
+ }
+ async function reconcileSale(){
+  if(lock.current)return
+  lock.current=true;setBusy(true);setError('')
+  try{
+   if(operation.current){
+    const reconciled=await reconcilePendingOpenSale({cruiseId:cruise.cruiseId,eventIdentity:operation.current.id,saleScope:scope})
+    if(reconciled.outcome==='CONFIRMED'){
+     setSuccess('Đã đối chiếu: quyết định mở bán đã được hệ thống ghi nhận.')
+    }else if(reconciled.outcome==='SUBSEQUENTLY_STOPPED'){
+     setError('Đã đối chiếu: quyết định mở bán đã được ghi nhận nhưng chuyến hiện đang tạm dừng mở bán.')
+    }else{
+     setSuccess('Đã đối chiếu: yêu cầu trước chưa được ghi nhận trên hệ thống. Bạn có thể kiểm tra lại và gửi lại.')
+    }
+   }
+   setUncertain(false);setConfirm(false);setEpoch(n=>n+1)
+   saleRecord.retry();sellability.retry();query.retry();fares.retry();packages.retry();plan.retry();onChanged?.()
+  }catch(reason){
+   setError(reason instanceof ApiError&&!reason.code?reason.message:businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''))
+  }finally{lock.current=false;setBusy(false)}
  }
  return <Panel title="Mở bán chuyến khởi hành">
   {stopSaleSuccess && <Notice title="Đã cập nhật" tone="success">{stopSaleSuccess}</Notice>}
@@ -152,7 +174,7 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
   {access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_OPEN_SALE')&&!cruise.stoppedAt&&<Button disabled={busy||uncertain||blocked||activated||saleRecord.loading||packages.loading||sellability.loading||query.loading||Boolean(query.error||packages.error||sellability.error||saleRecord.error)} onClick={()=>setConfirm(true)}>{activated?'Đã xác nhận mở bán':saleAction}</Button>}
    {access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_STOP_SALE')&&activated&&!cruise.stoppedAt&&<Button tone="danger" disabled={busy} onClick={()=>setStopSaleOpen(true)}>Tạm dừng mở bán</Button>}</div>
   {success&&<Notice title="Đã xác nhận mở bán" tone="success">{success}</Notice>}
-  {error&&!confirm&&<Notice title="Chưa xác nhận được mở bán" tone="error">{error}</Notice>}{uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả">Đọc lại quyết định và trạng thái bán hiện tại trước khi thao tác tiếp.<Button disabled={busy} onClick={()=>{setConfirm(false);saleRecord.retry();sellability.retry();query.retry();fares.retry();packages.retry();plan.retry()}}>Đối chiếu trạng thái hiện tại</Button></Notice>}
+  {error&&!confirm&&<Notice title="Chưa xác nhận được mở bán" tone="error">{error}</Notice>}{uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả">Đọc lại quyết định và trạng thái bán hiện tại trước khi thao tác tiếp.<Button disabled={busy} onClick={()=>void reconcileSale()}>Đối chiếu trạng thái hiện tại</Button></Notice>}
   {confirm&&<Modal busy={busy} title={saleAction} onClose={()=>{if(!busy)setConfirm(false)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setConfirm(false)}>Quay lại</Button><Button disabled={busy||blocked||uncertain||activated||query.loading||Boolean(query.error||packages.error||sellability.error||saleRecord.error)} onClick={()=>void open()}>{busy?'Đang xác nhận…':saleAction}</Button></>}>
    <p>{needsFares?'Website sẽ mở bán các gói bên dưới sau khi hệ thống kiểm tra lại điều kiện.':'Mở bán vé cabin theo chính sách giá đã được phê duyệt. Hệ thống kiểm tra lại điều kiện trước khi ghi nhận.'} Khách đặt chỗ trong thời gian nhận đặt chỗ đã định.</p><p><strong>{cruise.cruiseCode}</strong> · {unified?'Gói du thuyền đã chọn':scopeLabels[scope]}</p>{!unified&&<p>{scopeEffect}</p>}
    <ul>{fares.data?.filter(f=>selectedFares.includes(f.offer.id)).map(f=><li key={f.offer.id}>{f.template.version.name} · {f.offer.logicalCategory}{(()=>{const price=f.prices.find(p=>p.id===f.currentApprovedPriceRevisionId);return price?` · ${offerAmount(price.amount)} ${price.currencyCode}/người · Giá phiên bản ${price.revisionNumber}`:''})()}</li>)}</ul>

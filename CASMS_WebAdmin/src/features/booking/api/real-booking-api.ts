@@ -2,6 +2,8 @@ import { ApiError, apiRequest } from '@/shared/api';
 import { decodeBookingContext, decodeBookingSummary, type BookingContext, type BookingSummary } from '@/domain/booking-context';
 import { decodeCruisePackageBookingFields, type CabinSelectionMode, type CruisePackageCatalog, type CruisePackageBookingFields } from '@/domain/cruise-package';
 export type AvailableCabin = { cabinId: string; cabinNumber: string; deckId: string | null; deckNumber: number | null; deckName: string | null; cabinType: string; capacity: number; remainingCapacity: number; isAccessible: boolean | null; priceMultiplier?: number | null; estimatedPrice?: number | null }
+export type CabinAllocationGroupOption = { cabinGroupKey: string; cabinType: string | null; logicalCategory: string | null; allocated: boolean; assignedCabinId: string | null; assignedCabinNumber: string | null; assignedDeckNumber: number | null; members: { bookingPassengerId: string; fullName: string; participationStatus: string }[]; eligibleCabins: AvailableCabin[] }
+export type CabinAllocationOptions = { bookingId: string; bookingReference: string; bookingStatus: string; cruiseId: string; shipId: string | null; shipName: string | null; canAllocate: boolean; groups: CabinAllocationGroupOption[] }
 export type BookingListItem = BookingSummary & { createdAt: string | null; agreedFareAmount: number | null; currency: string | null; departureDatetime: string | null; passengerCount: number | null }
 type BookingProfile = BookingContext['passengers'][number] & CruisePackageBookingFields & { dateOfBirth: string | null; nationality: string | null; email: string | null; phoneNumber: string | null; deckNumber: number | null }
 export type BookingDetail = { holdExpiresAt?: string | null; representativeBookingPassengerId?: string | null } & Omit<BookingContext, 'passengers'> & { passengers: BookingProfile[]; shipName?: string | null; cruiseCode?: string | null; contractDocumentReference?: string | null; contractAcceptedAt?: string | null; totalPaidAmount?: number | null; outstandingBalance?: number | null; agreedFareAmount: number; currency: string; requiredDepositAmount: number; finalPaymentDueAt: string | null; contractReference: string | null; contractStatus: string | null; paymentPlan: string | null; contractSigningInstructions: string | null; departureDatetime: string | null; returnDatetime: string | null; cancellationReason: string | null; installments: { sequenceNo: number; requiredAmount: number; currency: string; dueAt: string | null; status: string; installmentType: string; description: string | null }[] }
@@ -190,4 +192,23 @@ export const realBookingApi = {
   },
   cancel: async (id: string, reason: string) => decodeBookingDetail(await apiRequest<unknown>(path(id) + '/cancel', { method: 'POST', body: { reason: reason.trim() } })),
   changeCabin: async (bookingPassengerId: string, newCabinId: string, changeReason: string,assignWholeGroup?:boolean) => decodeBookingDetail(await apiRequest<unknown>('/booking/change-cabin', { method: 'POST', body: { bookingPassengerId, newCabinId, changeReason: changeReason.trim() || undefined,assignWholeGroup } })),
+  cabinAllocationOptions: async (bookingId: string, signal?: AbortSignal): Promise<CabinAllocationOptions> => {
+    const data = await apiRequest<CabinAllocationOptions>(path(bookingId) + '/cabin-allocation-options', { signal })
+    if (!data || data.bookingId !== bookingId || !Array.isArray(data.groups)) {
+      throw new ApiError('Chưa đọc được danh sách nhóm giữ chỗ cần phân cabin.', 502)
+    }
+    return data
+  },
+  allocateInitialCabin: async (bookingId: string, groupKey: string, cabinId: string, reason?: string): Promise<BookingDetail> => {
+    const saved = decodeBookingDetail(
+      await apiRequest<unknown>(`${path(bookingId)}/cabin-allocations/${encodeURIComponent(groupKey)}`, {
+        method: 'PUT',
+        body: { cabinId, reason: reason?.trim() || undefined },
+      }),
+    )
+    if (saved.bookingId !== bookingId) {
+      throw new ApiError('Phản hồi phân bổ cabin không khớp đặt chỗ yêu cầu.', 502)
+    }
+    return saved
+  },
 }

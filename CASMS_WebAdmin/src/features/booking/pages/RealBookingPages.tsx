@@ -6,7 +6,7 @@ import { ApiError, useReadQuery } from '@/shared/api';
 import { useSessionAccess } from '@/shared/auth';
 import { Button, ButtonLink, DataTable, Empty, Field, ListFooter, Modal, Notice, PageHeader, Panel, PermissionLink as Link, RecordFacts } from '@/shared/ui';
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api';
-import { CruisePackageBookingHistory } from '../components/CruisePackageBookingCabin';
+import { CruisePackageBookingCabin, CruisePackageBookingHistory } from '../components/CruisePackageBookingCabin';
 import { BookingContractAcceptance } from '../components/BookingContractAcceptance';
 import { BookingRecord, BookingStatusBadge } from '../components/BookingRecord';
 import { BookingOperations } from '../components/BookingOperations';
@@ -163,6 +163,7 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
             onRead={latest => { if (detail.data) setReadback({ source: detail.data, booking: latest }); }} />
           <StaffCancellation confirmRequest key={`cancel:${bookingId}`} bookingId={bookingId} bookingStatus={booking.bookingStatus} formatDate={bookingWhen}
             onChanged={detail.retry} onLegacyAvailable={setLegacyCancelId} />
+          <CruisePackageBookingCabin key={`alloc:${bookingId}`} booking={booking} onChanged={() => actionCompleted('Đã phân bổ cabin vật lý cho nhóm giữ chỗ')} />
           <CruisePackageBookingHistory booking={booking} />
           {hasFare && <CruisePackageEntitlements bookingId={bookingId} passengers={booking.passengers} />}
         </aside>

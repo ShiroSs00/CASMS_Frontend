@@ -20,6 +20,7 @@ export function StopSaleModal({ isOpen, cruise, onClose, onSuccess }: StopSaleMo
   const [error, setError] = useState('')
   const [errors, setErrors] = useState<{ preset?: string; detail?: string }>({})
   const lock = useRef(false)
+  const operation = useRef<{ key: string; id: string } | null>(null)
 
   if (!isOpen) return null
 
@@ -49,7 +50,11 @@ export function StopSaleModal({ isOpen, cruise, onClose, onSuccess }: StopSaleMo
 
     const selectedLabel = preset ? STOP_SALE_PRESET_LABELS[preset] : 'Dừng bán'
     const fullReason = `${selectedLabel} — ${detail.trim()}`
-    const eventIdentity = `EVT-${cruise.cruiseCode}-STOP-${Date.now()}`
+    const opKey = JSON.stringify([cruise.cruiseId, cruise.revision, fullReason])
+    if (!operation.current || operation.current.key !== opKey) {
+      operation.current = { key: opKey, id: `EVT-${cruise.cruiseCode}-STOP-${crypto.randomUUID()}` }
+    }
+    const eventIdentity = operation.current.id
 
     try {
       const response = await departureApi.stopSale(cruise.cruiseId, {

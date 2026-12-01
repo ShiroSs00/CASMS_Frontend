@@ -3,6 +3,7 @@ import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { useLocation, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
@@ -484,7 +485,12 @@ function ShipManagerRow({
       await cruiseStaffApi.assign(cruise.cruiseId, { userId: selected.userId, roleInCruise: 'SHIP_MANAGER', notes: '' })
       onAssigned()
     } catch (cause) {
-      setError(staffingError(cause))
+      if (mutationOutcomeUnknown(cause)) {
+        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
+        options.retry()
+      } else {
+        setError(staffingError(cause))
+      }
     } finally {
       lock.current = false
       setBusy(false)
@@ -667,7 +673,12 @@ function StaffingReview({ request, refresh }: { request: StaffingRequest; refres
       await staffingApi.transition(request, action, reason.trim() || undefined)
       refresh()
     } catch (cause) {
-      setError(staffingError(cause))
+      if (mutationOutcomeUnknown(cause)) {
+        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
+        refresh()
+      } else {
+        setError(staffingError(cause))
+      }
     } finally {
       lock.current = false
       setBusy(false)
@@ -715,25 +726,25 @@ function StaffingReview({ request, refresh }: { request: StaffingRequest; refres
   )
 }
 
-function useStaffCandidates(cruiseId: string, kind: WorkPlan['windows'][number]['kind'] | undefined, resourceId: string | undefined, revision: number) {
+function useStaffCandidates(userId: string, cruiseId: string, kind: WorkPlan['windows'][number]['kind'] | undefined, resourceId: string | undefined, revision: number) {
   return useReadQuery(
-    `staffing-candidates:${cruiseId}:${revision}:${kind}:${resourceId}`,
+    `staffing-candidates:${userId}:${cruiseId}:${revision}:${kind}:${resourceId}`,
     useCallback(
       signal => (kind && resourceId ? staffingApi.candidates(cruiseId, kind, resourceId, signal) : Promise.resolve([])),
       [cruiseId, kind, resourceId],
     ),
-    `staffing-candidates:${cruiseId}:${kind}:${resourceId}`,
+    `staffing-candidates:${userId}:${cruiseId}:${kind}:${resourceId}`,
   )
 }
 
 function Assignments({ request, refresh, activityOnly = false, unavailable = false }: { request: StaffingRequest; refresh: () => void; activityOnly?: boolean; unavailable?: boolean }) {
   const access = useSessionAccess()
   const { cruiseId } = request
-  const plan = useReadQuery(`staffing-work:${cruiseId}:${request.revision}`, useCallback(signal => staffingApi.workPlan(cruiseId, signal), [cruiseId]), `staffing-work:${cruiseId}`)
+  const plan = useReadQuery(`staffing-work:${access.userId}:${cruiseId}:${request.revision}`, useCallback(signal => staffingApi.workPlan(cruiseId, signal), [cruiseId]), `staffing-work:${access.userId}:${cruiseId}`)
   const optionsQuery = useReadQuery(
-    `staffing-cruise-options:${cruiseId}:${request.revision}`,
+    `staffing-cruise-options:${access.userId}:${cruiseId}:${request.revision}`,
     useCallback(signal => cruiseStaffApi.options(cruiseId, signal), [cruiseId]),
-    `staffing-cruise-options:${cruiseId}`,
+    `staffing-cruise-options:${access.userId}:${cruiseId}`,
   )
   const shifts = (plan.data?.windows ?? []).filter(w => w.kind === 'ONBOARD' || w.kind === 'SHORE')
   const firstOpenService = activityOnly
@@ -750,7 +761,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
   const target = selectedTarget || firstOpenService
   const requirement = activityOnly ? undefined : request.requirements.find(item => item.serviceId === target)
   const shift = shifts.find(item => item.windowId === target)
-  const candidateQuery = useStaffCandidates(cruiseId, requirement ? 'SERVICE' : shift?.kind, requirement?.serviceId ?? shift?.resourceId, request.revision)
+  const candidateQuery = useStaffCandidates(access.userId ?? '', cruiseId, requirement ? 'SERVICE' : shift?.kind, requirement?.serviceId ?? shift?.resourceId, request.revision)
   const blocked = unavailable || plan.loading || plan.refreshing || Boolean(plan.error) || optionsQuery.loading || optionsQuery.refreshing || Boolean(optionsQuery.error) || candidateQuery.loading || candidateQuery.refreshing || Boolean(candidateQuery.error)
   const candidates = candidateQuery.data ?? []
   const externalOnboardStaff = (optionsQuery.data?.users ?? []).filter(
@@ -789,7 +800,15 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
       plan.retry()
       refresh()
     } catch (cause) {
-      setError(staffingError(cause))
+      if (mutationOutcomeUnknown(cause)) {
+        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
+        candidateQuery.retry()
+        optionsQuery.retry()
+        plan.retry()
+        refresh()
+      } else {
+        setError(staffingError(cause))
+      }
     } finally {
       lock.current = false
       setBusy(false)
@@ -805,7 +824,15 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
       await staffingApi.grantQualification(userId, shift.kind, shift.definitionId)
       candidateQuery.retry()
     } catch (cause) {
-      setError(staffingError(cause))
+      if (mutationOutcomeUnknown(cause)) {
+        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
+        candidateQuery.retry()
+        optionsQuery.retry()
+        plan.retry()
+        refresh()
+      } else {
+        setError(staffingError(cause))
+      }
     } finally {
       lock.current = false
       setBusy(false)
