@@ -9,5 +9,15 @@ export type CurrentEntry = EntryLocation & { entryId?: string; clientKey: string
 export type VersionSummary = { versionId: string; versionNumber: number; revision: number; status: 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED' | 'CANCELLED'; creatorId?: string | null; creatorName?:string|null; submitterId?: string | null; submitterName?:string|null; submittedAt?:string|null; rejectionReason?: string | null }
 export type CurrentVersion = VersionSummary & { tripId: string; tripCode?:string|null; publishedBy?:string|null;publishedByName?:string|null;publishedAt?:string|null;sourceVersionId?:string|null;createdAt?:string|null;updatedAt?:string|null; days: CurrentDay[]; stops: CurrentStop[]; entries: CurrentEntry[] }
 export type CurrentTrip = { earliestDeparture?: string | null; latestDeparture?: string | null; tripId: string; tripCode: string; name: string; description?: string | null; durationDays: number; durationNights: number; tripType: 'ROUND_TRIP' | 'ONE_WAY' | null; durationGroup?: 'SHORT' | 'LONG'; domesticRegions?: string[] | null; countryCodes?: string[] | null; plannedScope?: string | null; status: 'DRAFT' | 'READY' | 'ARCHIVED'; revision: number; structuralLockedAt?: string | null; createdByUserId?: string | null; latestVersionNumber?: number; latestVersionStatus?: VersionSummary['status']; updatedAt?: string; versions?: VersionSummary[] }
-export type CurrentSaveContent = { expectedRevision: number; days: Omit<CurrentDay, 'dayId' | 'departurePortName'>[]; stops: Omit<CurrentStop, 'stopId' | 'portName' | 'timeZoneId' | 'countryCode' | 'domesticRegion'>[]; entries: Omit<CurrentEntry, 'entryId' | EntryDisplayField>[] }
+export type CurrentSaveEntry = Omit<CurrentEntry, 'entryId' | EntryDisplayField | 'dayNumber' | 'title' | 'startDayNumber' | 'endDayNumber' | 'plannedEndTime' | 'locationText' | 'meetingPoint' | 'notes'> & {
+  dayNumber?: number
+  title?: string
+  startDayNumber?: number
+  endDayNumber?: number
+  plannedEndTime?: string
+  locationText?: string | null
+  meetingPoint?: string | null
+  notes?: string | null
+}
+export type CurrentSaveContent = { expectedRevision: number; days: Omit<CurrentDay, 'dayId' | 'departurePortName'>[]; stops: Omit<CurrentStop, 'stopId' | 'portName' | 'timeZoneId' | 'countryCode' | 'domesticRegion'>[]; entries: CurrentSaveEntry[] }
 
