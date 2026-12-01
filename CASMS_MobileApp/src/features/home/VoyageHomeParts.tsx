@@ -1,9 +1,51 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { MaterialIcon } from '@/components/passenger/MaterialIcon';
+import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, darkTheme, lightTheme, spacing, typeScale } from '@/constants/ocevie';
 import { formatMediaAttribution, resolveCruiseMedia, type PassengerMediaEntry } from '@/constants/passenger-media';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
+
+export type QuickActionItem = {
+  key: string;
+  label: string;
+  subtitle?: string;
+  icon: MaterialIconName;
+  onPress: () => void;
+};
+
+export function QuickActionGrid({ items }: { items: readonly QuickActionItem[] }) {
+  const { isNarrow } = usePassengerLayout();
+  if (!items.length) return null;
+  const singleColumn = isNarrow || items.length === 1;
+  return (
+    <View style={[homeStyles.quickGrid, singleColumn && homeStyles.quickGridSingle]}>
+      {items.map(item => (
+        <Pressable
+          key={item.key}
+          accessibilityRole="button"
+          accessibilityLabel={item.subtitle ? `${item.label}. ${item.subtitle}` : item.label}
+          onPress={item.onPress}
+          android_ripple={{ color: brand.tealSoft }}
+          style={({ pressed }) => [
+            homeStyles.quickTile,
+            singleColumn && homeStyles.quickTileSingle,
+            pressed && homeStyles.quickTilePressed,
+          ]}>
+          <View style={homeStyles.quickIcon}>
+            <MaterialIcon name={item.icon} color={brand.teal} size={22} />
+          </View>
+          <View style={homeStyles.quickCopy}>
+            <Text style={homeStyles.quickLabel} numberOfLines={2}>{item.label}</Text>
+            {!!item.subtitle && (
+              <Text style={homeStyles.quickSubtitle} numberOfLines={1}>{item.subtitle}</Text>
+            )}
+          </View>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 
 export function VoyageSummaryCard({ title, ship, dates, returnDate, label, cabin, media, recyclingKey, onPress, onSwitch }: {
   title: string;
@@ -131,4 +173,52 @@ export const homeStyles = StyleSheet.create({
   nextBadge: { color: brand.teal, fontSize: 12, lineHeight: 16, fontWeight: '600', letterSpacing: .5, marginTop: 3 },
   discovery: { flexDirection: 'row', gap: 16, alignItems: 'center' },
   discoveryIcon: { width: 72, height: 72, borderRadius: 20, backgroundColor: brand.tealSoft, alignItems: 'center', justifyContent: 'center' },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  quickGridSingle: { flexDirection: 'column', flexWrap: 'nowrap' },
+  quickTile: {
+    width: '48%',
+    flexGrow: 1,
+    minHeight: 74,
+    padding: spacing.md,
+    borderRadius: 16,
+    backgroundColor: lightTheme.surface,
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  quickTileSingle: { width: '100%', flexGrow: 0 },
+  quickTilePressed: { backgroundColor: brand.tealSoft, borderColor: brand.teal },
+  quickIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: brand.tealSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  quickCopy: { flex: 1, minWidth: 0, gap: 2 },
+  quickLabel: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: brand.navy },
+  quickSubtitle: { fontSize: 12, lineHeight: 16, color: lightTheme.textSecondary },
+  lifecycleCard: {
+    backgroundColor: lightTheme.surface,
+    borderRadius: controls.cardRadius,
+    borderWidth: 1,
+    borderColor: brand.teal,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  lifecycleCardMuted: {
+    borderColor: lightTheme.divider,
+    backgroundColor: lightTheme.surfaceHover,
+  },
+  lifecycleEyebrow: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: brand.teal,
+    letterSpacing: 0.4,
+  },
 });

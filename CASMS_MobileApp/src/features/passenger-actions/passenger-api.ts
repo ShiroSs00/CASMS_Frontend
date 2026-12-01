@@ -1,6 +1,7 @@
 import { notificationSchema as notification, countSchema, uniqueNotifications } from '../notifications/notification-contracts';
 import type { RequestOptions } from '../../lib/api/api-client';
 import { z } from 'zod';
+import { readShipDetail } from '../home/ship-information';
 import { readCardClaim } from './card-contracts';
 import { passengerCardStatus, readCatalogue, catalogueServices, catalogueSchedules, readFolioAccount, readPassengerFolio, type FolioAccount } from './synced-contracts';
 import { serviceSchema, scheduleSchema, requestSchema, activitySchema, activityAvailabilitySchema, excursionSchema, registrationSchema, entitlementSchema, decodeOnboard } from './onboard-contracts';
@@ -129,6 +130,9 @@ export function createPassengerApi(client: Transport) {
       const value = decode(voyageCruise, await client.request(`/cruise/${id(cruiseId)}`, { signal }));
       if (value.cruiseId !== cruiseId.toLowerCase()) throw new Error('Thông tin chuyến đi không khớp đặt chỗ.');
       return value;
+    },
+    async shipDetail(shipId: string, signal?: AbortSignal) {
+      return readShipDetail(await client.request(`/ships/${id(shipId)}`, { signal }), shipId);
     },
     async notifications(signal?: AbortSignal) { return uniqueNotifications(decode(z.array(notification), await client.request('/notifications', { signal }))); },
     async notificationUnread(signal?: AbortSignal) { return decode(z.object({ unreadCount: countSchema }), await client.request('/notifications/unread-count', { signal })).unreadCount; },

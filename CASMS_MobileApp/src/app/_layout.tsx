@@ -14,6 +14,7 @@ import { passengerLightColors } from '@/constants/passenger-light-theme';
 import { queryClient } from '@/lib/query-client';
 import { syncAppQueryFocus } from '@/lib/app-query-focus';
 import { authActions } from '@/features/auth/session-store';
+import { usePassengerNavigationLifecycle } from '@/hooks/use-passenger-navigation';
 import { apiConfiguration } from '@/lib/api';
 
 void SplashScreen.preventAutoHideAsync().catch(console.warn);
@@ -32,6 +33,7 @@ export default function RootLayout() {
 
 function RootContent() {
   const reduced = useMotionPreference();
+  usePassengerNavigationLifecycle();
   useEffect(() => {
     void authActions.restore();
     syncAppQueryFocus(AppState.currentState, Platform.OS);

@@ -1,6 +1,6 @@
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { type ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -11,6 +11,8 @@ import { authActions, useAuth } from '@/features/auth/session-store';
 import { landingLink, loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
 import { passengerApi, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
 import { resolveSingleVoyage, useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
 
 function loadingErrorCopy(error: unknown) {
@@ -50,12 +52,29 @@ function loadingErrorCopy(error: unknown) {
 
 /** Restore the session and load voyage context before opening the passenger workspace. */
 export function PassengerLoadingScreen() {
+  const nav = usePassengerNavigation();
   const status = useAuth(state => state.status);
   const session = useAuth(state => state.session);
   const savedSelection = useVoyageSelection(state => state.selection);
   const { returnTo, bookingId } = useLocalSearchParams<{ returnTo?: string; bookingId?: string }>();
   const context = usePassengerContext();
   const voyages = usePassengerQuery(['voyages'], passengerApi.voyages, 'BOOKING_READ');
+  const logoutLockRef = useRef(false);
+
+  const { refreshing: retrying, onRefresh: retryAll } = usePassengerRefresh(async () => {
+    const tasks: Promise<unknown>[] = [];
+    if (context.error || context.me.fetchStatus === 'paused') tasks.push(context.me.refetch());
+    if (voyages.error || voyages.fetchStatus === 'paused' || context.can('BOOKING_READ')) tasks.push(voyages.refetch());
+    await Promise.allSettled(tasks);
+  });
+
+  function handleLogout() {
+    if (logoutLockRef.current) return;
+    logoutLockRef.current = true;
+    void authActions.logout().finally(() => {
+      logoutLockRef.current = false;
+    });
+  }
 
   if (status === 'restoring') {
     return <PassengerEntryLoading caption="Đang mở ứng dụng…" />;
@@ -78,7 +97,7 @@ export function PassengerLoadingScreen() {
             Tài khoản này chưa thể truy cập ứng dụng hành khách. Vui lòng liên hệ đơn vị cấp tài khoản để kiểm tra.
           </Text>
           <View style={styles.actions}>
-            <PassengerButton label="Đăng xuất" onPress={() => { void authActions.logout(); }} />
+            <PassengerButton label="Đăng xuất" onPress={handleLogout} />
           </View>
         </View>
       </PassengerEntryLoading>
@@ -99,16 +118,14 @@ export function PassengerLoadingScreen() {
             {copy.canRetry && (
               <PassengerButton
                 label="Thử lại"
-                onPress={() => {
-                  if (context.error) void context.me.refetch();
-                  else void voyages.refetch();
-                }}
+                loading={retrying}
+                onPress={retryAll}
               />
             )}
             <PassengerButton
               label={copy.signOutLabel}
               variant={copy.canRetry ? 'text' : 'filled'}
-              onPress={() => { void authActions.logout(); }}
+              onPress={handleLogout}
             />
           </View>
         </View>
@@ -127,12 +144,10 @@ export function PassengerLoadingScreen() {
           <View style={styles.actions}>
             <PassengerButton
               label="Thử lại"
-              onPress={() => {
-                if (context.me.fetchStatus === 'paused') void context.me.refetch();
-                if (voyages.fetchStatus === 'paused') void voyages.refetch();
-              }}
+              loading={retrying}
+              onPress={retryAll}
             />
-            <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+            <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
           </View>
         </View>
       </PassengerEntryLoading>
@@ -158,9 +173,9 @@ export function PassengerLoadingScreen() {
                 Hành trình của bạn sẽ hiển thị sau khi đặt chỗ được xác nhận và liên kết với tài khoản.
               </Text>
               <View style={styles.actions}>
-                <PassengerButton label="Thử lại" onPress={() => { void voyages.refetch(); }} />
-                <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
-                <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+                <PassengerButton label="Thử lại" loading={retrying} onPress={retryAll} />
+                <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
+                <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
               </View>
             </View>
           </PassengerEntryLoading>

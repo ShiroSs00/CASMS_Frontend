@@ -1,10 +1,10 @@
-import { router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { brand, contentLayout, controls, passengerBrandTokens as tokens, spacing, typeScale } from '@/constants/ocevie';
-import { useAuth } from '@/features/auth/session-store';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { OceVieBrand } from './OceVieBrand';
 import { MaterialIcon } from './MaterialIcon';
 import { type PassengerTab } from './PassengerNavigation';
@@ -15,7 +15,8 @@ const titles: Record<PassengerTab, string> = { home: 'OceVie', itinerary: 'Lịc
 export function PassengerScaffold({ children, selected = 'home', title, detail = false }: {
   children: ReactNode; selected?: PassengerTab; title?: string; detail?: boolean;
 }) {
-  const authenticated = useAuth(state => state.status === 'authenticated');
+  const { goBack } = usePassengerNavigation();
+  const { isCompact } = usePassengerLayout();
   const heading = title && title !== 'OceVie' ? title : titles[selected];
   const isHomeTab = !detail && selected === 'home';
 
@@ -25,26 +26,23 @@ export function PassengerScaffold({ children, selected = 'home', title, detail =
       style={styles.screen}
       onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
       <View style={styles.headerChrome}>
-        <View style={styles.header}>
+        <View style={[styles.header, isCompact && styles.headerCompact]}>
           {detail ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Quay lại"
-              onPress={() => {
-                if (router.canGoBack()) router.back();
-                else router.replace(authenticated ? '/home' : '/login');
-              }}
+              onPress={() => { goBack(); }}
               style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
               <MaterialIcon name="arrow_back" color={brand.navy} size={22} />
             </Pressable>
           ) : null}
           <View style={styles.heading}>
             {isHomeTab ? (
-              <OceVieBrand variant="horizontal" scale={0.94} />
+              <OceVieBrand variant="horizontal" scale={isCompact ? 0.88 : 0.94} />
             ) : (
               <Text
                 accessibilityRole="header"
-                numberOfLines={1}
+                numberOfLines={2}
                 ellipsizeMode="tail"
                 style={[styles.title, detail && styles.detailTitle]}>
                 {heading}
@@ -52,12 +50,12 @@ export function PassengerScaffold({ children, selected = 'home', title, detail =
             )}
           </View>
           {!isHomeTab && (
-            <View style={styles.brandMark} accessible={false}>
+            <View style={[styles.brandMark, isCompact && styles.brandMarkCompact]} accessible={false}>
               <OceVieBrand variant="mark" decorative />
             </View>
           )}
         </View>
-        <View style={styles.dividerRow} accessible={false}>
+        <View style={[styles.dividerRow, isCompact && styles.dividerRowCompact]} accessible={false}>
           <View style={styles.goldAccent} />
           <View style={styles.hairline} />
         </View>
@@ -78,12 +76,17 @@ const styles = StyleSheet.create({
   header: {
     minHeight: tokens.header.height,
     paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xs,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
+  headerCompact: {
+    paddingHorizontal: spacing.md,
+    gap: spacing.xs,
+  },
   heading: { flex: 1, minWidth: 0, justifyContent: 'center' },
-  title: { ...typeScale.title, fontSize: 22, lineHeight: 28, color: brand.navy },
+  title: { ...typeScale.title, fontSize: 21, lineHeight: 27, color: brand.navy },
   detailTitle: { ...typeScale.section, fontSize: 18, lineHeight: 24, color: brand.navy },
   iconButton: {
     width: controls.touch,
@@ -92,6 +95,7 @@ const styles = StyleSheet.create({
     borderRadius: controls.radius,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   pressed: { backgroundColor: brand.tealSoft },
   brandMark: {
@@ -103,10 +107,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
+  brandMarkCompact: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+  },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.lg,
+  },
+  dividerRowCompact: {
+    paddingHorizontal: spacing.md,
   },
   goldAccent: {
     width: 28,

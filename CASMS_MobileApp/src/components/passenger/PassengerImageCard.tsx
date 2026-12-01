@@ -5,6 +5,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, wi
 import { motion } from '@/constants/motion';
 import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
 import { formatMediaAttribution, type PassengerMediaEntry } from '@/constants/passenger-media';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
 
 import { PassengerImage } from './PassengerImage';
 import { useMotionPreference } from './useMotionPreference';
@@ -53,20 +54,47 @@ export function PassengerImageCard({
   children?: ReactNode;
 }) {
   const reduced = useMotionPreference();
+  const { isLargeFont } = usePassengerLayout();
   const scale = useSharedValue(1);
-  const ratio = aspectRatio ?? (variant === 'hero' ? 16 / 10 : 16 / 10);
+  const ratio = aspectRatio ?? 16 / 10;
   const attribution = showAttribution ? formatMediaAttribution(media) : '';
+  const moveBadgesToBody = isLargeFont && (Boolean(badge) || Boolean(secondaryBadge));
+  const hasOverlayTop = (!moveBadgesToBody && (Boolean(badge) || Boolean(secondaryBadge))) || Boolean(topRightAction);
+  const hasBodyContent =
+    variant === 'catalog' ||
+    Boolean(children) ||
+    moveBadgesToBody ||
+    (variant === 'hero' && isLargeFont && Boolean(attribution));
 
   useEffect(() => {
-    if (reduced) {
+    if (reduced || !onPress) {
       cancelAnimation(scale);
       scale.set(1);
     }
-  }, [reduced, scale]);
+    return () => {
+      cancelAnimation(scale);
+      scale.set(1);
+    };
+  }, [onPress, reduced, scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
   }));
+
+  const badgesView = (badge || secondaryBadge) ? (
+    <View style={styles.badgeRow}>
+      {badge && (
+        <View style={[styles.badge, { backgroundColor: badge.backgroundColor }]}>
+          <Text style={[styles.badgeText, { color: badge.textColor }]}>{badge.label}</Text>
+        </View>
+      )}
+      {secondaryBadge && (
+        <View style={[styles.badge, { backgroundColor: secondaryBadge.backgroundColor }]}>
+          <Text style={[styles.badgeText, { color: secondaryBadge.textColor }]}>{secondaryBadge.label}</Text>
+        </View>
+      )}
+    </View>
+  ) : null;
 
   const mediaHeader = (
     <View style={styles.mediaWrap}>
@@ -77,33 +105,24 @@ export function PassengerImageCard({
         recyclingKey={recyclingKey}
         accessibilityLabel={media.alt}
       />
-      {(badge || secondaryBadge || topRightAction) && (
+      {hasOverlayTop && (
         <View style={styles.topOverlay}>
-          <View style={styles.badgeRow}>
-            {badge && (
-              <View style={[styles.badge, { backgroundColor: badge.backgroundColor }]}>
-                <Text style={[styles.badgeText, { color: badge.textColor }]}>{badge.label}</Text>
-              </View>
-            )}
-            {secondaryBadge && (
-              <View style={[styles.badge, { backgroundColor: secondaryBadge.backgroundColor }]}>
-                <Text style={[styles.badgeText, { color: secondaryBadge.textColor }]}>{secondaryBadge.label}</Text>
-              </View>
-            )}
+          <View style={styles.topOverlayBadges}>
+            {!moveBadgesToBody ? badgesView : null}
           </View>
           {topRightAction}
         </View>
       )}
       {variant === 'hero' && (
         <View style={styles.heroScrim}>
-          <Text style={styles.heroTitle} numberOfLines={2}>{title}</Text>
-          {!!subtitle && <Text style={styles.heroSubtitle} numberOfLines={1}>{subtitle}</Text>}
-          {!!attribution && <Text style={styles.heroAttribution} numberOfLines={1}>{attribution}</Text>}
+          <Text style={styles.heroTitle} numberOfLines={3}>{title}</Text>
+          {!!subtitle && <Text style={styles.heroSubtitle} numberOfLines={2}>{subtitle}</Text>}
+          {!!attribution && !isLargeFont && <Text style={styles.heroAttribution} numberOfLines={2}>{attribution}</Text>}
         </View>
       )}
-      {variant === 'catalog' && !!attribution && (
+      {variant === 'catalog' && !!attribution && !isLargeFont && (
         <View style={styles.catalogAttributionBar}>
-          <Text style={styles.catalogAttributionText} numberOfLines={1}>{attribution}</Text>
+          <Text style={styles.catalogAttributionText} numberOfLines={2}>{attribution}</Text>
         </View>
       )}
     </View>
@@ -112,15 +131,21 @@ export function PassengerImageCard({
   const cardBody = (
     <View style={[styles.card, selected && styles.cardSelected]}>
       {mediaHeader}
-      <View style={styles.body}>
-        {variant === 'catalog' && (
-          <View style={styles.catalogHeader}>
-            <Text style={styles.catalogTitle}>{title}</Text>
-            {!!subtitle && <Text style={styles.catalogSubtitle}>{subtitle}</Text>}
-          </View>
-        )}
-        {children}
-      </View>
+      {hasBodyContent && (
+        <View style={styles.body}>
+          {moveBadgesToBody && badgesView}
+          {variant === 'catalog' && (
+            <View style={styles.catalogHeader}>
+              <Text style={styles.catalogTitle}>{title}</Text>
+              {!!subtitle && <Text style={styles.catalogSubtitle}>{subtitle}</Text>}
+            </View>
+          )}
+          {children}
+          {!!attribution && isLargeFont && (
+            <Text style={styles.bodyAttribution}>{attribution}</Text>
+          )}
+        </View>
+      )}
     </View>
   );
 
@@ -169,26 +194,35 @@ const styles = StyleSheet.create({
     left: spacing.md,
     right: spacing.md,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing.sm,
+  },
+  topOverlayBadges: {
+    flex: 1,
+    minWidth: 0,
   },
   badgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
-    flex: 1,
   },
   badge: {
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
+    maxWidth: '100%',
   },
   badgeText: {
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '600',
+  },
+  bodyAttribution: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: lightTheme.placeholder,
   },
   heroScrim: {
     position: 'absolute',

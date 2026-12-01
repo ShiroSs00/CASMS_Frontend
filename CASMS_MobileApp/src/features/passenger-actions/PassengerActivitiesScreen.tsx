@@ -1,5 +1,5 @@
 import { uuid as nativeUuid } from 'expo';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -12,6 +12,8 @@ import { resolveActivityMedia, resolveDestinationMedia } from '@/constants/passe
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
+import { usePassengerLayout } from '@/hooks/use-passenger-layout';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
 
@@ -63,6 +65,8 @@ export function PassengerActivitiesScreen() {
 
 function ActivitiesWorkspace() {
   const params = useLocalSearchParams<{ bookingId?: string; view?: string }>();
+  const nav = usePassengerNavigation();
+  const { stackActions } = usePassengerLayout();
   const selection = useOnboardSelection(typeof params.bookingId === 'string' ? params.bookingId : '');
   const context = usePassengerContext();
   const cruiseId = selection.cruiseId;
@@ -84,7 +88,11 @@ function ActivitiesWorkspace() {
   const registrations = usePassengerQuery(['registrations', cruiseId, selection.bookingPassengerId], passengerApi.registrations, 'ACTIVITY_REGISTRATION');
 
   const [tab, setTab] = useState<'activities' | 'excursions' | 'registrations'>(
-    params.view === 'excursions' ? 'excursions' : 'activities',
+    params.view === 'excursions'
+      ? 'excursions'
+      : params.view === 'registrations'
+        ? 'registrations'
+        : 'activities',
   );
   const [operation, setOperation] = useState<Operation | null>(null);
   const [quantity, setQuantity] = useState('1');
@@ -450,6 +458,27 @@ function ActivitiesWorkspace() {
     return { alreadyRegistered, canBook, registerDisabled, disabledReason, target };
   })();
 
+  const registrationGroups: { key: string; title: string; rows: Registration[] }[] = [];
+  const upcomingRegs: Registration[] = [];
+  const endedRegs: Registration[] = [];
+  const cancelledRegs: Registration[] = [];
+  for (const row of mine) {
+    const sched = program(row);
+    const regStatus = row.status.toUpperCase();
+    const progStatus = sched?.status?.toUpperCase() ?? '';
+    const ended = sched?.endTime ? Date.parse(sched.endTime) < now : false;
+    if (regStatus === 'CANCELLED' || regStatus === 'REJECTED' || progStatus === 'CANCELLED') {
+      cancelledRegs.push(row);
+    } else if (regStatus === 'COMPLETED' || progStatus === 'COMPLETED' || ended) {
+      endedRegs.push(row);
+    } else {
+      upcomingRegs.push(row);
+    }
+  }
+  if (upcomingRegs.length) registrationGroups.push({ key: 'upcoming', title: 'Sắp diễn ra', rows: upcomingRegs });
+  if (endedRegs.length) registrationGroups.push({ key: 'ended', title: 'Đã kết thúc', rows: endedRegs });
+  if (cancelledRegs.length) registrationGroups.push({ key: 'cancelled', title: 'Đã hủy hoặc không còn khả dụng', rows: cancelledRegs });
+
   return (
     <LivePage title="Hoạt động & tour" onRefresh={onRefresh} refreshing={manualRefreshing}>
       {selection.status !== 'ready' || selection.routeMismatch ? (
@@ -492,7 +521,7 @@ function ActivitiesWorkspace() {
               <Text style={ui.body}>
                 Thiết bị đang lưu một đăng ký chưa rõ kết quả thuộc hồ sơ khác. Hệ thống giữ nguyên bản ghi để tránh gửi trùng; vui lòng liên hệ hỗ trợ để kiểm tra.
               </Text>
-              <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+              <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
             </View>
           )}
           {!operation && <ErrorNotice error={onboardError(validation)} />}
@@ -549,7 +578,7 @@ function ActivitiesWorkspace() {
                       subtitle={formatDeviceTimeRange(item.startTime, item.endTime, deviceTz)}
                       badge={{ label: programStatusLabel(item.status), backgroundColor: tone.background, textColor: tone.foreground }}
                       secondaryBadge={registered ? { label: 'Đã đăng ký', backgroundColor: brand.gold, textColor: brand.midnight } : undefined}
-                      onPress={() => setDetailItem({ kind: 'ACTIVITY', activity: item })}>
+                      onPress={() => { if (!detailItem && !operation) setDetailItem({ kind: 'ACTIVITY', activity: item }); }}>
                       <Text style={ui.caption}>
                         {item.location ?? 'Địa điểm trên tàu'}
                         {item.deckNumber != null ? ` · Tầng ${item.deckNumber}` : ''}
@@ -597,7 +626,7 @@ function ActivitiesWorkspace() {
                             ? { label: `Cảng ${item.portName}`, backgroundColor: brand.pearl, textColor: brand.navy }
                             : undefined
                       }
-                      onPress={() => setDetailItem({ kind: 'EXCURSION', excursion: item })}>
+                      onPress={() => { if (!detailItem && !operation) setDetailItem({ kind: 'EXCURSION', excursion: item }); }}>
                       <Text style={ui.caption}>
                         Điểm tập trung: {item.meetingPoint ?? 'Đang cập nhật'}
                         {item.availableCapacity != null ? ` · Còn ${item.availableCapacity} chỗ` : ''}
@@ -623,83 +652,104 @@ function ActivitiesWorkspace() {
                 {!!selection.bookingPassengerId && !registrations.isPending && !registrations.error && !mine.length && (
                   <EmptyState title="Chưa có đăng ký nào" />
                 )}
-                {mine.map(row => {
-                  const activityMatch = row.activityId ? activities.data?.find(a => a.id === row.activityId) : undefined;
-                  const excursionMatch = row.excursionId ? excursions.data?.find(e => e.shoreExcursionId === row.excursionId) : undefined;
-                  const rowTitle = row.activityId
-                    ? activityMatch?.name ?? 'Hoạt động trên tàu'
-                    : excursionMatch?.excursionName ?? 'Tour trên bờ';
-                  const rowKindLabel = row.activityId ? 'Hoạt động trên tàu' : 'Tour trên bờ';
-                  const rowMedia = row.activityId
-                    ? resolveActivityMedia({ id: row.activityId, kind: 'activity', name: rowTitle })
-                    : excursionMatch?.portName
-                      ? resolveDestinationMedia(excursionMatch.portName)
-                      : resolveActivityMedia({ id: row.excursionId ?? row.id, kind: 'excursion', name: rowTitle });
-                  const schedule = program(row);
-                  const tone = registrationStatusTone(row.status);
-                  const actions = registrationActions(row);
-                  const cancelTiming = actions.includes('cancel') ? registrationTimingError('cancel', schedule, now) : null;
-                  const confirmTiming = actions.includes('confirm') ? registrationTimingError('confirm', schedule, now) : null;
-                  const baseDisabled = !hasBooking || uncertain || registrations.isFetching || !!registrations.error;
+                {registrationGroups.map(group => (
+                  <View key={group.key} style={styles.regGroup}>
+                    <Text accessibilityRole="header" style={styles.regGroupTitle}>{group.title}</Text>
+                    {group.rows.map(row => {
+                      const activityMatch = row.activityId ? activities.data?.find(a => a.id === row.activityId) : undefined;
+                      const excursionMatch = row.excursionId ? excursions.data?.find(e => e.shoreExcursionId === row.excursionId) : undefined;
+                      const rowTitle = row.activityId
+                        ? activityMatch?.name ?? 'Hoạt động trên tàu'
+                        : excursionMatch?.excursionName ?? 'Tour trên bờ';
+                      const rowKindLabel = row.activityId ? 'Hoạt động trên tàu' : 'Tour trên bờ';
+                      const rowMedia = row.activityId
+                        ? resolveActivityMedia({ id: row.activityId, kind: 'activity', name: rowTitle })
+                        : excursionMatch?.portName
+                          ? resolveDestinationMedia(excursionMatch.portName)
+                          : resolveActivityMedia({ id: row.excursionId ?? row.id, kind: 'excursion', name: rowTitle });
+                      const schedule = program(row);
+                      const meetingText = activityMatch?.meetingPoint ?? activityMatch?.location ?? excursionMatch?.meetingPoint ?? null;
+                      const programCancelled = schedule?.status?.toUpperCase() === 'CANCELLED';
+                      const programEnded = schedule?.endTime ? Date.parse(schedule.endTime) < now : false;
+                      const tone = registrationStatusTone(row.status);
+                      const actions = registrationActions(row);
+                      const cancelTiming = actions.includes('cancel') ? registrationTimingError('cancel', schedule, now) : null;
+                      const confirmTiming = actions.includes('confirm') ? registrationTimingError('confirm', schedule, now) : null;
+                      const baseDisabled = !hasBooking || uncertain || registrations.isFetching || !!registrations.error;
+                      const canOpenDetail = !!(activityMatch || excursionMatch);
 
-                  return (
-                    <View key={row.id} style={styles.regCard}>
-                      <View style={styles.regTop}>
-                        <View style={styles.regThumb}>
-                          <PassengerImage media={rowMedia} aspectRatio={1} recyclingKey={`reg-thumb-${row.id}`} accessibilityLabel={rowMedia.alt} />
-                        </View>
-                        <View style={styles.regInfo}>
-                          <View style={styles.regTitleRow}>
-                            <Text style={styles.regTitle}>{rowTitle}</Text>
-                            <View style={[styles.statusPill, { backgroundColor: tone.background }]}>
-                              <Text style={[styles.statusText, { color: tone.foreground }]}>{statusText(row.status)}</Text>
+                      return (
+                        <View key={row.id} style={styles.regCard}>
+                          <Pressable
+                            disabled={!canOpenDetail}
+                            accessibilityRole={canOpenDetail ? 'button' : undefined}
+                            onPress={() => {
+                              if (detailItem || operation) return;
+                              if (activityMatch) setDetailItem({ kind: 'ACTIVITY', activity: activityMatch });
+                              else if (excursionMatch) setDetailItem({ kind: 'EXCURSION', excursion: excursionMatch });
+                            }}
+                            style={styles.regTop}>
+                            <View style={styles.regThumb}>
+                              <PassengerImage media={rowMedia} aspectRatio={1} recyclingKey={`reg-thumb-${row.id}`} accessibilityLabel={rowMedia.alt} />
                             </View>
-                          </View>
-                          <Text style={ui.caption}>
-                            {rowKindLabel} · {row.quantity} chỗ
-                          </Text>
-                          <Text style={styles.regTime}>
-                            {schedule
-                              ? formatDeviceTimeRange(schedule.startTime, schedule.endTime, deviceTz)
-                              : `Đăng ký lúc ${formatDeviceDateTime(row.registeredAt, deviceTz)}`}
-                          </Text>
+                            <View style={styles.regInfo}>
+                              <View style={styles.regTitleRow}>
+                                <Text style={styles.regTitle}>{rowTitle}</Text>
+                                <View style={[styles.statusPill, { backgroundColor: tone.background }]}>
+                                  <Text style={[styles.statusText, { color: tone.foreground }]}>{statusText(row.status)}</Text>
+                                </View>
+                              </View>
+                              <Text style={ui.caption}>
+                                {rowKindLabel} · {row.quantity} chỗ
+                                {programCancelled ? ' · Chương trình đã hủy' : programEnded ? ' · Chương trình đã kết thúc' : ''}
+                              </Text>
+                              <Text style={styles.regTime}>
+                                {schedule
+                                  ? formatDeviceTimeRange(schedule.startTime, schedule.endTime, deviceTz)
+                                  : `Đăng ký lúc ${formatDeviceDateTime(row.registeredAt, deviceTz)}`}
+                              </Text>
+                              {!!meetingText && (
+                                <Text style={ui.caption} numberOfLines={1}>Điểm tập trung: {meetingText}</Text>
+                              )}
+                            </View>
+                          </Pressable>
+                          {!!cancelTiming && <Text style={ui.caption}>{cancelTiming}</Text>}
+                          {!!confirmTiming && <Text style={ui.caption}>{confirmTiming}</Text>}
+                          {actions.length > 0 && (
+                            <View style={[styles.regActions, stackActions && styles.regActionsStacked]}>
+                              {actions.includes('confirm') && (
+                                <PassengerButton
+                                  compact
+                                  label="Xác nhận tham gia"
+                                  disabled={baseDisabled || !!confirmTiming}
+                                  onPress={() => open({ kind: 'confirm', registration: row })}
+                                />
+                              )}
+                              {actions.includes('edit') && (
+                                <PassengerButton
+                                  compact
+                                  label="Sửa số lượng"
+                                  variant="secondary"
+                                  disabled={baseDisabled}
+                                  onPress={() => open({ kind: 'edit', registration: row })}
+                                />
+                              )}
+                              {actions.includes('cancel') && (
+                                <PassengerButton
+                                  compact
+                                  label="Hủy đăng ký"
+                                  variant="danger"
+                                  disabled={baseDisabled || !!cancelTiming}
+                                  onPress={() => open({ kind: 'cancel', registration: row })}
+                                />
+                              )}
+                            </View>
+                          )}
                         </View>
-                      </View>
-                      {!!cancelTiming && <Text style={ui.caption}>{cancelTiming}</Text>}
-                      {!!confirmTiming && <Text style={ui.caption}>{confirmTiming}</Text>}
-                      {actions.length > 0 && (
-                        <View style={styles.regActions}>
-                          {actions.includes('confirm') && (
-                            <PassengerButton
-                              compact
-                              label="Xác nhận tham gia"
-                              disabled={baseDisabled || !!confirmTiming}
-                              onPress={() => open({ kind: 'confirm', registration: row })}
-                            />
-                          )}
-                          {actions.includes('edit') && (
-                            <PassengerButton
-                              compact
-                              label="Sửa số lượng"
-                              variant="secondary"
-                              disabled={baseDisabled}
-                              onPress={() => open({ kind: 'edit', registration: row })}
-                            />
-                          )}
-                          {actions.includes('cancel') && (
-                            <PassengerButton
-                              compact
-                              label="Hủy đăng ký"
-                              variant="text"
-                              disabled={baseDisabled || !!cancelTiming}
-                              onPress={() => open({ kind: 'cancel', registration: row })}
-                            />
-                          )}
-                        </View>
-                      )}
-                    </View>
-                  );
-                })}
+                      );
+                    })}
+                  </View>
+                ))}
               </>
             )
           )}
@@ -836,6 +886,16 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: brand.teal,
   },
+  regGroup: {
+    gap: spacing.sm,
+  },
+  regGroupTitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: lightTheme.textSecondary,
+    letterSpacing: 0.3,
+  },
   regCard: {
     backgroundColor: lightTheme.surface,
     borderRadius: controls.cardRadius,
@@ -895,6 +955,12 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     flexWrap: 'wrap',
     gap: spacing.sm,
-    paddingTop: 4,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: lightTheme.divider,
+  },
+  regActionsStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
 });
