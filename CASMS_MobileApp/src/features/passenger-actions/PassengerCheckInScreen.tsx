@@ -47,7 +47,7 @@ export function PassengerCheckInScreen() {
       )}
       {voyage && (
         <PassengerCheckIn
-          key={context.auth.session?.signedInAt + ':' + voyage.bookingPassengerId}
+          key={`${context.auth.session?.signedInAt}:${selection.activationSeq}:${voyage.bookingPassengerId}`}
           passengerId={voyage.bookingPassengerId}
           bookingId={voyage.bookingId}
           contractAccepted={contractAccepted}

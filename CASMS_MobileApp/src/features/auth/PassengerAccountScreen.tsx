@@ -16,9 +16,11 @@ export function PassengerAccountScreen() {
   const { context, voyage, person, cruise, booking } = catalog;
   const profile = context.ready ? context.me.data : undefined;
   const name = profile?.fullName ?? profile?.username ?? 'Hành khách';
+  const lifecycle = cruise?.status ?? voyage?.cruiseStatus;
   const canUseVoyage = catalog.voyageStatus === 'ready'
-    && voyageAllowsActions(cruise?.status ?? voyage?.cruiseStatus)
+    && voyageAllowsActions(lifecycle)
     && !booking.error && !catalog.error && !!person && !booking.isFetching && !catalog.isFetching;
+  const showPreCruiseCheckIn = canUseVoyage && lifecycle === 'PUBLISHED' && context.can('CHECKIN_READ');
   const [sheet, setSheet] = useState<'profile' | 'logout' | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -47,13 +49,12 @@ export function PassengerAccountScreen() {
           title="Hoạt động và tour của tôi" supporting="" icon="explore"
           onPress={() => router.push('/passenger-activities')} />}
         {context.can('BOOKING_READ') && <PassengerListItem compact title="Quyền lợi đã mua" supporting="" icon="restaurant" onPress={() => router.push('/passenger-packages')} />}
-        {canUseVoyage && voyage && context.can('CHECKIN_READ') && <PassengerListItem title="Thủ tục lên tàu"
+        {showPreCruiseCheckIn && voyage && <PassengerListItem title="Thủ tục lên tàu"
           supporting="Xem tình trạng và hoàn tất hồ sơ" icon="assignment_ind"
           onPress={() => router.push('/check-in')} />}
         {context.can('CHECKIN_READ') && voyage && <PassengerListItem compact title="Thẻ hành khách" supporting="" icon="assignment_ind" onPress={() => router.push('/passenger-qr')} />}
-        {voyage && <PassengerListItem compact title="Chi tiêu của tôi" supporting="Hạn mức cá nhân và lịch sử giao dịch" icon="room_service" onPress={() => router.push('/spending')} />}
+        {voyage && <PassengerListItem compact title="Chi tiêu trên tàu" supporting="Hạn mức cá nhân và lịch sử giao dịch" icon="room_service" onPress={() => router.push('/spending')} />}
       </>}
-      {context.can('NOTIFICATION_READ') && <PassengerListItem title="Thông báo" supporting="Tin nhắn thuộc chuyến đi của bạn" icon="notifications" onPress={() => router.push('/notifications')} />}
     </View>
     <View style={styles.section}><SectionHeading title="Tài khoản & hỗ trợ" />
       <PassengerListItem compact title="Thông tin cá nhân" supporting="" icon="assignment_ind" onPress={() => setSheet('profile')} />

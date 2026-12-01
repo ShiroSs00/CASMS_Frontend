@@ -7,14 +7,30 @@ export type VoyageSelection = VoyageScope & {
   bookingPassengerId: string;
   cruiseId?: string;
   itineraryId?: string | null;
+  activationSeq?: number;
 };
-export type SingleVoyageStatus = 'resolving' | 'ready' | 'no-voyage' | 'ambiguous' | 'unavailable' | 'access-denied';
+export type SingleVoyageStatus =
+  | 'resolving'
+  | 'selection-required'
+  | 'ready'
+  | 'switching'
+  | 'no-voyage'
+  | 'unavailable'
+  | 'access-denied';
+export type ActiveVoyageStatus = SingleVoyageStatus;
 export type SingleVoyageResolution = { status: SingleVoyageStatus; voyage?: PersonalVoyage };
+
+let activationCounter = 0;
+function nextActivationSeq() {
+  activationCounter += 1;
+  return activationCounter;
+}
 
 export const useVoyageSelection = create<{
   selection: VoyageSelection | null;
   handledRoutes: Record<string, string>;
-}>(() => ({ selection: null, handledRoutes: {} }));
+  switching: boolean;
+}>(() => ({ selection: null, handledRoutes: {}, switching: false }));
 
 export const voyageScopeKey = (scope: VoyageScope | null) =>
   scope ? JSON.stringify([scope.apiUrl, scope.owner, scope.signedInAt]) : '';
@@ -28,13 +44,22 @@ export function forgetVoyageRoute(key: string) {
 }
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const displayRank: Record<PersonalVoyage['cruiseStatus'], number> = {
+  IN_PROGRESS: 0,
+  PUBLISHED: 1,
+  COMPLETED: 2,
+  CANCELLED: 3,
+  DRAFT: 4,
+};
 
-/** Local persisted voyage metadata is advisory only and never establishes authority on its own. */
+/** Advisory saved preference; must still be verified against live /itineraries/mine before use. */
 export function restoredVoyageSelection(scope: VoyageScope, saved: unknown): VoyageSelection | null {
   if (!saved || typeof saved !== 'object') return null;
   const { bookingId, bookingPassengerId, cruiseId, itineraryId } = saved as Partial<VoyageSelection>;
-  if (typeof bookingId !== 'string' || !uuid.test(bookingId)
-    || typeof bookingPassengerId !== 'string' || !uuid.test(bookingPassengerId)) {
+  if (
+    typeof bookingId !== 'string' || !uuid.test(bookingId)
+    || typeof bookingPassengerId !== 'string' || !uuid.test(bookingPassengerId)
+  ) {
     return null;
   }
   return {
@@ -43,12 +68,23 @@ export function restoredVoyageSelection(scope: VoyageScope, saved: unknown): Voy
     bookingPassengerId: bookingPassengerId.toLowerCase(),
     ...(typeof cruiseId === 'string' && uuid.test(cruiseId) ? { cruiseId: cruiseId.toLowerCase() } : {}),
     ...(typeof itineraryId === 'string' && uuid.test(itineraryId) ? { itineraryId: itineraryId.toLowerCase() } : {}),
+    activationSeq: nextActivationSeq(),
   };
 }
 
 /** Eligible personal voyages per Backend contract: Confirmed booking + Active participation. */
 export function availableVoyages(rows: readonly PersonalVoyage[]) {
-  return rows.filter(row => row.bookingStatus === 'Confirmed' && row.participationStatus === 'Active');
+  return rows.filter(
+    row => row.bookingStatus === 'Confirmed' && row.participationStatus === 'Active' && row.cruiseStatus !== 'CANCELLED' && row.cruiseStatus !== 'DRAFT',
+  );
+}
+
+/** Display ordering for Voyage Picker UI only — never used to auto-select or grant authority. */
+export function sortVoyagesForDisplay(rows: readonly PersonalVoyage[]) {
+  return [...rows]
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => (displayRank[a.row.cruiseStatus] ?? 4) - (displayRank[b.row.cruiseStatus] ?? 4) || a.index - b.index)
+    .map(item => item.row);
 }
 
 export function scopedSelection(scope: VoyageScope | null, selected: VoyageSelection | null) {
@@ -57,9 +93,10 @@ export function scopedSelection(scope: VoyageScope | null, selected: VoyageSelec
 }
 
 /**
- * Resolve a single verified voyage strictly without guessing or ranking.
- * - If a session-locked voyage already exists, it must still be present; never silently switch.
- * - If no voyage is locked yet, only a unique eligible voyage is accepted; multiple rows are ambiguous.
+ * Multi-Voyage, Single Active Voyage resolver:
+ * - If a verified selection/preference exists for this session, keep it if still eligible.
+ * - If the current selection disappears, require explicit re-selection (never auto-switch).
+ * - If no selection exists: 1 eligible voyage auto-activates; >1 requires Voyage Picker.
  */
 export function resolveSingleVoyage(
   scope: VoyageScope | null,
@@ -75,10 +112,11 @@ export function resolveSingleVoyage(
       && row.bookingPassengerId === locked.bookingPassengerId
       && (!locked.cruiseId || row.cruiseId === locked.cruiseId),
     );
-    return match ? { status: 'ready', voyage: match } : { status: 'unavailable' };
+    if (match) return { status: 'ready', voyage: match };
+    return eligible.length > 0 ? { status: 'selection-required' } : { status: 'no-voyage' };
   }
   if (eligible.length === 0) return { status: 'no-voyage' };
-  if (eligible.length > 1) return { status: 'ambiguous' };
+  if (eligible.length > 1) return { status: 'selection-required' };
   return { status: 'ready', voyage: eligible[0] };
 }
 
@@ -90,7 +128,7 @@ export function resolveVoyage(
   return resolveSingleVoyage(scope, selected, rows).voyage;
 }
 
-/** Lock the single server-verified voyage for the active session epoch. Never switches voyages. */
+/** Lock an already-resolved unique or verified preference voyage without switching voyages. */
 export function bindVerifiedVoyage(scope: VoyageScope, rows: readonly PersonalVoyage[]): SingleVoyageResolution {
   const current = useVoyageSelection.getState().selection;
   const resolution = resolveSingleVoyage(scope, current, rows);
@@ -103,6 +141,7 @@ export function bindVerifiedVoyage(scope: VoyageScope, rows: readonly PersonalVo
     && locked.bookingPassengerId === voyage.bookingPassengerId
     && locked.cruiseId === voyage.cruiseId
     && (locked.itineraryId ?? null) === (voyage.itineraryId ?? null)
+    && typeof locked.activationSeq === 'number'
   ) {
     return resolution;
   }
@@ -113,23 +152,47 @@ export function bindVerifiedVoyage(scope: VoyageScope, rows: readonly PersonalVo
       bookingPassengerId: voyage.bookingPassengerId,
       cruiseId: voyage.cruiseId,
       itineraryId: voyage.itineraryId ?? null,
+      activationSeq: locked?.activationSeq ?? nextActivationSeq(),
     },
+    switching: false,
   });
   return resolution;
 }
 
-/** Compatibility guard: confirms an already-verified single voyage only; never switches voyages. */
+/** Explicit user selection from Voyage Picker. Always increments activationSeq to isolate A -> B -> A. */
+export function selectActiveVoyage(
+  scope: VoyageScope,
+  rows: readonly PersonalVoyage[],
+  bookingId: string,
+  passengerId?: string,
+) {
+  const targetBooking = bookingId.toLowerCase();
+  const targetPassenger = passengerId?.toLowerCase();
+  const eligible = availableVoyages(rows).filter(row => row.bookingId === targetBooking);
+  const row = targetPassenger
+    ? eligible.find(item => item.bookingPassengerId === targetPassenger)
+    : eligible.length === 1 ? eligible[0] : undefined;
+  if (!row) return false;
+  useVoyageSelection.setState({
+    selection: {
+      ...scope,
+      bookingId: row.bookingId,
+      bookingPassengerId: row.bookingPassengerId,
+      cruiseId: row.cruiseId,
+      itineraryId: row.itineraryId ?? null,
+      activationSeq: nextActivationSeq(),
+    },
+    switching: false,
+  });
+  return true;
+}
+
+/** Compatibility export delegating explicit verified selection. */
 export function chooseVoyage(
   scope: VoyageScope,
   rows: readonly PersonalVoyage[],
   bookingId: string,
   passengerId?: string,
 ) {
-  const resolution = resolveSingleVoyage(scope, useVoyageSelection.getState().selection, rows);
-  if (resolution.status !== 'ready' || !resolution.voyage) return false;
-  const row = resolution.voyage;
-  if (row.bookingId !== bookingId.toLowerCase()) return false;
-  if (passengerId && row.bookingPassengerId !== passengerId.toLowerCase()) return false;
-  bindVerifiedVoyage(scope, rows);
-  return true;
+  return selectActiveVoyage(scope, rows, bookingId, passengerId);
 }

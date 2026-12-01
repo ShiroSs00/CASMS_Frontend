@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace } from '@/features/auth/workspace-navigation';
 import { createPassengerApi } from './passenger-api';
 import { personalPermissions, voyageAllowsActions, voyagePassenger } from './passenger-model';
 import {
+  availableVoyages,
   bindVerifiedVoyage,
   resolveSingleVoyage,
+  selectActiveVoyage,
+  sortVoyagesForDisplay,
   useVoyageSelection,
   type SingleVoyageStatus,
 } from './voyage-selection';
@@ -91,10 +94,12 @@ export function usePassengerAction<T = unknown>() {
   });
 }
 
-/** Shared Single Voyage Context backed by the verified /itineraries/mine query cache. */
+/** Shared Active Voyage Context backed by the verified /itineraries/mine query cache. */
 export function useSingleVoyage() {
+  const client = useQueryClient();
   const context = usePassengerContext();
   const locked = useVoyageSelection(state => state.selection);
+  const switching = useVoyageSelection(state => state.switching);
   const owner = context.owner;
   const signedInAt = context.auth.session?.signedInAt;
   const apiUrl = getApiUrl();
@@ -110,6 +115,7 @@ export function useSingleVoyage() {
       : []),
     [context, voyagesQuery.data, voyagesQuery.error],
   );
+  const eligibleVoyages = useMemo(() => sortVoyagesForDisplay(availableVoyages(rows)), [rows]);
 
   const resolution = useMemo(() => resolveSingleVoyage(scope, locked, rows), [scope, locked, rows]);
   const voyage = voyagesQuery.isSuccess && !voyagesQuery.error && resolution.status === 'ready'
@@ -123,7 +129,9 @@ export function useSingleVoyage() {
   }, [scope, context, voyagesQuery.isSuccess, voyagesQuery.error, rows]);
 
   let status: SingleVoyageStatus;
-  if (!context.live || context.auth.status === 'restoring' || (!context.ready && !context.error)) {
+  if (switching) {
+    status = 'switching';
+  } else if (!context.live || context.auth.status === 'restoring' || (!context.ready && !context.error)) {
     status = 'resolving';
   } else if (context.error) {
     status = context.error instanceof ApiError && [401, 403].includes(context.error.status) ? 'access-denied' : 'unavailable';
@@ -143,19 +151,20 @@ export function useSingleVoyage() {
   const bookingPassengerId = voyage?.bookingPassengerId ?? '';
   const cruiseId = voyage?.cruiseId ?? '';
   const itineraryId = voyage?.itineraryId ?? '';
+  const activationSeq = locked?.owner === owner && locked?.signedInAt === signedInAt ? locked?.activationSeq ?? 0 : 0;
 
   const booking = usePassengerQuery(
     ['booking', bookingId],
     signal => passengerApi.booking(bookingId, signal),
     'BOOKING_READ',
-    !!bookingId,
+    !!bookingId && !switching,
   );
   const person = voyagePassenger(voyage, booking.error ? undefined : booking.data, context.ready ? context.me.data?.passengerId : null);
   const cruiseQuery = usePassengerQuery(
     ['cruise', cruiseId],
     signal => passengerApi.voyageCruise(cruiseId, signal),
     'CRUISE_READ',
-    !!cruiseId,
+    !!cruiseId && !switching,
   );
   const cruise = context.can('CRUISE_READ') ? cruiseQuery.data : undefined;
   const lifecycle = cruise?.status ?? voyage?.cruiseStatus;
@@ -169,11 +178,34 @@ export function useSingleVoyage() {
     && !booking.isFetching
     && allowsActions;
 
+  const selectVoyage = useCallback((targetBookingId: string, targetBookingPassengerId: string): { ok: boolean; reason?: 'busy' | 'invalid' } => {
+    if (!scope || !context.ready || voyagesQuery.error) return { ok: false, reason: 'invalid' };
+    if (client.isMutating() > 0) return { ok: false, reason: 'busy' };
+    const applied = selectActiveVoyage(scope, rows, targetBookingId, targetBookingPassengerId);
+    if (!applied) return { ok: false, reason: 'invalid' };
+    // Cancel in-flight reads from the previous voyage without clearing the voyages catalogue itself.
+    void client.cancelQueries({
+      predicate: query =>
+        query.queryKey[0] === 'passenger'
+        && query.queryKey[1] === apiUrl
+        && query.queryKey[2] === owner
+        && query.queryKey[3] === signedInAt
+        && query.queryKey[4] !== 'me'
+        && query.queryKey[4] !== 'voyages'
+        && query.queryKey[4] !== 'notifications',
+    });
+    return { ok: true };
+  }, [scope, context.ready, voyagesQuery.error, client, rows, apiUrl, owner, signedInAt]);
+
   return {
     context,
     source: voyagesQuery,
     status,
     voyage,
+    voyageCount: eligibleVoyages.length,
+    eligibleVoyages,
+    selectVoyage,
+    activationSeq,
     booking,
     person,
     cruise,
@@ -189,3 +221,5 @@ export function useSingleVoyage() {
     ready,
   };
 }
+
+export const useActiveVoyage = useSingleVoyage;
