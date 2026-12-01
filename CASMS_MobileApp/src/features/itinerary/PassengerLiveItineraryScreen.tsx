@@ -37,7 +37,7 @@ export function PassengerLiveItineraryScreen() {
   const [groupId, setGroupId] = useState<string>();
   const [layout, setLayout] = useState<'daily' | 'ports'>('daily');
   const [localSheet, setSheet] = useState<Sheet | null>(null);
-  const selectedScope = JSON.stringify(passengerKey(context.owner, auth.session?.signedInAt, catalog.itineraryId, catalog.voyage?.bookingPassengerId));
+  const selectedScope = JSON.stringify(passengerKey(context.owner, auth.session?.signedInAt, catalog.activationSeq, catalog.itineraryId, catalog.voyage?.bookingPassengerId));
   const [selectedItinerary, setSelectedItinerary] = useState(selectedScope);
   if (selectedItinerary !== selectedScope) {
     setSelectedItinerary(selectedScope);

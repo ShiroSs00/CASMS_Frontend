@@ -1,4 +1,4 @@
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -10,7 +10,8 @@ import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { landingLink, loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
 import { passengerApi, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
-import { ApiError } from '@/lib/api';
+import { resolveSingleVoyage, useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
+import { ApiError, getApiUrl } from '@/lib/api';
 
 function loadingErrorCopy(error: unknown) {
   if (error instanceof ApiError) {
@@ -51,6 +52,7 @@ function loadingErrorCopy(error: unknown) {
 export function PassengerLoadingScreen() {
   const status = useAuth(state => state.status);
   const session = useAuth(state => state.session);
+  const savedSelection = useVoyageSelection(state => state.selection);
   const { returnTo, bookingId } = useLocalSearchParams<{ returnTo?: string; bookingId?: string }>();
   const context = usePassengerContext();
   const voyages = usePassengerQuery(['voyages'], passengerApi.voyages, 'BOOKING_READ');
@@ -138,6 +140,33 @@ export function PassengerLoadingScreen() {
   }
 
   if (context.ready && (!context.can('BOOKING_READ') || voyages.isSuccess)) {
+    if (context.can('BOOKING_READ') && session) {
+      const resolution = resolveSingleVoyage(
+        { owner: session.user.id, apiUrl: getApiUrl(), signedInAt: session.signedInAt },
+        savedSelection,
+        voyages.data ?? [],
+      );
+      if (resolution.status === 'selection-required') {
+        return <Redirect href="/select-voyage" />;
+      }
+      if (resolution.status === 'no-voyage') {
+        return (
+          <PassengerEntryLoading>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle} accessibilityRole="header">Chưa có chuyến đi khả dụng</Text>
+              <Text style={styles.cardBody}>
+                Hành trình của bạn sẽ hiển thị sau khi đặt chỗ được xác nhận và liên kết với tài khoản.
+              </Text>
+              <View style={styles.actions}>
+                <PassengerButton label="Thử lại" onPress={() => { void voyages.refetch(); }} />
+                <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+                <PassengerButton label="Đăng xuất" variant="text" onPress={() => { void authActions.logout(); }} />
+              </View>
+            </View>
+          </PassengerEntryLoading>
+        );
+      }
+    }
     return <Redirect href={landing} />;
   }
 

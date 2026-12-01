@@ -15,7 +15,7 @@ import { voyageAllowsActions } from './passenger-model';
 
 export function PassengerCardScreen() {
   const catalog = useSelectedItinerary();
-  return <CardWorkspace key={`${getApiUrl()}:${catalog.context.owner}:${catalog.context.auth.session?.signedInAt}:${catalog.voyage?.bookingPassengerId ?? ''}`} catalog={catalog} />;
+  return <CardWorkspace key={`${getApiUrl()}:${catalog.context.owner}:${catalog.context.auth.session?.signedInAt}:${catalog.activationSeq}:${catalog.voyage?.bookingPassengerId ?? ''}`} catalog={catalog} />;
 }
 function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItinerary> }) {
   const { bookingId } = useLocalSearchParams<{ bookingId?: string }>();

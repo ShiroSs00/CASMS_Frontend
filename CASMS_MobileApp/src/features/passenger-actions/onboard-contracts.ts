@@ -81,11 +81,11 @@ export function matchesRequestIntent(row: { serviceId: string; bookingId: string
     && row.quantity === expected.quantity && (row.scheduleId ?? '') === (expected.scheduleId ?? '') && (row.note ?? '') === expected.note.trim();
 }
 
-type ActionScope = { backend: string; owner?: string; epoch?: number; bookingId: string; bookingPassengerId: string };
+type ActionScope = { backend: string; owner?: string; epoch?: number; bookingId: string; bookingPassengerId: string; activationSeq?: number };
 export function onboardScopeIsCurrent(
   expected: ActionScope,
   current: { backend: string; owner?: string; epoch?: number; expiresAt?: number; authenticated: boolean },
-  selected: { apiUrl: string; owner: string; signedInAt: number; bookingId: string; bookingPassengerId: string } | null,
+  selected: { apiUrl: string; owner: string; signedInAt: number; bookingId: string; bookingPassengerId: string; activationSeq?: number } | null,
   now: number,
 ) {
   return !!expected.owner
@@ -101,7 +101,8 @@ export function onboardScopeIsCurrent(
     && selected.owner === expected.owner
     && selected.signedInAt === expected.epoch
     && selected.bookingId === expected.bookingId
-    && selected.bookingPassengerId === expected.bookingPassengerId;
+    && selected.bookingPassengerId === expected.bookingPassengerId
+    && (expected.activationSeq === undefined || selected.activationSeq === expected.activationSeq);
 }
 
 /** Advisory draft identity only; Backend SHA-256/idempotency remains authoritative. No raw note is persisted. */

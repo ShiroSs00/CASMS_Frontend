@@ -4,13 +4,12 @@ import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerListItem } from '@/components/passenger/PassengerListItem';
 import { SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { ErrorNotice, Loading, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
-import { passengerApi, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
 import { dateTime, voyageAllowsActions } from '@/features/passenger-actions/passenger-model';
 import { useLiveItinerary } from '@/features/itinerary/itinerary-api';
 import { formatDay, stopsForDay } from '@/features/itinerary/api-format';
-import { filterVoyageNotifications } from '@/features/notifications/notification-contracts';
 import { useNow } from '@/hooks/use-now';
 import { brand } from '@/constants/ocevie';
+import { resolveCruiseMedia } from '@/constants/passenger-media';
 import { VoyageSummaryCard, homeStyles } from './VoyageHomeParts';
 import { itineraryToday, nextRegisteredActivity, voyageLabel } from './voyage-home-model';
 import { passengerCataloguePermissions } from '@/features/passenger-actions/synced-contracts';
@@ -20,12 +19,9 @@ export function PassengerLiveHomeScreen() {
   const { context, voyage, cruise, booking, person } = catalog;
   const bookingId = voyage?.bookingId ?? '';
   const canReadBooking = context.can('BOOKING_READ');
-  const inbox = usePassengerQuery(['notifications'], passengerApi.notifications, 'NOTIFICATION_READ');
   const now = useNow(60000);
   const today = itineraryToday(detail.data?.days ?? [], now);
   const next = nextRegisteredActivity(voyage, now);
-  const scopedInbox = inbox.error ? [] : filterVoyageNotifications(inbox.data ?? [], voyage?.bookingPassengerId);
-  const unread = scopedInbox.find(item => !item.readAt);
   const status = cruise?.status ?? voyage?.cruiseStatus;
   const canUseVoyage = catalog.voyageStatus === 'ready' && voyageAllowsActions(status) && !booking.error && !catalog.error && !!person && !booking.isFetching && !catalog.isFetching;
   const canReadActivities = context.can('ACTIVITY_READ') || context.can('EXCURSION_READ');
@@ -38,12 +34,11 @@ export function PassengerLiveHomeScreen() {
     if (bookingId && canReadBooking) void booking.refetch();
     if (voyage && context.can('CRUISE_READ')) void catalog.refetchCruise();
     if (catalog.itineraryId && canRead) void detail.refetch();
-    if (context.can('NOTIFICATION_READ')) void inbox.refetch();
   }
 
   return <PassengerScaffold selected="home">
     <ScrollView contentContainerStyle={homeStyles.content} refreshControl={<RefreshControl
-      refreshing={catalog.isRefetching || booking.isRefetching || inbox.isRefetching} onRefresh={refresh} tintColor={brand.teal} />}>
+      refreshing={catalog.isRefetching || booking.isRefetching} onRefresh={refresh} tintColor={brand.teal} />}>
       <View style={homeStyles.greeting}>
         <Text accessibilityRole="header" style={homeStyles.title}>{person?.fullName ?? profile?.fullName ?? profile?.username ?? 'Chuyến đi của bạn'}</Text>
       </View>
@@ -65,7 +60,10 @@ export function PassengerLiveHomeScreen() {
           label={voyageLabel[status ?? voyage.cruiseStatus]}
           cabin={person?.cabinNumber ? `Phòng ${person.cabinNumber}${person.deckNumber != null ? ` · Tầng ${person.deckNumber}` : ''}`
             : person?.cabinId ? 'Đã gán phòng, chưa có số phòng' : person ? 'Chưa được gán phòng' : undefined}
-          onPress={() => router.push('/cruise')} />
+          media={resolveCruiseMedia({ cruiseId: voyage.cruiseId, cruiseStatus: status ?? voyage.cruiseStatus })}
+          recyclingKey={`${voyage.bookingId}:${voyage.bookingPassengerId}:${voyage.cruiseId}:${catalog.activationSeq}`}
+          onPress={() => router.push('/cruise')}
+          onSwitch={catalog.voyageCount > 1 ? () => router.push('/select-voyage') : undefined} />
         <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={refresh} />
         {booking.isLoading && <Loading text="Đang tải hành khách và phòng…" />}
         {booking.isSuccess && !booking.error && !person &&
@@ -86,8 +84,6 @@ export function PassengerLiveHomeScreen() {
         {next && canReadActivities && <PassengerListItem title={next.name} supporting={`Hoạt động đã xác nhận · ${dateTime(next.startTime)}`}
           icon="explore" onPress={() => router.push('/passenger-activities')} />}
       </View>}
-      {context.can('NOTIFICATION_READ') && <PassengerListItem title="Thông báo của bạn"
-        supporting={inbox.error ? 'Chưa tải được thông báo' : unread?.title ?? ''} icon="notifications" onPress={() => router.push('/notifications')} />}
       {canUseVoyage && <View style={homeStyles.section}><SectionHeading title="Tiện ích chuyến đi" />
         {context.can('CHECKIN_READ') && <PassengerListItem compact title="Thủ tục lên tàu" supporting="" icon="assignment_ind"
           onPress={() => router.push('/check-in')} />}

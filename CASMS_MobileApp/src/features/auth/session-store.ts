@@ -6,7 +6,7 @@ import { api, ApiError, getApiUrl } from '@/lib/api';
 import { queryClient } from '@/lib/query-client';
 import { readSession, toSession, type LoginDto, type Session } from './session-model';
 import { logoutDeadline, outgoingRevocation } from './session-revocation';
-import { useVoyageSelection } from '../passenger-actions/voyage-selection';
+import { restoredVoyageSelection, scopedSelection, useVoyageSelection } from '../passenger-actions/voyage-selection';
 
 type AuthState = { status: 'restoring' | 'anonymous' | 'authenticated' | 'expired' | 'signed-out'; mode: 'live'; session: Session | null };
 export const useAuth = create<AuthState>(() => ({ status: 'restoring', mode: 'live', session: null }));
@@ -38,9 +38,14 @@ function save(session: Session | null) {
   writes = writes.catch(() => {}).then(() => {
     if (!session) return SecureStore.deleteItemAsync(KEY);
     const scope = sessionScope(session);
-    // Never persist local voyage selection as an authority; Backend verifies Single Voyage per session.
+    const selection = scopedSelection(scope, useVoyageSelection.getState().selection);
+    // Stored voyage is a user preference only; it is re-verified against /itineraries/mine on restore.
     return SecureStore.setItemAsync(KEY, JSON.stringify({
-      backend: scope.apiUrl, session, voyage: null,
+      backend: scope.apiUrl,
+      session,
+      voyage: selection
+        ? { bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId, cruiseId: selection.cruiseId }
+        : null,
     }), { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   });
   return writes;
@@ -65,6 +70,23 @@ function publish(session: Session) {
   refreshTimer = setTimeout(() => { void authActions.refresh(); }, Math.min(Math.max(1000, remaining - Math.min(60000, remaining * .2)), 2147483647));
 }
 api.onUnauthorized(() => clear('expired'));
+useVoyageSelection.subscribe((next, previous) => {
+  const { status, session } = useAuth.getState();
+  if (Platform.OS === 'web' || status !== 'authenticated' || !session || next.selection === previous.selection) return;
+  const scope = sessionScope(session);
+  writes = writes.catch(() => {}).then(async () => {
+    const raw = await SecureStore.getItemAsync(KEY);
+    if (!raw) return;
+    const stored = JSON.parse(raw);
+    if (stored.backend !== scope.apiUrl || stored.session?.user?.id !== scope.owner || stored.session?.signedInAt !== scope.signedInAt) return;
+    const selection = scopedSelection(scope, useVoyageSelection.getState().selection);
+    stored.voyage = selection
+      ? { bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId, cruiseId: selection.cruiseId }
+      : null;
+    await SecureStore.setItemAsync(KEY, JSON.stringify(stored), { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+  });
+  void writes.catch(() => {});
+});
 export const authActions = {
   restore() {
     if (restoring) return restoring;
@@ -78,8 +100,12 @@ export const authActions = {
         if (version !== generation) return;
         if (session && session.expiresAt > Date.now()) {
           lastSignedInAt = session.signedInAt;
-          // Legacy stored.voyage is intentionally ignored so Backend re-verifies the single voyage.
-          useVoyageSelection.setState({ selection: null, handledRoutes: {} });
+          // Restore saved preference; resolveSingleVoyage re-verifies it against live /itineraries/mine.
+          useVoyageSelection.setState({
+            selection: restoredVoyageSelection(sessionScope(session), stored.voyage),
+            handledRoutes: {},
+            switching: false,
+          });
           publish(session);
         }
         else clear(session ? 'expired' : 'anonymous');

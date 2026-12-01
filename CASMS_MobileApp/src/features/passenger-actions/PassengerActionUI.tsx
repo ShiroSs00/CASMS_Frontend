@@ -86,10 +86,10 @@ export function SingleVoyageStatusView({
       <View style={ui.card}>
         <EmptyState
           title="Liên kết không thuộc chuyến đi hiện tại."
-          description="Ứng dụng chỉ mở dữ liệu thuộc chuyến đi gắn với tài khoản hành khách của bạn."
-          action="Về trang chủ"
-          onPress={() => router.dismissTo('/home')}
+          description="Bạn có thể quay về trang chủ hoặc đổi sang chuyến đi phù hợp."
         />
+        <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
+        <PassengerButton label="Về trang chủ" variant="secondary" onPress={() => router.dismissTo('/home')} />
       </View>
     );
   }
@@ -104,18 +104,17 @@ export function SingleVoyageStatusView({
       </View>
     );
   }
-  if (status === 'resolving') {
+  if (status === 'resolving' || status === 'switching') {
     return <Loading text="Đang tải thông tin chuyến đi…" />;
   }
-  if (status === 'ambiguous') {
+  if (status === 'selection-required') {
     return (
       <View style={ui.card}>
         <EmptyState
-          title="Chưa thể xác minh chuyến đi của bạn."
-          description="Tài khoản hiện liên kết nhiều hồ sơ chuyến đi. Vui lòng thử lại hoặc liên hệ hỗ trợ để xác minh chuyến đi đang sử dụng."
+          title="Chọn chuyến đi của bạn"
+          description="Chọn hành trình bạn muốn sử dụng để tiếp tục."
         />
-        {onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
-        <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+        <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
       </View>
     );
   }

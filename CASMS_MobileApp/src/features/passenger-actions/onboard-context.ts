@@ -6,11 +6,12 @@ import { passengerApi, usePassengerContext, usePassengerQuery, useSingleVoyage }
 import { useVoyageSelection } from './voyage-selection';
 
 export function useOnboardKey() {
-  const { context, voyage } = useSingleVoyage();
+  const { context, voyage, activationSeq } = useSingleVoyage();
   return JSON.stringify([
     getApiUrl(),
     context.owner,
     context.auth.session?.signedInAt,
+    activationSeq,
     voyage?.bookingId,
     voyage?.bookingPassengerId,
     voyage?.cruiseId,
@@ -18,13 +19,26 @@ export function useOnboardKey() {
   ]);
 }
 
-/** Single Voyage onboard context; route bookingId never overrides the verified voyage. */
+/** Active Voyage onboard context; route bookingId never overrides the active voyage. */
 export function useOnboardSelection(requestedBookingId = '') {
   const single = useSingleVoyage();
   const requested = requestedBookingId.trim().toLowerCase();
   const routeMismatch = !!requested && !!single.bookingId && requested !== single.bookingId.toLowerCase();
   return {
-    ...single,
+    context: single.context,
+    source: single.source,
+    status: single.status,
+    voyage: single.voyage,
+    activationSeq: single.activationSeq,
+    booking: single.booking,
+    person: single.person,
+    cruise: single.cruise,
+    bookingId: single.bookingId,
+    bookingPassengerId: single.bookingPassengerId,
+    cruiseId: single.cruiseId,
+    itineraryId: single.itineraryId,
+    lifecycle: single.lifecycle,
+    allowsActions: single.allowsActions,
     routeMismatch,
     ready: single.ready && !routeMismatch,
   };
@@ -45,6 +59,7 @@ export function useOnboardGuard(selection: ReturnType<typeof useOnboardSelection
   const backend = getApiUrl();
   const owner = context.owner;
   const epoch = context.auth.session?.signedInAt;
+  const activationSeq = selection.activationSeq;
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -56,7 +71,14 @@ export function useOnboardGuard(selection: ReturnType<typeof useOnboardSelection
       !mounted.current
       || selection.routeMismatch
       || !onboardScopeIsCurrent(
-        { backend, owner, epoch, bookingId: selection.bookingId, bookingPassengerId: selection.bookingPassengerId },
+        {
+          backend,
+          owner,
+          epoch,
+          bookingId: selection.bookingId,
+          bookingPassengerId: selection.bookingPassengerId,
+          ...(activationSeq > 0 ? { activationSeq } : {}),
+        },
         {
           backend: getApiUrl(),
           owner: current.session?.user.id,

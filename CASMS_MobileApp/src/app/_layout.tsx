@@ -72,6 +72,10 @@ function RootContent() {
           options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
         />
         <Stack.Screen
+          name="select-voyage"
+          options={{ animation: fadeAnimation, contentStyle: { backgroundColor: passengerLightColors.surface } }}
+        />
+        <Stack.Screen
           name="forgot-password"
           options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: passengerLightColors.surface } }}
         />

@@ -12,7 +12,7 @@ export function workspaceDestination(user: Parameters<typeof posDestination>[0])
 }
 
 const passengerRoutes = new Set(['/home', '/account', '/itinerary', '/services', '/notifications', '/cruise',
-  '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
+  '/select-voyage', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
   '/check-in', '/spending']);
 const posRoutes = new Set(['/staff-pos', '/staff-pos/activities', '/staff-pos/requests', '/staff-pos/scanner',
   '/staff-pos/services', '/staff-pos/usage']);
