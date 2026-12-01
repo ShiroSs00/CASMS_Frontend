@@ -132,8 +132,8 @@ export function shipError(error: unknown): string {
     }
     case 'INVALID_DELIVERY_DATE': return 'Ngày bàn giao không hợp lệ (không được trước ngày đưa tàu vào sử dụng).'
     case 'DELIVERY_DATE_LOCKED': return 'Không thể thay đổi ngày bàn giao khi tàu đã phát sinh hoạt động.'
-    case 'IMO_LOCKED': return 'Không thể thay đổi số IMO khi tàu đã được xác minh đưa vào khai thác.'
-    case 'SHIP_CLASSIFICATION_EXPIRED': return 'Đăng kiểm tàu đã hết hạn. Vui lòng gia hạn hồ sơ đăng kiểm trước khi đưa tàu vào khai thác.'
+    case 'IMO_LOCKED': return 'Không thể thay đổi số IMO khi tàu đã được xác minh đưa vào hoạt động.'
+    case 'SHIP_CLASSIFICATION_EXPIRED': return 'Đăng kiểm tàu đã hết hạn. Vui lòng gia hạn hồ sơ đăng kiểm trước khi đưa tàu vào hoạt động.'
     case 'SHIP_OPERATIONAL_PROFILE_INCOMPLETE': return 'Nhập đầy đủ ngày bàn giao, thông tin đăng ký và đăng kiểm. Tài liệu tham chiếu không bắt buộc.'
     case 'SHIP_OPERATIONAL_PROFILE_INVALID': return 'Hồ sơ vận hành không hợp lệ. Kiểm tra số IMO, quốc gia, ngày và thông tin đăng kiểm.'
     case 'SHIP_TYPE_FIELD_INVALID': return 'Thiết kế thiếu thông tin hoặc có giá trị không hợp lệ: ' + ((error.details as { field?: string })?.field ?? 'manifest.json') + '.'

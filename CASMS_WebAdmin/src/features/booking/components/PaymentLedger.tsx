@@ -1,13 +1,15 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
-import { useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Field, Modal, Notice, Panel } from '@/shared/ui'
 import { BookingReadState } from './RealBookingUI'
 import { bookingMoney } from '../model/booking-presentation'
+import { isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingWhen } from '../model/real-booking-view'
 import styles from './LiveBooking.module.css'
 import {
   isManualConfirmEligible,
+  isProviderManagedMethod,
   paymentApi,
   summarizeConfirmedCollectionsByCurrency,
   type Payment,
@@ -28,6 +30,23 @@ const paymentStatusTone: Record<Payment['status'], 'warning' | 'success' | 'erro
   Refunded: 'neutral',
 }
 
+const CONFLICT_ERROR_CODES = new Set([
+  'CONFIRMED_AMOUNT_EXCEEDS_OUTSTANDING',
+  'OUTSTANDING_BALANCE_EXCEEDED',
+  'PAYMENT_BALANCE_CHANGED',
+  'PAYMENT_NOT_PENDING',
+  'PAYMENT_ALREADY_CONFIRMED',
+  'PAYMENT_BOOKING_CHANGED',
+  'BOOKING_CANCELLED',
+  'BOOKING_HOLD_EXPIRED',
+  'BOOKING_ALREADY_PAID',
+])
+
+function isBalanceOrLifecycleConflict(reason: unknown): boolean {
+  if (!(reason instanceof ApiError)) return false
+  return reason.status === 409 || (reason.code != null && CONFLICT_ERROR_CODES.has(reason.code))
+}
+
 function formatFailureReason(reason: string | null | undefined): string | null {
   if (!reason) return null
   if (reason === 'SUPERSEDED_BALANCE_CHANGED') return 'Đã thay thế do số dư đặt chỗ thay đổi'
@@ -38,12 +57,16 @@ function formatFailureReason(reason: string | null | undefined): string | null {
 export function PaymentLedger({
   bookingId,
   currency,
+  bookingStatus,
+  holdExpiresAt,
   bookingTotalPaid,
   bookingOutstanding,
   onChanged,
 }: {
   bookingId: string
   currency: string
+  bookingStatus?: string | null
+  holdExpiresAt?: string | null
   bookingTotalPaid?: number | null
   bookingOutstanding?: number | null
   onChanged: () => void
@@ -54,6 +77,8 @@ export function PaymentLedger({
       key={access.userId + ':' + bookingId}
       bookingId={bookingId}
       currency={currency}
+      bookingStatus={bookingStatus}
+      holdExpiresAt={holdExpiresAt}
       bookingTotalPaid={bookingTotalPaid}
       bookingOutstanding={bookingOutstanding}
       onChanged={onChanged}
@@ -64,12 +89,16 @@ export function PaymentLedger({
 function PaymentLedgerContent({
   bookingId,
   currency,
+  bookingStatus,
+  holdExpiresAt,
   bookingTotalPaid,
   bookingOutstanding,
   onChanged,
 }: {
   bookingId: string
   currency: string
+  bookingStatus?: string | null
+  holdExpiresAt?: string | null
   bookingTotalPaid?: number | null
   bookingOutstanding?: number | null
   onChanged: () => void
@@ -101,13 +130,15 @@ function PaymentLedgerContent({
     }),
   )
   const [confirmUnknown, setConfirmUnknown] = useState(() => Boolean(confirmation.pending) || confirmation.storageError)
-  const canReconcile = Boolean(
-    confirmUnknown
-      && !query.loading
-      && !query.error
-      && confirmation.pending
-      && query.data?.some(row => row.paymentId === confirmation.pending && row.status === 'Confirmed'),
-  )
+  const confirmReadback =
+    confirmUnknown && !query.loading && !query.error && confirmation.pending
+      ? confirmation.classifyReadback(query.data)
+      : 'unknown'
+  const canReconcileMatched = confirmReadback === 'matched'
+  const confirmEvidenceConflicted = confirmReadback === 'conflicted'
+  const confirmNotCommitted = confirmReadback === 'not_committed'
+  const holdExpired = isBookingHoldExpired(bookingStatus, holdExpiresAt)
+  const bookingBlockedForCollection = bookingStatus === 'Cancelled' || holdExpired
   const frozen = Boolean(intent.record) || intent.storageError || confirmUnknown
   const rows = query.data ?? []
   const confirmedByCurrency = summarizeConfirmedCollectionsByCurrency(rows)
@@ -117,6 +148,7 @@ function PaymentLedgerContent({
     event.preventDefault()
     if (
       lock.current
+      || bookingBlockedForCollection
       || confirmUnknown
       || intent.storageError
       || !canWrite
@@ -135,7 +167,15 @@ function PaymentLedgerContent({
       onChanged()
       setAmount('')
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Chưa tạo được giao dịch. Kiểm tra lịch sử trước khi gửi lại.')
+      if (isBalanceOrLifecycleConflict(reason)) {
+        query.retry()
+        onChanged()
+        setError(
+          `${reason instanceof Error ? reason.message : 'Số dư hoặc trạng thái đặt chỗ vừa thay đổi.'} Hệ thống đã tải lại dữ liệu mới nhất — vui lòng kiểm tra lại số tiền còn phải thu trước khi thao tác tiếp.`,
+        )
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Chưa tạo được giao dịch. Kiểm tra lịch sử trước khi gửi lại.')
+      }
     } finally {
       lock.current = false
       setBusy(false)
@@ -143,10 +183,10 @@ function PaymentLedgerContent({
   }
 
   async function confirm() {
-    if (!pending || !isManualConfirmEligible(pending) || lock.current || confirmUnknown || intent.record || intent.storageError || !canWrite || !reference.trim()) {
+    if (!pending || bookingBlockedForCollection || !isManualConfirmEligible(pending) || lock.current || confirmUnknown || intent.record || intent.storageError || !canWrite || !reference.trim()) {
       return
     }
-    if (!confirmation.begin(pending.paymentId)) {
+    if (!confirmation.begin(pending, reference)) {
       setConfirmUnknown(true)
       setError('Không lưu được trạng thái xác nhận. Đối chiếu lịch sử trước khi tiếp tục.')
       return
@@ -162,8 +202,19 @@ function PaymentLedgerContent({
       query.retry()
       onChanged()
     } catch (reason) {
-      if (mutationOutcomeUnknown(reason) || !confirmation.clear()) setConfirmUnknown(true)
-      setError(reason instanceof Error ? reason.message : 'Chưa xác nhận được giao dịch.')
+      if (mutationOutcomeUnknown(reason) || !confirmation.clear()) {
+        setConfirmUnknown(true)
+      }
+      if (isBalanceOrLifecycleConflict(reason)) {
+        // Reload authoritative booking and ledger state while preserving the entered receipt reference for review
+        query.retry()
+        onChanged()
+        setError(
+          `${reason instanceof Error ? reason.message : 'Số dư hoặc trạng thái đặt chỗ vừa thay đổi.'} Hệ thống đã tải lại dữ liệu mới nhất — vui lòng đối chiếu lại trước khi thao tác tiếp.`,
+        )
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Chưa xác nhận được giao dịch.')
+      }
     } finally {
       lock.current = false
       setBusy(false)
@@ -175,15 +226,26 @@ function PaymentLedgerContent({
       title="Thu tiền & lịch sử giao dịch"
     >
       {frozen && (
-        <Notice title="Cần đối chiếu khoản thu trước khi tiếp tục" tone="warning">
+        <Notice
+          title={
+            confirmEvidenceConflicted
+              ? 'Xung đột chứng từ xác nhận giao dịch'
+              : 'Cần đối chiếu khoản thu trước khi tiếp tục'
+          }
+          tone={confirmEvidenceConflicted ? 'error' : 'warning'}
+        >
           {intent.storageError
             ? 'Không đọc hoặc lưu được mã yêu cầu trên trình duyệt; chưa gửi yêu cầu mới.'
-            : confirmUnknown
-              ? 'Chưa xác định kết quả xác nhận hoặc không lưu được trạng thái. Đối chiếu lịch sử với bộ phận thanh toán trước khi tiếp tục; không gửi lại xác nhận tự động.'
-              : 'Khoản thu trước chưa rõ kết quả. Chỉ được gửi lại đúng số tiền, tiền tệ, phương thức và mã yêu cầu đã lưu.'}
+            : confirmEvidenceConflicted
+              ? 'Giao dịch đã được ghi nhận với thông tin xác nhận khác. Vui lòng đối chiếu chứng từ trước khi thực hiện thao tác tiếp theo.'
+              : confirmUnknown
+                ? confirmNotCommitted
+                  ? 'Yêu cầu xác nhận trước chưa ghi sổ trên máy chủ (giao dịch vẫn ở trạng thái Chờ xác nhận). Vui lòng đối chiếu và mở khóa nếu cần thao tác lại.'
+                  : 'Chưa xác định kết quả xác nhận hoặc không lưu được trạng thái. Đối chiếu lịch sử với bộ phận thanh toán trước khi tiếp tục; không gửi lại xác nhận tự động.'
+                : 'Chưa xác minh được kết quả yêu cầu thu tiền trước đó. Vui lòng kiểm tra lịch sử giao dịch trước khi tiếp tục.'}
         </Notice>
       )}
-      {canReconcile && (
+      {(canReconcileMatched || confirmEvidenceConflicted || confirmNotCommitted) && (
         <div className={styles.formActions}>
           <Button
             tone="secondary"
@@ -193,7 +255,11 @@ function PaymentLedgerContent({
               if (confirmation.clear()) setConfirmUnknown(false)
             }}
           >
-            Đã đối chiếu giao dịch đã xác nhận
+            {canReconcileMatched
+              ? 'Đã đối chiếu giao dịch khớp số tiền và chứng từ'
+              : confirmEvidenceConflicted
+                ? 'Đã đối chiếu chứng từ khác — mở khóa'
+                : 'Xác nhận chưa ghi sổ — mở khóa để thử lại'}
           </Button>
         </div>
       )}
@@ -206,12 +272,12 @@ function PaymentLedgerContent({
             </span>
             {bookingTotalPaid != null && ['USD', 'VND'].includes(currency) ? (
               <span>
-                Tổng đã thu: <strong>{bookingMoney(bookingTotalPaid, currency)}</strong>
+                Thực thu sau hoàn: <strong>{bookingMoney(bookingTotalPaid, currency)}</strong>
               </span>
             ) : (
               currencyEntries.map(([curr, total]) => (
                 <span key={curr}>
-                  Đã thu ({curr}): <strong>{bookingMoney(total, curr)}</strong>
+                  Tổng thu sổ giao dịch ({curr}, chưa trừ hoàn): <strong>{bookingMoney(total, curr)}</strong>
                 </span>
               ))
             )}
@@ -287,7 +353,7 @@ function PaymentLedgerContent({
                             tone="primary"
                             size="compact"
                             autoWidth
-                            disabled={busy || frozen}
+                            disabled={busy || frozen || bookingBlockedForCollection}
                             onClick={() => {
                               setPending(row)
                               setReference('')
@@ -296,8 +362,10 @@ function PaymentLedgerContent({
                           >
                             Xác nhận đã thu
                           </Button>
-                        ) : row.paymentMethod === 'Sepay' && row.status === 'Pending' ? (
-                          <span className={styles.helper}>Chờ ngân hàng báo tiền</span>
+                        ) : isProviderManagedMethod(row.paymentMethod) && row.status === 'Pending' ? (
+                          <span className={styles.helper}>
+                            Giao dịch này được xác nhận từ cổng thanh toán hoặc quy trình đối soát.
+                          </span>
                         ) : null}
                       </td>
                     </tr>
@@ -316,7 +384,16 @@ function PaymentLedgerContent({
         </Notice>
       )}
 
-      {canWrite && ['USD', 'VND'].includes(currency) && (bookingOutstanding != null && bookingOutstanding <= 0 && !intent.record ? (
+      {canWrite && ['USD', 'VND'].includes(currency) && (bookingBlockedForCollection ? (
+        <Notice
+          title={holdExpired ? 'Đã hết hạn giữ chỗ — khóa thu tiền mới' : 'Đặt chỗ đã hủy — khóa thu tiền mới'}
+          tone={holdExpired ? 'warning' : 'neutral'}
+        >
+          {holdExpired
+            ? 'Đặt chỗ nháp đã hết hạn giữ chỗ nên không thể tạo hoặc xác nhận khoản thu mới. Lịch sử giao dịch bên trên vẫn được giữ nguyên để bộ phận Tài chính đối soát.'
+            : 'Đặt chỗ đã hủy nên không thể tạo hoặc xác nhận khoản thu mới. Lịch sử giao dịch bên trên vẫn được giữ nguyên để đối soát.'}
+        </Notice>
+      ) : bookingOutstanding != null && bookingOutstanding <= 0 && !intent.record ? (
         <Notice title="Đặt chỗ đã thanh toán đủ" tone="success">
           Số tiền còn phải thu là {bookingMoney(0, currency)}. Không cần tạo thêm giao dịch thu tiền thủ công.
         </Notice>

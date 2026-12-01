@@ -280,7 +280,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
               <DepartureTabs section={section} onChange={goSection} excludeKeys={['checks','departure-start']}/>
             </div>
           </details>:!reviewStep&&section!=='changes'&&<DepartureTabs section={section} onChange={goSection} excludeKeys={['departure-start']}/>}
-          {operations&&!reviewStep&&section!=='checks'&&<Button tone="secondary" onClick={()=>goOperationsStep(operationsStep)}>Quay lại {operationsStep===1?'xét duyệt hồ sơ':operationsStep===2?'xác nhận sẵn sàng':'mở bán'}</Button>}
+          {operations&&!reviewStep&&section!=='checks'&&section!=='overview'&&<div className={preparationStyles.actionGroup}><Button tone="secondary" size="compact" autoWidth onClick={()=>goOperationsStep(operationsStep)}>← Quay lại {operationsStep===1?'xét duyệt hồ sơ':operationsStep===2?'xác nhận sẵn sàng':'mở bán'}</Button></div>}
           <div id="departure-content">
           {reviewStep?(operations?<section className={preparationStyles.content} aria-label="Xét duyệt hồ sơ"><CruisePlanReview itineraryMode={cruise.itineraryMode} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} mode="review" onSection={goSection}/>{canReadSaleTerms&&salePlan.loading&&<Loading label="Đang xác định điều kiện mở bán…"/>}{canReadSaleTerms&&salePlan.error&&<Notice title="Chưa tải được thông tin chuyến" tone="error"><Button onClick={salePlan.retry}>Tải lại</Button></Notice>}{showSaleTerms&&<DepartureSaleTerms key={`${access.userId}:${cruise.cruiseId}`} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} unified={salePlan.data?.unifiedPackageReview} focusOnMount={params.get('focus')==='sale-terms'}/>}{salePlan.data&&!salePlan.data.unifiedPackageReview&&<DeparturePricingPolicy packageManaged={showSaleTerms} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()}/>}{opsPlanApproved&&<Button tone="secondary" onClick={()=>goOperationsStep(2)}>Kiểm tra điều kiện mở bán</Button>}</section>:<CruisePlanSubmission detail={detail} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onPrepare={()=>goPreparationStep(2)} onSection={goSection}/>):<>
             {section==='departure-start'&&(showDepartureStart?<DepartureStart
@@ -328,7 +328,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                         <span className={preparationStyles.shipCardCode}>{detail.ship.shipCode}</span>
                       </div>
                       <Badge
-                        label={({DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang khai thác',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng khai thác',RETIRED:'Đã ngừng khai thác'} as Record<string,string>)[detail.ship.status]??'Chưa xác định'}
+                        label={({DRAFT:'Đang thiết lập',READY:'Sẵn sàng hoạt động',IN_SERVICE:'Đang hoạt động',MAINTENANCE:'Đang bảo trì',SUSPENDED:'Tạm dừng hoạt động',RETIRED:'Đã ngừng hoạt động'} as Record<string,string>)[detail.ship.status]??'Chưa xác định'}
                         tone={detail.ship.status === 'READY' || detail.ship.status === 'IN_SERVICE' ? 'success' : detail.ship.status === 'RETIRED' ? 'error' : detail.ship.status === 'DRAFT' ? 'neutral' : 'warning'}
                       />
                     </div>
@@ -340,7 +340,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 )}
                 {!detail.ship&&detail.shipAssignmentContext?.shipId&&<p>Tàu hiện tại: {detail.shipAssignmentContext.shipName??'Chưa tải được tên tàu'} · {detail.shipAssignmentContext.shipCode??'Chưa tải được mã tàu'}</p>}
                 {!detail.ship && !detail.shipAssignmentContext?.shipId && <p className={preparationStyles.overviewStatusMeta}>Chuyến khởi hành chưa được phân công tàu.</p>}
-                {detail.shipCompatibility&&(!detail.shipCompatibility.compatible ? <Notice title="Cần đối chiếu điều kiện tàu" tone="warning"><p>{detail.shipCompatibility.issues.join(' ')}</p></Notice> : <div className={preparationStyles.shipCompatRow}><Badge label="Đủ điều kiện khai thác" tone="success" /></div>)}
+                {detail.shipCompatibility&&(!detail.shipCompatibility.compatible ? <Notice title="Cần đối chiếu điều kiện tàu" tone="warning"><p>{detail.shipCompatibility.issues.join(' ')}</p></Notice> : <div className={preparationStyles.shipCompatRow}><Badge label="Đủ điều kiện hoạt động" tone="success" /></div>)}
                 {detail.ship&&access.has('SHIP_READ')&&<div className={preparationStyles.actionGroup}><ButtonLink tone="secondary" size="compact" to={`/admin/ships/${encodeURIComponent(detail.ship.shipId)}`}>Xem hồ sơ tàu</ButtonLink></div>}
               </Panel>}
               {access.canDo('CRUISE_REGULATION_READ') && (

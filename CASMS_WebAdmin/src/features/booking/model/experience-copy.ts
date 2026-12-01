@@ -26,17 +26,17 @@ export const paymentStatusLabels: Record<Payment['status'], string> = {
 
 export const paymentMethodLabels: Record<PaymentMethod, string> = {
   Cash: 'Tiền mặt tại quầy',
-  GatewaySandbox: 'Sandbox (mô phỏng)',
-  Sepay: 'VietQR (SePay)',
-  CreditCard: 'Thẻ thanh toán',
-  TokenizedCard: 'Thẻ đã lưu',
+  GatewaySandbox: 'Cổng thử nghiệm (Sandbox — mô phỏng)',
+  Sepay: 'Thanh toán qua cổng thanh toán (VietQR / SePay)',
+  CreditCard: 'Thanh toán qua cổng thanh toán (Thẻ)',
+  TokenizedCard: 'Thanh toán qua cổng thanh toán (Thẻ đã lưu)',
 }
 
 export function paymentSourceLabel(payment: Pick<Payment, 'paymentMethod' | 'provider'>): string {
   if (payment.paymentMethod === 'Sepay') {
-    if (payment.provider === 'SEPAY_VIETQR_RECONCILED') return 'VietQR (Đối soát Finance)'
-    if (payment.provider === 'SEPAY_VISA' || payment.provider === 'SEPAY_MASTERCARD') return 'Thẻ qua SePay'
-    return 'VietQR (SePay)'
+    if (payment.provider === 'SEPAY_VIETQR_RECONCILED') return 'Thanh toán qua cổng thanh toán (VietQR — Đối soát Finance)'
+    if (payment.provider === 'SEPAY_VISA' || payment.provider === 'SEPAY_MASTERCARD') return 'Thanh toán qua cổng thanh toán (Thẻ qua SePay)'
+    return 'Thanh toán qua cổng thanh toán (VietQR / SePay)'
   }
   return paymentMethodLabels[payment.paymentMethod] ?? payment.paymentMethod
 }

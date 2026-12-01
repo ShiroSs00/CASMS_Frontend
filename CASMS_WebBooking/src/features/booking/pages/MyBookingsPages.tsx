@@ -340,12 +340,13 @@ export function MyBookingDetailPage() {
                 <BookingPaymentActionCard booking={detailQuery.data} onBookingReload={detailQuery.retry} />
               }
             />
-            <OnlineCheckinPanel booking={detailQuery.data} />
+            <OnlineCheckinPanel booking={detailQuery.data} onRefreshBooking={detailQuery.retry} />
             <CustomerCancellation
               key={detailQuery.data.bookingId}
               bookingId={detailQuery.data.bookingId}
               bookingStatus={detailQuery.data.bookingStatus}
               departureDatetime={detailQuery.data.departureDatetime}
+              onBookingReload={detailQuery.retry}
             />
           </>
         )}

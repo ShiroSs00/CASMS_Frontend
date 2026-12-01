@@ -145,27 +145,36 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
         description={booking?.cruiseName}
         actions={<ButtonLink tone="secondary" to={'/admin/bookings' + search}>Về danh sách đặt chỗ</ButtonLink>} />
       {booking && <div className={agentStyles.detailSummary}>
-        <BookingStatusBadge status={booking.bookingStatus} />
+        <div className={agentStyles.detailSummaryMeta}>
+          <BookingStatusBadge status={booking.bookingStatus} />
+          {booking.cruiseCode && <span className={agentStyles.summaryChip}>{booking.cruiseCode}</span>}
+          {booking.shipName && <span className={agentStyles.summaryChip}>{booking.shipName}</span>}
+        </div>
         <nav aria-label="Các mục của hồ sơ đặt chỗ">
           <a href="#booking-contract">Hợp đồng</a>
           <a href="#booking-payment">Thanh toán</a>
-          {(booking.bookingStatus !== 'Cancelled' || legacyCancelId !== bookingId || hasFare) && <a href="#booking-actions">Thao tác và hủy</a>}
+          {hasFare && <a href="#booking-package">Gói du thuyền</a>}
+          {(booking.bookingStatus !== 'Cancelled' || legacyCancelId !== bookingId || hasFare) && <a href="#booking-actions">Xử lý đặt chỗ</a>}
         </nav>
       </div>}
       {feedback?.id === bookingId && <Notice title={feedback.message} tone="success">{null}</Notice>}
       <BookingReadState {...detail} publicResource="chi tiết đặt chỗ" />
       {booking && <div className={agentStyles.detail}>
-        <BookingRecord booking={booking} summaryInHeader contractAction={
-          <BookingContractAcceptance booking={booking} onRefresh={detail.retry} onChanged={() => actionCompleted('Đã ghi nhận hợp đồng')} />
-        } />
+        <div className={agentStyles.sections}>
+          <BookingRecord booking={booking} summaryInHeader contractAction={
+            <BookingContractAcceptance booking={booking} onRefresh={detail.retry} onChanged={() => actionCompleted('Đã ghi nhận hợp đồng')} />
+          } />
+          {hasFare && <div id="booking-package" className={agentStyles.packageGroup}>
+            <CruisePackageBookingHistory booking={booking} />
+            <CruisePackageEntitlements bookingId={bookingId} passengers={booking.passengers} />
+          </div>}
+        </div>
         <aside id="booking-actions" aria-label="Xử lý đặt chỗ" className={agentStyles.sections}>
+          <CruisePackageBookingCabin key={`alloc:${bookingId}`} booking={booking} onChanged={() => actionCompleted('Đã xếp phòng cho nhóm khách')} />
           <BookingOperations key={`ops:${bookingId}`} booking={booking} legacyCancelAllowed={legacyCancelId === bookingId} onChanged={actionCompleted}
             onRead={latest => { if (detail.data) setReadback({ source: detail.data, booking: latest }); }} />
           <StaffCancellation confirmRequest key={`cancel:${bookingId}`} bookingId={bookingId} bookingStatus={booking.bookingStatus} formatDate={bookingWhen}
             onChanged={detail.retry} onLegacyAvailable={setLegacyCancelId} />
-          <CruisePackageBookingCabin key={`alloc:${bookingId}`} booking={booking} onChanged={() => actionCompleted('Đã phân bổ cabin vật lý cho nhóm giữ chỗ')} />
-          <CruisePackageBookingHistory booking={booking} />
-          {hasFare && <CruisePackageEntitlements bookingId={bookingId} passengers={booking.passengers} />}
         </aside>
       </div>}
       {booking && related && !hasFare && <details className={styles.legacyPackages}>

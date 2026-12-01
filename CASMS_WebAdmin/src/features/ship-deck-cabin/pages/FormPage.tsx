@@ -71,7 +71,7 @@ function FormContent({ kind, data, ship, deck, cabin, hostId, deckId }:
             {kind === 'ships' ? <>
               <FormSection title="Thông tin nhận diện">
                 <div data-span="full"><InputField label="Tên tàu *" value={shipDraft.name} maxLength={100} disabled={mutation.busy} error={errors.name} onChange={(event) => changeShip('name', event.target.value)} /></div>
-                {ship ? <div data-span="full"><RecordFacts entries={[['Mã tàu', ship.code], ['Trạng thái khai thác', shipStatuses[ship.status] ?? ship.status]]} /></div>
+                {ship ? <div data-span="full"><RecordFacts entries={[['Mã tàu', ship.code], ['Trạng thái hoạt động', shipStatuses[ship.status] ?? ship.status]]} /></div>
                   : <SelectField label="Trạng thái *" value={shipDraft.status} disabled={mutation.busy} error={errors.status} onChange={(value) => changeShip('status', value as ShipStatus)}>{Object.entries(shipStatuses).filter(([value]) => value !== 'DRAFT' && value !== 'IN_SERVICE').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectField>}
                 <InputField label="Ngày đưa vào hoạt động" type="date" value={shipDraft.commissionDate} disabled={mutation.busy} error={errors.commissionDate} onChange={(event) => changeShip('commissionDate', event.target.value)} />
               </FormSection>

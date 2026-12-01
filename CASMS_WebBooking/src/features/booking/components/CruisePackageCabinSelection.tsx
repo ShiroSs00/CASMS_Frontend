@@ -39,13 +39,28 @@ function formatUnit(code?: string | null) {
 export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, packages }: {
   catalog: CruisePackageCatalog; cabins: AvailableCabin[]; shipId?: string | null; render?: BookingModelRenderer; packages?: BookingPackageOption[] | null
 }) {
-  const { draft, setDraft, errors, setErrors, personIds } = useLiveBooking()
+  const { draft, setDraft, errors, setErrors, personIds, setQuoteIntent } = useLiveBooking()
   const renderer = useBookingModelRenderer(), renderModel = render ?? renderer
   const [modelPerson, setModelPerson] = useState<number | null>(null)
   const [applyFrom, setApplyFrom] = useState<number | null>(null), [targets, setTargets] = useState<number[]>([])
   const groups = groupPassengers(draft.passengers)
+  function invalidateIncompatibleGroupCabin(nextPassengers: BookingPersonDraft[], groupKey: string) {
+    const memberIndex = nextPassengers.findIndex(p => personGroup(p) === groupKey)
+    if (memberIndex < 0) return nextPassengers
+    const selectedCabinId = nextPassengers.find(p => personGroup(p) === groupKey && p.cabinId)?.cabinId ?? ''
+    if (!selectedCabinId) return nextPassengers
+    const stillEligible = eligibleCabins(cabins, nextPassengers, memberIndex, catalog).some(c => c.cabinId === selectedCabinId)
+    if (stillEligible) return nextPassengers
+    return nextPassengers.map(p => personGroup(p) === groupKey ? { ...p, cabinId: '' } : p)
+  }
   function update(index: number, change: Partial<BookingPersonDraft>) {
-    setDraft(d => ({ ...d, passengers: d.passengers.map((p, i) => i === index ? { ...p, ...change } : p) }))
+    setDraft(d => {
+      const targetGroup = personGroup(d.passengers[index])
+      let nextPassengers = d.passengers.map((p, i) => i === index ? { ...p, ...change } : p)
+      nextPassengers = invalidateIncompatibleGroupCabin(nextPassengers, targetGroup)
+      return { ...d, passengers: nextPassengers }
+    })
+    setQuoteIntent(null)
     setErrors({})
   }
   function updateGroupMode(groupKey: string, modeValue: CabinSelectionMode) {
@@ -53,6 +68,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
       ...d,
       passengers: d.passengers.map(p => personGroup(p) === groupKey ? { ...p, cabinSelectionMode: modeValue, cabinId: '' } : p),
     }))
+    setQuoteIntent(null)
     setErrors({})
   }
   function choices(index: number) { return eligibleCabins(cabins, draft.passengers, index, catalog) }
@@ -60,6 +76,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
     if (!choices(index).some(c => c.cabinId === cabinId)) return
     const key = personGroup(draft.passengers[index])
     setDraft(d => ({ ...d, passengers: d.passengers.map(p => personGroup(p) === key ? { ...p, cabinId } : p) }))
+    setQuoteIntent(null)
     setErrors({})
   }
   return <div className={styles.section}>
@@ -172,7 +189,12 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
     </Modal>}
     {applyFrom !== null && <Modal title="Áp dụng cùng gói du thuyền" onClose={() => setApplyFrom(null)} footer={<><Button tone="secondary" data-overlay-dismiss onClick={() => setApplyFrom(null)}>Hủy</Button><Button disabled={!targets.length} onClick={() => {
       const source = draft.passengers[applyFrom]
-      setDraft(d => ({ ...d, passengers: d.passengers.map((p, i) => targets.includes(i) ? { ...p, farePackageOfferId: source.farePackageOfferId, farePackagePriceRevisionId: source.farePackagePriceRevisionId, cabinId: '', tourPackageId: '' } : p) }))
+      const groupKey = personGroup(source)
+      setDraft(d => {
+        const updated = d.passengers.map((p, i) => targets.includes(i) ? { ...p, farePackageOfferId: source.farePackageOfferId, farePackagePriceRevisionId: source.farePackagePriceRevisionId, cabinId: '', tourPackageId: '' } : p)
+        return { ...d, passengers: invalidateIncompatibleGroupCabin(updated, groupKey) }
+      })
+      setQuoteIntent(null)
       setErrors({}); setApplyFrom(null)
     }}>Áp dụng cho {targets.length} khách</Button></>}>
       <div className={styles.section}>{groups.find(g => g.members.includes(applyFrom))?.members.filter(i => i !== applyFrom).map(i => <label className={styles.row} key={personIds[i]}><span>{draft.passengers[i].fullName || `Hành khách ${i + 1}`}</span><input type="checkbox" checked={targets.includes(i)} onChange={e => setTargets(ids => e.target.checked ? [...ids, i] : ids.filter(id => id !== i))} /></label>)}</div>

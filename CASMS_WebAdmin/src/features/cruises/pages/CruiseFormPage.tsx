@@ -65,7 +65,7 @@ const normalizeShipSearch = (text: string) =>
   text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi').trim()
 
 const shipStatusLabel = (status: string) =>
-  ({ DRAFT: 'Đang thiết lập', READY: 'Sẵn sàng', IN_SERVICE: 'Đang khai thác', MAINTENANCE: 'Đang bảo trì', SUSPENDED: 'Tạm dừng', RETIRED: 'Đã ngừng hoạt động' } as Record<string, string>)[status] ?? status
+  ({ DRAFT: 'Đang thiết lập', READY: 'Sẵn sàng', IN_SERVICE: 'Đang hoạt động', MAINTENANCE: 'Đang bảo trì', SUSPENDED: 'Tạm dừng', RETIRED: 'Đã ngừng hoạt động' } as Record<string, string>)[status] ?? status
 
 export function CruiseFormPage() {
   const [dateFieldsGeneration, setDateFieldsGeneration] = useState(0)

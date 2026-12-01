@@ -207,7 +207,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
           <dl className={styles.facts}>
             <div><dt>Tên tàu</dt><dd>{name.trim()}</dd></div>
             <div><dt>Loại tàu</dt><dd>{selected.name}</dd></div>
-            <div><dt>Trạng thái khi tạo</dt><dd>Sẵn sàng khai thác</dd></div>
+            <div><dt>Trạng thái khi tạo</dt><dd>Sẵn sàng hoạt động</dd></div>
           </dl>
           <section className={styles.selectedTypeFacts}><h3>Thông số loại tàu: {selected.name}</h3><DesignFacts type={selected} /></section>
           <h3>Hồ sơ vận hành</h3>

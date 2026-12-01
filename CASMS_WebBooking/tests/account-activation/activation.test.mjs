@@ -154,11 +154,16 @@ test('malformed success or a bare 204 cannot falsely confirm activation', async 
 })
 
 test('booking wording follows the server status, including paid-but-contract-pending Draft', () => {
-  const base = { bookingReference: 'FIXTURE', cruiseName: 'Fixture cruise', passengers: [], installments: [], paymentPlan: 'FULL', contractStatus: 'Draft' }
+  const base = { bookingReference: 'FIXTURE', cruiseName: 'Fixture cruise', passengers: [], installments: [], paymentPlan: 'FULL', contractStatus: 'Draft',
+    currency: 'VND', agreedFareAmount: 1000000, requiredDepositAmount: 1000000, totalPaidAmount: 1000000, outstandingBalance: 0, fullyPaid: true }
   const draft = renderToStaticMarkup(createElement(PublicBookingRecord, { booking: { ...base, bookingStatus: 'Draft' } }))
-  assert.match(draft, /Thanh toán thành công chưa đồng nghĩa/)
+  assert.match(draft, /Đặt chỗ đang chờ xác nhận/)
+  assert.match(draft, /đã tiếp nhận đủ khoản cọc yêu cầu/)
+  assert.match(draft, /chấp nhận hợp đồng điện tử trực tuyến/)
+  assert.doesNotMatch(draft, /Đặt chỗ đã được xác nhận/)
   assert.doesNotMatch(draft, /Bạn có thể nhận email xác nhận/)
   const confirmed = renderToStaticMarkup(createElement(PublicBookingRecord, { booking: { ...base, bookingStatus: 'Confirmed', contractStatus: 'Accepted' } }))
   assert.match(confirmed, /Bạn có thể nhận email xác nhận/)
-  assert.match(confirmed, /Tài khoản đã có giữ nguyên mật khẩu/)
+  assert.match(confirmed, /thông tin truy cập tài khoản/)
+  assert.doesNotMatch(confirmed, /mật khẩu mới|đặt lại mật khẩu/i)
 })

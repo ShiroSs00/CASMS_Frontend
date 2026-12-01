@@ -5,6 +5,7 @@ import { Badge, DataTable, Notice, Panel } from '@/shared/ui'
 import type { BookingDetail } from '../api/real-booking-api'
 import { bookingMoney } from '../model/booking-presentation'
 import { financialMoney, paymentState } from '../model/booking-financials'
+import { isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingBirthDate, bookingNationalityName, bookingStatusName, bookingWhen, bookingPlanName } from '../model/real-booking-view'
 import styles from './LiveBooking.module.css'
 
@@ -17,13 +18,28 @@ export function PublicBookingRecord({
   showPassengerDetails?: boolean
   paymentAction?: ReactNode
 }) {
-  const contract = booking.contractStatus
-    ? ({ Draft: 'Bản nháp', Accepted: 'Đã chấp thuận', Cancelled: 'Đã hủy' } as Record<string, string>)[booking.contractStatus] ?? booking.contractStatus
-    : 'Chưa có trạng thái'
+  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
+  const isElectronicContract = Boolean(
+    booking.contractStatus === 'Accepted'
+    && booking.contractDocumentReference?.startsWith('E-CONTRACT-'),
+  )
+  const contract = booking.contractStatus === 'Accepted'
+    ? (isElectronicContract
+        ? 'Đã chấp thuận hợp đồng điện tử (RG-11)'
+        : booking.contractDocumentReference
+          ? 'Đã chấp thuận (đối chiếu bản cứng)'
+          : 'Đã chấp thuận')
+    : booking.contractStatus
+      ? ({ Draft: 'Bản nháp', Cancelled: 'Đã hủy' } as Record<string, string>)[booking.contractStatus] ?? booking.contractStatus
+      : 'Chưa có trạng thái'
   const plan = bookingPlanName(booking.paymentPlan)
-  const cancellationReason = booking.cancellationReason === 'HOLD_EXPIRED' ? 'Hết thời hạn giữ chỗ' : booking.cancellationReason
+  const isHoldExpiredCancel = booking.bookingStatus === 'Cancelled' && booking.cancellationReason === 'HOLD_EXPIRED'
+  const cancellationReason = isHoldExpiredCancel
+    ? 'Hết thời hạn giữ chỗ trước khi hoàn tất đủ điều kiện xác nhận (bao gồm chấp thuận hợp đồng).'
+    : booking.cancellationReason
   const depositCoveredWaitingContract =
     booking.bookingStatus === 'Draft'
+    && !holdExpired
     && booking.contractStatus !== 'Accepted'
     && booking.totalPaidAmount != null
     && booking.requiredDepositAmount > 0
@@ -31,7 +47,7 @@ export function PublicBookingRecord({
 
   return (
     <div className={styles.publicRecord}>
-      {booking.bookingStatus === 'Draft' && (
+      {booking.bookingStatus === 'Draft' && !holdExpired && (
         <Notice title="Đặt chỗ đang chờ xác nhận" tone="info">
           {depositCoveredWaitingContract
             ? 'OceVie đã tiếp nhận đủ khoản cọc yêu cầu. Bước tiếp theo: chấp nhận hợp đồng điện tử trực tuyến bên dưới (hoặc ký bản cứng) để đặt chỗ chuyển sang Đã xác nhận.'
@@ -85,6 +101,18 @@ export function PublicBookingRecord({
           )}
         </dl>
         {cancellationReason && <p>Lý do hủy: {cancellationReason}</p>}
+        {isHoldExpiredCancel && (
+          <Notice title="Đặt chỗ đã hết thời hạn giữ chỗ" tone="warning">
+            <p>
+              Đặt chỗ này đã hết hạn trước khi hoàn tất đủ điều kiện xác nhận và không thể mở lại.
+              {(booking.completedRefundAmount ?? 0) > 0
+                ? ' Khoản thanh toán đã ghi nhận được bảo toàn trong lịch sử tài chính và đã có giao dịch hoàn tiền hoàn tất.'
+                : (booking.grossCollectedAmount ?? booking.totalPaidAmount ?? 0) > 0
+                  ? ' Khoản thanh toán đã ghi nhận được bảo toàn và chuyển bộ phận tài chính xem xét theo quy trình hoàn tiền.'
+                  : ' Bạn có thể tạo đặt chỗ mới theo quy trình thông thường.'}
+            </p>
+          </Notice>
+        )}
       </Panel>
       <Panel title="Thanh toán">
         <dl className={`${styles.recordFacts} ${styles.financialFacts}`}>

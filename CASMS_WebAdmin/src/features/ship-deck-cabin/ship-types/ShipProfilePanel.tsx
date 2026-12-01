@@ -65,7 +65,7 @@ export function ShipProfilePanel({ id, readOnly = false }: { id: string; readOnl
     {saved && <Notice title="Đã lưu hồ sơ" tone="success">Hồ sơ vận hành đã cập nhật.</Notice>}
     {!result.loading && !result.error && <>
       {result.data && Object.keys(result.data).length ? <ProfileFacts profile={result.data} className={styles.profileRecord} /> :
-        <div className={styles.profileEmpty}><strong>Chưa bổ sung hồ sơ vận hành</strong><p>Bổ sung thông tin đăng kiểm trước khi đưa tàu vào khai thác.</p></div>}
+        <div className={styles.profileEmpty}><strong>Chưa bổ sung hồ sơ vận hành</strong><p>Bổ sung thông tin đăng kiểm trước khi đưa tàu vào hoạt động.</p></div>}
     </>}
     {editing && !readOnly && <ProfileEditor id={id} initial={result.data} onClose={() => setEditing(false)}
       onSave={() => { setEditing(false); setSaved(true); result.retry() }} />}

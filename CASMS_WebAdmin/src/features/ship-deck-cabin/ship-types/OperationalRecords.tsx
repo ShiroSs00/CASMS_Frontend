@@ -54,7 +54,7 @@ function MaintenanceEditor({ id, onClose, onSave }: { id: string; onClose: () =>
       <Field htmlFor={formId + '-result'} label="Kết quả *" error={errors.result}><textarea rows={3} required maxLength={2000} disabled={busy || Boolean(pending)} value={draft.result} onChange={e => change('result', e.target.value)} /></Field>
       <Field htmlFor={formId + '-notes'} label="Ghi chú" error={errors.notes}><textarea rows={3} maxLength={4000} disabled={busy || Boolean(pending)} value={draft.notes} onChange={e => change('notes', e.target.value)} /></Field>
       <Field htmlFor={formId + '-refs'} label="Tài liệu tham chiếu" hint="Không bắt buộc. Mỗi tham chiếu trên một dòng." error={errors.references}><textarea rows={2} disabled={busy || Boolean(pending)} value={references} onChange={e => setReferences(e.target.value)} /></Field>
-      <p>Ghi nhận kết quả bảo trì không tự đưa tàu về Sẵn sàng khai thác.</p>
+      <p>Ghi nhận kết quả bảo trì không tự đưa tàu về Sẵn sàng hoạt động.</p>
     </form>
   </Modal>
 }

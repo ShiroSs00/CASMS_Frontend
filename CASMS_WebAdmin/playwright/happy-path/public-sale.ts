@@ -9,13 +9,23 @@ import { sanitizeString } from './credentials'
 export async function verifyPublicSale(browser: Browser, state: Record<string, string>, evidenceRoot: string) {
   const evidence = path.join(evidenceRoot, 'public-booking')
   fs.mkdirSync(evidence, { recursive: true })
-  const context = await browser.newContext({ locale: 'vi-VN', timezoneId: 'Asia/Ho_Chi_Minh', viewport: { width: 1440, height: 900 }, recordVideo: { dir: path.join(evidence, 'videos') } })
+  const context = await browser.newContext({ locale: 'vi-VN', timezoneId: 'Asia/Ho_Chi_Minh', viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
   page.setDefaultTimeout(20_000)
   const errors: string[] = []
+  const modelUnavailable: string[] = []
+  const modelPath = `/api/ships/${state.shipId}/public-model`
+  const isModelRequest = (url: string) => { try { return new URL(url).pathname === modelPath } catch { return false } }
   page.on('pageerror', error => errors.push(sanitizeString(error.message)))
-  page.on('console', message => { if (message.type() === 'error') errors.push(sanitizeString(message.text())) })
-  page.on('response', response => { if (response.url().includes('/api/') && response.status() >= 400) errors.push(`${response.status()} ${sanitizeString(response.url())}`) })
+  page.on('console', message => {
+    if (message.type() !== 'error') return
+    if (isModelRequest(message.location().url) && message.text().includes('404')) return
+    errors.push(sanitizeString(message.text()))
+  })
+  page.on('response', response => {
+    if (isModelRequest(response.url()) && response.status() === 404) { modelUnavailable.push(sanitizeString(response.url())); return }
+    if (response.url().includes('/api/') && response.status() >= 400) errors.push(`${response.status()} ${sanitizeString(response.url())}`)
+  })
   page.on('request', request => {
     if (request.url().includes('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method())) errors.push(`Unexpected public write: ${request.method()} ${sanitizeString(request.url())}`)
   })
@@ -30,6 +40,10 @@ export async function verifyPublicSale(browser: Browser, state: Record<string, s
     await expect(page).toHaveURL(new RegExp(`/cruises/${state.cruiseId}(?:\\?|$)`))
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(`OceVie Hải trình ${state.runId}`)
     await expect(page.getByText(state.shipName, { exact: true }).first()).toBeVisible()
+    // New ships have no public approval; UX70 requires a neutral404 and preserved booking UI.
+    await expect(page.getByText('Chưa có mô hình 3D để xem', { exact: true })).toBeVisible()
+    expect(modelUnavailable.length).toBeGreaterThan(0)
+    await expect(page.getByText('Bạn vẫn có thể xem thông tin hạng phòng và chọn cabin trực tiếp từ danh sách phòng trống.', { exact: true })).toBeVisible()
     await expect(page.locator('main')).not.toContainText('FOOD_BEVERAGE')
     const offer = page.getByRole('article').filter({ has: page.getByRole('heading', { name: `Khám phá OceVie ${state.runId}`, exact: true }) })
     const amount = Number(state.offerAmount ?? '250')
@@ -62,7 +76,7 @@ export async function verifyPublicSale(browser: Browser, state: Record<string, s
     }
     expect(errors, 'Anonymous Booking UI must have no console or API errors').toEqual([])
   } finally {
-    fs.writeFileSync(path.join(evidence, 'session.json'), JSON.stringify({ role: 'PUBLIC_ANONYMOUS', url: page.url(), errors }, null, 2))
+    fs.writeFileSync(path.join(evidence, 'session.json'), JSON.stringify({ role: 'PUBLIC_ANONYMOUS', url: page.url(), errors, expectedModelUnavailable: modelUnavailable, expectedPolicy: 'UX70-DEC-01: new model UNREVIEWED; no private asset fallback' }, null, 2))
     await capture(page, { path: path.join(evidence, 'final.png'), fullPage: true })
     const raw = path.join(os.tmpdir(), `casms-public-${Date.now()}.trace.zip`)
     await context.tracing.stop({ path: raw })

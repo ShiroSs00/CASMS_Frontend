@@ -47,7 +47,7 @@ export function CruiseHubDashboard({
   return <section className={styles.dashboard} aria-label="Tổng quan vận hành">
     <section className={styles.saleStatus} aria-label="Tình trạng bán">
       <RecordFacts entries={[
-        ['Trạng thái bán công khai', saleState],
+        ['Trạng thái bán công khai', sellability.loading ? 'Đang kiểm tra…' : saleState],
       ]}/>
       {cruise.stoppedAt && cruise.stopReason && <Notice title="Lý do dừng bán">{cruise.stopReason}</Notice>}
       {sellability.error != null && <Notice title="Chưa đọc được trạng thái bán" tone="error"><Button tone="secondary" onClick={sellability.retry}>Tải lại trạng thái bán</Button></Notice>}
