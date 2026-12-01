@@ -8,13 +8,13 @@ import { EmptyState, ui } from '@/components/passenger/PassengerUI';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { Facts } from '@/features/itinerary/ItineraryUI';
 import { formatDay, statusLabel } from '@/features/itinerary/api-format';
-import { ErrorNotice, LivePage, Loading } from '@/features/passenger-actions/PassengerActionUI';
+import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { passengerApi, passengerKey, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
-import { dateTime } from '@/features/passenger-actions/passenger-model';
+import { dateTime, statusText } from '@/features/passenger-actions/passenger-model';
 
 export function PassengerDestinationScreen() {
   const catalog = useSelectedItinerary();
-  const { voyage, cruise, context } = catalog;
+  const { voyage, cruise, context, booking } = catalog;
   const cabin = catalog.person;
   const shipId = cruise?.shipId ?? '';
   const scope = JSON.stringify(passengerKey(context.owner, context.auth.session?.signedInAt, shipId, voyage?.bookingPassengerId));
@@ -24,29 +24,42 @@ export function PassengerDestinationScreen() {
   const decks = usePassengerQuery(['decks', shipId], signal => passengerApi.decks(shipId, signal), 'DECK_READ', !!shipId);
   const refresh = () => {
     void catalog.refetch();
+    if (voyage) void booking.refetch();
     if (voyage && context.can('CRUISE_READ')) void catalog.refetchCruise();
     if (shipId && context.can('DECK_READ')) void decks.refetch();
     if (modelScope === scope && shipId) void model.refetch();
   };
   return <LivePage title="Thông tin chuyến đi" permission="BOOKING_READ" onRefresh={refresh}
     refreshing={catalog.isRefetching || decks.isRefetching}>
-    <ErrorNotice error={catalog.error ?? catalog.cruiseError} retry={refresh} />
-    {catalog.isLoading && <Loading text="Đang tải chuyến đi…" />}
-    {catalog.fetchStatus === 'paused' && <Text style={ui.body}>Đang chờ kết nối để tải chuyến đi.</Text>}
-    {voyage ? <>
+    {catalog.voyageStatus !== 'ready' ? (
+      <SingleVoyageStatusView
+        status={catalog.voyageStatus}
+        error={catalog.error}
+        paused={catalog.fetchStatus === 'paused'}
+        onRetry={refresh}
+      />
+    ) : voyage ? <>
+      <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={refresh} />
       <Text style={ui.eyebrow}>{voyage.bookingReference}</Text>
       <Text accessibilityRole="header" style={ui.title}>{voyage.cruiseName}</Text>
       {!!cruise?.shipName && <Text style={ui.sectionTitle}>{cruise.shipName}</Text>}
       <Facts items={[
-        ['Phòng', cabin?.cabinNumber ?? (cabin?.cabinId ? 'Đã gán, chưa có số phòng' : cabin ? 'Chưa được gán' : 'Chưa xác minh được')],
-        ...(cabin?.deckNumber != null ? [['Tầng', String(cabin.deckNumber)] as [string, string]] : []),
         ['Khởi hành', cruise?.departureDatetime ? dateTime(cruise.departureDatetime) : voyage.startDate ? formatDay(voyage.startDate) : 'Chưa cập nhật'],
         ['Kết thúc', cruise?.returnDatetime ? dateTime(cruise.returnDatetime) : voyage.endDate ? formatDay(voyage.endDate) : 'Chưa cập nhật'],
         ['Trạng thái', statusLabel(cruise?.status ?? voyage.cruiseStatus)],
       ]} />
+      <View style={ui.card}>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>Cabin của bạn</Text>
+        {booking.isLoading && !cabin && <Loading text="Đang tải thông tin cabin…" />}
+        <Facts items={[
+          ['Hành khách', cabin?.fullName ?? 'Đang xác minh'],
+          ['Phòng', cabin?.cabinNumber ?? (cabin?.cabinId ? 'Đã gán, chưa có số phòng' : cabin ? 'Chưa được gán' : 'Chưa xác minh được')],
+          ...(cabin?.deckNumber != null ? [['Tầng', String(cabin.deckNumber)] as [string, string]] : []),
+          ...(cabin?.cabinType ? [['Hạng cabin', statusText(cabin.cabinType)] as [string, string]] : []),
+          ...(cabin?.tourPackageName ? [['Gói đi kèm', cabin.tourPackageName] as [string, string]] : []),
+        ]} />
+      </View>
       {!!catalog.itineraryId && <PassengerButton label="Xem hải trình" onPress={() => router.dismissTo('/itinerary')} />}
-      <PassengerButton label="Xem đặt chỗ và cabin" variant="secondary"
-        onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId: voyage.bookingId } })} />
       {!!shipId && <>
         <PassengerButton label="Kiểm tra sơ đồ tàu đã công bố" variant="secondary" onPress={() => { if (modelScope === scope) void model.refetch(); else setModelScope(scope); }} />
         {modelScope === scope && <>
@@ -72,8 +85,6 @@ export function PassengerDestinationScreen() {
           </View>)}
         {decks.isSuccess && !decks.data?.some(deck => deck.shipId === shipId) && <Text style={ui.body}>Thông tin tầng đang được cập nhật.</Text>}
       </>}
-    </> : catalog.isSuccess && <EmptyState title={catalog.voyages.length ? 'Hãy chọn chuyến đi để xem chi tiết' : 'Chưa có chuyến đi đã xác nhận'}
-      action={catalog.voyages.length ? 'Về trang chủ' : 'Chuyến đi của tôi'}
-      onPress={() => router.dismissTo(catalog.voyages.length ? '/home' : '/passenger-bookings')} />}
+    </> : null}
   </LivePage>;
 }

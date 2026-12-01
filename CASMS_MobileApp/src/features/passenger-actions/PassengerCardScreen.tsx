@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Text, View, useWindowDimensions } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 import { brand, spacing } from '@/constants/ocevie';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { ui } from '@/components/passenger/PassengerUI';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
-import { PassengerVoyageChooser } from '@/features/home/PassengerVoyageChooser';
 import { useNow } from '@/hooks/use-now';
 import { ApiError, getApiUrl } from '@/lib/api';
-import { LivePage, ErrorNotice, Loading } from './PassengerActionUI';
+import { LivePage, ErrorNotice, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerQuery } from './passenger-hooks';
 import { remainingClaimSeconds } from './card-contracts';
 import { voyageAllowsActions } from './passenger-model';
@@ -19,15 +18,17 @@ export function PassengerCardScreen() {
   return <CardWorkspace key={`${getApiUrl()}:${catalog.context.owner}:${catalog.context.auth.session?.signedInAt}:${catalog.voyage?.bookingPassengerId ?? ''}`} catalog={catalog} />;
 }
 function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItinerary> }) {
+  const { bookingId } = useLocalSearchParams<{ bookingId?: string }>();
   const { context, voyage, person, booking, cruise } = catalog;
-  const id = voyage?.bookingPassengerId ?? '';
+  const requested = typeof bookingId === 'string' ? bookingId.trim().toLowerCase() : '';
+  const routeMismatch = !!requested && !!voyage?.bookingId && requested !== voyage.bookingId.toLowerCase();
+  const id = !routeMismatch ? voyage?.bookingPassengerId ?? '' : '';
   const status = usePassengerQuery(['checkin', id], signal => passengerApi.checkin(id, signal), 'CHECKIN_READ', !!id);
   const card = usePassengerQuery(['card-status', voyage?.bookingId, voyage?.cruiseId, id], signal => passengerApi.cardStatus(id, signal), 'CHECKIN_READ', !!id);
   const action = usePassengerAction<void>();
   const [claim, setClaim] = useState<Awaited<ReturnType<typeof passengerApi.cardClaim>>>();
   const [assignmentConfirmed, setAssigned] = useState(false);
   const assigned = !card.error && card.data?.status === 'ASSIGNED' || assignmentConfirmed;
-  const [choices, setChoices] = useState(false);
   const [expired, setExpired] = useState(false);
   const { width } = useWindowDimensions();
   const generation = useRef(0);
@@ -71,34 +72,42 @@ function CardWorkspace({ catalog }: { catalog: ReturnType<typeof useSelectedItin
     } finally { if (version === generation.current) locked.current = false; }
   }
   return <LivePage title="Thẻ hành khách" permission="CHECKIN_READ" onRefresh={() => { setClaim(undefined); void card.refetch(); void status.refetch(); void catalog.refetch(); }} refreshing={card.isRefetching || status.isRefetching}>
-    <ErrorNotice error={catalog.error ?? booking.error ?? card.error ?? status.error} retry={() => { void catalog.refetch(); if (id) { void status.refetch(); void card.refetch(); } }} />
-    {catalog.isLoading || status.isLoading || card.isLoading ? <Loading /> : null}
-    {card.fetchStatus === 'paused' && <Text style={ui.body}>Đang chờ kết nối để xác minh thẻ.</Text>}
-    {voyage && <View style={ui.card}>
-      <Text style={ui.sectionTitle}>{person?.fullName ?? 'Đang xác minh hành khách'}</Text>
-      <Text style={ui.body}>{voyage.cruiseName}</Text>
-      {!!cruise?.shipName && <Text style={ui.body}>{cruise.shipName}</Text>}
-      <Text style={ui.body}>{person?.cabinNumber ? 'Phòng ' + person.cabinNumber : 'Chưa có thông tin phòng'}</Text>
-    </View>}
-    {!eligible && !assigned && <Text style={ui.body}>{closedVoyage && voyage ? 'Chuyến đã kết thúc hoặc bị hủy. Thông tin thẻ chỉ có thể xem lại.' : 'Chọn chuyến đi và hoàn tất hồ sơ check-in để yêu cầu mã nhận thẻ.'}</Text>}
-    {catalog.voyages.length > 0 && <PassengerButton label="Chọn chuyến đi" variant="secondary" onPress={() => setChoices(true)} />}
-    {card.data?.status === 'NOT_ASSIGNED' && !card.error && <Text style={ui.body}>Chưa cấp thẻ hành khách.</Text>}
-    {card.data?.status === 'UNAVAILABLE' && <Text style={ui.body}>Thẻ chưa khả dụng trong chuyến đã chọn.</Text>}
-    {assigned ? <Text accessibilityLiveRegion="polite" style={ui.body}>Hồ sơ này đã được cấp thẻ.{card.data?.confirmedAt ? ` Xác nhận lúc ${new Date(card.data.confirmedAt).toLocaleString('vi-VN')}.` : ''} Liên hệ quầy nếu cần kiểm tra thẻ.</Text> : <>
-      <ErrorNotice error={action.error} />
-      {eligible && !claim && !expired && <Text style={ui.body}>Bạn chưa có mã nhận thẻ đang hiển thị. Yêu cầu mã khi sẵn sàng đến quầy.</Text>}
-      {eligible && claim && remaining > 0 && <View style={[ui.card, { alignItems: 'center', padding: spacing.xxl, backgroundColor: brand.white }]}>
-        <View accessible accessibilityLabel="Mã QR nhận thẻ hành khách. Đưa mã này cho nhân viên tại quầy.">
-          <QRCode value={claim.code} size={Math.max(120, Math.min(260, width - 128))} quietZone={16} color={brand.midnight} backgroundColor={brand.white} />
-        </View>
-        <Text style={ui.body}>Còn hiệu lực {remaining} giây.</Text>
+    {catalog.voyageStatus !== 'ready' || routeMismatch ? (
+      <SingleVoyageStatusView
+        status={catalog.voyageStatus}
+        error={catalog.error}
+        paused={catalog.fetchStatus === 'paused'}
+        routeMismatch={routeMismatch}
+        onRetry={() => { void catalog.refetch(); }}
+      />
+    ) : <>
+      <ErrorNotice error={booking.error ?? card.error ?? status.error} retry={() => { void catalog.refetch(); if (id) { void status.refetch(); void card.refetch(); } }} />
+      {booking.isLoading || status.isLoading || card.isLoading ? <Loading /> : null}
+      {card.fetchStatus === 'paused' && <Text style={ui.body}>Đang chờ kết nối để xác minh thẻ.</Text>}
+      {voyage && <View style={ui.card}>
+        <Text style={ui.sectionTitle}>{person?.fullName ?? 'Đang xác minh hành khách'}</Text>
+        <Text style={ui.body}>{voyage.cruiseName}</Text>
+        {!!cruise?.shipName && <Text style={ui.body}>{cruise.shipName}</Text>}
+        <Text style={ui.body}>{person?.cabinNumber ? 'Phòng ' + person.cabinNumber : 'Chưa có thông tin phòng'}</Text>
       </View>}
-      {expired && <Text accessibilityLiveRegion="polite" style={ui.body}>Mã đã hết hạn. Yêu cầu mã mới để tiếp tục nhận thẻ.</Text>}
-      <Text style={ui.body}>Đến quầy dịch vụ hành khách và đưa mã QR cho nhân viên. Mã mới sẽ thay thế mã trước đó.</Text>
-      {card.data?.status === 'NOT_ASSIGNED' && !card.error && <PassengerButton label={claim || expired ? 'Yêu cầu mã mới' : 'Yêu cầu mã nhận thẻ'} disabled={!eligible}
-        loading={action.isPending} onPress={() => { void requestClaim(); }} />
-      }
+      {!eligible && !assigned && <Text style={ui.body}>{closedVoyage && voyage ? 'Chuyến đã kết thúc hoặc bị hủy. Thông tin thẻ chỉ có thể xem lại.' : 'Hoàn tất thủ tục lên tàu để yêu cầu mã nhận thẻ hành khách.'}</Text>}
+      {card.data?.status === 'NOT_ASSIGNED' && !card.error && <Text style={ui.body}>Chưa cấp thẻ hành khách.</Text>}
+      {card.data?.status === 'UNAVAILABLE' && <Text style={ui.body}>Thẻ chưa khả dụng trong chuyến này.</Text>}
+      {assigned ? <Text accessibilityLiveRegion="polite" style={ui.body}>Hồ sơ này đã được cấp thẻ.{card.data?.confirmedAt ? ` Xác nhận lúc ${new Date(card.data.confirmedAt).toLocaleString('vi-VN')}.` : ''} Liên hệ quầy nếu cần kiểm tra thẻ.</Text> : <>
+        <ErrorNotice error={action.error} />
+        {eligible && !claim && !expired && <Text style={ui.body}>Bạn chưa có mã nhận thẻ đang hiển thị. Yêu cầu mã khi sẵn sàng đến quầy.</Text>}
+        {eligible && claim && remaining > 0 && <View style={[ui.card, { alignItems: 'center', padding: spacing.xxl, backgroundColor: brand.white }]}>
+          <View accessible accessibilityLabel="Mã QR nhận thẻ hành khách. Đưa mã này cho nhân viên tại quầy.">
+            <QRCode value={claim.code} size={Math.max(120, Math.min(260, width - 128))} quietZone={16} color={brand.midnight} backgroundColor={brand.white} />
+          </View>
+          <Text style={ui.body}>Còn hiệu lực {remaining} giây.</Text>
+        </View>}
+        {expired && <Text accessibilityLiveRegion="polite" style={ui.body}>Mã đã hết hạn. Yêu cầu mã mới để tiếp tục nhận thẻ.</Text>}
+        <Text style={ui.body}>Đến quầy dịch vụ hành khách và đưa mã QR cho nhân viên. Mã mới sẽ thay thế mã trước đó.</Text>
+        {card.data?.status === 'NOT_ASSIGNED' && !card.error && <PassengerButton label={claim || expired ? 'Yêu cầu mã mới' : 'Yêu cầu mã nhận thẻ'} disabled={!eligible}
+          loading={action.isPending} onPress={() => { void requestClaim(); }} />
+        }
+      </>}
     </>}
-    <PassengerVoyageChooser catalog={catalog} visible={choices} onClose={() => setChoices(false)} />
   </LivePage>;
 }

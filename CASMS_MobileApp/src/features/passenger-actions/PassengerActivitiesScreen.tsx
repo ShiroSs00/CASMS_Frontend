@@ -7,13 +7,13 @@ import { matchingEntitlements } from './onboard-contracts';
 import { EntitlementSummary } from './EntitlementSummary';
 import { CatalogueSkeleton } from './ServiceDetail';
 import { useNow } from '@/hooks/use-now';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { ApiError, getApiUrl } from '@/lib/api';
 import { EmptyState, FilterChips, ui } from '@/components/passenger/PassengerUI';
-import { BookingSelection, ConfirmAction, ErrorNotice, Input, LivePage, Loading, StatusBadge } from './PassengerActionUI';
+import { ConfirmAction, ErrorNotice, Input, LivePage, Loading, SingleVoyageStatusView, StatusBadge } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
 import { canRegister, dateTime, money, positiveQuantity, quantityError, registrationActions, statusText } from './passenger-model';
 import type { Registration } from './passenger-types';
@@ -66,15 +66,22 @@ function ActivitiesWorkspace() {
     const item = excursions.data?.find(item => item.shoreExcursionId === row.excursionId);
     return item ? { startTime: item.startTime, endTime: item.plannedReturnTime, status: item.status } : undefined;
   }
+  const pendingBelongsToCurrent = !!pendingOperation
+    && pendingOperation.owner === owner
+    && pendingOperation.backend === backend
+    && pendingOperation.bookingId === selection.bookingId
+    && pendingOperation.cruiseId === cruiseId
+    && pendingOperation.bookingPassengerId === selection.bookingPassengerId;
+  const foreignPendingOperation = !!pendingOperation && !!selection.bookingId && !pendingBelongsToCurrent;
+
   async function reconcile() {
     if (lock.current) return;
     lock.current = true; setReconciling(true);
     try {
       assertScope();
       if (pendingOperation) {
-        if (pendingOperation.owner !== owner || pendingOperation.backend !== backend || pendingOperation.bookingId !== selection.bookingId
-          || pendingOperation.cruiseId !== cruiseId || pendingOperation.bookingPassengerId !== selection.bookingPassengerId)
-          throw new Error('Chọn đúng chuyến và hồ sơ của đăng ký đang chờ để đối soát.');
+        if (!pendingBelongsToCurrent)
+          throw new Error('Đăng ký đang chờ thuộc hồ sơ chuyến đi khác. Vui lòng liên hệ hỗ trợ để kiểm tra.');
         const result = await passengerApi.registrationByOperationKey(pendingOperation.key); assertScope();
         verifyRegistrationOperation(result, pendingOperation);
         if (context.can('ACTIVITY_REGISTRATION')) {
@@ -184,16 +191,25 @@ function ActivitiesWorkspace() {
     } catch (error) { if (sent && (!(error instanceof ApiError) || error.status === 0 || error.status >= 500)) setOutcomeUnknown(true); }
     finally { lock.current = false; }
   }
-  return <LivePage title="Hoạt động và tour" onRefresh={() => { void activities.refetch(); void excursions.refetch(); void registrations.refetch(); void entitlements.refetch(); void selection.source.refetch(); }} refreshing={activities.isFetching || excursions.isFetching || registrations.isFetching}>
+  return <LivePage title="Hoạt động và tour" onRefresh={() => { void activities.refetch(); void excursions.refetch(); void registrations.refetch(); void entitlements.refetch(); void selection.source.refetch(); if (selection.bookingId) void selection.booking.refetch(); }} refreshing={activities.isFetching || excursions.isFetching || registrations.isFetching}>
+    {selection.status !== 'ready' || selection.routeMismatch ? (
+      <SingleVoyageStatusView
+        status={selection.status}
+        error={selection.source.error}
+        paused={selection.source.fetchStatus === 'paused'}
+        routeMismatch={selection.routeMismatch}
+        onRetry={() => { void selection.source.refetch(); }}
+      />
+    ) : <>
     <Text style={ui.caption}>Hoạt động hiển thị giờ UTC khi chưa có múi giờ từ lịch. Tour dùng múi giờ của cảng nếu có.</Text>
-    <BookingSelection selection={selection} />
-    <ErrorNotice error={selection.booking.error ?? entitlements.error} />
+    <ErrorNotice error={selection.booking.error ?? entitlements.error} retry={() => { if (selection.bookingId) void selection.booking.refetch(); void entitlements.refetch(); }} />
     {(activities.fetchStatus === 'paused' || excursions.fetchStatus === 'paused' || registrations.fetchStatus === 'paused') && <Text style={ui.body}>Đang chờ kết nối để cập nhật danh mục và đăng ký.</Text>}
     {!journalLoaded && !journalError && <Loading text="Đang kiểm tra đăng ký đang chờ…" />}
     <ErrorNotice error={journalError} retry={() => { setJournalError(null); setJournalAttempt(value => value + 1); }} />
-    {!selection.ready && selection.voyage && <Text style={ui.body}>Chỉ đăng ký hoặc sửa khi hồ sơ chuyến đang hoạt động đã được xác minh. Chuyến đã kết thúc hoặc bị hủy chỉ có thể xem lại.</Text>}
+    {!selection.allowsActions && selection.voyage && <Text style={ui.body}>Chuyến đi đã kết thúc hoặc bị hủy. Bạn chỉ có thể xem lại hoạt động và đăng ký trước đó.</Text>}
     {(registrations.isFetching || !!registrations.error) && <Text style={ui.caption}>Cần cập nhật đăng ký hiện tại trước khi gửi thay đổi.</Text>}
-    {(outcomeUnknown || !!pendingOperation) && <View style={ui.card}><Text style={ui.body}>Đăng ký đang chờ được kiểm tra. Đối soát kết quả gốc trước khi tiếp tục. Nếu chưa tìm thấy, hồ sơ được giữ để quầy hỗ trợ kiểm tra.</Text><PassengerButton label="Đối soát đăng ký" loading={reconciling} onPress={() => { void reconcile(); }} /></View>}
+    {(outcomeUnknown || pendingBelongsToCurrent) && <View style={ui.card}><Text style={ui.body}>Đăng ký đang chờ được kiểm tra. Đối soát kết quả gốc trước khi tiếp tục. Nếu chưa tìm thấy, hồ sơ được giữ để quầy hỗ trợ kiểm tra.</Text><PassengerButton label="Đối soát đăng ký" loading={reconciling} onPress={() => { void reconcile(); }} /></View>}
+    {foreignPendingOperation && <View style={ui.card}><Text style={ui.sectionTitle}>Đăng ký trước cần hỗ trợ kiểm tra</Text><Text style={ui.body}>Thiết bị đang lưu một đăng ký chưa rõ kết quả thuộc hồ sơ khác. Hệ thống giữ nguyên bản ghi để tránh gửi trùng; vui lòng liên hệ hỗ trợ để kiểm tra.</Text><PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} /></View>}
     {!operation && <ErrorNotice error={onboardError(validation)} />}
     {success && <Text accessibilityLiveRegion="polite" style={ui.body}>Đã cập nhật đăng ký của bạn.</Text>}
     <FilterChips items={[{ key: 'activities', label: 'Trên tàu' }, { key: 'excursions', label: 'Tour trên bờ' }, { key: 'registrations', label: 'Đăng ký của tôi' }]} selected={tab} onSelect={setTab} />
@@ -255,5 +271,6 @@ function ActivitiesWorkspace() {
       {operation?.kind === 'cancel' && <Input label="Lý do hủy nếu có" value={reason} onChange={setReason} multiline maxLength={500} disabled={action.isPending} />}
       <ErrorNotice error={onboardError(validation)} />
     </ConfirmAction>
+    </>}
   </LivePage>;
 }

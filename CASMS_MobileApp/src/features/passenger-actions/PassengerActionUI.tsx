@@ -1,12 +1,13 @@
 import { type ReactNode, useState } from 'react';
-import { Redirect, useLocalSearchParams, usePathname } from 'expo-router';
+import { Redirect, router, useLocalSearchParams, usePathname } from 'expo-router';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { type PassengerTab, PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { EmptyState, PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, lightTheme, statusColors } from '@/constants/ocevie';
 import { statusText } from './passenger-model';
-import { usePassengerContext, type useBookingSelection } from './passenger-hooks';
+import { usePassengerContext } from './passenger-hooks';
+import type { SingleVoyageStatus } from './voyage-selection';
 import { ApiError } from '@/lib/api';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
@@ -67,23 +68,98 @@ export function LivePage({ title, permission, children, detail = true, selected 
       : <View style={{ flex: 1 }}>{content}</View>}
   </PassengerScaffold>;
 }
-export function BookingSelection({ selection, draft = false }: { selection: ReturnType<typeof useBookingSelection>; draft?: boolean }) {
-  const context = usePassengerContext();
-  if (!context.can('BOOKING_READ')) return <Text style={ui.body}>Tài khoản cần quyền xem đặt chỗ để chọn hồ sơ hành khách.</Text>;
-  const error = selection.source.error ?? (draft ? selection.booking.error : null);
-  return <View style={ui.card}>
-    <ErrorNotice error={error} retry={() => { void selection.source.refetch(); if (selection.ownBooking) void selection.booking.refetch(); }} />
-    {selection.source.isPending || (draft && selection.bookingId && selection.booking.isPending) ? <Loading /> : null}
-    {!selection.source.isPending && !selection.source.error && !selection.options.length ? <Text style={ui.body}>{draft ? 'Chưa có chuyến đi đủ điều kiện chọn gói.' : 'Cần có đặt chỗ đã xác nhận.'}</Text> : null}
-    {!!selection.options.length && <Choice label="Đặt chỗ" value={selection.bookingId} items={selection.options.map(b => ({ id: b.bookingId, label: `${b.bookingReference} · ${b.cruiseName}` }))} onChange={selection.choose} />}
-    {!!selection.options.length && !selection.bookingId && <Text style={ui.body}>{selection.invalidSelection
-      ? 'Đặt chỗ đã chọn không còn khả dụng. Vui lòng chọn lại.'
-      : 'Chọn đặt chỗ bạn muốn sử dụng.'}</Text>}
-    {!!selection.bookingId && (!draft || !!selection.booking.data) && (selection.people.length > 0
-      ? <Choice label="Hành khách" value={selection.bookingPassengerId} items={selection.people.map(p => ({ id: p.bookingPassengerId, label: `${p.fullName}${p.cabinNumber ? ` · Phòng ${p.cabinNumber}` : ''}` }))} onChange={selection.choosePerson} />
-      : <Text style={ui.body}>Không có hồ sơ hành khách khả dụng cho thao tác này.</Text>)}
-
-  </View>;
+export function SingleVoyageStatusView({
+  status,
+  error,
+  paused = false,
+  routeMismatch = false,
+  onRetry,
+}: {
+  status: SingleVoyageStatus;
+  error?: unknown;
+  paused?: boolean;
+  routeMismatch?: boolean;
+  onRetry?: () => void;
+}) {
+  if (routeMismatch) {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Liên kết không thuộc chuyến đi hiện tại."
+          description="Ứng dụng chỉ mở dữ liệu thuộc chuyến đi gắn với tài khoản hành khách của bạn."
+          action="Về trang chủ"
+          onPress={() => router.dismissTo('/home')}
+        />
+      </View>
+    );
+  }
+  if (paused) {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Chưa thể kết nối. Vui lòng thử lại."
+          description="Kiểm tra kết nối mạng để tải thông tin chuyến đi của bạn."
+        />
+        {onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
+      </View>
+    );
+  }
+  if (status === 'resolving') {
+    return <Loading text="Đang tải thông tin chuyến đi…" />;
+  }
+  if (status === 'ambiguous') {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Chưa thể xác minh chuyến đi của bạn."
+          description="Tài khoản hiện liên kết nhiều hồ sơ chuyến đi. Vui lòng thử lại hoặc liên hệ hỗ trợ để xác minh chuyến đi đang sử dụng."
+        />
+        {onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
+        <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+      </View>
+    );
+  }
+  if (status === 'no-voyage') {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Chuyến đi của bạn chưa khả dụng."
+          description="Thông tin chuyến đi sẽ hiển thị sau khi hồ sơ hành khách được xác nhận."
+          action="Liên hệ hỗ trợ"
+          onPress={() => router.push('/support')}
+        />
+      </View>
+    );
+  }
+  if (status === 'access-denied') {
+    return (
+      <View style={ui.card}>
+        <EmptyState
+          title="Bạn chưa thể sử dụng các tiện ích của chuyến đi này."
+          description="Vui lòng liên hệ đội ngũ hỗ trợ để kiểm tra quyền truy cập tài khoản."
+          action="Liên hệ hỗ trợ"
+          onPress={() => router.push('/support')}
+        />
+      </View>
+    );
+  }
+  if (status === 'unavailable') {
+    return (
+      <View style={ui.card}>
+        {error ? (
+          <ErrorNotice error={error} retry={onRetry} />
+        ) : (
+          <EmptyState
+            title="Chuyến đi của bạn chưa khả dụng."
+            description="Không thể xác minh thông tin chuyến đi hiện tại. Vui lòng thử lại hoặc liên hệ hỗ trợ."
+          />
+        )}
+        {!error && onRetry && <PassengerButton label="Thử lại" onPress={onRetry} />}
+        <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => router.push('/support')} />
+      </View>
+    );
+  }
+  return null;
 }
 export function Input({ label, value, onChange, multiline = false, numeric = false, maxLength, disabled = false, email = false, phone = false, helper, error }: {
   label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; maxLength?: number; disabled?: boolean; email?: boolean; phone?: boolean; helper?: string; error?: string;
