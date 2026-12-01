@@ -43,25 +43,37 @@ export function useSelectedItinerary() {
 
 export function useLiveItinerary() {
   const catalog = useSelectedItinerary();
-  const { context, itineraryId, voyage } = catalog;
+  const { context, itineraryId, voyage, cruise } = catalog;
   const canRead = context.can('ITINERARY_READ') || context.can('CRUISE_READ');
+  const hasVerifiedCruise = !!cruise && cruise.cruiseId === voyage?.cruiseId;
   const detail = useQuery({
-    queryKey: passengerKey(context.owner, context.auth.session?.signedInAt, 'itinerary', voyage?.cruiseId, itineraryId, context.can('CRUISE_READ')),
+    queryKey: passengerKey(context.owner, context.auth.session?.signedInAt, 'itinerary', voyage?.cruiseId, itineraryId, context.can('CRUISE_READ') && !hasVerifiedCruise),
     queryFn: async ({ signal }) => itineraryApi.detail(itineraryId, signal, {
       history: false,
-      cruise: context.can('CRUISE_READ'),
+      cruise: context.can('CRUISE_READ') && !hasVerifiedCruise,
       expectedCruiseId: voyage?.cruiseId,
     }),
     enabled: canRead && !!itineraryId,
   });
+  const detailData = !canRead || (detail.error instanceof ApiError && [401, 403, 404].includes(detail.error.status))
+    ? undefined
+    : detail.data
+      ? {
+          ...detail.data,
+          cruise: detail.data.cruise ?? (hasVerifiedCruise ? {
+            cruiseId: cruise.cruiseId,
+            cruiseName: cruise.cruiseName,
+            shipName: cruise.shipName,
+            status: cruise.status,
+          } : null),
+        }
+      : undefined;
   return {
     catalog,
     canRead,
     detail: {
       ...detail,
-      data: !canRead || (detail.error instanceof ApiError && [401, 403, 404].includes(detail.error.status))
-        ? undefined
-        : detail.data,
+      data: detailData,
     },
   };
 }

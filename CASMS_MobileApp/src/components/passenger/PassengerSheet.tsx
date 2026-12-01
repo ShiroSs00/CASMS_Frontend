@@ -3,6 +3,8 @@ import { Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, Scr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { brand, lightTheme, overlays } from '@/constants/ocevie';
 import { motion } from '@/constants/motion';
+import { useAuth } from '@/features/auth/session-store';
+import { useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
 import { MaterialIcon } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
 import { startSheetTransition } from './sheet-presence';
@@ -12,16 +14,28 @@ export function PassengerSheet({ visible, title, children, onClose, dismissible 
 }) {
   const insets = useSafeAreaInsets();
   const reduced = useMotionPreference();
+  const sessionEpoch = useAuth(state => state.session?.signedInAt ?? 0);
+  const activationSeq = useVoyageSelection(state => state.selection?.activationSeq ?? 0);
+  const scopeKey = `${sessionEpoch}:${activationSeq}`;
+
   const [progress] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
-  const [snapshot, setSnapshot] = useState({ title, children, contentKey });
+  const [snapshot, setSnapshot] = useState<{ title: string; children: ReactNode; contentKey?: string; scopeKey: string }>({
+    title,
+    children,
+    contentKey,
+    scopeKey,
+  });
 
-  // Retain the last visible content while exiting, including when callers clear
-  // their selection in the same update. A reopening cancels the previous exit.
-  if (visible && (!mounted || snapshot.title !== title || snapshot.children !== children || snapshot.contentKey !== contentKey)) {
+  // Drop any retained exit snapshot immediately if the authenticated session or Active Voyage changed.
+  if (snapshot.scopeKey !== scopeKey) {
+    setSnapshot({ title: visible ? title : '', children: visible ? children : null, contentKey: visible ? contentKey : undefined, scopeKey });
+    if (!visible && mounted) setMounted(false);
+  } else if (visible && (!mounted || snapshot.title !== title || snapshot.contentKey !== contentKey)) {
     if (!mounted) setMounted(true);
-    setSnapshot({ title, children, contentKey });
+    setSnapshot({ title, children, contentKey, scopeKey });
   }
+
   useLayoutEffect(() => {
     if (!mounted && !visible) return;
     const curve = visible ? motion.easeOut : motion.easeIn;

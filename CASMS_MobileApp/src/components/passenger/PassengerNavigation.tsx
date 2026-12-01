@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { motion } from '@/constants/motion';
-import { brand, lightTheme, statusColors } from '@/constants/ocevie';
+import { brand, lightTheme, passengerBrandTokens as tokens, statusColors } from '@/constants/ocevie';
 import { useVoyageNotifications } from '@/features/notifications/notification-hooks';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
@@ -70,6 +70,28 @@ function NotificationBadge({ count }: { count: number }) {
   );
 }
 
+function TabIndicator({ active }: { active: boolean }) {
+  const reduced = useMotionPreference();
+  const progress = useSharedValue(active ? 1 : 0);
+
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(progress);
+      progress.set(active ? 1 : 0);
+      return;
+    }
+    progress.set(withTiming(active ? 1 : 0, { duration: motion.tab, easing: Easing.bezier(...motion.easeOut) }));
+    return () => cancelAnimation(progress);
+  }, [active, progress, reduced]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: progress.get(),
+    transform: [{ scaleX: 0.4 + 0.6 * progress.get() }],
+  }));
+
+  return <Animated.View pointerEvents="none" style={[styles.indicator, animatedStyle]} />;
+}
+
 export function PassengerNavigation({ selected, unreadNotifications = null, onSelect }: {
   selected: PassengerTab;
   unreadNotifications?: number | null;
@@ -86,15 +108,16 @@ export function PassengerNavigation({ selected, unreadNotifications = null, onSe
         const accessibilityLabel = showBadge ? `${item.label}, ${badgeCount} chưa đọc` : item.label;
         return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={accessibilityLabel}
           aria-selected={active} accessibilityState={{ selected: active }}
+          android_ripple={{ color: tokens.nav.activeBackground, borderless: false }}
           onPress={() => onSelect(item.key, item.href)}
           style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
           <View style={[styles.icon, active && styles.selectedIcon]}>
             <MaterialIcon name={active && item.key === 'home' ? 'home_filled' : item.icon}
-              color={active ? brand.teal : lightTheme.textSecondary} size={23} />
+              color={active ? tokens.nav.activeTint : tokens.nav.inactiveTint} size={23} />
             {showBadge && <NotificationBadge count={badgeCount} />}
           </View>
-          <Text style={[styles.label, active && styles.activeLabel]}>{item.label}</Text>
-          {active && <View style={styles.indicator} />}
+          <Text style={[styles.label, active && styles.activeLabel]} numberOfLines={1}>{item.label}</Text>
+          <TabIndicator active={active} />
         </Pressable>;
       })}
     </View>

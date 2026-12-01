@@ -1,4 +1,5 @@
 import { useNow } from '@/hooks/use-now';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { itineraryDaySelection } from '@/features/home/voyage-home-model';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { useQuery } from '@tanstack/react-query';
@@ -6,6 +7,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { PassengerSheet } from '@/components/passenger/PassengerSheet';
+import { TimelineSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { motion } from '@/constants/motion';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
@@ -15,7 +17,6 @@ import { passengerLightColors as colors } from '@/constants/passenger-light-them
 import { passengerApi, passengerKey, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
 import { dateTime } from '@/features/passenger-actions/passenger-model';
 import { useAuth } from '@/features/auth/session-store';
-import { queryClient } from '@/lib/query-client';
 import { ApiError, readErrorMessage } from '@/lib/api';
 import { dateAt, formatDay, formatTime, statusLabel, stopsForDay, timeZoneLabel, validTimeZone } from './api-format';
 import { itineraryApi, useLiveItinerary, type StopDto, type TourDto } from './itinerary-api';
@@ -27,7 +28,8 @@ function sectionError(error: unknown, section: string) {
 }
 export function PassengerLiveItineraryScreen() {
   const { detail: detailParam } = useLocalSearchParams<{ detail?: string }>();
-  const auth = useAuth();
+  const authStatus = useAuth(state => state.status);
+  const authSession = useAuth(state => state.session);
   const context = usePassengerContext();
   const canReadGroups = context.can('TOUR_GROUP_READ');
   const { catalog, detail, canRead } = useLiveItinerary();
@@ -37,7 +39,7 @@ export function PassengerLiveItineraryScreen() {
   const [groupId, setGroupId] = useState<string>();
   const [layout, setLayout] = useState<'daily' | 'ports'>('daily');
   const [localSheet, setSheet] = useState<Sheet | null>(null);
-  const selectedScope = JSON.stringify(passengerKey(context.owner, auth.session?.signedInAt, catalog.activationSeq, catalog.itineraryId, catalog.voyage?.bookingPassengerId));
+  const selectedScope = JSON.stringify(passengerKey(context.owner, authSession?.signedInAt, catalog.activationSeq, catalog.itineraryId, catalog.voyage?.bookingPassengerId));
   const [selectedItinerary, setSelectedItinerary] = useState(selectedScope);
   if (selectedItinerary !== selectedScope) {
     setSelectedItinerary(selectedScope);
@@ -71,23 +73,29 @@ export function PassengerLiveItineraryScreen() {
   const inactiveStop = stop?.status === 'OMITTED' || stop?.status === 'SUBSTITUTED';
   const canLoadTours = context.can('EXCURSION_READ') && !!data && !!stop && !inactiveStop && !cancelled && day?.dayType !== 'SEA_DAY';
   const selectedStopId = stop?.cruiseStopId ?? '';
-  const tours = useQuery({ queryKey: passengerKey(auth.session?.user.id, auth.session?.signedInAt, 'itinerary', catalog.voyage?.cruiseId, catalog.itineraryId, 'tours', selectedStopId), queryFn: ({ signal }) => itineraryApi.tours(selectedStopId, signal), enabled: canLoadTours && !!auth.session });
+  const tours = useQuery({ queryKey: passengerKey(authSession?.user.id, authSession?.signedInAt, 'itinerary', catalog.voyage?.cruiseId, catalog.itineraryId, 'tours', selectedStopId), queryFn: ({ signal }) => itineraryApi.tours(selectedStopId, signal), enabled: canLoadTours && !!authSession });
   const tour = tours.error ? undefined : tours.data?.find(value => value.shoreExcursionId === tourId);
   const sheet = localSheet ?? (detailParam === 'history' ? 'history' : null);
   const inbox = usePassengerQuery(['notifications'], passengerApi.notifications, 'NOTIFICATION_READ', sheet === 'history');
   const changes = inbox.data?.filter(item => item.notificationType === 'CRUISE_SCHEDULE_CHANGE' && !!item.bookingPassengerId && item.bookingPassengerId === catalog.voyage?.bookingPassengerId) ?? [];
   // Group browsing is read-only and does not establish a passenger assignment.
   const selectedTourId = tour?.shoreExcursionId ?? '';
-  const groups = useQuery({ queryKey: passengerKey(auth.session?.user.id, auth.session?.signedInAt, 'itinerary', catalog.voyage?.cruiseId, catalog.itineraryId, 'groups', selectedTourId), queryFn: ({ signal }) => itineraryApi.groups(selectedTourId, signal), enabled: canReadGroups && !!tour && !!auth.session && (sheet === 'groups' || sheet === 'group') });
+  const groups = useQuery({ queryKey: passengerKey(authSession?.user.id, authSession?.signedInAt, 'itinerary', catalog.voyage?.cruiseId, catalog.itineraryId, 'groups', selectedTourId), queryFn: ({ signal }) => itineraryApi.groups(selectedTourId, signal), enabled: canReadGroups && !!tour && !!authSession && (sheet === 'groups' || sheet === 'group') });
   const group = groups.error ? undefined : groups.data?.find(value => value.tourGroupId === groupId);
   function close() { setSheet(null); if (detailParam) router.setParams({ detail: '' }); }
   function openStop(value: StopDto) { setDayId(value.arrivalItineraryDayId); setStopId(value.cruiseStopId); setTourId(undefined); setGroupId(undefined); setSheet('port'); }
   function openTour(value: TourDto) { setTourId(value.shoreExcursionId); setGroupId(undefined); setSheet('tour'); }
-  function refresh() {
-    void context.me.refetch();
-    if (context.can('BOOKING_READ')) void catalog.refetch();
-    void queryClient.invalidateQueries({ queryKey: passengerKey(auth.session?.user.id, auth.session?.signedInAt, 'itinerary') });
+  async function refresh() {
+    const tasks: Promise<unknown>[] = [context.me.refetch()];
+    if (context.can('BOOKING_READ')) tasks.push(catalog.refetch());
+    if (catalog.voyage && context.can('CRUISE_READ')) tasks.push(catalog.refetchCruise());
+    if (catalog.itineraryId && canRead) tasks.push(detail.refetch());
+    if (canLoadTours && authSession) tasks.push(tours.refetch());
+    if (canReadGroups && tour && authSession && (sheet === 'groups' || sheet === 'group')) tasks.push(groups.refetch());
+    if (sheet === 'history' && context.can('NOTIFICATION_READ')) tasks.push(inbox.refetch());
+    await Promise.allSettled(tasks);
   }
+  const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(refresh);
   const heading = (title: string, subtitle: string) => <SheetHeading title={title} subtitle={subtitle} />;
   function modalContent(): ReactNode {
     if (sheet === 'history') return <>
@@ -149,19 +157,19 @@ export function PassengerLiveItineraryScreen() {
   }
   const error = context.error ?? catalog.error ?? detail.error;
   return <PassengerScaffold selected="itinerary">
-    <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={catalog.isRefetching || detail.isRefetching} onRefresh={refresh} tintColor={colors.primary} />}>
+    <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={manualRefreshing} onRefresh={onRefresh} tintColor={colors.primary} />}>
       {catalog.voyageStatus !== 'ready' ? (
         <SingleVoyageStatusView
           status={catalog.voyageStatus}
           error={context.error ?? catalog.error}
           paused={catalog.fetchStatus === 'paused'}
-          onRetry={refresh}
+          onRetry={onRefresh}
         />
       ) : <>
-        {error && <><Notice tone="error" text={`${errorText(error)}${data ? ' Đang hiển thị dữ liệu đã tải trước đó.' : ''}`} /><PassengerButton label="Thử lại" onPress={refresh} /></>}
-        {!error && (auth.status === 'restoring' || (context.live && !context.ready)
+        {error && <><Notice tone="error" text={`${errorText(error)}${data ? ' Đang hiển thị dữ liệu đã tải trước đó.' : ''}`} /><PassengerButton label="Thử lại" onPress={onRefresh} /></>}
+        {!error && (authStatus === 'restoring' || (context.live && !context.ready)
           || (catalog.itineraryId && canRead && detail.isPending))
-          ? <Notice text="Đang tải hải trình…" />
+          ? <TimelineSkeleton />
           : !error && !canRead
             ? <Notice text="Tài khoản chưa có quyền xem hải trình." />
             : !catalog.itineraryId && !error && <Notice text="Lịch trình của chuyến đi này đang được cập nhật." />}

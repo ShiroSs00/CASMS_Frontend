@@ -1,4 +1,5 @@
-import { passengerCataloguePermissions } from './synced-contracts';
+import { passengerCataloguePermissions, catalogueSchedules } from './synced-contracts';
+import { usePassengerCatalogue } from './catalogue-hooks';
 import { onboardError } from './onboard-errors';
 import { EntitlementSummary } from './EntitlementSummary';
 import { useOnboardKey, useOnboardSelection, useOnboardEntitlements, useOnboardGuard } from './onboard-context';
@@ -6,10 +7,11 @@ import { ownRequests, filterServices, matchingEntitlements, matchesRequestIntent
 import { ServiceDetail, CatalogueSkeleton, scheduleText } from './ServiceDetail';
 import { ApiError, getApiUrl } from '@/lib/api';
 import { useNow } from '@/hooks/use-now';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { useAuth } from '@/features/auth/session-store';
 import { readServiceOperation, beginServiceOperation, clearServiceOperation, newServiceOperationKey, type PendingServiceOperation } from './service-operation-store';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { Disclosure, EmptyState, FilterChips, SearchField, ui } from '@/components/passenger/PassengerUI';
@@ -33,10 +35,17 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const [category, setCategory] = useState('');
   const [detailId, setDetailId] = useState('');
   const [requestFilter, setRequestFilter] = useState<'all' | 'active' | 'completed'>('all');
-  const services = usePassengerQuery(['services', selection.bookingId, selection.bookingPassengerId, selection.cruiseId], signal => passengerApi.scopedServices(selection.bookingPassengerId, selection.cruiseId, signal), passengerCataloguePermissions, !!selection.bookingPassengerId && !!selection.cruiseId);
+  const catalogue = usePassengerCatalogue({
+    bookingId: selection.bookingId,
+    bookingPassengerId: selection.bookingPassengerId,
+    cruiseId: selection.cruiseId,
+    enabled: !selection.routeMismatch,
+  });
+  const services = catalogue;
+  const serviceRows = catalogue.services;
   const requestPermissions = ['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE'] as const;
   const requests = usePassengerQuery(['service-requests', selection.bookingId, selection.bookingPassengerId, selection.cruiseId], passengerApi.requests, requestPermissions);
-  const now = useNow();
+  const now = useNow(60000);
   const [tab, setTab] = useState<'catalog' | 'requests'>('catalog'); const [search, setSearch] = useState('');
   const [operation, setOperation] = useState<Operation | null>(null); const [quantity, setQuantity] = useState('1'); const [note, setNote] = useState(''); const [validation, setValidation] = useState<unknown>(null);
   const action = usePassengerAction();
@@ -48,10 +57,12 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const pendingRef = useRef<PendingServiceOperation | null>(null);
   const payloadRef = useRef<string | null>(null), submitLock = useRef(false);
   const serviceId = operation?.kind === 'create' ? operation.service.id : '';
-  const slots = usePassengerQuery(['service-slots', selection.cruiseId, selection.bookingPassengerId, serviceId],
-    useCallback(signal => passengerApi.scopedSchedules(selection.bookingPassengerId, selection.cruiseId, serviceId, signal), [selection.bookingPassengerId, selection.cruiseId, serviceId]),
-    passengerCataloguePermissions, Boolean(serviceId));
-  const matchingSlots = slots.data?.filter(slot => slot.cruiseId === selection.cruiseId);
+  const slotsData = useMemo(
+    () => (catalogue.data && serviceId ? catalogueSchedules(catalogue.data, serviceId) : undefined),
+    [catalogue.data, serviceId],
+  );
+  const slots = { isPending: catalogue.isPending, isFetching: catalogue.isFetching, error: catalogue.error, refetch: catalogue.refetch };
+  const matchingSlots = slotsData?.filter(slot => slot.cruiseId === selection.cruiseId);
   useEffect(() => {
     let current = true;
     if (!context.ready || !context.owner) return;
@@ -98,8 +109,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     } finally { submitLock.current = false; }
   }
 
-  const active = filterServices(services.data ?? [], search, category);
-  const categories = [...new Map((services.data ?? []).filter(s => s.categoryId && s.categoryName).map(s => [s.categoryId!, s.categoryName!])).entries()];
+  const active = filterServices(serviceRows ?? [], search, category);
+  const categories = [...new Map((serviceRows ?? []).filter(s => s.categoryId && s.categoryName).map(s => [s.categoryId!, s.categoryName!])).entries()];
   const own = ownRequests(requests.data ?? [], selection.bookingId, selection.bookingPassengerId);
   const visibleRequests = own.filter(row => requestFilter === 'all' || (requestFilter === 'active' ? ['REQUESTED','ACCEPTED','IN_PROGRESS'].includes(row.status) : row.status === 'COMPLETED'));
   const beforeDeparture = !!selection.booking.data && now < Date.parse(selection.booking.data.departureDatetime);
@@ -133,7 +144,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
     }
     if (captured.kind === 'create' && !canCreate) { setValidation(new Error('Vui lòng chọn hồ sơ trong đặt chỗ đã xác nhận.')); return; }
     if (captured.kind !== 'cancel') {
-      const service = captured.kind === 'create' ? captured.service : services.data?.find(s => s.id === captured.request.serviceId);
+      const service = captured.kind === 'create' ? captured.service : serviceRows?.find(s => s.id === captured.request.serviceId);
       if (!service) { setValidation(new Error('Vui lòng tải lại thông tin dịch vụ trước khi sửa yêu cầu.')); return; }
       try { amount = serviceRequestInput(
         (captured.kind === 'create' ? Boolean(slotId) : Boolean(captured.request.scheduleId))
@@ -228,8 +239,18 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       onSettled: () => { submitLock.current = false; } });
   }
 
+  const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
+    await Promise.allSettled([
+      services.refetch(),
+      requests.refetch(),
+      entitlements.refetch(),
+      selection.source.refetch(),
+      ...(selection.bookingId ? [selection.booking.refetch()] : []),
+    ]);
+  });
+
   return <LivePage title="Dịch vụ trên tàu" permission={passengerCataloguePermissions} detail={!embedded} selected="services"
-    onRefresh={() => { void services.refetch(); void requests.refetch(); void entitlements.refetch(); void selection.source.refetch(); if (selection.bookingId) void selection.booking.refetch(); }} refreshing={services.isFetching || requests.isFetching}>
+    onRefresh={onRefresh} refreshing={manualRefreshing}>
     {selection.status !== 'ready' || selection.routeMismatch ? (
       <SingleVoyageStatusView
         status={selection.status}
@@ -275,7 +296,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       <ErrorNotice error={requests.error} retry={() => { void requests.refetch(); }} />{requests.isLoading && <Loading />}
       {!selection.source.isPending && !selection.source.error && !!selection.bookingId && !requests.isPending && !requests.error && !visibleRequests.length && <EmptyState title="Chưa có yêu cầu" />}
       {visibleRequests.map(request => <View key={request.id} style={ui.card}>
-        <Text style={ui.sectionTitle}>{services.data?.find(s => s.id === request.serviceId)?.name ?? 'Yêu cầu dịch vụ'}</Text>
+        <Text style={ui.sectionTitle}>{serviceRows?.find(s => s.id === request.serviceId)?.name ?? 'Yêu cầu dịch vụ'}</Text>
         <StatusBadge status={request.status} /><Text style={ui.body}>Số lượng {request.quantity}</Text><Text style={ui.caption}>{dateTime(request.requestTime)}</Text>
         {request.fareBenefitSnapshotId && <Text style={ui.body}>Đã liên kết quyền lợi gói du thuyền.</Text>}
         <Text style={ui.body}>Đã phục vụ {request.fulfilledQuantity ?? 'chưa ghi nhận'} {request.fulfillmentUnitCode ?? ''}</Text>
@@ -284,18 +305,18 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         {request.unitPriceSnapshot != null && <Text style={ui.caption}>Giá tham chiếu lúc yêu cầu {money(request.unitPriceSnapshot, request.currencySnapshot ?? null)}</Text>}
         {!!request.completedAt && <Text style={ui.caption}>Hoàn tất {dateTime(request.completedAt)}</Text>}
         {!!request.note && <Text style={ui.body}>{request.note}</Text>}
-        {context.can('SERVICE_REQUEST_CREATE') && request.usageMode !== 'ONBOARD' && serviceRequestActions(request.status).includes('edit') && !!services.data?.some(s => s.id === request.serviceId && s.status === 'ACTIVE') && <PassengerButton label="Sửa yêu cầu" variant="secondary" disabled={!selection.ready || !operationLoaded || !!pendingOperation || requests.isFetching || !!requests.error} onPress={() => open({ kind: 'edit', request })} />}
+        {context.can('SERVICE_REQUEST_CREATE') && request.usageMode !== 'ONBOARD' && serviceRequestActions(request.status).includes('edit') && !!serviceRows?.some(s => s.id === request.serviceId && s.status === 'ACTIVE') && <PassengerButton label="Sửa yêu cầu" variant="secondary" disabled={!selection.ready || !operationLoaded || !!pendingOperation || requests.isFetching || !!requests.error} onPress={() => open({ kind: 'edit', request })} />}
         {context.can('SERVICE_REQUEST_CREATE') && serviceRequestActions(request.status).includes('cancel') && <PassengerButton label="Hủy yêu cầu" variant="text" disabled={!selection.ready || !operationLoaded || !!pendingOperation || requests.isFetching || !!requests.error} onPress={() => open({ kind: 'cancel', request })} />}
       </View>)}
       <PassengerButton label="Cập nhật yêu cầu" variant="text" loading={requests.isFetching} onPress={() => { void requests.refetch(); }} />
     </>}
-    {!!detailId && <ServiceDetail key={detailId} serviceId={detailId} cruiseId={selection.cruiseId} personId={selection.bookingPassengerId}
+    {!!detailId && <ServiceDetail key={detailId} bookingId={selection.bookingId} serviceId={detailId} cruiseId={selection.cruiseId} personId={selection.bookingPassengerId}
       entitlements={entitlements.data ?? []} beforeDeparture={beforeDeparture} canRequest={canCreate && context.can('SERVICE_REQUEST_CREATE') && operationLoaded && (!pendingOperation || pendingOperation.serviceId === detailId && pendingOperation.bookingPassengerId === selection.bookingPassengerId)}
       onClose={() => setDetailId('')} onRequest={service => { setDetailId(''); open({ kind: 'create', service }); }} />}
     <ConfirmAction visible={!!operation} dirty={!!operation && operation.kind !== 'cancel' && (quantity !== (operation.kind === 'create' ? '1' : String(operation.request.quantity)) || note !== (operation.kind === 'create' ? '' : operation.request.note ?? '') || !!slotId)} title={operation?.kind === 'create' ? 'Xác nhận gửi yêu cầu' : operation?.kind === 'edit' ? 'Lưu thay đổi yêu cầu' : 'Xác nhận hủy yêu cầu'} description={operation?.kind === 'cancel' ? 'Bạn muốn hủy yêu cầu dịch vụ này?' : 'Yêu cầu cần được nhân viên xác nhận. Chưa thu tiền ở bước này.'} onClose={() => { if (!submitLock.current) setOperation(null); }} onConfirm={submit} pending={action.isPending} disabled={!operationLoaded || !selection.ready} error={onboardError(action.error)}>
       {operation?.kind === 'create' && <View style={ui.card}><Text style={ui.sectionTitle}>{operation.service.name}</Text><Text style={ui.body}>{selectedPerson?.fullName}{selectedPerson?.cabinNumber ? ` · Phòng ${selectedPerson.cabinNumber}` : ''}</Text><Text style={ui.caption}>Đơn giá {money(operation.service.price, operation.service.currency)}</Text></View>}
       {operation?.kind === 'create' && <EntitlementSummary rows={matchingEntitlements(entitlements.data ?? [], selection.bookingPassengerId, 'SERVICE', operation.service.id)} />}
-      {!!operation && operation.kind !== 'create' && <Text style={ui.sectionTitle}>{services.data?.find(s => s.id === operation.request.serviceId)?.name ?? 'Yêu cầu dịch vụ'}</Text>}
+      {!!operation && operation.kind !== 'create' && <Text style={ui.sectionTitle}>{serviceRows?.find(s => s.id === operation.request.serviceId)?.name ?? 'Yêu cầu dịch vụ'}</Text>}
       {operation?.kind === 'create' && <>
         {slots.isPending && <Loading text="Đang tải lịch phục vụ…" />}
         <ErrorNotice error={slots.error} retry={() => { void slots.refetch(); }} />

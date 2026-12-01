@@ -2,12 +2,14 @@ import { router } from 'expo-router';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerListItem } from '@/components/passenger/PassengerListItem';
+import { HeroSkeleton, ListItemSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { ErrorNotice, Loading, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
+import { ErrorNotice, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { dateTime, voyageAllowsActions } from '@/features/passenger-actions/passenger-model';
 import { useLiveItinerary } from '@/features/itinerary/itinerary-api';
 import { formatDay, stopsForDay } from '@/features/itinerary/api-format';
 import { useNow } from '@/hooks/use-now';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { brand } from '@/constants/ocevie';
 import { resolveCruiseMedia } from '@/constants/passenger-media';
 import { VoyageSummaryCard, homeStyles } from './VoyageHomeParts';
@@ -28,26 +30,30 @@ export function PassengerLiveHomeScreen() {
   const profile = context.ready ? context.me.data : undefined;
   const paused = context.me.fetchStatus === 'paused' || catalog.fetchStatus === 'paused';
 
-  function refresh() {
-    void context.me.refetch();
-    if (canReadBooking) void catalog.refetch();
-    if (bookingId && canReadBooking) void booking.refetch();
-    if (voyage && context.can('CRUISE_READ')) void catalog.refetchCruise();
-    if (catalog.itineraryId && canRead) void detail.refetch();
+  async function refresh() {
+    const tasks: Promise<unknown>[] = [context.me.refetch()];
+    if (canReadBooking) tasks.push(catalog.refetch());
+    if (bookingId && canReadBooking) tasks.push(booking.refetch());
+    if (voyage && context.can('CRUISE_READ')) tasks.push(catalog.refetchCruise());
+    if (catalog.itineraryId && canRead) tasks.push(detail.refetch());
+    await Promise.allSettled(tasks);
   }
+  const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(refresh);
 
   return <PassengerScaffold selected="home">
     <ScrollView contentContainerStyle={homeStyles.content} refreshControl={<RefreshControl
-      refreshing={catalog.isRefetching || booking.isRefetching} onRefresh={refresh} tintColor={brand.teal} />}>
+      refreshing={manualRefreshing} onRefresh={onRefresh} tintColor={brand.teal} />}>
       <View style={homeStyles.greeting}>
         <Text accessibilityRole="header" style={homeStyles.title}>{person?.fullName ?? profile?.fullName ?? profile?.username ?? 'Chuyến đi của bạn'}</Text>
       </View>
-      {catalog.voyageStatus !== 'ready' ? (
+      {catalog.voyageStatus === 'resolving' || catalog.voyageStatus === 'switching' ? (
+        <HeroSkeleton />
+      ) : catalog.voyageStatus !== 'ready' ? (
         <SingleVoyageStatusView
           status={catalog.voyageStatus}
           error={context.error ?? catalog.error}
           paused={paused}
-          onRetry={refresh}
+          onRetry={onRefresh}
         />
       ) : null}
       {voyage && <>
@@ -64,8 +70,8 @@ export function PassengerLiveHomeScreen() {
           recyclingKey={`${voyage.bookingId}:${voyage.bookingPassengerId}:${voyage.cruiseId}:${catalog.activationSeq}`}
           onPress={() => router.push('/cruise')}
           onSwitch={catalog.voyageCount > 1 ? () => router.push('/select-voyage') : undefined} />
-        <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={refresh} />
-        {booking.isLoading && <Loading text="Đang tải hành khách và phòng…" />}
+        <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={onRefresh} />
+        {booking.isLoading && !person && <ListItemSkeleton count={1} />}
         {booking.isSuccess && !booking.error && !person &&
           <Text style={ui.body}>Hồ sơ hành khách chưa khớp với chuyến đi hiện tại. Vui lòng tải lại hoặc liên hệ hỗ trợ.</Text>}
       </>}
@@ -75,7 +81,7 @@ export function PassengerLiveHomeScreen() {
           : !canRead ? <Text style={ui.body}>Tài khoản chưa có quyền xem hải trình.</Text>
             : detail.error ? <ErrorNotice error={detail.error} retry={() => { void detail.refetch(); }} />
               : detail.fetchStatus === 'paused' ? <Text style={ui.body}>Đang chờ kết nối để tải lịch trình.</Text>
-                : detail.isLoading ? <Loading text="Đang tải lịch trình hôm nay…" />
+                : detail.isLoading ? <ListItemSkeleton count={1} />
                 : detail.data?.daysDenied ? <Text style={ui.body}>Không có quyền xem lịch theo ngày.</Text>
                   : today ? <PassengerListItem title={`Ngày ${today.dayNumber} · ${formatDay(today.date)}`}
                     supporting={today.description || stopsForDay(today, detail.data?.stops ?? []).map(stop => stop.portName ?? stop.destinationName).filter(Boolean).join(' · ')}

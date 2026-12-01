@@ -4,6 +4,7 @@ import { readPublicModel } from './ship-information';
 import { router } from 'expo-router';
 import { Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
+import { DetailSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { Facts } from '@/features/itinerary/ItineraryUI';
@@ -11,6 +12,7 @@ import { formatDay, statusLabel } from '@/features/itinerary/api-format';
 import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from '@/features/passenger-actions/PassengerActionUI';
 import { passengerApi, passengerKey, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
 import { dateTime, statusText } from '@/features/passenger-actions/passenger-model';
+import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 
 export function PassengerDestinationScreen() {
   const catalog = useSelectedItinerary();
@@ -22,24 +24,27 @@ export function PassengerDestinationScreen() {
   const model = usePassengerQuery(['public-ship-model', shipId], async signal => readPublicModel(
     await api.request(`/ships/${shipId}/public-model`, { signal, authenticated: false }), shipId), 'BOOKING_READ', !!shipId && modelScope === scope);
   const decks = usePassengerQuery(['decks', shipId], signal => passengerApi.decks(shipId, signal), 'DECK_READ', !!shipId);
-  const refresh = () => {
-    void catalog.refetch();
-    if (voyage) void booking.refetch();
-    if (voyage && context.can('CRUISE_READ')) void catalog.refetchCruise();
-    if (shipId && context.can('DECK_READ')) void decks.refetch();
-    if (modelScope === scope && shipId) void model.refetch();
-  };
-  return <LivePage title="Thông tin chuyến đi" permission="BOOKING_READ" onRefresh={refresh}
-    refreshing={catalog.isRefetching || decks.isRefetching}>
-    {catalog.voyageStatus !== 'ready' ? (
+  const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
+    const tasks: Promise<unknown>[] = [catalog.refetch()];
+    if (voyage) tasks.push(booking.refetch());
+    if (voyage && context.can('CRUISE_READ')) tasks.push(catalog.refetchCruise());
+    if (shipId && context.can('DECK_READ')) tasks.push(decks.refetch());
+    if (modelScope === scope && shipId) tasks.push(model.refetch());
+    await Promise.allSettled(tasks);
+  });
+  return <LivePage title="Thông tin chuyến đi" permission="BOOKING_READ" onRefresh={onRefresh}
+    refreshing={manualRefreshing}>
+    {catalog.voyageStatus === 'resolving' || catalog.voyageStatus === 'switching' ? (
+      <DetailSkeleton />
+    ) : catalog.voyageStatus !== 'ready' ? (
       <SingleVoyageStatusView
         status={catalog.voyageStatus}
         error={catalog.error}
         paused={catalog.fetchStatus === 'paused'}
-        onRetry={refresh}
+        onRetry={onRefresh}
       />
     ) : voyage ? <>
-      <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={refresh} />
+      <ErrorNotice error={booking.error ?? catalog.cruiseError} retry={onRefresh} />
       <Text style={ui.eyebrow}>{voyage.bookingReference}</Text>
       <Text accessibilityRole="header" style={ui.title}>{voyage.cruiseName}</Text>
       {!!cruise?.shipName && <Text style={ui.sectionTitle}>{cruise.shipName}</Text>}
