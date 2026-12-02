@@ -4,7 +4,7 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerMediaGallery } from '@/components/passenger/PassengerMediaGallery';
 import { PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
-import { resolveActivityMedia, resolveEntityGallery, resolveExcursionMedia } from '@/constants/passenger-media';
+import { resolveActivityGallery, resolveExcursionGallery } from '@/constants/passenger-media';
 import { formatDeviceTimeRange, formatTime, timeZoneLabel, validTimeZone } from '@/features/itinerary/api-format';
 
 import { EntitlementSummary } from './EntitlementSummary';
@@ -65,9 +65,9 @@ export function PassengerProgramDetail({
   const currency = isActivity ? item.activity.currencyCode : item.excursion.currencyCode;
   const tone = programStatusTone(status);
 
-  const media = isActivity
-    ? resolveActivityMedia({ id, kind: 'activity', name: title })
-    : resolveExcursionMedia({ id, portName: item.excursion.portName, name: title });
+  const gallery = isActivity
+    ? resolveActivityGallery({ id, code: item.activity.code, kind: 'activity', name: title })
+    : resolveExcursionGallery({ id, portName: item.excursion.portName, name: title });
 
   const portZone = !isActivity ? validTimeZone(item.excursion.portTimeZoneId) : null;
   const grants = matchingEntitlements(entitlements, personId, item.kind, id);
@@ -76,7 +76,7 @@ export function PassengerProgramDetail({
     <PassengerSheet expanded visible contentKey={`${item.kind}-${id}`} title={title} onClose={onClose}>
       <View style={styles.section}>
         <PassengerMediaGallery
-          items={resolveEntityGallery(media)}
+          items={gallery}
           aspectRatio={16 / 9}
           recyclingPrefix={`program-detail-${item.kind}-${id}`}
           title={title}

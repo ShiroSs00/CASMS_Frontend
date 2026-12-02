@@ -6,7 +6,12 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing } from '@/constants/ocevie';
-import { resolveActivityMedia, resolveServiceMedia } from '@/constants/passenger-media';
+import {
+  resolveActivityMedia,
+  resolveBrandArtwork,
+  resolveExcursionMedia,
+  resolveServiceMedia,
+} from '@/constants/passenger-media';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 
 import { entitlementInclusions, entitlementStates, EntitlementSummary, entitlementTone } from './EntitlementSummary';
@@ -21,12 +26,18 @@ export function PassengerPackagesScreen() {
 function benefitMedia(row: Entitlement) {
   const first = row.occurrences[0];
   if (first?.resourceType === 'EXCURSION') {
-    return resolveActivityMedia({ id: first.resourceId, kind: 'excursion', name: first.name });
+    return resolveExcursionMedia({ id: first.resourceId, name: first.name });
   }
   if (first?.resourceType === 'ACTIVITY') {
     return resolveActivityMedia({ id: first.resourceId, kind: 'activity', name: first.name });
   }
-  return resolveServiceMedia({ id: row.grantId, name: row.benefitName });
+  if (first?.resourceType === 'SERVICE') {
+    return resolveServiceMedia({ id: first.resourceId, name: first.name || row.benefitName });
+  }
+  if (row.benefitName) {
+    return resolveServiceMedia({ id: row.grantId, name: row.benefitName });
+  }
+  return resolveBrandArtwork('concierge-pattern');
 }
 
 function PackageWorkspace() {

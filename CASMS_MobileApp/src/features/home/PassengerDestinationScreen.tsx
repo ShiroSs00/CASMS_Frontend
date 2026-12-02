@@ -1,11 +1,18 @@
 import { StyleSheet, Text, View } from 'react-native';
 
+import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
+import { PassengerMediaGallery } from '@/components/passenger/PassengerMediaGallery';
 import { DetailSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing } from '@/constants/ocevie';
-import { resolveCabinMedia, resolveServiceMedia, resolveShipMedia } from '@/constants/passenger-media';
+import {
+  resolveCabinGallery,
+  resolveServiceMedia,
+  resolveShipGallery,
+  resolveShipMedia,
+} from '@/constants/passenger-media';
 import { formatDay, formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { Facts } from '@/features/itinerary/ItineraryUI';
@@ -155,13 +162,33 @@ export function PassengerDestinationScreen() {
               ]}
             />
             {!!shipId && (
-              <PassengerButton
-                label="Khám phá tàu 3D"
-                icon="directions_boat"
-                onPress={() => { nav.openDetail('/ship-explorer'); }}
-              />
+              <OceVieSignatureSurface variant="ship-explorer" compact>
+                <Text style={styles.explorerEyebrow}>KHÁM PHÁ KHÔNG GIAN 3D</Text>
+                <Text style={styles.explorerCopy}>
+                  Quan sát bố cục các boong và vị trí tiện ích trên con tàu bằng mô hình tương tác.
+                </Text>
+                <PassengerButton
+                  label="Khám phá tàu 3D"
+                  icon="directions_boat"
+                  onPress={() => { nav.openDetail('/ship-explorer'); }}
+                />
+              </OceVieSignatureSurface>
             )}
           </PassengerImageCard>
+
+          <View style={styles.section}>
+            <SectionHeading title="Hình ảnh không gian tàu" />
+            <PassengerMediaGallery
+              items={resolveShipGallery({
+                shipId,
+                shipTypeId: ship?.shipTypeId,
+                shipName,
+              })}
+              aspectRatio={16 / 9}
+              recyclingPrefix={`ship-gallery-${shipId || voyage.cruiseId}`}
+              title={shipName ?? voyage.cruiseName}
+            />
+          </View>
 
           {!!shipId && context.can('SHIP_READ') && (
             <View style={styles.section}>
@@ -182,19 +209,28 @@ export function PassengerDestinationScreen() {
             {booking.isLoading && !cabin ? (
               <Loading text="Đang tải thông tin cabin…" />
             ) : (
-              <PassengerImageCard
-                variant="catalog"
-                media={resolveCabinMedia(cabin?.cabinType)}
-                recyclingKey={`cabin-${cabin?.bookingPassengerId ?? voyage.bookingPassengerId}`}
-                title={cabin?.cabinNumber ? `Cabin ${cabin.cabinNumber}` : 'Cabin hành khách'}
-                subtitle={cabin?.cabinType ? statusText(cabin.cabinType) : undefined}
-                badge={
-                  cabin?.deckNumber != null
-                    ? { label: `Tầng ${cabin.deckNumber}`, backgroundColor: brand.midnight, textColor: brand.pearl }
-                    : undefined
-                }>
+              <View style={styles.cabinCard}>
+                <PassengerMediaGallery
+                  items={resolveCabinGallery(cabin?.cabinType)}
+                  aspectRatio={16 / 9}
+                  recyclingPrefix={`cabin-gallery-${cabin?.bookingPassengerId ?? voyage.bookingPassengerId}`}
+                  title={cabin?.cabinNumber ? `Cabin ${cabin.cabinNumber}` : 'Cabin hành khách'}
+                />
+                <View style={styles.cabinHeaderRow}>
+                  <View style={styles.cabinTitleWrap}>
+                    <Text style={styles.cabinTitle}>
+                      {cabin?.cabinNumber ? `Cabin ${cabin.cabinNumber}` : 'Cabin hành khách'}
+                    </Text>
+                    {!!cabin?.cabinType && <Text style={ui.caption}>{statusText(cabin.cabinType)}</Text>}
+                  </View>
+                  {cabin?.deckNumber != null && (
+                    <View style={styles.cabinDeckPill}>
+                      <Text style={styles.cabinDeckPillText}>Tầng {cabin.deckNumber}</Text>
+                    </View>
+                  )}
+                </View>
                 <Facts items={cabinFacts} />
-              </PassengerImageCard>
+              </View>
             )}
           </View>
 
@@ -208,6 +244,7 @@ export function PassengerDestinationScreen() {
               {placedExperiences.map(service => {
                 const media = resolveServiceMedia({
                   id: service.id,
+                  code: service.code,
                   categoryName: service.categoryName,
                   type: service.type,
                   name: service.name,
@@ -284,6 +321,41 @@ export function PassengerDestinationScreen() {
 
 const styles = StyleSheet.create({
   section: { gap: spacing.md },
+  explorerEyebrow: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: brand.tealLight,
+  },
+  explorerCopy: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#D7E3EA',
+  },
+  cabinCard: {
+    backgroundColor: lightTheme.surface,
+    borderRadius: controls.cardRadius,
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+    padding: spacing.md,
+    gap: spacing.md,
+  },
+  cabinHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  cabinTitleWrap: { flex: 1, gap: 2 },
+  cabinTitle: { fontSize: 17, lineHeight: 23, fontWeight: '700', color: brand.navy },
+  cabinDeckPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: brand.midnight,
+  },
+  cabinDeckPillText: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: brand.pearl },
   deckList: {
     backgroundColor: lightTheme.surface,
     borderRadius: controls.cardRadius,

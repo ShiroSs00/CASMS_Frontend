@@ -494,6 +494,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
               {active.map(service => {
                 const media = resolveServiceMedia({
                   id: service.id,
+                  code: service.code,
                   categoryName: service.categoryName,
                   type: service.type,
                   name: service.name,

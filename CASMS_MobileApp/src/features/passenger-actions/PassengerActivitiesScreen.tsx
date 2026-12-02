@@ -8,7 +8,7 @@ import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
-import { resolveActivityMedia, resolveDestinationMedia } from '@/constants/passenger-media';
+import { resolveActivityMedia, resolveExcursionMedia } from '@/constants/passenger-media';
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
@@ -565,7 +565,7 @@ function ActivitiesWorkspace() {
                   <EmptyState title="Chưa có hoạt động trên tàu" />
                 )}
                 {activeActivities.map(item => {
-                  const media = resolveActivityMedia({ id: item.id, kind: 'activity', name: item.name });
+                  const media = resolveActivityMedia({ id: item.id, code: item.code, kind: 'activity', name: item.name });
                   const tone = programStatusTone(item.status);
                   const registered = duplicate({ id: item.id, kind: 'activity' });
                   return (
@@ -605,9 +605,11 @@ function ActivitiesWorkspace() {
                   <EmptyState title="Chưa có tour trên bờ" />
                 )}
                 {excursions.data?.map(item => {
-                  const media = item.portName
-                    ? resolveDestinationMedia(item.portName)
-                    : resolveActivityMedia({ id: item.shoreExcursionId, kind: 'excursion', name: item.excursionName });
+                  const media = resolveExcursionMedia({
+                    id: item.shoreExcursionId,
+                    portName: item.portName,
+                    name: item.excursionName,
+                  });
                   const tone = programStatusTone(item.status);
                   const registered = duplicate({ id: item.shoreExcursionId, kind: 'excursion' });
                   return (
@@ -663,10 +665,17 @@ function ActivitiesWorkspace() {
                         : excursionMatch?.excursionName ?? 'Tour trên bờ';
                       const rowKindLabel = row.activityId ? 'Hoạt động trên tàu' : 'Tour trên bờ';
                       const rowMedia = row.activityId
-                        ? resolveActivityMedia({ id: row.activityId, kind: 'activity', name: rowTitle })
-                        : excursionMatch?.portName
-                          ? resolveDestinationMedia(excursionMatch.portName)
-                          : resolveActivityMedia({ id: row.excursionId ?? row.id, kind: 'excursion', name: rowTitle });
+                        ? resolveActivityMedia({
+                            id: row.activityId,
+                            code: activityMatch?.code,
+                            kind: 'activity',
+                            name: rowTitle,
+                          })
+                        : resolveExcursionMedia({
+                            id: row.excursionId ?? row.id,
+                            portName: excursionMatch?.portName,
+                            name: rowTitle,
+                          });
                       const schedule = program(row);
                       const meetingText = activityMatch?.meetingPoint ?? activityMatch?.location ?? excursionMatch?.meetingPoint ?? null;
                       const programCancelled = schedule?.status?.toUpperCase() === 'CANCELLED';

@@ -188,7 +188,11 @@ export function PassengerLiveHomeScreen() {
                       ? 'Chưa được phân bổ cabin'
                       : undefined
               }
-              media={resolveCruiseMedia({ cruiseId: voyage.cruiseId, cruiseStatus: status ?? voyage.cruiseStatus })}
+              media={resolveCruiseMedia({
+                cruiseId: voyage.cruiseId,
+                cruiseStatus: status ?? voyage.cruiseStatus,
+                cruiseName: voyage.cruiseName,
+              })}
               recyclingKey={`${voyage.bookingId}:${voyage.bookingPassengerId}:${voyage.cruiseId}:${catalog.activationSeq}`}
               onPress={() => { nav.openDetail('/cruise'); }}
               onSwitch={catalog.voyageCount > 1 ? () => { nav.openDetail('/select-voyage'); } : undefined}
@@ -340,6 +344,7 @@ export function PassengerLiveHomeScreen() {
             {featuredServices.map(service => {
               const media = resolveServiceMedia({
                 id: service.id,
+                code: service.code,
                 categoryName: service.categoryName,
                 type: service.type,
                 name: service.name,

@@ -1,11 +1,35 @@
 import { StyleSheet, Text, View } from 'react-native';
 
+import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { ui } from '@/components/passenger/PassengerUI';
 import { brand, lightTheme, spacing, statusColors } from '@/constants/ocevie';
+import {
+  resolveActivityMedia,
+  resolveBrandArtwork,
+  resolveExcursionMedia,
+  resolveServiceMedia,
+} from '@/constants/passenger-media';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 
 import type { Entitlement } from './onboard-contracts';
+
+function resolveEntitlementMedia(row: Entitlement) {
+  const first = row.occurrences[0];
+  if (first?.resourceType === 'EXCURSION') {
+    return resolveExcursionMedia({ id: first.resourceId, name: first.name });
+  }
+  if (first?.resourceType === 'ACTIVITY') {
+    return resolveActivityMedia({ id: first.resourceId, kind: 'activity', name: first.name });
+  }
+  if (first?.resourceType === 'SERVICE') {
+    return resolveServiceMedia({ id: first.resourceId, name: first.name || row.benefitName });
+  }
+  if (row.benefitName) {
+    return resolveServiceMedia({ id: row.grantId, name: row.benefitName });
+  }
+  return resolveBrandArtwork('concierge-pattern');
+}
 
 export const entitlementInclusions: Record<string, string> = {
   INCLUDED: 'Đã bao gồm trong gói',
@@ -60,16 +84,30 @@ export function EntitlementSummary({
           ? Math.min(100, Math.round((row.usedQuantity! / row.grantedQuantity!) * 100))
           : null;
 
+        const entitlementMedia = variant === 'detail' ? resolveEntitlementMedia(row) : null;
+
         return (
           <View key={row.grantId} style={styles.container}>
-            <View style={styles.header}>
-              <View style={[styles.badge, { backgroundColor: tone.background }]}>
-                <Text style={[styles.badgeText, { color: tone.foreground }]}>
-                  {entitlementStates[row.status] ?? 'Cần kiểm tra tại quầy'}
-                </Text>
+            <View style={styles.headerRow}>
+              {entitlementMedia && (
+                <View style={styles.thumb}>
+                  <PassengerImage
+                    media={entitlementMedia}
+                    aspectRatio={1}
+                    recyclingKey={`entitlement-detail-${row.grantId}`}
+                    accessibilityLabel={entitlementMedia.alt}
+                  />
+                </View>
+              )}
+              <View style={styles.header}>
+                <View style={[styles.badge, { backgroundColor: tone.background }]}>
+                  <Text style={[styles.badgeText, { color: tone.foreground }]}>
+                    {entitlementStates[row.status] ?? 'Cần kiểm tra tại quầy'}
+                  </Text>
+                </View>
+                <Text style={styles.title}>{row.benefitName}</Text>
+                {!!row.sourcePackageName && <Text style={ui.caption}>{row.sourcePackageName}</Text>}
               </View>
-              <Text style={styles.title}>{row.benefitName}</Text>
-              {!!row.sourcePackageName && <Text style={ui.caption}>{row.sourcePackageName}</Text>}
             </View>
 
             <View style={styles.quotaBox}>
@@ -180,7 +218,9 @@ export function EntitlementSummary({
 
 const styles = StyleSheet.create({
   container: { gap: spacing.sm },
-  header: { gap: 4, alignItems: 'flex-start' },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  thumb: { width: 56, height: 56, borderRadius: 12, overflow: 'hidden', flexShrink: 0 },
+  header: { flex: 1, gap: 4, alignItems: 'flex-start' },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   badgeText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
   title: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: brand.navy },
