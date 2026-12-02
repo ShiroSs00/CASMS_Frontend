@@ -12,10 +12,22 @@ import { ApiError } from '@/lib/api';
 
 import { usePos } from './PosLayout';
 import { cardReader, cardReadMessage, readNfcHardwareStatus, type NfcHardwareStatus } from './nfc-reader';
+import {
+  clearPendingCardIssue,
+  savePendingCardIssue,
+  type PendingCardIssue,
+} from './pos-card-storage';
 import { posTheme, type PosStatusTone } from './pos-theme';
 import { Notice, PosStatusBadge, posError } from './pos-ui';
 
 type Preview = { code: string; bookingPassengerId: string; passengerName: string };
+
+let nextReaderOwnerId = 0;
+
+function createReaderOwnerToken(): string {
+  nextReaderOwnerId += 1;
+  return `pos-card-${nextReaderOwnerId}`;
+}
 
 const nfcHardwareMeta: Record<NfcHardwareStatus, { label: string; tone: PosStatusTone }> = {
   ready: { label: 'NFC sẵn sàng', tone: 'completed' },
@@ -26,26 +38,60 @@ const nfcHardwareMeta: Record<NfcHardwareStatus, { label: string; tone: PosStatu
 
 export function PosCardAction({
   preview,
+  recovered,
   onIdentified,
   onCompleted,
+  onLockChange,
 }: {
   preview?: Preview;
+  recovered?: PendingCardIssue;
   onIdentified?: (result: { bookingPassengerId: string; passengerName: string }) => void;
   onCompleted?: () => void;
+  onLockChange?: (locked: boolean) => void;
 }) {
   const pos = usePos();
   const deviceTz = useDeviceTimeZone();
+  const activePreview: Preview | undefined = preview ?? (recovered
+    ? {
+        code: recovered.code,
+        bookingPassengerId: recovered.bookingPassengerId,
+        passengerName: recovered.passengerName,
+      }
+    : undefined);
+
   const [nfcStatus, setNfcStatus] = useState<NfcHardwareStatus | null>(null);
-  const [identifier, setIdentifier] = useState<string>();
-  const [phase, setPhase] = useState<'idle' | 'reading' | 'confirming' | 'uncertain' | 'looking' | 'done'>('idle');
-  const [message, setMessage] = useState<string>();
+  const [identifier, setIdentifier] = useState<string | undefined>(() => recovered?.cardIdentifier);
+  const [phase, setPhase] = useState<'idle' | 'reading' | 'confirming' | 'uncertain' | 'looking' | 'done'>(() =>
+    recovered ? 'uncertain' : 'idle',
+  );
+  const [message, setMessage] = useState<string | undefined>(() =>
+    recovered
+      ? 'Có lệnh cấp thẻ chưa xác nhận kết quả trước đó. Vui lòng đối soát bằng tra cứu thẻ trước khi cấp thẻ mới.'
+      : undefined,
+  );
   const [resultInfo, setResultInfo] = useState<{ passengerName: string; confirmedAt?: string | null }>();
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const readerOwnerRef = useRef<string | null>(null);
+  if (readerOwnerRef.current === null) {
+    readerOwnerRef.current = createReaderOwnerToken();
+  }
 
   const generation = useRef(0);
   const lock = useRef(false);
   const mutating = useRef(false);
-  const uncertain = useRef(false);
+  const uncertain = useRef(Boolean(recovered));
+
+  useEffect(() => {
+    const isLocked = phase === 'confirming' || phase === 'uncertain';
+    onLockChange?.(isLocked);
+  }, [onLockChange, phase]);
+
+  useEffect(() => {
+    return () => {
+      onLockChange?.(false);
+    };
+  }, [onLockChange]);
 
   const refreshNfcStatus = useCallback(async () => {
     const next = await readNfcHardwareStatus();
@@ -53,7 +99,8 @@ export function PosCardAction({
   }, []);
 
   const clearNative = useCallback(() => {
-    void cardReader.cancel().catch(() => {});
+    const owner = readerOwnerRef.current ?? undefined;
+    void cardReader.cancel(owner).catch(() => {});
     // Never release an active confirmation mutation lock or wipe uncertain reconciliation state on blur.
     if (mutating.current) return;
     generation.current += 1;
@@ -82,8 +129,9 @@ export function PosCardAction({
   }, [clearNative, refreshNfcStatus]);
 
   useEffect(() => {
+    const owner = readerOwnerRef.current ?? undefined;
     return () => {
-      void cardReader.cancel().catch(() => {});
+      void cardReader.cancel(owner).catch(() => {});
     };
   }, []);
 
@@ -91,17 +139,18 @@ export function PosCardAction({
     if (lock.current || uncertain.current) return;
     lock.current = true;
     const version = ++generation.current;
+    const owner = readerOwnerRef.current ?? undefined;
     setPhase('reading');
     setMessage(undefined);
     setIdentifier(undefined);
     setResultInfo(undefined);
     try {
       pos.assertReady();
-      const uid = await cardReader.read();
+      const uid = await cardReader.read(owner);
       if (version !== generation.current) return;
       pos.assertReady();
       setNfcStatus('ready');
-      if (preview) {
+      if (activePreview) {
         setIdentifier(uid);
         setPhase('idle');
       } else {
@@ -125,7 +174,7 @@ export function PosCardAction({
   }
 
   async function issue() {
-    if (!preview || !identifier || lock.current || uncertain.current) return;
+    if (!activePreview || !identifier || lock.current || uncertain.current) return;
     lock.current = true;
     mutating.current = true;
     const version = ++generation.current;
@@ -134,29 +183,38 @@ export function PosCardAction({
     let sent = false;
     try {
       pos.assertReady();
-      const latest = await pos.client.previewCard(preview.code);
+      const latest = await pos.client.previewCard(activePreview.code);
       if (version !== generation.current) return;
       pos.assertReady();
-      if (latest.bookingPassengerId !== preview.bookingPassengerId) {
+      if (latest.bookingPassengerId !== activePreview.bookingPassengerId) {
         throw new ApiError(
           'Thông tin hành khách trên mã nhận thẻ đã thay đổi.',
           409,
           'POS_CARD_IDENTITY_CHANGED',
         );
       }
-      // From this point the server may commit even if the connection is lost.
+      // Persist recovery intent BEFORE sending confirmCard so unmount/background cannot lose reconciliation state.
+      await savePendingCardIssue({
+        scopeKey: pos.scopeKey,
+        code: activePreview.code,
+        bookingPassengerId: activePreview.bookingPassengerId,
+        passengerName: activePreview.passengerName,
+        cardIdentifier: identifier,
+        createdAt: Date.now(),
+      });
       sent = true;
       uncertain.current = true;
-      const result = await pos.client.confirmCard(preview.code, identifier);
+      const result = await pos.client.confirmCard(activePreview.code, identifier);
       if (version !== generation.current) return;
       pos.assertReady();
-      if (result.bookingPassengerId !== preview.bookingPassengerId) {
+      if (result.bookingPassengerId !== activePreview.bookingPassengerId) {
         throw new ApiError(
           'Thẻ không khớp với hồ sơ hành khách đã xem trước.',
           409,
           'POS_CARD_IDENTITY_MISMATCH',
         );
       }
+      await clearPendingCardIssue(pos.scopeKey);
       uncertain.current = false;
       setIdentifier(undefined);
       setResultInfo({ passengerName: result.passengerName, confirmedAt: result.confirmedAt });
@@ -179,7 +237,7 @@ export function PosCardAction({
   }
 
   async function reconcile() {
-    if (!identifier || !preview || lock.current) return;
+    if (!identifier || !activePreview || lock.current) return;
     lock.current = true;
     const version = ++generation.current;
     setPhase('looking');
@@ -188,13 +246,14 @@ export function PosCardAction({
       const result = await pos.client.lookupCard(identifier);
       if (version !== generation.current) return;
       pos.assertReady();
-      if (result.bookingPassengerId !== preview.bookingPassengerId) {
+      if (result.bookingPassengerId !== activePreview.bookingPassengerId) {
         throw new ApiError(
           'Thẻ không khớp với hồ sơ hành khách đã xem trước.',
           409,
           'POS_CARD_IDENTITY_MISMATCH',
         );
       }
+      await clearPendingCardIssue(pos.scopeKey);
       uncertain.current = false;
       setResultInfo({ passengerName: result.passengerName, confirmedAt: result.confirmedAt });
       setPhase('done');
@@ -212,7 +271,7 @@ export function PosCardAction({
   }
 
   const hwBadge = nfcStatus ? nfcHardwareMeta[nfcStatus] : null;
-  const isIssueMode = !!preview;
+  const isIssueMode = !!activePreview;
 
   return (
     <View style={styles.card}>
@@ -238,7 +297,7 @@ export function PosCardAction({
       {isIssueMode && (
         <View style={styles.passengerBox}>
           <Text style={styles.passengerLabel}>Hành khách đã xác minh qua mã QR</Text>
-          <Text style={styles.passengerName}>{preview.passengerName}</Text>
+          <Text style={styles.passengerName}>{activePreview.passengerName}</Text>
         </View>
       )}
 
@@ -331,7 +390,7 @@ export function PosCardAction({
       <ConfirmAction
         visible={confirmOpen}
         title="Xác nhận cấp thẻ hành khách"
-        description={`Gắn thẻ NFC vừa đọc cho hành khách ${preview?.passengerName ?? ''}. Chỉ tiếp tục sau khi đã đối chiếu đúng người nhận tại quầy.`}
+        description={`Gắn thẻ NFC vừa đọc cho hành khách ${activePreview?.passengerName ?? ''}. Chỉ tiếp tục sau khi đã đối chiếu đúng người nhận tại quầy.`}
         pending={phase === 'confirming'}
         error={null}
         disabled={!pos.verified || !identifier || phase === 'uncertain'}

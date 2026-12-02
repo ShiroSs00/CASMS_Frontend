@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
+import { router, type Href } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { spacing } from '@/constants/ocevie';
+import { isCrewRole } from '@/features/crew/crew-access';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
@@ -141,6 +143,24 @@ export function PosSessionScreen() {
               loading={refreshing}
               onPress={onRefresh}
             />
+            {isCrewRole(pos.employeeRoles) && (
+              <PassengerButton
+                label="Kết thúc POS & về không gian Crew"
+                variant="secondary"
+                disabled={confirm.pending}
+                onPress={() => {
+                  confirm.open({
+                    title: 'Quay về không gian Crew',
+                    description:
+                      'Phiên làm việc trên điểm POS này sẽ kết thúc an toàn và đưa bạn về không gian công việc Crew. Giao dịch chờ đối soát (nếu có) vẫn được giữ nguyên trên thiết bị.',
+                    run: async () => {
+                      await pos.end(false);
+                      router.replace('/crew' as Href);
+                    },
+                  });
+                }}
+              />
+            )}
             <PassengerButton
               label="Kết thúc phiên POS"
               variant="secondary"
