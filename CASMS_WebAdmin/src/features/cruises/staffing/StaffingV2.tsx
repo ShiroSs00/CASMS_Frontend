@@ -72,7 +72,7 @@ const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; tit
     actor: 'Quản lý tàu',
     next: 'Quản lý lịch trình',
     title: 'Kiểm tra phương án nhân sự sau phân công',
-    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu khai thác; xác nhận hoặc trả Quản lý nhân sự bổ sung trước khi Quản lý lịch trình rà soát.',
+    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu hoạt động; xác nhận hoặc trả Quản lý nhân sự bổ sung trước khi Quản lý lịch trình rà soát.',
   },
   SHIP_CONFIRMED: {
     actor: 'Quản lý lịch trình',

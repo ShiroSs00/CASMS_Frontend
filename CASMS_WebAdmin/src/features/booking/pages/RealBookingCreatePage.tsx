@@ -15,6 +15,7 @@ import { createQuotedBooking, quoteSelection, recoverQuotedBooking, requestBooki
 import { CabinPassengerFields, PassengerDetailsFields } from '../components/LiveBookingFields';
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI';
 import { bookingMutationFailure, bookingTransactionFailure } from '../model/booking-mutation';
+import { eligibleCabins } from '../model/booking-cabin-selection';
 import { blankBookingPerson, initialLiveBooking, useLiveBooking } from '../model/live-booking-context';
 import { availableBookingStep } from '../model/booking-progress';
 import { catalogReturn } from '../model/live-booking-navigation';
@@ -107,10 +108,18 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
         const invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, nextStep);
         if (nextStep !== 1 && !access.userId && !draft.passengers[0]?.email.trim())
             invalid['person-0-email'] = 'Khách chưa đăng nhập cần email người đại diện để nhận hướng dẫn hợp đồng.';
-        if (nextStep !== 2)
+        if (nextStep !== 2) {
             Object.assign(invalid, bookingPackageErrors(draft, packages.data));
-        if (nextStep !== 2)
             Object.assign(invalid, bookingCruisePackageSelectionErrors(draft, fares.data));
+            if (fares.data?.fareManaged) {
+                draft.passengers.forEach((p, i) => {
+                    if (p.cabinSelectionMode !== 'CATEGORY_HOLD' && !invalid[`person-${i}-cabinId`]
+                        && !eligibleCabins(cabins.data ?? [], draft.passengers, i, fares.data).some(c => c.cabinId === p.cabinId)) {
+                        invalid[`person-${i}-cabinId`] = 'Cabin không còn phù hợp với lựa chọn của cả nhóm. Vui lòng chọn lại.';
+                    }
+                });
+            }
+        }
         setErrors(invalid);
         if (Object.keys(invalid).length)
             setValidationAttempt(value => value + 1);
@@ -150,6 +159,10 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
             }
             catch (value) {
                 setError(bookingTransactionFailure(value));
+                if (value instanceof ApiError && [400, 409, 422].includes(value.status)) {
+                    cabins.retry();
+                    fares.retry();
+                }
                 if (value instanceof ApiError && value.code === 'PAYMENT_SCHEDULE_UNAVAILABLE') {
                     const options = (value.details as { eligiblePaymentPlans?: unknown } | undefined)?.eligiblePaymentPlans;
                     if (Array.isArray(options) && options.every(option => ['FULL', 'DEPOSIT', 'STAGES'].includes(option)))

@@ -565,7 +565,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
     {access.canDo('TOUR_PACKAGE_ASSIGN')&&renderAssignment?.(()=>{refresh();onChanged()})}
     {!creatingOffer&&data?.offers.length===0&&!access.canDo('TOUR_PACKAGE_ASSIGN')&&<Empty title="Chưa có gói du thuyền được gán"><p>{canManageTemplates ? 'Chọn phiên bản mẫu đã phát hành để thêm gói cho chuyến này.' : 'Đang chờ Quản lý hoạt động và dịch vụ cấu hình gói và gửi phiên bản giá.'}</p></Empty>}
     {data&&data.offers.length>0&&<div className={styles.packagesTableWrap}>
-      <DataTable label="Tổng hợp gói du thuyền của chuyến" headers={['Gói du thuyền','Phiên bản mẫu','Quyền lợi','Giá hiện tại','Điều kiện hồ sơ']}>
+      <DataTable label="Tổng hợp gói du thuyền của chuyến" headers={['Gói du thuyền','Phiên bản mẫu','Quyền lợi','Giá hiện tại','Trạng thái mở bán']}>
         {data.offers.map(item=>{
           const latestPrice=item.prices.filter(entry=>entry.templateVersionId===item.offer.templateVersionId
             &&entry.offerCommercialRevision===item.offer.commercialRevision)
@@ -573,10 +573,14 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
           const totalBenefits=item.template.benefits.length
           const linkedCount=item.template.benefits.filter(benefit=>item.bindings.some(binding=>binding.benefitId===benefit.id)).length
           const blockerCount=[...new Set(item.eligibility.blockers.map(blocker=>blocker.code))].length
+          const cabinLabel=cabinTypeLabel(item.offer.proposedCabinType)
+          const offerSubtitle=item.offer.logicalCategory&&item.offer.logicalCategory.trim().toLowerCase()!==cabinLabel.trim().toLowerCase()
+            ? `${item.offer.logicalCategory} · ${cabinLabel}`
+            : cabinLabel
           return <tr key={item.offer.id}>
             <th scope="row">
               <div>{item.template.version.name}</div>
-              <span className={styles.offerMeta}>{item.offer.logicalCategory} · {cabinTypeLabel(item.offer.proposedCabinType)}</span>
+              <span className={styles.offerMeta}>{offerSubtitle}</span>
             </th>
             <td>Phiên bản {item.template.version.versionNumber}</td>
             <td>{totalBenefits===0?'Không có quyền lợi':`${linkedCount}/${totalBenefits} đã liên kết`}</td>
@@ -585,7 +589,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
                 ? <>{`${new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(latestPrice.amount))} ${latestPrice.currencyCode}/người`} · <Badge label={lifecycle[latestPrice.status]} tone={latestPrice.status==='APPROVED'?'success':latestPrice.status==='RETURNED'?'error':'warning'}/></>
                 : 'Chưa có giá'}
             </td>
-            <td><Badge label={blockerCount===0?'Đủ điều kiện':`Còn ${blockerCount} điều kiện`} tone={blockerCount===0?'success':'warning'}/></td>
+            <td><Badge label={blockerCount===0?'Sẵn sàng mở bán':`Thiếu ${blockerCount} điều kiện`} tone={blockerCount===0?'success':'warning'}/></td>
           </tr>
         })}
       </DataTable>

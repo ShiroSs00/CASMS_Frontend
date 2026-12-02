@@ -2,11 +2,54 @@ import { ApiError, apiRequest } from '@/shared/api';
 import { decodeBookingContext, decodeBookingSummary, type BookingContext, type BookingSummary } from '@/domain/booking-context';
 import { decodeCruisePackageBookingFields, type CabinSelectionMode, type CruisePackageCatalog, type CruisePackageBookingFields } from '@/domain/cruise-package';
 export type AvailableCabin = { cabinId: string; cabinNumber: string; deckId: string | null; deckNumber: number | null; deckName: string | null; cabinType: string; capacity: number; remainingCapacity: number; isAccessible: boolean | null; priceMultiplier?: number | null; estimatedPrice?: number | null }
-export type CabinAllocationGroupOption = { cabinGroupKey: string; cabinType: string | null; logicalCategory: string | null; allocated: boolean; assignedCabinId: string | null; assignedCabinNumber: string | null; assignedDeckNumber: number | null; members: { bookingPassengerId: string; fullName: string; participationStatus: string }[]; eligibleCabins: AvailableCabin[] }
-export type CabinAllocationOptions = { bookingId: string; bookingReference: string; bookingStatus: string; cruiseId: string; shipId: string | null; shipName: string | null; canAllocate: boolean; groups: CabinAllocationGroupOption[] }
+export type CabinAllocationGroupOption = {
+  cabinGroupKey: string
+  cabinType: string | null
+  logicalCategory: string | null
+  allocated: boolean
+  assignedCabinId: string | null
+  assignedCabinNumber: string | null
+  assignedDeckNumber: number | null
+  blockerCode?: string | null
+  blockerMessage?: string | null
+  members: {
+    bookingPassengerId: string
+    fullName: string
+    participationStatus: string
+    assignedCabinId?: string | null
+    assignedCabinNumber?: string | null
+  }[]
+  eligibleCabins: AvailableCabin[]
+}
+export type CabinAllocationOptions = {
+  bookingId: string
+  bookingReference: string
+  bookingStatus: string
+  cruiseId: string
+  cruiseStatus?: string | null
+  shipId: string | null
+  shipName: string | null
+  canAllocate: boolean
+  blockerCode?: string | null
+  blockerMessage?: string | null
+  groups: CabinAllocationGroupOption[]
+}
 export type BookingListItem = BookingSummary & { createdAt: string | null; agreedFareAmount: number | null; currency: string | null; departureDatetime: string | null; passengerCount: number | null }
 type BookingProfile = BookingContext['passengers'][number] & CruisePackageBookingFields & { dateOfBirth: string | null; nationality: string | null; email: string | null; phoneNumber: string | null; deckNumber: number | null }
-export type BookingDetail = { holdExpiresAt?: string | null; representativeBookingPassengerId?: string | null } & Omit<BookingContext, 'passengers'> & { passengers: BookingProfile[]; shipName?: string | null; cruiseCode?: string | null; contractDocumentReference?: string | null; contractAcceptedAt?: string | null; totalPaidAmount?: number | null; outstandingBalance?: number | null; agreedFareAmount: number; currency: string; requiredDepositAmount: number; finalPaymentDueAt: string | null; contractReference: string | null; contractStatus: string | null; paymentPlan: string | null; contractSigningInstructions: string | null; departureDatetime: string | null; returnDatetime: string | null; cancellationReason: string | null; installments: { sequenceNo: number; requiredAmount: number; currency: string; dueAt: string | null; status: string; installmentType: string; description: string | null }[] }
+export type BookingInstallment = {
+  installmentId: string | null
+  sequenceNo: number
+  requiredAmount: number
+  currency: string
+  dueAt: string | null
+  status: string
+  installmentType: string
+  description: string | null
+  paidAmount: number | null
+  outstandingAmount: number | null
+  paid: boolean | null
+}
+export type BookingDetail = { holdExpiresAt?: string | null; representativeBookingPassengerId?: string | null } & Omit<BookingContext, 'passengers'> & { passengers: BookingProfile[]; shipName?: string | null; cruiseCode?: string | null; contractDocumentReference?: string | null; contractAcceptedAt?: string | null; grossCollectedAmount?: number | null; completedRefundAmount?: number | null; totalPaidAmount?: number | null; outstandingBalance?: number | null; collectibleOutstanding?: number | null; agreedFareAmount: number; currency: string; requiredDepositAmount: number; finalPaymentDueAt: string | null; contractReference: string | null; contractStatus: string | null; paymentPlan: string | null; contractSigningInstructions: string | null; departureDatetime: string | null; returnDatetime: string | null; cancellationReason: string | null; installments: BookingInstallment[] }
 export type BookingPersonDraft = { fullName: string; dateOfBirth: string; nationality: string; documentType: '' | 'NationalID' | 'Passport'; documentNumber: string; email: string; phoneNumber: string; cabinId: string; tourPackageId: string; cabinSelectionMode?:CabinSelectionMode; cabinGroupKey?:string; farePackageOfferId?:string; farePackagePriceRevisionId?:string }
 export type BookingDraft = { cruiseId: string; currency: string; paymentPlan: 'FULL' | 'DEPOSIT' | 'STAGES'; notes: string; passengers: BookingPersonDraft[] }
 export type BookingCruiseOption = { saleCurrency?: 'VND' | 'USD'; sellable?: boolean; saleState?: string; stopReason?: string | null; remainingCapacity?: number; evaluatedAt?: string; cruiseId: string; cruiseCode: string; cruiseName: string; status: string; shipId: string | null; shipName?: string | null; departureDatetime: string; returnDatetime?: string }
@@ -19,7 +62,36 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
     || ['contractReference', 'contractStatus', 'contractSigningInstructions', 'cancellationReason', 'shipName', 'cruiseCode', 'contractDocumentReference', 'representativeBookingPassengerId'].some(key => row[key] != null && typeof row[key] !== 'string')
     || ['totalPaidAmount', 'outstandingBalance'].some(key => row[key] != null && (typeof row[key] !== 'number' || !Number.isFinite(row[key]) || (row[key] as number) < 0))
     || ['departureDatetime', 'returnDatetime', 'finalPaymentDueAt', 'contractAcceptedAt', 'holdExpiresAt'].some(key => row[key] != null && (typeof row[key] !== 'string' || !Number.isFinite(Date.parse(row[key] as string))))
-    || row.installments.some(item => !item || !Number.isSafeInteger(item.sequenceNo) || item.sequenceNo < 1 || typeof item.requiredAmount !== 'number' || !Number.isFinite(item.requiredAmount) || item.requiredAmount < 0 || typeof item.currency !== 'string' || !/^[A-Z]{3}$/.test(item.currency) || !['Scheduled', 'Cancelled'].includes(item.status) || !['Deposit', 'FinalFare'].includes(item.installmentType) || (item.description != null && typeof item.description !== 'string') || (item.dueAt != null && (typeof item.dueAt !== 'string' || !Number.isFinite(Date.parse(item.dueAt)))))) throw new Error('Thông tin giá và hợp đồng đặt chỗ không hợp lệ.')
+    || row.installments.some(item =>
+      !item
+      || !Number.isSafeInteger(item.sequenceNo)
+      || item.sequenceNo < 1
+      || typeof item.requiredAmount !== 'number'
+      || !Number.isFinite(item.requiredAmount)
+      || item.requiredAmount < 0
+      || typeof item.currency !== 'string'
+      || !/^[A-Z]{3}$/.test(item.currency)
+      || !['Scheduled', 'Cancelled'].includes(item.status)
+      || !['Deposit', 'FinalFare'].includes(item.installmentType)
+      || (item.installmentId != null && typeof item.installmentId !== 'string')
+      || (item.description != null && typeof item.description !== 'string')
+      || (item.paidAmount != null && (typeof item.paidAmount !== 'number' || !Number.isFinite(item.paidAmount) || item.paidAmount < 0 || item.paidAmount >= 2 ** 39))
+      || (item.outstandingAmount != null && (typeof item.outstandingAmount !== 'number' || !Number.isFinite(item.outstandingAmount) || item.outstandingAmount < 0 || item.outstandingAmount >= 2 ** 39))
+      || (item.paid != null && typeof item.paid !== 'boolean')
+      || (item.dueAt != null && (typeof item.dueAt !== 'string' || !Number.isFinite(Date.parse(item.dueAt)))))) throw new Error('Thông tin giá và hợp đồng đặt chỗ không hợp lệ.')
+  const installments: BookingInstallment[] = (row.installments as Record<string, unknown>[]).map(item => ({
+    installmentId: typeof item.installmentId === 'string' ? item.installmentId : null,
+    sequenceNo: item.sequenceNo as number,
+    requiredAmount: item.requiredAmount as number,
+    currency: item.currency as string,
+    dueAt: typeof item.dueAt === 'string' ? item.dueAt : null,
+    status: item.status as string,
+    installmentType: item.installmentType as string,
+    description: typeof item.description === 'string' ? item.description : null,
+    paidAmount: typeof item.paidAmount === 'number' ? item.paidAmount : null,
+    outstandingAmount: typeof item.outstandingAmount === 'number' ? item.outstandingAmount : null,
+    paid: typeof item.paid === 'boolean' ? item.paid : null,
+  }))
   const passengers = context.passengers.map((person, index) => {
     const source = (row.passengers as Record<string, unknown>[])[index]
     if (['dateOfBirth', 'nationality', 'email', 'phoneNumber'].some(key => source[key] != null && typeof source[key] !== 'string')
@@ -27,7 +99,16 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
     // Do not render or carry the Backend's protected document-number field.
     return { ...person,...decodeCruisePackageBookingFields(source,person.bookingPassengerId,context.bookingId,context.bookingStatus), dateOfBirth: source.dateOfBirth ?? null, nationality: source.nationality ?? null, email: source.email ?? null, phoneNumber: source.phoneNumber ?? null, deckNumber: typeof source.deckNumber === 'number' && Number.isSafeInteger(source.deckNumber) ? source.deckNumber : null }
   })
-  return { ...row, ...context, passengers, paymentPlan: row.paymentPlan ?? null } as BookingDetail
+  return {
+    ...row,
+    ...context,
+    grossCollectedAmount: typeof row.grossCollectedAmount === 'number' && Number.isFinite(row.grossCollectedAmount) ? row.grossCollectedAmount : null,
+    completedRefundAmount: typeof row.completedRefundAmount === 'number' && Number.isFinite(row.completedRefundAmount) ? row.completedRefundAmount : null,
+    collectibleOutstanding: typeof row.collectibleOutstanding === 'number' && Number.isFinite(row.collectibleOutstanding) ? row.collectibleOutstanding : null,
+    passengers,
+    installments,
+    paymentPlan: row.paymentPlan ?? null,
+  } as BookingDetail
 }
 function decodeListItem(value: unknown): BookingListItem {
   const summary = decodeBookingSummary(value), row = value as Record<string, unknown>
@@ -52,11 +133,27 @@ export function bookingCruisePackageSelectionErrors(draft:BookingDraft,catalog:C
   const errors:Record<string,string>={}
   if(!catalog||catalog.cruiseId!==draft.cruiseId){if(draft.cruiseId)errors['real-booking-cruise']='Cần đối chiếu danh mục gói vé của đúng chuyến khởi hành.';return errors}
   const groups=new Map<string,string>()
+  const physicalCabinOwners=new Map<string,string>()
   draft.passengers.forEach((person,index)=>{
     const fare=catalog.offers.find(o=>o.selection.offerId===person.farePackageOfferId)?.selection
     if(catalog.fareManaged&&(!fare||fare.priceRevisionId!==person.farePackagePriceRevisionId))errors[`person-${index}-farePackageOfferId`]='Chọn gói vé và giá hiện hành của chuyến; không tự dùng giá mới khi lựa chọn cũ đã thay đổi.'
     if(!catalog.fareManaged&&(person.farePackageOfferId||person.cabinSelectionMode==='CATEGORY_HOLD'))errors[`person-${index}-farePackageOfferId`]='Lựa chọn gói vé không khớp phạm vi bán của chuyến khởi hành.'
-    if(person.farePackageOfferId&&fare){const key=person.cabinGroupKey?.trim()||(person.cabinSelectionMode==='CATEGORY_HOLD'?'BOOKING_GROUP':'CABIN:'+person.cabinId),resource=person.cabinSelectionMode+':'+(person.cabinSelectionMode==='CATEGORY_HOLD'?fare.cabinType:person.cabinId);const previous=groups.get(key);if(previous&&previous!==resource)errors[`person-${index}-cabinGroupKey`]='Một nhóm phải giữ nguyên trong một hạng/cabin; không tự chia nhóm.';groups.set(key,resource)}
+    if(person.farePackageOfferId&&fare){
+      const key=person.cabinGroupKey?.trim()||(person.cabinSelectionMode==='CATEGORY_HOLD'?'BOOKING_GROUP':'CABIN:'+person.cabinId)
+      const resource=person.cabinSelectionMode+':'+(person.cabinSelectionMode==='CATEGORY_HOLD'?fare.cabinType:person.cabinId)
+      const previous=groups.get(key)
+      if(previous&&previous!==resource)errors[`person-${index}-cabinGroupKey`]='Một nhóm phải giữ nguyên trong một hạng/cabin; không tự chia nhóm.'
+      groups.set(key,resource)
+      if(person.cabinSelectionMode==='PHYSICAL_CABIN'&&person.cabinId){
+        if(Array.isArray(fare.physicalCabinIds)&&!fare.physicalCabinIds.includes(person.cabinId)){
+          errors[`person-${index}-cabinId`]='Phòng đã chọn không thuộc hạng cabin của gói du thuyền này.'
+        } else {
+          const owner=physicalCabinOwners.get(person.cabinId)
+          if(owner&&owner!==key)errors[`person-${index}-cabinId`]='Mỗi nhóm cần một phòng riêng; phòng này đã được chọn cho nhóm khác.'
+          else physicalCabinOwners.set(person.cabinId,key)
+        }
+      }
+    }
   })
   return errors
 }
@@ -72,7 +169,7 @@ export function bookingPackageErrors(draft: BookingDraft, packages: { id: string
 }
 export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOption | undefined, cabins: AvailableCabin[] | null, now = Date.now(), step = 3): Record<string, string> {
   const errors: Record<string, string> = {}
-  const used = new Map<string, number>(), documents = new Set<string>()
+  const used = new Map<string, number>(), cabinOwners = new Map<string, string>(), documents = new Set<string>()
   if (step !== 2) {
     if (!draft.cruiseId) {
       errors['real-booking-cruise'] = 'Vui lòng chọn chuyến khởi hành đang mở bán trước khi tiếp tục.'
@@ -90,9 +187,13 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
         if(fare&&person.tourPackageId)errors[`person-${index}-tourPackageId`]='Cần bỏ lựa chọn gói dịch vụ cũ trước khi dùng gói vé.'
         if(person.cabinSelectionMode==='CATEGORY_HOLD'){if(person.cabinId)errors[`person-${index}-cabinId`]='Không đồng thời chọn cabin vật lý và giữ chỗ theo hạng.';return}
         const cabin = cabins?.find(item => item.cabinId === person.cabinId)
+        const groupKey = person.cabinGroupKey?.trim() || (person.cabinId ? 'CABIN:' + person.cabinId : `UNASSIGNED_PHYSICAL:${index}`)
+        const existingOwner = cabin ? cabinOwners.get(cabin.cabinId) : undefined
         if (!cabin) errors[`person-${index}-cabinId`] = 'Vui lòng chọn phòng còn trống.'
+        else if (existingOwner && existingOwner !== groupKey) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} đã được chọn cho nhóm khác; mỗi nhóm cần một phòng riêng.`
         else if ((used.get(cabin.cabinId) ?? 0) > cabin.remainingCapacity) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chỉ còn ${cabin.remainingCapacity} chỗ cho nhóm của bạn.`
         else if(fare&&cabin.remainingCapacity!==cabin.capacity)errors[`person-${index}-cabinId`]='Cabin đã có phân bổ khác; chọn cabin còn nguyên khả năng đáp ứng nhóm.'
+        if (cabin && !existingOwner) cabinOwners.set(cabin.cabinId, groupKey)
       })
     }
   }

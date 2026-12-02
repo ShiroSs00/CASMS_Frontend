@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import fs from 'node:fs'
 
 export async function configureShipService(page: Page, state: Record<string, string>) {
   const response = page.waitForResponse(r => new URL(r.url()).pathname === `/api/ships/${state.shipId}/areas` && r.request().method() === 'GET')
@@ -13,7 +14,12 @@ export async function configureShipService(page: Page, state: Record<string, str
   state.serviceAreaName = area!.name
   await page.locator('#service-area-deck').selectOption(state.serviceDeckId)
   await page.locator('#area-pos-select-area').selectOption(state.serviceAreaId)
-  await page.locator('#area-pos-select-service').selectOption({ label: 'Trà chiều Hải Vân' })
+  const configured = JSON.parse(fs.readFileSync('../docs/ux-redesign/evidence/deadline-recovery/legitimate-service.json', 'utf8')).service
+  expect(configured.requiresSchedule).toBe(true)
+  const service = page.locator('#area-pos-select-service').getByRole('option', { name: configured.name, exact: true })
+  state.serviceId = (await service.getAttribute('value'))!
+  state.serviceName = (await service.textContent())!
+  await page.locator('#area-pos-select-service').selectOption(state.serviceId)
   await page.getByRole('button', { name: 'Gắn dịch vụ vào khu vực', exact: true }).click()
   await expect(page.getByText('Đã gắn dịch vụ vào khu vực 3D và đồng bộ lên boong.', { exact: true })).toBeVisible()
   await page.locator('#pos-terminal-area').selectOption(state.serviceAreaId)

@@ -12,11 +12,12 @@ export default defineConfig({
   reporter: [['list'], ['json', { outputFile: `${output}/results.json` }]],
   use: {
     baseURL: 'http://127.0.0.1:5174',
+    // uses installed chromium
     locale: 'vi-VN',
     timezoneId: 'Asia/Ho_Chi_Minh',
     viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',
-    video: 'on',
+    video: 'off',
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
   },

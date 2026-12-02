@@ -663,7 +663,7 @@ function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => v
               placeholder={
                 task.group === 'ASM'
                   ? 'VD: Đã hoàn tất lịch hoạt động trên tàu, tour bờ và đề nghị bố trí dịch vụ.'
-                  : 'VD: Tàu, cabin và các boong dịch vụ đáp ứng điều kiện khai thác.'
+                  : 'VD: Tàu, cabin và các boong dịch vụ đáp ứng điều kiện hoạt động.'
               }
               value={response}
               disabled={action.busy}

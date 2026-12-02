@@ -24,7 +24,7 @@ import { normalizeBoundaryDays } from '../model/day-labels'
 import { withKnownDisembarkationDay } from '../model/disembarkation'
 import { versionContext } from '../model/version-context'
 import { durationRules, supportedDuration } from '../model/duration'
-import { callTypeTimingViolations, callsAfterTerminal, consecutiveSamePortViolations, departureTimingViolations, stopTimingViolations, portScopeViolations, linkedTourViolations, routeOrderViolations, portMatchesScope } from '../model/port-rules'
+import { callTypeTimingViolations, callsAfterTerminal, consecutiveSamePortViolations, departureTimingViolations, departureWindowTemplateViolations, stopTimingViolations, portScopeViolations, linkedTourViolations, routeOrderViolations, portMatchesScope } from '../model/port-rules'
 
 export function TripSchedulePage({id}:{id:string}) {
   const {gateway}=usePlanning()
@@ -72,7 +72,11 @@ function Schedule({initial}:{initial:Trip}) {
   const canCreateRevision=can('TRIP_PLAN_WRITE')&&!gateway.readOnly&&trip.status!=='ARCHIVED'
   function handleCreateRevision(){
     if(!canCreateRevision)return
-    const preferred=publishedVersions.find(v=>v.versionId===chosen)?.versionId??publishedVersions[0]?.versionId??''
+    const preferred=publishedVersions.find(v=>v.versionId===chosen)?.versionId
+      ??publishedVersions[0]?.versionId
+      ??trip.versions?.find(v=>v.versionId===chosen)?.versionId
+      ??trip.versions?.toSorted((a,b)=>b.versionNumber-a.versionNumber)[0]?.versionId
+      ??''
     void createVersion(preferred||undefined)
   }
   return <>
@@ -135,7 +139,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     else if(stop.allAboardDayNumber!=null&&stop.allAboardTime&&stop.plannedArrivalTime&&stop.plannedDepartureTime&&(timeNumber(stop.allAboardDayNumber,stop.allAboardTime)<=timeNumber(stop.arrivalDayNumber,stop.plannedArrivalTime)||timeNumber(stop.allAboardDayNumber,stop.allAboardTime)>timeNumber(stop.departureDayNumber,stop.plannedDepartureTime)))issues.push(add('allAboardTime','Hạn trở lại phải nằm trong khoảng ghé cảng.'))
     return issues
   })
-  const timingIssues=[...departureIssues,...departureTimingViolations(content,trip.info.earliestDeparture),...terminalIssues,...consecutiveSamePortViolations(content),...callsAfterTerminal(content.stops),...callTypeTimingViolations(content.stops),...stopTimingViolations(content),...routeOrderViolations(content,trip.info.earliestDeparture),...content.stops.flatMap(stop=>linkedTourViolations(stop,content)),...scopeIssues]
+  const timingIssues=[...departureIssues,...departureTimingViolations(content,trip.info.earliestDeparture),...departureWindowTemplateViolations(content,trip.info.earliestDeparture,trip.info.latestDeparture),...terminalIssues,...consecutiveSamePortViolations(content),...callsAfterTerminal(content.stops),...callTypeTimingViolations(content.stops),...stopTimingViolations(content),...routeOrderViolations(content,trip.info.earliestDeparture),...content.stops.flatMap(stop=>linkedTourViolations(stop,content)),...scopeIssues]
   const visibleTimingIssues=showMissingFields ? timingIssues : timingIssues.filter(issue => !['DEPARTURE_PORT_REQUIRED','DEPARTURE_TIME_REQUIRED'].includes(issue.code) && !(issue.code==='CLIENT_TERMINAL_FIELD'&&issue.message.startsWith('Nhập')))
   const violationRows=mergePlanningViolations(fault?.violations.length?fault.violations:report?.violations??[],visibleTimingIssues)
   const structureAllowed=editable&&!locked&&!trip.durationIssue&&Boolean(limits)

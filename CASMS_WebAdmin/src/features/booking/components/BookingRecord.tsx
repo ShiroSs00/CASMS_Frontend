@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { Badge, DataTable, Empty, Panel, RecordFacts } from '@/shared/ui'
+import { Badge, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
 import type { BookingDetail } from '../api/real-booking-api'
 import { bookingMoney } from '../model/booking-presentation'
+import { isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingBirthDate, bookingContractStatus, bookingNationalityName, bookingStatusName, bookingWhen } from '../model/real-booking-view'
 import { BookingInstallments } from './BookingInstallments'
 import styles from './BookingAgent.module.css'
@@ -12,19 +13,29 @@ export function BookingStatusBadge({ status }: { status: BookingDetail['bookingS
 
 export function BookingPaymentFacts({ booking }: { booking: BookingDetail }) {
   const money = (amount?: number | null) => amount == null ? 'Chưa cung cấp' : bookingMoney(amount, booking.currency)
-  const balanceClass = booking.outstandingBalance != null
-    ? (booking.outstandingBalance > 0 ? styles.balanceDue : styles.balanceSettled)
-    : undefined
+  const collectible = booking.collectibleOutstanding ?? booking.outstandingBalance
+  const balanceClass = booking.bookingStatus === 'Cancelled'
+    ? undefined
+    : collectible != null
+      ? (collectible > 0 ? styles.balanceDue : styles.balanceSettled)
+      : undefined
   return <dl className={styles.financialSummary} aria-label="Số tiền theo đặt chỗ">
-    <div><dt>Tổng giá trị</dt><dd>{money(booking.agreedFareAmount)}</dd></div>
-    <div><dt>Đã thanh toán</dt><dd>{money(booking.totalPaidAmount)}</dd></div>
-    <div><dt>Còn phải thu</dt><dd className={balanceClass}>{money(booking.outstandingBalance)}</dd></div>
-    <div><dt>Đặt cọc yêu cầu</dt><dd>{money(booking.requiredDepositAmount)}</dd></div>
+    <div><dt>Tổng giá trị đặt chỗ</dt><dd>{money(booking.agreedFareAmount)}</dd></div>
+    {booking.grossCollectedAmount != null && (
+      <div><dt>Tổng tiền đã thu</dt><dd>{money(booking.grossCollectedAmount)}</dd></div>
+    )}
+    {booking.completedRefundAmount != null && booking.completedRefundAmount > 0 && (
+      <div><dt>Đã hoàn tiền</dt><dd>{money(booking.completedRefundAmount)}</dd></div>
+    )}
+    <div><dt>{booking.completedRefundAmount != null && booking.completedRefundAmount > 0 ? 'Thực thu sau hoàn' : 'Đã thanh toán'}</dt><dd>{money(booking.totalPaidAmount)}</dd></div>
+    <div><dt>{booking.bookingStatus === 'Cancelled' ? 'Còn phải thu (đã hủy)' : 'Số tiền còn được phép thu'}</dt><dd className={balanceClass}>{booking.bookingStatus === 'Cancelled' ? money(0) : money(collectible)}</dd></div>
+    <div><dt>{booking.paymentPlan === 'FULL' ? 'Số tiền cần tất toán' : 'Đặt cọc yêu cầu'}</dt><dd>{money(booking.requiredDepositAmount)}</dd></div>
   </dl>
 }
 
 export function BookingRecord({ booking, contractAction, summaryInHeader = false }:
   { booking: BookingDetail; contractAction?: ReactNode; summaryInHeader?: boolean }) {
+  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
   return <div className={styles.sections}>
     <Panel title="Thông tin chuyến">
       <RecordFacts entries={[
@@ -37,9 +48,16 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
         ['Tàu', booking.shipName ?? 'Chưa cung cấp'],
         ['Khởi hành', bookingWhen(booking.departureDatetime)],
         ['Kết thúc', bookingWhen(booking.returnDatetime)],
-        ...(booking.bookingStatus === 'Draft' && booking.holdExpiresAt ? [['Hạn giữ chỗ', bookingWhen(String(booking.holdExpiresAt))]] as const : []),
+        ...(booking.bookingStatus === 'Draft' && booking.holdExpiresAt ? [['Hạn giữ chỗ', `${bookingWhen(String(booking.holdExpiresAt))}${holdExpired ? ' (Đã hết hạn)' : ''}`]] as const : []),
       ]} />
-      {booking.cancellationReason && <p>Lý do hủy: {booking.cancellationReason}</p>}
+      {booking.cancellationReason && (
+        <p>
+          Lý do hủy:{' '}
+          {booking.cancellationReason === 'HOLD_EXPIRED'
+            ? 'Hết thời hạn giữ chỗ trước khi hoàn tất điều kiện xác nhận (HOLD_EXPIRED)'
+            : booking.cancellationReason}
+        </p>
+      )}
     </Panel>
     <Panel title="Hành khách và cabin" className={styles.table}>
       {booking.passengers.length ? <DataTable label="Hành khách đặt chỗ" headers={['Hành khách', 'Ngày sinh / Quốc tịch', 'Liên hệ', 'Cabin', 'Gói đã chọn', 'Trạng thái']}>
@@ -65,7 +83,20 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
     </Panel>
     <Panel id={summaryInHeader ? 'booking-payment' : undefined} title="Thanh toán">
       <BookingPaymentFacts booking={booking} />
-      {booking.finalPaymentDueAt && <p>Hạn thanh toán phần còn lại: {bookingWhen(booking.finalPaymentDueAt)}</p>}
+      {holdExpired && (
+        (booking.totalPaidAmount ?? 0) > 0 ? (
+          <Notice title="Đặt chỗ nháp đã hết hạn giữ chỗ nhưng đã có khoản thanh toán" tone="warning">
+            Giữ chỗ đã quá hạn sau khi ghi nhận thanh toán nhưng chưa hoàn tất xác nhận. Cần bộ phận Tài chính đối soát; không xác nhận thủ công hoặc thu thêm trên đặt chỗ đã hết hạn.
+          </Notice>
+        ) : (
+          <Notice title="Đã hết hạn giữ chỗ" tone="error">
+            Đặt chỗ nháp đã quá hạn giữ chỗ và không thể thu tiền hoặc xác nhận mới.
+          </Notice>
+        )
+      )}
+      {!holdExpired && booking.finalPaymentDueAt && booking.bookingStatus !== 'Cancelled' && (booking.outstandingBalance == null || booking.outstandingBalance > 0) && (
+        <p>Hạn thanh toán phần còn lại: {bookingWhen(booking.finalPaymentDueAt)}</p>
+      )}
       <BookingInstallments booking={booking} showContract={false} />
     </Panel>
   </div>

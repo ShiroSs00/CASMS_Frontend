@@ -190,6 +190,8 @@ function FinanceWorkspace() {
                 key={selected.id}
                 bookingId={selected.id}
                 currency={activeCurrency}
+                bookingStatus={detail.data?.bookingStatus ?? activeStatus}
+                holdExpiresAt={detail.data?.holdExpiresAt}
                 bookingTotalPaid={detail.data?.totalPaidAmount}
                 bookingOutstanding={detail.data?.outstandingBalance}
                 onChanged={() => { detail.retry(); list.retry() }}

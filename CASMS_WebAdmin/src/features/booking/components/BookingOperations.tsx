@@ -112,7 +112,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
     }
   }
 
-  if (!action && !canConfirm && !canCancel && !canChangeCabin && !hasFare) return null
+  if (!action && !canConfirm && !canCancel && !canChangeCabin) return null
   return <Panel title="Thao tác đặt chỗ">
     {hasFare && <p className={styles.helper}>Cabin thuộc gói vé được giữ theo nhóm đã đặt. Hệ thống chưa hỗ trợ đổi cabin cho hành khách thuộc gói vé.</p>}
     {canConfirm && contractMissing && <p className={styles.helper}>Cần ghi nhận hợp đồng đã ký trước khi xác nhận đặt chỗ.</p>}

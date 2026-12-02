@@ -6,6 +6,7 @@ import {
   type SepayPaymentStatus,
 } from '../api/sepay-payment-api'
 import { bookingMoney } from '../model/booking-presentation'
+import { isBookingHoldExpired, isQrOrderExpired } from '../model/booking-hold-expiry'
 import { bookingStatusName, bookingWhen } from '../model/real-booking-view'
 import styles from './LiveBooking.module.css'
 
@@ -27,6 +28,18 @@ export function VietQrCheckoutModal({
   onClose: () => void
   onPaid: () => void
 }) {
+  return <VietQrCheckoutModalContent key={order.paymentId} order={order} onClose={onClose} onPaid={onPaid} />
+}
+
+function VietQrCheckoutModalContent({
+  order,
+  onClose,
+  onPaid,
+}: {
+  order: SepayCheckoutOrder
+  onClose: () => void
+  onPaid: () => void
+}) {
   const [liveStatus, setLiveStatus] = useState<SepayPaymentStatus | null>(null)
   const [checking, setChecking] = useState(false)
   const [checkFeedback, setCheckFeedback] = useState('')
@@ -35,10 +48,16 @@ export function VietQrCheckoutModal({
   const [qrImageFailed, setQrImageFailed] = useState(false)
   const [copyFeedback, setCopyFeedback] = useState('')
   const [longWait, setLongWait] = useState(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
 
   const checkInFlight = useRef(false)
-  const notifiedPaid = useRef(false)
+  const notifiedPaidFor = useRef<string | null>(null)
   const mounted = useRef(true)
+  const onPaidRef = useRef(onPaid)
+  const activePaymentIdRef = useRef(order.paymentId)
+  useEffect(() => {
+    onPaidRef.current = onPaid
+  }, [onPaid])
 
   const effectiveStatus = liveStatus?.status ?? order.status
   const isTerminal =
@@ -46,6 +65,7 @@ export function VietQrCheckoutModal({
     || effectiveStatus === 'Failed'
     || effectiveStatus === 'Cancelled'
     || effectiveStatus === 'Refunded'
+    || effectiveStatus === 'PartiallyRefunded'
 
   const checkStatus = useCallback(
     async (explicit: boolean, signal?: AbortSignal) => {
@@ -55,32 +75,34 @@ export function VietQrCheckoutModal({
         setNetworkError('Thiết bị đang ngoại tuyến. Kiểm tra kết nối mạng rồi bấm Kiểm tra lại trạng thái.')
         return
       }
+      const targetPaymentId = order.paymentId
       checkInFlight.current = true
       if (explicit) {
         setChecking(true)
         setCheckFeedback('')
       }
       try {
-        const result = await sepayPaymentApi.getStatus(order.paymentId, signal)
-        if (!mounted.current || signal?.aborted) return
+        const result = await sepayPaymentApi.getStatus(targetPaymentId, signal, order.bookingId)
+        if (!mounted.current || signal?.aborted || activePaymentIdRef.current !== targetPaymentId) return
+        if (result.paymentId !== targetPaymentId) return
         setLiveStatus(result)
         setNetworkError('')
         setOffline(false)
         if (result.status === 'Confirmed') {
           setCheckFeedback('')
-          if (!notifiedPaid.current) {
-            notifiedPaid.current = true
-            onPaid()
+          if (notifiedPaidFor.current !== targetPaymentId) {
+            notifiedPaidFor.current = targetPaymentId
+            onPaidRef.current()
           }
-        } else if (explicit && result.status === 'Pending') {
+        } else if (explicit && (result.status === 'Pending' || result.status === 'Authorized' || result.status === 'Captured')) {
           setCheckFeedback(
-            'Hệ thống chưa ghi nhận tiền về cho lệnh này. Giao dịch liên ngân hàng thường đồng bộ trong vài giây đến vài phút — bạn có thể bấm kiểm tra lại sau giây lát.',
+            'Hệ thống chưa ghi nhận hoàn tất tiền về cho lệnh này. Giao dịch liên ngân hàng thường đồng bộ trong vài giây đến vài phút — bạn có thể bấm kiểm tra lại sau giây lát.',
           )
         } else if (result.status === 'Cancelled' || result.status === 'Failed') {
           setCheckFeedback('')
         }
       } catch (err) {
-        if (!mounted.current || signal?.aborted) return
+        if (!mounted.current || signal?.aborted || activePaymentIdRef.current !== targetPaymentId) return
         setNetworkError(
           err instanceof Error
             ? err.message
@@ -91,15 +113,16 @@ export function VietQrCheckoutModal({
         if (mounted.current && explicit) setChecking(false)
       }
     },
-    [order.paymentId, onPaid],
+    [order.paymentId, order.bookingId],
   )
 
   useEffect(() => {
     mounted.current = true
+    activePaymentIdRef.current = order.paymentId
     return () => {
       mounted.current = false
     }
-  }, [])
+  }, [order.paymentId])
 
   useEffect(() => {
     const onOffline = () => {
@@ -109,6 +132,7 @@ export function VietQrCheckoutModal({
     const onOnline = () => {
       setOffline(false)
       setNetworkError('')
+      void checkStatus(false)
     }
     window.addEventListener('offline', onOffline)
     window.addEventListener('online', onOnline)
@@ -116,12 +140,17 @@ export function VietQrCheckoutModal({
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('online', onOnline)
     }
-  }, [])
+  }, [checkStatus])
 
-  // Dừng polling ngay khi màn hình đóng, unmount, hoặc giao dịch chuyển sang trạng thái kết thúc
+  // Xác minh ngay khi mở/mở lại modal và dừng polling ngay khi đóng, unmount hoặc trạng thái kết thúc
   useEffect(() => {
     if (isTerminal) return
     const controller = new AbortController()
+    const initialTimer = window.setTimeout(() => {
+      if (!offline) {
+        void checkStatus(false, controller.signal)
+      }
+    }, 0)
     const timer = window.setInterval(() => {
       if (!offline) {
         void checkStatus(false, controller.signal)
@@ -129,6 +158,7 @@ export function VietQrCheckoutModal({
     }, POLL_INTERVAL_MS)
     return () => {
       controller.abort()
+      window.clearTimeout(initialTimer)
       window.clearInterval(timer)
     }
   }, [isTerminal, offline, checkStatus])
@@ -139,6 +169,14 @@ export function VietQrCheckoutModal({
       if (mounted.current) setLongWait(true)
     }, LONG_WAIT_MS)
     return () => window.clearTimeout(timer)
+  }, [isTerminal])
+
+  useEffect(() => {
+    if (isTerminal) return
+    const timer = window.setInterval(() => {
+      if (mounted.current) setNowMs(Date.now())
+    }, 5000)
+    return () => window.clearInterval(timer)
   }, [isTerminal])
 
   const showLongWait = !isTerminal && longWait
@@ -152,19 +190,32 @@ export function VietQrCheckoutModal({
     }
   }
 
+  const effectiveBookingStatus = liveStatus?.bookingStatus ?? order.bookingStatus
+  const effectiveContractStatus = liveStatus?.contractStatus ?? order.contractStatus
+  const holdExpired = isBookingHoldExpired(effectiveBookingStatus, order.bookingHoldExpiresAt, nowMs)
+  const qrExpired = isQrOrderExpired(order.expiresAt, nowMs)
+  const isExpiredPending = effectiveStatus === 'Pending' && (holdExpired || qrExpired)
+
   const badgeProps =
     effectiveStatus === 'Confirmed'
       ? { label: 'Đã nhận thanh toán', tone: 'success' as const }
-      : effectiveStatus === 'Pending'
-        ? { label: 'Đang chờ chuyển khoản', tone: 'warning' as const }
-        : effectiveStatus === 'Initiated'
-          ? { label: 'Đang khởi tạo lệnh thanh toán', tone: 'info' as const }
-          : effectiveStatus === 'Refunded'
-            ? { label: 'Đã hoàn tiền', tone: 'neutral' as const }
-            : { label: 'Lệnh đã đóng / hết hiệu lực', tone: 'error' as const }
+      : isExpiredPending
+        ? (holdExpired
+            ? { label: 'Hết hạn giữ chỗ', tone: 'error' as const }
+            : { label: 'Mã QR đã hết hiệu lực', tone: 'warning' as const })
+        : effectiveStatus === 'Pending'
+          ? { label: 'Đang chờ chuyển khoản', tone: 'warning' as const }
+          : effectiveStatus === 'Initiated' || effectiveStatus === 'Authorized' || effectiveStatus === 'Captured'
+            ? { label: 'Đang xử lý giao dịch', tone: 'info' as const }
+            : effectiveStatus === 'Refunded' || effectiveStatus === 'PartiallyRefunded'
+              ? { label: effectiveStatus === 'PartiallyRefunded' ? 'Đã hoàn tiền một phần' : 'Đã hoàn tiền', tone: 'neutral' as const }
+              : { label: 'Lệnh đã đóng / hết hiệu lực', tone: 'error' as const }
 
-  const effectiveBookingStatus = liveStatus?.bookingStatus ?? order.bookingStatus
-  const effectiveContractStatus = liveStatus?.contractStatus ?? order.contractStatus
+  const canCheckManually =
+    effectiveStatus === 'Pending'
+    || effectiveStatus === 'Initiated'
+    || effectiveStatus === 'Authorized'
+    || effectiveStatus === 'Captured'
 
   return (
     <Modal
@@ -173,7 +224,7 @@ export function VietQrCheckoutModal({
       onClose={onClose}
       footer={
         <>
-          {(effectiveStatus === 'Pending' || effectiveStatus === 'Initiated') && (
+          {canCheckManually && (
             <Button
               autoWidth
               busy={checking}
@@ -182,15 +233,15 @@ export function VietQrCheckoutModal({
             >
               {checking
                 ? 'Đang kiểm tra…'
-                : effectiveStatus === 'Initiated'
-                  ? 'Kiểm tra trạng thái'
-                  : 'Tôi đã chuyển khoản'}
+                : effectiveStatus === 'Pending'
+                  ? 'Tôi đã chuyển khoản'
+                  : 'Kiểm tra trạng thái'}
             </Button>
           )}
           <Button tone="secondary" autoWidth onClick={onClose}>
             {effectiveStatus === 'Confirmed'
               ? 'Hoàn tất & xem đặt chỗ'
-              : effectiveStatus === 'Pending' || effectiveStatus === 'Initiated'
+              : canCheckManually
                 ? 'Đóng (giữ lệnh đang chờ)'
                 : 'Đóng'}
           </Button>
@@ -233,13 +284,28 @@ export function VietQrCheckoutModal({
 
         {effectiveStatus === 'Confirmed' ? (
           <Notice title="Hệ thống đã ghi nhận khoản thanh toán của bạn" tone="success">
-            <p>
-              Số tiền đã ghi nhận:{' '}
-              <strong>
-                {bookingMoney(liveStatus?.confirmedAmount ?? order.amountVnd, liveStatus?.currency ?? 'VND')}
-              </strong>
-              {liveStatus?.processorReference ? ` · Mã tham chiếu: ${liveStatus.processorReference}` : ''}
-            </p>
+            {liveStatus?.confirmedAmount != null && liveStatus.confirmedAmount > 0 ? (
+              <p>
+                Số tiền đã xác nhận:{' '}
+                <strong>
+                  {bookingMoney(liveStatus.confirmedAmount, liveStatus.currency)}
+                </strong>
+                {' '}(Yêu cầu: {bookingMoney(order.amountVnd, 'VND')})
+                {liveStatus.processorReference ? ` · Mã tham chiếu: ${liveStatus.processorReference}` : ''}
+              </p>
+            ) : (
+              <>
+                <p>
+                  Hệ thống đã ghi nhận trạng thái giao dịch. Số tiền thực nhận đang được đối chiếu; vui lòng kiểm tra
+                  lại thông tin thanh toán.
+                </p>
+                <div className={styles.actions}>
+                  <Button tone="secondary" size="compact" autoWidth busy={checking} onClick={() => void checkStatus(true)}>
+                    Tải lại thông tin thanh toán
+                  </Button>
+                </div>
+              </>
+            )}
             <p>
               Trạng thái đặt chỗ:{' '}
               <strong>
@@ -263,18 +329,18 @@ export function VietQrCheckoutModal({
               </p>
             )}
           </Notice>
-        ) : effectiveStatus === 'Refunded' ? (
+        ) : effectiveStatus === 'Refunded' || effectiveStatus === 'PartiallyRefunded' ? (
           <Notice title="Giao dịch thanh toán này đã được hoàn tiền" tone="neutral">
             <p>
               Khoản thanh toán cho lệnh này đã được xử lý hoàn tiền. Không chuyển khoản lại theo mã cũ; vui lòng kiểm tra
               trạng thái đặt chỗ và lịch thanh toán trên trang chi tiết.
             </p>
           </Notice>
-        ) : effectiveStatus === 'Initiated' ? (
-          <Notice title="Lệnh thanh toán VietQR đang được khởi tạo" tone="info">
+        ) : effectiveStatus === 'Initiated' || effectiveStatus === 'Authorized' || effectiveStatus === 'Captured' ? (
+          <Notice title="Giao dịch thanh toán đang được xử lý" tone="info">
             <p>
-              Hệ thống đang hoàn tất khởi tạo lệnh chuyển khoản. Vui lòng đợi vài giây hoặc bấm{' '}
-              <strong>Kiểm tra trạng thái</strong> để nhận thông tin chuyển khoản khi sẵn sàng.
+              Hệ thống đang đồng bộ trạng thái giao dịch với ngân hàng/cổng thanh toán. Vui lòng đợi vài giây hoặc bấm{' '}
+              <strong>Kiểm tra trạng thái</strong> để cập nhật mới nhất.
             </p>
           </Notice>
         ) : effectiveStatus === 'Cancelled' || effectiveStatus === 'Failed' ? (
@@ -305,7 +371,19 @@ export function VietQrCheckoutModal({
               </Notice>
             )}
 
-            <div className={styles.qrLayout}>
+            {isExpiredPending ? (
+              <Notice
+                title={holdExpired ? 'Thời hạn giữ chỗ đã kết thúc' : 'Mã VietQR đã hết hiệu lực'}
+                tone={holdExpired ? 'error' : 'warning'}
+              >
+                <p>
+                  {holdExpired
+                    ? 'Thời hạn giữ chỗ đã kết thúc. Không quét mã QR này để chuyển khoản mới. Nếu bạn đã chuyển khoản trước đó, hãy bấm "Tôi đã chuyển khoản" để kiểm tra trạng thái giao dịch hoặc liên hệ bộ phận hỗ trợ.'
+                    : 'Mã QR này đã quá hạn hiệu lực và không nên dùng để chuyển khoản mới. Việc mã QR hết hạn không đồng nghĩa giao dịch bạn đã chuyển bị thất bại — nếu đã chuyển khoản, hãy bấm "Tôi đã chuyển khoản" để kiểm tra trạng thái.'}
+                </p>
+              </Notice>
+            ) : (
+              <div className={styles.qrLayout}>
               <div className={styles.qrVisualPane}>
                 {!qrImageFailed ? (
                   <img
@@ -385,12 +463,15 @@ export function VietQrCheckoutModal({
                 )}
               </div>
             </div>
+            )}
 
-            <Notice title="Lưu ý quan trọng để tự động ghi nhận" tone="info">
-              Chuyển khoản <strong>đúng số tiền {bookingMoney(order.amountVnd, 'VND')}</strong> và{' '}
-              <strong>giữ nguyên nội dung {order.transferContent}</strong>. Nút <em>Tôi đã chuyển khoản</em> chỉ làm mới
-              trạng thái thực tế từ hệ thống; mọi khoản thiếu, dư hoặc sai nội dung sẽ chuyển bộ phận Tài chính đối soát.
-            </Notice>
+            {!isExpiredPending && (
+              <Notice title="Lưu ý quan trọng để tự động ghi nhận" tone="info">
+                Chuyển khoản <strong>đúng số tiền {bookingMoney(order.amountVnd, 'VND')}</strong> và{' '}
+                <strong>giữ nguyên nội dung {order.transferContent}</strong>. Nút <em>Tôi đã chuyển khoản</em> chỉ làm mới
+                trạng thái thực tế từ hệ thống; mọi khoản thiếu, dư hoặc sai nội dung sẽ chuyển bộ phận Tài chính đối soát.
+              </Notice>
+            )}
 
             {checkFeedback && (
               <p className={styles.helper} role="status">

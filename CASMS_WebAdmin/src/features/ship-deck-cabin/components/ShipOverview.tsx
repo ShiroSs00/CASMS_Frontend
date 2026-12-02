@@ -33,11 +33,11 @@ export function ShipOverview({ship}:{ship:Ship}) {
     {capacity.error&&<Notice title="Không tải được số liệu tàu" tone="error">{capacity.error} <Button tone="text" onClick={capacity.retry}>Tải lại số liệu</Button></Notice>}
     <div className={styles.panels}>
       <Panel title="Thông số tàu"><dl className={styles.facts}>{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></Panel>
-      {access.canDo('SHIP_CURRENT_CRUISE')&&<Panel title="Chuyến đang khai thác">
+      {access.canDo('SHIP_CURRENT_CRUISE')&&<Panel title="Chuyến đang hoạt động">
         {cruise.loading&&!cruise.data&&<Loading label="Đang tải chuyến khởi hành…"/>}
         {cruise.error&&<div className={styles.cruiseError} role="alert"><strong>Không tải được chuyến khởi hành</strong><p>{cruise.error}</p><Button tone="text" onClick={cruise.retry}>Tải lại chuyến</Button></div>}
         {cruise.data&&<div className={styles.cruise}><h3>{cruise.data.name}</h3><p className={styles.cruiseCode}>{cruise.data.code} · {domainStatus('cruise',cruise.data.status)}</p><dl className={styles.facts}><div><dt>Khởi hành</dt><dd>{formatDate(cruise.data.departure)}</dd></div><div><dt>Kết thúc</dt><dd>{formatDate(cruise.data.returnAt)}</dd></div></dl></div>}
-        {!cruise.loading&&!cruise.error&&!cruise.data&&<div className={styles.noCruise}><strong>Hiện tàu chưa có chuyến đang khai thác</strong></div>}
+        {!cruise.loading&&!cruise.error&&!cruise.data&&<div className={styles.noCruise}><strong>Hiện tàu chưa có chuyến đang hoạt động</strong></div>}
       </Panel>}
     </div>
   </div>

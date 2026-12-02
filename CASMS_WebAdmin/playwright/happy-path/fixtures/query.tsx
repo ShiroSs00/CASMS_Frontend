@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { useReadQuery } from '../../../src/shared/api/useReadQuery'
 import { setSessionAccess } from '../../../src/shared/auth/session-access'
 import { usePageActivation } from '../../../src/shared/lib/usePageActivation'
+import { ApiError } from '../../../src/shared/api/client'
 
 const pending: { resolve: (value: string) => void; reject: (error: Error) => void }[] = []
 const actor = (userId: string) => setSessionAccess({ userId, status: 'ready', roles: ['CRUISE_MANAGER'], permissions: [], error: '' })
@@ -31,6 +32,7 @@ function Fixture() {
     <button onClick={() => pending.shift()?.resolve('first snapshot')}>Resolve oldest</button>
     <button onClick={() => pending.pop()?.resolve('latest snapshot')}>Resolve newest</button>
     <button onClick={() => pending.shift()?.reject(new Error('Refresh unavailable'))}>Reject</button>
+    <button onClick={() => pending.shift()?.reject(new ApiError('Access denied', 403))}>Revoke access</button>
     <button onClick={() => actor('actor-b')}>Switch actor</button>
     <button disabled={read.stale || read.data === null}>Mutate</button>
   </>

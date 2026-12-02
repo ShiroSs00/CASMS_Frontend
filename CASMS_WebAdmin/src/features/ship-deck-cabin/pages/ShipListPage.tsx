@@ -116,7 +116,7 @@ export function ShipListPage() {
               <th scope="row"><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
               <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : '—'}</td>
               <td className={styles.number}>{ship.capacity.toLocaleString('vi-VN')}</td>
-              <td className={styles.number}>{ship.classificationExpiryDate ? formatDate(ship.classificationExpiryDate) : 'Chưa cung cấp'}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
+              <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{ship.classificationExpiryDate ? formatDate(ship.classificationExpiryDate) : 'Chưa cung cấp'}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
               <td><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}
                 aria-label={'Chi tiết tàu ' + ship.name}>Chi tiết</PermissionLink></td>
             </tr>)}

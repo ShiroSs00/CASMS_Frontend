@@ -25,7 +25,12 @@ type AreaUsage = {
  model_status: string
  has_services: boolean
 }
-type AreaModel={shipModelId:string;shipId:string;status:string;version:string;createdAt:string}
+type AreaModel={shipModelId:string;shipId:string;status:string;version?:string|null;modelKey?:string|null;assetVersion?:string|null;createdAt:string}
+const areaModelOptionLabel=(model:AreaModel)=>{
+ const statusLabel=model.status==='READY'?'Sẵn sàng':'Bản nháp'
+ const identity=[model.modelKey,model.assetVersion||model.version].filter(Boolean).join(' · ')
+ return identity?`${statusLabel} · ${identity}`:statusLabel
+}
 
 function ActivityAreaSetup({shipId,deckId,currentAreaIds,query}:{shipId:string;deckId:string;currentAreaIds:Set<string>;query:ReturnType<typeof useReadQuery<AreaUsage[]>>}) {
  const root = '/ships/'+encodeURIComponent(shipId)+'/areas'
@@ -114,7 +119,7 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
    {models.data&&models.data.length===0&&<Empty title="Tàu chưa có mô hình sẵn sàng hoặc bản nháp để xem khu vực"/>}
    {models.data&&models.data.length>0&&<Field htmlFor="ship-area-model" label="Phiên bản mô hình" hint="Khu vực và phân loại bên dưới thuộc đúng phiên bản đang chọn."><select id="ship-area-model" value={modelId} disabled={models.stale} onChange={event=>{
      const next=new URLSearchParams(params);next.set('shipModelId',event.target.value);setParams(next,{replace:true});setDeck('');setSearch('');setKind('');setPage(1)
-   }}>{!model&&<option value="">Không tìm thấy phiên bản được yêu cầu</option>}{models.data.map(value=><option key={value.shipModelId} value={value.shipModelId} title={value.version}>{value.status==='READY'?'Sẵn sàng':'Bản nháp'} · {value.version}</option>)}</select></Field>}
+   }}>{!model&&<option value="">Không tìm thấy phiên bản được yêu cầu</option>}{models.data.map(value=><option key={value.shipModelId} value={value.shipModelId} title={areaModelOptionLabel(value)}>{areaModelOptionLabel(value)}</option>)}</select></Field>}
    {requestedModel&&!model&&!models.loading&&!models.error&&<Notice title="Phiên bản không thuộc danh sách đang quản lý" tone="warning"><Button onClick={()=>{const next=new URLSearchParams(params);next.delete('shipModelId');setParams(next,{replace:true});setDeck('')}}>Dùng mô hình hiện hành</Button></Notice>}
    {model&&<>
    <div className={styles.deckPicker}><Field htmlFor="service-area-deck" label="Boong"><select id="service-area-deck" value={selected?.id??''} disabled={decks.loading||areas.loading||usages.loading||!decks.data?.length} onChange={event=>{setDeck(event.target.value);setSearch('');setKind('');setPage(1)}}>{!selected&&<option value="">{decks.loading||areas.loading||usages.loading?'Đang đối chiếu boong…':'Chưa có boong'}</option>}{decks.data?.map(value=><option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field></div>

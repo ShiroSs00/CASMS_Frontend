@@ -187,18 +187,25 @@ export function decodePayment(value: unknown, bookingId: string): Payment {
   }
 }
 
-/** Chỉ khoản chờ xác nhận thuộc luồng thu thủ công / sandbox (operationType Collect) mới được xác nhận thủ công. */
-export function isManualConfirmEligible(row: Payment): boolean {
-  const isCollect = !row.operationType || row.operationType === 'Collect'
-  return row.status === 'Pending' && isCollect && (row.paymentMethod === 'Cash' || row.paymentMethod === 'GatewaySandbox')
+/** Kiểm tra phương thức do cổng thanh toán quản lý (không được xác nhận thủ công). */
+export function isProviderManagedMethod(method: PaymentMethod): boolean {
+  return method === 'Sepay' || method === 'CreditCard' || method === 'TokenizedCard'
 }
 
-/** Tổng hợp tiền đã xác nhận thu theo từng đơn vị tiền tệ (dùng đơn vị nguyên 1e-4 tránh sai số IEEE-754). */
+/** Chỉ khoản chờ xác nhận thuộc luồng thu thủ công / sandbox với operationType === 'Collect' mới được xác nhận thủ công. */
+export function isManualConfirmEligible(row: Payment): boolean {
+  return (
+    row.status === 'Pending'
+    && row.operationType === 'Collect'
+    && (row.paymentMethod === 'Cash' || row.paymentMethod === 'GatewaySandbox')
+  )
+}
+
+/** Tổng hợp tiền đã xác nhận thu theo từng đơn vị tiền tệ trên sổ giao dịch (chưa trừ hoàn tiền; yêu cầu operationType === 'Collect'). */
 export function summarizeConfirmedCollectionsByCurrency(rows: readonly Payment[]): Record<string, number> {
   const scaled: Record<string, number> = {}
   for (const row of rows) {
-    const isCollect = !row.operationType || row.operationType === 'Collect'
-    if (row.status === 'Confirmed' && isCollect && row.confirmedAmount != null && row.confirmedAmount > 0) {
+    if (row.status === 'Confirmed' && row.operationType === 'Collect' && row.confirmedAmount != null && row.confirmedAmount > 0) {
       scaled[row.currency] = (scaled[row.currency] ?? 0) + Math.round(row.confirmedAmount * 10_000)
     }
   }
@@ -295,21 +302,49 @@ export const paymentApi = {
   },
   create: async (body: { bookingId: string; requestedAmount: number; currency: string; paymentMethod: string; idempotencyKey: string }) => {
     if (!['USD', 'VND'].includes(body.currency)) throw new Error('Cần đối chiếu đơn vị tiền tệ của đặt chỗ.')
-    return decodePayment(await apiRequest<unknown>('/payment/process', { method: 'POST', body }), body.bookingId)
+    if (body.paymentMethod !== 'Cash' && body.paymentMethod !== 'GatewaySandbox') {
+      throw new Error('Giao dịch qua cổng thanh toán không thể tạo qua luồng thu thủ công.')
+    }
+    const saved = decodePayment(await apiRequest<unknown>('/payment/process', { method: 'POST', body }), body.bookingId)
+    if (
+      saved.bookingId !== body.bookingId
+      || saved.operationType !== 'Collect'
+      || saved.paymentMethod !== body.paymentMethod
+      || saved.currency !== body.currency
+      || saved.requestedAmount !== body.requestedAmount
+      || (saved.idempotencyKey != null && saved.idempotencyKey !== body.idempotencyKey)
+    ) {
+      throw new Error('Dữ liệu khoản thu trả về không khớp yêu cầu. Tải lại lịch sử để đối chiếu.')
+    }
+    return saved
   },
   confirm: async (row: Payment, reference: string) => {
     if (!isManualConfirmEligible(row)) {
-      throw new Error('Chỉ được xác nhận thủ công cho khoản thu tiền mặt hoặc sandbox đang chờ xác nhận.')
+      throw new Error('Giao dịch này được xác nhận từ cổng thanh toán hoặc quy trình đối soát.')
     }
+    const trimmedRef = reference.trim()
     const saved = decodePayment(
       await apiRequest<unknown>(`/payment/${encodeURIComponent(row.paymentId)}/confirm`, {
         method: 'POST',
-        body: { confirmedAmount: row.requestedAmount, processorReference: reference.trim() },
+        body: { confirmedAmount: row.requestedAmount, processorReference: trimmedRef },
       }),
       row.bookingId,
     )
-    if (saved.paymentId !== row.paymentId || saved.status !== 'Confirmed' || saved.currency !== row.currency || saved.confirmedAmount !== row.requestedAmount) {
-      throw new Error('Chưa xác nhận được kết quả khoản thu. Tải lại lịch sử để đối chiếu.')
+    const persistedRef =
+      saved.paymentMethod === 'Cash'
+        ? saved.internalReceiptReference?.trim() ?? ''
+        : saved.processorReference?.trim() ?? ''
+    if (
+      saved.paymentId !== row.paymentId
+      || saved.bookingId !== row.bookingId
+      || saved.operationType !== 'Collect'
+      || saved.paymentMethod !== row.paymentMethod
+      || saved.status !== 'Confirmed'
+      || saved.currency !== row.currency
+      || saved.confirmedAmount !== row.requestedAmount
+      || persistedRef !== trimmedRef
+    ) {
+      throw new Error('Giao dịch đã được ghi nhận với thông tin xác nhận khác. Vui lòng đối chiếu chứng từ trước khi thực hiện thao tác tiếp theo.')
     }
     return saved
   },

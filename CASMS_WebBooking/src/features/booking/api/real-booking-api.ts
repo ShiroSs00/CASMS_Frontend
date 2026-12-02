@@ -37,9 +37,13 @@ export type BookingDetail = Omit<BookingContext, 'passengers'> & {
     outstandingBalance: number | null;
     fullyPaid: boolean | null;
     finalPaymentDueAt: string | null;
+    grossCollectedAmount?: number | null;
+    completedRefundAmount?: number | null;
+    collectibleOutstanding?: number | null;
     holdExpiresAt?: string | null;
     bookedByUserId?: string | null;
     contractReference: string | null;
+    contractDocumentReference?: string | null;
     contractStatus: string | null;
     paymentPlan: string | null;
     contractSigningInstructions: string | null;
@@ -127,10 +131,15 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
     return { ...context, passengers, installments,
         agreedFareAmount: row.agreedFareAmount, currency: row.currency, requiredDepositAmount: row.requiredDepositAmount,
         totalPaidAmount: financialAmount(row.totalPaidAmount), outstandingBalance: financialAmount(row.outstandingBalance), fullyPaid: financialFlag(row.fullyPaid),
+        grossCollectedAmount: financialAmount(row.grossCollectedAmount),
+        completedRefundAmount: financialAmount(row.completedRefundAmount),
+        collectibleOutstanding: financialAmount(row.collectibleOutstanding),
         paymentPlan: row.paymentPlan ?? null, finalPaymentDueAt: row.finalPaymentDueAt ?? null,
         holdExpiresAt: (row.holdExpiresAt as string | null | undefined) ?? null,
         bookedByUserId: (row.bookedByUserId as string | null | undefined) ?? null,
-        contractReference: row.contractReference ?? null, contractStatus: row.contractStatus ?? null,
+        contractReference: row.contractReference ?? null,
+        contractDocumentReference: typeof row.contractDocumentReference === 'string' ? row.contractDocumentReference : null,
+        contractStatus: row.contractStatus ?? null,
         contractSigningInstructions: row.contractSigningInstructions ?? null, cancellationReason: row.cancellationReason ?? null,
         departureDatetime: row.departureDatetime ?? null, returnDatetime: row.returnDatetime ?? null,
     } as BookingDetail;
@@ -154,6 +163,7 @@ export function bookingCruisePackageSelectionErrors(draft: BookingDraft, catalog
         return errors;
     }
     const groups = new Map<string, string>();
+    const physicalCabinOwners = new Map<string, string>();
     draft.passengers.forEach((person, index) => {
         const fare = catalog.offers.find(o => o.selection.offerId === person.farePackageOfferId)?.selection;
         if (catalog.fareManaged && (!fare || fare.priceRevisionId !== person.farePackagePriceRevisionId))
@@ -166,6 +176,18 @@ export function bookingCruisePackageSelectionErrors(draft: BookingDraft, catalog
             if (previous && previous !== resource)
                 errors[`person-${index}-cabinGroupKey`] = 'Một nhóm phải giữ nguyên trong một hạng/cabin; không tự chia nhóm.';
             groups.set(key, resource);
+            if (person.cabinSelectionMode === 'PHYSICAL_CABIN' && person.cabinId) {
+                if (!fare.physicalCabinIds.includes(person.cabinId)) {
+                    errors[`person-${index}-cabinId`] = 'Phòng đã chọn không thuộc hạng cabin của gói du thuyền này.';
+                } else {
+                    const owner = physicalCabinOwners.get(person.cabinId);
+                    if (owner && owner !== key) {
+                        errors[`person-${index}-cabinId`] = 'Mỗi nhóm cần một phòng riêng; phòng này đã được chọn cho nhóm khác.';
+                    } else {
+                        physicalCabinOwners.set(person.cabinId, key);
+                    }
+                }
+            }
         }
     });
     return errors;
@@ -188,7 +210,7 @@ export function bookingPackageErrors(draft: BookingDraft, packages: {
 }
 export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOption | undefined, cabins: AvailableCabin[] | null, now = Date.now(), step = 3): Record<string, string> {
     const errors: Record<string, string> = {};
-    const used = new Map<string, number>(), documents = new Set<string>();
+    const used = new Map<string, number>(), cabinOwners = new Map<string, string>(), documents = new Set<string>();
     if (step !== 2) {
         if (!cruise || cruise.cruiseId !== draft.cruiseId || cruise.status !== 'PUBLISHED' || cruise.sellable !== true || !cruise.shipId || !Number.isFinite(Date.parse(cruise.departureDatetime)) || Date.parse(cruise.departureDatetime) <= now)
             errors['real-booking-cruise'] = 'Chọn chuyến khởi hành đang mở bán và còn chỗ theo dữ liệu máy chủ.';
@@ -210,12 +232,18 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
                 return;
             }
             const cabin = cabins?.find(item => item.cabinId === person.cabinId);
+            const groupKey = person.cabinGroupKey?.trim() || (person.cabinId ? 'CABIN:' + person.cabinId : 'BOOKING_GROUP');
+            const existingOwner = cabin ? cabinOwners.get(cabin.cabinId) : undefined;
             if (!cabin)
                 errors[`person-${index}-cabinId`] = 'Vui lòng chọn phòng còn trống.';
+            else if (existingOwner && existingOwner !== groupKey)
+                errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} đã được chọn cho nhóm khác; mỗi nhóm cần một phòng riêng.`;
             else if ((used.get(cabin.cabinId) ?? 0) > cabin.remainingCapacity)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chỉ còn ${cabin.remainingCapacity} chỗ cho nhóm của bạn.`;
             else if (fare && cabin.remainingCapacity !== cabin.capacity)
                 errors[`person-${index}-cabinId`] = 'Cabin đã có phân bổ khác; chọn cabin còn nguyên khả năng đáp ứng nhóm.';
+            if (cabin && !existingOwner)
+                cabinOwners.set(cabin.cabinId, groupKey);
         });
     }
     if (step !== 1) {

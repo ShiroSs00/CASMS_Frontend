@@ -7,13 +7,13 @@ export type TripInfo = { name: string; durationBand: 'SHORT' | 'LONG' | ''; scop
 export type TargetTripCreate = TripInfo
 export type Day = CurrentDay & { key: string }
 export type Stop = CurrentStop
-export type Entry = CurrentEntry & { sourceId: string | null }
+export type Entry = CurrentEntry & { sourceId: string | null; deriveEndTimeFromSource?: boolean }
 export type Content = { days: Day[]; stops: Stop[]; entries: Entry[] }
 export type Trip = CurrentTrip & { info: TripInfo; durationIssue?:string }
 export type Version = Omit<CurrentVersion, 'days' | 'stops' | 'entries'> & Content
 export type SourceKind = 'ports' | 'services' | 'activities' | 'excursions' | 'regions' | 'countries' | 'durations' | 'activityCategories'
 export type SourceQuery = { keyword?:string; category?:string; portId?:string; destinationId?:string; tripId?:string; countryCode?:string; countryCodes?:readonly string[] }
-export type Source = EntryLocation & { id: string; label: string; name?:string; code?:string; timeZoneId?: string; portId?: string; countryCode?:string; domesticRegion?:string | null; destinationId?:string; destinationName?:string; servedDestinationIds?:string[]; supplierName?:string; description?:string; location?:string; meetingPoint?:string; minDays?:number; maxDays?:number; defaultDays?:number }
+export type Source = EntryLocation & { id: string; label: string; name?:string; code?:string; timeZoneId?: string; portId?: string; countryCode?:string; domesticRegion?:string | null; destinationId?:string; destinationName?:string; servedDestinationIds?:string[]; supplierName?:string; description?:string; location?:string; meetingPoint?:string; estimatedDurationMinutes?:number|null; price?:number|null; currencyCode?:string|null; minDays?:number; maxDays?:number; defaultDays?:number }
 export type Violation = { code: string; severity: 'ERROR' | 'WARNING'; message: string; dayNumber?: number; clientKey?: string; field?: string; fieldPath?:string; actionHint?:string; entityType?: string }
 export type Report = { versionId: string; revision: number; validForSubmit: boolean; violations: Violation[]; deferredChecks: string[] }
 export type History = { auditId: string; action: string; actorUserId: string | null; actorName?:string|null; entityType?:string; entityId?:string; detail: string; occurredAt: string; result: string }
@@ -36,6 +36,25 @@ export const contentOf = (v: Version): Content => structuredClone({ days: v.days
 export const newKey = () => crypto.randomUUID()
 export const shortTime = (time: string | null | undefined) => time?.slice(0, 5) ?? 'Chưa có giờ'
 export const timeNumber = (day: number, time: string | null) => (day - 1) * 86400 + (time ? time.split(':').reduce((sum, part, index) => sum + Number(part) * [3600,60,1][index], 0) : 0)
+export function deriveShoreExcursionEnd(
+  startDayNumber: number,
+  plannedStartTime: string | null | undefined,
+  estimatedDurationMinutes: number | null | undefined,
+): { endDayNumber: number; plannedEndTime: string } | null {
+  if (!plannedStartTime || typeof estimatedDurationMinutes !== 'number' || !Number.isFinite(estimatedDurationMinutes) || estimatedDurationMinutes <= 0) {
+    return null
+  }
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(plannedStartTime.trim())
+  if (!match) return null
+  const startSec = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? '0')
+  const totalSec = startSec + Math.round(estimatedDurationMinutes) * 60
+  const dayOffset = Math.floor(totalSec / 86400)
+  const remSec = totalSec % 86400
+  const hh = String(Math.floor(remSec / 3600)).padStart(2, '0')
+  const mm = String(Math.floor((remSec % 3600) / 60)).padStart(2, '0')
+  const ss = String(remSec % 60).padStart(2, '0')
+  return { endDayNumber: startDayNumber + dayOffset, plannedEndTime: `${hh}:${mm}:${ss}` }
+}
 export function infoErrors(form: TripInfo, requireWindow = false) {
   const errors: Record<string,string> = {}
   if (!form.name.trim()) errors.name = 'Nhập tên chuyến.'

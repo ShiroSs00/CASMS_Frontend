@@ -6,14 +6,13 @@ import { execFileSync } from 'node:child_process'
 import { expect, type Browser } from '@playwright/test'
 import { loadRoleCredentials, sanitizeString, type DemoRole, type DemoAccount } from './credentials'
 
-export async function openSession(browser: Browser, role: DemoRole, evidenceRoot?: string, account: DemoAccount = role) {
+export async function openSession(browser: Browser, role: DemoRole, evidenceRoot?: string, account: DemoAccount = role, sensitive = false, origin = 'http://127.0.0.1:5174') {
   const evidence = path.resolve(evidenceRoot ?? 'artifacts/happy-path/sessions', account.toLowerCase() + '-' + Date.now())
   fs.mkdirSync(evidence, { recursive: true })
   const context = await browser.newContext({
-    baseURL: 'http://127.0.0.1:5174',
+    baseURL: origin,
     viewport: { width: 1440, height: 900 },
     locale: 'vi-VN', timezoneId: 'Asia/Ho_Chi_Minh',
-    recordVideo: { dir: path.join(evidence, 'videos') },
   })
   context.setDefaultTimeout(20_000)
   context.setDefaultNavigationTimeout(30_000)
@@ -41,18 +40,22 @@ export async function openSession(browser: Browser, role: DemoRole, evidenceRoot
   await page.locator('#auth-password').fill(creds.password)
   const me = page.waitForResponse(response => response.url().includes('/api/auth/me') && response.request().method() === 'GET')
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-  const response = await me
+  const response = await me.catch(async error => {
+    // Failed login evidence must not serialize the submitted password in the DOM.
+    await page.locator('#auth-password').fill('').catch(() => {})
+    throw error
+  })
   expect(response.status()).toBe(200)
   const identity = await response.json()
   expect(identity.data.roles).toContain(role)
   await expect(page).not.toHaveURL(/\/login/)
-  await context.tracing.start({ screenshots: true, snapshots: true, sources: false })
+  await context.tracing.start({ screenshots: !sensitive, snapshots: !sensitive, sources: false })
   const read = async <T,>(apiPath: string): Promise<T> => {
     if (!apiPath.startsWith('/') || apiPath.startsWith('//')) throw new Error('Read assertions require a local API path')
     const token = await page.evaluate(() => JSON.parse(sessionStorage.getItem('ocevie.admin.auth.session.v1') ?? '{}').accessToken as string | undefined)
     expect(token, 'UI login must establish an authenticated session before read assertions').toBeTruthy()
     const startedAt = Date.now()
-    const response = await context.request.get(`http://127.0.0.1:5174/api${apiPath}`, { headers: { Authorization: `Bearer ${token}` } })
+    const response = await context.request.get(`${origin}/api${apiPath}`, { headers: { Authorization: `Bearer ${token}` } })
     network.push({ method: 'GET', url: response.url(), status: response.status(), startedAt, durationMs: Date.now() - startedAt })
     expect(response.ok(), `Read-only assertion GET ${apiPath}`).toBe(true)
     return (await response.json()).data as T

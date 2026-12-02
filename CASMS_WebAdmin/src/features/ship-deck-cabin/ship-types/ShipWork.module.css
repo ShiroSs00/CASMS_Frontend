@@ -218,7 +218,7 @@ td.version { max-width: 13rem; }
 }
 .typePickerTable tr > :first-child { min-width:8rem; }
 .typePickerTable tr > :nth-child(2), .shipListTable tr > :first-child { white-space:nowrap; }
-.typePickerTable thead th:nth-child(n+4), .shipListTable thead th:nth-child(4), .shipListTable thead th:nth-child(5) { text-align:end; }
+.typePickerTable thead th:nth-child(n+4) { text-align:end; }
 .typePickerTable tr[data-selected='true'] > :is(th,td) { background:var(--surface-subtle); }
 .typeChoice { display:flex;align-items:center;gap:var(--space-2);min-height:var(--ocevie-control-height-default);cursor:pointer;white-space:nowrap; }
 .typeChoice input { flex:none; }

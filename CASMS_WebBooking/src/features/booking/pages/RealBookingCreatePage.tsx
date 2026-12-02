@@ -257,15 +257,23 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       setClock(bookingNow())
     } catch (value) {
       const unknown = mutationOutcomeUnknown(value)
-      if (unknown) setQuoteUnknown(true)
+      if (unknown) {
+        setQuoteUnknown(true)
+      } else if (value instanceof ApiError && [400, 409, 422].includes(value.status)) {
+        setQuoteIntent(null)
+        cabins.retry()
+        fares.retry()
+      }
       setQuoteError(bookingTransactionFailure(value))
     } finally {
       setQuoteLoading(false)
     }
-  }, [locked, setDraft, setQuoteIntent, setQuoteUnknown, submissionLockRef])
+  }, [cabins, fares, locked, setDraft, setQuoteIntent, setQuoteUnknown, submissionLockRef])
 
-  // Auto-fetch authoritative quote when entering Step 4 or switching payment plan — NO manual "Kiểm tra giá" click needed!
+  // Never keep a stale quote after economic selection changes
   const currentQuoteKey = quoteSelection(draft)
+  const activeQuoteIntent = quoteIntent && quoteIntent.selection === currentQuoteKey ? quoteIntent : null
+  // Auto-fetch authoritative quote when entering Step 4 or switching payment plan — NO manual "Kiểm tra giá" click needed!
   useEffect(() => {
     if (step !== 4 || locked || choicesLoading || Boolean(readError) || usable || quoteLoading) return
     if (lastAutoQuotedRef.current === currentQuoteKey) return
@@ -359,7 +367,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     return sum + (offer ? Number(offer.selection.amount) : 0)
   }, 0)
   const hasEstimatedTotal = selectedOfferTotal > 0 && draft.passengers.every(p => Boolean(p.farePackageOfferId))
-  const summaryCurrency = quoteIntent?.quote.currency ?? selected?.saleCurrency ?? draft.currency
+  const summaryCurrency = activeQuoteIntent?.quote.currency ?? selected?.saleCurrency ?? draft.currency
   const formatSummaryMoney = (amount: number | null | undefined) => financialMoney(amount, summaryCurrency)
   const maxCabinCapacity = cabins.data?.length
     ? Math.max(...cabins.data.map(c => c.remainingCapacity).filter(n => Number.isFinite(n) && n > 0))

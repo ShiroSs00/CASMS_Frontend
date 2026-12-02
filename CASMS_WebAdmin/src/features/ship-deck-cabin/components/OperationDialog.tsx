@@ -143,7 +143,7 @@ export function OperationDialog({ item, kind, ships, shipChoicesState, operation
               label="Trạng thái mới"
               value={status}
               disabled={mutation.busy}
-              hint={`Trạng thái hiện tại: ${shipStatuses[currentStatus as ShipStatus]}. Trạng thái Đang khai thác do hệ thống tự cập nhật theo chuyến; khi hết hạn đăng kiểm tàu tự chuyển về Bảo trì.`}
+              hint={`Trạng thái hiện tại: ${shipStatuses[currentStatus as ShipStatus]}. Trạng thái Đang hoạt động do hệ thống tự cập nhật theo chuyến; khi hết hạn đăng kiểm tàu tự chuyển về Bảo trì.`}
               onChange={(value) => { setStatus(value); mutation.clear() }}
             >
               {allowedNextShipStatuses.map((value) => (

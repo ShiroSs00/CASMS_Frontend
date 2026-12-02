@@ -231,10 +231,10 @@ export const positionLabels: Record<string, string> = {
 export const staffingShipStatusLabels: Record<string, string> = {
   DRAFT: 'Đang thiết lập',
   READY: 'Sẵn sàng hoạt động',
-  IN_SERVICE: 'Đang khai thác',
+  IN_SERVICE: 'Đang hoạt động',
   MAINTENANCE: 'Bảo trì',
   SUSPENDED: 'Tạm đình chỉ',
-  RETIRED: 'Ngừng khai thác',
+  RETIRED: 'Ngừng hoạt động',
 }
 
 export const staffingCabinStatusLabels: Record<string, string> = {

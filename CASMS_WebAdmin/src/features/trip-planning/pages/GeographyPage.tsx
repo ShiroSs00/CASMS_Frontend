@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { useReadQuery } from '@/shared/api'
-import { Button, Empty, Field, Loading, Modal, Notice, PageHeader } from '@/shared/ui'
+import { Badge, Button, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { geographyApi, type GeographyItem } from '../api/geography'
 import styles from '../Planning.module.css'
 
@@ -86,16 +86,24 @@ export function GeographyPage() {
         {!visible.length && <Empty title="Không có khu vực phù hợp"><Button tone="secondary" onClick={() => { setSearch(''); setFilter('') }}>Xóa bộ lọc</Button></Empty>}
         {(['REGION', 'COUNTRY'] as const).map(kind => {
           const items = visible.filter(item => item.kind === kind)
-          return items.length > 0 && <section key={kind} className={styles.geographyGroup}><h2>{kind === 'REGION' ? 'Các miền Việt Nam' : 'Quốc gia'}</h2><ul>{items.map(item => <li key={item.code}>
-            <strong>{item.label}</strong><span className={styles.muted}>{item.status === 'ACTIVE' ? 'Đang sử dụng' : 'Ngừng sử dụng'}</span>
-            <Button tone="text" size="compact" autoWidth disabled={busy || uncertain || item.kind === 'REGION' && !vietnamActive} onClick={() => { setTarget(item); setTargetStatus(item.status); setError('') }}>Chỉnh sửa</Button>
-          </li>)}</ul>{kind === 'REGION' && !vietnamActive && <p>Cho phép lựa chọn Việt Nam trước khi sử dụng các miền.</p>}</section>
+          const title = kind === 'REGION' ? `Các miền Việt Nam (${items.length})` : `Quốc gia (${items.length})`
+          return items.length > 0 && <Panel key={kind} title={title} className={styles.geographyGroup}>
+            <ul className={styles.geographyList}>{items.map(item => <li key={item.code}>
+              <div className={styles.geographyName}>
+                <strong>{item.label}</strong>
+                {item.code && <span className={styles.muted}>{item.code}</span>}
+              </div>
+              <Badge label={item.status === 'ACTIVE' ? 'Đang sử dụng' : 'Ngừng sử dụng'} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} />
+              <Button tone="secondary" size="compact" autoWidth disabled={busy || uncertain || item.kind === 'REGION' && !vietnamActive} onClick={() => { setTarget(item); setTargetStatus(item.status); setError('') }}>Chỉnh sửa</Button>
+            </li>)}</ul>
+            {kind === 'REGION' && !vietnamActive && <Notice tone="info" title="Cần kích hoạt Việt Nam">Cho phép lựa chọn Việt Nam trước khi sử dụng các miền.</Notice>}
+          </Panel>
         })}
       </>}
     </section>
     {target && <Modal title={`Chỉnh sửa phạm vi: ${target.label}`} busy={busy} onClose={() => { if (!busy) setTarget(null) }} footer={<><Button tone="secondary" disabled={busy} onClick={() => setTarget(null)}>Hủy</Button><Button busy={busy} disabled={targetStatus === target.status} onClick={() => void save()}>Lưu thay đổi</Button></>}>
       <Field htmlFor="geography-edit-status" label="Trạng thái" hint="Áp dụng cho danh sách lựa chọn khi lập chuyến. Các lịch trình đã lưu được giữ nguyên."><select id="geography-edit-status" value={targetStatus} disabled={busy} onChange={event => setTargetStatus(event.target.value as GeographyItem['status'])}><option value="ACTIVE">Đang sử dụng</option><option value="INACTIVE">Ngừng sử dụng</option></select></Field>
-      {target.kind === 'COUNTRY' && target.code === 'VN' && targetStatus !== target.status && <p>{targetStatus === 'INACTIVE' ? 'Các miền Việt Nam cũng sẽ chuyển sang Ngừng sử dụng.' : 'Sau khi sử dụng lại Việt Nam, chỉnh sửa trạng thái từng miền cần khai thác.'}</p>}
+      {target.kind === 'COUNTRY' && target.code === 'VN' && targetStatus !== target.status && <p>{targetStatus === 'INACTIVE' ? 'Các miền Việt Nam cũng sẽ chuyển sang Ngừng sử dụng.' : 'Sau khi sử dụng lại Việt Nam, chỉnh sửa trạng thái từng miền cần hoạt động.'}</p>}
     </Modal>}
   </>
 }
