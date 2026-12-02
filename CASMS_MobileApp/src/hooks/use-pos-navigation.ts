@@ -10,6 +10,10 @@ export type PosRouteHref =
   | '/staff-pos/scanner'
   | '/staff-pos/session';
 
+export type PosNavigationTarget =
+  | PosRouteHref
+  | { pathname: PosRouteHref; params?: Record<string, string | undefined> };
+
 const FALLBACK_UNLOCK_MS = 650;
 
 type PosNavLock = {
@@ -21,11 +25,16 @@ let activePosLock: PosNavLock | null = null;
 let lastPosPath = '';
 let lastPosScope = '';
 let posFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let posUnlockRaf: number | null = null;
 
 function clearPosTimer() {
   if (posFallbackTimer !== null) {
     clearTimeout(posFallbackTimer);
     posFallbackTimer = null;
+  }
+  if (posUnlockRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(posUnlockRaf);
+    posUnlockRaf = null;
   }
 }
 
@@ -61,7 +70,14 @@ export function usePosNavigationLifecycle(scopeKey: string) {
 
   useEffect(() => {
     if (lastPosPath && lastPosPath !== pathname) {
-      releasePosNavigationLock();
+      if (typeof requestAnimationFrame === 'function') {
+        posUnlockRaf = requestAnimationFrame(() => {
+          posUnlockRaf = null;
+          releasePosNavigationLock();
+        });
+      } else {
+        releasePosNavigationLock();
+      }
     }
     lastPosPath = pathname;
   }, [pathname]);
@@ -98,10 +114,11 @@ export function usePosNavigation(scopeKey: string) {
     scopeRef.current = scopeKey;
   }, [scopeKey]);
 
-  const navigate = useCallback((href: PosRouteHref) => {
-    if (pathnameRef.current === href) return false;
-    if (!acquirePosLock(href, scopeRef.current)) return false;
-    router.navigate(href as Href);
+  const navigate = useCallback((target: PosNavigationTarget) => {
+    const targetPath = typeof target === 'string' ? target : target.pathname;
+    if (typeof target === 'string' && pathnameRef.current === targetPath) return false;
+    if (!acquirePosLock(targetPath, scopeRef.current)) return false;
+    router.navigate(target as Href);
     return true;
   }, []);
 
