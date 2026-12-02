@@ -67,7 +67,11 @@ const planPath = (id: string) => `/cruises/${encodeURIComponent(id)}/staffing-re
 const staffPath = (cruise: string, user: string) => `/cruise/${encodeURIComponent(cruise)}/staff/${encodeURIComponent(user)}`
 const nonNegativeInteger = (value: number) => Number.isSafeInteger(value) && value >= 0
 function decodeSnapshot(value: StaffingRequest, id: string) {
-  if (!value || value.id !== id || !nonNegativeInteger(value.revision)
+  if (!value || value.id !== id
+    || typeof value.cruiseId !== 'string' || !value.cruiseId
+    || typeof value.status !== 'string' || !value.status
+    || (value.workflowVersion != null && value.workflowVersion !== 'V2' && value.workflowVersion !== 'LEGACY')
+    || !nonNegativeInteger(value.revision)
     || (value.shipPlanStale != null && typeof value.shipPlanStale !== 'boolean')
     || (value.planResetImpact && (!nonNegativeInteger(value.planResetImpact.needsToReplaceOnSave)
       || !nonNegativeInteger(value.planResetImpact.assignmentsToClear)))) {
@@ -109,6 +113,11 @@ export const staffingApi = {
     if (!nonNegativeInteger(current.scheduleRevision)) throw new ApiError('', 502, 'STAFFING_SOURCE_REVISION_STALE')
     return apiRequest<StaffingRequest>(planPath(id), {
       method: 'POST', body: { scheduleRevision: current.scheduleRevision, requirements: [] },
+    }).then(value => {
+      if (!value || typeof value.id !== 'string' || !value.id || value.cruiseId !== id) {
+        throw new ApiError('Chưa đọc được yêu cầu nhân sự vừa khởi tạo.', 502)
+      }
+      return decodeSnapshot(value, value.id)
     })
   },
   reviewDetails: (id: string, signal: AbortSignal) =>
@@ -165,6 +174,15 @@ const errors: Record<string,string> = {
   STAFF_WORK_TIME_CONFLICT:'Nhân viên đã có ca trùng giờ. Hãy chọn người khác.',
   STAFF_QUALIFICATION_REQUIRED:'Nhân viên chưa có năng lực đã đăng ký cho ca này.',
   SERVICE_NOT_AVAILABLE_ON_SHIP:'Dịch vụ này hiện không khả dụng trên tàu.',
+  STAFFING_READ_FORBIDDEN:'Bạn không có quyền xem yêu cầu nhân sự này hoặc yêu cầu chưa đến bước xử lý của vai trò hiện tại.',
+  STAFFING_INBOX_FORBIDDEN:'Tài khoản hiện tại không có quyền truy cập hàng chờ nhân sự.',
+  STAFFING_SHIP_SCOPE_FORBIDDEN:'Bạn chưa được phân công làm Quản lý tàu phụ trách chuyến khởi hành này.',
+  STAFFING_PLANNER_SCOPE_FORBIDDEN:'Chỉ Quản lý lịch trình phụ trách chuyến mới được thực hiện thao tác này.',
+  STAFFING_SELF_APPROVAL:'Không thể tự xác nhận hoặc phê duyệt bước do chính bạn đã gửi ở giai đoạn trước.',
+  STAFFING_INVALID_TRANSITION:'Trạng thái yêu cầu đã thay đổi và không còn hợp lệ cho thao tác này. Tải lại để xem trạng thái mới nhất.',
+  STAFFING_RETURN_REASON_REQUIRED:'Vui lòng nhập lý do rõ ràng trước khi trả yêu cầu về bước trước.',
+  STAFFING_SHIP_CONFIRMATION_REQUIRED:'Phương án cần được Quản lý tàu hiện tại xác nhận sau phân công trước khi chuyển tiếp.',
+  STAFFING_REQUEST_NOT_FOUND:'Không tìm thấy yêu cầu nhân sự này.',
 }
 export function staffingError(error: unknown) {
   return error instanceof ApiError && error.code && errors[error.code]
@@ -231,10 +249,10 @@ export const positionLabels: Record<string, string> = {
 export const staffingShipStatusLabels: Record<string, string> = {
   DRAFT: 'Đang thiết lập',
   READY: 'Sẵn sàng hoạt động',
-  IN_SERVICE: 'Đang khai thác',
+  IN_SERVICE: 'Đang hoạt động',
   MAINTENANCE: 'Bảo trì',
   SUSPENDED: 'Tạm đình chỉ',
-  RETIRED: 'Ngừng khai thác',
+  RETIRED: 'Ngừng hoạt động',
 }
 
 export const staffingCabinStatusLabels: Record<string, string> = {

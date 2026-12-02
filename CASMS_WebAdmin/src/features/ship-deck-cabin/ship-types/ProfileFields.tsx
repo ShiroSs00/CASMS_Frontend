@@ -157,7 +157,7 @@ export function ProfileFields({ draft, errors, disabled, onChange, onBlur, group
     {group.title === 'Đăng ký và đăng kiểm' && expiryExpired && (
       <div className={styles.expiryWarning}>
         <Notice title="Đăng kiểm đã hết hạn" tone="warning">
-          Đăng kiểm đã hết hạn. Tàu sẽ không đủ điều kiện đưa vào khai thác hoặc gán chuyến đi cho đến khi gia hạn hồ sơ đăng kiểm.
+          Đăng kiểm đã hết hạn. Tàu sẽ không đủ điều kiện đưa vào hoạt động hoặc gán chuyến đi cho đến khi gia hạn hồ sơ đăng kiểm.
         </Notice>
       </div>
     )}

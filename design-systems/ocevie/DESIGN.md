@@ -265,7 +265,7 @@ Both web apps use React 19.2.8, TypeScript 6.0.2, Vite 8.3.0, React Router 8.4.0
 Existing component entry points:
 - Admin: `CASMS_WebAdmin/src/shared/ui/AdminUI.tsx`.
 - Booking: `CASMS_WebBooking/src/shared/ui/Primitives.tsx`.
-- Admin shell: `CASMS_WebAdmin/src/shared/ui/admin-v3/AdminShell.tsx`.
+- Admin shell: `CASMS_WebAdmin/src/shared/ui/admin-shell/AdminShell.tsx` (current path verified 29/11/2026).
 - Booking shell: `CASMS_WebBooking/src/app/layouts/PublicLayout.tsx`.
 - Overlay: `src/shared/ui/Overlay.tsx` in both apps.
 - Tokens: `src/styles/tokens.css` in both apps.
@@ -279,9 +279,9 @@ Source-level observations:
 - Tabs are implemented locally in multiple Admin screens. The Trip Schedule tabs and Departure Preparation tabs currently use different selected-state treatments. They should converge on one tab contract without changing business workflow.
 - The apps are independently configured for development and deployment. Do not create cross-app imports or a shared-package migration as part of a visual-only task without checking build and deployment boundaries.
 
-### Pilot screen: Web Admin → Quản lý lịch trình
+### Historical pilot screen: Web Admin → Quản lý lịch trình
 
-Use this screen as the first acceptance surface because it exercises the highest-value shared patterns:
+This earlier pilot recommendation does not determine current campaign order. Use the explicit user-approved batch and `docs/ux-redesign/PHASE_00.md`; the 29/11 campaign starts with Ship Management UX-01–03. The itinerary screen remains a historical example of shared patterns:
 - Trip context and page header.
 - Version selection and version context.
 - Route/program tabs.

@@ -3,7 +3,13 @@ import test from 'node:test'
 import { realBookingApi, decodeBookingDetail, bookingCruisePackageSelectionErrors, bookingFieldErrors } from '../src/features/booking/api/real-booking-api.ts'
 import { recoverQuotedBooking, requestBookingQuote, createQuotedBooking } from '../src/features/booking/api/booking-quote-api.ts'
 import { bookingLookupErrors, readBookingRecovery, writeBookingRecovery } from '../src/features/booking/model/booking-agent.ts'
-import { bookingMutationFailure } from '../src/features/booking/model/booking-mutation.ts'
+import { bookingMutationFailure, bookingTransactionFailure } from '../src/features/booking/model/booking-mutation.ts'
+import { eligibleCabins, applyCabinToGroup, invalidateIncompatibleGroupCabins } from '../src/features/booking/model/booking-cabin-selection.ts'
+import {
+  initialCabinAllocationQueryKey,
+  isInitialCabinAllocationVerified,
+  reconcileInitialCabinAllocation,
+} from '../src/features/booking/model/initial-cabin-allocation.ts'
 import { canManageBooking } from '../src/features/booking/model/booking-permissions.ts'
 import { bookingBirthDate, bookingWhen } from '../src/features/booking/model/real-booking-view.ts'
 import { ApiError, setApiAccessToken } from '../src/shared/api/client.ts'
@@ -73,3 +79,138 @@ for (const scenario of [
 test('unsellable cruise and over-capacity cabin are invalid',()=>{const cruise={cruiseId:'cruise',status:'PUBLISHED',sellable:false,shipId:'ship',departureDatetime:'2099-01-01T00:00:00Z'},cabins=[{cabinId:'cabin',remainingCapacity:0,capacity:2}];assert.ok(bookingFieldErrors(draft,cruise,cabins)['real-booking-cruise']);assert.ok(bookingFieldErrors(draft,{...cruise,sellable:true},cabins)['person-0-cabinId'])})
 test('BE quote price/currency and Idempotency-Key are retained',async t=>{setup(t);const quote={quoteId:'quote',cruiseId:'cruise',currency:'VND',status:'ACTIVE',expiresAt:'2099-01-01T00:00:00Z',totalAmount:100,policyVersion:'v1',fingerprint:'f1',paymentPlan:'FULL',lineItems:[{cabinId:'cabin'}]},calls=[];t.mock.method(globalThis,'fetch',async(url,options)=>{calls.push([url,options]);return ok(url==='/api/booking'?booking:quote)});const intent=await requestBookingQuote(draft);await createQuotedBooking(draft,intent);const req=calls.find(([url])=>url==='/api/booking')[1];assert.equal(req.headers['Idempotency-Key'],intent.idempotencyKey);assert.equal(JSON.parse(req.body).quoteId,'quote');assert.equal(JSON.parse(req.body).currency,'VND');assert.equal(Object.hasOwn(JSON.parse(req.body),'agreedFareAmount'),false)})
 test('expired quote rejects without booking create',async t=>{setup(t);let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;return ok({quoteId:'quote',cruiseId:'cruise',currency:'VND',status:'EXPIRED',expiresAt:'2000-01-01T00:00:00Z'})});await assert.rejects(requestBookingQuote(draft));assert.equal(calls,1)})
+
+test('MF3-A04: bookingCruisePackageSelectionErrors and bookingFieldErrors reject independent groups sharing one physical cabin', () => {
+  const twoGroupDraft = {
+    cruiseId: 'cruise',
+    currency: 'VND',
+    paymentPlan: 'FULL',
+    notes: '',
+    passengers: [
+      { fullName: 'Nguyen Van A', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: 'a@test.vn', phoneNumber: '', cabinId: 'c401', tourPackageId: '', farePackageOfferId: 'o1', farePackagePriceRevisionId: 'p1', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'Gia đình 1' },
+      { fullName: 'Nguyen Van B', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: '', phoneNumber: '', cabinId: 'c401', tourPackageId: '', farePackageOfferId: 'o1', farePackagePriceRevisionId: 'p1', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'Gia đình 2' },
+    ],
+  }
+  const catalog = {
+    cruiseId: 'cruise',
+    fareManaged: true,
+    offers: [{ selection: { offerId: 'o1', priceRevisionId: 'p1', cabinType: 'BALCONY', physicalCabinIds: ['c401', 'c402'] } }],
+  }
+  const cruise = { cruiseId: 'cruise', status: 'PUBLISHED', sellable: true, shipId: 'ship', departureDatetime: '2099-01-01T00:00:00Z' }
+  const cabins = [{ cabinId: 'c401', cabinNumber: 'B401', capacity: 4, remainingCapacity: 4 }]
+
+  assert.ok(bookingCruisePackageSelectionErrors(twoGroupDraft, catalog)['person-1-cabinId'],
+    'Expected bookingCruisePackageSelectionErrors to reject shared physical cabin across independent groups')
+  assert.ok(bookingFieldErrors(twoGroupDraft, cruise, cabins, Date.now(), 1)['person-1-cabinId'],
+    'Expected bookingFieldErrors to reject shared physical cabin across independent groups')
+})
+
+test('MF3-A04: eligibleCabins, applyCabinToGroup and invalidateIncompatibleGroupCabins enforce exclusive group policy', () => {
+  const cabins = [
+    { cabinId: 'c401', cabinNumber: 'B401', capacity: 4, remainingCapacity: 4 },
+    { cabinId: 'c402', cabinNumber: 'B402', capacity: 4, remainingCapacity: 4 },
+    { cabinId: 'c201', cabinNumber: 'B201', capacity: 2, remainingCapacity: 2 },
+  ]
+  const catalog = {
+    cruiseId: 'cruise',
+    fareManaged: true,
+    offers: [
+      { selection: { offerId: 'o1', priceRevisionId: 'p1', cabinType: 'BALCONY', physicalCabinIds: ['c401', 'c402', 'c201'] } },
+      { selection: { offerId: 'o2', priceRevisionId: 'p2', cabinType: 'BALCONY', physicalCabinIds: ['c402'] } },
+    ],
+  }
+  const base = [
+    { fullName: 'A', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: '', phoneNumber: '', cabinId: '', tourPackageId: '', farePackageOfferId: 'o1', farePackagePriceRevisionId: 'p1', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'Gia đình 1' },
+    { fullName: 'B', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: '', phoneNumber: '', cabinId: '', tourPackageId: '', farePackageOfferId: 'o1', farePackagePriceRevisionId: 'p1', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'Gia đình 1' },
+    { fullName: 'C', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: '', phoneNumber: '', cabinId: '', tourPackageId: '', farePackageOfferId: 'o1', farePackagePriceRevisionId: 'p1', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'Gia đình 2' },
+    { fullName: 'D', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: '', phoneNumber: '', cabinId: '', tourPackageId: '', farePackageOfferId: 'o1', farePackagePriceRevisionId: 'p1', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'Gia đình 2' },
+  ]
+  // Applying c401 to member 0 updates ALL members of Gia đình 1 without touching Gia đình 2
+  const afterG1 = applyCabinToGroup(base, 0, 'c401', cabins, catalog)
+  assert.equal(afterG1[0].cabinId, 'c401')
+  assert.equal(afterG1[1].cabinId, 'c401')
+  assert.equal(afterG1[2].cabinId, '')
+  assert.equal(afterG1[3].cabinId, '')
+
+  // Gia đình 2 cannot see c401 even though remainingCapacity(4) - 2 = 2 >= 2
+  assert.deepEqual(eligibleCabins(cabins, afterG1, 2, catalog).map(c => c.cabinId), ['c402', 'c201'])
+
+  // Changing member 1 to offer o2 (only c402) invalidates Gia đình 1's c401 while keeping Gia đình 2's valid c201
+  const withG2 = applyCabinToGroup(afterG1, 2, 'c201', cabins, catalog)
+  const mutated = withG2.map((p, i) => (i === 1 ? { ...p, farePackageOfferId: 'o2', farePackagePriceRevisionId: 'p2' } : p))
+  const invalidated = invalidateIncompatibleGroupCabins(mutated, cabins, catalog)
+  assert.equal(invalidated[0].cabinId, '')
+  assert.equal(invalidated[1].cabinId, '')
+  assert.equal(invalidated[2].cabinId, 'c201')
+  assert.equal(invalidated[3].cabinId, 'c201')
+  // Intersection of o1 and o2 for Gia đình 1 is ['c402']
+  assert.deepEqual(eligibleCabins(cabins, invalidated, 0, catalog).map(c => c.cabinId), ['c402'])
+
+  // Guided recovery copy for FARE_CATEGORY_CAPACITY_UNAVAILABLE
+  assert.equal(
+    bookingTransactionFailure(new ApiError('cap', 409, 'FARE_CATEGORY_CAPACITY_UNAVAILABLE')),
+    'Hạng cabin này không còn đủ phòng phù hợp cho các nhóm đã chọn. Vui lòng chọn lại hạng phòng hoặc cách bố trí nhóm.',
+  )
+})
+
+test('MF3-A05: initial cabin allocation query key isolates users and bookings, verifies full response, and reconciles lost response', () => {
+  // 1. Query key isolation across accounts and bookings
+  const keyA1 = initialCabinAllocationQueryKey('agent-1', 'bk-1', 'Confirmed', true)
+  const keyB1 = initialCabinAllocationQueryKey('agent-2', 'bk-1', 'Confirmed', true)
+  const keyA2 = initialCabinAllocationQueryKey('agent-1', 'bk-2', 'Confirmed', true)
+  assert.notEqual(keyA1, keyB1, 'Query key must isolate different authenticated users')
+  assert.notEqual(keyA1, keyA2, 'Query key must isolate different bookings')
+
+  // 2. Strict allocation verification (bookingId, cabinGroupKey, active members, CATEGORY_HOLD preserved)
+  const group = {
+    cabinGroupKey: 'grp-1',
+    members: [
+      { bookingPassengerId: 'bp-1', fullName: 'A' },
+      { bookingPassengerId: 'bp-2', fullName: 'B' },
+    ],
+  }
+  const validSaved = {
+    ...booking,
+    bookingId: 'bk-1',
+    passengers: [
+      { bookingPassengerId: 'bp-1', participationStatus: 'Active', cabinId: 'c401', cabinSelectionMode: 'CATEGORY_HOLD', cabinGroupKey: 'grp-1' },
+      { bookingPassengerId: 'bp-2', participationStatus: 'Active', cabinId: 'c401', cabinSelectionMode: 'CATEGORY_HOLD', cabinGroupKey: 'grp-1' },
+    ],
+  }
+  assert.equal(isInitialCabinAllocationVerified(validSaved, 'bk-1', group, 'c401'), true)
+  // Wrong bookingId, missing member, wrong mode, or wrong groupKey must fail verification
+  assert.equal(isInitialCabinAllocationVerified({ ...validSaved, bookingId: 'bk-other' }, 'bk-1', group, 'c401'), false)
+  assert.equal(isInitialCabinAllocationVerified({ ...validSaved, passengers: [validSaved.passengers[0]] }, 'bk-1', group, 'c401'), false)
+  assert.equal(isInitialCabinAllocationVerified({
+    ...validSaved,
+    passengers: validSaved.passengers.map((p) => ({ ...p, cabinSelectionMode: 'PHYSICAL_CABIN' })),
+  }, 'bk-1', group, 'c401'), false)
+  assert.equal(isInitialCabinAllocationVerified({
+    ...validSaved,
+    passengers: validSaved.passengers.map((p) => ({ ...p, cabinGroupKey: 'grp-other' })),
+  }, 'bk-1', group, 'c401'), false)
+
+  // 3. Lost-response reconciliation: COMMITTED vs NOT_COMMITTED (with stale cabin) vs ALLOCATED_DIFFERENT
+  const pending = { bookingId: 'bk-1', groupKey: 'grp-1', cabinId: 'c401', memberIds: ['bp-1', 'bp-2'] }
+  const committed = reconcileInitialCabinAllocation(
+    validSaved,
+    { bookingId: 'bk-1', canAllocate: true, groups: [{ cabinGroupKey: 'grp-1', allocated: true, assignedCabinId: 'c401', assignedCabinNumber: 'B401', eligibleCabins: [] }] },
+    pending,
+  )
+  assert.equal(committed.status, 'COMMITTED')
+
+  const notCommittedStale = reconcileInitialCabinAllocation(
+    { ...booking, bookingId: 'bk-1', passengers: [] },
+    { bookingId: 'bk-1', canAllocate: true, groups: [{ cabinGroupKey: 'grp-1', allocated: false, eligibleCabins: [{ cabinId: 'c402', cabinNumber: 'B402' }] }] },
+    pending,
+  )
+  assert.equal(notCommittedStale.status, 'NOT_COMMITTED')
+  assert.equal(notCommittedStale.cabinStillEligible, false)
+
+  const allocatedDifferent = reconcileInitialCabinAllocation(
+    { ...booking, bookingId: 'bk-1', passengers: [] },
+    { bookingId: 'bk-1', canAllocate: true, groups: [{ cabinGroupKey: 'grp-1', allocated: true, assignedCabinId: 'c402', assignedCabinNumber: 'B402', eligibleCabins: [] }] },
+    pending,
+  )
+  assert.equal(allocatedDifferent.status, 'ALLOCATED_DIFFERENT')
+})

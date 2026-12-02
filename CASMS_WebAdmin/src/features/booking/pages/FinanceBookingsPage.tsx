@@ -190,6 +190,8 @@ function FinanceWorkspace() {
                 key={selected.id}
                 bookingId={selected.id}
                 currency={activeCurrency}
+                bookingStatus={detail.data?.bookingStatus ?? activeStatus}
+                holdExpiresAt={detail.data?.holdExpiresAt}
                 bookingTotalPaid={detail.data?.totalPaidAmount}
                 bookingOutstanding={detail.data?.outstandingBalance}
                 onChanged={() => { detail.retry(); list.retry() }}
@@ -205,7 +207,14 @@ function FinanceWorkspace() {
           <div className={styles.financeDetailMain}>
             <BookingInvoiceSettlementPanel key={selected.id + '-invoice-' + documentRevision} bookingId={selected.id} bookingReference={activeReference} amount={detail.data?.agreedFareAmount} currency={activeCurrency} />
             <OnboardSettlement key={selected.id + '-settlement'} bookingId={selected.id} />
-            <RefundHistory key={selected.id + '-refunds'} bookingId={selected.id} onChanged={() => { setDocumentRevision(value => value + 1); detail.retry() }} />
+            <RefundHistory
+              key={selected.id + '-refunds'}
+              bookingId={selected.id}
+              bookingStatus={detail.data?.bookingStatus}
+              cancellationReason={detail.data?.cancellationReason}
+              grossCollectedAmount={detail.data?.grossCollectedAmount ?? detail.data?.totalPaidAmount}
+              onChanged={() => { setDocumentRevision(value => value + 1); detail.retry() }}
+            />
           </div>
         </section>}
 

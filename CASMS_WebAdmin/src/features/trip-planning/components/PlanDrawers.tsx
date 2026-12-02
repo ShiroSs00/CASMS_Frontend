@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Button, Field, Modal, Notice } from '@/shared/ui'
 import { validTimeZone } from '@/shared/lib/journey-time'
 import { useSources } from '../hooks'
-import { countryLabel, domesticRegionLabel, kindLabels, newKey, SHIP_ZONE, shortTime, timeNumber, type Content, type Entry, type Stop, type Source, type TripInfo, type Violation } from '../model/plan'
+import { countryLabel, deriveShoreExcursionEnd, domesticRegionLabel, kindLabels, newKey, SHIP_ZONE, shortTime, timeNumber, type Content, type Entry, type Stop, type Source, type TripInfo, type Violation } from '../model/plan'
 import styles from '../Planning.module.css'
 import { DestinationVisits } from './DestinationVisits'
 import { SourcePicker } from './SourcePicker'
@@ -242,10 +242,11 @@ export function EntryDrawer(props:EntryDrawerProps) {
 
 function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,onClose,onApply,violation}:EntryDrawerProps) {
   const onboard=kind==='ONBOARD_ACTIVITY'
+  const catalogShoreAdd=kind==='SHORE_EXCURSION'&&!entry
   const server=useViolationField(violation,'entry-draft',readOnly,onboard)
   const [keyword,setKeyword]=useState(''),[categoryFilter,setCategoryFilter]=useState(''),[retained,setRetained]=useState<Source>()
   const categories=useSources('activityCategories',{},kind==='ONBOARD_ACTIVITY')
-  const initialStop=kind==='SHORE_EXCURSION'?content.stops.find(s=>s.clientKey===initialStopClientKey):undefined
+  const initialStop=kind==='SHORE_EXCURSION'?(content.stops.find(s=>s.clientKey===initialStopClientKey)??content.stops[0]):undefined
   const [initialEntrySnapshot]=useState<Entry>(()=>structuredClone(entry??{clientKey:newKey(),dayNumber,kind,sourceId:null,serviceId:null,stopClientKey:initialStop?.clientKey??null,title:'',startDayNumber:initialStop?.arrivalDayNumber??dayNumber,plannedStartTime:'',endDayNumber:initialStop?.allAboardDayNumber??initialStop?.departureDayNumber??dayNumber,plannedEndTime:'',timeZoneId:kind==='SHORE_EXCURSION'?'':SHIP_ZONE,locationText:'',meetingPoint:'',notes:''}))
   const [draft,setDraft]=useState<Entry>(()=>structuredClone(initialEntrySnapshot)),[attempted,setAttempted]=useState(false),[touched,setTouched]=useState<Record<string,boolean>>({})
   const entryDirty=JSON.stringify(draft)!==JSON.stringify(initialEntrySnapshot)
@@ -285,6 +286,26 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
   const chosen=sources.data.find(source=>source.id===draft.sourceId)??(filtering&&retained?.id===draft.sourceId?retained:undefined)
   function search(value:string){if(chosen)setRetained(chosen);setKeyword(value)}
   function filterCategory(value:string){if(chosen)setRetained(chosen);setCategoryFilter(value)}
+  function changeStop(nextStopClientKey:string){
+    const targetStop=content.stops.find(s=>s.clientKey===nextStopClientKey)
+    setSelectedDestinationId('')
+    setKeyword('')
+    setRetained(undefined)
+    setDraft(old=>({
+      ...old,
+      stopClientKey:nextStopClientKey||null,
+      destinationId:null,
+      destinationName:null,
+      sourceId:null,
+      sourceExcursionId:null,
+      title:'',
+      meetingPoint:'',
+      notes:'',
+      startDayNumber:targetStop?.arrivalDayNumber??dayNumber,
+      endDayNumber:targetStop?.allAboardDayNumber??targetStop?.departureDayNumber??dayNumber,
+      plannedEndTime:'',
+    }))
+  }
   function changeDestination(nextDestinationId:string){
     setSelectedDestinationId(nextDestinationId)
     setKeyword('')
@@ -294,7 +315,9 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
       ...old,
       destinationId:nextDestinationId||null,
       destinationName:target?.destinationName??null,
-      ...(old.destinationId&&old.destinationId!==nextDestinationId?{sourceId:null,sourceExcursionId:null}:{}),
+      sourceId:null,
+      sourceExcursionId:null,
+      ...(catalogShoreAdd?{title:'',meetingPoint:'',notes:'',plannedEndTime:''}:{}),
     }))
   }
 
@@ -303,17 +326,32 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
   const stopLimitTime=stop?(limitByAllAboard?stop.allAboardTime!:stop.plannedDepartureTime):null
   const stopStartBound=stop?.plannedArrivalTime?timeNumber(stop.arrivalDayNumber,stop.plannedArrivalTime):null
   const stopEndBound=stop&&stopLimitTime?timeNumber(stopLimitDay,stopLimitTime):null
+  const stopDepBound=stop?.plannedDepartureTime?timeNumber(stop.departureDayNumber,stop.plannedDepartureTime):null
+
+  const hasValidCatalogDuration=typeof chosen?.estimatedDurationMinutes==='number'&&Number.isFinite(chosen.estimatedDurationMinutes)&&chosen.estimatedDurationMinutes>0
+  const derivedEnd=catalogShoreAdd&&chosen&&hasValidCatalogDuration?deriveShoreExcursionEnd(draft.startDayNumber,draft.plannedStartTime,chosen.estimatedDurationMinutes):null
+  const effectiveEndDay=catalogShoreAdd?(derivedEnd?.endDayNumber??draft.startDayNumber):draft.endDayNumber
+  const effectiveEndTime=catalogShoreAdd?(derivedEnd?.plannedEndTime??''):draft.plannedEndTime
 
   if(!draft.sourceId||!chosen)errors.sourceId='Chọn nguồn hợp lệ từ danh mục.'
+  if(catalogShoreAdd&&chosen&&!hasValidCatalogDuration){
+    errors.sourceId='Tour chưa có thời lượng dự kiến. Vui lòng cập nhật danh mục trước khi gắn.'
+  }
   if(onboard&&(draft.locationText?.length??0)>255)errors.locationText='Địa điểm tối đa 255 ký tự.'
-  if(!draft.title.trim())errors.title='Nhập tiêu đề.'
-  if(draft.title.length>200)errors.title='Tiêu đề tối đa 200 ký tự.'
+  if(!catalogShoreAdd){
+    if(!draft.title.trim())errors.title='Nhập tiêu đề.'
+    if(draft.title.length>200)errors.title='Tiêu đề tối đa 200 ký tự.'
+  }
   if(!draft.plannedStartTime)errors.plannedStartTime='Nhập giờ bắt đầu.'
-  if(!draft.plannedEndTime)errors.plannedEndTime='Nhập giờ kết thúc.'
-  else if(draft.plannedStartTime&&timeNumber(draft.endDayNumber,draft.plannedEndTime)<=timeNumber(draft.startDayNumber,draft.plannedStartTime))errors.plannedEndTime='Kết thúc phải sau bắt đầu.'
-  if(draft.startDayNumber<1||draft.endDayNumber>content.days.length)errors.plannedEndTime='Thời gian phải nằm trong các ngày của lịch trình.'
+  if(!catalogShoreAdd){
+    if(!draft.plannedEndTime)errors.plannedEndTime='Nhập giờ kết thúc.'
+    else if(draft.plannedStartTime&&timeNumber(draft.endDayNumber,draft.plannedEndTime)<=timeNumber(draft.startDayNumber,draft.plannedStartTime))errors.plannedEndTime='Kết thúc phải sau bắt đầu.'
+    if(draft.startDayNumber<1||draft.endDayNumber>content.days.length)errors.plannedEndTime='Thời gian phải nằm trong các ngày của lịch trình.'
+  } else if(derivedEnd&&(draft.startDayNumber<1||derivedEnd.endDayNumber>content.days.length)){
+    errors.plannedStartTime='Giờ kết thúc dự kiến vượt quá số ngày của lịch trình.'
+  }
   if(kind==='SHORE_EXCURSION') {
-    if(chosen?.portId&&stop&&chosen.portId!==stop.portId)errors.sourceId='Nguồn tham quan không thuộc cảng của lần ghé đã chọn.'
+    if(chosen?.portId&&stop&&chosen.portId!==stop.portId&&(!activeDestinationId||chosen.destinationId!==activeDestinationId))errors.sourceId='Nguồn tham quan không thuộc cảng của lần ghé đã chọn.'
     if(!stop)errors.stop='Chọn lần ghé cảng.'
     else if(plannedDestinations.length===0)errors.stop='Lần ghé này chưa có Điểm tham quan. Hãy bổ sung Điểm tham quan trong lần ghé cảng trước khi thêm tour bờ.'
     if(plannedDestinations.length>0&&!activeDestinationId)errors.destinationId='Chọn điểm tham quan đã lên kế hoạch cho lần ghé này.'
@@ -330,16 +368,34 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
       errors.plannedStartTime=`Tour bờ phải bắt đầu từ lúc tàu đến cảng (${shortTime(stop.plannedArrivalTime)}) trở đi.`
     } else if(stop&&draft.plannedStartTime&&stopEndBound!=null&&timeNumber(draft.startDayNumber,draft.plannedStartTime)>=stopEndBound){
       errors.plannedStartTime=`Giờ bắt đầu tour bờ phải trước hạn trở lại tàu / giờ kết thúc (${shortTime(stopLimitTime)}).`
-    }
-    if(stop&&draft.plannedEndTime&&stopEndBound!=null&&timeNumber(draft.endDayNumber,draft.plannedEndTime)>stopEndBound){
-      errors.plannedEndTime=`Tour bờ phải kết thúc không muộn hơn hạn trở lại tàu / giờ kết thúc (${shortTime(stopLimitTime)}).`
+    } else if(stop&&effectiveEndTime&&stopEndBound!=null&&timeNumber(effectiveEndDay,effectiveEndTime)>=stopEndBound){
+      const endLabel=`${effectiveEndDay>draft.startDayNumber?`Ngày ${effectiveEndDay} `:''}${shortTime(effectiveEndTime)}`
+      const msg=catalogShoreAdd
+        ? `Tour kết thúc dự kiến lúc ${endLabel}, phải trước hạn kết thúc cho phép là ${shortTime(stopLimitTime)}. Hãy chọn giờ bắt đầu sớm hơn hoặc tour có thời lượng phù hợp.`
+        : `Tour bờ kết thúc dự kiến (${endLabel}) phải trước hạn trở lại tàu (${shortTime(stopLimitTime)}).`
+      if(catalogShoreAdd)errors.plannedStartTime=msg
+      else errors.plannedEndTime=msg
+    } else if(stop&&effectiveEndTime&&stopDepBound!=null&&timeNumber(effectiveEndDay,effectiveEndTime)>=stopDepBound){
+      const msg=catalogShoreAdd
+        ? `Tour kết thúc dự kiến lúc ${shortTime(effectiveEndTime)}, phải trước giờ tàu rời cảng (${shortTime(stop.plannedDepartureTime)}). Hãy chọn giờ bắt đầu sớm hơn hoặc tour có thời lượng phù hợp.`
+        : `Tour bờ kết thúc dự kiến (${shortTime(effectiveEndTime)}) phải trước giờ tàu rời cảng (${shortTime(stop.plannedDepartureTime)}).`
+      if(catalogShoreAdd)errors.plannedStartTime=msg
+      else errors.plannedEndTime=msg
     }
   }
   const immediateEntryError=(field:string)=>
     (field==='plannedStartTime'&&Boolean(draft.plannedStartTime&&errors.plannedStartTime))
     ||(field==='plannedEndTime'&&Boolean(draft.plannedEndTime&&errors.plannedEndTime))
     ||(field==='sourceId'&&Boolean(chosen&&errors.sourceId))
-  const shown=(field:string)=>server.errorFor(field)??(attempted||touched[field]||immediateEntryError(field)?errors[field]:undefined)
+  const shown=(field:string)=>{
+    const directServer=server.errorFor(field)
+    if(directServer)return directServer
+    if(catalogShoreAdd&&field==='plannedStartTime'){
+      const derivedEndServer=server.errorFor('plannedEndTime')??server.errorFor('end')??server.errorFor('endDayNumber')
+      if(derivedEndServer)return derivedEndServer
+    }
+    return attempted||touched[field]||immediateEntryError(field)?errors[field]:undefined
+  }
   const touch=(field:string)=>()=>setTouched(old=>({...old,[field]:true}))
   const allowedDays=kind==='SHORE_EXCURSION'&&stop?content.days.filter(d=>d.dayNumber>=stop.arrivalDayNumber&&d.dayNumber<=stopLimitDay):content.days
   const dayChoices=allowedDays.length?allowedDays:content.days
@@ -355,18 +411,34 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
       dayNumber:draft.startDayNumber,
       timeZoneId:zone!,
       serviceId:null,
+      ...(catalogShoreAdd&&chosen&&derivedEnd?{
+        deriveEndTimeFromSource:true,
+        title:chosen.name??chosen.label,
+        meetingPoint:chosen.meetingPoint??null,
+        notes:null,
+        endDayNumber:derivedEnd.endDayNumber,
+        plannedEndTime:derivedEnd.plannedEndTime,
+      }:{}),
       ...(kind==='SHORE_EXCURSION'?{
-        destinationId:chosen?.destinationId??activeDestinationId??draft.destinationId??null,
-        destinationName:chosen?.destinationName??activeDestination?.destinationName??draft.destinationName??null,
+        destinationId:activeDestinationId||chosen?.destinationId||draft.destinationId||null,
+        destinationName:activeDestination?.destinationName??chosen?.destinationName??draft.destinationName??null,
       }:{}),
     }
     onApply([saved]);onClose()
   }
   const excursionDestinationLabel=chosen?.destinationName??activeDestination?.destinationName??draft.destinationName
-  return <Modal variant="drawer" wide title={`${readOnly?'Xem':entry?'Chỉnh':'Thêm'} ${kindLabels[kind].toLocaleLowerCase('vi')}`} onClose={onClose} protectChanges={!readOnly} dirty={entryDirty} footer={<><Button tone="secondary" data-overlay-dismiss onClick={onClose}>{readOnly?'Đóng':'Hủy'}</Button>{!readOnly&&<Button type="submit" form="entry-draft" disabled={sources.loading||Boolean(sources.error)||!chosen||(kind==='SHORE_EXCURSION'&&plannedDestinations.length===0)}>{entry?'Cập nhật mục':'Thêm vào lịch trình'}</Button>}</>}>
+  return <Modal variant="drawer" wide title={`${readOnly?'Xem':entry?'Chỉnh':'Thêm'} ${kindLabels[kind].toLocaleLowerCase('vi')}`} onClose={onClose} protectChanges={!readOnly} dirty={entryDirty} footer={<><Button tone="secondary" data-overlay-dismiss onClick={onClose}>{readOnly?'Đóng':'Hủy'}</Button>{!readOnly&&<Button type="submit" form="entry-draft" disabled={sources.loading||Boolean(sources.error)||!chosen||(kind==='SHORE_EXCURSION'&&plannedDestinations.length===0)||(catalogShoreAdd&&!hasValidCatalogDuration)}>{entry?'Cập nhật mục':'Thêm vào lịch trình'}</Button>}</>}>
     <form tabIndex={-1} onChangeCapture={server.dismiss} id="entry-draft" className={styles.single} onSubmit={e=>apply(e)} noValidate>
       {server.notice}
-      {kind==='SHORE_EXCURSION'&&<Field htmlFor="entry-stop" label="Cảng tổ chức" error={shown('stop')}><input id="entry-stop" value={stop?.portName??'Không tìm thấy cảng'} readOnly aria-invalid={Boolean(shown('stop'))}/></Field>}
+      {kind==='SHORE_EXCURSION'&&(catalogShoreAdd&&content.stops.length>1?(
+        <Field htmlFor="entry-stop" label="Lần ghé cảng *" error={shown('stop')}>
+          <select id="entry-stop" value={draft.stopClientKey??''} disabled={readOnly} aria-invalid={Boolean(shown('stop'))} onChange={e=>changeStop(e.target.value)}>
+            {content.stops.map(item=><option key={item.clientKey} value={item.clientKey}>Lần ghé {item.stopOrder} · {item.portName??'Cảng'} (Ngày {item.arrivalDayNumber}{item.departureDayNumber>item.arrivalDayNumber?`–${item.departureDayNumber}`:''})</option>)}
+          </select>
+        </Field>
+      ):(
+        <Field htmlFor="entry-stop" label="Cảng tổ chức" error={shown('stop')}><input id="entry-stop" value={stop?.portName??'Không tìm thấy cảng'} readOnly aria-invalid={Boolean(shown('stop'))}/></Field>
+      ))}
       {kind==='SHORE_EXCURSION'&&stop&&plannedDestinations.length===0&&(
         <Notice title="Chưa có điểm tham quan cho lần ghé" tone="warning">
           Lần ghé cảng này chưa có điểm đến nào trong mục Điểm tham quan. Hãy đóng hộp thoại này, mở thông tin lần ghé cảng để thêm điểm tham quan rồi mới chọn tour bờ.
@@ -385,16 +457,43 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
         </Field>
       )}
       {kind==='ONBOARD_ACTIVITY'&&!readOnly&&<Field htmlFor="entry-category-filter" label="Nhóm hoạt động" error={categories.error||undefined}><select id="entry-category-filter" value={categoryFilter} disabled={categories.loading||Boolean(categories.error)||sources.loading} onChange={e=>filterCategory(e.target.value)}><option value="">Tất cả nhóm</option>{categories.data.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select>{categories.error&&<Button type="button" tone="text" onClick={categories.retry}>Tải lại nhóm</Button>}</Field>}
-      {(kind!=='SHORE_EXCURSION'||(stop&&plannedDestinations.length>0))&&<SourcePicker id="entry-source" label={kind==='ONBOARD_ACTIVITY'?'Hoạt động *':'Tour tham quan trên bờ *'} placeholder={kind==='ONBOARD_ACTIVITY'?'Chọn hoạt động':'Chọn tour bờ theo điểm tham quan đã chọn'} emptyMessage={kind==='SHORE_EXCURSION'?'Điểm tham quan này chưa có tour bờ nào được cảng phục vụ trong danh mục.':'Danh mục chưa có nguồn phù hợp.'} value={draft.sourceId??''} selectedLabel={draft.title} selectedSource={chosen} options={sources.data} loading={sources.loading} loadError={sources.error} error={shown('sourceId')} readOnly={readOnly} retry={()=>{setRetained(undefined);sources.retry()}} onBlur={touch('sourceId')} searchValue={keyword} onSearch={search} filtered={Boolean(categoryFilter)} onChange={id=>{const source=sources.data.find(item=>item.id===id);if(source){setDraft(old=>selectEntrySource(old,source,chosen));setRetained(source)}else{change('sourceId',null);setRetained(undefined)}}}/>}
-      {(draft.categoryName||draft.displayLocation||draft.referenceShipName||(kind==='SHORE_EXCURSION'&&excursionDestinationLabel))&&<div className={styles.sourceContext}>{kind==='SHORE_EXCURSION'&&excursionDestinationLabel&&<span>Điểm tham quan: {excursionDestinationLabel}</span>}{kind==='SHORE_EXCURSION'&&chosen?.supplierName&&<span>Đơn vị cung cấp: {chosen.supplierName}</span>}{draft.categoryName&&<span>{draft.categoryName}</span>}{draft.referenceShipName&&<span>Tàu tham chiếu: {draft.referenceShipName}</span>}{draft.displayLocation&&<span>Vị trí tham chiếu: {draft.displayLocation}</span>}</div>}
-      <Field htmlFor="entry-title" label="Tiêu đề *" error={shown('title')}><input id="entry-title" maxLength={200} value={draft.title??''} disabled={readOnly} aria-invalid={Boolean(shown('title'))} onBlur={touch('title')} onChange={e=>change('title',e.target.value)}/></Field>
+      {(kind!=='SHORE_EXCURSION'||(stop&&plannedDestinations.length>0))&&<SourcePicker id="entry-source" label={kind==='ONBOARD_ACTIVITY'?'Hoạt động *':'Tour tham quan trên bờ *'} placeholder={kind==='ONBOARD_ACTIVITY'?'Chọn hoạt động':'Chọn tour bờ theo điểm tham quan đã chọn'} emptyMessage={kind==='SHORE_EXCURSION'?'Chưa có tour khả dụng tại điểm tham quan này.':'Danh mục chưa có nguồn phù hợp.'} value={draft.sourceId??''} selectedLabel={draft.title} selectedSource={chosen} options={sources.data} loading={sources.loading} loadError={sources.error} error={shown('sourceId')} readOnly={readOnly} retry={()=>{setRetained(undefined);sources.retry()}} onBlur={touch('sourceId')} searchValue={keyword} onSearch={search} filtered={Boolean(categoryFilter)} onChange={id=>{const source=sources.data.find(item=>item.id===id);if(source){setDraft(old=>selectEntrySource(old,source,chosen));setRetained(source)}else{change('sourceId',null);setRetained(undefined)}}}/>}
+      {catalogShoreAdd&&chosen&&(
+        <dl className={styles.portContext} aria-label="Thông tin tour nguồn (chỉ xem)">
+          <div><dt>Tên tour</dt><dd><strong>{chosen.name??chosen.label}</strong></dd></div>
+          <div><dt>Điểm tập trung</dt><dd>{chosen.meetingPoint?.trim()||'Theo hướng dẫn danh mục'}</dd></div>
+          <div><dt>Thời lượng dự kiến</dt><dd>{hasValidCatalogDuration?`${chosen.estimatedDurationMinutes} phút`:'Chưa cấu hình'}</dd></div>
+          {chosen.supplierName&&<div><dt>Nhà cung cấp</dt><dd>{chosen.supplierName}</dd></div>}
+          {typeof chosen.price==='number'&&<div><dt>Giá tham khảo</dt><dd>{chosen.price.toLocaleString('vi-VN')} {chosen.currencyCode??'VND'}</dd></div>}
+          {chosen.description&&<div><dt>Mô tả</dt><dd>{chosen.description}</dd></div>}
+        </dl>
+      )}
+      {!catalogShoreAdd&&(draft.categoryName||draft.displayLocation||draft.referenceShipName||(kind==='SHORE_EXCURSION'&&excursionDestinationLabel))&&<div className={styles.sourceContext}>{kind==='SHORE_EXCURSION'&&excursionDestinationLabel&&<span>Điểm tham quan: {excursionDestinationLabel}</span>}{kind==='SHORE_EXCURSION'&&chosen?.supplierName&&<span>Đơn vị cung cấp: {chosen.supplierName}</span>}{draft.categoryName&&<span>{draft.categoryName}</span>}{draft.referenceShipName&&<span>Tàu tham chiếu: {draft.referenceShipName}</span>}{draft.displayLocation&&<span>Vị trí tham chiếu: {draft.displayLocation}</span>}</div>}
+      {!catalogShoreAdd&&<Field htmlFor="entry-title" label="Tiêu đề *" error={shown('title')}><input id="entry-title" maxLength={200} value={draft.title??''} disabled={readOnly} aria-invalid={Boolean(shown('title'))} onBlur={touch('title')} onChange={e=>change('title',e.target.value)}/></Field>}
       {kind==='SHORE_EXCURSION'&&stop?.plannedArrivalTime&&stopLimitTime?<p className={styles.timeContext}>Khung giờ cho phép tại cảng: {stop.arrivalDayNumber===stopLimitDay?`Ngày ${stop.arrivalDayNumber} · ${shortTime(stop.plannedArrivalTime)} – ${shortTime(stopLimitTime)}`:`Ngày ${stop.arrivalDayNumber} ${shortTime(stop.plannedArrivalTime)} → Ngày ${stopLimitDay} ${shortTime(stopLimitTime)}`}</p>:kind!=='SHORE_EXCURSION'&&<p className={styles.timeContext}>Giờ Việt Nam</p>}
-      <div className={styles.grid}><Field htmlFor="entry-start-day" label="Ngày bắt đầu">{daySelect(draft.startDayNumber,n=>change('startDayNumber',n),'entry-start-day')}</Field><Field htmlFor="entry-start" label="Giờ bắt đầu *" error={shown('plannedStartTime')}><input id="entry-start" type="time" min={sameDayMin} max={sameDayMax} step={timeStep(draft.plannedStartTime)} value={draft.plannedStartTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedStartTime'))} onBlur={touch('plannedStartTime')} onChange={e=>change('plannedStartTime',e.target.value)}/></Field><Field htmlFor="entry-end-day" label="Ngày kết thúc">{daySelect(draft.endDayNumber,n=>change('endDayNumber',n),'entry-end-day')}</Field><Field htmlFor="entry-end" label="Giờ kết thúc *" error={shown('plannedEndTime')}><input id="entry-end" type="time" min={draft.plannedStartTime&&singleStopDay?draft.plannedStartTime.slice(0,5):sameDayMin} max={sameDayMax} step={timeStep(draft.plannedEndTime)} value={draft.plannedEndTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedEndTime'))} onBlur={touch('plannedEndTime')} onChange={e=>change('plannedEndTime',e.target.value)}/></Field></div>
+      <div className={styles.grid}>
+        <Field htmlFor="entry-start-day" label="Ngày bắt đầu">{daySelect(draft.startDayNumber,n=>change('startDayNumber',n),'entry-start-day')}</Field>
+        <Field htmlFor="entry-start" label="Giờ bắt đầu *" error={shown('plannedStartTime')}><input id="entry-start" type="time" min={sameDayMin} max={sameDayMax} step={timeStep(draft.plannedStartTime)} value={draft.plannedStartTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedStartTime'))} onBlur={touch('plannedStartTime')} onChange={e=>change('plannedStartTime',e.target.value)}/></Field>
+        {catalogShoreAdd ? (
+          <Field htmlFor="entry-derived-end" label="Kết thúc dự kiến (tự tính từ thời lượng)">
+            <output id="entry-derived-end">
+              {derivedEnd
+                ? `${scheduleDayLabel(derivedEnd.endDayNumber,content.days.length)} · ${shortTime(derivedEnd.plannedEndTime)}`
+                : 'Chọn tour và giờ bắt đầu để xem giờ kết thúc dự kiến'}
+            </output>
+          </Field>
+        ) : (
+          <>
+            <Field htmlFor="entry-end-day" label="Ngày kết thúc">{daySelect(draft.endDayNumber,n=>change('endDayNumber',n),'entry-end-day')}</Field>
+            <Field htmlFor="entry-end" label="Giờ kết thúc *" error={shown('plannedEndTime')}><input id="entry-end" type="time" min={draft.plannedStartTime&&singleStopDay?draft.plannedStartTime.slice(0,5):sameDayMin} max={sameDayMax} step={timeStep(draft.plannedEndTime)} value={draft.plannedEndTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedEndTime'))} onBlur={touch('plannedEndTime')} onChange={e=>change('plannedEndTime',e.target.value)}/></Field>
+          </>
+        )}
+      </div>
       {onboard&&<>
         <Field htmlFor="entry-location" label="Địa điểm tổ chức" error={shown('locationText')}><input id="entry-location" aria-invalid={Boolean(shown('locationText'))} aria-describedby="entry-meeting-help" onBlur={touch('locationText')} maxLength={255} value={draft.locationText??''} disabled={readOnly} onChange={e=>change('locationText',e.target.value)}/></Field>
         <Field htmlFor="entry-meeting" label="Điểm tập trung" error={shown('meetingPoint')}><input id="entry-meeting" maxLength={255} value={draft.meetingPoint??''} disabled={readOnly} aria-invalid={Boolean(shown('meetingPoint'))} aria-describedby="entry-meeting-help" onBlur={touch('meetingPoint')} onChange={e=>change('meetingPoint',e.target.value)}/><small id="entry-meeting-help">Trước khi chốt mẫu, điền địa điểm tổ chức hoặc điểm tập trung.</small></Field>
       </>}
-      <Field htmlFor="entry-notes" label="Ghi chú"><textarea id="entry-notes" rows={3} value={draft.notes??''} disabled={readOnly} onChange={e=>change('notes',e.target.value)}/></Field>
+      {!catalogShoreAdd&&<Field htmlFor="entry-notes" label="Ghi chú"><textarea id="entry-notes" rows={3} value={draft.notes??''} disabled={readOnly} onChange={e=>change('notes',e.target.value)}/></Field>}
     </form>
   </Modal>
 }

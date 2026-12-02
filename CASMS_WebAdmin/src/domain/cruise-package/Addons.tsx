@@ -203,7 +203,7 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
           {configuration.error && <Button tone="secondary" onClick={configuration.retry}>Tải lại điều kiện dịch vụ mua thêm</Button>}
           {locked && <Notice title="Chưa thể thêm dịch vụ mua thêm" tone="warning">Cấu hình dịch vụ mua thêm đã khóa vì chuyến và hồ sơ hiện không cho phép chỉnh sửa.</Notice>}
           {!locked && configuration.data && !configuration.data.canCreate && <Notice title="Chưa thể cấu hình dịch vụ mua thêm" tone="warning">{configuration.data.reason}</Notice>}
-          {!creating && <Button disabled={createBlocked} onClick={() => setCreating(true)}>Thêm dịch vụ mua thêm</Button>}
+          {!creating && <Button tone="secondary" autoWidth disabled={createBlocked} onClick={() => setCreating(true)}>Thêm dịch vụ mua thêm</Button>}
         </>
       )}
       {!creating && !query.loading && !query.error && query.data?.length === 0 && (

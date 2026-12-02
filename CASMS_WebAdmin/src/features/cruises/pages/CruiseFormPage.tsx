@@ -65,7 +65,51 @@ const normalizeShipSearch = (text: string) =>
   text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi').trim()
 
 const shipStatusLabel = (status: string) =>
-  ({ DRAFT: 'Đang thiết lập', READY: 'Sẵn sàng', IN_SERVICE: 'Đang khai thác', MAINTENANCE: 'Đang bảo trì', SUSPENDED: 'Tạm dừng', RETIRED: 'Đã ngừng hoạt động' } as Record<string, string>)[status] ?? status
+  ({ DRAFT: 'Đang thiết lập', READY: 'Sẵn sàng', IN_SERVICE: 'Đang hoạt động', MAINTENANCE: 'Đang bảo trì', SUSPENDED: 'Tạm dừng', RETIRED: 'Đã ngừng hoạt động' } as Record<string, string>)[status] ?? status
+
+type ShipAssignmentIntent = {
+  userId: string
+  cruiseId: string
+  operation: 'assign' | 'change' | 'unassign'
+  originalShipId: string | null
+  requestedShipId: string | null
+  expectedCruiseRevision: number | null
+  draftSaved: boolean
+}
+
+function shipRecoveryKey(userId: string | null | undefined, cruiseId: string | undefined) {
+  return userId && cruiseId ? `casms:ship-assignment-recovery:${userId}:${cruiseId}` : null
+}
+
+function loadShipIntent(userId: string | null | undefined, cruiseId: string | undefined): ShipAssignmentIntent | null {
+  if (!userId || !cruiseId) return null
+  const key = shipRecoveryKey(userId, cruiseId)
+  if (!key) return null
+  try {
+    const raw = window.sessionStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<ShipAssignmentIntent>
+    if (parsed.userId !== userId || parsed.cruiseId !== cruiseId || !['assign', 'change', 'unassign'].includes(String(parsed.operation))) return null
+    return {
+      userId,
+      cruiseId,
+      operation: parsed.operation as ShipAssignmentIntent['operation'],
+      originalShipId: typeof parsed.originalShipId === 'string' ? parsed.originalShipId : null,
+      requestedShipId: typeof parsed.requestedShipId === 'string' ? parsed.requestedShipId : null,
+      expectedCruiseRevision: typeof parsed.expectedCruiseRevision === 'number' ? parsed.expectedCruiseRevision : null,
+      draftSaved: Boolean(parsed.draftSaved),
+    }
+  } catch { return null }
+}
+
+function saveShipIntent(intent: ShipAssignmentIntent | null, userId: string | null | undefined, cruiseId: string | undefined) {
+  const key = shipRecoveryKey(userId, cruiseId)
+  if (!key) return
+  try {
+    if (!intent) window.sessionStorage.removeItem(key)
+    else window.sessionStorage.setItem(key, JSON.stringify(intent))
+  } catch { /* ignore storage restrictions */ }
+}
 
 export function CruiseFormPage() {
   const [dateFieldsGeneration, setDateFieldsGeneration] = useState(0)
@@ -113,7 +157,16 @@ export function CruiseFormPage() {
   }
   const [changeSourceOpen, setChangeSourceOpen] = useState(false)
   const [previewRevision, setPreviewRevision] = useState<number | null>(restored?.previewRevision ?? null)
-  const [uncertain, setUncertain] = useState(() => !editing && (createIntent.storageError || ['unknown', 'sending', 'succeeded'].includes(createIntent.record?.status ?? '')))
+  const [uncertain, setUncertain] = useState(() => editing ? Boolean(loadShipIntent(access.userId, cruiseId)) : (createIntent.storageError || ['unknown', 'sending', 'succeeded'].includes(createIntent.record?.status ?? '')))
+  const [pendingShipIntent, setPendingShipIntent] = useState<ShipAssignmentIntent | null>(() => editing ? loadShipIntent(access.userId, cruiseId) : null)
+  const [shipRecoveryNotice, setShipRecoveryNotice] = useState<{ tone: 'success' | 'warning' | 'error'; title: string; detail: string } | null>(null)
+  useEffect(() => {
+    if (!editing) return
+    const restoredIntent = loadShipIntent(access.userId, cruiseId)
+    setPendingShipIntent(restoredIntent)
+    setUncertain(Boolean(restoredIntent))
+    setShipRecoveryNotice(null)
+  }, [editing, access.userId, cruiseId])
   const [params, setParams] = useSearchParams()
   const requestedSource = params.get('sourceVersionId')
   const invalidSource = !editing && params.has('sourceVersionId') && !requestedSource?.trim()
@@ -407,6 +460,16 @@ export function CruiseFormPage() {
           draftSaved = true
         }
         if (shipChanged) {
+          const op: ShipAssignmentIntent['operation'] = !prevShipId ? 'assign' : !nextShipId ? 'unassign' : 'change'
+          const capturedShipIntent: ShipAssignmentIntent = {
+            userId: access.userId ?? '',
+            cruiseId,
+            operation: op,
+            originalShipId: prevShipId,
+            requestedShipId: nextShipId,
+            expectedCruiseRevision: persisted.revision ?? draft.revision ?? null,
+            draftSaved,
+          }
           try {
             if (!prevShipId && nextShipId) {
               persisted = await cruiseApi.assignShip(cruiseId, nextShipId)
@@ -418,7 +481,16 @@ export function CruiseFormPage() {
               const changed = await cruiseApi.changeShip(cruiseId, nextShipId, expectedRev, 'Đổi tàu trên hồ sơ chuyến nháp')
               persisted = { ...persisted, shipId: changed.afterShipId, revision: changed.revision }
             }
+            saveShipIntent(null, access.userId, cruiseId)
+            setPendingShipIntent(null)
+            setShipRecoveryNotice(null)
           } catch (shipError) {
+            const unknownShipOutcome = mutationOutcomeUnknown(shipError)
+            if (unknownShipOutcome) {
+              saveShipIntent(capturedShipIntent, access.userId, cruiseId)
+              setPendingShipIntent(capturedShipIntent)
+              setUncertain(true)
+            }
             if (draftSaved) {
               setStoredCruise(persisted)
               setDraft(current => ({
@@ -429,12 +501,16 @@ export function CruiseFormPage() {
                 returnDatetime: localCruiseInput(persisted.returnDatetime),
                 departurePortId: persisted.departurePortId,
                 returnPortId: persisted.returnPortId,
-                shipId: persisted.shipId,
+                // Preserve attempted target ship selection so the user can review or adjust without re-entering saved fields.
+                shipId: nextShipId,
               }))
-              setDetailAttempt(value => value + 1)
               const reason = shipError instanceof Error ? shipError.message : 'Chưa cập nhật được phân công tàu.'
               setErrors(current => ({ ...current, shipId: reason }))
-              setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng thay đổi tàu chưa thành công: ${reason}`)
+              setSubmitError(
+                unknownShipOutcome
+                  ? 'Thông tin chuyến khởi hành đã được lưu, nhưng chưa xác nhận được kết quả thay đổi phân công tàu. Vui lòng đối chiếu trước khi thử lại.'
+                  : `Thông tin chuyến khởi hành đã được lưu, nhưng thay đổi tàu chưa thành công: ${reason}`,
+              )
               return
             }
             throw shipError
@@ -532,10 +608,78 @@ export function CruiseFormPage() {
     })
   }
 
+  async function reconcileShipAssignment() {
+    if (!editing || !cruiseId || !pendingShipIntent) return
+    setBusy(true)
+    setSubmitError('')
+    try {
+      const [ctx, events] = await Promise.all([
+        cruiseApi.assignmentContext(cruiseId),
+        cruiseApi.auditEvents(cruiseId).catch(() => null),
+      ])
+      const expectedEventTypes = pendingShipIntent.operation === 'assign'
+        ? ['SHIP_ASSIGNMENT', 'CRUISE_APPLY_CHANGE']
+        : pendingShipIntent.operation === 'unassign'
+          ? ['SHIP_UNASSIGNMENT']
+          : ['SHIP_CHANGE', 'CRUISE_APPLY_CHANGE']
+      const matchingAudit = events?.find(ev =>
+        Boolean(ev.eventType && expectedEventTypes.includes(ev.eventType))
+        && (!pendingShipIntent.userId || !ev.actorId || ev.actorId === pendingShipIntent.userId),
+      )
+      const shipMatchesTarget = ctx.shipId === pendingShipIntent.requestedShipId
+      const shipStillOriginal = ctx.shipId === pendingShipIntent.originalShipId
+      const revUnchanged = pendingShipIntent.expectedCruiseRevision != null && ctx.cruiseRevision === pendingShipIntent.expectedCruiseRevision
+
+      if (shipMatchesTarget && (matchingAudit || (events !== null && events.length === 0 && pendingShipIntent.expectedCruiseRevision != null && ctx.cruiseRevision > pendingShipIntent.expectedCruiseRevision))) {
+        saveShipIntent(null, access.userId, cruiseId)
+        setPendingShipIntent(null)
+        setUncertain(false)
+        setDetailAttempt(v => v + 1)
+        setShipRecoveryNotice({
+          tone: 'success',
+          title: 'Đã xác nhận thay đổi phân công tàu',
+          detail: 'Máy chủ đã ghi nhận đúng thay đổi phân công tàu theo yêu cầu trước đó.',
+        })
+      } else if (shipStillOriginal && (revUnchanged || !matchingAudit)) {
+        saveShipIntent(null, access.userId, cruiseId)
+        setPendingShipIntent(null)
+        setUncertain(false)
+        setDetailAttempt(v => v + 1)
+        setShipRecoveryNotice({
+          tone: 'warning',
+          title: 'Thay đổi tàu chưa được áp dụng',
+          detail: 'Trạng thái tàu trên máy chủ vẫn giữ nguyên như trước thao tác. Bạn có thể kiểm tra lại và thực hiện lại nếu cần.',
+        })
+      } else if (!shipMatchesTarget) {
+        saveShipIntent(null, access.userId, cruiseId)
+        setPendingShipIntent(null)
+        setUncertain(false)
+        setDetailAttempt(v => v + 1)
+        setShipRecoveryNotice({
+          tone: 'error',
+          title: 'Trạng thái tàu đã thay đổi khác với yêu cầu',
+          detail: 'Phân công tàu trên máy chủ đã được cập nhật bởi thao tác khác. Hệ thống đã tải lại dữ liệu mới nhất.',
+        })
+      } else {
+        setShipRecoveryNotice({
+          tone: 'warning',
+          title: 'Chưa đủ bằng chứng xác nhận người thực hiện',
+          detail: 'Tàu hiện tại khớp mục tiêu nhưng chưa đối chiếu được lịch sử kiểm toán. Vui lòng mở chi tiết chuyến để kiểm tra trước khi thao tác tiếp.',
+        })
+      }
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'Chưa thể đối chiếu trạng thái phân công tàu từ máy chủ.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return <CruiseFrame>
     <div className={`${styles.content} ${editing ? styles.editWorkspace : ''}`}>
+      {shipRecoveryNotice && <Notice title={shipRecoveryNotice.title} tone={shipRecoveryNotice.tone}>{shipRecoveryNotice.detail}</Notice>}
       {uncertain && <Notice title={createIntent.record?.status === 'succeeded' ? 'Đã tạo chuyến khởi hành' : editing ? 'Chưa xác nhận được thay đổi' : 'Chưa rõ chuyến khởi hành đã được tạo hay chưa'} tone="warning">
-        {createIntent.record?.status !== 'succeeded' && <p>{editing ? 'Mở lại chuyến khởi hành để kiểm tra thông tin đã lưu.' : 'Thông tin bạn đã nhập vẫn ở đây. Kiểm tra Danh sách chuyến khởi hành trước khi thử lại.'}</p>}
+        {createIntent.record?.status !== 'succeeded' && <p>{editing ? 'Mở lại chuyến khởi hành hoặc đối chiếu trực tiếp với máy chủ trước khi thử lại để tránh nộp trùng.' : 'Thông tin bạn đã nhập vẫn ở đây. Kiểm tra Danh sách chuyến khởi hành trước khi thử lại.'}</p>}
+        {editing && pendingShipIntent && <Button type="button" tone="secondary" disabled={busy} onClick={() => void reconcileShipAssignment()}>Đối chiếu kết quả phân công tàu</Button>}
         <ButtonLink tone="secondary" to={createIntent.record?.cruiseId ? '/admin/cruises/' + createIntent.record.cruiseId : editing ? '/admin/cruises/' + cruiseId : '/admin/cruises'}>
           {createIntent.record?.status === 'succeeded' && createIntent.record.cruiseId ? 'Mở chuyến vừa tạo' : editing ? 'Mở chi tiết chuyến' : 'Mở Danh sách chuyến khởi hành'}
         </ButtonLink>

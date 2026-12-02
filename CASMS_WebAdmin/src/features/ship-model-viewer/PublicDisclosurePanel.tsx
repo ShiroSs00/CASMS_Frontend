@@ -13,7 +13,7 @@ type Disclosure = { shipId: string; modelId: string; modelStatus: string; public
 const visibilityLabels: Record<Visibility, string> = { UNREVIEWED: 'Chưa rà soát', PUBLIC: 'Cho khách xem', INTERNAL: 'Nội bộ' }
 const releaseLabels: Record<Release, string> = { UNREVIEWED: 'Chưa rà soát', APPROVED: 'Đã duyệt công khai', REVOKED: 'Đã thu hồi' }
 const blockers: Record<string, string> = {
-  MODEL_NOT_READY: 'Mô hình chưa ở trạng thái Sẵn sàng.', SHIP_NOT_OPERATIONAL: 'Tàu chưa đủ trạng thái khai thác để hiển thị cho khách.',
+  MODEL_NOT_READY: 'Mô hình chưa ở trạng thái Sẵn sàng.', SHIP_NOT_OPERATIONAL: 'Tàu chưa đủ trạng thái hoạt động để hiển thị cho khách.',
   ASSET_IDENTITY_REQUIRED: 'Chưa xác định được phiên bản tệp mô hình.', PUBLIC_SAFE_ASSET_REQUIRED: 'Chưa có tệp 3D dành cho khách hợp lệ. Chuẩn bị và tải gói mô hình dành cho khách trước khi duyệt.',
   PUBLIC_AREA_INVALID: 'Kiểm tra tên công khai và khu vực thuộc manifest hiện tại.',
 }

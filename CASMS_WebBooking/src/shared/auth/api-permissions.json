@@ -1650,7 +1650,8 @@
     "path": "/booking/{bookingId}/contract/accept",
     "mode": "ANY",
     "permissions": [
-      "BOOKING_CONTRACT_MANAGE"
+      "BOOKING_CONTRACT_MANAGE",
+      "BOOKING_READ"
     ],
     "source": "com/casms/booking/controller/BookingController.java"
   },

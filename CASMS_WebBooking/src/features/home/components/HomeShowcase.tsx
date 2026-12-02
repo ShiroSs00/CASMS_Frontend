@@ -272,7 +272,7 @@ export function HomeShipInvitation({ cruises = [] }: { cruises?: HomeLiveCruise[
       <section className={styles.fleetBand} aria-labelledby="home-ship-title">
         <div className={styles.fleetHead}>
           <div>
-            <p className={styles.eyebrow}>ĐỘI TÀU ĐANG KHAI THÁC</p>
+            <p className={styles.eyebrow}>ĐỘI TÀU ĐANG HOẠT ĐỘNG</p>
             <h2 id="home-ship-title">Những con tàu dẫn đầu hải trình.</h2>
             <p>Khám phá không gian du thuyền đang mở bán, chọn tàu yêu thích và xem toàn bộ lịch khởi hành tương ứng.</p>
           </div>

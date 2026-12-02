@@ -48,8 +48,8 @@ export type DeckCapacity = { totalCabins: number; availableCabins: number; total
 export type AvailableCabinQuery = { shipId?: string; deckId?: string; cabinType?: CabinType; minCapacity?: number; isAccessible?: boolean }
 
 export const shipStatuses: Record<ShipStatus,string> = {
-  DRAFT:'Đang thiết lập',READY:'Sẵn sàng khai thác',IN_SERVICE:'Đang hoạt động',
-  MAINTENANCE:'Bảo trì',SUSPENDED:'Tạm đình chỉ',RETIRED:'Ngừng khai thác',
+  DRAFT:'Đang thiết lập',READY:'Sẵn sàng hoạt động',IN_SERVICE:'Đang hoạt động',
+  MAINTENANCE:'Bảo trì',SUSPENDED:'Tạm đình chỉ',RETIRED:'Ngừng hoạt động',
 }
 
 export const cabinStatuses: Record<CabinStatus, string> = {
@@ -64,5 +64,7 @@ export function entityName(entity: Entity) {
     : 'deckId' in entity ? `Cabin ${entity.number}` : `Boong ${entity.number} · ${entity.name || 'Chưa đặt tên'}`
 }
 export function formatDate(value?: string | null) {
-  return value && !Number.isNaN(new Date(value).getTime()) ? new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short' }).format(new Date(value)) : 'Chưa cập nhật'
+  return value && !Number.isNaN(new Date(value).getTime())
+    ? new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value))
+    : 'Chưa cập nhật'
 }

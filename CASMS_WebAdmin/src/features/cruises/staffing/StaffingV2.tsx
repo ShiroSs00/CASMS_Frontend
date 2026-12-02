@@ -72,7 +72,7 @@ const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; tit
     actor: 'Quản lý tàu',
     next: 'Quản lý lịch trình',
     title: 'Kiểm tra phương án nhân sự sau phân công',
-    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu khai thác; xác nhận hoặc trả Quản lý nhân sự bổ sung trước khi Quản lý lịch trình rà soát.',
+    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu hoạt động; xác nhận hoặc trả Quản lý nhân sự bổ sung trước khi Quản lý lịch trình rà soát.',
   },
   SHIP_CONFIRMED: {
     actor: 'Quản lý lịch trình',
@@ -123,6 +123,30 @@ function formatActivityKind(kind: string) {
   return kind
 }
 
+function expectedStatusForAction(action: StaffingAction, currentStatus: string): string | undefined {
+  switch (action) {
+    case 'SHIP_CHECKED':
+    case 'SEND_TO_HR':
+    case 'CRM_RETURN_HR':
+    case 'RETURNED':
+      return 'SENT_TO_HR'
+    case 'HR_RETURN_SHIP':
+    case 'CRM_RETURN_SHIP':
+      return 'PENDING_SHIP_REVIEW'
+    case 'SHIP_RETURN_ASM':
+      return 'PENDING_ASM'
+    case 'OPS_RETURN_CRM':
+      return 'SHIP_CONFIRMED'
+    case 'HR_SUBMITTED':
+    case 'SHIP_CONFIRMED':
+    case 'PLANNER_CONFIRMED':
+    case 'OPS_APPROVED':
+      return action
+    default:
+      return currentStatus
+  }
+}
+
 export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, activitySection }: {
   request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; activitySection?: ReactNode
 }) {
@@ -133,6 +157,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
   const [error, setError] = useState('')
+  const [recoveryNotice, setRecoveryNotice] = useState<{ tone: 'success' | 'info' | 'warning'; title: string; detail: string }>()
   const [stale, setStale] = useState(false)
   const [reason, setReason] = useState('')
   const [returning, setReturning] = useState(false)
@@ -149,17 +174,25 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
   const hr = !readOnly && !coordinator && stage === 'SENT_TO_HR'
     && access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
-  const crm = coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
-  const ops = !coordinator && stage === 'PLANNER_CONFIRMED'
+  const crm = !readOnly && coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
+  const ops = !readOnly && !coordinator && stage === 'PLANNER_CONFIRMED'
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
   const options = useReadQuery(`staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]))
 
-  async function mutate(change: () => Promise<ReviewDetails | StaffingRequest>, finish = false) {
+  async function mutate(
+    change: () => Promise<ReviewDetails | StaffingRequest>,
+    finish = false,
+    intent?: { action?: StaffingAction; expectedStatus?: string; returnReason?: string },
+  ) {
     if (lock.current || stale || readOnly || unavailable || details.refreshing || details.error) return
+    const beforeStatus = state?.request.status ?? request.status
+    const beforeRevision = state?.request.revision ?? request.revision
+    const targetRequestId = state?.request.id ?? request.id
     lock.current = true
     setBusy(true)
     setError('')
+    setRecoveryNotice(undefined)
     try {
       const result = await change()
       if ('request' in result) setLatest({ key: refreshKey, data: result })
@@ -171,8 +204,70 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
       if (finish) onCompleted()
       else onChanged()
     } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) {
+        const controller = new AbortController()
+        try {
+          const reloaded = await staffingApi.reviewDetails(targetRequestId, controller.signal)
+          const nextReq = reloaded.request
+          const matchedStatus = Boolean(intent?.expectedStatus && nextReq.status === intent.expectedStatus)
+          const matchedReason = !intent?.returnReason || (nextReq.returnReason ?? '').trim() === intent.returnReason.trim()
+          if (matchedStatus && nextReq.revision > beforeRevision && matchedReason) {
+            setLatest({ key: refreshKey, data: reloaded })
+            setReturning(false)
+            setReason('')
+            setDraft(undefined)
+            setStale(false)
+            setError('')
+            setRecoveryNotice({
+              tone: 'success',
+              title: 'Máy chủ đã ghi nhận thao tác trước đó',
+              detail: `Kết nối bị gián đoạn sau khi gửi, nhưng phương án đã được chuyển sang trạng thái "${staffingStatusLabel(nextReq)}" (Bản #${nextReq.revision}). Không cần gửi lại.`,
+            })
+            onChanged()
+            return
+          }
+          if (nextReq.revision === beforeRevision && nextReq.status === beforeStatus) {
+            setLatest({ key: refreshKey, data: reloaded })
+            setStale(false)
+            setError('')
+            setRecoveryNotice({
+              tone: 'warning',
+              title: 'Kết nối gián đoạn — chưa ghi nhận thay đổi',
+              detail: 'Hệ thống đã đối chiếu với máy chủ và xác nhận yêu cầu vẫn ở trạng thái cũ. Bạn có thể kiểm tra lại và thử gửi lại.',
+            })
+            return
+          }
+          setLatest({ key: refreshKey, data: reloaded })
+          setReturning(false)
+          setDraft(undefined)
+          setStale(false)
+          setError('')
+          setRecoveryNotice({
+            tone: 'info',
+            title: 'Đã đồng bộ trạng thái mới nhất từ máy chủ',
+            detail: `Phương án hiện ở trạng thái "${staffingStatusLabel(nextReq)}" (Bản #${nextReq.revision}).`,
+          })
+          onChanged()
+          return
+        } catch (recoveryError) {
+          if (recoveryError instanceof ApiError && recoveryError.status === 403 && intent?.expectedStatus === 'PENDING_ASM') {
+            setReturning(false)
+            setReason('')
+            setDraft(undefined)
+            setStale(false)
+            setError('')
+            onCompleted()
+            return
+          }
+          setError(staffingError(cause))
+          setLatest(undefined)
+          setStale(true)
+          details.retry()
+          return
+        }
+      }
       setError(staffingError(cause))
-      if (mutationOutcomeUnknown(cause) || cause instanceof ApiError && requiresReviewReload(cause.code)) {
+      if (cause instanceof ApiError && requiresReviewReload(cause.code)) {
         setLatest(undefined)
         setStale(true)
         details.retry()
@@ -1029,6 +1124,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         </>
       )}
 
+      {recoveryNotice && (
+        <Notice title={recoveryNotice.title} tone={recoveryNotice.tone}>{recoveryNotice.detail}</Notice>
+      )}
       {error && <Notice title="Chưa lưu được thay đổi" tone="error">{error}</Notice>}
       {stale && (
         <Notice title="Yêu cầu đã thay đổi" tone="warning">
@@ -1200,7 +1298,12 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                 busy={busy}
                 onClick={() => {
                   const next = action.approve
-                  if (next) void mutate(() => staffingApi.transition(current, next), true)
+                  if (next) {
+                    void mutate(() => staffingApi.transition(current, next), true, {
+                      action: next,
+                      expectedStatus: expectedStatusForAction(next, current.status),
+                    })
+                  }
                 }}
               >
                 {action.label}
@@ -1213,9 +1316,18 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                 disabled={disabled || (action.back === 'SHIP_RETURN_ASM' && state.canReturnToAsm === false) || (returning && !reason.trim())}
                 onClick={() => {
                   const previous = action.back
-                  if (returning && previous) confirmImpact(previous,
-                    () => void mutate(() => staffingApi.transition(current, previous, reason.trim()), true))
-                  else setReturning(true)
+                  if (returning && previous) {
+                    const trimmed = reason.trim()
+                    confirmImpact(previous, () => void mutate(
+                      () => staffingApi.transition(current, previous, trimmed),
+                      true,
+                      {
+                        action: previous,
+                        expectedStatus: expectedStatusForAction(previous, current.status),
+                        returnReason: trimmed,
+                      },
+                    ))
+                  } else setReturning(true)
                 }}
               >
                 {action.backLabel}

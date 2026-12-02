@@ -60,6 +60,16 @@ test('changing the loader cannot leave old data authoritative', async ({ page })
   await expect(page.getByRole('button', { name: 'Mutate', exact: true })).toBeEnabled()
 })
 
+test('revoked read permission clears retained data and disables mutation', async ({ page }) => {
+  await page.getByRole('button', { name: 'Resolve oldest', exact: true }).click()
+  await expect(page.getByLabel('Data', { exact: true })).toHaveText('first snapshot')
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('button', { name: 'Revoke access', exact: true }).click()
+  await expect(page.getByLabel('Error', { exact: true })).toHaveText('Access denied')
+  await expect(page.getByLabel('Data', { exact: true })).toHaveText('empty')
+  await expect(page.getByRole('button', { name: 'Mutate', exact: true })).toBeDisabled()
+})
+
 test('staffing updates refresh only the current account and subscribed domain', async ({ page }) => {
   const activations = page.getByLabel('Activations', { exact: true })
   const before = Number(await activations.textContent())

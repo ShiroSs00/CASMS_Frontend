@@ -78,12 +78,12 @@ export function linkedTourViolations(stop: Stop, content: Content): Violation[] 
     ? Math.min(departure, timeNumber(stop.allAboardDayNumber, stop.allAboardTime))
     : departure
   return content.entries.filter(entry => entry.kind === 'SHORE_EXCURSION' && entry.stopClientKey === stop.clientKey &&
-    (timeNumber(entry.startDayNumber, entry.plannedStartTime) < start || timeNumber(entry.endDayNumber, entry.plannedEndTime) > limit))
+    (timeNumber(entry.startDayNumber, entry.plannedStartTime) < start || timeNumber(entry.endDayNumber, entry.plannedEndTime) >= limit))
     .map(entry => ({
       code: 'CLIENT_TOUR_WINDOW', severity: 'ERROR', entityType: 'ENTRY', clientKey: entry.clientKey,
       dayNumber: entry.startDayNumber, field: timeNumber(entry.startDayNumber, entry.plannedStartTime) < start ? 'plannedStartTime' : 'plannedEndTime',
       fieldPath: 'entries[clientKey=' + entry.clientKey + '].' + (timeNumber(entry.startDayNumber, entry.plannedStartTime) < start ? 'plannedStartTime' : 'plannedEndTime'),
-      message: 'Tour tham quan trên bờ “' + entry.title + '” vượt giờ dự kiến đến hoặc hạn trở lại của lần ghé ' + stop.stopOrder + '.'
+      message: 'Thời gian tour bờ “' + entry.title + '” không còn phù hợp sau khi thay đổi giờ ghé cảng (lần ghé ' + stop.stopOrder + ').'
     }))
 }
 
@@ -310,4 +310,148 @@ export function routeOrderViolations(
       }]
     }),
   ]
+}
+
+const formatClockSeconds = (timelineSeconds: number): string => {
+  const mod = ((Math.round(timelineSeconds) % 86400) + 86400) % 86400
+  const hh = String(Math.floor(mod / 3600)).padStart(2, '0')
+  const mm = String(Math.floor((mod % 3600) / 60)).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+/**
+ * Mirrors TemplateScheduleTimingPolicy for Trip templates with a configured departure window:
+ * - Activities and shore excursions must exceed 60 min, start >= checkPoint, have >= 2h before cutoff,
+ *   and end <= cutoff - 60 min (intermediate port shore excursions use min(allAboard, departure)).
+ * - Shifting the final stop by (latestDeparture - baselineDeparture) must not cross midnight into a new day.
+ */
+export function departureWindowTemplateViolations(
+  content: Content,
+  earliestDeparture?: string | null,
+  latestDeparture?: string | null,
+): Violation[] {
+  const earliestMin = clockMinutes(earliestDeparture)
+  const latestMin = clockMinutes(latestDeparture)
+  if (earliestMin == null || latestMin == null) return []
+
+  const violations: Violation[] = []
+  const totalDays = Math.max(content.days.length, 1)
+  const day1 = content.days.find(d => d.dayNumber === 1)
+  const baselineDepMin = clockMinutes(day1?.plannedDepartureTime) ?? earliestMin
+  const finalStop = content.stops.find(s => s.isDisembarkation)
+    ?? [...content.stops]
+      .filter(s => Boolean(s.plannedDepartureTime))
+      .sort((a, b) => timeNumber(b.departureDayNumber, b.plannedDepartureTime) - timeNumber(a.departureDayNumber, a.plannedDepartureTime))[0]
+
+  const cruiseStartSec = baselineDepMin * 60
+  const cruiseEndSec = finalStop?.plannedDepartureTime
+    ? timeNumber(finalStop.departureDayNumber, finalStop.plannedDepartureTime)
+    : totalDays * 86400
+
+  // Check if shifting to latestDeparture rolls the final stop into a new calendar day
+  const latestShiftMin = latestMin - baselineDepMin
+  if (latestShiftMin > 0 && finalStop?.plannedDepartureTime) {
+    const depClock = clockMinutes(finalStop.plannedDepartureTime)
+    if (depClock != null && depClock + latestShiftMin >= 1440) {
+      const extraDays = Math.floor((depClock + latestShiftMin) / 1440)
+      violations.push({
+        code: 'LATEST_DEPARTURE_DAY_ROLLOVER',
+        severity: 'ERROR',
+        entityType: 'STOP',
+        clientKey: finalStop.clientKey,
+        dayNumber: finalStop.departureDayNumber,
+        field: 'plannedDepartureTime',
+        fieldPath: `stops[clientKey=${finalStop.clientKey}].plannedDepartureTime`,
+        message: `Nếu khởi hành theo giờ trễ nhất (${formatClockSeconds(latestMin * 60)}), giờ kết thúc tại cảng cuối sẽ dời sang ngày mới (${formatClockSeconds((depClock + latestShiftMin) * 60)}, +${extraDays} ngày), làm lệch thời lượng mẫu (${totalDays} ngày). Hãy điều chỉnh giờ kết thúc sớm hơn hoặc thu hẹp khung giờ khởi hành.`,
+      })
+    }
+  }
+
+  for (const entry of content.entries) {
+    if (entry.kind !== 'ONBOARD_ACTIVITY' && entry.kind !== 'SHORE_EXCURSION') continue
+    if (!entry.plannedStartTime || !entry.plannedEndTime) continue
+    const startSec = timeNumber(entry.startDayNumber, entry.plannedStartTime)
+    const endSec = timeNumber(entry.endDayNumber, entry.plannedEndTime)
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) continue
+
+    if (endSec - startSec <= 3600) {
+      violations.push({
+        code: 'ACTIVITY_DURATION_TOO_SHORT',
+        severity: 'ERROR',
+        entityType: 'ENTRY',
+        clientKey: entry.clientKey,
+        dayNumber: entry.startDayNumber,
+        field: 'plannedEndTime',
+        fieldPath: `entries[clientKey=${entry.clientKey}].plannedEndTime`,
+        message: `Hoạt động/tour bờ “${entry.title}” trên mẫu có cấu hình khung khởi hành phải dài hơn 60 phút.`,
+      })
+    }
+
+    let checkPointSec: number | null = null
+    let cutoffSec: number | null = null
+    if (entry.kind === 'SHORE_EXCURSION') {
+      const stop = content.stops.find(s => s.clientKey === entry.stopClientKey)
+      if (!stop || !stop.plannedArrivalTime) continue
+      checkPointSec = timeNumber(stop.arrivalDayNumber, stop.plannedArrivalTime)
+      const depSec = stop.plannedDepartureTime ? timeNumber(stop.departureDayNumber, stop.plannedDepartureTime) : null
+      const allAboardSec = stop.allAboardTime
+        ? timeNumber(stop.allAboardDayNumber ?? stop.departureDayNumber, stop.allAboardTime)
+        : null
+      const candidates = [allAboardSec, depSec].filter((v): v is number => v != null && Number.isFinite(v))
+      if (!stop.isDisembarkation) {
+        cutoffSec = candidates.length ? Math.min(...candidates) : null
+      } else {
+        const disembarkSec = stop.disembarkationStartTime && stop.disembarkationDayNumber != null
+          ? timeNumber(stop.disembarkationDayNumber, stop.disembarkationStartTime)
+          : null
+        const all = [disembarkSec, ...candidates].filter((v): v is number => v != null && Number.isFinite(v))
+        cutoffSec = all.length ? Math.min(...all) : null
+      }
+    } else {
+      checkPointSec = cruiseStartSec
+      cutoffSec = cruiseEndSec
+    }
+
+    if (checkPointSec == null || cutoffSec == null) continue
+    if (startSec < checkPointSec) {
+      violations.push({
+        code: 'ACTIVITY_TIME_WINDOW_TOO_SHORT',
+        severity: 'ERROR',
+        entityType: 'ENTRY',
+        clientKey: entry.clientKey,
+        dayNumber: entry.startDayNumber,
+        field: 'plannedStartTime',
+        fieldPath: `entries[clientKey=${entry.clientKey}].plannedStartTime`,
+        message: `Hoạt động/tour bờ “${entry.title}” phải bắt đầu từ thời điểm kiểm tra (${formatClockSeconds(checkPointSec)}) trở đi.`,
+      })
+    }
+    if (cutoffSec - checkPointSec < 7200) {
+      violations.push({
+        code: 'ACTIVITY_TIME_WINDOW_TOO_SHORT',
+        severity: 'ERROR',
+        entityType: 'ENTRY',
+        clientKey: entry.clientKey,
+        dayNumber: entry.startDayNumber,
+        field: 'plannedEndTime',
+        fieldPath: `entries[clientKey=${entry.clientKey}].plannedEndTime`,
+        message: `Khoảng thời gian từ thời điểm kiểm tra (${formatClockSeconds(checkPointSec)}) đến hạn (${formatClockSeconds(cutoffSec)}) phải còn ít nhất 2 giờ để tổ chức “${entry.title}”.`,
+      })
+    }
+    const latestAllowedEndSec = cutoffSec - 3600
+    if (endSec > latestAllowedEndSec) {
+      const excess = Math.ceil((endSec - latestAllowedEndSec) / 60)
+      violations.push({
+        code: 'ACTIVITY_TIME_WINDOW_TOO_SHORT',
+        severity: 'ERROR',
+        entityType: 'ENTRY',
+        clientKey: entry.clientKey,
+        dayNumber: entry.endDayNumber,
+        field: 'plannedEndTime',
+        fieldPath: `entries[clientKey=${entry.clientKey}].plannedEndTime`,
+        message: `Hoạt động/tour bờ “${entry.title}” với hạn ${formatClockSeconds(cutoffSec)} chỉ được kết thúc chậm nhất ${formatClockSeconds(latestAllowedEndSec)} (trước hạn 60 phút); giờ kết thúc ${formatClockSeconds(endSec)} vượt ${excess} phút.`,
+      })
+    }
+  }
+
+  return violations
 }

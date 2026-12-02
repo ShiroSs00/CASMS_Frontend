@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { useLocation, useSearchParams } from 'react-router'
-import { useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
@@ -144,7 +144,7 @@ function StaffingInbox({ review }: { review: boolean }) {
             </Notice>
           ) : (
             <Notice tone="warning" title="Yêu cầu này chưa đến bước bạn xử lý">
-              <p>{hr ? 'Phương án nhân sự chỉ hiển thị cho Quản lý nhân sự sau khi Quản lý tàu và Quản lý lịch trình chuyển bước phân công.' : 'Yêu cầu này hiện không còn nằm trong hàng chờ xử lý của bạn.'}</p>
+              <p>{hr ? 'Phương án nhân sự chỉ hiển thị cho Quản lý nhân sự sau khi Quản lý tàu xác nhận phương án khu vực và chuyển bước phân công.' : 'Yêu cầu này hiện không còn nằm trong hàng chờ xử lý của bạn.'}</p>
               <Button tone="secondary" size="compact" autoWidth onClick={() => openRequest('')}>Quay lại danh sách</Button>
             </Notice>
           )}
@@ -333,7 +333,7 @@ function StaffingInbox({ review }: { review: boolean }) {
                           ? 'Khi Quản lý lịch trình khởi tạo yêu cầu chuẩn bị nhân sự cho chuyến khởi hành, tiến độ từng bước sẽ hiển thị tại đây.'
                           : 'Các phương án bạn đã xác nhận hoặc trả bổ sung sẽ được lưu tại đây để tra cứu lại.')
                         : hr
-                          ? 'Chuyến chuyển vào hàng chờ này sau khi Quản lý dịch vụ hoàn tất chương trình, Quản lý tàu lập phương án khu vực phục vụ và Quản lý lịch trình chuyển sang Quản lý nhân sự.'
+                          ? 'Chuyến chuyển vào hàng chờ này sau khi Quản lý dịch vụ hoàn tất chương trình và Quản lý tàu xác nhận phương án khu vực phục vụ.'
                           : ship
                             ? 'Chuyến thuộc tàu bạn phụ trách sẽ xuất hiện tại đây để xác định nhu cầu nhân sự theo khu vực, gửi Quản lý nhân sự phân công và xác nhận phương án trước khi chuyển Quản lý lịch trình.'
                             : 'Chưa có phương án nhân sự nào từ các bộ phận gửi lên chờ phê duyệt.'}
@@ -358,6 +358,7 @@ function StaffingInbox({ review }: { review: boolean }) {
                     {filtered.map(request => {
                       const canViewReadOnly = (hr && ['SENT_TO_HR', 'HR_SUBMITTED', 'SHIP_CONFIRMED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(request.status))
                         || (operations && ['PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(request.status))
+                        || (ship && ['PENDING_SHIP_REVIEW', 'SHIP_REVIEWED', 'SENT_TO_HR', 'HR_SUBMITTED', 'SHIP_CONFIRMED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(request.status))
                       return (
                         <tr key={request.id}>
                           <td>
@@ -563,10 +564,25 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
   usePageActivation(() => { request.retry(); setRefreshTick(tick => tick + 1) }, true, 'STAFFING_')
   if (request.loading) return <Panel><Loading label="Đang mở thông tin tour…" /></Panel>
   if (!request.data) {
+    const accessLost = request.error instanceof ApiError && (request.error.status === 403 || request.error.status === 404)
     return (
-      <Notice tone="error" title="Chưa mở được yêu cầu">
+      <Notice tone={accessLost ? 'warning' : 'error'} title={accessLost ? 'Không thể mở yêu cầu nhân sự' : 'Chưa mở được yêu cầu'}>
         <p>{staffingError(request.error)}</p>
-        <Button tone="secondary" size="compact" autoWidth onClick={request.retry}>Thử lại</Button>
+        <div className={styles.actions}>
+          {accessLost
+            ? <Button tone="secondary" size="compact" autoWidth onClick={onCompleted}>Quay lại danh sách</Button>
+            : <Button tone="secondary" size="compact" autoWidth onClick={request.retry}>Thử lại</Button>}
+        </div>
+      </Notice>
+    )
+  }
+  if (request.error instanceof ApiError && (request.error.status === 403 || request.error.status === 404)) {
+    return (
+      <Notice tone="warning" title="Yêu cầu không còn thuộc phạm vi xử lý">
+        <p>{staffingError(request.error)}</p>
+        <div className={styles.actions}>
+          <Button tone="secondary" size="compact" autoWidth onClick={onCompleted}>Quay lại danh sách</Button>
+        </div>
       </Notice>
     )
   }

@@ -115,6 +115,6 @@ export function BookingLookupPage() {
               </div>
             </Notice>
           : null
-    }/><CustomerCancellation key={data.bookingId} bookingId={data.bookingId} bookingStatus={data.bookingStatus} departureDatetime={data.departureDatetime}/></section>}
+    }/><CustomerCancellation key={data.bookingId} bookingId={data.bookingId} bookingStatus={data.bookingStatus} departureDatetime={data.departureDatetime} onBookingReload={() => void lookup()}/></section>}
   </div></RealBookingFrame>;
 }
