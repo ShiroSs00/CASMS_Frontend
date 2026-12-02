@@ -13,6 +13,8 @@ export type CrewCapabilities = {
   canRecordTourAttendance: boolean;
   canReadExcursions: boolean;
   canReadActivities: boolean;
+  canReadActivityRegistrations: boolean;
+  canReadActivityParticipations: boolean;
   canRecordActivityAttendance: boolean;
   canOpenPos: boolean;
   hasAnyCrewCapability: boolean;
@@ -28,14 +30,21 @@ export function resolveCrewCapabilities(effectivePermissions: readonly string[])
   const canReadTourPassengers = has('TOUR_GROUP_PASSENGER_READ');
   const canRecordTourAttendance = has('TOUR_GROUP_PASSENGER_ATTENDANCE');
   const canReadExcursions = has('EXCURSION_READ');
+  // Exact ActivityController @PreAuthorize contracts:
   const canReadActivities = has('ACTIVITY_READ');
-  const canRecordActivityAttendance = has('ACTIVITY_ATTENDANCE') || has('PARTICIPATION_ATTENDANCE');
+  const canReadActivityRegistrations = has('ACTIVITY_ATTENDANCE') || has('ACTIVITY_REGISTRATION');
+  const canReadActivityParticipations = has('ACTIVITY_ATTENDANCE');
+  const canRecordActivityAttendance = has('ACTIVITY_ATTENDANCE');
   const canOpenPos = has('POS_ACCESS');
   const hasAnyCrewCapability =
     canReadTourGroups ||
     canReadTourPassengers ||
     canRecordTourAttendance ||
     canReadExcursions ||
+    canReadActivities ||
+    canReadActivityRegistrations ||
+    canReadActivityParticipations ||
+    canRecordActivityAttendance ||
     canOpenPos;
 
   return {
@@ -44,6 +53,8 @@ export function resolveCrewCapabilities(effectivePermissions: readonly string[])
     canRecordTourAttendance,
     canReadExcursions,
     canReadActivities,
+    canReadActivityRegistrations,
+    canReadActivityParticipations,
     canRecordActivityAttendance,
     canOpenPos,
     hasAnyCrewCapability,
@@ -59,14 +70,10 @@ export function classifyCrewEmployee(
   if (me.roles.includes('PASSENGER')) return 'passenger-account';
   if (me.status !== 'ACTIVE') return 'inactive';
   if (!isCrewRole(me.roles)) return 'unauthorized-role';
-  const caps = resolveCrewCapabilities(me.effectivePermissions);
-  if (!caps.hasAnyCrewCapability) return 'no-crew-permission';
+  if (!resolveCrewCapabilities(me.effectivePermissions).hasAnyCrewCapability) return 'no-crew-permission';
   return 'eligible';
 }
 
-export function crewDestination(
-  user: { roles: readonly string[]; effectivePermissions?: readonly string[] | null } | undefined,
-): boolean {
-  if (!user || user.roles.includes('PASSENGER') || user.roles.includes('POS')) return false;
-  return user.roles.includes('ONBOARD_STAFF');
+export function crewDestination(user: { roles: readonly string[] } | undefined): '/crew' | null {
+  return user && isCrewRole(user.roles) ? '/crew' : null;
 }

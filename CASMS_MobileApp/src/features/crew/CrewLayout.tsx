@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, Stack, usePathname } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
@@ -24,7 +24,14 @@ import {
   resolveCrewCapabilities,
   type CrewCapabilities,
 } from './crew-access';
-import { listAssignedTourGroups, readCrewEmployee, type CrewEmployee } from './crew-api';
+import {
+  listActivityParticipations,
+  listAssignedActivities,
+  listAssignedTourGroups,
+  readCrewEmployee,
+  type CrewEmployee,
+} from './crew-api';
+import { clearCrewPendingForScope } from './crew-pending-store';
 
 type CrewWorkspace = {
   owner: string;
@@ -51,6 +58,26 @@ export function useAssignedTourGroups() {
     queryKey: [...crew.key, 'tour-groups'],
     queryFn: ({ signal }) => listAssignedTourGroups(crew.owner, crew.signedInAt, signal),
     enabled: crew.capabilities.canReadTourGroups,
+    retry: false,
+  });
+}
+
+export function useAssignedActivities() {
+  const crew = useCrew();
+  return useQuery({
+    queryKey: [...crew.key, 'activities'],
+    queryFn: ({ signal }) => listAssignedActivities(crew.owner, crew.signedInAt, signal),
+    enabled: crew.capabilities.canReadActivities,
+    retry: false,
+  });
+}
+
+export function useCrewActivityParticipations(enabled = true) {
+  const crew = useCrew();
+  return useQuery({
+    queryKey: [...crew.key, 'activity-participations'],
+    queryFn: ({ signal }) => listActivityParticipations(crew.owner, crew.signedInAt, signal),
+    enabled: enabled && crew.capabilities.canReadActivityParticipations,
     retry: false,
   });
 }
@@ -141,7 +168,25 @@ function CrewGate({ owner, signedInAt, backend }: { owner: string; signedInAt: n
   });
 
   const crewKey = useMemo(() => ['crew', backend, owner, signedInAt] as const, [backend, owner, signedInAt]);
-  useEffect(() => () => { queryClient.removeQueries({ queryKey: crewKey }); }, [crewKey, queryClient]);
+  const scopeKey = `${backend}:${owner}:${signedInAt}:crew`;
+  useEffect(() => {
+    return () => {
+      void queryClient.cancelQueries({ queryKey: crewKey });
+      queryClient.removeQueries({ queryKey: crewKey });
+      clearCrewPendingForScope(scopeKey);
+    };
+  }, [crewKey, queryClient, scopeKey]);
+
+  // Silent foreground revalidation of /auth/me without triggering full-screen loading.
+  const refetchMe = me.refetch;
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        void refetchMe();
+      }
+    });
+    return () => subscription.remove();
+  }, [refetchMe]);
 
   if (me.isPending && !me.error && me.fetchStatus !== 'paused') {
     return (
@@ -239,7 +284,7 @@ function CrewGate({ owner, signedInAt, backend }: { owner: string; signedInAt: n
 }
 
 type CrewNavItem = {
-  href: '/crew' | '/crew/tours' | '/crew/account';
+  href: '/crew' | '/crew/activities' | '/crew/tours' | '/crew/account';
   label: string;
   icon: MaterialIconName;
 };
@@ -353,12 +398,15 @@ function ActiveCrewShell({
 
   const navItems = useMemo<CrewNavItem[]>(() => {
     const items: CrewNavItem[] = [{ href: '/crew', label: 'Công việc', icon: 'home' }];
+    if (capabilities.canReadActivities) {
+      items.push({ href: '/crew/activities', label: 'Hoạt động', icon: 'sailing' });
+    }
     if (capabilities.canReadTourGroups) {
       items.push({ href: '/crew/tours', label: 'Đoàn tour', icon: 'explore' });
     }
     items.push({ href: '/crew/account', label: 'Tài khoản', icon: 'person' });
     return items;
-  }, [capabilities.canReadTourGroups]);
+  }, [capabilities.canReadActivities, capabilities.canReadTourGroups]);
 
   const handleRefresh = useCallback(() => refreshEmployee(), [refreshEmployee]);
   const useRail = posUseNavigationRail(width, fontScale, insets.left + insets.right);
@@ -394,6 +442,8 @@ function ActiveCrewShell({
               animation: reduced ? 'none' : 'slide_from_right',
             }}>
             <Stack.Screen name="index" options={{ title: 'Công việc của bạn', headerShown: false }} />
+            <Stack.Screen name="activities/index" options={{ title: 'Hoạt động được phân công' }} />
+            <Stack.Screen name="activities/[activityId]" options={{ title: 'Chi tiết hoạt động' }} />
             <Stack.Screen name="tours" options={{ title: 'Đoàn tour được phân công' }} />
             <Stack.Screen name="tours/[groupId]" options={{ title: 'Chi tiết đoàn tour' }} />
             <Stack.Screen name="account" options={{ title: 'Tài khoản nhân viên' }} />

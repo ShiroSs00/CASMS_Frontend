@@ -1,6 +1,8 @@
 import { router, usePathname, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef } from 'react';
 
+import { isCardOperationLocked } from '@/features/pos/pos-card-storage';
+
 export type PosRouteHref =
   | '/staff-pos'
   | '/staff-pos/services'
@@ -14,6 +16,7 @@ export type PosNavigationTarget =
   | PosRouteHref
   | { pathname: PosRouteHref; params?: Record<string, string | undefined> };
 
+const SETTLE_UNLOCK_MS = 260;
 const FALLBACK_UNLOCK_MS = 650;
 
 type PosNavLock = {
@@ -25,21 +28,21 @@ let activePosLock: PosNavLock | null = null;
 let lastPosPath = '';
 let lastPosScope = '';
 let posFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-let posUnlockRaf: number | null = null;
+let posSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
-function clearPosTimer() {
+function clearPosTimers() {
   if (posFallbackTimer !== null) {
     clearTimeout(posFallbackTimer);
     posFallbackTimer = null;
   }
-  if (posUnlockRaf !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(posUnlockRaf);
-    posUnlockRaf = null;
+  if (posSettleTimer !== null) {
+    clearTimeout(posSettleTimer);
+    posSettleTimer = null;
   }
 }
 
 export function releasePosNavigationLock() {
-  clearPosTimer();
+  clearPosTimers();
   activePosLock = null;
 }
 
@@ -52,7 +55,7 @@ function acquirePosLock(target: string, scopeKey: string): boolean {
     }
   }
   activePosLock = { target, scopeKey };
-  clearPosTimer();
+  clearPosTimers();
   posFallbackTimer = setTimeout(() => {
     activePosLock = null;
     posFallbackTimer = null;
@@ -70,14 +73,11 @@ export function usePosNavigationLifecycle(scopeKey: string) {
 
   useEffect(() => {
     if (lastPosPath && lastPosPath !== pathname) {
-      if (typeof requestAnimationFrame === 'function') {
-        posUnlockRaf = requestAnimationFrame(() => {
-          posUnlockRaf = null;
-          releasePosNavigationLock();
-        });
-      } else {
+      if (posSettleTimer !== null) clearTimeout(posSettleTimer);
+      posSettleTimer = setTimeout(() => {
+        posSettleTimer = null;
         releasePosNavigationLock();
-      }
+      }, SETTLE_UNLOCK_MS);
     }
     lastPosPath = pathname;
   }, [pathname]);
@@ -98,8 +98,8 @@ export function usePosNavigationLifecycle(scopeKey: string) {
 
 /**
  * Synchronous, scope-aware navigation guard for the POS workspace.
- * Prevents duplicate detail screens, repeated Back pops, and overlapping route transitions.
- * Never replaces mutation locks.
+ * Prevents duplicate detail screens, repeated Back pops, overlapping route transitions,
+ * and accidental navigation during an active card confirmation/reconciliation lock.
  */
 export function usePosNavigation(scopeKey: string) {
   const pathname = usePathname();
@@ -115,6 +115,7 @@ export function usePosNavigation(scopeKey: string) {
   }, [scopeKey]);
 
   const navigate = useCallback((target: PosNavigationTarget) => {
+    if (isCardOperationLocked()) return false;
     const targetPath = typeof target === 'string' ? target : target.pathname;
     if (typeof target === 'string' && pathnameRef.current === targetPath) return false;
     if (!acquirePosLock(targetPath, scopeRef.current)) return false;
@@ -123,6 +124,7 @@ export function usePosNavigation(scopeKey: string) {
   }, []);
 
   const goBack = useCallback((fallback: PosRouteHref = '/staff-pos') => {
+    if (isCardOperationLocked()) return false;
     if (!acquirePosLock(`back:${fallback}`, scopeRef.current)) return false;
     if (router.canGoBack()) {
       router.back();
@@ -135,9 +137,5 @@ export function usePosNavigation(scopeKey: string) {
     return true;
   }, []);
 
-  return {
-    pathname,
-    navigate,
-    goBack,
-  };
+  return { pathname, navigate, goBack };
 }

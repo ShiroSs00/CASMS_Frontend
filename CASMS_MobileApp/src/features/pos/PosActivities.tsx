@@ -118,8 +118,7 @@ export function PosActivities() {
   const detail = !denied ? query.data?.find(item => item.activity.id === selected) : undefined;
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
-    pos.refreshSession();
-    await query.refetch();
+    await Promise.allSettled([pos.refreshSession(), query.refetch()]);
   });
 
   const sorted = useMemo(() => {
@@ -176,10 +175,7 @@ export function PosActivities() {
         key={detail.activity.id}
         item={detail}
         onBack={() => setSelected('')}
-        reloadActivities={() => {
-          pos.refreshSession();
-          void query.refetch();
-        }}
+        reloadActivities={() => Promise.allSettled([pos.refreshSession(), query.refetch()])}
         refreshing={query.isFetching}
         activitiesError={query.error}
       />
@@ -332,7 +328,7 @@ function ActivityDetail({
 }: {
   item: PosActivity;
   onBack: () => void;
-  reloadActivities: () => void;
+  reloadActivities: () => Promise<unknown>;
   refreshing: boolean;
   activitiesError: unknown;
 }) {
@@ -373,14 +369,13 @@ function ActivityDetail({
   });
 
   const reload = useCallback(() => {
-    reloadActivities();
+    void reloadActivities();
     if (canRegister || canAttend) void registrations.refetch();
     if (canAttend) void participation.refetch();
   }, [canAttend, canRegister, participation, registrations, reloadActivities]);
 
   const { refreshing: pullRefreshing, onRefresh } = usePosRefresh(async () => {
-    reloadActivities();
-    const tasks: Promise<unknown>[] = [];
+    const tasks: Promise<unknown>[] = [reloadActivities()];
     if (canRegister || canAttend) tasks.push(registrations.refetch());
     if (canAttend) tasks.push(participation.refetch());
     await Promise.allSettled(tasks);
@@ -559,7 +554,7 @@ function ActivityDetail({
       title="Chi tiết hoạt động"
       hideHeader
       refresh={onRefresh}
-      refreshing={pullRefreshing || registrations.isRefetching || participation.isRefetching}>
+      refreshing={pullRefreshing}>
       <View style={styles.backRow}>
         <PassengerButton
           compact

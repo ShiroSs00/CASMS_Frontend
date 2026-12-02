@@ -13,6 +13,7 @@ import { usePos } from './PosLayout';
 import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
 import { workspaceRoleLabel } from './pos-access';
 import { readAreaLabel, readCruiseLabel, readShipLabel } from './pos-api';
+import { useCardOperationLocked } from './pos-card-storage';
 import { posTheme } from './pos-theme';
 import {
   Notice,
@@ -28,6 +29,7 @@ import {
 export function PosSessionScreen() {
   const pos = usePos();
   const deviceTz = useDeviceTimeZone();
+  const cardLocked = useCardOperationLocked();
   const { scope } = pos;
   const { shipId, areaId } = scope.terminal;
 
@@ -143,11 +145,16 @@ export function PosSessionScreen() {
               loading={refreshing}
               onPress={onRefresh}
             />
+            {cardLocked && (
+              <Notice tone="warning">
+                Đang có lệnh cấp thẻ hoặc đối soát thẻ đang xử lý. Vui lòng hoàn tất trước khi kết thúc phiên POS.
+              </Notice>
+            )}
             {isCrewRole(pos.employeeRoles) && (
               <PassengerButton
                 label="Kết thúc POS & về không gian Crew"
                 variant="secondary"
-                disabled={confirm.pending}
+                disabled={confirm.pending || cardLocked}
                 onPress={() => {
                   confirm.open({
                     title: 'Quay về không gian Crew',
@@ -164,7 +171,7 @@ export function PosSessionScreen() {
             <PassengerButton
               label="Kết thúc phiên POS"
               variant="secondary"
-              disabled={confirm.pending}
+              disabled={confirm.pending || cardLocked}
               onPress={() => requestEnd(false)}
             />
             <PassengerButton

@@ -3,27 +3,30 @@ import { useCallback, useEffect, useRef } from 'react';
 
 export type CrewRouteHref =
   | '/crew'
+  | '/crew/activities'
   | '/crew/tours'
   | '/crew/account'
   | '/staff-pos'
-  | { pathname: '/crew/tours/[groupId]'; params: { groupId: string } };
+  | { pathname: '/crew/tours/[groupId]'; params: { groupId: string } }
+  | { pathname: '/crew/activities/[activityId]'; params: { activityId: string } };
 
+const SETTLE_UNLOCK_MS = 260;
 const FALLBACK_UNLOCK_MS = 650;
 
 let activeCrewLock: { target: string; scopeKey: string } | null = null;
 let lastCrewPath = '';
 let lastCrewScope = '';
 let crewFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-let crewUnlockRaf: number | null = null;
+let crewSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearCrewTimers() {
   if (crewFallbackTimer !== null) {
     clearTimeout(crewFallbackTimer);
     crewFallbackTimer = null;
   }
-  if (crewUnlockRaf !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(crewUnlockRaf);
-    crewUnlockRaf = null;
+  if (crewSettleTimer !== null) {
+    clearTimeout(crewSettleTimer);
+    crewSettleTimer = null;
   }
 }
 
@@ -49,19 +52,24 @@ function acquireCrewLock(target: string, scopeKey: string): boolean {
   return true;
 }
 
+function resolveTargetPath(target: CrewRouteHref): string {
+  if (typeof target === 'string') return target;
+  if (target.pathname === '/crew/tours/[groupId]') {
+    return `/crew/tours/${target.params.groupId}`;
+  }
+  return `/crew/activities/${target.params.activityId}`;
+}
+
 export function useCrewNavigationLifecycle(scopeKey: string) {
   const pathname = usePathname();
 
   useEffect(() => {
     if (lastCrewPath && lastCrewPath !== pathname) {
-      if (typeof requestAnimationFrame === 'function') {
-        crewUnlockRaf = requestAnimationFrame(() => {
-          crewUnlockRaf = null;
-          releaseCrewNavigationLock();
-        });
-      } else {
+      if (crewSettleTimer !== null) clearTimeout(crewSettleTimer);
+      crewSettleTimer = setTimeout(() => {
+        crewSettleTimer = null;
         releaseCrewNavigationLock();
-      }
+      }, SETTLE_UNLOCK_MS);
     }
     lastCrewPath = pathname;
   }, [pathname]);
@@ -94,14 +102,14 @@ export function useCrewNavigation(scopeKey: string) {
   }, [scopeKey]);
 
   const navigate = useCallback((target: CrewRouteHref) => {
-    const key = typeof target === 'string' ? target : `${target.pathname}:${target.params.groupId}`;
-    if (typeof target === 'string' && pathnameRef.current === target) return false;
-    if (!acquireCrewLock(key, scopeRef.current)) return false;
+    const resolved = resolveTargetPath(target);
+    if (pathnameRef.current === resolved) return false;
+    if (!acquireCrewLock(resolved, scopeRef.current)) return false;
     router.navigate(target as Href);
     return true;
   }, []);
 
-  const goBack = useCallback((fallback: '/crew' | '/crew/tours' = '/crew') => {
+  const goBack = useCallback((fallback: '/crew' | '/crew/tours' | '/crew/activities' = '/crew') => {
     if (!acquireCrewLock(`back:${fallback}`, scopeRef.current)) return false;
     if (router.canGoBack()) {
       router.back();
