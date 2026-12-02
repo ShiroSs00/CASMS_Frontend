@@ -22,6 +22,7 @@ function PlanningTasks(){
   </section>
   return <section className={styles.workspace} aria-label="Trả khách và quy định trước xét duyệt">
     <h2>Trả khách và quy định</h2>
+    <p>Hoàn tất kế hoạch trả khách và quy định riêng tại đây trước khi thực hiện phê duyệt đồng bộ hồ sơ kế hoạch và nhân sự trong hàng chờ xét duyệt (tách biệt với xác nhận sẵn sàng và mở bán).</p>
     <form className={styles.search} onSubmit={event=>{event.preventDefault();setKeyword(search.trim());setPage(0)}}><Field htmlFor="ops-planning-search" label="Tìm chuyến"><input id="ops-planning-search" type="search" value={search} maxLength={200} onChange={e=>setSearch(e.target.value)}/></Field><Button type="submit" tone="secondary" autoWidth>Tìm kiếm</Button></form>
     {query.loading&&<Loading label="Đang tải chuyến đang chuẩn bị…"/>}
     {query.error&&<Notice title="Chưa tải được công việc chuẩn bị" tone="error"><p>{query.error.message}</p><Button onClick={query.retry}>Thử lại</Button></Notice>}

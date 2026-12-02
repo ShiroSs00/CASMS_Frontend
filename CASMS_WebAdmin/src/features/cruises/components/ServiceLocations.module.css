@@ -1,14 +1,48 @@
-.workspace,.section { display: grid; gap: var(--space-4); min-width: 0; }
+.workspace, .section { display: grid; gap: var(--space-4); min-width: 0; }
 .section + .section { padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }
-.heading,.pagination,.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.actions { justify-content: start; }
-.section h3,.draft h4,.budget { margin: 0; }
+.heading, .pagination, .actions, .bulkBar, .filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.actions, .bulkBar, .filterBar { justify-content: start; align-items: end; }
+.bulkBar {
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-subtle, var(--surface-raised));
+}
+.bulkBar > div { flex: 0 1 18rem; min-width: 0; }
+.bulkPrimary { margin-inline-start: auto; }
+.section h3, .budget { margin: 0; }
 .section h3 { font-size: var(--text-lg); }
 .search { display: flex; align-items: end; flex-wrap: wrap; gap: var(--space-3); }
-.search > div { flex: 0 1 24rem; min-width: 0; }
-.draft { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: var(--space-4); padding-block: var(--space-4); border-bottom: 1px solid var(--border-soft); }
-.draft .heading,.draft > [role=alert] { grid-column: 1 / -1; }
+.search > div, .filterBar > div { flex: 0 1 20rem; min-width: 0; }
+.selectedRow { background: var(--surface-subtle, rgba(0, 102, 204, 0.04)); }
+.inlineSelect { width: 100%; min-width: 11rem; }
+.noteCell { display: grid; gap: var(--space-1); min-width: 12rem; }
+.notePreview {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.noteMissing { margin: 0; color: var(--text-muted); font-style: italic; }
+.rowError {
+  margin: var(--space-1) 0 0;
+  color: var(--status-error-text, #b42318);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 500;
+}
 .section td p { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .pagination { justify-content: end; font-variant-numeric: tabular-nums; }
 .pagination span { margin-inline-end: auto; }
-@media (max-width: 640px) { .draft { grid-template-columns: minmax(0, 1fr); } .search > div { flex-basis: 100%; } }
+@media (max-width: 640px) {
+  .search > div, .filterBar > div, .bulkBar > div { flex-basis: 100%; }
+  .bulkPrimary { margin-inline-start: 0; }
+}

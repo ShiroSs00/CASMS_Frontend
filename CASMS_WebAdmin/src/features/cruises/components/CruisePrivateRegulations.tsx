@@ -4,6 +4,7 @@ import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, DataTable, Field, Loading, Notice, useFormChanges, UnsavedForms } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { regulationTypeLabels, regulationUnitLabels, regulationStatusLabels, formatRegulationValue } from '@/shared/i18n/regulation-labels'
 import { journeyTime, SHIP_TIME_ZONE, zonedInput, wallTimeToInstant } from '@/shared/lib/journey-time'
 import styles from './PrivateRegulations.module.css'
@@ -85,8 +86,8 @@ function PrivateRegulationsForm({cruiseId,canCreate,onSaved}:Props) {
       <Field htmlFor="private-reg-type" label="Loại quy định *" error={errors.regulationType}><select id="private-reg-type" value={draft.regulationType} disabled={busy} onChange={e=>change('regulationType',e.target.value)}><option value="">Chọn loại</option>{Object.entries(regulationTypeLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
       <Field htmlFor="private-reg-value" label="Giá trị *" error={errors.value}><input id="private-reg-value" value={draft.value} maxLength={100} disabled={busy} onChange={e=>change('value',e.target.value)}/></Field>
       <Field htmlFor="private-reg-unit" label="Đơn vị"><select id="private-reg-unit" value={draft.unit} disabled={busy} onChange={e=>change('unit',e.target.value)}><option value="">Không có đơn vị</option>{Object.entries(regulationUnitLabels).filter(([key])=>key!=='NONE').map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
-      <Field htmlFor="private-reg-start" label="Bắt đầu hiệu lực (giờ Việt Nam) *" error={errors.effectiveFrom}><input id="private-reg-start" type="datetime-local" value={draft.effectiveFrom} disabled={busy} onChange={e=>change('effectiveFrom',e.target.value)}/></Field>
-      <Field htmlFor="private-reg-end" label="Kết thúc hiệu lực (giờ Việt Nam)" error={errors.effectiveTo}><input id="private-reg-end" type="datetime-local" value={draft.effectiveTo} disabled={busy} onChange={e=>change('effectiveTo',e.target.value)}/></Field>
+      <DateTime24Field id="private-reg-start" label="Bắt đầu hiệu lực (giờ Việt Nam) *" error={errors.effectiveFrom} value={draft.effectiveFrom} disabled={busy} onChange={v=>change('effectiveFrom',v)}/>
+      <DateTime24Field id="private-reg-end" label="Kết thúc hiệu lực (giờ Việt Nam)" error={errors.effectiveTo} value={draft.effectiveTo} disabled={busy} onChange={v=>change('effectiveTo',v)}/>
       <Field htmlFor="private-reg-description" label="Nội dung"><textarea id="private-reg-description" rows={3} value={draft.description} disabled={busy} onChange={e=>change('description',e.target.value)}/></Field>
       <p>Quy định được lưu dưới dạng bản nháp riêng cho chuyến; Quản lý vận hành kích hoạt theo quyền và hiệu lực.</p>
       <Button type="submit" autoWidth busy={busy} disabled={!mayCreate||stale}>Lưu quy định nháp</Button>

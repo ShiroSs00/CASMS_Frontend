@@ -2,6 +2,7 @@ import { finalPortTourBlocker } from '../model/disembarkation'
 import { projectRoute } from '../model/route-order'
 import { useEffect, useState } from 'react'
 import { Button, Field, Modal, Notice } from '@/shared/ui'
+import { Time24Field } from '@/shared/components/Time24Field'
 import { validTimeZone } from '@/shared/lib/journey-time'
 import { useSources } from '../hooks'
 import { countryLabel, deriveShoreExcursionEnd, domesticRegionLabel, kindLabels, newKey, SHIP_ZONE, shortTime, timeNumber, type Content, type Entry, type Stop, type Source, type TripInfo, type Violation } from '../model/plan'
@@ -22,8 +23,6 @@ function useViolationField(violation:Violation|undefined,formId:string,readOnly:
   return {dismiss:(event:React.FormEvent<HTMLFormElement>)=>{if(event.target instanceof HTMLElement&&(event.target.id===target?.fieldId||(locationIssue&&event.target.id==='entry-location')||(violation?.code==='CLIENT_STOP_TIME_OVERLAP'&&['stop-arrival-day','stop-arrival','stop-departure-day','stop-departure','stop-port'].includes(event.target.id))))setDismissed(violation??null)},errorFor:(field:string)=>dismissed!==violation&&Boolean(target?.fieldId)&&target?.fieldId===violationFieldId(formId==='stop-draft'?'stops':'entries',field)?message:undefined,notice:dismissed!==violation&&violation?<Notice title="Nội dung cần chỉnh sửa" tone="warning">{message}</Notice>:null}
 }
 
-// Hide unnecessary seconds without truncating existing second-precision times.
-const timeStep=(value:string|null|undefined)=>value&&/:([0-5]\d)$/.test(value)&&value.length>5&&!value.endsWith(':00')?1:60
 const focusError=(id:string)=>requestAnimationFrame(()=>document.getElementById(id)?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus())
 type DrawerProps={content:Content;dayNumber:number;readOnly:boolean;onClose:()=>void;violation?:Violation}
 type StopDrawerProps={tripId:string;tripRevision:number;tripInfo:TripInfo;stop?:Stop;allAboardOnly?:boolean;onApply:(stop:Stop)=>void}&DrawerProps
@@ -135,8 +134,6 @@ function StopForm({content,tripId,tripRevision,tripInfo,dayNumber,readOnly,stop,
       {draft.allAboardDayNumber!=null&&!aboardDayChoices.some(day=>day.dayNumber===draft.allAboardDayNumber)&&<option value={draft.allAboardDayNumber} disabled>Ngày {draft.allAboardDayNumber} · Cần kiểm tra</option>}
       {aboardDayChoices.map(day=><option key={day.key} value={day.dayNumber}>{scheduleDayLabel(day.dayNumber,content.days.length)}</option>)}
     </select>
-  const aboardMin=sameCallDay&&draft.plannedArrivalTime?draft.plannedArrivalTime.slice(0,5):undefined
-  const aboardMax=sameCallDay&&draft.plannedDepartureTime?draft.plannedDepartureTime.slice(0,5):undefined
   const portTitle=port?.name??port?.label??draft.portName??'Chưa chọn cảng'
   const visitPort=port
     ? { name: port.name ?? port.label, countryCode: port.countryCode, destinationId: port.destinationId, servedDestinationIds: port.servedDestinationIds }
@@ -181,7 +178,7 @@ function StopForm({content,tripId,tripRevision,tripInfo,dayNumber,readOnly,stop,
         </>
       )}
       {showAllAboardField&&(!readOnly||!draft.isDisembarkation||linked.length>0||draft.allAboardTime||shown('allAboardTime'))&&focusedAllAboard&&(
-        <fieldset className={styles.formGroup}><legend>Hạn hành khách trở lại tàu</legend><div className={styles.grid}><Field htmlFor="stop-aboard-day" label="Ngày hạn trở lại tàu">{aboardDayControl}</Field><Field htmlFor="stop-aboard" label="Giờ hạn trở lại tàu" error={shown('allAboardTime')}><input id="stop-aboard" type="time" min={aboardMin} max={aboardMax} step={timeStep(draft.allAboardTime)} value={draft.allAboardTime??''} disabled={readOnly} aria-invalid={Boolean(shown('allAboardTime'))} onBlur={touch('allAboardTime')} onChange={e=>{const nextTime=e.target.value||null;setDraft(old=>({...old,allAboardTime:nextTime,allAboardDayNumber:nextTime?(old.allAboardDayNumber??(old.arrivalDayNumber===old.departureDayNumber?old.arrivalDayNumber:null)):null}))}}/></Field></div>
+        <fieldset className={styles.formGroup}><legend>Hạn hành khách trở lại tàu</legend><div className={styles.grid}><Field htmlFor="stop-aboard-day" label="Ngày hạn trở lại tàu">{aboardDayControl}</Field><Time24Field id="stop-aboard" label="Giờ hạn trở lại tàu" error={shown('allAboardTime')} value={draft.allAboardTime??''} disabled={readOnly} onBlur={touch('allAboardTime')} onChange={next=>{const nextTime=next||null;setDraft(old=>({...old,allAboardTime:nextTime,allAboardDayNumber:nextTime?(old.allAboardDayNumber??(old.arrivalDayNumber===old.departureDayNumber?old.arrivalDayNumber:null)):null}))}}/></div>
         </fieldset>
       )}
       <fieldset className={styles.formGroup}>
@@ -212,7 +209,7 @@ function StopForm({content,tripId,tripRevision,tripInfo,dayNumber,readOnly,stop,
         </div>
       </fieldset>
       {!focusedAllAboard && (
-        <fieldset className={styles.formGroup}><legend>Thời gian tàu đến và rời cảng</legend>{timingHints.length>0&&<p className={styles.timeContext}>Mốc tham chiếu: {timingHints.join(' · ')}</p>}<div className={styles.grid}><Field htmlFor="stop-arrival-day" label="Ngày tàu đến *">{days(draft.arrivalDayNumber,n=>updateStopDays('arrivalDayNumber',n),'stop-arrival-day')}</Field><Field htmlFor="stop-arrival" label="Giờ tàu dự kiến đến *" error={shown('plannedArrivalTime')}><input id="stop-arrival" type="time" step={timeStep(draft.plannedArrivalTime)} value={draft.plannedArrivalTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedArrivalTime'))} onBlur={touch('plannedArrivalTime')} onChange={e=>change('plannedArrivalTime',e.target.value)}/></Field><Field htmlFor="stop-departure-day" label={draft.isDisembarkation?"Ngày kết thúc dự kiến *":"Ngày tàu rời *"}>{days(draft.departureDayNumber,n=>updateStopDays('departureDayNumber',n),'stop-departure-day',content.days.filter(day=>departureDays.includes(day.dayNumber)))}</Field><Field htmlFor="stop-departure" label={draft.isDisembarkation?"Giờ kết thúc dự kiến *":"Giờ tàu dự kiến rời *"} error={shown('plannedDepartureTime')}><input id="stop-departure" type="time" step={timeStep(draft.plannedDepartureTime)} value={draft.plannedDepartureTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedDepartureTime'))} onBlur={touch('plannedDepartureTime')} onChange={e=>change('plannedDepartureTime',e.target.value)}/></Field></div>
+        <fieldset className={styles.formGroup}><legend>Thời gian tàu đến và rời cảng (24 giờ HH:mm)</legend>{timingHints.length>0&&<p className={styles.timeContext}>Mốc tham chiếu: {timingHints.join(' · ')}</p>}<div className={styles.grid}><Field htmlFor="stop-arrival-day" label="Ngày tàu đến *">{days(draft.arrivalDayNumber,n=>updateStopDays('arrivalDayNumber',n),'stop-arrival-day')}</Field><Time24Field id="stop-arrival" label="Giờ tàu dự kiến đến *" value={draft.plannedArrivalTime??''} disabled={readOnly} error={shown('plannedArrivalTime')} onChange={next=>{touch('plannedArrivalTime')();change('plannedArrivalTime',next)}}/><Field htmlFor="stop-departure-day" label={draft.isDisembarkation?"Ngày kết thúc dự kiến *":"Ngày tàu rời *"}>{days(draft.departureDayNumber,n=>updateStopDays('departureDayNumber',n),'stop-departure-day',content.days.filter(day=>departureDays.includes(day.dayNumber)))}</Field><Time24Field id="stop-departure" label={draft.isDisembarkation?"Giờ kết thúc dự kiến *":"Giờ tàu dự kiến rời *"} value={draft.plannedDepartureTime??''} disabled={readOnly} error={shown('plannedDepartureTime')} onChange={next=>{touch('plannedDepartureTime')();change('plannedDepartureTime',next)}}/></div>
         </fieldset>
       )}
       <fieldset className={styles.formGroup}>
@@ -225,7 +222,7 @@ function StopForm({content,tripId,tripRevision,tripInfo,dayNumber,readOnly,stop,
         </Field>
       </fieldset>
       {showAllAboardField&&(!readOnly||!draft.isDisembarkation||linked.length>0||draft.allAboardTime||shown('allAboardTime'))&&!focusedAllAboard&&(
-        <fieldset className={styles.formGroup}><legend>Hạn hành khách trở lại tàu</legend>{draft.plannedArrivalTime&&draft.plannedDepartureTime&&<p className={styles.timeContext}>Phải nằm trong khoảng ghé cảng: Ngày {draft.arrivalDayNumber} {shortTime(draft.plannedArrivalTime)} – Ngày {draft.departureDayNumber} {shortTime(draft.plannedDepartureTime)}.</p>}<div className={styles.grid}><Field htmlFor="stop-aboard-day" label="Ngày hạn trở lại tàu">{aboardDayControl}</Field><Field htmlFor="stop-aboard" label="Giờ hạn trở lại tàu" error={shown('allAboardTime')}><input id="stop-aboard" type="time" min={aboardMin} max={aboardMax} step={timeStep(draft.allAboardTime)} value={draft.allAboardTime??''} disabled={readOnly} aria-invalid={Boolean(shown('allAboardTime'))} onBlur={touch('allAboardTime')} onChange={e=>{const nextTime=e.target.value||null;setDraft(old=>({...old,allAboardTime:nextTime,allAboardDayNumber:nextTime?(old.allAboardDayNumber??(old.arrivalDayNumber===old.departureDayNumber?old.arrivalDayNumber:null)):old.allAboardDayNumber}))}}/></Field></div>
+        <fieldset className={styles.formGroup}><legend>Hạn hành khách trở lại tàu</legend>{draft.plannedArrivalTime&&draft.plannedDepartureTime&&<p className={styles.timeContext}>Phải nằm trong khoảng ghé cảng: Ngày {draft.arrivalDayNumber} {shortTime(draft.plannedArrivalTime)} – Ngày {draft.departureDayNumber} {shortTime(draft.plannedDepartureTime)}.</p>}<div className={styles.grid}><Field htmlFor="stop-aboard-day" label="Ngày hạn trở lại tàu">{aboardDayControl}</Field><Time24Field id="stop-aboard" label="Giờ hạn trở lại tàu" error={shown('allAboardTime')} value={draft.allAboardTime??''} disabled={readOnly} onBlur={touch('allAboardTime')} onChange={next=>{const nextTime=next||null;setDraft(old=>({...old,allAboardTime:nextTime,allAboardDayNumber:nextTime?(old.allAboardDayNumber??(old.arrivalDayNumber===old.departureDayNumber?old.arrivalDayNumber:null)):old.allAboardDayNumber}))}}/></div>
         </fieldset>
       )}
       {showDestinationVisits&&(visitPort||Boolean(draft.visits?.length))&&<DestinationVisits readOnly={readOnly} port={visitPort} visits={draft.visits??[]} onChange={visits=>change('visits',visits)}/>}
@@ -400,8 +397,6 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
   const allowedDays=kind==='SHORE_EXCURSION'&&stop?content.days.filter(d=>d.dayNumber>=stop.arrivalDayNumber&&d.dayNumber<=stopLimitDay):content.days
   const dayChoices=allowedDays.length?allowedDays:content.days
   const singleStopDay=kind==='SHORE_EXCURSION'&&dayChoices.length===1
-  const sameDayMin=singleStopDay&&stop?.plannedArrivalTime?stop.plannedArrivalTime.slice(0,5):undefined
-  const sameDayMax=singleStopDay&&stopLimitTime?stopLimitTime.slice(0,5):undefined
   const daySelect=(value:number,onChange:(n:number)=>void,id:string)=><select id={id} value={value} disabled={readOnly||singleStopDay} onChange={e=>onChange(Number(e.target.value))}>{dayChoices.map(d=><option key={d.key} value={d.dayNumber}>{scheduleDayLabel(d.dayNumber,content.days.length)}</option>)}</select>
   function apply(event:React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();setAttempted(true);if(readOnly)return
@@ -473,7 +468,7 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
       {kind==='SHORE_EXCURSION'&&stop?.plannedArrivalTime&&stopLimitTime?<p className={styles.timeContext}>Khung giờ cho phép tại cảng: {stop.arrivalDayNumber===stopLimitDay?`Ngày ${stop.arrivalDayNumber} · ${shortTime(stop.plannedArrivalTime)} – ${shortTime(stopLimitTime)}`:`Ngày ${stop.arrivalDayNumber} ${shortTime(stop.plannedArrivalTime)} → Ngày ${stopLimitDay} ${shortTime(stopLimitTime)}`}</p>:kind!=='SHORE_EXCURSION'&&<p className={styles.timeContext}>Giờ Việt Nam</p>}
       <div className={styles.grid}>
         <Field htmlFor="entry-start-day" label="Ngày bắt đầu">{daySelect(draft.startDayNumber,n=>change('startDayNumber',n),'entry-start-day')}</Field>
-        <Field htmlFor="entry-start" label="Giờ bắt đầu *" error={shown('plannedStartTime')}><input id="entry-start" type="time" min={sameDayMin} max={sameDayMax} step={timeStep(draft.plannedStartTime)} value={draft.plannedStartTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedStartTime'))} onBlur={touch('plannedStartTime')} onChange={e=>change('plannedStartTime',e.target.value)}/></Field>
+        <Time24Field id="entry-start" label="Giờ bắt đầu *" error={shown('plannedStartTime')} value={draft.plannedStartTime??''} disabled={readOnly} onBlur={touch('plannedStartTime')} onChange={v=>change('plannedStartTime',v)}/>
         {catalogShoreAdd ? (
           <Field htmlFor="entry-derived-end" label="Kết thúc dự kiến (tự tính từ thời lượng)">
             <output id="entry-derived-end">
@@ -485,7 +480,7 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
         ) : (
           <>
             <Field htmlFor="entry-end-day" label="Ngày kết thúc">{daySelect(draft.endDayNumber,n=>change('endDayNumber',n),'entry-end-day')}</Field>
-            <Field htmlFor="entry-end" label="Giờ kết thúc *" error={shown('plannedEndTime')}><input id="entry-end" type="time" min={draft.plannedStartTime&&singleStopDay?draft.plannedStartTime.slice(0,5):sameDayMin} max={sameDayMax} step={timeStep(draft.plannedEndTime)} value={draft.plannedEndTime??''} disabled={readOnly} aria-invalid={Boolean(shown('plannedEndTime'))} onBlur={touch('plannedEndTime')} onChange={e=>change('plannedEndTime',e.target.value)}/></Field>
+            <Time24Field id="entry-end" label="Giờ kết thúc *" error={shown('plannedEndTime')} value={draft.plannedEndTime??''} disabled={readOnly} onBlur={touch('plannedEndTime')} onChange={v=>change('plannedEndTime',v)}/>
           </>
         )}
       </div>

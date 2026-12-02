@@ -24,6 +24,7 @@ import { normalizeBoundaryDays } from '../model/day-labels'
 import { withKnownDisembarkationDay } from '../model/disembarkation'
 import { versionContext } from '../model/version-context'
 import { durationRules, supportedDuration } from '../model/duration'
+import { buildTripPortTimeline, paginateCollection } from '@/shared/lib/program-workspace'
 import { callTypeTimingViolations, callsAfterTerminal, consecutiveSamePortViolations, departureTimingViolations, departureWindowTemplateViolations, stopTimingViolations, portScopeViolations, linkedTourViolations, routeOrderViolations, portMatchesScope } from '../model/port-rules'
 
 export function TripSchedulePage({id}:{id:string}) {
@@ -110,6 +111,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   const [stopDrawer,setStopDrawer]=useState<{stop?:Stop;violation?:Violation;allAboardOnly?:boolean}|null>(null),[entryDrawer,setEntryDrawer]=useState<{kind:Entry['kind'];entry?:Entry;stopClientKey?:string;violation?:Violation}|null>(null)
   const [showMissingFields,setShowMissingFields]=useState(false)
   const [located,setLocated]=useState<Violation|null>(null)
+  const [timelineSearch,setTimelineSearch]=useState(''),[timelineKind,setTimelineKind]=useState<'ALL'|'ONBOARD_ACTIVITY'|'SHORE_EXCURSION'>('ALL'),[timelinePage,setTimelinePage]=useState(1)
   const [removal,setRemoval]=useState<{kind:'stop'|'entry';key:string}|null>(null),[dayChange,setDayChange]=useState<{remove?:number}|null>(null)
   const dirty=JSON.stringify(content)!==JSON.stringify(normalizedContent(version)),guard=useUnsavedGuard(dirty,Boolean(busy))
   const versions=versionContext(trip.versions)
@@ -395,6 +397,75 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         onStop={(stop,allAboardOnly)=>setStopDrawer({stop,allAboardOnly})} onEntry={(kind,entry,stopClientKey)=>setEntryDrawer({kind,entry,stopClientKey})}
         onRemoveStop={s=>setRemoval({kind:'stop',key:s.clientKey})} onRemoveEntry={e=>{if(e.kind!=='SERVING_WINDOW')setRemoval({kind:'entry',key:e.clientKey})}}
         />:<Empty title="Phiên bản chưa có ngày"/>}</section></div>
+    {(()=>{
+      const q=timelineSearch.trim().toLowerCase()
+      const filteredEntries=content.entries.filter(entry=>{
+        if(timelineKind!=='ALL'&&entry.kind!==timelineKind)return false
+        if(!q)return true
+        return entry.title.toLowerCase().includes(q)
+      })
+      const portGroups=buildTripPortTimeline(content.stops,filteredEntries)
+      const pagedGroups=paginateCollection(portGroups,timelinePage,5)
+      if(content.stops.length===0&&content.entries.length===0)return null
+      return (
+        <Panel title={`Dòng thời gian theo chặng cảng · ${content.days.length} ngày (24h HH:mm)`}>
+          <div style={{display:'flex',gap:'8px',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',marginBottom:'12px'}}>
+            <input
+              type="search"
+              aria-label="Tìm hoạt động hoặc tour bờ trong dòng thời gian"
+              placeholder="Tìm hoạt động / tour bờ…"
+              value={timelineSearch}
+              onChange={e=>{setTimelineSearch(e.target.value);setTimelinePage(1)}}
+            />
+            <div style={{display:'flex',gap:'6px',flexWrap:'wrap'}} role="group" aria-label="Lọc loại chương trình">
+              <Button size="compact" autoWidth tone={timelineKind==='ALL'?'primary':'secondary'} onClick={()=>{setTimelineKind('ALL');setTimelinePage(1)}}>Tất cả ({content.entries.length})</Button>
+              <Button size="compact" autoWidth tone={timelineKind==='ONBOARD_ACTIVITY'?'primary':'secondary'} onClick={()=>{setTimelineKind('ONBOARD_ACTIVITY');setTimelinePage(1)}}>Hoạt động trên tàu</Button>
+              <Button size="compact" autoWidth tone={timelineKind==='SHORE_EXCURSION'?'primary':'secondary'} onClick={()=>{setTimelineKind('SHORE_EXCURSION');setTimelinePage(1)}}>Tour bờ</Button>
+              {(timelineSearch||timelineKind!=='ALL')&&<Button size="compact" tone="text" autoWidth onClick={()=>{setTimelineSearch('');setTimelineKind('ALL');setTimelinePage(1)}}>Xóa lọc</Button>}
+            </div>
+          </div>
+          {pagedGroups.items.length===0?<Empty title="Không có mục chương trình khớp bộ lọc"/>:(
+            <div style={{display:'grid',gap:'10px'}}>
+              {pagedGroups.items.map(group=>(
+                <section key={group.key} style={{border:'1px solid var(--border-subtle, #D5E0E4)',borderRadius:'8px',padding:'10px 12px'}}>
+                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'8px',flexWrap:'wrap',marginBottom:'6px'}}>
+                    <strong>{group.label}</strong>
+                    <span style={{fontVariantNumeric:'tabular-nums'}}>{group.dayRange} · {group.windowLabel}</span>
+                  </div>
+                  {group.entries.length===0?<p className={styles.muted} style={{margin:0}}>Chưa có hoạt động / tour bờ gắn chặng này.</p>:(
+                    <ul style={{margin:0,paddingLeft:'18px',display:'grid',gap:'4px'}}>
+                      {group.entries.map(entry=>{
+                        const hasIssue=violationRows.some(v=>v.clientKey===entry.clientKey&&v.severity==='ERROR')
+                        return (
+                          <li key={entry.clientKey} style={{display:'flex',gap:'8px',alignItems:'center',flexWrap:'wrap'}}>
+                            <Badge tone={entry.kind==='SHORE_EXCURSION'?'info':'neutral'} label={entry.kind==='SHORE_EXCURSION'?'Tour bờ':'Hoạt động'}/>
+                            <span style={{fontVariantNumeric:'tabular-nums'}}>
+                              Ngày {entry.startDayNumber}{entry.plannedStartTime?` ${shortTime(entry.plannedStartTime)}`:''}{entry.plannedEndTime?`–${shortTime(entry.plannedEndTime)}`:''}
+                            </span>
+                            <strong>{entry.title}</strong>
+                            {hasIssue&&<Badge tone="error" label="Có xung đột / cần sửa"/>}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </section>
+              ))}
+            </div>
+          )}
+          {pagedGroups.totalPages>1&&(
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:'10px'}}>
+              <span>Hiển thị {pagedGroups.startIndex}–{pagedGroups.endIndex} / {pagedGroups.totalItems} chặng</span>
+              <div style={{display:'flex',gap:'8px',alignItems:'center'}}>
+                <Button size="compact" autoWidth tone="secondary" disabled={pagedGroups.page<=1} onClick={()=>setTimelinePage(pagedGroups.page-1)}>Trước</Button>
+                <span>Trang {pagedGroups.page}/{pagedGroups.totalPages}</span>
+                <Button size="compact" autoWidth tone="secondary" disabled={pagedGroups.page>=pagedGroups.totalPages} onClick={()=>setTimelinePage(pagedGroups.page+1)}>Sau</Button>
+              </div>
+            </div>
+          )}
+        </Panel>
+      )
+    })()}
     {located&&<div id="planning-located-error" tabIndex={-1}><Notice title="Cần sửa trước khi chốt" tone="warning">{located.message}{(located.entityType==='TRIP'||located.fieldPath?.startsWith('trip.'))&&<Link to={`${root}/${trip.tripId}/info`}>Mở thông tin chuyến</Link>}</Notice></div>}
     {version.status==='PUBLISHED'?<DepartureSourceSummary trip={trip} version={version}/>:<footer className={styles.footer} aria-label="Thao tác lịch trình" aria-busy={Boolean(busy)}>
       <div className={styles.saveState} role="status"><span>{busy||message||(version.status==='DRAFT'?'Lịch trình đang soạn':versionLabels[version.status])}</span></div>

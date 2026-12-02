@@ -1,0 +1,335 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { Button, Field, Icon } from '@/shared/ui'
+import { isValidTime24, parseDirectTime24Input } from '@/shared/lib/journey-time'
+import styles from './Time24Field.module.css'
+
+export type Time24FieldProps = {
+  id: string
+  name?: string
+  label?: string
+  ariaLabel?: string
+  value?: string
+  defaultValue?: string
+  onChange?: (value: string) => void
+  onBlur?: () => void
+  onIncompleteChange?: (incomplete: boolean) => void
+  disabled?: boolean
+  readOnly?: boolean
+  required?: boolean
+  hint?: string
+  error?: string
+  placeholder?: string
+}
+
+const HOURS = Array.from({ length: 24 }, (_, idx) => String(idx).padStart(2, '0'))
+const MINUTES = Array.from({ length: 60 }, (_, idx) => String(idx).padStart(2, '0'))
+
+function cleanFieldName(label?: string): string {
+  if (!label) return 'giờ'
+  const stripped = label.replace(/\s*\*\s*$/, '').trim()
+  if (!stripped) return 'giờ'
+  return stripped.charAt(0).toLowerCase() + stripped.slice(1)
+}
+
+function splitParts(value: string): { hour: string; minute: string } {
+  const parsed = parseDirectTime24Input(value)
+  if (parsed.valid && !parsed.empty) {
+    const [hour = '08', minute = '00'] = parsed.normalized.split(':')
+    return { hour, minute }
+  }
+  return { hour: '08', minute: '00' }
+}
+
+/**
+ * Unified, accessible 24-hour HH:mm time input (OceVie standard).
+ * - Direct keyboard entry supporting HH:mm, H:mm, and 4-digit HHmm (e.g. 0830 -> 08:30).
+ * - Compact accessible clock popover (00-23 hours, 00-59 minutes, 1-minute precision).
+ * - Never displays premature validation errors before blur/submit.
+ * - Locale-independent 24-hour presentation (no AM/PM, no SA/CH).
+ */
+export function Time24Field({
+  id,
+  name,
+  label,
+  ariaLabel,
+  value,
+  defaultValue = '',
+  onChange,
+  onBlur,
+  onIncompleteChange,
+  disabled = false,
+  readOnly = false,
+  required = false,
+  hint,
+  error,
+  placeholder = '08:00',
+}: Time24FieldProps) {
+  const [uncontrolled, setUncontrolled] = useState(defaultValue)
+  const [touched, setTouched] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [draftHour, setDraftHour] = useState('08')
+  const [draftMinute, setDraftMinute] = useState('00')
+
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const clockBtnRef = useRef<HTMLButtonElement>(null)
+  const popoverId = useId()
+
+  const controlled = value !== undefined
+  const current = controlled ? value : uncontrolled
+  const parsedCurrent = parseDirectTime24Input(current)
+
+  // Validation UX: never show internal errors before blur/touch; clear immediately on valid input.
+  let internalError: string | undefined
+  if (touched) {
+    if (required && parsedCurrent.empty) {
+      internalError = `Vui lòng nhập ${cleanFieldName(label)}.`
+    } else if (!parsedCurrent.empty && !parsedCurrent.valid) {
+      internalError = 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.'
+    }
+  }
+  const resolvedError = error || internalError
+  const effectiveHint = hint !== undefined ? hint : (label ? 'Nhập giờ theo định dạng 24 giờ' : undefined)
+
+  // Close popover on outside click
+  useEffect(() => {
+    if (!open) return
+    function handlePointerDown(event: MouseEvent) {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [open])
+
+  function emitValue(next: string) {
+    if (!controlled) setUncontrolled(next)
+    const parsed = parseDirectTime24Input(next)
+    onIncompleteChange?.(!parsed.empty && !parsed.valid)
+    onChange?.(next)
+  }
+
+  function openPicker() {
+    if (disabled || readOnly) return
+    const parts = splitParts(current)
+    setDraftHour(parts.hour)
+    setDraftMinute(parts.minute)
+    setOpen(true)
+  }
+
+  function closePicker(returnTo: 'clock' | 'input' = 'clock') {
+    setOpen(false)
+    requestAnimationFrame(() => {
+      if (returnTo === 'input') inputRef.current?.focus()
+      else clockBtnRef.current?.focus()
+    })
+  }
+
+  function confirmPicker() {
+    const next = `${draftHour}:${draftMinute}`
+    setTouched(true)
+    emitValue(next)
+    onBlur?.()
+    closePicker('input')
+  }
+
+  function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.altKey && event.key === 'ArrowDown') {
+      event.preventDefault()
+      openPicker()
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      closePicker('input')
+    }
+  }
+
+  function handlePopoverKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closePicker('clock')
+    }
+  }
+
+  function stepValue(list: readonly string[], currentVal: string, delta: number): string {
+    const idx = list.indexOf(currentVal)
+    const nextIdx = (idx + delta + list.length) % list.length
+    return list[nextIdx]
+  }
+
+  const controlClass = [
+    styles.timeControl,
+    resolvedError ? styles.isInvalid : '',
+    disabled ? styles.isDisabled : '',
+    readOnly ? styles.isReadOnly : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const control = (
+    <div ref={wrapperRef} className={styles.wrapper}>
+      <div className={controlClass}>
+        <input
+          ref={inputRef}
+          id={id}
+          name={name}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder={placeholder}
+          maxLength={8}
+          required={required}
+          disabled={disabled}
+          readOnly={readOnly}
+          aria-label={label ? undefined : (ariaLabel ?? 'Giờ (định dạng 24 giờ HH:mm)')}
+          aria-invalid={Boolean(resolvedError)}
+          className={styles.input}
+          value={current}
+          onKeyDown={handleInputKeyDown}
+          onChange={event => {
+            const next = event.target.value
+            if (touched && isValidTime24(next)) {
+              // Keep touched true so error clears smoothly as soon as input becomes valid
+            }
+            emitValue(next)
+          }}
+          onBlur={event => {
+            // Do not prematurely blur-validate while user clicks the clock picker button
+            const nextFocus = event.relatedTarget as Node | null
+            if (nextFocus && wrapperRef.current?.contains(nextFocus)) return
+            setTouched(true)
+            const parsed = parseDirectTime24Input(event.target.value)
+            if (parsed.valid && parsed.normalized !== current) {
+              emitValue(parsed.normalized)
+            } else {
+              onIncompleteChange?.(!parsed.empty && !parsed.valid)
+            }
+            onBlur?.()
+          }}
+        />
+        {resolvedError && (
+          <span className={styles.invalidIcon} aria-hidden="true">
+            <Icon name="circleAlert" size={16} />
+          </span>
+        )}
+        <button
+          ref={clockBtnRef}
+          type="button"
+          className={styles.clockButton}
+          disabled={disabled || readOnly}
+          aria-label={label ? `Chọn ${cleanFieldName(label)} (24 giờ)` : 'Chọn giờ (định dạng 24 giờ)'}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? popoverId : undefined}
+          onClick={() => (open ? closePicker('clock') : openPicker())}
+        >
+          <Icon name="clock" size={18} />
+        </button>
+      </div>
+
+      {open && (
+        <div
+          id={popoverId}
+          role="dialog"
+          aria-label="Chọn giờ theo định dạng 24 giờ"
+          className={styles.popover}
+          onKeyDown={handlePopoverKeyDown}
+        >
+          <div className={styles.popoverHeader}>
+            <span className={styles.popoverTitle}>Chọn giờ (24 giờ)</span>
+            <span className={styles.popoverPreview} aria-live="polite">
+              {draftHour}:{draftMinute}
+            </span>
+          </div>
+
+          <div className={styles.columns}>
+            <div className={styles.column}>
+              <span className={styles.columnLabel} id={`${popoverId}-h`}>Giờ (00–23)</span>
+              <div
+                className={styles.optionList}
+                role="listbox"
+                aria-labelledby={`${popoverId}-h`}
+                onKeyDown={e => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setDraftHour(h => stepValue(HOURS, h, 1))
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setDraftHour(h => stepValue(HOURS, h, -1))
+                  }
+                }}
+              >
+                {HOURS.map(hour => {
+                  const active = hour === draftHour
+                  return (
+                    <button
+                      key={hour}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`${styles.optionButton} ${active ? styles.optionSelected : ''}`}
+                      onClick={() => setDraftHour(hour)}
+                    >
+                      {hour}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className={styles.column}>
+              <span className={styles.columnLabel} id={`${popoverId}-m`}>Phút (00–59)</span>
+              <div
+                className={styles.optionList}
+                role="listbox"
+                aria-labelledby={`${popoverId}-m`}
+                onKeyDown={e => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setDraftMinute(m => stepValue(MINUTES, m, 1))
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setDraftMinute(m => stepValue(MINUTES, m, -1))
+                  }
+                }}
+              >
+                {MINUTES.map(minute => {
+                  const active = minute === draftMinute
+                  return (
+                    <button
+                      key={minute}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`${styles.optionButton} ${active ? styles.optionSelected : ''}`}
+                      onClick={() => setDraftMinute(minute)}
+                    >
+                      {minute}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.popoverFooter}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => closePicker('clock')}>
+              Hủy
+            </Button>
+            <Button type="button" tone="primary" size="compact" autoWidth onClick={confirmPicker}>
+              Xác nhận
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
+  if (!label) return control
+  return (
+    <Field htmlFor={id} label={label} hint={effectiveHint} error={resolvedError}>
+      {control}
+    </Field>
+  )
+}

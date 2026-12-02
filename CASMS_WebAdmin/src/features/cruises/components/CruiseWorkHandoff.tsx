@@ -14,6 +14,12 @@ import { PreparationEvidence } from './PreparationEvidence'
 import styles from '../staffing/Staffing.module.css'
 import workspaceStyles from './ManagerWorkspace.module.css'
 import { showStandaloneHandoff } from '../model/handoff-presentation'
+import {
+  DEFAULT_PAGE_SIZE,
+  filterAndPaginateInbox,
+  handoffTaskKey,
+  type InboxStatusFilter,
+} from '../model/batch04-pagination'
 
 type Group = 'ASM' | 'SHIP'
 type Action = 'ACCEPT' | 'COMPLETE' | 'RETURN'
@@ -342,7 +348,8 @@ export function CruiseWorkInboxPage() {
     useCallback(signal => (isShipManager ? staffingApi.inbox(signal) : Promise.resolve([])), [isShipManager]),
   )
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'DONE'>('ALL')
+  const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>('ALL')
+  const [page, setPage] = useState(0)
   const [selectedKey, setSelectedKey] = useState<string>('')
 
   const statusPriority = (s: Task['status']) =>
@@ -353,19 +360,32 @@ export function CruiseWorkInboxPage() {
     return (Date.parse(b.departureAt ?? '') || 0) - (Date.parse(a.departureAt ?? '') || 0)
       || b.cruiseCode.localeCompare(a.cruiseCode, 'vi', { numeric: true })
   })
-  const openCount = allTasks.filter(t => t.status !== 'COMPLETED').length
-  const doneCount = allTasks.filter(t => t.status === 'COMPLETED').length
-  const q = search.trim().toLowerCase()
-  const rows = allTasks.filter(task => {
-    if (statusFilter === 'OPEN' && task.status === 'COMPLETED') return false
-    if (statusFilter === 'DONE' && task.status !== 'COMPLETED') return false
-    if (!q) return true
-    return task.cruiseName.toLowerCase().includes(q)
-      || task.cruiseCode.toLowerCase().includes(q)
-      || (task.shipName ?? '').toLowerCase().includes(q)
+  const statusCounts: Record<Task['status'], number> = {
+    PENDING: allTasks.filter(t => t.status === 'PENDING').length,
+    IN_PROGRESS: allTasks.filter(t => t.status === 'IN_PROGRESS').length,
+    RETURNED: allTasks.filter(t => t.status === 'RETURNED').length,
+    COMPLETED: allTasks.filter(t => t.status === 'COMPLETED').length,
+  }
+  const q = search.trim()
+  const hasFilters = Boolean(q || statusFilter !== 'ALL')
+  const {
+    visibleRows,
+    totalFiltered,
+    totalPages,
+    safePage,
+    startIndex,
+    activeTask,
+    selectedHiddenByFilterOrPage,
+  } = filterAndPaginateInbox(allTasks, {
+    search,
+    statusFilter,
+    page,
+    pageSize: DEFAULT_PAGE_SIZE,
+    selectedKey,
+    statusLabels: statuses,
+    groupLabels: labels,
   })
-  const taskKey = (task: Task) => `${task.cruiseId}:${task.group}`
-  const activeTask = rows.find(task => taskKey(task) === selectedKey) ?? rows[0] ?? null
+  const taskKey = handoffTaskKey
 
   const pendingLocationCount = (locationInbox.data ?? []).reduce((sum, item) => sum + (item.pending ?? 0), 0)
   const pendingStaffingCount = (staffingInbox.data ?? []).filter(
@@ -397,28 +417,51 @@ export function CruiseWorkInboxPage() {
           <Panel>
             <div className={styles.section}>
               {allTasks.length > 0 && (
-                <div className={styles.inboxToolbar}>
-                  <div className={styles.inboxTabs} role="tablist" aria-label="Lọc trạng thái công việc">
-                    <Button size="compact" autoWidth tone={statusFilter === 'ALL' ? 'primary' : 'secondary'} onClick={() => setStatusFilter('ALL')}>
-                      Tất cả ({allTasks.length})
-                    </Button>
-                    <Button size="compact" autoWidth tone={statusFilter === 'OPEN' ? 'primary' : 'secondary'} onClick={() => setStatusFilter('OPEN')}>
-                      Cần xử lý ({openCount})
-                    </Button>
-                    <Button size="compact" autoWidth tone={statusFilter === 'DONE' ? 'primary' : 'secondary'} onClick={() => setStatusFilter('DONE')}>
-                      Đã bàn giao ({doneCount})
-                    </Button>
+                <>
+                  <div className={styles.inboxToolbar}>
+                    <div className={styles.inboxTabs} role="tablist" aria-label="Lọc trạng thái công việc">
+                      <Button size="compact" autoWidth tone={statusFilter === 'ALL' ? 'primary' : 'secondary'} onClick={() => { setStatusFilter('ALL'); setPage(0) }}>
+                        Tất cả ({allTasks.length})
+                      </Button>
+                      <Button size="compact" autoWidth tone={statusFilter === 'PENDING' ? 'primary' : 'secondary'} onClick={() => { setStatusFilter('PENDING'); setPage(0) }}>
+                        {statuses.PENDING} ({statusCounts.PENDING})
+                      </Button>
+                      <Button size="compact" autoWidth tone={statusFilter === 'IN_PROGRESS' ? 'primary' : 'secondary'} onClick={() => { setStatusFilter('IN_PROGRESS'); setPage(0) }}>
+                        {statuses.IN_PROGRESS} ({statusCounts.IN_PROGRESS})
+                      </Button>
+                      <Button size="compact" autoWidth tone={statusFilter === 'RETURNED' ? 'primary' : 'secondary'} onClick={() => { setStatusFilter('RETURNED'); setPage(0) }}>
+                        {statuses.RETURNED} ({statusCounts.RETURNED})
+                      </Button>
+                      <Button size="compact" autoWidth tone={statusFilter === 'COMPLETED' ? 'primary' : 'secondary'} onClick={() => { setStatusFilter('COMPLETED'); setPage(0) }}>
+                        {statuses.COMPLETED} ({statusCounts.COMPLETED})
+                      </Button>
+                    </div>
+                    <div className={styles.inboxSearch} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input
+                        type="search"
+                        aria-label="Tìm nhanh theo mã chuyến, tên chuyến, tàu, người phụ trách hoặc nội dung"
+                        placeholder="Tìm mã chuyến, tên chuyến, tàu, người phụ trách…"
+                        value={search}
+                        onChange={event => { setSearch(event.target.value); setPage(0) }}
+                      />
+                      {hasFilters && (
+                        <Button tone="secondary" size="compact" autoWidth onClick={() => { setSearch(''); setStatusFilter('ALL'); setPage(0) }}>
+                          Xóa bộ lọc
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <div className={styles.inboxSearch}>
-                    <input
-                      type="search"
-                      aria-label="Tìm nhanh theo mã chuyến, tên chuyến hoặc tên tàu"
-                      placeholder="Tìm theo mã chuyến, tên chuyến hoặc tên tàu…"
-                      value={search}
-                      onChange={event => setSearch(event.target.value)}
-                    />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--muted, #506777)' }}>
+                    <span role="status">
+                      {totalFiltered === 0
+                        ? `0 / ${allTasks.length} yêu cầu phù hợp bộ lọc`
+                        : `Hiển thị ${startIndex + 1}–${startIndex + visibleRows.length} / ${totalFiltered} yêu cầu${hasFilters ? ` (tổng ${allTasks.length})` : ''}`}
+                    </span>
+                    {totalPages > 1 && (
+                      <span>Trang {safePage + 1}/{totalPages}</span>
+                    )}
                   </div>
-                </div>
+                </>
               )}
 
           {query.loading && <Loading label="Đang tải danh sách yêu cầu…" />}
@@ -427,21 +470,15 @@ export function CruiseWorkInboxPage() {
               <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Tải lại</Button>
             </Notice>
           )}
-          {query.data && !rows.length && (
+          {query.data && !allTasks.length && (
             <Empty
               title={
-                q
-                  ? 'Không tìm thấy yêu cầu phù hợp từ khóa'
-                  : isShipManager
-                    ? 'Chưa có yêu cầu xác nhận tàu nào'
-                    : 'Chưa có yêu cầu chuẩn bị chương trình nào'
+                isShipManager
+                  ? 'Chưa có yêu cầu xác nhận tàu nào'
+                  : 'Chưa có yêu cầu chuẩn bị chương trình nào'
               }
             >
-              {q ? (
-                <Button tone="secondary" size="compact" autoWidth onClick={() => setSearch('')}>
-                  Xóa từ khóa tìm kiếm
-                </Button>
-              ) : isShipManager && pendingLocationCount > 0 ? (
+              {isShipManager && pendingLocationCount > 0 ? (
                 <>
                   <p>Hiện có <strong>{pendingLocationCount} đề nghị bố trí dịch vụ</strong> từ Quản lý dịch vụ đang chờ bạn duyệt.</p>
                   <ButtonLink to="/admin/service-locations" autoWidth>
@@ -460,40 +497,68 @@ export function CruiseWorkInboxPage() {
               ) : null}
             </Empty>
           )}
-          {rows.length > 0 && activeTask && (
+          {query.data && allTasks.length > 0 && (
             <div className={styles.masterDetail}>
               <aside className={styles.queueRail} aria-label="Danh sách chuyến cần xử lý">
-                {rows.map(task => {
-                  const key = taskKey(task)
-                  const isSelected = key === taskKey(activeTask)
-                  return (
-                    <button
-                      key={`${key}:${task.revision}`}
-                      type="button"
-                      aria-pressed={isSelected}
-                      className={`${styles.queueItem} ${isSelected ? styles.queueItemActive : ''}`}
-                      onClick={() => setSelectedKey(key)}
-                    >
-                      <div className={styles.queueItemTop}>
-                        <span className={styles.queueItemCode}>{task.cruiseCode}</span>
-                        <Badge tone={statusTones[task.status]} label={statuses[task.status]} />
+                {visibleRows.length === 0 ? (
+                  <Empty title="Không tìm thấy yêu cầu phù hợp bộ lọc">
+                    <Button tone="secondary" size="compact" autoWidth onClick={() => { setSearch(''); setStatusFilter('ALL'); setPage(0) }}>
+                      Xóa bộ lọc
+                    </Button>
+                  </Empty>
+                ) : (
+                  <>
+                    {visibleRows.map(task => {
+                      const key = taskKey(task)
+                      const isSelected = Boolean(activeTask && key === taskKey(activeTask))
+                      return (
+                        <button
+                          key={`${key}:${task.revision}`}
+                          type="button"
+                          aria-pressed={isSelected}
+                          className={`${styles.queueItem} ${isSelected ? styles.queueItemActive : ''}`}
+                          onClick={() => setSelectedKey(key)}
+                        >
+                          <div className={styles.queueItemTop}>
+                            <span className={styles.queueItemCode}>{task.cruiseCode}</span>
+                            <Badge tone={statusTones[task.status]} label={statuses[task.status]} />
+                          </div>
+                          <span className={styles.queueItemName}>{task.cruiseName}</span>
+                          <span className={styles.queueItemMeta}>
+                            {task.shipName ?? 'Chưa phân công tàu'}
+                            {task.departureAt ? ` · ${journeyTime(task.departureAt)}` : ''}
+                          </span>
+                        </button>
+                      )
+                    })}
+                    {totalPages > 1 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', paddingTop: '8px' }}>
+                        <Button tone="secondary" size="compact" autoWidth disabled={safePage === 0} onClick={() => setPage(p => Math.max(0, p - 1))}>
+                          Trang trước
+                        </Button>
+                        <span style={{ fontSize: '13px' }}>Trang {safePage + 1}/{totalPages}</span>
+                        <Button tone="secondary" size="compact" autoWidth disabled={safePage + 1 >= totalPages} onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}>
+                          Trang sau
+                        </Button>
                       </div>
-                      <span className={styles.queueItemName}>{task.cruiseName}</span>
-                      <span className={styles.queueItemMeta}>
-                        {task.shipName ?? 'Chưa phân công tàu'}
-                        {task.departureAt ? ` · ${journeyTime(task.departureAt)}` : ''}
-                      </span>
-                    </button>
-                  )
-                })}
+                    )}
+                  </>
+                )}
               </aside>
               <div className={styles.detailPane}>
-                <WorkItem
-                  key={`${activeTask.cruiseId}:${activeTask.group}`}
-                  task={activeTask}
-                  current={!query.loading && !query.refreshing && !query.error}
-                  onChanged={() => { setSelectedKey(taskKey(activeTask)); refreshAll() }}
-                />
+                {selectedHiddenByFilterOrPage && activeTask && (
+                  <Notice tone="info" title="Đang giữ nguyên yêu cầu đã chọn">
+                    Yêu cầu <strong>{activeTask.cruiseCode}</strong> hiện nằm ở trang khác hoặc bị ẩn bởi bộ lọc; nội dung làm việc của bạn vẫn được bảo toàn.
+                  </Notice>
+                )}
+                {activeTask && (
+                  <WorkItem
+                    key={`${activeTask.cruiseId}:${activeTask.group}`}
+                    task={activeTask}
+                    current={!query.loading && !query.refreshing && !query.error}
+                    onChanged={() => { setSelectedKey(taskKey(activeTask)); refreshAll() }}
+                  />
+                )}
               </div>
             </div>
           )}

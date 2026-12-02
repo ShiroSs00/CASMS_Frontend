@@ -5,6 +5,7 @@ import { operationPermission } from '../model/permissions'
 import { fleetError } from '../model/ship-management'
 import { useState } from 'react'
 import { Button, Modal, Notice } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
 import { useMutation } from '../hooks/useAdminData'
 import { cabinStatuses, shipStatuses } from '../model/types'
@@ -105,8 +106,8 @@ export function OperationDialog({ item, kind, ships, shipChoicesState, operation
       <p className={styles.muted}><strong>{isShip ? `${item.code} · ${item.name}` : `${kind === 'decks' ? 'Boong' : 'Cabin'} ${item.number}`}</strong></p>
       {isCheck ? <>
         {(operation === 'schedule' || operation === 'affected') && <div className={styles.twoColumns}>
-          <InputField label="Bắt đầu *" type="datetime-local" value={start} disabled={mutation.busy} onChange={(event) => { setStart(event.target.value); clear() }} />
-          <InputField label="Kết thúc *" type="datetime-local" value={end} error={validation || undefined} disabled={mutation.busy} onChange={(event) => { setEnd(event.target.value); clear() }} />
+          <DateTime24Field id="ship-op-start" label="Bắt đầu *" required value={start} disabled={mutation.busy} onChange={(val) => { setStart(val); clear() }} />
+          <DateTime24Field id="ship-op-end" label="Kết thúc *" required value={end} error={validation || undefined} disabled={mutation.busy} onChange={(val) => { setEnd(val); clear() }} />
         </div>}
         {operation === 'ownership' && <>
           {shipChoicesState && <DataState loading={shipChoicesState.loading} error={shipChoicesState.error} retry={shipChoicesState.retry} />}

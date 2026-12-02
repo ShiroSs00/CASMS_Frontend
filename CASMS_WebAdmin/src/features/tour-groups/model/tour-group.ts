@@ -28,7 +28,7 @@ export const emptyGroupForm: GroupFormValues = {
   assemblyTime: '', plannedDepartureTime: '', plannedReturnTime: '', notes: '',
 }
 export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-export const displayTime = (value: string | null) => value ? new Date(value).toLocaleString('vi-VN') : 'Chưa đặt'
+export const displayTime = (value: string | null) => value ? new Date(value).toLocaleString('vi-VN', { hourCycle: 'h23' }) : 'Chưa đặt'
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Dữ liệu nhóm tour không đúng định dạng.')

@@ -43,6 +43,9 @@ export function ServiceLocationInboxPage() {
               </Button>
             }
           />
+          <Notice tone="info" title="Xác nhận tích hợp trong Phương án tàu">
+            Khi chuyến đang ở bước rà soát của Quản lý tàu trong Nhân sự &amp; Phương án tàu, việc chọn khu vực vật lý và máy POS cho dịch vụ sẽ tự động xác nhận đề nghị boong của Quản lý dịch vụ. Màn hình này chỉ dùng để tra cứu hoặc trả bổ sung sớm khi cần.
+          </Notice>
           <div className={current ? styles.locationWorkspace : styles.stack}>
           <section className={styles.locationQueue} aria-label="Chuyến có đề nghị bố trí">
             {!query.stale && <p className={styles.resultCount}>{pending.length} chuyến · {totalPending} đề nghị chờ</p>}

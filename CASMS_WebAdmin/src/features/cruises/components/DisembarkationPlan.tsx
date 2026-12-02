@@ -4,6 +4,7 @@ import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { journeyTime, SHIP_TIME_ZONE, validTimeZone, wallTimeToInstant, zonedInput } from '@/shared/lib/journey-time'
 import { Badge, Button, Field, Loading, Notice, Panel, useFormChanges, UnsavedForms } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import styles from './ManagerWorkspace.module.css'
 
 type Plan = {
@@ -185,19 +186,18 @@ function PlanForm({ plan, path, onSaved }: { plan: Plan; path: string; onSaved: 
         >
           <div className={styles.disembarkationFormRow}>
             <div className={styles.disembarkationStartField}>
-              <Field htmlFor={id + '-start'} label="Bắt đầu trả khách *" hint="Theo giờ cập cảng cuối." error={fieldError}>
-                <input
-                  id={id + '-start'}
-                  type="datetime-local"
-                  step={60}
-                  min={arrivalWall || undefined}
-                  max={endLimitWall || undefined}
-                  value={start}
-                  required
-                  disabled={busy}
-                  onChange={event => setStart(event.target.value)}
-                />
-              </Field>
+              <DateTime24Field
+                id={id + '-start'}
+                label="Bắt đầu trả khách *"
+                hint="Theo giờ cập cảng cuối."
+                error={fieldError}
+                minDate={arrivalWall ? arrivalWall.slice(0, 10) : undefined}
+                maxDate={endLimitWall ? endLimitWall.slice(0, 10) : undefined}
+                value={start}
+                required
+                disabled={busy}
+                onChange={setStart}
+              />
             </div>
             <div className={styles.disembarkationMinutesField}>
               <Field htmlFor={id + '-minutes'} label="Thời lượng (phút) *" hint={availableMinutes > 0 ? `Tối đa ${availableMinutes} phút.` : undefined}>

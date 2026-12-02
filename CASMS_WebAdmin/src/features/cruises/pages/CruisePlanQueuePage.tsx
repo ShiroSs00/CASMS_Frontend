@@ -277,6 +277,24 @@ export function CruisePlanQueuePage() {
                 label={domainStatus('cruise.plan', plan.planStatus)}
                 tone={statusTone(plan.planStatus)}
               />
+              {plan.staffingApproval && (
+                <Badge
+                  label={
+                    plan.staffingApproval.status === 'OPS_APPROVED'
+                      ? 'Nhân sự: Quản lý vận hành đã duyệt'
+                      : plan.staffingApproval.status === 'PLANNER_CONFIRMED' || plan.staffingApproval.status === 'HR_APPROVED'
+                        ? 'Nhân sự: Chờ Quản lý vận hành duyệt'
+                        : 'Nhân sự: Chưa sẵn sàng'
+                  }
+                  tone={
+                    plan.staffingApproval.status === 'OPS_APPROVED'
+                      ? 'success'
+                      : plan.staffingApproval.status === 'PLANNER_CONFIRMED' || plan.staffingApproval.status === 'HR_APPROVED'
+                        ? 'info'
+                        : 'warning'
+                  }
+                />
+              )}
               {blockerCount === 0 ? (
                 <span className={styles.queueConditionText}>Sẵn sàng duyệt</span>
               ) : (

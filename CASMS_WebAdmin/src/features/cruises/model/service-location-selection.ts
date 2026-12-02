@@ -1,6 +1,120 @@
-export type ServiceChoice={id:string;name:string;type:string;capacity:number|null;requiredStaff:number|null;createdAt:string|null}
-export type ProposalDraft=ServiceChoice & {deckId:string;note:string}
+export type ServiceChoice = {
+  id: string
+  name: string
+  type: string
+  capacity: number | null
+  requiredStaff: number | null
+  createdAt: string | null
+}
+
+export type ProposalRowStatus = 'idle' | 'submitting' | 'saved' | 'error'
+
+export type ProposalDraft = ServiceChoice & {
+  deckId: string
+  note: string
+  checked: boolean
+  rowStatus: ProposalRowStatus
+  rowError: string | null
+}
+
+export type BatchRowError = {
+  serviceId: string
+  code: string
+  message: string
+}
+
 /** Selection is independent of the visible results page and newly selected services appear first. */
-export function addProposalSelection(selected:ProposalDraft[],service:ServiceChoice):ProposalDraft[]{
-  return selected.some(item=>item.id===service.id)?selected:[{...service,deckId:'',note:''},...selected]
+export function addProposalSelection(selected: ProposalDraft[], service: ServiceChoice, initialNote = ''): ProposalDraft[] {
+  if (selected.some(item => item.id === service.id)) return selected
+  return [
+    {
+      ...service,
+      deckId: '',
+      note: initialNote,
+      checked: true,
+      rowStatus: 'idle',
+      rowError: null,
+    },
+    ...selected,
+  ]
+}
+
+export function toggleDraftChecked(drafts: ProposalDraft[], serviceId: string): ProposalDraft[] {
+  return drafts.map(item => (item.id === serviceId ? { ...item, checked: !item.checked } : item))
+}
+
+export function toggleAllDraftsChecked(drafts: ProposalDraft[], serviceIds: string[], checked: boolean): ProposalDraft[] {
+  const target = new Set(serviceIds)
+  return drafts.map(item => (target.has(item.id) ? { ...item, checked } : item))
+}
+
+export function updateDraftDeck(drafts: ProposalDraft[], serviceId: string, deckId: string): ProposalDraft[] {
+  return drafts.map(item => (
+    item.id === serviceId ? { ...item, deckId, rowStatus: 'idle', rowError: null } : item
+  ))
+}
+
+export function applyBulkDeckToChecked(drafts: ProposalDraft[], deckId: string): ProposalDraft[] {
+  return drafts.map(item => (
+    item.checked ? { ...item, deckId, rowStatus: 'idle', rowError: null } : item
+  ))
+}
+
+export function updateDraftNote(drafts: ProposalDraft[], serviceId: string, note: string): ProposalDraft[] {
+  return drafts.map(item => (
+    item.id === serviceId ? { ...item, note, rowStatus: 'idle', rowError: null } : item
+  ))
+}
+
+export function removeDraft(drafts: ProposalDraft[], serviceId: string): ProposalDraft[] {
+  return drafts.filter(item => item.id !== serviceId)
+}
+
+export function validateCheckedDrafts(
+  drafts: ProposalDraft[],
+  validDeckIds: Set<string>,
+  alreadySentIds: Set<string>,
+): { valid: ProposalDraft[]; errors: Map<string, string> } {
+  const valid: ProposalDraft[] = []
+  const errors = new Map<string, string>()
+  for (const draft of drafts) {
+    if (!draft.checked) continue
+    if (alreadySentIds.has(draft.id)) {
+      errors.set(draft.id, 'Dịch vụ đã có đề nghị trên máy chủ. Đối chiếu bảng đã gửi trước khi bỏ bản nhập này.')
+      continue
+    }
+    if (!draft.deckId || !validDeckIds.has(draft.deckId)) {
+      errors.set(draft.id, 'Chọn boong hợp lệ trên tàu.')
+      continue
+    }
+    if (!draft.note.trim()) {
+      errors.set(draft.id, 'Nhập nhu cầu bố trí trước khi gửi.')
+      continue
+    }
+    if (draft.note.trim().length > 500) {
+      errors.set(draft.id, 'Nhu cầu bố trí tối đa 500 ký tự.')
+      continue
+    }
+    valid.push(draft)
+  }
+  return { valid, errors }
+}
+
+export function markDraftsSubmitting(drafts: ProposalDraft[], submittingIds: Set<string>): ProposalDraft[] {
+  return drafts.map(item => (
+    submittingIds.has(item.id) ? { ...item, rowStatus: 'submitting', rowError: null } : item
+  ))
+}
+
+export function applyDraftRowErrors(drafts: ProposalDraft[], errors: Map<string, string>): ProposalDraft[] {
+  return drafts.map(item => {
+    const message = errors.get(item.id)
+    if (message) return { ...item, rowStatus: 'error', rowError: message }
+    if (item.rowStatus === 'submitting') return { ...item, rowStatus: 'idle', rowError: null }
+    return item
+  })
+}
+
+export function removeConfirmedSavedDrafts(drafts: ProposalDraft[], savedIds: Set<string>): ProposalDraft[] {
+  return drafts.filter(item => !savedIds.has(item.id))
 }

@@ -4,6 +4,7 @@ import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime, SHIP_TIME_ZONE } from '@/shared/lib/journey-time'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import {
   Icon,
   Badge,
@@ -432,26 +433,19 @@ function BenefitEditor({
               {(showWindow || Boolean(start || end)) && (
                 <div className={styles.windowBox}>
                   <div className={styles.fieldGrid}>
-                    <Field htmlFor="fare-usage-start" label="Bắt đầu áp dụng">
-                      <input
-                        id="fare-usage-start"
-                        type="datetime-local"
-                        value={start}
-                        onChange={e => setStart(e.target.value)}
-                      />
-                    </Field>
-                    <Field
-                      htmlFor="fare-usage-end"
+                    <DateTime24Field
+                      id="fare-usage-start"
+                      label="Bắt đầu áp dụng"
+                      value={start}
+                      onChange={setStart}
+                    />
+                    <DateTime24Field
+                      id="fare-usage-end"
                       label="Kết thúc áp dụng"
                       error={!validWindow ? 'Nhập đủ hai mốc; thời điểm kết thúc phải sau bắt đầu.' : undefined}
-                    >
-                      <input
-                        id="fare-usage-end"
-                        type="datetime-local"
-                        value={end}
-                        onChange={e => setEnd(e.target.value)}
-                      />
-                    </Field>
+                      value={end}
+                      onChange={setEnd}
+                    />
                   </div>
                   <p className={styles.helper}>
                     Giờ nhập theo múi giờ {Intl.DateTimeFormat().resolvedOptions().timeZone}. Nếu để trống cả hai ô, hệ thống tự động dùng lịch hoạt động thực tế của chuyến.

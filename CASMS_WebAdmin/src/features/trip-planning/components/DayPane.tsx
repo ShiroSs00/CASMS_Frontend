@@ -4,6 +4,7 @@ import { disembarkationDayChoices, disembarkationErrors, disembarkationEndLabel,
 import { describeRouteDays, projectRoute } from '../model/route-order'
 import { SourcePicker } from './SourcePicker'
 import { Button, Field } from '@/shared/ui'
+import { Time24Field } from '@/shared/components/Time24Field'
 import { domesticRegionLabel, kindLabels, shortTime, timeNumber, type Source, type Content, type Day, type Entry, type Stop, type Violation } from '../model/plan'
 import { violationTarget } from '../model/violation-target'
 import styles from '../Planning.module.css'
@@ -208,22 +209,15 @@ export function DayPane({
                 />
               {!(departureWindow?.earliest && departureWindow?.latest) && (
                 <div className={styles.timeGrid}>
-                  <Field
-                    htmlFor="planning-departure-time"
+                  <Time24Field
+                    id="planning-departure-time"
                     label="Giờ khởi hành *"
                     error={fieldError('planning-departure-time')}
-                  >
-                    <input
-                      id="planning-departure-time"
-                      type="time"
-                      step="60"
-                      required
-                      aria-invalid={Boolean(fieldError('planning-departure-time'))}
-                      value={day.plannedDepartureTime ?? ''}
-                      disabled={busy}
-                      onChange={event => onDeparture?.({ plannedDepartureTime: event.target.value || null })}
-                    />
-                  </Field>
+                    required
+                    value={day.plannedDepartureTime ?? ''}
+                    disabled={busy}
+                    onChange={val => onDeparture?.({ plannedDepartureTime: val || null })}
+                  />
                 </div>
               )}
                 </div>)}
@@ -268,42 +262,28 @@ export function DayPane({
                   </Field> : <Button tone="text" size="compact" disabled={busy} onClick={() => setArrivalDayExpanded(true)}>Cập cảng trước ngày kết thúc</Button>}
               </div>}
               <div className={styles.timeGrid}>
-                <Field
-                  htmlFor="planning-disembarkation-arrival"
+                <Time24Field
+                  id="planning-disembarkation-arrival"
                   label="Giờ tàu cập cảng cuối *"
                   error={fieldError('planning-disembarkation-arrival')}
-                >
-                  <input
-                    id="planning-disembarkation-arrival"
-                    type="time"
-                    step="60"
-                    required
-                    aria-invalid={Boolean(fieldError('planning-disembarkation-arrival'))}
-                    value={disembarkationStop?.plannedArrivalTime ?? ''}
-                    disabled={busy || !disembarkationStop?.portId}
-                    onChange={event =>
-                      onDisembarkation?.(disembarkationStop?.portId ?? null, { plannedArrivalTime: event.target.value || null })
-                    }
-                  />
-                </Field>
-                <Field
-                  htmlFor="planning-disembarkation-time"
+                  required
+                  value={disembarkationStop?.plannedArrivalTime ?? ''}
+                  disabled={busy || !disembarkationStop?.portId}
+                  onChange={val =>
+                    onDisembarkation?.(disembarkationStop?.portId ?? null, { plannedArrivalTime: val || null })
+                  }
+                />
+                <Time24Field
+                  id="planning-disembarkation-time"
                   label="Giờ kết thúc chuyến dự kiến *"
                   error={fieldError('planning-disembarkation-time')}
-                >
-                  <input
-                    id="planning-disembarkation-time"
-                    type="time"
-                    step="60"
-                    required
-                    aria-invalid={Boolean(fieldError('planning-disembarkation-time'))}
-                    value={disembarkationStop?.plannedDepartureTime ?? ''}
-                    disabled={busy || !disembarkationStop?.portId}
-                    onChange={event =>
-                      onDisembarkation?.(disembarkationStop?.portId ?? null, { plannedDepartureTime: event.target.value || null })
-                    }
-                  />
-                </Field>
+                  required
+                  value={disembarkationStop?.plannedDepartureTime ?? ''}
+                  disabled={busy || !disembarkationStop?.portId}
+                  onChange={val =>
+                    onDisembarkation?.(disembarkationStop?.portId ?? null, { plannedDepartureTime: val || null })
+                  }
+                />
               </div>
               </div>}
               {disembarkationStop && <div className={styles.timeGrid}>
@@ -316,13 +296,15 @@ export function DayPane({
                       {disembarkationDays.map(d => <option key={d.key} value={d.dayNumber}>Ngày {d.dayNumber}</option>)}
                     </select>}
                   </Field>
-                  <Field htmlFor="planning-disembarkation-start" label="Bắt đầu trả khách *" error={disembarkationError('disembarkationStartTime')}>
-                    <input id="planning-disembarkation-start" type="time" step="60" disabled={busy}
-                      value={disembarkationStop.disembarkationStartTime ?? ''}
-                      aria-invalid={Boolean(disembarkationError('disembarkationStartTime'))}
-                      onBlur={touch('disembarkationStartTime')}
-                      onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationStartTime: e.target.value || null })} />
-                  </Field>
+                  <Time24Field
+                    id="planning-disembarkation-start"
+                    label="Bắt đầu trả khách *"
+                    error={disembarkationError('disembarkationStartTime')}
+                    disabled={busy}
+                    value={disembarkationStop.disembarkationStartTime ?? ''}
+                    onBlur={touch('disembarkationStartTime')}
+                    onChange={val => onDisembarkation?.(disembarkationStop.portId, { disembarkationStartTime: val || null })}
+                  />
                   <Field htmlFor="planning-disembarkation-minutes" label="Thời lượng trả khách (phút) *" error={disembarkationError('disembarkationMinutes')}>
                     <input id="planning-disembarkation-minutes" type="number" min="1" step="1" disabled={busy}
                       value={disembarkationStop.disembarkationMinutes ?? ''}

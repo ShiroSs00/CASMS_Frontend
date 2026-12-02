@@ -14,7 +14,7 @@ import { candidateStatusCopy, positionLabels, staffingApi, staffingError, staffi
 import { StaffingV2 } from './StaffingV2'
 import styles from './Staffing.module.css'
 
-const clock = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
+const clock = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23' })
 function date(value: string) {
   return clock.format(new Date(value))
 }
@@ -56,7 +56,7 @@ function StaffingInbox({ review }: { review: boolean }) {
   const selectedId = searchParams.get('requestId') ?? ''
   const items = (inbox.data ?? []).filter(request => hr ? (
     request.status === 'SENT_TO_HR' || (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED')
-  ) : (ship && (request.status === 'PENDING_SHIP_REVIEW' || request.status === 'HR_SUBMITTED'))
+  ) : (ship && (request.status === 'PENDING_SHIP_REVIEW' || (request.workflowVersion !== 'V2' && request.status === 'HR_SUBMITTED')))
     || (operations && (request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED')))
   const actionableIds = new Set(items.map(item => item.id))
   const trackingItems = (pipeline.data ?? []).filter(request => {

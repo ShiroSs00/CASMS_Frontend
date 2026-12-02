@@ -95,7 +95,7 @@ function writeStaffIntent(storageKey: string, intent: StoredStaffIntent | null) 
 function formatTime(value?: string | null) {
   if (!value) return 'Chưa có'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' }).format(date)
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(date)
 }
 
 function CaseActions({ item, onChanged }: { item: CancellationCase; onChanged: () => void }) {

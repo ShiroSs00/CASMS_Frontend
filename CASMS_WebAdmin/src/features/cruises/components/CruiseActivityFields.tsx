@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Field } from '@/shared/ui'
+import { Time24Field } from '@/shared/components/Time24Field'
 import { journeyTime, SHIP_TIME_ZONE, validTimeZone, zonedInput } from '@/shared/lib/journey-time'
 import type { ShipVenueOptions } from '@/domain/ship-venue'
 import styles from './ManagerWorkspace.module.css'
@@ -63,7 +64,7 @@ export function ActivityTimeFields({
             if (nextDay > clampedEndDay) setEndDay(nextDay)
           }} required />
       </Field> : <input type="hidden" name="startDay" value={firstDay} />}
-    <Field htmlFor="program-start" label="Giờ bắt đầu *"><input id="program-start" name="start" type="time" required /></Field>
+    <Time24Field id="program-start" name="start" label="Giờ bắt đầu *" required />
     </div>
     <div className={styles.activityTimePair}>
     {!sameDay ?
@@ -71,7 +72,7 @@ export function ActivityTimeFields({
         <input id="activity-end-day" name="endDay" type="date" min={clampedStartDay || firstDay || undefined} max={lastDay || undefined}
           value={clampedEndDay} onChange={event => setEndDay(event.target.value)} required />
       </Field> : <input type="hidden" name="endDay" value={firstDay} />}
-    <Field htmlFor="program-end" label="Giờ kết thúc *"><input id="program-end" name="end" type="time" required /></Field>
+    <Time24Field id="program-end" name="end" label="Giờ kết thúc *" required />
     </div>
   </>
 }

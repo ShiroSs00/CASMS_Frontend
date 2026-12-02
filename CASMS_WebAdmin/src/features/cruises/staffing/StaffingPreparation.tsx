@@ -10,7 +10,7 @@ const v2WaitingCopy: Record<string, string> = {
   PENDING_ASM: 'Quản lý dịch vụ đang phụ trách chuẩn bị chương trình và xác định số nhân viên cần cho từng dịch vụ, hoạt động.',
   PENDING_SHIP_REVIEW: 'Đang chờ Quản lý tàu mở khu vực, gắn máy POS và bố trí dịch vụ, rồi chuyển Quản lý nhân sự phân công.',
   SENT_TO_HR: 'Đang chờ Quản lý nhân sự phân công đủ nhân viên cho từng dịch vụ, khu vực và ca hoạt động.',
-  HR_SUBMITTED: 'Quản lý nhân sự đã gửi phương án. Đang chờ Quản lý tàu xác nhận sau phân công trước khi bạn rà soát.',
+  HR_SUBMITTED: 'Quản lý nhân sự đã hoàn tất phân công và chuyển thẳng về Quản lý lịch trình rà soát trước khi trình Quản lý vận hành.',
   PLANNER_CONFIRMED: 'Đã gửi Quản lý vận hành xem xét và phê duyệt phương án nhân sự.',
 }
 
@@ -41,7 +41,9 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
   const current = data.request
   const active = current && !['RETURNED', 'CANCELLED'].includes(current.status)
   const v2 = current?.workflowVersion === 'V2'
-  const actionable = current?.status === 'SHIP_REVIEWED' || current?.status === 'SHIP_CONFIRMED'
+  const actionable = current?.status === 'SHIP_REVIEWED'
+    || (current?.workflowVersion === 'V2' && current?.status === 'HR_SUBMITTED')
+    || current?.status === 'SHIP_CONFIRMED'
     || current?.status === 'OPS_APPROVED' || (current?.shipPlanStale && current.status === 'PLANNER_CONFIRMED')
 
   async function start() {

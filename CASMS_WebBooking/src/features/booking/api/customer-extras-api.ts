@@ -98,6 +98,102 @@ export function decodePackageBenefits(value: unknown, id: string) {
   return { packageInfo, benefits }
 }
 
+export type PassengerCataloguePlacement = {
+  serviceId: string
+  deckId: string
+  deckName: string
+  areaId: string | null
+  areaName: string | null
+}
+export type PassengerCatalogueSchedule = {
+  serviceId: string
+  scheduleId: string
+  location: string | null
+  startsAt: string
+  endsAt: string
+  remainingCapacity: number
+}
+export type PassengerCatalogueEntry = {
+  serviceId: string
+  serviceName: string
+  description: string | null
+  unitCode: string | null
+  unitPrice: number
+  currency: string
+  canBuyPreCruise: boolean
+  canBuyOnboard: boolean
+  canSellIndependently: boolean
+  requiresSchedule: boolean
+  remainingCapacity: number | null
+  placements: PassengerCataloguePlacement[]
+  schedules: PassengerCatalogueSchedule[]
+}
+export type PassengerServiceCatalogue = {
+  cruiseId: string
+  services: PassengerCatalogueEntry[]
+}
+
+export function decodePassengerCatalogue(value: unknown): PassengerServiceCatalogue {
+  const root = row(value)
+  if (typeof root.cruiseId !== 'string' || !root.cruiseId || !Array.isArray(root.services)) {
+    throw new Error('Không đọc được danh mục dịch vụ của hành khách.')
+  }
+  const services: PassengerCatalogueEntry[] = root.services.map(item => {
+    const entry = row(item)
+    if (typeof entry.serviceId !== 'string' || !entry.serviceId || typeof entry.serviceName !== 'string') {
+      throw new Error('Dữ liệu dịch vụ trong danh mục không hợp lệ.')
+    }
+    const placements: PassengerCataloguePlacement[] = Array.isArray(entry.placements)
+      ? entry.placements.map(p => {
+          const pl = row(p)
+          return {
+            serviceId: String(pl.serviceId ?? entry.serviceId),
+            deckId: String(pl.deckId ?? ''),
+            deckName: String(pl.deckName ?? ''),
+            areaId: typeof pl.areaId === 'string' ? pl.areaId : null,
+            areaName: typeof pl.areaName === 'string' ? pl.areaName : null,
+          }
+        })
+      : []
+    const schedules: PassengerCatalogueSchedule[] = Array.isArray(entry.schedules)
+      ? entry.schedules.map(s => {
+          const sc = row(s)
+          return {
+            serviceId: String(sc.serviceId ?? entry.serviceId),
+            scheduleId: String(sc.scheduleId ?? ''),
+            location: typeof sc.location === 'string' ? sc.location : null,
+            startsAt: String(sc.startsAt ?? ''),
+            endsAt: String(sc.endsAt ?? ''),
+            remainingCapacity: Number(sc.remainingCapacity ?? 0),
+          }
+        })
+      : []
+    return {
+      serviceId: entry.serviceId,
+      serviceName: entry.serviceName,
+      description: typeof entry.description === 'string' ? entry.description : null,
+      unitCode: typeof entry.unitCode === 'string' ? entry.unitCode : null,
+      unitPrice: Number(entry.unitPrice ?? 0),
+      currency: typeof entry.currency === 'string' ? entry.currency : 'VND',
+      canBuyPreCruise: Boolean(entry.canBuyPreCruise),
+      canBuyOnboard: Boolean(entry.canBuyOnboard),
+      canSellIndependently: Boolean(entry.canSellIndependently),
+      requiresSchedule: Boolean(entry.requiresSchedule),
+      remainingCapacity: entry.remainingCapacity == null ? null : Number(entry.remainingCapacity),
+      placements,
+      schedules,
+    }
+  })
+  return { cruiseId: root.cruiseId, services }
+}
+
+export function isServiceNotRegisteredForCruiseError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'SERVICE_NOT_REGISTERED_FOR_CRUISE')
+}
+export function isIdempotencyConflictError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'IDEMPOTENCY_CONFLICT')
+}
+
 export const customerExtrasApi = {
   async packageBenefits(id: string, signal?: AbortSignal) { return decodePackageBenefits(await apiRequest<unknown>('/servicepackage/packages/' + part(id) + '/benefits', { signal }), id) },
   async package(id: string, signal?: AbortSignal) { return identity(decodeCustomerPackage(await apiRequest<unknown>('/servicepackage/packages/' + part(id), { signal })), id) },
@@ -143,7 +239,11 @@ export const customerExtrasApi = {
     if (result.excursionId !== id || result.bookingPassengerId !== bookingPassengerId) throw new Error('Kết quả tour không khớp yêu cầu. Kiểm tra trước khi gửi lại.')
     return result
   },
-  async services(signal?: AbortSignal) { return list(await apiRequest<unknown>('/servicepackage/services', { signal }), decodeCustomerService).filter(item => item.status === 'ACTIVE') },
+  async passengerCatalogue(bookingPassengerId: string, signal?: AbortSignal): Promise<PassengerServiceCatalogue> {
+    return decodePassengerCatalogue(
+      await apiRequest<unknown>('/servicepackage/passenger/' + part(bookingPassengerId) + '/catalogue', { signal }),
+    )
+  },
   async service(id: string, signal?: AbortSignal) { return identity(decodeCustomerService(await apiRequest<unknown>('/servicepackage/services/' + part(id), { signal })), id) },
   async serviceSchedules(id: string, cruiseId: string, signal?: AbortSignal) {
     const result = list(await apiRequest<unknown>('/servicepackage/services/' + part(id) + '/schedules', { signal }), decodeCustomerServiceSchedule)

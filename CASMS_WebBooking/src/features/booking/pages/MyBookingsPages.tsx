@@ -7,6 +7,7 @@ import { realBookingApi } from '../api/real-booking-api'
 import { BookingPaymentActionCard } from '../components/BookingPaymentActionCard'
 import { CustomerCancellation } from '../components/CustomerCancellation'
 import { OnlineCheckinPanel } from '../components/OnlineCheckinPanel'
+import { PassengerServiceRequestsPanel } from '../components/PassengerServiceRequestsPanel'
 import { PublicBookingRecord } from '../components/PublicBookingRecord'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { bookingMoney } from '../model/booking-presentation'
@@ -341,6 +342,7 @@ export function MyBookingDetailPage() {
               }
             />
             <OnlineCheckinPanel booking={detailQuery.data} onRefreshBooking={detailQuery.retry} />
+            <PassengerServiceRequestsPanel key={`svc:${detailQuery.data.bookingId}`} booking={detailQuery.data} />
             <CustomerCancellation
               key={detailQuery.data.bookingId}
               bookingId={detailQuery.data.bookingId}

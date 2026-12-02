@@ -14,7 +14,9 @@ export function resolveStaffingNeedsView(
   areaNeeds: readonly Need[],
   onlyShortfall: boolean,
 ): StaffingNeedsView {
-  const shortfallServiceNeeds = serviceNeeds.filter(item => item.assignedUserIds.length < item.requiredCount)
+  const shortfallServiceNeeds = serviceNeeds.filter(
+    item => item.assignedUserIds.length < item.requiredCount || (item.uncoveredWindowCount ?? 0) > 0,
+  )
   const shortfallAreaNeeds = areaNeeds.filter(need => need.assignedUserIds.length < need.requiredCount)
   const totalRows = serviceNeeds.length + areaNeeds.length
   const shortfallRowCount = shortfallServiceNeeds.length + shortfallAreaNeeds.length

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { Button, ButtonLink, Field, Modal, Notice, Panel } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { activityApi, type ActivityCatalogEntry } from '../api/activity-api'
 import { activityActions } from '../model/activity-actions'
 import type { Activity } from '../model/activity'
@@ -130,12 +131,8 @@ export function ActivityOperations({ activity, onChanged, onDeleted, renderCatal
             <input id="weather-meeting" value={weatherMeeting} disabled={busy} placeholder="VD: Sảnh chính Boong 5" onChange={e => setWeatherMeeting(e.target.value)} />
           </Field>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(12rem, 1fr))', gap: '12px' }}>
-            <Field htmlFor="weather-start" label="Giờ bắt đầu mới (tùy chọn)">
-              <input id="weather-start" type="datetime-local" value={weatherStart} disabled={busy} onChange={e => setWeatherStart(e.target.value)} />
-            </Field>
-            <Field htmlFor="weather-end" label="Giờ kết thúc mới (tùy chọn)">
-              <input id="weather-end" type="datetime-local" value={weatherEnd} disabled={busy} onChange={e => setWeatherEnd(e.target.value)} />
-            </Field>
+            <DateTime24Field id="weather-start" label="Giờ bắt đầu mới (tùy chọn)" value={weatherStart} disabled={busy} onChange={setWeatherStart} />
+            <DateTime24Field id="weather-end" label="Giờ kết thúc mới (tùy chọn)" value={weatherEnd} disabled={busy} onChange={setWeatherEnd} />
           </div>
           <Field htmlFor="weather-reason" label="Lý do thời tiết *">
             <textarea id="weather-reason" rows={2} value={weatherReason} disabled={busy} placeholder="VD: Mưa lớn trên boong mở, chuyển vào không gian trong nhà." onChange={e => setWeatherReason(e.target.value)} />

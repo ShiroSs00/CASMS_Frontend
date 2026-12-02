@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { Button, Field, FormSection, Icon } from '@/shared/ui'
+import { Time24Field } from '@/shared/components/Time24Field'
 import {
   isOvernightWindow,
   isServiceHoursRestricted,
@@ -45,8 +46,13 @@ export function ServiceHoursEditor({
   }
 
   return (
-    <FormSection title="Giờ hoạt động" columns={1}>
-      <Field htmlFor={id} label="Giờ hoạt động" error={error}>
+    <FormSection title="Khung giờ vận hành chuẩn (24 giờ)" columns={1}>
+      <Field
+        htmlFor={id}
+        label="Chính sách giờ vận hành"
+        hint="Khung giờ vận hành tách biệt với khung đặt chỗ (Reservation Slot) và không yêu cầu vị trí vật lý."
+        error={error}
+      >
         <select
           id={id}
           name="operatingWindows"
@@ -57,15 +63,15 @@ export function ServiceHoursEditor({
             <option value="existing">{`Giữ cấu hình hiện tại · ${serviceHoursLabel(null, periods)}`}</option>
           )}
           <option value="unrestricted">Không giới hạn</option>
-          <option value="windows">Theo khung giờ</option>
+          <option value="windows">Theo khung giờ 24h (HH:mm)</option>
         </select>
       </Field>
 
       {mode === 'windows' && value && value.length > 0 && (
         <div className={styles.operatingWindowList}>
           <div className={styles.operatingWindowHeader} aria-hidden="true">
-            <span>Bắt đầu</span>
-            <span>Kết thúc</span>
+            <span>Bắt đầu (HH:mm)</span>
+            <span>Kết thúc (HH:mm)</span>
             <span />
           </div>
           {value.map((row, index) => {
@@ -73,21 +79,17 @@ export function ServiceHoursEditor({
             const singleRow = value.length <= 1
             return (
               <div className={styles.operatingWindow} key={index}>
-                <input
+                <Time24Field
                   id={`${id}-start-${index}`}
-                  type="time"
-                  step="any"
-                  aria-label={`Bắt đầu khung giờ ${index + 1}`}
+                  ariaLabel={`Bắt đầu khung giờ ${index + 1} (HH:mm)`}
                   value={row.startsAt}
-                  onChange={event => onChange(value.map((item, i) => (i === index ? { ...item, startsAt: event.target.value } : item)))}
+                  onChange={next => onChange(value.map((item, i) => (i === index ? { ...item, startsAt: next } : item)))}
                 />
-                <input
+                <Time24Field
                   id={`${id}-end-${index}`}
-                  type="time"
-                  step="any"
-                  aria-label={`Kết thúc khung giờ ${index + 1}`}
+                  ariaLabel={`Kết thúc khung giờ ${index + 1} (HH:mm)`}
                   value={row.endsAt}
-                  onChange={event => onChange(value.map((item, i) => (i === index ? { ...item, endsAt: event.target.value } : item)))}
+                  onChange={next => onChange(value.map((item, i) => (i === index ? { ...item, endsAt: next } : item)))}
                 />
                 <div className={styles.operatingWindowEndActions}>
                   {overnight && <span className={styles.overnightTag}>Qua đêm</span>}
@@ -121,7 +123,9 @@ export function ServiceHoursEditor({
               <span>Thêm khung giờ</span>
             </Button>
           </div>
-          <p className={styles.operatingWindowHint}>Giờ kết thúc nhỏ hơn giờ bắt đầu được tính qua đêm.</p>
+          <p className={styles.operatingWindowHint}>
+            Nhập giờ 24h (00:00–23:59). Giờ kết thúc nhỏ hơn giờ bắt đầu được tính qua đêm.
+          </p>
         </div>
       )}
     </FormSection>
