@@ -8,10 +8,21 @@ export function posDestination(user: { roles: readonly string[]; effectivePermis
       && !!user.effectivePermissions?.includes('POS_ACCESS'));
 }
 
+export function isPosDeviceAccount(roles: readonly string[]) {
+  return roles.includes('POS');
+}
+
 export function employeeRole(roles: readonly string[]) {
   return !roles.includes('POS') && !roles.includes('PASSENGER')
     && (roles.includes('ONBOARD_STAFF') || roles.includes('OPERATIONS_MANAGER'));
 }
+
+export function workspaceRoleLabel(roles: readonly string[]) {
+  if (roles.includes('OPERATIONS_MANAGER')) return 'Quản lý vận hành';
+  if (roles.includes('ONBOARD_STAFF')) return 'Nhân viên trên tàu';
+  return 'Nhân viên OceVie';
+}
+
 export function eligibleEmployee(owner: string, me: { userId: string; status: string; roles: string[]; effectivePermissions: string[] }) {
   return me.userId === owner && me.status === 'ACTIVE' && employeeRole(me.roles) && me.effectivePermissions.includes('POS_ACCESS');
 }

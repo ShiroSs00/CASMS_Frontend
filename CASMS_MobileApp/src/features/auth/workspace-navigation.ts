@@ -15,7 +15,7 @@ const passengerRoutes = new Set(['/home', '/account', '/itinerary', '/services',
   '/ship-explorer', '/select-voyage', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
   '/check-in', '/spending']);
 const posRoutes = new Set(['/staff-pos', '/staff-pos/activities', '/staff-pos/requests', '/staff-pos/scanner',
-  '/staff-pos/services', '/staff-pos/usage']);
+  '/staff-pos/services', '/staff-pos/session', '/staff-pos/usage']);
 const routesWithBooking = ['/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr'] as const;
 const bookingIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
