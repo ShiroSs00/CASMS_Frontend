@@ -78,12 +78,12 @@ export function linkedTourViolations(stop: Stop, content: Content): Violation[] 
     ? Math.min(departure, timeNumber(stop.allAboardDayNumber, stop.allAboardTime))
     : departure
   return content.entries.filter(entry => entry.kind === 'SHORE_EXCURSION' && entry.stopClientKey === stop.clientKey &&
-    (timeNumber(entry.startDayNumber, entry.plannedStartTime) < start || timeNumber(entry.endDayNumber, entry.plannedEndTime) > limit))
+    (timeNumber(entry.startDayNumber, entry.plannedStartTime) < start || timeNumber(entry.endDayNumber, entry.plannedEndTime) >= limit))
     .map(entry => ({
       code: 'CLIENT_TOUR_WINDOW', severity: 'ERROR', entityType: 'ENTRY', clientKey: entry.clientKey,
       dayNumber: entry.startDayNumber, field: timeNumber(entry.startDayNumber, entry.plannedStartTime) < start ? 'plannedStartTime' : 'plannedEndTime',
       fieldPath: 'entries[clientKey=' + entry.clientKey + '].' + (timeNumber(entry.startDayNumber, entry.plannedStartTime) < start ? 'plannedStartTime' : 'plannedEndTime'),
-      message: 'Tour tham quan trên bờ “' + entry.title + '” vượt giờ dự kiến đến hoặc hạn trở lại của lần ghé ' + stop.stopOrder + '.'
+      message: 'Thời gian tour bờ “' + entry.title + '” không còn phù hợp sau khi thay đổi giờ ghé cảng (lần ghé ' + stop.stopOrder + ').'
     }))
 }
 

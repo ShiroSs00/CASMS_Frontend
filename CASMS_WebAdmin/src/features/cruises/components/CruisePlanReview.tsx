@@ -10,14 +10,15 @@ import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { ApiError, apiRequest } from '@/shared/api'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
 import { Badge, Button, Field, Loading, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
-import { mainflowApi, type MainflowAction, type PlanView } from '../api/mainflow-api'
+import { evaluateDecisionEvidence, mainflowApi, type MainflowAction, type PlanDecisionIntent, type PlanView } from '../api/mainflow-api'
 import {preparationWallTime,preparationInstant} from '../model/preparation-time'
 import {journeyTime,SHIP_TIME_ZONE,validTimeZone} from '@/shared/lib/journey-time'
 import styles from './ManagerWorkspace.module.css'
@@ -27,14 +28,59 @@ import { bookingWindowsNeedAttention, packagePreparationBlockers } from '../mode
 import {coordinatorDossierSections,formatOperatingBudget,preparationApi,preparationStatusLabels} from '../api/preparation-api'
 const actionKeys={submit:'cruise.plan.SUBMIT_ACTION',withdraw:'cruise.plan.WITHDRAW_ACTION',approve:'cruise.plan.APPROVE_ACTION',reject:'cruise.plan.REJECT_ACTION','request-revision':'cruise.plan.REQUEST_REVISION_ACTION',ready:'cruise.ready.SET_READY_ACTION'} as const
 const safeError=(error:unknown)=>error instanceof ApiError&&error.code==='SELF_APPROVAL_FORBIDDEN'?'Bạn đã tham gia chuẩn bị hồ sơ hoặc điều khoản. Cần người xét duyệt khác.':businessErrorMessage(error instanceof ApiError?error.code:undefined,'')
+const recoveryStorageKey=(userId:string,cruiseId:string)=>`casms:plan-recovery:${userId}:${cruiseId}`
+function loadStoredIntent(userId:string|null|undefined,cruiseId:string):PlanDecisionIntent|null{
+ if(!userId||!cruiseId)return null
+ try{
+  const raw=sessionStorage.getItem(recoveryStorageKey(userId,cruiseId))
+  if(!raw)return null
+  const parsed=JSON.parse(raw) as PlanDecisionIntent
+  return parsed&&parsed.cruiseId===cruiseId&&parsed.userId===userId&&Number.isSafeInteger(parsed.expectedPlanRevision)?parsed:null
+ }catch{return null}
+}
+function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:PlanDecisionIntent|null){
+ if(!userId||!cruiseId)return
+ try{
+  const key=recoveryStorageKey(userId,cruiseId)
+  if(intent)sessionStorage.setItem(key,JSON.stringify(intent))
+  else sessionStorage.removeItem(key)
+ }catch{}
+}
+function confirmedDecisionCopy(intent:PlanDecisionIntent):string{
+ switch(intent.action){
+  case 'submit':return intent.submissionMode==='supplement'?'Đã xác nhận gửi bổ sung hồ sơ chuẩn bị.':'Đã xác nhận gửi hồ sơ chuyến khởi hành.'
+  case 'withdraw':return 'Đã xác nhận rút hồ sơ chuyến khởi hành.'
+  case 'approve':return 'Đã xác nhận quyết định phê duyệt hồ sơ.'
+  case 'reject':return 'Đã xác nhận quyết định từ chối hồ sơ.'
+  case 'request-revision':return 'Đã xác nhận yêu cầu chỉnh sửa hồ sơ.'
+  case 'ready':return 'Đã xác nhận sẵn sàng mở bán cho chuyến khởi hành.'
+ }
+}
+function conflictCopy(error:ApiError):string{
+ switch(error.code){
+  case 'READINESS_FINGERPRINT_STALE':return 'Dữ liệu sẵn sàng hoặc cấu hình thương mại vừa thay đổi. Đã tự động tải lại phiên bản mới nhất — kiểm tra trước khi quyết định.'
+  case 'PLAN_SNAPSHOT_STALE':return 'Nội dung bản kế hoạch đã nộp vừa thay đổi so với lúc gửi duyệt. Đã tự động tải lại để đối chiếu.'
+  case 'INVALID_PLAN_TRANSITION':return 'Trạng thái hồ sơ đã thay đổi và không còn hợp lệ cho thao tác này. Đã tự động tải lại trạng thái mới nhất.'
+  default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
+ }
+}
 export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
  const query=usePlanQuery(cruiseId,`${epoch}:${refreshKey}`,allowed)
  const [action,setAction]=useState<MainflowAction|null>(null),[reason,setReason]=useState(''),[recallPackages,setRecallPackages]=useState(false),[recallSaleTerms,setRecallSaleTerms]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
- const [uncertain,setUncertain]=useState(false),lock=useRef(false)
+ const [pendingIntent,setPendingIntent]=useState<PlanDecisionIntent|null>(()=>loadStoredIntent(access.userId,cruiseId))
+ const [recoveryNotice,setRecoveryNotice]=useState<{tone:'success'|'info'|'warning'|'error';title:string;detail:string}|null>(null)
+ const [uncertain,setUncertain]=useState<boolean>(()=>Boolean(loadStoredIntent(access.userId,cruiseId))),lock=useRef(false)
  const [evidence,setEvidence]=useState('')
+ useEffect(()=>{
+  const stored=loadStoredIntent(access.userId,cruiseId)
+  setPendingIntent(stored)
+  setUncertain(Boolean(stored))
+  setAction(null);setReason('');setRecallPackages(false);setRecallSaleTerms(false);setEvidence('')
+  setError('');setSuccess('');setRecoveryNotice(null)
+ },[cruiseId,access.userId])
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
  const readDossierBudget=allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
@@ -59,28 +105,101 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
  const readyToSubmit=Boolean(data&&availableActions.includes('submit')&&data.planBlockers.length===0)
  async function reconcile(){
   if(lock.current)return
-  lock.current=true;setBusy(true);setError('')
+  lock.current=true;setBusy(true);setError('');setSuccess('');setRecoveryNotice(null)
   try{
    const actual=await mainflowApi.get(cruiseId)
-   if(access.has('CRUISE_PREPARATION_READ'))await preparationApi.get(cruiseId)
-   setAction(null);setUncertain(false);setEpoch(n=>n+1);query.retry();onChanged?.()
-   setSuccess(['SUBMITTED','APPROVED'].includes(actual.planStatus)?'Đã đối chiếu: hồ sơ đã được hệ thống tiếp nhận.':'Đã đối chiếu trạng thái mới nhất. Kiểm tra hồ sơ trước khi gửi tiếp.')
+   if(access.has('CRUISE_PREPARATION_READ'))await preparationApi.get(cruiseId).catch(()=>null)
+   if(!pendingIntent){
+    setAction(null);setUncertain(false);setEpoch(n=>n+1);query.retry();onChanged?.()
+    setRecoveryNotice({tone:'info',title:'Đã tải lại trạng thái mới nhất',detail:'Vui lòng kiểm tra trạng thái hồ sơ hiện tại trước khi tiếp tục.'})
+    return
+   }
+   const result=evaluateDecisionEvidence(actual,pendingIntent)
+   if(result.outcome==='CONFIRMED'){
+    saveStoredIntent(access.userId,cruiseId,null)
+    setPendingIntent(null);setUncertain(false);setAction(null)
+    if(pendingIntent.action==='submit')setEvidence('')
+    if(pendingIntent.action==='request-revision'){setRecallPackages(false);setRecallSaleTerms(false)}
+    setEpoch(n=>n+1);query.retry();onChanged?.()
+    setRecoveryNotice({tone:'success',title:'Đã xác nhận quyết định',detail:confirmedDecisionCopy(pendingIntent)})
+   }else if(result.outcome==='CONFIRMED_WITH_SUBSEQUENT_UPDATE'){
+    saveStoredIntent(access.userId,cruiseId,null)
+    setPendingIntent(null);setUncertain(false);setAction(null)
+    setEpoch(n=>n+1);query.retry();onChanged?.()
+    setRecoveryNotice({tone:'info',title:'Quyết định đã được ghi nhận',detail:'Quyết định đã được ghi nhận. Hồ sơ hiện có cập nhật mới hơn từ hệ thống.'})
+   }else if(result.outcome==='CONFLICTING_RESULT'){
+    saveStoredIntent(access.userId,cruiseId,null)
+    setPendingIntent(null);setUncertain(false);setAction(null)
+    setEpoch(n=>n+1);query.retry();onChanged?.()
+    setRecoveryNotice({tone:'error',title:'Phát hiện thay đổi mâu thuẫn',detail:'Hồ sơ đã được người khác xử lý. Thao tác của bạn chưa được xác nhận.'})
+   }else if(result.outcome==='NOT_APPLIED'){
+    saveStoredIntent(access.userId,cruiseId,null)
+    setPendingIntent(null);setUncertain(false)
+    setEpoch(n=>n+1);query.retry();onChanged?.()
+    setRecoveryNotice({tone:'warning',title:'Thao tác chưa được ghi nhận',detail:'Hệ thống xác nhận thao tác trước đó chưa được ghi nhận. Hãy kiểm tra lại hồ sơ trước khi gửi lại.'})
+   }else{
+    setEpoch(n=>n+1);query.retry();onChanged?.()
+    setRecoveryNotice({tone:'warning',title:'Chưa đủ bằng chứng đối chiếu',detail:'Chưa đủ dữ liệu để xác định kết quả. Vui lòng đối chiếu lại trước khi gửi tiếp.'})
+   }
   }catch(e){setError(safeError(e))}finally{lock.current=false;setBusy(false)}
  }
  async function execute(){
   if(!data||!action||lock.current||uncertain||query.loading||query.refreshing||query.error||!availableActions.includes(action)||action==='approve'&&evidenceMissing)return
   if(action==='ready'?!(access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_VALIDATE')):['submit','withdraw'].includes(action)?!crm:!ops)return
   if(action==='submit'&&!dossierValid)return
-  lock.current=true;setBusy(true);setError('');setSuccess('')
-  try{const actual=await mainflowApi.action(data,action,reason,action==='submit'&&dossier.data?{preparationEvidence:evidence.trim(),pendingPreparationCodes:pendingSections.map(section=>section.sectionCode),preparationRevisions:Object.fromEntries(coordinatorSections.map(section=>[section.sectionCode,section.revision]))}:undefined,action==='request-revision'?{recallPackages,recallSaleTerms}:undefined);setAction(null);if(action==='submit')setEvidence('');if(action==='request-revision'){setRecallPackages(false);setRecallSaleTerms(false)}if(action==='request-revision'&&mode==='review'){void navigate('/admin/cruise-plan-reviews?mode=tour-dossiers&filter=returned');return}if(actual.readbackUnverified){setUncertain(true);setSuccess('Thao tác đã được máy chủ tiếp nhận, nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại hồ sơ trước khi tiếp tục.')}else{setSuccess(actual.subsequentlyUpdated?'Thao tác đã được xác nhận; hồ sơ vừa có cập nhật mới hơn từ hệ thống và đã được tải lại.':action==='submit'?'Đã gửi hồ sơ chuyến khởi hành':action==='ready'?domainStatus('cruise.ready',actual.readyStatus):domainStatus('cruise.plan',actual.planStatus))}setEpoch(n=>n+1);query.retry();onChanged?.()}
+  const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(data.planStatus)?'supplement':'initial'):null
+  const capturedIntent:PlanDecisionIntent={
+   cruiseId,
+   userId:access.userId??'',
+   action,
+   expectedPlanRevision:data.revision,
+   submittedRevision:data.submittedRevision,
+   fingerprint:data.fingerprint,
+   beforePlanStatus:data.planStatus,
+   beforeReadyStatus:data.readyStatus,
+   reason:reason.trim(),
+   submissionMode,
+   pendingPreparationCodes:action==='submit'?pendingSections.map(section=>section.sectionCode):[],
+   preparationRevisions:action==='submit'?Object.fromEntries(coordinatorSections.map(section=>[section.sectionCode,section.revision])):{},
+   recallPackages:action==='request-revision'&&recallPackages,
+   recallSaleTerms:action==='request-revision'&&recallSaleTerms,
+  }
+  lock.current=true;setBusy(true);setError('');setSuccess('');setRecoveryNotice(null)
+  try{
+   const actual=await mainflowApi.action(
+    data,action,reason,
+    action==='submit'&&dossier.data?{preparationEvidence:evidence.trim(),pendingPreparationCodes:capturedIntent.pendingPreparationCodes,preparationRevisions:capturedIntent.preparationRevisions}:undefined,
+    action==='request-revision'?{recallPackages,recallSaleTerms}:undefined,
+    access.userId??undefined,
+   )
+   if(actual.readbackUnverified){
+    saveStoredIntent(access.userId,cruiseId,capturedIntent)
+    setPendingIntent(capturedIntent)
+    setUncertain(true)
+    setRecoveryNotice({tone:'warning',title:'Chưa hoàn tất đối chiếu kết quả',detail:'Thao tác đã gửi tới máy chủ nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại trước khi thao tác tiếp.'})
+    setEpoch(n=>n+1);query.retry();onChanged?.()
+    return
+   }
+   saveStoredIntent(access.userId,cruiseId,null)
+   setPendingIntent(null);setUncertain(false);setAction(null)
+   if(action==='submit')setEvidence('')
+   if(action==='request-revision'){setRecallPackages(false);setRecallSaleTerms(false)}
+   if(action==='request-revision'&&mode==='review'){void navigate('/admin/cruise-plan-reviews?mode=tour-dossiers&filter=returned');return}
+   setSuccess(actual.subsequentlyUpdated?'Quyết định đã được ghi nhận. Hồ sơ hiện có cập nhật mới hơn từ hệ thống.':confirmedDecisionCopy(capturedIntent))
+   setEpoch(n=>n+1);query.retry();onChanged?.()
+  }
   catch(e){
    if(e instanceof ApiError&&e.status===409){
-    setError('Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.')
+    setError(conflictCopy(e))
     setEpoch(n=>n+1);query.retry();dossier.retry();onChanged?.()
    }else{
     setError(safeError(e))
    }
-   if(!(e instanceof ApiError)||e.status===0||e.status>=500)setUncertain(true)
+   if(mutationOutcomeUnknown(e)){
+    saveStoredIntent(access.userId,cruiseId,capturedIntent)
+    setPendingIntent(capturedIntent)
+    setUncertain(true)
+   }
   }finally{lock.current=false;setBusy(false)}
  }
  const packagePreparation = Boolean(mode === 'prepare' && manager && data?.cruisePackagePricing && ['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus))
@@ -203,9 +322,10 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
       {isReady&&onNextStep&&<Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)} onClick={onNextStep}>Xem phạm vi mở bán</Button>}
     </div>
    </>}
+   {recoveryNotice&&<Notice title={recoveryNotice.title} tone={recoveryNotice.tone}>{recoveryNotice.detail}</Notice>}
    {success&&<Notice title="Đã cập nhật xác nhận" tone="success">{success}</Notice>}
    {error&&!action&&<Notice title="Chưa xác nhận được kết quả" tone="error">{error}</Notice>}
-   {uncertain&&!action&&<Notice title="Chưa xác định kết quả"><p>Đọc lại trạng thái đã lưu trước khi thao tác tiếp.</p><Button tone="secondary" busy={busy} onClick={()=>void reconcile()}>Đối chiếu kết quả</Button></Notice>}
+   {uncertain&&!action&&<Notice title="Chưa xác định kết quả" tone="warning"><p>Đọc lại trạng thái đã lưu trước khi thao tác tiếp để tránh gửi trùng.</p><Button tone="secondary" busy={busy} onClick={()=>void reconcile()}>Đối chiếu kết quả</Button></Notice>}
    {actionDialog}
   </Panel>
  }
@@ -327,8 +447,9 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
    {reviewActions}
    </>}
   </>}
+  {recoveryNotice&&<Notice title={recoveryNotice.title} tone={recoveryNotice.tone}>{recoveryNotice.detail}</Notice>}
   {success&&<Notice title={manager?'Kết quả gửi hồ sơ':'Đã ghi nhận quyết định'} tone="success">{success}</Notice>} {error&&!action&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}
-  {uncertain&&!action&&<Notice title="Hệ thống chưa xác nhận được kết quả"><Button busy={busy} onClick={()=>void reconcile()}>Đối chiếu lại hồ sơ</Button></Notice>}
+  {uncertain&&!action&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu quyết định đã lưu từ máy chủ trước khi thao tác tiếp.</p><Button tone="secondary" busy={busy} onClick={()=>void reconcile()}>Đối chiếu lại hồ sơ</Button></Notice>}
   {ops&&access.has('CRUISE_PREPARATION_CONFIRM')&&data&&data.planStatus!=='DRAFT'&&<OperatingBudgetHistory cruiseId={cruiseId} refreshKey={epoch}/>}
   {actionDialog}
  </Panel>

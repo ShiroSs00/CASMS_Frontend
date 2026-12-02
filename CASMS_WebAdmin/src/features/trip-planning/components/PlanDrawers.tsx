@@ -351,7 +351,7 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
     errors.plannedStartTime='Giờ kết thúc dự kiến vượt quá số ngày của lịch trình.'
   }
   if(kind==='SHORE_EXCURSION') {
-    if(chosen?.portId&&stop&&chosen.portId!==stop.portId)errors.sourceId='Nguồn tham quan không thuộc cảng của lần ghé đã chọn.'
+    if(chosen?.portId&&stop&&chosen.portId!==stop.portId&&(!activeDestinationId||chosen.destinationId!==activeDestinationId))errors.sourceId='Nguồn tham quan không thuộc cảng của lần ghé đã chọn.'
     if(!stop)errors.stop='Chọn lần ghé cảng.'
     else if(plannedDestinations.length===0)errors.stop='Lần ghé này chưa có Điểm tham quan. Hãy bổ sung Điểm tham quan trong lần ghé cảng trước khi thêm tour bờ.'
     if(plannedDestinations.length>0&&!activeDestinationId)errors.destinationId='Chọn điểm tham quan đã lên kế hoạch cho lần ghé này.'
@@ -368,12 +368,17 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
       errors.plannedStartTime=`Tour bờ phải bắt đầu từ lúc tàu đến cảng (${shortTime(stop.plannedArrivalTime)}) trở đi.`
     } else if(stop&&draft.plannedStartTime&&stopEndBound!=null&&timeNumber(draft.startDayNumber,draft.plannedStartTime)>=stopEndBound){
       errors.plannedStartTime=`Giờ bắt đầu tour bờ phải trước hạn trở lại tàu / giờ kết thúc (${shortTime(stopLimitTime)}).`
-    } else if(stop&&effectiveEndTime&&stopEndBound!=null&&timeNumber(effectiveEndDay,effectiveEndTime)>stopEndBound){
-      const msg=`Tour bờ kết thúc dự kiến (${effectiveEndDay>draft.startDayNumber?`Ngày ${effectiveEndDay} `:''}${shortTime(effectiveEndTime)}) vượt quá hạn trở lại tàu (${shortTime(stopLimitTime)}).`
+    } else if(stop&&effectiveEndTime&&stopEndBound!=null&&timeNumber(effectiveEndDay,effectiveEndTime)>=stopEndBound){
+      const endLabel=`${effectiveEndDay>draft.startDayNumber?`Ngày ${effectiveEndDay} `:''}${shortTime(effectiveEndTime)}`
+      const msg=catalogShoreAdd
+        ? `Tour kết thúc dự kiến lúc ${endLabel}, phải trước hạn kết thúc cho phép là ${shortTime(stopLimitTime)}. Hãy chọn giờ bắt đầu sớm hơn hoặc tour có thời lượng phù hợp.`
+        : `Tour bờ kết thúc dự kiến (${endLabel}) phải trước hạn trở lại tàu (${shortTime(stopLimitTime)}).`
       if(catalogShoreAdd)errors.plannedStartTime=msg
       else errors.plannedEndTime=msg
-    } else if(stop&&effectiveEndTime&&stopDepBound!=null&&timeNumber(effectiveEndDay,effectiveEndTime)>stopDepBound){
-      const msg=`Tour bờ kết thúc dự kiến (${shortTime(effectiveEndTime)}) vượt quá giờ tàu rời cảng (${shortTime(stop.plannedDepartureTime)}).`
+    } else if(stop&&effectiveEndTime&&stopDepBound!=null&&timeNumber(effectiveEndDay,effectiveEndTime)>=stopDepBound){
+      const msg=catalogShoreAdd
+        ? `Tour kết thúc dự kiến lúc ${shortTime(effectiveEndTime)}, phải trước giờ tàu rời cảng (${shortTime(stop.plannedDepartureTime)}). Hãy chọn giờ bắt đầu sớm hơn hoặc tour có thời lượng phù hợp.`
+        : `Tour bờ kết thúc dự kiến (${shortTime(effectiveEndTime)}) phải trước giờ tàu rời cảng (${shortTime(stop.plannedDepartureTime)}).`
       if(catalogShoreAdd)errors.plannedStartTime=msg
       else errors.plannedEndTime=msg
     }
@@ -382,7 +387,15 @@ function EntryForm({content,dayNumber,readOnly,entry,kind,initialStopClientKey,o
     (field==='plannedStartTime'&&Boolean(draft.plannedStartTime&&errors.plannedStartTime))
     ||(field==='plannedEndTime'&&Boolean(draft.plannedEndTime&&errors.plannedEndTime))
     ||(field==='sourceId'&&Boolean(chosen&&errors.sourceId))
-  const shown=(field:string)=>server.errorFor(field)??(attempted||touched[field]||immediateEntryError(field)?errors[field]:undefined)
+  const shown=(field:string)=>{
+    const directServer=server.errorFor(field)
+    if(directServer)return directServer
+    if(catalogShoreAdd&&field==='plannedStartTime'){
+      const derivedEndServer=server.errorFor('plannedEndTime')??server.errorFor('end')??server.errorFor('endDayNumber')
+      if(derivedEndServer)return derivedEndServer
+    }
+    return attempted||touched[field]||immediateEntryError(field)?errors[field]:undefined
+  }
   const touch=(field:string)=>()=>setTouched(old=>({...old,[field]:true}))
   const allowedDays=kind==='SHORE_EXCURSION'&&stop?content.days.filter(d=>d.dayNumber>=stop.arrivalDayNumber&&d.dayNumber<=stopLimitDay):content.days
   const dayChoices=allowedDays.length?allowedDays:content.days

@@ -5,7 +5,55 @@ export type DossierSubmission={preparationEvidence:string;preparationRevisions:R
 export type RevisionOptions={recallPackages?:boolean;recallSaleTerms?:boolean}
 export type MainflowAction='submit'|'withdraw'|'approve'|'reject'|'request-revision'|'ready'
 export type ProgramIssue={code:string;kind:'ACTIVITY'|'EXCURSION'|'SERVICE';itemId:string;name:string;startsAt:string|null;endsAt:string|null;earliestStart:string|null;latestEnd:string|null;timeZoneId:string|null}
-export type PlanView={unifiedPackageReview?:boolean;cruisePackagePricing?:boolean;cruiseId:string;revision:number;submittedRevision:number|null;cruiseCode:string;cruiseName?:string|null;shipId?:string|null;shipName?:string|null;departureDatetime?:string|null;submittedByName:string|null;planStatus:'DRAFT'|'SUBMITTED'|'APPROVED'|'REJECTED'|'REVISION_REQUESTED'|'WITHDRAWN';submittedBy:string|null;submittedAt:string|null;reviewedBy:string|null;reviewedAt:string|null;reason:string|null;submittedSnapshot:unknown;fingerprint:string;readyStatus:'NOT_READY'|'READY'|'INVALIDATED';readyNeedsRefresh?:boolean;readyBy:string|null;readyAt:string|null;programIssues?:ProgramIssue[];planBlockers:string[];readyBlockers:string[];allowedActions:string[];windows:{expectedRevision:number;bookingOpensAt:string|null;bookingClosesAt:string|null;guidanceOpensAt:string|null;guidanceClosesAt:string|null};subsequentlyUpdated?:boolean;readbackUnverified?:boolean}
+export type DecisionEvent={eventId:string;revision:number;action:string;actorId:string;reason:string|null;occurredAt:string|null}
+export type PlanDecisionIntent={
+ cruiseId:string
+ userId:string
+ action:MainflowAction
+ expectedPlanRevision:number
+ submittedRevision:number|null
+ fingerprint:string
+ beforePlanStatus:PlanView['planStatus']
+ beforeReadyStatus:PlanView['readyStatus']
+ reason:string
+ submissionMode:'initial'|'supplement'|null
+ pendingPreparationCodes:string[]
+ preparationRevisions:Record<string,number>
+ recallPackages:boolean
+ recallSaleTerms:boolean
+}
+export type RecoveryOutcome='CONFIRMED'|'CONFIRMED_WITH_SUBSEQUENT_UPDATE'|'CONFLICTING_RESULT'|'NOT_APPLIED'|'UNRESOLVED'
+export type PlanView={unifiedPackageReview?:boolean;cruisePackagePricing?:boolean;cruiseId:string;revision:number;submittedRevision:number|null;cruiseCode:string;cruiseName?:string|null;shipId?:string|null;shipName?:string|null;departureDatetime?:string|null;submittedByName:string|null;planStatus:'DRAFT'|'SUBMITTED'|'APPROVED'|'REJECTED'|'REVISION_REQUESTED'|'WITHDRAWN';submittedBy:string|null;submittedAt:string|null;reviewedBy:string|null;reviewedAt:string|null;reason:string|null;submittedSnapshot:unknown;fingerprint:string;readyStatus:'NOT_READY'|'READY'|'INVALIDATED';readyNeedsRefresh?:boolean;readyBy:string|null;readyAt:string|null;programIssues?:ProgramIssue[];planBlockers:string[];readyBlockers:string[];allowedActions:string[];windows:{expectedRevision:number;bookingOpensAt:string|null;bookingClosesAt:string|null;guidanceOpensAt:string|null;guidanceClosesAt:string|null};recentEvents?:DecisionEvent[];subsequentlyUpdated?:boolean;readbackUnverified?:boolean}
+export function expectedEventAction(action:MainflowAction,submissionMode:'initial'|'supplement'|null):string{
+ switch(action){
+  case 'submit':return submissionMode==='supplement'?'SUPPLEMENT_PREPARATION':'SUBMIT'
+  case 'withdraw':return 'WITHDRAW'
+  case 'approve':return 'APPROVE'
+  case 'reject':return 'REJECT'
+  case 'request-revision':return 'REQUEST_REVISION'
+  case 'ready':return 'SET_READY'
+ }
+}
+export function evaluateDecisionEvidence(actual:PlanView,intent:PlanDecisionIntent):{outcome:RecoveryOutcome;event?:DecisionEvent}{
+ const expectedAction=expectedEventAction(intent.action,intent.submissionMode)
+ const targetRev=intent.expectedPlanRevision+1
+ const events=actual.recentEvents??[]
+ const atTarget=events.find(ev=>ev.revision===targetRev)
+ if(atTarget){
+  const reasonMatches=!['reject','request-revision'].includes(intent.action)||(atTarget.reason??'').trim()===intent.reason.trim()
+  if(atTarget.action===expectedAction&&atTarget.actorId===intent.userId&&reasonMatches){
+   return {outcome:actual.revision>targetRev?'CONFIRMED_WITH_SUBSEQUENT_UPDATE':'CONFIRMED',event:atTarget}
+  }
+  return {outcome:'CONFLICTING_RESULT',event:atTarget}
+ }
+ if(actual.revision===intent.expectedPlanRevision){
+  return {outcome:'NOT_APPLIED'}
+ }
+ if(actual.revision<intent.expectedPlanRevision){
+  return {outcome:'CONFLICTING_RESULT'}
+ }
+ return {outcome:'UNRESOLVED'}
+}
 const path=(id:string)=>`/cruise-plans/${encodeURIComponent(id)}`
 export function decodePlan(value:PlanView,id:string):PlanView{
  if(!value||value.cruiseId!==id||!Number.isSafeInteger(value.revision)||!['DRAFT','SUBMITTED','APPROVED','REJECTED','REVISION_REQUESTED','WITHDRAWN'].includes(value.planStatus)||!['NOT_READY','READY','INVALIDATED'].includes(value.readyStatus)||!Array.isArray(value.allowedActions)||!Array.isArray(value.planBlockers)||!Array.isArray(value.readyBlockers)||typeof value.fingerprint!=='string'||!value.windows)throw new ApiError('Không thể hoàn tất thao tác. Vui lòng tải lại và thử lại.',502)
@@ -19,19 +67,51 @@ export function decodePlan(value:PlanView,id:string):PlanView{
    if(!issue||typeof issue.code!=='string'||!['ACTIVITY','EXCURSION','SERVICE'].includes(issue.kind)||typeof issue.itemId!=='string'||!issue.itemId||typeof issue.name!=='string'||issue.timeZoneId!==null&&typeof issue.timeZoneId!=='string'||!datesValid)throw new ApiError('Chưa đọc được chi tiết lỗi chương trình.',502)
   }
  }
+ if(value.recentEvents!==undefined){
+  if(!Array.isArray(value.recentEvents)||value.recentEvents.some(ev=>!ev||typeof ev.eventId!=='string'||!ev.eventId||!Number.isSafeInteger(ev.revision)||ev.revision<0||typeof ev.action!=='string'||!ev.action||typeof ev.actorId!=='string'||!ev.actorId||!instant(ev.occurredAt)))throw new ApiError('Chưa đọc được lịch sử quyết định hồ sơ.',502)
+ }
  if(value.unifiedPackageReview&&value.submittedSnapshot!=null&&!planEvidence(value.submittedSnapshot).hasPackages)throw new ApiError('Bản hồ sơ thiếu bằng chứng gói đã chọn. Tải lại trước khi xét duyệt.',502)
  return value
 }
 export const mainflowApi={
  async get(id:string,signal?:AbortSignal){return decodePlan(await apiRequest<PlanView>(path(id),{signal}),id)},
  async queue(signal?:AbortSignal,includeReviewed=false){const rows=await apiRequest<PlanView[]>('/cruise-plans',{signal,query:{includeReviewed}});if(!Array.isArray(rows)||rows.some(row=>!row||typeof row.cruiseId!=='string'||!row.cruiseId))throw new ApiError('Chưa đọc được danh sách kế hoạch khởi hành.',502);return rows.map(row=>decodePlan(row,row.cruiseId))},
- async action(view:PlanView,action:MainflowAction,reason:string,dossier?:DossierSubmission,revisionOptions?:RevisionOptions){
+ async action(view:PlanView,action:MainflowAction,reason:string,dossier?:DossierSubmission,revisionOptions?:RevisionOptions,actorUserId?:string){
   if(action==='submit'&&!dossier)throw new ApiError('Tải lại hồ sơ trước khi gửi.',422,'PREPARATION_REVISIONS_REQUIRED')
+  const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(view.planStatus)?'supplement':'initial'):null
+  const intent:PlanDecisionIntent={
+   cruiseId:view.cruiseId,
+   userId:actorUserId??'',
+   action,
+   expectedPlanRevision:view.revision,
+   submittedRevision:view.submittedRevision,
+   fingerprint:view.fingerprint,
+   beforePlanStatus:view.planStatus,
+   beforeReadyStatus:view.readyStatus,
+   reason:reason.trim(),
+   submissionMode,
+   pendingPreparationCodes:dossier?.pendingPreparationCodes??[],
+   preparationRevisions:dossier?.preparationRevisions??{},
+   recallPackages:Boolean(revisionOptions?.recallPackages),
+   recallSaleTerms:Boolean(revisionOptions?.recallSaleTerms),
+  }
   const saved=decodePlan(await apiRequest<PlanView>(`${path(view.cruiseId)}/${action}`,{method:'POST',body:{expectedRevision:view.revision,reason,fingerprint:view.fingerprint,...(action==='submit'&&dossier?{preparationEvidence:dossier.preparationEvidence,preparationRevisions:dossier.preparationRevisions}:{}),...(action==='request-revision'&&revisionOptions?{recallPackages:Boolean(revisionOptions.recallPackages),recallSaleTerms:Boolean(revisionOptions.recallSaleTerms)}:{})}}),view.cruiseId)
-  if(action==='request-revision'&&saved.planStatus==='REVISION_REQUESTED')return saved
+  if(saved.revision<view.revision+1)throw new ApiError('Phản hồi máy chủ chưa xác nhận phiên bản quyết định mới. Vui lòng đối chiếu lại.',502)
+  if(actorUserId&&saved.recentEvents){
+   const immediate=evaluateDecisionEvidence(saved,intent)
+   if(immediate.outcome==='CONFLICTING_RESULT'||immediate.outcome==='NOT_APPLIED')throw new ApiError('Phản hồi máy chủ không khớp quyết định vừa gửi. Vui lòng đối chiếu lại.',502)
+  }
   let readback:PlanView
   try{readback=await this.get(view.cruiseId)}catch{return {...saved,readbackUnverified:true}}
-  if(readback.revision<saved.revision||(readback.revision===saved.revision&&(readback.planStatus!==saved.planStatus||readback.readyStatus!==saved.readyStatus)))throw new ApiError('Hệ thống chưa xác nhận được kết quả. Vui lòng kiểm tra lại trạng thái trước khi gửi tiếp.',502)
+  if(readback.revision<saved.revision)throw new ApiError('Hệ thống chưa xác nhận được kết quả. Vui lòng kiểm tra lại trạng thái trước khi gửi tiếp.',502)
+  if(actorUserId&&readback.recentEvents){
+   const verified=evaluateDecisionEvidence(readback,intent)
+   if(verified.outcome==='CONFLICTING_RESULT'||verified.outcome==='NOT_APPLIED'||verified.outcome==='UNRESOLVED'){
+    throw new ApiError('Hệ thống chưa xác nhận được kết quả khớp quyết định vừa gửi. Vui lòng đối chiếu lại.',502)
+   }
+  }else if(readback.revision===saved.revision&&(readback.planStatus!==saved.planStatus||readback.readyStatus!==saved.readyStatus)){
+   throw new ApiError('Hệ thống chưa xác nhận được kết quả. Vui lòng kiểm tra lại trạng thái trước khi gửi tiếp.',502)
+  }
   let subsequentlyUpdated=readback.revision>saved.revision
   if(action==='submit'&&dossier){
    let preparation:PreparationDashboard

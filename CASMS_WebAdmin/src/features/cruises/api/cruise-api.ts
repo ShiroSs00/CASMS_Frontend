@@ -395,6 +395,17 @@ export const cruiseApi = {
     if(saved.cruiseId!==id||saved.shipId!==null)throw new ApiError('Chưa xác nhận được kết quả gỡ tàu. Tải lại hồ sơ để đối chiếu.',502)
     return saved
   },
+  async auditEvents(id: string, signal?: AbortSignal) {
+    const rows = await apiRequest<Array<{
+      auditEventId?: string
+      eventType?: string
+      actorId?: string | null
+      beforeValue?: string | null
+      afterValue?: string | null
+      createdAt?: string | null
+    }>>(`${byId(id)}/audit-events`, { signal })
+    return Array.isArray(rows) ? rows : []
+  },
   async listPackages(id:string,signal?:AbortSignal) {
     const rows=await apiRequest<Array<{cruiseTourPackageId:string;cruiseId:string;tourPackageId:string;packageCode:string;packageName:string;active:boolean}>>(byId(id)+'/packages',{signal})
     if(!Array.isArray(rows)||rows.some(row=>!row||row.cruiseId!==id||typeof row.cruiseTourPackageId!=='string'||!row.cruiseTourPackageId||typeof row.tourPackageId!=='string'||!row.tourPackageId||typeof row.packageCode!=='string'||typeof row.packageName!=='string'||typeof row.active!=='boolean')||new Set(rows.map(row=>row.cruiseTourPackageId)).size!==rows.length||new Set(rows.map(row=>row.tourPackageId)).size!==rows.length)throw new ApiError('Chưa đọc được gói dịch vụ gắn với chuyến khởi hành.',502)

@@ -29,7 +29,7 @@ type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[]
 const titles:Record<Kind,string>={activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':businessCopy('program.SERVING_WINDOW')}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
 export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false}:CruiseTimeRange&{cruiseId:string;itineraryMode?:'FIXED'|'CUSTOM';onChanged:()=>void;programWork?:boolean;initialKind?:Kind;autoOpenCreate?:boolean;embedded?:boolean}){
- const access=useSessionAccess(),crm=access.roles.includes('CRUISE_MANAGER')&&access.has('CRUISE_UPDATE_DRAFT'),ops=access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_READ'),allowed=crm||ops||programWork,root=`/cruise-plans/${cruiseId}`
+ const access=useSessionAccess(),crm=access.roles.includes('CRUISE_MANAGER')&&access.has('CRUISE_UPDATE_DRAFT'),ops=access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_READ'),asm=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.has('TOUR_PACKAGE_MANAGE'),allowed=crm||ops||(programWork&&asm),root=`/cruise-plans/${cruiseId}`
  const readPlan=useCallback((signal?:AbortSignal):Promise<ProgramContext> =>
   ops&&!programWork&&!crm?mainflowApi.get(cruiseId,signal):apiRequest(`/cruise-work/${cruiseId}/program-context`,{signal}),
   [ops,programWork,crm,cruiseId])
@@ -66,10 +66,17 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
  const catalog=useReadQuery(`program-activity-catalog:${access.userId}:${choosingActivity}`,useCallback(
   signal=>choosingActivity?readActivityCatalog(signal):Promise.resolve([]),[choosingActivity]))
  const source=catalog.data?.find(item=>item.id===sourceId)
- const editable=programWork&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus),fixed=itineraryMode!=='CUSTOM'&&['activities','excursions'].includes(kind)
+ const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error),fixed=itineraryMode!=='CUSTOM'&&['activities','excursions'].includes(kind)
  const fixedActivity=itineraryMode==='FIXED'&&kind==='activities'
  const isPackageKind:boolean=kind==='packages'
- const canCreate=Boolean(editable&&!isPackageKind&&(!fixed||fixedActivity&&Boolean(data.options.ship.id)))
+ const canCreate=Boolean(editable&&!isPackageKind&&(!fixed||fixedActivity&&Boolean(data?.options.ship.id)))
+ useEffect(()=>{
+  setEditing(null);setAreaEditing(null);setCreating(false);setCoordinator(null)
+  setEditingPackage(null);setEditingExcursion(null);setEditingProgram(null)
+  setSelectedArea('');setSourceId('');setSelectedStopId('');setSelectedServiceId('')
+  setRepairing(null);setRepairSuccess(false);setSearch('');setOnlyIssues(false)
+  setError('');setUncertain(false);autoOpened.current=false
+ },[cruiseId,access.userId])
  useEffect(()=>{
   if(!autoOpenCreate||autoOpened.current||!data||!canCreate)return
   autoOpened.current=true
@@ -95,8 +102,8 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
    setCoordinator(null);setEpoch(n=>n+1);onChanged()
   }catch(reason){
    setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,reason instanceof Error?reason.message:''))
-   if(written||mutationOutcomeUnknown(reason))setUncertain(true)
-   if(reason instanceof ApiError&&reason.code==='STALE_REVISION'){setCoordinator(null);query.retry()}
+   if(written||mutationOutcomeUnknown(reason)){setUncertain(true);query.retry()}
+   if(reason instanceof ApiError&&(reason.status===403||reason.code==='STALE_REVISION'||reason.code==='PLAN_FROZEN')){setCoordinator(null);query.retry()}
   }finally{lock.current=false;setBusy(false)}
  }
  async function saveArea(event:FormEvent<HTMLFormElement>){
@@ -116,11 +123,12 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
    onChanged()
   }catch(reason){
    setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,reason instanceof Error?reason.message:''))
-   if(reason instanceof ApiError&&(reason.status===409||reason.code==='ACTIVITY_AREA_REQUIRED')){
+   if(reason instanceof ApiError&&(reason.status===403||reason.status===409||reason.code==='ACTIVITY_AREA_REQUIRED')){
     setSelectedArea('')
+    if(reason.status===403||reason.code==='PLAN_FROZEN')setAreaEditing(null)
     query.retry()
    }
-   if(mutationOutcomeUnknown(reason))setUncertain(true)
+   if(mutationOutcomeUnknown(reason)){setUncertain(true);query.retry()}
   }finally{
    lock.current=false
    setBusy(false)
@@ -192,7 +200,11 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
      throw new ApiError('Chưa đối chiếu được hoạt động nguồn đã lưu.',502)
    }
    setCreating(false);setEpoch(n=>n+1);onChanged()
-  }catch(reason){setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''));if(written||mutationOutcomeUnknown(reason))setUncertain(true)}finally{lock.current=false;setBusy(false)}
+  }catch(reason){
+   setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''))
+   if(written||mutationOutcomeUnknown(reason)){setUncertain(true);query.retry()}
+   if(reason instanceof ApiError&&(reason.status===403||reason.code==='PLAN_FROZEN'||reason.code==='STALE_REVISION')){setCreating(false);query.retry()}
+  }finally{lock.current=false;setBusy(false)}
  }
  if(!allowed)return null
  return <Panel className={styles.programPanel} title={embedded&&!programWork&&!ops?undefined:ops?'Chương trình và dịch vụ đã cấu hình':programWork?businessCopy('program.configuration'):'Chương trình của chuyến'}>
@@ -201,9 +213,9 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     {data.plan.completionIssues.some(issue=>issue.kind==='SERVICE_WINDOW')&&<Button tone="secondary" autoWidth onClick={()=>{setKind('serving-windows');setSearch('')}}>Xem khung giờ phục vụ</Button>}
   </Notice>}
   {repairSuccess&&<Notice title="Đã sửa giờ hoạt động" tone="success">Giờ hợp lệ đã được khóa lại theo lịch trình cố định.</Notice>}
-  {query.loading&&<Loading label="Đang tải chương trình của chuyến khởi hành…"/>}{query.error&&<Notice title={query.error instanceof ApiError&&query.error.status===403?'Chưa có quyền xem chương trình':'Chưa tải được chương trình'} tone="error"><p>{query.error instanceof ApiError&&query.error.status===403?'Tài khoản hiện tại chưa được cấp đủ quyền đọc chương trình của chuyến khởi hành.':query.error.message}</p><Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
+  {query.loading&&<Loading label="Đang tải chương trình của chuyến khởi hành…"/>}{query.error&&<Notice title={query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xử lý chương trình của chuyến này.':'Chưa tải được chương trình'} tone="error"><p>{query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xem hoặc cấu hình chương trình của chuyến khởi hành này.':query.error.message}</p><Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
   {data&&<>
-   {programWork&&!data.plan.mayConfigure&&<Notice title="Chương trình chỉ cho phép xem">Bạn cần được giao việc và đang xử lý để chỉnh sửa. Nếu đã bàn giao, liên hệ Quản lý lịch trình để yêu cầu bổ sung, rồi nhận lại việc.</Notice>}
+   {programWork&&!data.plan.mayConfigure&&<Notice title="Chương trình chỉ cho phép xem">{!['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)?'Hồ sơ chuyến hiện không cho phép chỉnh sửa chương trình.':'Công việc đang được một Quản lý dịch vụ khác xử lý hoặc đã bàn giao chờ bộ phận tiếp theo. Nếu cần bổ sung sau khi bàn giao, hãy yêu cầu Quản lý lịch trình hoặc Quản lý tàu mở lại.'}</Notice>}
    {editable&&kind==='activities'&&(creating||Boolean(editing))&&programModelBlocker(data.options)&&<Notice title="Chưa thể chọn khu vực hoạt động" tone="warning">
     {programModelBlocker(data.options)}
    </Notice>}
@@ -478,9 +490,9 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     {kind==='packages'&&<Field htmlFor="program-price" label={businessCopy('program.field.priceUsd')}><input id="program-price" name="price" type="number" min={0} step="any" required/></Field>}
     </fieldset></form>
     {error&&<Notice title="Chưa lưu được nội dung" tone="error">{error}</Notice>}
-    {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả">Đối chiếu bản đã lưu trước khi gửi tiếp.</Notice>}
+    {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu bản đã lưu từ máy chủ trước khi gửi tiếp để tránh tạo trùng.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setCreating(false);setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
    </Modal>}
-  </>}{!creating&&!areaEditing&&!coordinator&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&!coordinator&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả">Tải lại trang để đối chiếu trước khi gửi tiếp.</Notice>}
+  </>}{!creating&&!areaEditing&&!coordinator&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&!coordinator&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
  </Panel>
 }
 
