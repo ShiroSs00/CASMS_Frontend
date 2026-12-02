@@ -6,6 +6,7 @@ export type Need = NeedInput & { needId: string; areaName: string; planRevision:
 export type ServiceNeed = {
   serviceId: string; serviceName: string; areaId: string; areaName: string
   terminalId: string | null; terminalName: string | null; requiredCount: number; assignedUserIds: string[]
+  operationalWindowCount?: number; uncoveredWindowCount?: number
 }
 export type Placement = { areaId: string; terminalId: string }
 export type PlacementBlocker = 'SERVICE_INACTIVE' | 'SHIP_MODEL_REQUIRED' | 'DECK_SERVICE_REQUIRED'
@@ -21,7 +22,7 @@ export type ReviewDetails = {
     requiredStaffCount?: number;
     proposal?: { deckName: string; note: string; status: 'PENDING' | 'CONFIRMED' | 'RETURNED' } | null }[]
   activities: { activityId: string; kind: string; name: string; staffIds: string[]; requiredStaffCount?: number }[]
-  staff: { userId: string; username: string; role: string }[]
+  staff: { userId: string; fullName?: string | null; username?: string | null; role: string }[]
   positionOptions: string[]
   canReturnToAsm?: boolean
   shipPlanReady?: boolean | null
@@ -46,11 +47,12 @@ export type StaffingRequest = {
 }
 export type WorkPlan = {
   windows: { windowId: string; resourceId: string; definitionId: string; kind: 'SERVICE'|'ONBOARD'|'SHORE';
-    name: string; startsAt: string; endsAt: string; userIds: string[]; requiredStaffCount?: number }[]
-  serviceAssignments: { userId: string; serviceId: string; serviceName: string }[]
+    name: string; startsAt: string; endsAt: string; userIds: string[]; requiredStaffCount?: number;
+    staff?: { userId: string; fullName?: string | null }[] }[]
+  serviceAssignments: { userId: string; serviceId: string; serviceName: string; fullName?: string | null; operationalWindowId?: string | null }[]
 }
 type CandidateStatus = 'AVAILABLE'|'ALREADY_ASSIGNED'|'MISSING_QUALIFICATION'|'SCHEDULE_CONFLICT'
-type Candidate = {userId: string; username: string; status: CandidateStatus}
+export type Candidate = { userId: string; username: string; fullName?: string | null; status: CandidateStatus }
 export const candidateStatusCopy: Record<CandidateStatus,string> = {
   AVAILABLE:'Có thể phân công',
   ALREADY_ASSIGNED:'Đã được phân công',
@@ -66,7 +68,7 @@ const path = '/cruises/staffing-requests'
 const planPath = (id: string) => `/cruises/${encodeURIComponent(id)}/staffing-requests`
 const staffPath = (cruise: string, user: string) => `/cruise/${encodeURIComponent(cruise)}/staff/${encodeURIComponent(user)}`
 const nonNegativeInteger = (value: number) => Number.isSafeInteger(value) && value >= 0
-function decodeSnapshot(value: StaffingRequest, id: string) {
+export function decodeSnapshot(value: StaffingRequest, id: string) {
   if (!value || value.id !== id
     || typeof value.cruiseId !== 'string' || !value.cruiseId
     || typeof value.status !== 'string' || !value.status
@@ -142,6 +144,10 @@ export const staffingApi = {
     apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/service-assignments/${encodeURIComponent(serviceId)}/${encodeURIComponent(userId)}`, {
       method: 'PUT', body: { expectedRevision: request.revision, assigned },
     }).then(value => decodeSnapshot(value, request.id)),
+  assignOperationalWindow: (request: StaffingRequest, operationalWindowId: string, userId: string, assigned: boolean) =>
+    apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/window-assignments`, {
+      method: 'PUT', body: { expectedRevision: request.revision, operationalWindowId, userId, assigned },
+    }).then(value => decodeSnapshot(value, request.id)),
   transition: (request: StaffingRequest, action: StaffingAction, comment?: string) => apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/${action}`, {
     method:'POST', body:{expectedRevision:request.revision,comment},
   }).then(value => decodeSnapshot(value, request.id)),
@@ -171,6 +177,7 @@ const errors: Record<string,string> = {
   STAFFING_SERVICE_POS_PERMISSION_REQUIRED:'Dịch vụ chưa được phép phục vụ tại khu vực và POS này.',
   STAFFING_POS_PLACEMENT_OUT_OF_SCOPE:'Máy POS không còn thuộc phạm vi hoặc không còn đủ quyền tại khu vực này. Tải lại phương án để kiểm tra.',
   STAFFING_NEED_ASSIGNMENT_INVALID:'Nhân viên chưa đủ điều kiện, đã được bố trí cho vị trí khác hoặc vị trí đã đủ người.',
+  STAFFING_WINDOW_NOT_FOUND:'Khung giờ vận hành dịch vụ không tồn tại hoặc không thuộc chuyến khởi hành này.',
   STAFF_WORK_TIME_CONFLICT:'Nhân viên đã có ca trùng giờ. Hãy chọn người khác.',
   STAFF_QUALIFICATION_REQUIRED:'Nhân viên chưa có năng lực đã đăng ký cho ca này.',
   SERVICE_NOT_AVAILABLE_ON_SHIP:'Dịch vụ này hiện không khả dụng trên tàu.',

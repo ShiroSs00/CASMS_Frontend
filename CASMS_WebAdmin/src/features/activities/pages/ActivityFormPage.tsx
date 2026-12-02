@@ -8,6 +8,7 @@ import { cruiseContextReturn, validCruiseContextId } from '@/shared/lib/cruise-c
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, Field, FormSection, Notice, PageHeader, Panel } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { useSessionAccess } from '@/shared/auth'
 import { ActivityCatalogEditor } from './ActivityCatalogEditor'
 import { activityApi } from '../api/activity-api'
@@ -106,7 +107,23 @@ function ActivityEditor({ activityId }: { activityId: string }) {
       <Field htmlFor="activity-description" label="Mô tả" error={errors.description}><textarea {...input('description')} maxLength={1000} value={draft.description} onChange={event => update('description', event.target.value)} /></Field>
 
       </FormSection><FormSection title="Thời gian, sức chứa và giá"><div data-span="full"><p>{selectedCruise ? <>Trong lịch chuyến · Giờ tàu (UTC+7): <strong>{journeyTime(selectedCruise.departureDatetime)} – {journeyTime(selectedCruise.returnDatetime)}</strong></> : 'Giờ tàu (UTC+7).'}</p></div>
-      {(['startTime', 'endTime'] as const).map(key => <Field key={key} htmlFor={'activity-' + key} label={key === 'startTime' ? 'Bắt đầu *' : 'Kết thúc *'} error={errors[key]}><input {...input(key)} type="datetime-local" step={60} min={key === 'endTime' && draft.startTime ? draft.startTime : cruiseMin} max={cruiseMax} value={draft[key]} onChange={event => update(key, event.target.value)} /></Field>)}
+      {(['startTime', 'endTime'] as const).map(key => {
+        const minVal = key === 'endTime' && draft.startTime ? draft.startTime : cruiseMin
+        return (
+          <DateTime24Field
+            key={key}
+            id={'activity-' + key}
+            label={key === 'startTime' ? 'Bắt đầu *' : 'Kết thúc *'}
+            error={errors[key]}
+            disabled={input(key).disabled}
+            required
+            minDate={minVal ? minVal.slice(0, 10) : undefined}
+            maxDate={cruiseMax ? cruiseMax.slice(0, 10) : undefined}
+            value={draft[key]}
+            onChange={val => update(key, val)}
+          />
+        )
+      })}
       <Field htmlFor="activity-capacity" label="Sức chứa *" error={errors.capacity}><input {...input('capacity')} type="number" min={1} step={1} value={Number.isNaN(draft.capacity) ? '' : draft.capacity} onChange={event => update('capacity', event.target.value === '' ? NaN : Number(event.target.value))} /></Field>
       <Field htmlFor="activity-price" label={`Giá tham gia (${draft.currencyCode || 'VND'})`} error={errors.price}><input {...input('price')} type="number" min={0} step="any" value={draft.price === null || Number.isNaN(draft.price) ? '' : draft.price} onChange={event => update('price', event.target.value === '' ? null : Number(event.target.value))} /></Field>
       {draft.currencyCode === 'USD' && <Field htmlFor="activity-currencyCode" label="Đơn vị tiền tệ" error={errors.currencyCode}>

@@ -10,6 +10,7 @@ import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
+import {PreparationReviewSummary} from './PreparationReviewSummary'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -18,6 +19,7 @@ import { ApiError, apiRequest } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
 import { Badge, Button, Field, Loading, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { evaluateDecisionEvidence, mainflowApi, type MainflowAction, type PlanDecisionIntent, type PlanView } from '../api/mainflow-api'
 import {preparationWallTime,preparationInstant} from '../model/preparation-time'
 import {journeyTime,SHIP_TIME_ZONE,validTimeZone} from '@/shared/lib/journey-time'
@@ -46,11 +48,24 @@ function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:Pl
   else sessionStorage.removeItem(key)
  }catch{}
 }
+function staffingApprovalMeta(status?:string|null):{label:string;tone:'neutral'|'info'|'success'|'warning'|'error'}{
+ switch(status){
+  case 'OPS_APPROVED':return {label:'Quản lý vận hành đã duyệt đồng bộ',tone:'success'}
+  case 'PLANNER_CONFIRMED':return {label:'Quản lý lịch trình đã xác nhận · Chờ Quản lý vận hành duyệt',tone:'info'}
+  case 'HR_APPROVED':return {label:'Quản lý nhân sự đã duyệt · Chờ Quản lý vận hành duyệt',tone:'info'}
+  case 'HR_SUBMITTED':return {label:'Quản lý nhân sự đã gửi · Chờ Quản lý lịch trình xác nhận',tone:'warning'}
+  case 'SHIP_CONFIRMED':return {label:'Quản lý tàu đã xác nhận · Chờ Quản lý lịch trình xác nhận',tone:'warning'}
+  case 'SENT_TO_HR':return {label:'Quản lý nhân sự đang bố trí nhân sự',tone:'warning'}
+  case 'PENDING_SHIP_REVIEW':return {label:'Chờ Quản lý tàu rà soát',tone:'warning'}
+  case 'PENDING_ASM':return {label:'Chờ Quản lý dịch vụ và hoạt động hoàn thiện',tone:'warning'}
+  default:return {label:status||'Chưa có hồ sơ nhân sự',tone:'neutral'}
+ }
+}
 function confirmedDecisionCopy(intent:PlanDecisionIntent):string{
  switch(intent.action){
   case 'submit':return intent.submissionMode==='supplement'?'Đã xác nhận gửi bổ sung hồ sơ chuẩn bị.':'Đã xác nhận gửi hồ sơ chuyến khởi hành.'
   case 'withdraw':return 'Đã xác nhận rút hồ sơ chuyến khởi hành.'
-  case 'approve':return 'Đã xác nhận quyết định phê duyệt hồ sơ.'
+  case 'approve':return 'Đã phê duyệt đồng bộ hồ sơ kế hoạch và phương án nhân sự. Bước xác nhận sẵn sàng (SET_READY) và mở bán vẫn tách biệt.'
   case 'reject':return 'Đã xác nhận quyết định từ chối hồ sơ.'
   case 'request-revision':return 'Đã xác nhận yêu cầu chỉnh sửa hồ sơ.'
   case 'ready':return 'Đã xác nhận sẵn sàng mở bán cho chuyến khởi hành.'
@@ -61,6 +76,10 @@ function conflictCopy(error:ApiError):string{
   case 'READINESS_FINGERPRINT_STALE':return 'Dữ liệu sẵn sàng hoặc cấu hình thương mại vừa thay đổi. Đã tự động tải lại phiên bản mới nhất — kiểm tra trước khi quyết định.'
   case 'PLAN_SNAPSHOT_STALE':return 'Nội dung bản kế hoạch đã nộp vừa thay đổi so với lúc gửi duyệt. Đã tự động tải lại để đối chiếu.'
   case 'INVALID_PLAN_TRANSITION':return 'Trạng thái hồ sơ đã thay đổi và không còn hợp lệ cho thao tác này. Đã tự động tải lại trạng thái mới nhất.'
+  case 'STAFFING_PLANNER_CONFIRMATION_REQUIRED':return 'Hồ sơ nhân sự chưa ở trạng thái chờ Quản lý vận hành duyệt (Quản lý lịch trình chưa xác nhận hoặc đã thay đổi). Toàn bộ giao dịch phê duyệt đã được hoàn tác và tự động tải lại.'
+  case 'STAFFING_SHIP_REVIEW_STALE':return 'Dấu vân tay bố trí tàu/nhân sự đã lỗi thời so với cấu hình hiện tại. Toàn bộ giao dịch phê duyệt đã được hoàn tác — cần rà soát lại trước khi duyệt.'
+  case 'STAFFING_SELF_APPROVAL':return 'Vi phạm quy tắc tách bạch người lập và người duyệt (maker-checker) trên hồ sơ nhân sự. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
+  case 'STAFFING_CREW_SHORTAGE':return 'Phân công nhân sự chưa đủ định biên theo khung giờ vận hành. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }
@@ -272,7 +291,16 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
      Nhân sự thực tế, xác nhận các nhóm hồ sơ vận hành và hướng dẫn hành khách được kiểm tra riêng trước xuất bến. Thao tác này không xác nhận các mục đó đã hoàn tất và không cho phép khởi hành.
     </Notice>
    </>}
-   {action==='approve'&&<p>{data?.unifiedPackageReview?'Phê duyệt kế hoạch, các phiên bản giá gói đã chọn và thuế/phí trong bản hồ sơ này.':'Phê duyệt kế hoạch đã gửi.'} Thao tác này chưa xác nhận sẵn sàng hoặc mở bán.</p>}
+   {action==='approve'&&<>
+    <p>{data?.unifiedPackageReview?'Phê duyệt đồng bộ trong một giao dịch duy nhất: kế hoạch chuyến khởi hành, phiên bản giá gói đã chọn, thuế/phí và hồ sơ nhân sự liên kết (nếu có).':'Phê duyệt đồng bộ kế hoạch đã gửi cùng hồ sơ nhân sự liên kết trong một giao dịch duy nhất.'}</p>
+    {data?.staffingApproval&&<RecordFacts entries={[
+     ['Hồ sơ nhân sự liên kết', staffingApprovalMeta(data.staffingApproval.status).label],
+     ['Phiên bản nhân sự', data.staffingApproval.revision != null ? `Bản #${data.staffingApproval.revision}` : '—'],
+    ]}/>}
+    <Notice title="Tách biệt phê duyệt và mở bán">
+     Nếu hồ sơ kế hoạch hoặc hồ sơ nhân sự có điều kiện chưa đạt hoặc lỗi thời, toàn bộ giao dịch sẽ được hoàn tác. Thao tác phê duyệt này chưa xác nhận sẵn sàng (SET_READY) và chưa mở bán (OPEN_FOR_SALE).
+    </Notice>
+   </>}
    {action==='request-revision'&&<>
     <p>{data?.planStatus==='APPROVED'?'Kế hoạch sẽ mở lại cho Quản lý lịch trình chỉnh sửa và gửi duyệt lại. Xác nhận sẵn sàng trước đó sẽ mất hiệu lực.':'Hồ sơ sẽ được trả về Quản lý lịch trình chỉnh sửa. Mặc định các phiên bản giá gói và thuế/phí cảng đã hợp lệ sẽ được giữ nguyên.'}</p>
     {data?.unifiedPackageReview&&<fieldset style={{border:'1px solid var(--border-soft, #D5E0E4)',borderRadius:'8px',padding:'12px 14px',margin:'8px 0',display:'grid',gap:'8px'}}>
@@ -343,7 +371,8 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
       <div><dt>Phiên bản đã gửi</dt><dd>{data.submittedRevision == null ? 'Chưa có bản gửi' : `Bản ${data.submittedRevision}`}</dd></div>
       <div><dt>Thời điểm gửi</dt><dd>{data.submittedAt ? journeyTime(data.submittedAt,SHIP_TIME_ZONE) : 'Chưa có bản gửi'}</dd></div>
       <div><dt>Người gửi</dt><dd>{data.submittedByName ? (({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', hr_manager: 'Quản lý nhân sự', admin: 'Quản trị viên' } as Record<string, string>)[data.submittedByName.toLowerCase()] ?? data.submittedByName) : 'Chưa có thông tin'}</dd></div>
-      <div><dt>Trạng thái</dt><dd><Badge label={approvalNeedsReview?'Cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/></dd></div>
+      <div><dt>Trạng thái kế hoạch</dt><dd><Badge label={approvalNeedsReview?'Cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/></dd></div>
+      {data.staffingApproval&&<div><dt>Hồ sơ nhân sự</dt><dd><Badge label={staffingApprovalMeta(data.staffingApproval.status).label} tone={staffingApprovalMeta(data.staffingApproval.status).tone}/></dd></div>}
     </dl>
    </section>}
    {mode!=='dossier'&&<div className={styles.reviewSummary}>
@@ -437,6 +466,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
     {data.planStatus === 'APPROVED' && preparationContent}
    </> : <>
    {planConditions}
+   {mode==='review'&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} onRefresh={refreshPlan}/>}
    {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
    {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
    {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
@@ -520,7 +550,7 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
      const hint=key==='guidanceOpensAt'?'Không sớm hơn thời điểm đóng nhận đặt chỗ.':key==='guidanceClosesAt'?'Không muộn hơn giờ khởi hành.':undefined
      const minBound=key==='bookingClosesAt'?wallMinute(windows.bookingOpensAt):key==='guidanceOpensAt'?wallMinute(windows.bookingClosesAt):key==='guidanceClosesAt'?wallMinute(windows.guidanceOpensAt):undefined
      const maxBound=departure.data?wallMinute(departure.data):undefined
-     return <Field key={key} htmlFor={key} label={businessCopy(label)} error={fieldError} hint={hint}><input id={key} type="datetime-local" required step={60} min={minBound||undefined} max={maxBound||undefined} value={wallMinute(windows[key])} onBlur={()=>setTouched(current=>({...current,[key]:true}))} onChange={e=>{try{setWindows({...windows,[key]:preparationInstant(e.target.value)});setTouched(current=>({...current,[key]:true}));setError('')}catch{setError(businessCopy('program.time.invalid'))}}}/></Field>
+     return <DateTime24Field key={key} id={key} label={businessCopy(label)} error={fieldError} hint={hint} required minDate={minBound?minBound.slice(0,10):undefined} maxDate={maxBound?maxBound.slice(0,10):undefined} value={wallMinute(windows[key])} onChange={nextVal=>{try{setWindows({...windows,[key]:preparationInstant(nextVal)});setTouched(current=>({...current,[key]:true}));setError('')}catch{setError(businessCopy('program.time.invalid'))}}}/>
     })}</div></section>)}</fieldset>
    </form>
    {staleServer&&<Notice title={`Mốc hiện hành trên hệ thống (phiên bản ${staleServer.expectedRevision})`} tone="warning">

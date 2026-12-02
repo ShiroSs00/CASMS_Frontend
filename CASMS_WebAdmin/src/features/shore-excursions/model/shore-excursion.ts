@@ -110,7 +110,7 @@ export const emptyExcursionForm: ExcursionFormValues = {
   meetingPoint: '', minimumParticipants: '', maximumCapacity: '', requiredStaffCount: '1', price: '', currencyCode: '',
 }
 export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-export const displayTime = (value: string) => new Date(value).toLocaleString('vi-VN')
+export const displayTime = (value: string) => new Date(value).toLocaleString('vi-VN', { hourCycle: 'h23' })
 
 // ShoreExcursionResponse, from the live OpenAPI and activity DTO (2026-10-18).
 // An envelope or malformed row is an error, never a fabricated empty result.

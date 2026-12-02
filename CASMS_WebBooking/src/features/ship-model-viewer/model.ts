@@ -89,7 +89,7 @@ export function selectedAreas(manifest:Manifest,deck:string,search:string){
  const term=normalize(search)
  return (manifest.areas??[]).filter(a=>(!deck||a.deckId===deck)&&(!term||normalize(`${serviceName(a)} ${a.name} ${serviceType(a.kind)} ${a.kind} ${a.id}`).includes(term)))
 }
-export const formatTime = (value?: string) => value ? new Intl.DateTimeFormat('vi-VN',{dateStyle:'short',timeStyle:'short'}).format(new Date(value)) : 'Chưa có'
+export const formatTime = (value?: string) => value ? new Intl.DateTimeFormat('vi-VN',{dateStyle:'short',timeStyle:'short',hourCycle:'h23'}).format(new Date(value)) : 'Chưa có'
 
 const serviceTypes: Record<string,string> = {
   co_working:'Phòng làm việc chung', pantry:'Quầy đồ uống và đồ ăn nhẹ', meeting_room:'Phòng họp', workshop:'Xưởng bảo trì', engine:'Phòng máy', electrical:'Phòng điện và điều khiển', waterplant:'Khu xử lý nước và máy bơm', stores:'Kho vật tư', crew_quarters:'Khu lưu trú thuyền viên', galley:'Bếp chính', crew_mess:'Nhà ăn thuyền viên', coldstore:'Kho lạnh', dining:'Nhà hàng', lounge:'Phòng sinh hoạt chung', kids:'Khu vui chơi trẻ em', casino:'Khu trò chơi có thưởng', buffet:'Nhà hàng tự chọn',

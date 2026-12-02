@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 import { apiRequestRaw, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Empty, Field, Modal, Notice, useFormChanges } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { QueryState } from './Workspace'
 import { useCruisePackageMutation } from './useCruisePackageMutation'
 import { fareObject, fareText, fareUuid } from './purchase-contract'
@@ -456,40 +457,31 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
                 </div>
 
                 <div className={styles.fieldGrid3}>
-                  <Field htmlFor="addon-start" label="Bắt đầu bán">
-                    <input
-                      id="addon-start"
-                      type="datetime-local"
-                      step={60}
-                      max={candidate?.cutoffLimit ? toInputDateTime(candidate.cutoffLimit) : undefined}
-                      value={start}
-                      onChange={e => setStart(e.target.value)}
-                    />
-                  </Field>
+                  <DateTime24Field
+                    id="addon-start"
+                    label="Bắt đầu bán"
+                    maxDate={candidate?.cutoffLimit ? toInputDateTime(candidate.cutoffLimit).slice(0, 10) : undefined}
+                    value={start}
+                    onChange={setStart}
+                  />
 
-                  <Field htmlFor="addon-end" label="Kết thúc bán">
-                    <input
-                      id="addon-end"
-                      type="datetime-local"
-                      step={60}
-                      min={start || undefined}
-                      max={candidate?.cutoffLimit ? toInputDateTime(candidate.cutoffLimit) : undefined}
-                      value={end}
-                      onChange={e => setEnd(e.target.value)}
-                    />
-                  </Field>
+                  <DateTime24Field
+                    id="addon-end"
+                    label="Kết thúc bán"
+                    minDate={start ? start.slice(0, 10) : undefined}
+                    maxDate={candidate?.cutoffLimit ? toInputDateTime(candidate.cutoffLimit).slice(0, 10) : undefined}
+                    value={end}
+                    onChange={setEnd}
+                  />
 
-                  <Field htmlFor="addon-cutoff" label="Hạn chốt phục vụ">
-                    <input
-                      id="addon-cutoff"
-                      type="datetime-local"
-                      step={60}
-                      min={end || start || undefined}
-                      max={candidate?.cutoffLimit ? toInputDateTime(candidate.cutoffLimit) : undefined}
-                      value={cutoff}
-                      onChange={e => setCutoff(e.target.value)}
-                    />
-                  </Field>
+                  <DateTime24Field
+                    id="addon-cutoff"
+                    label="Hạn chốt phục vụ"
+                    minDate={(end || start) ? (end || start).slice(0, 10) : undefined}
+                    maxDate={candidate?.cutoffLimit ? toInputDateTime(candidate.cutoffLimit).slice(0, 10) : undefined}
+                    value={cutoff}
+                    onChange={setCutoff}
+                  />
                 </div>
 
                 <div style={{ marginTop: '12px' }}>

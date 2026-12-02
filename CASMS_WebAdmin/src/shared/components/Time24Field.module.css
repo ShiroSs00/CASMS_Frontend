@@ -1,0 +1,228 @@
+/* OceVie Unified 24-Hour Time Input & Popover Styles */
+
+.wrapper {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.timeControl {
+  display: flex;
+  align-items: stretch;
+  min-height: var(--ocevie-control-height-default, 44px);
+  width: 100%;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #718391);
+  border-radius: var(--radius-sm, 6px);
+  transition: border-color var(--motion-fast, 150ms) var(--ease-standard, ease),
+    box-shadow var(--motion-fast, 150ms) var(--ease-standard, ease);
+}
+
+.timeControl:hover:not(.isDisabled):not(.isReadOnly):not(.isInvalid) {
+  border-color: var(--fg, #0b2a4a);
+}
+
+/* Single unified focus ring — never competes with invalid border */
+.timeControl:focus-within:not(.isDisabled):not(.isInvalid) {
+  border-color: var(--fg-2, #0e6b7a);
+  box-shadow: 0 0 0 3px rgba(14, 107, 122, 0.22);
+}
+
+.isInvalid {
+  border-color: var(--danger, #b42318);
+  background: #fffafa;
+}
+
+.isInvalid:focus-within:not(.isDisabled) {
+  border-color: var(--danger, #b42318);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.2);
+}
+
+.isDisabled {
+  background: var(--ui-subtle, #f3f5f7);
+  border-color: var(--border-soft, #d5e0e4);
+  color: var(--muted, #506777);
+  cursor: not-allowed;
+}
+
+.isReadOnly {
+  background: var(--bg, #f8f6ec);
+  border-style: dashed;
+  border-color: var(--border, #718391);
+}
+
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 0 var(--space-3, 12px);
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  font-family: var(--font-body, "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-base, 14px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg, #0b2a4a);
+}
+
+.input::placeholder {
+  color: var(--muted, #506777);
+  opacity: 0.78;
+}
+
+.input:disabled {
+  color: var(--muted, #506777);
+  cursor: not-allowed;
+}
+
+.clockButton {
+  flex: 0 0 44px;
+  min-width: 44px;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-left: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: 0 var(--radius-sm, 6px) var(--radius-sm, 6px) 0;
+  background: transparent;
+  color: var(--fg-2, #0e6b7a);
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 150ms) var(--ease-standard, ease),
+    color var(--motion-fast, 150ms) var(--ease-standard, ease);
+}
+
+.clockButton:hover:not(:disabled) {
+  background: var(--bg, #f8f6ec);
+  color: var(--fg, #0b2a4a);
+}
+
+.clockButton:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: -2px;
+}
+
+.clockButton:disabled {
+  color: var(--muted, #506777);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.invalidIcon {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: var(--space-2, 8px) 4px;
+  color: var(--danger, #b42318);
+  pointer-events: none;
+}
+
+/* Compact Accessible Time-Picker Popover */
+.popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--ocevie-shadow-dialog, 0 20px 56px rgba(6, 26, 43, 0.18));
+  padding: var(--space-3, 12px);
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.popoverHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding-bottom: var(--space-2, 8px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.popoverTitle {
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--muted, #506777);
+}
+
+.popoverPreview {
+  font-family: var(--font-display, "Sora", "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-lg, 16px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg, #0b2a4a);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2, 8px);
+}
+
+.column {
+  display: grid;
+  gap: 6px;
+}
+
+.columnLabel {
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--muted, #506777);
+  text-align: center;
+}
+
+.optionList {
+  max-height: 212px;
+  overflow-y: auto;
+  display: grid;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg, #f8f6ec);
+}
+
+.optionButton {
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--fg, #0b2a4a);
+  font-family: var(--font-body, "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-base, 14px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.optionButton:hover {
+  background: var(--surface, #ffffff);
+  border-color: var(--border-soft, #d5e0e4);
+}
+
+.optionButton:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: -2px;
+}
+
+.optionSelected {
+  background: var(--accent, #0b2a4a) !important;
+  color: var(--accent-on, #ffffff) !important;
+  font-weight: 700;
+}
+
+.popoverFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+}

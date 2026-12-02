@@ -23,7 +23,8 @@ export type PlanDecisionIntent={
  recallSaleTerms:boolean
 }
 export type RecoveryOutcome='CONFIRMED'|'CONFIRMED_WITH_SUBSEQUENT_UPDATE'|'CONFLICTING_RESULT'|'NOT_APPLIED'|'UNRESOLVED'
-export type PlanView={unifiedPackageReview?:boolean;cruisePackagePricing?:boolean;cruiseId:string;revision:number;submittedRevision:number|null;cruiseCode:string;cruiseName?:string|null;shipId?:string|null;shipName?:string|null;departureDatetime?:string|null;submittedByName:string|null;planStatus:'DRAFT'|'SUBMITTED'|'APPROVED'|'REJECTED'|'REVISION_REQUESTED'|'WITHDRAWN';submittedBy:string|null;submittedAt:string|null;reviewedBy:string|null;reviewedAt:string|null;reason:string|null;submittedSnapshot:unknown;fingerprint:string;readyStatus:'NOT_READY'|'READY'|'INVALIDATED';readyNeedsRefresh?:boolean;readyBy:string|null;readyAt:string|null;programIssues?:ProgramIssue[];planBlockers:string[];readyBlockers:string[];allowedActions:string[];windows:{expectedRevision:number;bookingOpensAt:string|null;bookingClosesAt:string|null;guidanceOpensAt:string|null;guidanceClosesAt:string|null};recentEvents?:DecisionEvent[];subsequentlyUpdated?:boolean;readbackUnverified?:boolean}
+export type StaffingApprovalSummary={requestId:string;status:string;revision:number|null;workflowVersion:string|null}
+export type PlanView={unifiedPackageReview?:boolean;cruisePackagePricing?:boolean;cruiseId:string;revision:number;submittedRevision:number|null;cruiseCode:string;cruiseName?:string|null;shipId?:string|null;shipName?:string|null;departureDatetime?:string|null;submittedByName:string|null;planStatus:'DRAFT'|'SUBMITTED'|'APPROVED'|'REJECTED'|'REVISION_REQUESTED'|'WITHDRAWN';submittedBy:string|null;submittedAt:string|null;reviewedBy:string|null;reviewedAt:string|null;reason:string|null;submittedSnapshot:unknown;fingerprint:string;readyStatus:'NOT_READY'|'READY'|'INVALIDATED';readyNeedsRefresh?:boolean;readyBy:string|null;readyAt:string|null;programIssues?:ProgramIssue[];planBlockers:string[];readyBlockers:string[];allowedActions:string[];windows:{expectedRevision:number;bookingOpensAt:string|null;bookingClosesAt:string|null;guidanceOpensAt:string|null;guidanceClosesAt:string|null};recentEvents?:DecisionEvent[];staffingApproval?:StaffingApprovalSummary|null;subsequentlyUpdated?:boolean;readbackUnverified?:boolean}
 export function expectedEventAction(action:MainflowAction,submissionMode:'initial'|'supplement'|null):string{
  switch(action){
   case 'submit':return submissionMode==='supplement'?'SUPPLEMENT_PREPARATION':'SUBMIT'
@@ -69,6 +70,10 @@ export function decodePlan(value:PlanView,id:string):PlanView{
  }
  if(value.recentEvents!==undefined){
   if(!Array.isArray(value.recentEvents)||value.recentEvents.some(ev=>!ev||typeof ev.eventId!=='string'||!ev.eventId||!Number.isSafeInteger(ev.revision)||ev.revision<0||typeof ev.action!=='string'||!ev.action||typeof ev.actorId!=='string'||!ev.actorId||!instant(ev.occurredAt)))throw new ApiError('Chưa đọc được lịch sử quyết định hồ sơ.',502)
+ }
+ if(value.staffingApproval!=null){
+  const sa=value.staffingApproval
+  if(typeof sa.requestId!=='string'||!sa.requestId||typeof sa.status!=='string'||!sa.status||(sa.revision!=null&&(!Number.isSafeInteger(sa.revision)||sa.revision<0)))throw new ApiError('Chưa đọc được trạng thái phê duyệt nhân sự liên kết.',502)
  }
  if(value.unifiedPackageReview&&value.submittedSnapshot!=null&&!planEvidence(value.submittedSnapshot).hasPackages)throw new ApiError('Bản hồ sơ thiếu bằng chứng gói đã chọn. Tải lại trước khi xét duyệt.',502)
  return value

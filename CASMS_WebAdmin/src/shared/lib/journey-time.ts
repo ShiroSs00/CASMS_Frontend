@@ -5,14 +5,37 @@ export function validTimeZone(zone: string | null | undefined): zone is string {
   try { new Intl.DateTimeFormat('en', { timeZone: zone }).format(0); return true } catch { return false }
 }
 
-/** Format an instant as a wall clock, independent of the browser time zone. */
+function zonedParts(instant: string | number, zone: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(instant))
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)!.value
+  const rawHour = get('hour')
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    // Guard against legacy ICU engines that emit "24" at midnight despite hourCycle: 'h23'.
+    hour: rawHour === '24' ? '00' : rawHour,
+    minute: get('minute'),
+    second: get('second'),
+  }
+}
+
+/** Format an instant as a wall clock YYYY-MM-DDTHH:mm:ss, independent of the browser time zone. */
 export function zonedInput(instant: string | number, zone: string): string {
   if (!validTimeZone(zone)) throw new Error('Cảng chưa được cấu hình múi giờ hợp lệ.')
   const date = new Date(instant)
   if (!Number.isFinite(date.getTime())) throw new Error('Thời gian không hợp lệ.')
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date)
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)!.value
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}`
+  const p = zonedParts(date.getTime(), zone)
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`
 }
 
 /** Resolve IANA offsets on the actual date; reject DST gaps and folds instead of guessing. */
@@ -36,9 +59,89 @@ export function wallTimeToInstant(value: string, zone: string): string {
   return new Date(matches[0]).toISOString()
 }
 
+/** Format an instant as strict 24-hour HH:mm in the target IANA time zone (midnight = 00:00). */
+export function formatTime24(instant: string | number, zone = SHIP_TIME_ZONE): string {
+  if (!validTimeZone(zone) || !Number.isFinite(typeof instant === 'number' ? instant : Date.parse(instant))) {
+    return 'Chưa có giờ hợp lệ'
+  }
+  const p = zonedParts(instant, zone)
+  return `${p.hour}:${p.minute}`
+}
+
+/** Format an instant as YYYY-MM-DD business date in the target IANA time zone without browser-TZ rollover. */
+export function formatIsoDateInZone(instant: string | number, zone = SHIP_TIME_ZONE): string {
+  if (!validTimeZone(zone) || !Number.isFinite(typeof instant === 'number' ? instant : Date.parse(instant))) {
+    return ''
+  }
+  const p = zonedParts(instant, zone)
+  return `${p.year}-${p.month}-${p.day}`
+}
+
+/** Format an instant as strict 24-hour dd/MM/yyyy HH:mm in the target IANA time zone. */
+export function formatDateTime24(instant: string | number, zone = SHIP_TIME_ZONE): string {
+  if (!validTimeZone(zone) || !Number.isFinite(typeof instant === 'number' ? instant : Date.parse(instant))) {
+    return 'Chưa có giờ hợp lệ'
+  }
+  const p = zonedParts(instant, zone)
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`
+}
+
 export function journeyTime(instant: string, zone = SHIP_TIME_ZONE): string {
-  if (!validTimeZone(zone) || !Number.isFinite(Date.parse(instant))) return 'Chưa có giờ hợp lệ'
-  return new Intl.DateTimeFormat('vi-VN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(instant))
+  return formatDateTime24(instant, zone)
+}
+
+export function isValidTime24(value: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value.trim())
+}
+
+export function normalizeTime24Input(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (trimmed === '24:00' || trimmed === '24:00:00') return '00:00'
+  const shortMatch = /^(\d):([0-5]\d)$/.exec(trimmed)
+  if (shortMatch) return `0${shortMatch[1]}:${shortMatch[2]}`
+  if (/^([01]\d|2[0-3]):[0-5]\d:00$/.test(trimmed)) return trimmed.slice(0, 5)
+  return trimmed
+}
+
+/**
+ * Strict direct user input parser for Time24Field.
+ * Accepts "08:30", "8:30", "0830", "08:30:00" and normalizes to "HH:mm".
+ * Explicitly rejects "24:00", "12:60", invalid characters, and incomplete values.
+ */
+export function parseDirectTime24Input(raw: string): {
+  valid: boolean
+  normalized: string
+  empty: boolean
+} {
+  const trimmed = raw.trim()
+  if (!trimmed) return { valid: true, normalized: '', empty: true }
+
+  const hhmm = /^([01]\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(trimmed)
+  if (hhmm) return { valid: true, normalized: `${hhmm[1]}:${hhmm[2]}`, empty: false }
+
+  const hmm = /^(\d):([0-5]\d)$/.exec(trimmed)
+  if (hmm) return { valid: true, normalized: `0${hmm[1]}:${hmm[2]}`, empty: false }
+
+  const compact4 = /^([01]\d|2[0-3])([0-5]\d)$/.exec(trimmed)
+  if (compact4) return { valid: true, normalized: `${compact4[1]}:${compact4[2]}`, empty: false }
+
+  return { valid: false, normalized: trimmed, empty: false }
+}
+
+export function parseWallDateTime(value: string): { date: string; time: string } {
+  if (!value) return { date: '', time: '' }
+  const [date = '', rawTime = ''] = value.split('T')
+  return { date, time: normalizeTime24Input(rawTime) }
+}
+
+export function combineWallDateTime(date: string, time: string): string {
+  const cleanDate = date.trim()
+  const cleanTime = normalizeTime24Input(time)
+  if (!cleanDate && !cleanTime) return ''
+  if (!cleanDate) return ''
+  if (!cleanTime) return `${cleanDate}T`
+  return `${cleanDate}T${cleanTime}`
 }
 
 export function addCalendarDays(date: string, count: number): string {

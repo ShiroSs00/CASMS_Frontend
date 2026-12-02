@@ -6,6 +6,7 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, UnsavedForms, useFormChanges } from '@/shared/ui'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
+import { displayEmployeeIdentityWithSecondary, displayEmployeeName } from '../staffing/employee-identity'
 import { operationsStaffRole, operationsStaffStatus } from '../model/operations-workflow'
 import { DepartureCommand } from './DepartureCommand'
 import styles from './CruiseStaffAssignments.module.css'
@@ -151,11 +152,14 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false, refr
                 ? ['Nhân sự', 'Vai trò trên chuyến', 'Trạng thái', 'Phân công', 'Kết thúc', 'Thao tác']
                 : ['Nhân sự', 'Vai trò trên chuyến', 'Trạng thái', 'Phân công', 'Thao tác']}
             >
-              {list.data?.map(row => (
+              {list.data?.map(row => {
+                const identity = displayEmployeeIdentityWithSecondary(row)
+                return (
                 <tr key={row.cruiseStaffId}>
                   <td>
                     <div className={styles.staffIdentity}>
-                      <span className={styles.staffName}>{row.username}</span>
+                      <span className={styles.staffName}>{identity.primary}</span>
+                      {identity.secondary && <span className={styles.staffNote}>{identity.secondary}</span>}
                       {row.notes && <span className={styles.staffNote}>{row.notes}</span>}
                     </div>
                   </td>
@@ -197,12 +201,13 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false, refr
                         disabled={busy || list.loading || list.refreshing || Boolean(list.error)}
                         run={() => cruiseStaffApi.remove(cruiseId, row.cruiseStaffId, row.userId)}
                         onChanged={refresh}
-                        explanation={`Kết thúc phân công ${row.username} trên chuyến này. Lịch sử phân công được giữ nguyên; hồ sơ chuẩn bị được đánh giá lại.`}
+                        explanation={`Kết thúc phân công ${displayEmployeeName(row)} trên chuyến này. Lịch sử phân công được giữ nguyên; hồ sơ chuẩn bị được đánh giá lại.`}
                       />
                     )}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </DataTable>
           </div>
         )}

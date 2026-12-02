@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { journeyTime } from '@/shared/lib/journey-time'
 import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import {
@@ -10,11 +11,16 @@ import {
   type NeedInput, type ReviewDetails, type StaffingAction, type StaffingRequest,
 } from './staffing-api'
 import styles from './Staffing.module.css'
-import { placementGuidance, placementKey, requiresReviewReload, resetImpactCopy, servicePlacementChoices, shipReviewReady } from './ship-review'
+import {
+  buildShipReviewSummary, paginateSlice, placementGuidance, placementKey,
+  requiresReviewReload, resetImpactCopy, servicePlacementChoices,
+} from './ship-review'
+import { displayEmployeeIdentityWithSecondary, displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import { resolveStaffingNeedsView } from './staffing-filter'
+import { describeReturnImpact } from '../model/preparation-review-model'
 
 function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}: {
-  request:StaffingRequest;serviceId:string;external:{userId:string;username:string}[];used:Set<string>;disabled:boolean;onAssign:(id:string)=>void
+  request:StaffingRequest;serviceId:string;external:{userId:string;username:string;fullName?:string|null}[];used:Set<string>;disabled:boolean;onAssign:(id:string)=>void
 }) {
   const access=useSessionAccess()
   const crew=useReadQuery(`service-staff-choice:${access.userId}:${request.id}:${serviceId}:${request.revision}`,
@@ -24,21 +30,24 @@ function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}:
   const choices=[...(crew.data??[]).filter(user=>user.status==='AVAILABLE'),...external.filter(user=>!known.has(user.userId))]
     .filter(user=>!used.has(user.userId))
   return <Field htmlFor={`hire-svc-${serviceId}`} label="Phân công nhân viên"
-    hint={crew.loading?'Đang kiểm tra nhân viên trong chuyến…':crew.error?'Chưa xác minh được nhân viên phù hợp.':choices.length?`${choices.length} nhân viên khả dụng`:'Chưa có thêm nhân viên phù hợp'}>
+    hint={crew.loading?'Đang kiểm tra nhân viên trong chuyến…':crew.error?'Chưa xác minh được nhân viên phù hợp.':choices.length?`${choices.length} nhân viên khả dụng (hỗ trợ đa dịch vụ không trùng giờ)`:'Chưa có thêm nhân viên phù hợp'}>
     <select id={`hire-svc-${serviceId}`} value="" disabled={disabled||crew.loading||crew.refreshing||Boolean(crew.error)}
       onChange={event=>{if(event.target.value)onAssign(event.target.value)}}>
       <option value="" disabled>{choices.length?'Chọn nhân viên đủ điều kiện':'Chưa có người phù hợp'}</option>
-      {choices.map(user=><option key={user.userId} value={user.userId}>{user.username}</option>)}
+      {choices.map(user=>{
+        const idInfo = displayEmployeeIdentityWithSecondary(user)
+        return <option key={user.userId} value={user.userId}>{idInfo.primary}{idInfo.secondary ? ` (${idInfo.secondary})` : ''}</option>
+      })}
     </select>
     {crew.error&&<Button tone="text" size="compact" onClick={crew.retry}>Thử lại danh sách nhân viên</Button>}
   </Field>
 }
 
 const actions = {
-  PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ bổ sung chương trình' },
+  PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ và hoạt động bổ sung chương trình' },
   SHIP_REVIEWED: { approve: 'SEND_TO_HR', label: 'Gửi Quản lý nhân sự phân công', back: 'CRM_RETURN_SHIP', backLabel: 'Trả Quản lý tàu' },
-  SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý tàu xác nhận', back: 'HR_RETURN_SHIP', backLabel: 'Báo thiếu hoặc yêu cầu kiểm tra lại tàu' },
-  HR_SUBMITTED: { approve: 'SHIP_CONFIRMED', label: 'Xác nhận phương án sau phân công', back: 'RETURNED', backLabel: 'Trả Quản lý nhân sự bổ sung' },
+  SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý lịch trình rà soát', back: 'HR_RETURN_SHIP', backLabel: 'Báo thiếu hoặc yêu cầu kiểm tra lại tàu' },
+  HR_SUBMITTED: { approve: 'PLANNER_CONFIRMED', label: 'Xác nhận & gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   SHIP_CONFIRMED: { approve: 'PLANNER_CONFIRMED', label: 'Gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   PLANNER_CONFIRMED: { approve: 'OPS_APPROVED', label: 'Duyệt phương án nhân sự', back: 'OPS_RETURN_CRM', backLabel: 'Trả Quản lý lịch trình' },
 } satisfies Record<string, { approve: StaffingAction; label: string; back: StaffingAction; backLabel: string }>
@@ -158,11 +167,22 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const lock = useRef(false)
   const [error, setError] = useState('')
   const [recoveryNotice, setRecoveryNotice] = useState<{ tone: 'success' | 'info' | 'warning'; title: string; detail: string }>()
+  const [posAreaPage, setPosAreaPage] = useState(1)
+  const [servicePage, setServicePage] = useState(1)
+  const [serviceQuery, setServiceQuery] = useState('')
+  const [onlyUnplacedServices, setOnlyUnplacedServices] = useState(false)
   const [stale, setStale] = useState(false)
   const [reason, setReason] = useState('')
   const [returning, setReturning] = useState(false)
   const [onlyShortfall, setOnlyShortfall] = useState(false)
-  const [confirmation, setConfirmation] = useState<{ message: string; revision: number; run: () => void }>()
+  const [confirmation, setConfirmation] = useState<{
+    title?: string
+    receivingRole?: string
+    reasonPreview?: string
+    message: string
+    revision: number
+    run: () => void
+  }>()
   const [draft, setDraft] = useState<{ areas: string[]; needs: (Omit<NeedInput, 'requiredCount'> & { count: string })[] }>()
   const state = latest && latest.key === refreshKey && latest.data.request.revision > (details.data?.request.revision ?? 0)
     ? latest.data
@@ -179,6 +199,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
   const options = useReadQuery(`staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]))
+  const workPlanQuery = useReadQuery(`staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
+    useCallback(signal => staffingApi.workPlan(request.cruiseId, signal), [request.cruiseId]))
+  const serviceWindows = (workPlanQuery.data?.windows ?? []).filter(w => w.kind === 'SERVICE')
 
   async function mutate(
     change: () => Promise<ReviewDetails | StaffingRequest>,
@@ -195,8 +218,24 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     setRecoveryNotice(undefined)
     try {
       const result = await change()
-      if ('request' in result) setLatest({ key: refreshKey, data: result })
-      else if (!finish && state) {
+      const isReturn = Boolean(intent?.action && (intent.action.includes('_RETURN_') || intent.action === 'RETURNED'))
+      if ('request' in result) {
+        setLatest({ key: refreshKey, data: result })
+      } else if (isReturn) {
+        // OQ-12 Option B: Never optimistically retain old assignments after return;
+        // reload authoritative canonical state from BE (preserving clearSyncedAssignmentsOnReturn).
+        setReturning(false)
+        setReason('')
+        setDraft(undefined)
+        try {
+          const canonical = await staffingApi.reviewDetails(targetRequestId, new AbortController().signal)
+          setLatest({ key: refreshKey, data: canonical })
+        } catch {
+          setLatest(undefined)
+        }
+        details.retry()
+        options.retry()
+      } else if (!finish && state) {
         setLatest({ key: refreshKey, data: { ...state, request: result } })
         details.retry()
         options.retry()
@@ -302,14 +341,15 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
       ? { approve: 'SHIP_CHECKED' as const, label: 'Xác nhận phương án tàu', back: undefined, backLabel: '' }
       : crm && (current.shipPlanStale || current.status === 'OPS_APPROVED')
         ? { approve: undefined, label: '', back: 'CRM_RETURN_SHIP' as const, backLabel: 'Trả Quản lý tàu kiểm tra lại' }
-        : ship || shipConfirmation || hr || ops || crm && (stage === 'SHIP_REVIEWED' || stage === 'SHIP_CONFIRMED')
+        : ship || (shipConfirmation && current.workflowVersion !== 'V2') || hr || ops || crm && (stage === 'SHIP_REVIEWED' || stage === 'HR_SUBMITTED' || stage === 'SHIP_CONFIRMED')
           ? actions[current.status as keyof typeof actions]
           : undefined
   const selected = current.activeAreaIds ?? []
   const needs = current.needs ?? []
   const serviceNeeds = current.serviceNeeds ?? []
   const activeAreas = state.areas.filter(area => legacyShip || selected.includes(area.areaId))
-  const ready = shipReviewReady(state)
+  const shipSummary = buildShipReviewSummary(state)
+  const ready = shipSummary.ready
   const canAssignNeeds = hr && !current.shipPlanStale
   const placementNotApplicable = current.workflowVersion === 'V2' && ready
     && activeAreas.length === 0 && state.plannedServices.length === 0
@@ -326,19 +366,41 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     if (message) setConfirmation({ message, revision: current.revision, run })
     else run()
   }
-  const name = (id: string) =>
-    state.staff.find(staff => staff.userId === id)?.username
-    ?? options.data?.users.find(user => user.userId === id)?.username
-    ?? id
+  function confirmReturnAction(returnAction: StaffingAction, reasonText: string, run: () => void) {
+    const impact = describeReturnImpact(current, returnAction)
+    setConfirmation({
+      title: 'Xác nhận trả phương án nhân sự',
+      receivingRole: impact.receivingRole,
+      reasonPreview: reasonText,
+      message: impact.impactSummary,
+      revision: current.revision,
+      run,
+    })
+  }
+  const name = (id: string) => {
+    const member = state.staff.find(staff => staff.userId === id)
+      ?? options.data?.users.find(user => user.userId === id)
+    return member ? displayEmployeeName(member) : id
+  }
+  const leadership = summarizeOperationalLeadership(state.staff)
 
   const totalCabins = state.ship?.cabins.length ?? 0
   const availableCabins = state.ship?.cabins.filter(cabin => cabin.status === 'AVAILABLE').length ?? 0
-  const posCoveredCount = activeAreas.filter(area => area.terminals.length > 0).length
-  const servicesCoveredCount = state.plannedServices.filter(service => {
-    return service.placements.some(placement => current.workflowVersion === 'V2'
-      ? servicePlacementChoices(state, service).some(choice => placementKey(choice) === placementKey(placement))
-      : activeAreas.some(area => area.areaId === placement.areaId))
-  }).length
+  const posCoveredCount = shipSummary.posCoveredAreas
+  const servicesCoveredCount = shipSummary.placedServices
+  const pagedActiveAreas = paginateSlice(activeAreas, posAreaPage, 10)
+  const normalizedServiceQuery = serviceQuery.trim().toLowerCase()
+  const filteredPlannedServices = state.plannedServices.filter(service => {
+    const candidates = servicePlacementChoices(state, service)
+    const isPlaced = service.placements.some(item => current.workflowVersion === 'V2'
+      ? candidates.some(candidate => placementKey(candidate) === placementKey(item))
+      : activeAreas.some(area => area.areaId === item.areaId))
+    if (onlyUnplacedServices && isPlaced) return false
+    if (!normalizedServiceQuery) return true
+    const haystack = `${service.name} ${service.proposal?.deckName ?? ''} ${service.proposal?.note ?? ''}`.toLowerCase()
+    return haystack.includes(normalizedServiceQuery)
+  })
+  const pagedPlannedServices = paginateSlice(filteredPlannedServices, servicePage, 10)
   const unknownServiceDemand = serviceNeeds.length === 0
     && state.plannedServices.some(item => !knownDemand(item.requiredStaffCount))
   const unknownActivityDemand = state.activities.some(item => !knownDemand(item.requiredStaffCount))
@@ -505,15 +567,18 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         <div className={styles.subSection}>
           <div className={styles.stepSectionHead}>
             <div className={styles.stepSectionTitleGroup}>
-              <h3>{editingPlacement ? 'Gán máy POS offline cho từng khu vực mở' : 'Khu vực mở và máy POS phục vụ'}</h3>
+              <h3>{editingPlacement ? 'Gán máy POS cố định cho từng khu vực mở' : 'Khu vực mở và máy POS phục vụ'}</h3>
             </div>
             <Badge
               label={`${posCoveredCount}/${activeAreas.length} khu vực đã gắn POS`}
               tone={posCoveredCount === activeAreas.length ? 'success' : 'warning'}
             />
           </div>
+          <p className={styles.statusNote}>
+            Máy POS được lắp đặt cố định theo tàu và tái sử dụng cho nhiều chuyến ({shipSummary.reusablePosAreas}/{activeAreas.length} khu vực mở đã có POS cố định đủ điều kiện). Chọn POS tại đây chỉ xác nhận phạm vi sử dụng cho chuyến hiện tại, không di dời thiết bị vật lý.
+          </p>
           <ul className={styles.rows}>
-            {activeAreas.map(area => {
+            {pagedActiveAreas.items.map(area => {
               const hasPos = area.terminals.length > 0
               const posChoices = legacyShip ? state.terminalOptions : area.eligibleTerminals
               const areaNeedsSummary = needs
@@ -528,8 +593,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   </div>
                   <div className={styles.rowMeta}>
                     <Badge
-                      label={hasPos ? `POS: ${area.terminals.map(t => t.name).join(', ')}` : 'Chưa gắn máy POS'}
-                      tone={hasPos ? 'success' : 'warning'}
+                      label={
+                        hasPos
+                          ? `Tái sử dụng POS: ${area.terminals.map(t => t.name).join(', ')}`
+                          : posChoices.length > 0
+                            ? `Có ${posChoices.length} POS cố định sẵn sàng`
+                            : 'Thiếu POS cấu hình trên tàu'
+                      }
+                      tone={hasPos ? 'success' : posChoices.length > 0 ? 'info' : 'warning'}
                     />
                     {editingPlacement && (
                       <div className={styles.rowControl}>
@@ -546,7 +617,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                             }}
                           >
                             <option value="" disabled>
-                              {legacyShip || area.eligibleTerminals.length ? 'Chọn máy POS' : 'Chưa có máy POS hợp lệ'}
+                              {legacyShip || area.eligibleTerminals.length ? 'Chọn máy POS cố định' : 'Chưa có máy POS hợp lệ'}
                             </option>
                             {posChoices.map(terminal => (
                               <option key={terminal.terminalId} value={terminal.terminalId}>{terminal.name}</option>
@@ -560,6 +631,22 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               )
             })}
           </ul>
+          {pagedActiveAreas.totalPages > 1 && (
+            <div className={styles.inboxToolbar} role="navigation" aria-label="Phân trang khu vực mở và POS">
+              <span className={styles.subtle}>
+                Hiển thị {pagedActiveAreas.startIndex}–{pagedActiveAreas.endIndex} / {pagedActiveAreas.totalItems} khu vực
+              </span>
+              <div className={styles.inboxTabs}>
+                <Button size="compact" autoWidth tone="secondary" disabled={pagedActiveAreas.page <= 1} onClick={() => setPosAreaPage(pagedActiveAreas.page - 1)}>
+                  Trước
+                </Button>
+                <span className={styles.subtle}>Trang {pagedActiveAreas.page}/{pagedActiveAreas.totalPages}</span>
+                <Button size="compact" autoWidth tone="secondary" disabled={pagedActiveAreas.page >= pagedActiveAreas.totalPages} onClick={() => setPosAreaPage(pagedActiveAreas.page + 1)}>
+                  Sau
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -574,22 +661,63 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               tone={servicesCoveredCount === state.plannedServices.length ? 'success' : 'warning'}
             />
           </div>
+          {editingPlacement && shipSummary.pendingProposals > 0 && (
+            <p className={styles.statusNote}>
+              Có {shipSummary.pendingProposals} đề nghị boong từ ASM đang chờ xác nhận. Chọn khu vực vật lý và máy POS hợp lệ ngay bên dưới sẽ tự động xác nhận đề nghị boong tương ứng (không cần thao tác xác nhận trùng ở màn hình riêng).
+            </p>
+          )}
+          {state.plannedServices.length > 5 && (
+            <div className={styles.inboxToolbar}>
+              <Field htmlFor="ship-service-search" label="Tìm dịch vụ / boong đề xuất">
+                <input
+                  id="ship-service-search"
+                  type="search"
+                  placeholder="Nhập tên dịch vụ hoặc boong…"
+                  value={serviceQuery}
+                  onChange={event => {
+                    setServiceQuery(event.target.value)
+                    setServicePage(1)
+                  }}
+                />
+              </Field>
+              <div className={styles.inboxTabs} role="group" aria-label="Lọc dịch vụ theo tình trạng bố trí">
+                <Button
+                  size="compact"
+                  autoWidth
+                  tone={!onlyUnplacedServices ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    setOnlyUnplacedServices(false)
+                    setServicePage(1)
+                  }}
+                >
+                  Tất cả ({state.plannedServices.length})
+                </Button>
+                <Button
+                  size="compact"
+                  autoWidth
+                  tone={onlyUnplacedServices ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    setOnlyUnplacedServices(true)
+                    setServicePage(1)
+                  }}
+                >
+                  Chưa bố trí ({shipSummary.missingServices})
+                </Button>
+              </div>
+            </div>
+          )}
           <ul className={styles.rows}>
-            {state.plannedServices.map(service => {
+            {pagedPlannedServices.items.map(service => {
               const proposalStatus = service.proposal ? {
-                PENDING: 'chờ xác nhận',
+                PENDING: editingPlacement ? 'chờ xác nhận khi bố trí' : 'chờ xác nhận',
                 CONFIRMED: 'đã xác nhận',
                 RETURNED: 'đã trả bổ sung',
               }[service.proposal.status] : ''
               const proposal = service.proposal && (
                 <div className={styles.rowMeta}>
                   <small className={styles.subtle}>
-                    Đề xuất: {service.proposal.deckName} ({proposalStatus}){service.proposal.note ? ` · ${service.proposal.note}` : ''}
+                    Boong đề xuất từ Quản lý dịch vụ và hoạt động: <strong>{service.proposal.deckName}</strong> ({proposalStatus}){service.proposal.note ? ` · ${service.proposal.note}` : ''}
                   </small>
-                  {ship && service.proposal.status === 'PENDING' && (
-                    <ButtonLink to={`/admin/service-locations?cruiseId=${encodeURIComponent(current.cruiseId)}`}
-                      tone="secondary" size="compact" autoWidth>Xử lý đề nghị</ButtonLink>
-                  )}
                 </div>
               )
               const candidates = servicePlacementChoices(state, service)
@@ -663,11 +791,31 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               )
             })}
           </ul>
+          {pagedPlannedServices.totalItems === 0 && (
+            <p className={styles.statusNote}>Không có dịch vụ phù hợp với bộ lọc hiện tại.</p>
+          )}
+          {pagedPlannedServices.totalPages > 1 && (
+            <div className={styles.inboxToolbar} role="navigation" aria-label="Phân trang dịch vụ trên tàu">
+              <span className={styles.subtle}>
+                Hiển thị {pagedPlannedServices.startIndex}–{pagedPlannedServices.endIndex} / {pagedPlannedServices.totalItems} dịch vụ
+              </span>
+              <div className={styles.inboxTabs}>
+                <Button size="compact" autoWidth tone="secondary" disabled={pagedPlannedServices.page <= 1} onClick={() => setServicePage(pagedPlannedServices.page - 1)}>
+                  Trước
+                </Button>
+                <span className={styles.subtle}>Trang {pagedPlannedServices.page}/{pagedPlannedServices.totalPages}</span>
+                <Button size="compact" autoWidth tone="secondary" disabled={pagedPlannedServices.page >= pagedPlannedServices.totalPages} onClick={() => setServicePage(pagedPlannedServices.page + 1)}>
+                  Sau
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
   )
 
+  const areaNeedStaffIds = new Set(needs.flatMap(item => item.assignedUserIds))
   const usedStaffAcrossPlan = new Set([
     ...serviceNeeds.flatMap(item => item.assignedUserIds),
     ...needs.flatMap(item => item.assignedUserIds),
@@ -716,10 +864,17 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           <ul className={styles.rows}>
             {visibleServiceNeeds.map(item => {
               const assigned = item.assignedUserIds
+              const assignedSet = new Set(assigned)
               const gap = Math.max(0, item.requiredCount - assigned.length)
+              const totalWindows = item.operationalWindowCount ?? 0
+              const uncoveredWindows = item.uncoveredWindowCount ?? 0
+              const fullyCovered = gap === 0 && uncoveredWindows === 0
+              // Flexible staffing: allow an employee assigned to another non-overlapping service
+              // to remain selectable; exclude only staff already assigned to this service or an area need.
               const candidates = (options.data?.users ?? []).filter(user =>
                 user.allowedRoles.includes('ONBOARD_STAFF')
-                && !usedStaffAcrossPlan.has(user.userId)
+                && !assignedSet.has(user.userId)
+                && !areaNeedStaffIds.has(user.userId)
                 && (state.staff.find(staff => staff.userId === user.userId)?.role ?? 'ONBOARD_STAFF') === 'ONBOARD_STAFF',
               )
               return (
@@ -732,16 +887,25 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                       </span>
                     </div>
                     <div className={styles.rowMeta}>
-                      <span className={styles.subtle}>{assigned.length}/{item.requiredCount} nhân sự</span>
+                      <span className={styles.subtle}>
+                        {assigned.length}/{item.requiredCount} nhân sự
+                        {totalWindows > 0 ? ` · ${totalWindows - uncoveredWindows}/${totalWindows} khung giờ đạt` : ''}
+                      </span>
                       <Badge
-                        label={gap === 0 ? 'Đủ người' : `Thiếu ${gap}`}
-                        tone={gap === 0 ? 'success' : 'warning'}
+                        label={
+                          fullyCovered
+                            ? 'Đủ người'
+                            : gap > 0
+                              ? `Thiếu ${gap}`
+                              : `Thiếu ${uncoveredWindows} khung giờ`
+                        }
+                        tone={fullyCovered ? 'success' : 'warning'}
                       />
                     </div>
                     <div className={styles.needProgressWrap} aria-hidden="true">
                       <div className={styles.progressTrack}>
                         <div
-                          className={`${styles.progressFill} ${gap === 0 ? styles.progressFillSuccess : styles.progressFillWarn}`}
+                          className={`${styles.progressFill} ${fullyCovered ? styles.progressFillSuccess : styles.progressFillWarn}`}
                           style={{ width: `${progressPercent(assigned.length, item.requiredCount)}%` }}
                         />
                       </div>
@@ -775,7 +939,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   {canAssignNeeds && assigned.length < item.requiredCount && (
                     <div className={styles.rowControl}>
                       <ServiceStaffChoice request={current} serviceId={item.serviceId} external={candidates}
-                        used={usedStaffAcrossPlan} disabled={disabled||options.loading}
+                        used={new Set(item.assignedUserIds)} disabled={disabled||options.loading}
                         onAssign={userId=>void mutate(()=>staffingApi.assignServiceNeed(current,item.serviceId,userId,true))}/>
                       {candidates.length === 0 && access.canDo('USER_CREATE') && (
                         <ButtonLink to="/admin/system" tone="secondary" size="compact" autoWidth>
@@ -1014,7 +1178,10 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           <span className={styles.summaryLabel}>Định biên & phân công nhân sự</span>
           <div className={styles.summaryValueRow}>
             {!noStaffingDemand && !unknownServiceDemand && <strong className={styles.summaryValue}>
-              {[...serviceNeeds,...needs].filter(need => need.assignedUserIds.length >= need.requiredCount).length}/{serviceNeeds.length+needs.length} nhóm nhu cầu đủ phân công
+              {[
+                ...serviceNeeds.filter(need => need.assignedUserIds.length >= need.requiredCount && (need.uncoveredWindowCount ?? 0) === 0),
+                ...needs.filter(need => need.assignedUserIds.length >= need.requiredCount),
+              ].length}/{serviceNeeds.length+needs.length} nhóm nhu cầu đủ phân công
             </strong>}
             <Badge
               label={
@@ -1065,6 +1232,63 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
 
       {hr ? (
         <>
+          <Panel title="Lãnh đạo vận hành chuyến">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+              <section aria-label="Quản lý vận hành chuyến" style={{ border: '1px solid var(--border-subtle, #D5E0E4)', borderRadius: '8px', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <strong>Quản lý vận hành</strong>
+                  <Badge
+                    tone={leadership.hasOperationsManager ? 'success' : 'warning'}
+                    label={leadership.hasOperationsManager ? 'Đã phân công' : 'Bắt buộc trước khi gửi'}
+                  />
+                </div>
+                {leadership.hasOperationsManager ? (
+                  <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                    {leadership.operationsManagers.map(member => {
+                      const info = displayEmployeeIdentityWithSecondary(member)
+                      return (
+                        <li key={member.userId}>
+                          <strong>{info.primary}</strong>
+                          {info.secondary ? ` (${info.secondary})` : ''}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <p className={styles.subtle} style={{ margin: 0 }}>
+                    Chưa phân công Quản lý vận hành cho chuyến này. Cần phân công trước khi chuyển bước (không khóa việc soạn phân công nhân sự bên dưới).
+                  </p>
+                )}
+              </section>
+
+              <section aria-label="Thuyền trưởng (tách biệt với Quản lý vận hành)" style={{ border: '1px solid var(--border-subtle, #D5E0E4)', borderRadius: '8px', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <strong>Thuyền trưởng</strong>
+                  <Badge
+                    tone={leadership.hasCaptain ? 'info' : 'neutral'}
+                    label={leadership.hasCaptain ? 'Đã phân công riêng' : 'Vai trò tách biệt'}
+                  />
+                </div>
+                {leadership.hasCaptain ? (
+                  <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                    {leadership.captains.map(member => {
+                      const info = displayEmployeeIdentityWithSecondary(member)
+                      return (
+                        <li key={member.userId}>
+                          <strong>{info.primary}</strong>
+                          {info.secondary ? ` (${info.secondary})` : ''}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <p className={styles.subtle} style={{ margin: 0 }}>
+                    Thuyền trưởng tách biệt hoàn toàn với Quản lý vận hành; gán Thuyền trưởng không thay thế yêu cầu bắt buộc về Quản lý vận hành.
+                  </p>
+                )}
+              </section>
+            </div>
+          </Panel>
           <div className={styles.hrPlanning}>
           {(() => {
             const areaMap = new Map<string, { id: string; name: string; required: number; assigned: number }>()
@@ -1110,6 +1334,95 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           })()}
           <div className={styles.hrAssignments}>{staffingAssignmentPanel}</div>
           </div>
+          {serviceWindows.length > 0 && (
+            <Panel title="Phân công theo từng khung giờ vận hành dịch vụ">
+              <p className={styles.subtle} style={{ marginTop: 0 }}>
+                Phân công trực tiếp nhân viên cho từng khung giờ vận hành riêng biệt (không ghi đè ca không chồng lấn; khoảng giờ nửa mở [bắt đầu, kết thúc)).
+              </p>
+              <DataTable
+                label="Danh sách khung giờ vận hành dịch vụ cần phân công"
+                headers={['Dịch vụ', 'Khung giờ (24h)', 'Định biên', 'Nhân viên đã phân công', 'Thao tác']}
+              >
+                {serviceWindows.map(win => {
+                  const reqCount = win.requiredStaffCount ?? 1
+                  const assignedIds = win.userIds ?? []
+                  const covered = assignedIds.length >= reqCount
+                  const externalStaff = (options.data?.users ?? []).filter(u => !assignedIds.includes(u.userId))
+                  return (
+                    <tr key={win.windowId}>
+                      <th scope="row">{win.name}</th>
+                      <td>{journeyTime(win.startsAt)} – {journeyTime(win.endsAt)}</td>
+                      <td>
+                        <Badge
+                          tone={covered ? 'success' : 'warning'}
+                          label={`${assignedIds.length}/${reqCount} người`}
+                        />
+                      </td>
+                      <td>
+                        {assignedIds.length === 0 ? (
+                          <span className={styles.subtle}>Chưa phân công</span>
+                        ) : (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {assignedIds.map(uid => {
+                              const label = win.staff?.find(s => s.userId === uid)?.fullName || name(uid)
+                              return (
+                                <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                  <span>{label}</span>
+                                  {canAssignNeeds && (
+                                    <Button
+                                      tone="text"
+                                      size="compact"
+                                      autoWidth
+                                      disabled={disabled}
+                                      onClick={() => void mutate(async () => {
+                                        const updated = await staffingApi.assignOperationalWindow(current, win.windowId, uid, false)
+                                        workPlanQuery.retry()
+                                        return updated
+                                      })}
+                                    >
+                                      Gỡ
+                                    </Button>
+                                  )}
+                                </span>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {canAssignNeeds && (
+                          <select
+                            aria-label={`Phân công nhân viên cho ${win.name}`}
+                            value=""
+                            disabled={disabled}
+                            onChange={event => {
+                              const picked = event.target.value
+                              if (!picked) return
+                              void mutate(async () => {
+                                const updated = await staffingApi.assignOperationalWindow(current, win.windowId, picked, true)
+                                workPlanQuery.retry()
+                                return updated
+                              })
+                            }}
+                          >
+                            <option value="" disabled>Chọn nhân viên…</option>
+                            {externalStaff.map(user => {
+                              const info = displayEmployeeIdentityWithSecondary(user)
+                              return (
+                                <option key={user.userId} value={user.userId}>
+                                  {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </DataTable>
+            </Panel>
+          )}
           {!stale && !current.shipPlanStale && activitySection}
           <details className={styles.details}>
             <summary>Xem cấu hình tàu, khu vực mở và dịch vụ</summary>
@@ -1118,6 +1431,58 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         </>
       ) : (
         <>
+          <Panel title="Lãnh đạo vận hành chuyến">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+              <section aria-label="Quản lý vận hành chuyến" style={{ border: '1px solid var(--border-soft, #D5E0E4)', borderRadius: '8px', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <strong>Quản lý vận hành</strong>
+                  <Badge
+                    tone={leadership.hasOperationsManager ? 'success' : 'warning'}
+                    label={leadership.hasOperationsManager ? 'Đã phân công' : 'Chưa có (bắt buộc)'}
+                  />
+                </div>
+                {leadership.hasOperationsManager ? (
+                  <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                    {leadership.operationsManagers.map(member => {
+                      const info = displayEmployeeIdentityWithSecondary(member)
+                      return (
+                        <li key={member.userId}>
+                          <strong>{info.primary}</strong>
+                          {info.secondary ? ` (${info.secondary})` : ''}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <p className={styles.subtle} style={{ margin: 0 }}>Chưa phân công Quản lý vận hành cho chuyến này.</p>
+                )}
+              </section>
+              <section aria-label="Thuyền trưởng (tách biệt với Quản lý vận hành)" style={{ border: '1px solid var(--border-soft, #D5E0E4)', borderRadius: '8px', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <strong>Thuyền trưởng</strong>
+                  <Badge
+                    tone={leadership.hasCaptain ? 'info' : 'neutral'}
+                    label={leadership.hasCaptain ? 'Đã phân công riêng' : 'Vai trò tách biệt'}
+                  />
+                </div>
+                {leadership.hasCaptain ? (
+                  <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                    {leadership.captains.map(member => {
+                      const info = displayEmployeeIdentityWithSecondary(member)
+                      return (
+                        <li key={member.userId}>
+                          <strong>{info.primary}</strong>
+                          {info.secondary ? ` (${info.secondary})` : ''}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <p className={styles.subtle} style={{ margin: 0 }}>Vai trò tách biệt, không thay thế yêu cầu bắt buộc về Quản lý vận hành.</p>
+                )}
+              </section>
+            </div>
+          </Panel>
           <Panel title="Tàu và chương trình phục vụ">{shipProgramContent}</Panel>
           {staffingAssignmentPanel}
           {!stale && !current.shipPlanStale && activitySection}
@@ -1197,6 +1562,16 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               {hr && (
                 <>
                   <li className={styles.readinessItem}>
+                    <span className={leadership.hasOperationsManager ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
+                      <Icon name={leadership.hasOperationsManager ? 'check' : 'clock'} size={14}/>
+                    </span>
+                    <span>
+                      {leadership.hasOperationsManager
+                        ? 'Đã phân công Quản lý vận hành cho chuyến'
+                        : 'Thiếu Quản lý vận hành cho chuyến (bắt buộc và tách biệt với Thuyền trưởng)'}
+                    </span>
+                  </li>
+                  <li className={styles.readinessItem}>
                     <span className={missingStaffCount === 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
                       <Icon name={missingStaffCount === 0 ? 'check' : 'clock'} size={14}/>
                     </span>
@@ -1227,21 +1602,13 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               Lưu hoặc hủy thay đổi ở mục &ldquo;Bước 1: Mở khu vực phục vụ&rdquo; trước khi xác nhận phương án tàu.
             </p>
           )}
-          {!draft && ship && !legacyShip && !ready && (() => {
-            const shipBlockers = [
-              !state.ship ? 'nhờ Quản lý lịch trình gán tàu cho chuyến' : null,
-              state.ship && !state.ship.modelId ? 'hoàn tất mô hình tàu sẵn sàng' : null,
-              posCoveredCount < activeAreas.length ? `gắn máy POS cho ${activeAreas.length - posCoveredCount} khu vực mở còn thiếu` : null,
-              servicesCoveredCount < state.plannedServices.length ? `bố trí khu vực/POS cho ${state.plannedServices.length - servicesCoveredCount} dịch vụ trên tàu` : null,
-            ].filter(Boolean)
-            return (
-              <p className={styles.blockerHint}>
-                {shipBlockers.length
-                  ? `Trước khi xác nhận phương án tàu, cần ${shipBlockers.join(', ')}.`
-                  : 'Máy chủ chưa xác nhận phương án sẵn sàng. Kiểm tra cấu hình tàu và khu vực của các hoạt động trong chương trình.'}
-              </p>
-            )
-          })()}
+          {!draft && ship && !legacyShip && !ready && (
+            <p className={styles.blockerHint}>
+              {shipSummary.blockers.length
+                ? `Trước khi xác nhận phương án tàu, cần ${shipSummary.blockers.join(', ')}.`
+                : 'Máy chủ chưa xác nhận phương án sẵn sàng. Kiểm tra cấu hình tàu và khu vực của các hoạt động trong chương trình.'}
+            </p>
+          )}
           {hr && missingStaffCount > 0 && (
             <p className={styles.blockerHint}>
               Còn {missingStaffCount} lượt phân công theo định biên dịch vụ/khu vực. Hãy phân công đủ người trước khi gửi, hoặc bấm &ldquo;{action.backLabel}&rdquo; để báo thiếu / trả lại kiểm tra.
@@ -1318,7 +1685,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   const previous = action.back
                   if (returning && previous) {
                     const trimmed = reason.trim()
-                    confirmImpact(previous, () => void mutate(
+                    confirmReturnAction(previous, trimmed, () => void mutate(
                       () => staffingApi.transition(current, previous, trimmed),
                       true,
                       {
@@ -1350,14 +1717,26 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         </div>
       )}
       {confirmation && (
-        <Modal title="Xác nhận thay đổi phương án nhân sự" onClose={() => setConfirmation(undefined)} footer={<>
-          <Button tone="secondary" onClick={() => setConfirmation(undefined)}>Quay lại</Button>
-          <Button disabled={disabled || confirmation.revision !== current.revision} onClick={() => {
-            setConfirmation(undefined)
-            confirmation.run()
-          }}>Tiếp tục</Button>
-        </>}>
+        <Modal
+          busy={busy}
+          title={confirmation.title ?? 'Xác nhận thay đổi phương án nhân sự'}
+          onClose={() => { if (!busy) setConfirmation(undefined) }}
+          footer={<>
+            <Button tone="secondary" disabled={busy} onClick={() => setConfirmation(undefined)}>Quay lại</Button>
+            <Button busy={busy} disabled={disabled || busy || confirmation.revision !== current.revision} onClick={() => {
+              setConfirmation(undefined)
+              confirmation.run()
+            }}>Tiếp tục</Button>
+          </>}
+        >
+          {confirmation.receivingRole && (
+            <p><strong>Bộ phận tiếp nhận:</strong> {confirmation.receivingRole}</p>
+          )}
           <p>{confirmation.message}</p>
+          {confirmation.reasonPreview && (
+            <p><strong>Lý do trả yêu cầu:</strong> {confirmation.reasonPreview}</p>
+          )}
+          <p className={styles.subtle}>Phiên bản đối chiếu: Bản #{confirmation.revision}</p>
         </Modal>
       )}
     </div>

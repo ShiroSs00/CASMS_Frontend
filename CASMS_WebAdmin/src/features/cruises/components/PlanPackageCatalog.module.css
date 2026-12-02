@@ -1,0 +1,505 @@
+/* OceVie Product-Centered FarePackage Catalog Styles */
+
+.catalogIntro {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3, 12px);
+  padding-bottom: var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.catalogIntroCopy {
+  display: grid;
+  gap: var(--space-1, 4px);
+  max-width: 72ch;
+  min-width: 0;
+}
+
+.catalogIntroCopy p {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  line-height: var(--leading-body, 1.5);
+  color: var(--muted, #506777);
+}
+
+.toolbar {
+  display: grid;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px);
+  background: var(--bg, #f8f6ec);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+}
+
+.toolbarRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3, 12px);
+  align-items: end;
+}
+
+@media (max-width: 640px) {
+  .toolbarRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.scopeBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px) var(--space-3, 12px);
+}
+
+.scopePills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+}
+
+.resultMeta {
+  font-size: var(--text-sm, 13px);
+  color: var(--muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.hiddenSelectionBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  font-size: var(--text-sm, 13px);
+}
+
+.selectionChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: 2px 10px;
+  border-radius: var(--radius-pill, 9999px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--bg, #f8f6ec);
+  color: var(--fg, #0b2a4a);
+}
+
+/* Responsive 2-column Product Catalog Grid */
+.catalogGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4, 16px);
+  align-items: stretch;
+}
+
+@media (max-width: 900px) {
+  .catalogGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.productCard {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px) var(--space-5, 20px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  transition: border-color var(--motion-fast, 150ms) var(--ease-standard, ease),
+    box-shadow var(--motion-fast, 150ms) var(--ease-standard, ease);
+  min-width: 0;
+}
+
+.productCard:hover {
+  border-color: var(--border, #718391);
+  box-shadow: var(--elev-raised, 0 2px 8px rgba(6, 26, 43, 0.08));
+}
+
+.productCardSelected {
+  border-color: var(--fg-2, #0e6b7a);
+  box-shadow: 0 0 0 1px var(--fg-2, #0e6b7a), var(--elev-raised, 0 2px 8px rgba(6, 26, 43, 0.08));
+  background: linear-gradient(180deg, #f5fafb 0%, var(--surface, #ffffff) 48%);
+}
+
+.productCardBlocked {
+  background: #fbfbfa;
+}
+
+.cardBody {
+  display: grid;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+
+.cardTopMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.cabinPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--surface-warm, #f3ebdd);
+  color: var(--fg, #0b2a4a);
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.identityBlock {
+  display: grid;
+  gap: var(--space-1, 4px);
+  min-width: 0;
+}
+
+.packageTitle {
+  margin: 0;
+  font-family: var(--font-display, "Sora", "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-lg, 16px);
+  font-weight: 600;
+  line-height: var(--leading-tight, 1.25);
+  color: var(--fg, #0b2a4a);
+  overflow-wrap: anywhere;
+}
+
+.packageDescription {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  line-height: var(--leading-body, 1.5);
+  color: var(--muted, #506777);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Commercial Value Band */
+.commercialBand {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2, 8px) var(--space-3, 12px);
+  padding: var(--space-3, 12px);
+  background: var(--bg, #f8f6ec);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.priceDisplay {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.priceAmount {
+  font-family: var(--font-display, "Sora", "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-xl, 18px);
+  font-weight: 700;
+  color: var(--fg, #0b2a4a);
+}
+
+.priceUnit {
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.priceMissing {
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--warn, #995700);
+}
+
+.priceMeta {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+/* Three-dimension status strip */
+.dimensionStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.dimensionItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Guest Value Preview */
+.guestValueBox {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.guestValueHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+}
+
+.benefitPreviewList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.benefitPreviewItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.benefitPreviewTag {
+  flex: 0 0 auto;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.emptyBenefitsHint {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+/* Resolution Notice inside blocked card */
+.resolutionBox {
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-radius: var(--radius-sm, 6px);
+  border-left: 3px solid var(--warn, #995700);
+  background: #fdf6ec;
+  font-size: var(--text-xs, 12px);
+  color: var(--fg, #0b2a4a);
+}
+
+.resolutionBox strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--warn, #995700);
+}
+
+.resolutionBox ul {
+  margin: 0;
+  padding-inline-start: 16px;
+  display: grid;
+  gap: 2px;
+}
+
+/* Card Footer Actions */
+.cardFooter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.cardActionGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+/* Pagination */
+.paginationBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+  font-size: var(--text-sm, 13px);
+  color: var(--muted, #506777);
+}
+
+/* Sticky Selection Summary */
+.stickySummary {
+  position: sticky;
+  bottom: var(--space-3, 12px);
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  margin-top: var(--space-4, 16px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--fg-2, #0e6b7a);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--ocevie-shadow-panel, 0 4px 20px rgb(6 26 43 / 8%));
+}
+
+.stickySummaryInfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px) var(--space-3, 12px);
+  font-size: var(--text-base, 14px);
+  color: var(--fg, #0b2a4a);
+}
+
+.stickySummaryInfo p {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--muted, #506777);
+}
+
+.stickySummaryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+/* Right-Side Package Detail Drawer Content */
+.drawerContent {
+  display: grid;
+  gap: var(--space-5, 20px);
+}
+
+.drawerSection {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding-bottom: var(--space-4, 16px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.drawerSection:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.drawerSectionTitle {
+  margin: 0;
+  font-family: var(--font-display, "Sora", "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+}
+
+.drawerMetaGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3, 12px);
+  margin: 0;
+}
+
+@media (max-width: 540px) {
+  .drawerMetaGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.drawerMetaGrid dt {
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+  margin-bottom: 2px;
+}
+
+.drawerMetaGrid dd {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+}
+
+.benefitGroupCard {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px);
+  background: var(--bg, #f8f6ec);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.benefitGroupHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.benefitDetailList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-2, 8px);
+}
+
+.benefitDetailItem {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  background: var(--surface, #ffffff);
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.benefitDetailItem strong {
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.benefitDetailItem span {
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.drawerFooterActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .stickySummary {
+    position: static;
+  }
+
+  .stickySummaryActions,
+  .stickySummaryActions > button,
+  .cardActionGroup,
+  .cardActionGroup > button {
+    width: 100%;
+  }
+}

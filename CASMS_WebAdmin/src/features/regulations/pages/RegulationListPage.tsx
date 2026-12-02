@@ -2,6 +2,7 @@ import { apiRequest, useReadQuery } from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
 import { downloadCsv } from '@/shared/lib/download-csv'
 import { CollectionSummary, DataTable, Field, ListFilters } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 
@@ -141,9 +142,7 @@ export function RegulationListPage() {
               {Object.entries(scopeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </Field>
-          <Field htmlFor="compliance-at" label="Thời điểm kiểm tra (giờ Việt Nam) *">
-            <input id="compliance-at" type="datetime-local" required value={effectiveAt} onChange={event => setEffectiveAt(event.target.value)} />
-          </Field>
+          <DateTime24Field id="compliance-at" label="Thời điểm kiểm tra (giờ Việt Nam) *" required value={effectiveAt} onChange={setEffectiveAt} />
         </ListFilters>
         {complianceError && <p role="alert">{complianceError}</p>}
         {compliance.loading && <p role="status">Đang tải tổng hợp…</p>}
@@ -225,15 +224,12 @@ export function RegulationListPage() {
             </select>
           </Field>
           <Field htmlFor="reg-current-only" label="Hiệu lực"><select id="reg-current-only" value={query.effectiveOnly ? 'current' : 'all'} onChange={event => setQuery(current => ({ ...current, effectiveOnly: event.target.value === 'current' }))}><option value="all">Tất cả quy định</option><option value="current">Đang có hiệu lực tại thời điểm chọn</option></select></Field>
-          <div className={styles.effectiveTime}><Field htmlFor="reg-effective-at" label="Thời điểm tra cứu · Giờ Việt Nam">
-            <input
-              id="reg-effective-at"
-              type="datetime-local"
-              step={1}
-              value={query.effectiveAt}
-              onChange={event => setQuery(current => ({ ...current, effectiveAt: event.target.value }))}
-            />
-          </Field></div>
+          <div className={styles.effectiveTime}><DateTime24Field
+            id="reg-effective-at"
+            label="Thời điểm tra cứu · Giờ Việt Nam"
+            value={query.effectiveAt}
+            onChange={val => setQuery(current => ({ ...current, effectiveAt: val }))}
+          /></div>
         </ListFilters>
       </section>
 

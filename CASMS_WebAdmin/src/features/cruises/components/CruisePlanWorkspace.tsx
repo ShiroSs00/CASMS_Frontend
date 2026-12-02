@@ -13,6 +13,7 @@ import { staffingApi, staffingStatusLabel } from '../staffing/staffing-api'
 import { preparationApi, type OperatingBudget as Budget } from '../api/preparation-api'
 import { usePlanQuery } from '../hooks/usePlanQuery'
 import { CruiseManagerTasks } from './CruiseManagerTasks'
+import { PreparationReviewSummary } from './PreparationReviewSummary'
 import styles from './ManagerWorkspace.module.css'
 
 function budgetStatusMeta(budget: Budget | null | undefined, loading: boolean, error: Error | null) {
@@ -46,7 +47,7 @@ function coordinationStatusMeta(
   }
   const tone = req.status === 'OPS_APPROVED'
     ? 'success' as const
-    : ['SHIP_REVIEWED', 'SHIP_CONFIRMED'].includes(req.status) || (req.shipPlanStale && req.status === 'PLANNER_CONFIRMED')
+    : ['SHIP_REVIEWED', 'HR_SUBMITTED', 'SHIP_CONFIRMED'].includes(req.status) || (req.shipPlanStale && req.status === 'PLANNER_CONFIRMED')
       ? 'warning' as const
       : 'neutral' as const
   return { label: staffingStatusLabel(req), tone }
@@ -113,6 +114,20 @@ export function CruisePlanWorkspace({
 
     return (
       <section className={styles.planWorkspace} aria-label="Danh sách việc chuẩn bị chuyến">
+        <PreparationReviewSummary
+          audience="crm"
+          cruiseId={cruiseId}
+          refreshKey={`${refreshKey}:${budgetChanges}:${handoffChanges}`}
+          plan={plan.data}
+          workData={work.data}
+          staffingData={staffing.data}
+          onRefresh={() => {
+            plan.retry()
+            staffing.retry()
+            work.retry()
+            onChanged()
+          }}
+        />
         <div className={styles.prepTaskList}>
           {coordinatorScopeForbidden && (
             <Notice tone="warning" title="Chuyến thuộc phạm vi điều phối viên khác">

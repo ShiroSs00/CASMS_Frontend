@@ -5,7 +5,8 @@ import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Modal, Notice, UnsavedForms, useFormChanges } from '@/shared/ui'
-import { cruisePackageApi, type Benefit, type CruisePackageContext, type CruisePackageOffer, type OfferInput } from './api'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
+import { cruisePackageApi, type AutoBindResult, type Benefit, type CruisePackageContext, type CruisePackageOffer, type OfferInput } from './api'
 import {QueryState} from './Workspace'
 import {useShipPackageTemplates} from './ship-template-options'
 import {inclusionLabels,lifecycle} from './labels'
@@ -281,44 +282,34 @@ function OfferForm({
         )}
 
         <div className={styles.fieldGrid2}>
-          <Field
-            htmlFor={`fare-start-${prefix}`}
+          <DateTime24Field
+            id={`fare-start-${prefix}`}
             label="Bắt đầu bán"
-          >
-            <input
-              id={`fare-start-${prefix}`}
-              required
-              type="datetime-local"
-              value={start}
-              min={minSalesStart || undefined}
-              max={maxSalesEnd || undefined}
-              disabled={unavailable}
-              onChange={e => {
-                setStart(e.target.value)
-                setValidation('')
-              }}
-            />
-          </Field>
+            required
+            value={start}
+            minDate={minSalesStart ? minSalesStart.slice(0, 10) : undefined}
+            maxDate={maxSalesEnd ? maxSalesEnd.slice(0, 10) : undefined}
+            disabled={unavailable}
+            onChange={nextVal => {
+              setStart(nextVal)
+              setValidation('')
+            }}
+          />
 
-          <Field
-            htmlFor={`fare-end-${prefix}`}
+          <DateTime24Field
+            id={`fare-end-${prefix}`}
             label="Kết thúc bán"
             hint={context?.bookingClosesAt ? `Khung đóng lúc: ${journeyTime(context.bookingClosesAt)}` : 'Thời điểm đóng nhận đặt chỗ cho gói'}
-          >
-            <input
-              id={`fare-end-${prefix}`}
-              required
-              type="datetime-local"
-              value={end}
-              min={minSalesStart || undefined}
-              max={maxSalesEnd || undefined}
-              disabled={unavailable}
-              onChange={e => {
-                setEnd(e.target.value)
-                setValidation('')
-              }}
-            />
-          </Field>
+            required
+            value={end}
+            minDate={minSalesStart ? minSalesStart.slice(0, 10) : undefined}
+            maxDate={maxSalesEnd ? maxSalesEnd.slice(0, 10) : undefined}
+            disabled={unavailable}
+            onChange={nextVal => {
+              setEnd(nextVal)
+              setValidation('')
+            }}
+          />
         </div>
 
         <p className={styles.templateHint}>
@@ -390,7 +381,7 @@ function BenefitBinding({item,benefit,cruiseId,disabled,run}:{item:CruisePackage
   </div>
 }
 function OfferCard({item,context,disabled,run,shipName,feedback,templates,defaultOpen=true}:{shipName?:string|null;item:CruisePackageOffer;context:CruisePackageContext;disabled:boolean;run:Run;feedback:ReactNode;templates:ReturnType<typeof useShipPackageTemplates>;defaultOpen?:boolean}) {
-  const access=useSessionAccess(),[amount,setAmount]=useState(''),[upgrade,setUpgrade]=useState(false),[editingWindow,setEditingWindow]=useState(false),[winStart,setWinStart]=useState(''),[winEnd,setWinEnd]=useState(''),[winError,setWinError]=useState(''),[addingPrice,setAddingPrice]=useState(false),[reasons,setReasons]=useState<Record<string,string>>({})
+  const access=useSessionAccess(),[amount,setAmount]=useState(''),[upgrade,setUpgrade]=useState(false),[editingWindow,setEditingWindow]=useState(false),[winStart,setWinStart]=useState(''),[winEnd,setWinEnd]=useState(''),[winError,setWinError]=useState(''),[addingPrice,setAddingPrice]=useState(false),[reasons,setReasons]=useState<Record<string,string>>({}),[autoBindResult,setAutoBindResult]=useState<AutoBindResult|null>(null)
   useFormChanges(Boolean(amount||editingWindow||item.prices.some(price=>price.status==='SUBMITTED'&&reasons[price.id]?.trim())))
   const configure=context.canConfigure,checker=context.canReviewPrice,cruiseId=context.cruiseId,unified=context.unifiedPackageReview
   const canEditWindow=(configure||access.canDo('CRUISE_UPDATE_DRAFT'))&&!item.offer.saleEnabled&&context.planStatus!=='SUBMITTED'&&context.planStatus!=='APPROVED'
@@ -461,8 +452,8 @@ function OfferCard({item,context,disabled,run,shipName,feedback,templates,defaul
               <Button type="button" autoWidth size="compact" tone="secondary" onClick={()=>setWinStart(toInputDateTime(new Date().toISOString()))}>Bắt đầu từ hôm nay</Button>
               {context.bookingOpensAt&&<Button type="button" autoWidth size="compact" tone="secondary" onClick={()=>{setWinStart(toInputDateTime(context.bookingOpensAt));if(context.bookingClosesAt)setWinEnd(toInputDateTime(context.bookingClosesAt))}}>Theo lịch đặt chỗ chuyến</Button>}
             </div>
-            <Field htmlFor={`win-start-${item.offer.id}`} label="Bắt đầu bán (giờ Việt Nam) *"><input id={`win-start-${item.offer.id}`} type="datetime-local" step={60} min={context.bookingOpensAt?toInputDateTime(context.bookingOpensAt):undefined} max={context.bookingClosesAt?toInputDateTime(context.bookingClosesAt):undefined} required value={winStart} onChange={e=>setWinStart(e.target.value)}/></Field>
-            <Field htmlFor={`win-end-${item.offer.id}`} label="Kết thúc bán (giờ Việt Nam) *"><input id={`win-end-${item.offer.id}`} type="datetime-local" step={60} min={winStart||(context.bookingOpensAt?toInputDateTime(context.bookingOpensAt):undefined)} max={context.bookingClosesAt?toInputDateTime(context.bookingClosesAt):undefined} required value={winEnd} onChange={e=>setWinEnd(e.target.value)}/></Field>
+            <DateTime24Field id={`win-start-${item.offer.id}`} label="Bắt đầu bán (giờ Việt Nam) *" minDate={context.bookingOpensAt?toInputDateTime(context.bookingOpensAt).slice(0,10):undefined} maxDate={context.bookingClosesAt?toInputDateTime(context.bookingClosesAt).slice(0,10):undefined} required value={winStart} onChange={setWinStart}/>
+            <DateTime24Field id={`win-end-${item.offer.id}`} label="Kết thúc bán (giờ Việt Nam) *" minDate={(winStart||(context.bookingOpensAt?toInputDateTime(context.bookingOpensAt):'')).slice(0,10)||undefined} maxDate={context.bookingClosesAt?toInputDateTime(context.bookingClosesAt).slice(0,10):undefined} required value={winEnd} onChange={setWinEnd}/>
             {winError&&<Notice title="Kiểm tra thời gian bán" tone="warning">{winError}</Notice>}
             <div className={styles.actions}>
               <Button type="submit" autoWidth>Lưu thời gian bán</Button>
@@ -474,6 +465,45 @@ function OfferCard({item,context,disabled,run,shipName,feedback,templates,defaul
       <details className={styles.offerSection}>
         <summary><span>Quyền lợi và lần phục vụ</span><span className={styles.offerMeta}>{needsBenefits?'Cần liên kết':linkedCount>0?`${linkedCount} đã liên kết`:''}</span></summary>
         <div className={styles.offerBody}>
+          {configure && item.offer.status === 'DRAFT' && benefits.length > 0 && (
+            <div className={styles.listActions}>
+              <Button
+                tone="secondary"
+                size="compact"
+                autoWidth
+                disabled={disabled}
+                onClick={() => void run(async () => {
+                  const res = await cruisePackageApi.autoBind(cruiseId, item.offer.id, item.offer.revision)
+                  setAutoBindResult(res)
+                  return res
+                }, 'Đã chạy tự động liên kết quyền lợi.')}
+              >
+                Tự động liên kết quyền lợi
+              </Button>
+            </div>
+          )}
+          {autoBindResult && (
+            <Notice
+              tone={autoBindResult.ambiguousBindings.length > 0 || autoBindResult.missingBenefitIds.length > 0 ? 'warning' : 'success'}
+              title="Kết quả tự động liên kết quyền lợi"
+            >
+              <p>
+                Đã liên kết tự động: <strong>{autoBindResult.boundBenefitIds.length}</strong> · Chưa có lần phục vụ:{' '}
+                <strong>{autoBindResult.missingBenefitIds.length}</strong> · Cần chọn đích danh (nhiều lần phục vụ):{' '}
+                <strong>{autoBindResult.ambiguousBindings.length}</strong>.
+              </p>
+              {autoBindResult.ambiguousBindings.length > 0 && (
+                <ul>
+                  {autoBindResult.ambiguousBindings.map(amb => (
+                    <li key={amb.benefitId}>
+                      <strong>{item.template.resourceNames[amb.benefitId] ?? amb.benefitId}</strong>: có{' '}
+                      {amb.candidateOccurrenceIds.length} lần phục vụ phù hợp ({amb.code}) — vui lòng chọn đích danh bên dưới (hệ thống không tự chọn).
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Notice>
+          )}
           {benefits.length===0&&<p>Gói chưa có quyền lợi.</p>}
           {benefits.map(benefit=><BenefitBinding key={benefit.id} item={item} benefit={benefit} cruiseId={cruiseId} disabled={!configure||item.offer.status!=='DRAFT'} run={run}/>)}
         </div>

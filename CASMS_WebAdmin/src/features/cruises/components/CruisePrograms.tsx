@@ -4,6 +4,7 @@ import {readActivityCatalog} from '@/domain/activity-catalog'
 import {packageComponents} from '../api/scoped-package'
 import {ActivityTimeRepair} from './ActivityTimeRepair'
 import {DeparturePackageManager} from './DeparturePackageManager'
+import {PackageCoverageWorkspace} from './PackageCoverageWorkspace'
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react'
 import {ApiError,apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
@@ -12,6 +13,7 @@ import {businessCopy} from '@/shared/i18n/business-copy'
 import {Badge,Button,ButtonLink,Field,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
 import {programInstant} from '../model/program-time'
 import {buildProgramAgenda,collectProgramItemIssues,formatSessionCapacity,formatSessionPrice,formatSessionStaff,resolveProgramFilterView} from '../model/program-agenda'
+import {groupExcursionsByPort,paginateCollection,summarizeSelectionScope,togglePageSelection} from '@/shared/lib/program-workspace'
 import {effectiveActivityAreas,programModelBlocker,programServiceLabel} from '../model/program-options'
 import {mainflowApi,type ProgramIssue} from '../api/mainflow-api'
 import {decodeActivities,type ScopedActivity} from '../api/scoped-activity'
@@ -39,6 +41,8 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
  const [areaEditing,setAreaEditing]=useState<ScopedActivity|null>(null)
  const [selectedArea,setSelectedArea]=useState('')
  const [creating,setCreating]=useState(false),[search,setSearch]=useState(''),[onlyIssues,setOnlyIssues]=useState(false)
+ const [page,setPage]=useState(1),[pageSize,setPageSize]=useState(10),[groupByPort,setGroupByPort]=useState(true)
+ const [selectedIds,setSelectedIds]=useState<Set<string>>(()=>new Set())
  const [sourceId,setSourceId]=useState('')
  const canReadStaff=allowed&&access.canDo('CRUISE_STAFF_READ')
  const staff=useReadQuery(`program-staff:${access.userId}:${cruiseId}:${canReadStaff}`,useCallback(
@@ -55,10 +59,17 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
  const query=useReadQuery(`scoped-programs:${cruiseId}:${epoch}:${allowed}`,useCallback(async signal=>{
   if(!allowed)return null
   const plan=await readPlan(signal)
-  const [options,activityRows,excursionRows,packages,windows]=await Promise.all([apiRequest<Options>(root+'/program-options',{signal}),apiRequest<ScopedActivity[]>(root+'/activities',{signal}),apiRequest<ExcursionCommercial[]>(root+'/excursions',{signal}),plan.unifiedPackageReview?Promise.resolve([]):apiRequest<Program[]>(root+'/packages',{signal}),apiRequest<Program[]>(root+'/serving-windows',{signal})])
+  const [options,activityRows,excursionRows,packages,windows,operationalWindows]=await Promise.all([
+   apiRequest<Options>(root+'/program-options',{signal}),
+   apiRequest<ScopedActivity[]>(root+'/activities',{signal}),
+   apiRequest<ExcursionCommercial[]>(root+'/excursions',{signal}),
+   plan.unifiedPackageReview?Promise.resolve([]):apiRequest<Program[]>(root+'/packages',{signal}),
+   apiRequest<Program[]>(root+'/serving-windows',{signal}),
+   apiRequest<{id:string;serviceId:string;serviceName:string;startsAt:string;endsAt:string;requiredStaffCount:number}[]>(root+'/operational-windows',{signal}).catch(()=>[]),
+  ])
   const activities=decodeActivities(activityRows,cruiseId)
   const excursions=decodeCommercialExcursions(excursionRows)
-  return {plan,options:{...options,activityAreas:effectiveActivityAreas(options)},activities,excursions,programs:{activities:activities.map(a=>({...a,currency:a.currencyCode})),excursions,packages,'serving-windows':windows}}
+  return {plan,options:{...options,activityAreas:effectiveActivityAreas(options)},activities,excursions,operationalWindows,programs:{activities:activities.map(a=>({...a,currency:a.currencyCode})),excursions,packages,'serving-windows':windows}}
  },[allowed,cruiseId,root,readPlan]))
  const data=query.data
  const kind:Kind = manualKind ?? (data ? ((['activities','excursions','serving-windows'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities')
@@ -238,7 +249,11 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
      })
     }
     const filterView=resolveProgramFilterView(allItems,item=>issuesForItem(item).hasIssue,search,onlyIssues)
-    const agendaGroups=kind==='packages'?[]:buildProgramAgenda(filterView.filtered.map(p=>{
+    const paged=paginateCollection(filterView.filtered,page,pageSize)
+    const pageIds=paged.items.map(item=>item.id)
+    const selectionScope=summarizeSelectionScope(selectedIds,pageIds,filterView.filtered.length)
+    const portGroups=kind==='excursions'&&groupByPort?groupExcursionsByPort(paged.items,data.options.stops):null
+    const agendaGroups=kind==='packages'?[]:buildProgramAgenda(paged.items.map(p=>{
      const activity=kind==='activities'?data.activities.find(a=>a.id===p.id):null
      const excursion=kind==='excursions'?data.excursions.find(e=>e.id===p.id):null
      const servingWindow=kind==='serving-windows'?p:null
@@ -255,19 +270,71 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     }))
 
     return <>
+     {kind==='serving-windows'&&data.operationalWindows.length>0&&(
+      <Notice tone="info" title={`Khung giờ vận hành (FLOW-04): ${data.operationalWindows.length} khung đang hoạt động`}>
+       Khung giờ vận hành (Operational Window) quản lý độc lập cho cả dịch vụ walk-in và đặt lịch, không yêu cầu vị trí vật lý. Danh sách bên dưới chỉ hiển thị Khung đặt chỗ (Reservation Slot).
+      </Notice>
+     )}
      {(allItems.length>0||canCreate)&&<div className={styles.programToolbar}>
       {allItems.length>0&&<div className={styles.programSearchWrap}>
-       <input id="program-search" type="search" aria-label={`Tìm ${titles[kind].toLocaleLowerCase('vi')}`} value={search} onChange={e=>setSearch(e.target.value)} placeholder={`Tìm theo tên hoặc địa điểm…`}/>
+       <input id="program-search" type="search" aria-label={`Tìm ${titles[kind].toLocaleLowerCase('vi')}`} value={search} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder={`Tìm theo tên hoặc địa điểm…`}/>
       </div>}
       <div className={styles.programToolbarRight}>
        {filterView.showIssueFilter&&<div className={styles.programFilterGroup} role="group" aria-label="Lọc theo tình trạng mục">
-        <Button size="compact" autoWidth tone={!onlyIssues?'primary':'secondary'} onClick={()=>setOnlyIssues(false)}>Tất cả ({allItems.length})</Button>
-        <Button size="compact" autoWidth tone={onlyIssues?'primary':'secondary'} onClick={()=>setOnlyIssues(true)}>Có lỗi cần xử lý ({filterView.issueCount})</Button>
+        <Button size="compact" autoWidth tone={!onlyIssues?'primary':'secondary'} onClick={()=>{setOnlyIssues(false);setPage(1)}}>Tất cả ({allItems.length})</Button>
+        <Button size="compact" autoWidth tone={onlyIssues?'primary':'secondary'} onClick={()=>{setOnlyIssues(true);setPage(1)}}>Có lỗi cần xử lý ({filterView.issueCount})</Button>
        </div>}
-       {allItems.length>0&&filterView.isFiltered&&<p role="status">Hiển thị {filterView.filtered.length} / {allItems.length}</p>}
+       {kind==='excursions'&&allItems.length>0&&(
+        <Button size="compact" autoWidth tone={groupByPort?'primary':'secondary'} onClick={()=>setGroupByPort(prev=>!prev)}>
+         {groupByPort?'Đang nhóm theo cảng':'Nhóm theo cảng'}
+        </Button>
+       )}
+       {allItems.length>0&&filterView.isFiltered&&(
+        <>
+         <p role="status">Hiển thị {filterView.filtered.length} / {allItems.length}</p>
+         <Button size="compact" tone="text" autoWidth onClick={()=>{setSearch('');setOnlyIssues(false);setPage(1)}}>Xóa bộ lọc</Button>
+        </>
+       )}
        {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain||kind==='serving-windows'&&!data.options.services.some(s=>s.scheduled)} onClick={()=>{setError('');setSourceId('');setSelectedStopId('');setSelectedServiceId('');setCreating(true)}}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
       </div>
      </div>}
+
+     {allItems.length>0&&paged.items.length>0&&(
+      <div className={styles.programToolbar} role="region" aria-label="Phạm vi chọn và phân trang">
+       <div style={{display:'flex',gap:'8px',alignItems:'center',flexWrap:'wrap'}}>
+        <Button
+         size="compact"
+         autoWidth
+         tone="secondary"
+         onClick={()=>setSelectedIds(prev=>togglePageSelection(prev,pageIds,!selectionScope.allOnPageSelected))}
+        >
+         {selectionScope.allOnPageSelected?`Bỏ chọn trang này (${pageIds.length})`:`Chọn trang này (${pageIds.length})`}
+        </Button>
+        {selectionScope.selectedAcrossPages>0&&(
+         <>
+          <Badge tone="info" label={`Trang này: ${selectionScope.selectedOnPage}/${selectionScope.pageCount} · Tổng qua các trang: ${selectionScope.selectedAcrossPages}`}/>
+          <Button size="compact" tone="text" autoWidth onClick={()=>setSelectedIds(new Set())}>Bỏ chọn tất cả</Button>
+         </>
+        )}
+       </div>
+       <div style={{display:'flex',gap:'8px',alignItems:'center',flexWrap:'wrap'}}>
+        <label htmlFor="program-page-size" style={{fontSize:'0.85rem'}}>Số dòng/trang:</label>
+        <select id="program-page-size" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1)}}>
+         <option value={10}>10</option>
+         <option value={20}>20</option>
+         <option value={50}>50</option>
+        </select>
+        <span>{paged.startIndex}–{paged.endIndex} / {paged.totalItems}</span>
+        {paged.totalPages>1&&(
+         <>
+          <Button size="compact" autoWidth tone="secondary" disabled={paged.page<=1} onClick={()=>setPage(paged.page-1)}>Trước</Button>
+          <span>Trang {paged.page}/{paged.totalPages}</span>
+          <Button size="compact" autoWidth tone="secondary" disabled={paged.page>=paged.totalPages} onClick={()=>setPage(paged.page+1)}>Sau</Button>
+         </>
+        )}
+       </div>
+      </div>
+     )}
 
      {filterView.allIssuesResolvedWhileFiltered&&(
       <div className={styles.emptyProgram} role="status">
@@ -277,10 +344,13 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
      )}
 
      {kind==='packages'?(
-      <ul className={styles.programList}>{filterView.filtered.map(p=>(
+      <ul className={styles.programList}>{paged.items.map(p=>(
        <li key={p.id}>
         <div className={styles.programInfo}>
-         <h3>{p.name}</h3>
+         <label style={{display:'flex',gap:'8px',alignItems:'center'}}>
+          <input type="checkbox" aria-label={`Chọn ${p.name}`} checked={selectedIds.has(p.id)} onChange={e=>setSelectedIds(prev=>togglePageSelection(prev,[p.id],e.target.checked))}/>
+          <h3>{p.name}</h3>
+         </label>
          <div className={styles.programMeta}>
           <span>{formatSessionPrice(p.price,p.currency)}</span>
          </div>
@@ -293,6 +363,43 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
         )}
        </li>
       ))}</ul>
+     ):portGroups?(
+      <div className={styles.agendaGroups}>{portGroups.map(portGroup=>(
+       <section key={portGroup.key} className={styles.agendaDayGroup} aria-label={portGroup.label}>
+        <header className={styles.agendaDayHeader}>
+         <h3 className={styles.agendaDayTitle}>{portGroup.label}</h3>
+         <span className={styles.agendaDayCount}>{portGroup.items.length} tour</span>
+        </header>
+        <ul className={styles.agendaRows}>{portGroup.items.map(p=>{
+         const itemIssues=issuesForItem(p)
+         const excursion=data.excursions.find(e=>e.id===p.id)
+         const startLabel=p.startsAt?new Intl.DateTimeFormat('vi-VN',{timeZone:portGroup.timeZoneId??'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',hourCycle:'h23'}).format(new Date(p.startsAt)):'—'
+         const endLabel=p.endsAt?new Intl.DateTimeFormat('vi-VN',{timeZone:portGroup.timeZoneId??'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(p.endsAt)):'—'
+         return <li key={p.id} className={`${styles.agendaRow} ${itemIssues.hasIssue?styles.agendaRowIssue:''}`}>
+          <div className={styles.agendaTimeCol}>
+           <input type="checkbox" aria-label={`Chọn tour ${p.name}`} checked={selectedIds.has(p.id)} onChange={e=>setSelectedIds(prev=>togglePageSelection(prev,[p.id],e.target.checked))}/>
+           <span className={styles.agendaTimeRange}>{startLabel} – {endLabel}</span>
+           <span className={styles.agendaTimeZone}>{portGroup.timeZoneId??'Giờ địa phương'}</span>
+          </div>
+          <div className={styles.agendaMainCol}>
+           <div className={styles.agendaTitleRow}>
+            <h3>{p.name}</h3>
+            {itemIssues.badges.map(badge=><Badge key={badge.code} tone="error" label={badge.label}/>)}
+           </div>
+           {excursion?.location&&<p className={styles.agendaSubline}>Tập trung: {excursion.location}</p>}
+          </div>
+          <div className={styles.agendaMetricCol}>
+           <span><strong>{formatSessionCapacity(p.capacity)}</strong> · {formatSessionStaff(p.requiredStaffCount)}</span>
+           <span>{formatSessionPrice(p.price,p.currency)}</span>
+          </div>
+          {editable&&<div className={styles.agendaActionsCol}>
+           {!editingExcursion&&<Button size="compact" tone="secondary" autoWidth aria-label={'Cập nhật số chỗ và giá: '+p.name} disabled={busy||uncertain} onClick={()=>{if(excursion)setEditingExcursion({entry:excursion,revision:data.plan.windows.expectedRevision})}}>Số chỗ và giá</Button>}
+           {!editingProgram&&itineraryMode==='CUSTOM'&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa lịch: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingProgram({kind:'excursions',entry:p})}>Sửa lịch</Button>}
+          </div>}
+         </li>
+        })}</ul>
+       </section>
+      ))}</div>
      ):(
       <div className={styles.agendaGroups}>{agendaGroups.map(group=>(
        <section key={group.groupKey} className={styles.agendaDayGroup} aria-label={group.title}>
@@ -415,7 +522,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     </form>
     {error&&<Notice title="Chưa lưu được người phụ trách" tone="error">{error}</Notice>}
    </Modal>}
-   {creating&&canCreate&&<Modal wide quiet={kind==='activities'} variant={kind==='activities'?'drawer':'modal'} busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
+   {creating&&canCreate&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
    <form id="cruise-program-create" className={styles.modalForm} key={kind} noValidate onSubmit={create}><fieldset disabled={busy||uncertain}>
     {kind==='activities'&&<div className={styles.activityFull}>
     <Field htmlFor="program-activity-source" label={fixedActivity?'Hoạt động mẫu *':'Hoạt động mẫu'} hint={!fixedActivity?'Có thể chọn mẫu hoặc nhập hoạt động riêng.':undefined}>
@@ -492,6 +599,14 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     {error&&<Notice title="Chưa lưu được nội dung" tone="error">{error}</Notice>}
     {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu bản đã lưu từ máy chủ trước khi gửi tiếp để tránh tạo trùng.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setCreating(false);setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
    </Modal>}
+   {data.plan.unifiedPackageReview && (
+     <PackageCoverageWorkspace
+       cruiseId={cruiseId}
+       canSupplement={editable}
+       refreshKey={String(epoch)}
+       onChanged={() => { setEpoch(n => n + 1); onChanged() }}
+     />
+   )}
   </>}{!creating&&!areaEditing&&!coordinator&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&!coordinator&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
  </Panel>
 }

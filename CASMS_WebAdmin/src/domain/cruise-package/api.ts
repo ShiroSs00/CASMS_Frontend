@@ -51,6 +51,8 @@ export type ShipBackedVersionInput = {
   benefits: BenefitInput[]
 }
 export type OfferInput = { logicalCategoryId:string;templateVersionId: string; logicalCategory: string; proposedCabinType: string; salesStart: string; salesEnd: string }
+export type AutoBindAmbiguous = { benefitId: string; resourceType: ResourceType; code: string; candidateOccurrenceIds: string[] }
+export type AutoBindResult = { offer: CruisePackageOffer; boundBenefitIds: string[]; missingBenefitIds: string[]; ambiguousBindings: AutoBindAmbiguous[] }
 
 type Row = Record<string, unknown>
 function row(value: unknown): Row { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Dữ liệu gói du thuyền không đúng định dạng.'); return value as Row }
@@ -195,6 +197,23 @@ export const cruisePackageApi = {
   upgradeOffer:(cruiseId:string,offerId:string,expectedRevision:number,body:OfferInput)=>request(`${departure(cruiseId)}/${offerId}/upgrade-version`,matchedOffer(cruiseId,offerId),{method:'POST',body:{expectedRevision,offer:body}}),
   updateSalesWindow:(cruiseId:string,offerId:string,expectedRevision:number,salesStart:string,salesEnd:string)=>request(`${departure(cruiseId)}/${offerId}/sales-window`,matchedOffer(cruiseId,offerId),{method:'PATCH',body:{expectedRevision,salesStart,salesEnd}}),
   bind:(cruiseId:string,offerId:string,expectedOfferRevision:number,benefitId:string,occurrenceId:string)=>request(`${departure(cruiseId)}/${offerId}/benefit-bindings`,matchedOffer(cruiseId,offerId),{method:'POST',body:{expectedOfferRevision,benefitId,occurrenceId}}),
+  autoBind:(cruiseId:string,offerId:string,expectedOfferRevision:number)=>request<AutoBindResult>(`${departure(cruiseId)}/${offerId}/auto-bind`,value=>{
+    const r=row(value)
+    return {
+      offer:matchedOffer(cruiseId,offerId)(r.offer),
+      boundBenefitIds:array(r.boundBenefitIds,uuid),
+      missingBenefitIds:array(r.missingBenefitIds,uuid),
+      ambiguousBindings:array(r.ambiguousBindings,item=>{
+        const a=row(item)
+        return {
+          benefitId:uuid(a.benefitId),
+          resourceType:status(a.resourceType,['ACTIVITY','EXCURSION','SERVICE'] as const),
+          code:string(a.code),
+          candidateOccurrenceIds:array(a.candidateOccurrenceIds,uuid),
+        }
+      }),
+    }
+  },{method:'POST',body:{expectedOfferRevision}}),
   createPrice:(cruiseId:string,offerId:string,expectedOfferRevision:number,amount:string)=>request(`${departure(cruiseId)}/${offerId}/prices`,matchedOffer(cruiseId,offerId),{method:'POST',body:{expectedOfferRevision,amount}}),
   reviewPrice:(cruiseId:string,offerId:string,priceId:string,expectedRevision:number,action:'submit'|'approve'|'return',reason?:string)=>request(`${departure(cruiseId)}/${offerId}/prices/${priceId}/${action}`,v=>{const result=matchedOffer(cruiseId,offerId)(v);const target=result.prices.find(p=>p.id===priceId);if(!target||target.status!==(action==='submit'?'SUBMITTED':action==='approve'?'APPROVED':'RETURNED'))throw new Error('Chưa xác nhận kết quả xét duyệt đúng revision giá.');return result},{method:'POST',body:{expectedRevision,reason}}),
   publishOffer:(cruiseId:string,offerId:string,expectedRevision:number)=>request(`${departure(cruiseId)}/${offerId}/publish`,v=>{const result=matchedOffer(cruiseId,offerId)(v);if(result.offer.status!=='PUBLISHED')throw new Error('Chưa xác nhận phát hành gói du thuyền.');return result},{method:'POST',body:{expectedRevision}}),

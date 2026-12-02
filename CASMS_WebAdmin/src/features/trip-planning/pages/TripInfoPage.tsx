@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { Button, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Time24Field } from '@/shared/components/Time24Field'
 import { usePlanning, useSources, useUnsavedGuard } from '../hooks'
 import { failure } from '../api/live'
 import { InfoConflictDialog } from '../components/ReviewDialogs'
@@ -98,13 +99,17 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
             ['earliestDeparture', 'Giờ khởi hành sớm nhất'],
             ['latestDeparture', 'Giờ khởi hành trễ nhất'],
           ] as const).map(([field, label]) => (
-            <Field key={field} htmlFor={'trip-' + field} label={requireWindow && !windowLocked ? label + ' *' : label} error={show(field)}>
-              <input id={'trip-' + field} type="time" step={60} value={form[field]}
-                required={requireWindow && !windowLocked}
-                disabled={!permitted || busy || windowLocked || !full}
-                onBlur={() => setTouched(old => ({ ...old, [field]: true }))}
-                onChange={event => change(field, event.target.value)} />
-            </Field>
+            <Time24Field
+              key={field}
+              id={'trip-' + field}
+              label={requireWindow && !windowLocked ? label + ' *' : label}
+              error={show(field)}
+              value={form[field]}
+              required={requireWindow && !windowLocked}
+              disabled={!permitted || busy || windowLocked || !full}
+              onBlur={() => setTouched(old => ({ ...old, [field]: true }))}
+              onChange={val => change(field, val)}
+            />
           ))}
         </div>
       </section>

@@ -1,15 +1,207 @@
-import { useCallback, useRef, useState } from 'react'
-import { useReadQuery } from '@/shared/api'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { planEvidence, frozenResource, evidenceText, evidenceNumber, evidenceRow, chargeText } from '../model/plan-evidence'
 import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
-import { Badge, Button, Loading, Notice, Panel } from '@/shared/ui'
-import { planPackages, type Choice } from '../api/plan-packages'
+import catalog from './PlanPackageCatalog.module.css'
+import { Badge, Button, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { packageIntents, planPackages, type Choice } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
-import { offerConditionCopy } from '@/domain/cruise-package'
 import { SaleTermsSetupButton } from './SaleTermsSetupButton'
+import { FarePackageDetailDrawer } from './FarePackageDetailDrawer'
+import {
+  DEFAULT_PAGE_SIZE,
+  isOfferEligible,
+  toggleOfferChoice,
+} from '../model/batch04-pagination'
+import {
+  extractCabinCategoryOptions,
+  filterSortAndPaginateCatalog,
+  formatCabinCategory,
+  formatPackagePrice,
+  groupPackageBenefits,
+  hasAnyPackageBenefits,
+  resolveOfferDimensions,
+  type CatalogBenefitFilter,
+  type CatalogScopeFilter,
+  type CatalogSortOption,
+} from '../model/fare-package-catalog'
+
+const PAGE_SIZE = DEFAULT_PAGE_SIZE
+
+function PreliminaryPackageIntentPanel({
+  cruiseId,
+  editable,
+  onSaved,
+  refreshKey = '',
+}: {
+  cruiseId: string
+  editable: boolean
+  onSaved: () => void
+  refreshKey?: string
+}) {
+  const access = useSessionAccess()
+  const intentQuery = useReadQuery(
+    'plan-package-intents:' + access.userId + ':' + access.status + ':' + cruiseId + ':' + refreshKey,
+    useCallback(signal => packageIntents(cruiseId, signal), [cruiseId]),
+  )
+  const [draftIds, setDraftIds] = useState<string[] | null>(null)
+  const [search, setSearch] = useState('')
+  const [onlySelected, setOnlySelected] = useState(false)
+  const [page, setPage] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const lock = useRef(false)
+
+  const data = intentQuery.data
+  const savedIds = useMemo(
+    () => (data?.intents ?? []).map(item => item.templateVersionId),
+    [data],
+  )
+  const selectedIds = draftIds ?? savedIds
+  const hasChanges = draftIds !== null && (
+    draftIds.length !== savedIds.length
+    || draftIds.some(id => !savedIds.includes(id))
+  )
+
+  const templates = useMemo(() => {
+    const kw = search.trim().toLowerCase()
+    return (data?.eligibleTemplates ?? []).filter(tpl => {
+      if (onlySelected && !selectedIds.includes(tpl.templateVersionId)) return false
+      if (kw && !tpl.name.toLowerCase().includes(kw)) return false
+      return true
+    })
+  }, [data, onlySelected, search, selectedIds])
+
+  const totalPages = Math.max(1, Math.ceil(templates.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages - 1)
+  const pageTemplates = templates.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
+
+  function toggleTemplate(versionId: string) {
+    setDraftIds(prev => {
+      const base = prev ?? savedIds
+      return base.includes(versionId)
+        ? base.filter(id => id !== versionId)
+        : [...base, versionId]
+    })
+  }
+
+  async function saveIntent() {
+    if (!editable || !data || !draftIds || lock.current || intentQuery.loading || intentQuery.refreshing || intentQuery.error) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await packageIntents(cruiseId, undefined, {
+        expectedRevision: data.revision,
+        templateVersionIds: draftIds,
+      })
+      setDraftIds(null)
+      intentQuery.retry()
+      onSaved()
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
+        setError('Lựa chọn gói dự kiến đã thay đổi trên máy chủ. Tải lại trước khi lưu; bản nháp của bạn vẫn được giữ.')
+      } else {
+        setError(cause instanceof Error ? cause.message : 'Chưa lưu được gói dự kiến. Bản nháp vẫn được giữ.')
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Panel title="Gói dự kiến — Preliminary Package Intent (Stage A)" className={styles.selectionPanel}>
+      <p>
+        Chọn các mẫu gói đã phát hành (PUBLISHED) thuộc đúng tàu của chuyến để Quản lý dịch vụ đối chiếu dịch vụ bắt buộc.
+        Bước này <strong>không yêu cầu</strong> tạo gói thương mại, bảng giá hay phê duyệt giá.
+      </p>
+      {intentQuery.loading && <Loading label="Đang tải mẫu gói dự kiến…" />}
+      {(intentQuery.error || error) && (
+        <Notice tone="error" title="Cần đối chiếu gói dự kiến">
+          <p>{error || intentQuery.error?.message || 'Không tải được danh sách mẫu gói dự kiến.'}</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={() => { setError(''); intentQuery.retry() }}>
+            Tải lại mẫu gói
+          </Button>
+        </Notice>
+      )}
+      {data && !intentQuery.loading && (
+        <>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3, 12px)', alignItems: 'flex-end' }}>
+            <Field htmlFor={`intent-search-${cruiseId}`} label="Tìm mẫu gói">
+              <input
+                id={`intent-search-${cruiseId}`}
+                type="search"
+                placeholder="Tên mẫu gói…"
+                value={search}
+                onChange={event => { setSearch(event.target.value); setPage(0) }}
+              />
+            </Field>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <input
+                type="checkbox"
+                checked={onlySelected}
+                onChange={event => { setOnlySelected(event.target.checked); setPage(0) }}
+              />
+              Chỉ hiện mẫu đã chọn ({selectedIds.length})
+            </label>
+          </div>
+          {pageTemplates.length === 0 ? (
+            <Empty title="Chưa có mẫu gói PUBLISHED phù hợp với tàu này" />
+          ) : (
+            pageTemplates.map(tpl => {
+              const checked = selectedIds.includes(tpl.templateVersionId)
+              return (
+                <article key={tpl.templateVersionId} className={styles.selectionItem}>
+                  <div className={styles.selectionHeader}>
+                    <label className={styles.selectionChoice}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!editable || busy || intentQuery.refreshing}
+                        onChange={() => toggleTemplate(tpl.templateVersionId)}
+                      />
+                      <span>
+                        <strong>{tpl.name}</strong>
+                        <small>{tpl.cabinTypes.map(t => cabinTypeLabel(t)).join(' · ')}</small>
+                      </span>
+                    </label>
+                    <Badge label={checked ? 'Đã chọn dự kiến' : 'PUBLISHED'} tone={checked ? 'success' : 'neutral'} />
+                  </div>
+                </article>
+              )
+            })
+          )}
+          {totalPages > 1 && (
+            <div style={{ display: 'flex', gap: 'var(--space-2, 8px)', alignItems: 'center' }}>
+              <span>{templates.length} mẫu gói · Trang {safePage + 1}/{totalPages}</span>
+              <Button tone="secondary" size="compact" autoWidth disabled={safePage === 0} onClick={() => setPage(p => Math.max(0, p - 1))}>Trang trước</Button>
+              <Button tone="secondary" size="compact" autoWidth disabled={safePage + 1 >= totalPages} onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}>Trang sau</Button>
+            </div>
+          )}
+          <div className={styles.selectionActions}>
+            {!hasChanges && !intentQuery.error && selectedIds.length > 0 && (
+              <p role="status">Đã lưu {selectedIds.length} mẫu gói dự kiến cho chuyến.</p>
+            )}
+            {hasChanges && <p role="status">Lựa chọn gói dự kiến chưa được lưu.</p>}
+            <Button
+              autoWidth
+              busy={busy}
+              disabled={!editable || !hasChanges || busy || intentQuery.refreshing || Boolean(intentQuery.error)}
+              onClick={() => void saveIntent()}
+            >
+              Lưu gói dự kiến
+            </Button>
+          </div>
+        </>
+      )}
+    </Panel>
+  )
+}
 
 export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, onPackages, refreshKey = '' }: { cruiseId: string; onSaved: () => void; preparation?: boolean; onPackages?: () => void; refreshKey?: string }) {
   const access = useSessionAccess()
@@ -17,105 +209,601 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
   const query = useReadQuery('plan-package-selection:' + access.userId + ':' + access.status + ':' + cruiseId + ':' + refreshKey, useCallback(signal => planPackages(cruiseId, signal), [cruiseId]))
   const terms = useReadQuery('plan-package-terms:' + access.userId + ':' + cruiseId + ':' + refreshKey, useCallback(signal => saleTermsApi.read(cruiseId, signal), [cruiseId]))
   const [draft, setDraft] = useState<Choice[] | null>(null)
+  const [offerSearch, setOfferSearch] = useState('')
+  const [scopeFilter, setScopeFilter] = useState<CatalogScopeFilter>('ALL')
+  const [cabinFilter, setCabinFilter] = useState('ALL')
+  const [benefitFilter, setBenefitFilter] = useState<CatalogBenefitFilter>('ALL')
+  const [sortBy, setSortBy] = useState<CatalogSortOption>('DEFAULT')
+  const [offerPage, setOfferPage] = useState(0)
+  const [activeDetailOfferId, setActiveDetailOfferId] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [saveSuccess, setSaveSuccess] = useState(false)
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
   const data = query.data
-  const selected = draft ?? data?.selections ?? []
+  const selected = useMemo(() => draft ?? data?.selections ?? [], [draft, data])
   const invalidChoices = data ? invalidPackageChoices(data, selected) : []
   const selectionState = data ? packageSelectionState(data, selected) : null
   const hasChanges = draft !== null && Boolean(data) && (draft.length !== data!.selections.length
     || draft.some(choice => !data!.selections.some(saved => saved.offerId === choice.offerId && saved.priceRevisionId === choice.priceRevisionId)))
+
+  const cabinOptions = useMemo(() => extractCabinCategoryOptions(data?.offers ?? []), [data])
+  const showBenefitFilter = useMemo(() => hasAnyPackageBenefits(data?.offers ?? []), [data])
+
+  const {
+    visibleOffers,
+    totalFiltered: filteredOffersCount,
+    totalPages: offerTotalPages,
+    safePage: safeOfferPage,
+    startIndex: offerStartIndex,
+    hiddenSelectedChoices,
+  } = useMemo(
+    () => filterSortAndPaginateCatalog(data?.offers ?? [], {
+      search: offerSearch,
+      scope: scopeFilter,
+      cabinCategory: cabinFilter,
+      benefitCategory: benefitFilter,
+      sortBy,
+      selected,
+      page: offerPage,
+      pageSize: PAGE_SIZE,
+    }),
+    [data, offerSearch, scopeFilter, cabinFilter, benefitFilter, sortBy, selected, offerPage],
+  )
+  const totalOffers = data?.offers.length ?? 0
+  const readyOffersCount = useMemo(() => (data?.offers ?? []).filter(isOfferEligible).length, [data])
+  const needsResolutionCount = Math.max(0, totalOffers - readyOffersCount)
+  const hasOfferFilters = Boolean(
+    offerSearch.trim()
+    || scopeFilter !== 'ALL'
+    || cabinFilter !== 'ALL'
+    || benefitFilter !== 'ALL'
+    || sortBy !== 'DEFAULT',
+  )
+
+  const activeDetailCandidate = useMemo(
+    () => (activeDetailOfferId ? (data?.offers ?? []).find(c => c.product.offer.id === activeDetailOfferId) ?? null : null),
+    [activeDetailOfferId, data],
+  )
+
+  function clearCatalogFilters() {
+    setOfferSearch('')
+    setScopeFilter('ALL')
+    setCabinFilter('ALL')
+    setBenefitFilter('ALL')
+    setSortBy('DEFAULT')
+    setOfferPage(0)
+  }
+
+  function updateOfferSelection(offerId: string, eligiblePriceRevisionId: string | null, checked: boolean) {
+    setSaveSuccess(false)
+    setError('')
+    setDraft(toggleOfferChoice(selected, offerId, eligiblePriceRevisionId, checked))
+  }
+
+  function updateOfferToCurrentPrice(offerId: string, currentPriceId: string) {
+    setSaveSuccess(false)
+    setError('')
+    setDraft(selected.map(item => (item.offerId === offerId ? { offerId, priceRevisionId: currentPriceId } : item)))
+  }
 
   async function save() {
     if (!editable || !data || !draft || lock.current || query.loading || query.refreshing || query.error || invalidChoices.length) return
     lock.current = true
     setBusy(true)
     setError('')
+    setSaveSuccess(false)
     try {
       await planPackages(cruiseId, undefined, { expectedSelectionRevision: data.selectionRevision, selections: draft })
       setDraft(null)
+      setSaveSuccess(true)
       query.retry()
       onSaved()
-    } catch {
-      setError('Chưa xác nhận được lựa chọn. Tải lại danh sách trước khi gửi lại.')
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
+        setError('Danh sách lựa chọn gói đã thay đổi trên máy chủ. Tải lại danh sách trước khi lưu; bản nháp của bạn vẫn được giữ nguyên.')
+      } else {
+        setError('Chưa xác nhận được lựa chọn. Bản nháp vẫn được giữ nguyên — kiểm tra lại hoặc tải lại danh sách trước khi gửi lại.')
+      }
     } finally {
       lock.current = false
       setBusy(false)
     }
   }
 
-  return <Panel title="Gói du thuyền gửi duyệt" className={styles.selectionPanel}>
-    {query.loading && <Loading/>}
-    {(query.error || error) && <Notice tone="error" title="Cần đối chiếu lựa chọn"><p>{error || 'Không tải được gói du thuyền.'}</p><Button tone="secondary" onClick={() => { setError(''); query.retry() }}>Tải lại gói</Button></Notice>}
-    {!query.loading && !query.error && selectionState && <div className={styles.selectionContext}>
-      <div><strong>{selectionState.title}</strong><p>{selectionState.description}</p></div>
-      {onPackages && Boolean(data?.offers.length) && <Button tone="secondary" size="compact" autoWidth onClick={onPackages}>Xem gói của chuyến</Button>}
-    </div>}
-    {data?.offers.map(({ product, eligiblePriceRevisionId, planEligibility }) => {
-      const id = product.offer.id
-      const choice = selected.find(item => item.offerId === id)
-      const price = product.prices.find(item => item.id === (choice?.priceRevisionId ?? eligiblePriceRevisionId))
-      const currentPrice = product.prices.find(item => item.id === eligiblePriceRevisionId)
-      const canSelect = Boolean(eligiblePriceRevisionId && planEligibility.eligible)
-      const staleSelection = choice && choice.priceRevisionId !== eligiblePriceRevisionId
-      const blockers = [...new Set(planEligibility.blockers.map(blocker => offerConditionCopy[blocker.code] ?? blocker.message))]
-      const benefits = product.template.benefits
-      const priceLabel = price ? `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(Number(price.amount))} ${price.currencyCode}/người` : 'Chưa có giá'
-      return <article key={id} className={styles.selectionItem}>
-        <div className={styles.selectionHeader}>
-          <label className={styles.selectionChoice}>
-            <input type="checkbox" checked={Boolean(choice)} disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error) || Boolean(error) || !choice && !canSelect}
-              onChange={event => setDraft(event.target.checked && eligiblePriceRevisionId
-                ? [...selected, { offerId: id, priceRevisionId: eligiblePriceRevisionId }]
-                : selected.filter(item => item.offerId !== id))}/>
-            <span><strong>{product.template.version.name}</strong><small>{product.offer.logicalCategory}</small></span>
-          </label>
-          <div className={styles.selectionPrice}>
-            <strong>{priceLabel}</strong>
-            {price&&<small>Phiên bản giá {price.revisionNumber}</small>}
-          </div>
-          {(!canSelect||staleSelection)&&<Badge label={staleSelection?'Cần chọn lại giá':'Chưa thể chọn'} tone="warning"/>}
+  return <>
+    <PreliminaryPackageIntentPanel cruiseId={cruiseId} editable={editable} onSaved={onSaved} refreshKey={refreshKey} />
+    <Panel title="Danh mục gói vé thương mại (FarePackage) cho chuyến" className={styles.selectionPanel}>
+      <div className={catalog.catalogIntro}>
+        <div className={catalog.catalogIntroCopy}>
+          {!query.loading && !query.error && selectionState && (
+            <strong>{selectionState.title}</strong>
+          )}
+          <p>
+            Khám phá giá bán mỗi hành khách, hạng cabin và quyền lợi đi kèm của từng gói vé thương mại trước khi thêm vào hồ sơ trình Quản lý vận hành xét duyệt. Tách biệt với gói dịch vụ vận hành do Quản lý dịch vụ và hoạt động chuẩn bị.
+          </p>
         </div>
-        {staleSelection && canSelect && currentPrice && <Button tone="secondary" size="compact" autoWidth disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error) || Boolean(error)} onClick={() => setDraft(selected.map(item => item.offerId === id ? { offerId: id, priceRevisionId: currentPrice.id } : item))}>Chọn giá hiện tại: {new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(Number(currentPrice.amount))} {currentPrice.currencyCode}/người</Button>}
-        {blockers.length>0&&<div className={styles.selectionBlockers}>
-          <strong>Chưa thể đưa vào hồ sơ</strong>
-          <ul>{blockers.map(message=><li key={message}>{message}</li>)}</ul>
-        </div>}
-        {benefits.length>0&&<details className={styles.selectionDetails}>
-          <summary>Quyền lợi trong gói</summary>
-          <ul>{benefits.map(benefit=><li key={benefit.id}>
-            {product.template.resourceNames[benefit.id] ?? 'Quyền lợi'} · {inclusionLabels[benefit.inclusion] ?? 'Chưa xác định'}
-          </li>)}</ul>
-        </details>}
-      </article>
-    })}
-    {data && !query.loading && !query.error && selected.filter(choice => !data.offers.some(candidate => candidate.product.offer.id === choice.offerId)).map(choice =>
-      <p key={choice.offerId}>Gói đã chọn không còn khả dụng. <Button tone="secondary" disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error)} onClick={() => setDraft(selected.filter(item => item.offerId !== choice.offerId))}>Bỏ gói khỏi hồ sơ</Button></p>)}
-    {((data?.offers.length ?? 0) > 0 || selected.length > 0) && (
-      <div className={styles.selectionActions}>
-        {!hasChanges && !query.loading && !query.error && !invalidChoices.length && selected.length > 0 && <p role="status">Đã lưu lựa chọn gói vào hồ sơ.</p>}
-        {hasChanges && <p role="status">Lựa chọn chưa được lưu.</p>}
-        <Button autoWidth disabled={!editable || !hasChanges || busy || Boolean(error) || query.loading || query.refreshing || Boolean(query.error) || invalidChoices.length > 0} onClick={() => void save()}>Lưu lựa chọn gói</Button>
+        {onPackages && Boolean(data?.offers.length) && (
+          <Button tone="secondary" size="compact" autoWidth onClick={onPackages}>
+            Xem gói của chuyến
+          </Button>
+        )}
       </div>
-    )}
-    {preparation ? <section className={styles.selectionTerms} aria-label="Thuế và phí cảng">
-      <header><div><h3>Thuế và phí cảng</h3><p>Phụ trách: Quản lý vận hành</p></div>
-        {terms.data && !terms.loading && !terms.error && <Badge label={termsLabels[terms.data.status]} tone={terms.data.status === 'APPROVED' ? 'success' : ['MISSING','RETURNED'].includes(terms.data.status) ? 'warning' : 'neutral'} />}
-      </header>
-      {terms.loading && <Loading label="Đang kiểm tra thuế và phí cảng…" />}
-      {terms.error && <Notice tone="error" title="Chưa xác định được cấu hình thuế và phí cảng"><Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button></Notice>}
-      {!terms.loading && !terms.error && terms.data && <>
-        {terms.data.terms && <p>Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}</p>}
-        {['MISSING','RETURNED'].includes(terms.data.status)
-          ? <><p>{terms.data.status === 'MISSING' ? 'Hồ sơ còn thiếu cấu hình thuế và phí cảng. Bạn có thể gửi yêu cầu để Quản lý vận hành bổ sung.' : 'Cấu hình đã bị trả lại. Quản lý vận hành cần cập nhật trước khi bạn gửi hồ sơ.'}</p><SaleTermsSetupButton key={cruiseId} cruiseId={cruiseId} onSent={onSaved} /></>
-          : <p>{terms.data.status === 'APPROVED' ? 'Thuế và phí cảng đã được phê duyệt.' : 'Đã có cấu hình để đưa vào hồ sơ. Việc xét duyệt thực hiện theo luồng của Quản lý vận hành.'}</p>}
-      </>}
-    </section> : <>
-      {terms.data?.terms && <p>Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}</p>}
-      {terms.error && <Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button>}
-    </>}
-  </Panel>
+
+      {query.loading && <Loading label="Đang tải danh mục gói thương mại…" />}
+      {(query.error || error) && (
+        <Notice tone="error" title="Cần đối chiếu lựa chọn gói">
+          <p>{error || 'Không tải được danh mục gói du thuyền.'}</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={() => { setError(''); query.retry() }}>
+            Tải lại danh mục gói
+          </Button>
+        </Notice>
+      )}
+
+      {totalOffers > 0 && (
+        <section className={catalog.toolbar} aria-label="Tìm kiếm và lọc gói vé thương mại">
+          <div className={catalog.toolbarRow}>
+            <Field htmlFor={`offer-search-${cruiseId}`} label="Tìm gói thương mại">
+              <input
+                id={`offer-search-${cruiseId}`}
+                type="search"
+                placeholder="Tên gói, hạng cabin hoặc quyền lợi…"
+                value={offerSearch}
+                onChange={event => { setOfferSearch(event.target.value); setOfferPage(0) }}
+              />
+            </Field>
+            <Field htmlFor={`offer-cabin-${cruiseId}`} label="Hạng cabin">
+              <select
+                id={`offer-cabin-${cruiseId}`}
+                value={cabinFilter}
+                onChange={event => { setCabinFilter(event.target.value); setOfferPage(0) }}
+              >
+                <option value="ALL">Tất cả hạng cabin ({totalOffers})</option>
+                {cabinOptions.map(option => (
+                  <option key={option.value} value={option.value}>
+                    {option.label} ({option.count})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {showBenefitFilter && (
+              <Field htmlFor={`offer-benefit-${cruiseId}`} label="Nhóm quyền lợi">
+                <select
+                  id={`offer-benefit-${cruiseId}`}
+                  value={benefitFilter}
+                  onChange={event => { setBenefitFilter(event.target.value as CatalogBenefitFilter); setOfferPage(0) }}
+                >
+                  <option value="ALL">Tất cả quyền lợi</option>
+                  <option value="SERVICE">Có dịch vụ trên tàu</option>
+                  <option value="ACTIVITY">Có hoạt động trên tàu</option>
+                  <option value="EXCURSION">Có tour tham quan bờ</option>
+                </select>
+              </Field>
+            )}
+            <Field htmlFor={`offer-sort-${cruiseId}`} label="Sắp xếp">
+              <select
+                id={`offer-sort-${cruiseId}`}
+                value={sortBy}
+                onChange={event => { setSortBy(event.target.value as CatalogSortOption); setOfferPage(0) }}
+              >
+                <option value="DEFAULT">Mặc định</option>
+                <option value="PRICE_ASC">Giá bán: Thấp đến cao</option>
+                <option value="PRICE_DESC">Giá bán: Cao đến thấp</option>
+                <option value="NAME_ASC">Tên gói: A → Z</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className={catalog.scopeBar}>
+            <div className={catalog.scopePills} role="group" aria-label="Lọc theo khả năng thêm vào chuyến">
+              <Button size="compact" autoWidth tone={scopeFilter === 'ALL' ? 'primary' : 'secondary'} onClick={() => { setScopeFilter('ALL'); setOfferPage(0) }}>
+                Tất cả ({totalOffers})
+              </Button>
+              <Button size="compact" autoWidth tone={scopeFilter === 'READY' ? 'primary' : 'secondary'} onClick={() => { setScopeFilter('READY'); setOfferPage(0) }}>
+                Có thể thêm vào chuyến ({readyOffersCount})
+              </Button>
+              <Button size="compact" autoWidth tone={scopeFilter === 'SELECTED' ? 'primary' : 'secondary'} onClick={() => { setScopeFilter('SELECTED'); setOfferPage(0) }}>
+                Đã thêm vào chuyến ({selected.length})
+              </Button>
+              {needsResolutionCount > 0 && (
+                <Button size="compact" autoWidth tone={scopeFilter === 'NEEDS_RESOLUTION' ? 'primary' : 'secondary'} onClick={() => { setScopeFilter('NEEDS_RESOLUTION'); setOfferPage(0) }}>
+                  Cần hoàn thiện ({needsResolutionCount})
+                </Button>
+              )}
+              {hasOfferFilters && (
+                <Button size="compact" autoWidth tone="text" onClick={clearCatalogFilters}>
+                  Xóa bộ lọc
+                </Button>
+              )}
+            </div>
+            <span className={catalog.resultMeta} role="status">
+              {filteredOffersCount === 0
+                ? `0 / ${totalOffers} gói khớp bộ lọc`
+                : `Hiển thị ${offerStartIndex + 1}–${offerStartIndex + visibleOffers.length} / ${filteredOffersCount} gói${hasOfferFilters ? ` (tổng ${totalOffers})` : ''}`}
+            </span>
+          </div>
+
+          {hiddenSelectedChoices.length > 0 && (
+            <div className={catalog.hiddenSelectionBanner}>
+              <strong>Đã thêm vào chuyến (ở trang hoặc bộ lọc khác — {hiddenSelectedChoices.length}):</strong>
+              {hiddenSelectedChoices.map(choice => {
+                const matched = data?.offers.find(c => c.product.offer.id === choice.offerId)
+                const label = matched
+                  ? `${matched.product.template.version.name} · ${formatCabinCategory(matched.product.offer.logicalCategory, matched.product.offer.proposedCabinType)}`
+                  : choice.offerId
+                return (
+                  <span key={choice.offerId} className={catalog.selectionChip}>
+                    <span>{label}</span>
+                    {editable && (
+                      <Button
+                        tone="text"
+                        size="compact"
+                        autoWidth
+                        disabled={busy || query.loading || query.refreshing}
+                        onClick={() => updateOfferSelection(choice.offerId, null, false)}
+                      >
+                        Bỏ khỏi chuyến
+                      </Button>
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {data && !query.loading && !query.error && totalOffers === 0 && (
+        <Empty title="Chưa có gói vé thương mại (FarePackage) cho chuyến này" />
+      )}
+
+      {data && !query.loading && !query.error && totalOffers > 0 && visibleOffers.length === 0 && (
+        <Empty title="Không tìm thấy gói thương mại khớp bộ lọc">
+          <p>Các gói đã thêm vào chuyến ({selected.length}) vẫn được giữ nguyên trong bản nháp.</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={clearCatalogFilters}>
+            Xóa bộ lọc
+          </Button>
+        </Empty>
+      )}
+
+      {visibleOffers.length > 0 && (
+        <div className={catalog.catalogGrid}>
+          {visibleOffers.map(candidate => {
+            const { product, eligiblePriceRevisionId } = candidate
+            const id = product.offer.id
+            const dimensions = resolveOfferDimensions(candidate, selected)
+            const benefitGroups = groupPackageBenefits(product)
+            const previewBenefits = benefitGroups
+              .filter(group => group.inclusion !== 'NOT_INCLUDED')
+              .flatMap(group => group.items.map(item => ({ ...item, groupTitle: group.title })))
+            const totalBenefits = product.template.benefits.length
+            const cabinLabel = formatCabinCategory(
+              product.offer.logicalCategory,
+              product.offer.proposedCabinType,
+            )
+            const actionDisabled =
+              !editable || busy || query.loading || query.refreshing || Boolean(query.error)
+
+            return (
+              <article
+                key={id}
+                aria-label={`${product.template.version.name} — ${cabinLabel}`}
+                className={[
+                  catalog.productCard,
+                  dimensions.isSelected ? catalog.productCardSelected : '',
+                  !dimensions.canSelect && !dimensions.isSelected ? catalog.productCardBlocked : '',
+                ].filter(Boolean).join(' ')}
+              >
+                <div className={catalog.cardBody}>
+                  {/* Product Identity */}
+                  <div className={catalog.cardTopMeta}>
+                    <span className={catalog.cabinPill}>{cabinLabel}</span>
+                    <Badge label={dimensions.selection.label} tone={dimensions.selection.tone} />
+                  </div>
+
+                  <div className={catalog.identityBlock}>
+                    <h3 className={catalog.packageTitle}>{product.template.version.name}</h3>
+                    {product.template.version.description && (
+                      <p className={catalog.packageDescription}>{product.template.version.description}</p>
+                    )}
+                  </div>
+
+                  {/* Commercial Value */}
+                  <div className={catalog.commercialBand}>
+                    <div>
+                      {dimensions.activePrice ? (
+                        <div className={catalog.priceDisplay}>
+                          <span className={catalog.priceAmount}>
+                            {formatPackagePrice(dimensions.activePrice)}
+                          </span>
+                          <span className={catalog.priceUnit}>/ khách</span>
+                        </div>
+                      ) : (
+                        <span className={catalog.priceMissing}>Chưa có giá bán được duyệt</span>
+                      )}
+                    </div>
+                    <div className={catalog.priceMeta}>
+                      {dimensions.activePrice ? (
+                        <span>Phiên bản giá #{dimensions.activePrice.revisionNumber}</span>
+                      ) : (
+                        <span>Chưa có phiên bản giá áp dụng</span>
+                      )}
+                      <span>Mẫu v{product.template.version.versionNumber}</span>
+                    </div>
+                  </div>
+
+                  {/* Independent Lifecycle & Price Approval Dimensions */}
+                  <div className={catalog.dimensionStrip} aria-label="Vòng đời thương mại và trạng thái giá">
+                    <span className={catalog.dimensionItem}>
+                      <strong>Trạng thái gói:</strong> {dimensions.lifecycle.label}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className={catalog.dimensionItem}>
+                      <strong>Giá bán:</strong> {dimensions.pricing.label}
+                    </span>
+                  </div>
+
+                  {/* Guest Value Preview */}
+                  <div className={catalog.guestValueBox}>
+                    <div className={catalog.guestValueHeader}>
+                      <span>Quyền lợi hành khách</span>
+                      <span>
+                        {totalBenefits > 0
+                          ? benefitGroups.map(g => `${g.title} (${g.items.length})`).join(' · ')
+                          : 'Chưa khai báo quyền lợi'}
+                      </span>
+                    </div>
+                    {previewBenefits.length > 0 ? (
+                      <ul className={catalog.benefitPreviewList}>
+                        {previewBenefits.slice(0, 3).map(item => (
+                          <li key={item.id} className={catalog.benefitPreviewItem}>
+                            <span>
+                              {item.resourceName}
+                              {item.quantityLabel ? ` (${item.quantityLabel})` : ''}
+                            </span>
+                            <span className={catalog.benefitPreviewTag}>{item.groupTitle}</span>
+                          </li>
+                        ))}
+                        {previewBenefits.length > 3 && (
+                          <li className={catalog.emptyBenefitsHint}>
+                            +{previewBenefits.length - 3} quyền lợi khác — mở chi tiết để xem đầy đủ.
+                          </li>
+                        )}
+                      </ul>
+                    ) : (
+                      <p className={catalog.emptyBenefitsHint}>
+                        Phiên bản gói này chưa có danh sách quyền lợi từ máy chủ.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Specific Resolution Guidance (only when blocked) */}
+                  {dimensions.blockers.length > 0 && (
+                    <div className={catalog.resolutionBox} role="note">
+                      <strong>Cần hoàn thiện trước khi thêm vào chuyến</strong>
+                      <ul>
+                        {dimensions.blockers.map(message => (
+                          <li key={message}>{message}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                {/* Card Footer Actions */}
+                <div className={catalog.cardFooter}>
+                  <Button
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    onClick={() => setActiveDetailOfferId(id)}
+                  >
+                    Xem chi tiết gói
+                  </Button>
+                  <div className={catalog.cardActionGroup}>
+                    {dimensions.staleSelection && dimensions.canSelect && dimensions.currentApprovedPrice && (
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={actionDisabled}
+                        onClick={() => updateOfferToCurrentPrice(id, dimensions.currentApprovedPrice!.id)}
+                      >
+                        Cập nhật giá: {formatPackagePrice(dimensions.currentApprovedPrice)}
+                      </Button>
+                    )}
+                    {dimensions.isSelected ? (
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        aria-pressed="true"
+                        disabled={actionDisabled}
+                        onClick={() => updateOfferSelection(id, eligiblePriceRevisionId, false)}
+                      >
+                        Bỏ khỏi chuyến
+                      </Button>
+                    ) : (
+                      <Button
+                        tone="primary"
+                        size="compact"
+                        autoWidth
+                        aria-pressed="false"
+                        disabled={actionDisabled || !dimensions.canSelect}
+                        onClick={() => updateOfferSelection(id, eligiblePriceRevisionId, true)}
+                      >
+                        Thêm vào chuyến
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+
+      {data && !query.loading && !query.error && selected.filter(choice => !data.offers.some(candidate => candidate.product.offer.id === choice.offerId)).map(choice => (
+        <Notice key={choice.offerId} tone="warning" title="Gói đã chọn không còn trong danh mục khả dụng">
+          <Button
+            tone="secondary"
+            size="compact"
+            autoWidth
+            disabled={!editable || busy || query.loading || query.refreshing || Boolean(query.error)}
+            onClick={() => setDraft(selected.filter(item => item.offerId !== choice.offerId))}
+          >
+            Bỏ gói khỏi hồ sơ
+          </Button>
+        </Notice>
+      ))}
+
+      {offerTotalPages > 1 && (
+        <nav className={catalog.paginationBar} aria-label="Phân trang danh mục gói thương mại">
+          <span>
+            {filteredOffersCount} gói thương mại · Trang {safeOfferPage + 1}/{offerTotalPages}
+          </span>
+          <div className={catalog.cardActionGroup}>
+            <Button tone="secondary" size="compact" autoWidth disabled={safeOfferPage === 0} onClick={() => setOfferPage(p => Math.max(0, p - 1))}>
+              Trang trước
+            </Button>
+            <Button tone="secondary" size="compact" autoWidth disabled={safeOfferPage + 1 >= offerTotalPages} onClick={() => setOfferPage(p => Math.min(offerTotalPages - 1, p + 1))}>
+              Trang sau
+            </Button>
+          </div>
+        </nav>
+      )}
+
+      {/* Sticky Selection Summary */}
+      {((data?.offers.length ?? 0) > 0 || selected.length > 0) && (
+        <aside className={catalog.stickySummary} aria-label="Tóm tắt lựa chọn gói của chuyến">
+          <div className={catalog.stickySummaryInfo}>
+            <Badge
+              label={`Đã thêm: ${selected.length} gói`}
+              tone={selected.length > 0 ? 'success' : 'neutral'}
+            />
+            {hasChanges && <Badge label="Có thay đổi chưa lưu" tone="warning" />}
+            {saveSuccess && !hasChanges && (
+              <p role="status">Đã lưu lựa chọn {selected.length} gói vé thương mại vào hồ sơ.</p>
+            )}
+            {!saveSuccess && !hasChanges && !query.loading && !query.error && !invalidChoices.length && selected.length > 0 && (
+              <p role="status">Lựa chọn {selected.length} gói đang được lưu trong hồ sơ.</p>
+            )}
+            {hasChanges && (
+              <p role="status">Bạn có thay đổi chưa lưu ({selected.length} gói đã chọn).</p>
+            )}
+            {invalidChoices.length > 0 && (
+              <p role="alert">Có {invalidChoices.length} gói cần cập nhật giá hoặc bỏ chọn trước khi lưu.</p>
+            )}
+          </div>
+          <div className={catalog.stickySummaryActions}>
+            {hasChanges && (
+              <Button
+                tone="secondary"
+                size="compact"
+                autoWidth
+                disabled={busy}
+                onClick={() => {
+                  setDraft(null)
+                  setError('')
+                  setSaveSuccess(false)
+                }}
+              >
+                Khôi phục lựa chọn đã lưu
+              </Button>
+            )}
+            <Button
+              autoWidth
+              busy={busy}
+              disabled={!editable || !hasChanges || busy || query.loading || query.refreshing || Boolean(query.error) || invalidChoices.length > 0}
+              onClick={() => void save()}
+            >
+              Lưu lựa chọn gói
+            </Button>
+          </div>
+        </aside>
+      )}
+
+      {/* Right-Side Package Detail Drawer */}
+      {activeDetailCandidate && (
+        <FarePackageDetailDrawer
+          candidate={activeDetailCandidate}
+          dimensions={resolveOfferDimensions(activeDetailCandidate, selected)}
+          editable={editable}
+          busy={busy || query.loading || query.refreshing || Boolean(query.error)}
+          onToggleSelect={nextSelected =>
+            updateOfferSelection(
+              activeDetailCandidate.product.offer.id,
+              activeDetailCandidate.eligiblePriceRevisionId,
+              nextSelected,
+            )
+          }
+          onUseCurrentPrice={() => {
+            const currentId = activeDetailCandidate.eligiblePriceRevisionId
+            if (currentId) {
+              updateOfferToCurrentPrice(activeDetailCandidate.product.offer.id, currentId)
+            }
+          }}
+          onClose={() => setActiveDetailOfferId(null)}
+        />
+      )}
+
+      {/* Taxes and Port Fees — kept strictly separate from FarePackage cards */}
+      {preparation ? (
+        <section className={styles.selectionTerms} aria-label="Thuế và phí cảng">
+          <header>
+            <div>
+              <h3>Thuế và phí cảng</h3>
+              <p>Phụ trách: Quản lý vận hành · Tách biệt với cấu hình từng gói vé thương mại.</p>
+            </div>
+            {terms.data && !terms.loading && !terms.error && (
+              <Badge
+                label={termsLabels[terms.data.status]}
+                tone={terms.data.status === 'APPROVED' ? 'success' : ['MISSING', 'RETURNED'].includes(terms.data.status) ? 'warning' : 'neutral'}
+              />
+            )}
+          </header>
+          {terms.loading && <Loading label="Đang kiểm tra thuế và phí cảng…" />}
+          {terms.error && (
+            <Notice tone="error" title="Chưa xác định được cấu hình thuế và phí cảng">
+              <Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button>
+            </Notice>
+          )}
+          {!terms.loading && !terms.error && terms.data && (
+            <>
+              {terms.data.terms && (
+                <p>
+                  Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}
+                </p>
+              )}
+              {['MISSING', 'RETURNED'].includes(terms.data.status) ? (
+                <>
+                  <p>
+                    {terms.data.status === 'MISSING'
+                      ? 'Hồ sơ còn thiếu cấu hình thuế và phí cảng. Bạn có thể gửi yêu cầu để Quản lý vận hành bổ sung.'
+                      : 'Cấu hình đã bị trả lại. Quản lý vận hành cần cập nhật trước khi bạn gửi hồ sơ.'}
+                  </p>
+                  <SaleTermsSetupButton key={cruiseId} cruiseId={cruiseId} onSent={onSaved} />
+                </>
+              ) : (
+                <p>
+                  {terms.data.status === 'APPROVED'
+                    ? 'Thuế và phí cảng đã được phê duyệt.'
+                    : 'Đã có cấu hình để đưa vào hồ sơ. Việc xét duyệt thực hiện theo luồng của Quản lý vận hành.'}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+          {terms.data?.terms && (
+            <p>Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}</p>
+          )}
+          {terms.error && <Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button>}
+        </>
+      )}
+    </Panel>
+  </>
 }
 
 const termsLabels = { MISSING: 'Chưa cấu hình', DRAFT: 'Đã lưu cấu hình', PENDING_APPROVAL: 'Chờ xét duyệt', APPROVED: 'Đã phê duyệt', RETURNED: 'Cần cập nhật' } as const

@@ -1,5 +1,6 @@
 import { EditorLayout, useUnsavedFormGuard } from '@/shared/ui'
 import { FormErrorSummary, FormSection } from '@/shared/ui'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { useSessionAccess } from '@/shared/auth'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router'
@@ -310,28 +311,22 @@ export function RegulationFormPage() {
                 <option value="NONE">Không có đơn vị</option>
               </select>
             </Field>
-            </FormSection><FormSection title="Thời gian hiệu lực · Giờ Việt Nam"><Field error={errors.effectiveFrom} htmlFor="effective-from" label="Bắt đầu hiệu lực *">
-              <input
-                aria-invalid={Boolean(errors.effectiveFrom)}
-                data-form-error={Boolean(errors.effectiveFrom)}
-                id="effective-from"
-                onChange={(event) => setValue('effectiveFrom', event.target.value)}
-                type="datetime-local"
-                step={1}
-                value={draft.effectiveFrom}
-              />
-            </Field>
-            <Field error={errors.effectiveTo} htmlFor="effective-to" label="Kết thúc hiệu lực">
-              <input
-                aria-invalid={Boolean(errors.effectiveTo)}
-                data-form-error={Boolean(errors.effectiveTo)}
-                id="effective-to"
-                onChange={(event) => setValue('effectiveTo', event.target.value || null)}
-                type="datetime-local"
-                step={1}
-                value={draft.effectiveTo ?? ''}
-              />
-            </Field>
+            </FormSection><FormSection title="Thời gian hiệu lực · Giờ Việt Nam">
+            <DateTime24Field
+              error={errors.effectiveFrom}
+              id="effective-from"
+              label="Bắt đầu hiệu lực *"
+              required
+              onChange={(val) => setValue('effectiveFrom', val)}
+              value={draft.effectiveFrom}
+            />
+            <DateTime24Field
+              error={errors.effectiveTo}
+              id="effective-to"
+              label="Kết thúc hiệu lực"
+              onChange={(val) => setValue('effectiveTo', val || null)}
+              value={draft.effectiveTo ?? ''}
+            />
             </FormSection>
           </div>
           <div className={styles.formActions}>
