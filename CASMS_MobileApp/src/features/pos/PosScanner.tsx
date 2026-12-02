@@ -1,46 +1,87 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { spacing } from '@/constants/ocevie';
 import { cardPreview, claimCode } from '@/features/passenger-actions/card-contracts';
+import { Loading } from '@/features/passenger-actions/PassengerActionUI';
 import { usePosNavigation } from '@/hooks/use-pos-navigation';
 
 import { usePos } from './PosLayout';
 import { PosCardAction } from './PosCardAction';
 import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
-import { readPendingCardIssue, type PendingCardIssue } from './pos-card-storage';
+import {
+  buildCardRecoveryScope,
+  isCardOperationLocked,
+  readPendingCardIssue,
+  useCardOperationLocked,
+} from './pos-card-storage';
 import { posTheme } from './pos-theme';
 import { Notice, PosEmptyState, PosHeader, PosPage, PosStatusBadge, posError } from './pos-ui';
 
 export function PosScanner() {
   const pos = usePos();
   const nav = usePosNavigation(pos.scopeKey);
+  const queryClient = useQueryClient();
   const canIssue = pos.capabilities.canIssuePassengerCard;
   const canLookup = pos.capabilities.canLookupPassengerCard;
   const canUse = canIssue || canLookup;
   const [mode, setMode] = useState<'issue' | 'lookup'>(canIssue ? 'issue' : 'lookup');
-  const [cardLocked, setCardLocked] = useState(false);
-  const [recoveredIssue, setRecoveredIssue] = useState<PendingCardIssue | null>(null);
+  const operationLocked = useCardOperationLocked();
 
-  useEffect(() => {
-    let cancelled = false;
-    void readPendingCardIssue(pos.scopeKey)
-      .then(saved => {
-        if (!cancelled) setRecoveredIssue(saved);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [pos.scopeKey]);
+  const recoveryScope = useMemo(
+    () =>
+      buildCardRecoveryScope({
+        owner: pos.owner,
+        shipId: pos.scope.terminal.shipId,
+        terminalId: pos.scope.terminal.terminalId,
+        areaId: pos.scope.terminal.areaId,
+        cruiseId: pos.scope.cruiseId,
+      }),
+    [pos.owner, pos.scope.cruiseId, pos.scope.terminal.areaId, pos.scope.terminal.shipId, pos.scope.terminal.terminalId],
+  );
 
-  const effectiveLocked = cardLocked || recoveredIssue !== null;
+  const journalKey = useMemo(
+    () => [
+      'pos-card-journal',
+      recoveryScope.backend,
+      recoveryScope.owner,
+      recoveryScope.shipId,
+      recoveryScope.terminalId,
+      recoveryScope.areaId,
+      recoveryScope.cruiseId,
+    ] as const,
+    [recoveryScope],
+  );
+
+  const journalQuery = useQuery({
+    queryKey: journalKey,
+    queryFn: () => readPendingCardIssue(recoveryScope),
+    enabled: canIssue,
+    retry: false,
+    staleTime: 0,
+  });
+
+  const refreshJournal = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: journalKey });
+  }, [journalKey, queryClient]);
+
+  const journal = journalQuery.data;
+  const hasBlockingJournal =
+    canIssue &&
+    (journalQuery.isPending ||
+      journalQuery.isError ||
+      !journal ||
+      journal.kind !== 'empty');
+
+  const ownPendingIssue = journal?.kind === 'own' ? journal.entry : null;
+  const modeSwitchDisabled = operationLocked || ownPendingIssue !== null;
   const effectiveMode =
-    effectiveLocked && canIssue
+    modeSwitchDisabled && canIssue
       ? 'issue'
       : mode === 'issue' && canIssue
         ? 'issue'
@@ -88,13 +129,15 @@ export function PosScanner() {
             <View style={styles.modeBar} accessibilityRole="tablist">
               <Pressable
                 accessibilityRole="tab"
-                accessibilityState={{ selected: effectiveMode === 'issue', disabled: effectiveLocked }}
-                disabled={effectiveLocked}
-                onPress={() => setMode('issue')}
+                accessibilityState={{ selected: effectiveMode === 'issue', disabled: modeSwitchDisabled }}
+                disabled={modeSwitchDisabled}
+                onPress={() => {
+                  if (!isCardOperationLocked()) setMode('issue');
+                }}
                 style={[
                   styles.modeTab,
                   effectiveMode === 'issue' && styles.modeTabActive,
-                  effectiveLocked && effectiveMode !== 'issue' && styles.modeTabDisabled,
+                  modeSwitchDisabled && effectiveMode !== 'issue' && styles.modeTabDisabled,
                 ]}>
                 <MaterialIcon
                   name="qr_code_2"
@@ -107,13 +150,15 @@ export function PosScanner() {
               </Pressable>
               <Pressable
                 accessibilityRole="tab"
-                accessibilityState={{ selected: effectiveMode === 'lookup', disabled: effectiveLocked }}
-                disabled={effectiveLocked}
-                onPress={() => setMode('lookup')}
+                accessibilityState={{ selected: effectiveMode === 'lookup', disabled: modeSwitchDisabled }}
+                disabled={modeSwitchDisabled}
+                onPress={() => {
+                  if (!isCardOperationLocked()) setMode('lookup');
+                }}
                 style={[
                   styles.modeTab,
                   effectiveMode === 'lookup' && styles.modeTabActive,
-                  effectiveLocked && effectiveMode !== 'lookup' && styles.modeTabDisabled,
+                  modeSwitchDisabled && effectiveMode !== 'lookup' && styles.modeTabDisabled,
                 ]}>
                 <MaterialIcon
                   name="assignment_ind"
@@ -128,31 +173,62 @@ export function PosScanner() {
           )}
 
           {effectiveMode === 'issue' ? (
-            recoveredIssue ? (
-              <PosCardAction
-                key={`recover:${pos.scopeKey}:${recoveredIssue.createdAt}`}
-                recovered={recoveredIssue}
-                onLockChange={setCardLocked}
-                onCompleted={() => {
-                  setRecoveredIssue(null);
-                  setCardLocked(false);
-                }}
+            journalQuery.isPending ? (
+              <View style={styles.stepBanner}>
+                <Loading text="Đang kiểm tra hồ sơ cấp thẻ chờ trên thiết bị…" />
+              </View>
+            ) : journalQuery.isError || !journal || journal.kind === 'unavailable' ? (
+              <PosEmptyState
+                icon="error"
+                title="Không đọc được hồ sơ cấp thẻ trên thiết bị"
+                description="Tạm khóa cấp thẻ mới để tránh bỏ sót lệnh đang chờ đối soát. Thử kiểm tra lại bộ nhớ thiết bị."
+                actionLabel="Kiểm tra lại"
+                onAction={() => { void journalQuery.refetch(); }}
+                secondaryLabel="Quay lại"
+                onSecondary={() => { nav.goBack('/staff-pos'); }}
               />
-            ) : (
+            ) : journal.kind === 'corrupted' ? (
+              <PosEmptyState
+                icon="error"
+                title="Hồ sơ cấp thẻ chờ bị lỗi dữ liệu"
+                description="Không thể xác minh trạng thái cấp thẻ trước đó trên thiết bị này. Vui lòng liên hệ quản lý để đối soát trước khi cấp thẻ mới."
+                actionLabel="Kiểm tra lại"
+                onAction={() => { void journalQuery.refetch(); }}
+              />
+            ) : journal.kind === 'blocked' ? (
+              <PosEmptyState
+                icon="lock"
+                title="Còn hồ sơ cấp thẻ chưa đối soát"
+                description={
+                  journal.reason === 'legacy-v1'
+                    ? 'Thiết bị còn hồ sơ cấp thẻ từ phiên bản trước chưa thể xác minh môi trường. Vui lòng liên hệ quản lý để đối soát trước khi cấp thẻ mới.'
+                    : 'Thiết bị còn lệnh cấp thẻ chưa đối soát thuộc phiên, nhân viên hoặc phạm vi khác. Đăng nhập đúng phạm vi để đối soát hoặc liên hệ quản lý.'
+                }
+                actionLabel="Kiểm tra lại"
+                onAction={() => { void journalQuery.refetch(); }}
+              />
+            ) : ownPendingIssue ? (
+              <PosCardAction
+                key={`recover:${ownPendingIssue.operationId}`}
+                recovered={ownPendingIssue}
+                onJournalUpdated={refreshJournal}
+                onCompleted={refreshJournal}
+              />
+            ) : !hasBlockingJournal ? (
               <ScannerCamera
                 key={`issue:${pos.scopeKey}`}
                 enabled={pos.verified}
-                cardLocked={cardLocked}
-                onCardLockChange={setCardLocked}
+                operationLocked={operationLocked}
+                onJournalUpdated={refreshJournal}
                 onBack={() => {
-                  if (!cardLocked) nav.goBack('/staff-pos');
+                  if (!isCardOperationLocked()) nav.goBack('/staff-pos');
                 }}
                 preview={code => {
                   pos.assertReady();
                   return pos.client.previewCard(code);
                 }}
               />
-            )
+            ) : null
           ) : pos.verified ? (
             <PosCardAction key={`lookup:${pos.scopeKey}`} />
           ) : (
@@ -166,14 +242,14 @@ export function PosScanner() {
 
 function ScannerCamera({
   enabled,
-  cardLocked,
-  onCardLockChange,
+  operationLocked,
+  onJournalUpdated,
   onBack,
   preview,
 }: {
   enabled: boolean;
-  cardLocked: boolean;
-  onCardLockChange: (locked: boolean) => void;
+  operationLocked: boolean;
+  onJournalUpdated: () => void;
   onBack: () => void;
   preview: (code: string) => Promise<unknown>;
 }) {
@@ -189,12 +265,7 @@ function ScannerCamera({
 
   const generation = useRef(0);
   const locked = useRef(false);
-  // Separate in-flight request version from UI generation so reset() never allows overlapping previews.
   const inFlightPreviewVersion = useRef<number | null>(null);
-  const cardLockedRef = useRef(cardLocked);
-  useEffect(() => {
-    cardLockedRef.current = cardLocked;
-  }, [cardLocked]);
 
   const refreshPermission = useCallback(async () => {
     try {
@@ -212,7 +283,7 @@ function ScannerCamera({
       return () => {
         setTorch(false);
         setFocused(false);
-        if (cardLockedRef.current) return;
+        if (isCardOperationLocked()) return;
         generation.current += 1;
         locked.current = false;
         setResult(undefined);
@@ -227,7 +298,7 @@ function ScannerCamera({
       setTorch(false);
       setActive(state === 'active');
       if (state === 'active' && focused) void refreshPermission();
-      if (cardLockedRef.current) return;
+      if (isCardOperationLocked()) return;
       generation.current += 1;
       locked.current = false;
       setResult(undefined);
@@ -238,7 +309,7 @@ function ScannerCamera({
   }, [focused, refreshPermission]);
 
   function reset() {
-    if (cardLockedRef.current) return;
+    if (isCardOperationLocked()) return;
     generation.current += 1;
     locked.current = false;
     setClaim(undefined);
@@ -336,13 +407,13 @@ function ScannerCamera({
         </View>
 
         {result === 'verified' && claim && (
-          <PosCardAction preview={claim} onLockChange={onCardLockChange} />
+          <PosCardAction preview={claim} onJournalUpdated={onJournalUpdated} />
         )}
 
         <PassengerButton
           label={result === 'pending' ? 'Hủy xác minh' : 'Quét mã nhận thẻ khác'}
           variant="secondary"
-          disabled={cardLocked}
+          disabled={operationLocked}
           onPress={reset}
         />
       </View>
@@ -363,6 +434,7 @@ function ScannerCamera({
               if (
                 locked.current ||
                 inFlightPreviewVersion.current !== null ||
+                isCardOperationLocked() ||
                 !enabled ||
                 !focused ||
                 !active

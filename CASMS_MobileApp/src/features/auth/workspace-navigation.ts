@@ -18,13 +18,18 @@ const passengerRoutes = new Set(['/home', '/account', '/itinerary', '/services',
   '/check-in', '/spending']);
 const posRoutes = new Set(['/staff-pos', '/staff-pos/activities', '/staff-pos/requests', '/staff-pos/scanner',
   '/staff-pos/services', '/staff-pos/session', '/staff-pos/usage']);
-const crewStaticRoutes = new Set(['/crew', '/crew/tours', '/crew/account']);
+const crewStaticRoutes = new Set(['/crew', '/crew/activities', '/crew/tours', '/crew/account']);
 const crewGroupRoutePattern = /^\/crew\/tours\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const crewActivityRoutePattern = /^\/crew\/activities\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const routesWithBooking = ['/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr'] as const;
 const bookingIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function isCrewRoute(path: string) {
-  return crewStaticRoutes.has(path) || crewGroupRoutePattern.test(path);
+  return (
+    crewStaticRoutes.has(path) ||
+    crewGroupRoutePattern.test(path) ||
+    crewActivityRoutePattern.test(path)
+  );
 }
 
 export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefined {

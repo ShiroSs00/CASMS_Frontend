@@ -23,7 +23,15 @@ import { passengerReference, passengersFromRequests } from './pos-access';
 import { salePrice, uuid, type Sale } from './pos-api';
 import { verifySaleIntent, verifySalePreflight } from './pos-lifecycle';
 import { samePosScope, usePosScopeGuard } from './pos-scope';
-import { clearPendingSale, readPendingSale, savePendingSale, type PendingRecord, type PendingSale } from './pos-storage';
+import {
+  acquireActiveSaleLock,
+  clearPendingSale,
+  readPendingSale,
+  releaseActiveSaleLock,
+  savePendingSale,
+  type PendingRecord,
+  type PendingSale,
+} from './pos-storage';
 import { posTheme } from './pos-theme';
 import {
   Field,
@@ -41,8 +49,6 @@ import {
   usePosConfirmation,
 } from './pos-ui';
 import { recoverPendingSale } from './sale-journal-contract';
-
-const saleLocks = new Set<string>();
 
 function formatMoney(value: number, currency: string) {
   return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 4 })} ${currency}`;
@@ -204,8 +210,7 @@ export function PosUsage() {
   }
 
   async function submit(work: PendingSale) {
-    if (saleLocks.has(terminalId)) throw new ApiError('Giao dịch đang được xử lý.', 409, 'POS_SALE_BUSY');
-    saleLocks.add(terminalId);
+    if (!acquireActiveSaleLock(terminalId)) throw new ApiError('Giao dịch đang được xử lý.', 409, 'POS_SALE_BUSY');
     setIssue(undefined);
     setReceipt(undefined);
     setSelectedSale('');
@@ -293,7 +298,7 @@ export function PosUsage() {
       }
       void cache.invalidateQueries({ queryKey: pos.key });
     } finally {
-      saleLocks.delete(terminalId);
+      releaseActiveSaleLock(terminalId);
     }
   }
 
@@ -341,8 +346,7 @@ export function PosUsage() {
       title: 'Đối soát giao dịch đang chờ',
       description: `${work.serviceName}. Hệ thống sẽ đọc lại kết quả của giao dịch gốc và giữ nguyên hồ sơ chờ nếu chưa xác minh được.`,
       run: async () => {
-        if (saleLocks.has(terminalId)) throw new ApiError('Giao dịch đang được xử lý.', 409, 'POS_SALE_BUSY');
-        saleLocks.add(terminalId);
+        if (!acquireActiveSaleLock(terminalId)) throw new ApiError('Giao dịch đang được xử lý.', 409, 'POS_SALE_BUSY');
         try {
           assertScope();
           const saved = await readPendingSale(saleScope);
@@ -370,7 +374,7 @@ export function PosUsage() {
           );
           throw error;
         } finally {
-          saleLocks.delete(terminalId);
+          releaseActiveSaleLock(terminalId);
         }
       },
     });
@@ -485,9 +489,10 @@ export function PosUsage() {
               {validPassenger && <PosStatusBadge label="Đã chọn" tone="completed" />}
             </View>
 
-            {pos.capabilities.canLookupPassengerCard && (
+            {pos.capabilities.canLookupPassengerCard && !confirm.pending && !confirm.isOpen && (
               <PosCardAction
                 onIdentified={result => {
+                  if (confirm.pending || confirm.isOpen) return;
                   selectPassenger(result.bookingPassengerId, result);
                 }}
               />
@@ -499,8 +504,11 @@ export function PosUsage() {
               <Choice
                 label="Chọn từ hành khách có yêu cầu tại điểm phục vụ"
                 value={bookingPassengerId}
-                onChange={value => selectPassenger(value)}
-                disabled={!pos.verified || confirm.pending}
+                onChange={value => {
+                  if (confirm.pending || confirm.isOpen) return;
+                  selectPassenger(value);
+                }}
+                disabled={!pos.verified || confirm.pending || confirm.isOpen}
                 items={passengerOptions}
               />
             )}
@@ -509,8 +517,12 @@ export function PosUsage() {
               <Field
                 label="Mã hồ sơ hành khách"
                 value={passenger}
-                onChangeText={value => selectPassenger(value)}
+                onChangeText={value => {
+                  if (confirm.pending || confirm.isOpen) return;
+                  selectPassenger(value);
+                }}
                 maxLength={36}
+                editable={!hasBlockingPending && !confirm.pending && !confirm.isOpen}
                 placeholder="Nhập mã hồ sơ hợp lệ"
                 error={passenger.trim() && !validPassenger ? 'Mã hồ sơ hành khách chưa đúng định dạng.' : undefined}
               />
@@ -636,7 +648,7 @@ export function PosUsage() {
                     value={schedule}
                     onChangeText={setSchedule}
                     maxLength={36}
-                    editable={!hasBlockingPending && !confirm.pending}
+                    editable={!hasBlockingPending && !confirm.pending && !confirm.isOpen}
                     error={!scheduleValid ? 'Mã lịch phục vụ chưa đúng định dạng.' : undefined}
                   />
                 </Disclosure>

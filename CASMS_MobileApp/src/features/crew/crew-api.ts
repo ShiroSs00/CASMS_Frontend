@@ -2,12 +2,20 @@ import { z } from 'zod';
 import { useAuth } from '@/features/auth/session-store';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 
+import { classifyCrewEmployee } from './crew-access';
 import {
+  crewActivityParticipationSchema,
+  crewActivityRegistrationSchema,
+  crewActivitySchema,
   crewExcursionDetailSchema,
   crewUuid,
   decodeCrew,
   tourGroupPassengerSchema,
   tourGroupSchema,
+  type CrewActivity,
+  type CrewActivityParticipation,
+  type CrewActivityRegistration,
+  type CrewAttendanceAction,
   type CrewExcursionDetail,
   type TourGroup,
   type TourGroupPassenger,
@@ -61,6 +69,27 @@ export async function readCrewEmployee(signal?: AbortSignal): Promise<CrewEmploy
   return decodeCrew(employeeSchema, await api.request('/auth/me', { signal }));
 }
 
+/** Fresh /auth/me authorization verification before every Crew mutation. */
+export async function verifyCrewEmployeeAuthorization(
+  owner: string,
+  signedInAt: number,
+  requiredPermission: string,
+  signal?: AbortSignal,
+): Promise<CrewEmployee> {
+  const raw = await crewRequest<unknown>(owner, signedInAt, '/auth/me', { signal });
+  const employee = decodeCrew(employeeSchema, raw);
+  const gate = classifyCrewEmployee(owner, employee);
+  if (gate !== 'eligible') {
+    throw new ApiError('Tài khoản nhân viên không còn đủ điều kiện thực hiện thao tác này.', 403, 'CREW_ACCESS_REVOKED');
+  }
+  if (!employee.effectivePermissions.includes(requiredPermission)) {
+    throw new ApiError('Quyền thao tác của bạn đã thay đổi. Vui lòng kiểm tra lại với quản lý.', 403, 'CREW_PERMISSION_REVOKED');
+  }
+  return employee;
+}
+
+// --- Tour Groups & Tour Attendance ---
+
 export async function listAssignedTourGroups(
   owner: string,
   signedInAt: number,
@@ -74,7 +103,6 @@ export async function listAssignedTourGroups(
     { signal },
   );
   const rows = decodeCrew(z.array(tourGroupSchema), raw);
-  // Defense-in-depth: retain only groups strictly assigned to the verified employee owner.
   const ownerLower = safeOwner.toLowerCase();
   return rows.filter(row => row.guideId?.toLowerCase() === ownerLower);
 }
@@ -183,4 +211,110 @@ export async function readCrewExcursion(
     throw new ApiError('Thông tin tour không khớp đoàn được giao.', 502, 'CREW_INVALID_RESPONSE');
   }
   return detail;
+}
+
+// --- Onboard Activities & Activity Attendance (Employee JWT, AssignedOnboardWorkScope) ---
+
+export async function listAssignedActivities(
+  owner: string,
+  signedInAt: number,
+  signal?: AbortSignal,
+): Promise<CrewActivity[]> {
+  const raw = await crewRequest<unknown>(owner, signedInAt, '/activities', { signal });
+  const rows = decodeCrew(z.array(crewActivitySchema), raw);
+  // Never render catalog entries as assigned cruise activities; trust Backend AssignedOnboardWorkScope for staff membership.
+  return rows.filter(row => !row.catalogEntry);
+}
+
+export async function readAssignedActivity(
+  owner: string,
+  signedInAt: number,
+  activityId: string,
+  signal?: AbortSignal,
+): Promise<CrewActivity> {
+  const safeId = crewUuid.parse(activityId);
+  const raw = await crewRequest<unknown>(owner, signedInAt, `/activities/${safeId}`, { signal });
+  const activity = decodeCrew(crewActivitySchema, raw);
+  if (activity.id.toLowerCase() !== safeId.toLowerCase() || activity.catalogEntry) {
+    throw new ApiError('Thông tin hoạt động không khớp yêu cầu.', 502, 'CREW_INVALID_RESPONSE');
+  }
+  return activity;
+}
+
+export async function listActivityRegistrations(
+  owner: string,
+  signedInAt: number,
+  activityId: string,
+  signal?: AbortSignal,
+): Promise<CrewActivityRegistration[]> {
+  const safeId = crewUuid.parse(activityId);
+  const raw = await crewRequest<unknown>(
+    owner,
+    signedInAt,
+    `/activities/registrations?activityId=${encodeURIComponent(safeId)}`,
+    { signal },
+  );
+  const rows = decodeCrew(z.array(crewActivityRegistrationSchema), raw);
+  const target = safeId.toLowerCase();
+  for (const row of rows) {
+    if (row.activityId?.toLowerCase() !== target || row.excursionId) {
+      throw new ApiError('Danh sách đăng ký không khớp hoạt động hiện tại.', 502, 'CREW_INVALID_RESPONSE');
+    }
+  }
+  return rows;
+}
+
+export async function readActivityRegistration(
+  owner: string,
+  signedInAt: number,
+  registrationId: string,
+  signal?: AbortSignal,
+): Promise<CrewActivityRegistration> {
+  const safeId = crewUuid.parse(registrationId);
+  const raw = await crewRequest<unknown>(owner, signedInAt, `/activities/registrations/${safeId}`, { signal });
+  const row = decodeCrew(crewActivityRegistrationSchema, raw);
+  if (row.id.toLowerCase() !== safeId.toLowerCase()) {
+    throw new ApiError('Thông tin đăng ký không khớp yêu cầu.', 502, 'CREW_INVALID_RESPONSE');
+  }
+  return row;
+}
+
+export async function listActivityParticipations(
+  owner: string,
+  signedInAt: number,
+  signal?: AbortSignal,
+): Promise<CrewActivityParticipation[]> {
+  const raw = await crewRequest<unknown>(owner, signedInAt, '/activities/participations', { signal });
+  return decodeCrew(z.array(crewActivityParticipationSchema), raw);
+}
+
+export async function readActivityParticipation(
+  owner: string,
+  signedInAt: number,
+  participationId: string,
+  signal?: AbortSignal,
+): Promise<CrewActivityParticipation> {
+  const safeId = crewUuid.parse(participationId);
+  const raw = await crewRequest<unknown>(owner, signedInAt, `/activities/participations/${safeId}`, { signal });
+  const row = decodeCrew(crewActivityParticipationSchema, raw);
+  if (row.id.toLowerCase() !== safeId.toLowerCase()) {
+    throw new ApiError('Thông tin lượt tham gia không khớp yêu cầu.', 502, 'CREW_INVALID_RESPONSE');
+  }
+  return row;
+}
+
+export async function recordActivityAttendance(
+  owner: string,
+  signedInAt: number,
+  participationId: string,
+  action: CrewAttendanceAction,
+): Promise<CrewActivityParticipation> {
+  const safeId = crewUuid.parse(participationId);
+  const raw = await crewRequest<unknown>(
+    owner,
+    signedInAt,
+    `/activities/participations/${safeId}/${action}`,
+    { method: 'POST' },
+  );
+  return decodeCrew(crewActivityParticipationSchema, raw);
 }

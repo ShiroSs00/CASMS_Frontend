@@ -43,9 +43,9 @@ export function CrewTourGroupsScreen() {
   const [filter, setFilter] = useState<GroupFilter>('ALL');
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
-    if (crew.capabilities.canReadTourGroups) {
-      await groupsQuery.refetch();
-    }
+    const tasks: Promise<unknown>[] = [crew.refreshEmployee()];
+    if (crew.capabilities.canReadTourGroups) tasks.push(groupsQuery.refetch());
+    await Promise.allSettled(tasks);
   });
 
   const sorted = useMemo(() => {

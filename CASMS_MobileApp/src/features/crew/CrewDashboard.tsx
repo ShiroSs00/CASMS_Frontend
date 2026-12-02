@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { spacing } from '@/constants/ocevie';
-import { formatDeviceDateTime } from '@/features/itinerary/api-format';
+import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { useCrewNavigation } from '@/hooks/use-crew-navigation';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
@@ -20,20 +20,52 @@ import {
   QueryState,
   posPane,
 } from '../pos/pos-ui';
-import { useAssignedTourGroups, useCrew } from './CrewLayout';
-import { tourGroupSortPriority, tourGroupStatusMeta } from './crew-lifecycle';
+import { useAssignedActivities, useAssignedTourGroups, useCrew } from './CrewLayout';
+import {
+  crewActivitySortPriority,
+  crewActivityStatusMeta,
+  tourGroupSortPriority,
+  tourGroupStatusMeta,
+} from './crew-lifecycle';
 
 export function CrewDashboard() {
   const crew = useCrew();
   const nav = useCrewNavigation(crew.scopeKey);
   const deviceTz = useDeviceTimeZone();
+  const activitiesQuery = useAssignedActivities();
   const groupsQuery = useAssignedTourGroups();
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
     const tasks: Promise<unknown>[] = [crew.refreshEmployee()];
+    if (crew.capabilities.canReadActivities) tasks.push(activitiesQuery.refetch());
     if (crew.capabilities.canReadTourGroups) tasks.push(groupsQuery.refetch());
     await Promise.allSettled(tasks);
   });
+
+  const activities = useMemo(
+    () =>
+      activitiesQuery.error || !activitiesQuery.data
+        ? []
+        : [...activitiesQuery.data].sort((a, b) => {
+            const diff = crewActivitySortPriority(a.status) - crewActivitySortPriority(b.status);
+            if (diff !== 0) return diff;
+            return Date.parse(a.startTime ?? '') - Date.parse(b.startTime ?? '');
+          }),
+    [activitiesQuery.data, activitiesQuery.error],
+  );
+
+  const inProgressActivitiesCount = useMemo(
+    () =>
+      !activitiesQuery.error && activitiesQuery.data
+        ? activitiesQuery.data.filter(a => a.status === 'IN_PROGRESS').length
+        : null,
+    [activitiesQuery.data, activitiesQuery.error],
+  );
+
+  const activeActivities = useMemo(
+    () => activities.filter(a => a.status === 'IN_PROGRESS' || a.status === 'OPEN' || a.status === 'FULL').slice(0, 4),
+    [activities],
+  );
 
   const groups = useMemo(
     () =>
@@ -42,7 +74,10 @@ export function CrewDashboard() {
         : [...groupsQuery.data].sort((a, b) => {
             const diff = tourGroupSortPriority(a.status) - tourGroupSortPriority(b.status);
             if (diff !== 0) return diff;
-            return Date.parse(a.assemblyTime ?? a.plannedDepartureTime ?? '') - Date.parse(b.assemblyTime ?? b.plannedDepartureTime ?? '');
+            return (
+              Date.parse(a.assemblyTime ?? a.plannedDepartureTime ?? '') -
+              Date.parse(b.assemblyTime ?? b.plannedDepartureTime ?? '')
+            );
           }),
     [groupsQuery.data, groupsQuery.error],
   );
@@ -75,47 +110,51 @@ export function CrewDashboard() {
             {displayName}
           </Text>
           <Text style={styles.heroSubtitle}>
-            Nhân viên trên tàu · Công việc được phân công
+            Hoạt động và đoàn tour được phân công cho bạn
           </Text>
         </View>
       </View>
 
       <PosColumns>
         <View style={posPane}>
-          {crew.capabilities.canReadTourGroups && (
+          {(crew.capabilities.canReadActivities || crew.capabilities.canReadTourGroups) && (
             <View style={styles.section}>
-              <PosSectionHeader title="Đoàn tour được phân công" />
+              <PosSectionHeader title="Tổng quan nhiệm vụ được giao" />
               <View style={styles.metricsGrid}>
-                <PosMetricCard
-                  icon="explore"
-                  label="Đoàn được giao"
-                  value={!groupsQuery.error && groupsQuery.data ? groupsQuery.data.length : null}
-                  hint="Phụ trách hướng dẫn"
-                  tone="active"
-                  loading={groupsQuery.isPending && !groupsQuery.error}
-                  error={!!groupsQuery.error}
-                  onPress={() => { nav.navigate('/crew/tours'); }}
-                />
-                <PosMetricCard
-                  icon="notifications"
-                  label="Đang tập trung"
-                  value={assemblingCount}
-                  hint="Cần điểm danh đi"
-                  tone="waiting"
-                  loading={groupsQuery.isPending && !groupsQuery.error}
-                  error={!!groupsQuery.error}
-                  onPress={() => { nav.navigate('/crew/tours'); }}
-                />
-                <PosMetricCard
-                  icon="sailing"
-                  label="Đã khởi hành"
-                  value={departedCount}
-                  hint="Đang thực hiện tour"
-                  tone="completed"
-                  loading={groupsQuery.isPending && !groupsQuery.error}
-                  error={!!groupsQuery.error}
-                  onPress={() => { nav.navigate('/crew/tours'); }}
-                />
+                {crew.capabilities.canReadActivities && (
+                  <PosMetricCard
+                    icon="sailing"
+                    label="Hoạt động được giao"
+                    value={!activitiesQuery.error && activitiesQuery.data ? activitiesQuery.data.length : null}
+                    hint={
+                      inProgressActivitiesCount != null && inProgressActivitiesCount > 0
+                        ? `${inProgressActivitiesCount} đang diễn ra`
+                        : 'Theo dõi & điểm danh'
+                    }
+                    tone={inProgressActivitiesCount && inProgressActivitiesCount > 0 ? 'active' : 'neutral'}
+                    loading={activitiesQuery.isPending && !activitiesQuery.error}
+                    error={!!activitiesQuery.error}
+                    onPress={() => { nav.navigate('/crew/activities'); }}
+                  />
+                )}
+                {crew.capabilities.canReadTourGroups && (
+                  <PosMetricCard
+                    icon="explore"
+                    label="Đoàn tour được giao"
+                    value={!groupsQuery.error && groupsQuery.data ? groupsQuery.data.length : null}
+                    hint={
+                      assemblingCount != null && assemblingCount > 0
+                        ? `${assemblingCount} đang tập trung`
+                        : departedCount != null && departedCount > 0
+                          ? `${departedCount} đã khởi hành`
+                          : 'Phụ trách hướng dẫn'
+                    }
+                    tone={assemblingCount && assemblingCount > 0 ? 'waiting' : 'active'}
+                    loading={groupsQuery.isPending && !groupsQuery.error}
+                    error={!!groupsQuery.error}
+                    onPress={() => { nav.navigate('/crew/tours'); }}
+                  />
+                )}
               </View>
             </View>
           )}
@@ -123,6 +162,23 @@ export function CrewDashboard() {
           <View style={styles.section}>
             <PosSectionHeader title="Không gian tác nghiệp" />
             <View style={styles.actionStack}>
+              {crew.capabilities.canReadActivities && (
+                <PosActionTile
+                  icon="sailing"
+                  title="Hoạt động được phân công"
+                  subtitle={
+                    crew.capabilities.canRecordActivityAttendance
+                      ? 'Xem hoạt động trên tàu và điểm danh hành khách tham gia'
+                      : 'Theo dõi lịch các hoạt động trên tàu được phân công'
+                  }
+                  badge={
+                    inProgressActivitiesCount && inProgressActivitiesCount > 0
+                      ? `${inProgressActivitiesCount} đang diễn ra`
+                      : undefined
+                  }
+                  onPress={() => { nav.navigate('/crew/activities'); }}
+                />
+              )}
               {crew.capabilities.canReadTourGroups && (
                 <PosActionTile
                   icon="explore"
@@ -140,7 +196,7 @@ export function CrewDashboard() {
                 <PosActionTile
                   icon="room_service"
                   title="Điểm phục vụ POS"
-                  subtitle="Mở phiên thiết bị POS để xử lý yêu cầu dịch vụ, hoạt động hoặc giao dịch tại quầy"
+                  subtitle="Mở phiên thiết bị POS để xử lý yêu cầu dịch vụ, cấp thẻ hoặc ghi nhận dịch vụ tại quầy"
                   onPress={() => { nav.navigate('/staff-pos'); }}
                 />
               )}
@@ -155,10 +211,67 @@ export function CrewDashboard() {
         </View>
 
         <View style={posPane}>
+          {crew.capabilities.canReadActivities && (
+            <View style={styles.section}>
+              <PosSectionHeader
+                title="Hoạt động cần chú ý"
+                actionLabel="Tất cả hoạt động"
+                onAction={() => { nav.navigate('/crew/activities'); }}
+              />
+              <QueryState query={activitiesQuery} />
+              {!activitiesQuery.isPending && !activitiesQuery.error && activities.length === 0 && (
+                <PosEmptyState
+                  icon="sailing"
+                  title="Chưa có hoạt động được phân công"
+                  description="Khi quản lý phân công bạn phụ trách hoạt động trên tàu, thông tin sẽ hiển thị tại đây."
+                />
+              )}
+              {activeActivities.length > 0 && (
+                <View style={styles.listCard}>
+                  {activeActivities.map((activity, idx) => {
+                    const meta = crewActivityStatusMeta[activity.status];
+                    return (
+                      <Pressable
+                        key={activity.id}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          nav.navigate({
+                            pathname: '/crew/activities/[activityId]',
+                            params: { activityId: activity.id },
+                          });
+                        }}
+                        android_ripple={{ color: posTheme.brand.tealSoft }}
+                        style={({ pressed }) => [
+                          styles.groupRow,
+                          idx < activeActivities.length - 1 && styles.rowDivider,
+                          pressed && styles.rowPressed,
+                        ]}>
+                        <View style={styles.groupTop}>
+                          <Text style={styles.groupTitle} numberOfLines={2}>
+                            {activity.name}
+                          </Text>
+                          <PosStatusBadge label={meta.label} tone={meta.tone} />
+                        </View>
+                        <Text style={styles.groupMeta}>
+                          {formatDeviceTimeRange(activity.startTime, activity.endTime, deviceTz)}
+                        </Text>
+                        {!!activity.location && (
+                          <Text style={styles.groupSub} numberOfLines={1}>
+                            Địa điểm: {activity.location}
+                          </Text>
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          )}
+
           {crew.capabilities.canReadTourGroups && (
             <View style={styles.section}>
               <PosSectionHeader
-                title="Đoàn cần theo dõi & điểm danh"
+                title="Đoàn tour cần theo dõi & điểm danh"
                 actionLabel="Tất cả đoàn"
                 onAction={() => { nav.navigate('/crew/tours'); }}
               />

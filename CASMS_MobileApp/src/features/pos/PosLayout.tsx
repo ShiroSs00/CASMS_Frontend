@@ -22,8 +22,9 @@ import { PairTerminal } from './pair-terminal';
 import { employeeRole, isPosDeviceAccount, workspaceRoleLabel } from './pos-access';
 import { readEmployee, scopedPos, matchesPosSession, type PosContext, type PosSession } from './pos-api';
 import { classifyPosEmployee, resolvePosCapabilities, type PosCapabilities } from './pos-capabilities';
+import { isCardOperationLocked } from './pos-card-storage';
 import { posUseNavigationRail } from './pos-layout-metrics';
-import { clearPosSession, restorePosSession } from './pos-storage';
+import { clearPosSession, hasActiveSaleLock, restorePosSession } from './pos-storage';
 import { posTheme } from './pos-theme';
 import { Notice, PosEmptyState, PosHeader, PosPage, QueryState, posError } from './pos-ui';
 
@@ -616,6 +617,13 @@ function ActiveSession({
   }, [queryClient, key, owner, session, signedInAt]);
 
   async function end(signOut: boolean) {
+    if (!signOut && (isCardOperationLocked() || hasActiveSaleLock())) {
+      throw new ApiError(
+        'Đang có giao dịch hoặc lệnh cấp thẻ đang xử lý. Vui lòng chờ hoàn tất trước khi kết thúc phiên.',
+        409,
+        'POS_SALE_BUSY',
+      );
+    }
     if (closed.current) throw new Error('POS session is closing');
     closed.current = true;
     setEnding(true);

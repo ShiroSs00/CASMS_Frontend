@@ -15,6 +15,7 @@ import { ApiError } from '@/lib/api';
 
 import { posTheme } from '../pos/pos-theme';
 import {
+  Notice,
   PosEmptyState,
   PosHeader,
   PosMetricCard,
@@ -34,6 +35,7 @@ import {
   readTourGroupPassenger,
   recordTourDeparture,
   recordTourReturn,
+  verifyCrewEmployeeAuthorization,
 } from './crew-api';
 import {
   crewUuid,
@@ -50,15 +52,14 @@ import {
   verifyDepartureOutcome,
   verifyReturnOutcome,
 } from './crew-lifecycle';
+import {
+  clearPendingTourAttendance,
+  setPendingTourAttendance,
+  usePendingTourAttendanceMap,
+} from './crew-pending-store';
 
 type AttendanceActionKind = 'departure' | 'return';
 type PassengerFilter = 'ALL' | TourGroupPassengerAssignmentStatus;
-
-type UncertainAttendance = {
-  kind: AttendanceActionKind;
-  passengerName: string;
-  message: string;
-};
 
 type BannerNotice = {
   tone: 'completed' | 'error' | 'waiting';
@@ -75,12 +76,16 @@ const PASSENGER_FILTERS: readonly { key: PassengerFilter; label: string }[] = [
 ];
 
 function isGuideRevokedError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 403 || error.code === 'CREW_GUIDE_REVOKED');
+  return (
+    error instanceof ApiError &&
+    error.code !== 'CREW_PERMISSION_REVOKED' &&
+    (error.status === 403 || error.code === 'CREW_GUIDE_REVOKED')
+  );
 }
 
 function isUncertainMutationError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
-  return error.status === 0 || error.status === 408 || error.status >= 500;
+  return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
 }
 
 function FactRow({ label, value }: { label: string; value: string }) {
@@ -106,11 +111,15 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<PassengerFilter>('ALL');
   const [banner, setBanner] = useState<BannerNotice | null>(null);
-  const [uncertainById, setUncertainById] = useState<Record<string, UncertainAttendance>>({});
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const busyRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
   const revokedHandledRef = useRef(false);
+
+  const pendingByAssignmentId = usePendingTourAttendanceMap(
+    crew.scopeKey,
+    validGroupId ?? 'invalid',
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -162,11 +171,14 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   const handleGuideRevoked = useCallback(() => {
     if (revokedHandledRef.current) return;
     revokedHandledRef.current = true;
+    void queryClient.cancelQueries({ queryKey: detailKey });
+    void queryClient.cancelQueries({ queryKey: passengersKey });
     queryClient.removeQueries({ queryKey: detailKey });
     queryClient.removeQueries({ queryKey: passengersKey });
     void queryClient.invalidateQueries({ queryKey: [...crew.key, 'tour-groups'] });
+    void crew.refreshEmployee();
     nav.navigate('/crew/tours');
-  }, [crew.key, detailKey, nav, passengersKey, queryClient]);
+  }, [crew, detailKey, nav, passengersKey, queryClient]);
 
   useEffect(() => {
     if (isGuideRevokedError(groupQuery.error) || isGuideRevokedError(passengersQuery.error)) {
@@ -184,7 +196,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
     if (!validGroupId) return;
-    const tasks: Promise<unknown>[] = [groupQuery.refetch()];
+    const tasks: Promise<unknown>[] = [crew.refreshEmployee(), groupQuery.refetch()];
     if (crew.capabilities.canReadTourPassengers) tasks.push(passengersQuery.refetch());
     if (crew.capabilities.canReadExcursions && group?.shoreExcursionId) tasks.push(excursionQuery.refetch());
     await Promise.allSettled(tasks);
@@ -257,36 +269,77 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   );
 
   const executeAttendance = useCallback(
-    async (currentGroup: TourGroup, passenger: TourGroupPassenger, kind: AttendanceActionKind) => {
-      const id = passenger.tourGroupPassengerId;
+    async (snapshotGroup: TourGroup, snapshotPassenger: TourGroupPassenger, kind: AttendanceActionKind) => {
+      const id = snapshotPassenger.tourGroupPassengerId;
       if (busyRef.current.has(id)) return;
-      if (kind === 'departure' && !canRecordDeparture(currentGroup, passenger, crew.capabilities.canRecordTourAttendance)) {
-        throw new ApiError('Trạng thái đoàn hoặc hành khách không còn phù hợp để điểm danh khởi hành.', 409);
-      }
-      if (kind === 'return' && !canRecordReturn(currentGroup, passenger, crew.capabilities.canRecordTourAttendance)) {
-        throw new ApiError('Trạng thái đoàn hoặc hành khách không còn phù hợp để xác nhận quay về.', 409);
+      if (pendingByAssignmentId[id]) {
+        throw new ApiError('Hồ sơ hành khách này đang chờ đối soát kết quả trước đó.', 409);
       }
 
       markBusy(id, true);
       setBanner(null);
+      let mutationSent = false;
       try {
+        // 1-2. Fresh employee identity & effective permission verification
+        await verifyCrewEmployeeAuthorization(
+          crew.owner,
+          crew.signedInAt,
+          'TOUR_GROUP_PASSENGER_ATTENDANCE',
+        );
+
+        // 3-4. Fresh preflight reads: tour group & assignment
+        const [freshGroup, freshPassenger] = await Promise.all([
+          readTourGroupDetail(crew.owner, crew.signedInAt, snapshotGroup.tourGroupId),
+          readTourGroupPassenger(crew.owner, crew.signedInAt, id),
+        ]);
+        queryClient.setQueryData(detailKey, freshGroup);
+
+        // 5-6. Exact identity & drift check against opened confirmation
+        if (
+          freshGroup.tourGroupId !== snapshotGroup.tourGroupId ||
+          freshGroup.shoreExcursionId !== snapshotGroup.shoreExcursionId ||
+          freshPassenger.tourGroupPassengerId !== snapshotPassenger.tourGroupPassengerId ||
+          freshPassenger.tourGroupId !== freshGroup.tourGroupId ||
+          freshPassenger.shoreExcursionId !== freshGroup.shoreExcursionId ||
+          freshPassenger.passengerId !== snapshotPassenger.passengerId ||
+          freshGroup.status !== snapshotGroup.status ||
+          freshPassenger.assignmentStatus !== snapshotPassenger.assignmentStatus
+        ) {
+          void passengersQuery.refetch();
+          throw new ApiError(
+            'Trạng thái đoàn hoặc hành khách vừa thay đổi. Vui lòng đóng xác nhận và kiểm tra lại danh sách.',
+            409,
+          );
+        }
+
+        // 7-8. Validate action on fresh state
+        const validNow =
+          kind === 'departure'
+            ? canRecordDeparture(freshGroup, freshPassenger, true)
+            : canRecordReturn(freshGroup, freshPassenger, true);
+        if (!validNow) {
+          throw new ApiError(
+            kind === 'departure'
+              ? 'Trạng thái đoàn hoặc hành khách không còn phù hợp để điểm danh khởi hành.'
+              : 'Trạng thái đoàn hoặc hành khách không còn phù hợp để xác nhận quay về.',
+            409,
+          );
+        }
+
+        // 9. Send exactly one mutation
+        mutationSent = true;
         const raw =
           kind === 'departure'
             ? await recordTourDeparture(crew.owner, crew.signedInAt, id)
             : await recordTourReturn(crew.owner, crew.signedInAt, id);
         const verified =
           kind === 'departure'
-            ? verifyDepartureOutcome(passenger, raw)
-            : verifyReturnOutcome(passenger, raw);
+            ? verifyDepartureOutcome(freshPassenger, raw)
+            : verifyReturnOutcome(freshPassenger, raw);
 
         updatePassengerRowInCache(verified);
+        clearPendingTourAttendance(crew.scopeKey, id);
         if (mountedRef.current) {
-          setUncertainById(prev => {
-            if (!prev[id]) return prev;
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
           setBanner({
             tone: 'completed',
             title: kind === 'departure' ? 'Đã điểm danh khởi hành' : 'Đã xác nhận quay về',
@@ -299,21 +352,27 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         }
         void queryClient.invalidateQueries({ queryKey: [...crew.key, 'tour-groups'] });
       } catch (error) {
+        if (error instanceof ApiError && error.code === 'CREW_PERMISSION_REVOKED') {
+          void crew.refreshEmployee();
+          throw error;
+        }
         if (isGuideRevokedError(error)) {
           handleGuideRevoked();
           return;
         }
-        if (isUncertainMutationError(error)) {
-          if (mountedRef.current) {
-            setUncertainById(prev => ({
-              ...prev,
-              [id]: {
-                kind,
-                passengerName: crewPassengerDisplayName(passenger),
-                message: 'Chưa xác nhận được phản hồi từ hệ thống. Kiểm tra lại trạng thái trước khi thao tác tiếp.',
-              },
-            }));
-          }
+        if (mutationSent && isUncertainMutationError(error)) {
+          setPendingTourAttendance({
+            scopeKey: crew.scopeKey,
+            backend: crew.backend,
+            owner: crew.owner,
+            tourGroupId: snapshotGroup.tourGroupId,
+            shoreExcursionId: snapshotGroup.shoreExcursionId,
+            tourGroupPassengerId: id,
+            passengerId: snapshotPassenger.passengerId,
+            action: kind,
+            expectedStatus: kind === 'departure' ? 'CHECKED_IN' : 'COMPLETED',
+            createdAt: Date.now(),
+          });
           return;
         }
         throw error;
@@ -322,13 +381,13 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
       }
     },
     [
-      crew.capabilities.canRecordTourAttendance,
-      crew.key,
-      crew.owner,
-      crew.signedInAt,
+      crew,
+      detailKey,
       deviceTz,
       handleGuideRevoked,
       markBusy,
+      passengersQuery,
+      pendingByAssignmentId,
       queryClient,
       updatePassengerRowInCache,
     ],
@@ -338,34 +397,55 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
     async (passenger: TourGroupPassenger) => {
       const id = passenger.tourGroupPassengerId;
       if (busyRef.current.has(id)) return;
-      const pending = uncertainById[id];
+      const pending = pendingByAssignmentId[id];
       if (!pending) return;
 
       markBusy(id, true);
       try {
+        await verifyCrewEmployeeAuthorization(
+          crew.owner,
+          crew.signedInAt,
+          'TOUR_GROUP_PASSENGER_ATTENDANCE',
+        );
         const fresh = await readTourGroupPassenger(crew.owner, crew.signedInAt, id);
+
+        // Exact-identity verification before updating cache or clearing pending state
+        if (
+          fresh.tourGroupPassengerId !== pending.tourGroupPassengerId ||
+          fresh.tourGroupId !== pending.tourGroupId ||
+          fresh.shoreExcursionId !== pending.shoreExcursionId ||
+          fresh.passengerId !== pending.passengerId
+        ) {
+          throw new ApiError('Hồ sơ đối soát không khớp hành khách ban đầu.', 502, 'CREW_INVALID_RESPONSE');
+        }
+
         updatePassengerRowInCache(fresh);
-        const alreadyApplied =
-          pending.kind === 'departure'
-            ? fresh.assignmentStatus === 'CHECKED_IN' || fresh.assignmentStatus === 'COMPLETED'
-            : fresh.assignmentStatus === 'COMPLETED';
+        const reachedExpected =
+          pending.action === 'departure'
+            ? (fresh.assignmentStatus === 'CHECKED_IN' && Boolean(fresh.checkedInAt)) ||
+              fresh.assignmentStatus === 'COMPLETED'
+            : fresh.assignmentStatus === 'COMPLETED' && Boolean(fresh.returnedAt);
+
+        if (reachedExpected) {
+          clearPendingTourAttendance(crew.scopeKey, id);
+        }
+
         if (mountedRef.current) {
-          setUncertainById(prev => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
           setBanner({
-            tone: alreadyApplied ? 'completed' : 'waiting',
-            title: alreadyApplied ? 'Hệ thống đã ghi nhận điểm danh' : 'Hệ thống chưa ghi nhận điểm danh',
-            body: alreadyApplied
+            tone: reachedExpected ? 'completed' : 'waiting',
+            title: reachedExpected
+              ? 'Trạng thái hệ thống đã khớp'
+              : 'Hệ thống đang hiển thị trạng thái chưa thay đổi',
+            body: reachedExpected
               ? `${crewPassengerDisplayName(fresh)} hiện ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}".`
-              : `${crewPassengerDisplayName(fresh)} vẫn đang ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}". Bạn có thể thực hiện lại nếu đoàn vẫn đang mở điểm danh.`,
+              : `${crewPassengerDisplayName(fresh)} hiện vẫn ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}". Chưa thể kết luận chắc chắn yêu cầu trước đã bị hủy; kiểm tra lại hoặc liên hệ quản lý trước khi thao tác tiếp.`,
           });
         }
         void groupQuery.refetch();
       } catch (error) {
-        if (isGuideRevokedError(error)) {
+        if (error instanceof ApiError && error.code === 'CREW_PERMISSION_REVOKED') {
+          void crew.refreshEmployee();
+        } else if (isGuideRevokedError(error)) {
           handleGuideRevoked();
           return;
         }
@@ -381,12 +461,11 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
       }
     },
     [
-      crew.owner,
-      crew.signedInAt,
+      crew,
       groupQuery,
       handleGuideRevoked,
       markBusy,
-      uncertainById,
+      pendingByAssignmentId,
       updatePassengerRowInCache,
     ],
   );
@@ -394,10 +473,10 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   const promptAttendance = useCallback(
     (currentGroup: TourGroup, passenger: TourGroupPassenger, kind: AttendanceActionKind) => {
       const id = passenger.tourGroupPassengerId;
-      if (busyRef.current.has(id) || uncertainById[id]) return;
+      if (busyRef.current.has(id) || pendingByAssignmentId[id]) return;
       const name = crewPassengerDisplayName(passenger);
       confirm.open({
-        title: kind === 'departure' ? 'Xác nhận điểm danh khởi hành' : 'Xác nhận điểm danh quay về',
+        title: kind === 'departure' ? 'Xác nhận điểm danh khởi hành' : 'Xác nhận quay về',
         description:
           kind === 'departure'
             ? `Ghi nhận hành khách ${name} đã có mặt để khởi hành cùng đoàn "${currentGroup.groupCode}".`
@@ -405,7 +484,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         run: () => executeAttendance(currentGroup, passenger, kind),
       });
     },
-    [confirm, executeAttendance, uncertainById],
+    [confirm, executeAttendance, pendingByAssignmentId],
   );
 
   if (!validGroupId) {
@@ -475,6 +554,10 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   });
   const portTz = validTimeZone(excursion?.portTimeZoneId);
   const showPortTzNote = Boolean(portTz && portTz !== deviceTz);
+  const countMismatch =
+    !passengersQuery.isPending &&
+    !passengersQuery.error &&
+    group.assignedPassengers !== attendanceStats.totalActive;
 
   const stageGuidance =
     group.status === 'ASSEMBLING'
@@ -598,6 +681,12 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         />
       ) : (
         <>
+          {countMismatch && (
+            <Notice tone="warning" retry={reloadAll}>
+              Số hành khách đang hiển thị ({attendanceStats.totalActive}) chưa khớp với tổng phân bổ của đoàn ({group.assignedPassengers}). Hãy tải lại để đồng bộ dữ liệu mới nhất.
+            </Notice>
+          )}
+
           <View style={styles.metricsRow}>
             <View style={styles.metricCell}>
               <PosMetricCard
@@ -613,7 +702,15 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                 icon="directions_boat"
                 label="Đã khởi hành"
                 value={`${attendanceStats.departed}/${attendanceStats.totalActive}`}
-                hint={attendanceStats.assigned > 0 ? `Còn ${attendanceStats.assigned}` : 'Đã đủ'}
+                hint={
+                  countMismatch
+                    ? 'Cần tải lại'
+                    : attendanceStats.assigned > 0
+                      ? `Còn ${attendanceStats.assigned}`
+                      : attendanceStats.totalActive > 0
+                        ? 'Đã đủ'
+                        : 'Chưa có khách'
+                }
                 tone={attendanceStats.departed > 0 ? 'active' : 'waiting'}
               />
             </View>
@@ -623,9 +720,11 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                 label="Đã quay về"
                 value={`${attendanceStats.returned}/${attendanceStats.totalActive}`}
                 hint={
-                  attendanceStats.totalActive > 0 && attendanceStats.returned === attendanceStats.totalActive
-                    ? 'Đủ đoàn'
-                    : 'Đang theo dõi'
+                  countMismatch
+                    ? 'Cần tải lại'
+                    : attendanceStats.totalActive > 0 && attendanceStats.returned === attendanceStats.totalActive
+                      ? 'Đủ đoàn'
+                      : 'Đang theo dõi'
                 }
                 tone={attendanceStats.returned > 0 ? 'completed' : 'neutral'}
               />
@@ -688,7 +787,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                 const statusMeta = passengerAssignmentStatusMeta[row.assignmentStatus];
                 const name = crewPassengerDisplayName(row);
                 const isBusy = Boolean(busyIds[row.tourGroupPassengerId]);
-                const uncertain = uncertainById[row.tourGroupPassengerId];
+                const pending = pendingByAssignmentId[row.tourGroupPassengerId];
                 const allowDeparture = canRecordDeparture(group, row, crew.capabilities.canRecordTourAttendance);
                 const allowReturn = canRecordReturn(group, row, crew.capabilities.canRecordTourAttendance);
 
@@ -711,9 +810,11 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                       <PosStatusBadge label={statusMeta.shortLabel} tone={statusMeta.tone} />
                     </View>
 
-                    {uncertain ? (
+                    {pending ? (
                       <View style={styles.uncertainBox}>
-                        <Text style={styles.uncertainText}>{uncertain.message}</Text>
+                        <Text style={styles.uncertainText}>
+                          Chưa xác nhận được kết quả {pending.action === 'departure' ? 'điểm danh khởi hành' : 'xác nhận quay về'}. Kiểm tra lại trạng thái trên hệ thống trước khi thao tác tiếp.
+                        </Text>
                         <PassengerButton
                           label="Kiểm tra lại kết quả"
                           variant="secondary"
@@ -732,7 +833,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                       />
                     ) : allowReturn ? (
                       <PassengerButton
-                        label="Điểm danh quay về"
+                        label="Xác nhận quay về"
                         variant="filled"
                         loading={isBusy}
                         disabled={isBusy || confirm.pending}
@@ -760,7 +861,7 @@ const styles = StyleSheet.create({
     borderColor: posTheme.surface.border,
     overflow: 'hidden',
   },
-  heroImage: { width: '100%', height: 148, backgroundColor: posTheme.surface.cardMuted },
+  heroImage: { width: '100%', height: 140, backgroundColor: posTheme.surface.cardMuted },
   heroBody: { padding: spacing.md, gap: 6 },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   heroEyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7, color: posTheme.brand.tealDark },

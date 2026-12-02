@@ -172,3 +172,19 @@ function sameSaleInput(a: PendingSale['input'], b: PendingSale['input']) {
 function samePendingSale(a: Pick<PendingSale, 'input' | 'reviewPrice' | 'endpoint' | 'originalRequest'>, b: Pick<PendingSale, 'input' | 'reviewPrice' | 'endpoint' | 'originalRequest'>) {
   return JSON.stringify(a.originalRequest) === JSON.stringify(b.originalRequest) && (a.endpoint ?? 'legacy') === (b.endpoint ?? 'legacy') && sameSaleInput(a.input, b.input) && a.reviewPrice?.amount === b.reviewPrice?.amount && a.reviewPrice?.currency === b.reviewPrice?.currency;
 }
+
+const activeSaleKeys = new Set<string>();
+
+export function acquireActiveSaleLock(key: string): boolean {
+  if (activeSaleKeys.has(key)) return false;
+  activeSaleKeys.add(key);
+  return true;
+}
+
+export function releaseActiveSaleLock(key: string): void {
+  activeSaleKeys.delete(key);
+}
+
+export function hasActiveSaleLock(): boolean {
+  return activeSaleKeys.size > 0;
+}
