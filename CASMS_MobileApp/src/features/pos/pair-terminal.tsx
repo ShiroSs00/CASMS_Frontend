@@ -8,6 +8,7 @@ import { ui } from '@/components/passenger/PassengerUI';
 import { lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { validateLogin } from '../auth/login-model';
+import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
 
 import { deviceCredential, openPos, readTerminals, scopedPos, type PosSession } from './pos-api';
@@ -85,6 +86,10 @@ export function PairTerminal({
     staleTime: 0,
   });
 
+  const { refreshing: manualRefreshing, onRefresh: refreshTerminals } = usePosRefresh(async () => {
+    await terminals.refetch();
+  });
+
   const rows = useMemo<readonly LabeledTerminalChoice[]>(
     () => (terminals.error ? [] : (terminals.data ?? [])),
     [terminals.data, terminals.error],
@@ -122,16 +127,20 @@ export function PairTerminal({
     setFailure(undefined);
 
     try {
+      const startBackend = getApiUrl();
       const chosenKey = terminalChoiceKey(selected);
       const proof = legacy
         ? { deviceSecret: credential.trim() }
         : await deviceCredential(deviceUser, credential);
 
-      if (!isSameEmployeeSession(owner, signedInAt)) {
+      if (!isSameEmployeeSession(owner, signedInAt) || getApiUrl() !== startBackend) {
         throw new ApiError('Phiên nhân viên đã thay đổi.', 401);
       }
 
       const available = await readTerminals(undefined, employeePermissions);
+      if (!isSameEmployeeSession(owner, signedInAt) || getApiUrl() !== startBackend) {
+        throw new ApiError('Phiên nhân viên đã thay đổi.', 401);
+      }
       if (!selectedTerminalChoice(available, chosenKey)) {
         setSelection('');
         setStep('select');
@@ -145,7 +154,7 @@ export function PairTerminal({
         cruiseId: selected.cruiseId,
       });
 
-      if (!isSameEmployeeSession(owner, signedInAt)) {
+      if (!isSameEmployeeSession(owner, signedInAt) || getApiUrl() !== startBackend) {
         await scopedPos(owner, signedInAt, session.sessionToken).close().catch(() => {});
         throw new ApiError('Phiên nhân viên đã thay đổi.', 401);
       }
@@ -155,6 +164,11 @@ export function PairTerminal({
       } catch (error) {
         await scopedPos(owner, signedInAt, session.sessionToken).close().catch(() => {});
         throw error;
+      }
+
+      if (!isSameEmployeeSession(owner, signedInAt) || getApiUrl() !== startBackend) {
+        await scopedPos(owner, signedInAt, session.sessionToken).close().catch(() => {});
+        throw new ApiError('Phiên nhân viên đã thay đổi.', 401);
       }
 
       setDeviceUser('');
@@ -185,8 +199,8 @@ export function PairTerminal({
       title="Bắt đầu phiên làm việc"
       standalone
       hideHeader
-      refresh={effectiveStep === 'select' && !pending ? () => { void terminals.refetch(); } : undefined}
-      refreshing={terminals.isRefetching}>
+      refresh={effectiveStep === 'select' && !pending ? refreshTerminals : undefined}
+      refreshing={manualRefreshing}>
       <PosHeader
         eyebrow="OCEVIE POS"
         title="Bắt đầu phiên làm việc"

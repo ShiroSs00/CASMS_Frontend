@@ -1,36 +1,77 @@
-import { recoverPendingSale } from './sale-journal-contract';
-import { samePosScope, usePosScopeGuard } from './pos-scope';
-import { verifySaleIntent, verifySalePreflight } from './pos-lifecycle';
-import { PosCardAction } from './PosCardAction';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { uuid as nativeUuid } from 'expo';
-import { Text, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { AmountRow, Disclosure, ui } from '@/components/passenger/PassengerUI';
+import { PassengerImage } from '@/components/passenger/PassengerImage';
+import { Disclosure } from '@/components/passenger/PassengerUI';
+import { spacing } from '@/constants/ocevie';
+import { resolveServiceMedia } from '@/constants/passenger-media';
 import { Choice } from '@/features/passenger-actions/PassengerActionUI';
-import { dateTime } from '@/features/passenger-actions/passenger-model';
+import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError } from '@/lib/api';
+
+import { PosCardAction } from './PosCardAction';
 import { usePos, usePosRequests } from './PosLayout';
+import { PosPendingTransaction } from './PosPendingTransaction';
+import { PosSaleReceipt } from './PosSaleReceipt';
+import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
+import { PosStatementPanel } from './PosStatementPanel';
 import { passengerReference, passengersFromRequests } from './pos-access';
-import { uuid, salePrice, type Sale } from './pos-api';
+import { salePrice, uuid, type Sale } from './pos-api';
+import { verifySaleIntent, verifySalePreflight } from './pos-lifecycle';
+import { samePosScope, usePosScopeGuard } from './pos-scope';
 import { clearPendingSale, readPendingSale, savePendingSale, type PendingRecord, type PendingSale } from './pos-storage';
-import { Field, Notice, PosPage, PosReveal, QueryState, posError, uncertainWrite, usePosConfirmation } from './pos-ui';
+import { posTheme } from './pos-theme';
+import {
+  Field,
+  Notice,
+  PosColumns,
+  PosEmptyState,
+  PosHeader,
+  PosPage,
+  PosSectionHeader,
+  PosStatusBadge,
+  QueryState,
+  posError,
+  posPane,
+  uncertainWrite,
+  usePosConfirmation,
+} from './pos-ui';
+import { recoverPendingSale } from './sale-journal-contract';
 
 const saleLocks = new Set<string>();
-const historyLabels: Record<string, string> = {
-  CHARGE: 'Sử dụng dịch vụ', ADJUSTMENT: 'Điều chỉnh', VOID: 'Đảo ghi nhận', REFUND: 'Hoàn hạn mức',
-};
 
-function money(value: number, currency: string) {
-  return value.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) + ' ' + currency;
+function formatMoney(value: number, currency: string) {
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 4 })} ${currency}`;
 }
 
 export function PosUsage() {
   const pos = usePos();
   const cache = useQueryClient();
   const assertScope = usePosScopeGuard();
-  const [serviceId, setServiceId] = useState('');
+  const params = useLocalSearchParams<{ serviceId?: string }>();
+
+  const sellable = useMemo(
+    () => pos.scope.services.filter(service => service.permissions.includes('SERVICE_SALE')),
+    [pos.scope.services],
+  );
+  const serviceNameById = useMemo(
+    () => new Map(pos.scope.services.map(item => [item.serviceId, item.name])),
+    [pos.scope.services],
+  );
+
+  const paramServiceId = typeof params.serviceId === 'string' ? params.serviceId : '';
+  const [selectedServiceId, setServiceId] = useState<string | null>(null);
+  const serviceId =
+    selectedServiceId !== null
+      ? selectedServiceId
+      : sellable.some(item => item.serviceId === paramServiceId)
+        ? paramServiceId
+        : '';
+
   const [account, setAccount] = useState('');
   const [passenger, setPassenger] = useState('');
   const [identified, setIdentified] = useState<{ bookingPassengerId: string; passengerName: string }>();
@@ -39,48 +80,127 @@ export function PosUsage() {
   const [receipt, setReceipt] = useState<Sale>();
   const [selectedSale, setSelectedSale] = useState('');
   const [issue, setIssue] = useState<string>();
-  const sellable = pos.scope.services.filter(service => service.permissions.includes('SERVICE_SALE'));
+
   const service = sellable.find(item => item.serviceId === serviceId);
   const { terminalId, areaId } = pos.scope.terminal;
   const saleScope = { owner: pos.owner, terminalId, areaId, cruiseId: pos.scope.cruiseId, signedInAt: pos.signedInAt };
   const pendingKey = [...pos.key, 'pending-sale'];
+
   const pending = useQuery({
-    queryKey: pendingKey, queryFn: () => readPendingSale(saleScope), enabled: !!sellable.length, retry: false, staleTime: 0,
+    queryKey: pendingKey,
+    queryFn: () => readPendingSale(saleScope),
+    enabled: sellable.length > 0,
+    retry: false,
+    staleTime: 0,
   });
-  const canReadRequests = pos.scope.services.some(item => item.permissions.includes('SERVICE_REQUEST_READ'));
+
+  const canReadRequests = pos.capabilities.canReadRequests;
   const requests = usePosRequests(pos, sellable.length > 0);
-  const passengerOptions = requests.error ? [] : passengersFromRequests(pos.scope.services, requests.data ?? []);
+  const passengerOptions = useMemo(
+    () => (requests.error ? [] : passengersFromRequests(pos.scope.services, requests.data ?? [])),
+    [pos.scope.services, requests.data, requests.error],
+  );
+
   const statement = useQuery({
     queryKey: [...pos.key, 'statement', lookup?.account, lookup?.passenger],
     queryFn: ({ signal }) => pos.client.statement(lookup!.account, lookup!.passenger, signal),
-    enabled: !!lookup && !!sellable.length, retry: false, staleTime: 0,
+    enabled: !!lookup && sellable.length > 0,
+    retry: false,
+    staleTime: 0,
   });
+
   const detail = useQuery({
-    queryKey: [...pos.key, 'sale', selectedSale], queryFn: ({ signal }) => pos.client.sale(selectedSale, signal),
-    enabled: !!selectedSale && !!sellable.length, retry: false,
+    queryKey: [...pos.key, 'sale', selectedSale],
+    queryFn: ({ signal }) => pos.client.sale(selectedSale, signal),
+    enabled: !!selectedSale && sellable.length > 0,
+    retry: false,
   });
+
+  const { refreshing, onRefresh } = usePosRefresh(async () => {
+    const tasks: Promise<unknown>[] = [pos.refreshSession(), pending.refetch()];
+    if (canReadRequests) tasks.push(requests.refetch());
+    if (lookup) tasks.push(statement.refetch());
+    if (selectedSale) tasks.push(detail.refetch());
+    await Promise.allSettled(tasks);
+  });
+
   const accountId = account.trim().toLowerCase();
   const bookingPassengerId = passenger.trim().toLowerCase();
-  const existingRequest = !requests.error && requests.data?.some(row => row.serviceId === serviceId
-    && row.bookingPassengerId === bookingPassengerId && ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(row.status));
-  const validIds = uuid.safeParse(accountId).success && uuid.safeParse(bookingPassengerId).success;
+  const validPassenger = uuid.safeParse(bookingPassengerId).success;
+  const validAccount = uuid.safeParse(accountId).success;
+  const validIds = validPassenger && validAccount;
   const matched = lookup?.account === accountId && lookup?.passenger === bookingPassengerId;
+
   const recovery = pending.data?.kind === 'own' ? pending.data.sale : undefined;
+  const hasBlockingPending = pending.data !== null && pending.data !== undefined;
   const canReplay = !!recovery && sellable.some(item => item.serviceId === recovery.input.serviceId);
+
   const budget = matched && !statement.error ? statement.data?.budget : undefined;
   const price = service?.unitPrice;
   const selectedPrice = salePrice.safeParse({ amount: price, currency: service?.currency });
-  const fundsIssue = budget && service && price != null && price > 0 && (
-    service.currency !== budget.currency ? 'Đơn giá và hạn mức dùng khác loại tiền.'
-      : price > budget.accountRemaining || price > budget.remainingAmount ? 'Hạn mức còn lại không đủ cho một lượt sử dụng.' : undefined
+  const existingRequest =
+    !requests.error &&
+    requests.data?.some(
+      row =>
+        row.serviceId === serviceId &&
+        row.bookingPassengerId === bookingPassengerId &&
+        ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(row.status),
+    );
+
+  const fundsIssue =
+    budget &&
+    service &&
+    price != null &&
+    price > 0 &&
+    (service.currency !== budget.currency
+      ? 'Đơn giá và hạn mức dùng khác loại tiền. Không tự quy đổi tiền tệ.'
+      : price > budget.accountRemaining || price > budget.remainingAmount
+        ? 'Hạn mức còn khả dụng không đủ cho một lượt sử dụng.'
+        : undefined);
+
+  const scheduleTrimmed = schedule.trim();
+  const scheduleValid = !scheduleTrimmed || uuid.safeParse(scheduleTrimmed).success;
+
+  const canReview =
+    !!service &&
+    selectedPrice.success &&
+    validIds &&
+    !!budget &&
+    !fundsIssue &&
+    !statement.isFetching &&
+    pending.data === null &&
+    !pending.error &&
+    !pending.isFetching &&
+    scheduleValid;
+
+  const confirm = usePosConfirmation(
+    () => { void pos.refreshSession(); },
+    pos.verified && !pending.error && !pending.isFetching && (canReplay || canReview),
+    false,
   );
-  const canReview = !!service && selectedPrice.success
-    && validIds && !!budget && !fundsIssue && !statement.isFetching
-    && pending.data === null && !pending.error && !pending.isFetching && (!schedule.trim() || uuid.safeParse(schedule.trim()).success);
-  const confirm = usePosConfirmation(pos.refreshSession, pos.verified && !pending.error && !pending.isFetching && (canReplay || canReview), false);
 
   function updatePending(work: PendingRecord | null) {
     if (cache.getQueryState(pendingKey)) cache.setQueryData(pendingKey, work);
+  }
+
+  function selectPassenger(nextId: string, verifiedIdentity?: { bookingPassengerId: string; passengerName: string }) {
+    setPassenger(nextId);
+    setIdentified(verifiedIdentity);
+    // Always clear stale account association, statement, review, and receipt when switching passenger.
+    // Never delete pending sale journal.
+    setAccount('');
+    setLookup(undefined);
+    setSelectedSale('');
+    setSchedule('');
+    setReceipt(undefined);
+    setIssue(undefined);
+  }
+
+  function updateAccount(value: string) {
+    setAccount(value);
+    setLookup(undefined);
+    setSelectedSale('');
+    setReceipt(undefined);
   }
 
   async function submit(work: PendingSale) {
@@ -98,42 +218,67 @@ export function PosUsage() {
         void pending.refetch();
         throw new ApiError('Hồ sơ chờ đã thay đổi.', 409, 'POS_SALE_BUSY');
       }
-      const input = work;
-      if (input.endpoint !== 'reviewed') throw new ApiError('Hồ sơ cần đối soát trước khi tiếp tục.', 409, 'POS_JOURNAL');
-      if (!input.reviewPrice) throw new ApiError('Hồ sơ cũ chưa có đơn giá và loại tiền đã xác nhận. Liên hệ quản lý để đối soát; hồ sơ vẫn được giữ.', 409, 'POS_PRICE_CONFIRMATION_REQUIRED');
-      const context = await pos.client.context(); assertScope();
+      if (work.endpoint !== 'reviewed') {
+        throw new ApiError('Hồ sơ cần đối soát trước khi tiếp tục.', 409, 'POS_JOURNAL');
+      }
+      if (!work.reviewPrice) {
+        throw new ApiError(
+          'Hồ sơ cũ chưa có đơn giá và loại tiền đã xác nhận. Liên hệ quản lý để đối soát; hồ sơ vẫn được giữ.',
+          409,
+          'POS_PRICE_CONFIRMATION_REQUIRED',
+        );
+      }
+
+      const context = await pos.client.context();
+      assertScope();
       if (!samePosScope(context, pos.scope)) throw new ApiError('Ngữ cảnh đã thay đổi.', 409, 'POS_REVERIFY');
       cache.setQueryData([...pos.key, 'context'], context);
+
       const current = context.services.find(item => item.serviceId === work.input.serviceId);
-      if (!current?.permissions.includes('SERVICE_SALE')) throw new ApiError('Quyền sử dụng dịch vụ đã thay đổi.', 403);
-      const latest = await pos.client.statement(input.input.onboardAccountId, input.input.bookingPassengerId); assertScope();
-      cache.setQueryData([...pos.key, 'statement', input.input.onboardAccountId, input.input.bookingPassengerId], latest);
-      verifySalePreflight(current, latest.budget, input.reviewPrice, false);
+      if (!current?.permissions.includes('SERVICE_SALE')) {
+        throw new ApiError('Quyền sử dụng dịch vụ đã thay đổi.', 403);
+      }
+
+      const latest = await pos.client.statement(work.input.onboardAccountId, work.input.bookingPassengerId);
+      assertScope();
+      cache.setQueryData([...pos.key, 'statement', work.input.onboardAccountId, work.input.bookingPassengerId], latest);
+      verifySalePreflight(current, latest.budget, work.reviewPrice, false);
+
       // Persist the exact reviewed request before its first and only POST.
-      try { await savePendingSale(saleScope, input); }
-      catch {
+      try {
+        await savePendingSale(saleScope, work);
+      } catch {
         void pending.refetch();
         throw new ApiError('Không lưu được hồ sơ chờ.', 409, 'POS_JOURNAL');
       }
-      updatePending({ kind: 'own', sale: input });
+      updatePending({ kind: 'own', sale: work });
+
       let result: Sale;
       try {
         assertScope();
-        result = await pos.client.recordSale(input.input, input.reviewPrice);
-        verifySaleIntent(result, input.input, { terminalId, areaId, owner: pos.owner }, input.reviewPrice);
+        result = await pos.client.recordSale(work.input, work.reviewPrice);
+        verifySaleIntent(result, work.input, { terminalId, areaId, owner: pos.owner }, work.reviewPrice);
         assertScope();
       } catch (error) {
         if (error instanceof ApiError && error.code === 'POS_PRICE_CHANGED') {
           void cache.invalidateQueries({ queryKey: pos.key });
         }
-        if (uncertainWrite(error) || (error instanceof ApiError && error.code === 'POS_REVERIFY') || (error instanceof ApiError && error.code === 'POS_IDEMPOTENCY_CONFLICT')) {
-          setIssue('Kết quả giao dịch chưa được xác nhận. Hồ sơ chờ giữ nguyên nội dung và mã giao dịch.');
+        if (
+          uncertainWrite(error) ||
+          (error instanceof ApiError && (error.code === 'POS_REVERIFY' || error.code === 'POS_IDEMPOTENCY_CONFLICT'))
+        ) {
+          setIssue('Chưa xác nhận được kết quả giao dịch. Hồ sơ chờ được giữ nguyên để đối soát.');
         } else {
-          try { await clearPendingSale(saleScope, input.input.idempotencyKey); updatePending(null); }
-          catch { setIssue('Không xóa được hồ sơ chờ trên thiết bị. Liên hệ quản lý để đối soát.'); }
+          try {
+            await clearPendingSale(saleScope, work.input.idempotencyKey);
+            updatePending(null);
+          } catch {
+            setIssue('Không xóa được hồ sơ chờ trên thiết bị. Liên hệ quản lý để đối soát.');
+          }
         }
         throw error;
       }
+
       setReceipt(result);
       setServiceId('');
       setSchedule('');
@@ -141,31 +286,52 @@ export function PosUsage() {
       setPassenger(result.bookingPassengerId);
       setLookup({ account: result.onboardAccountId, passenger: result.bookingPassengerId });
       try {
-        await clearPendingSale(saleScope, input.input.idempotencyKey);
+        await clearPendingSale(saleScope, work.input.idempotencyKey);
         updatePending(null);
       } catch {
-        setIssue('Giao dịch đã được xác nhận nhưng còn hồ sơ chờ trên thiết bị. Đọc lại kết quả để đối soát.');
+        setIssue('Giao dịch đã được xác nhận nhưng còn hồ sơ chờ trên thiết bị. Kiểm tra lại kết quả để đối soát.');
       }
       void cache.invalidateQueries({ queryKey: pos.key });
-    } finally { saleLocks.delete(terminalId); }
+    } finally {
+      saleLocks.delete(terminalId);
+    }
   }
 
-  function review() {
+  function openReviewConfirmation() {
     if (!canReview || !service || !selectedPrice.success) return;
+    const passengerDisplay =
+      identified?.bookingPassengerId === bookingPassengerId
+        ? identified.passengerName
+        : passengerReference(bookingPassengerId, passengerOptions);
     const work: PendingSale = {
-      version: 2, endpoint: 'reviewed', state: 'PENDING_VERIFICATION',
+      version: 2,
+      endpoint: 'reviewed',
+      state: 'PENDING_VERIFICATION',
       serviceName: service.name,
       reviewPrice: selectedPrice.data,
       input: {
-        serviceId, onboardAccountId: accountId, bookingPassengerId, quantity: 1,
-        scheduleId: schedule.trim() || undefined,
+        serviceId,
+        onboardAccountId: accountId,
+        bookingPassengerId,
+        quantity: 1,
+        scheduleId: scheduleTrimmed || undefined,
         idempotencyKey: nativeUuid.v4(),
       },
     };
-    work.originalRequest = { ...work.input, expectedUnitPrice: selectedPrice.data.amount, expectedCurrency: selectedPrice.data.currency };
+    work.originalRequest = {
+      ...work.input,
+      expectedUnitPrice: selectedPrice.data.amount,
+      expectedCurrency: selectedPrice.data.currency,
+    };
+
     confirm.open({
-      title: 'Bán dịch vụ mới',
-      description: [work.serviceName + ' · 1 lượt · ' + money(selectedPrice.data.amount, selectedPrice.data.currency) + ' theo danh mục hiện tại.', identified?.bookingPassengerId === work.input.bookingPassengerId ? identified.passengerName : passengerReference(work.input.bookingPassengerId, passengerOptions), 'Tài khoản …' + work.input.onboardAccountId.slice(-8), ...(work.input.scheduleId ? ['Lịch dịch vụ …' + work.input.scheduleId.slice(-8)] : [])].join('\n'),
+      title: 'Xác nhận giao dịch',
+      description: [
+        `${work.serviceName} · 1 lượt`,
+        `Tổng ghi nhận: ${formatMoney(selectedPrice.data.amount, selectedPrice.data.currency)}`,
+        `Hành khách: ${passengerDisplay}`,
+        `Điểm phục vụ: ${pos.scope.terminal.name}`,
+      ].join('\n'),
       run: () => submit(work),
     });
   }
@@ -173,146 +339,495 @@ export function PosUsage() {
   function reconcile(work: PendingSale) {
     confirm.open({
       title: 'Đối soát giao dịch đang chờ',
-      description: `${work.serviceName}. Đọc lại kết quả giao dịch gốc. Hồ sơ chờ được giữ nếu chưa tìm thấy hoặc chưa xác minh được.`,
+      description: `${work.serviceName}. Hệ thống sẽ đọc lại kết quả của giao dịch gốc và giữ nguyên hồ sơ chờ nếu chưa xác minh được.`,
       run: async () => {
         if (saleLocks.has(terminalId)) throw new ApiError('Giao dịch đang được xử lý.', 409, 'POS_SALE_BUSY');
         saleLocks.add(terminalId);
         try {
           assertScope();
-          const saved = await readPendingSale(saleScope); assertScope();
-          if (saved?.kind !== 'own' || saved.sale.input.idempotencyKey !== work.input.idempotencyKey)
+          const saved = await readPendingSale(saleScope);
+          assertScope();
+          if (saved?.kind !== 'own' || saved.sale.input.idempotencyKey !== work.input.idempotencyKey) {
             throw new ApiError('Hồ sơ chờ đã thay đổi.', 409, 'POS_JOURNAL');
-          const result = await recoverPendingSale(pos.client, saved.sale, { terminalId, areaId, owner: pos.owner }); assertScope();
-          setReceipt(result); setIssue(undefined);
+          }
+          const result = await recoverPendingSale(pos.client, saved.sale, { terminalId, areaId, owner: pos.owner });
+          assertScope();
+          setReceipt(result);
+          setIssue(undefined);
           try {
-            await clearPendingSale(saleScope, saved.sale.input.idempotencyKey); assertScope();
+            await clearPendingSale(saleScope, saved.sale.input.idempotencyKey);
+            assertScope();
             updatePending(null);
           } catch {
             setIssue('Giao dịch đã được đối soát nhưng còn hồ sơ chờ trên thiết bị. Thử lại hoặc liên hệ quản lý.');
           }
           void cache.invalidateQueries({ queryKey: pos.key });
         } catch (error) {
-          setIssue(error instanceof ApiError && error.status === 404
-            ? 'Chưa tìm thấy giao dịch gốc. Hồ sơ được giữ để quản lý đối soát; chưa thể tạo giao dịch thay thế.'
-            : 'Chưa xác minh được giao dịch gốc. Hồ sơ chờ được giữ nguyên.');
+          setIssue(
+            error instanceof ApiError && error.status === 404
+              ? 'Chưa tìm thấy giao dịch gốc trên máy chủ. Hồ sơ được giữ nguyên để quản lý đối soát; chưa thể tạo giao dịch mới.'
+              : 'Chưa xác minh được giao dịch gốc. Hồ sơ chờ được giữ nguyên.',
+          );
           throw error;
-        } finally { saleLocks.delete(terminalId); }
+        } finally {
+          saleLocks.delete(terminalId);
+        }
       },
     });
   }
 
-  function updateAccount(value: string) {
-    setAccount(value);
-    setLookup(undefined);
-    setSelectedSale('');
-  }
-  function updatePassenger(value: string) {
-    setPassenger(value);
-    setIdentified(undefined);
-    setLookup(undefined);
-    setSelectedSale('');
-    setSchedule('');
-  }
-  function reload() {
-    pos.refreshSession();
-    void pending.refetch();
-    if (canReadRequests) void requests.refetch();
-    if (lookup) void statement.refetch();
-    if (selectedSale) void detail.refetch();
+  const health = derivePosSessionHealth({
+    verified: pos.verified,
+    isFetching: pos.isVerifying,
+    sessionError: pos.sessionError,
+    expiresAt: pos.expiresAt,
+  });
+
+  if (!sellable.length) {
+    return (
+      <PosPage title="Ghi nhận dịch vụ" wide>
+        <PosEmptyState
+          icon="lock"
+          title="Chưa có quyền ghi nhận dịch vụ mới"
+          description="Điểm phục vụ hoặc tài khoản hiện tại chưa được cấp quyền ghi nhận sử dụng dịch vụ và tra cứu hạn mức."
+        />
+      </PosPage>
+    );
   }
 
-  if (!sellable.length) return <PosPage title="Hạn mức nội bộ"><Notice tone="warning">Bạn chưa có quyền ghi nhận sử dụng hoặc xem sao kê trong phiên này.</Notice></PosPage>;
-  return <PosPage title="Hạn mức nội bộ" refresh={reload} refreshing={pending.isRefetching || statement.isRefetching || detail.isRefetching}>
-    {!!pos.sessionError && <Notice tone="error" retry={pos.refreshSession}>{posError(pos.sessionError)}</Notice>}
-    <QueryState query={pending} />
-    {pending.data?.kind === 'blocked' &&
-      <Notice tone="warning">Thiết bị còn giao dịch chờ thuộc phiên khác. Nhờ nhân viên đã lập giao dịch hoặc quản lý đối soát trước khi ghi nhận thêm.</Notice>}
-    {pending.data?.kind === 'corrupted' &&
-      <Notice tone="error">{posError(new ApiError('Hồ sơ giao dịch chờ trên thiết bị không đọc được. Liên hệ quản lý để đối soát; chưa thể tạo giao dịch mới.', 409, 'POS_JOURNAL_CORRUPTED'))}</Notice>}
-    {!!issue && <Notice tone="warning">{issue}</Notice>}
-    {pending.data?.kind === 'own' && pending.data.previousSession && <Notice tone="warning">Giao dịch được lập trong lần đăng nhập trước của bạn. Kiểm tra hồ sơ trước khi đối soát cùng mã.</Notice>}
-    {recovery && <View style={ui.card}>
-      <Text style={ui.sectionTitle}>Giao dịch chờ đối soát</Text>
-      <Text style={ui.sectionTitle}>{recovery.serviceName}</Text>
-      <Disclosure title="Chi tiết đối soát"><Text selectable style={ui.caption}>Hành khách: {recovery.input.bookingPassengerId}{'\n'}Mã giao dịch: {recovery.input.idempotencyKey}</Text></Disclosure>
-      {!recovery.reviewPrice && <Notice tone="warning">Hồ sơ cũ chưa có đơn giá và loại tiền đã xác nhận. Liên hệ quản lý để đối soát; hồ sơ vẫn được giữ.</Notice>}
-      {!!recovery.reviewPrice && !canReplay && <Notice tone="warning">Quyền ghi nhận dịch vụ này đã thay đổi. Liên hệ quản lý để đối soát.</Notice>}
-      <PassengerButton label="Đọc lại kết quả giao dịch" disabled={!pos.verified || !canReplay || confirm.pending || pending.isFetching}
-        onPress={() => reconcile(recovery)} />
-    </View>}
-    {receipt && <SaleSummary sale={receipt} confirmed />}
-    <View style={ui.card}>
-      <Text style={ui.sectionTitle}>Bán dịch vụ mới</Text>
-      <Text style={ui.body}>Bán mới tạo yêu cầu dịch vụ và ghi nhận phí. Yêu cầu đã có cần được xử lý tại mục Yêu cầu dịch vụ.</Text>
-      {pos.employeePermissions.includes('CHECKIN_BOARDING') && <PosCardAction onIdentified={result => { updatePassenger(result.bookingPassengerId); setIdentified(result); }} />}
-      {canReadRequests && <QueryState query={requests} />}
-      {passengerOptions.length > 0 && <Choice label="Hành khách từ yêu cầu trong phiên" value={bookingPassengerId}
-        onChange={updatePassenger} disabled={!pos.verified || confirm.pending}
-        items={passengerOptions} />}
-      <Field label="Mã hồ sơ hành khách" value={passenger} onChangeText={updatePassenger} maxLength={36}
-        error={passenger.trim() && !uuid.safeParse(bookingPassengerId).success ? 'Mã hồ sơ hành khách phải là UUID hợp lệ.' : undefined} />
-      <Field label="Mã tài khoản trên tàu" value={account} onChangeText={updateAccount} maxLength={36}
-        error={account.trim() && !uuid.safeParse(accountId).success ? 'Mã tài khoản trên tàu phải là UUID hợp lệ.' : undefined} />
-      <PassengerButton label="Tra sao kê" variant="secondary" disabled={!validIds || !pos.verified || confirm.pending}
-        loading={statement.isFetching} onPress={() => {
-          if (matched) void statement.refetch();
-          else { setSelectedSale(''); setLookup({ account: accountId, passenger: bookingPassengerId }); }
-        }} />
-      {lookup && <QueryState query={statement} />}
-      {budget && <AmountRow label="Hạn mức còn lại" value={money(budget.remainingAmount, budget.currency)} prominent />}
-      <Choice label="Dịch vụ" value={serviceId} onChange={value => { setServiceId(value); setSchedule(''); }}
-        disabled={!budget || !!pending.data || confirm.pending}
-        items={sellable.map(item => ({ id: item.serviceId, label: item.name }))} />
-      {!!service && <Text style={ui.body}>{service.unitPrice !== null && service.currency
-        ? `Đơn giá hiện tại ${money(service.unitPrice, service.currency)} · 1 lượt` : 'Dịch vụ chưa có giá hợp lệ.'}</Text>}
-      {existingRequest && <Notice tone="warning">Hành khách đang có yêu cầu cho dịch vụ này. Kiểm tra mục Yêu cầu dịch vụ trước khi bán thêm; thao tác này tạo khoản phí mới.</Notice>}
-      <Disclosure title="Nhập mã lịch phục vụ"><Field label="Mã lịch phục vụ (tùy chọn)" value={schedule} onChangeText={setSchedule} maxLength={36}
-        editable={!!service && !pending.data && !confirm.pending}
-        error={schedule.trim() && !uuid.safeParse(schedule.trim()).success ? 'Mã lịch phục vụ phải là UUID hợp lệ.' : undefined} /></Disclosure>
-      {!!fundsIssue && <Notice tone="warning">{fundsIssue}</Notice>}
-      {!!service && !selectedPrice.success && <Notice tone="warning">Đơn giá hoặc loại tiền chưa được xác nhận để ghi nhận giao dịch. Không tự quy đổi tiền tệ.</Notice>}
-      <PassengerButton label="Xem lại giao dịch bán mới" disabled={!canReview || !pos.verified || confirm.pending} onPress={review} />
-    </View>
-    {lookup && <>
-      <Text accessibilityRole="header" style={ui.sectionTitle}>Hạn mức hành khách và lịch sử tài khoản</Text>
-      <Notice tone="neutral">Hạn mức theo hành khách đã tra cứu. Lịch sử bên dưới gồm toàn bộ giao dịch của tài khoản trên tàu, có thể gồm các hành khách khác trong tài khoản.</Notice>
-      {statement.data && !statement.error && <>
-        <View style={ui.card}>
-          <AmountRow label="Hạn mức tài khoản" value={money(statement.data.budget.allocatedAmount, statement.data.budget.currency)} />
-          <AmountRow label="Tài khoản đã sử dụng" value={money(statement.data.budget.usedAmount, statement.data.budget.currency)} />
-          <AmountRow label="Tài khoản còn khả dụng" value={money(statement.data.budget.accountRemaining, statement.data.budget.currency)} />
-          <AmountRow label="Hành khách còn khả dụng" value={money(statement.data.budget.remainingAmount, statement.data.budget.currency)} prominent />
+  const passengerDisplay =
+    identified?.bookingPassengerId === bookingPassengerId
+      ? identified.passengerName
+      : validPassenger
+        ? passengerReference(bookingPassengerId, passengerOptions)
+        : null;
+
+  const activeStep = !validPassenger ? 1 : !budget ? 2 : !service ? 3 : 4;
+
+  return (
+    <PosPage title="Ghi nhận dịch vụ" wide refresh={onRefresh} refreshing={refreshing}>
+      <PosHeader
+        eyebrow="GIAO DỊCH HẠN MỨC"
+        title="Ghi nhận dịch vụ"
+        subtitle={`${pos.scope.terminal.name} · Ghi nhận theo hạn mức nội bộ (1 lượt / giao dịch)`}
+        right={<PosSessionStatus health={health} compact onDark />}
+      />
+
+      {!!pos.sessionError && (
+        <Notice tone="error" retry={onRefresh}>
+          {posError(pos.sessionError)}
+        </Notice>
+      )}
+
+      <QueryState query={pending} />
+
+      <PosPendingTransaction
+        record={pending.data}
+        canReplay={canReplay}
+        verified={pos.verified}
+        busy={confirm.pending || pending.isFetching}
+        onReconcile={reconcile}
+      />
+
+      {!!issue && <Notice tone="warning">{issue}</Notice>}
+
+      {receipt && (
+        <PosSaleReceipt
+          sale={receipt}
+          serviceName={serviceNameById.get(receipt.serviceId)}
+          passengerLabel={
+            identified?.bookingPassengerId === receipt.bookingPassengerId
+              ? identified.passengerName
+              : passengerReference(receipt.bookingPassengerId, passengerOptions)
+          }
+          confirmed
+        />
+      )}
+
+      <View style={styles.stepperRow}>
+        {(
+          [
+            [1, '1. Hành khách'],
+            [2, '2. Hạn mức'],
+            [3, '3. Dịch vụ'],
+            [4, '4. Xác nhận'],
+          ] as const
+        ).map(([stepNum, label]) => {
+          const done = stepNum < activeStep;
+          const current = stepNum === activeStep;
+          return (
+            <View
+              key={stepNum}
+              style={[
+                styles.stepChip,
+                done && styles.stepChipDone,
+                current && styles.stepChipCurrent,
+              ]}>
+              <Text
+                style={[
+                  styles.stepChipText,
+                  (done || current) && styles.stepChipTextActive,
+                ]}
+                numberOfLines={1}>
+                {label}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+
+      <PosColumns>
+        <View style={posPane}>
+          {/* STEP 1: Passenger Identity */}
+          <View style={styles.stepCard}>
+            <View style={styles.stepHeader}>
+              <PosSectionHeader title="Bước 1: Xác minh hành khách" />
+              {validPassenger && <PosStatusBadge label="Đã chọn" tone="completed" />}
+            </View>
+
+            {pos.capabilities.canLookupPassengerCard && (
+              <PosCardAction
+                onIdentified={result => {
+                  selectPassenger(result.bookingPassengerId, result);
+                }}
+              />
+            )}
+
+            {canReadRequests && <QueryState query={requests} />}
+
+            {passengerOptions.length > 0 && (
+              <Choice
+                label="Chọn từ hành khách có yêu cầu tại điểm phục vụ"
+                value={bookingPassengerId}
+                onChange={value => selectPassenger(value)}
+                disabled={!pos.verified || confirm.pending}
+                items={passengerOptions}
+              />
+            )}
+
+            <Disclosure title="Nhập mã hồ sơ hành khách thủ công">
+              <Field
+                label="Mã hồ sơ hành khách"
+                value={passenger}
+                onChangeText={value => selectPassenger(value)}
+                maxLength={36}
+                placeholder="Nhập mã hồ sơ hợp lệ"
+                error={passenger.trim() && !validPassenger ? 'Mã hồ sơ hành khách chưa đúng định dạng.' : undefined}
+              />
+            </Disclosure>
+
+            {passengerDisplay && (
+              <View style={styles.verifiedPillBox}>
+                <Text style={styles.verifiedLabel}>Hành khách đang chọn</Text>
+                <Text style={styles.verifiedValue}>{passengerDisplay}</Text>
+              </View>
+            )}
+          </View>
+
+          {/* STEP 2: Account & Allowance Verification */}
+          {validPassenger && (
+            <View style={styles.stepCard}>
+              <View style={styles.stepHeader}>
+                <PosSectionHeader title="Bước 2: Xác minh tài khoản & hạn mức" />
+                {budget && <PosStatusBadge label="Đã xác minh" tone="completed" />}
+              </View>
+
+              <Field
+                label="Mã tài khoản trên tàu"
+                value={account}
+                onChangeText={updateAccount}
+                maxLength={36}
+                placeholder="Nhập mã tài khoản trên tàu để kiểm tra hạn mức"
+                error={account.trim() && !validAccount ? 'Mã tài khoản trên tàu chưa đúng định dạng.' : undefined}
+              />
+
+              <PassengerButton
+                label={budget ? 'Kiểm tra lại hạn mức' : 'Kiểm tra hạn mức hành khách'}
+                variant={budget ? 'secondary' : 'filled'}
+                disabled={!validIds || !pos.verified || confirm.pending}
+                loading={statement.isFetching}
+                onPress={() => {
+                  if (matched) void statement.refetch();
+                  else {
+                    setSelectedSale('');
+                    setLookup({ account: accountId, passenger: bookingPassengerId });
+                  }
+                }}
+              />
+
+              {lookup && <QueryState query={statement} />}
+
+              {budget && (
+                <View style={styles.allowanceHighlight}>
+                  <Text style={styles.allowanceLabel}>Hạn mức còn khả dụng của hành khách</Text>
+                  <Text style={styles.allowanceValue}>
+                    {formatMoney(budget.remainingAmount, budget.currency)}
+                  </Text>
+                  <Text style={styles.allowanceSub}>
+                    Tài khoản còn khả dụng: {formatMoney(budget.accountRemaining, budget.currency)}
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
         </View>
-        {!statement.data.history.length && <Notice tone="neutral">Chưa có giao dịch sử dụng hạn mức.</Notice>}
-        {[...statement.data.history].reverse().map(row => <View style={ui.card} key={row.transactionId}>
-          <Text style={ui.sectionTitle}>{historyLabels[row.type] ?? row.type}</Text>
-          <Text style={ui.body}>{money(row.amount, statement.data.budget.currency)} · {dateTime(row.recordedAt)}</Text>
-          {row.sourceType === 'POS_SALE' && row.sourceReferenceId &&
-            <PassengerButton label={selectedSale === row.sourceReferenceId ? 'Ẩn bản ghi POS' : 'Xem bản ghi POS'} variant="text" disabled={!pos.verified}
-              onPress={() => setSelectedSale(current => current === row.sourceReferenceId ? '' : (row.sourceReferenceId ?? ''))} />}
-          {row.sourceType === 'POS_SALE' && row.sourceReferenceId === selectedSale && <>
-            <QueryState query={detail} />
-            {detail.data && !detail.error && <SaleSummary sale={detail.data} />}
-          </>}
-        </View>)}
-      </>}
-    </>}
-    {confirm.ui}
-  </PosPage>;
+
+        <View style={posPane}>
+          {/* STEP 3: Service Selection */}
+          {budget && (
+            <View style={styles.stepCard}>
+              <View style={styles.stepHeader}>
+                <PosSectionHeader title="Bước 3: Chọn dịch vụ (1 lượt)" />
+                {service && <PosStatusBadge label={service.code} tone="active" />}
+              </View>
+
+              <View style={styles.serviceList}>
+                {sellable.map(item => {
+                  const selected = item.serviceId === serviceId;
+                  const media = resolveServiceMedia({ id: item.serviceId, code: item.code, name: item.name });
+                  return (
+                    <Pressable
+                      key={item.serviceId}
+                      disabled={hasBlockingPending || confirm.pending}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, checked: selected }}
+                      onPress={() => {
+                        setServiceId(item.serviceId);
+                        setSchedule('');
+                      }}
+                      android_ripple={{ color: posTheme.brand.tealSoft }}
+                      style={({ pressed }) => [
+                        styles.serviceOption,
+                        selected && styles.serviceOptionSelected,
+                        pressed && { opacity: 0.85 },
+                      ]}>
+                      <View style={styles.serviceThumb}>
+                        <PassengerImage
+                          media={media}
+                          aspectRatio={1}
+                          recyclingKey={`pos-sale-svc-${item.serviceId}`}
+                          accessibilityLabel={media.alt}
+                        />
+                      </View>
+                      <View style={styles.serviceOptionCopy}>
+                        <Text style={styles.serviceOptionName} numberOfLines={2}>{item.name}</Text>
+                        <Text style={styles.serviceOptionPrice}>
+                          {item.unitPrice !== null && item.currency
+                            ? `${formatMoney(item.unitPrice, item.currency)} · 1 lượt`
+                            : 'Chưa có đơn giá hợp lệ'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {existingRequest && (
+                <Notice tone="warning">
+                  Hành khách đang có yêu cầu phục vụ cho dịch vụ này. Kiểm tra mục Yêu cầu phục vụ trước khi ghi nhận mới để tránh tính phí hai lần.
+                </Notice>
+              )}
+
+              {!!service && (
+                <Disclosure title="Mã lịch phục vụ (tùy chọn)">
+                  <Field
+                    label="Mã lịch phục vụ"
+                    value={schedule}
+                    onChangeText={setSchedule}
+                    maxLength={36}
+                    editable={!hasBlockingPending && !confirm.pending}
+                    error={!scheduleValid ? 'Mã lịch phục vụ chưa đúng định dạng.' : undefined}
+                  />
+                </Disclosure>
+              )}
+            </View>
+          )}
+
+          {/* STEP 4 & 5: Sale Review & Confirm */}
+          {budget && service && (
+            <View style={styles.stepCard}>
+              <PosSectionHeader title="Bước 4: Xem lại & xác nhận giao dịch" />
+
+              <View style={styles.reviewBox}>
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Hành khách</Text>
+                  <Text style={styles.reviewValue}>{passengerDisplay}</Text>
+                </View>
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Dịch vụ</Text>
+                  <Text style={styles.reviewValue}>{service.name}</Text>
+                </View>
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Số lượng</Text>
+                  <Text style={styles.reviewValue}>1 lượt</Text>
+                </View>
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Tổng ghi nhận</Text>
+                  <Text style={styles.reviewTotal}>
+                    {selectedPrice.success
+                      ? formatMoney(selectedPrice.data.amount, selectedPrice.data.currency)
+                      : 'Chưa có giá hợp lệ'}
+                  </Text>
+                </View>
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Điểm phục vụ</Text>
+                  <Text style={styles.reviewValue}>{pos.scope.terminal.name}</Text>
+                </View>
+              </View>
+
+              {!!fundsIssue && <Notice tone="warning">{fundsIssue}</Notice>}
+              {!selectedPrice.success && (
+                <Notice tone="warning">
+                  Đơn giá hoặc loại tiền chưa hợp lệ để ghi nhận giao dịch. Không tự quy đổi tiền tệ.
+                </Notice>
+              )}
+
+              <PassengerButton
+                label="Xác nhận giao dịch"
+                icon="arrow_forward"
+                disabled={!canReview || !pos.verified || confirm.pending}
+                onPress={openReviewConfirmation}
+              />
+            </View>
+          )}
+
+          {/* Statement & Transaction History */}
+          {matched && statement.data && !statement.error && (
+            <PosStatementPanel
+              statement={statement.data}
+              selectedSaleId={selectedSale}
+              saleDetailQuery={detail}
+              verified={pos.verified}
+              serviceNameById={serviceNameById}
+              onToggleSale={saleId =>
+                setSelectedSale(current => (current === saleId ? '' : saleId))
+              }
+            />
+          )}
+        </View>
+      </PosColumns>
+
+      {confirm.ui}
+    </PosPage>
+  );
 }
 
-function SaleSummary({ sale, confirmed = false }: { sale: Sale; confirmed?: boolean }) {
-  return <View style={ui.card}>
-    {confirmed && <Notice tone="success">Đã ghi nhận sử dụng dịch vụ.</Notice>}
-    <PosReveal>
-      <Text selectable style={ui.amount}>{money(sale.amount, sale.currency)}</Text>
-      <Text style={ui.body}>{sale.reversedAt ? `Đã đảo ghi nhận · ${dateTime(sale.reversedAt)}` : dateTime(sale.createdAt)}</Text>
-      <Text style={ui.caption}>{passengerReference(sale.bookingPassengerId)}</Text>
-      <Disclosure title="Mã giao dịch">
-        <Text selectable style={ui.caption}>{sale.saleId}</Text>
-        <Text selectable style={ui.caption}>Hồ sơ hành khách: {sale.bookingPassengerId}</Text>
-        <Text selectable style={ui.caption}>Yêu cầu dịch vụ: {sale.serviceRequestId}</Text>
-      </Disclosure>
-    </PosReveal>
-  </View>;
-}
+const styles = StyleSheet.create({
+  stepperRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  stepChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: posTheme.surface.card,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+  },
+  stepChipDone: {
+    backgroundColor: posTheme.status.completed.background,
+    borderColor: posTheme.status.completed.border,
+  },
+  stepChipCurrent: {
+    backgroundColor: posTheme.brand.tealSoft,
+    borderColor: posTheme.brand.teal,
+  },
+  stepChipText: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: posTheme.text.muted },
+  stepChipTextActive: { color: posTheme.text.primary, fontWeight: '700' },
+  stepCard: {
+    backgroundColor: posTheme.surface.card,
+    borderRadius: posTheme.metrics.cardRadius,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    padding: spacing.md,
+    gap: spacing.md,
+  },
+  stepHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  verifiedPillBox: {
+    backgroundColor: posTheme.surface.cardMuted,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    padding: spacing.md,
+    gap: 2,
+  },
+  verifiedLabel: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: posTheme.text.muted },
+  verifiedValue: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: posTheme.text.primary },
+  allowanceHighlight: {
+    backgroundColor: posTheme.status.completed.background,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: posTheme.status.completed.border,
+    padding: spacing.md,
+    gap: 2,
+  },
+  allowanceLabel: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: posTheme.status.completed.foreground },
+  allowanceValue: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    color: posTheme.text.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  allowanceSub: { fontSize: 12, lineHeight: 16, color: posTheme.text.secondary },
+  serviceList: { gap: spacing.xs },
+  serviceOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: posTheme.surface.border,
+    backgroundColor: posTheme.surface.card,
+  },
+  serviceOptionSelected: {
+    borderColor: posTheme.brand.teal,
+    backgroundColor: '#F1F9FA',
+  },
+  serviceThumb: { width: 48, height: 48, borderRadius: 10, overflow: 'hidden', flexShrink: 0 },
+  serviceOptionCopy: { flex: 1, minWidth: 0, gap: 2 },
+  serviceOptionName: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: posTheme.text.primary },
+  serviceOptionPrice: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+    color: posTheme.brand.tealDark,
+    fontVariant: ['tabular-nums'],
+  },
+  reviewBox: {
+    backgroundColor: posTheme.surface.cardMuted,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    padding: spacing.md,
+    gap: 8,
+  },
+  reviewRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
+  reviewLabel: { fontSize: 13, lineHeight: 18, color: posTheme.text.muted },
+  reviewValue: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+    color: posTheme.text.primary,
+  },
+  reviewTotal: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '700',
+    color: posTheme.brand.tealDark,
+    fontVariant: ['tabular-nums'],
+  },
+});

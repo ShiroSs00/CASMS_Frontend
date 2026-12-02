@@ -1,134 +1,470 @@
-import { claimCode, cardPreview } from '../passenger-actions/card-contracts';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { ui } from '@/components/passenger/PassengerUI';
-import { brand, layout } from '@/constants/ocevie';
+import { spacing } from '@/constants/ocevie';
+import { cardPreview, claimCode } from '@/features/passenger-actions/card-contracts';
+import { usePosNavigation } from '@/hooks/use-pos-navigation';
+
 import { usePos } from './PosLayout';
-import { Notice, PosPage, posError } from './pos-ui';
 import { PosCardAction } from './PosCardAction';
+import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
+import { posTheme } from './pos-theme';
+import { Notice, PosEmptyState, PosHeader, PosPage, PosStatusBadge, posError } from './pos-ui';
 
 export function PosScanner() {
   const pos = usePos();
-  const [mode, setMode] = useState<'issue' | 'lookup'>('issue');
+  const nav = usePosNavigation(pos.scopeKey);
+  const canIssue = pos.capabilities.canIssuePassengerCard;
+  const canLookup = pos.capabilities.canLookupPassengerCard;
+  const canUse = canIssue || canLookup;
+  const [mode, setMode] = useState<'issue' | 'lookup'>(canIssue ? 'issue' : 'lookup');
+  const effectiveMode = mode === 'issue' && canIssue ? 'issue' : canLookup ? 'lookup' : 'issue';
 
-  const canUse = pos.employeePermissions.includes('POS_ACCESS') && pos.employeePermissions.includes('CHECKIN_BOARDING');
+  const health = derivePosSessionHealth({
+    verified: pos.verified,
+    isFetching: pos.isVerifying,
+    sessionError: pos.sessionError,
+    expiresAt: pos.expiresAt,
+  });
 
-  return <PosPage title="Quét QR hành khách">
-    {canUse ? <>
-      {!!pos.sessionError && <Notice tone="error" retry={pos.refreshSession}>{posError(pos.sessionError)}</Notice>}
+  return (
+    <PosPage title="Quét mã & đọc thẻ" wide>
+      <PosHeader
+        eyebrow="XÁC MINH HÀNH KHÁCH"
+        title={effectiveMode === 'issue' ? 'Cấp thẻ hành khách' : 'Tra cứu thẻ hành khách'}
+        subtitle={
+          effectiveMode === 'issue'
+            ? 'Quét mã QR nhận thẻ do hành khách xuất trình, sau đó đọc thẻ NFC vật lý.'
+            : 'Đọc thẻ NFC vật lý để xác minh hành khách trong chuyến hiện tại.'
+        }
+        right={<PosSessionStatus health={health} compact onDark />}
+      />
 
-      <PassengerButton label="Cấp thẻ bằng QR" variant={mode === 'issue' ? 'secondary' : 'text'} onPress={() => setMode('issue')} />
-      <PassengerButton label="Tra cứu thẻ NFC" variant={mode === 'lookup' ? 'secondary' : 'text'} onPress={() => setMode('lookup')} />
-      {mode === 'issue' ? <ScannerCamera key={JSON.stringify(pos.key)} enabled={pos.verified} preview={code => { pos.assertReady(); return pos.client.previewCard(code); }} />
-        : pos.verified ? <PosCardAction key={JSON.stringify(pos.key)} /> : <Notice>Cần xác minh phiên POS trước khi đọc thẻ.</Notice>}
+      {!!pos.sessionError && (
+        <Notice tone="error" retry={() => { void pos.refreshSession(); }}>
+          {posError(pos.sessionError)}
+        </Notice>
+      )}
 
-    </> : <Notice tone="neutral">Phiên này chưa có nghiệp vụ cần dùng mã hành khách.</Notice>}
-  </PosPage>;
+      {!canUse ? (
+        <PosEmptyState
+          icon="lock"
+          title="Chưa được cấp quyền nghiệp vụ thẻ"
+          description="Tài khoản hiện tại chưa có quyền cấp thẻ hoặc tra cứu thẻ hành khách tại quầy."
+          actionLabel="Quay lại tổng quan"
+          onAction={() => { nav.goBack('/staff-pos'); }}
+        />
+      ) : (
+        <>
+          {canIssue && canLookup && (
+            <View style={styles.modeBar} accessibilityRole="tablist">
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: effectiveMode === 'issue' }}
+                onPress={() => setMode('issue')}
+                style={[styles.modeTab, effectiveMode === 'issue' && styles.modeTabActive]}>
+                <MaterialIcon
+                  name="qr_code_2"
+                  size={18}
+                  color={effectiveMode === 'issue' ? posTheme.brand.tealDark : posTheme.text.secondary}
+                />
+                <Text style={[styles.modeText, effectiveMode === 'issue' && styles.modeTextActive]}>
+                  Cấp thẻ hành khách
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: effectiveMode === 'lookup' }}
+                onPress={() => setMode('lookup')}
+                style={[styles.modeTab, effectiveMode === 'lookup' && styles.modeTabActive]}>
+                <MaterialIcon
+                  name="assignment_ind"
+                  size={18}
+                  color={effectiveMode === 'lookup' ? posTheme.brand.tealDark : posTheme.text.secondary}
+                />
+                <Text style={[styles.modeText, effectiveMode === 'lookup' && styles.modeTextActive]}>
+                  Tra cứu thẻ NFC
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {effectiveMode === 'issue' ? (
+            <ScannerCamera
+              key={`issue:${pos.scopeKey}`}
+              enabled={pos.verified}
+              onBack={() => { nav.goBack('/staff-pos'); }}
+              preview={code => {
+                pos.assertReady();
+                return pos.client.previewCard(code);
+              }}
+            />
+          ) : pos.verified ? (
+            <PosCardAction key={`lookup:${pos.scopeKey}`} />
+          ) : (
+            <Notice tone="warning">Cần xác minh phiên làm việc trước khi đọc thẻ NFC.</Notice>
+          )}
+        </>
+      )}
+    </PosPage>
+  );
 }
 
-function ScannerCamera({ enabled, preview }: { enabled: boolean; preview: (code: string) => Promise<unknown> }) {
+function ScannerCamera({
+  enabled,
+  onBack,
+  preview,
+}: {
+  enabled: boolean;
+  onBack: () => void;
+  preview: (code: string) => Promise<unknown>;
+}) {
   const [permission, requestPermission, getPermission] = useCameraPermissions({ get: false });
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [requested, setRequested] = useState(false);
+  const [torch, setTorch] = useState(false);
   const [failure, setFailure] = useState<'permission' | 'camera'>();
-  const [result, setResult] = useState<'pending' | 'verified' | 'empty' | 'error'>();
-  const [name, setName] = useState<string>();
+  const [result, setResult] = useState<'pending' | 'verified' | 'invalid' | 'error'>();
   const [claim, setClaim] = useState<{ code: string; bookingPassengerId: string; passengerName: string }>();
   const [error, setError] = useState<unknown>();
+
   const generation = useRef(0);
   const locked = useRef(false);
+  const pendingPreview = useRef(false);
+
   const refreshPermission = useCallback(async () => {
-    try { await getPermission(); setFailure(current => current === 'permission' ? undefined : current); }
-    catch { setFailure('permission'); }
+    try {
+      await getPermission();
+      setFailure(current => (current === 'permission' ? undefined : current));
+    } catch {
+      setFailure('permission');
+    }
   }, [getPermission]);
-  useFocusEffect(useCallback(() => {
-    setFocused(true);
-    void refreshPermission();
-    return () => { generation.current++; locked.current = false; setResult(undefined); setName(undefined); setClaim(undefined); setFocused(false); };
-  }, [refreshPermission]));
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      void refreshPermission();
+      return () => {
+        generation.current += 1;
+        locked.current = false;
+        pendingPreview.current = false;
+        setTorch(false);
+        setResult(undefined);
+        setClaim(undefined);
+        setError(undefined);
+        setFocused(false);
+      };
+    }, [refreshPermission]),
+  );
+
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
-      generation.current++; locked.current = false; setResult(undefined); setName(undefined); setClaim(undefined);
+      generation.current += 1;
+      locked.current = false;
+      pendingPreview.current = false;
+      setTorch(false);
+      setResult(undefined);
+      setClaim(undefined);
+      setError(undefined);
       setActive(state === 'active');
       if (state === 'active' && focused) void refreshPermission();
     });
     return () => subscription.remove();
   }, [focused, refreshPermission]);
 
-
   function reset() {
-    generation.current++; setName(undefined); setError(undefined); setClaim(undefined);
+    generation.current += 1;
+    pendingPreview.current = false;
     locked.current = false;
+    setClaim(undefined);
+    setError(undefined);
     setFailure(undefined);
     setResult(undefined);
   }
 
-  if (!enabled) return <Notice tone="neutral">Camera tạm dừng trong khi xác minh phiên POS.</Notice>;
-  if (failure === 'permission') return <Notice tone="error" retry={() => { void refreshPermission(); }}>
-    Không kiểm tra được quyền camera. Vui lòng thử lại.
-  </Notice>;
-  if (!permission) return <Notice>Đang kiểm tra quyền camera…</Notice>;
-  if (!permission.granted) return <View style={ui.card}>
-    <Text style={ui.sectionTitle}>Quyền truy cập camera</Text>
-    <Text style={ui.body}>{permission.canAskAgain
-      ? 'Cho phép camera để đọc mã QR tại quầy.'
-      : 'Mở Cài đặt để cấp quyền camera cho OceVie.'}</Text>
-    {permission.canAskAgain && <PassengerButton label="Cho phép camera" loading={requested} onPress={async () => {
-      setRequested(true);
-      try { await requestPermission(); setFailure(undefined); }
-      catch { setFailure('permission'); }
-      finally { setRequested(false); }
-    }} />}
-    {!permission.canAskAgain && Platform.OS !== 'web' && <PassengerButton label="Mở Cài đặt" onPress={() => {
-      void Linking.openSettings().catch(() => setFailure('permission'));
-    }} />}
-  </View>;
-  if (failure) return <Notice tone="error" retry={reset}>Không mở được camera. Kiểm tra quyền và thử lại.</Notice>;
-  if (result) return <>
-    <Notice tone={result === 'verified' ? 'success' : result === 'error' ? 'error' : 'info'}>
-      {result === 'pending' ? 'Đang xác minh mã nhận thẻ…' : result === 'verified'
-        ? 'Mã nhận thẻ đã được xác minh. Thẻ chưa được cấp.'
-        : result === 'error' ? posError(error) : 'Mã này không phải mã nhận thẻ hợp lệ.'}
-    </Notice>
-    {name && <Text style={ui.sectionTitle}>{name}</Text>}
-    {result === 'verified' && claim && <PosCardAction preview={claim} />}
-    <PassengerButton label={result === 'pending' ? 'Hủy xác minh' : 'Quét mã khác'} onPress={reset} />
-  </>;
-  return <>
-    <View style={styles.preview}>
-      {focused && active && <CameraView style={StyleSheet.absoluteFill} facing="back"
-        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-        onMountError={() => setFailure('camera')}
-        onBarcodeScanned={async ({ data }) => {
-          if (locked.current || !enabled || !focused || !active) return;
-          locked.current = true;
-          const parsed = claimCode.safeParse(data);
-          if (!parsed.success) { setResult('empty'); return; }
-          const version = ++generation.current;
-          setResult('pending');
-          try {
-            const value = cardPreview.parse(await preview(parsed.data));
-            if (version !== generation.current) return;
-            setName(value.passengerName); setClaim({ ...value, code: parsed.data }); setResult('verified');
-          } catch (failure) {
-            if (version !== generation.current) return;
-            setError(failure); setResult('error');
+  if (!enabled) {
+    return <Notice tone="neutral">Camera tạm dừng trong khi xác minh phiên làm việc.</Notice>;
+  }
+  if (failure === 'permission') {
+    return (
+      <PosEmptyState
+        icon="error"
+        title="Không kiểm tra được quyền camera"
+        description="Vui lòng thử kiểm tra lại quyền truy cập camera của ứng dụng."
+        actionLabel="Thử lại"
+        onAction={() => { void refreshPermission(); }}
+      />
+    );
+  }
+  if (!permission) {
+    return <Notice>Đang kiểm tra quyền camera…</Notice>;
+  }
+  if (!permission.granted) {
+    return (
+      <PosEmptyState
+        icon="qr_code_2"
+        title="Cần quyền truy cập camera"
+        description={
+          permission.canAskAgain
+            ? 'Cho phép sử dụng camera để quét mã QR nhận thẻ tại quầy.'
+            : 'Quyền camera đã bị từ chối. Mở Cài đặt thiết bị để cấp quyền cho OceVie.'
+        }
+        actionLabel={permission.canAskAgain ? 'Cho phép camera' : Platform.OS !== 'web' ? 'Mở Cài đặt' : undefined}
+        onAction={() => {
+          if (permission.canAskAgain) {
+            setRequested(true);
+            void requestPermission()
+              .then(() => setFailure(undefined))
+              .catch(() => setFailure('permission'))
+              .finally(() => setRequested(false));
+          } else if (Platform.OS !== 'web') {
+            void Linking.openSettings().catch(() => setFailure('permission'));
           }
-        }} />}
-      <View pointerEvents="none" accessible={false} style={styles.frame} />
+        }}
+        secondaryLabel="Quay lại"
+        onSecondary={onBack}
+      />
+    );
+  }
+  if (requested) {
+    return <Notice>Đang xin quyền truy cập camera…</Notice>;
+  }
+  if (failure === 'camera') {
+    return (
+      <PosEmptyState
+        icon="error"
+        title="Camera hiện không khả dụng"
+        description="Không thể khởi tạo camera trên thiết bị. Kiểm tra lại quyền và thử lại."
+        actionLabel="Thử mở lại camera"
+        onAction={reset}
+        secondaryLabel="Quay lại"
+        onSecondary={onBack}
+      />
+    );
+  }
+
+  if (result) {
+    return (
+      <View style={styles.resultSection}>
+        <View style={styles.stepBanner}>
+          <PosStatusBadge
+            label={
+              result === 'pending'
+                ? 'Đang xác minh mã QR…'
+                : result === 'verified'
+                  ? 'Bước 1 hoàn tất · Đã xác minh mã QR'
+                  : 'Không xác minh được mã QR'
+            }
+            tone={result === 'verified' ? 'completed' : result === 'pending' ? 'active' : 'error'}
+          />
+          {result === 'invalid' && (
+            <Text style={styles.resultNote}>
+              Mã vừa quét không phải mã nhận thẻ hợp lệ. Vui lòng yêu cầu hành khách mở đúng mã nhận thẻ.
+            </Text>
+          )}
+          {result === 'error' && <Notice tone="error">{posError(error)}</Notice>}
+          {result === 'verified' && (
+            <Text style={styles.resultNote}>
+              Mã nhận thẻ đã được xác minh hợp lệ. Thẻ vật lý chưa được cấp cho đến khi đọc thẻ NFC và xác nhận bên dưới.
+            </Text>
+          )}
+        </View>
+
+        {result === 'verified' && claim && <PosCardAction preview={claim} />}
+
+        <PassengerButton
+          label={result === 'pending' ? 'Hủy xác minh' : 'Quét mã nhận thẻ khác'}
+          variant="secondary"
+          onPress={reset}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.cameraSection}>
+      <View style={styles.previewWrap}>
+        {focused && active && (
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            enableTorch={torch}
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onMountError={() => setFailure('camera')}
+            onBarcodeScanned={async ({ data }) => {
+              if (locked.current || pendingPreview.current || !enabled || !focused || !active) return;
+              locked.current = true;
+              const parsed = claimCode.safeParse(data);
+              if (!parsed.success) {
+                setResult('invalid');
+                return;
+              }
+              const version = ++generation.current;
+              pendingPreview.current = true;
+              setResult('pending');
+              try {
+                const value = cardPreview.parse(await preview(parsed.data));
+                if (version !== generation.current) return;
+                setClaim({ ...value, code: parsed.data });
+                setResult('verified');
+              } catch (err) {
+                if (version !== generation.current) return;
+                setError(err);
+                setResult('error');
+              } finally {
+                if (version === generation.current) {
+                  pendingPreview.current = false;
+                }
+              }
+            }}
+          />
+        )}
+        <View pointerEvents="none" accessible={false} style={styles.finderOverlay}>
+          <View style={styles.finderFrame} />
+          <View style={styles.finderHintPill}>
+            <Text style={styles.finderHintText}>Đưa mã QR nhận thẻ vào giữa khung</Text>
+          </View>
+        </View>
+      </View>
+
+      <View style={styles.cameraControls}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={torch ? 'Tắt đèn flash' : 'Bật đèn flash'}
+          accessibilityState={{ selected: torch }}
+          onPress={() => setTorch(v => !v)}
+          style={({ pressed }) => [
+            styles.controlBtn,
+            torch && styles.controlBtnActive,
+            pressed && { opacity: 0.78 },
+          ]}>
+          <MaterialIcon
+            name={torch ? 'visibility_off' : 'visibility'}
+            size={18}
+            color={torch ? posTheme.brand.tealDark : posTheme.text.primary}
+          />
+          <Text style={[styles.controlBtnText, torch && styles.controlBtnTextActive]}>
+            {torch ? 'Tắt đèn' : 'Bật đèn'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Quay lại"
+          onPress={onBack}
+          style={({ pressed }) => [styles.controlBtn, pressed && { opacity: 0.78 }]}>
+          <MaterialIcon name="arrow_back" size={18} color={posTheme.text.primary} />
+          <Text style={styles.controlBtnText}>Quay lại</Text>
+        </Pressable>
+      </View>
     </View>
-    <Text style={ui.body}>Giữ mã QR trong khung.</Text>
-  </>;
+  );
 }
 
 const styles = StyleSheet.create({
-  preview: {
-    aspectRatio: 1, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: brand.midnight, borderRadius: layout.cardRadius, overflow: 'hidden',
+  modeBar: {
+    flexDirection: 'row',
+    backgroundColor: posTheme.surface.card,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    padding: 4,
+    gap: 4,
   },
-  frame: { width: '66%', aspectRatio: 1, borderWidth: 2, borderColor: brand.gold, borderRadius: 18 },
+  modeTab: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+  },
+  modeTabActive: {
+    backgroundColor: posTheme.brand.tealSoft,
+  },
+  modeText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: posTheme.text.secondary },
+  modeTextActive: { color: posTheme.brand.tealDark, fontWeight: '700' },
+  cameraSection: { gap: spacing.md },
+  previewWrap: {
+    aspectRatio: 1,
+    maxHeight: 420,
+    width: '100%',
+    alignSelf: 'center',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: posTheme.brand.midnight,
+    borderRadius: posTheme.metrics.cardRadius,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: posTheme.surface.headerBorder,
+  },
+  finderOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
+  finderFrame: {
+    width: '66%',
+    aspectRatio: 1,
+    borderWidth: 2.5,
+    borderColor: posTheme.brand.gold,
+    borderRadius: 20,
+  },
+  finderHintPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(6, 26, 43, 0.82)',
+  },
+  finderHintText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: posTheme.text.onDark,
+  },
+  cameraControls: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  controlBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    backgroundColor: posTheme.surface.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  controlBtnActive: {
+    backgroundColor: posTheme.brand.tealSoft,
+    borderColor: posTheme.brand.teal,
+  },
+  controlBtnText: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: posTheme.text.primary },
+  controlBtnTextActive: { color: posTheme.brand.tealDark, fontWeight: '700' },
+  resultSection: { gap: spacing.md },
+  stepBanner: {
+    backgroundColor: posTheme.surface.card,
+    borderRadius: posTheme.metrics.cardRadius,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  resultNote: { fontSize: 14, lineHeight: 20, color: posTheme.text.secondary },
 });

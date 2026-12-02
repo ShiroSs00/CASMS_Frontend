@@ -11,7 +11,6 @@ import { brand, lightTheme, spacing } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace, loginLink } from '@/features/auth/workspace-navigation';
 import { Loading } from '@/features/passenger-actions/PassengerActionUI';
-import { useNow } from '@/hooks/use-now';
 import {
   usePosNavigation,
   usePosNavigationLifecycle,
@@ -528,9 +527,9 @@ function ActiveSession({
   const insets = useSafeAreaInsets();
   const [active, setActive] = useState(AppState.currentState == null || AppState.currentState === 'active');
   const [ending, setEnding] = useState(false);
+  const [expiredFlag, setExpiredFlag] = useState(false);
   const [closeError, setCloseError] = useState<unknown>();
   const closed = useRef(false);
-  const now = useNow();
   const reduced = useMotionPreference();
   const client = useMemo(
     () => scopedPos(owner, signedInAt, session.sessionToken),
@@ -583,6 +582,7 @@ function ActiveSession({
     function expire() {
       if (closed.current) return;
       closed.current = true;
+      setExpiredFlag(true);
       onEnd('Phiên làm việc đã hết hạn hoặc bị thu hồi. Mở lại phiên để tiếp tục.');
       void clearPosSession(owner, signedInAt, session.sessionToken).catch(() => {});
     }
@@ -656,7 +656,14 @@ function ActiveSession({
   const refreshSession = useCallback(() => refetch(), [refetch]);
 
   const verified =
-    active && !error && !query.isFetching && !ending && Date.parse(session.expiresAt) > now;
+    active &&
+    !error &&
+    !query.isFetching &&
+    query.fetchStatus === 'idle' &&
+    !ending &&
+    !expiredFlag &&
+    !scopeChanged &&
+    !denied;
 
   const capabilities = useMemo(
     () =>
