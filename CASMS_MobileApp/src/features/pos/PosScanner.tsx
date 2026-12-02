@@ -12,6 +12,7 @@ import { usePosNavigation } from '@/hooks/use-pos-navigation';
 import { usePos } from './PosLayout';
 import { PosCardAction } from './PosCardAction';
 import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
+import { readPendingCardIssue, type PendingCardIssue } from './pos-card-storage';
 import { posTheme } from './pos-theme';
 import { Notice, PosEmptyState, PosHeader, PosPage, PosStatusBadge, posError } from './pos-ui';
 
@@ -22,7 +23,30 @@ export function PosScanner() {
   const canLookup = pos.capabilities.canLookupPassengerCard;
   const canUse = canIssue || canLookup;
   const [mode, setMode] = useState<'issue' | 'lookup'>(canIssue ? 'issue' : 'lookup');
-  const effectiveMode = mode === 'issue' && canIssue ? 'issue' : canLookup ? 'lookup' : 'issue';
+  const [cardLocked, setCardLocked] = useState(false);
+  const [recoveredIssue, setRecoveredIssue] = useState<PendingCardIssue | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readPendingCardIssue(pos.scopeKey)
+      .then(saved => {
+        if (!cancelled) setRecoveredIssue(saved);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pos.scopeKey]);
+
+  const effectiveLocked = cardLocked || recoveredIssue !== null;
+  const effectiveMode =
+    effectiveLocked && canIssue
+      ? 'issue'
+      : mode === 'issue' && canIssue
+        ? 'issue'
+        : canLookup
+          ? 'lookup'
+          : 'issue';
 
   const health = derivePosSessionHealth({
     verified: pos.verified,
@@ -64,9 +88,14 @@ export function PosScanner() {
             <View style={styles.modeBar} accessibilityRole="tablist">
               <Pressable
                 accessibilityRole="tab"
-                accessibilityState={{ selected: effectiveMode === 'issue' }}
+                accessibilityState={{ selected: effectiveMode === 'issue', disabled: effectiveLocked }}
+                disabled={effectiveLocked}
                 onPress={() => setMode('issue')}
-                style={[styles.modeTab, effectiveMode === 'issue' && styles.modeTabActive]}>
+                style={[
+                  styles.modeTab,
+                  effectiveMode === 'issue' && styles.modeTabActive,
+                  effectiveLocked && effectiveMode !== 'issue' && styles.modeTabDisabled,
+                ]}>
                 <MaterialIcon
                   name="qr_code_2"
                   size={18}
@@ -78,9 +107,14 @@ export function PosScanner() {
               </Pressable>
               <Pressable
                 accessibilityRole="tab"
-                accessibilityState={{ selected: effectiveMode === 'lookup' }}
+                accessibilityState={{ selected: effectiveMode === 'lookup', disabled: effectiveLocked }}
+                disabled={effectiveLocked}
                 onPress={() => setMode('lookup')}
-                style={[styles.modeTab, effectiveMode === 'lookup' && styles.modeTabActive]}>
+                style={[
+                  styles.modeTab,
+                  effectiveMode === 'lookup' && styles.modeTabActive,
+                  effectiveLocked && effectiveMode !== 'lookup' && styles.modeTabDisabled,
+                ]}>
                 <MaterialIcon
                   name="assignment_ind"
                   size={18}
@@ -94,15 +128,31 @@ export function PosScanner() {
           )}
 
           {effectiveMode === 'issue' ? (
-            <ScannerCamera
-              key={`issue:${pos.scopeKey}`}
-              enabled={pos.verified}
-              onBack={() => { nav.goBack('/staff-pos'); }}
-              preview={code => {
-                pos.assertReady();
-                return pos.client.previewCard(code);
-              }}
-            />
+            recoveredIssue ? (
+              <PosCardAction
+                key={`recover:${pos.scopeKey}:${recoveredIssue.createdAt}`}
+                recovered={recoveredIssue}
+                onLockChange={setCardLocked}
+                onCompleted={() => {
+                  setRecoveredIssue(null);
+                  setCardLocked(false);
+                }}
+              />
+            ) : (
+              <ScannerCamera
+                key={`issue:${pos.scopeKey}`}
+                enabled={pos.verified}
+                cardLocked={cardLocked}
+                onCardLockChange={setCardLocked}
+                onBack={() => {
+                  if (!cardLocked) nav.goBack('/staff-pos');
+                }}
+                preview={code => {
+                  pos.assertReady();
+                  return pos.client.previewCard(code);
+                }}
+              />
+            )
           ) : pos.verified ? (
             <PosCardAction key={`lookup:${pos.scopeKey}`} />
           ) : (
@@ -116,10 +166,14 @@ export function PosScanner() {
 
 function ScannerCamera({
   enabled,
+  cardLocked,
+  onCardLockChange,
   onBack,
   preview,
 }: {
   enabled: boolean;
+  cardLocked: boolean;
+  onCardLockChange: (locked: boolean) => void;
   onBack: () => void;
   preview: (code: string) => Promise<unknown>;
 }) {
@@ -135,7 +189,12 @@ function ScannerCamera({
 
   const generation = useRef(0);
   const locked = useRef(false);
-  const pendingPreview = useRef(false);
+  // Separate in-flight request version from UI generation so reset() never allows overlapping previews.
+  const inFlightPreviewVersion = useRef<number | null>(null);
+  const cardLockedRef = useRef(cardLocked);
+  useEffect(() => {
+    cardLockedRef.current = cardLocked;
+  }, [cardLocked]);
 
   const refreshPermission = useCallback(async () => {
     try {
@@ -151,36 +210,36 @@ function ScannerCamera({
       setFocused(true);
       void refreshPermission();
       return () => {
+        setTorch(false);
+        setFocused(false);
+        if (cardLockedRef.current) return;
         generation.current += 1;
         locked.current = false;
-        pendingPreview.current = false;
-        setTorch(false);
         setResult(undefined);
         setClaim(undefined);
         setError(undefined);
-        setFocused(false);
       };
     }, [refreshPermission]),
   );
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
+      setTorch(false);
+      setActive(state === 'active');
+      if (state === 'active' && focused) void refreshPermission();
+      if (cardLockedRef.current) return;
       generation.current += 1;
       locked.current = false;
-      pendingPreview.current = false;
-      setTorch(false);
       setResult(undefined);
       setClaim(undefined);
       setError(undefined);
-      setActive(state === 'active');
-      if (state === 'active' && focused) void refreshPermission();
     });
     return () => subscription.remove();
   }, [focused, refreshPermission]);
 
   function reset() {
+    if (cardLockedRef.current) return;
     generation.current += 1;
-    pendingPreview.current = false;
     locked.current = false;
     setClaim(undefined);
     setError(undefined);
@@ -276,11 +335,14 @@ function ScannerCamera({
           )}
         </View>
 
-        {result === 'verified' && claim && <PosCardAction preview={claim} />}
+        {result === 'verified' && claim && (
+          <PosCardAction preview={claim} onLockChange={onCardLockChange} />
+        )}
 
         <PassengerButton
           label={result === 'pending' ? 'Hủy xác minh' : 'Quét mã nhận thẻ khác'}
           variant="secondary"
+          disabled={cardLocked}
           onPress={reset}
         />
       </View>
@@ -298,7 +360,15 @@ function ScannerCamera({
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             onMountError={() => setFailure('camera')}
             onBarcodeScanned={async ({ data }) => {
-              if (locked.current || pendingPreview.current || !enabled || !focused || !active) return;
+              if (
+                locked.current ||
+                inFlightPreviewVersion.current !== null ||
+                !enabled ||
+                !focused ||
+                !active
+              ) {
+                return;
+              }
               locked.current = true;
               const parsed = claimCode.safeParse(data);
               if (!parsed.success) {
@@ -306,7 +376,7 @@ function ScannerCamera({
                 return;
               }
               const version = ++generation.current;
-              pendingPreview.current = true;
+              inFlightPreviewVersion.current = version;
               setResult('pending');
               try {
                 const value = cardPreview.parse(await preview(parsed.data));
@@ -318,8 +388,8 @@ function ScannerCamera({
                 setError(err);
                 setResult('error');
               } finally {
-                if (version === generation.current) {
-                  pendingPreview.current = false;
+                if (inFlightPreviewVersion.current === version) {
+                  inFlightPreviewVersion.current = null;
                 }
               }
             }}
@@ -389,6 +459,9 @@ const styles = StyleSheet.create({
   },
   modeTabActive: {
     backgroundColor: posTheme.brand.tealSoft,
+  },
+  modeTabDisabled: {
+    opacity: 0.45,
   },
   modeText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: posTheme.text.secondary },
   modeTextActive: { color: posTheme.brand.tealDark, fontWeight: '700' },

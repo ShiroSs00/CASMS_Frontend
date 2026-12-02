@@ -551,6 +551,7 @@ export function usePosConfirmation(after: () => void, enabled = true, showSucces
       setSuccess(false);
       setOperation(next);
     },
+    isOpen: operation !== null,
     pending,
     ui: (
       <>

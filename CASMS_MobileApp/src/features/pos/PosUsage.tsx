@@ -537,6 +537,7 @@ export function PosUsage() {
                 value={account}
                 onChangeText={updateAccount}
                 maxLength={36}
+                editable={!hasBlockingPending && !confirm.pending && !confirm.isOpen}
                 placeholder="Nhập mã tài khoản trên tàu để kiểm tra hạn mức"
                 error={account.trim() && !validAccount ? 'Mã tài khoản trên tàu chưa đúng định dạng.' : undefined}
               />
@@ -544,7 +545,7 @@ export function PosUsage() {
               <PassengerButton
                 label={budget ? 'Kiểm tra lại hạn mức' : 'Kiểm tra hạn mức hành khách'}
                 variant={budget ? 'secondary' : 'filled'}
-                disabled={!validIds || !pos.verified || confirm.pending}
+                disabled={!validIds || !pos.verified || confirm.pending || confirm.isOpen}
                 loading={statement.isFetching}
                 onPress={() => {
                   if (matched) void statement.refetch();
@@ -588,7 +589,7 @@ export function PosUsage() {
                   return (
                     <Pressable
                       key={item.serviceId}
-                      disabled={hasBlockingPending || confirm.pending}
+                      disabled={hasBlockingPending || confirm.pending || confirm.isOpen}
                       accessibilityRole="radio"
                       accessibilityState={{ selected, checked: selected }}
                       onPress={() => {
