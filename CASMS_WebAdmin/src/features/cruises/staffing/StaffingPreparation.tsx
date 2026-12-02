@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { Badge, Button, Loading, Notice } from '@/shared/ui'
-import { positionLabels, staffingApi, staffingError, staffingStatusLabel, type Preparation } from './staffing-api'
+import { positionLabels, staffingApi, staffingError, staffingNeedsReview, staffingStatusLabel, type Preparation } from './staffing-api'
 import { StaffingV2 } from './StaffingV2'
 import styles from './Staffing.module.css'
 import workspaceStyles from '../components/ManagerWorkspace.module.css'
@@ -85,7 +85,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
                   label={current ? staffingStatusLabel(current) : data.requiresReplanning ? 'Cần lập lại phương án' : 'Chưa bắt đầu'}
                   tone={
                     current?.status === 'OPS_APPROVED'
-                      ? 'success'
+                      ? (staffingNeedsReview(current) ? 'warning' : 'success')
                       : actionable
                         ? 'warning'
                         : 'neutral'

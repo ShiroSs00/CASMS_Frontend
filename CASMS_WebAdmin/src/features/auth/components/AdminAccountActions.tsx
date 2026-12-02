@@ -1,34 +1,81 @@
 import { useSessionAccess } from '@/shared/auth'
 import { Icon } from '@/shared/ui'
-import { useEffect, useRef, useState } from 'react'
+import { staffRoleLabel } from '@/shared/ui/admin-shell'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useAuth } from '../useAuth'
 import styles from './AdminAccountActions.module.css'
 
-export function AdminAccountActions() {
+function deriveInitials(displayName: string, fallbackEmail?: string | null): string {
+  const cleaned = displayName.trim()
+  if (cleaned) {
+    const words = cleaned.split(/\s+/).filter(Boolean)
+    if (words.length >= 2) {
+      return `${words[0][0]}${words[words.length - 1][0]}`.toLocaleUpperCase('vi-VN')
+    }
+    const token = words[0].replace(/[^a-zA-Z0-9\p{L}]/gu, '')
+    return (token.slice(0, 2) || words[0].slice(0, 2)).toLocaleUpperCase('vi-VN')
+  }
+  const emailHandle = (fallbackEmail ?? '').split('@')[0]?.trim()
+  return (emailHandle?.slice(0, 2) || 'NV').toLocaleUpperCase('vi-VN')
+}
+
+export function AdminAccountActions({
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  open?: boolean
+  onOpenChange?: (next: boolean) => void
+} = {}) {
   const auth = useAuth()
   const access = useSessionAccess()
-  const menu = useRef<HTMLDetailsElement>(null)
   const navigate = useNavigate()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const lock = useRef(false)
+  const menuId = useId()
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : uncontrolledOpen
+
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }
+
   useEffect(() => {
+    if (!open) return
     function closeOutside(event: PointerEvent) {
-      if (menu.current?.open && event.target instanceof Node && !menu.current.contains(event.target)) menu.current.open = false
+      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
+        setOpen(false)
+      }
     }
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || !menu.current?.open) return
-      menu.current.open = false
-      menu.current.querySelector('summary')?.focus()
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
     }
     document.addEventListener('pointerdown', closeOutside)
     document.addEventListener('keydown', closeOnEscape)
-    return () => { document.removeEventListener('pointerdown', closeOutside); document.removeEventListener('keydown', closeOnEscape) }
-  }, [])
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  })
+
   if (!auth.user) return null
 
-  const name=(access.userId===auth.user.id?access.fullName?.trim():null)||auth.user.username
-  const email=(access.userId===auth.user.id?access.email:null)||auth.user.email
+  const fullName = access.userId === auth.user.id ? access.fullName?.trim() : ''
+  const username = auth.user.username?.trim() || ''
+  const email = (access.userId === auth.user.id ? access.email?.trim() : '') || auth.user.email?.trim() || ''
+  const displayName = fullName || username || email || 'Tài khoản'
+  const initialsSource = fullName || username
+  const initials = deriveInitials(initialsSource, email)
+  const roles = access.status === 'ready' && access.userId === auth.user.id ? access.roles : []
+  const roleLabel = roles.length ? staffRoleLabel(roles) : ''
 
   async function logout() {
     if (lock.current) return
@@ -36,6 +83,7 @@ export function AdminAccountActions() {
     setBusy(true)
     try {
       await auth.logout()
+      setOpen(false)
       navigate('/login', { replace: true })
     } finally {
       lock.current = false
@@ -43,8 +91,50 @@ export function AdminAccountActions() {
     }
   }
 
-  return <details ref={menu} className={styles.account} onBlur={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}>
-    <summary aria-label={`Tài khoản ${name}`}><span className={styles.avatar} aria-hidden="true">{name.split(/\s+/).slice(-2).map(part=>part[0]).join('').toUpperCase()}</span><span className={styles.username}>{name}</span><Icon name="chevronDown" size={16}/></summary>
-    <div className={styles.menu}><strong>{name}</strong>{email&&<span className={styles.email}>{email}</span>}<button type="button" disabled={busy} onClick={() => void logout()}>{busy ? 'Đang đăng xuất…' : 'Đăng xuất'}</button></div>
-  </details>
+  return (
+    <div ref={containerRef} className={styles.account} data-open={open ? 'true' : 'false'}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={styles.trigger}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`Tài khoản ${displayName}${roleLabel ? `, ${roleLabel}` : ''}`}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={styles.avatar} aria-hidden="true">
+          {initials}
+        </span>
+        <span className={styles.identity}>
+          <span className={styles.username}>{displayName}</span>
+          {roleLabel && <span className={styles.role}>{roleLabel}</span>}
+        </span>
+        <span className={styles.chevron} aria-hidden="true">
+          <Icon name="chevronDown" size={16} />
+        </span>
+      </button>
+
+      {open && (
+        <div id={menuId} role="menu" aria-label="Thông tin tài khoản" className={styles.menu}>
+          <div className={styles.menuHeader}>
+            <strong className={styles.menuName}>{displayName}</strong>
+            {email && <span className={styles.email}>{email}</span>}
+            {roleLabel && <span className={styles.menuRole}>{roleLabel}</span>}
+          </div>
+          <div className={styles.menuDivider} role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.logoutBtn}
+            disabled={busy}
+            onClick={() => void logout()}
+          >
+            <Icon name="logOut" size={16} />
+            <span>{busy ? 'Đang đăng xuất…' : 'Đăng xuất'}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }

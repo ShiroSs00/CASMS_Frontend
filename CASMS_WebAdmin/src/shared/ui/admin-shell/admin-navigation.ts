@@ -61,7 +61,7 @@ export const adminWorkspaces: readonly AdminWorkspace[] = [
   {
     id: 'operations', title: 'Quản lý vận hành', shortTitle: 'Vận hành',
     description: businessCopy('workspace.ops.description'),
-    responsibility: 'Đội tàu · Điều phối · Tuân thủ', permissions: ['SHIP_READ', 'REGULATION_READ', 'OPERATIONAL_ISSUE_READ'],
+    responsibility: 'Tàu · Điều phối · Tuân thủ', permissions: ['SHIP_READ', 'REGULATION_READ', 'OPERATIONAL_ISSUE_READ'],
     tools: ['ships', 'decks', 'cabins', 'bookings', 'issues', 'regulations'],
     steps: ['Kiểm tra tàu, boong và cabin.', 'Rà soát lịch trình và thông tin chuyến.', 'Theo dõi quy định áp dụng và sự cố.', 'Phối hợp xử lý, xác minh và báo cáo.'],
     action: { label: 'Ghi nhận sự cố', to: '/admin/issues/new', permission: 'OPERATIONAL_ISSUE_CREATE' }
@@ -138,7 +138,6 @@ export function adminPathRequirements(pathname: string, search = ''): readonly P
   const tool = tools.find(item => item.to === '/admin/' + section)
   const requirements: PermissionRequirement[] = [{ mode: tool?.permissionMode ?? 'ANY', permissions }]
   if (['ports', 'destinations'].includes(section) && (pathname.split('/')[3] === 'new' || pathname.split('/')[4] === 'edit')) requirements.push({ mode: 'ALL', permissions: [], roles: ['OPERATIONS_MANAGER'] })
-  if (section === 'passenger-tracking') requirements.push({ mode: 'ALL', permissions: [], roles: ['SHIP_MANAGER'] })
   // Edit screens load the saved record before exposing mutations: read AND edit.
   const parts = pathname.split('/')
   if (parts[4] === 'edit') {
@@ -199,9 +198,18 @@ export function roleNavigationItems(roles: readonly string[], access: AdminAcces
     ordered.splice(index < 0 ? ordered.length : index + 1, 0, { icon: 'globe', label: 'Phạm vi tour', to: '/admin/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] })
   }
   if (currentRoles.includes('BOOKING_AGENT')) ordered.push(...tools.filter(item => ['/admin/bookings/cruises', '/admin/bookings/lookup'].includes(item.to ?? '')))
-  return ordered.filter(item => canOpenAdminItem(item, access) && canRoleOpenAdminPath(currentRoles, item.to!, '', access))
-    .map(item => primaryRole === 'SHIP_MANAGER' && item.to === '/admin/fleet-dashboard' ? { ...item, label: 'Tàu được phân công' } : primaryRole === 'SHIP_MANAGER' && item.to === '/admin/decks' ? { ...item, label: 'Boong và phòng' } : primaryRole === 'SHIP_MANAGER' && item.to === '/admin/preparation-requests' ? { ...item, label: 'Xác nhận tàu' } : primaryRole === 'SHIP_MANAGER' && item.to === '/admin/service-locations' ? { ...item, label: 'Bố trí dịch vụ' } : primaryRole === 'SHIP_MANAGER' && item.to === '/admin/staffing-reviews' ? { ...item, label: 'Khu vực và nhân sự' } : item)
-    .filter(item => primaryRole !== 'SHIP_MANAGER' || !['/admin/fleet-dashboard', '/admin/decks', '/admin/cabins'].includes(item.to!))
+  const visible = ordered.filter(item => canOpenAdminItem(item, access) && canRoleOpenAdminPath(currentRoles, item.to!, '', access))
+  if (primaryRole === 'SHIP_MANAGER') {
+    const shipManagerNav: readonly [string, string, IconName][] = [
+      ['/admin/ships', 'Quản lý tàu', 'ship'],
+      ['/admin/ship-models', 'Thiết bị định vị', 'radar'],
+      ['/admin/staffing-reviews', 'Phương án vận hành', 'clipboardList'],
+    ]
+    return shipManagerNav.flatMap(([path, label, icon]) =>
+      visible.filter(item => item.to === path).map(item => ({ ...item, label, icon })),
+    )
+  }
+  return visible
 }
 export type AdminNavigationGroup = { id: string; label: string; items: AdminNavigationItem[]; direct?: boolean }
 const navigationGroups = [
@@ -253,23 +261,12 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
   }
   if (primaryStaffRole(access.roles ?? roles) === 'SHIP_MANAGER') {
     const items = roleNavigationItems(roles, access)
-    const coordPaths = ['/admin/preparation-requests', '/admin/service-locations', '/admin/staffing-reviews']
-    const coordItems = coordPaths.flatMap(path => items.filter(item => item.to === path))
-    const directItems = items.filter(item => !coordPaths.includes(item.to ?? ''))
-    const result: AdminNavigationGroup[] = directItems.map(item => ({
+    return items.map(item => ({
       id: item.to!.replace('/admin/', ''),
       label: item.label,
       items: [item],
       direct: true,
     }))
-    if (coordItems.length > 0) {
-      result.push({
-        id: 'ship-coordination',
-        label: 'Phối hợp chuyến',
-        items: coordItems,
-      })
-    }
-    return result
   }
   if (primaryStaffRole(access.roles ?? roles) === 'ACTIVITY_SERVICE_MANAGER') {
     const items = roleNavigationItems(roles, access).map(item =>
@@ -295,7 +292,7 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
     ADMIN: [
       { id: 'accounts', label: 'Tài khoản và phân quyền', paths: ['system'] },
       { id: 'designs', label: 'Thiết kế tàu', paths: ['ship-types', 'ship-models'] },
-      { id: 'fleet', label: 'Tra cứu đội tàu', paths: ['ships', 'fleet-dashboard'] },
+      { id: 'fleet', label: 'Tra cứu tàu', paths: ['ships', 'fleet-dashboard'] },
     ],
     CRUISE_MANAGER: [
       { id: 'planning', label: 'Thiết kế hành trình', paths: ['trips', 'trips/geography'] },

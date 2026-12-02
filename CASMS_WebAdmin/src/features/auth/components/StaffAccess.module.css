@@ -1,7 +1,185 @@
-.authPage { min-height:100dvh; color-scheme:light; background:var(--surface-canvas); color:var(--text-primary); font:400 var(--text-base)/var(--leading-body) var(--font-family-body); }
-.body { min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:var(--space-7) var(--container-gutter-phone); }
-.formZone { width:min(100%,28rem); min-width:0; padding:var(--space-6); border:1px solid var(--border-default); border-radius:var(--radius-control); background:var(--surface-default); }
-.brand { display:flex; width:148px; margin-block-end:var(--space-6); }
-.brand img { width:100%; }
-.authPage :where(:focus-visible) { outline:2px solid var(--brand-teal); outline-offset:3px; }
-@media(max-width:600px) { .formZone { padding:var(--space-5); } }
+.authPage {
+  min-height: 100dvh;
+  color-scheme: light;
+  background: var(--surface-default);
+  color: var(--text-primary);
+  font: 400 var(--text-base) / var(--leading-body) var(--font-family-body);
+}
+
+.splitLayout {
+  display: grid;
+  grid-template-columns: 46% 54%;
+  min-height: 100dvh;
+  width: 100%;
+}
+
+/* Left Branding Panel */
+.brandPanel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--brand-navy);
+  color: var(--accent-on);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.brandBackdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: -2;
+  opacity: 0.42;
+}
+
+.brandScrim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    180deg,
+    rgb(6 26 43 / 78%) 0%,
+    rgb(11 42 74 / 82%) 50%,
+    rgb(6 26 43 / 95%) 100%
+  );
+}
+
+.brandInner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: clamp(32px, 5vw, 56px);
+  max-width: 560px;
+}
+
+.brandLogoWrap {
+  display: flex;
+  align-items: center;
+}
+
+.brandLogoWrap img {
+  width: 164px;
+  height: auto;
+}
+
+.brandCopy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+
+.brandAccentLine {
+  display: block;
+  width: 40px;
+  height: 2px;
+  background: var(--brand-gold);
+  margin-bottom: var(--space-1);
+}
+
+.brandEyebrow {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--brand-sand);
+}
+
+.brandHeading {
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: clamp(26px, 2.4vw, 34px);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  color: var(--accent-on);
+}
+
+.brandSubtext {
+  margin: 0;
+  max-width: 38ch;
+  font-size: var(--text-base);
+  line-height: 1.6;
+  color: rgb(255 255 255 / 78%);
+}
+
+/* Right Authentication Panel */
+.authPanel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: clamp(32px, 5vw, 56px) clamp(24px, 5vw, 48px);
+  background: var(--surface-default);
+}
+
+.formZone {
+  width: 100%;
+  max-width: 420px;
+  min-width: 0;
+}
+
+.mobileBrand {
+  display: none;
+  margin-bottom: var(--space-6);
+}
+
+.mobileBrand img {
+  width: 144px;
+  height: auto;
+}
+
+.authPage :where(:focus-visible) {
+  outline: 2px solid var(--brand-teal);
+  outline-offset: 2px;
+}
+
+/* Laptop */
+@media (max-width: 1360px) {
+  .splitLayout {
+    grid-template-columns: 44% 56%;
+  }
+}
+
+/* Tablet */
+@media (max-width: 1023px) {
+  .splitLayout {
+    grid-template-columns: 40% 60%;
+  }
+
+  .brandInner {
+    padding: 32px 28px;
+  }
+
+  .authPanel {
+    padding: 32px 28px;
+  }
+}
+
+/* Mobile */
+@media (max-width: 767px) {
+  .splitLayout {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 100dvh;
+  }
+
+  .brandPanel {
+    display: none;
+  }
+
+  .authPanel {
+    align-items: flex-start;
+    padding: 36px 24px 40px;
+  }
+
+  .mobileBrand {
+    display: flex;
+  }
+}

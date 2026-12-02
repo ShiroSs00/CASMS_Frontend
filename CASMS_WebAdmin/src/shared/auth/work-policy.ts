@@ -4,7 +4,7 @@
  */
 export const ROLE_WORK_MODULES: Readonly<Record<string, readonly string[]>> = {
   ADMIN: ['system', 'ships', 'ship-types', 'ship-import'],
-  SHIP_MANAGER: ['fleet-dashboard', 'ships', 'decks', 'cabins', 'ship-models', 'passenger-tracking', 'ship-regulations', 'service-locations', 'preparation-requests', 'staffing-reviews'],
+  SHIP_MANAGER: ['fleet-dashboard', 'ships', 'decks', 'cabins', 'ship-models', 'ship-regulations', 'service-locations', 'preparation-requests', 'staffing-reviews'],
   HR_MANAGER: ['staffing', 'system'],
   CRUISE_MANAGER: ['trips', 'cruises', 'itineraries', 'itinerary-history', 'cruise-regulations'],
   OPERATIONS_MANAGER: ['cruise-plan-reviews', 'staffing-reviews', 'issues', 'regulations', 'destinations', 'ports', 'ship-regulations', 'cruise-regulations', 'itinerary-history'],

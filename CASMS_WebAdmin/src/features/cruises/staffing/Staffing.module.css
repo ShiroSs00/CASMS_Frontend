@@ -1,4 +1,4 @@
-.workspace { width:min(100%, 76rem); margin-inline:auto; min-width:0; }
+.workspace { width:100%; min-width:0; }
 .stack { display:grid; gap:var(--space-5, 20px); min-width:0; }
 .filterBar { display:flex; flex-wrap:wrap; gap:var(--space-3) var(--space-4); align-items:end; }
 .filterBar > * { min-width:0; flex:0 1 13rem; }

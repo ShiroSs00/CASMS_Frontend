@@ -205,7 +205,7 @@ export const staffingStatus: Record<string,string> = {
 }
 
 export function staffingStatusLabel(request: StaffingRequest) {
-  if (request.workflowVersion === 'V2' && request.status === 'HR_SUBMITTED') return 'Chờ Quản lý tàu xác nhận sau phân công'
+  if (request.workflowVersion === 'V2' && request.status === 'HR_SUBMITTED') return 'Chờ Quản lý lịch trình rà soát'
   if (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED') return 'Chờ Quản lý nhân sự duyệt'
   return staffingStatus[request.status] ?? 'Trạng thái chưa xác định'
 }
@@ -215,13 +215,15 @@ export function staffingStageGuidance(request: StaffingRequest) {
     case 'PENDING_ASM':
       return 'Bước 1/4 · Chờ Quản lý dịch vụ chốt chương trình & định biên nhân sự phục vụ (có thể gắn Quản lý tàu trước ở tab Gắn Quản lý tàu).'
     case 'PENDING_SHIP_REVIEW':
-      return 'Bước 2/4 · Chờ Quản lý tàu mở khu vực, bố trí quầy bán hàng và dịch vụ.'
+      return 'Bước 2/4 · Chờ Quản lý tàu mở khu vực, bố trí quầy bán hàng và dịch vụ, rồi chuyển Quản lý nhân sự.'
     case 'SHIP_REVIEWED':
       return 'Bước 2/4 · Quản lý tàu đã xác nhận phương án, chờ chuyển sang Quản lý nhân sự phân công.'
     case 'SENT_TO_HR':
-      return 'Bước 3/4 · Đang chờ Quản lý nhân sự phân công đủ nhân viên cho dịch vụ & ca hoạt động.'
+      return 'Bước 3/4 · Đang chờ Quản lý nhân sự phân công đủ nhân viên cho dịch vụ, khung giờ vận hành và ca hoạt động.'
     case 'HR_SUBMITTED':
-      return 'Quản lý nhân sự đã gửi phương án, chờ Quản lý tàu xác nhận sau phân công.'
+      return request.workflowVersion === 'V2'
+        ? 'Quản lý nhân sự đã gửi phương án, chờ Quản lý lịch trình rà soát trước khi trình Quản lý vận hành.'
+        : 'Quản lý nhân sự đã gửi phương án, chờ Quản lý tàu xác nhận sau phân công.'
     case 'SHIP_CONFIRMED':
       return request.workflowVersion !== 'V2' && request.shipReviewWorkflow
         ? 'Quản lý tàu đã xác nhận phương án, chờ Quản lý nhân sự xét duyệt.'
@@ -230,7 +232,9 @@ export function staffingStageGuidance(request: StaffingRequest) {
     case 'HR_APPROVED':
       return 'Bước 4/4 · Đã trình Quản lý vận hành phê duyệt phương án nhân sự.'
     case 'OPS_APPROVED':
-      return 'Hoàn tất · Phương án tàu và nhân sự đã được Quản lý vận hành phê duyệt.'
+      return staffingNeedsReview(request)
+        ? 'Phương án đã phê duyệt nhưng phát hiện cấu hình lỗi thời hoặc thiếu nhân sự / khung giờ — cần rà soát lại.'
+        : 'Hoàn tất · Phương án tàu và nhân sự đã được Quản lý vận hành phê duyệt.'
     case 'RETURNED':
       return 'Đã trả bổ sung · Chờ bộ phận liên quan cập nhật lại.'
     default:
@@ -245,6 +249,19 @@ export function staffingMissing(request: StaffingRequest) {
     return serviceGap + areaGap
   }
   return request.requirements.reduce((sum, item) => sum + Math.max(0, item.required - item.assigned), 0)
+}
+
+export function staffingUncoveredWindows(request: StaffingRequest) {
+  if (request.workflowVersion !== 'V2') return 0
+  return (request.serviceNeeds ?? []).reduce((sum, item) => sum + Math.max(0, item.uncoveredWindowCount ?? 0), 0)
+}
+
+export function staffingNeedsReview(request: StaffingRequest) {
+  if (request.shipPlanStale) return true
+  if (request.status === 'OPS_APPROVED') {
+    return staffingMissing(request) > 0 || staffingUncoveredWindows(request) > 0
+  }
+  return false
 }
 
 export const positionLabels: Record<string, string> = {

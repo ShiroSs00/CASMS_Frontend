@@ -1,134 +1,177 @@
 import { Icon } from '@/shared/ui'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiRequest, getApiAccessToken, getApiBaseUrl } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, Empty, Loading, Modal, Notice, Tabs } from '@/shared/ui'
-import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
+import {
+  cleanNotificationText,
+  formatNotificationClock,
+  groupNotificationsByDate,
+  isNotificationUnread,
+  notificationEventIcon,
+  resolveAdminNotificationTarget,
+  type NotificationRecord,
+} from './notification-resolver'
 import styles from './Notifications.module.css'
 
-type NotificationItem = {
-  notificationId: string
-  notificationType: string
-  title: string
-  content: string
-  createdAt: string
-  readAt?: string | null
-  read?: boolean
-}
+const CONTENT_CLAMP_THRESHOLD = 140
 
-function cleanNotificationText(text: string) {
-  return (text || '').replace(/\*\*(.*?)\*\*/g, '$1').trim()
-}
-
-function resolveAdminNotificationTarget(item: NotificationItem, roles: readonly string[]): string | null {
-  const type = item.notificationType || ''
-  if (type === 'STAFFING_SHIP_MANAGER_NEEDED') {
-    return roles.includes('HR_MANAGER') ? '/admin/staffing?tab=ship-manager' : null
-  }
-  if (type === 'STAFFING_WORKFLOW' || type === 'STAFFING_SENT_TO_HR') {
-    if (roles.includes('HR_MANAGER')) return '/admin/staffing'
-    if (roles.includes('SHIP_MANAGER')) return '/admin/staffing-reviews'
-    if (roles.includes('OPERATIONS_MANAGER')) return '/admin/staffing-reviews'
-    if (roles.includes('ACTIVITY_SERVICE_MANAGER')) return '/admin/preparation-requests'
-    if (roles.includes('CRUISE_MANAGER')) return '/admin/cruises'
-  }
-  if (type === 'CRUISE_PLAN_SUBMITTED') {
-    return roles.includes('OPERATIONS_MANAGER') ? '/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending' : '/admin/cruises'
-  }
-  if (type === 'CRUISE_PLAN_REVISION_REQUESTED' || type === 'CRUISE_PLAN_REJECTED') {
-    if (roles.includes('CRUISE_MANAGER')) return '/admin/cruises'
-    if (roles.includes('OPERATIONS_MANAGER')) return '/admin/cruise-plan-reviews?mode=tour-dossiers&filter='+(type==='CRUISE_PLAN_REJECTED'?'reviewed':'returned')
-  }
-  if (type === 'CRUISE_PLAN_APPROVED' || type === 'CRUISE_READY_FOR_SALE' || type === 'CRUISE_OPENED_FOR_SALE') {
-    if (roles.includes('CRUISE_MANAGER')) return '/admin/cruises'
-    if (roles.includes('SHIP_MANAGER') || roles.includes('ACTIVITY_SERVICE_MANAGER')) return '/admin/preparation-requests'
-    if (roles.includes('BOOKING_AGENT')) return '/admin/bookings/cruises'
-    if (roles.includes('OPERATIONS_MANAGER')) return '/admin/cruise-plan-reviews?mode=tour-dossiers&filter=reviewed'
-  }
-  if (type === 'NEW_BOOKING' || type.startsWith('BOOKING_') || type.startsWith('PAYMENT_')) {
-    if (roles.includes('FINANCE_OFFICER')) return '/admin/staff/finance'
-    if (roles.includes('BOOKING_AGENT')) return '/admin/bookings'
-  }
-  return null
-}
-
-function formatNotifTime(value: string) {
-  if (!value || !Number.isFinite(Date.parse(value))) return ''
-  return new Date(value).toLocaleString('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-export function NotificationBell({ variant = 'dark' }: { variant?: 'dark' | 'light' }) {
+export function NotificationBell({
+  variant = 'light',
+  open,
+  onOpenChange,
+}: {
+  variant?: 'dark' | 'light'
+  open?: boolean
+  onOpenChange?: (next: boolean) => void
+}) {
   const access = useSessionAccess()
-  return <NotificationInbox key={access.userId ?? 'anonymous'} variant={variant}/>
+  return (
+    <NotificationInbox
+      key={access.userId ?? 'anonymous'}
+      variant={variant}
+      controlledOpen={open}
+      onOpenChange={onOpenChange}
+    />
+  )
 }
 
-function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
+function NotificationInbox({
+  variant,
+  controlledOpen,
+  onOpenChange,
+}: {
+  variant: 'dark' | 'light'
+  controlledOpen?: boolean
+  onOpenChange?: (next: boolean) => void
+}) {
   const access = useSessionAccess()
   const navigate = useNavigate()
   const authenticated = access.status === 'ready' && Boolean(access.userId)
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const [tab, setTab] = useState<'all' | 'unread'>('all')
   const [unreadCount, setUnreadCount] = useState<number | null>(null)
-  const [items, setItems] = useState<NotificationItem[]>([])
+  const [items, setItems] = useState<NotificationRecord[]>([])
+  const [hasLoadedList, setHasLoadedList] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [connected, setConnected] = useState(false)
-  const [error,setError] = useState('')
-  const [busy,setBusy] = useState(false)
-  const lock = useRef(false)
+  const [sseDisconnected, setSseDisconnected] = useState(false)
+  const [error, setError] = useState('')
+  const [markAllBusy, setMarkAllBusy] = useState(false)
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set())
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set())
+
+  const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const listRequestSeq = useRef(0)
+  const latestSseTimestamp = useRef(0)
+  const sseItemsRef = useRef<Map<string, NotificationRecord>>(new Map())
+  const markAllLock = useRef(false)
+  const panelId = useId()
   const tabsId = useId()
 
-  const loadList = useCallback(async () => {
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : uncontrolledOpen
+
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (!isControlled) setUncontrolledOpen(next)
+      onOpenChange?.(next)
+    },
+    [isControlled, onOpenChange],
+  )
+
+  const syncUnreadCount = useCallback(async () => {
     if (!authenticated) return
-    setLoading(true)
-    setError('')
     try {
-      const data = await apiRequest<NotificationItem[]>('/notifications')
-      if (!Array.isArray(data)) throw new Error('Chưa đọc được danh sách thông báo.')
-      const list = data
-      setItems(list)
-      setUnreadCount(list.filter(item => !item.readAt && !item.read).length)
+      const data = await apiRequest<{ unreadCount: number }>('/notifications/unread-count')
+      if (typeof data?.unreadCount === 'number') {
+        setUnreadCount(data.unreadCount)
+      }
     } catch {
-      setError('Chưa tải được thông báo. Tải lại để xem dữ liệu mới nhất.')
-    } finally {
-      setLoading(false)
+      /* keep existing count */
     }
   }, [authenticated])
 
-  // Initial unread count + real-time SSE stream with auto-reconnect
+  const loadList = useCallback(async () => {
+    if (!authenticated) return
+    const reqSeq = ++listRequestSeq.current
+    const startedAt = Date.now()
+    setLoading(true)
+    setError('')
+    try {
+      const data = await apiRequest<NotificationRecord[]>('/notifications')
+      if (reqSeq !== listRequestSeq.current) return
+      if (!Array.isArray(data)) throw new Error('invalid')
+
+      // Merge any newer SSE items received while this request was in flight
+      const byId = new Map<string, NotificationRecord>()
+      for (const item of data) byId.set(item.notificationId, item)
+      for (const [id, sseItem] of sseItemsRef.current.entries()) {
+        if (!byId.has(id)) byId.set(id, sseItem)
+      }
+      const merged = [...byId.values()].sort(
+        (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
+      )
+      setItems(merged)
+      setHasLoadedList(true)
+
+      // Only update unreadCount from list if no fresher SSE event arrived during the fetch
+      if (latestSseTimestamp.current <= startedAt) {
+        setUnreadCount(merged.filter(isNotificationUnread).length)
+      }
+    } catch {
+      if (reqSeq !== listRequestSeq.current) return
+      setError('Chưa tải được thông báo.')
+    } finally {
+      if (reqSeq === listRequestSeq.current) {
+        setLoading(false)
+      }
+    }
+  }, [authenticated])
+
+  // Initial unread count + real-time SSE stream with safe reconnect & cleanup
   useEffect(() => {
     if (!authenticated) return
     let cancelled = false
+    let hadConnectedOnce = false
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let activeController: AbortController | null = null
 
     void apiRequest<{ unreadCount: number }>('/notifications/unread-count')
-      .then(data => { if (!cancelled && typeof data?.unreadCount === 'number') setUnreadCount(data.unreadCount) })
+      .then(data => {
+        if (!cancelled && typeof data?.unreadCount === 'number') {
+          setUnreadCount(data.unreadCount)
+        }
+      })
       .catch(() => {})
 
     async function connectSse(delayMs = 0) {
       if (cancelled) return
       if (delayMs > 0) {
-        await new Promise(resolve => { reconnectTimer = setTimeout(resolve, delayMs) })
+        await new Promise(resolve => {
+          reconnectTimer = setTimeout(resolve, delayMs)
+        })
       }
       if (cancelled) return
       const token = getApiAccessToken()
       if (!token) return
+
       activeController = new AbortController()
+      let authRejected = false
       try {
         const res = await fetch(`${getApiBaseUrl()}/notifications/stream`, {
           headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
           signal: activeController.signal,
         })
-        if (!res.ok || !res.body) throw new Error('SSE unavailable')
-        setConnected(true)
+        if (res.status === 401 || res.status === 403) {
+          authRejected = true
+          return
+        }
+        if (!res.ok || !res.body) throw new Error('stream-unavailable')
+        hadConnectedOnce = true
+        setSseDisconnected(false)
+
         const reader = res.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
@@ -151,15 +194,34 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
                 try {
                   const payload = JSON.parse(dataLines.join('\n')) as {
                     unreadCount?: number
-                    notification?: NotificationItem
+                    notification?: NotificationRecord
                   }
-                  if (typeof payload.unreadCount === 'number') setUnreadCount(payload.unreadCount)
+                  latestSseTimestamp.current = Date.now()
+                  if (typeof payload.unreadCount === 'number') {
+                    setUnreadCount(payload.unreadCount)
+                  }
                   if (currentEvent === 'notification' && payload.notification) {
                     const incoming = payload.notification
-                    setItems(prev => [incoming, ...prev.filter(x => x.notificationId !== incoming.notificationId)])
-                    window.dispatchEvent(new CustomEvent('ocevie:domain-notification', { detail: { userId: access.userId, type: incoming.notificationType } }))
+                    const alreadyKnown = sseItemsRef.current.has(incoming.notificationId)
+                    sseItemsRef.current.set(incoming.notificationId, incoming)
+                    setItems(prev => {
+                      const existed = prev.some(x => x.notificationId === incoming.notificationId)
+                      const next = [incoming, ...prev.filter(x => x.notificationId !== incoming.notificationId)]
+                      // Only bump count locally if BE didn't send unreadCount and item is genuinely new
+                      if (typeof payload.unreadCount !== 'number' && !alreadyKnown && !existed && isNotificationUnread(incoming)) {
+                        setUnreadCount(count => (count === null ? 1 : count + 1))
+                      }
+                      return next
+                    })
+                    window.dispatchEvent(
+                      new CustomEvent('ocevie:domain-notification', {
+                        detail: { userId: access.userId, type: incoming.notificationType },
+                      }),
+                    )
                   }
-                } catch { /* ignore malformed SSE payload */ }
+                } catch {
+                  /* ignore malformed event payload */
+                }
               }
               currentEvent = ''
               dataLines = []
@@ -167,82 +229,368 @@ function NotificationInbox({ variant }: { variant: 'dark' | 'light' }) {
           }
         }
       } catch {
-        setConnected(false)
+        if (!cancelled && hadConnectedOnce) {
+          setSseDisconnected(true)
+        }
       } finally {
-        if (!cancelled) { setConnected(false); void connectSse(5000) }
+        if (!cancelled && !authRejected && getApiAccessToken()) {
+          if (hadConnectedOnce) setSseDisconnected(true)
+          void connectSse(5000)
+        }
       }
     }
 
     void connectSse(0)
     return () => {
       cancelled = true
-      setConnected(false)
       if (reconnectTimer) clearTimeout(reconnectTimer)
       activeController?.abort()
     }
   }, [authenticated, access.userId])
 
-  async function markRead(id: string) {
-    if (lock.current) return false
-    lock.current=true;setBusy(true);setError('')
+  // Outside-click, Escape, focus restoration & mobile scroll lock
+  useEffect(() => {
+    if (!open) return
+    const isMobileViewport = window.matchMedia('(max-width: 768px)').matches
+    const previousOverflow = document.body.style.overflow
+    if (isMobileViewport) {
+      document.body.style.overflow = 'hidden'
+      requestAnimationFrame(() => panelRef.current?.focus())
+    }
+
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
+        setOpen(false)
+      }
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      if (isMobileViewport) document.body.style.overflow = previousOverflow
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open, setOpen])
+
+  async function markRead(id: string): Promise<boolean> {
+    if (busyIds.has(id)) return false
+    setBusyIds(prev => new Set(prev).add(id))
+    setError('')
     try {
-      const saved=await apiRequest<NotificationItem>(`/notifications/${encodeURIComponent(id)}/read`, { method:'PATCH' })
-      if(saved.notificationId!==id||!saved.readAt)throw new Error('Chưa xác nhận được trạng thái đã đọc.')
-      setItems(prev=>prev.map(item=>item.notificationId===id?saved:item))
-      await loadList()
+      const saved = await apiRequest<NotificationRecord>(`/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'PATCH',
+      })
+      if (saved.notificationId !== id || !saved.readAt) {
+        throw new Error('unconfirmed')
+      }
+      sseItemsRef.current.set(id, saved)
+      setItems(prev => prev.map(item => (item.notificationId === id ? saved : item)))
+      void syncUnreadCount()
       return true
     } catch {
-      setError('Chưa đánh dấu được thông báo đã đọc. Bạn có thể thử lại.')
+      setError('Chưa đánh dấu được thông báo đã đọc. Vui lòng thử lại.')
       return false
-    } finally {lock.current=false;setBusy(false)}
+    } finally {
+      setBusyIds(prev => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
   }
 
   async function markAllRead() {
-    if(lock.current)return
-    lock.current=true;setBusy(true);setError('')
+    if (markAllLock.current) return
+    markAllLock.current = true
+    setMarkAllBusy(true)
+    setError('')
     try {
-      await apiRequest('/notifications/read-all', {method:'PATCH'})
-      await loadList()
-    } catch {setError('Chưa xác nhận được kết quả đánh dấu đã đọc. Tải lại thông báo để đối chiếu.')}
-    finally {lock.current=false;setBusy(false)}
+      await apiRequest('/notifications/read-all', { method: 'PATCH' })
+      const nowIso = new Date().toISOString()
+      setItems(prev =>
+        prev.map(item => {
+          const updated = isNotificationUnread(item) ? { ...item, readAt: nowIso, read: true } : item
+          if (sseItemsRef.current.has(item.notificationId)) {
+            sseItemsRef.current.set(item.notificationId, updated)
+          }
+          return updated
+        }),
+      )
+      setUnreadCount(0)
+      void syncUnreadCount()
+    } catch {
+      setError('Chưa đánh dấu tất cả thông báo đã đọc. Vui lòng thử lại.')
+    } finally {
+      markAllLock.current = false
+      setMarkAllBusy(false)
+    }
   }
 
-  if(!authenticated)return null
-  const visibleItems=tab==='unread'?items.filter(item=>!item.readAt&&!item.read):items
-  return <div className={styles.bell} data-variant={variant}>
-    <button className={styles.trigger} type="button" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={unreadCount===null?'Thông báo':`Thông báo, ${unreadCount} chưa đọc`}
-      onClick={()=>{setOpen(true);void loadList()}}>
-      <Icon name="bell" />
-      {unreadCount!==null&&unreadCount>0&&<span className={styles.count} aria-hidden="true">{unreadCount>99?'99+':unreadCount}</span>}
-    </button>
-    {open&&<Modal title="Thông báo" variant="drawer" quiet protectChanges={false} busy={busy} onClose={()=>setOpen(false)}>
-      <div className={styles.toolbar}>
-        <Button tone="text" size="compact" busy={loading} disabled={busy} onClick={()=>void loadList()}>Tải lại</Button>
-        {unreadCount!==null&&unreadCount>0&&<Button tone="text" size="compact" autoWidth busy={busy} onClick={()=>void markAllRead()}>Đánh dấu tất cả đã đọc</Button>}
-      </div>
-      {!connected&&<p className={styles.reconnecting} role="status">Đang kết nối lại. Bạn có thể tải lại để xem thông báo mới.</p>}
-      <Tabs id={tabsId} label="Lọc thông báo" value={tab} items={[{key:'all',label:'Tất cả'},{key:'unread',label:'Chưa đọc'}]} onChange={setTab}/>
-      {error&&<Notice title="Chưa cập nhật được thông báo" tone="error">{error}</Notice>}
-      <section id={`${tabsId}-panel-${tab}`} role="tabpanel" aria-labelledby={`${tabsId}-tab-${tab}`} tabIndex={0}>
-        {loading&&!items.length&&<Loading label="Đang tải thông báo…"/>}
-        {!loading&&!error&&!visibleItems.length&&<Empty title={tab==='unread'?'Không có thông báo chưa đọc':'Chưa có thông báo'}/>}
-        <ul className={styles.list}>{visibleItems.map(item=>{
-          const unread=!item.readAt&&!item.read
-          const candidate=resolveAdminNotificationTarget(item,access.roles)
-          const target=candidate&&canRoleOpenAdminPath(access.roles,new URL(candidate,'https://ocevie.invalid').pathname,new URL(candidate,'https://ocevie.invalid').search,access)?candidate:null
-          return <li key={item.notificationId} data-unread={unread}>
-            <div className={styles.title}><h3>{cleanNotificationText(item.title)}</h3>{unread&&<span>Chưa đọc</span>}</div>
-            {cleanNotificationText(item.content).trim()!==cleanNotificationText(item.title).trim()&&<p>{cleanNotificationText(item.content)}</p>}
-            <div className={styles.actions}><time dateTime={item.createdAt}>{formatNotifTime(item.createdAt)}</time>
-              {target?<Button tone="text" size="compact" autoWidth disabled={busy} onClick={()=>void (async()=>{
-                if(unread&&!await markRead(item.notificationId))return
-                setOpen(false);void navigate(target)
-              })()}>Mở công việc</Button>:unread?<Button tone="text" size="compact" autoWidth disabled={busy} onClick={()=>void markRead(item.notificationId)}>Đánh dấu đã đọc</Button>:null}
+  function toggleExpanded(id: string) {
+    setExpandedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const visibleItems = useMemo(
+    () => (tab === 'unread' ? items.filter(isNotificationUnread) : items),
+    [items, tab],
+  )
+  const groupedItems = useMemo(() => groupNotificationsByDate(visibleItems), [visibleItems])
+
+  if (!authenticated) return null
+
+  const badgeText = unreadCount !== null && unreadCount > 0 ? (unreadCount > 99 ? '99+' : String(unreadCount)) : null
+
+  return (
+    <div ref={containerRef} className={styles.bell} data-variant={variant} data-open={open ? 'true' : 'false'}>
+      <button
+        ref={triggerRef}
+        className={styles.trigger}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-label={
+          unreadCount === null
+            ? 'Thông báo'
+            : unreadCount === 0
+              ? 'Thông báo, không có thông báo chưa đọc'
+              : `Thông báo, ${unreadCount} chưa đọc`
+        }
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) void loadList()
+        }}
+      >
+        <Icon name="bell" size={20} />
+        {badgeText && (
+          <span className={styles.count} aria-hidden="true">
+            {badgeText}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          <div className={styles.mobileBackdrop} aria-hidden="true" onClick={() => setOpen(false)} />
+          <div
+            ref={panelRef}
+            id={panelId}
+            role="dialog"
+            aria-label="Thông báo"
+            tabIndex={-1}
+            className={styles.popover}
+          >
+            <header className={styles.panelHeader}>
+              <h2>Thông báo</h2>
+              <div className={styles.panelHeaderActions}>
+                {unreadCount !== null && unreadCount > 0 && (
+                  <button
+                    type="button"
+                    className={styles.headerActionBtn}
+                    disabled={markAllBusy}
+                    onClick={() => void markAllRead()}
+                  >
+                    {markAllBusy ? 'Đang cập nhật…' : 'Đọc tất cả'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.closeBtn}
+                  aria-label="Đóng thông báo"
+                  onClick={() => {
+                    setOpen(false)
+                    triggerRef.current?.focus()
+                  }}
+                >
+                  <Icon name="x" size={18} />
+                </button>
+              </div>
+            </header>
+
+            <div className={styles.tabBar} role="tablist" aria-label="Lọc thông báo">
+              <button
+                id={`${tabsId}-tab-all`}
+                type="button"
+                role="tab"
+                aria-selected={tab === 'all'}
+                aria-controls={`${tabsId}-panel`}
+                className={`${styles.tabBtn} ${tab === 'all' ? styles.tabBtnActive : ''}`}
+                onClick={() => setTab('all')}
+              >
+                Tất cả
+              </button>
+              <button
+                id={`${tabsId}-tab-unread`}
+                type="button"
+                role="tab"
+                aria-selected={tab === 'unread'}
+                aria-controls={`${tabsId}-panel`}
+                className={`${styles.tabBtn} ${tab === 'unread' ? styles.tabBtnActive : ''}`}
+                onClick={() => setTab('unread')}
+              >
+                <span>Chưa đọc</span>
+                {unreadCount !== null && unreadCount > 0 && (
+                  <span className={styles.tabBadge}>{unreadCount > 99 ? '99+' : unreadCount}</span>
+                )}
+              </button>
             </div>
-          </li>
-        })}</ul>
-      </section>
-    </Modal>}
-  </div>
+
+            {sseDisconnected && (
+              <div className={styles.syncNotice} role="status">
+                <span>Kết nối cập nhật tạm gián đoạn.</span>
+                <button type="button" className={styles.inlineLinkBtn} disabled={loading} onClick={() => void loadList()}>
+                  Tải lại
+                </button>
+              </div>
+            )}
+
+            {error && (
+              <div className={styles.errorBanner} role="alert">
+                <span>{error}</span>
+                <button type="button" className={styles.inlineLinkBtn} disabled={loading} onClick={() => void loadList()}>
+                  Thử lại
+                </button>
+              </div>
+            )}
+
+            <div
+              id={`${tabsId}-panel`}
+              role="tabpanel"
+              aria-labelledby={`${tabsId}-tab-${tab}`}
+              className={styles.panelBody}
+            >
+              {loading && !hasLoadedList && items.length === 0 ? (
+                <div className={styles.skeletonList} aria-label="Đang tải thông báo">
+                  {[0, 1, 2].map(index => (
+                    <div key={index} className={styles.skeletonRow}>
+                      <span className={styles.skeletonIcon} />
+                      <div className={styles.skeletonText}>
+                        <span className={styles.skeletonLine} style={{ width: '72%' }} />
+                        <span className={styles.skeletonLine} style={{ width: '92%' }} />
+                        <span className={styles.skeletonLine} style={{ width: '36%' }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : !loading && !error && visibleItems.length === 0 ? (
+                <div className={styles.emptyState}>
+                  <span className={styles.emptyIcon} aria-hidden="true">
+                    <Icon name={tab === 'unread' ? 'checkCheck' : 'bell'} size={24} />
+                  </span>
+                  <p className={styles.emptyTitle}>
+                    {tab === 'unread' ? 'Bạn đã đọc tất cả thông báo' : 'Chưa có thông báo'}
+                  </p>
+                </div>
+              ) : (
+                groupedItems.map(group => (
+                  <section key={group.key} className={styles.dateGroup} aria-label={group.label}>
+                    <h3 className={styles.dateGroupLabel}>{group.label}</h3>
+                    <ul className={styles.list}>
+                      {group.items.map(item => {
+                        const unread = isNotificationUnread(item)
+                        const itemBusy = busyIds.has(item.notificationId) || markAllBusy
+                        const titleText = cleanNotificationText(item.title)
+                        const contentText = cleanNotificationText(item.content)
+                        const showContent = Boolean(contentText) && contentText !== titleText
+                        const isLongContent = showContent && contentText.length > CONTENT_CLAMP_THRESHOLD
+                        const isExpanded = expandedIds.has(item.notificationId)
+                        const target = resolveAdminNotificationTarget(item, access.roles, access)
+                        const iconName = notificationEventIcon(item.notificationType)
+
+                        return (
+                          <li
+                            key={item.notificationId}
+                            className={styles.item}
+                            data-unread={unread ? 'true' : 'false'}
+                          >
+                            <span
+                              className={styles.itemIcon}
+                              data-kind={iconName}
+                              aria-hidden="true"
+                            >
+                              <Icon name={iconName} size={18} />
+                            </span>
+
+                            <div className={styles.itemBody}>
+                              <div className={styles.itemHead}>
+                                <h4 className={styles.itemTitle}>{titleText}</h4>
+                                {unread && <span className={styles.unreadDot} aria-label="Chưa đọc" />}
+                              </div>
+
+                              {showContent && (
+                                <div className={styles.itemContentWrap}>
+                                  <p
+                                    className={`${styles.itemContent} ${isLongContent && !isExpanded ? styles.itemContentClamped : ''}`}
+                                  >
+                                    {contentText}
+                                  </p>
+                                  {isLongContent && (
+                                    <button
+                                      type="button"
+                                      className={styles.expandBtn}
+                                      onClick={() => toggleExpanded(item.notificationId)}
+                                    >
+                                      {isExpanded ? 'Thu gọn' : 'Xem thêm'}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className={styles.itemFooter}>
+                                <time dateTime={item.createdAt}>{formatNotificationClock(item.createdAt)}</time>
+                                <div className={styles.itemActions}>
+                                  {target ? (
+                                    <button
+                                      type="button"
+                                      className={styles.actionLink}
+                                      disabled={itemBusy}
+                                      onClick={() =>
+                                        void (async () => {
+                                          if (unread && !(await markRead(item.notificationId))) return
+                                          setOpen(false)
+                                          void navigate(target.to)
+                                        })()
+                                      }
+                                    >
+                                      {target.actionLabel}
+                                    </button>
+                                  ) : unread ? (
+                                    <button
+                                      type="button"
+                                      className={styles.markReadBtn}
+                                      disabled={itemBusy}
+                                      onClick={() => void markRead(item.notificationId)}
+                                    >
+                                      {itemBusy ? 'Đang lưu…' : 'Đánh dấu đã đọc'}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </section>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
 }

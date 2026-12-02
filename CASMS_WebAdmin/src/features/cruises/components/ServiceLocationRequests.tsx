@@ -50,6 +50,7 @@ type BatchResult = { view: View; rowErrors: BatchRowError[] }
 const DRAFT_PAGE_SIZE = 10
 const SENT_PAGE_SIZE = 10
 const statusLabels = { PENDING: 'Chờ Quản lý tàu', CONFIRMED: 'Đã xác nhận', RETURNED: 'Cần bổ sung' } as const
+const shipManagerStatusLabels = { PENDING: 'Chờ chấp thuận boong', CONFIRMED: 'Đã chấp thuận boong', RETURNED: 'Yêu cầu bổ sung' } as const
 const statusTones = { PENDING: 'warning', CONFIRMED: 'success', RETURNED: 'error' } as const
 
 function extractBatchRowErrors(cause: unknown): Map<string, string> {
@@ -72,10 +73,14 @@ export function ServiceLocationRequests({
   cruiseId,
   onChanged,
   unavailable = false,
+  shipManagerMode = false,
+  placedServiceIds,
 }: {
   cruiseId: string
   onChanged?: () => void
   unavailable?: boolean
+  shipManagerMode?: boolean
+  placedServiceIds?: ReadonlySet<string>
 }) {
   const access = useSessionAccess()
   const id = useId()
@@ -95,6 +100,7 @@ export function ServiceLocationRequests({
   const [sentFilter, setSentFilter] = useState<'ALL' | 'PENDING' | 'RETURNED' | 'CONFIRMED'>('ALL')
   const [sentPage, setSentPage] = useState(0)
 
+  const [returnTarget, setReturnTarget] = useState<Request | null>(null)
   const [returnId, setReturnId] = useState('')
   const [reason, setReason] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -105,13 +111,15 @@ export function ServiceLocationRequests({
   const view = query.data
   const busy = busyId !== null
   const current = !unavailable && !query.loading && !query.refreshing && !query.error
+  const isShipReviewOnly = shipManagerMode || Boolean(view && !view.canPropose && view.canReview)
+  const activeStatusLabels = isShipReviewOnly ? shipManagerStatusLabels : statusLabels
   const guard = useUnsavedFormGuard(selected.length > 0 || Boolean(reason), busy)
 
   const choices = useReadQuery(
-    `${root}:options:${page}:${keyword}:${view?.canPropose}`,
+    `${root}:options:${page}:${keyword}:${!shipManagerMode && Boolean(view?.canPropose)}`,
     useCallback(
-      signal => (view?.canPropose ? apiRequest<Options>(`${root}/options`, { query: { page, size: 10, keyword }, signal }) : Promise.resolve(null)),
-      [root, page, keyword, view?.canPropose],
+      signal => (!shipManagerMode && view?.canPropose ? apiRequest<Options>(`${root}/options`, { query: { page, size: 10, keyword }, signal }) : Promise.resolve(null)),
+      [root, page, keyword, shipManagerMode, view?.canPropose],
     ),
   )
 
@@ -268,13 +276,16 @@ export function ServiceLocationRequests({
     }
   }
 
-  function review(request: Request, confirm: boolean) {
+  function review(request: Request, confirm: boolean, overrideNote?: string) {
+    const trimmed = (overrideNote ?? reason).trim()
+    if (!confirm && (!trimmed || trimmed.length > 500)) return
     void submitReview(
       `${root}/${encodeURIComponent(request.serviceId)}/review`,
-      { revision: request.revision, confirm, note: confirm ? undefined : reason.trim() },
+      { revision: request.revision, confirm, note: confirm ? undefined : trimmed },
       request.serviceId,
       () => {
         setReturnId('')
+        setReturnTarget(null)
         setReason('')
       },
     )
@@ -282,10 +293,12 @@ export function ServiceLocationRequests({
 
   if (query.error instanceof ApiError && query.error.status === 403) {
     return (
-      <Panel title="Bố trí dịch vụ">
+      <Panel title={shipManagerMode ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Bố trí dịch vụ'}>
         <Notice tone="warning" title="Chưa có quyền xử lý chuyến này">
           <p>{query.error.message}</p>
-          <ButtonLink to="/admin/preparation-requests" tone="secondary">Yêu cầu chuẩn bị chương trình</ButtonLink>
+          {!shipManagerMode && (
+            <ButtonLink to="/admin/preparation-requests" tone="secondary">Yêu cầu chuẩn bị chương trình</ButtonLink>
+          )}
         </Notice>
         {guard.prompt}
       </Panel>
@@ -293,7 +306,7 @@ export function ServiceLocationRequests({
   }
 
   return (
-    <Panel title="Bố trí dịch vụ">
+    <Panel title={isShipReviewOnly ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Bố trí dịch vụ'}>
       <div className={styles.workspace}>
         {query.loading && <Loading label="Đang tải đề nghị bố trí…" />}
         {query.error && (
@@ -305,7 +318,7 @@ export function ServiceLocationRequests({
 
         {view && (
           <>
-            {view.operatingBudgetVnd && (
+            {view.operatingBudgetVnd && !isShipReviewOnly && (
               <p className={styles.budget}>
                 Ngân sách vận hành: <strong>{formatOperatingBudget(view.operatingBudgetVnd)}</strong>
               </p>
@@ -316,7 +329,7 @@ export function ServiceLocationRequests({
               </Notice>
             )}
 
-            {view.canPropose && (
+            {!shipManagerMode && view.canPropose && (
               <section aria-label="Dịch vụ có thể bố trí" className={styles.section}>
                 <div className={styles.heading}>
                   <h3>Dịch vụ có thể bố trí</h3>
@@ -394,10 +407,17 @@ export function ServiceLocationRequests({
               </section>
             )}
 
-            <section aria-label="Dịch vụ đã chọn" className={styles.section}>
-              <div className={styles.heading}>
-                <h3>Dịch vụ đã chọn ({selected.length})</h3>
-              </div>
+            <section aria-label={isShipReviewOnly ? 'Đề nghị boong theo dịch vụ' : 'Dịch vụ đã chọn'} className={styles.section}>
+              {!isShipReviewOnly && (
+                <div className={styles.heading}>
+                  <h3>Dịch vụ đã chọn ({selected.length})</h3>
+                </div>
+              )}
+              {isShipReviewOnly && (
+                <Notice tone="info" title="Phân biệt chấp thuận boong và bố trí khu vực & POS">
+                  Chấp thuận boong chỉ xác nhận vị trí boong dự kiến với Quản lý dịch vụ. Việc chọn khu vực vật lý cụ thể và gắn máy POS được thực hiện trong phần Phương án khu vực &amp; nhân sự.
+                </Notice>
+              )}
               {!view.shipAssigned && Boolean(selected.length || view.requests.some(item => item.status === 'PENDING')) && (
                 <Notice title="Chờ phân công Quản lý tàu">
                   Đề nghị được chuyển đến Quản lý tàu khi hoàn tất phân công.
@@ -409,7 +429,7 @@ export function ServiceLocationRequests({
                 </Notice>
               )}
 
-              {view.canPropose && selected.length > 0 && (
+              {!shipManagerMode && view.canPropose && selected.length > 0 && (
                 <>
                   <div className={styles.bulkBar}>
                     <Field htmlFor={`${id}-bulk-deck`} label="Gán nhanh boong cho các dòng đã chọn">
@@ -574,9 +594,9 @@ export function ServiceLocationRequests({
                         onChange={e => { setSentFilter(e.target.value as 'ALL' | 'PENDING' | 'RETURNED' | 'CONFIRMED'); setSentPage(0) }}
                       >
                         <option value="ALL">Tất cả ({view.requests.length})</option>
-                        <option value="PENDING">Chờ Quản lý tàu</option>
-                        <option value="RETURNED">Cần bổ sung</option>
-                        <option value="CONFIRMED">Đã xác nhận</option>
+                        <option value="PENDING">{activeStatusLabels.PENDING}</option>
+                        <option value="RETURNED">{activeStatusLabels.RETURNED}</option>
+                        <option value="CONFIRMED">{activeStatusLabels.CONFIRMED}</option>
                       </select>
                     </Field>
                   </div>
@@ -584,7 +604,14 @@ export function ServiceLocationRequests({
                   {visibleRequests.length === 0 ? (
                     <Empty title="Không có đề nghị khớp bộ lọc hiện tại" />
                   ) : (
-                    <DataTable label="Đề nghị đã gửi" headers={['Dịch vụ', 'Boong đề xuất', 'Nhu cầu và phản hồi', 'Trạng thái', 'Thao tác']}>
+                    <DataTable
+                      label={isShipReviewOnly ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Đề nghị đã gửi'}
+                      headers={
+                        isShipReviewOnly && placedServiceIds
+                          ? ['Dịch vụ', 'Đề nghị boong', 'Nhu cầu và phản hồi', 'Chấp thuận boong', 'Bố trí khu vực & POS', 'Thao tác']
+                          : ['Dịch vụ', 'Boong đề xuất', 'Nhu cầu và phản hồi', 'Trạng thái', 'Thao tác']
+                      }
+                    >
                       {visibleRequests.map(request => (
                         <tr key={request.serviceId}>
                           <th scope="row">{request.serviceName}</th>
@@ -602,7 +629,7 @@ export function ServiceLocationRequests({
                                 )}
                               </Notice>
                             )}
-                            {returnId === request.serviceId && (
+                            {!isShipReviewOnly && returnId === request.serviceId && (
                               <form onSubmit={e => { e.preventDefault(); if (reason.trim()) review(request, false) }}>
                                 <Field htmlFor={`${id}-reason`} label="Lý do trả lại *">
                                   <textarea
@@ -622,22 +649,40 @@ export function ServiceLocationRequests({
                           </td>
                           <td>
                             <Badge
-                              label={request.status === 'PENDING' && view.shipAssigned === false ? 'Chờ phân công Quản lý tàu' : statusLabels[request.status]}
+                              label={request.status === 'PENDING' && view.shipAssigned === false ? 'Chờ phân công Quản lý tàu' : activeStatusLabels[request.status]}
                               tone={statusTones[request.status]}
                             />
                           </td>
+                          {isShipReviewOnly && placedServiceIds && (
+                            <td>
+                              <Badge
+                                label={placedServiceIds.has(request.serviceId) ? 'Đã bố trí khu vực & POS' : 'Chưa bố trí khu vực & POS'}
+                                tone={placedServiceIds.has(request.serviceId) ? 'success' : 'neutral'}
+                              />
+                            </td>
+                          )}
                           <td>
-                            {view.canReview && request.status === 'PENDING' && returnId !== request.serviceId && (
+                            {view.canReview && request.status === 'PENDING' && (isShipReviewOnly || returnId !== request.serviceId) && (
                               <div className={styles.actions}>
                                 <Button size="compact" disabled={busy || !current} busy={busyId === request.serviceId} onClick={() => review(request, true)}>
-                                  Xác nhận bố trí
+                                  {isShipReviewOnly ? 'Chấp thuận boong' : 'Xác nhận bố trí'}
                                 </Button>
-                                <Button tone="text" disabled={busy || !current} onClick={() => { setReturnId(request.serviceId); setReason(''); setError(null) }}>
-                                  Trả lại
+                                <Button
+                                  tone={isShipReviewOnly ? 'secondary' : 'text'}
+                                  size="compact"
+                                  disabled={busy || !current}
+                                  onClick={() => {
+                                    setReason('')
+                                    setError(null)
+                                    if (isShipReviewOnly) setReturnTarget(request)
+                                    else setReturnId(request.serviceId)
+                                  }}
+                                >
+                                  {isShipReviewOnly ? 'Yêu cầu bổ sung' : 'Trả lại'}
                                 </Button>
                               </div>
                             )}
-                            {view.canPropose && request.status === 'RETURNED' && !selected.some(item => item.id === request.serviceId) && (
+                            {!shipManagerMode && view.canPropose && request.status === 'RETURNED' && !selected.some(item => item.id === request.serviceId) && (
                               <Button
                                 size="compact"
                                 tone="secondary"
@@ -709,6 +754,49 @@ export function ServiceLocationRequests({
                 onChange={e => setNoteDrawerText(e.target.value)}
               />
             </Field>
+          </Modal>
+        )}
+
+        {returnTarget && (
+          <Modal
+            title={`Yêu cầu bổ sung — ${returnTarget.serviceName}`}
+            busy={busyId === returnTarget.serviceId}
+            dirty={Boolean(reason)}
+            onClose={() => { if (!busy) { setReturnTarget(null); setReason('') } }}
+            footer={
+              <>
+                <Button tone="secondary" disabled={busy} onClick={() => { setReturnTarget(null); setReason('') }}>
+                  Hủy
+                </Button>
+                <Button
+                  busy={busyId === returnTarget.serviceId}
+                  disabled={busy || !current || !reason.trim() || reason.trim().length > 500}
+                  onClick={() => review(returnTarget, false, reason)}
+                >
+                  Gửi yêu cầu bổ sung
+                </Button>
+              </>
+            }
+          >
+            <p>
+              Đề nghị boong hiện tại: <strong>{returnTarget.deckName}</strong>
+            </p>
+            <Field htmlFor={`${id}-modal-reason`} label="Lý do yêu cầu bổ sung *" hint={`${reason.trim().length}/500 ký tự`}>
+              <textarea
+                id={`${id}-modal-reason`}
+                required
+                rows={4}
+                maxLength={500}
+                value={reason}
+                disabled={busy || !current}
+                onChange={e => setReason(e.target.value)}
+              />
+            </Field>
+            {error?.target === returnTarget.serviceId && (
+              <Notice tone="error" title="Chưa gửi được yêu cầu bổ sung">
+                <p>{error.message}</p>
+              </Notice>
+            )}
           </Modal>
         )}
 
