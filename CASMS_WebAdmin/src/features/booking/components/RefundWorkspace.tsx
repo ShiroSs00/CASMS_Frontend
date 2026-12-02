@@ -210,6 +210,10 @@ function ManualRefundAction({ record, onChanged }: { record: RefundRecord; onCha
       )
       return false
     }
+    if (action === 'complete' && input.length > 255) {
+      setError('Mã biên lai hoặc tham chiếu giao dịch không được vượt quá 255 ký tự.')
+      return false
+    }
     setError('')
     return true
   }
@@ -254,10 +258,16 @@ function ManualRefundAction({ record, onChanged }: { record: RefundRecord; onCha
       } else {
         writeStoredRefundIntent(recoveryKey, null)
         setPendingIntent(null)
-        setError(failure instanceof Error ? failure.message : 'Chưa lưu được thao tác hoàn tiền.')
-        if (failure instanceof ApiError && failure.status === 409) {
+        if (failure instanceof ApiError && failure.code === 'REFUND_DUPLICATE_REFERENCE') {
+          setError('Mã chứng từ này đã được ghi nhận cho một khoản hoàn khác của cùng giao dịch thanh toán. Vui lòng kiểm tra lại chứng từ trước khi tiếp tục.')
           setConfirmOpen(false)
           onChanged()
+        } else {
+          setError(failure instanceof Error ? failure.message : 'Chưa lưu được thao tác hoàn tiền.')
+          if (failure instanceof ApiError && failure.status === 409) {
+            setConfirmOpen(false)
+            onChanged()
+          }
         }
       }
     } finally {
@@ -425,7 +435,19 @@ function ManualRefundAction({ record, onChanged }: { record: RefundRecord; onCha
   )
 }
 
-export function RefundHistory({ bookingId, onChanged }: { bookingId: string; onChanged?: () => void }) {
+export function RefundHistory({
+  bookingId,
+  bookingStatus,
+  cancellationReason,
+  grossCollectedAmount,
+  onChanged,
+}: {
+  bookingId: string
+  bookingStatus?: string | null
+  cancellationReason?: string | null
+  grossCollectedAmount?: number | null
+  onChanged?: () => void
+}) {
   const access = useSessionAccess()
   // E02-12: Separate read eligibility (PAYMENT_READ or PAYMENT_REFUND) from write eligibility (PAYMENT_REFUND).
   const canRead = access.status === 'ready'
@@ -479,6 +501,10 @@ export function RefundHistory({ bookingId, onChanged }: { bookingId: string; onC
                 <RefundStepper row={row} />
                 <div className={styles.financeCaseMeta}>
                   <p>{row.refundReason}</p>
+                  <p>
+                    Mã hồ sơ hoàn: <span className={styles.monoCode}>{row.refundId}</span> · Giao dịch gốc:{' '}
+                    <span className={styles.monoCode}>{row.originalPaymentId}</span>
+                  </p>
                   {row.rejectionReason && <p>Lý do từ chối: {row.rejectionReason}</p>}
                   {row.processorOrReceiptReference && (
                     <p>Chứng từ ghi nhận: <span className={styles.monoCode}>{row.processorOrReceiptReference}</span></p>
@@ -498,6 +524,10 @@ export function RefundHistory({ bookingId, onChanged }: { bookingId: string; onC
             )
           })}
         </ul>
+      ) : bookingStatus === 'Cancelled' && cancellationReason === 'HOLD_EXPIRED' && (grossCollectedAmount ?? 0) > 0 ? (
+        <Notice title="Cần đối soát hoàn tiền quá hạn giữ chỗ" tone="warning">
+          Đặt chỗ đã hết hạn và có khoản thanh toán được ghi nhận. Hồ sơ hoàn tiền chưa được xác nhận, cần đối soát.
+        </Notice>
       ) : (
         <p className={styles.helper}>Chưa có hồ sơ hoàn tiền cho đặt chỗ này.</p>
       ))}
