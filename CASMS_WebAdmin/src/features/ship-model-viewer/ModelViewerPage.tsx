@@ -4,9 +4,10 @@ import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { apiRequest, ApiError, useReadQuery } from '@/shared/api'
 import { designNumber } from '@/shared/lib/design-number'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, TechnicalDetails } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, TechnicalDetails } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { viewerApi } from './api'
+import { bleApi } from './ble'
 import { ModelCanvas } from './ModelCanvas'
 import { cabinDeckLabel, serviceName, serviceType, cabinTypes, selectedAreas, selectedCabins, viewerErrorText, type Area, type AssetInfo, type Cabin, type Manifest, type ShipChoice } from './model'
 import styles from './Viewer.module.css'
@@ -170,115 +171,370 @@ export function ShipRecordViewer({ ship }: { ship: string }) {
   </div>
 }
 
-function ModelDetail({ship,id}:{ship:string;id:string}) {
-  const access = useSessionAccess()
-  const canManage = (access.inWorkScope('ship-models') || access.inWorkScope('ship-import')) && access.canDo('BLE_ANCHOR_READ')
-  const load = useCallback((signal:AbortSignal) => canManage ? viewerApi.manifest(ship,id,signal) : Promise.resolve(null), [canManage,ship,id])
-  const manifest = useReadQuery(`positioning-manifest:${access.userId}:${ship}:${id}`,load)
-  if (!canManage) return <Notice title="Chưa có quyền xem cấu hình thiết bị định vị" tone="warning">Tài khoản chưa được cấp quyền thiết lập định vị cho tàu.</Notice>
-  return <>
-    {manifest.loading && <Loading label="Đang tải dữ liệu bố trí thiết bị…" />}
-    {manifest.error && <Failure error={manifest.error} retry={manifest.retry} />}
-    {manifest.data && <BleSetup ship={ship} model={id} manifest={manifest.data} />}
-  </>
-}
-function ShipModels({ ship, requested, onModel, renderHeader }: {
-  ship: ShipChoice; requested: string; onModel: (id: string) => void; renderHeader: () => ReactNode
+const SHIP_PAGE_SIZES = [10, 20, 50] as const
+
+function ShipBleWorkspace({
+  ship,
+  ships,
+  listPath,
+  onSelectShip,
+}: {
+  ship: ShipChoice
+  ships: ShipChoice[]
+  listPath: string
+  onSelectShip: (shipId: string) => void
 }) {
   const access = useSessionAccess()
-  const load = useCallback((signal:AbortSignal) => viewerApi.models(ship.shipId,signal), [ship.shipId])
-  const query = useReadQuery(`positioning-models:${access.userId}:${ship.shipId}`,load)
-  const models = query.data ? [...query.data].sort((a,b) => Date.parse(b.createdAt)-Date.parse(a.createdAt)) : []
-  const selected = requested ? models.find(model => model.shipModelId===requested) : models[0]
-  return <>
-    {renderHeader()}
-    {query.loading && <Loading label="Đang tải dữ liệu tàu…" />}
-    {query.error && <Failure error={query.error} retry={query.retry} />}
-    {query.data?.length===0 && <Empty title="Tàu chưa có sơ đồ boong 3D">
-      <p>Tàu này chưa có sơ đồ boong 3D để gắn thiết bị định vị.</p>
-      <ButtonLink to={`/admin/ships/${ship.shipId}?tab=decks`} tone="secondary" size="compact" autoWidth>Xem cấu trúc boong tàu</ButtonLink>
-    </Empty>}
-    {requested && !selected && !query.loading && models.length>0 && <Notice title="Không tìm thấy dữ liệu bố trí đã chọn" tone="warning"><Button tone="text" onClick={() => onModel('')}>Dùng dữ liệu hiện hành</Button></Notice>}
-    {selected && <ModelDetail key={`${ship.shipId}:${selected.shipModelId}:${selected.updatedAt}`} ship={ship.shipId} id={selected.shipModelId} />}
-    {selected && <PublicDisclosurePanel key={`disclosure:${ship.shipId}:${selected.shipModelId}`} shipId={ship.shipId} modelId={selected.shipModelId} />}
-  </>
-}
-export function ModelViewerPage() {
-  const access = useSessionAccess(), [params,setParams] = useSearchParams()
-  const canRead = access.canDo('SHIP_READ')
-  const canReadTypes = access.roles.some(role => role==='ADMIN' || role==='SHIP_MANAGER')
-  const load = useCallback((signal:AbortSignal) => canRead ? viewerApi.ships(signal) : Promise.resolve([]), [canRead])
-  const loadTypes = useCallback((signal:AbortSignal) => canReadTypes ? viewerApi.shipTypes(signal) : Promise.resolve([]), [canReadTypes])
-  const query = useReadQuery('positioning-ships:'+access.userId,load)
-  const types = useReadQuery('positioning-types:'+access.userId,loadTypes)
-  const typeFilter = params.get('legacy')==='true' ? 'legacy' : params.get('shipTypeId') ?? ''
-  const shipId = params.get('ship') ?? ''
-  const typeOptions = new Map((types.data ?? []).map(type => [type.shipTypeId, `${type.name} (${type.code})${type.status==='INACTIVE' ? ' · Ngừng sử dụng' : ''}`]))
-  for (const row of query.data ?? []) {
-    if (row.shipTypeId && !typeOptions.has(row.shipTypeId)) typeOptions.set(row.shipTypeId,row.shipTypeName || row.shipTypeCode || 'Loại tàu đã gắn')
+  const [refreshToken, setRefreshToken] = useState(0)
+  const canManage = (access.inWorkScope('ship-models') || access.inWorkScope('ship-import')) && access.canDo('BLE_ANCHOR_READ')
+
+  const loadActiveModel = useCallback(async (signal: AbortSignal): Promise<AssetInfo | null> => {
+    try {
+      const active = await bleApi.activeModel(ship.shipId, signal)
+      return active?.id ? active : null
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404) return null
+      throw failure
+    }
+  }, [ship.shipId])
+
+  const activeModelQuery = useReadQuery(
+    `ble-active-model:${access.userId}:${ship.shipId}:${refreshToken}`,
+    loadActiveModel,
+    `ble-active-model:${access.userId}:${ship.shipId}`,
+  )
+
+  const handleRefresh = () => {
+    setRefreshToken(n => n + 1)
+    activeModelQuery.retry()
   }
-  const ships = (query.data ?? []).filter(row => !typeFilter || (typeFilter==='legacy' ? !row.shipTypeId : row.shipTypeId===typeFilter))
-  const ship = ships.find(row => row.shipId===shipId)
+
+  return (
+    <div className={styles.page}>
+      <nav className={styles.bleBreadcrumb} aria-label="Điều hướng thiết bị định vị">
+        <Link to={listPath}>Thiết bị định vị</Link>
+        <span aria-hidden="true">/</span>
+        <span>{ship.shipCode} · {ship.shipName}</span>
+      </nav>
+
+      <div className={styles.bleDetailHeader}>
+        <PageHeader title={`${ship.shipCode} · ${ship.shipName}`} />
+        <div className={styles.bleDetailHeaderActions}>
+          <div className={styles.bleShipSwitcher}>
+            <Field htmlFor="viewer-ship-switch" label="Chuyển tàu">
+              <select
+                id="viewer-ship-switch"
+                value={ship.shipId}
+                onChange={event => onSelectShip(event.target.value)}
+              >
+                {ships.map(row => (
+                  <option key={row.shipId} value={row.shipId}>
+                    {row.shipCode} · {row.shipName}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Button
+            tone="secondary"
+            size="compact"
+            autoWidth
+            busy={activeModelQuery.refreshing}
+            onClick={handleRefresh}
+          >
+            Làm mới
+          </Button>
+        </div>
+      </div>
+
+      {!canManage ? (
+        <Notice title="Chưa có quyền xem cấu hình thiết bị định vị" tone="warning">
+          Tài khoản chưa được cấp quyền thiết lập định vị cho tàu.
+        </Notice>
+      ) : activeModelQuery.loading && activeModelQuery.data === undefined ? (
+        <Loading label="Đang kiểm tra mô hình đang áp dụng của tàu…" />
+      ) : (
+        <BleSetup
+          key={`${ship.shipId}:${activeModelQuery.data?.id ?? 'no-model'}`}
+          ship={ship.shipId}
+          modelId={activeModelQuery.data?.id ?? null}
+          activeModelError={activeModelQuery.error}
+          onRetryActiveModel={activeModelQuery.retry}
+          refreshToken={refreshToken}
+        />
+      )}
+    </div>
+  )
+}
+
+export function ModelViewerPage() {
+  const access = useSessionAccess()
+  const [params, setParams] = useSearchParams()
+  const canRead = access.canDo('SHIP_READ')
+  const canReadTypes = access.roles.some(role => role === 'ADMIN' || role === 'SHIP_MANAGER')
+  const load = useCallback((signal: AbortSignal) => (canRead ? viewerApi.ships(signal) : Promise.resolve([])), [canRead])
+  const loadTypes = useCallback((signal: AbortSignal) => (canReadTypes ? viewerApi.shipTypes(signal) : Promise.resolve([])), [canReadTypes])
+  const query = useReadQuery('positioning-ships:' + access.userId, load)
+  const types = useReadQuery('positioning-types:' + access.userId, loadTypes)
+
+  const typeFilter = params.get('legacy') === 'true' ? 'legacy' : params.get('shipTypeId') ?? ''
+  const searchQuery = params.get('q') ?? ''
+  const parsedSize = Number(params.get('size'))
+  const pageSize = SHIP_PAGE_SIZES.includes(parsedSize as (typeof SHIP_PAGE_SIZES)[number]) ? parsedSize : 10
+  const parsedPage = Number(params.get('page'))
+  const page = Number.isInteger(parsedPage) && parsedPage >= 0 ? parsedPage : 0
+  const shipId = params.get('ship') ?? ''
+
+  const typeOptions = new Map(
+    (types.data ?? []).map(type => [
+      type.shipTypeId,
+      `${type.name} (${type.code})${type.status === 'INACTIVE' ? ' · Ngừng sử dụng' : ''}`,
+    ]),
+  )
+  for (const row of query.data ?? []) {
+    if (row.shipTypeId && !typeOptions.has(row.shipTypeId)) {
+      typeOptions.set(row.shipTypeId, row.shipTypeName || row.shipTypeCode || 'Loại tàu đã gắn')
+    }
+  }
+
+  const allShips = query.data ?? []
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+  const filteredShips = allShips.filter(row => {
+    if (typeFilter && (typeFilter === 'legacy' ? Boolean(row.shipTypeId) : row.shipTypeId !== typeFilter)) return false
+    if (!normalizedSearch) return true
+    return `${row.shipCode} ${row.shipName}`.toLowerCase().includes(normalizedSearch)
+  })
+  const selectedShip = allShips.find(row => row.shipId === shipId)
+  const totalPages = Math.max(1, Math.ceil(filteredShips.length / pageSize))
+  const safePage = Math.min(page, totalPages - 1)
+  const pagedShips = filteredShips.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
   function listParams() {
     const next = new URLSearchParams(params)
-    next.delete('ship'); next.delete('model')
+    next.delete('ship')
+    next.delete('model')
     return next
   }
+
   const listQuery = listParams().toString()
-  const listPath = '/admin/ship-models'+(listQuery ? '?'+listQuery : '')
-  function selectShip(id:string) {
+  const listPath = '/admin/ship-models' + (listQuery ? '?' + listQuery : '')
+
+  function selectShipParams(id: string) {
     const next = listParams()
-    if (id) next.set('ship',id)
+    if (id) next.set('ship', id)
     return next
   }
-  function changeType(value:string) {
+
+  function updateListFilter(updates: { q?: string; type?: string; page?: number; size?: number }) {
     const next = listParams()
-    next.delete('shipTypeId'); next.delete('legacy')
-    if (value==='legacy') next.set('legacy','true')
-    else if (value) next.set('shipTypeId',value)
-    setParams(next)
+    if (updates.q !== undefined) {
+      if (updates.q) next.set('q', updates.q)
+      else next.delete('q')
+    }
+    if (updates.type !== undefined) {
+      next.delete('shipTypeId')
+      next.delete('legacy')
+      if (updates.type === 'legacy') next.set('legacy', 'true')
+      else if (updates.type) next.set('shipTypeId', updates.type)
+    }
+    if (updates.size !== undefined) {
+      if (updates.size === 10) next.delete('size')
+      else next.set('size', String(updates.size))
+    }
+    if (updates.page !== undefined) {
+      if (updates.page <= 0) next.delete('page')
+      else next.set('page', String(updates.page))
+    }
+    setParams(next, { replace: true })
   }
-  const renderHeader = () => <div className={styles.lookupHeader}>
-    <PageHeader title="Thiết bị định vị" />
-    <div className={styles.shipSelector}>
-      {typeOptions.size > 0 && (
-        <Field htmlFor="positioning-type" label="Loại tàu">
-          <select id="positioning-type" value={typeFilter} disabled={query.loading || types.loading} onChange={event => changeType(event.target.value)}>
-            <option value="">Tất cả loại tàu</option>
-            {[...typeOptions].sort((a,b) => a[1].localeCompare(b[1],'vi')).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
-            {typeFilter && typeFilter!=='legacy' && !typeOptions.has(typeFilter) && <option value={typeFilter}>Loại tàu không có trong danh mục</option>}
-          </select>
-        </Field>
-      )}
-      <Field htmlFor="viewer-ship" label="Chọn tàu">
-        <select id="viewer-ship" value={ship?.shipId ?? ''} disabled={query.loading || !ships.length} onChange={event => setParams(selectShip(event.target.value))}>
-          <option value="">Xem danh sách tàu</option>
-          {ships.map(row => <option key={row.shipId} value={row.shipId}>{row.shipCode} · {row.shipName}</option>)}
-        </select>
-      </Field>
-    </div>
-  </div>
-  return <AdminShell width="spatial"><div className={styles.page}>
-    {!ship && renderHeader()}
-    {query.loading && <Loading label="Đang tải tàu…" />}
-    {query.error && <Failure error={query.error} retry={query.retry} />}
-    {types.error && <Notice title="Chưa tải được danh mục loại tàu" tone="warning">Các loại đã gắn với tàu vẫn có thể tra cứu. <Button tone="text" onClick={types.retry}>Tải lại danh mục</Button></Notice>}
-    {shipId && !ship && !query.loading && !query.error && <Notice title="Không tìm thấy tàu trong danh sách đang lọc" tone="warning">Tàu đã chọn không thuộc loại đang lọc hoặc phạm vi truy cập. <Link to={listPath}>Về danh sách tàu</Link></Notice>}
-    {!canRead && <Notice title="Chưa có quyền đọc tàu" tone="warning">Tài khoản cần quyền đọc tàu để truy cập cấu hình định vị.</Notice>}
-    {ship ? <ShipModels key={shipId} ship={ship} renderHeader={renderHeader} requested={params.get('model') ?? ''}
-      onModel={model => { const next = selectShip(shipId); if (model) next.set('model',model); setParams(next) }} />
-      : query.data && <section className={styles.shipList} aria-labelledby="viewer-ship-list-heading">
-        <div className={styles.shipListHeading}><h2 id="viewer-ship-list-heading">Danh sách tàu{typeFilter ? ' theo loại' : ''}</h2><p>{ships.length} tàu</p></div>
-        {ships.length ? <DataTable label="Danh sách tàu" headers={['Mã tàu','Tên tàu','Thao tác']}>
-          {ships.map(row => <tr key={row.shipId}>
-            <th scope="row" className={styles.shipCode}>{row.shipCode}</th>
-            <td>{row.shipName}{row.shipTypeId && <span className={styles.shipTypeHint}>Loại tàu: {row.shipTypeName || typeOptions.get(row.shipTypeId) || row.shipTypeCode || '—'}</span>}</td>
-            <td><Link className={styles.designLink} to={'/admin/ship-models?'+selectShip(row.shipId)} aria-label={'Thiết lập định vị tàu '+row.shipCode}>Thiết lập định vị</Link></td>
-          </tr>)}
-        </DataTable> : <Empty title={typeFilter ? 'Chưa có tàu thuộc loại đang chọn' : 'Chưa có tàu trong phạm vi truy cập'}>
-          <p>{typeFilter ? 'Chọn loại tàu khác hoặc xóa bộ lọc để xem toàn bộ tàu.' : 'Hiện chưa có tàu nào trong phạm vi quản lý.'}</p>
-          {typeFilter && <Button tone="secondary" size="compact" autoWidth onClick={() => changeType('')}>Xóa bộ lọc loại tàu</Button>}
-        </Empty>}
-      </section>}
-  </div></AdminShell>
+
+  const hasFilters = Boolean(searchQuery.trim() || typeFilter)
+
+  return (
+    <AdminShell width="spatial">
+      <div className={styles.page}>
+        {!selectedShip && (
+          <PageHeader
+            title="Thiết bị định vị"
+            actions={
+              <Button tone="secondary" size="compact" autoWidth busy={query.refreshing} onClick={query.retry}>
+                Làm mới
+              </Button>
+            }
+          />
+        )}
+
+        {query.loading && !query.data && <Loading label="Đang tải danh sách tàu…" />}
+        {query.error && <Failure error={query.error} retry={query.retry} />}
+        {types.error && (
+          <Notice title="Chưa tải được danh mục loại tàu" tone="warning">
+            Các loại đã gắn với tàu vẫn có thể tra cứu. <Button tone="text" onClick={types.retry}>Tải lại danh mục</Button>
+          </Notice>
+        )}
+        {shipId && !selectedShip && !query.loading && !query.error && (
+          <Notice title="Không tìm thấy tàu trong phạm vi truy cập" tone="warning">
+            Tàu đã chọn không tồn tại hoặc không thuộc phạm vi quản lý. <Link to={listPath}>Về danh sách tàu</Link>
+          </Notice>
+        )}
+        {!canRead && (
+          <Notice title="Chưa có quyền đọc tàu" tone="warning">
+            Tài khoản cần quyền đọc tàu để truy cập cấu hình định vị.
+          </Notice>
+        )}
+
+        {selectedShip ? (
+          <ShipBleWorkspace
+            key={selectedShip.shipId}
+            ship={selectedShip}
+            ships={allShips}
+            listPath={listPath}
+            onSelectShip={nextId => setParams(selectShipParams(nextId))}
+          />
+        ) : query.data && (
+          <Panel>
+            <section className={styles.shipList} aria-labelledby="viewer-ship-list-heading">
+              <div className={styles.bleFilterRow}>
+                <Field htmlFor="positioning-search" label="Tìm tàu">
+                  <input
+                    id="positioning-search"
+                    type="search"
+                    placeholder="Nhập mã tàu hoặc tên tàu…"
+                    value={searchQuery}
+                    onChange={event => updateListFilter({ q: event.target.value, page: 0 })}
+                  />
+                </Field>
+                {typeOptions.size > 0 && (
+                  <Field htmlFor="positioning-type" label="Loại tàu">
+                    <select
+                      id="positioning-type"
+                      value={typeFilter}
+                      disabled={query.loading || types.loading}
+                      onChange={event => updateListFilter({ type: event.target.value, page: 0 })}
+                    >
+                      <option value="">Tất cả loại tàu</option>
+                      {[...typeOptions]
+                        .sort((a, b) => a[1].localeCompare(b[1], 'vi'))
+                        .map(([id, label]) => (
+                          <option key={id} value={id}>{label}</option>
+                        ))}
+                      {typeFilter && typeFilter !== 'legacy' && !typeOptions.has(typeFilter) && (
+                        <option value={typeFilter}>Loại tàu không có trong danh mục</option>
+                      )}
+                    </select>
+                  </Field>
+                )}
+                <Field htmlFor="positioning-page-size" label="Số dòng / trang">
+                  <select
+                    id="positioning-page-size"
+                    value={pageSize}
+                    onChange={event => updateListFilter({ size: Number(event.target.value), page: 0 })}
+                  >
+                    {SHIP_PAGE_SIZES.map(size => (
+                      <option key={size} value={size}>{size}</option>
+                    ))}
+                  </select>
+                </Field>
+                {hasFilters && (
+                  <div>
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => updateListFilter({ q: '', type: '', page: 0 })}
+                    >
+                      Xóa bộ lọc
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.shipListHeading}>
+                <h2 id="viewer-ship-list-heading">Danh sách tàu</h2>
+                <p role="status">
+                  {filteredShips.length === 0
+                    ? `0 / ${allShips.length} tàu`
+                    : `Hiển thị ${safePage * pageSize + 1}–${safePage * pageSize + pagedShips.length} / ${filteredShips.length} tàu`}
+                </p>
+              </div>
+
+              {pagedShips.length ? (
+                <>
+                  <DataTable label="Danh sách tàu" headers={['Mã tàu', 'Tên tàu & loại tàu', 'Thao tác']}>
+                    {pagedShips.map(row => (
+                      <tr key={row.shipId}>
+                        <th scope="row" className={styles.shipCode}>{row.shipCode}</th>
+                        <td>
+                          <strong>{row.shipName}</strong>
+                          {row.shipTypeId && (
+                            <span className={styles.shipTypeHint}>
+                              {row.shipTypeName || typeOptions.get(row.shipTypeId) || row.shipTypeCode || '—'}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <Link
+                            className={styles.designLink}
+                            to={'/admin/ship-models?' + selectShipParams(row.shipId).toString()}
+                            aria-label={'Quản lý thiết bị tàu ' + row.shipCode}
+                          >
+                            Quản lý thiết bị
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </DataTable>
+
+                  {totalPages > 1 && (
+                    <div className={styles.blePaginationBar}>
+                      <span className={styles.note} style={{ padding: 0 }}>
+                        Trang {safePage + 1} / {totalPages}
+                      </span>
+                      <div className={styles.blePaginationControls}>
+                        <Button
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={safePage === 0}
+                          onClick={() => updateListFilter({ page: Math.max(0, safePage - 1) })}
+                        >
+                          Trang trước
+                        </Button>
+                        <Button
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={safePage + 1 >= totalPages}
+                          onClick={() => updateListFilter({ page: Math.min(totalPages - 1, safePage + 1) })}
+                        >
+                          Trang sau
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <Empty title={hasFilters ? 'Không tìm thấy tàu phù hợp bộ lọc' : 'Chưa có tàu trong phạm vi truy cập'}>
+                  <p>
+                    {hasFilters
+                      ? 'Thử đổi từ khóa tìm kiếm hoặc xóa bộ lọc để xem toàn bộ tàu.'
+                      : 'Hiện chưa có tàu nào trong phạm vi quản lý.'}
+                  </p>
+                  {hasFilters && (
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => updateListFilter({ q: '', type: '', page: 0 })}
+                    >
+                      Xóa bộ lọc
+                    </Button>
+                  )}
+                </Empty>
+              )}
+            </section>
+          </Panel>
+        )}
+      </div>
+    </AdminShell>
+  )
 }

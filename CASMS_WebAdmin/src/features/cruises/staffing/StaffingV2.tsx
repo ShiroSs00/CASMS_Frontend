@@ -7,7 +7,7 @@ import { journeyTime } from '@/shared/lib/journey-time'
 import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import {
-  positionLabels, staffingStatusLabel, staffingApi, staffingCabinStatusLabels, staffingError, staffingMissing, staffingShipStatusLabels,
+  positionLabels, staffingStatusLabel, staffingApi, staffingCabinStatusLabels, staffingError, staffingMissing, staffingShipStatusLabels, staffingUncoveredWindows,
   type NeedInput, type ReviewDetails, type StaffingAction, type StaffingRequest,
 } from './staffing-api'
 import styles from './Staffing.module.css'
@@ -73,15 +73,15 @@ const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; tit
   },
   SENT_TO_HR: {
     actor: 'Quản lý nhân sự',
-    next: 'Quản lý tàu',
+    next: 'Quản lý lịch trình',
     title: 'Phân công nhân sự đáp ứng định biên dịch vụ và ca hoạt động',
-    detail: 'Phân công đủ nhân viên cho từng dịch vụ và ca hoạt động/tour bờ, sau đó gửi Quản lý tàu xác nhận phương án.',
+    detail: 'Phân công đủ nhân viên cho từng dịch vụ, khung giờ vận hành và ca hoạt động/tour bờ, sau đó gửi Quản lý lịch trình rà soát.',
   },
   HR_SUBMITTED: {
-    actor: 'Quản lý tàu',
-    next: 'Quản lý lịch trình',
-    title: 'Kiểm tra phương án nhân sự sau phân công',
-    detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu hoạt động; xác nhận hoặc trả Quản lý nhân sự bổ sung trước khi Quản lý lịch trình rà soát.',
+    actor: 'Quản lý lịch trình',
+    next: 'Quản lý vận hành',
+    title: 'Rà soát phương án nhân sự sau phân công',
+    detail: 'Đối chiếu nhân viên, vị trí, khung giờ và ca làm với nhu cầu hoạt động; xác nhận trình Quản lý vận hành hoặc trả Quản lý nhân sự bổ sung.',
   },
   SHIP_CONFIRMED: {
     actor: 'Quản lý lịch trình',
@@ -414,12 +414,31 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const noStaffingDemand = current.workflowVersion === 'V2' && !unknownServiceDemand && totalRequired === 0 && state.activities.length === 0
   const totalAssigned = totalServiceAssigned + totalAreaAssigned
   const missingStaffCount = staffingMissing(current)
+  const uncoveredWindowCount = staffingUncoveredWindows(current)
+  const totalOperationalWindows = serviceNeeds.reduce((sum, item) => sum + (item.operationalWindowCount ?? 0), 0)
   const activitiesCoveredCount = state.activities.filter(activity => knownDemand(activity.requiredStaffCount)
     && activity.staffIds.length >= activity.requiredStaffCount).length
   const missingActivitiesCount = Math.max(0, state.activities.length - activitiesCoveredCount)
   const draftHeadcount = working.needs.reduce((sum, item) => sum + (/^\d+$/.test(item.count) ? Number(item.count) : 0), 0)
+  const approvedHasShortage = current.status === 'OPS_APPROVED'
+    && (current.shipPlanStale || missingStaffCount > 0 || uncoveredWindowCount > 0 || missingActivitiesCount > 0)
 
-  const stageGuide = stageGuideCopy[current.status]
+  const baseStageGuide = stageGuideCopy[current.status]
+  const stageGuide = current.workflowVersion !== 'V2' && current.status === 'HR_SUBMITTED'
+    ? {
+      actor: 'Quản lý tàu',
+      next: 'Quản lý lịch trình',
+      title: 'Kiểm tra phương án nhân sự sau phân công',
+      detail: 'Đối chiếu nhân viên, vị trí và ca làm với nhu cầu hoạt động trước khi chuyển Quản lý lịch trình.',
+    }
+    : approvedHasShortage
+      ? {
+        actor: 'Đã phê duyệt · Cần rà soát lại',
+        next: 'Rà soát thiếu hụt / cấu hình',
+        title: 'Phương án đã phê duyệt nhưng chưa đáp ứng đầy đủ',
+        detail: 'Trạng thái phê duyệt là Đã phê duyệt, nhưng dữ liệu hiện tại còn cấu hình lỗi thời hoặc thiếu nhân sự / khung giờ vận hành.',
+      }
+      : baseStageGuide
 
   const shipProgramContent = (
     <div className={styles.section}>
@@ -1088,7 +1107,10 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         <div className={styles.stageGuideBanner} role="region" aria-label="Trạng thái bước hiện tại">
           <div className={styles.stageGuideMain}>
             <div className={styles.rowMeta}>
-              <Badge label={staffingStatusLabel(current)} tone={current.status === 'OPS_APPROVED' ? 'success' : 'info'} />
+              <Badge label={staffingStatusLabel(current)} tone={current.status === 'OPS_APPROVED' ? (approvedHasShortage ? 'warning' : 'success') : 'info'} />
+              {(current.shipPlanStale || approvedHasShortage) && (
+                <Badge label="Phương án cần rà soát lại" tone="warning" />
+              )}
               <span className={styles.subtle}>Bản #{current.revision}</span>
             </div>
             <p className={styles.stageGuideTitle}>{stageGuide.title}</p>
@@ -1103,6 +1125,21 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
       )}
       {current.workflowVersion === 'V2' && current.returnReason && (
         <Notice tone="warning" title="Yêu cầu bổ sung từ bước trước">{current.returnReason}</Notice>
+      )}
+      {current.shipPlanStale && (
+        <Notice tone="warning" title="Cấu hình tàu hoặc dịch vụ đã thay đổi — phương án cần rà soát lại">
+          Phương án tàu hiện không còn khớp với cấu hình mới nhất. Cần trả về Quản lý tàu kiểm tra lại trước khi chuyển tiếp hoặc vận hành.
+        </Notice>
+      )}
+      {approvedHasShortage && !current.shipPlanStale && (
+        <Notice tone="warning" title="Phương án đã phê duyệt nhưng còn thiếu nhân sự / khung giờ">
+          Trạng thái phê duyệt: <strong>Đã phê duyệt</strong> · Tình trạng đáp ứng hiện tại:{' '}
+          {[
+            missingStaffCount > 0 ? `thiếu ${missingStaffCount} lượt nhân sự` : null,
+            uncoveredWindowCount > 0 ? `${uncoveredWindowCount} khung giờ vận hành chưa đủ người` : null,
+            missingActivitiesCount > 0 ? `${missingActivitiesCount} ca hoạt động chưa đủ người` : null,
+          ].filter(Boolean).join(', ')}. Cần rà soát lại trước khi vận hành.
+        </Notice>
       )}
 
       <div className={styles.summaryStrip} role="region" aria-label="Tổng quan phương án tàu và nhân sự">
@@ -1581,6 +1618,18 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                         : `Còn thiếu ${missingStaffCount} nhân sự theo định biên dịch vụ & khu vực`}
                     </span>
                   </li>
+                  {totalOperationalWindows > 0 && (
+                    <li className={styles.readinessItem}>
+                      <span className={uncoveredWindowCount === 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
+                        <Icon name={uncoveredWindowCount === 0 ? 'check' : 'clock'} size={14}/>
+                      </span>
+                      <span>
+                        {uncoveredWindowCount === 0
+                          ? `Đủ nhân sự theo khung giờ vận hành (${totalOperationalWindows} khung giờ)`
+                          : `Còn ${uncoveredWindowCount}/${totalOperationalWindows} khung giờ vận hành chưa đủ nhân sự`}
+                      </span>
+                    </li>
+                  )}
                   {state.activities.length > 0 && (
                     <li className={styles.readinessItem}>
                       <span className={missingActivitiesCount === 0 ? styles.readinessIconOk : styles.readinessIconPending} aria-hidden="true">
@@ -1612,6 +1661,11 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           {hr && missingStaffCount > 0 && (
             <p className={styles.blockerHint}>
               Còn {missingStaffCount} lượt phân công theo định biên dịch vụ/khu vực. Hãy phân công đủ người trước khi gửi, hoặc bấm &ldquo;{action.backLabel}&rdquo; để báo thiếu / trả lại kiểm tra.
+            </p>
+          )}
+          {hr && uncoveredWindowCount > 0 && (
+            <p className={styles.blockerHint}>
+              Còn {uncoveredWindowCount} khung giờ vận hành dịch vụ chưa đủ nhân sự. Hoàn thiện phân công theo khung giờ trước khi gửi.
             </p>
           )}
           {hr && unknownActivityDemand && (
@@ -1660,7 +1714,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   || Boolean(draft)
                   || current.shipPlanStale
                   || (ship && !ready)
-                  || (hr && (unknownServiceDemand || unknownActivityDemand || missingStaffCount > 0 || missingActivitiesCount > 0))
+                  || (hr && (unknownServiceDemand || unknownActivityDemand || missingStaffCount > 0 || uncoveredWindowCount > 0 || missingActivitiesCount > 0))
                 }
                 busy={busy}
                 onClick={() => {

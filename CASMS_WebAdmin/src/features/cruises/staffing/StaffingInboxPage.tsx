@@ -3,6 +3,7 @@ import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { useLocation, useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { primaryStaffRole } from '@/shared/ui/admin-shell'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
@@ -10,7 +11,8 @@ import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { CruiseStaffAssignments } from '../components/CruiseStaffAssignments'
 import { CruiseFrame } from '../components/CruiseUI'
 import { PreparationEvidence } from '../components/PreparationEvidence'
-import { candidateStatusCopy, positionLabels, staffingApi, staffingError, staffingMissing, staffingStageGuidance, staffingStatusLabel, type StaffingAction, type StaffingRequest, type WorkPlan } from './staffing-api'
+import { candidateStatusCopy, positionLabels, staffingApi, staffingError, staffingMissing, staffingNeedsReview, staffingStageGuidance, staffingStatusLabel, type StaffingAction, type StaffingRequest, type WorkPlan } from './staffing-api'
+import { ShipOperationsWorkspace } from './ShipOperationsWorkspace'
 import { StaffingV2 } from './StaffingV2'
 import styles from './Staffing.module.css'
 
@@ -24,6 +26,10 @@ export function StaffingInboxPage() {
 }
 
 export function StaffingReviewInboxPage() {
+  const access = useSessionAccess()
+  if (primaryStaffRole(access.roles) === 'SHIP_MANAGER') {
+    return <ShipOperationsWorkspace />
+  }
   return <StaffingInbox review />
 }
 
@@ -371,7 +377,7 @@ function StaffingInbox({ review }: { review: boolean }) {
                           <td>
                             <Badge
                               label={staffingStatusLabel(request)}
-                              tone={request.status === 'OPS_APPROVED' ? 'success' : request.status === 'RETURNED' ? 'warning' : 'info'}
+                              tone={request.status === 'OPS_APPROVED' ? (staffingNeedsReview(request) ? 'warning' : 'success') : request.status === 'RETURNED' ? 'warning' : 'info'}
                             />
                           </td>
                           <td>

@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Navigate, useSearchParams } from 'react-router'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { primaryStaffRole } from '@/shared/ui/admin-shell'
 import { Button, Empty, Loading, Notice, PageHeader } from '@/shared/ui'
 import { CruiseFrame } from '../components/CruiseUI'
 import { ServiceLocationRequests } from '../components/ServiceLocationRequests'
@@ -12,10 +13,29 @@ const loadInbox = (signal: AbortSignal) => apiRequest<InboxItem[]>('/cruise/serv
 
 export function ServiceLocationInboxPage() {
   const access = useSessionAccess()
-  const query = useReadQuery(`service-location-inbox:${access.userId}`, loadInbox)
-  const [selected, setSelected] = useState<InboxItem | null>(null)
   const [params, setParams] = useSearchParams()
   const requestedId = params.get('cruiseId')
+  if (primaryStaffRole(access.roles) === 'SHIP_MANAGER') {
+    const next = new URLSearchParams()
+    next.set('section', 'service-locations')
+    if (requestedId) next.set('cruiseId', requestedId)
+    return <Navigate to={`/admin/staffing-reviews?${next.toString()}`} replace />
+  }
+  return <LegacyServiceLocationInbox requestedId={requestedId} params={params} setParams={setParams} />
+}
+
+function LegacyServiceLocationInbox({
+  requestedId,
+  params,
+  setParams,
+}: {
+  requestedId: string | null
+  params: URLSearchParams
+  setParams: ReturnType<typeof useSearchParams>[1]
+}) {
+  const access = useSessionAccess()
+  const query = useReadQuery(`service-location-inbox:${access.userId}`, loadInbox)
+  const [selected, setSelected] = useState<InboxItem | null>(null)
   const pending = query.data ?? []
   const denied = query.error instanceof ApiError && [401, 403].includes(query.error.status)
   const savedSelection = selected?.cruiseId === requestedId ? selected : null

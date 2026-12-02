@@ -1,11 +1,12 @@
 import { useCallback, useId, useRef, useState } from 'react'
+import { Navigate, useSearchParams } from 'react-router'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { useShipPackageTemplates } from '@/domain/cruise-package'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
+import { canRoleOpenAdminPath, primaryStaffRole } from '@/shared/ui/admin-shell'
 import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { staffingApi } from '../staffing/staffing-api'
@@ -48,6 +49,7 @@ type Task = {
   staffingStatus?: string | null
   shipAssigned?: boolean
 }
+export type CruiseWorkTask = Task
 export type Work = { canDispatch: boolean; shipAssigned: boolean; tasks: Task[]; staffingRequestId?: string | null; canReopenAsm?: boolean }
 const labels = { ASM: 'Hoạt động, dịch vụ và tour bờ', SHIP: 'Cabin, khu vực và khả năng phục vụ' }
 const teams = { ASM: 'Quản lý dịch vụ', SHIP: 'Quản lý tàu' }
@@ -337,6 +339,19 @@ const loadServiceLocationInbox = (signal: AbortSignal) =>
 
 export function CruiseWorkInboxPage() {
   const access = useSessionAccess()
+  const [params] = useSearchParams()
+  if (primaryStaffRole(access.roles) === 'SHIP_MANAGER') {
+    const next = new URLSearchParams()
+    next.set('section', 'handoff')
+    const cruiseId = params.get('cruiseId')
+    if (cruiseId) next.set('cruiseId', cruiseId)
+    return <Navigate to={`/admin/staffing-reviews?${next.toString()}`} replace />
+  }
+  return <CruiseWorkInboxContent />
+}
+
+function CruiseWorkInboxContent() {
+  const access = useSessionAccess()
   const isShipManager = access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
   const query = useReadQuery('cruise-work-inbox:' + access.userId, inbox)
   const locationInbox = useReadQuery(
@@ -389,7 +404,7 @@ export function CruiseWorkInboxPage() {
 
   const pendingLocationCount = (locationInbox.data ?? []).reduce((sum, item) => sum + (item.pending ?? 0), 0)
   const pendingStaffingCount = (staffingInbox.data ?? []).filter(
-    req => req.status === 'PENDING_SHIP_REVIEW' || req.status === 'HR_SUBMITTED',
+    req => req.status === 'PENDING_SHIP_REVIEW' || (req.status === 'HR_SUBMITTED' && req.workflowVersion !== 'V2'),
   ).length
 
   const retryQuery = query.retry
@@ -568,6 +583,10 @@ export function CruiseWorkInboxPage() {
       </div>
     </CruiseFrame>
   )
+}
+
+export function ShipHandoffWorkItem({ task, onChanged, current }: { task: CruiseWorkTask; onChanged: () => void; current: boolean }) {
+  return <WorkItem task={task} onChanged={onChanged} current={current} />
 }
 
 function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => void; current: boolean }) {

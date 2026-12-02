@@ -44,8 +44,12 @@
   --content-width-form: 64rem;
   --content-width-reading: 48rem;
   --shadow-lg: 0 2rem 5rem rgb(0 0 0 / 24%);
-  --surface-canvas: #F7F8FA;
+  --surface-canvas: #F5F7F8;
   --surface-tinted: #EDF5F5;
+  --surface-unread: #F0F7F7;
+  --admin-header-height: 64px;
+  --admin-sidebar-width: 240px;
+  --admin-sidebar-collapsed: 68px;
   --border-control: var(--border);
   --radius-control: var(--ocevie-radius-sm);
   --control-height-compact: var(--ocevie-control-height-compact);
