@@ -62,8 +62,13 @@ export async function readTerminals(signal?: AbortSignal, employeePermissions?: 
       if (!areas.has(areaKey)) areas.set(areaKey, readAreaLabel(row.shipId, row.areaId, signal).catch(() => null));
     }
     const [cruise, areaName] = await Promise.all([cruises.get(row.cruiseId)?.catch(() => null), areas.get(areaKey)]);
-    return { ...row, areaName: areaName ?? null,
-      cruiseName: cruise?.shipId?.toLowerCase() === row.shipId ? cruise.cruiseName : null };
+    const cruiseMatchesShip = cruise?.shipId?.toLowerCase() === row.shipId.toLowerCase();
+    return {
+      ...row,
+      areaName: areaName ?? null,
+      shipName: cruiseMatchesShip ? (cruise?.shipName ?? null) : null,
+      cruiseName: cruiseMatchesShip ? (cruise?.cruiseName ?? null) : null,
+    };
   }));
 }
 

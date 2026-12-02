@@ -1,7 +1,35 @@
 import { uuid } from './pos-contracts';
 
 export type TerminalIdentity = { terminalId: string; shipId: string; areaId: string; cruiseId: string };
-export type LabeledTerminalChoice = TerminalIdentity & { name: string; code: string; areaName?: string | null; cruiseName?: string | null };
+export type LabeledTerminalChoice = TerminalIdentity & {
+  name: string;
+  code: string;
+  shipName?: string | null;
+  areaName?: string | null;
+  cruiseName?: string | null;
+};
+
+/** Short human-readable reference suffix for disambiguation without exposing raw UUIDs prominently. */
+export function shortRef(id: string) {
+  return id.slice(-6).toUpperCase();
+}
+
+/** Detect if two terminal choices would look visually identical without extra disambiguation references. */
+export function hasAmbiguousTerminalLabels(rows: readonly LabeledTerminalChoice[]) {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const signature = [
+      row.name.trim().toLowerCase(),
+      row.code.trim().toLowerCase(),
+      (row.areaName ?? '').trim().toLowerCase(),
+      (row.cruiseName ?? '').trim().toLowerCase(),
+      (row.shipName ?? '').trim().toLowerCase(),
+    ].join('|');
+    if (seen.has(signature)) return true;
+    seen.add(signature);
+  }
+  return false;
+}
 
 /** Physical terminal, ship, operating area and voyage form one selectable context. */
 export function terminalChoiceKey(choice: TerminalIdentity) {
