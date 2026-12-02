@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
+import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { ImageCardSkeleton } from '@/components/passenger/PassengerSkeleton';
@@ -146,10 +147,13 @@ export function PassengerVoyagePickerScreen() {
         ListHeaderComponent={
           <View style={styles.intro}>
             <VoyageEntrance>
-              <View style={styles.introText}>
-                <Text accessibilityRole="header" style={styles.title}>Chuyến đi của bạn</Text>
-                <Text style={styles.subtitle}>Chọn hành trình bạn muốn sử dụng.</Text>
-              </View>
+              <OceVieSignatureSurface variant="voyage-hero" compact>
+                <View style={styles.introText}>
+                  <Text style={styles.introEyebrow}>HẢI TRÌNH OCEVIE</Text>
+                  <Text accessibilityRole="header" style={styles.title}>Chuyến đi của bạn</Text>
+                  <Text style={styles.subtitle}>Chọn hành trình bạn muốn sử dụng.</Text>
+                </View>
+              </OceVieSignatureSurface>
             </VoyageEntrance>
             {notice && (
               <View style={styles.notice} accessibilityRole="alert" accessibilityLiveRegion="polite">
@@ -212,7 +216,11 @@ export function PassengerVoyagePickerScreen() {
             ? `Phòng ${active.person.cabinNumber}${active.person.deckNumber != null ? ` · Tầng ${active.person.deckNumber}` : ''}`
             : undefined;
 
-          const media = resolveCruiseMedia({ cruiseId: item.cruiseId, cruiseStatus: item.cruiseStatus });
+          const media = resolveCruiseMedia({
+            cruiseId: item.cruiseId,
+            cruiseStatus: item.cruiseStatus,
+            cruiseName: item.cruiseName,
+          });
 
           return (
             <View style={styles.cardWrap}>
@@ -292,8 +300,9 @@ const styles = StyleSheet.create({
   },
   intro: { gap: spacing.md, paddingTop: spacing.xs, paddingBottom: spacing.xs },
   introText: { gap: 4 },
-  title: { ...typeScale.title, fontSize: 26, lineHeight: 34, color: brand.navy },
-  subtitle: { ...typeScale.body, color: lightTheme.textSecondary },
+  introEyebrow: { fontSize: 11, lineHeight: 15, fontWeight: '700', letterSpacing: 1.1, color: brand.tealLight },
+  title: { ...typeScale.title, fontSize: 24, lineHeight: 32, color: brand.pearl },
+  subtitle: { ...typeScale.body, color: '#D7E3EA' },
   notice: {
     padding: spacing.md,
     borderRadius: controls.radius,

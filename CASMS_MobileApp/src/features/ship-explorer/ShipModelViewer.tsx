@@ -1,12 +1,44 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentType, type Ref } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent, WebViewProps } from 'react-native-webview';
 
 import { brand, controls, spacing, statusColors } from '@/constants/ocevie';
 
 import { fetchPublicModelAssetBase64 } from './ship-explorer-api';
 import { parseViewerEvent, type ViewerCameraView, type ViewerHostCommand } from './viewer-bridge';
 import { SHIP_VIEWER_HTML } from './viewer/ship-viewer-html';
+
+type WebViewInstance = { postMessage: (message: string) => void };
+type SafeWebViewComponent = ComponentType<WebViewProps & { ref?: Ref<WebViewInstance> }>;
+
+const globalStore = globalThis as typeof globalThis & {
+  __ocevieRncWebView?: SafeWebViewComponent | null;
+  __ocevieRncWebViewPromise?: Promise<SafeWebViewComponent | null>;
+};
+
+/**
+ * Lazy-load react-native-webview once per JS runtime and cache on globalThis so
+ * Expo Router eager route evaluation or Fast Refresh never re-registers RNCWebView.
+ */
+function loadWebViewComponentAsync(): Promise<SafeWebViewComponent | null> {
+  if (Platform.OS === 'web') return Promise.resolve(null);
+  if (globalStore.__ocevieRncWebView !== undefined) {
+    return Promise.resolve(globalStore.__ocevieRncWebView);
+  }
+  if (!globalStore.__ocevieRncWebViewPromise) {
+    globalStore.__ocevieRncWebViewPromise = import('react-native-webview')
+      .then(mod => {
+        const candidate = (mod.WebView ?? mod.default ?? null) as unknown as SafeWebViewComponent | null;
+        globalStore.__ocevieRncWebView = candidate;
+        return candidate;
+      })
+      .catch(() => {
+        globalStore.__ocevieRncWebView = null;
+        return null;
+      });
+  }
+  return globalStore.__ocevieRncWebViewPromise;
+}
 
 export type ShipModelViewerHandle = {
   setCameraView(view: ViewerCameraView): void;
@@ -43,15 +75,43 @@ export const ShipModelViewer = forwardRef<
   },
   ref,
 ) {
-  const webViewRef = useRef<WebView<object>>(null);
+  const webViewRef = useRef<WebViewInstance | null>(null);
+  const cachedWebView = Platform.OS === 'web' ? null : globalStore.__ocevieRncWebView;
+  const initiallyResolved = Platform.OS === 'web' || cachedWebView !== undefined;
+  const [WebViewImpl, setWebViewImpl] = useState<SafeWebViewComponent | null>(() => cachedWebView ?? null);
+  const [webViewResolved, setWebViewResolved] = useState<boolean>(initiallyResolved);
   const [ready, setReady] = useState(false);
-  const [state, setState] = useState<ViewerLoadState>('preparing');
+  const [state, setState] = useState<ViewerLoadState>(
+    initiallyResolved && !cachedWebView ? 'webgl-unavailable' : 'preparing',
+  );
   const [errorText, setErrorText] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
 
   const generationRef = useRef(0);
   const activeRequestIdRef = useRef('');
+
+  useEffect(() => {
+    if (webViewResolved) return;
+    let active = true;
+    void loadWebViewComponentAsync().then(loaded => {
+      if (!active) return;
+      setWebViewImpl(() => loaded);
+      setWebViewResolved(true);
+      if (!loaded) {
+        setState('webgl-unavailable');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [webViewResolved]);
+
+  useEffect(() => {
+    if (webViewResolved && !WebViewImpl) {
+      onWebGLUnavailable?.();
+    }
+  }, [WebViewImpl, onWebGLUnavailable, webViewResolved]);
 
   const postCommand = useCallback((command: ViewerHostCommand) => {
     webViewRef.current?.postMessage(JSON.stringify(command));
@@ -173,10 +233,21 @@ export const ShipModelViewer = forwardRef<
     }
   }
 
-  if (Platform.OS === 'web') {
+  if (Platform.OS === 'web' || (webViewResolved && !WebViewImpl)) {
     return (
       <View style={[styles.container, { height }, styles.fallbackBox]}>
-        <Text style={styles.overlayText}>Trình xem 3D được tối ưu cho thiết bị di động.</Text>
+        <Text style={styles.overlayText}>Trình xem 3D hiện chưa khả dụng trên thiết bị này.</Text>
+      </View>
+    );
+  }
+
+  if (!webViewResolved || !WebViewImpl) {
+    return (
+      <View style={[styles.container, { height }]}>
+        <View style={styles.overlay} pointerEvents="none">
+          <ActivityIndicator color={brand.gold} />
+          <Text style={styles.overlayText}>Đang chuẩn bị sơ đồ 3D…</Text>
+        </View>
       </View>
     );
   }
@@ -185,7 +256,7 @@ export const ShipModelViewer = forwardRef<
 
   return (
     <View style={[styles.container, { height }]}>
-      <WebView<object>
+      <WebViewImpl
         ref={webViewRef}
         source={{ html: SHIP_VIEWER_HTML }}
         originWhitelist={['about:blank']}

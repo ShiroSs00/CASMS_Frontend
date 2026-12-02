@@ -5,7 +5,7 @@ import { PassengerMediaGallery } from '@/components/passenger/PassengerMediaGall
 import { CatalogueSkeleton as SharedCatalogueSkeleton, DetailSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { PassengerSheet, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
-import { resolveEntityGallery, resolveServiceMedia } from '@/constants/passenger-media';
+import { resolveServiceGallery } from '@/constants/passenger-media';
 import { formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
@@ -88,9 +88,15 @@ export function ServiceDetail({
     (beforeDeparture && item.canBuyPreCruise === false) ||
     (!beforeDeparture && item.canBuyOnboard === false);
 
-  const media = item
-    ? resolveServiceMedia({ id: item.id, categoryName: item.categoryName, type: item.type, name: item.name })
-    : null;
+  const gallery = item
+    ? resolveServiceGallery({
+        id: item.id,
+        code: item.code,
+        categoryName: item.categoryName,
+        type: item.type,
+        name: item.name,
+      })
+    : [];
 
   return (
     <PassengerSheet expanded visible contentKey={serviceId} title={item?.name ?? 'Chi tiết dịch vụ'} onClose={onClose}>
@@ -103,10 +109,10 @@ export function ServiceDetail({
         <Text style={ui.body}>Dịch vụ không còn khả dụng trong chuyến đang chọn.</Text>
       )}
 
-      {item && media && (
+      {item && gallery.length > 0 && (
         <View style={styles.section}>
           <PassengerMediaGallery
-            items={resolveEntityGallery(media)}
+            items={gallery}
             aspectRatio={16 / 9}
             recyclingPrefix={`service-detail-${item.id}`}
             title={item.name}

@@ -7,13 +7,14 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, wi
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
+import { PassengerMediaGallery } from '@/components/passenger/PassengerMediaGallery';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerSheet } from '@/components/passenger/PassengerSheet';
 import { TimelineSkeleton } from '@/components/passenger/PassengerSkeleton';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { motion } from '@/constants/motion';
 import { brand, statusColors } from '@/constants/ocevie';
-import { resolveActivityMedia, resolveCruiseMedia, resolveDestinationMedia } from '@/constants/passenger-media';
+import { resolveCruiseMedia, resolveDestinationMedia, resolveExcursionGallery } from '@/constants/passenger-media';
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
 import { useAuth } from '@/features/auth/session-store';
 import { itineraryDaySelection, voyageLabel } from '@/features/home/voyage-home-model';
@@ -325,9 +326,12 @@ export function PassengerLiveItineraryScreen() {
     }
 
     if (sheet === 'tour' && tour) {
-      const tourMedia = stop?.destinationName || stop?.portName
-        ? resolveDestinationMedia(stop.destinationName ?? stop.portName)
-        : resolveActivityMedia({ id: tour.shoreExcursionId, kind: 'excursion', name: tour.excursionName });
+      const tourGallery = resolveExcursionGallery({
+        id: tour.shoreExcursionId,
+        destinationName: stop?.destinationName,
+        portName: stop?.portName,
+        name: tour.excursionName,
+      });
       const tourFacts: [string, string][] = [
         ['Khởi hành', formatDeviceDateTime(tour.startTime, deviceTz)],
         ['Dự kiến quay về', formatDeviceDateTime(tour.plannedReturnTime, deviceTz)],
@@ -340,9 +344,12 @@ export function PassengerLiveItineraryScreen() {
       }
       return (
         <>
-          <View style={styles.sheetImage}>
-            <PassengerImage media={tourMedia} aspectRatio={16 / 9} recyclingKey={`sheet-tour-${tour.shoreExcursionId}`} accessibilityLabel={tourMedia.alt} />
-          </View>
+          <PassengerMediaGallery
+            items={tourGallery}
+            aspectRatio={16 / 9}
+            recyclingPrefix={`sheet-tour-${tour.shoreExcursionId}`}
+            title={tour.excursionName}
+          />
           {heading(tour.excursionName, `${statusLabel(tour.status)}`)}
           {tour.status === 'CANCELLED' ? (
             <Notice tone="warning" text={tour.cancellationReason ?? 'Tour này đã bị hủy.'} />

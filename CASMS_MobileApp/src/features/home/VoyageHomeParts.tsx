@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
+import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, darkTheme, lightTheme, spacing, typeScale } from '@/constants/ocevie';
@@ -93,7 +94,7 @@ export function VoyageSummaryCard({ title, ship, dates, returnDate, label, cabin
         {!!attribution && <Text style={homeStyles.attribution} numberOfLines={1}>{attribution}</Text>}
       </View>
     </View>
-    <View style={homeStyles.voyageBody}>
+    <OceVieSignatureSurface variant="voyage-hero" compact style={homeStyles.voyageSurfaceBody}>
       <View style={homeStyles.facts}>
         <View style={homeStyles.fact}><MaterialIcon name="explore" color={brand.tealLight} size={18} /><Text style={homeStyles.factText}>Khởi hành {dates}</Text></View>
         {!!returnDate && <View style={homeStyles.fact}><MaterialIcon name="sailing" color={brand.tealLight} size={18} /><Text style={homeStyles.factText}>Kết thúc {returnDate}</Text></View>}
@@ -102,7 +103,7 @@ export function VoyageSummaryCard({ title, ship, dates, returnDate, label, cabin
       <Pressable accessibilityRole="button" accessibilityLabel="Xem thông tin chuyến đi" onPress={onPress} style={({ pressed }) => [homeStyles.voyageAction, pressed && { opacity: .7 }]}>
         <Text style={homeStyles.voyageActionText}>Thông tin chuyến đi</Text><MaterialIcon name="arrow_forward" color={brand.pearl} size={20} />
       </Pressable>
-    </View>
+    </OceVieSignatureSurface>
   </View>;
 }
 export const homeStyles = StyleSheet.create({
@@ -159,6 +160,7 @@ export const homeStyles = StyleSheet.create({
   ship: { color: '#D7E3EA', fontSize: 14, lineHeight: 20 },
   attribution: { color: '#B5C5CF', fontSize: 11, lineHeight: 15, marginTop: 2 },
   voyageBody: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md, gap: spacing.sm },
+  voyageSurfaceBody: { borderRadius: 0, borderWidth: 0 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingBottom: 4 },
   fact: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '100%' }, factText: { color: brand.pearl, ...typeScale.body, flexShrink: 1 },
   voyageAction: { borderTopWidth: 1, borderTopColor: darkTheme.border, minHeight: 48, paddingTop: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
