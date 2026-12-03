@@ -151,7 +151,7 @@ export function HrAssignmentModal({
           </Notice>
         ) : candidates.length === 0 ? (
           <Empty title={emptyTitle}>
-            <p>{emptyDescription}</p>
+            {emptyDescription ? <p>{emptyDescription}</p> : null}
           </Empty>
         ) : (
           <>
