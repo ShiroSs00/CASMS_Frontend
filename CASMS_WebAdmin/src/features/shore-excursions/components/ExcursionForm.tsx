@@ -1,8 +1,9 @@
+import { routes } from '@/shared/routing'
 import { journeyTime, validTimeZone, wallTimeToInstant, zonedInput } from '@/shared/lib/journey-time'
 import { EditorLayout,useUnsavedFormGuard } from '@/shared/ui'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useCallback, useState, type FormEvent } from 'react'
-import {useSearchParams} from 'react-router'
+import {useParams, useSearchParams} from 'react-router'
 import {cruiseContextReturn, validCruiseContextId} from '@/shared/lib/cruise-context'
 
 import { useReadQuery } from '@/shared/api'
@@ -25,8 +26,9 @@ const fields: { key: keyof ExcursionFormValues; label: string; type?: string; ma
 ]
 export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial?: ShoreExcursion; busy: boolean;pending?:boolean; onSave: (request: ExcursionRequest,allowLeave:()=>void, definitionId?: string) => Promise<void> }) {
   const access = useSessionAccess()
-  const [params]=useSearchParams(),requestedCruise=params.get('cruiseId'),requestedStop=params.get('cruiseStopId'),requestedDefinition=params.get('definitionId')
-  const returnTo = cruiseContextReturn(params.get('returnTo'), requestedCruise)
+  const { cruiseId: pathCruiseId } = useParams()
+  const [params]=useSearchParams(),requestedCruise=pathCruiseId ?? params.get('cruiseId'),requestedStop=params.get('cruiseStopId'),requestedDefinition=params.get('definitionId')
+  const returnTo = pathCruiseId && initial ? routes.asm.programs.excursion(pathCruiseId, initial.shoreExcursionId, Object.fromEntries(params.entries())) : cruiseContextReturn(params.get('returnTo'), requestedCruise, '/asm/preparation')
   const stops = useReadQuery('excursion-stop-options:'+requestedCruise, useCallback(signal=>excursionContextApi.stops(signal,validCruiseContextId(requestedCruise)?requestedCruise:undefined),[requestedCruise]))
   const suppliers = useReadQuery('excursion-supplier-options', excursionContextApi.suppliers)
   const definitions = useReadQuery(
@@ -97,7 +99,7 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !access.canDo(initial ? 'EXCURSION_UPDATE' : 'EXCURSION_CREATE')) return
-    if(params.has('cruiseStopId')&&(!validCruiseContextId(requestedStop)||stopId!==requestedStop)||params.has('cruiseId')&&(!validCruiseContextId(requestedCruise)||stop?.cruiseId!==requestedCruise)){setContextError('Lần ghé cảng không khớp chuyến khởi hành trong đường dẫn. Mở lại từ đúng hồ sơ.');return}
+    if(params.has('cruiseStopId')&&(!validCruiseContextId(requestedStop)||stopId!==requestedStop)||(pathCruiseId||params.has('cruiseId'))&&(!validCruiseContextId(requestedCruise)||stop?.cruiseId!==requestedCruise)){setContextError('Lần ghé cảng không khớp chuyến khởi hành trong đường dẫn. Mở lại từ đúng hồ sơ.');return}
     if (stops.error || suppliers.error || stops.loading || suppliers.loading) { setContextError('Chưa tải đủ điểm dừng và nhà cung cấp. Vui lòng thử tải lại.'); return }
     setContextError('')
     const converted = { ...effectiveValues }

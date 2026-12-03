@@ -20,22 +20,23 @@ import { useActivityProgramAccess } from '../model/useActivityProgramAccess'
 const blank: ActivityDraft = { activityCode: '', activityName: '', cruiseId: '', description: '', startTime: '', endTime: '', location: '', capacity: NaN, price: null, currencyCode: 'VND' }
 function localTime(value:string){return zonedInput(value,SHIP_TIME_ZONE).slice(0,16)}
 export function ActivityFormPage() {
-  const { activityId } = useParams(), [params] = useSearchParams()
+  const { activityId, cruiseId } = useParams(), [params] = useSearchParams()
   const access = useSessionAccess()
   const query = useReadQuery(`activity-editor:${access.userId}:${activityId}`,
     useCallback(signal => activityId ? activityApi.read(activityId, signal) : Promise.resolve(null), [activityId]))
   if (!activityId) return <ActivityCatalogEditor key="new" />
   if (!query.data) return <ActivityFrame><ActivityState {...query} /></ActivityFrame>
   if ('catalogEntry' in query.data && query.data.catalogEntry === true) return <ActivityCatalogEditor key={activityId} initial={query.data} />
-  return <ActivityEditor activityId={activityId} key={JSON.stringify([activityId, params.get('cruiseId'), params.get('returnTo')])} />
+  return <ActivityEditor activityId={activityId} key={JSON.stringify([activityId, cruiseId ?? params.get('cruiseId'), params.get('returnTo')])} />
 }
 function ActivityEditor({ activityId }: { activityId: string }) {
   const navigate = useNavigate(), lock = useRef(false), form = useRef<HTMLFormElement>(null)
   const access = useSessionAccess()
   const mounted=useRef(true)
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
-  const [params]=useSearchParams(),requestedCruise=params.get('cruiseId')
-  const returnTo=cruiseContextReturn(params.get('returnTo'),requestedCruise)
+  const { cruiseId: pathCruiseId } = useParams()
+  const [params]=useSearchParams(),requestedCruise=pathCruiseId ?? params.get('cruiseId')
+  const returnTo=params.get('returnTo') ? cruiseContextReturn(params.get('returnTo'),requestedCruise,pathCruiseId?'/asm/programs':'/asm/preparation') : null
   const [editable, setEditable] = useState(false)
   const [uncertain,setUncertain]=useState(false)
   const authorityPermitted = access.canDo(activityId ? 'ACTIVITY_UPDATE' : 'ACTIVITY_CREATE')
@@ -69,7 +70,7 @@ function ActivityEditor({ activityId }: { activityId: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!permitted || lock.current || uncertain || (activityId && (loadedId !== activityId || !editable))) return
-    if(params.has('cruiseId')&&(!validCruiseContextId(requestedCruise)||draft.cruiseId!==requestedCruise)){setError('Chuyến khởi hành trong đường dẫn không khớp hoạt động. Mở lại từ hồ sơ cần xử lý.');return}
+    if((pathCruiseId||params.has('cruiseId'))&&(!validCruiseContextId(requestedCruise)||draft.cruiseId!==requestedCruise)){setError('Chuyến khởi hành trong đường dẫn không khớp hoạt động. Mở lại từ hồ sơ cần xử lý.');return}
     const timeChanged = !activityId || draft.startTime !== baseline.startTime || draft.endTime !== baseline.endTime
     const invalid = validateActivity(draft, cruises.data, timeChanged)
     const changedVenue=draft.cruiseId!==baseline.cruiseId||draft.deckId!==baseline.deckId||draft.cabinId!==baseline.cabinId

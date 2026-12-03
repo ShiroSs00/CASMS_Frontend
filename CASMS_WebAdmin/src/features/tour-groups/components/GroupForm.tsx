@@ -38,7 +38,8 @@ export function GroupForm({
   onSave: (request: GroupRequest, allowLeave: () => void) => Promise<void>
 }) {
   const access = useSessionAccess()
-  const excursions = useReadQuery('group-excursion-options', listExcursionOptions)
+  const fixedExcursionId = initial?.shoreExcursionId || initialExcursionId
+  const excursions = useReadQuery(`group-excursion-options:${access.userId}:${fixedExcursionId}`, useCallback(signal => listExcursionOptions(signal, fixedExcursionId || undefined), [fixedExcursionId]))
   const initialGroupId = initial?.tourGroupId ?? null
   const canLoadGuides = Boolean(initialGroupId && (access.canDo('TOUR_GROUP_GUIDE_ASSIGN') || access.canDo('TOUR_GROUP_UPDATE')))
   const guideOptionsQuery = useReadQuery(
@@ -140,7 +141,7 @@ export function GroupForm({
         error={errors.shoreExcursionId}
         hint={!initial && initialExcursionId && selected ? 'Đã kế thừa tour trên bờ đang mở.' : undefined}
       >
-        <select
+        {fixedExcursionId ? <input id="group-shoreExcursionId" name="shoreExcursionId" readOnly value={selected?.excursionName ?? 'Đang xác minh tour…'} /> : <select
           id="group-shoreExcursionId"
           name="shoreExcursionId"
           required
@@ -150,7 +151,7 @@ export function GroupForm({
         >
           <option value="">Chọn tour trên bờ</option>
           {excursions.data?.map(item => <option key={item.shoreExcursionId} value={item.shoreExcursionId} disabled={!canUseGroupExcursion(item)}>{item.excursionName}{item.excursionCode ? ` · ${item.excursionCode}` : ''}{item.startTime ? ` · ${displayTime(item.startTime)}` : ''}{!canUseGroupExcursion(item) ? ' · Không khả dụng' : ''}</option>)}
-        </select>
+        </select>}
       </Field></div>
       {selected && <>
         <section className={styles.excursionContext} aria-label="Thông tin kế thừa từ tour trên bờ">
@@ -181,7 +182,7 @@ export function GroupForm({
               htmlFor="group-guideId"
               label="Hướng dẫn viên phụ trách"
               error={errors.guideId}
-              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự ACTIVE của chuyến.' : 'Ưu tiên nhân viên trên tàu (ONBOARD_STAFF) đang công tác trên chuyến.'}
+              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự ACTIVE của chuyến.' : 'Ưu tiên nhân viên trên tàu đang công tác trên chuyến.'}
             >
               <select
                 id="group-guideId"

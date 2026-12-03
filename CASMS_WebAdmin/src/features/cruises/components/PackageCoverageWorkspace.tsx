@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { ApiError, useReadQuery } from '@/shared/api'
+import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { serviceTypes } from '@/shared/i18n/service-labels'
 import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
@@ -103,11 +103,13 @@ export function PackageCoverageWorkspace({
   canSupplement,
   onChanged,
   refreshKey = '',
+  onManageLocations,
 }: {
   cruiseId: string
   canSupplement: boolean
   onChanged?: () => void
   refreshKey?: string
+  onManageLocations?: (service: { id: string; name: string }) => void
 }) {
   const access = useSessionAccess()
   const query = useReadQuery(
@@ -115,6 +117,9 @@ export function PackageCoverageWorkspace({
     useCallback(signal => packageCoverage(cruiseId, signal), [cruiseId]),
   )
 
+  const showLocations = Boolean(onManageLocations)
+  const locations = useReadQuery(`coverage-locations:${access.userId}:${cruiseId}:${refreshKey}:${showLocations}`, useCallback(signal => showLocations ? apiRequest<{ requests: { serviceId: string; status: string }[] }>(`/cruise/${encodeURIComponent(cruiseId)}/service-locations`, { signal }) : Promise.resolve(null), [cruiseId, showLocations]))
+  const locationLabels: Record<string, string> = { PENDING: 'Chờ Quản lý tàu', CONFIRMED: 'Đã ghi nhận đề xuất', RETURNED: 'Cần bổ sung', WITHDRAWN: 'Đã thu hồi' }
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<StatusFilter>('ALL')
   const [page, setPage] = useState(0)
@@ -333,8 +338,8 @@ export function PackageCoverageWorkspace({
                 <DataTable
                   label="Bảng phủ dịch vụ gói"
                   headers={canSupplement
-                    ? ['Chọn', 'Dịch vụ', 'Phân loại', 'Nhóm gói', 'Gói nguồn', 'Trạng thái']
-                    : ['Dịch vụ', 'Phân loại', 'Nhóm gói', 'Gói nguồn', 'Trạng thái']}
+                    ? ['Chọn', 'Dịch vụ', 'Phân loại', 'Nhóm gói', 'Gói nguồn', 'Kế hoạch', ...(onManageLocations ? ['Đề nghị bố trí', 'Thao tác'] : [])]
+                    : ['Dịch vụ', 'Phân loại', 'Nhóm gói', 'Gói nguồn', 'Kế hoạch', ...(onManageLocations ? ['Đề nghị bố trí', 'Thao tác'] : [])]}
                 >
                   {canSupplement && selectableOnPage.length > 0 && (
                     <tr>
@@ -347,7 +352,7 @@ export function PackageCoverageWorkspace({
                           onChange={togglePage}
                         />
                       </td>
-                      <td colSpan={5}>
+                      <td colSpan={onManageLocations ? 7 : 5}>
                         <small>Chọn nhanh {selectableOnPage.length} dịch vụ còn thiếu trên trang này (lựa chọn được giữ khi chuyển trang).</small>
                       </td>
                     </tr>
@@ -398,6 +403,10 @@ export function PackageCoverageWorkspace({
                         <td>
                           <Badge label={statusLabels[item.status]} tone={statusTones[item.status]} />
                         </td>
+                        {onManageLocations && <>
+                          <td>{locations.loading || locations.refreshing ? 'Đang xác minh…' : locations.error ? 'Chưa tải được đề nghị' : (() => { const request = locations.data?.requests.find(row => row.serviceId === item.serviceId); return request ? locationLabels[request.status] ?? 'Chưa xác minh trạng thái' : 'Chưa có đề nghị' })()}</td>
+                          <td><Button tone="secondary" size="compact" autoWidth disabled={locations.loading || Boolean(locations.error)} onClick={() => onManageLocations({ id: item.serviceId, name: item.serviceName })}>Mở đề nghị</Button></td>
+                        </>}
                       </tr>
                     )
                   })}

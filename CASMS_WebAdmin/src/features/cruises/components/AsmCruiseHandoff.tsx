@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cruisePackageApi } from '@/domain/cruise-package'
-import { Badge, Button, Field, Loading, Notice } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Notice, useUnsavedFormGuard } from '@/shared/ui'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { parsePackageBenefitUnboundErrors } from '../staffing/v2-workflow'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
@@ -55,6 +55,7 @@ export function AsmCruiseHandoff({
   const [busy, setBusy] = useState(false)
   const [mutationError, setMutationError] = useState<Error | null>(null)
   const lock = useRef(false)
+  const guard = useUnsavedFormGuard(Boolean(responseText.trim()), busy)
 
   const isCompleted = task.status === 'COMPLETED'
 
@@ -110,6 +111,7 @@ export function AsmCruiseHandoff({
 
   const contextVerified = Boolean(
     programContext.data
+    && Array.isArray(programContext.data.completionIssues)
     && !programContext.loading
     && !programContext.refreshing
     && !programContext.error,
@@ -188,6 +190,7 @@ export function AsmCruiseHandoff({
 
   return (
     <div className={styles.tabPanel}>
+      {guard.prompt}
       {task.status === 'RETURNED' && task.response && (
         <Notice tone="warning" title="Yêu cầu bổ sung">
           <p>{task.response}</p>

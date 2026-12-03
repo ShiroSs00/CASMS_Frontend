@@ -1,5 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { routes } from '@/shared/routing'
+import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Field, Modal, Notice, Panel } from '@/shared/ui'
 import { shoreExcursionApi } from '../api/shore-excursion-api'
@@ -14,6 +16,8 @@ const permission = (action: Action) => action === 'remove' ? 'EXCURSION_DELETE_D
 export function ExcursionActions({ excursion, onRefresh, children }: { excursion: ShoreExcursion; onRefresh: () => void; children?: ReactNode }) {
   const access = useSessionAccess()
   const navigate = useNavigate()
+  const { cruiseId } = useParams()
+  const [search] = useSearchParams()
   const mutation = useShoreMutation()
   const [action, setAction] = useState<Action | null>(null)
   const [reason, setReason] = useState('')
@@ -27,7 +31,7 @@ export function ExcursionActions({ excursion, onRefresh, children }: { excursion
     })
     if (!result.ok) return
     setAction(null)
-    if (action === 'remove') navigate('/asm/catalog/excursions')
+    if (action === 'remove') navigate(cruiseId ? cruiseContextReturn(search.get('returnTo'), cruiseId, '/asm/programs') ?? routes.asm.programs.detail(cruiseId) : routes.asm.catalog.excursions.list())
     else onRefresh()
   }
   const inPreparation = excursion.canManageLifecycle === false || excursion.cruiseStatus === 'DRAFT'

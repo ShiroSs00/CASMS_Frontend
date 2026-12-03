@@ -1,3 +1,4 @@
+import { routes } from '@/shared/routing'
 import {CruisePackageAddons} from './Addons'
 import {CruisePackageMappingEvidence} from './cabin-mapping'
 import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
@@ -898,7 +899,7 @@ function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,rend
             ) : (
               <>
                 <Notice tone="warning" title={`Còn ${programCheckQuery.data.items.length} thành phần chưa có trong chương trình`}>
-                  <p>Mở trình đối chiếu để bổ sung trực tiếp các hoạt động hoặc dịch vụ còn thiếu vào chương trình chuyến.</p>
+                  <p>Bổ sung các thành phần còn thiếu tại tab Chương trình.</p>
                 </Notice>
                 <DataTable
                   label="Thành phần chương trình còn thiếu theo gói"
@@ -915,9 +916,7 @@ function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,rend
                 </DataTable>
                 {canManageTemplates && programCheckQuery.data.canUpdate && (
                   <div className={styles.listActions}>
-                    <Button autoWidth onClick={() => { setProgramUpdateMessage(''); setProgramCheckOpen(true) }}>
-                      Bổ sung thành phần vào chương trình ({programCheckQuery.data.items.length})
-                    </Button>
+                    <ButtonLink to={routes.asm.preparation.program(cruiseId, { programCheck: '1' })}>Bổ sung thành phần trong Chương trình</ButtonLink>
                   </div>
                 )}
               </>
@@ -956,7 +955,7 @@ function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,rend
       />
     </Modal>}
     {creatingOffer&&<OfferForm key={`${data?.context.shipId}:${initialOfferVersionId}`} initialVersionId={initialOfferVersionId} templates={templates} cruiseId={cruiseId} context={data?.context} shipName={shipName} disabled={disabled||!data?.context.canConfigure} run={mutation.run} busy={mutation.busy} feedback={extractMissingToursError(mutation.lastError)?null:mutation.feedback} lastError={mutation.lastError} onClearError={mutation.clearError} onClose={()=>{mutation.clearError();setCreatingOffer(false);setInitialOfferVersionId('')}}/>}
-    {canManageTemplates && (
+    {canManageTemplates && !isAsmWorkspace && (
       <PackageProgramWorkspace
         cruiseId={cruiseId}
         departure={data?.context.departureDatetime}

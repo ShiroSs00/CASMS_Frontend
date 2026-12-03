@@ -127,7 +127,7 @@ export const routes = {
       program: (cruiseId: string, query?: QueryRecord) =>
         buildUrl(`/asm/preparation/${encodeSegment(cruiseId)}/program`, query),
       locations: (cruiseId: string, query?: QueryRecord) =>
-        buildUrl(`/asm/preparation/${encodeSegment(cruiseId)}/locations`, query),
+        buildUrl(`/asm/preparation/${encodeSegment(cruiseId)}/program`, { ...query, programKind: 'serving-windows', locations: '1' }),
       packages: (cruiseId: string, query?: QueryRecord) =>
         buildUrl(`/asm/preparation/${encodeSegment(cruiseId)}/packages`, query),
       handoff: (cruiseId: string, query?: QueryRecord) =>
@@ -300,34 +300,6 @@ export const routes = {
     checkin: (query?: QueryRecord) => buildUrl('/booking-agent/checkin', query),
   },
 
-  onboardStaff: {
-    root: () => '/onboard-staff',
-    serviceRequests: {
-      list: (query?: QueryRecord) => buildUrl('/onboard-staff/service-requests', query),
-      new: (query?: QueryRecord) => buildUrl('/onboard-staff/service-requests/new', query),
-      detail: (id: string, query?: QueryRecord) =>
-        buildUrl(`/onboard-staff/service-requests/${encodeSegment(id)}`, query),
-      edit: (id: string, query?: QueryRecord) =>
-        buildUrl(`/onboard-staff/service-requests/${encodeSegment(id)}/edit`, query),
-    },
-    activities: {
-      list: (query?: QueryRecord) => buildUrl('/onboard-staff/activities', query),
-      detail: (activityId: string, query?: QueryRecord) =>
-        buildUrl(`/onboard-staff/activities/${encodeSegment(activityId)}`, query),
-    },
-    excursions: {
-      list: (query?: QueryRecord) => buildUrl('/onboard-staff/excursions', query),
-      detail: (excursionId: string, query?: QueryRecord) =>
-        buildUrl(`/onboard-staff/excursions/${encodeSegment(excursionId)}`, query),
-    },
-    tourGroups: {
-      list: (query?: QueryRecord) => buildUrl('/onboard-staff/tour-groups', query),
-      detail: (groupId: string, query?: QueryRecord) =>
-        buildUrl(`/onboard-staff/tour-groups/${encodeSegment(groupId)}`, query),
-    },
-    activityRegistrations: (query?: QueryRecord) =>
-      buildUrl('/onboard-staff/activity-registrations', query),
-  },
 
   finance: {
     root: () => '/finance',

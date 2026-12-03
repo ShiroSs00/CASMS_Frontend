@@ -21,7 +21,7 @@ export function ServiceRequestActions({ request, onChanged }: { request: Service
   const entitlement=useReadQuery(`service-request-entitlement:${access.userId}:${request.id}:${request.status}:${request.fulfilledQuantity??''}`,useCallback(signal=>request.fareBenefitSnapshotId?servicePackageApi.requestEntitlement(request.id,signal):Promise.resolve(null),[request.id,request.fareBenefitSnapshotId]))
   const ownAssignment = request.assignedUserId === access.userId
   const isManager = access.roles.includes('ADMIN') || access.roles.includes('OPERATIONS_MANAGER')
-  const onboard = access.roles.includes('ONBOARD_STAFF') && !isManager
+  const onboard = false
   const canLoadAssignees = action === 'assign' && Boolean(request.bookingId) && isManager && access.canDo('SERVICE_REQUEST_ASSIGN')
   const assignees = useReadQuery(
     `service-request-assignees:${access.userId}:${request.bookingId ?? ''}:${canLoadAssignees}`,
@@ -121,7 +121,7 @@ export function ServiceRequestActions({ request, onChanged }: { request: Service
     {entitlement.data&&<OperationalCruisePackageEntitlement entitlement={entitlement.data}/>}
     {request.fareBenefitSnapshotId&&<p>Đã ghi nhận phục vụ: {request.fulfilledQuantity??'Chưa xác định'} {formatUnitCode(snapshotUnit) || 'Chưa có đơn vị nguồn'}. Giá tham chiếu danh mục: {request.unitPriceSnapshot != null ? `${request.unitPriceSnapshot.toLocaleString('vi-VN')} ${request.currencySnapshot ?? ''}`.trim() : 'Chưa xác định'}.</p>}
     {needsReview&&<Notice title="Chưa xác nhận được kết quả" tone="warning"><p>{error}</p><Button disabled={busy} onClick={()=>void reconcile()}>Kiểm tra lại trạng thái vừa gửi</Button></Notice>}
-    {!onboard && !needsReview && request.status === 'REQUESTED' && (access.canDo('SERVICE_REQUEST_CREATE') || (access.canDo('SERVICE_REQUEST_EXECUTE') && (ownAssignment || isManager || access.roles.includes('ACTIVITY_SERVICE_MANAGER')))) && <ButtonLink tone="secondary" to={`/onboard-staff/service-requests/${request.id}/edit`}>Sửa số lượng và ghi chú</ButtonLink>}
+    {!onboard && !needsReview && request.status === 'REQUESTED' && (access.canDo('SERVICE_REQUEST_CREATE') || (access.canDo('SERVICE_REQUEST_EXECUTE') && (ownAssignment || isManager || access.roles.includes('ACTIVITY_SERVICE_MANAGER')))) && <ButtonLink tone="secondary" to={`/customer-service/service-requests/${request.id}/edit`}>Sửa số lượng và ghi chú</ButtonLink>}
     {actions.filter(allowed).map(act => <Button key={act} tone={act === 'cancel' || act === 'reject' ? 'danger' : onboard ? 'primary' : 'secondary'} disabled={busy || needsReview || !allowed(act)} onClick={() => { setAction(act); setError(''); setRecoveryNotice(''); if (act === 'assign') setAssigneeId(request.assignedUserId ?? '') }}>{labels[act]}</Button>)}
     {!ownAssignment && ['ACCEPTED', 'IN_PROGRESS'].includes(request.status) && <p>Chỉ nhân viên trên tàu được phân công mới có thể bắt đầu hoặc hoàn thành yêu cầu trong khung giờ đã đặt.</p>}
     {action && allowed(action) && <Modal title={labels[action]} busy={busy} onClose={() => setAction(null)} footer={<>
