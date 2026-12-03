@@ -1,5 +1,5 @@
 import { Icon } from '@/shared/ui'
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
@@ -172,10 +172,17 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
+export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
     useCallback(signal => staffingApi.reviewDetails(request.id, signal), [request.id]), `staffing-review:${access.userId}:${request.id}`)
   const [latest, setLatest] = useState<{ key: number; data: ReviewDetails }>()
@@ -220,10 +227,20 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
   const crm = !readOnly && coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
   const ops = !readOnly && !coordinator && !isV2 && stage === 'PLANNER_CONFIRMED'
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
+  const canReadCruiseStaff = access.canDo('CRUISE_STAFF_READ')
+  const isHrStaffViewer = !coordinator && access.roles.includes('HR_MANAGER')
   const options = useReadQuery(
     `staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]),
     `staffing-need-candidates:${access.userId}:${request.cruiseId}:${hr}`,
+  )
+  const cruiseStaffQuery = useReadQuery(
+    `cruise-staff-list:${access.userId}:${request.cruiseId}:${request.revision}:${isHrStaffViewer}:${canReadCruiseStaff}:${refreshKey}`,
+    useCallback(
+      signal => (isHrStaffViewer && canReadCruiseStaff ? cruiseStaffApi.list(request.cruiseId, signal) : Promise.resolve(null)),
+      [request.cruiseId, isHrStaffViewer, canReadCruiseStaff],
+    ),
+    `cruise-staff-list:${access.userId}:${request.cruiseId}:${isHrStaffViewer}:${canReadCruiseStaff}`,
   )
   const workPlanQuery = useReadQuery(
     `staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
@@ -1408,6 +1425,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
 
   const isHrRoleView = !coordinator && access.roles.includes('HR_MANAGER') && !ship && !ops
   const canAssignCruiseStaff = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
+  const canRemoveCruiseStaff = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_REMOVE')
   const hrSyncState = resolveHrSyncState({
     busy,
     stale,
@@ -1432,15 +1450,70 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
     onRetryRequest?.()
     details.retry()
     options.retry()
+    cruiseStaffQuery.retry()
     workPlanQuery.retry()
+  }
+
+  async function mutateCruiseStaff(
+    mode: 'assign' | 'remove',
+    operation: () => Promise<unknown>,
+  ): Promise<void> {
+    if (lock.current) {
+      throw new Error('Đang thực hiện thao tác trước đó. Vui lòng chờ hoàn tất.')
+    }
+    if (hrReadOnly) {
+      throw new Error('Phương án hiện ở chế độ chỉ đọc.')
+    }
+    if (mode === 'assign' && !canAssignCruiseStaff) {
+      throw new Error('Bạn không có quyền phân công nhân sự cho chuyến khởi hành này.')
+    }
+    if (mode === 'remove' && !canRemoveCruiseStaff) {
+      throw new Error('Bạn không có quyền gỡ nhân sự khỏi chuyến khởi hành này.')
+    }
+    if (hrSyncState.kind !== 'ready') {
+      throw new Error(
+        'message' in hrSyncState
+          ? hrSyncState.message
+          : 'Đang cập nhật dữ liệu phương án mới nhất. Vui lòng thử lại sau giây lát.',
+      )
+    }
+    lock.current = true
+    setBusy(true)
+    setError('')
+    setRecoveryNotice(undefined)
+    try {
+      await operation()
+      if (!mountedRef.current) return
+      details.retry()
+      options.retry()
+      cruiseStaffQuery.retry()
+      workPlanQuery.retry()
+      onChanged()
+    } catch (cause) {
+      if (mountedRef.current && mutationOutcomeUnknown(cause)) {
+        details.retry()
+        options.retry()
+        cruiseStaffQuery.retry()
+        workPlanQuery.retry()
+        onChanged()
+        throw new Error(
+          'Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.',
+          { cause },
+        )
+      }
+      throw new Error(staffingError(cause), { cause })
+    } finally {
+      lock.current = false
+      if (mountedRef.current) setBusy(false)
+    }
   }
 
   if (isHrRoleView) {
     return (
       <HrStaffingDetail
         details={state}
+        cruiseStaffList={cruiseStaffQuery.data}
         readOnly={hrReadOnly}
-        cruiseNeedsShipManager={cruiseNeedsShipManager}
         detailExpanded={detailExpanded}
         onToggleExpand={onToggleExpand}
         syncState={hrSyncState}
@@ -1455,6 +1528,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         onRetryOptions={options.retry}
         canAssignNeeds={canAssignNeeds && !hrReadOnly}
         canAssignCruiseStaff={canAssignCruiseStaff}
+        canRemoveCruiseStaff={canRemoveCruiseStaff && !hrReadOnly}
         disabled={hrMutationDisabled}
         returnDisabled={returnGuard.disabled}
         returnDisabledReason={returnGuard.reason}
@@ -1467,6 +1541,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         onChangedAll={() => {
           details.retry()
           options.retry()
+          cruiseStaffQuery.retry()
           workPlanQuery.retry()
           onChanged()
         }}
@@ -1487,15 +1562,27 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
           if (!res.ok) throw new Error(res.message)
         }}
         onAssignOperationsManager={async userId => {
-          await cruiseStaffApi.assign(current.cruiseId, {
-            userId,
-            roleInCruise: 'OPERATIONS_MANAGER',
-            notes: '',
-          })
-          details.retry()
-          options.retry()
-          workPlanQuery.retry()
-          onChanged()
+          await mutateCruiseStaff('assign', () =>
+            cruiseStaffApi.assign(current.cruiseId, {
+              userId,
+              roleInCruise: 'OPERATIONS_MANAGER',
+              notes: '',
+            }),
+          )
+        }}
+        onAssignCaptain={async userId => {
+          await mutateCruiseStaff('assign', () =>
+            cruiseStaffApi.assign(current.cruiseId, {
+              userId,
+              roleInCruise: 'CAPTAIN',
+              notes: '',
+            }),
+          )
+        }}
+        onRemoveCaptain={async (assignmentId, userId, reasonText) => {
+          await mutateCruiseStaff('remove', () =>
+            cruiseStaffApi.remove(current.cruiseId, assignmentId, userId, reasonText),
+          )
         }}
         onSubmitToPlanner={() => {
           void mutate(() => staffingApi.transition(current, 'HR_SUBMITTED'), true, {

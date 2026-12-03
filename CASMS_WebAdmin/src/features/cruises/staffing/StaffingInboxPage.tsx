@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
-import { useLocation, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { primaryStaffRole } from '@/shared/ui/admin-shell'
@@ -46,23 +46,10 @@ function StaffingInbox({ review }: { review: boolean }) {
   const ship = access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
   const operations = access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
   const hr = !review
-  const canAssignShipManager = hr && access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
   const inbox = useReadQuery(`staffing-inbox:${access.userId}`, staffingApi.inbox)
   const pipeline = useReadQuery(`staffing-pipeline:${access.userId}`, staffingApi.pipeline)
-  const loadShipManagerQueue = useCallback(
-    (signal: AbortSignal) => (canAssignShipManager ? staffingApi.cruisesWithoutShipManager(signal) : Promise.resolve([])),
-    [canAssignShipManager],
-  )
-  const shipManagerQueue = useReadQuery(
-    `ship-manager-needed:${canAssignShipManager ? access.userId : 'none'}`,
-    loadShipManagerQueue,
-  )
-  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [manualTab, setManualTab] = useState<'ship_manager' | 'actionable' | 'tracking' | null>(() =>
-    location.hash === '#ship-manager-assign' ? 'ship_manager' : null,
-  )
-  const [shipManagerSaved, setShipManagerSaved] = useState('')
+  const [manualTab, setManualTab] = useState<'actionable' | 'tracking' | null>(null)
   const [cruiseSearch, setCruiseSearch] = useState('')
   const [progressFilter, setProgressFilter] = useState<'ALL' | 'MISSING' | 'COVERED'>('ALL')
   const [statusFilter, setStatusFilter] = useState('')
@@ -78,17 +65,13 @@ function StaffingInbox({ review }: { review: boolean }) {
     if (!hr && ship && !operations && request.status === 'PENDING_ASM') return false
     return true
   })
-  const shipManagerItems = shipManagerQueue.data ?? []
-  const defaultTab: 'ship_manager' | 'actionable' | 'tracking' = canAssignShipManager && items.length === 0 && shipManagerItems.length > 0
-    ? 'ship_manager'
-    : 'actionable'
+  const defaultTab: 'actionable' | 'tracking' = 'actionable'
   const tabParam = searchParams.get('tab')
-  const urlTab: 'ship_manager' | 'actionable' | 'tracking' | null =
-    tabParam === 'ship-manager' && canAssignShipManager ? 'ship_manager'
-      : tabParam === 'assign' ? 'actionable'
-        : tabParam === 'tracking' ? 'tracking'
-          : null
-  const activeTab: 'ship_manager' | 'actionable' | 'tracking' = urlTab ?? manualTab ?? defaultTab
+  const urlTab: 'actionable' | 'tracking' | null =
+    tabParam === 'assign' ? 'actionable'
+      : tabParam === 'tracking' ? 'tracking'
+        : null
+  const activeTab: 'actionable' | 'tracking' = urlTab ?? manualTab ?? defaultTab
   const isSingleListShip = ship && !hr && !operations
   const visiblePool = isSingleListShip
     ? [...items, ...trackingItems]
@@ -96,22 +79,15 @@ function StaffingInbox({ review }: { review: boolean }) {
   const selectedRequest = items.find(item => item.id === selectedId)
   const shipWorkspace = !hr && ship && (!operations || selectedRequest?.status === 'PENDING_SHIP_REVIEW'
     || selectedRequest?.status === 'HR_SUBMITTED')
-  const hrSubtaskTitle = activeTab === 'ship_manager'
-    ? 'Phân công quản lý tàu'
-    : activeTab === 'tracking'
-      ? 'Theo dõi tiến độ'
-      : 'Phân công nhân viên'
-  const title = hr ? (canAssignShipManager ? hrSubtaskTitle : 'Phân công nhân sự') : shipWorkspace ? 'Phương án khu vực & nhân sự'
+  const title = hr ? 'Phân công nhân sự' : shipWorkspace ? 'Phương án khu vực & nhân sự'
     : ship && operations && !selectedId ? 'Phương án tàu và nhân sự' : 'Duyệt phương án nhân sự'
 
   const retryInbox = inbox.retry
   const retryPipeline = pipeline.retry
-  const retryShipManagerQueue = shipManagerQueue.retry
   const refreshAll = useCallback(() => {
     retryInbox()
     retryPipeline()
-    if (canAssignShipManager) retryShipManagerQueue()
-  }, [retryInbox, retryPipeline, canAssignShipManager, retryShipManagerQueue])
+  }, [retryInbox, retryPipeline])
 
   usePageActivation(refreshAll, true, 'STAFFING_')
 
@@ -185,10 +161,7 @@ function StaffingInbox({ review }: { review: boolean }) {
     return (Date.parse(b.departure) || 0) - (Date.parse(a.departure) || 0) || b.cruiseCode.localeCompare(a.cruiseCode, 'vi', { numeric: true })
   })
   const hasFilters = Boolean(cruiseSearch.trim() || (activeTab === 'actionable' && progressFilter !== 'ALL') || statusFilter)
-  const pipelineByCruiseId = new Map((pipeline.data ?? []).map(item => [item.cruiseId, item]))
-  const visibleTabs: ('ship_manager' | 'actionable' | 'tracking')[] = canAssignShipManager
-    ? ['ship_manager', 'actionable', 'tracking']
-    : ['actionable', 'tracking']
+  const visibleTabs: ('actionable' | 'tracking')[] = ['actionable', 'tracking']
 
   function resetFilters() {
     setCruiseSearch('')
@@ -196,15 +169,10 @@ function StaffingInbox({ review }: { review: boolean }) {
     setStatusFilter('')
   }
 
-  function switchTab(next: 'ship_manager' | 'actionable' | 'tracking') {
+  function switchTab(next: 'actionable' | 'tracking') {
     setManualTab(next)
     setStatusFilter('')
     setProgressFilter('ALL')
-    if (canAssignShipManager) {
-      const nextParams = new URLSearchParams(searchParams)
-      nextParams.set('tab', next === 'ship_manager' ? 'ship-manager' : next === 'tracking' ? 'tracking' : 'assign')
-      setSearchParams(nextParams)
-    }
   }
 
   return (
@@ -228,62 +196,11 @@ function StaffingInbox({ review }: { review: boolean }) {
             </Notice>
           )}
           <section className={styles.inbox} aria-label="Công việc nhân sự">
-            {!isSingleListShip && !canAssignShipManager && <Tabs id="staffing-inbox" label="Công việc nhân sự" value={activeTab}
-              items={visibleTabs.map(key=>({key,label:key==='ship_manager'?'Phân công Quản lý tàu':key==='actionable'?(hr?'Phân công nhân viên':'Chờ xác nhận'):(hr?'Theo dõi tiến độ':'Đã xử lý')}))}
+            {!isSingleListShip && <Tabs id="staffing-inbox" label="Công việc nhân sự" value={activeTab}
+              items={visibleTabs.map(key=>({key,label:key==='actionable'?(hr?'Phân công nhân viên':'Chờ xác nhận'):(hr?'Theo dõi tiến độ':'Đã xử lý')}))}
               onChange={switchTab} />}
-            <section id={`staffing-inbox-panel-${activeTab}`} role={!isSingleListShip && !canAssignShipManager ? 'tabpanel' : undefined}
-              aria-labelledby={!isSingleListShip && !canAssignShipManager ? `staffing-inbox-tab-${activeTab}` : undefined} tabIndex={0}>
-            {activeTab === 'ship_manager' ? (
-              <div className={styles.section}>
-                {shipManagerSaved && (
-                  <Notice tone="success" title="Đã gắn Quản lý tàu">
-                    {shipManagerSaved}
-                  </Notice>
-                )}
-                {shipManagerQueue.loading ? (
-                  <Loading label="Đang tải danh sách chuyến chưa có Quản lý tàu…" />
-                ) : shipManagerQueue.error ? (
-                  <Notice tone="error" title="Chưa tải được danh sách chuyến">
-                    <p>{staffingError(shipManagerQueue.error)}</p>
-                    <Button tone="secondary" size="compact" autoWidth onClick={shipManagerQueue.retry}>Thử lại</Button>
-                  </Notice>
-                ) : !shipManagerItems.length ? (
-                  <Empty title="Tất cả chuyến đã có Quản lý tàu phụ trách">
-                    <p>Khi có chuyến khởi hành mới chưa gắn Quản lý tàu, chuyến sẽ xuất hiện tại đây để bạn chỉ định người phụ trách.</p>
-                    {items.length > 0 ? (
-                      <Button tone="secondary" size="compact" autoWidth onClick={() => switchTab('actionable')}>
-                        Chuyển sang Phân công nhân viên ({items.length})
-                      </Button>
-                    ) : trackingItems.length > 0 ? (
-                      <Button tone="secondary" size="compact" autoWidth onClick={() => switchTab('tracking')}>
-                        Xem tiến độ {trackingItems.length} chuyến đang chuẩn bị
-                      </Button>
-                    ) : null}
-                  </Empty>
-                ) : (
-                  <DataTable
-                    label="Chuyến khởi hành cần gắn Quản lý tàu"
-                    headers={['Chuyến khởi hành', 'Thời gian chạy', 'Quản lý tàu phụ trách', 'Thao tác']}
-                  >
-                    {shipManagerItems.map(cruise => {
-                      const match = pipelineByCruiseId.get(cruise.cruiseId)
-                      return (
-                        <ShipManagerRow
-                          key={cruise.cruiseId}
-                          cruise={cruise}
-                          scheduleLabel={match ? `${date(match.departure)} – ${date(match.returning)}` : '—'}
-                          onAssigned={() => {
-                            setShipManagerSaved(`${cruise.cruiseCode} · ${cruise.cruiseName}`)
-                            refreshAll()
-                          }}
-                        />
-                      )
-                    })}
-                  </DataTable>
-                )}
-              </div>
-            ) : (
-              <>
+            <section id={`staffing-inbox-panel-${activeTab}`} role={!isSingleListShip ? 'tabpanel' : undefined}
+              aria-labelledby={!isSingleListShip ? `staffing-inbox-tab-${activeTab}` : undefined} tabIndex={0}>
                 {visiblePool.length > 0 && (
                   <>
                     <section className={styles.filterBar} aria-label="Bộ lọc yêu cầu nhân sự">
@@ -470,8 +387,6 @@ function StaffingInbox({ review }: { review: boolean }) {
                     })}
                   </DataTable>
                 )}
-              </>
-            )}
             </section>
           </section>
         </div>
@@ -480,104 +395,8 @@ function StaffingInbox({ review }: { review: boolean }) {
   )
 }
 
-function ShipManagerRow({
-  cruise,
-  scheduleLabel,
-  onAssigned,
-}: {
-  cruise: Pick<StaffingRequest, 'cruiseId' | 'cruiseName' | 'cruiseCode'>
-  scheduleLabel: string
-  onAssigned: () => void
-}) {
-  const options = useReadQuery(
-    `ship-manager-options:${cruise.cruiseId}`,
-    useCallback(signal => cruiseStaffApi.options(cruise.cruiseId, signal), [cruise.cruiseId]),
-  )
-  const [selectedUserId, setSelectedUserId] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const lock = useRef(false)
-  const candidates = options.data?.users.filter(user => user.allowedRoles.includes('SHIP_MANAGER')) ?? []
-  const effectiveUserId = selectedUserId || (candidates.length === 1 ? candidates[0].userId : '')
-  const selected = candidates.find(user => user.userId === effectiveUserId)
-
-  async function assign() {
-    if (lock.current || !selected || options.loading || options.refreshing || options.error) return
-    lock.current = true
-    setBusy(true)
-    setError('')
-    try {
-      await cruiseStaffApi.assign(cruise.cruiseId, { userId: selected.userId, roleInCruise: 'SHIP_MANAGER', notes: '' })
-      onAssigned()
-    } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) {
-        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
-        options.retry()
-      } else {
-        setError(staffingError(cause))
-      }
-    } finally {
-      lock.current = false
-      setBusy(false)
-    }
-  }
-
-  return (
-    <tr>
-      <td>
-        <span className={styles.tableCellTitle}>{cruise.cruiseName}</span>
-        <span className={styles.tableCellSub}>{cruise.cruiseCode}</span>
-      </td>
-      <td>
-        <span className={styles.tableCellSub}>{scheduleLabel}</span>
-      </td>
-      <td>
-        {options.loading ? (
-          <span className={styles.tableCellSub}>Đang tải danh sách Quản lý tàu…</span>
-        ) : options.error ? (
-          <div className={styles.inlineRowFeedback}>
-            <span className={styles.queueGap}>Chưa tải được ứng viên</span>
-            <Button tone="text" size="compact" onClick={options.retry}>Thử lại</Button>
-          </div>
-        ) : !candidates.length ? (
-          <span className={styles.tableCellSub}>Chưa có Quản lý tàu trống lịch</span>
-        ) : (
-          <div className={styles.inlineRowControl}>
-            <select
-              aria-label={`Chọn Quản lý tàu cho ${cruise.cruiseCode}`}
-              className={styles.inlineSelect}
-              value={effectiveUserId}
-              disabled={busy}
-              onChange={event => setSelectedUserId(event.target.value)}
-            >
-              {candidates.length > 1 && <option value="">Chọn Quản lý tàu</option>}
-              {candidates.map(user => (
-                <option key={user.userId} value={user.userId}>{`Quản lý tàu (${user.username})`}</option>
-              ))}
-            </select>
-            {error && <span className={styles.queueGap} role="alert">{error}</span>}
-          </div>
-        )}
-      </td>
-      <td>
-        <Button
-          tone="primary"
-          size="compact"
-          autoWidth
-          className={styles.tableActionBtn}
-          busy={busy}
-          disabled={!selected || options.loading || options.refreshing || Boolean(options.error)}
-          onClick={() => void assign()}
-        >
-          Phân công
-        </Button>
-      </td>
-    </tr>
-  )
-}
-
-export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
-  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
+export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, detailExpanded = false, onToggleExpand }: {
+  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
@@ -654,7 +473,6 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
           request={request.data}
           refreshKey={refreshTick}
           readOnly={readOnly || (request.data.workflowVersion === 'V2' && review && access.roles.includes('OPERATIONS_MANAGER'))}
-          cruiseNeedsShipManager={cruiseNeedsShipManager}
           detailExpanded={detailExpanded}
           onToggleExpand={onToggleExpand}
           unavailable={Boolean(request.refreshing || request.error)}

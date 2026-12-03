@@ -248,6 +248,7 @@ const errors: Record<string,string> = {
   STAFF_VOYAGE_SERVICE_CONFLICT:'Nhân viên đã được phân công cho dịch vụ khác trên chuyến này. Mỗi nhân viên phục vụ trên tàu chỉ phụ trách một dịch vụ trong cùng chuyến, kể cả các ca không trùng giờ.',
   STAFFING_HR_SUBMISSION_REQUIRED:'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
   PACKAGE_BENEFIT_UNBOUND:'Còn quyền lợi trong gói du thuyền chưa được liên kết với chương trình chuyến. Mở mục Gói du thuyền và giá bán để liên kết.',
+  SHIP_MANAGER_CONFIGURATION_REQUIRED:'Tàu chưa có người quản lý hợp lệ.',
 }
 export function staffingError(error: unknown) {
   return error instanceof ApiError && error.code && errors[error.code]
@@ -272,7 +273,7 @@ export function staffingStatusLabel(request: StaffingRequest) {
 export function staffingStageGuidance(request: StaffingRequest) {
   switch (request.status) {
     case 'PENDING_ASM':
-      return 'Bước 1/4 · Chờ Quản lý dịch vụ chốt chương trình & định biên nhân sự phục vụ (có thể gắn Quản lý tàu trước ở tab Gắn Quản lý tàu).'
+      return 'Bước 1/4 · Chờ Quản lý dịch vụ chốt chương trình & định biên nhân sự phục vụ.'
     case 'PENDING_SHIP_REVIEW':
       return 'Bước 2/4 · Chờ Quản lý tàu mở khu vực, bố trí quầy bán hàng và dịch vụ, rồi chuyển Quản lý nhân sự.'
     case 'SHIP_REVIEWED':
