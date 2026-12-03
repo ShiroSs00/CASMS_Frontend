@@ -62,8 +62,14 @@ export function HrStaffingWorkspace() {
   const actionableIds = useMemo(() => new Set(assignableItems.map(item => item.id)), [assignableItems])
 
   const trackingItems = useMemo(
-    () => (pipeline.data ?? []).filter(request => !actionableIds.has(request.id)),
-    [pipeline.data, actionableIds],
+    () =>
+      (pipeline.data ?? []).filter(request => {
+        if (actionableIds.has(request.id)) return false
+        // If inbox failed to load, avoid falsely classifying SENT_TO_HR records as read-only tracking.
+        if (inbox.error && request.status === 'SENT_TO_HR') return false
+        return true
+      }),
+    [pipeline.data, actionableIds, inbox.error],
   )
 
   const shipManagerItems = shipManagerQueue.data ?? []
@@ -106,7 +112,7 @@ export function HrStaffingWorkspace() {
   if (selectedId) {
     const inInbox = assignableItems.some(item => item.id === selectedId)
     const inTracking = trackingItems.some(item => item.id === selectedId)
-    const canOpen = lastReviewedId === selectedId || inInbox || inTracking
+    const canOpen = lastReviewedId === selectedId || inInbox || (inTracking && !inbox.error)
     const readOnlyMode = !inInbox && inTracking
 
     return (
@@ -130,12 +136,17 @@ export function HrStaffingWorkspace() {
             />
           ) : inbox.loading || pipeline.loading ? (
             <Loading label="Đang tải phương án nhân sự…" />
-          ) : inbox.error ? (
-            <Notice tone="error" title="Chưa tải được danh sách">
-              <p>{inbox.error.message}</p>
-              <Button tone="secondary" size="compact" autoWidth onClick={inbox.retry}>
-                Thử lại
-              </Button>
+          ) : inbox.error || pipeline.error ? (
+            <Notice tone="error" title="Chưa tải được danh sách phương án để xác minh phạm vi">
+              <p>{(inbox.error ?? pipeline.error)?.message}</p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
+                <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
+                  Thử lại
+                </Button>
+                <Button tone="text" size="compact" autoWidth onClick={closeDetail}>
+                  Quay lại danh sách
+                </Button>
+              </div>
             </Notice>
           ) : (
             <Notice tone="warning" title="Phương án chưa thuộc phạm vi xử lý">
@@ -199,14 +210,16 @@ export function HrStaffingWorkspace() {
   return (
     <CruiseFrame>
       <div className={styles.workspace}>
-        <PageHeader
-          title="Phân công nhân sự"
-          actions={
-            <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
-              Làm mới
-            </Button>
-          }
-        />
+        <div className={styles.headerWrap}>
+          <PageHeader
+            title="Phân công nhân sự"
+            actions={
+              <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
+                Làm mới
+              </Button>
+            }
+          />
+        </div>
 
         {shipManagerSaved && activeTab === 'ship-manager' && (
           <Notice tone="success" title="Đã phân công Quản lý tàu">
@@ -264,7 +277,8 @@ export function HrStaffingWorkspace() {
                 items={trackingItems}
                 loading={pipeline.loading}
                 error={pipeline.error}
-                onRetry={pipeline.retry}
+                inboxError={Boolean(inbox.error)}
+                onRetry={refreshAll}
                 searchQuery={trackingSearch}
                 onSearchChange={setTrackingSearch}
                 statusFilter={trackingStatusFilter}

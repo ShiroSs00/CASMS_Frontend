@@ -117,6 +117,23 @@ export function validateDateOfBirth(value: string): string | undefined {
   return undefined
 }
 
+/** Format ISO date (yyyy-MM-dd) to dd/MM/yyyy without timezone shifting. */
+export function formatIsoDateToVn(value: string | null | undefined): string {
+  const trimmed = value?.trim()
+  if (!trimmed) return 'Chưa cập nhật'
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed)
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`
+  return trimmed
+}
+
+export function employeeInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toLocaleUpperCase('vi')
+  }
+  return fullName.trim().slice(0, 2).toLocaleUpperCase('vi') || 'NV'
+}
+
 export type UnifiedStaffRow =
   | {
       kind: 'employee'

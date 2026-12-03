@@ -1,7 +1,9 @@
 import { Badge, Button, Modal } from '@/shared/ui'
 import {
   accountStatus,
+  employeeInitials,
   formatGender,
+  formatIsoDateToVn,
   resolveAccountStatusBadge,
   roleLabels,
   type EmployeeView,
@@ -41,7 +43,7 @@ export function EmployeeDetailDrawer({
       : employee.status === 'ACTIVE'
         ? 'Đã kích hoạt'
         : employee.status === 'INACTIVE'
-          ? 'Đã ngừng hoạt động'
+          ? 'Đã vô hiệu hóa'
           : 'Chưa xác định'
 
   const canRetry = canUpdate && employee.status === 'PENDING_ACTIVATION'
@@ -50,9 +52,7 @@ export function EmployeeDetailDrawer({
   return (
     <Modal
       variant="drawer"
-      large
-      title={employee.fullName}
-      description={`Mã nhân viên: ${employee.employeeCode}`}
+      title="Hồ sơ nhân viên"
       onClose={onClose}
       footer={
         <>
@@ -73,20 +73,33 @@ export function EmployeeDetailDrawer({
       }
     >
       <div className={styles.drawerSections}>
+        {/* Identity Header */}
+        <div className={styles.drawerIdentity}>
+          <span className={styles.avatarLg} aria-hidden="true">
+            {employeeInitials(employee.fullName)}
+          </span>
+          <div className={styles.drawerIdentityCopy}>
+            <strong className={styles.drawerIdentityName}>{employee.fullName}</strong>
+            <span className={styles.drawerIdentityMeta}>
+              {employee.employeeCode} · {roleText}
+            </span>
+            <div className={styles.drawerIdentityBadges}>
+              <Badge label={profileBadge.label} tone={profileBadge.tone} />
+            </div>
+          </div>
+        </div>
+
+        {/* Thông tin cá nhân */}
         <section className={styles.drawerGroup} aria-labelledby="emp-detail-personal">
           <h3 id="emp-detail-personal" className={styles.drawerGroupTitle}>Thông tin cá nhân</h3>
           <dl className={styles.detailGrid}>
             <div>
-              <dt>Họ và tên</dt>
-              <dd>{employee.fullName}</dd>
+              <dt>Ngày sinh</dt>
+              <dd>{formatIsoDateToVn(employee.dateOfBirth)}</dd>
             </div>
             <div>
               <dt>Giới tính</dt>
               <dd>{formatGender(employee.gender)}</dd>
-            </div>
-            <div>
-              <dt>Ngày sinh</dt>
-              <dd>{employee.dateOfBirth || 'Chưa cập nhật'}</dd>
             </div>
             <div>
               <dt>Số điện thoại</dt>
@@ -99,13 +112,10 @@ export function EmployeeDetailDrawer({
           </dl>
         </section>
 
+        {/* Thông tin công việc */}
         <section className={styles.drawerGroup} aria-labelledby="emp-detail-work">
           <h3 id="emp-detail-work" className={styles.drawerGroupTitle}>Thông tin công việc</h3>
           <dl className={styles.detailGrid}>
-            <div>
-              <dt>Mã nhân viên</dt>
-              <dd>{employee.employeeCode}</dd>
-            </div>
             <div>
               <dt>Vai trò</dt>
               <dd>{roleText}</dd>
@@ -125,8 +135,9 @@ export function EmployeeDetailDrawer({
           </dl>
         </section>
 
+        {/* Tài khoản đăng nhập */}
         <section className={styles.drawerGroup} aria-labelledby="emp-detail-account">
-          <h3 id="emp-detail-account" className={styles.drawerGroupTitle}>Tài khoản</h3>
+          <h3 id="emp-detail-account" className={styles.drawerGroupTitle}>Tài khoản đăng nhập</h3>
           <dl className={styles.detailGrid}>
             <div className={styles.detailSpanFull}>
               <dt>Email đăng nhập</dt>
@@ -142,36 +153,44 @@ export function EmployeeDetailDrawer({
             </div>
           </dl>
 
-          {(canRetry || canInactivate) && (
+          {canRetry && (
             <div className={styles.drawerAccountActions}>
-              {canRetry && (
-                <Button
-                  tone="secondary"
-                  size="compact"
-                  autoWidth
-                  busy={retryingActivation}
-                  disabled={retryingActivation}
-                  onClick={() => onRetryActivation(employee)}
-                >
-                  Gửi lại email kích hoạt
-                </Button>
-              )}
-              {canInactivate && (
-                <Button
-                  tone="danger"
-                  size="compact"
-                  autoWidth
-                  onClick={() => {
-                    onClose()
-                    onInactivate(employee)
-                  }}
-                >
-                  Vô hiệu hóa
-                </Button>
-              )}
+              <Button
+                tone="secondary"
+                size="compact"
+                autoWidth
+                busy={retryingActivation}
+                disabled={retryingActivation}
+                onClick={() => onRetryActivation(employee)}
+              >
+                Gửi lại email kích hoạt
+              </Button>
             </div>
           )}
         </section>
+
+        {/* Separate destructive zone */}
+        {canInactivate && (
+          <section className={styles.drawerDangerZone} aria-labelledby="emp-detail-danger">
+            <div>
+              <h3 id="emp-detail-danger" className={styles.drawerDangerTitle}>Vô hiệu hóa hồ sơ</h3>
+              <p className={styles.drawerDangerText}>
+                Ngừng quyền đăng nhập của nhân viên và đánh giá lại các phân công chưa khởi hành.
+              </p>
+            </div>
+            <Button
+              tone="danger"
+              size="compact"
+              autoWidth
+              onClick={() => {
+                onClose()
+                onInactivate(employee)
+              }}
+            >
+              Vô hiệu hóa
+            </Button>
+          </section>
+        )}
       </div>
     </Modal>
   )

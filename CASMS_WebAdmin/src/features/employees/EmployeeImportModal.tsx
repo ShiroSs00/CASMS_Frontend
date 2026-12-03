@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type DragEvent } from 'react'
 import { ApiError, apiRequest, getApiAccessToken, getApiBaseUrl } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Modal, Notice } from '@/shared/ui'
@@ -23,9 +23,15 @@ const MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 
 const rowResultMeta: Record<string, { label: string; tone: 'success' | 'warning' | 'error' | 'info' | 'neutral' }> = {
   PENDING: { label: 'Hợp lệ', tone: 'info' },
-  CREATED: { label: 'Đã nhập', tone: 'success' },
+  CREATED: { label: 'Đã tạo', tone: 'success' },
   INVALID: { label: 'Lỗi dữ liệu', tone: 'error' },
   FAILED: { label: 'Thất bại', tone: 'error' },
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
 async function downloadBinary(path: string, fallbackName: string) {
@@ -57,10 +63,14 @@ export function EmployeeImportModal({
 }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [dragActive, setDragActive] = useState(false)
   const [batch, setBatch] = useState<ImportBatch | null>(null)
+  const [onlyErrorRows, setOnlyErrorRows] = useState(false)
   const [busy, setBusy] = useState<'template' | 'upload' | 'confirm' | 'check' | 'result' | null>(null)
   const [error, setError] = useState('')
   const [confirmUncertain, setConfirmUncertain] = useState(false)
+
+  const currentStep: 1 | 2 | 3 = !batch ? 1 : batch.status === 'CONFIRMED' ? 3 : 2
 
   const totalRows = batch ? (typeof batch.totalRows === 'number' ? batch.totalRows : batch.rows.length) : 0
   const validCount = batch?.rows.filter(r => r.result === 'PENDING' || r.result === 'CREATED').length ?? 0
@@ -68,26 +78,41 @@ export function EmployeeImportModal({
   const createdCount = batch?.rows.filter(r => r.result === 'CREATED').length ?? 0
   const pendingCount = batch?.rows.filter(r => r.result === 'PENDING').length ?? 0
 
-  const stageStatus: { label: string; tone: 'neutral' | 'info' | 'success' | 'warning' | 'error' } =
-    busy === 'upload'
-      ? { label: 'Đang kiểm tra', tone: 'info' }
-      : busy === 'confirm'
-        ? { label: 'Đang xác nhận', tone: 'info' }
-        : busy === 'check'
-          ? { label: 'Đang đối chiếu trạng thái', tone: 'info' }
-          : confirmUncertain
-            ? { label: 'Cần kiểm tra lại trạng thái', tone: 'warning' }
-            : error && !batch
-              ? { label: 'Có lỗi', tone: 'error' }
-              : !batch
-                ? { label: 'Chưa tải file', tone: 'neutral' }
-                : batch.status === 'CONFIRMED'
-                  ? invalidCount > 0
-                    ? { label: 'Hoàn tất có dòng lỗi', tone: 'warning' }
-                    : { label: 'Hoàn tất', tone: 'success' }
-                  : pendingCount === 0
-                    ? { label: 'Có lỗi', tone: 'error' }
-                    : { label: 'Đã kiểm tra', tone: 'info' }
+  const visibleRows = batch
+    ? onlyErrorRows
+      ? batch.rows.filter(r => r.result === 'INVALID' || r.result === 'FAILED')
+      : batch.rows
+    : []
+
+  function acceptFile(file: File | null) {
+    setError('')
+    setConfirmUncertain(false)
+    setBatch(null)
+    setOnlyErrorRows(false)
+    if (!file) {
+      setSelectedFile(null)
+      return
+    }
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      setError('Chỉ hỗ trợ định dạng tệp Excel (.xlsx).')
+      setSelectedFile(null)
+      return
+    }
+    if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
+      setError('Tệp Excel phải có dữ liệu và không vượt quá 2 MB.')
+      setSelectedFile(null)
+      return
+    }
+    setSelectedFile(file)
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragActive(false)
+    if (busy !== null || confirmUncertain) return
+    const dropped = event.dataTransfer.files?.[0] ?? null
+    acceptFile(dropped)
+  }
 
   async function handleDownloadTemplate() {
     setBusy('template')
@@ -127,6 +152,7 @@ export function EmployeeImportModal({
         throw new Error(payload?.message || payload?.error || `Không thể đọc tệp Excel (HTTP ${response.status}).`)
       }
       setBatch(payload.data as ImportBatch)
+      setOnlyErrorRows(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể kiểm tra tệp Excel.')
     } finally {
@@ -151,7 +177,7 @@ export function EmployeeImportModal({
         setConfirmUncertain(true)
         setError('Kết nối bị gián đoạn khi xác nhận nhập. Hãy kiểm tra lại trạng thái lô nhập thay vì tạo lô mới để tránh nhập trùng.')
       } else {
-        setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Chưa thể nhập danh sách nhân sự.')
+        setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Chưa thể nhập danh sách nhân viên.')
       }
     } finally {
       setBusy(null)
@@ -193,6 +219,12 @@ export function EmployeeImportModal({
     }
   }
 
+  const steps = [
+    { num: 1 as const, label: '1. Chọn tệp' },
+    { num: 2 as const, label: '2. Kiểm tra dữ liệu' },
+    { num: 3 as const, label: '3. Kết quả' },
+  ]
+
   return (
     <Modal
       wide
@@ -202,32 +234,63 @@ export function EmployeeImportModal({
       onClose={() => { if (!busy) onClose() }}
       footer={
         <>
+          {currentStep === 2 && !confirmUncertain && (
+            <Button
+              tone="secondary"
+              disabled={busy !== null}
+              onClick={() => {
+                setBatch(null)
+                setError('')
+                setOnlyErrorRows(false)
+              }}
+            >
+              Chọn tệp khác
+            </Button>
+          )}
           <Button tone="secondary" data-overlay-dismiss disabled={busy !== null} onClick={onClose}>
-            Đóng
+            {currentStep === 3 ? 'Hoàn tất' : 'Đóng'}
           </Button>
           {confirmUncertain && batch ? (
             <Button busy={busy === 'check'} disabled={busy !== null} onClick={() => void handleCheckBatchStatus()}>
               Kiểm tra lại trạng thái lô nhập
             </Button>
-          ) : batch && batch.status === 'CONFIRMED' ? (
-            <Button tone="secondary" busy={busy === 'result'} disabled={busy !== null} onClick={() => void handleDownloadResult()}>
-              Tải kết quả (.xlsx)
+          ) : currentStep === 1 ? (
+            <Button
+              busy={busy === 'upload'}
+              disabled={!selectedFile || busy !== null}
+              onClick={() => void handleUpload()}
+            >
+              {busy === 'upload' ? 'Đang kiểm tra…' : 'Kiểm tra dữ liệu'}
             </Button>
-          ) : batch && pendingCount > 0 ? (
+          ) : currentStep === 2 && pendingCount > 0 ? (
             <Button busy={busy === 'confirm'} disabled={busy !== null} onClick={() => void handleConfirm()}>
-              Xác nhận nhập {pendingCount} dòng hợp lệ
+              {busy === 'confirm' ? 'Đang nhập…' : `Xác nhận nhập ${pendingCount} dòng hợp lệ`}
+            </Button>
+          ) : currentStep === 3 && batch ? (
+            <Button busy={busy === 'result'} disabled={busy !== null} onClick={() => void handleDownloadResult()}>
+              Tải kết quả (.xlsx)
             </Button>
           ) : null}
         </>
       }
     >
       <div className={styles.importBody}>
-        <div className={styles.importStatusRow}>
-          <span className={styles.importStatusLabel}>
-            {selectedFile ? `Tệp đã chọn: ${selectedFile.name}` : 'Chưa chọn tệp Excel'}
-          </span>
-          <Badge label={stageStatus.label} tone={stageStatus.tone} />
-        </div>
+        {/* 3-Step Visual Progress */}
+        <ol className={styles.importStepper} aria-label="Tiến trình nhập Excel">
+          {steps.map(step => {
+            const done = step.num < currentStep
+            const active = step.num === currentStep
+            return (
+              <li
+                key={step.num}
+                aria-current={active ? 'step' : undefined}
+                className={`${styles.importStepItem} ${active ? styles.importStepActive : ''} ${done ? styles.importStepDone : ''}`}
+              >
+                {step.label}
+              </li>
+            )
+          })}
+        </ol>
 
         {error && (
           <Notice title={confirmUncertain ? 'Cần đối chiếu trạng thái lô nhập' : 'Chưa thể xử lý tệp Excel'} tone={confirmUncertain ? 'warning' : 'error'}>
@@ -235,88 +298,159 @@ export function EmployeeImportModal({
           </Notice>
         )}
 
-        <div className={styles.importStepCard}>
-          <div>
-            <strong>1. Tải Excel mẫu (.xlsx)</strong>
-            <div className={styles.importStepHint}>
-              Tệp mẫu chỉ gồm các vai trò được phép tạo (dung lượng tối đa 2 MB).
+        {/* Step 1: Select file */}
+        {currentStep === 1 && (
+          <>
+            <div className={styles.importStepCard}>
+              <div>
+                <strong>Tải Excel mẫu (.xlsx)</strong>
+                <div className={styles.importStepHint}>
+                  Tệp mẫu chỉ gồm các vai trò bạn được phép tạo (tối đa 2 MB).
+                </div>
+              </div>
+              <Button tone="secondary" size="compact" autoWidth busy={busy === 'template'} disabled={busy !== null} onClick={() => void handleDownloadTemplate()}>
+                Tải file mẫu
+              </Button>
             </div>
-          </div>
-          <Button tone="secondary" size="compact" autoWidth busy={busy === 'template'} disabled={busy !== null} onClick={() => void handleDownloadTemplate()}>
-            Tải file mẫu
-          </Button>
-        </div>
 
-        <div className={styles.importStepBox}>
-          <strong>2. Chọn tệp và kiểm tra dữ liệu</strong>
-          <div className={styles.importUploadRow}>
-            <input
-              ref={fileInputRef}
-              aria-label="Chọn tệp Excel nhân viên"
-              type="file"
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              disabled={busy !== null || confirmUncertain}
-              onChange={event => {
-                setSelectedFile(event.target.files?.[0] ?? null)
-                setBatch(null)
-                setError('')
-                setConfirmUncertain(false)
+            <div
+              className={`${styles.dropZone} ${dragActive ? styles.dropZoneActive : ''}`}
+              onDragOver={event => {
+                event.preventDefault()
+                if (busy === null) setDragActive(true)
               }}
-            />
-            <Button
-              tone="secondary"
-              size="compact"
-              autoWidth
-              busy={busy === 'upload'}
-              disabled={!selectedFile || busy !== null || confirmUncertain}
-              onClick={() => void handleUpload()}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={handleDrop}
             >
-              Kiểm tra dữ liệu
-            </Button>
-          </div>
-        </div>
+              <input
+                ref={fileInputRef}
+                id="employee-import-file-input"
+                type="file"
+                className={styles.srOnlyInput}
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                disabled={busy !== null}
+                onChange={event => {
+                  acceptFile(event.target.files?.[0] ?? null)
+                  event.target.value = ''
+                }}
+              />
+              {selectedFile ? (
+                <div className={styles.selectedFileRow}>
+                  <div>
+                    <strong className={styles.selectedFileName}>{selectedFile.name}</strong>
+                    <span className={styles.importStepHint}>
+                      Dung lượng: {formatFileSize(selectedFile.size)}
+                    </span>
+                  </div>
+                  <div className={styles.selectedFileActions}>
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={busy !== null}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Đổi tệp
+                    </Button>
+                    <Button
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={busy !== null}
+                      onClick={() => acceptFile(null)}
+                    >
+                      Bỏ chọn
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className={styles.dropZonePrompt}>
+                  <strong>Kéo thả tệp Excel (.xlsx) vào đây</strong>
+                  <span className={styles.importStepHint}>Hoặc chọn tệp từ máy tính (giới hạn 2 MB)</span>
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={busy !== null}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Chọn tệp từ máy
+                  </Button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
 
-        {batch && (
+        {/* Step 2 & Step 3: Preview / Result */}
+        {batch && (currentStep === 2 || currentStep === 3) && (
           <div className={styles.importPreview}>
-            <div className={styles.importCounters}>
-              <Badge label={`Tổng số dòng: ${totalRows}`} tone="neutral" />
-              <Badge label={`Hợp lệ: ${validCount}`} tone="info" />
-              {invalidCount > 0 && <Badge label={`Có lỗi: ${invalidCount}`} tone="error" />}
-              {batch.status === 'CONFIRMED' && (
-                <Badge label={`Đã nhập: ${createdCount}`} tone={createdCount > 0 ? 'success' : 'neutral'} />
+            <div className={styles.importSummaryBar}>
+              <div className={styles.importCounters}>
+                {selectedFile && <span className={styles.importFileTag}>{selectedFile.name}</span>}
+                <Badge label={`Tổng: ${totalRows} dòng`} tone="neutral" />
+                {currentStep === 2 ? (
+                  <Badge label={`Hợp lệ: ${validCount}`} tone="info" />
+                ) : (
+                  <Badge label={`Đã tạo: ${createdCount}`} tone={createdCount > 0 ? 'success' : 'neutral'} />
+                )}
+                {invalidCount > 0 && <Badge label={`Có lỗi: ${invalidCount}`} tone="error" />}
+              </div>
+
+              {invalidCount > 0 && batch.rows.length > 0 && (
+                <div className={styles.importFilterToggle} role="group" aria-label="Lọc dòng kiểm tra">
+                  <Button
+                    size="compact"
+                    autoWidth
+                    tone={!onlyErrorRows ? 'primary' : 'secondary'}
+                    onClick={() => setOnlyErrorRows(false)}
+                  >
+                    Tất cả ({batch.rows.length})
+                  </Button>
+                  <Button
+                    size="compact"
+                    autoWidth
+                    tone={onlyErrorRows ? 'primary' : 'secondary'}
+                    onClick={() => setOnlyErrorRows(true)}
+                  >
+                    Chỉ dòng lỗi ({invalidCount})
+                  </Button>
+                </div>
               )}
             </div>
 
-            {batch.status === 'CONFIRMED' && (
+            {currentStep === 3 && (
               <Notice
                 title={invalidCount > 0 ? 'Hoàn tất nhập một phần' : 'Đã hoàn tất nhập nhân viên'}
                 tone={invalidCount > 0 ? 'warning' : 'success'}
               >
-                Đã nhập thành công <strong>{createdCount}</strong> hồ sơ nhân viên
-                {invalidCount > 0 ? `, ${invalidCount} dòng có lỗi không được nhập.` : '.'}
+                Đã tạo thành công <strong>{createdCount}</strong> hồ sơ nhân viên
+                {invalidCount > 0 ? `, ${invalidCount} dòng không thành công.` : '.'}
               </Notice>
             )}
 
-            {batch.status !== 'CONFIRMED' && pendingCount === 0 && (
+            {currentStep === 2 && pendingCount === 0 && (
               <Notice title="Chưa có dòng hợp lệ để xác nhận nhập" tone="warning">
-                Kiểm tra lại lý do lỗi từng dòng bên dưới, chỉnh sửa tệp Excel rồi tải lên kiểm tra lại.
+                Kiểm tra lý do lỗi từng dòng bên dưới, chỉnh sửa tệp Excel rồi chọn tệp khác để kiểm tra lại.
               </Notice>
             )}
 
-            {batch.rows.length > 0 && (
-              <DataTable label="Kết quả kiểm tra dữ liệu nhập Excel" headers={['Dòng', 'Mã nhân viên', 'Trạng thái', 'Chi tiết']}>
-                {batch.rows.map(row => {
-                  const meta = rowResultMeta[row.result] ?? { label: row.result, tone: 'neutral' as const }
-                  return (
-                    <tr key={row.rowNumber}>
-                      <td>{row.rowNumber}</td>
-                      <td>{row.employeeCode || '—'}</td>
-                      <td><Badge label={meta.label} tone={meta.tone} /></td>
-                      <td>{row.error || (row.result === 'CREATED' ? 'Đã tạo hồ sơ nhân viên' : 'Hợp lệ, sẵn sàng nhập')}</td>
-                    </tr>
-                  )
-                })}
-              </DataTable>
+            {visibleRows.length > 0 && (
+              <div className={styles.importTableScroll}>
+                <DataTable label="Kết quả kiểm tra dữ liệu nhập Excel" headers={['Dòng', 'Mã nhân viên', 'Trạng thái', 'Chi tiết']}>
+                  {visibleRows.map(row => {
+                    const meta = rowResultMeta[row.result] ?? { label: row.result, tone: 'neutral' as const }
+                    return (
+                      <tr key={row.rowNumber}>
+                        <td style={{ fontVariantNumeric: 'tabular-nums' }}>{row.rowNumber}</td>
+                        <td>{row.employeeCode || '—'}</td>
+                        <td><Badge label={meta.label} tone={meta.tone} /></td>
+                        <td>{row.error || (row.result === 'CREATED' ? 'Đã tạo hồ sơ nhân viên' : 'Hợp lệ, sẵn sàng nhập')}</td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              </div>
             )}
           </div>
         )}

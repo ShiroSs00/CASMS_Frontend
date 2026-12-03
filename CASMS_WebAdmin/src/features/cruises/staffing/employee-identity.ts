@@ -26,7 +26,7 @@ export function displayEmployeeIdentityWithSecondary(person: EmployeeIdentityRef
   if (real) {
     return {
       primary: real,
-      secondary: username && username !== real ? `@${username}` : null,
+      secondary: username && username !== real ? username : null,
       hasProfileName: true,
     }
   }

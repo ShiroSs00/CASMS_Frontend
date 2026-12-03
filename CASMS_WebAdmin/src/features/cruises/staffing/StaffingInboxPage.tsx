@@ -608,13 +608,14 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
       request.retry()
       onChanged()
     }
+    const isHrV2View = !review && access.roles.includes('HR_MANAGER')
     return (
       <div className={styles.stack}>
         {request.error && <Notice tone="error" title="Chưa cập nhật được yêu cầu">
           <p>Đang hiển thị bản gần nhất. Tải lại để tiếp tục xử lý.</p>
           <Button tone="secondary" onClick={request.retry}>Thử lại</Button>
         </Notice>}
-        <RequestHeader request={request.data} onBack={onBack} />
+        {!isHrV2View && <RequestHeader request={request.data} onBack={onBack} />}
         {review && access.roles.includes('SHIP_MANAGER') && request.data.status === 'PENDING_SHIP_REVIEW' && (
           <div className={styles.rowMeta}>
             <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/service-locations?cruiseId=${encodeURIComponent(request.data.cruiseId)}`}>
@@ -630,6 +631,7 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
           refreshKey={refreshTick}
           readOnly={readOnly}
           unavailable={Boolean(request.refreshing || request.error)}
+          onBack={onBack}
           onChanged={syncHeaderOnly}
           onCompleted={onCompleted}
           activitySection={!review && !readOnly && request.data.status === 'SENT_TO_HR'
