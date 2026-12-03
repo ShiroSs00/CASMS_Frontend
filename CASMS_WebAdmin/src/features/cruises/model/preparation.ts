@@ -38,7 +38,7 @@ export function allowedDepartureSections(access:ReturnType<typeof useSessionAcce
       ||key==='sales'&&['CABIN_AVAILABILITY','CRUISE_MANIFEST_READ'].some(p=>access.has(p))
       ||key==='preparation'&&access.has('CRUISE_PREPARATION_READ')
       ||key==='guidance'&&access.has('CRUISE_READ')
-      ||key==='operation'&&['CRUISE_START','CRUISE_COMPLETE','CRUISE_CANCEL','OPERATIONAL_ISSUE_READ'].some(p=>access.has(p))
+      ||key==='operation'&&['CRUISE_READ','CRUISE_START','CRUISE_COMPLETE','CRUISE_CANCEL','OPERATIONAL_ISSUE_READ'].some(p=>access.has(p))
       ||key==='changes'&&access.has('CRUISE_READ')
       ||key==='checks'&&access.canDo('CRUISE_VALIDATE')
     ).map(([key,label])=>[key,key==='sales'?(access.has('CRUISE_MANIFEST_READ')?'Cabin và hành khách':'Tồn cabin'):key==='operation'?'Vận hành chuyến':label] as const)

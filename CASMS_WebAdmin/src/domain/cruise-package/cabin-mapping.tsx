@@ -29,12 +29,16 @@ export function CruisePackageMappingEvidence({
   }
 }) {
   const access = useSessionAccess()
+  const firstBlocker = mapping.blockers[0]
+  const isLegacyManualConfirmation = firstBlocker?.code === 'CABIN_MAPPING_CONFIRMATION_REQUIRED' || firstBlocker?.code === 'CABIN_MAPPING_STALE'
   const poolStatus =
-    mapping.blockers.length > 0
-      ? mapping.blockers[0].message
-      : mapping.cabinIds.length > 0
-        ? `Tự động đối chiếu · ${mapping.cabinIds.length} cabin khả dụng dùng chung theo hạng`
-        : 'Chưa có cabin khả dụng thuộc hạng này trên tàu'
+    isLegacyManualConfirmation
+      ? 'Tự động đối chiếu theo tàu & hạng cabin (máy chủ đang chạy chưa đồng bộ chế độ tự động nên vẫn trả yêu cầu xác nhận mapping cũ)'
+      : firstBlocker
+        ? firstBlocker.message
+        : mapping.cabinIds.length > 0
+          ? `Tự động đối chiếu · ${mapping.cabinIds.length} cabin khả dụng dùng chung theo hạng`
+          : 'Chưa có cabin khả dụng thuộc hạng này trên tàu'
 
   return (
     <section aria-label="Tồn kho cabin theo hạng gói">

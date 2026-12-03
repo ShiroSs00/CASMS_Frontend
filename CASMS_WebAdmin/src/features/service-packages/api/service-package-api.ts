@@ -16,7 +16,8 @@ function record<T extends { id: string }>(value: unknown, status: number, reques
       || ('unitPriceSnapshot' in value && value.unitPriceSnapshot != null && (typeof value.unitPriceSnapshot !== 'number' || !Number.isFinite(value.unitPriceSnapshot) || value.unitPriceSnapshot < 0))
       || ('currencySnapshot' in value && value.currencySnapshot != null && (typeof value.currencySnapshot !== 'string' || !/^[A-Z]{3}$/.test(value.currencySnapshot)))))) throw new ApiError('Không đọc được thông tin dịch vụ.', status)
   if (!request && (
-    !validOperatingWindows((value as Record<string,unknown>).operatingWindows)
+    ['durationMinutes','advanceNoticeMinutes'].some(key => { const number = (value as Record<string, unknown>)[key]; return number != null && (!Number.isSafeInteger(number) || Number(number) < (key === 'durationMinutes' ? 1 : 0)) })
+    || !validOperatingWindows((value as Record<string,unknown>).operatingWindows)
     || ((value as Record<string,unknown>).operatingPeriods != null && (!Array.isArray((value as Record<string,unknown>).operatingPeriods) || !((value as Record<string,unknown>).operatingPeriods as unknown[]).every(period=>['DAYTIME','EVENING','NIGHTTIME'].includes(String(period)))))
     ||
     ['canBuyPreCruise', 'canBuyOnboard', 'canSellIndependently', 'requiresSchedule'].some(key => {
@@ -39,7 +40,7 @@ function record<T extends { id: string }>(value: unknown, status: number, reques
   )) throw new ApiError('Dữ liệu thực hiện dịch vụ không hợp lệ.', status)
   const row=value as Record<string,unknown>
   if (request && (['serviceName', 'passengerName', 'bookingReference', 'cruiseName', 'shipName', 'location', 'unitCode'].some(key => row[key] != null && typeof row[key] !== 'string')
-    || ['scheduledStart', 'scheduledEnd'].some(key => row[key] != null && (typeof row[key] !== 'string' || !Number.isFinite(Date.parse(row[key] as string))))))
+    || ['scheduledStart', 'scheduledEnd', 'noShowAt'].some(key => row[key] != null && (typeof row[key] !== 'string' || !Number.isFinite(Date.parse(row[key] as string))))))
     throw new ApiError('Chưa đọc được thời gian hoặc nội dung công việc phục vụ.', status)
   if(!request&&(row.requiresSchedule!=null&&typeof row.requiresSchedule!=='boolean'||['categoryId','categoryName','unitCode','applicabilityScope'].some(key=>row[key]!=null&&typeof row[key]!=='string')))throw new ApiError('Cấu hình lịch, nhóm hoặc đơn vị dịch vụ không hợp lệ.',status)
   return value as T
@@ -75,7 +76,7 @@ export const servicePackageApi = {
   }, { method, body: method === 'DELETE' ? undefined : { tourPackageId } }),
   saveRequest: (draft: { serviceId: string; bookingPassengerId?: string; serviceScheduleId?: string; idempotencyKey?: string; quantity: number; note: string }, id?: string) => apiRequestRaw(endpoint('requests', id), (value, status) => record<ServiceRequest>(data(value, status), status, true), { method: id ? 'PUT' : 'POST', body: id ? { quantity: draft.quantity, note: draft.note.trim() || null } : { serviceId: draft.serviceId, bookingPassengerId: draft.bookingPassengerId || null, serviceScheduleId: draft.serviceScheduleId || undefined, idempotencyKey: draft.idempotencyKey, quantity: draft.quantity, note: draft.note.trim() || null } }),
   requestEntitlement:(id:string,signal?:AbortSignal)=>apiRequestRaw(endpoint('requests',id)+'/fare-entitlement',(value,status)=>{const result=data(value,status);if(!result||typeof result!=='object'||!('operationId'in result)||result.operationId!==id||!('entitlement'in result))throw new ApiError('Quyền lợi không khớp yêu cầu.',status);return result.entitlement==null?null:decodeEntitlement(result.entitlement)},{signal}),
-  requestAction: (id: string, action: 'assign' | 'accept' | 'reject' | 'start' | 'complete' | 'cancel', fulfillment?:{fulfilledQuantity:number;unitCode:string}) => apiRequestRaw(endpoint('requests', id) + (action === 'cancel' ? '/cancel' : '/actions/' + action), (value, status) => {const result=record<ServiceRequest>(data(value,status),status,true);if(result.id!==id||action==='complete'&&(result.status!=='COMPLETED'||fulfillment&&(result.fulfilledQuantity!==fulfillment.fulfilledQuantity||result.fulfillmentUnitCode!==fulfillment.unitCode)))throw new ApiError('Chưa xác nhận đúng fulfillment yêu cầu.',status);return result}, { method: 'POST',body:fulfillment }),
+  requestAction: (id: string, action: 'assign' | 'accept' | 'reject' | 'start' | 'complete' | 'cancel', payload?: { fulfilledQuantity?: number; unitCode?: string; assignedUserId?: string }) => apiRequestRaw(endpoint('requests', id) + (action === 'cancel' ? '/cancel' : '/actions/' + action), (value, status) => {const result=record<ServiceRequest>(data(value,status),status,true);if(result.id!==id||action==='complete'&&(result.status!=='COMPLETED'||payload?.fulfilledQuantity!=null&&(result.fulfilledQuantity!==payload.fulfilledQuantity||result.fulfillmentUnitCode!==payload.unitCode))||action==='assign'&&payload?.assignedUserId&&result.assignedUserId!==payload.assignedUserId)throw new ApiError('Chưa xác nhận đúng kết quả thao tác yêu cầu.',status);return result}, { method: 'POST', body: payload }),
   components: (id: string, kind: BenefitKind, signal?: AbortSignal): Promise<BenefitRow[]> => apiRequestRaw(endpoint('packages', id) + '/' + kind, (value, status) => {
     return decodePackageComponents(data(value, status), kind)
   }, { signal }),

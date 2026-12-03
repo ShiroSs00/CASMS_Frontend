@@ -41,8 +41,8 @@ const messages:Readonly<Record<string,string>>={
   CRUISE_PACKAGE_SELECTION_INELIGIBLE:'Chọn đúng các Gói du thuyền đủ điều kiện và đánh giá lại phạm vi mở bán.',
   CABIN_CATEGORY_ID_REQUIRED:"Chọn hạng cabin thương mại bằng ID từ phiên bản mẫu hiện hành.",
   CABIN_CATEGORY_REFERENCE_INVALID:"Hạng cabin thương mại không khớp phiên bản mẫu. Đối chiếu lại lựa chọn.",
-  CABIN_MAPPING_CONFIRMATION_REQUIRED:"Quản lý tàu cần xác nhận mapping đến cabin vật lý trên đúng tàu.",
-  CABIN_MAPPING_STALE:"Mapping hoặc cấu trúc cabin đã thay đổi. Quản lý tàu cần đối chiếu và xác nhận lại.",
+  CABIN_MAPPING_CONFIRMATION_REQUIRED:"Hệ thống tự động đối chiếu cabin theo tàu và hạng phòng (máy chủ đang chạy chưa đồng bộ chế độ tự động).",
+  CABIN_MAPPING_STALE:"Danh sách cabin khả dụng theo tàu và hạng phòng đã thay đổi. Tải lại để đối chiếu.",
   CABIN_MAPPING_MISSING:"Mapping hiện hành chưa có cabin cho hạng thương mại này.",
   CABIN_MAPPING_INVENTORY_UNAVAILABLE:"Mapping hợp lệ nhưng chưa chứng minh được cabin còn khả dụng sau các giữ chỗ hiện hành.",
   CABIN_MAPPING_BOOKING_DEPENDENCY:"Có giữ chỗ hoặc Booking đang dùng cấu hình cabin. Không tự đổi mapping khi chưa chứng minh an toàn.",
@@ -304,6 +304,13 @@ const messages:Readonly<Record<string,string>>={
   STAFF_VOYAGE_SERVICE_CONFLICT:'Nhân viên đã được phân công cho dịch vụ khác trên chuyến này. Mỗi nhân viên phục vụ trên tàu chỉ đảm nhận một dịch vụ trong cùng chuyến, kể cả các ca không trùng giờ.',
   STAFFING_HR_SUBMISSION_REQUIRED:'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
   PACKAGE_BENEFIT_UNBOUND:'Còn quyền lợi trong gói du thuyền chưa được liên kết với chương trình chuyến. Mở mục Gói du thuyền và giá bán để liên kết.',
+  SERVICE_BOOKING_NOT_OPEN:'Chuyến chưa mở nhận đặt dịch vụ hoặc đã kết thúc. Không nhận đăng ký trong giai đoạn chuẩn bị.',
+  SERVICE_NO_SHOW_TOO_EARLY:'Chỉ có thể ghi nhận khách không đến sau khi lượt phục vụ đã kết thúc. Chờ hết khung giờ rồi thực hiện lại.',
+  SERVICE_NO_SHOW_INVALID_STATE:'Chỉ ghi nhận không đến cho yêu cầu đang chờ hoặc đã tiếp nhận, chưa bắt đầu phục vụ. Tải lại danh sách để kiểm tra trạng thái mới nhất.',
+  SERVICE_ASSIGNEE_REQUIRED:'Vui lòng chọn nhân viên trên tàu đủ điều kiện trước khi xác nhận phân công.',
+  SERVICE_ASSIGNEE_INELIGIBLE:'Nhân viên vừa chọn không còn hoạt động hoặc không thuộc danh sách nhân viên trên tàu của chuyến này. Giữ nguyên yêu cầu và chọn nhân viên khác.',
+  SERVICE_START_NOT_ALLOWED:'Chưa thể bắt đầu phục vụ: chuyến phải đang khởi hành, đặt chỗ, hành khách và phân công phải còn hiệu lực. Tải lại thông tin trước khi thao tác.',
+  SERVICE_START_OUTSIDE_WINDOW:'Chỉ có thể bắt đầu phục vụ trong khung giờ đã đặt của lượt này. Kiểm tra lại giờ phục vụ hiện tại.',
 }
 
 /** Reviewed business codes only. Free-text server messages cannot supply UI business copy. */

@@ -9,6 +9,7 @@ import { ActivityFrame, ActivityState } from '../components/ActivityUI'
 import { activityTime, activityStatusLabels, type Activity, type Availability } from '../model/activity'
 import { ActivityOperations } from '../components/ActivityOperations'
 import { RegistrationPanel } from '../components/RegistrationPanel'
+import { registrationAccess } from '../model/activity-permissions'
 import styles from '../components/Activities.module.css'
 
 function registrationStateLabel(availability: Availability): string {
@@ -42,12 +43,14 @@ function ActivityRelated({
   const id = activity.id
   const schedule = useReadQuery('activity-schedule:' + id, useCallback(signal => activityApi.schedule(id, signal), [id]))
   const availData = available.data
+  const regPolicy = registrationAccess(access, 'activities', {
+    canManageLifecycle: availData?.canManageLifecycle,
+    cruiseStatus: availData?.cruiseStatus,
+  })
   const operationalAllowed = Boolean(
     activity.cruiseId
     && availData
-    && availData.canManageLifecycle !== false
-    && availData.cruiseStatus !== 'DRAFT'
-    && access.can({ mode: 'ANY', permissions: ['ACTIVITY_ATTENDANCE', 'ACTIVITY_REGISTRATION'] }),
+    && (regPolicy.read || regPolicy.attend),
   )
   return <>
     <section className={styles.scheduleFacts} aria-label="Sức chứa và lịch hoạt động">

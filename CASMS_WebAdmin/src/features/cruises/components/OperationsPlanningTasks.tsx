@@ -1,3 +1,4 @@
+import { FixedServiceReservations } from '@/domain/service-reservations'
 import { useCallback, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -17,6 +18,7 @@ function PlanningTasks(){
   const query=useReadQuery(`ops-planning:${access.userId}:${page}:${keyword}`,useCallback(signal=>apiRequest<Page>('/cruise-preparation-reviews/planning-tasks',{query:{page,size:20,keyword},signal}),[page,keyword]))
   if(selected)return <section className={styles.workspace} aria-label="Công việc chuẩn bị của Quản lý vận hành">
     <div className={styles.heading}><div><h2>{selected.cruiseName}</h2><p>{selected.cruiseCode} · {selected.shipName??'Chưa gán tàu'}</p><p>{journeyTime(selected.departureAt)} đến {journeyTime(selected.returnAt)} · Giờ Việt Nam</p></div><Button tone="secondary" onClick={()=>changeWorkspace(()=>setSelected(null))}>Danh sách chuẩn bị</Button></div>
+    <FixedServiceReservations cruiseId={selected.cruiseId} cruiseStatus="DRAFT"/>
     <DisembarkationPlan key={selected.cruiseId} cruiseId={selected.cruiseId}/>
     <CruisePrivateRegulations key={`rules:${selected.cruiseId}`} cruiseId={selected.cruiseId} canCreate={access.canDo('CRUISE_REGULATION_ASSIGN')} onSaved={query.retry}/>
   </section>

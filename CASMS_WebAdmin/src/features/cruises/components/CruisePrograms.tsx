@@ -125,7 +125,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
      },
     }
   : null
- const kind:Kind = manualKind ?? (data ? ((['activities','excursions','serving-windows'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities')
+ const kind:Kind = (manualKind==='serving-windows'?'activities':manualKind) ?? (data ? ((['activities','excursions'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities')
  const activeGroupQuery = kind === 'activities' ? activitiesQuery : kind === 'excursions' ? excursionsQuery : kind === 'packages' ? packagesQuery : servingWindowsQuery
  const choosingActivity=programWork&&creating&&kind==='activities'
  const catalog=useReadQuery(`program-activity-catalog:${access.userId}:${choosingActivity}`,useCallback(
@@ -279,7 +279,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
     {programModelBlocker(data.options)}
    </Notice>}
    <Tabs id="cruise-program" label={businessCopy('program.field.content')} value={kind}
-     items={(Object.keys(titles) as Kind[]).filter(k=>!data.plan.unifiedPackageReview||k!=='packages').map(k=>({key:k,label:`${titles[k]} (${data.programs[k].length})`,disabled:busy||Boolean(editing)||Boolean(editingPackage)||Boolean(editingExcursion)}))}
+     items={(Object.keys(titles) as Kind[]).filter(k=>k!=='serving-windows'&&(!data.plan.unifiedPackageReview||k!=='packages')).map(k=>({key:k,label:`${titles[k]} (${data.programs[k].length})`,disabled:busy||Boolean(editing)||Boolean(editingPackage)||Boolean(editingExcursion)}))}
      onChange={next=>{setKind(next);setSearch('');setOnlyIssues(false);setError('')}} />
    <section id={`cruise-program-panel-${kind}`} role="tabpanel" aria-labelledby={`cruise-program-tab-${kind}`}>
    {(()=>{

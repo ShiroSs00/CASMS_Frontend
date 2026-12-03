@@ -260,7 +260,7 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
           footer={
             <>
               <Button tone="secondary" disabled={mutation.busy} data-overlay-dismiss onClick={reset}>Hủy</Button>
-              <Button type="submit" form="cruise-addon-create" disabled={!canSave}>Lưu dịch vụ nháp</Button>
+              <Button type="submit" form="cruise-addon-create" disabled={!canSave}>Lưu và phát hành</Button>
             </>
           }
         >
@@ -296,15 +296,28 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
                 body: { resourceType: type, resourceId: resource, amount, currencyCode: 'VND', windows, eligibility: eligibility.trim() }
               }
               const ok = await mutation.run(
-                () => apiRequestRaw(root(cruiseId), value => {
-                  const saved = decode(response(value), cruiseId)
-                  if (saved.currencyCode !== 'VND' || !sameAddonAmount(saved.amount, amount)) throw new Error('Chưa xác nhận đúng giá VND đã lưu. Đọc lại dữ liệu trước khi tiếp tục.')
-                  return saved
-                }, {
-                  method: 'POST',
-                  body: { resourceType: type, resourceId: resource, amount, currencyCode: 'VND', windows, eligibility: eligibility.trim() }
-                }),
-                'Đã lưu cấu hình dịch vụ mua thêm nháp. Chưa tạo giao dịch mua hoặc quyền sử dụng.'
+                async () => {
+                  const saved = await apiRequestRaw(root(cruiseId), value => {
+                    const created = decode(response(value), cruiseId)
+                    if (created.currencyCode !== 'VND' || !sameAddonAmount(created.amount, amount)) throw new Error('Chưa xác nhận đúng giá VND đã lưu. Đọc lại dữ liệu trước khi tiếp tục.')
+                    return created
+                  }, {
+                    method: 'POST',
+                    body: { resourceType: type, resourceId: resource, amount, currencyCode: 'VND', windows, eligibility: eligibility.trim() }
+                  })
+                  if (saved.publishedAt) return saved
+                  // Backward-compatible fallback when running against an older BE that still creates DRAFT add-ons
+                  return apiRequestRaw(
+                    root(cruiseId) + `/${saved.id}/publish`,
+                    value => {
+                      const published = decode(response(value), cruiseId)
+                      if (published.id !== saved.id || !published.publishedAt) throw new Error('Chưa xác nhận phát hành dịch vụ mua thêm.')
+                      return published
+                    },
+                    { method: 'POST', body: { expectedRevision: saved.revision } }
+                  )
+                },
+                'Đã lưu và phát hành dịch vụ mua thêm.'
               )
               if (ok) reset()
             }}
@@ -410,7 +423,7 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
                 />
               </Field>
 
-              {/^\d{1,15}(\.\d{1,4})?$/.test(amount) && <p role="status">Giá dịch vụ nháp: {addonPriceLabel(amount, 'VND')}/{type === 'SERVICE' ? unit ?? 'chưa có đơn vị nguồn' : 'người'}</p>}
+              {/^\d{1,15}(\.\d{1,4})?$/.test(amount) && <p role="status">Giá dịch vụ mua thêm: {addonPriceLabel(amount, 'VND')}/{type === 'SERVICE' ? unit ?? 'chưa có đơn vị nguồn' : 'người'}</p>}
 
               <Field htmlFor="addon-eligibility" label="Điều kiện sử dụng">
                 <textarea

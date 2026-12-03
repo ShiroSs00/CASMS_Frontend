@@ -41,7 +41,7 @@ for (const view of ['time','modal']) {
 }
 
 for (const scheduled of [true,false]) {
-  test(`ASM add serving window is ${scheduled?'enabled':'explained'} with scheduled services=${scheduled}`,async ({page})=>{
+  test(`ASM has no serving schedule controls with scheduled services=${scheduled}`,async ({page})=>{
     await page.route('**/api/**',route=>{
       const url=route.request().url()
       if(!new URL(url).pathname.startsWith('/api/'))return route.continue()
@@ -50,14 +50,9 @@ for (const scheduled of [true,false]) {
       return route.fulfill({json:{success:true,data}})
     })
     await page.goto('/playwright/component-fixtures/activity-manager.html?view=program')
-    const add=page.getByRole('button',{name:'+ Thêm lịch phục vụ',exact:true})
-    if(scheduled){
-      await expect(add).toBeEnabled(); await add.click()
-      await expect(page.locator('#program-service')).toContainText('Buffet sáng')
-    }else{
-      await expect(add).toBeDisabled()
-      await expect(page.getByText('Chưa có dịch vụ cần đặt lịch', {exact:true})).toBeVisible()
-    }
+    await expect(page.getByRole('tab',{name:/Hoạt động/}).first()).toBeVisible()
+    await expect(page.getByRole('button',{name:'+ Thêm lịch phục vụ',exact:true})).toHaveCount(0)
+    await expect(page.getByRole('tab',{name:/Lịch phục vụ/})).toHaveCount(0)
   })
 }
 
@@ -71,9 +66,25 @@ test('package benefits are information only and make no binding-resource request
       prices:[],bindings:[],bindingNames:{},cabinMapping:{mappingId:null,cabinIds:[],revision:null,confirmedBy:null,confirmedAt:null,blockers:[]},eligibility:{blockers:[]}}],
   }}))
   await page.goto('/playwright/component-fixtures/activity-manager.html?view=packages')
-  await page.getByText('Quyền lợi trong gói',{exact:true}).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const details=page.getByRole('button',{name:'Xem chi tiết',exact:true})
+  await details.click()
+  const drawer=page.getByRole('dialog',{name:'Chi tiết gói · Gói trải nghiệm',exact:true})
+  await expect(drawer).toBeVisible()
+  const bounds=await drawer.boundingBox()
+  expect(bounds!.x).toBeGreaterThan(0)
+  expect(Math.abs(bounds!.x+bounds!.width-1280)).toBeLessThanOrEqual(2)
+  await drawer.getByText('Quyền lợi trong gói',{exact:true}).click()
   await expect(page.getByText('Biểu diễn nhạc dân tộc',{exact:true}).last()).toBeVisible()
   await expect(page.getByRole('button',{name:/liên kết/i})).toHaveCount(0)
   await expect(page.getByRole('combobox',{name:'Lần phục vụ',exact:true})).toHaveCount(0)
   expect(calls.filter(url=>/binding-options|auto-bind|\/bindings|\/resources\?/.test(url))).toEqual([])
+  await page.screenshot({path:test.info().outputPath('package-detail-drawer.png')})
+  await drawer.getByRole('button',{name:'Đóng hộp thoại',exact:true}).click()
+  await expect(drawer).toHaveCount(0)
+  await expect(details).toBeFocused()
+  await details.click()
+  await expect(drawer).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toHaveCount(0)
 })
