@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Field, Icon } from '@/shared/ui'
 import { isValidTime24, parseDirectTime24Input } from '@/shared/lib/journey-time'
 import styles from './Time24Field.module.css'
@@ -73,6 +73,7 @@ export function Time24Field({
   const wrapperRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const clockBtnRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const popoverId = useId()
 
   const controlled = value !== undefined
@@ -90,6 +91,35 @@ export function Time24Field({
   }
   const resolvedError = error || internalError
   const effectiveHint = hint !== undefined ? hint : (label ? 'Nhập giờ theo định dạng 24 giờ' : undefined)
+
+  // Keep the picker in the same DOM/focus scope as its form, but render it in
+  // the browser top layer so scrolling cards and modal bodies cannot clip it.
+  useLayoutEffect(() => {
+    const picker = popoverRef.current
+    if (!open || !picker || disabled || readOnly) return
+    picker.showPopover()
+    const position = () => {
+      const anchor = clockBtnRef.current?.getBoundingClientRect()
+      if (!anchor) return
+      const margin = 12, gap = 6
+      const { width, height } = picker.getBoundingClientRect()
+      const below = anchor.bottom + gap
+      const top = below + height <= window.innerHeight - margin
+        ? below : Math.max(margin, anchor.top - gap - height)
+      picker.style.left = `${Math.max(margin, Math.min(anchor.right - width, window.innerWidth - width - margin))}px`
+      picker.style.top = `${top}px`
+    }
+    position()
+    picker.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus({ preventScroll: true })
+    picker.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    window.addEventListener('resize', position)
+    document.addEventListener('scroll', position, true)
+    return () => {
+      window.removeEventListener('resize', position)
+      document.removeEventListener('scroll', position, true)
+      if (picker.matches(':popover-open')) picker.hidePopover()
+    }
+  }, [open, disabled, readOnly])
 
   // Close popover on outside click
   useEffect(() => {
@@ -218,7 +248,7 @@ export function Time24Field({
           type="button"
           className={styles.clockButton}
           disabled={disabled || readOnly}
-          aria-label={label ? `Chọn ${cleanFieldName(label)} (24 giờ)` : 'Chọn giờ (định dạng 24 giờ)'}
+          aria-label={label || ariaLabel ? `Chọn ${cleanFieldName(label ?? ariaLabel)} (24 giờ)` : 'Chọn giờ (định dạng 24 giờ)'}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
@@ -228,8 +258,10 @@ export function Time24Field({
         </button>
       </div>
 
-      {open && (
+      {open && !disabled && !readOnly && (
         <div
+          ref={popoverRef}
+          popover="manual"
           id={popoverId}
           role="dialog"
           aria-label="Chọn giờ theo định dạng 24 giờ"

@@ -68,9 +68,109 @@ export const EMPLOYEE_CODE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,49}$/
 export const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' }> = {
   ACTIVE: { label: 'Đang hoạt động', tone: 'success' },
   PENDING_ACTIVATION: { label: 'Chờ kích hoạt', tone: 'warning' },
-  INACTIVE: { label: 'Ngừng hoạt động', tone: 'neutral' },
+  INACTIVE: { label: 'Đã vô hiệu hóa', tone: 'neutral' },
   LOCKED: { label: 'Đã khóa', tone: 'error' },
   DISABLED: { label: 'Đã vô hiệu hóa', tone: 'neutral' },
+}
+
+export const genderLabels: Record<string, string> = {
+  MALE: 'Nam',
+  FEMALE: 'Nữ',
+  OTHER: 'Khác',
+}
+
+export function formatGender(value: string | null | undefined): string {
+  if (!value?.trim()) return 'Chưa cập nhật'
+  return genderLabels[value.trim()] ?? value.trim()
+}
+
+export function resolveAccountStatusBadge(
+  employeeStatus: string | null,
+  linkedAccountStatus: string | null | undefined,
+): { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' } {
+  if (!linkedAccountStatus) {
+    return { label: 'Chưa xác định', tone: 'neutral' }
+  }
+  if (employeeStatus === 'PENDING_ACTIVATION' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Chưa kích hoạt', tone: 'warning' }
+  }
+  if (linkedAccountStatus === 'ACTIVE') {
+    return { label: 'Đang hoạt động', tone: 'success' }
+  }
+  if (linkedAccountStatus === 'LOCKED') {
+    return { label: 'Đã khóa', tone: 'error' }
+  }
+  if (linkedAccountStatus === 'DISABLED') {
+    return { label: 'Đã vô hiệu hóa', tone: 'neutral' }
+  }
+  return { label: 'Chưa xác định', tone: 'neutral' }
+}
+
+/**
+ * Presentation mapping combining independent Employee status & User account status
+ * into a single scannable status column for HR list without hiding mismatches.
+ */
+export function resolveUnifiedEmployeeStatus(
+  employeeStatus: string,
+  linkedAccountStatus: string | null | undefined,
+): { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; note: string | null } {
+  if (!linkedAccountStatus) {
+    const base = statusLabels[employeeStatus] ?? { label: employeeStatus, tone: 'neutral' as const }
+    return { label: base.label, tone: base.tone, note: 'Tài khoản chưa xác định' }
+  }
+  if (employeeStatus === 'ACTIVE' && linkedAccountStatus === 'ACTIVE') {
+    return { label: 'Đang hoạt động', tone: 'success', note: null }
+  }
+  if (employeeStatus === 'PENDING_ACTIVATION' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Chờ kích hoạt', tone: 'warning', note: null }
+  }
+  if (employeeStatus === 'INACTIVE' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Đã vô hiệu hóa', tone: 'neutral', note: null }
+  }
+  if (linkedAccountStatus === 'LOCKED') {
+    return {
+      label: 'Tài khoản đã khóa',
+      tone: 'error',
+      note: employeeStatus === 'INACTIVE' ? 'Hồ sơ đã vô hiệu hóa' : null,
+    }
+  }
+  if (employeeStatus === 'ACTIVE' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Tài khoản bị vô hiệu hóa', tone: 'warning', note: 'Hồ sơ đang hoạt động' }
+  }
+  if (employeeStatus === 'INACTIVE' && linkedAccountStatus === 'ACTIVE') {
+    return { label: 'Đã vô hiệu hóa', tone: 'warning', note: 'Tài khoản vẫn đang mở' }
+  }
+  const empMeta = statusLabels[employeeStatus] ?? { label: employeeStatus, tone: 'neutral' as const }
+  const accMeta = resolveAccountStatusBadge(employeeStatus, linkedAccountStatus)
+  return { label: empMeta.label, tone: empMeta.tone, note: `Tài khoản: ${accMeta.label}` }
+}
+
+export function validateDateOfBirth(value: string): string | undefined {
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  const parsed = Date.parse(trimmed)
+  if (!Number.isFinite(parsed)) return 'Ngày sinh chưa hợp lệ.'
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  if (parsed >= today.getTime()) return 'Ngày sinh phải trước ngày hiện tại.'
+  return undefined
+}
+
+/** Format ISO date (yyyy-MM-dd) to dd/MM/yyyy without timezone shifting. */
+export function formatIsoDateToVn(value: string | null | undefined): string {
+  const trimmed = value?.trim()
+  if (!trimmed) return 'Chưa cập nhật'
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed)
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`
+  return trimmed
+}
+
+export function employeeInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toLocaleUpperCase('vi')
+  }
+  return fullName.trim().slice(0, 2).toLocaleUpperCase('vi') || 'NV'
 }
 
 export type UnifiedStaffRow =
@@ -136,5 +236,10 @@ export type EmployeeFieldErrors = {
   fullName?: string
   email?: string
   phone?: string
+  gender?: string
+  dateOfBirth?: string
+  address?: string
+  department?: string
+  position?: string
   role?: string
 }

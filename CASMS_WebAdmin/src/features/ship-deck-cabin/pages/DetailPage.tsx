@@ -1,4 +1,3 @@
-import {CruisePackageCabinMapping} from '@/domain/cruise-package'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { entityPermission, operationPermission } from '../model/permissions'
@@ -65,7 +64,6 @@ function DetailPage({ kind }: { kind: EntityKind }) {
         </>}
       </div>
     </Panel>}
-    {kind==='ships'&&<CruisePackageCabinMapping shipId={id}/>}
     {access.canDo(entityPermission(kind, 'DELETE')) && <Panel title={`Xóa ${kindLabels[kind]} chưa sử dụng`}>
       <p className={styles.muted}>Chỉ xóa đối tượng chưa sử dụng. Hệ thống sẽ kiểm tra các dữ liệu liên quan trước khi xóa.</p>
       {access.canDo(entityPermission(kind, 'DELETE')) && <Button tone="danger" disabled={!access.canDo(entityPermission(kind, 'DELETE'))} onClick={() => { mutation.clear(); setDeleting(true) }}>Xóa chưa sử dụng</Button>}

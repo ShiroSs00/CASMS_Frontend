@@ -120,7 +120,10 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
               {p.farePackageOfferId && !fare && <Notice title="Gói đã chọn cần kiểm tra lại" tone="warning">Vui lòng chọn một gói du thuyền khả dụng phía trên.</Notice>}
               {errors[`person-${index}-farePackageOfferId`] && <p className={styles.inlineError} role="alert">{errors[`person-${index}-farePackageOfferId`]}</p>}
             </div>
-            {fare && <details className={styles.benefitDrawer}><summary>Quyền lợi bao gồm trong gói ({fare.benefits.length})</summary><ul>{fare.benefits.map(b => <li key={b.sourceBenefitId}>{b.resourceName} · {b.inclusion === 'INCLUDED' ? 'Đã bao gồm' : b.inclusion === 'LIMITED_INCLUDED' ? `Đã bao gồm, giới hạn ${b.quantityLimit} ${formatUnit(b.serviceUnitCode)}` : b.inclusion === 'OPTIONAL' ? 'Tùy chọn' : 'Không bao gồm'}{b.requiresReservation && ' · Cần đăng ký riêng'}</li>)}</ul></details>}
+            {fare && (() => {
+              const includedCount = fare.benefits.filter(b => b.inclusion === 'INCLUDED' || b.inclusion === 'LIMITED_INCLUDED').length
+              return <details className={styles.benefitDrawer}><summary>Quyền lợi bao gồm trong gói ({includedCount})</summary><ul>{fare.benefits.map(b => <li key={b.sourceBenefitId}>{b.resourceName} · {b.inclusion === 'INCLUDED' ? 'Đã bao gồm' : b.inclusion === 'LIMITED_INCLUDED' ? `Đã bao gồm, giới hạn ${b.quantityLimit} ${formatUnit(b.serviceUnitCode)}` : b.inclusion === 'OPTIONAL' ? 'Tùy chọn' : 'Không bao gồm'}{b.requiresReservation && ' · Cần đăng ký riêng'}</li>)}</ul></details>
+            })()}
             {fare && group.members.length > 1 && <Button tone="text" onClick={() => { setApplyFrom(index); setTargets([]) }}>Áp dụng cùng gói này cho khách khác trong phòng</Button>}
           </> : <>
             <Field htmlFor={`person-${index}-tourPackageId`} label="Gói dịch vụ (tùy chọn)" error={errors[`person-${index}-tourPackageId`]}>

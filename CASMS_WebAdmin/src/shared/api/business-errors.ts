@@ -300,6 +300,10 @@ const messages:Readonly<Record<string,string>>={
   PASSWORD_TOO_LONG:'Mật khẩu vượt quá độ dài tối đa cho phép.',
   PREPARATION_BUDGET_EDIT_FORBIDDEN:'Không thể chỉnh sửa ngân sách ở trạng thái hiện tại hoặc tài khoản chưa có quyền.',
   PREPARATION_BUDGET_NOT_SUBMITTED:'Ngân sách vận hành chưa được gửi xét duyệt.',
+  STAFFING_REVIEW_IN_CRUISE_PLAN:'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+  STAFF_VOYAGE_SERVICE_CONFLICT:'Nhân viên đã được phân công cho dịch vụ khác trên chuyến này. Mỗi nhân viên phục vụ trên tàu chỉ đảm nhận một dịch vụ trong cùng chuyến, kể cả các ca không trùng giờ.',
+  STAFFING_HR_SUBMISSION_REQUIRED:'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
+  PACKAGE_BENEFIT_UNBOUND:'Còn quyền lợi trong gói du thuyền chưa được liên kết với chương trình chuyến. Mở mục Gói du thuyền và giá bán để liên kết.',
 }
 
 /** Reviewed business codes only. Free-text server messages cannot supply UI business copy. */

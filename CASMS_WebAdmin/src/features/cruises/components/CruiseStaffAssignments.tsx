@@ -193,15 +193,15 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false, refr
                   <td>
                     {row.status === 'ACTIVE' && canRemove && (
                       <DepartureCommand
-                        label="Kết thúc"
+                        label="Gỡ phân công"
                         size="compact"
                         tone="danger"
                         triggerTone="secondary"
                         permissions={['CRUISE_STAFF_REMOVE']}
                         disabled={busy || list.loading || list.refreshing || Boolean(list.error)}
-                        run={() => cruiseStaffApi.remove(cruiseId, row.cruiseStaffId, row.userId)}
+                        run={reason => cruiseStaffApi.remove(cruiseId, row.cruiseStaffId, row.userId, reason)}
                         onChanged={refresh}
-                        explanation={`Kết thúc phân công ${displayEmployeeName(row)} trên chuyến này. Lịch sử phân công được giữ nguyên; hồ sơ chuẩn bị được đánh giá lại.`}
+                        explanation={`Gỡ phân công ${displayEmployeeName(row)} (${operationsStaffRole(row.roleInCruise)}) khỏi chuyến khởi hành này. Lịch sử phân công vẫn được giữ lại; phương án nhân sự và điều kiện sẵn sàng của chuyến sẽ được đánh giá lại.`}
                       />
                     )}
                   </td>
@@ -256,11 +256,15 @@ function StaffAssignmentsWorkspace({ cruiseId, onChanged, embedded = false, refr
                     }}
                   >
                     <option value="">Chọn nhân viên ({availableUsers.length})</option>
-                    {availableUsers.map(u => (
-                      <option key={u.userId} value={u.userId}>
-                        {u.allowedRoles.includes('ONBOARD_STAFF') ? `${u.username} (Phục vụ trên tàu)` : u.username}
-                      </option>
-                    ))}
+                    {availableUsers.map(u => {
+                      const info = displayEmployeeIdentityWithSecondary(u)
+                      const label = info.secondary ? `${info.primary} (${info.secondary})` : info.primary
+                      return (
+                        <option key={u.userId} value={u.userId}>
+                          {u.allowedRoles.includes('ONBOARD_STAFF') ? `${label} · Phục vụ trên tàu` : label}
+                        </option>
+                      )
+                    })}
                   </select>
                 </Field>
 

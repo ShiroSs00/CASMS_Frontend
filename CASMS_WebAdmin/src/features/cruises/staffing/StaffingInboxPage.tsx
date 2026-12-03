@@ -12,6 +12,9 @@ import { CruiseStaffAssignments } from '../components/CruiseStaffAssignments'
 import { CruiseFrame } from '../components/CruiseUI'
 import { PreparationEvidence } from '../components/PreparationEvidence'
 import { candidateStatusCopy, positionLabels, staffingApi, staffingError, staffingMissing, staffingNeedsReview, staffingStageGuidance, staffingStatusLabel, type StaffingAction, type StaffingRequest, type WorkPlan } from './staffing-api'
+import { isOpsActionableStaffingRequest } from './v2-workflow'
+import { displayEmployeeIdentityWithSecondary } from './employee-identity'
+import { HrStaffingWorkspace } from './HrStaffingWorkspace'
 import { ShipOperationsWorkspace } from './ShipOperationsWorkspace'
 import { StaffingV2 } from './StaffingV2'
 import styles from './Staffing.module.css'
@@ -22,6 +25,10 @@ function date(value: string) {
 }
 
 export function StaffingInboxPage() {
+  const access = useSessionAccess()
+  if (access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')) {
+    return <HrStaffingWorkspace />
+  }
   return <StaffingInbox review={false} />
 }
 
@@ -63,7 +70,7 @@ function StaffingInbox({ review }: { review: boolean }) {
   const items = (inbox.data ?? []).filter(request => hr ? (
     request.status === 'SENT_TO_HR' || (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED')
   ) : (ship && (request.status === 'PENDING_SHIP_REVIEW' || (request.workflowVersion !== 'V2' && request.status === 'HR_SUBMITTED')))
-    || (operations && (request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED')))
+    || (operations && isOpsActionableStaffingRequest(request)))
   const actionableIds = new Set(items.map(item => item.id))
   const trackingItems = (pipeline.data ?? []).filter(request => {
     if (actionableIds.has(request.id)) return false
@@ -209,6 +216,16 @@ function StaffingInbox({ review }: { review: boolean }) {
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Làm mới</Button>
             }
           />
+          {operations && !hr && (
+            <Notice tone="info" title="Luồng V2 duyệt phương án nhân sự đồng bộ trong Hồ sơ chuyến">
+              <p>Với các chuyến chuẩn bị theo luồng V2, Quản lý vận hành phê duyệt hoặc yêu cầu chỉnh sửa trực tiếp trên Hồ sơ chuyến khởi hành thay vì duyệt nhân sự độc lập tại đây.</p>
+              <div className={styles.actions}>
+                <ButtonLink to="/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending" tone="secondary" size="compact" autoWidth>
+                  Mở danh sách duyệt hồ sơ chuyến
+                </ButtonLink>
+              </div>
+            </Notice>
+          )}
           <section className={styles.inbox} aria-label="Công việc nhân sự">
             {!isSingleListShip && !canAssignShipManager && <Tabs id="staffing-inbox" label="Công việc nhân sự" value={activeTab}
               items={visibleTabs.map(key=>({key,label:key==='ship_manager'?'Phân công Quản lý tàu':key==='actionable'?(hr?'Phân công nhân viên':'Chờ xác nhận'):(hr?'Theo dõi tiến độ':'Đã xử lý')}))}
@@ -558,13 +575,13 @@ function ShipManagerRow({
   )
 }
 
-function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = false }: {
-  requestId: string; onChanged: () => void; onCompleted: () => void; review: boolean; readOnly?: boolean
+export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
+  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
   const request = useReadQuery(
-    'staffing-request:' + requestId,
+    `staffing-request:${access.userId}:${requestId}`,
     useCallback(signal => staffingApi.detail(requestId, signal), [requestId]),
   )
   usePageActivation(() => { request.retry(); setRefreshTick(tick => tick + 1) }, true, 'STAFFING_')
@@ -602,13 +619,14 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
       request.retry()
       onChanged()
     }
+    const isHrV2View = !review && access.roles.includes('HR_MANAGER')
     return (
       <div className={styles.stack}>
         {request.error && <Notice tone="error" title="Chưa cập nhật được yêu cầu">
           <p>Đang hiển thị bản gần nhất. Tải lại để tiếp tục xử lý.</p>
           <Button tone="secondary" onClick={request.retry}>Thử lại</Button>
         </Notice>}
-        <RequestHeader request={request.data} />
+        {!isHrV2View && <RequestHeader request={request.data} onBack={onBack} />}
         {review && access.roles.includes('SHIP_MANAGER') && request.data.status === 'PENDING_SHIP_REVIEW' && (
           <div className={styles.rowMeta}>
             <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/service-locations?cruiseId=${encodeURIComponent(request.data.cruiseId)}`}>
@@ -622,11 +640,15 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
         <StaffingV2
           request={request.data}
           refreshKey={refreshTick}
-          readOnly={readOnly}
+          readOnly={readOnly || (request.data.workflowVersion === 'V2' && review && access.roles.includes('OPERATIONS_MANAGER'))}
+          cruiseNeedsShipManager={cruiseNeedsShipManager}
+          detailExpanded={detailExpanded}
+          onToggleExpand={onToggleExpand}
           unavailable={Boolean(request.refreshing || request.error)}
+          onBack={onBack}
           onChanged={syncHeaderOnly}
           onCompleted={onCompleted}
-          activitySection={!review && !readOnly && request.data.status === 'SENT_TO_HR'
+          activitySection={!isHrV2View && !review && !readOnly && request.data.status === 'SENT_TO_HR'
             ? <Assignments request={request.data} refresh={syncAll} activityOnly unavailable={Boolean(request.refreshing || request.error)} />
             : undefined}
         />
@@ -637,17 +659,25 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
       </div>
     )
   }
-  return <RequestView request={request.data} review={review} refresh={() => { request.retry(); onChanged() }} />
+  return <RequestView request={request.data} review={review} onBack={onBack} refresh={() => { request.retry(); onChanged() }} />
 }
 
-function RequestHeader({ request, tone }: { request: StaffingRequest; tone?: 'neutral' | 'success' | 'warning' | 'info' | 'error' }) {
+function RequestHeader({ request, tone, onBack }: { request: StaffingRequest; tone?: 'neutral' | 'success' | 'warning' | 'info' | 'error'; onBack?: () => void }) {
+  const resolvedTone = tone ?? (request.status === 'OPS_APPROVED' ? (staffingNeedsReview(request) ? 'warning' : 'success') : request.status === 'SENT_TO_HR' ? 'warning' : 'info')
   return (
     <div className={styles.requestHeader}>
       <div className={styles.requestTitleRow}>
-        <h2>{request.cruiseName}</h2>
-        <div role="status">
-          <Badge label={staffingStatusLabel(request)} tone={tone} />
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+          <h2>{request.cruiseName}</h2>
+          <div role="status">
+            <Badge label={staffingStatusLabel(request)} tone={resolvedTone} />
+          </div>
         </div>
+        {onBack && (
+          <Button tone="secondary" size="compact" autoWidth onClick={onBack}>
+            Quay lại danh sách
+          </Button>
+        )}
       </div>
       <div className={styles.metaStrip}>
         <span>{request.cruiseCode} · {date(request.departure)} – {date(request.returning)} (giờ Việt Nam)</span>
@@ -664,17 +694,17 @@ function RequestHeader({ request, tone }: { request: StaffingRequest; tone?: 'ne
   )
 }
 
-function RequestView({ request, refresh, review }: { request: StaffingRequest; refresh: () => void; review: boolean }) {
+function RequestView({ request, refresh, review, onBack }: { request: StaffingRequest; refresh: () => void; review: boolean; onBack?: () => void }) {
   const access = useSessionAccess()
   if (!review && access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN') &&
       ['SENT_TO_HR', 'HR_SUBMITTED'].includes(request.status)) {
-    return <Assignments request={request} refresh={refresh} />
+    return <Assignments request={request} refresh={refresh} onBack={onBack} />
   }
-  if (!review && request.status !== 'SHIP_CONFIRMED') return <RequestHeader request={request} />
-  return <StaffingReview request={request} refresh={refresh} />
+  if (!review && request.status !== 'SHIP_CONFIRMED') return <RequestHeader request={request} onBack={onBack} />
+  return <StaffingReview request={request} refresh={refresh} onBack={onBack} />
 }
 
-function StaffingReview({ request, refresh }: { request: StaffingRequest; refresh: () => void }) {
+function StaffingReview({ request, refresh, onBack }: { request: StaffingRequest; refresh: () => void; onBack?: () => void }) {
   const access = useSessionAccess()
   const [reason, setReason] = useState('')
   const [returning, setReturning] = useState(false)
@@ -710,7 +740,7 @@ function StaffingReview({ request, refresh }: { request: StaffingRequest; refres
   return (
     <Panel>
       <div className={styles.section}>
-        <RequestHeader request={request} tone="info" />
+        <RequestHeader request={request} tone="info" onBack={onBack} />
         <ul className={styles.rows}>
           {request.requirements.map(item => (
             <li className={styles.row} key={item.serviceId}>
@@ -759,7 +789,7 @@ function useStaffCandidates(userId: string, cruiseId: string, kind: WorkPlan['wi
   )
 }
 
-function Assignments({ request, refresh, activityOnly = false, unavailable = false }: { request: StaffingRequest; refresh: () => void; activityOnly?: boolean; unavailable?: boolean }) {
+function Assignments({ request, refresh, activityOnly = false, unavailable = false, onBack }: { request: StaffingRequest; refresh: () => void; activityOnly?: boolean; unavailable?: boolean; onBack?: () => void }) {
   const access = useSessionAccess()
   const { cruiseId } = request
   const plan = useReadQuery(`staffing-work:${access.userId}:${cruiseId}:${request.revision}`, useCallback(signal => staffingApi.workPlan(cruiseId, signal), [cruiseId]), `staffing-work:${access.userId}:${cruiseId}`)
@@ -870,7 +900,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
       {(!activityOnly || shifts.length > 0) && (
       <Panel title={activityOnly ? '2. Phân ca hoạt động và tour bờ' : undefined}>
         <div className={styles.section}>
-          {!activityOnly && <RequestHeader request={request} tone={editable ? 'warning' : 'success'} />}
+          {!activityOnly && <RequestHeader request={request} tone={editable ? 'warning' : 'success'} onBack={onBack} />}
 
           {editable && (!activityOnly || shifts.length > 0) && (
             <div className={styles.assignGrid}>
@@ -1036,11 +1066,12 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                                   : person.status === 'ALREADY_ASSIGNED' && requirement
                                     ? 'Đang phụ trách dịch vụ khác trên chuyến'
                                     : candidateStatusCopy[person.status]
+                          const identity = displayEmployeeIdentityWithSecondary(person)
                           return (
                             <li key={person.userId} className={styles.candidateItem}>
                               <div className={styles.candidateInfo}>
-                                <strong>{person.username}</strong>
-                                <small>{reasonLabel}</small>
+                                <strong>{identity.primary}</strong>
+                                <small>{identity.secondary ? `${identity.secondary} · ${reasonLabel}` : reasonLabel}</small>
                               </div>
                               {canAssignNow ? (
                                 <Button
@@ -1106,11 +1137,13 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                           <h3>Nhân viên phục vụ trên tàu chưa vào chuyến ({visibleExternalOnboard.length})</h3>
                         </div>
                         <ul className={styles.candidateList} aria-label="Nhân viên chưa vào chuyến">
-                          {visibleExternalOnboard.map(person => (
+                          {visibleExternalOnboard.map(person => {
+                            const identity = displayEmployeeIdentityWithSecondary(person)
+                            return (
                             <li key={person.userId} className={styles.candidateItem}>
                               <div className={styles.candidateInfo}>
-                                <strong>{person.username}</strong>
-                                <small>Nhân viên phục vụ trên tàu · Chưa gán vào chuyến</small>
+                                <strong>{identity.primary}</strong>
+                                <small>{identity.secondary ? `${identity.secondary} · ` : ''}Nhân viên phục vụ trên tàu · Chưa gán vào chuyến</small>
                               </div>
                               <Button
                                 tone="secondary"
@@ -1122,7 +1155,8 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                                 Thêm vào chuyến
                               </Button>
                             </li>
-                          ))}
+                            )
+                          })}
                         </ul>
                       </>
                     )}

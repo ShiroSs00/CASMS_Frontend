@@ -17,11 +17,13 @@ import {
   requiresReviewReload, resetImpactCopy, serviceAssignmentOptions, servicePlacementChoices,
 } from './ship-review'
 import { displayEmployeeIdentityWithSecondary, displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
+import { HrStaffingDetail } from './HrStaffingDetail'
 import { resolveStaffingNeedsView } from './staffing-filter'
 import { describeReturnImpact } from '../model/preparation-review-model'
+import { getV2DossierLink, isV2HistoricalStatus, isV2Workflow, isVoyageServiceConflictError } from './v2-workflow'
 
-function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}: {
-  request:StaffingRequest;serviceId:string;external:{userId:string;username:string;fullName?:string|null}[];used:Set<string>;disabled:boolean;onAssign:(id:string)=>void
+function ServiceStaffChoice({request,serviceId,external,used,disabled,inlineError,selectedUserId,onAssign}: {
+  request:StaffingRequest;serviceId:string;external:{userId:string;username:string;fullName?:string|null}[];used:Set<string>;disabled:boolean;inlineError?:string;selectedUserId?:string;onAssign:(id:string)=>void
 }) {
   const access=useSessionAccess()
   const crew=useReadQuery(`service-staff-choice:${access.userId}:${request.id}:${serviceId}:${request.revision}`,
@@ -30,9 +32,11 @@ function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}:
   const known=new Set(crew.data?.map(user=>user.userId))
   const choices=[...(crew.data??[]).filter(user=>user.status==='AVAILABLE'),...external.filter(user=>!known.has(user.userId))]
     .filter(user=>!used.has(user.userId))
+  const controlledValue = selectedUserId && choices.some(c => c.userId === selectedUserId) ? selectedUserId : ''
   return <Field htmlFor={`hire-svc-${serviceId}`} label="Phân công nhân viên"
-    hint={crew.loading?'Đang kiểm tra nhân viên trong chuyến…':crew.error?'Chưa xác minh được nhân viên phù hợp.':choices.length?`${choices.length} nhân viên khả dụng (hỗ trợ đa dịch vụ không trùng giờ)`:'Chưa có thêm nhân viên phù hợp'}>
-    <select id={`hire-svc-${serviceId}`} value="" disabled={disabled||crew.loading||crew.refreshing||Boolean(crew.error)}
+    error={inlineError}
+    hint={crew.loading?'Đang kiểm tra nhân viên trong chuyến…':crew.error?'Chưa xác minh được nhân viên phù hợp.':choices.length?`${choices.length} nhân viên khả dụng (mỗi nhân viên chỉ phụ trách một dịch vụ trên chuyến)`:'Chưa có thêm nhân viên phù hợp'}>
+    <select id={`hire-svc-${serviceId}`} value={controlledValue} disabled={disabled||crew.loading||crew.refreshing||Boolean(crew.error)}
       onChange={event=>{if(event.target.value)onAssign(event.target.value)}}>
       <option value="" disabled>{choices.length?'Chọn nhân viên đủ điều kiện':'Chưa có người phù hợp'}</option>
       {choices.map(user=>{
@@ -47,7 +51,7 @@ function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}:
 const actions = {
   PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ và hoạt động bổ sung chương trình' },
   SHIP_REVIEWED: { approve: 'SEND_TO_HR', label: 'Gửi Quản lý nhân sự phân công', back: 'CRM_RETURN_SHIP', backLabel: 'Trả Quản lý tàu' },
-  SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý lịch trình rà soát', back: 'HR_RETURN_SHIP', backLabel: 'Báo thiếu hoặc yêu cầu kiểm tra lại tàu' },
+  SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý lịch trình', back: 'HR_RETURN_SHIP', backLabel: 'Yêu cầu bổ sung' },
   HR_SUBMITTED: { approve: 'PLANNER_CONFIRMED', label: 'Xác nhận & gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   SHIP_CONFIRMED: { approve: 'PLANNER_CONFIRMED', label: 'Gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   PLANNER_CONFIRMED: { approve: 'OPS_APPROVED', label: 'Duyệt phương án nhân sự', back: 'OPS_RETURN_CRM', backLabel: 'Trả Quản lý lịch trình' },
@@ -80,21 +84,21 @@ const stageGuideCopy: Readonly<Record<string, { actor: string; next: string; tit
   },
   HR_SUBMITTED: {
     actor: 'Quản lý lịch trình',
-    next: 'Quản lý vận hành',
-    title: 'Rà soát phương án nhân sự sau phân công',
-    detail: 'Đối chiếu nhân viên, vị trí, khung giờ và ca làm với nhu cầu hoạt động; xác nhận trình Quản lý vận hành hoặc trả Quản lý nhân sự bổ sung.',
+    next: 'Hồ sơ chuyến',
+    title: 'Rà soát phương án nhân sự và nộp Hồ sơ chuyến',
+    detail: 'Đối chiếu nhân viên, vị trí, khung giờ và ca làm. Khi đạt yêu cầu, mở Hồ sơ chuyến và bấm Gửi duyệt để xác nhận đồng bộ nhân sự và trình Quản lý vận hành; hoặc trả Quản lý nhân sự bổ sung.',
   },
   SHIP_CONFIRMED: {
     actor: 'Quản lý lịch trình',
-    next: 'Quản lý vận hành',
-    title: 'Kiểm tra tổng hợp nhân sự và trình Quản lý vận hành phê duyệt',
-    detail: 'Đối chiếu danh sách nhân sự đã phân công theo từng khu vực và ca hoạt động trước khi trình duyệt cuối cùng.',
+    next: 'Hồ sơ chuyến',
+    title: 'Phương án đã xác nhận (trạng thái cũ) — nộp qua Hồ sơ chuyến',
+    detail: 'Mở Hồ sơ chuyến để gửi duyệt đồng bộ cho Quản lý vận hành, hoặc trả Quản lý nhân sự bổ sung nếu cần điều chỉnh.',
   },
   PLANNER_CONFIRMED: {
     actor: 'Quản lý vận hành',
-    next: 'Hoàn tất duyệt',
-    title: 'Phê duyệt phương án tàu và nhân sự cho chuyến khởi hành',
-    detail: 'Xác nhận phương án nhân sự đáp ứng đủ điều kiện vận hành trước khi xuất bến.',
+    next: 'Duyệt Hồ sơ chuyến',
+    title: 'Hồ sơ chuyến và nhân sự đang chờ Quản lý vận hành duyệt đồng bộ',
+    detail: 'Luồng V2 phê duyệt hoặc yêu cầu chỉnh sửa trực tiếp trên Hồ sơ chuyến khởi hành (/admin/cruise-plan-reviews), không duyệt nhân sự rời rạc tại đây.',
   },
   OPS_APPROVED: {
     actor: 'Đã phê duyệt',
@@ -167,8 +171,8 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode
+export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
@@ -199,24 +203,39 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     run: () => void
   }>()
   const [draft, setDraft] = useState<{ areas: string[]; needs: (Omit<NeedInput, 'requiredCount'> & { count: string })[] }>()
+  const [rowConflictErrors, setRowConflictErrors] = useState<Record<string, { userId: string; message: string }>>({})
   const state = latest && latest.key === refreshKey && latest.data.request.revision > (details.data?.request.revision ?? 0)
     ? latest.data
     : details.data
-  const stage = state?.request.status ?? request.status
+  const activeRequest = state?.request ?? request
+  const isV2 = isV2Workflow(activeRequest)
+  const stage = activeRequest.status
   const ship = !readOnly && !coordinator && stage === 'PENDING_SHIP_REVIEW'
     && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
-  const shipConfirmation = !readOnly && !coordinator && stage === 'HR_SUBMITTED'
+  const shipConfirmation = !readOnly && !coordinator && !isV2 && stage === 'HR_SUBMITTED'
     && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
   const hr = !readOnly && !coordinator && stage === 'SENT_TO_HR'
     && access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
   const crm = !readOnly && coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
-  const ops = !readOnly && !coordinator && stage === 'PLANNER_CONFIRMED'
+  const ops = !readOnly && !coordinator && !isV2 && stage === 'PLANNER_CONFIRMED'
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
   const options = useReadQuery(`staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]))
   const workPlanQuery = useReadQuery(`staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
     useCallback(signal => staffingApi.workPlan(request.cruiseId, signal), [request.cruiseId]))
   const serviceWindows = (workPlanQuery.data?.windows ?? []).filter(w => w.kind === 'SERVICE')
+  const dayFmt = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
+  const timeFmt = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23' })
+  const byDay = new Map<string, typeof serviceWindows>()
+  const sortedWindows = [...serviceWindows].sort((a, b) => (Date.parse(a.startsAt) || 0) - (Date.parse(b.startsAt) || 0))
+  for (const win of sortedWindows) {
+    const dayKey = Number.isFinite(Date.parse(win.startsAt)) ? dayFmt.format(new Date(win.startsAt)) : 'Chưa xác định ngày'
+    const bucket = byDay.get(dayKey) ?? []
+    bucket.push(win)
+    byDay.set(dayKey, bucket)
+  }
+  const dayEntries = [...byDay.entries()]
+
 
   const buildInitialPlacementDraft = useCallback((
     reviewState: ReviewDetails,
@@ -364,7 +383,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   async function mutate(
     change: () => Promise<ReviewDetails | StaffingRequest>,
     finish = false,
-    intent?: { action?: StaffingAction; expectedStatus?: string; returnReason?: string },
+    intent?: { action?: StaffingAction; expectedStatus?: string; returnReason?: string; rowKey?: string; rowUserId?: string; rethrow?: boolean },
   ) {
     if (lock.current || stale || readOnly || unavailable || details.refreshing || details.error) return
     const beforeStatus = state?.request.status ?? request.status
@@ -374,6 +393,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     setBusy(true)
     setError('')
     setRecoveryNotice(undefined)
+    if (intent?.rowKey) {
+      setRowConflictErrors(prev => {
+        if (!prev[intent.rowKey!]) return prev
+        const next = { ...prev }
+        delete next[intent.rowKey!]
+        return next
+      })
+    }
     try {
       const result = await change()
       const isReturn = Boolean(intent?.action && (intent.action.includes('_RETURN_') || intent.action === 'RETURNED'))
@@ -397,10 +424,20 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         setLatest({ key: refreshKey, data: { ...state, request: result } })
         details.retry()
         options.retry()
+        workPlanQuery.retry()
       }
       if (finish) onCompleted()
       else onChanged()
     } catch (cause) {
+      if (intent?.rethrow) {
+        setError(staffingError(cause))
+        if (cause instanceof ApiError && requiresReviewReload(cause.code)) {
+          setLatest(undefined)
+          setStale(true)
+          details.retry()
+        }
+        throw new Error(staffingError(cause), { cause })
+      }
       if (mutationOutcomeUnknown(cause)) {
         const controller = new AbortController()
         try {
@@ -463,6 +500,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           return
         }
       }
+      if (intent?.rowKey && intent.rowUserId && isVoyageServiceConflictError(cause)) {
+        const message = staffingError(cause)
+        setRowConflictErrors(prev => ({
+          ...prev,
+          [intent.rowKey!]: { userId: intent.rowUserId!, message },
+        }))
+        return
+      }
       setError(staffingError(cause))
       if (cause instanceof ApiError && requiresReviewReload(cause.code)) {
         setLatest(undefined)
@@ -493,15 +538,33 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const current = state.request
   const legacyShip = ship && current.workflowVersion !== 'V2'
   const editingPlacement = ship && (!legacyShip || current.asmProgramWorkflow)
+  const v2DossierLink = current.workflowVersion === 'V2'
+    ? (crm
+        ? getV2DossierLink(current, 'CRM')
+        : (access.roles.includes('OPERATIONS_MANAGER') && !coordinator)
+          ? getV2DossierLink(current, 'OPS')
+          : null)
+    : null
+  const v2HistoricalState = current.workflowVersion === 'V2' && isV2HistoricalStatus(current.status)
   const action = readOnly
     ? undefined
     : legacyShip
       ? { approve: 'SHIP_CHECKED' as const, label: 'Xác nhận phương án tàu', back: undefined, backLabel: '' }
       : crm && (current.shipPlanStale || current.status === 'OPS_APPROVED')
         ? { approve: undefined, label: '', back: 'CRM_RETURN_SHIP' as const, backLabel: 'Trả Quản lý tàu kiểm tra lại' }
-        : ship || (shipConfirmation && current.workflowVersion !== 'V2') || hr || ops || crm && (stage === 'SHIP_REVIEWED' || stage === 'HR_SUBMITTED' || stage === 'SHIP_CONFIRMED')
-          ? actions[current.status as keyof typeof actions]
-          : undefined
+        : current.workflowVersion === 'V2'
+          ? ship
+            ? actions.PENDING_SHIP_REVIEW
+            : hr
+              ? actions.SENT_TO_HR
+              : crm && (stage === 'HR_SUBMITTED' || stage === 'SHIP_CONFIRMED')
+                ? { approve: undefined, label: '', back: 'CRM_RETURN_HR' as const, backLabel: 'Trả Quản lý nhân sự bổ sung' }
+                : crm && stage === 'SHIP_REVIEWED'
+                  ? { approve: undefined, label: '', back: 'CRM_RETURN_SHIP' as const, backLabel: 'Trả Quản lý tàu kiểm tra lại' }
+                  : undefined
+          : ship || shipConfirmation || hr || ops || crm && (stage === 'SHIP_REVIEWED' || stage === 'HR_SUBMITTED' || stage === 'SHIP_CONFIRMED')
+            ? actions[current.status as keyof typeof actions]
+            : undefined
   const selected = current.activeAreaIds ?? []
   const needs = current.needs ?? []
   const serviceNeeds = current.serviceNeeds ?? []
@@ -1155,9 +1218,20 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                   </div>
                   {canAssignNeeds && assigned.length < item.requiredCount && (
                     <div className={styles.rowControl}>
-                      <ServiceStaffChoice request={current} serviceId={item.serviceId} external={candidates}
-                        used={new Set(item.assignedUserIds)} disabled={disabled||options.loading}
-                        onAssign={userId=>void mutate(()=>staffingApi.assignServiceNeed(current,item.serviceId,userId,true))}/>
+                      <ServiceStaffChoice
+                        request={current}
+                        serviceId={item.serviceId}
+                        external={candidates}
+                        used={new Set(item.assignedUserIds)}
+                        disabled={disabled || options.loading}
+                        inlineError={rowConflictErrors[`svc:${item.serviceId}`]?.message}
+                        selectedUserId={rowConflictErrors[`svc:${item.serviceId}`]?.userId}
+                        onAssign={userId => void mutate(
+                          () => staffingApi.assignServiceNeed(current, item.serviceId, userId, true),
+                          false,
+                          { rowKey: `svc:${item.serviceId}`, rowUserId: userId },
+                        )}
+                      />
                       {candidates.length === 0 && access.canDo('USER_CREATE') && (
                         <ButtonLink to="/admin/system" tone="secondary" size="compact" autoWidth>
                           Bổ sung nhân viên mới →
@@ -1246,7 +1320,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                             }}
                           >
                             <option value="" disabled>{candidates.length ? 'Chọn nhân viên đủ điều kiện' : 'Chưa có người phù hợp'}</option>
-                            {candidates.map(user => <option key={user.userId} value={user.userId}>{user.username}</option>)}
+                            {candidates.map(user => {
+                              const info = displayEmployeeIdentityWithSecondary(user)
+                              return (
+                                <option key={user.userId} value={user.userId}>
+                                  {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
+                                </option>
+                              )
+                            })}
                           </select>
                         </Field>
                         {candidates.length === 0 && access.canDo('USER_CREATE') && (
@@ -1299,6 +1380,102 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
     </Panel>
   )
 
+  const isHrRoleView = !coordinator && access.roles.includes('HR_MANAGER') && !ship && !ops
+  const canAssignCruiseStaff = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
+  const returnDisabled = busy || stale || readOnly || unavailable || details.loading || details.refreshing || Boolean(details.error) || current.revision < request.revision
+  const returnDisabledReason = busy
+    ? 'Đang xử lý thao tác trước đó…'
+    : stale || current.revision < request.revision
+      ? 'Dữ liệu phương án đã thay đổi — hãy tải lại phiên bản mới trước khi trả phương án.'
+      : details.loading || details.refreshing || unavailable
+        ? 'Đang đồng bộ dữ liệu phương án mới nhất…'
+        : details.error
+          ? 'Chưa tải được dữ liệu phương án hiện hành.'
+          : undefined
+
+  if (isHrRoleView) {
+    const hrReadOnly = readOnly || !hr
+    return (
+      <HrStaffingDetail
+        details={state}
+        readOnly={hrReadOnly}
+        cruiseNeedsShipManager={cruiseNeedsShipManager}
+        detailExpanded={detailExpanded}
+        onToggleExpand={onToggleExpand}
+        workPlan={workPlanQuery.data}
+        workPlanLoading={workPlanQuery.loading}
+        workPlanError={workPlanQuery.error}
+        onRetryWorkPlan={workPlanQuery.retry}
+        options={options.data}
+        optionsLoading={options.loading}
+        optionsError={options.error}
+        onRetryOptions={options.retry}
+        canAssignNeeds={canAssignNeeds && !hrReadOnly}
+        canAssignCruiseStaff={canAssignCruiseStaff}
+        disabled={disabled}
+        returnDisabled={returnDisabled}
+        returnDisabledReason={returnDisabledReason}
+        busy={busy}
+        stale={stale}
+        error={error}
+        recoveryNotice={recoveryNotice}
+        onBack={onBack}
+        onChangedAll={() => {
+          details.retry()
+          options.retry()
+          workPlanQuery.retry()
+          onChanged()
+        }}
+        onAssignServiceNeed={async (serviceId, userId, assigned) => {
+          await mutate(() => staffingApi.assignServiceNeed(current, serviceId, userId, assigned), false, { rowKey: `svc:${serviceId}`, rowUserId: userId, rethrow: true })
+        }}
+        onAssignAreaNeed={async (needId, userId, assigned) => {
+          await mutate(() => staffingApi.assignNeed(current, needId, userId, assigned), false, { rethrow: true })
+        }}
+        onAssignWindow={async (windowId, userId, assigned) => {
+          await mutate(async () => {
+            const updated = await staffingApi.assignOperationalWindow(current, windowId, userId, assigned)
+            workPlanQuery.retry()
+            return updated
+          }, false, { rowKey: `win:${windowId}`, rowUserId: userId, rethrow: true })
+        }}
+        onAssignOperationsManager={async userId => {
+          await cruiseStaffApi.assign(current.cruiseId, {
+            userId,
+            roleInCruise: 'OPERATIONS_MANAGER',
+            notes: '',
+          })
+          details.retry()
+          options.retry()
+          workPlanQuery.retry()
+          onChanged()
+        }}
+        onSubmitToPlanner={() => {
+          void mutate(() => staffingApi.transition(current, 'HR_SUBMITTED'), true, {
+            action: 'HR_SUBMITTED',
+            expectedStatus: expectedStatusForAction('HR_SUBMITTED', current.status),
+          })
+        }}
+        onReturnToShip={async trimmedReason => {
+          await mutate(() => staffingApi.transition(current, 'HR_RETURN_SHIP', trimmedReason), true, {
+            action: 'HR_RETURN_SHIP',
+            expectedStatus: expectedStatusForAction('HR_RETURN_SHIP', current.status),
+            returnReason: trimmedReason,
+          })
+        }}
+        onReloadStale={() => {
+          setReturning(false)
+          setLatest(undefined)
+          setStale(false)
+          setError('')
+          details.retry()
+          options.retry()
+          workPlanQuery.retry()
+        }}
+      />
+    )
+  }
+
   return (
     <div className={styles.stack}>
       {current.workflowVersion === 'V2' && stageGuide && (
@@ -1307,9 +1484,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             <div className={styles.rowMeta}>
               <Badge label={staffingStatusLabel(current)} tone={current.status === 'OPS_APPROVED' ? (approvedHasShortage ? 'warning' : 'success') : 'info'} />
               {(current.shipPlanStale || approvedHasShortage) && (
-                <Badge label="Phương án cần rà soát lại" tone="warning" />
+                <Badge label="Cần rà soát" tone="warning" />
               )}
-              <span className={styles.subtle}>Bản #{current.revision}</span>
+              {!hr && <span className={styles.subtle}>Bản #{current.revision}</span>}
             </div>
             <p className={styles.stageGuideTitle}>{stageGuide.title}</p>
             <p className={styles.stageGuideText}>{stageGuide.detail}</p>
@@ -1363,8 +1540,8 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           <span className={styles.summarySub}>
             {state.ship ? `${availableCabins}/${totalCabins} cabin sẵn sàng phục vụ` : 'Cần gán tàu trước khi kiểm tra'}
           </span>
-          {state.staff.find(member => member.role === 'SHIP_MANAGER')?.username && <span className={styles.summarySub}>
-            Quản lý tàu: {state.staff.find(member => member.role === 'SHIP_MANAGER')?.username}
+          {state.staff.find(member => member.role === 'SHIP_MANAGER') && <span className={styles.summarySub}>
+            Quản lý tàu: {displayEmployeeName(state.staff.find(member => member.role === 'SHIP_MANAGER'))}
           </span>}
           {current.workflowVersion === 'V2' && state.ship && <span className={styles.summarySub}>
             {state.ship.modelId ? 'Có mô hình tàu sẵn sàng đang áp dụng' : 'Chưa có mô hình tàu sẵn sàng'}
@@ -1570,92 +1747,120 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           <div className={styles.hrAssignments}>{staffingAssignmentPanel}</div>
           </div>
           {serviceWindows.length > 0 && (
-            <Panel title="Phân công theo từng khung giờ vận hành dịch vụ">
+            <Panel title="Khung giờ vận hành dịch vụ">
               <p className={styles.subtle} style={{ marginTop: 0 }}>
-                Phân công trực tiếp nhân viên cho từng khung giờ vận hành riêng biệt (không ghi đè ca không chồng lấn; khoảng giờ nửa mở [bắt đầu, kết thúc)).
+                Phân công nhân viên phục vụ trên tàu cho từng khung giờ vận hành (giờ 24h).
               </p>
-              <DataTable
-                label="Danh sách khung giờ vận hành dịch vụ cần phân công"
-                headers={['Dịch vụ', 'Khung giờ (24h)', 'Định biên', 'Nhân viên đã phân công', 'Thao tác']}
-              >
-                {serviceWindows.map(win => {
-                  const reqCount = win.requiredStaffCount ?? 1
-                  const assignedIds = win.userIds ?? []
-                  const covered = assignedIds.length >= reqCount
-                  const externalStaff = (options.data?.users ?? []).filter(u => !assignedIds.includes(u.userId))
-                  return (
-                    <tr key={win.windowId}>
-                      <th scope="row">{win.name}</th>
-                      <td>{journeyTime(win.startsAt)} – {journeyTime(win.endsAt)}</td>
-                      <td>
-                        <Badge
-                          tone={covered ? 'success' : 'warning'}
-                          label={`${assignedIds.length}/${reqCount} người`}
-                        />
-                      </td>
-                      <td>
-                        {assignedIds.length === 0 ? (
-                          <span className={styles.subtle}>Chưa phân công</span>
-                        ) : (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                            {assignedIds.map(uid => {
-                              const label = win.staff?.find(s => s.userId === uid)?.fullName || name(uid)
-                              return (
-                                <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                  <span>{label}</span>
-                                  {canAssignNeeds && (
-                                    <Button
-                                      tone="text"
-                                      size="compact"
-                                      autoWidth
-                                      disabled={disabled}
-                                      onClick={() => void mutate(async () => {
-                                        const updated = await staffingApi.assignOperationalWindow(current, win.windowId, uid, false)
-                                        workPlanQuery.retry()
-                                        return updated
-                                      })}
-                                    >
-                                      Gỡ
-                                    </Button>
-                                  )}
-                                </span>
-                              )
-                            })}
+                  <div className={styles.section}>
+                    {dayEntries.map(([dayLabel, windowsInDay]) => (
+                      <div key={dayLabel} className={styles.section}>
+                        {dayEntries.length > 1 && (
+                          <div className={styles.sectionHeadingRow}>
+                            <h3>Ngày {dayLabel}</h3>
+                            <span className={styles.subtle}>{windowsInDay.length} khung giờ</span>
                           </div>
                         )}
-                      </td>
-                      <td>
+                        <DataTable
+                          label={`Khung giờ vận hành ngày ${dayLabel}`}
+                          headers={['Dịch vụ', 'Ngày & khung giờ (24h)', 'Nhu cầu', 'Nhân viên đã phân công', 'Thao tác']}
+                        >
+                          {windowsInDay.map(win => {
+                            const reqCount = win.requiredStaffCount ?? 1
+                            const assignedIds = win.userIds ?? []
+                            const covered = assignedIds.length >= reqCount
+                            const externalStaff = (options.data?.users ?? []).filter(
+                              u => u.allowedRoles.includes('ONBOARD_STAFF') && !assignedIds.includes(u.userId),
+                            )
+                            const startValid = Number.isFinite(Date.parse(win.startsAt))
+                            const endValid = Number.isFinite(Date.parse(win.endsAt))
+                            const timeRange = startValid && endValid
+                              ? `${dayLabel} · ${timeFmt.format(new Date(win.startsAt))} – ${timeFmt.format(new Date(win.endsAt))}`
+                              : `${journeyTime(win.startsAt)} – ${journeyTime(win.endsAt)}`
+                          const winRowKey = `win:${win.windowId}`
+                          const winRowErr = rowConflictErrors[winRowKey]
+                          const selectedWinUser = winRowErr?.userId && externalStaff.some(u => u.userId === winRowErr.userId)
+                            ? winRowErr.userId
+                            : ''
+                            return (
+                              <tr key={win.windowId}>
+                                <th scope="row">{win.name}</th>
+                                <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{timeRange}</td>
+                                <td>
+                                  <Badge
+                                    tone={covered ? 'success' : 'warning'}
+                                    label={`${assignedIds.length}/${reqCount} người`}
+                                  />
+                                </td>
+                                <td>
+                                  {assignedIds.length === 0 ? (
+                                    <span className={styles.subtle}>Chưa phân công</span>
+                                  ) : (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                      {assignedIds.map(uid => {
+                                        const label = win.staff?.find(s => s.userId === uid)?.fullName || name(uid)
+                                        return (
+                                          <span key={uid} className={styles.assignedChip}>
+                                            <span>{label}</span>
+                                            {canAssignNeeds && (
+                                              <Button
+                                                tone="text"
+                                                size="compact"
+                                                autoWidth
+                                                disabled={disabled}
+                                                onClick={() => void mutate(async () => {
+                                                  const updated = await staffingApi.assignOperationalWindow(current, win.windowId, uid, false)
+                                                  workPlanQuery.retry()
+                                                  return updated
+                                                })}
+                                              >
+                                                Gỡ
+                                              </Button>
+                                            )}
+                                          </span>
+                                        )
+                                      })}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
                         {canAssignNeeds && (
-                          <select
-                            aria-label={`Phân công nhân viên cho ${win.name}`}
-                            value=""
-                            disabled={disabled}
-                            onChange={event => {
-                              const picked = event.target.value
-                              if (!picked) return
-                              void mutate(async () => {
-                                const updated = await staffingApi.assignOperationalWindow(current, win.windowId, picked, true)
-                                workPlanQuery.retry()
-                                return updated
-                              })
-                            }}
-                          >
-                            <option value="" disabled>Chọn nhân viên…</option>
-                            {externalStaff.map(user => {
-                              const info = displayEmployeeIdentityWithSecondary(user)
-                              return (
-                                <option key={user.userId} value={user.userId}>
-                                  {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
-                                </option>
-                              )
-                            })}
-                          </select>
+                            <div className={styles.inlineRowControl}>
+                              <select
+                                aria-label={`Phân công nhân viên cho ${win.name}`}
+                                aria-invalid={winRowErr ? true : undefined}
+                                value={selectedWinUser}
+                                disabled={disabled}
+                                onChange={event => {
+                                  const picked = event.target.value
+                                  if (!picked) return
+                                  void mutate(async () => {
+                                    const updated = await staffingApi.assignOperationalWindow(current, win.windowId, picked, true)
+                                    workPlanQuery.retry()
+                                    return updated
+                                  }, false, { rowKey: winRowKey, rowUserId: picked })
+                                }}
+                              >
+                                <option value="" disabled>Chọn nhân viên…</option>
+                                {externalStaff.map(user => {
+                                  const info = displayEmployeeIdentityWithSecondary(user)
+                                  return (
+                                    <option key={user.userId} value={user.userId}>
+                                      {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
+                                    </option>
+                                  )
+                                })}
+                              </select>
+                              {winRowErr && <span className={styles.queueGap} role="alert">{winRowErr.message}</span>}
+                            </div>
                         )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </DataTable>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </DataTable>
+                      </div>
+                    ))}
+                  </div>
             </Panel>
           )}
           {!stale && !current.shipPlanStale && activitySection}
@@ -1748,6 +1953,23 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         </Notice>
       )}
 
+      {v2HistoricalState && (
+        <Notice tone="info" title="Trạng thái lịch sử trước khi chuẩn hóa luồng V2">
+          {current.status === 'SHIP_REVIEWED'
+            ? 'Phương án này đang ở trạng thái trung gian cũ (SHIP_REVIEWED). Luồng V2 không còn thao tác chuyển HR độc lập; Quản lý lịch trình có thể trả Quản lý tàu kiểm tra lại để đồng bộ sang luồng V2.'
+            : 'Phương án này đang ở trạng thái xác nhận cũ (SHIP_CONFIRMED). Mở Hồ sơ chuyến để nộp duyệt đồng bộ cho Quản lý vận hành hoặc trả Quản lý nhân sự bổ sung.'}
+        </Notice>
+      )}
+      {!action && v2DossierLink && (
+        <Notice tone="info" title="Xét duyệt nhân sự luồng V2 nằm trong Hồ sơ chuyến khởi hành">
+          <p>{v2DossierLink.description}</p>
+          <div className={styles.actions}>
+            <ButtonLink to={v2DossierLink.to} tone="primary" size="compact" autoWidth>
+              {v2DossierLink.label}
+            </ButtonLink>
+          </div>
+        </Notice>
+      )}
       {action && (
         <div className={styles.handoffCard} role="region" aria-label="Xác nhận và chuyển bước xét duyệt">
           <div className={styles.handoffCardHeader}>
@@ -1904,6 +2126,11 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             </>
           )}
           <div className={styles.actions}>
+            {!returning && v2DossierLink && (
+              <ButtonLink to={v2DossierLink.to} tone="primary" autoWidth>
+                {v2DossierLink.label}
+              </ButtonLink>
+            )}
             {action.approve && !returning && (
               <Button
                 disabled={

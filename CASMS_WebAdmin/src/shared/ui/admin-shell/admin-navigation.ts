@@ -239,21 +239,26 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
     const staffingItem = items.find(i => i.to === '/admin/staffing')
     if (staffingItem) {
       result.push({
-        id: 'hr-staffing',
+        id: 'staffing',
         label: 'Phân công nhân sự',
-        items: [
-          { ...staffingItem, label: 'Phân công quản lý tàu', to: '/admin/staffing?tab=ship-manager' },
-          { ...staffingItem, label: 'Phân công nhân viên', to: '/admin/staffing?tab=assign' },
-          { ...staffingItem, label: 'Theo dõi tiến độ', to: '/admin/staffing?tab=tracking' },
-        ],
+        items: [{ ...staffingItem, icon: 'clipboardList', label: 'Phân công nhân sự', to: '/admin/staffing' }],
+        direct: true,
       })
     }
-    for (const item of items.filter(i => i.to !== '/admin/staffing')) {
-      const label = item.to === '/admin/system' ? 'Nhân viên' : item.label
+    const systemItem = items.find(i => i.to === '/admin/system')
+    if (systemItem) {
+      result.push({
+        id: 'system',
+        label: 'Quản lý nhân viên',
+        items: [{ ...systemItem, icon: 'usersRound', label: 'Quản lý nhân viên', to: '/admin/system' }],
+        direct: true,
+      })
+    }
+    for (const item of items.filter(i => i.to !== '/admin/staffing' && i.to !== '/admin/system')) {
       result.push({
         id: item.to!.replace('/admin/', ''),
-        label,
-        items: [{ ...item, label }],
+        label: item.label,
+        items: [item],
         direct: true,
       })
     }

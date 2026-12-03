@@ -197,8 +197,10 @@ function PackageProgramWorkspaceInner({
   const minDate = departure ? formatIsoDateInZone(departure, SHIP_TIME_ZONE) : undefined
   const maxDate = arrival ? formatIsoDateInZone(arrival, SHIP_TIME_ZONE) : undefined
 
+  const selectedCount = drafts.filter(d => d.selected).length
+
   async function submitUpdate() {
-    if (lock.current || !checkData || !options || optionsLoading || optionsError || accessLocked || drafts.length === 0) return
+    if (lock.current || !checkData || !options || optionsLoading || optionsError || accessLocked || selectedCount === 0) return
     setSubmitBanner(null)
     const { payload, errors } = buildProgramUpdatePayload(checkData.cruiseRevision, drafts, {
       departure,
@@ -211,7 +213,7 @@ function PackageProgramWorkspaceInner({
       setSubmitBanner({
         tone: 'error',
         title: 'Cần kiểm tra thông tin bổ sung',
-        detail: 'Một số thành phần chưa điền đủ hoặc chưa hợp lệ. Kiểm tra lỗi trong từng nhóm bên dưới; toàn bộ dữ liệu đã nhập vẫn được giữ.',
+        detail: 'Một số thành phần đã chọn chưa điền đủ hoặc chưa hợp lệ. Kiểm tra lỗi bên dưới; toàn bộ dữ liệu đã nhập vẫn được giữ.',
       })
       return
     }
@@ -296,7 +298,7 @@ function PackageProgramWorkspaceInner({
             <Notice tone="success" title="Đã đối chiếu hiện diện thành phần gói">
               <p>Tất cả dịch vụ và hoạt động thuộc các gói du thuyền đã được bổ sung vào chuyến.</p>
               <p className={styles.offerMeta}>
-                Lưu ý: Kết quả này chỉ xác nhận thành phần đã có mặt trên chuyến (bao gồm đề xuất boong đang chờ Quản lý tàu). Khả dụng ca phục vụ, liên kết quyền lợi và điều kiện mở bán vẫn được kiểm tra riêng.
+                Kết quả này thống nhất với danh sách đối chiếu dịch vụ gói và điều kiện bàn giao ASM. Suất đặt dịch vụ của khách và duyệt giá mở bán được xử lý ở bước vận hành/OPS riêng.
               </p>
             </Notice>
           ) : (
@@ -315,6 +317,7 @@ function PackageProgramWorkspaceInner({
                       <li key={programItemKey(item.resourceType, item.resourceId)} className={styles.programMissingRow}>
                         <div>
                           <strong>{item.resourceName}</strong>{' '}
+                          <Badge label={item.required ? 'Bắt buộc' : 'Tùy chọn'} tone={item.required ? 'warning' : 'neutral'} />{' '}
                           <Badge label={item.requiresSchedule ? 'Cần đặt lịch' : 'Không cần đặt lịch'} tone="neutral" />
                         </div>
                         <div className={styles.programTargets}>
@@ -337,6 +340,7 @@ function PackageProgramWorkspaceInner({
                       <li key={programItemKey(item.resourceType, item.resourceId)} className={styles.programMissingRow}>
                         <div>
                           <strong>{item.resourceName}</strong>{' '}
+                          <Badge label={item.required ? 'Bắt buộc' : 'Tùy chọn'} tone={item.required ? 'warning' : 'neutral'} />{' '}
                           <Badge label="Trên tàu" tone="info" />
                         </div>
                         <div className={styles.programTargets}>
@@ -371,10 +375,10 @@ function PackageProgramWorkspaceInner({
           <Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={onClose}>Đóng</Button>
           <Button
             busy={busy}
-            disabled={busy || optionsLoading || Boolean(optionsError) || !options || accessLocked || drafts.length === 0}
+            disabled={busy || optionsLoading || Boolean(optionsError) || !options || accessLocked || selectedCount === 0}
             onClick={() => void submitUpdate()}
           >
-            Cập nhật ({drafts.length})
+            Cập nhật mục đã chọn ({selectedCount})
           </Button>
         </>
       }
@@ -404,10 +408,19 @@ function PackageProgramWorkspaceInner({
           const itemErr = fieldErrors[draft.key] ?? {}
           const hasItemError = Object.keys(itemErr).length > 0
           return (
-            <details key={draft.key} open className={`${styles.offerSection} ${styles.supplementCard}`}>
+            <details key={draft.key} open={draft.selected} className={`${styles.offerSection} ${styles.supplementCard}`}>
               <summary>
                 <span>
+                  <input
+                    type="checkbox"
+                    checked={draft.selected}
+                    disabled={busy}
+                    aria-label={`Chọn bổ sung ${draft.resourceName}`}
+                    onClick={e => e.stopPropagation()}
+                    onChange={e => patchDraft(draft.key, { selected: e.target.checked })}
+                  />{' '}
                   {draft.resourceName}{' '}
+                  <Badge label={draft.required ? 'Bắt buộc' : 'Tùy chọn'} tone={draft.required ? 'warning' : 'neutral'} />{' '}
                   {draft.resourceType === 'ACTIVITY'
                     ? <Badge label="Trên tàu" tone="info" />
                     : <Badge label={draft.requiresSchedule ? 'Dịch vụ đặt lịch' : 'Dịch vụ không cần lịch'} tone="neutral" />}
@@ -422,16 +435,20 @@ function PackageProgramWorkspaceInner({
                   ))}
                 </div>
 
+                {!draft.selected && (
+                  <p className={styles.offerMeta}>Mục này đang được bỏ chọn và sẽ không gửi trong đợt cập nhật này.</p>
+                )}
+
                 {itemErr._item && (
                   <Notice tone="error" title="Lỗi thành phần"><p>{itemErr._item}</p></Notice>
                 )}
 
-                {draft.resourceType === 'SERVICE' ? (
+                {draft.selected && (draft.resourceType === 'SERVICE' ? (
                   <div className={styles.form}>
                     <Field
                       htmlFor={`supp-deck-${draft.key}`}
-                      label="Boong gợi ý bố trí *"
-                      hint="Boong là gợi ý. Quản lý tàu sẽ chọn vị trí phục vụ và máy POS thực tế."
+                      label="Boong gợi ý bố trí (tùy chọn)"
+                      hint="Không bắt buộc chọn boong. Quản lý tàu sẽ quyết định boong, khu vực và máy POS thực tế."
                       error={itemErr.serviceDeckId}
                     >
                       <select
@@ -440,7 +457,7 @@ function PackageProgramWorkspaceInner({
                         disabled={busy || optionsLoading || !options}
                         onChange={e => patchDraft(draft.key, { serviceDeckId: e.target.value })}
                       >
-                        <option value="">Chọn boong trên tàu</option>
+                        <option value="">Không gợi ý boong</option>
                         {(options?.decks ?? []).map(deck => (
                           <option key={deck.id} value={deck.id}>{deck.name}</option>
                         ))}
@@ -450,96 +467,18 @@ function PackageProgramWorkspaceInner({
                     <Field
                       htmlFor={`supp-note-${draft.key}`}
                       label="Nhu cầu bố trí *"
-                      hint={`${draft.serviceLocationNote.trim().length}/500 ký tự`}
+                      hint={`${draft.serviceLocationNote.trim().length}/500 ký tự · ASM chỉ gửi nhu cầu bố trí, không tạo suất đặt dịch vụ.`}
                       error={itemErr.serviceLocationNote}
                     >
                       <textarea
                         id={`supp-note-${draft.key}`}
                         rows={2}
-                        placeholder="Nhập ghi chú đề xuất boong, nhu cầu không gian hoặc lưu ý vận hành…"
+                        placeholder="Nhập nhu cầu không gian hoặc lưu ý vận hành để Quản lý tàu bố trí…"
                         value={draft.serviceLocationNote}
                         disabled={busy}
                         onChange={e => patchDraft(draft.key, { serviceLocationNote: e.target.value })}
                       />
                     </Field>
-
-                    {draft.requiresSchedule && (
-                      <>
-                        <div className={styles.fieldGrid2}>
-                          <DateTime24Field
-                            id={`supp-svc-start-${draft.key}`}
-                            label="Bắt đầu phục vụ (giờ tàu) *"
-                            required
-                            value={draft.startsAt}
-                            minDate={minDate}
-                            maxDate={maxDate}
-                            disabled={busy}
-                            onChange={val => patchDraft(draft.key, { startsAt: val })}
-                          />
-                          <DateTime24Field
-                            id={`supp-svc-end-${draft.key}`}
-                            label="Kết thúc phục vụ (giờ tàu) *"
-                            required
-                            value={draft.endsAt}
-                            minDate={minDate}
-                            maxDate={maxDate}
-                            disabled={busy}
-                            onChange={val => patchDraft(draft.key, { endsAt: val })}
-                          />
-                        </div>
-                        {(itemErr.startsAt || itemErr.endsAt) && (
-                          <p role="alert" className={styles.fieldErrorInline}>{itemErr.startsAt ?? itemErr.endsAt}</p>
-                        )}
-                        <Field htmlFor={`supp-svc-loc-${draft.key}`} label="Địa điểm phục vụ *" error={itemErr.location}>
-                          <input
-                            id={`supp-svc-loc-${draft.key}`}
-                            maxLength={250}
-                            value={draft.serviceLocation}
-                            disabled={busy}
-                            onChange={e => patchDraft(draft.key, { serviceLocation: e.target.value })}
-                          />
-                        </Field>
-                        <div className={styles.fieldGrid2}>
-                          <Field htmlFor={`supp-svc-cap-${draft.key}`} label="Sức chứa khách *" error={itemErr.capacity}>
-                            <input
-                              id={`supp-svc-cap-${draft.key}`}
-                              type="number"
-                              min={1}
-                              step={1}
-                              value={draft.serviceCapacity}
-                              disabled={busy}
-                              onChange={e => patchDraft(draft.key, { serviceCapacity: e.target.value })}
-                            />
-                          </Field>
-                          <Field htmlFor={`supp-svc-staff-${draft.key}`} label="Số nhân viên yêu cầu" error={itemErr.requiredStaffCount}>
-                            <input
-                              id={`supp-svc-staff-${draft.key}`}
-                              type="number"
-                              min={1}
-                              step={1}
-                              value={draft.serviceStaffCount}
-                              disabled={busy}
-                              onChange={e => patchDraft(draft.key, { serviceStaffCount: e.target.value })}
-                            />
-                          </Field>
-                        </div>
-                        {(options?.suppliers?.length ?? 0) > 0 && (
-                          <Field htmlFor={`supp-svc-sup-${draft.key}`} label="Nhà cung cấp (tùy chọn)">
-                            <select
-                              id={`supp-svc-sup-${draft.key}`}
-                              value={draft.supplierId}
-                              disabled={busy}
-                              onChange={e => patchDraft(draft.key, { supplierId: e.target.value })}
-                            >
-                              <option value="">Không chọn nhà cung cấp</option>
-                              {(options?.suppliers ?? []).map(s => (
-                                <option key={s.id} value={s.id}>{s.name}</option>
-                              ))}
-                            </select>
-                          </Field>
-                        )}
-                      </>
-                    )}
                   </div>
                 ) : (
                   <div className={styles.form}>
@@ -637,7 +576,7 @@ function PackageProgramWorkspaceInner({
                       </Field>
                     </div>
                   </div>
-                )}
+                ))}
               </div>
             </details>
           )
