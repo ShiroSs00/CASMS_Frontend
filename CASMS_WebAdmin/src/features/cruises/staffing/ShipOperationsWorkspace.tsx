@@ -24,10 +24,10 @@ const clock = new Intl.DateTimeFormat('vi-VN', {
   hourCycle: 'h23',
 })
 
-function formatRange(start: string | null, end: string | null) {
-  if (!start) return 'Chưa có lịch khởi hành'
+function formatRange(start: string | null, end: string | null, unknownFallback = 'Chưa có lịch khởi hành') {
+  if (!start) return unknownFallback
   const s = new Date(start)
-  if (Number.isNaN(s.getTime())) return 'Chưa có lịch khởi hành'
+  if (Number.isNaN(s.getTime())) return unknownFallback
   if (!end) return clock.format(s)
   const e = new Date(end)
   return Number.isNaN(e.getTime()) ? clock.format(s) : `${clock.format(s)} – ${clock.format(e)}`
@@ -78,6 +78,7 @@ export function ShipOperationsWorkspace() {
 
   const requestedCruiseId = searchParams.get('cruiseId') ?? ''
   const requestedRequestId = searchParams.get('requestId') ?? ''
+  const requestedServiceId = searchParams.get('serviceId') ?? ''
   const rawSection = searchParams.get('section')
   const requestedSection: ShipOperationSection =
     rawSection === 'service-locations' || rawSection === 'handoff' || rawSection === 'staffing'
@@ -97,10 +98,11 @@ export function ShipOperationsWorkspace() {
   const detailCruiseId = selectedCruise?.cruiseId ?? requestedCruiseId
   const inDetail = Boolean(detailCruiseId || requestedRequestId)
 
-  function openCruise(cruiseId: string, section: ShipOperationSection = 'staffing', requestId?: string) {
+  function openCruise(cruiseId: string, section: ShipOperationSection = 'staffing', requestId?: string, serviceId?: string) {
     const next = new URLSearchParams()
     if (cruiseId) next.set('cruiseId', cruiseId)
     if (requestId) next.set('requestId', requestId)
+    if (serviceId) next.set('serviceId', serviceId)
     next.set('section', section)
     setSearchParams(next)
   }
@@ -117,7 +119,7 @@ export function ShipOperationsWorkspace() {
   const sourceErrors = [
     staffingInboxQuery.error ? 'Hàng chờ phương án nhân sự' : null,
     staffingPipelineQuery.error ? 'Tiến độ quy trình nhân sự' : null,
-    locationQuery.error ? 'Đề nghị boong dịch vụ' : null,
+    locationQuery.error ? 'Dịch vụ cần bố trí' : null,
     handoffQuery.error ? 'Xác nhận tàu độc lập' : null,
   ].filter((item): item is string => Boolean(item))
 
@@ -132,12 +134,18 @@ export function ShipOperationsWorkspace() {
             cruise={selectedCruise}
             cruiseId={detailCruiseId}
             requestedRequestId={requestedRequestId}
+            requestedServiceId={requestedServiceId}
             initialSection={requestedSection}
+            contextLoading={anyLoading && !selectedCruise}
+            contextUnavailable={sourceErrors.length > 0 && !selectedCruise}
             onBack={closeDetail}
             onChanged={refreshAll}
-            onSelectSection={section => {
+            onSelectSection={(section, options) => {
               const next = new URLSearchParams(searchParams)
               next.set('section', section)
+              if (options?.requestId) next.set('requestId', options.requestId)
+              if (options?.serviceId) next.set('serviceId', options.serviceId)
+              else if (options && 'serviceId' in options) next.delete('serviceId')
               setSearchParams(next)
             }}
           />
@@ -316,7 +324,13 @@ export function ShipOperationsWorkspace() {
                             <span className={styles.tableCellSub}>{row.cruiseCode || row.cruiseId}</span>
                           </td>
                           <td>
-                            <span className={styles.tableCellSub}>{formatRange(row.departureAt, row.returnAt)}</span>
+                            <span className={styles.tableCellSub}>
+                              {formatRange(
+                                row.departureAt,
+                                row.returnAt,
+                                sourceErrors.length > 0 ? 'Chưa xác minh lịch' : 'Chưa có lịch khởi hành',
+                              )}
+                            </span>
                             {row.shipName && <span className={styles.tableCellSub}>{row.shipName}</span>}
                           </td>
                           <td>

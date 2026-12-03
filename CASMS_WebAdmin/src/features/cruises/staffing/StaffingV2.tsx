@@ -8,12 +8,13 @@ import { Badge, Button, ButtonLink, DataTable, Field, Loading, Modal, Notice, Pa
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import {
   positionLabels, staffingStatusLabel, staffingApi, staffingCabinStatusLabels, staffingError, staffingMissing, staffingShipStatusLabels, staffingUncoveredWindows,
-  type NeedInput, type ReviewDetails, type StaffingAction, type StaffingRequest,
+  type AssignmentOption, type NeedInput, type ReviewDetails, type StaffingAction, type StaffingRequest,
 } from './staffing-api'
 import styles from './Staffing.module.css'
 import {
-  buildShipReviewSummary, paginateSlice, placementGuidance, placementKey,
-  requiresReviewReload, resetImpactCopy, servicePlacementChoices,
+  assignmentOptionBlockerCopy, assignmentOptionHardBlockers, buildShipReviewSummary, findVerifiedServicePlacement,
+  paginateSlice, placementGuidance, placementKey,
+  requiresReviewReload, resetImpactCopy, serviceAssignmentOptions, servicePlacementChoices,
 } from './ship-review'
 import { displayEmployeeIdentityWithSecondary, displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import { resolveStaffingNeedsView } from './staffing-filter'
@@ -156,8 +157,18 @@ function expectedStatusForAction(action: StaffingAction, currentStatus: string):
   }
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, activitySection }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; activitySection?: ReactNode
+type ServicePlacementDraft = {
+  serviceId: string
+  deckId: string
+  areaId: string
+  terminalId: string
+  initialDeckId: string
+  initialAreaId: string
+  initialTerminalId: string
+}
+
+export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode
 }) {
   const access = useSessionAccess()
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
@@ -175,6 +186,10 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const [reason, setReason] = useState('')
   const [returning, setReturning] = useState(false)
   const [onlyShortfall, setOnlyShortfall] = useState(false)
+  const [placementDraft, setPlacementDraft] = useState<ServicePlacementDraft | null>(null)
+  const [dismissedInitialServiceId, setDismissedInitialServiceId] = useState('')
+  const [placementStepError, setPlacementStepError] = useState('')
+  const [placementForbidden, setPlacementForbidden] = useState(false)
   const [confirmation, setConfirmation] = useState<{
     title?: string
     receivingRole?: string
@@ -202,6 +217,149 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   const workPlanQuery = useReadQuery(`staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
     useCallback(signal => staffingApi.workPlan(request.cruiseId, signal), [request.cruiseId]))
   const serviceWindows = (workPlanQuery.data?.windows ?? []).filter(w => w.kind === 'SERVICE')
+
+  const buildInitialPlacementDraft = useCallback((
+    reviewState: ReviewDetails,
+    service: ReviewDetails['plannedServices'][number],
+  ): ServicePlacementDraft => {
+    const verified = findVerifiedServicePlacement(reviewState, service)
+    const opts = serviceAssignmentOptions(reviewState, service)
+    const matchedOpt = verified
+      ? opts.find(o => o.areaId === verified.placement.areaId && o.terminalId === verified.placement.terminalId)
+      : undefined
+    const initialDeckId = matchedOpt?.deckId ?? ''
+    const initialAreaId = verified?.placement.areaId ?? ''
+    const initialTerminalId = verified?.placement.terminalId ?? ''
+    return {
+      serviceId: service.serviceId,
+      deckId: initialDeckId,
+      areaId: initialAreaId,
+      terminalId: initialTerminalId,
+      initialDeckId,
+      initialAreaId,
+      initialTerminalId,
+    }
+  }, [])
+
+  const openPlacementEditor = useCallback((reviewState: ReviewDetails, service: ReviewDetails['plannedServices'][number]) => {
+    setPlacementStepError('')
+    setPlacementForbidden(false)
+    setPlacementDraft(buildInitialPlacementDraft(reviewState, service))
+  }, [buildInitialPlacementDraft])
+
+  const effectivePlacementDraft: ServicePlacementDraft | null = placementDraft
+    ?? (initialServiceId && dismissedInitialServiceId !== initialServiceId && state && ship
+      ? (() => {
+          const target = state.plannedServices.find(item => item.serviceId === initialServiceId)
+          return target ? buildInitialPlacementDraft(state, target) : null
+        })()
+      : null)
+
+  function closePlacementEditor() {
+    const closingId = effectivePlacementDraft?.serviceId
+    if (initialServiceId) setDismissedInitialServiceId(initialServiceId)
+    setPlacementDraft(null)
+    setPlacementStepError('')
+    setPlacementForbidden(false)
+    if (closingId) {
+      queueMicrotask(() => {
+        document.getElementById(`assign-service-${closingId}`)?.focus()
+      })
+    }
+  }
+
+  async function savePlacementDraft(
+    service: ReviewDetails['plannedServices'][number],
+    option: AssignmentOption,
+  ) {
+    if (!state || lock.current || busy || stale || readOnly || unavailable || placementForbidden) return
+    if (assignmentOptionHardBlockers(option).length > 0) return
+    lock.current = true
+    setBusy(true)
+    setPlacementStepError('')
+    setError('')
+    setRecoveryNotice(undefined)
+    let workingState = state
+    const completedSteps: string[] = []
+    try {
+      if (option.availableActions.includes('OPEN_AREA')) {
+        const nextAreas = Array.from(new Set([...(workingState.request.activeAreaIds ?? []), option.areaId]))
+        const existingNeeds = (workingState.request.needs ?? []).map(n => ({
+          areaId: n.areaId,
+          positionCode: n.positionCode,
+          requiredCount: n.requiredCount,
+        }))
+        workingState = await staffingApi.saveShipPlan(workingState.request, nextAreas, existingNeeds)
+        setLatest({ key: refreshKey, data: workingState })
+        completedSteps.push(`Đã mở khu vực "${option.areaName}"`)
+      }
+      if (option.availableActions.includes('OPEN_AREA') || option.availableActions.includes('ASSIGN_AREA_POS')) {
+        workingState = await staffingApi.placePos(workingState.request, option.areaId, option.terminalId)
+        setLatest({ key: refreshKey, data: workingState })
+        completedSteps.push(`Đã gắn máy POS "${option.terminalName}"`)
+      }
+      workingState = await staffingApi.placeService(workingState.request, service.serviceId, option.areaId, option.terminalId)
+      setLatest({ key: refreshKey, data: workingState })
+      const savedServiceId = service.serviceId
+      if (initialServiceId) setDismissedInitialServiceId(initialServiceId)
+      setPlacementDraft(null)
+      setPlacementStepError('')
+      setPlacementForbidden(false)
+      details.retry()
+      onChanged()
+      queueMicrotask(() => {
+        document.getElementById(`assign-service-${savedServiceId}`)?.focus()
+      })
+    } catch (cause) {
+      const prefix = completedSteps.length > 0
+        ? `Đã hoàn tất: ${completedSteps.join(' → ')}. Bước tiếp theo chưa thành công: `
+        : ''
+      if (mutationOutcomeUnknown(cause)) {
+        try {
+          const reloaded = await staffingApi.reviewDetails(workingState.request.id, new AbortController().signal)
+          setLatest({ key: refreshKey, data: reloaded })
+          const updatedSvc = reloaded.plannedServices.find(item => item.serviceId === service.serviceId)
+          const verified = updatedSvc ? findVerifiedServicePlacement(reloaded, updatedSvc) : null
+          if (verified && verified.placement.areaId === option.areaId && verified.placement.terminalId === option.terminalId) {
+            setPlacementDraft(null)
+            setPlacementStepError('')
+            setRecoveryNotice({
+              tone: 'success',
+              title: 'Máy chủ đã ghi nhận phân công vị trí',
+              detail: `Dịch vụ "${service.name}" đã được bố trí tại ${verified.deckName ? `${verified.deckName} · ` : ''}${verified.areaName} · ${verified.terminalName}.`,
+            })
+            details.retry()
+            onChanged()
+            return
+          }
+          setPlacementStepError(`${prefix}Kết nối gián đoạn — đã đối chiếu với máy chủ và chưa thấy phân công mới được lưu. Hãy kiểm tra bản nháp rồi thử lại.`)
+          details.retry()
+          return
+        } catch {
+          setPlacementStepError(`${prefix}Kết nối gián đoạn — chưa xác minh được kết quả trên máy chủ. Hãy tải lại trước khi thử lại.`)
+          setStale(true)
+          details.retry()
+          return
+        }
+      }
+      if (cause instanceof ApiError && cause.status === 403) {
+        setPlacementForbidden(true)
+        setPlacementStepError(`${prefix}${staffingError(cause)}`)
+        return
+      }
+      if (cause instanceof ApiError && (cause.status === 409 || requiresReviewReload(cause.code))) {
+        setPlacementStepError(`${prefix}${staffingError(cause)} Bản nháp được giữ nguyên; hãy tải lại dữ liệu mới nhất để đối chiếu trước khi lưu lại.`)
+        setLatest(undefined)
+        setStale(true)
+        details.retry()
+        return
+      }
+      setPlacementStepError(`${prefix}${staffingError(cause)}`)
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
 
   async function mutate(
     change: () => Promise<ReviewDetails | StaffingRequest>,
@@ -361,6 +519,44 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
   }
   const invalid = working.needs.some(need => !/^\d+$/.test(need.count) || Number(need.count) < 1 || Number(need.count) > 2147483647)
   const disabled = busy || stale || readOnly || unavailable || details.loading || details.refreshing || Boolean(details.error) || options.refreshing || Boolean(options.error) || current.revision < request.revision
+  const activePlacementService = effectivePlacementDraft
+    ? state.plannedServices.find(item => item.serviceId === effectivePlacementDraft.serviceId) ?? null
+    : null
+  const placementAllOptions = activePlacementService ? serviceAssignmentOptions(state, activePlacementService) : []
+  const placementDeckOptions = Array.from(
+    new Map(placementAllOptions.map(opt => [opt.deckId, { deckId: opt.deckId, deckName: opt.deckName }])).values(),
+  )
+  const placementAreaOptions = effectivePlacementDraft?.deckId
+    ? Array.from(
+        new Map(
+          placementAllOptions
+            .filter(opt => opt.deckId === effectivePlacementDraft.deckId)
+            .map(opt => [opt.areaId, { areaId: opt.areaId, areaName: opt.areaName }]),
+        ).values(),
+      )
+    : []
+  const placementTerminalOptions = effectivePlacementDraft?.deckId && effectivePlacementDraft.areaId
+    ? placementAllOptions.filter(opt => opt.deckId === effectivePlacementDraft.deckId && opt.areaId === effectivePlacementDraft.areaId)
+    : []
+  const placementSelectedOption = effectivePlacementDraft
+    ? placementTerminalOptions.find(opt => opt.terminalId === effectivePlacementDraft.terminalId) ?? null
+    : null
+  const placementHardBlockers = placementSelectedOption ? assignmentOptionHardBlockers(placementSelectedOption) : []
+  const placementIsDirty = Boolean(
+    effectivePlacementDraft && (
+      effectivePlacementDraft.deckId !== effectivePlacementDraft.initialDeckId
+      || effectivePlacementDraft.areaId !== effectivePlacementDraft.initialAreaId
+      || effectivePlacementDraft.terminalId !== effectivePlacementDraft.initialTerminalId
+    ),
+  )
+  const placementWillOpenArea = Boolean(placementSelectedOption?.availableActions.includes('OPEN_AREA'))
+  const placementWillAssignPos = Boolean(
+    placementSelectedOption && (placementWillOpenArea || placementSelectedOption.availableActions.includes('ASSIGN_AREA_POS')),
+  )
+  const placementDiffersFromProposal = Boolean(
+    placementSelectedOption && activePlacementService?.proposal?.deckName
+    && placementSelectedOption.deckName !== activePlacementService.proposal.deckName,
+  )
   function confirmImpact(action: 'save' | StaffingAction, run: () => void) {
     const message = resetImpactCopy(current, action)
     if (message) setConfirmation({ message, revision: current.revision, run })
@@ -680,9 +876,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
               tone={servicesCoveredCount === state.plannedServices.length ? 'success' : 'warning'}
             />
           </div>
-          {editingPlacement && shipSummary.pendingProposals > 0 && (
+          {editingPlacement && (
             <p className={styles.statusNote}>
-              Có {shipSummary.pendingProposals} đề nghị boong từ ASM đang chờ xác nhận. Chọn khu vực vật lý và máy POS hợp lệ ngay bên dưới sẽ tự động xác nhận đề nghị boong tương ứng (không cần thao tác xác nhận trùng ở màn hình riêng).
+              Gợi ý boong từ Quản lý dịch vụ và hoạt động chỉ mang tính tham khảo. Quản lý tàu chọn boong, khu vực phục vụ và máy POS thực tế cho từng dịch vụ rồi bấm “Lưu phân công”.
             </p>
           )}
           {state.plannedServices.length > 5 && (
@@ -727,28 +923,23 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           )}
           <ul className={styles.rows}>
             {pagedPlannedServices.items.map(service => {
-              const proposalStatus = service.proposal ? {
-                PENDING: editingPlacement ? 'chờ xác nhận khi bố trí' : 'chờ xác nhận',
-                CONFIRMED: 'đã xác nhận',
-                RETURNED: 'đã trả bổ sung',
-              }[service.proposal.status] : ''
               const proposal = service.proposal && (
                 <div className={styles.rowMeta}>
                   <small className={styles.subtle}>
-                    Boong đề xuất từ Quản lý dịch vụ và hoạt động: <strong>{service.proposal.deckName}</strong> ({proposalStatus}){service.proposal.note ? ` · ${service.proposal.note}` : ''}
+                    Boong gợi ý (Tham khảo từ ASM): <strong>{service.proposal.deckName}</strong>{service.proposal.note ? ` · ${service.proposal.note}` : ''}
                   </small>
                 </div>
               )
-              const candidates = servicePlacementChoices(state, service)
-              const placed = service.placements.find(item =>
-                candidates.some(candidate => placementKey(candidate) === placementKey(item)))
-              const pairLabel = ({ areaId, terminalId }: typeof candidates[number]) => {
-                const area = state.areas.find(item => item.areaId === areaId)
-                const terminal = area?.terminals.find(item => item.terminalId === terminalId)
-                  ?? area?.eligibleTerminals.find(item => item.terminalId === terminalId)
-                return `${area?.name ?? 'Khu vực phục vụ'} · ${terminal?.name ?? 'Máy POS'}`
-              }
-              const configuredLabels = (service.configuredPlacements ?? []).map(pairLabel)
+              const verifiedPlacement = findVerifiedServicePlacement(state, service)
+              const actualSummary = verifiedPlacement
+                ? `${verifiedPlacement.deckName ? `${verifiedPlacement.deckName} · ` : ''}${verifiedPlacement.areaName} · ${verifiedPlacement.terminalName}`
+                : null
+              const differsFromProposal = Boolean(
+                verifiedPlacement?.deckName && service.proposal?.deckName
+                && verifiedPlacement.deckName !== service.proposal.deckName,
+              )
+              const serviceOptions = serviceAssignmentOptions(state, service)
+              const hasAnyOption = serviceOptions.length > 0 || servicePlacementChoices(state, service).length > 0
               const blocker = service.placementBlocker && placementGuidance[service.placementBlocker]
               if (!editingPlacement) {
                 return (
@@ -759,52 +950,59 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                         <span>{knownDemand(service.requiredStaffCount) ? `Cần ${service.requiredStaffCount} nhân viên` : 'Chưa có nhu cầu nhân sự'}</span>
                       </div>
                       {proposal}
-                      {blocker && <small className={styles.subtle}>{blocker}</small>}
+                      {actualSummary && (
+                        <small className={styles.subtle}>
+                          Vị trí thực tế: <strong>{actualSummary}</strong>
+                          {differsFromProposal ? ' (Khác boong gợi ý)' : ''}
+                        </small>
+                      )}
+                      {!actualSummary && blocker && <small className={styles.subtle}>{blocker}</small>}
                     </div>
                     <Badge
-                      label={placed ? pairLabel(placed) : 'Chưa có bố trí hợp lệ'}
-                      tone={placed ? 'success' : 'warning'}
+                      label={actualSummary ? 'Đã phân công' : 'Chưa có phân công hợp lệ'}
+                      tone={actualSummary ? 'success' : 'warning'}
                     />
                   </li>
                 )
               }
               return (
-                <li key={service.serviceId} className={styles.row}>
+                <li
+                  key={service.serviceId}
+                  className={`${styles.row} ${effectivePlacementDraft?.serviceId === service.serviceId ? styles.rowActive : ''}`}
+                  data-service-id={service.serviceId}
+                >
                   <div className={styles.rowMain}>
                     <div className={styles.rowMeta}>
                       <strong>{service.name}</strong>
                       <span>{knownDemand(service.requiredStaffCount) ? `Cần ${service.requiredStaffCount} nhân viên` : 'Chưa có nhu cầu nhân sự'}</span>
+                      <Badge
+                        label={actualSummary ? 'Đã phân công' : 'Chưa có phân công hợp lệ'}
+                        tone={actualSummary ? 'success' : 'warning'}
+                      />
                     </div>
                     {proposal}
-                    {candidates.length === 0 && (
+                    {actualSummary ? (
                       <small className={styles.subtle}>
-                        {blocker ?? 'Chưa có cặp khu vực và POS đủ điều kiện.'}
+                        Vị trí &amp; POS thực tế: <strong>{actualSummary}</strong>
+                        {differsFromProposal ? ` · Khác boong gợi ý (${service.proposal?.deckName})` : ''}
                       </small>
-                    )}
-                    {configuredLabels.length > 0 && (
-                      <div className={styles.flowTagRow}>
-                        <span className={styles.flowTag}>Cặp đủ điều kiện</span>
-                        {configuredLabels.map(label => (
-                          <span key={label} className={`${styles.flowTag} ${styles.flowTagAccent}`}>{label}</span>
-                        ))}
-                      </div>
-                    )}
+                    ) : !hasAnyOption ? (
+                      <small className={styles.subtle}>
+                        {blocker ?? 'Chưa có khu vực phục vụ và máy POS khả dụng trên tàu.'}
+                      </small>
+                    ) : null}
                   </div>
                   <div className={styles.rowControl}>
-                    <Field htmlFor={`service-${service.serviceId}`} label="Khu vực và máy POS">
-                      <select
-                        id={`service-${service.serviceId}`}
-                        disabled={disabled || Boolean(draft) || candidates.length === 0}
-                        value={placed ? placementKey(placed) : ''}
-                        onChange={event => {
-                          const pair = candidates.find(option => placementKey(option) === event.target.value)
-                          if (pair) void mutate(() => staffingApi.placeService(current, service.serviceId, pair.areaId, pair.terminalId))
-                        }}
-                      >
-                        <option value="" disabled>Chọn khu vực đã có POS</option>
-                        {candidates.map(pair => <option key={placementKey(pair)} value={placementKey(pair)}>{pairLabel(pair)}</option>)}
-                      </select>
-                    </Field>
+                    <Button
+                      id={`assign-service-${service.serviceId}`}
+                      size="compact"
+                      tone={actualSummary ? 'secondary' : 'primary'}
+                      autoWidth
+                      disabled={disabled || Boolean(draft) || !hasAnyOption}
+                      onClick={() => openPlacementEditor(state, service)}
+                    >
+                      {actualSummary ? 'Đổi vị trí' : 'Phân công vị trí'}
+                    </Button>
                   </div>
                 </li>
               )
@@ -1769,6 +1967,207 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             )}
           </div>
         </div>
+      )}
+      {effectivePlacementDraft && activePlacementService && (
+        <Modal
+          variant="drawer"
+          title={`Phân công vị trí — ${activePlacementService.name}`}
+          busy={busy}
+          dirty={placementIsDirty}
+          onClose={() => { if (!busy) closePlacementEditor() }}
+          footer={
+            <>
+              <Button tone="secondary" disabled={busy} onClick={closePlacementEditor}>
+                Hủy
+              </Button>
+              <Button
+                busy={busy}
+                disabled={disabled || placementForbidden || !placementSelectedOption || placementHardBlockers.length > 0}
+                onClick={() => { if (placementSelectedOption) void savePlacementDraft(activePlacementService, placementSelectedOption) }}
+              >
+                Lưu phân công
+              </Button>
+            </>
+          }
+        >
+          <div className={styles.placementDrawerBody}>
+            <p className={styles.subtle}>
+              Phạm vi chuyến: <strong>{current.cruiseCode} · {current.cruiseName}</strong>
+              {state.ship?.name ? ` · ${state.ship.name}` : ''}
+            </p>
+
+            {activePlacementService.proposal && (
+              <div className={styles.placementProposalCard}>
+                <span className={styles.stageGuideEyebrow}>Tham khảo từ ASM</span>
+                <p>
+                  Boong gợi ý: <strong>{activePlacementService.proposal.deckName}</strong>
+                </p>
+                {activePlacementService.proposal.note && (
+                  <p className={styles.subtle}>{activePlacementService.proposal.note}</p>
+                )}
+                <small className={styles.subtle}>
+                  Gợi ý này chỉ để tham khảo; Quản lý tàu có thể chọn bất kỳ boong, khu vực phục vụ và máy POS hợp lệ nào trên tàu.
+                </small>
+              </div>
+            )}
+
+            {placementAllOptions.length === 0 ? (
+              <Notice tone="warning" title="Chưa có lựa chọn phân công khả dụng">
+                <p>{(activePlacementService.placementBlocker && placementGuidance[activePlacementService.placementBlocker]) ?? 'Kiểm tra mô hình 3D, khu vực phục vụ và máy POS đang bật của tàu.'}</p>
+              </Notice>
+            ) : (
+              <div className={styles.form}>
+                <Field
+                  htmlFor="placement-deck"
+                  label="1. Boong thực tế *"
+                  hint="Đổi boong sẽ xóa lựa chọn khu vực và máy POS không còn phù hợp."
+                >
+                  <select
+                    id="placement-deck"
+                    disabled={busy || placementForbidden}
+                    value={effectivePlacementDraft.deckId}
+                    onChange={event => {
+                      const nextDeckId = event.target.value
+                      setPlacementStepError('')
+                      setPlacementDraft({
+                        ...effectivePlacementDraft,
+                        deckId: nextDeckId,
+                        areaId: '',
+                        terminalId: '',
+                      })
+                    }}
+                  >
+                    <option value="">Chọn boong phục vụ</option>
+                    {placementDeckOptions.map(deck => (
+                      <option key={deck.deckId} value={deck.deckId}>{deck.deckName}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field
+                  htmlFor="placement-area"
+                  label="2. Khu vực phục vụ *"
+                  hint={effectivePlacementDraft.deckId ? `${placementAreaOptions.length} khu vực phục vụ trên boong đã chọn.` : 'Chọn boong trước để lọc khu vực.'}
+                >
+                  <select
+                    id="placement-area"
+                    disabled={busy || placementForbidden || !effectivePlacementDraft.deckId}
+                    value={effectivePlacementDraft.areaId}
+                    onChange={event => {
+                      const nextAreaId = event.target.value
+                      setPlacementStepError('')
+                      setPlacementDraft({
+                        ...effectivePlacementDraft,
+                        areaId: nextAreaId,
+                        terminalId: '',
+                      })
+                    }}
+                  >
+                    <option value="">Chọn khu vực phục vụ</option>
+                    {placementAreaOptions.map(area => (
+                      <option key={area.areaId} value={area.areaId}>{area.areaName}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field
+                  htmlFor="placement-terminal"
+                  label="3. Máy POS phục vụ *"
+                  hint={effectivePlacementDraft.areaId ? 'Chỉ máy POS đang bật và đủ quyền dịch vụ mới có thể lưu phân công.' : 'Chọn khu vực trước để chọn máy POS.'}
+                >
+                  <select
+                    id="placement-terminal"
+                    disabled={busy || placementForbidden || !effectivePlacementDraft.areaId}
+                    value={effectivePlacementDraft.terminalId}
+                    onChange={event => {
+                      const nextTerminalId = event.target.value
+                      setPlacementStepError('')
+                      setPlacementDraft({
+                        ...effectivePlacementDraft,
+                        terminalId: nextTerminalId,
+                      })
+                    }}
+                  >
+                    <option value="">Chọn máy POS</option>
+                    {placementTerminalOptions.map(opt => {
+                      const optHard = assignmentOptionHardBlockers(opt)
+                      const suffix = optHard.length > 0
+                        ? ' (Không khả dụng)'
+                        : opt.assignable
+                          ? ' (Sẵn sàng)'
+                          : ' (Cần kích hoạt khi lưu)'
+                      return (
+                        <option key={opt.terminalId} value={opt.terminalId}>
+                          {opt.terminalName}{suffix}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </Field>
+              </div>
+            )}
+
+            {placementSelectedOption && placementHardBlockers.length > 0 && (
+              <Notice tone="error" title="Không thể lưu với lựa chọn hiện tại">
+                <ul className={styles.placementBlockerList}>
+                  {placementHardBlockers.map(code => (
+                    <li key={code}>{assignmentOptionBlockerCopy[code]}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+
+            {placementSelectedOption && placementHardBlockers.length === 0 && (
+              <div className={styles.placementSummaryCard} aria-label="Tóm tắt phân công dự kiến">
+                <strong>Tóm tắt phân công sẽ lưu</strong>
+                <dl className={styles.placementSummaryGrid}>
+                  <div><dt>Dịch vụ</dt><dd>{activePlacementService.name}</dd></div>
+                  <div>
+                    <dt>Boong thực tế</dt>
+                    <dd>
+                      {placementSelectedOption.deckName}
+                      {placementDiffersFromProposal ? ` (Khác boong gợi ý: ${activePlacementService.proposal?.deckName})` : ''}
+                    </dd>
+                  </div>
+                  <div><dt>Khu vực</dt><dd>{placementSelectedOption.areaName}</dd></div>
+                  <div><dt>Máy POS</dt><dd>{placementSelectedOption.terminalName}</dd></div>
+                </dl>
+                {placementWillOpenArea ? (
+                  <Notice tone="info" title="Lưu theo trình tự 3 bước">
+                    <p>
+                      Hệ thống sẽ lần lượt: (1) Mở khu vực “{placementSelectedOption.areaName}” trong phương án tàu → (2) Gắn máy POS “{placementSelectedOption.terminalName}” cho khu vực → (3) Lưu phân công dịch vụ “{activePlacementService.name}”.
+                    </p>
+                  </Notice>
+                ) : placementWillAssignPos ? (
+                  <Notice tone="info" title="Lưu theo trình tự 2 bước">
+                    <p>
+                      Hệ thống sẽ lần lượt: (1) Gắn máy POS “{placementSelectedOption.terminalName}” cho khu vực “{placementSelectedOption.areaName}” → (2) Lưu phân công dịch vụ “{activePlacementService.name}”.
+                    </p>
+                  </Notice>
+                ) : null}
+              </div>
+            )}
+
+            {placementStepError && (
+              <Notice tone="error" title="Chưa lưu được phân công vị trí">
+                <p>{placementStepError}</p>
+                {stale && (
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setStale(false)
+                      details.retry()
+                    }}
+                  >
+                    Tải lại phiên bản mới nhất
+                  </Button>
+                )}
+              </Notice>
+            )}
+          </div>
+        </Modal>
       )}
       {confirmation && (
         <Modal

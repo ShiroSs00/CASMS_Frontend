@@ -466,7 +466,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
     {data.planStatus === 'APPROVED' && preparationContent}
    </> : <>
    {planConditions}
-   {mode==='review'&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} onRefresh={refreshPlan}/>}
+   {mode==='review'&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}
    {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
    {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
    {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}

@@ -1,5 +1,7 @@
 import type { Activity, Participation } from './activity'
-export function activityActions(item: Activity, now = Date.now()): ('open' | 'start' | 'complete' | 'cancel')[] {
+export type ActivityPhaseCapability = { canManageLifecycle?: boolean; cruiseStatus?: string | null }
+export function activityActions(item: Activity, now = Date.now(), capability?: ActivityPhaseCapability): ('open' | 'start' | 'complete' | 'cancel')[] {
+  if (capability?.canManageLifecycle === false || capability?.cruiseStatus === 'DRAFT') return []
   if (['COMPLETED', 'CANCELLED'].includes(item.status)) return []
   return [...(item.status === 'PLANNED' ? ['open' as const] : []), ...(['OPEN', 'FULL'].includes(item.status) && Date.parse(item.startTime) <= now ? ['start' as const] : []), ...(item.status === 'IN_PROGRESS' ? ['complete' as const] : []), 'cancel']
 }

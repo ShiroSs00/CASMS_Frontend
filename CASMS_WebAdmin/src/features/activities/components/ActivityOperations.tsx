@@ -6,12 +6,15 @@ import { Button, ButtonLink, Field, Modal, Notice, Panel } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { activityApi, type ActivityCatalogEntry } from '../api/activity-api'
 import { activityActions } from '../model/activity-actions'
-import type { Activity } from '../model/activity'
+import type { Activity, Availability } from '../model/activity'
 import styles from './Activities.module.css'
 import { useActivityProgramAccess } from '../model/useActivityProgramAccess'
 const labels = { open: 'Mở đăng ký', start: 'Bắt đầu hoạt động', complete: 'Hoàn thành hoạt động', cancel: 'Hủy hoạt động', delete: 'Xóa hoạt động chưa sử dụng' }
-export function ActivityOperations({ activity, onChanged, onDeleted, renderCatalogHeader }: {
+export function ActivityOperations({ activity, availability, availabilityLoading = false, availabilityError, onChanged, onDeleted, renderCatalogHeader }: {
   activity: Activity | ActivityCatalogEntry
+  availability?: Availability | null
+  availabilityLoading?: boolean
+  availabilityError?: unknown
   onChanged: () => void
   onDeleted?: () => void
   renderCatalogHeader?: (deleteAction: ReactNode) => ReactNode
@@ -27,14 +30,30 @@ export function ActivityOperations({ activity, onChanged, onDeleted, renderCatal
   const [weatherNotice, setWeatherNotice] = useState('')
   const occurrence = activity.catalogEntry === true ? null : activity
   const programAccess = useActivityProgramAccess(occurrence?.cruiseId, !occurrence)
+  const inPreparation = Boolean(
+    occurrence && (
+      availability?.cruiseStatus === 'DRAFT'
+      || availability?.lifecycleBlocker === 'CRUISE_IN_PREPARATION'
+      || availability?.canManageLifecycle === false
+    ),
+  )
+  const operationalPhaseReady = Boolean(
+    occurrence
+    && !availabilityLoading
+    && !availabilityError
+    && availability
+    && availability.canManageLifecycle !== false
+    && availability.cruiseStatus !== 'DRAFT',
+  )
   const canDelete = !occurrence || occurrence.status === 'PLANNED'
   const canWeatherReschedule = Boolean(
     occurrence &&
+    operationalPhaseReady &&
     ['PLANNED', 'OPEN', 'FULL', 'IN_PROGRESS'].includes(occurrence.status) &&
     access.roles.some(role => ['ACTIVITY_SERVICE_MANAGER', 'ONBOARD_STAFF', 'OPERATIONS_MANAGER', 'SHIP_MANAGER', 'ADMIN'].includes(role)),
   )
-  const lifecycle = occurrence ? activityActions(occurrence) : []
-  const allowed = (action: keyof typeof labels) => access.canDo(action === 'delete' ? 'ACTIVITY_UPDATE' : 'ACTIVITY_LIFECYCLE') && (action === 'delete' ? canDelete && programAccess.editable : lifecycle.includes(action))
+  const lifecycle = occurrence && operationalPhaseReady ? activityActions(occurrence, undefined, availability ?? undefined) : []
+  const allowed = (action: keyof typeof labels) => access.canDo(action === 'delete' ? 'ACTIVITY_UPDATE' : 'ACTIVITY_LIFECYCLE') && (action === 'delete' ? canDelete && programAccess.editable : operationalPhaseReady && lifecycle.includes(action))
   function openWeatherModal() {
     if (!occurrence) return
     setWeatherLocation(occurrence.location ?? '')
@@ -88,7 +107,7 @@ export function ActivityOperations({ activity, onChanged, onDeleted, renderCatal
     finally { lock.current = false; setBusy(false) }
   }
   const canUpdate = access.canDo('ACTIVITY_UPDATE') && programAccess.editable
-  const canManageLifecycle = access.canDo('ACTIVITY_LIFECYCLE')
+  const canManageLifecycle = access.canDo('ACTIVITY_LIFECYCLE') && operationalPhaseReady
   const deleteNote = 'Chỉ xóa hoạt động chưa có đăng ký và chưa được tham chiếu.'
   function openAction(item: keyof typeof labels) {
     setAction(item)
@@ -99,7 +118,8 @@ export function ActivityOperations({ activity, onChanged, onDeleted, renderCatal
   return <>
     {weatherNotice && <Notice title="Đã điều chỉnh lịch hoạt động" tone="success">{weatherNotice}</Notice>}
     {programAccess.reason && <Notice title="Quyền sửa chương trình"><p>{programAccess.reason}</p><Button tone="secondary" onClick={programAccess.retry}>Kiểm tra lại quyền sửa</Button></Notice>}
-    {renderCatalogHeader ? renderCatalogHeader(deleteAction) : (canUpdate || canManageLifecycle || canWeatherReschedule) && <Panel title="Điều hành hoạt động">
+    {renderCatalogHeader ? renderCatalogHeader(deleteAction) : (canUpdate || canManageLifecycle || canWeatherReschedule || inPreparation) && <Panel title={inPreparation ? 'Chuẩn bị hoạt động' : 'Điều hành hoạt động'}>
+      {inPreparation && <Notice title="Chuyến đang trong giai đoạn chuẩn bị">Hoạt động đang được cấu hình cho chương trình chuyến. Không cần mở đăng ký hay vận hành hành khách ở bước này.</Notice>}
       <div className={styles.actions}>
         {occurrence?.status === 'PLANNED' && canUpdate && <ButtonLink tone="secondary" to={`/admin/activities/${activity.id}/edit`}>Chỉnh sửa</ButtonLink>}
         {canWeatherReschedule && <Button tone="secondary" disabled={busy} onClick={openWeatherModal}>Dời lịch do thời tiết</Button>}

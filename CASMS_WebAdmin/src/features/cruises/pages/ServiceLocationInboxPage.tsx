@@ -19,6 +19,10 @@ export function ServiceLocationInboxPage() {
     const next = new URLSearchParams()
     next.set('section', 'service-locations')
     if (requestedId) next.set('cruiseId', requestedId)
+    const requestId = params.get('requestId')
+    if (requestId) next.set('requestId', requestId)
+    const serviceId = params.get('serviceId')
+    if (serviceId) next.set('serviceId', serviceId)
     return <Navigate to={`/admin/staffing-reviews?${next.toString()}`} replace />
   }
   return <LegacyServiceLocationInbox requestedId={requestedId} params={params} setParams={setParams} />
