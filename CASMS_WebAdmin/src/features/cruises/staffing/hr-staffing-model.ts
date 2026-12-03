@@ -300,7 +300,6 @@ export type HrCruiseRow = {
   cruiseCode: string
   departure: string | null
   returning: string | null
-  needsShipManager: boolean
   requests: StaffingRequest[]
   activeRequest: StaffingRequest | null
   ambiguousRequests: boolean
@@ -323,16 +322,14 @@ function isHrActionableStatus(request: StaffingRequest): boolean {
 }
 
 /**
- * Aggregate ship-manager-needed, inbox, and pipeline by cruiseId (each cruise appears once).
+ * Aggregate inbox and pipeline by cruiseId (each cruise appears once).
  * Never mutates or invents status; preserves all requestIds if multiple exist for a cruise.
  */
 export function buildHrCruiseRows({
-  shipManagerNeeded,
   inbox,
   pipeline,
   inboxError,
 }: {
-  shipManagerNeeded: readonly Pick<StaffingRequest, 'cruiseId' | 'cruiseName' | 'cruiseCode'>[]
   inbox: readonly StaffingRequest[]
   pipeline: readonly StaffingRequest[]
   inboxError: boolean
@@ -345,7 +342,6 @@ export function buildHrCruiseRows({
       cruiseCode: string
       departure: string | null
       returning: string | null
-      needsShipManager: boolean
       inboxById: Map<string, StaffingRequest>
       allById: Map<string, StaffingRequest>
     }
@@ -360,7 +356,6 @@ export function buildHrCruiseRows({
         cruiseCode,
         departure: null,
         returning: null,
-        needsShipManager: false,
         inboxById: new Map(),
         allById: new Map(),
       }
@@ -370,11 +365,6 @@ export function buildHrCruiseRows({
       if (!entry.cruiseCode && cruiseCode) entry.cruiseCode = cruiseCode
     }
     return entry
-  }
-
-  for (const item of shipManagerNeeded) {
-    const entry = ensureCruise(item.cruiseId, item.cruiseName, item.cruiseCode)
-    entry.needsShipManager = true
   }
 
   for (const req of inbox) {
@@ -449,18 +439,10 @@ export function buildHrCruiseRows({
       progressSecondary = 'Cần kiểm tra để chọn đúng phương án'
       ctaLabel = 'Rà soát'
       priorityRank = 1
-    } else if (!activeRequest && entry.needsShipManager) {
-      filterBucket = 'NEEDS_ASSIGNMENT'
-      statusLabel = 'Chờ phân công Quản lý tàu'
-      statusTone = 'info'
-      progressPrimary = 'Chưa có Quản lý tàu'
-      progressSecondary = null
-      ctaLabel = 'Phân công'
-      priorityRank = 0
     } else if (canEditStaffing && activeRequest && progress) {
       if (progress.shipPlanStale) {
         filterBucket = 'NEEDS_REVIEW'
-        statusLabel = 'Phương án cần cập nhật'
+        statusLabel = 'Cần cập nhật phương án'
         statusTone = 'warning'
         progressPrimary = 'Phương án tàu đã thay đổi'
         progressSecondary = 'Cần trả về Quản lý tàu'
@@ -468,7 +450,7 @@ export function buildHrCruiseRows({
         priorityRank = 1
       } else {
         filterBucket = 'NEEDS_ASSIGNMENT'
-        statusLabel = entry.needsShipManager ? 'Chờ phân công Quản lý tàu & nhân viên' : 'Chờ phân công'
+        statusLabel = 'Chờ phân công'
         statusTone = 'info'
         if (progress.noServiceOrAreaDemand) {
           progressPrimary = 'Không có nhu cầu dịch vụ/khu vực'
@@ -479,8 +461,6 @@ export function buildHrCruiseRows({
           progressSecondary = `Thiếu ${progress.uncoveredWindowCount} khung giờ`
         } else if (progress.windowReadiness === 'UNKNOWN') {
           progressSecondary = 'Khung giờ: Chưa xác định'
-        } else if (entry.needsShipManager) {
-          progressSecondary = 'Thiếu Quản lý tàu'
         }
         ctaLabel = 'Phân công'
         priorityRank = 0
@@ -496,12 +476,20 @@ export function buildHrCruiseRows({
         priorityRank = hasStaleOrReview ? 2 : 4
       } else {
         filterBucket = hasStaleOrReview ? 'NEEDS_REVIEW' : 'WAITING_OTHERS'
-        statusLabel = tracking.recordStatusLabel
+        if (progress?.shipPlanStale) {
+          statusLabel = 'Cần cập nhật phương án'
+        } else if (activeRequest.status === 'HR_SUBMITTED' || activeRequest.status === 'SHIP_CONFIRMED') {
+          statusLabel = 'Đang chờ rà soát'
+        } else if (activeRequest.status === 'PLANNER_CONFIRMED' || activeRequest.status === 'HR_APPROVED') {
+          statusLabel = 'Đang chờ phê duyệt'
+        } else {
+          statusLabel = tracking.recordStatusLabel
+        }
         statusTone = hasStaleOrReview ? 'warning' : tracking.recordStatusTone
         progressPrimary = `Bước: ${tracking.currentStepLabel}`
-        progressSecondary = tracking.primaryIssue ?? (entry.needsShipManager ? 'Thiếu Quản lý tàu' : null)
-        ctaLabel = entry.needsShipManager ? 'Phân công' : hasStaleOrReview ? 'Rà soát' : 'Xem chi tiết'
-        priorityRank = entry.needsShipManager ? 0 : hasStaleOrReview ? 2 : 3
+        progressSecondary = tracking.primaryIssue
+        ctaLabel = hasStaleOrReview ? 'Rà soát' : 'Xem chi tiết'
+        priorityRank = hasStaleOrReview ? 2 : 3
       }
     } else {
       filterBucket = 'WAITING_OTHERS'
@@ -518,7 +506,6 @@ export function buildHrCruiseRows({
       cruiseCode: entry.cruiseCode,
       departure: entry.departure,
       returning: entry.returning,
-      needsShipManager: entry.needsShipManager,
       requests: allRequests,
       activeRequest,
       ambiguousRequests,
@@ -579,7 +566,6 @@ export type HrDetailReadiness = {
   totalWindowsCount: number
   coveredWindowsCount: number
   uncoveredWindowsCount: number
-  hasShipManager: boolean
   hasOperationsManager: boolean
   hasCaptain: boolean
   unknownServiceDemand: boolean
@@ -603,7 +589,6 @@ export function analyzeHrDetailReadiness(
   const request = details.request
   const progress = analyzeHrStaffingProgress(request)
   const leadership = summarizeOperationalLeadership(details.staff)
-  const hasShipManager = details.staff.some(member => member.role === 'SHIP_MANAGER')
   const serviceNeeds = request.serviceNeeds ?? []
   const needs = request.needs ?? []
 
@@ -732,7 +717,6 @@ export function analyzeHrDetailReadiness(
     totalWindowsCount,
     coveredWindowsCount,
     uncoveredWindowsCount,
-    hasShipManager,
     hasOperationsManager: leadership.hasOperationsManager,
     hasCaptain: leadership.hasCaptain,
     unknownServiceDemand,

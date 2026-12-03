@@ -52,25 +52,6 @@
   display: none;
 }
 
-/* Mode A: Inline Ship Manager Form */
-.inlineFormCard {
-  display: grid;
-  gap: var(--space-4, 16px);
-  max-width: 36rem;
-}
-
-.inlineFormBody {
-  display: grid;
-  gap: var(--space-3, 12px);
-}
-
-.inlineFormActions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2, 8px);
-  padding-top: var(--space-1, 4px);
-}
-
 /* Overview compact checklist (no 4 oversized KPI cards) */
 .overviewList {
   list-style: none;

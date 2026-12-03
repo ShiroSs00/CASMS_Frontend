@@ -3,7 +3,7 @@ import { Maximize2, Minimize2 } from 'lucide-react'
 import { Badge, Button, DataTable, Empty, Field, Modal, Notice, Tabs } from '@/shared/ui'
 import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
-import type { CruiseStaffOptions } from '../api/cruise-staff-api'
+import type { CruiseStaffAssignment, CruiseStaffOptions } from '../api/cruise-staff-api'
 import { describeReturnImpact } from '../model/preparation-review-model'
 import { displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import {
@@ -18,7 +18,6 @@ import {
 import { HrAssignmentModal, type HrCandidateItem } from './HrAssignmentModal'
 import { HrShiftCandidateModal } from './HrShiftCandidateModal'
 import { HrStaffingSchedule, type HrScheduleItem } from './HrStaffingSchedule'
-import { ShipManagerAssignmentModal } from './ShipManagerAssignmentModal'
 import { resetImpactCopy } from './ship-review'
 import {
   positionLabels,
@@ -32,6 +31,7 @@ import styles from './HrStaffingDetail.module.css'
 const TABLE_PAGE_OPTIONS = [10, 20] as const
 
 type ActiveModalTarget =
+  | { kind: 'captain' }
   | { kind: 'ops-manager' }
   | { kind: 'service'; serviceId: string; serviceName: string; areaName: string; missingCount: number; assignedIds: string[] }
   | { kind: 'area'; needId: string; areaName: string; positionCode: string; missingCount: number; assignedIds: string[] }
@@ -48,8 +48,8 @@ type ShiftModalTarget = {
 
 export function HrStaffingDetail({
   details,
+  cruiseStaffList,
   readOnly,
-  cruiseNeedsShipManager = false,
   detailExpanded = false,
   onToggleExpand,
   syncState = { kind: 'ready' },
@@ -64,6 +64,7 @@ export function HrStaffingDetail({
   onRetryOptions,
   canAssignNeeds,
   canAssignCruiseStaff,
+  canRemoveCruiseStaff = false,
   disabled,
   returnDisabled,
   returnDisabledReason,
@@ -78,13 +79,15 @@ export function HrStaffingDetail({
   onAssignAreaNeed,
   onAssignWindow,
   onAssignOperationsManager,
+  onAssignCaptain,
+  onRemoveCaptain,
   onSubmitToPlanner,
   onReturnToShip,
   onReloadStale,
 }: {
   details: ReviewDetails
+  cruiseStaffList?: readonly CruiseStaffAssignment[] | null
   readOnly: boolean
-  cruiseNeedsShipManager?: boolean
   detailExpanded?: boolean
   onToggleExpand?: () => void
   syncState?: HrSyncState
@@ -99,6 +102,7 @@ export function HrStaffingDetail({
   onRetryOptions: () => void
   canAssignNeeds: boolean
   canAssignCruiseStaff: boolean
+  canRemoveCruiseStaff?: boolean
   disabled: boolean
   returnDisabled: boolean
   returnDisabledReason?: string
@@ -113,6 +117,8 @@ export function HrStaffingDetail({
   onAssignAreaNeed: (needId: string, userId: string, assigned: boolean) => Promise<void>
   onAssignWindow: (windowId: string, userId: string, assigned: boolean) => Promise<void>
   onAssignOperationsManager: (userId: string) => Promise<void>
+  onAssignCaptain: (userId: string) => Promise<void>
+  onRemoveCaptain?: (assignmentId: string, userId: string, reason?: string) => Promise<void>
   onSubmitToPlanner: () => void
   onReturnToShip: (reason: string) => Promise<void>
   onReloadStale: () => void
@@ -132,10 +138,24 @@ export function HrStaffingDetail({
   )
   const tracking = useMemo(() => describeTrackingRow(current), [current])
   const leadership = useMemo(() => summarizeOperationalLeadership(details.staff), [details.staff])
-  const shipManagers = useMemo(
-    () => details.staff.filter(member => member.role === 'SHIP_MANAGER'),
-    [details.staff],
-  )
+  const activeCaptains = useMemo(() => {
+    if (cruiseStaffList) {
+      return cruiseStaffList
+        .filter(member => member.roleInCruise === 'CAPTAIN' && member.status === 'ACTIVE')
+        .map(member => ({
+          assignmentId: member.cruiseStaffId as string | undefined,
+          userId: member.userId,
+          fullName: member.fullName,
+          username: member.username,
+        }))
+    }
+    return leadership.captains.map(member => ({
+      assignmentId: undefined as string | undefined,
+      userId: member.userId,
+      fullName: member.fullName,
+      username: member.username,
+    }))
+  }, [cruiseStaffList, leadership.captains])
 
   const [activeTab, setActiveTab] = useState<HrDetailTabKey>('overview')
   const [servingFilter, setServingFilter] = useState<'ALL' | 'MISSING' | 'MET'>('ALL')
@@ -151,7 +171,14 @@ export function HrStaffingDetail({
 
   const [modalTarget, setModalTarget] = useState<ActiveModalTarget | null>(null)
   const [shiftModalTarget, setShiftModalTarget] = useState<ShiftModalTarget | null>(null)
-  const [shipManagerModalOpen, setShipManagerModalOpen] = useState(false)
+  const [removeCaptainTarget, setRemoveCaptainTarget] = useState<{
+    assignmentId: string
+    userId: string
+    name: string
+  } | null>(null)
+  const [removeCaptainReason, setRemoveCaptainReason] = useState('')
+  const [removeCaptainError, setRemoveCaptainError] = useState('')
+  const [removeCaptainBusy, setRemoveCaptainBusy] = useState(false)
   const [showBlockers, setShowBlockers] = useState(false)
   const [returnModalOpen, setReturnModalOpen] = useState(false)
   const [returnReason, setReturnReason] = useState('')
@@ -160,6 +187,7 @@ export function HrStaffingDetail({
   const [shiftRemoveBusy, setShiftRemoveBusy] = useState(false)
   const [shiftRemoveError, setShiftRemoveError] = useState('')
   const returnLock = useRef(false)
+  const removeCaptainLock = useRef(false)
 
   const areaNeedStaffIds = useMemo(
     () => new Set(areaNeeds.flatMap(item => item.assignedUserIds)),
@@ -260,6 +288,12 @@ export function HrStaffingDetail({
 
   const modalCandidates = useMemo<HrCandidateItem[]>(() => {
     if (!modalTarget || !options?.users) return []
+    if (modalTarget.kind === 'captain') {
+      const existingCaptainIds = new Set(activeCaptains.map(m => m.userId))
+      return options.users
+        .filter(u => u.allowedRoles.includes('CAPTAIN') && !existingCaptainIds.has(u.userId))
+        .map(u => ({ userId: u.userId, username: u.username, fullName: u.fullName }))
+    }
     if (modalTarget.kind === 'ops-manager') {
       const existingOpsIds = new Set(leadership.operationsManagers.map(m => m.userId))
       return options.users
@@ -293,7 +327,28 @@ export function HrStaffingDetail({
     return options.users
       .filter(u => u.allowedRoles.includes('ONBOARD_STAFF') && !assignedSet.has(u.userId))
       .map(u => ({ userId: u.userId, username: u.username, fullName: u.fullName }))
-  }, [modalTarget, options, leadership.operationsManagers, areaNeedStaffIds, usedStaffAcrossPlan, details.staff])
+  }, [modalTarget, options, activeCaptains, leadership.operationsManagers, areaNeedStaffIds, usedStaffAcrossPlan, details.staff])
+
+  async function handleConfirmRemoveCaptain() {
+    if (!removeCaptainTarget || !onRemoveCaptain || removeCaptainLock.current || removeCaptainBusy || disabled) return
+    removeCaptainLock.current = true
+    setRemoveCaptainBusy(true)
+    setRemoveCaptainError('')
+    try {
+      await onRemoveCaptain(
+        removeCaptainTarget.assignmentId,
+        removeCaptainTarget.userId,
+        removeCaptainReason.trim() || undefined,
+      )
+      setRemoveCaptainTarget(null)
+      setRemoveCaptainReason('')
+    } catch (cause) {
+      setRemoveCaptainError(cause instanceof Error ? cause.message : staffingError(cause))
+    } finally {
+      removeCaptainLock.current = false
+      setRemoveCaptainBusy(false)
+    }
+  }
 
   async function handleConfirmReturn() {
     const trimmed = returnReason.trim()
@@ -582,14 +637,14 @@ export function HrStaffingDetail({
           <section className={styles.sectionBlock} aria-label="Tổng quan tình trạng nhân sự chuyến">
             <ul className={styles.overviewList}>
               <li className={styles.overviewRow}>
-                <span className={styles.overviewLabel}>Quản lý tàu</span>
+                <span className={styles.overviewLabel}>Thuyền trưởng</span>
                 <span className={styles.overviewValue}>
-                  {shipManagers.length > 0 ? (
+                  {activeCaptains.length > 0 ? (
                     <span className={styles.inlinePeople}>
-                      {shipManagers.map(m => {
+                      {activeCaptains.map(m => {
                         const display = displayEmployeeName(m)
                         return (
-                          <span key={m.userId} className={styles.inlinePerson}>
+                          <span key={m.assignmentId ?? m.userId} className={styles.inlinePerson}>
                             <EmployeeAvatar name={display} userId={m.userId} size="xs" />
                             <span>{display}</span>
                           </span>
@@ -601,8 +656,14 @@ export function HrStaffingDetail({
                   )}
                 </span>
                 <div className={styles.overviewAction}>
-                  {cruiseNeedsShipManager && canAssignCruiseStaff && (
-                    <Button tone="text" size="compact" autoWidth onClick={() => setShipManagerModalOpen(true)}>
+                  {!readOnly && canAssignCruiseStaff && activeCaptains.length === 0 && (
+                    <Button
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={disabled || optionsLoading}
+                      onClick={() => setModalTarget({ kind: 'captain' })}
+                    >
                       Phân công
                     </Button>
                   )}
@@ -700,26 +761,48 @@ export function HrStaffingDetail({
           </section>
         )}
 
-        {/* VIEW 2: PHÂN CÔNG (1. Nhân sự quản lý, 2. Nhân viên phục vụ, 3. Hoạt động và tour bờ) */}
+        {/* VIEW 2: PHÂN CÔNG (1. Nhân sự điều hành chuyến, 2. Nhân viên phục vụ, 3. Hoạt động và tour bờ) */}
         {activeTab === 'assign' && (
           <div className={styles.tabPanel}>
-            {/* Group 1: Nhân sự quản lý */}
+            {/* Group 1: Nhân sự điều hành chuyến */}
             <section className={styles.sectionBlock} aria-labelledby="hr-assign-mgmt-heading">
               <div className={styles.sectionHeader}>
-                <h3 id="hr-assign-mgmt-heading" className={styles.sectionTitle}>Nhân sự quản lý</h3>
+                <h3 id="hr-assign-mgmt-heading" className={styles.sectionTitle}>Nhân sự điều hành chuyến</h3>
               </div>
               <ul className={styles.compactList}>
                 <li className={styles.compactListRow}>
-                  <span className={styles.compactListLabel}>Quản lý tàu</span>
+                  <span className={styles.compactListLabel}>Thuyền trưởng</span>
                   <span className={styles.compactListValue}>
-                    {shipManagers.length > 0 ? (
+                    {activeCaptains.length > 0 ? (
                       <span className={styles.inlinePeople}>
-                        {shipManagers.map(m => {
+                        {activeCaptains.map(m => {
                           const display = displayEmployeeName(m)
+                          const canRemoveThis = Boolean(
+                            !readOnly && canRemoveCruiseStaff && onRemoveCaptain && m.assignmentId,
+                          )
                           return (
-                            <span key={m.userId} className={styles.inlinePerson}>
+                            <span key={m.assignmentId ?? m.userId} className={styles.inlinePerson}>
                               <EmployeeAvatar name={display} userId={m.userId} size="sm" />
                               <span>{display}</span>
+                              {canRemoveThis && (
+                                <button
+                                  type="button"
+                                  className={styles.chipRemoveBtn}
+                                  disabled={disabled || removeCaptainBusy}
+                                  aria-label={`Gỡ Thuyền trưởng ${display}`}
+                                  onClick={() => {
+                                    setRemoveCaptainError('')
+                                    setRemoveCaptainReason('')
+                                    setRemoveCaptainTarget({
+                                      assignmentId: m.assignmentId!,
+                                      userId: m.userId,
+                                      name: display,
+                                    })
+                                  }}
+                                >
+                                  Gỡ
+                                </button>
+                              )}
                             </span>
                           )
                         })}
@@ -728,15 +811,15 @@ export function HrStaffingDetail({
                       <span className={styles.cellSecondary}>Chưa phân công</span>
                     )}
                   </span>
-                  {cruiseNeedsShipManager && canAssignCruiseStaff && (
+                  {!readOnly && canAssignCruiseStaff && (
                     <Button
                       tone="secondary"
                       size="compact"
                       autoWidth
-                      disabled={busy || stale}
-                      onClick={() => setShipManagerModalOpen(true)}
+                      disabled={disabled || optionsLoading}
+                      onClick={() => setModalTarget({ kind: 'captain' })}
                     >
-                      Chọn người
+                      {activeCaptains.length > 0 ? 'Thêm người' : 'Chọn người'}
                     </Button>
                   )}
                 </li>
@@ -765,32 +848,13 @@ export function HrStaffingDetail({
                       tone={leadership.hasOperationsManager ? 'secondary' : 'primary'}
                       size="compact"
                       autoWidth
-                      disabled={busy || stale}
+                      disabled={disabled || optionsLoading}
                       onClick={() => setModalTarget({ kind: 'ops-manager' })}
                     >
                       {leadership.hasOperationsManager ? 'Thêm người' : 'Chọn người'}
                     </Button>
                   )}
                 </li>
-
-                {leadership.hasCaptain && (
-                  <li className={styles.compactListRow}>
-                    <span className={styles.compactListLabel}>Thuyền trưởng</span>
-                    <span className={styles.compactListValue}>
-                      <span className={styles.inlinePeople}>
-                        {leadership.captains.map(m => {
-                          const display = displayEmployeeName(m)
-                          return (
-                            <span key={m.userId} className={styles.inlinePerson}>
-                              <EmployeeAvatar name={display} userId={m.userId} size="sm" />
-                              <span>{display}</span>
-                            </span>
-                          )
-                        })}
-                      </span>
-                    </span>
-                  </li>
-                )}
               </ul>
             </section>
 
@@ -1307,12 +1371,14 @@ export function HrStaffingDetail({
       {modalTarget && (
         <HrAssignmentModal
           title={
-            modalTarget.kind === 'ops-manager'
-              ? 'Chọn Quản lý vận hành'
-              : 'Chọn nhân viên'
+            modalTarget.kind === 'captain'
+              ? 'Phân công Thuyền trưởng'
+              : modalTarget.kind === 'ops-manager'
+                ? 'Chọn Quản lý vận hành'
+                : 'Chọn nhân viên'
           }
           taskName={
-            modalTarget.kind === 'ops-manager'
+            modalTarget.kind === 'captain' || modalTarget.kind === 'ops-manager'
               ? `${current.cruiseName} (${current.cruiseCode})`
               : modalTarget.kind === 'service'
                 ? modalTarget.serviceName
@@ -1326,19 +1392,28 @@ export function HrStaffingDetail({
               : undefined
           }
           windowLabel={modalTarget.kind === 'window' ? modalTarget.windowLabel : undefined}
-          missingCount={modalTarget.kind !== 'ops-manager' ? modalTarget.missingCount : undefined}
+          missingCount={
+            modalTarget.kind !== 'captain' && modalTarget.kind !== 'ops-manager'
+              ? modalTarget.missingCount
+              : undefined
+          }
           candidates={modalCandidates}
           loading={optionsLoading}
           loadError={optionsError ? staffingError(optionsError) : undefined}
           onRetryLoad={onRetryOptions}
           emptyTitle={
-            modalTarget.kind === 'ops-manager'
-              ? 'Chưa có Quản lý vận hành phù hợp'
-              : 'Chưa có nhân viên phục vụ phù hợp'
+            modalTarget.kind === 'captain'
+              ? 'Không có nhân sự phù hợp để phân công.'
+              : modalTarget.kind === 'ops-manager'
+                ? 'Chưa có Quản lý vận hành phù hợp'
+                : 'Chưa có nhân viên phục vụ phù hợp'
           }
+          emptyDescription={modalTarget.kind === 'captain' ? '' : undefined}
           onClose={() => setModalTarget(null)}
           onConfirm={async userId => {
-            if (modalTarget.kind === 'ops-manager') {
+            if (modalTarget.kind === 'captain') {
+              await onAssignCaptain(userId)
+            } else if (modalTarget.kind === 'ops-manager') {
               await onAssignOperationsManager(userId)
             } else if (modalTarget.kind === 'service') {
               await onAssignServiceNeed(modalTarget.serviceId, userId, true)
@@ -1369,19 +1444,61 @@ export function HrStaffingDetail({
         />
       )}
 
-      {shipManagerModalOpen && (
-        <ShipManagerAssignmentModal
-          cruise={{
-            cruiseId: current.cruiseId,
-            cruiseName: current.cruiseName,
-            cruiseCode: current.cruiseCode,
+      {removeCaptainTarget && (
+        <Modal
+          title="Gỡ phân công Thuyền trưởng"
+          busy={removeCaptainBusy}
+          protectChanges={Boolean(removeCaptainReason.trim())}
+          onClose={() => {
+            if (!removeCaptainBusy) setRemoveCaptainTarget(null)
           }}
-          onClose={() => setShipManagerModalOpen(false)}
-          onAssigned={() => {
-            setShipManagerModalOpen(false)
-            onChangedAll()
-          }}
-        />
+          footer={
+            <>
+              <Button
+                tone="secondary"
+                disabled={removeCaptainBusy}
+                data-overlay-dismiss
+                onClick={() => setRemoveCaptainTarget(null)}
+              >
+                Hủy
+              </Button>
+              <Button
+                tone="danger"
+                busy={removeCaptainBusy}
+                disabled={removeCaptainBusy || disabled}
+                onClick={() => void handleConfirmRemoveCaptain()}
+              >
+                {removeCaptainBusy ? 'Đang gỡ…' : 'Xác nhận gỡ'}
+              </Button>
+            </>
+          }
+        >
+          <div className={styles.modalBody}>
+            <p>
+              Gỡ <strong>{removeCaptainTarget.name}</strong> khỏi vị trí Thuyền trưởng của chuyến{' '}
+              <strong>{current.cruiseName}</strong> ({current.cruiseCode}). Lịch sử phân công sẽ được giữ lại.
+            </p>
+            {removeCaptainError && (
+              <Notice tone="error" title="Chưa thể gỡ phân công" role="alert">
+                {removeCaptainError}
+              </Notice>
+            )}
+            <Field htmlFor="hr-remove-captain-reason" label="Lý do gỡ (không bắt buộc)">
+              <textarea
+                id="hr-remove-captain-reason"
+                className={styles.compactTextarea}
+                rows={2}
+                placeholder="Ghi chú lý do thay đổi…"
+                disabled={removeCaptainBusy}
+                value={removeCaptainReason}
+                onChange={event => {
+                  setRemoveCaptainReason(event.target.value)
+                  if (removeCaptainError) setRemoveCaptainError('')
+                }}
+              />
+            </Field>
+          </div>
+        </Modal>
       )}
 
       {returnModalOpen && (
