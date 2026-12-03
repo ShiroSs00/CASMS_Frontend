@@ -1,26 +1,32 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Tabs } from '@/shared/ui'
+import { HrPagination } from '@/shared/ui/HrPagination'
 import type { CruiseStaffOptions } from '../api/cruise-staff-api'
 import { describeReturnImpact } from '../model/preparation-review-model'
 import { displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import {
   analyzeHrDetailReadiness,
+  describeTrackingRow,
   formatHrDate,
   formatHrDateTime,
   formatHrTime24,
   type HrDetailTabKey,
+  type ReadinessState,
 } from './hr-staffing-model'
 import { HrAssignmentModal, type HrCandidateItem } from './HrAssignmentModal'
-import { HrShipReference } from './HrShipReference'
+import { HrShiftCandidateModal } from './HrShiftCandidateModal'
+import { ShipManagerAssignmentModal } from './ShipManagerAssignmentModal'
 import { resetImpactCopy } from './ship-review'
 import {
   positionLabels,
+  staffingApi,
   staffingError,
-  staffingStatusLabel,
   type ReviewDetails,
   type WorkPlan,
 } from './staffing-api'
 import styles from './HrStaffingDetail.module.css'
+
+const TABLE_PAGE_OPTIONS = [10, 20] as const
 
 type ActiveModalTarget =
   | { kind: 'ops-manager' }
@@ -28,14 +34,47 @@ type ActiveModalTarget =
   | { kind: 'area'; needId: string; areaName: string; positionCode: string; missingCount: number; assignedIds: string[] }
   | { kind: 'window'; windowId: string; serviceName: string; windowLabel: string; missingCount: number; assignedIds: string[] }
 
-function formatActivityKind(kind: string) {
-  if (kind === 'SHORE') return 'Tour trên bờ'
-  if (kind === 'ONBOARD') return 'Hoạt động trên tàu'
-  return kind
+type ShiftModalTarget = {
+  kind: 'ONBOARD' | 'SHORE'
+  resourceId: string
+  definitionId: string
+  shiftName: string
+  windowLabel: string
+  missingCount: number
+}
+
+type UnifiedShiftRow = {
+  key: string
+  kind: 'SERVICE' | 'ONBOARD' | 'SHORE'
+  name: string
+  dateLabel: string
+  timeLabel: string
+  startsAtMs: number
+  requiredCount: number | null
+  assignedIds: string[]
+  staffNames: Map<string, string>
+  windowId?: string
+  resourceId?: string
+  definitionId?: string
+}
+
+function shiftKindLabel(kind: UnifiedShiftRow['kind']): string {
+  if (kind === 'SERVICE') return 'Dịch vụ'
+  if (kind === 'SHORE') return 'Tour bờ'
+  return 'Hoạt động trên tàu'
+}
+
+function readinessBadgeProps(state: ReadinessState): { label: string; tone: 'success' | 'warning' | 'neutral' } {
+  if (state === 'MET') return { label: 'Đáp ứng', tone: 'success' }
+  if (state === 'UNMET') return { label: 'Chưa đáp ứng', tone: 'warning' }
+  if (state === 'UNKNOWN') return { label: 'Chưa xác định', tone: 'warning' }
+  return { label: 'Không áp dụng', tone: 'neutral' }
 }
 
 export function HrStaffingDetail({
   details,
+  readOnly,
+  cruiseNeedsShipManager = false,
   workPlan,
   workPlanLoading,
   workPlanError,
@@ -51,8 +90,8 @@ export function HrStaffingDetail({
   stale,
   error,
   recoveryNotice,
-  activitySection,
   onBack,
+  onChangedAll,
   onAssignServiceNeed,
   onAssignAreaNeed,
   onAssignWindow,
@@ -62,6 +101,8 @@ export function HrStaffingDetail({
   onReloadStale,
 }: {
   details: ReviewDetails
+  readOnly: boolean
+  cruiseNeedsShipManager?: boolean
   workPlan: WorkPlan | null | undefined
   workPlanLoading: boolean
   workPlanError: unknown
@@ -77,8 +118,8 @@ export function HrStaffingDetail({
   stale: boolean
   error: string
   recoveryNotice?: { tone: 'success' | 'info' | 'warning'; title: string; detail: string }
-  activitySection?: ReactNode
   onBack?: () => void
+  onChangedAll: () => void
   onAssignServiceNeed: (serviceId: string, userId: string, assigned: boolean) => Promise<void>
   onAssignAreaNeed: (needId: string, userId: string, assigned: boolean) => Promise<void>
   onAssignWindow: (windowId: string, userId: string, assigned: boolean) => Promise<void>
@@ -87,30 +128,115 @@ export function HrStaffingDetail({
   onReturnToShip: (reason: string) => Promise<void>
   onReloadStale: () => void
 }) {
-  const [activeTab, setActiveTab] = useState<HrDetailTabKey>('staff')
-  const [onlyShortfall, setOnlyShortfall] = useState(false)
-  const [modalTarget, setModalTarget] = useState<ActiveModalTarget | null>(null)
-  const [showBlockers, setShowBlockers] = useState(false)
-  const [returnModalOpen, setReturnModalOpen] = useState(false)
-  const [returnReason, setReturnReason] = useState('')
-  const [returnError, setReturnError] = useState('')
-  const [returnBusy, setReturnBusy] = useState(false)
-  const returnLock = useRef(false)
-
   const current = details.request
-  const readiness = useMemo(() => analyzeHrDetailReadiness(details), [details])
+  const serviceNeeds = useMemo(() => current.serviceNeeds ?? [], [current.serviceNeeds])
+  const areaNeeds = useMemo(() => current.needs ?? [], [current.needs])
+
+  const readiness = useMemo(
+    () =>
+      analyzeHrDetailReadiness(details, {
+        data: workPlan,
+        loading: workPlanLoading,
+        error: workPlanError,
+      }),
+    [details, workPlan, workPlanLoading, workPlanError],
+  )
+  const tracking = useMemo(() => describeTrackingRow(current), [current])
   const leadership = useMemo(() => summarizeOperationalLeadership(details.staff), [details.staff])
   const shipManagers = useMemo(
     () => details.staff.filter(member => member.role === 'SHIP_MANAGER'),
     [details.staff],
   )
 
-  const serviceNeeds = useMemo(() => current.serviceNeeds ?? [], [current.serviceNeeds])
-  const areaNeeds = useMemo(() => current.needs ?? [], [current.needs])
-  const serviceWindows = useMemo(
-    () => (workPlan?.windows ?? []).filter(w => w.kind === 'SERVICE'),
-    [workPlan],
-  )
+  // Unified shifts (SERVICE windows + ONBOARD/SHORE shifts, deduplicated with details.activities)
+  const allShifts = useMemo<UnifiedShiftRow[]>(() => {
+    const rows: UnifiedShiftRow[] = []
+    const coveredActivityNames = new Set<string>()
+
+    for (const win of workPlan?.windows ?? []) {
+      const dateLabel = formatHrDate(win.startsAt)
+      const startT = formatHrTime24(win.startsAt)
+      const endT = formatHrTime24(win.endsAt)
+      const staffNames = new Map<string, string>()
+      for (const s of win.staff ?? []) {
+        if (s.fullName?.trim()) staffNames.set(s.userId, s.fullName.trim())
+      }
+      if (win.kind === 'ONBOARD' || win.kind === 'SHORE') {
+        coveredActivityNames.add(`${win.kind}:${win.name}`)
+      }
+      rows.push({
+        key: `win:${win.windowId}`,
+        kind: win.kind,
+        name: win.name,
+        dateLabel: dateLabel || 'Chưa xác định',
+        timeLabel: startT && endT ? `${startT} – ${endT}` : '—',
+        startsAtMs: Date.parse(win.startsAt) || Number.MAX_SAFE_INTEGER,
+        requiredCount: typeof win.requiredStaffCount === 'number' ? win.requiredStaffCount : 1,
+        assignedIds: win.userIds ?? [],
+        staffNames,
+        windowId: win.windowId,
+        resourceId: win.resourceId,
+        definitionId: win.definitionId,
+      })
+    }
+
+    // Fallback for activities not represented in workPlan.windows
+    for (const act of details.activities) {
+      const actKind: 'ONBOARD' | 'SHORE' = act.kind === 'SHORE' ? 'SHORE' : 'ONBOARD'
+      if (coveredActivityNames.has(`${actKind}:${act.name}`)) continue
+      rows.push({
+        key: `act:${act.activityId}`,
+        kind: actKind,
+        name: act.name,
+        dateLabel: 'Chưa xác định',
+        timeLabel: '—',
+        startsAtMs: Number.MAX_SAFE_INTEGER,
+        requiredCount:
+          typeof act.requiredStaffCount === 'number' && Number.isInteger(act.requiredStaffCount) && act.requiredStaffCount > 0
+            ? act.requiredStaffCount
+            : null,
+        assignedIds: act.staffIds,
+        staffNames: new Map(),
+      })
+    }
+
+    return rows.sort((a, b) => a.startsAtMs - b.startsAtMs || a.name.localeCompare(b.name, 'vi'))
+  }, [workPlan, details.activities])
+
+  const hasServingTab = serviceNeeds.length > 0 || areaNeeds.length > 0 || readiness.unknownServiceDemand
+  const hasShiftsTab = allShifts.length > 0 || workPlanLoading || Boolean(workPlanError)
+
+  const defaultTab: HrDetailTabKey = hasServingTab ? 'serving' : hasShiftsTab ? 'shifts' : 'management'
+  const [selectedTab, setSelectedTab] = useState<HrDetailTabKey>(defaultTab)
+  const activeTab: HrDetailTabKey =
+    (selectedTab === 'serving' && !hasServingTab) || (selectedTab === 'shifts' && !hasShiftsTab)
+      ? 'management'
+      : selectedTab
+
+  // Serving table state
+  const [onlyShortfallServing, setOnlyShortfallServing] = useState(false)
+  const [servingPage, setServingPage] = useState(1)
+  const [servingPageSize, setServingPageSize] = useState<number>(10)
+
+  // Shifts table state
+  const [shiftKindFilter, setShiftKindFilter] = useState<'ALL' | 'SERVICE' | 'ONBOARD' | 'SHORE'>('ALL')
+  const [shiftDateFilter, setShiftDateFilter] = useState('')
+  const [onlyShortfallShifts, setOnlyShortfallShifts] = useState(false)
+  const [shiftPage, setShiftPage] = useState(1)
+  const [shiftPageSize, setShiftPageSize] = useState<number>(10)
+
+  // Modals & action bar state
+  const [modalTarget, setModalTarget] = useState<ActiveModalTarget | null>(null)
+  const [shiftModalTarget, setShiftModalTarget] = useState<ShiftModalTarget | null>(null)
+  const [shipManagerModalOpen, setShipManagerModalOpen] = useState(false)
+  const [showBlockers, setShowBlockers] = useState(false)
+  const [returnModalOpen, setReturnModalOpen] = useState(false)
+  const [returnReason, setReturnReason] = useState('')
+  const [returnError, setReturnError] = useState('')
+  const [returnBusy, setReturnBusy] = useState(false)
+  const [shiftRemoveBusy, setShiftRemoveBusy] = useState(false)
+  const [shiftRemoveError, setShiftRemoveError] = useState('')
+  const returnLock = useRef(false)
 
   const areaNeedStaffIds = useMemo(
     () => new Set(areaNeeds.flatMap(item => item.assignedUserIds)),
@@ -132,19 +258,18 @@ export function HrStaffingDetail({
     return member ? displayEmployeeName(member) : 'Chưa cập nhật hồ sơ nhân viên'
   }
 
-  // Unified serving rows (Service needs + Area supplementary needs)
-  const unifiedServingRows = useMemo(() => {
-    const rows = [
+  // Serving rows (filter -> paginate)
+  const unifiedServingRows = useMemo(
+    () => [
       ...serviceNeeds.map(item => ({
         kind: 'service' as const,
         key: `svc:${item.serviceId}`,
         id: item.serviceId,
         name: item.serviceName,
-        subLabel: item.terminalName ? `Dịch vụ · ${item.terminalName}` : 'Dịch vụ',
+        subLabel: 'Dịch vụ',
         areaName: item.areaName,
         requiredCount: item.requiredCount,
         assignedUserIds: item.assignedUserIds,
-        uncoveredWindows: item.uncoveredWindowCount ?? 0,
         positionCode: 'ONBOARD_STAFF',
       })),
       ...areaNeeds.map(need => ({
@@ -152,43 +277,60 @@ export function HrStaffingDetail({
         key: `area:${need.needId}`,
         id: need.needId,
         name: positionLabels[need.positionCode] ?? need.positionCode,
-        subLabel: 'Vị trí bổ sung tại khu vực',
+        subLabel: 'Vị trí bổ sung',
         areaName: need.areaName,
         requiredCount: need.requiredCount,
         assignedUserIds: need.assignedUserIds,
-        uncoveredWindows: 0,
         positionCode: need.positionCode,
       })),
-    ]
-    return rows
-  }, [serviceNeeds, areaNeeds])
-
-  const shortfallRows = useMemo(
-    () =>
-      unifiedServingRows.filter(
-        row => row.assignedUserIds.length < row.requiredCount || row.uncoveredWindows > 0,
-      ),
-    [unifiedServingRows],
+    ],
+    [serviceNeeds, areaNeeds],
   )
 
-  const visibleServingRows = onlyShortfall ? shortfallRows : unifiedServingRows
+  const filteredServingRows = useMemo(
+    () =>
+      onlyShortfallServing
+        ? unifiedServingRows.filter(row => row.assignedUserIds.length < row.requiredCount)
+        : unifiedServingRows,
+    [unifiedServingRows, onlyShortfallServing],
+  )
+  const servingTotalPages = Math.max(1, Math.ceil(filteredServingRows.length / servingPageSize))
+  const safeServingPage = Math.min(servingPage, servingTotalPages)
+  const pagedServingRows = filteredServingRows.slice(
+    (safeServingPage - 1) * servingPageSize,
+    safeServingPage * servingPageSize,
+  )
 
-  // Group operational windows by date dd/MM/yyyy
-  const windowsByDay = useMemo(() => {
-    const sorted = [...serviceWindows].sort(
-      (a, b) => (Date.parse(a.startsAt) || 0) - (Date.parse(b.startsAt) || 0),
-    )
-    const map = new Map<string, typeof serviceWindows>()
-    for (const win of sorted) {
-      const day = formatHrDate(win.startsAt) || 'Chưa xác định ngày'
-      const list = map.get(day) ?? []
-      list.push(win)
-      map.set(day, list)
+  // Shift dates & filtered shifts (filter -> paginate)
+  const shiftDateOptions = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of allShifts) {
+      if (s.dateLabel && s.dateLabel !== 'Chưa xác định') set.add(s.dateLabel)
     }
-    return [...map.entries()]
-  }, [serviceWindows])
+    return [...set]
+  }, [allShifts])
 
-  // Modal candidates resolver
+  const filteredShifts = useMemo(
+    () =>
+      allShifts.filter(row => {
+        if (shiftKindFilter !== 'ALL' && row.kind !== shiftKindFilter) return false
+        if (shiftDateFilter && row.dateLabel !== shiftDateFilter) return false
+        if (onlyShortfallShifts) {
+          if (row.requiredCount === null) return true
+          return row.assignedIds.length < row.requiredCount
+        }
+        return true
+      }),
+    [allShifts, shiftKindFilter, shiftDateFilter, onlyShortfallShifts],
+  )
+  const shiftTotalPages = Math.max(1, Math.ceil(filteredShifts.length / shiftPageSize))
+  const safeShiftPage = Math.min(shiftPage, shiftTotalPages)
+  const pagedShifts = filteredShifts.slice(
+    (safeShiftPage - 1) * shiftPageSize,
+    safeShiftPage * shiftPageSize,
+  )
+
+  // Modal candidates
   const modalCandidates = useMemo<HrCandidateItem[]>(() => {
     if (!modalTarget || !options?.users) return []
     if (modalTarget.kind === 'ops-manager') {
@@ -220,7 +362,6 @@ export function HrStaffingDetail({
         )
         .map(u => ({ userId: u.userId, username: u.username, fullName: u.fullName }))
     }
-    // window
     const assignedSet = new Set(modalTarget.assignedIds)
     return options.users
       .filter(u => u.allowedRoles.includes('ONBOARD_STAFF') && !assignedSet.has(u.userId))
@@ -249,38 +390,71 @@ export function HrStaffingDetail({
     }
   }
 
+  async function handleRemoveActivityShift(kind: 'ONBOARD' | 'SHORE', resourceId: string, userId: string) {
+    if (shiftRemoveBusy || disabled) return
+    setShiftRemoveBusy(true)
+    setShiftRemoveError('')
+    try {
+      await staffingApi.unassignShift(current.cruiseId, userId, kind, resourceId)
+      onChangedAll()
+    } catch (cause) {
+      setShiftRemoveError(staffingError(cause))
+    } finally {
+      setShiftRemoveBusy(false)
+    }
+  }
+
+  const isStalePlan = Boolean(current.shipPlanStale)
   const depLabel = formatHrDateTime(current.departure)
   const retLabel = formatHrDateTime(current.returning)
-  const isStalePlan = Boolean(current.shipPlanStale)
-  const headerBadge = isStalePlan
-    ? { label: 'Phương án cần cập nhật', tone: 'warning' as const }
-    : { label: staffingStatusLabel(current), tone: current.status === 'SENT_TO_HR' ? ('info' as const) : ('neutral' as const) }
-
   const returnImpact = describeReturnImpact(current, 'HR_RETURN_SHIP')
   const resetSummary = resetImpactCopy(current, 'HR_RETURN_SHIP') || returnImpact.impactSummary
 
-  const tabItems = [
-    { key: 'staff' as const, label: 'Nhân sự' },
-    {
-      key: 'windows' as const,
-      label: serviceWindows.length > 0 ? `Khung giờ (${serviceWindows.length})` : 'Khung giờ',
-    },
-    {
-      key: 'activities' as const,
-      label: details.activities.length > 0 ? `Hoạt động (${details.activities.length})` : 'Hoạt động',
-    },
-    { key: 'ship' as const, label: 'Thông tin tàu' },
+  const readOnlyIssues = useMemo(() => {
+    const list: string[] = []
+    if (readiness.progress.shipPlanStale) list.push('Phương án tàu đã thay đổi')
+    if (!readiness.hasOperationsManager) list.push('Thiếu Quản lý vận hành')
+    if (readiness.progress.totalSlotsGap > 0) list.push(`Thiếu ${readiness.progress.totalSlotsGap} lượt nhân viên phục vụ`)
+    if (readiness.windowReadiness === 'UNMET') list.push('Còn khung giờ vận hành chưa đủ nhân viên')
+    if (readiness.missingActivitiesCount > 0) list.push(`Thiếu ${readiness.missingActivitiesCount} ca hoạt động / tour bờ`)
+    return list
+  }, [readiness])
+
+  const tabItems: { key: HrDetailTabKey; label: string }[] = [
+    ...(hasServingTab
+      ? [{ key: 'serving' as const, label: `Nhân viên phục vụ (${unifiedServingRows.length})` }]
+      : []),
+    ...(hasShiftsTab
+      ? [{ key: 'shifts' as const, label: allShifts.length > 0 ? `Ca làm việc (${allShifts.length})` : 'Ca làm việc' }]
+      : []),
+    { key: 'management' as const, label: 'Nhân sự quản lý' },
   ]
+
+  const mgmtBadge = readinessBadgeProps(readiness.managementReadiness)
+  const servingBadge = readinessBadgeProps(readiness.servingReadiness)
+  const winBadge = readinessBadgeProps(readiness.windowReadiness)
+  const actBadge = readinessBadgeProps(readiness.activityReadiness)
 
   return (
     <div className={styles.detailWorkspace}>
-      {/* 1. Header */}
+      {/* 1. Header — real workflow status only, no duplicate stale badge */}
       <header className={styles.header}>
         <div className={styles.headerCopy}>
           <div className={styles.headerTitleRow}>
             <h1 className={styles.headerTitle}>{current.cruiseName}</h1>
             <div role="status">
-              <Badge label={headerBadge.label} tone={headerBadge.tone} />
+              <Badge
+                label={current.status === 'SENT_TO_HR' ? 'Chờ phân công' : tracking.recordStatusLabel}
+                tone={
+                  current.status === 'OPS_APPROVED'
+                    ? readOnlyIssues.length > 0
+                      ? 'warning'
+                      : 'success'
+                    : current.status === 'SENT_TO_HR'
+                      ? 'info'
+                      : tracking.recordStatusTone
+                }
+              />
             </div>
           </div>
           <div className={styles.headerMeta}>
@@ -299,6 +473,12 @@ export function HrStaffingDetail({
                 </span>
               </>
             )}
+            {readOnly && (
+              <>
+                <span className={styles.headerMetaSep} aria-hidden="true">·</span>
+                <span className={styles.headerMetaItem}>Bước xử lý: {tracking.currentStepLabel}</span>
+              </>
+            )}
           </div>
         </div>
         {onBack && (
@@ -308,10 +488,10 @@ export function HrStaffingDetail({
         )}
       </header>
 
-      {/* 2. Consolidated Alert Zone */}
+      {/* 2. Single Consolidated Alert Zone */}
       {stale ? (
         <Notice tone="warning" title="Dữ liệu phương án vừa được cập nhật">
-          <p>Phiên bản phương án đã thay đổi. Hãy tải lại dữ liệu mới nhất trước khi tiếp tục thao tác.</p>
+          <p>Phiên bản phương án đã thay đổi. Hãy tải lại dữ liệu mới nhất trước khi tiếp tục.</p>
           <div className={styles.alertActions}>
             <Button tone="secondary" size="compact" autoWidth onClick={onReloadStale}>
               Tải lại phiên bản mới
@@ -319,23 +499,13 @@ export function HrStaffingDetail({
           </div>
         </Notice>
       ) : isStalePlan ? (
-        <Notice tone="warning" title="Phương án cần cập nhật">
-          <p>
-            Phương án tàu không còn phù hợp với cấu hình hiện tại. Thao tác phân công nhân viên phục vụ, khung giờ và gửi duyệt đang tạm khóa ở chế độ chỉ đọc cho đến khi Quản lý tàu cập nhật lại phương án.
-          </p>
-          <div className={styles.alertActions}>
-            <Button
-              size="compact"
-              autoWidth
-              disabled={disabled}
-              onClick={() => {
-                setReturnError('')
-                setReturnModalOpen(true)
-              }}
-            >
-              Trả về Quản lý tàu
-            </Button>
-          </div>
+        <Notice tone="warning" title="Phương án tàu đã thay đổi">
+          Phương án tàu đã thay đổi. Cần Quản lý tàu cập nhật trước khi tiếp tục phân công.
+          {readOnly ? ' Hồ sơ hiện ở chế độ chỉ đọc đối với Quản lý nhân sự.' : ''}
+        </Notice>
+      ) : readOnly && readOnlyIssues.length > 0 ? (
+        <Notice tone="warning" title="Hồ sơ cần rà soát">
+          {readOnlyIssues.join(' · ')}. Hồ sơ đang ở chế độ chỉ đọc đối với Quản lý nhân sự.
         </Notice>
       ) : current.returnReason ? (
         <Notice tone="warning" title="Yêu cầu bổ sung từ bước trước">
@@ -348,169 +518,144 @@ export function HrStaffingDetail({
           {recoveryNotice.detail}
         </Notice>
       )}
-      {error && (
+      {(error || shiftRemoveError) && (
         <Notice tone="error" title="Chưa lưu được thay đổi" role="alert">
-          {error}
+          {error || shiftRemoveError}
         </Notice>
       )}
 
-      {/* 3. Compact 4-Group Progress Strip */}
-      <section className={styles.progressStrip} aria-label="Tóm tắt tiến độ phân công nhân sự">
+      {/* Compact 4-state readiness overview (never shows 0/0 as met) */}
+      <section className={styles.progressStrip} aria-label="Tóm tắt tình trạng nhân sự">
         <div className={styles.progressCell}>
           <span className={styles.progressLabel}>Nhân sự quản lý</span>
           <div className={styles.progressValueRow}>
-            <Badge
-              label={readiness.hasOperationsManager ? 'Đủ Quản lý vận hành' : 'Thiếu Quản lý vận hành'}
-              tone={readiness.hasOperationsManager ? 'success' : 'warning'}
-            />
+            <Badge label={mgmtBadge.label} tone={mgmtBadge.tone} />
           </div>
           <span className={styles.progressSub}>
-            {readiness.hasShipManager ? 'Đã có Quản lý tàu' : 'Chưa có Quản lý tàu'}
+            {readiness.hasOperationsManager ? 'Đã có Quản lý vận hành' : 'Thiếu Quản lý vận hành'}
           </span>
         </div>
 
         <div className={styles.progressCell}>
-          <span className={styles.progressLabel}>Dịch vụ và khu vực</span>
+          <span className={styles.progressLabel}>Nhân viên phục vụ</span>
           <div className={styles.progressValueRow}>
-            {readiness.unknownServiceDemand ? (
-              <Badge label="Chưa xác định" tone="warning" />
-            ) : readiness.progress.noServiceOrAreaDemand ? (
-              <span className={styles.progressValue}>Không có nhu cầu</span>
-            ) : (
-              <>
-                <span className={styles.progressValue}>
-                  {readiness.progress.totalSlotsAssigned}/{readiness.progress.totalSlotsRequired} lượt
-                </span>
-                <Badge
-                  label={readiness.progress.totalSlotsGap === 0 ? 'Đủ nhu cầu' : `Thiếu ${readiness.progress.totalSlotsGap}`}
-                  tone={readiness.progress.totalSlotsGap === 0 ? 'success' : 'warning'}
-                />
-              </>
-            )}
+            <Badge label={servingBadge.label} tone={servingBadge.tone} />
           </div>
-          {!readiness.progress.noServiceOrAreaDemand && !readiness.unknownServiceDemand && (
-            <span className={styles.progressSub}>
-              {readiness.uniqueAssignedServiceAndAreaUsers} nhân viên đang được phân công
-            </span>
-          )}
+          <span className={styles.progressSub}>
+            {readiness.servingReadiness === 'NOT_APPLICABLE'
+              ? 'Không có nhu cầu dịch vụ/khu vực'
+              : readiness.servingReadiness === 'UNKNOWN'
+                ? 'Thiếu dữ liệu định biên'
+                : `${readiness.progress.totalSlotsAssigned}/${readiness.progress.totalSlotsRequired} lượt (${readiness.uniqueAssignedServiceAndAreaUsers} nhân viên)`}
+          </span>
         </div>
 
         <div className={styles.progressCell}>
           <span className={styles.progressLabel}>Khung giờ vận hành</span>
           <div className={styles.progressValueRow}>
-            {!readiness.progress.hasWindowData && serviceWindows.length === 0 ? (
-              <span className={styles.progressValue}>Không có nhu cầu</span>
-            ) : (
-              <Badge
-                label={
-                  readiness.progress.uncoveredWindowCount > 0
-                    ? `Thiếu ${readiness.progress.uncoveredWindowCount}/${readiness.progress.totalWindowCount || serviceWindows.length}`
-                    : `Đủ ${readiness.progress.totalWindowCount || serviceWindows.length} khung giờ`
-                }
-                tone={readiness.progress.uncoveredWindowCount > 0 ? 'warning' : 'success'}
-              />
-            )}
+            <Badge label={winBadge.label} tone={winBadge.tone} />
           </div>
           <span className={styles.progressSub}>
-            {readiness.progress.hasWindowData || serviceWindows.length > 0
-              ? 'Theo lịch vận hành dịch vụ'
-              : 'Không áp dụng'}
+            {readiness.windowReadiness === 'UNKNOWN'
+              ? 'Chưa tải hoặc thiếu dữ liệu khung giờ'
+              : readiness.windowReadiness === 'NOT_APPLICABLE'
+                ? 'Không có khung giờ dịch vụ'
+                : readiness.progress.uncoveredWindowCount > 0
+                  ? `Còn ${readiness.progress.uncoveredWindowCount} khung giờ thiếu người`
+                  : 'Đã đủ nhân viên các khung giờ'}
           </span>
         </div>
 
         <div className={styles.progressCell}>
           <span className={styles.progressLabel}>Hoạt động và tour bờ</span>
           <div className={styles.progressValueRow}>
-            {readiness.activityCount === 0 ? (
-              <span className={styles.progressValue}>Không có nhu cầu</span>
-            ) : readiness.unknownActivityDemand ? (
-              <Badge label="Chưa xác định" tone="warning" />
-            ) : (
-              <>
-                <span className={styles.progressValue}>
-                  {readiness.coveredActivitiesCount}/{readiness.activityCount} ca
-                </span>
-                <Badge
-                  label={readiness.missingActivitiesCount === 0 ? 'Đủ người' : `Thiếu ${readiness.missingActivitiesCount} ca`}
-                  tone={readiness.missingActivitiesCount === 0 ? 'success' : 'warning'}
-                />
-              </>
-            )}
+            <Badge label={actBadge.label} tone={actBadge.tone} />
           </div>
           <span className={styles.progressSub}>
-            {readiness.activityCount > 0 ? 'Hoạt động trên tàu & tour bờ' : 'Không áp dụng'}
+            {readiness.activityReadiness === 'NOT_APPLICABLE'
+              ? 'Không có hoạt động/tour bờ'
+              : readiness.activityReadiness === 'UNKNOWN'
+                ? 'Chưa xác định nhu cầu ca'
+                : `${readiness.coveredActivitiesCount}/${readiness.activityCount} ca đạt`}
           </span>
         </div>
       </section>
 
-      {/* 4. Semantic Tabs */}
+      {/* 3. HR-Only Semantic Tabs (no Ship Reference tab!) */}
       <Tabs
-        id="hr-staffing-detail-tabs"
-        label="Chi tiết phân công nhân sự"
+        id="hr-cruise-detail-tabs"
+        label="Nhóm công việc nhân sự của chuyến"
         value={activeTab}
         items={tabItems}
-        onChange={setActiveTab}
+        onChange={setSelectedTab}
       />
 
       <div
-        id={`hr-staffing-detail-tabs-panel-${activeTab}`}
+        id={`hr-cruise-detail-tabs-panel-${activeTab}`}
         role="tabpanel"
-        aria-labelledby={`hr-staffing-detail-tabs-tab-${activeTab}`}
+        aria-labelledby={`hr-cruise-detail-tabs-tab-${activeTab}`}
         tabIndex={0}
       >
-        {activeTab === 'staff' && (
-          <div className={styles.tabPanel}>
-            {/* Nhân sự quản lý */}
-            <section className={styles.sectionBlock} aria-labelledby="hr-leadership-heading">
-              <div className={styles.sectionHeader}>
-                <h2 id="hr-leadership-heading" className={styles.sectionTitle}>Nhân sự quản lý</h2>
-                <span className={styles.sectionMeta}>Quản lý vận hành là điều kiện bắt buộc trước khi gửi phương án</span>
-              </div>
+        {/* TAB: Nhân sự quản lý */}
+        {activeTab === 'management' && (
+          <section className={styles.sectionBlock} aria-labelledby="hr-mgmt-heading">
+            <div className={styles.sectionHeader}>
+              <h2 id="hr-mgmt-heading" className={styles.sectionTitle}>Nhân sự quản lý</h2>
+            </div>
 
-              <DataTable
-                label="Danh sách nhân sự quản lý chuyến"
-                headers={['Vị trí', 'Người phụ trách', 'Tình trạng', 'Thao tác']}
-              >
-                <tr>
-                  <th scope="row">Quản lý tàu</th>
+            <DataTable
+              label="Nhân sự quản lý của chuyến"
+              headers={readOnly && !cruiseNeedsShipManager ? ['Vị trí', 'Người phụ trách', 'Tình trạng'] : ['Vị trí', 'Người phụ trách', 'Tình trạng', 'Thao tác']}
+            >
+              <tr>
+                <th scope="row">Quản lý tàu</th>
+                <td>
+                  {shipManagers.length > 0
+                    ? shipManagers.map(m => displayEmployeeName(m)).join(', ')
+                    : <span className={styles.cellSecondary}>Chưa phân công</span>}
+                </td>
+                <td>
+                  {shipManagers.length > 0 ? (
+                    <Badge label="Đã phân công" tone="success" />
+                  ) : (
+                    <Badge label="Chưa có người" tone="warning" />
+                  )}
+                </td>
+                {!(readOnly && !cruiseNeedsShipManager) && (
                   <td>
-                    {shipManagers.length > 0 ? (
-                      shipManagers.map(m => displayEmployeeName(m)).join(', ')
+                    {cruiseNeedsShipManager && canAssignCruiseStaff ? (
+                      <Button
+                        size="compact"
+                        autoWidth
+                        disabled={busy || stale}
+                        onClick={() => setShipManagerModalOpen(true)}
+                      >
+                        Phân công
+                      </Button>
                     ) : (
-                      <span className={styles.cellSecondary}>Chưa phân công</span>
+                      <span className={styles.cellSecondary}>—</span>
                     )}
                   </td>
-                  <td>
-                    <Badge
-                      label={shipManagers.length > 0 ? 'Đã phân công' : 'Chưa phân công'}
-                      tone={shipManagers.length > 0 ? 'success' : 'neutral'}
-                    />
-                  </td>
-                  <td>
-                    <span className={styles.cellSecondary}>Quản lý tại tab Quản lý tàu</span>
-                  </td>
-                </tr>
+                )}
+              </tr>
 
-                <tr>
-                  <th scope="row">
-                    <span className={styles.cellPrimary}>Quản lý vận hành</span>
-                    <span className={styles.cellSecondary}>Bắt buộc cho chuyến khởi hành</span>
-                  </th>
+              <tr>
+                <th scope="row">Quản lý vận hành</th>
+                <td>
+                  {leadership.hasOperationsManager
+                    ? leadership.operationsManagers.map(m => displayEmployeeName(m)).join(', ')
+                    : <span className={styles.cellSecondary}>Chưa phân công</span>}
+                </td>
+                <td>
+                  {leadership.hasOperationsManager ? (
+                    <Badge label="Đã phân công" tone="success" />
+                  ) : (
+                    <Badge label="Chưa có người" tone="warning" />
+                  )}
+                </td>
+                {!(readOnly && !cruiseNeedsShipManager) && (
                   <td>
-                    {leadership.hasOperationsManager ? (
-                      leadership.operationsManagers.map(m => displayEmployeeName(m)).join(', ')
-                    ) : (
-                      <span className={styles.cellSecondary}>Chưa phân công</span>
-                    )}
-                  </td>
-                  <td>
-                    <Badge
-                      label={leadership.hasOperationsManager ? 'Đã phân công' : 'Còn thiếu'}
-                      tone={leadership.hasOperationsManager ? 'success' : 'warning'}
-                    />
-                  </td>
-                  <td>
-                    {canAssignCruiseStaff ? (
+                    {!readOnly && canAssignCruiseStaff ? (
                       <Button
                         tone={leadership.hasOperationsManager ? 'secondary' : 'primary'}
                         size="compact"
@@ -521,87 +666,96 @@ export function HrStaffingDetail({
                         {leadership.hasOperationsManager ? 'Thêm người' : 'Phân công'}
                       </Button>
                     ) : (
-                      <span className={styles.cellSecondary}>Chỉ đọc</span>
+                      <span className={styles.cellSecondary}>—</span>
                     )}
                   </td>
-                </tr>
-
-                {leadership.hasCaptain && (
-                  <tr>
-                    <th scope="row">
-                      <span className={styles.cellPrimary}>Thuyền trưởng</span>
-                      <span className={styles.cellSecondary}>Vai trò tách biệt với Quản lý vận hành</span>
-                    </th>
-                    <td>{leadership.captains.map(m => displayEmployeeName(m)).join(', ')}</td>
-                    <td>
-                      <Badge label="Đã phân công" tone="info" />
-                    </td>
-                    <td>
-                      <span className={styles.cellSecondary}>—</span>
-                    </td>
-                  </tr>
                 )}
-              </DataTable>
-            </section>
+              </tr>
 
-            {/* Nhân viên phục vụ */}
-            <section className={styles.sectionBlock} aria-labelledby="hr-serving-heading">
-              <div className={styles.sectionHeader}>
-                <div>
-                  <h2 id="hr-serving-heading" className={styles.sectionTitle}>Nhân viên phục vụ</h2>
-                  {isStalePlan && (
-                    <span className={styles.sectionMeta}>
-                      Chế độ chỉ đọc vì phương án tàu đã thay đổi.
-                    </span>
+              {leadership.hasCaptain && (
+                <tr>
+                  <th scope="row">Thuyền trưởng</th>
+                  <td>{leadership.captains.map(m => displayEmployeeName(m)).join(', ')}</td>
+                  <td><Badge label="Đã phân công" tone="neutral" /></td>
+                  {!(readOnly && !cruiseNeedsShipManager) && (
+                    <td><span className={styles.cellSecondary}>—</span></td>
                   )}
+                </tr>
+              )}
+            </DataTable>
+          </section>
+        )}
+
+        {/* TAB: Nhân viên phục vụ (with Pagination) */}
+        {activeTab === 'serving' && (
+          <section className={styles.sectionBlock} aria-labelledby="hr-serving-heading">
+            <div className={styles.sectionHeader}>
+              <h2 id="hr-serving-heading" className={styles.sectionTitle}>Nhân viên phục vụ</h2>
+              {unifiedServingRows.length > 0 && (
+                <div className={styles.filterGroup} role="group" aria-label="Lọc nhu cầu nhân viên phục vụ">
+                  <Button
+                    size="compact"
+                    autoWidth
+                    tone={!onlyShortfallServing ? 'primary' : 'secondary'}
+                    onClick={() => {
+                      setOnlyShortfallServing(false)
+                      setServingPage(1)
+                    }}
+                  >
+                    Tất cả ({unifiedServingRows.length})
+                  </Button>
+                  <Button
+                    size="compact"
+                    autoWidth
+                    tone={onlyShortfallServing ? 'primary' : 'secondary'}
+                    onClick={() => {
+                      setOnlyShortfallServing(true)
+                      setServingPage(1)
+                    }}
+                  >
+                    Còn thiếu ({unifiedServingRows.filter(r => r.assignedUserIds.length < r.requiredCount).length})
+                  </Button>
                 </div>
-                {unifiedServingRows.length > 0 && (
-                  <div className={styles.filterGroup} role="group" aria-label="Lọc nhu cầu nhân viên phục vụ">
-                    <Button
-                      size="compact"
-                      autoWidth
-                      tone={!onlyShortfall ? 'primary' : 'secondary'}
-                      onClick={() => setOnlyShortfall(false)}
-                    >
-                      Tất cả ({unifiedServingRows.length})
-                    </Button>
-                    <Button
-                      size="compact"
-                      autoWidth
-                      tone={onlyShortfall ? 'primary' : 'secondary'}
-                      onClick={() => setOnlyShortfall(true)}
-                    >
-                      Còn thiếu ({shortfallRows.length})
-                    </Button>
-                  </div>
-                )}
-              </div>
+              )}
+            </div>
 
-              {optionsError ? (
-                <Notice tone="error" title="Chưa tải được danh sách ứng viên">
-                  <p>{staffingError(optionsError)}</p>
-                  <Button tone="secondary" size="compact" autoWidth onClick={onRetryOptions}>
-                    Thử lại
-                  </Button>
-                </Notice>
-              ) : null}
+            {optionsError && !readOnly ? (
+              <Notice tone="error" title="Chưa tải được danh sách ứng viên">
+                <p>{staffingError(optionsError)}</p>
+                <Button tone="secondary" size="compact" autoWidth onClick={onRetryOptions}>
+                  Thử lại
+                </Button>
+              </Notice>
+            ) : null}
 
-              {unifiedServingRows.length === 0 ? (
-                <Empty title="Không có nhu cầu nhân viên phục vụ theo dịch vụ hoặc khu vực" />
-              ) : visibleServingRows.length === 0 ? (
-                <Empty title="Tất cả vị trí dịch vụ và khu vực đã đáp ứng nhu cầu hiện tại">
-                  <Button tone="secondary" size="compact" autoWidth onClick={() => setOnlyShortfall(false)}>
-                    Xem tất cả ({unifiedServingRows.length})
-                  </Button>
-                </Empty>
-              ) : (
-                <DataTable
-                  label="Bảng phân công nhân viên phục vụ theo dịch vụ và khu vực"
-                  headers={['Dịch vụ / Vị trí', 'Khu vực', 'Nhu cầu', 'Nhân viên đã phân công', 'Thao tác']}
+            {unifiedServingRows.length === 0 ? (
+              <Empty title={readiness.unknownServiceDemand ? 'Chưa xác định định biên dịch vụ' : 'Không có nhu cầu nhân viên phục vụ'} />
+            ) : filteredServingRows.length === 0 ? (
+              <Empty title="Tất cả nhu cầu dịch vụ và khu vực đã đủ lượt phân công">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setOnlyShortfallServing(false)
+                    setServingPage(1)
+                  }}
                 >
-                  {visibleServingRows.map(row => {
+                  Xem tất cả
+                </Button>
+              </Empty>
+            ) : (
+              <>
+                <DataTable
+                  label="Bảng phân công nhân viên phục vụ"
+                  headers={
+                    canAssignNeeds
+                      ? ['Công việc / Dịch vụ', 'Khu vực', 'Nhu cầu', 'Nhân viên đã phân công', 'Tình trạng', 'Thao tác']
+                      : ['Công việc / Dịch vụ', 'Khu vực', 'Nhu cầu', 'Nhân viên đã phân công', 'Tình trạng']
+                  }
+                >
+                  {pagedServingRows.map(row => {
                     const gap = Math.max(0, row.requiredCount - row.assignedUserIds.length)
-                    const covered = gap === 0 && row.uncoveredWindows === 0
                     return (
                       <tr key={row.key}>
                         <th scope="row">
@@ -609,17 +763,8 @@ export function HrStaffingDetail({
                           <span className={styles.cellSecondary}>{row.subLabel}</span>
                         </th>
                         <td>{row.areaName}</td>
-                        <td>
-                          <Badge
-                            label={
-                              covered
-                                ? `${row.assignedUserIds.length}/${row.requiredCount} · Đủ`
-                                : gap > 0
-                                  ? `${row.assignedUserIds.length}/${row.requiredCount} · Thiếu ${gap}`
-                                  : `Thiếu ${row.uncoveredWindows} khung giờ`
-                            }
-                            tone={covered ? 'success' : 'warning'}
-                          />
+                        <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                          {row.assignedUserIds.length}/{row.requiredCount}
                         </td>
                         <td>
                           {row.assignedUserIds.length === 0 ? (
@@ -655,8 +800,17 @@ export function HrStaffingDetail({
                           )}
                         </td>
                         <td>
-                          {canAssignNeeds ? (
-                            gap > 0 ? (
+                          {isStalePlan ? (
+                            <Badge label="Cần cập nhật" tone="warning" />
+                          ) : gap > 0 ? (
+                            <Badge label="Còn thiếu" tone="warning" />
+                          ) : (
+                            <Badge label="Đủ" tone="success" />
+                          )}
+                        </td>
+                        {canAssignNeeds && (
+                          <td>
+                            {gap > 0 ? (
                               <Button
                                 tone="secondary"
                                 size="compact"
@@ -687,235 +841,280 @@ export function HrStaffingDetail({
                                 Thêm nhân viên
                               </Button>
                             ) : (
-                              <span className={styles.cellSecondary}>Đã đủ</span>
-                            )
-                          ) : (
-                            <span className={styles.cellSecondary}>Chỉ đọc</span>
-                          )}
-                        </td>
+                              <span className={styles.cellSecondary}>—</span>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     )
                   })}
                 </DataTable>
-              )}
-            </section>
-          </div>
-        )}
 
-        {activeTab === 'windows' && (
-          <div className={styles.tabPanel}>
-            <section className={styles.sectionBlock} aria-labelledby="hr-windows-heading">
-              <div className={styles.sectionHeader}>
-                <h2 id="hr-windows-heading" className={styles.sectionTitle}>Khung giờ vận hành dịch vụ</h2>
-                <span className={styles.sectionMeta}>Định dạng 24h · Phân công trực tiếp theo từng khung giờ</span>
-              </div>
-
-              {workPlanLoading ? (
-                <Loading label="Đang tải khung giờ vận hành…" />
-              ) : workPlanError ? (
-                <Notice tone="error" title="Chưa tải được khung giờ vận hành">
-                  <p>{staffingError(workPlanError)}</p>
-                  <Button tone="secondary" size="compact" autoWidth onClick={onRetryWorkPlan}>
-                    Thử lại
-                  </Button>
-                </Notice>
-              ) : windowsByDay.length === 0 ? (
-                <Empty title="Không có khung giờ vận hành dịch vụ cần phân công" />
-              ) : (
-                windowsByDay.map(([dayLabel, windowsInDay]) => (
-                  <div key={dayLabel} className={styles.dayGroup}>
-                    <div className={styles.dayHeading}>
-                      <h4>Ngày {dayLabel}</h4>
-                      <span className={styles.sectionMeta}>{windowsInDay.length} khung giờ</span>
-                    </div>
-                    <DataTable
-                      label={`Khung giờ vận hành ngày ${dayLabel}`}
-                      headers={['Dịch vụ', 'Giờ vận hành (24h)', 'Nhu cầu', 'Nhân viên đã phân công', 'Thao tác']}
-                    >
-                      {windowsInDay.map(win => {
-                        const reqCount = win.requiredStaffCount ?? 1
-                        const assignedIds = win.userIds ?? []
-                        const gap = Math.max(0, reqCount - assignedIds.length)
-                        const covered = gap === 0
-                        const startT = formatHrTime24(win.startsAt)
-                        const endT = formatHrTime24(win.endsAt)
-                        const timeRange = startT && endT ? `${startT} – ${endT}` : '—'
-
-                        return (
-                          <tr key={win.windowId}>
-                            <th scope="row">{win.name}</th>
-                            <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                              {timeRange}
-                            </td>
-                            <td>
-                              <Badge
-                                label={`${assignedIds.length}/${reqCount} người`}
-                                tone={covered ? 'success' : 'warning'}
-                              />
-                            </td>
-                            <td>
-                              {assignedIds.length === 0 ? (
-                                <span className={styles.cellSecondary}>Chưa phân công</span>
-                              ) : (
-                                <div className={styles.staffChips}>
-                                  {assignedIds.map(uid => {
-                                    const label = win.staff?.find(s => s.userId === uid)?.fullName || staffName(uid)
-                                    return (
-                                      <span key={uid} className={styles.staffChip}>
-                                        <span>{label}</span>
-                                        {canAssignNeeds && (
-                                          <button
-                                            type="button"
-                                            className={styles.chipRemoveBtn}
-                                            disabled={disabled}
-                                            aria-label={`Gỡ ${label} khỏi khung giờ ${win.name}`}
-                                            onClick={() => void onAssignWindow(win.windowId, uid, false)}
-                                          >
-                                            Gỡ
-                                          </button>
-                                        )}
-                                      </span>
-                                    )
-                                  })}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              {canAssignNeeds ? (
-                                <Button
-                                  tone="secondary"
-                                  size="compact"
-                                  autoWidth
-                                  disabled={disabled || optionsLoading}
-                                  onClick={() =>
-                                    setModalTarget({
-                                      kind: 'window',
-                                      windowId: win.windowId,
-                                      serviceName: win.name,
-                                      windowLabel: `${dayLabel} · ${timeRange}`,
-                                      missingCount: gap,
-                                      assignedIds,
-                                    })
-                                  }
-                                >
-                                  Thêm nhân viên
-                                </Button>
-                              ) : (
-                                <span className={styles.cellSecondary}>Chỉ đọc</span>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </DataTable>
-                  </div>
-                ))
-              )}
-            </section>
-          </div>
-        )}
-
-        {activeTab === 'activities' && (
-          <div className={styles.tabPanel}>
-            {canAssignNeeds && !stale && activitySection ? (
-              activitySection
-            ) : (
-              <section className={styles.sectionBlock} aria-labelledby="hr-activities-readonly-heading">
-                <div className={styles.sectionHeader}>
-                  <h2 id="hr-activities-readonly-heading" className={styles.sectionTitle}>
-                    Hoạt động và tour bờ
-                  </h2>
-                  {isStalePlan && (
-                    <span className={styles.sectionMeta}>Chỉ đọc do phương án tàu đã thay đổi</span>
-                  )}
-                </div>
-
-                {details.activities.length === 0 ? (
-                  <Empty title="Không có hoạt động hoặc tour bờ cần phân công" />
-                ) : (
-                  <DataTable
-                    label="Danh sách hoạt động và tour bờ"
-                    headers={['Hoạt động / Tour bờ', 'Loại', 'Nhu cầu', 'Người phụ trách', 'Tình trạng']}
-                  >
-                    {details.activities.map(activity => {
-                      const req = activity.requiredStaffCount
-                      const known = typeof req === 'number' && Number.isInteger(req) && req > 0
-                      const covered = known && activity.staffIds.length >= req
-                      return (
-                        <tr key={activity.activityId}>
-                          <th scope="row">{activity.name}</th>
-                          <td>{formatActivityKind(activity.kind)}</td>
-                          <td style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {known ? `${activity.staffIds.length}/${req} người` : 'Chưa xác định'}
-                          </td>
-                          <td>
-                            {activity.staffIds.length > 0
-                              ? activity.staffIds.map(staffName).join(', ')
-                              : <span className={styles.cellSecondary}>Chưa phân công</span>}
-                          </td>
-                          <td>
-                            <Badge
-                              label={!known ? 'Chưa xác định' : covered ? 'Đủ người' : 'Còn thiếu'}
-                              tone={!known ? 'neutral' : covered ? 'success' : 'warning'}
-                            />
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </DataTable>
-                )}
-              </section>
+                <HrPagination
+                  page={safeServingPage}
+                  pageSize={servingPageSize}
+                  totalItems={filteredServingRows.length}
+                  pageSizeOptions={TABLE_PAGE_OPTIONS}
+                  itemLabel="nhu cầu"
+                  ariaLabel="Phân trang nhu cầu nhân viên phục vụ"
+                  onPageChange={setServingPage}
+                  onPageSizeChange={size => {
+                    setServingPageSize(size)
+                    setServingPage(1)
+                  }}
+                />
+              </>
             )}
-          </div>
+          </section>
         )}
 
-        {activeTab === 'ship' && <HrShipReference details={details} />}
-      </div>
+        {/* TAB: Ca làm việc (Unified SERVICE windows + ONBOARD + SHORE shifts with filters & Pagination) */}
+        {activeTab === 'shifts' && (
+          <section className={styles.sectionBlock} aria-labelledby="hr-shifts-heading">
+            <div className={styles.sectionHeader}>
+              <h2 id="hr-shifts-heading" className={styles.sectionTitle}>Ca làm việc</h2>
+              <span className={styles.sectionMeta}>Khung giờ dịch vụ, hoạt động trên tàu và tour bờ (giờ 24h)</span>
+            </div>
 
-      {/* 5. Sticky Bottom Action Bar */}
-      <footer className={styles.actionBar} role="region" aria-label="Thao tác bàn giao phương án">
-        <div className={styles.actionBarRow}>
-          <div className={styles.actionBarStatus}>
-            {isStalePlan ? (
-              <>
-                <Badge label="Phương án cần cập nhật" tone="warning" />
-                <span>Cần trả phương án về Quản lý tàu trước khi tiếp tục phân công.</span>
-              </>
-            ) : readiness.canSubmitToPlanner ? (
-              <>
-                <Badge label="Sẵn sàng gửi duyệt" tone="success" />
-                <span>Các điều kiện kiểm tra hiện tại đã đáp ứng.</span>
-              </>
-            ) : (
-              <>
-                <Badge label={`Còn ${readiness.blockers.length} điều kiện chưa đạt`} tone="warning" />
+            {allShifts.length > 0 && (
+              <div className={styles.filterGroup} style={{ flexWrap: 'wrap', gap: '10px', alignItems: 'flex-end' }}>
+                <Field htmlFor="hr-shift-kind-filter" label="Loại công việc">
+                  <select
+                    id="hr-shift-kind-filter"
+                    value={shiftKindFilter}
+                    onChange={event => {
+                      setShiftKindFilter(event.target.value as 'ALL' | 'SERVICE' | 'ONBOARD' | 'SHORE')
+                      setShiftPage(1)
+                    }}
+                  >
+                    <option value="ALL">Tất cả</option>
+                    <option value="SERVICE">Dịch vụ</option>
+                    <option value="ONBOARD">Hoạt động trên tàu</option>
+                    <option value="SHORE">Tour bờ</option>
+                  </select>
+                </Field>
+                {shiftDateOptions.length > 1 && (
+                  <Field htmlFor="hr-shift-date-filter" label="Ngày làm việc">
+                    <select
+                      id="hr-shift-date-filter"
+                      value={shiftDateFilter}
+                      onChange={event => {
+                        setShiftDateFilter(event.target.value)
+                        setShiftPage(1)
+                      }}
+                    >
+                      <option value="">Tất cả các ngày</option>
+                      {shiftDateOptions.map(day => (
+                        <option key={day} value={day}>{day}</option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
                 <Button
-                  tone="text"
                   size="compact"
                   autoWidth
-                  onClick={() => setShowBlockers(prev => !prev)}
+                  tone={onlyShortfallShifts ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    setOnlyShortfallShifts(prev => !prev)
+                    setShiftPage(1)
+                  }}
                 >
-                  {showBlockers ? 'Ẩn danh sách' : 'Xem điều kiện còn thiếu'}
+                  {onlyShortfallShifts ? 'Đang lọc: Còn thiếu' : 'Chỉ ca còn thiếu'}
                 </Button>
-              </>
+              </div>
             )}
-          </div>
 
-          <div className={styles.actionBarButtons}>
-            {isStalePlan ? (
-              <Button
-                disabled={disabled}
-                onClick={() => {
-                  setReturnError('')
-                  setReturnModalOpen(true)
-                }}
-              >
-                Trả về Quản lý tàu
-              </Button>
-            ) : (
-              <>
+            {workPlanLoading ? (
+              <Loading label="Đang tải danh sách ca làm việc…" />
+            ) : workPlanError ? (
+              <Notice tone="error" title="Chưa tải được danh sách ca làm việc">
+                <p>{staffingError(workPlanError)}</p>
+                <Button tone="secondary" size="compact" autoWidth onClick={onRetryWorkPlan}>
+                  Thử lại
+                </Button>
+              </Notice>
+            ) : allShifts.length === 0 ? (
+              <Empty title="Không có ca làm việc cần phân công" />
+            ) : filteredShifts.length === 0 ? (
+              <Empty title="Không có ca làm việc khớp bộ lọc">
                 <Button
                   tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setShiftKindFilter('ALL')
+                    setShiftDateFilter('')
+                    setOnlyShortfallShifts(false)
+                    setShiftPage(1)
+                  }}
+                >
+                  Xóa lọc
+                </Button>
+              </Empty>
+            ) : (
+              <>
+                <DataTable
+                  label="Danh sách ca làm việc của chuyến"
+                  headers={
+                    canAssignNeeds
+                      ? ['Công việc', 'Loại', 'Ngày & giờ (24h)', 'Nhu cầu', 'Người phụ trách', 'Thao tác']
+                      : ['Công việc', 'Loại', 'Ngày & giờ (24h)', 'Nhu cầu', 'Người phụ trách']
+                  }
+                >
+                  {pagedShifts.map(row => {
+                    const knownReq = row.requiredCount !== null
+                    const gap = knownReq ? Math.max(0, row.requiredCount! - row.assignedIds.length) : 0
+                    return (
+                      <tr key={row.key}>
+                        <th scope="row">{row.name}</th>
+                        <td>{shiftKindLabel(row.kind)}</td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                          <span className={styles.cellPrimary}>{row.dateLabel}</span>
+                          <span className={styles.cellSecondary}>{row.timeLabel}</span>
+                        </td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                          {knownReq ? `${row.assignedIds.length}/${row.requiredCount}` : 'Chưa xác định'}
+                        </td>
+                        <td>
+                          {row.assignedIds.length === 0 ? (
+                            <span className={styles.cellSecondary}>Chưa phân công</span>
+                          ) : (
+                            <div className={styles.staffChips}>
+                              {row.assignedIds.map(uid => {
+                                const label = row.staffNames.get(uid) || staffName(uid)
+                                return (
+                                  <span key={uid} className={styles.staffChip}>
+                                    <span>{label}</span>
+                                    {canAssignNeeds && row.kind === 'SERVICE' && row.windowId && (
+                                      <button
+                                        type="button"
+                                        className={styles.chipRemoveBtn}
+                                        disabled={disabled}
+                                        aria-label={`Gỡ ${label} khỏi ${row.name}`}
+                                        onClick={() => void onAssignWindow(row.windowId!, uid, false)}
+                                      >
+                                        Gỡ
+                                      </button>
+                                    )}
+                                    {canAssignNeeds && (row.kind === 'ONBOARD' || row.kind === 'SHORE') && row.resourceId && (
+                                      <button
+                                        type="button"
+                                        className={styles.chipRemoveBtn}
+                                        disabled={disabled || shiftRemoveBusy}
+                                        aria-label={`Gỡ ${label} khỏi ca ${row.name}`}
+                                        onClick={() =>
+                                          void handleRemoveActivityShift(
+                                            row.kind as 'ONBOARD' | 'SHORE',
+                                            row.resourceId!,
+                                            uid,
+                                          )
+                                        }
+                                      >
+                                        Gỡ
+                                      </button>
+                                    )}
+                                  </span>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        {canAssignNeeds && (
+                          <td>
+                            {row.kind === 'SERVICE' && row.windowId ? (
+                              <Button
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                disabled={disabled || optionsLoading}
+                                onClick={() =>
+                                  setModalTarget({
+                                    kind: 'window',
+                                    windowId: row.windowId!,
+                                    serviceName: row.name,
+                                    windowLabel: `${row.dateLabel} · ${row.timeLabel}`,
+                                    missingCount: gap,
+                                    assignedIds: row.assignedIds,
+                                  })
+                                }
+                              >
+                                Thêm nhân viên
+                              </Button>
+                            ) : (row.kind === 'ONBOARD' || row.kind === 'SHORE') && row.resourceId && row.definitionId ? (
+                              <Button
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                disabled={disabled}
+                                onClick={() =>
+                                  setShiftModalTarget({
+                                    kind: row.kind as 'ONBOARD' | 'SHORE',
+                                    resourceId: row.resourceId!,
+                                    definitionId: row.definitionId!,
+                                    shiftName: row.name,
+                                    windowLabel: `${row.dateLabel} · ${row.timeLabel}`,
+                                    missingCount: gap,
+                                  })
+                                }
+                              >
+                                Phân ca
+                              </Button>
+                            ) : (
+                              <span className={styles.cellSecondary}>—</span>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+
+                <HrPagination
+                  page={safeShiftPage}
+                  pageSize={shiftPageSize}
+                  totalItems={filteredShifts.length}
+                  pageSizeOptions={TABLE_PAGE_OPTIONS}
+                  itemLabel="ca làm việc"
+                  ariaLabel="Phân trang ca làm việc"
+                  onPageChange={setShiftPage}
+                  onPageSizeChange={size => {
+                    setShiftPageSize(size)
+                    setShiftPage(1)
+                  }}
+                />
+              </>
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* 4. Compact Sticky Action Bar (ONLY when editable) */}
+      {!readOnly && (
+        <footer className={styles.actionBar} role="region" aria-label="Thao tác bàn giao phương án">
+          <div className={styles.actionBarRow}>
+            <div className={styles.actionBarStatus}>
+              {isStalePlan ? (
+                <span>Cần trả phương án về Quản lý tàu để cập nhật lại.</span>
+              ) : readiness.canSubmitToPlanner ? (
+                <span>Các điều kiện kiểm tra hiện tại đã đáp ứng.</span>
+              ) : (
+                <>
+                  <span>Còn {readiness.blockers.length} điều kiện chưa đáp ứng</span>
+                  <Button
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    onClick={() => setShowBlockers(prev => !prev)}
+                  >
+                    {showBlockers ? 'Ẩn chi tiết' : 'Xem chi tiết'}
+                  </Button>
+                </>
+              )}
+            </div>
+
+            <div className={styles.actionBarButtons}>
+              {isStalePlan ? (
+                <Button
                   disabled={disabled}
                   onClick={() => {
                     setReturnError('')
@@ -924,41 +1123,54 @@ export function HrStaffingDetail({
                 >
                   Trả về Quản lý tàu
                 </Button>
-                <Button
-                  busy={busy}
-                  disabled={disabled || !readiness.canSubmitToPlanner}
-                  onClick={onSubmitToPlanner}
-                >
-                  Gửi Quản lý lịch trình
-                </Button>
-              </>
-            )}
+              ) : (
+                <>
+                  <Button
+                    tone="secondary"
+                    disabled={disabled}
+                    onClick={() => {
+                      setReturnError('')
+                      setReturnModalOpen(true)
+                    }}
+                  >
+                    Trả về Quản lý tàu
+                  </Button>
+                  <Button
+                    busy={busy}
+                    disabled={disabled || !readiness.canSubmitToPlanner}
+                    onClick={onSubmitToPlanner}
+                  >
+                    Gửi Quản lý lịch trình
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
-        </div>
 
-        {!isStalePlan && !readiness.canSubmitToPlanner && showBlockers && (
-          <ul className={styles.blockerList} aria-label="Danh sách điều kiện chưa đáp ứng">
-            {readiness.blockers.map(blocker => (
-              <li key={blocker.key} className={styles.blockerItem}>
-                <span>{blocker.label}</span>
-                <Button
-                  tone="text"
-                  size="compact"
-                  autoWidth
-                  onClick={() => {
-                    setActiveTab(blocker.targetTab)
-                    setShowBlockers(false)
-                  }}
-                >
-                  Đi tới mục này
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </footer>
+          {!isStalePlan && !readiness.canSubmitToPlanner && showBlockers && (
+            <ul className={styles.blockerList} aria-label="Danh sách điều kiện chưa đáp ứng">
+              {readiness.blockers.map(blocker => (
+                <li key={blocker.key} className={styles.blockerItem}>
+                  <span>{blocker.label}</span>
+                  <Button
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setSelectedTab(blocker.targetTab)
+                      setShowBlockers(false)
+                    }}
+                  >
+                    Đi tới mục này
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </footer>
+      )}
 
-      {/* Reusable Assignment Modal */}
+      {/* Modals */}
       {modalTarget && (
         <HrAssignmentModal
           title={
@@ -1008,7 +1220,37 @@ export function HrStaffingDetail({
         />
       )}
 
-      {/* Return to Ship Manager Modal */}
+      {shiftModalTarget && (
+        <HrShiftCandidateModal
+          cruiseId={current.cruiseId}
+          revision={current.revision}
+          kind={shiftModalTarget.kind}
+          resourceId={shiftModalTarget.resourceId}
+          definitionId={shiftModalTarget.definitionId}
+          shiftName={shiftModalTarget.shiftName}
+          windowLabel={shiftModalTarget.windowLabel}
+          missingCount={shiftModalTarget.missingCount}
+          options={options}
+          onClose={() => setShiftModalTarget(null)}
+          onChanged={onChangedAll}
+        />
+      )}
+
+      {shipManagerModalOpen && (
+        <ShipManagerAssignmentModal
+          cruise={{
+            cruiseId: current.cruiseId,
+            cruiseName: current.cruiseName,
+            cruiseCode: current.cruiseCode,
+          }}
+          onClose={() => setShipManagerModalOpen(false)}
+          onAssigned={() => {
+            setShipManagerModalOpen(false)
+            onChangedAll()
+          }}
+        />
+      )}
+
       {returnModalOpen && (
         <Modal
           title="Trả phương án về Quản lý tàu"

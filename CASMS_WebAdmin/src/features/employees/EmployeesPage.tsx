@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
-import { Badge, Button, DataTable, Empty, Field, Icon, Loading, Modal, Notice, PageHeader } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader } from '@/shared/ui'
+import { HrPagination } from '@/shared/ui/HrPagination'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { useSearchParams } from 'react-router'
 import { AccountAccess } from './AccountAccess'
@@ -19,8 +20,8 @@ import {
   departmentList,
   EMPLOYEE_CODE_REGEX,
   accountStatus,
-  employeeInitials,
   resolveAccountStatusBadge,
+  resolveUnifiedEmployeeStatus,
   validateDateOfBirth,
   validatePhone,
   suggestEmployeeCode,
@@ -30,6 +31,8 @@ import {
   type UnifiedStaffRow,
   type EmployeeFieldErrors,
 } from './employee-model'
+
+const EMP_PAGE_SIZE_OPTIONS = [10, 20, 50] as const
 
 function apiErrorText(reason: unknown, fallback: string) {
   if (reason instanceof ApiError) {
@@ -102,36 +105,11 @@ export function EmployeesPage() {
   const [inactivateError, setInactivateError] = useState('')
   const [inactivateBusy, setInactivateBusy] = useState(false)
 
-  // Retry activation email state
+  // Retry activation email & detail drawer state
   const [retryingEmployeeId, setRetryingEmployeeId] = useState<string | null>(null)
   const [detailEmployeeId, setDetailEmployeeId] = useState<string | null>(null)
-  const [openMenu, setOpenMenu] = useState<{ id: string; top: number; right: number } | null>(null)
   const [empPage, setEmpPage] = useState(1)
-  const EMP_PAGE_SIZE = 20
-
-  useEffect(() => {
-    if (!openMenu) return
-    function handlePointerDown(event: MouseEvent) {
-      if (event.target instanceof Element && event.target.closest('[data-emp-menu]')) return
-      setOpenMenu(null)
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpenMenu(null)
-    }
-    function handleScrollOrResize() {
-      setOpenMenu(null)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('scroll', handleScrollOrResize, true)
-    window.addEventListener('resize', handleScrollOrResize)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('scroll', handleScrollOrResize, true)
-      window.removeEventListener('resize', handleScrollOrResize)
-    }
-  }, [openMenu])
+  const [empPageSize, setEmpPageSize] = useState<number>(10)
 
   const loadUsers = useCallback(async (signal: AbortSignal) => {
     if (!allowed) return []
@@ -247,9 +225,22 @@ export function EmployeesPage() {
     return [row.primaryName, row.secondaryLine, row.roleText, row.orgText]
       .some(value => value.toLocaleLowerCase('vi').includes(normalizedQuery))
   }), [unifiedRows, usersById, accountStatusFilter, roleFilter, statusFilter, normalizedQuery])
-  const empTotalPages = Math.max(1, Math.ceil(filteredRows.length / EMP_PAGE_SIZE))
+  const duplicateFullNames = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const emp of employeesQuery.data ?? []) {
+      const norm = emp.fullName.trim().toLocaleLowerCase('vi')
+      counts.set(norm, (counts.get(norm) ?? 0) + 1)
+    }
+    const dups = new Set<string>()
+    for (const [name, count] of counts) {
+      if (count > 1) dups.add(name)
+    }
+    return dups
+  }, [employeesQuery.data])
+
+  const empTotalPages = Math.max(1, Math.ceil(filteredRows.length / empPageSize))
   const safeEmpPage = Math.min(empPage, empTotalPages)
-  const pagedRows = filteredRows.slice((safeEmpPage - 1) * EMP_PAGE_SIZE, safeEmpPage * EMP_PAGE_SIZE)
+  const pagedRows = filteredRows.slice((safeEmpPage - 1) * empPageSize, safeEmpPage * empPageSize)
   const hasFilters = Boolean(searchTerm.trim() || roleFilter || statusFilter || accountStatusFilter)
 
   function resetForm() {
@@ -518,7 +509,6 @@ export function EmployeesPage() {
 
   const createPositions = deptSelect && deptSelect !== CUSTOM_OPTION ? (departmentPositions[deptSelect] ?? []) : []
   const editPositions = editDeptSelect && editDeptSelect !== CUSTOM_OPTION ? (departmentPositions[editDeptSelect] ?? []) : []
-  const showEmployeeActions = canUpdateEmployee || canChangeStatus
   const selectedRow = unifiedRows.find(row => (row.kind === 'employee' ? row.employee.userId : row.user.id) === selectedAccount)
   const detailEmployee = detailEmployeeId
     ? (employeesQuery.data ?? []).find(emp => emp.employeeId === detailEmployeeId) ?? null
@@ -649,34 +639,26 @@ export function EmployeesPage() {
               </Empty>
             )}
             {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
-              <DataTable
-                label="Danh sách nhân viên"
-                headers={[
-                  'Nhân viên',
-                  'Vai trò',
-                  'Bộ phận & chức vụ',
-                  'Trạng thái hồ sơ',
-                  'Trạng thái tài khoản',
-                  ...(isAdmin ? ['Quyền truy cập'] : ['Thao tác']),
-                ]}
-              >
-                {pagedRows.map(row => {
-                  const st = accountStatus(row.status)
-                  const rowUserId = row.kind === 'employee' ? row.employee.userId : row.user.id
-                  const linkedAccount = usersById.get(rowUserId)
-                  const accSt = resolveAccountStatusBadge(row.kind === 'employee' ? row.employee.status : null, linkedAccount?.status)
-                  const isSelf = rowUserId === access.userId
-                  const menuOpen = row.kind === 'employee' && openMenu?.id === row.employee.employeeId
-                  const canRetryRow = row.kind === 'employee' && canUpdateEmployee && row.employee.status === 'PENDING_ACTIVATION'
-                  const canInactivateRow = row.kind === 'employee' && canChangeStatus && row.employee.status !== 'INACTIVE' && !isSelf
-                  const hasDropdownActions = row.kind === 'employee' && (canUpdateEmployee || canRetryRow || canInactivateRow)
-                  return (
-                    <tr key={row.key}>
-                      <th scope="row">
-                        <div className={styles.staffCell}>
-                          <span className={styles.avatarSm} aria-hidden="true">
-                            {employeeInitials(row.primaryName)}
-                          </span>
+              isAdmin ? (
+                <DataTable
+                  label="Danh sách tài khoản và nhân sự"
+                  headers={[
+                    'Nhân sự',
+                    'Vai trò',
+                    'Bộ phận / Chức vụ',
+                    'Hồ sơ nhân sự',
+                    'Tài khoản đăng nhập',
+                    'Quyền truy cập',
+                  ]}
+                >
+                  {pagedRows.map(row => {
+                    const st = accountStatus(row.status)
+                    const rowUserId = row.kind === 'employee' ? row.employee.userId : row.user.id
+                    const linkedAccount = usersById.get(rowUserId)
+                    const accSt = resolveAccountStatusBadge(row.kind === 'employee' ? row.employee.status : null, linkedAccount?.status)
+                    return (
+                      <tr key={row.key}>
+                        <th scope="row">
                           <div className={styles.staffCellCopy}>
                             <span className={styles.staffName}>{row.primaryName}</span>
                             {row.kind === 'employee' ? (
@@ -686,141 +668,87 @@ export function EmployeesPage() {
                               </>
                             ) : row.secondaryLine && <span className={styles.employeeEmail}>{row.secondaryLine}</span>}
                           </div>
-                        </div>
-                      </th>
-                      <td>{row.roleText}</td>
-                      <td>
-                        <span className={row.kind === 'account' ? styles.mutedText : undefined}>{row.orgText}</span>
-                      </td>
-                      <td>
-                        {row.kind === 'employee' ? <Badge label={st.label} tone={st.tone} /> : <span className={styles.mutedText}>Chưa có hồ sơ</span>}
-                      </td>
-                      <td>
-                        <Badge label={accSt.label} tone={accSt.tone} />
-                      </td>
-                      {isAdmin ? (
+                        </th>
+                        <td>{row.roleText}</td>
+                        <td>
+                          <span className={row.kind === 'account' ? styles.mutedText : undefined}>{row.orgText}</span>
+                        </td>
+                        <td>
+                          {row.kind === 'employee' ? <Badge label={st.label} tone={st.tone} /> : <span className={styles.mutedText}>Chưa có hồ sơ</span>}
+                        </td>
+                        <td>
+                          <Badge label={accSt.label} tone={accSt.tone} />
+                        </td>
                         <td>
                           <Button tone="text" size="compact" autoWidth onClick={() => setParams({ account: rowUserId })}>
                             Xem tài khoản
                           </Button>
                         </td>
-                      ) : (
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              ) : (
+                <DataTable
+                  label="Danh sách nhân viên"
+                  headers={['Họ và tên', 'Vai trò', 'Bộ phận', 'Tình trạng', 'Thao tác']}
+                >
+                  {pagedRows.map(row => {
+                    if (row.kind !== 'employee') return null
+                    const emp = row.employee
+                    const linkedAccount = usersById.get(emp.userId)
+                    const unifiedStatus = resolveUnifiedEmployeeStatus(emp.status, linkedAccount?.status)
+                    const hasDuplicateName = duplicateFullNames.has(emp.fullName.trim().toLocaleLowerCase('vi'))
+                    return (
+                      <tr key={row.key}>
+                        <th scope="row">
+                          <div className={styles.staffCellCopy}>
+                            <span className={styles.staffName}>{emp.fullName}</span>
+                            {hasDuplicateName && <small className={styles.employeeCode}>{emp.employeeCode}</small>}
+                          </div>
+                        </th>
+                        <td>{row.roleText}</td>
                         <td>
-                          {row.kind === 'employee' ? (
-                            <div className={styles.rowActions} data-emp-menu>
-                              <Button
-                                tone="secondary"
-                                size="compact"
-                                autoWidth
-                                onClick={() => {
-                                  setOpenMenu(null)
-                                  setDetailEmployeeId(row.employee.employeeId)
-                                }}
-                              >
-                                Chi tiết
-                              </Button>
-                              {showEmployeeActions && hasDropdownActions && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={styles.menuTrigger}
-                                    aria-label={`Thao tác khác cho ${row.employee.fullName}`}
-                                    aria-haspopup="menu"
-                                    aria-expanded={menuOpen}
-                                    onClick={event => {
-                                      if (menuOpen) {
-                                        setOpenMenu(null)
-                                        return
-                                      }
-                                      const rect = event.currentTarget.getBoundingClientRect()
-                                      setOpenMenu({
-                                        id: row.employee.employeeId,
-                                        top: Math.min(rect.bottom + 4, window.innerHeight - 160),
-                                        right: Math.max(12, window.innerWidth - rect.right),
-                                      })
-                                    }}
-                                  >
-                                    <Icon name="moreHorizontal" size={16} />
-                                  </button>
-                                  {menuOpen && openMenu && (
-                                    <div
-                                      className={styles.dropdownMenuFixed}
-                                      style={{ top: `${openMenu.top}px`, right: `${openMenu.right}px` }}
-                                      role="menu"
-                                      aria-label={`Thao tác cho ${row.employee.fullName}`}
-                                    >
-                                      {canUpdateEmployee && (
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          className={styles.dropdownItem}
-                                          onClick={() => {
-                                            setOpenMenu(null)
-                                            openEditModal(row.employee)
-                                          }}
-                                        >
-                                          Sửa thông tin
-                                        </button>
-                                      )}
-                                      {canRetryRow && (
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          className={styles.dropdownItem}
-                                          disabled={Boolean(retryingEmployeeId)}
-                                          onClick={() => {
-                                            setOpenMenu(null)
-                                            void retryActivationEmail(row.employee)
-                                          }}
-                                        >
-                                          {retryingEmployeeId === row.employee.employeeId ? 'Đang gửi lại email…' : 'Gửi lại email kích hoạt'}
-                                        </button>
-                                      )}
-                                      {canInactivateRow && (
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          className={`${styles.dropdownItem} ${styles.dropdownItemDanger}`}
-                                          onClick={() => {
-                                            setOpenMenu(null)
-                                            setInactivatingEmployee(row.employee)
-                                            setInactivateReason('')
-                                            setInactivateError('')
-                                          }}
-                                        >
-                                          Vô hiệu hóa
-                                        </button>
-                                      )}
-                                    </div>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          ) : (
-                            <span className={styles.mutedText}>—</span>
-                          )}
+                          <span className={emp.department ? undefined : styles.mutedText}>
+                            {emp.department || 'Chưa cập nhật'}
+                          </span>
                         </td>
-                      )}
-                    </tr>
-                  )
-                })}
-              </DataTable>
+                        <td>
+                          <div className={styles.statusCell}>
+                            <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
+                            {unifiedStatus.note && <span className={styles.statusNote}>{unifiedStatus.note}</span>}
+                          </div>
+                        </td>
+                        <td>
+                          <Button
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => setDetailEmployeeId(emp.employeeId)}
+                          >
+                            Chi tiết
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              )
             )}
-            {filteredRows.length > EMP_PAGE_SIZE && (
-              <div className={styles.pagination}>
-                <span>
-                  Hiển thị {(safeEmpPage - 1) * EMP_PAGE_SIZE + 1}–{Math.min(safeEmpPage * EMP_PAGE_SIZE, filteredRows.length)} / {filteredRows.length} nhân viên
-                </span>
-                <div className={styles.paginationControls}>
-                  <Button tone="secondary" size="compact" autoWidth disabled={safeEmpPage <= 1} onClick={() => setEmpPage(p => Math.max(1, p - 1))}>
-                    Trang trước
-                  </Button>
-                  <span>Trang {safeEmpPage} / {empTotalPages}</span>
-                  <Button tone="secondary" size="compact" autoWidth disabled={safeEmpPage >= empTotalPages} onClick={() => setEmpPage(p => Math.min(empTotalPages, p + 1))}>
-                    Trang sau
-                  </Button>
-                </div>
-              </div>
+            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
+              <HrPagination
+                page={safeEmpPage}
+                pageSize={empPageSize}
+                totalItems={filteredRows.length}
+                pageSizeOptions={EMP_PAGE_SIZE_OPTIONS}
+                itemLabel="nhân viên"
+                ariaLabel="Phân trang danh sách nhân viên"
+                onPageChange={setEmpPage}
+                onPageSizeChange={size => {
+                  setEmpPageSize(size)
+                  setEmpPage(1)
+                }}
+              />
             )}
         </section>
       )}

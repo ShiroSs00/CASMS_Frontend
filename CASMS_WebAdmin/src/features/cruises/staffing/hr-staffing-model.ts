@@ -5,12 +5,21 @@ import {
   staffingUncoveredWindows,
   type ReviewDetails,
   type StaffingRequest,
+  type WorkPlan,
 } from './staffing-api'
 import { summarizeOperationalLeadership } from './employee-identity'
 
-export type HrProgressFilter = 'ALL' | 'UNASSIGNED' | 'IN_PROGRESS' | 'CHECKED_COVERED' | 'NEEDS_REVIEW'
+export type ReadinessState = 'MET' | 'UNMET' | 'NOT_APPLICABLE' | 'UNKNOWN'
 
-export type HrProgressBucket = Exclude<HrProgressFilter, 'ALL'>
+export type HrCruiseFilter = 'ALL' | 'NEEDS_ASSIGNMENT' | 'NEEDS_REVIEW' | 'WAITING_OTHERS' | 'APPROVED'
+
+export const hrCruiseFilterLabels: Record<HrCruiseFilter, string> = {
+  ALL: 'Tất cả',
+  NEEDS_ASSIGNMENT: 'Cần phân công',
+  NEEDS_REVIEW: 'Cần rà soát',
+  WAITING_OTHERS: 'Đang chờ bộ phận khác',
+  APPROVED: 'Đã duyệt',
+}
 
 export type HrStaffingProgress = {
   serviceCount: number
@@ -28,11 +37,11 @@ export type HrStaffingProgress = {
   totalSlotsGap: number
   totalWindowCount: number
   uncoveredWindowCount: number
-  hasWindowData: boolean
+  windowReadiness: ReadinessState
+  serviceAndAreaReadiness: ReadinessState
   shipPlanStale: boolean
   needsReview: boolean
   noServiceOrAreaDemand: boolean
-  bucket: HrProgressBucket
 }
 
 export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingProgress {
@@ -47,7 +56,9 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
     let serviceAssigned = 0
     let serviceGap = 0
     let totalWindowCount = 0
-    let hasWindowData = false
+    let anyWindowCountPresent = false
+    let anyWindowCountMissing = false
+    let anyUncoveredMissing = false
     let coveredServiceGroups = 0
 
     for (const item of serviceNeeds) {
@@ -56,11 +67,25 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
       serviceAssigned += assigned
       const gap = Math.max(0, item.requiredCount - assigned)
       serviceGap += gap
+
       if (typeof item.operationalWindowCount === 'number') {
-        hasWindowData = true
+        anyWindowCountPresent = true
         totalWindowCount += item.operationalWindowCount
+        if (item.operationalWindowCount > 0 && typeof item.uncoveredWindowCount !== 'number') {
+          anyUncoveredMissing = true
+        }
+      } else {
+        anyWindowCountMissing = true
       }
-      if (gap === 0 && (item.uncoveredWindowCount ?? 0) === 0) {
+
+      const windowsOk =
+        typeof item.operationalWindowCount === 'number' && item.operationalWindowCount === 0
+          ? true
+          : typeof item.uncoveredWindowCount === 'number'
+            ? item.uncoveredWindowCount === 0
+            : false
+
+      if (gap === 0 && windowsOk) {
         coveredServiceGroups += 1
       }
     }
@@ -87,14 +112,22 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
     const coveredNeedGroups = coveredServiceGroups + coveredAreaGroups
     const noServiceOrAreaDemand = totalNeedGroups === 0 && totalSlotsRequired === 0
 
-    const bucket: HrProgressBucket =
-      shipPlanStale || needsReview
-        ? 'NEEDS_REVIEW'
-        : totalSlotsRequired > 0 && totalSlotsAssigned === 0
-          ? 'UNASSIGNED'
-          : totalSlotsGap === 0 && uncoveredWindowCount === 0 && (totalNeedGroups > 0 || noServiceOrAreaDemand)
-            ? 'CHECKED_COVERED'
-            : 'IN_PROGRESS'
+    const serviceAndAreaReadiness: ReadinessState = noServiceOrAreaDemand
+      ? 'NOT_APPLICABLE'
+      : totalSlotsGap > 0
+        ? 'UNMET'
+        : 'MET'
+
+    const windowReadiness: ReadinessState =
+      serviceNeeds.length === 0
+        ? 'NOT_APPLICABLE'
+        : uncoveredWindowCount > 0
+          ? 'UNMET'
+          : anyUncoveredMissing || (anyWindowCountMissing && !anyWindowCountPresent)
+            ? 'UNKNOWN'
+            : totalWindowCount === 0
+              ? 'NOT_APPLICABLE'
+              : 'MET'
 
     return {
       serviceCount: serviceNeeds.length,
@@ -112,11 +145,11 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
       totalSlotsGap,
       totalWindowCount,
       uncoveredWindowCount,
-      hasWindowData,
+      windowReadiness,
+      serviceAndAreaReadiness,
       shipPlanStale,
       needsReview,
       noServiceOrAreaDemand,
-      bucket,
     }
   }
 
@@ -131,14 +164,6 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
   }
   const serviceGap = staffingMissing(request)
   const noServiceOrAreaDemand = request.requirements.length === 0 && serviceRequired === 0
-  const bucket: HrProgressBucket =
-    shipPlanStale || needsReview
-      ? 'NEEDS_REVIEW'
-      : serviceRequired > 0 && serviceAssigned === 0
-        ? 'UNASSIGNED'
-        : request.requirements.length > 0 && serviceGap === 0
-          ? 'CHECKED_COVERED'
-          : 'IN_PROGRESS'
 
   return {
     serviceCount: request.requirements.length,
@@ -156,15 +181,283 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
     totalSlotsGap: serviceGap,
     totalWindowCount: 0,
     uncoveredWindowCount: 0,
-    hasWindowData: false,
+    windowReadiness: 'NOT_APPLICABLE',
+    serviceAndAreaReadiness: noServiceOrAreaDemand ? 'NOT_APPLICABLE' : serviceGap > 0 ? 'UNMET' : 'MET',
     shipPlanStale,
     needsReview,
     noServiceOrAreaDemand,
-    bucket,
   }
 }
 
-export type HrDetailTabKey = 'staff' | 'windows' | 'activities' | 'ship'
+export type HrCruiseRow = {
+  cruiseId: string
+  cruiseName: string
+  cruiseCode: string
+  departure: string | null
+  returning: string | null
+  needsShipManager: boolean
+  requests: StaffingRequest[]
+  activeRequest: StaffingRequest | null
+  ambiguousRequests: boolean
+  canEditStaffing: boolean
+  isReadOnly: boolean
+  filterBucket: Exclude<HrCruiseFilter, 'ALL'>
+  statusLabel: string
+  statusTone: 'neutral' | 'success' | 'warning' | 'info' | 'error'
+  progressPrimary: string
+  progressSecondary: string | null
+  ctaLabel: 'Phân công' | 'Rà soát' | 'Xem chi tiết'
+  priorityRank: number
+}
+
+function isHrActionableStatus(request: StaffingRequest): boolean {
+  return (
+    request.status === 'SENT_TO_HR' ||
+    (request.workflowVersion !== 'V2' && Boolean(request.shipReviewWorkflow) && request.status === 'SHIP_CONFIRMED')
+  )
+}
+
+/**
+ * Aggregate ship-manager-needed, inbox, and pipeline by cruiseId (each cruise appears once).
+ * Never mutates or invents status; preserves all requestIds if multiple exist for a cruise.
+ */
+export function buildHrCruiseRows({
+  shipManagerNeeded,
+  inbox,
+  pipeline,
+  inboxError,
+}: {
+  shipManagerNeeded: readonly Pick<StaffingRequest, 'cruiseId' | 'cruiseName' | 'cruiseCode'>[]
+  inbox: readonly StaffingRequest[]
+  pipeline: readonly StaffingRequest[]
+  inboxError: boolean
+}): HrCruiseRow[] {
+  const byCruise = new Map<
+    string,
+    {
+      cruiseId: string
+      cruiseName: string
+      cruiseCode: string
+      departure: string | null
+      returning: string | null
+      needsShipManager: boolean
+      inboxById: Map<string, StaffingRequest>
+      allById: Map<string, StaffingRequest>
+    }
+  >()
+
+  const ensureCruise = (cruiseId: string, cruiseName: string, cruiseCode: string) => {
+    let entry = byCruise.get(cruiseId)
+    if (!entry) {
+      entry = {
+        cruiseId,
+        cruiseName,
+        cruiseCode,
+        departure: null,
+        returning: null,
+        needsShipManager: false,
+        inboxById: new Map(),
+        allById: new Map(),
+      }
+      byCruise.set(cruiseId, entry)
+    } else {
+      if (!entry.cruiseName && cruiseName) entry.cruiseName = cruiseName
+      if (!entry.cruiseCode && cruiseCode) entry.cruiseCode = cruiseCode
+    }
+    return entry
+  }
+
+  for (const item of shipManagerNeeded) {
+    const entry = ensureCruise(item.cruiseId, item.cruiseName, item.cruiseCode)
+    entry.needsShipManager = true
+  }
+
+  for (const req of inbox) {
+    const entry = ensureCruise(req.cruiseId, req.cruiseName, req.cruiseCode)
+    if (req.departure) entry.departure = req.departure
+    if (req.returning) entry.returning = req.returning
+    entry.inboxById.set(req.id, req)
+    entry.allById.set(req.id, req)
+  }
+
+  for (const req of pipeline) {
+    const entry = ensureCruise(req.cruiseId, req.cruiseName, req.cruiseCode)
+    if (!entry.departure && req.departure) entry.departure = req.departure
+    if (!entry.returning && req.returning) entry.returning = req.returning
+    if (!entry.allById.has(req.id)) {
+      entry.allById.set(req.id, req)
+    }
+  }
+
+  const rows: HrCruiseRow[] = []
+
+  for (const entry of byCruise.values()) {
+    const allRequests = [...entry.allById.values()]
+    const inboxActionable = [...entry.inboxById.values()].filter(isHrActionableStatus)
+    const nonTerminal = allRequests.filter(r => r.status !== 'CANCELLED' && r.status !== 'RETURNED')
+
+    let activeRequest: StaffingRequest | null = null
+    let ambiguousRequests = false
+
+    if (inboxActionable.length === 1) {
+      activeRequest = inboxActionable[0]
+    } else if (inboxActionable.length > 1) {
+      ambiguousRequests = true
+    } else if (allRequests.length === 1) {
+      activeRequest = allRequests[0]
+    } else if (nonTerminal.length === 1) {
+      activeRequest = nonTerminal[0]
+    } else if (allRequests.length > 1) {
+      ambiguousRequests = true
+    }
+
+    const canEditStaffing = Boolean(
+      !inboxError &&
+        !ambiguousRequests &&
+        activeRequest &&
+        entry.inboxById.has(activeRequest.id) &&
+        isHrActionableStatus(activeRequest),
+    )
+
+    const progress = activeRequest ? analyzeHrStaffingProgress(activeRequest) : null
+    const tracking = activeRequest ? describeTrackingRow(activeRequest) : null
+    const hasStaleOrReview = Boolean(
+      ambiguousRequests ||
+        progress?.shipPlanStale ||
+        progress?.needsReview ||
+        tracking?.needsReview,
+    )
+
+    let filterBucket: HrCruiseRow['filterBucket']
+    let statusLabel: string
+    let statusTone: HrCruiseRow['statusTone']
+    let progressPrimary: string
+    let progressSecondary: string | null = null
+    let ctaLabel: HrCruiseRow['ctaLabel']
+    let priorityRank: number
+
+    if (ambiguousRequests) {
+      filterBucket = 'NEEDS_REVIEW'
+      statusLabel = 'Chưa xác định phương án'
+      statusTone = 'warning'
+      progressPrimary = `${allRequests.length} phương án liên quan`
+      progressSecondary = 'Cần kiểm tra để chọn đúng phương án'
+      ctaLabel = 'Rà soát'
+      priorityRank = 1
+    } else if (!activeRequest && entry.needsShipManager) {
+      filterBucket = 'NEEDS_ASSIGNMENT'
+      statusLabel = 'Chờ phân công Quản lý tàu'
+      statusTone = 'info'
+      progressPrimary = 'Chưa có Quản lý tàu'
+      progressSecondary = null
+      ctaLabel = 'Phân công'
+      priorityRank = 0
+    } else if (canEditStaffing && activeRequest && progress) {
+      if (progress.shipPlanStale) {
+        filterBucket = 'NEEDS_REVIEW'
+        statusLabel = 'Phương án cần cập nhật'
+        statusTone = 'warning'
+        progressPrimary = 'Phương án tàu đã thay đổi'
+        progressSecondary = 'Cần trả về Quản lý tàu'
+        ctaLabel = 'Rà soát'
+        priorityRank = 1
+      } else {
+        filterBucket = 'NEEDS_ASSIGNMENT'
+        statusLabel = entry.needsShipManager ? 'Chờ phân công Quản lý tàu & nhân viên' : 'Chờ phân công'
+        statusTone = 'info'
+        if (progress.noServiceOrAreaDemand) {
+          progressPrimary = 'Không có nhu cầu dịch vụ/khu vực'
+        } else {
+          progressPrimary = `${progress.totalSlotsAssigned}/${progress.totalSlotsRequired} lượt phân công`
+        }
+        if (progress.windowReadiness === 'UNMET') {
+          progressSecondary = `Thiếu ${progress.uncoveredWindowCount} khung giờ`
+        } else if (progress.windowReadiness === 'UNKNOWN') {
+          progressSecondary = 'Khung giờ: Chưa xác định'
+        } else if (entry.needsShipManager) {
+          progressSecondary = 'Thiếu Quản lý tàu'
+        }
+        ctaLabel = 'Phân công'
+        priorityRank = 0
+      }
+    } else if (activeRequest && tracking) {
+      if (activeRequest.status === 'OPS_APPROVED') {
+        filterBucket = hasStaleOrReview ? 'NEEDS_REVIEW' : 'APPROVED'
+        statusLabel = 'Đã duyệt'
+        statusTone = hasStaleOrReview ? 'warning' : 'success'
+        progressPrimary = hasStaleOrReview ? 'Cần rà soát' : 'Đáp ứng theo dữ liệu hiện có'
+        progressSecondary = tracking.primaryIssue
+        ctaLabel = hasStaleOrReview ? 'Rà soát' : 'Xem chi tiết'
+        priorityRank = hasStaleOrReview ? 2 : 4
+      } else {
+        filterBucket = hasStaleOrReview ? 'NEEDS_REVIEW' : 'WAITING_OTHERS'
+        statusLabel = tracking.recordStatusLabel
+        statusTone = hasStaleOrReview ? 'warning' : tracking.recordStatusTone
+        progressPrimary = `Bước: ${tracking.currentStepLabel}`
+        progressSecondary = tracking.primaryIssue ?? (entry.needsShipManager ? 'Thiếu Quản lý tàu' : null)
+        ctaLabel = entry.needsShipManager ? 'Phân công' : hasStaleOrReview ? 'Rà soát' : 'Xem chi tiết'
+        priorityRank = entry.needsShipManager ? 0 : hasStaleOrReview ? 2 : 3
+      }
+    } else {
+      filterBucket = 'WAITING_OTHERS'
+      statusLabel = 'Đang theo dõi'
+      statusTone = 'neutral'
+      progressPrimary = 'Chưa có phương án'
+      ctaLabel = 'Xem chi tiết'
+      priorityRank = 4
+    }
+
+    rows.push({
+      cruiseId: entry.cruiseId,
+      cruiseName: entry.cruiseName,
+      cruiseCode: entry.cruiseCode,
+      departure: entry.departure,
+      returning: entry.returning,
+      needsShipManager: entry.needsShipManager,
+      requests: allRequests,
+      activeRequest,
+      ambiguousRequests,
+      canEditStaffing,
+      isReadOnly: !canEditStaffing,
+      filterBucket,
+      statusLabel,
+      statusTone,
+      progressPrimary,
+      progressSecondary,
+      ctaLabel,
+      priorityRank,
+    })
+  }
+
+  return rows.sort((a, b) => compareHrCruisePriority(a, b))
+}
+
+export function compareHrCruisePriority(
+  a: Pick<HrCruiseRow, 'priorityRank' | 'departure' | 'cruiseCode'>,
+  b: Pick<HrCruiseRow, 'priorityRank' | 'departure' | 'cruiseCode'>,
+  nowMs = Date.now(),
+): number {
+  if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank
+  const aMs = a.departure ? Date.parse(a.departure) : Number.NaN
+  const bMs = b.departure ? Date.parse(b.departure) : Number.NaN
+  const aValid = Number.isFinite(aMs)
+  const bValid = Number.isFinite(bMs)
+  if (!aValid && !bValid) return a.cruiseCode.localeCompare(b.cruiseCode, 'vi', { numeric: true })
+  if (!aValid) return 1
+  if (!bValid) return -1
+  const aUpcoming = aMs >= nowMs
+  const bUpcoming = bMs >= nowMs
+  if (aUpcoming && !bUpcoming) return -1
+  if (!aUpcoming && bUpcoming) return 1
+  if (aUpcoming && bUpcoming) {
+    if (aMs !== bMs) return aMs - bMs
+  } else if (aMs !== bMs) {
+    return bMs - aMs
+  }
+  return a.cruiseCode.localeCompare(b.cruiseCode, 'vi', { numeric: true })
+}
+
+export type HrDetailTabKey = 'management' | 'serving' | 'shifts'
 
 export type HrReadinessBlocker = {
   key: string
@@ -174,6 +467,10 @@ export type HrReadinessBlocker = {
 
 export type HrDetailReadiness = {
   progress: HrStaffingProgress
+  managementReadiness: ReadinessState
+  servingReadiness: ReadinessState
+  windowReadiness: ReadinessState
+  activityReadiness: ReadinessState
   hasShipManager: boolean
   hasOperationsManager: boolean
   hasCaptain: boolean
@@ -191,7 +488,10 @@ function knownDemand(value: number | undefined): value is number {
   return value !== undefined && Number.isInteger(value) && value > 0
 }
 
-export function analyzeHrDetailReadiness(details: ReviewDetails): HrDetailReadiness {
+export function analyzeHrDetailReadiness(
+  details: ReviewDetails,
+  workPlanState?: { data: WorkPlan | null | undefined; loading: boolean; error: unknown },
+): HrDetailReadiness {
   const request = details.request
   const progress = analyzeHrStaffingProgress(request)
   const leadership = summarizeOperationalLeadership(details.staff)
@@ -218,59 +518,102 @@ export function analyzeHrDetailReadiness(details: ReviewDetails): HrDetailReadin
     for (const uid of n.assignedUserIds) uniqueUsers.add(uid)
   }
 
+  const managementReadiness: ReadinessState = leadership.hasOperationsManager ? 'MET' : 'UNMET'
+  const servingReadiness: ReadinessState = unknownServiceDemand
+    ? 'UNKNOWN'
+    : progress.serviceAndAreaReadiness
+
+  let windowReadiness: ReadinessState = progress.windowReadiness
+  if (workPlanState) {
+    if (workPlanState.loading || workPlanState.error) {
+      if (serviceNeeds.length > 0 && windowReadiness !== 'UNMET') {
+        windowReadiness = 'UNKNOWN'
+      }
+    } else if (workPlanState.data) {
+      const svcWindows = workPlanState.data.windows.filter(w => w.kind === 'SERVICE')
+      if (svcWindows.length === 0 && serviceNeeds.length === 0) {
+        windowReadiness = 'NOT_APPLICABLE'
+      } else if (svcWindows.length > 0) {
+        const uncovered = svcWindows.filter(w => (w.userIds?.length ?? 0) < (w.requiredStaffCount ?? 1)).length
+        windowReadiness = uncovered > 0 ? 'UNMET' : 'MET'
+      }
+    }
+  }
+
+  const activityReadiness: ReadinessState =
+    activityCount === 0
+      ? 'NOT_APPLICABLE'
+      : unknownActivityDemand
+        ? 'UNKNOWN'
+        : missingActivitiesCount > 0
+          ? 'UNMET'
+          : 'MET'
+
   const blockers: HrReadinessBlocker[] = []
 
   if (progress.shipPlanStale) {
     blockers.push({
       key: 'ship-plan-stale',
-      label: 'Phương án tàu đã thay đổi, cần trả về Quản lý tàu cập nhật lại trước khi tiếp tục.',
-      targetTab: 'ship',
+      label: 'Phương án tàu đã thay đổi, cần Quản lý tàu cập nhật lại.',
+      targetTab: 'serving',
     })
   }
   if (!leadership.hasOperationsManager) {
     blockers.push({
       key: 'ops-manager-required',
       label: 'Thiếu Quản lý vận hành cho chuyến khởi hành.',
-      targetTab: 'staff',
+      targetTab: 'management',
     })
   }
-  if (unknownServiceDemand) {
+  if (servingReadiness === 'UNKNOWN') {
     blockers.push({
       key: 'unknown-service-demand',
       label: 'Chưa xác định đầy đủ định biên dịch vụ.',
-      targetTab: 'staff',
+      targetTab: 'serving',
     })
-  }
-  if (progress.totalSlotsGap > 0) {
+  } else if (progress.totalSlotsGap > 0) {
     blockers.push({
       key: 'missing-staff-slots',
       label: `Còn thiếu ${progress.totalSlotsGap} lượt phân công nhân viên phục vụ.`,
-      targetTab: 'staff',
+      targetTab: 'serving',
     })
   }
-  if (progress.uncoveredWindowCount > 0) {
+  if (windowReadiness === 'UNKNOWN') {
+    blockers.push({
+      key: 'unknown-windows',
+      label: 'Chưa xác định tình trạng khung giờ vận hành.',
+      targetTab: 'shifts',
+    })
+  } else if (windowReadiness === 'UNMET') {
     blockers.push({
       key: 'uncovered-windows',
-      label: `Còn ${progress.uncoveredWindowCount} khung giờ vận hành chưa đủ nhân viên.`,
-      targetTab: 'windows',
+      label:
+        progress.uncoveredWindowCount > 0
+          ? `Còn ${progress.uncoveredWindowCount} khung giờ vận hành chưa đủ nhân viên.`
+          : 'Còn khung giờ vận hành chưa đủ nhân viên.',
+      targetTab: 'shifts',
     })
   }
-  if (unknownActivityDemand) {
+  if (activityReadiness === 'UNKNOWN') {
     blockers.push({
       key: 'unknown-activity-demand',
-      label: 'Chưa xác định nhu cầu nhân sự của một số ca hoạt động hoặc tour bờ.',
-      targetTab: 'activities',
+      label: 'Chưa xác định nhu cầu của một số ca hoạt động hoặc tour bờ.',
+      targetTab: 'shifts',
     })
-  } else if (missingActivitiesCount > 0) {
+  } else if (activityReadiness === 'UNMET') {
     blockers.push({
       key: 'missing-activities',
       label: `Còn ${missingActivitiesCount} ca hoạt động / tour bờ chưa đủ người phụ trách.`,
-      targetTab: 'activities',
+      targetTab: 'shifts',
     })
   }
 
   return {
     progress,
+    managementReadiness,
+    servingReadiness,
+    windowReadiness,
+    activityReadiness,
     hasShipManager,
     hasOperationsManager: leadership.hasOperationsManager,
     hasCaptain: leadership.hasCaptain,
@@ -283,46 +626,6 @@ export function analyzeHrDetailReadiness(details: ReviewDetails): HrDetailReadin
     blockers,
     canSubmitToPlanner: blockers.length === 0,
   }
-}
-
-export const hrProgressFilterLabels: Record<HrProgressFilter, string> = {
-  ALL: 'Tất cả',
-  UNASSIGNED: 'Chưa phân công',
-  IN_PROGRESS: 'Đang phân công',
-  CHECKED_COVERED: 'Đủ theo nhu cầu đã kiểm tra',
-  NEEDS_REVIEW: 'Cần rà soát',
-}
-
-/**
- * Sort upcoming cruises soonest-first; past/overdue cruises follow (most recent first);
- * unknown/invalid dates sort last.
- */
-export function compareHrDeparturePriority(
-  a: Pick<StaffingRequest, 'departure' | 'cruiseCode'>,
-  b: Pick<StaffingRequest, 'departure' | 'cruiseCode'>,
-  nowMs = Date.now(),
-): number {
-  const aMs = Date.parse(a.departure)
-  const bMs = Date.parse(b.departure)
-  const aValid = Number.isFinite(aMs)
-  const bValid = Number.isFinite(bMs)
-
-  if (!aValid && !bValid) return a.cruiseCode.localeCompare(b.cruiseCode, 'vi', { numeric: true })
-  if (!aValid) return 1
-  if (!bValid) return -1
-
-  const aUpcoming = aMs >= nowMs
-  const bUpcoming = bMs >= nowMs
-
-  if (aUpcoming && !bUpcoming) return -1
-  if (!aUpcoming && bUpcoming) return 1
-
-  if (aUpcoming && bUpcoming) {
-    if (aMs !== bMs) return aMs - bMs
-  } else if (aMs !== bMs) {
-    return bMs - aMs
-  }
-  return a.cruiseCode.localeCompare(b.cruiseCode, 'vi', { numeric: true })
 }
 
 export type TrackingRowAnalysis = {
