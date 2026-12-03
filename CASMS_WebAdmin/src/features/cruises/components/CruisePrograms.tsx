@@ -1,5 +1,4 @@
 import {mutationOutcomeUnknown} from '@/shared/lib/mutation-outcome'
-import {cruiseStaffApi} from '../api/cruise-staff-api'
 import {readActivityCatalog} from '@/domain/activity-catalog'
 import {packageComponents} from '../api/scoped-package'
 import {ActivityTimeRepair} from './ActivityTimeRepair'
@@ -10,7 +9,8 @@ import {ApiError,apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
 import {businessErrorMessage} from '@/shared/api/business-errors'
 import {businessCopy} from '@/shared/i18n/business-copy'
-import {Badge,Button,ButtonLink,Field,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
+import {journeyTime} from '@/shared/lib/journey-time'
+import {Badge,Button,ButtonLink,Empty,Field,Icon,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
 import {programInstant} from '../model/program-time'
 import {buildProgramAgenda,collectProgramItemIssues,formatSessionCapacity,formatSessionPrice,formatSessionStaff,resolveProgramFilterView} from '../model/program-agenda'
 import {groupExcursionsByPort,paginateCollection,summarizeSelectionScope,togglePageSelection} from '@/shared/lib/program-workspace'
@@ -24,11 +24,11 @@ import {decodeCommercialExcursions,type ExcursionCommercial} from '../api/scoped
 import {CruiseExcursionCommercialEditor} from './CruiseExcursionCommercialEditor'
 import {ScopedProgramEditor,type EditableProgram} from './ScopedProgramEditor'
 import styles from './ManagerWorkspace.module.css'
-type Kind='activities'|'excursions'|'packages'|'serving-windows'
-type Choice={id:string;name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number}
-type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;responsibleUserId?:string|null;name:string;ownerCruiseId?:string|null;price?:number|null;currency?:string|null;currencyCode?:string|null;capacity?:number|null;requiredStaffCount?:number|null;location?:string|null;startsAt?:string;endsAt?:string;cruiseStopId?:string|null}
+type Kind='schedule'|'activities'|'excursions'|'packages'|'serving-windows'
+type Choice={id:string;name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number;arrivalTime?:string|null;departureTime?:string|null;allAboardTime?:string|null}
+type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;name:string;ownerCruiseId?:string|null;price?:number|null;currency?:string|null;currencyCode?:string|null;capacity?:number|null;requiredStaffCount?:number|null;location?:string|null;startsAt?:string;endsAt?:string;cruiseStopId?:string|null}
 type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
-const titles:Record<Kind,string>={activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':businessCopy('program.SERVING_WINDOW')}
+const titles:Record<Kind,string>={schedule:'Lịch chương trình',activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':'Dịch vụ'}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
 type CruiseProgramsProps = CruiseTimeRange & {
   cruiseId: string
@@ -59,12 +59,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const [page,setPage]=useState(1),[pageSize,setPageSize]=useState(10),[groupByPort,setGroupByPort]=useState(true)
  const [selectedIds,setSelectedIds]=useState<Set<string>>(()=>new Set())
  const [sourceId,setSourceId]=useState('')
- const canReadStaff=allowed&&access.canDo('CRUISE_STAFF_READ')
- const staff=useReadQuery(`program-staff:${access.userId}:${cruiseId}:${canReadStaff}`,useCallback(
-  signal=>canReadStaff?cruiseStaffApi.list(cruiseId,signal):Promise.resolve([]),[canReadStaff,cruiseId]))
- const [coordinator,setCoordinator]=useState<{kind:'activities'|'serving-windows';row:Program;revision:number}|null>(null)
- const [responsibleUserId,setResponsibleUserId]=useState('')
- const staffOptions=Array.from(new Map((staff.data??[]).filter(row=>row.status==='ACTIVE').map(row=>[row.userId,row] as const)).values())
 
  const [editingPackage,setEditingPackage]=useState<string|null>(null)
  const [editingExcursion,setEditingExcursion]=useState<{entry:ExcursionCommercial;revision:number}|null>(null)
@@ -118,6 +112,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
      excursions,
      operationalWindows: operationalWindowsQuery.data ?? [],
      programs: {
+      schedule: [] as Program[],
       activities: activities.map(a => ({ ...a, currency: a.currencyCode })),
       excursions,
       packages,
@@ -125,16 +120,15 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
      },
     }
   : null
- const kind:Kind = (manualKind==='serving-windows'?'activities':manualKind) ?? (data ? ((['activities','excursions'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities')
- const activeGroupQuery = kind === 'activities' ? activitiesQuery : kind === 'excursions' ? excursionsQuery : kind === 'packages' ? packagesQuery : servingWindowsQuery
+ const kind:Kind = manualKind ?? (programWork ? 'schedule' : (data ? ((['activities','excursions'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities'))
+ const activeGroupQuery = kind === 'activities' ? activitiesQuery : kind === 'excursions' ? excursionsQuery : kind === 'packages' ? packagesQuery : kind === 'serving-windows' ? servingWindowsQuery : { loading: activitiesQuery.loading || excursionsQuery.loading, refreshing: activitiesQuery.refreshing || excursionsQuery.refreshing, error: activitiesQuery.error ?? excursionsQuery.error, retry: () => { activitiesQuery.retry(); excursionsQuery.retry(); servingWindowsQuery.retry() } }
  const choosingActivity=programWork&&creating&&kind==='activities'
  const catalog=useReadQuery(`program-activity-catalog:${access.userId}:${choosingActivity}`,useCallback(
   signal=>choosingActivity?readActivityCatalog(signal):Promise.resolve([]),[choosingActivity]))
  const source=catalog.data?.find(item=>item.id===sourceId)
  const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error&&!activeGroupQuery.error),fixed=itineraryMode!=='CUSTOM'&&['activities','excursions'].includes(kind)
  const fixedActivity=itineraryMode==='FIXED'&&kind==='activities'
- const isPackageKind:boolean=kind==='packages'
- const canCreate=Boolean(editable&&!isPackageKind&&(!fixed||fixedActivity&&Boolean(data?.options.ship.id)))
+ const canCreate=Boolean(editable&&(kind==='activities'||kind==='excursions')&&(!fixed||fixedActivity&&Boolean(data?.options.ship.id)))
  const hasData = Boolean(data)
  useEffect(()=>{
   if(!autoOpenCreate||autoOpened.current||!hasData||!canCreate)return
@@ -144,27 +138,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   setSelectedStopId('')
   setCreating(true)
  },[autoOpenCreate,hasData,canCreate])
- async function saveCoordinator(event:FormEvent){
-  event.preventDefault()
-  if(!editable||!coordinator||lock.current||uncertain||!canReadStaff||!staff.data||staff.error||staff.loading)return
-  if(responsibleUserId&&!staffOptions.some(row=>row.userId===responsibleUserId))return
-  const userId=responsibleUserId||null
-  lock.current=true;setBusy(true);setError('')
-  let written=false
-  try{
-   await apiRequest<null>(`${root}/${coordinator.kind}/${coordinator.row.id}/responsible-user`,
-    {method:'PUT',ifMatch:coordinator.revision,body:{userId}})
-   written=true
-   const [rows,plan]=await Promise.all([apiRequest<Program[]>(root+'/'+coordinator.kind),readPlan()])
-   const updated=rows.find(row=>row.id===coordinator.row.id)
-   if(!updated||(updated.responsibleUserId??null)!==userId||plan.windows.expectedRevision<=coordinator.revision)throw new ApiError('Chưa đối chiếu được người phụ trách đã lưu.',502)
-   setCoordinator(null);setEpoch(n=>n+1);onChanged()
-  }catch(reason){
-   setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,reason instanceof Error?reason.message:''))
-   if(written||mutationOutcomeUnknown(reason)){setUncertain(true);query.retry()}
-   if(reason instanceof ApiError&&(reason.status===403||reason.code==='STALE_REVISION'||reason.code==='PLAN_FROZEN')){setCoordinator(null);query.retry()}
-  }finally{lock.current=false;setBusy(false)}
- }
  async function saveArea(event:FormEvent<HTMLFormElement>){
   event.preventDefault()
   if(!areaEditing||!editable||!data||lock.current||uncertain
@@ -279,10 +252,150 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
     {programModelBlocker(data.options)}
    </Notice>}
    <Tabs id="cruise-program" label={businessCopy('program.field.content')} value={kind}
-     items={(Object.keys(titles) as Kind[]).filter(k=>k!=='serving-windows'&&(!data.plan.unifiedPackageReview||k!=='packages')).map(k=>({key:k,label:`${titles[k]} (${data.programs[k].length})`,disabled:busy||Boolean(editing)||Boolean(editingPackage)||Boolean(editingExcursion)}))}
-     onChange={next=>{setKind(next);setSearch('');setOnlyIssues(false);setError('')}} />
+     items={(['schedule', 'activities', 'excursions', 'serving-windows', 'packages'] as Kind[])
+       .filter(k => (k !== 'packages' || (!programWork && !data.plan.unifiedPackageReview)))
+       .map(k => {
+         const count = k === 'schedule'
+           ? data.programs.activities.length + data.programs.excursions.length + data.programs['serving-windows'].filter(w => Boolean(w.startsAt && w.endsAt)).length
+           : data.programs[k].length
+         return {
+           key: k,
+           label: k === 'schedule' ? `${titles[k]} (${count})` : k === 'serving-windows' ? titles[k] : `${titles[k]} (${count})`,
+           disabled: busy || Boolean(editing) || Boolean(editingPackage) || Boolean(editingExcursion),
+         }
+       })}
+     onChange={next=>{setKind(next);setSearch('');setOnlyIssues(false);setPage(1);setError('')}} />
    <section id={`cruise-program-panel-${kind}`} role="tabpanel" aria-labelledby={`cruise-program-tab-${kind}`}>
-   {(()=>{
+   {kind === 'schedule' ? (() => {
+    const validAreaIds = new Set(data.options.activityAreas.map(area => area.id))
+    const scheduledServices = data.programs['serving-windows'].filter(w => Boolean(w.startsAt && w.endsAt))
+    type ScheduleEntry = { entryType: 'activity' | 'excursion' | 'service'; row: Program }
+    const entries: ScheduleEntry[] = [
+      ...data.programs.activities.map(row => ({ entryType: 'activity' as const, row })),
+      ...data.programs.excursions.map(row => ({ entryType: 'excursion' as const, row })),
+      ...scheduledServices.map(row => ({ entryType: 'service' as const, row })),
+    ]
+    const kw = search.trim().toLocaleLowerCase('vi')
+    const filteredEntries = kw
+      ? entries.filter(e => `${e.row.name} ${e.row.location ?? ''}`.toLocaleLowerCase('vi').includes(kw))
+      : entries
+    const scheduleGroups = buildProgramAgenda(filteredEntries.map(entry => {
+      const activity = entry.entryType === 'activity' ? data.activities.find(a => a.id === entry.row.id) : null
+      const excursion = entry.entryType === 'excursion' ? data.excursions.find(e => e.id === entry.row.id) : null
+      const stopId = excursion?.cruiseStopId ?? (entry.entryType === 'service' ? entry.row.cruiseStopId : null)
+      const stop = stopId ? data.options.stops.find(s => s.id === stopId) : null
+      const isPortBased = Boolean(excursion || (entry.entryType === 'service' && entry.row.cruiseStopId))
+      return {
+        item: entry,
+        name: entry.row.name,
+        startIso: activity?.startTime ?? excursion?.startsAt ?? entry.row.startsAt,
+        endIso: activity?.endTime ?? excursion?.endsAt ?? entry.row.endsAt,
+        isPortBased,
+        timeZoneId: stop?.timeZoneId ?? null,
+      }
+    }))
+    return <>
+      {(activitiesQuery.loading || excursionsQuery.loading) && <Loading label="Đang tải lịch chương trình…" />}
+      <div className={styles.programToolbar}>
+        <div className={styles.programSearchWrap}>
+          <input id="program-schedule-search" type="search" aria-label="Tìm trong lịch chương trình" value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm hoạt động, tour bờ hoặc dịch vụ có lịch…" />
+        </div>
+        <div className={styles.programToolbarRight}>
+          {data.options.stops.length > 0 && (
+            <Badge tone="info" label={`${data.options.stops.length} lần ghé cảng`} />
+          )}
+          {editable && (
+            <>
+              <Button size="compact" tone="secondary" autoWidth onClick={() => { setKind('activities'); setError(''); setSourceId(''); setCreating(true) }}>+ Thêm hoạt động</Button>
+              <Button size="compact" tone="secondary" autoWidth onClick={() => { setKind('excursions'); setError(''); setSelectedStopId(''); setCreating(true) }}>+ Thêm tour bờ</Button>
+            </>
+          )}
+        </div>
+      </div>
+      {data.options.stops.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }} aria-label="Các lần ghé cảng trong hành trình">
+          {data.options.stops.map(stop => (
+            <Badge key={stop.id} tone="neutral" label={`Chặng ${stop.sequence ?? ''} · ${stop.name}${stop.arrivalTime ? ` (${journeyTime(stop.arrivalTime, stop.timeZoneId ?? undefined)})` : ''}`} />
+          ))}
+        </div>
+      )}
+      {scheduleGroups.length === 0 ? (
+        <Empty title={kw ? 'Không có mục nào khớp từ khóa' : 'Chưa có hoạt động, tour bờ hoặc dịch vụ có thời gian tổ chức'} />
+      ) : (
+        <div className={styles.agendaGroups}>
+          {scheduleGroups.map(group => (
+            <section key={group.groupKey} className={styles.agendaDayGroup} aria-label={group.title}>
+              <header className={styles.agendaDayHeader}>
+                <h3 className={styles.agendaDayTitle}>{group.title}</h3>
+                <span className={styles.agendaDayCount}>{group.rows.length} mục</span>
+              </header>
+              <ul className={styles.agendaRows}>
+                {group.rows.map(({ item: entry, timeText, tzLabel }) => {
+                  const p = entry.row
+                  const itemKind = entry.entryType === 'activity' ? 'activities' : entry.entryType === 'excursion' ? 'excursions' : 'serving-windows'
+                  const activity = entry.entryType === 'activity' ? data.activities.find(a => a.id === p.id) : null
+                  const excursion = entry.entryType === 'excursion' ? data.excursions.find(e => e.id === p.id) : null
+                  const excursionStop = excursion?.cruiseStopId ? data.options.stops.find(s => s.id === excursion.cruiseStopId) : null
+                  const itemIssues = collectProgramItemIssues({
+                    kind: itemKind,
+                    itemId: p.id,
+                    areaId: activity?.areaId,
+                    validAreaIds,
+                    programIssues: data.plan.programIssues,
+                    completionIssues: data.plan.completionIssues,
+                  })
+                  const areaName = activity
+                    ? (itemIssues.codes.has('ACTIVITY_AREA_REQUIRED') ? 'Chưa có khu vực hợp lệ' : data.options.activityAreas?.find(a => a.id === activity.areaId)?.name ?? 'Đã chọn khu vực')
+                    : null
+                  const typeIcon = entry.entryType === 'activity' ? 'calendarRange' : entry.entryType === 'excursion' ? 'bus' : 'conciergeBell'
+                  const typeLabel = entry.entryType === 'activity' ? 'Hoạt động trên tàu' : entry.entryType === 'excursion' ? 'Tour trên bờ' : 'Dịch vụ có lịch'
+                  return (
+                    <li key={`${entry.entryType}:${p.id}`} className={`${styles.agendaRow} ${itemIssues.hasIssue ? styles.agendaRowIssue : ''}`}>
+                      <div className={styles.agendaTimeCol}>
+                        <span className={styles.agendaTimeRange}>{timeText}</span>
+                        <span className={styles.agendaTimeZone}>{tzLabel}</span>
+                      </div>
+                      <div className={styles.agendaMainCol}>
+                        <div className={styles.agendaTitleRow}>
+                          <Icon name={typeIcon} size={16} />
+                          <Badge tone={entry.entryType === 'excursion' ? 'info' : 'neutral'} label={typeLabel} />
+                          <h3>{p.name}</h3>
+                          {itemIssues.badges.map(badge => <Badge key={badge.code} tone="error" label={badge.label} />)}
+                        </div>
+                        {activity && (
+                          <p className={styles.agendaSubline}>
+                            {areaName}{activity.meetingPoint ? ` · Tập trung: ${activity.meetingPoint}` : ''}
+                          </p>
+                        )}
+                        {excursion && (
+                          <p className={styles.agendaSubline}>
+                            {excursionStop ? `Chặng ${excursionStop.sequence} · ${excursionStop.name}` : 'Chưa chọn chặng ghé cảng'}{excursion.location ? ` · ${excursion.location}` : ''}
+                          </p>
+                        )}
+                        {entry.entryType === 'service' && (
+                          <p className={styles.agendaSubline}>{p.location || 'Chưa có địa điểm'}</p>
+                        )}
+                      </div>
+                      <div className={styles.agendaMetricCol}>
+                        <span><strong>{formatSessionCapacity(p.capacity)}</strong> · {formatSessionStaff(p.requiredStaffCount)}</span>
+                        {(entry.entryType === 'activity' || entry.entryType === 'excursion') && <span>{formatSessionPrice(p.price, p.currency)}</span>}
+                      </div>
+                      {editable && (
+                        <div className={styles.agendaActionsCol}>
+                          {activity && <Button size="compact" tone="secondary" autoWidth onClick={() => setEditing({ activity, revision: data.plan.windows.expectedRevision })}>Sửa</Button>}
+                          {excursion && <Button size="compact" tone="secondary" autoWidth onClick={() => setEditingExcursion({ entry: excursion, revision: data.plan.windows.expectedRevision })}>Số chỗ và giá</Button>}
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </>
+   })() : (() => {
     const allItems:Program[]=data.programs[kind] as Program[]
     const validAreaIds=new Set(data.options.activityAreas.map(area=>area.id))
     const issuesForItem=(item:Program)=>{
@@ -477,7 +590,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
          const excursion=kind==='excursions'?data.excursions.find(e=>e.id===p.id):null
          const excursionStop=excursion?.cruiseStopId?data.options.stops.find(stop=>stop.id===excursion.cruiseStopId):null
          const areaName=activity?(invalidArea?'Chưa có khu vực hợp lệ':data.options.activityAreas?.find(area=>area.id===activity.areaId)?.name??'Đã chọn khu vực'):null
-         const coordinatorName=(activity||servingWindow)?(p.responsibleUserId?(staff.data?.find(row=>row.userId===p.responsibleUserId)?.username??'Đã phân công'):'Chưa phân công'):null
          return <li key={p.id} className={`${styles.agendaRow} ${itemIssues.hasIssue?styles.agendaRowIssue:''}`}>
           <div className={styles.agendaTimeCol}>
            <span className={styles.agendaTimeRange}>{timeText}</span>
@@ -497,7 +609,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
            {servingWindow&&<p className={styles.agendaSubline}>
             {servingWindow.location||'Chưa có địa điểm'}
            </p>}
-           {coordinatorName&&<p className={styles.agendaSubline}>Phụ trách: {coordinatorName}</p>}
           </div>
           <div className={styles.agendaMetricCol}>
            <span><strong>{formatSessionCapacity(p.capacity)}</strong> · {formatSessionStaff(p.requiredStaffCount)}</span>
@@ -522,9 +633,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
             setError('');setSelectedArea('');setAreaEditing(activity)
            }}>Chọn khu vực</Button>}
            {activity&&invalidTime&&itineraryMode==='FIXED'&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setRepairSuccess(false);setRepairing(activity.id)}}>Sửa giờ</Button>}
-           {(activity||servingWindow)&&canReadStaff&&<Button size="compact" tone="secondary" autoWidth disabled={busy||uncertain} onClick={()=>{
-            setError('');setResponsibleUserId(p.responsibleUserId??'');setCoordinator({kind:activity?'activities':'serving-windows',row:p,revision:data.plan.windows.expectedRevision})
-           }}>Phụ trách</Button>}
            {activity&&!editing&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa hoạt động: '+p.name} disabled={busy||uncertain} onClick={()=>setEditing({activity,revision:data.plan.windows.expectedRevision})}>Sửa</Button>}
            {kind==='excursions'&&!editingExcursion&&<Button size="compact" tone="secondary" autoWidth aria-label={'Cập nhật số chỗ và giá: '+p.name} disabled={busy||uncertain} onClick={()=>{const entry=data.excursions.find(e=>e.id===p.id);if(entry)setEditingExcursion({entry,revision:data.plan.windows.expectedRevision})}}>Số chỗ và giá</Button>}
            {!editingProgram&&(kind==='serving-windows'||kind==='excursions'&&itineraryMode==='CUSTOM')&&<Button size="compact" tone="secondary" autoWidth aria-label={'Chỉnh sửa lịch: '+p.name} disabled={busy||uncertain} onClick={()=>setEditingProgram({kind,entry:p})}>Sửa lịch</Button>}
@@ -579,100 +687,98 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}}/>}
    {kind==='packages'&&editable&&crm&&<div className={styles.disclosureBody}><DeparturePackageManager cruiseId={cruiseId} onChanged={()=>{setEpoch(n=>n+1);onChanged()}}/></div>}
    {crm&&fixed&&(!fixedActivity||!data.options.ship.id)&&<Notice title={businessCopy('cruise.itinerary.FIXED')}>{fixedActivity?'Phân công tàu trước khi thêm hoạt động.':businessErrorMessage('FIXED_ITINERARY_READ_ONLY','')}</Notice>}
-   {kind==='serving-windows'&&(!data.options.ship.id||!data.options.services.some(s=>s.scheduled))&&<Notice title={data.options.ship.id?'Chưa có dịch vụ cần đặt lịch':'Chưa phân công tàu'}>{data.options.ship.id?'Danh sách chưa có dịch vụ đang hoạt động cần đặt lịch. Quản lý dịch vụ cần kiểm tra cấu hình dịch vụ trước khi thêm lịch phục vụ.':'Quản lý lịch trình cần phân công tàu cho chuyến trước khi thêm lịch phục vụ.'}</Notice>}
-   {coordinator&&editable&&<Modal title="Người phụ trách" busy={busy} onClose={()=>setCoordinator(null)} footer={
-    <Button type="submit" form="program-coordinator" disabled={busy||uncertain||staff.loading||Boolean(staff.error)||!staff.data}>Lưu người phụ trách</Button>}>
-    <p>{coordinator.row.name}</p>
-    {staff.error&&<Notice title="Chưa tải được nhân sự" tone="error">{staff.error.message}<Button onClick={staff.retry}>Tải lại</Button></Notice>}
-    <form id="program-coordinator" onSubmit={saveCoordinator}>
-      <Field htmlFor="program-responsible-user" label="Nhân viên đang được phân công cho chuyến">
-        <select id="program-responsible-user" value={responsibleUserId} disabled={busy||uncertain||staff.loading||Boolean(staff.error)} onChange={e=>setResponsibleUserId(e.target.value)}>
-          <option value="">Không phân công</option>
-          {responsibleUserId&&!staffOptions.some(row=>row.userId===responsibleUserId)&&<option value={responsibleUserId} disabled>Người đã gán không có trong danh sách hiện tại</option>}
-          {staffOptions.map(row=><option key={row.userId} value={row.userId}>{row.username}</option>)}
-        </select>
-      </Field>
-    </form>
-    {error&&<Notice title="Chưa lưu được người phụ trách" tone="error">{error}</Notice>}
-   </Modal>}
    {creating&&canCreate&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
    <form id="cruise-program-create" className={styles.modalForm} key={kind} noValidate onSubmit={create}><fieldset disabled={busy||uncertain}>
-    {kind==='activities'&&<div className={styles.activityFull}>
-    <Field htmlFor="program-activity-source" label={fixedActivity?'Hoạt động mẫu *':'Hoạt động mẫu'} hint={!fixedActivity?'Có thể chọn mẫu hoặc nhập hoạt động riêng.':undefined}>
-      <select id="program-activity-source" value={sourceId} required={fixedActivity} onChange={e=>setSourceId(e.target.value)} disabled={catalog.loading||Boolean(catalog.error)}>
-        <option value="">{fixedActivity?"Chọn hoạt động từ Kho mẫu":"Tự nhập hoạt động riêng cho chuyến này"}</option>
-        {catalog.data?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </Field>
-    {catalog.loading&&<p className={styles.activitySourcePrice} role="status">Đang tải kho hoạt động mẫu…</p>}
-    {catalog.error&&<Button tone="secondary" autoWidth onClick={catalog.retry}>Tải lại kho mẫu</Button>}
-    {source&&<p className={styles.activitySourcePrice}>Giá từ mẫu: <strong>{source.price == null ? 'Chưa thiết lập giá riêng' :
-      new Intl.NumberFormat('vi-VN', {maximumFractionDigits:4}).format(source.price)+' '+(source.currencyCode??'VND')}</strong></p>}
-    </div>}
-    {kind!=='serving-windows'&&!(kind==='activities'&&(sourceId||fixedActivity))&&<Field htmlFor="program-name" label={businessCopy('program.field.name')}><input id="program-name" name="name" required/></Field>}
-    {(kind==='activities'&&!sourceId&&!fixedActivity||kind==='packages')&&<Field htmlFor="program-description" label={businessCopy('program.field.description')}><textarea id="program-description" name="description"/></Field>}
     {kind==='activities'&&<>
-      <div className={styles.activityFull}><ActivityAreaField options={data.options}/></div>
-      <Field htmlFor="program-capacity" label="Sức chứa">
-        <input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1}
-          placeholder={source?.capacity!=null?`Mặc định ${source.capacity} người`:undefined} required={!sourceId||source?.capacity==null}/>
+     <div className={styles.activityFull}>
+      <Field htmlFor="program-activity-source" label={fixedActivity?'1. Hoạt động mẫu *':'1. Hoạt động mẫu'} hint={!fixedActivity?'Có thể chọn mẫu hoặc nhập hoạt động riêng.':undefined}>
+        <select id="program-activity-source" value={sourceId} required={fixedActivity} onChange={e=>setSourceId(e.target.value)} disabled={catalog.loading||Boolean(catalog.error)}>
+          <option value="">{fixedActivity?"Chọn hoạt động từ Kho mẫu":"Tự nhập hoạt động riêng cho chuyến này"}</option>
+          {catalog.data?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
       </Field>
-      <Field htmlFor="program-required-staff" label="Số nhân viên phục vụ cần *" hint="Quản lý nhân sự sẽ phân công đủ số nhân viên này cho ca hoạt động.">
-        <input key={`act-staff:${sourceId}`} id="program-required-staff" name="requiredStaffCount" type="number" min={1} max={2147483647} step={1}
-          defaultValue={source?.requiredStaffCount??1} required/>
+      {catalog.loading&&<p className={styles.activitySourcePrice} role="status">Đang tải kho hoạt động mẫu…</p>}
+      {catalog.error&&<Button tone="secondary" autoWidth onClick={catalog.retry}>Tải lại kho mẫu</Button>}
+     </div>
+     {!(sourceId||fixedActivity)&&<Field htmlFor="program-name" label={businessCopy('program.field.name')}><input id="program-name" name="name" required/></Field>}
+     {!sourceId&&!fixedActivity&&<Field htmlFor="program-description" label={businessCopy('program.field.description')}><textarea id="program-description" name="description"/></Field>}
+     <ActivityTimeFields departure={departure} arrival={arrival} title="2. Ngày và thời gian"/>
+     <div className={styles.activityFull}><ActivityAreaField options={data.options}/></div>
+     <Field htmlFor="program-capacity" label="4. Sức chứa">
+       <input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1}
+         placeholder={source?.capacity!=null?`Mặc định ${source.capacity} người`:undefined} required={!sourceId||source?.capacity==null}/>
+     </Field>
+     <Field htmlFor="program-required-staff" label="5. Số nhân viên cần thiết *" hint="Quản lý nhân sự sẽ phân công đủ số nhân viên này cho ca hoạt động.">
+       <input key={`act-staff:${sourceId}`} id="program-required-staff" name="requiredStaffCount" type="number" min={1} max={2147483647} step={1}
+         defaultValue={source?.requiredStaffCount??1} required/>
+     </Field>
+     {source&&<p className={styles.activitySourcePrice}>Giá tham chiếu từ mẫu: <strong>{source.price == null ? 'Chưa thiết lập giá riêng' :
+       new Intl.NumberFormat('vi-VN', {maximumFractionDigits:4}).format(source.price)+' '+(source.currencyCode??'VND')}</strong></p>}
+    </>}
+    {kind==='packages'&&<>
+     <Field htmlFor="program-name" label={businessCopy('program.field.name')}><input id="program-name" name="name" required/></Field>
+     <Field htmlFor="program-description" label={businessCopy('program.field.description')}><textarea id="program-description" name="description"/></Field>
+     <Field htmlFor="program-type" label={businessCopy('program.field.type')}><select id="program-type" name="type" required><option value="">Chọn loại gói</option><option value="BASIC">Cơ bản</option><option value="ADD_ON">Dịch vụ bổ sung</option></select></Field>
+     <Field htmlFor="program-price" label={businessCopy('program.field.priceUsd')}><input id="program-price" name="price" type="number" min={0} step="any" required/></Field>
+    </>}
+    {kind==='excursions'&&(()=>{
+     const selectedStop = selectedStopId ? data.options.stops.find(s => s.id === selectedStopId) : undefined
+     const stopZone = selectedStop?.timeZoneId ?? undefined
+     return <>
+      <Field htmlFor="program-stop" label="1. Lần ghé cảng *">
+       <select id="program-stop" name="stop" value={selectedStopId} onChange={e=>setSelectedStopId(e.target.value)} required>
+        <option value="">Chọn lần ghé</option>
+        {data.options.stops.map(s=><option key={s.id} value={s.id}>Lần {s.sequence} · {s.name}</option>)}
+       </select>
       </Field>
-    </>}
-    {kind==='packages'&&<Field htmlFor="program-type" label={businessCopy('program.field.type')}><select id="program-type" name="type" required><option value="">Chọn loại gói</option><option value="BASIC">Cơ bản</option><option value="ADD_ON">Dịch vụ bổ sung</option></select></Field>}
-    {kind==='serving-windows'&&<Field htmlFor="program-service" label={businessCopy('program.field.service')} hint="Dịch vụ đã gán trên boong vẫn cần Quản lý tàu kiểm tra khu vực và POS."><select id="program-service" name="service" value={selectedServiceId} onChange={e=>setSelectedServiceId(e.target.value)} required><option value="">Chọn dịch vụ</option>{data.options.services.filter(s=>s.scheduled).map(s=><option key={s.id} value={s.id}>{programServiceLabel(s)}</option>)}</select></Field>}
-    {(kind==='excursions'||kind==='serving-windows')&&<>
-     <Field htmlFor="program-stop" label={businessCopy('program.field.stop')}><select id="program-stop" name="stop" value={selectedStopId} onChange={e=>setSelectedStopId(e.target.value)} required={kind==='excursions'}><option value="">{kind==='excursions'?'Chọn lần ghé':'Trên tàu'}</option>{data.options.stops.map(s=><option key={s.id} value={s.id}>Lần {s.sequence} · {s.name}</option>)}</select></Field>
-     <Field htmlFor="program-supplier" label={businessCopy('program.field.supplier')}><select id="program-supplier" name="supplier" required={kind==='excursions'}><option value="">Chọn nhà cung cấp</option>{data.options.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
-    </>}
-    {kind!=='packages'&&<>
-     {kind!=='activities'&&<Field htmlFor="program-location" label={businessCopy(kind==='excursions'?'program.field.meetingPoint':'program.field.location')}><input id="program-location" name="location" maxLength={250} required/></Field>}
-     {kind==='activities'?<ActivityTimeFields departure={departure} arrival={arrival}/>:(()=>{
-      const stopZone=selectedStopId?data.options.stops.find(s=>s.id===selectedStopId)?.timeZoneId:undefined
-      return <ActivityTimeFields
-        key={`${kind}:${stopZone??'ship'}`}
+      {selectedStop && (selectedStop.arrivalTime || selectedStop.departureTime || selectedStop.allAboardTime) && (
+       <div className={styles.activityFull}>
+        <Notice tone="info" title={`Khung giờ ghé cảng · ${selectedStop.name}`}>
+         <p>
+          {selectedStop.arrivalTime ? `Cập cảng: ${journeyTime(selectedStop.arrivalTime, stopZone)}` : ''}{' '}
+          {selectedStop.departureTime ? `· Rời cảng: ${journeyTime(selectedStop.departureTime, stopZone)}` : ''}{' '}
+          {selectedStop.allAboardTime ? `· Hạn tập trung trở lại tàu: ${journeyTime(selectedStop.allAboardTime, stopZone)}` : ''}
+         </p>
+        </Notice>
+       </div>
+      )}
+      <Field htmlFor="program-name" label="2. Tên tour trên bờ *"><input id="program-name" name="name" required/></Field>
+      <Field htmlFor="program-supplier" label="3. Nhà cung cấp *"><select id="program-supplier" name="supplier" required><option value="">Chọn nhà cung cấp</option>{data.options.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+      <Field htmlFor="program-location" label="4. Điểm tập trung *"><input id="program-location" name="location" maxLength={250} required/></Field>
+      <ActivityTimeFields
+        key={`excursions:${stopZone??'ship'}`}
         departure={departure}
         arrival={arrival}
-        title={kind==='excursions'?'Thời gian tour tham quan':'Thời gian khung phục vụ'}
-        timezoneNote={selectedStopId?'Giờ địa phương cảng đã chọn':kind==='excursions'?'Giờ địa phương cảng':'Giờ tàu (Việt Nam)'}
-        timeZone={stopZone??undefined}
+        title="5. Thời gian bắt đầu và trở về"
+        timezoneNote={selectedStopId ? `Giờ địa phương cảng (${stopZone ?? 'UTC+7'})` : 'Giờ địa phương cảng'}
+        timeZone={stopZone}
       />
-     })()}
-     {kind!=='activities'&&<Field htmlFor="program-capacity" label={businessCopy('program.field.capacity')}><input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1} required/></Field>}
-     {kind!=='activities'&&(()=>{
-       const pickedService = kind === 'serving-windows' ? data.options.services.find(s => s.id === selectedServiceId) : undefined
-       return (
-         <Field
-           htmlFor="program-required-staff"
-           label="Số nhân viên phục vụ cần *"
-           hint={kind === 'serving-windows'
-             ? `Mặc định theo danh mục dịch vụ: ${pickedService?.defaultRequiredStaff ?? 1} nhân viên. Có thể điều chỉnh theo quy mô khách chuyến này.`
-             : 'Quản lý nhân sự sẽ phân công đủ số nhân viên này phụ trách tour tham quan.'}
-         >
-           <input
-             key={`staff:${kind}:${selectedServiceId}`}
-             id="program-required-staff"
-             name="requiredStaffCount"
-             type="number"
-             min={1}
-             max={2147483647}
-             step={1}
-             defaultValue={pickedService?.defaultRequiredStaff ?? 1}
-             required
-           />
-         </Field>
-       )
-     })()}
-    </>}
-    {kind==='packages'&&<Field htmlFor="program-price" label={businessCopy('program.field.priceUsd')}><input id="program-price" name="price" type="number" min={0} step="any" required/></Field>}
+      <Field htmlFor="program-capacity" label="6. Sức chứa tối đa *"><input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1} required/></Field>
+      <Field htmlFor="program-required-staff" label="Số nhân viên cần thiết *" hint="Quản lý nhân sự sẽ phân công đủ số nhân viên này phụ trách tour.">
+        <input id="program-required-staff" name="requiredStaffCount" type="number" min={1} max={2147483647} step={1} defaultValue={1} required/>
+      </Field>
+     </>
+    })()}
+    {kind==='serving-windows'&&(()=>{
+     const stopZone=selectedStopId?data.options.stops.find(s=>s.id===selectedStopId)?.timeZoneId:undefined
+     const pickedService = data.options.services.find(s => s.id === selectedServiceId)
+     return <>
+      <Field htmlFor="program-service" label={businessCopy('program.field.service')} hint="Dịch vụ đã gán trên boong vẫn cần Quản lý tàu kiểm tra khu vực và POS."><select id="program-service" name="service" value={selectedServiceId} onChange={e=>setSelectedServiceId(e.target.value)} required><option value="">Chọn dịch vụ</option>{data.options.services.filter(s=>s.scheduled).map(s=><option key={s.id} value={s.id}>{programServiceLabel(s)}</option>)}</select></Field>
+      <Field htmlFor="program-stop" label={businessCopy('program.field.stop')}><select id="program-stop" name="stop" value={selectedStopId} onChange={e=>setSelectedStopId(e.target.value)}><option value="">Trên tàu</option>{data.options.stops.map(s=><option key={s.id} value={s.id}>Lần {s.sequence} · {s.name}</option>)}</select></Field>
+      <Field htmlFor="program-supplier" label={businessCopy('program.field.supplier')}><select id="program-supplier" name="supplier"><option value="">Chọn nhà cung cấp</option>{data.options.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+      <Field htmlFor="program-location" label={businessCopy('program.field.location')}><input id="program-location" name="location" maxLength={250} required/></Field>
+      <ActivityTimeFields key={`serving:${stopZone??'ship'}`} departure={departure} arrival={arrival} title="Thời gian khung phục vụ" timezoneNote={selectedStopId?'Giờ địa phương cảng đã chọn':'Giờ tàu (Việt Nam)'} timeZone={stopZone??undefined}/>
+      <Field htmlFor="program-capacity" label={businessCopy('program.field.capacity')}><input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1} required/></Field>
+      <Field htmlFor="program-required-staff" label="Số nhân viên phục vụ cần *" hint={`Mặc định theo danh mục dịch vụ: ${pickedService?.defaultRequiredStaff ?? 1} nhân viên.`}>
+        <input key={`staff:serving:${selectedServiceId}`} id="program-required-staff" name="requiredStaffCount" type="number" min={1} max={2147483647} step={1} defaultValue={pickedService?.defaultRequiredStaff ?? 1} required/>
+      </Field>
+     </>
+    })()}
     </fieldset></form>
     {error&&<Notice title="Chưa lưu được nội dung" tone="error">{error}</Notice>}
     {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu bản đã lưu từ máy chủ trước khi gửi tiếp để tránh tạo trùng.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setCreating(false);setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
    </Modal>}
-   {data.plan.unifiedPackageReview && (
+   {data.plan.unifiedPackageReview && kind === 'serving-windows' && (
      <PackageCoverageWorkspace
        cruiseId={cruiseId}
        canSupplement={editable}
@@ -680,7 +786,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
        onChanged={() => { setEpoch(n => n + 1); onChanged() }}
      />
    )}
-  </>}{!creating&&!areaEditing&&!coordinator&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&!coordinator&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
+  </>}{!creating&&!areaEditing&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
  </Panel>
 }
 

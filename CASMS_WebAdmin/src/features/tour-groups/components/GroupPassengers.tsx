@@ -8,7 +8,7 @@ import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Panel } from '@
 import { checkPassengerAssignment, groupPassengerApi, performPassengerAction } from '../api/group-passenger-api'
 import { tourGroupApi } from '../api/tour-group-api'
 import { useTourMutation, useTourResource } from '../hooks/useTourResource'
-import { assignmentLabels, passengerActionLabels, passengerActions, type GroupPassenger, type PassengerAction } from '../model/group-passenger'
+import { assignmentLabels, canAssignPassenger, passengerActionLabels, passengerActions, type GroupPassenger, type PassengerAction } from '../model/group-passenger'
 import { displayTime, isUuid, type TourGroup } from '../model/tour-group'
 import { TourError } from './TourUI'
 import styles from './TourGroups.module.css'
@@ -17,7 +17,19 @@ type Selection = { action: PassengerAction; assignment: GroupPassenger } | { act
 export type PassengerReceipt = { message: string; targetId?: string; targetCode?: string }
 const permission = (action: PassengerAction | 'assign') => action === 'assign' ? 'TOUR_GROUP_PASSENGER_ASSIGN' : action === 'move' ? 'TOUR_GROUP_PASSENGER_MOVE' : action === 'remove' ? 'TOUR_GROUP_PASSENGER_REMOVE' : 'TOUR_GROUP_PASSENGER_ATTENDANCE'
 
-export function GroupPassengers({ group, onChanged }: { group: TourGroup; onChanged: (receipt: PassengerReceipt) => void }) {
+type PassengerViewMode = 'all' | 'allocation' | 'participation'
+
+export function GroupPassengers({
+  group,
+  onChanged,
+  mode = 'all',
+  readOnlyAttendance = false,
+}: {
+  group: TourGroup
+  onChanged: (receipt: PassengerReceipt) => void
+  mode?: PassengerViewMode
+  readOnlyAttendance?: boolean
+}) {
   const access = useSessionAccess()
   const load = useCallback((signal: AbortSignal) => groupPassengerApi.list(group.tourGroupId, signal), [group.tourGroupId])
   const query = useTourResource(load), mutation = useTourMutation()
@@ -43,15 +55,38 @@ export function GroupPassengers({ group, onChanged }: { group: TourGroup; onChan
       ...(selection.action === 'move' ? { targetId: result.value.tourGroupId, targetCode: result.value.groupCode } : {}),
     })
   }
-  return <Panel title="Hành khách trong nhóm">
+  const participationSummary = query.data
+    ? {
+        unattended: query.data.filter(row => row.assignmentStatus === 'ASSIGNED').length,
+        departed: query.data.filter(row => row.assignmentStatus === 'CHECKED_IN').length,
+        returned: query.data.filter(row => row.assignmentStatus === 'COMPLETED').length,
+        unreturned: query.data.filter(row => row.assignmentStatus === 'ASSIGNED' || row.assignmentStatus === 'CHECKED_IN').length,
+      }
+    : null
+  const panelTitle =
+    mode === 'allocation'
+      ? 'Phân bổ hành khách'
+      : mode === 'participation'
+        ? (readOnlyAttendance ? 'Tiến độ tham gia (Giám sát)' : 'Điểm danh & tiến độ tham gia')
+        : 'Hành khách trong nhóm'
+  return <Panel title={panelTitle}>
     <p>Nhóm {group.groupCode}. Sức chứa: {group.assignedPassengers} / {group.maximumCapacity}; còn {group.availableCapacity} chỗ.</p>
-    <p>Thêm và chuyển nhóm cần đăng ký đã xác nhận, chuyến tham quan đang mở và nhóm đích còn chỗ. Hệ thống kiểm tra lại trước khi lưu.</p>
+    {mode !== 'participation' && (
+      <p>Thêm và chuyển nhóm cần đăng ký đã xác nhận, chuyến tham quan đang mở và nhóm đích còn chỗ. Hệ thống kiểm tra lại trước khi lưu.</p>
+    )}
+    {mode === 'participation' && participationSummary && (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBlock: '8px 12px' }}>
+        <Badge label={`Chưa điểm danh: ${participationSummary.unattended}`} tone="warning" />
+        <Badge label={`Đã điểm danh khởi hành: ${participationSummary.departed}`} tone="info" />
+        <Badge label={`Đã xác nhận trở về: ${participationSummary.returned}`} tone="success" />
+        <Badge label={`Chưa xác nhận trở về: ${participationSummary.unreturned}`} tone="neutral" />
+      </div>
+    )}
     <div className={styles.actions}>
-      {group.status === 'ASSEMBLING' && (access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') ? <Button disabled={mutation.busy || !access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') || group.availableCapacity === 0} onClick={() => open({ action: 'assign' })}>Thêm hành khách</Button> : null)}
+      {mode !== 'participation' && canAssignPassenger(group.status) && (access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') ? <Button disabled={mutation.busy || !access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') || group.availableCapacity === 0} onClick={() => open({ action: 'assign' })}>Thêm hành khách</Button> : null)}
       <Button tone="secondary" disabled={mutation.busy || query.loading} onClick={query.reload}>Tải lại hành khách</Button>
     </div>
-    {group.status === 'PLANNED' && <p>Dùng “Thêm hành khách” ở thanh thao tác đầu trang để thêm vào nhóm đang lên kế hoạch.</p>}
-    {query.loading ? <Loading label="Đang tải phân công hành khách…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : query.data && <PassengerRoster group={group} rows={query.data} busy={mutation.busy} onAction={(action, assignment) => open({ action, assignment })} />}
+    {query.loading ? <Loading label="Đang tải phân công hành khách…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : query.data && <PassengerRoster group={group} rows={query.data} busy={mutation.busy} mode={mode} readOnlyAttendance={readOnlyAttendance} onAction={(action, assignment) => open({ action, assignment })} />}
     {selection && access.canDo(permission(selection.action)) && <Modal title={selection.action === 'assign' ? 'Thêm hành khách' : passengerActionLabels[selection.action]} busy={mutation.busy} onClose={() => setSelection(null)} footer={<div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => setSelection(null)} data-overlay-dismiss>Quay lại</Button>{access.canDo(permission(selection.action)) && <Button tone={selection.action === 'remove' ? 'danger' : 'primary'} disabled={mutation.busy || !access.canDo(permission(selection.action)) || (needsId && (options.loading || Boolean(options.error) || !isUuid(idValue.trim())))} onClick={() => void execute()}>{mutation.busy ? 'Đang kiểm tra và xử lý…' : 'Xác nhận'}</Button>}</div>}>
       <p className={styles.text}>Nhóm hiện tại: {group.groupCode}</p>
       {'assignment' in selection && <TechnicalDetails entries={[["Hành khách", selection.assignment.passengerId], ["Phân công", selection.assignment.tourGroupPassengerId]]} />}
@@ -66,17 +101,46 @@ export function GroupPassengers({ group, onChanged }: { group: TourGroup; onChan
   </Panel>
 }
 
-export function PassengerRoster({ group, rows, busy, onAction }: { group: TourGroup; rows: GroupPassenger[]; busy: boolean; onAction: (action: PassengerAction, assignment: GroupPassenger) => void }) {
+export function PassengerRoster({
+  group,
+  rows,
+  busy,
+  onAction,
+  mode = 'all',
+  readOnlyAttendance = false,
+}: {
+  group: TourGroup
+  rows: GroupPassenger[]
+  busy: boolean
+  onAction: (action: PassengerAction, assignment: GroupPassenger) => void
+  mode?: PassengerViewMode
+  readOnlyAttendance?: boolean
+}) {
   const access = useSessionAccess()
   if (!rows.length) return <Empty title="Chưa có phân công hành khách trong nhóm" />
-  return <DataTable label="Hành khách trong nhóm tour" headers={['Phân công hành khách', 'Trạng thái', 'Thời gian', 'Thao tác']}>
+  const hideActionColumn = mode === 'participation' && readOnlyAttendance
+  return <DataTable
+    label="Hành khách trong nhóm tour"
+    headers={hideActionColumn
+      ? ['Phân công hành khách', 'Trạng thái', 'Thời gian']
+      : ['Phân công hành khách', 'Trạng thái', 'Thời gian', 'Thao tác']}
+  >
     {rows.map((assignment, index) => {
-      const actions = passengerActions(assignment.assignmentStatus, group.status).filter(action => access.canDo(permission(action)))
+      const actions = passengerActions(assignment.assignmentStatus, group.status).filter(action => {
+        if (!access.canDo(permission(action))) return false
+        if (mode === 'allocation') return action === 'move' || action === 'remove'
+        if (mode === 'participation') {
+          if (readOnlyAttendance) return false
+          return action === 'departure' || action === 'return'
+        }
+        if (readOnlyAttendance && (action === 'departure' || action === 'return')) return false
+        return true
+      })
       return <tr key={assignment.tourGroupPassengerId}>
         <td className={styles.text}><strong>{assignment.passengerName??`Hành khách ${index+1}`}</strong><p>{assignment.passengerName?'':'Phản hồi chưa kèm tên hành khách.'}</p><TechnicalDetails entries={[["Hành khách", assignment.passengerId], ["Phân công", assignment.tourGroupPassengerId]]} />{assignment.tourGroupId === group.tourGroupId ? <span>Nhóm {assignment.groupCode}</span> : <Link className={styles.link} to={`/admin/tour-groups/${assignment.tourGroupId}`}>Nhóm {assignment.groupCode}</Link>}</td>
         <td><Badge label={assignmentLabels[assignment.assignmentStatus]} tone={assignment.assignmentStatus === 'CANCELLED' ? 'error' : assignment.assignmentStatus === 'COMPLETED' ? 'success' : 'neutral'} /></td>
         <td>Phân công: {displayTime(assignment.assignedAt)}<br />Khởi hành: {displayTime(assignment.checkedInAt)}<br />Trở về: {displayTime(assignment.returnedAt)}</td>
-        <td><div className={styles.actions}>{actions.map((action) => (access.canDo(permission(action)) ? <Button key={action} tone={action === 'remove' ? 'danger' : 'secondary'} disabled={busy || !access.canDo(permission(action))} onClick={() => onAction(action, assignment)}>{passengerActionLabels[action]}</Button> : null))}</div>{!actions.length && 'Không có thao tác phù hợp.'}</td>
+        {!hideActionColumn && <td><div className={styles.actions}>{actions.map((action) => (access.canDo(permission(action)) ? <Button key={action} tone={action === 'remove' ? 'danger' : 'secondary'} disabled={busy || !access.canDo(permission(action))} onClick={() => onAction(action, assignment)}>{passengerActionLabels[action]}</Button> : null))}</div>{!actions.length && 'Không có thao tác phù hợp.'}</td>}
       </tr>
     })}
   </DataTable>

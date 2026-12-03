@@ -1,3 +1,4 @@
+import { AsmCruiseWorkspace } from '../components/AsmCruiseWorkspace'
 import { FixedServiceReservations } from '@/domain/service-reservations'
 import { DepartureStart } from '../components/DepartureStart'
 import { CruisePreparationOverview } from '../components/CruisePreparationOverview'
@@ -37,7 +38,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
 
-import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 
 import { CruiseFrame } from '../components/CruiseUI'
 import { cruiseApi } from '../api/cruise-api'
@@ -48,7 +49,6 @@ import { CruiseChecks } from '../components/CruiseChecks'
 import { DepartureTabs, PreparationOverview, ProgramDestinations } from '../components/DeparturePreparation'
 import { operationsSectionStage, allowedDepartureSections, preparationSection, preparationIssueSection, cruiseListReturn, type DepartureSection } from '../model/preparation'
 import preparationStyles from '../components/DeparturePreparation.module.css'
-import staffingStyles from '../staffing/Staffing.module.css'
 
 const lifecyclePermissions = { complete: 'CRUISE_COMPLETE', cancel: 'CRUISE_CANCEL' } as const
 const issueSeverityVi: Record<string, string> = { LOW: 'Thấp', MEDIUM: 'Trung bình', HIGH: 'Cao', CRITICAL: 'Nghiêm trọng' }
@@ -84,25 +84,6 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
   const { state, refresh } = useCruiseDetail(cruiseId)
   const [stopSaleModalOpen, setStopSaleModalOpen] = useState(false)
   const [stopSaleNotice, setStopSaleNotice] = useState('')
-  const isProgramWork = params.get('work') === 'program'
-  const rawAsmTab = params.get('asmTab')
-  const asmTab: 'program' | 'locations' | 'packages' =
-    rawAsmTab === 'locations' || rawAsmTab === 'packages' || (rawAsmTab === 'program' && isProgramWork)
-      ? rawAsmTab
-      : isProgramWork
-        ? 'program'
-        : 'packages'
-  const setAsmTab = (next: 'program' | 'locations' | 'packages') => {
-    const query = new URLSearchParams(params)
-    query.set('asmTab', next)
-    query.delete('openCreate')
-    setParams(query, { preventScrollReset: true })
-  }
-  const initialProgramKind = (() => {
-    const raw = params.get('programKind')
-    return raw === 'activities' || raw === 'excursions' || raw === 'serving-windows' ? raw : undefined
-  })()
-  const autoOpenProgramCreate = params.get('openCreate') === '1'
   const sellability = useReadQuery(`hub-sellability:${cruiseId}:${checkEpoch}`, useCallback(signal => cruiseId ? departureApi.publicSellability(cruiseId, signal) : Promise.resolve(null), [cruiseId]))
   const canReadCrmPlan=manager&&access.has('CRUISE_READ')
   const crmPlan=usePlanQuery(cruiseId??'',String(checkEpoch),canReadCrmPlan)
@@ -194,73 +175,13 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
         const detail = state.data
         const cruise = detail.cruise
         if (serviceWorkspace) {
-          const steps = isProgramWork
-            ? ([
-                { id: 'program', label: 'Hoạt động, tour và dịch vụ' },
-                { id: 'locations', label: 'Bố trí dịch vụ trên boong' },
-                { id: 'packages', label: 'Gói du thuyền và giá bán' },
-              ] as const)
-            : ([
-                { id: 'packages', label: 'Gói du thuyền và giá bán' },
-                { id: 'locations', label: 'Bố trí dịch vụ trên boong' },
-              ] as const)
-          return <>
-            <PageHeader
-              title={cruise.cruiseName}
-              description={`${cruise.cruiseCode} · ${detail.ship?.shipName ?? (detail.supplementaryLoading ? 'Đang tải…' : 'Chưa gán tàu')} · ${formatDateTime(cruise.departureDatetime)}`}
-              actions={isProgramWork
-                ? <ButtonLink to="/admin/preparation-requests" tone="secondary">← Yêu cầu chuẩn bị</ButtonLink>
-                : <ButtonLink to={cruiseListReturn(params.get('returnTo'))} tone="secondary">← Chọn chuyến khác</ButtonLink>}
+          return (
+            <AsmCruiseWorkspace
+              detail={detail}
+              checkEpoch={checkEpoch}
+              onReload={() => { setCheckEpoch(n => n + 1); void reload() }}
             />
-
-            <Tabs id="asm-work" label="Công việc chương trình chuyến" value={asmTab} onChange={setAsmTab}
-              items={steps.map(step => ({ key: step.id, label: step.label }))} />
-            <section id={`asm-work-panel-${asmTab}`} role="tabpanel" aria-labelledby={`asm-work-tab-${asmTab}`}>
-            {asmTab === 'program' && isProgramWork && (
-              <CruisePrograms
-                key={`${cruise.cruiseId}:${checkEpoch}`}
-                cruiseId={cruise.cruiseId}
-                departure={cruise.departureDatetime}
-                arrival={cruise.returnDatetime}
-                itineraryMode={cruise.itineraryMode}
-                initialKind={initialProgramKind}
-                autoOpenCreate={autoOpenProgramCreate}
-                programWork
-                onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
-              />
-            )}
-
-            {asmTab === 'locations' && (
-              <ServiceLocationRequests
-                key={`${cruise.cruiseId}:${checkEpoch}`}
-                cruiseId={cruise.cruiseId}
-                onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
-              />
-            )}
-
-            {asmTab === 'packages' && (
-              <DepartureCruisePackages
-                key={cruise.cruiseId}
-                shipName={detail.ship?.shipName}
-                cruiseId={cruise.cruiseId}
-                initialOfferId={params.get('offerId') ?? undefined}
-                onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
-                renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
-              />
-            )}
-
-            </section>
-            {isProgramWork && (
-              <div className={staffingStyles.programHandoffBar}>
-                <span>
-                  Hoàn tất thiết lập cho <strong>{cruise.cruiseCode}</strong>?
-                </span>
-                <ButtonLink to="/admin/preparation-requests" size="compact" autoWidth>
-                  Xem yêu cầu bàn giao
-                </ButtonLink>
-              </div>
-            )}
-          </>
+          )
         }
         const showDepartureStart = Boolean(sectionLabel('departure-start')) && ['PUBLISHED', 'IN_PROGRESS', 'COMPLETED'].includes(cruise.status)
         return <>

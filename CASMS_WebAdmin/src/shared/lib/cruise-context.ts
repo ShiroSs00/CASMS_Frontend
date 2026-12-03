@@ -13,7 +13,15 @@ export function cruiseContextReturn(value:string|null,id:string|null):string|nul
   if(!value||/[\\\r\n]/.test(value))return fallback
   try {
     const url=new URL(value,'https://ocvviet.local')
-    if(url.origin!=='https://ocvviet.local'||url.pathname!=='/admin/cruises/'+id)return fallback
+    if(url.origin!=='https://ocvviet.local')return fallback
+    if(url.pathname==='/admin/program-operations'){
+      if(url.searchParams.get('cruiseId')!==id)return fallback
+      const query=new URLSearchParams({cruiseId:id})
+      const tab=url.searchParams.get('tab')
+      if(tab&&['schedule','activities','excursions'].includes(tab))query.set('tab',tab)
+      return '/admin/program-operations?'+query.toString()
+    }
+    if(url.pathname!=='/admin/cruises/'+id)return fallback
     const section=url.searchParams.get('section')
     const work=url.searchParams.get('work')
     const asmTab=url.searchParams.get('asmTab')

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useCallback, useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
@@ -12,6 +12,13 @@ import styles from '../components/Activities.module.css'
 import { ActivitySchedule } from '../components/ActivitySchedule'
 import { AssignedActivityWorkspace } from '../components/AssignedActivityWorkspace'
 
+const activityCategoryLabels: Record<string, string> = {
+  ENTERTAINMENT: 'Giải trí & nghệ thuật',
+  SPORTS_WELLNESS: 'Thể thao & sức khỏe',
+  FAMILY_KIDS: 'Gia đình & trẻ em',
+  SPECIAL_EVENTS: 'Sự kiện đặc biệt',
+}
+
 export function ActivityListPage() {
   const access = useSessionAccess()
   return access.roles.includes('ONBOARD_STAFF') ? <AssignedActivityWorkspace /> : <ManagedActivityList />
@@ -19,21 +26,22 @@ export function ActivityListPage() {
 function ManagedActivityList() {
   const access = useSessionAccess()
   const navigate = useNavigate()
-  const query = useReadQuery('activities', activityApi.list)
-  const cruises = useReadQuery('activity-cruises', activityApi.cruises)
+  const isAsm = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.some(role => ['ADMIN', 'CRUISE_MANAGER', 'OPERATIONS_MANAGER'].includes(role))
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'schedule' ? 'schedule' : 'catalog'
+  const query = useReadQuery(`activities:${view}`, useCallback(signal => view === 'schedule' ? activityApi.list(signal) : Promise.resolve([]), [view]))
+  const cruises = useReadQuery(`activity-cruises:${view}:${isAsm}`, useCallback(signal => view === 'schedule' || isAsm ? activityApi.cruises(signal) : Promise.resolve([]), [view, isAsm]))
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [cruiseFilter, setCruiseFilter] = useState('')
   const catalog = useReadQuery(`activity-catalog:${access.userId}`, activityApi.catalog)
-  const [params, setParams] = useSearchParams()
-  const view = params.get('view') === 'schedule' ? 'schedule' : 'catalog'
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerSearch, setPickerSearch] = useState('')
   function changeView(next: 'catalog' | 'schedule') {
-    const query = new URLSearchParams(params)
-    query.set('view', next)
+    const nextParams = new URLSearchParams(params)
+    nextParams.set('view', next)
     setSearch('')
-    setParams(query, { preventScrollReset: true })
+    setParams(nextParams, { preventScrollReset: true })
   }
 
   const cruiseMap = useMemo(() => {
@@ -70,12 +78,12 @@ function ManagedActivityList() {
   }, [cruises.data, pickerSearch])
 
   const canCreate = access.canDo('ACTIVITY_CREATE')
-  const canOpenRegistrations = registrationAccess(access, 'activities').read
+  const canOpenRegistrations = !isAsm && registrationAccess(access, 'activities').read
 
   return (
     <ActivityFrame>
       <PageHeader
-        title="Hoạt động trên tàu"
+        title={isAsm && view === 'catalog' ? 'Hoạt động và tour' : 'Hoạt động trên tàu'}
         actions={
           <>
             {canOpenRegistrations && (
@@ -85,9 +93,23 @@ function ManagedActivityList() {
             )}
             {canCreate && (
               view === 'catalog' ? (
-                <ButtonLink to="/admin/activities/new">
-                  Tạo hoạt động mẫu
-                </ButtonLink>
+                <>
+                  {isAsm && (
+                    <Button
+                      tone="secondary"
+                      autoWidth
+                      onClick={() => {
+                        setPickerSearch('')
+                        setPickerOpen(true)
+                      }}
+                    >
+                      Xếp lịch vào chuyến
+                    </Button>
+                  )}
+                  <ButtonLink to="/admin/activities/new">
+                    Tạo hoạt động mẫu
+                  </ButtonLink>
+                </>
               ) : (
                 <Button
                   autoWidth
@@ -104,11 +126,26 @@ function ManagedActivityList() {
         }
       />
 
-      <Tabs id="activities" label="Chế độ xem hoạt động" value={view} onChange={changeView}
-        items={[
-          { key: 'catalog', label: 'Danh mục hoạt động' },
-          { key: 'schedule', label: 'Hoạt động theo chuyến' },
-        ]} />
+      {isAsm && view === 'catalog' ? (
+        <Tabs
+          id="asm-activity-excursion-catalog"
+          label="Danh mục hoạt động và tour"
+          value="activities"
+          onChange={next => {
+            if (next === 'excursions') navigate('/admin/shore-excursions')
+          }}
+          items={[
+            { key: 'activities', label: 'Hoạt động trên tàu' },
+            { key: 'excursions', label: 'Tour trên bờ' },
+          ]}
+        />
+      ) : (
+        <Tabs id="activities" label="Chế độ xem hoạt động" value={view} onChange={changeView}
+          items={[
+            { key: 'catalog', label: 'Danh mục hoạt động' },
+            { key: 'schedule', label: 'Hoạt động theo chuyến' },
+          ]} />
+      )}
       <section id={`activities-panel-${view}`} role="tabpanel" aria-labelledby={`activities-tab-${view}`} tabIndex={0}
         className={styles.listResults}
       >
@@ -148,14 +185,16 @@ function ManagedActivityList() {
                 </Empty>
               )}
               {catalogItems.length > 0 && (
-                <DataTable label="Kho hoạt động mẫu" numericColumns={[1, 2]} headers={['Hoạt động mẫu', 'Sức chứa mặc định', 'Giá tham chiếu', 'Thao tác']}>
+                <DataTable label="Kho hoạt động mẫu" numericColumns={[2, 3, 4]} headers={['Hoạt động mẫu', 'Phân loại', 'Sức chứa mặc định', 'Nhu cầu nhân sự', 'Giá tham chiếu', 'Thao tác']}>
                   {catalogItems.map(item => (
                     <tr key={item.id}>
-                      <td>
-                        <span className={styles.recordName}>{item.name}</span>
+                      <th scope="row">
+                        <Link className={styles.recordName} to={`/admin/activities/${item.id}`}>{item.name}</Link>
                         <span className={styles.recordCode}>{item.code}</span>
-                      </td>
+                      </th>
+                      <td>{item.category ? (activityCategoryLabels[item.category] ?? item.category) : 'Chưa phân loại'}</td>
                       <td data-numeric>{item.capacity ?? 'Chưa cấu hình'}</td>
+                      <td data-numeric>{item.requiredStaffCount ?? 1}</td>
                       <td data-numeric>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currencyCode ?? ''}`}</td>
                       <td>
                         <ButtonLink tone="text" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>

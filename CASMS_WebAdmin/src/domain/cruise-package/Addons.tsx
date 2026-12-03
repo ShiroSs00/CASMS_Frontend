@@ -2,7 +2,7 @@ import styles from './Workspace.module.css'
 import { useCallback, useRef, useState } from 'react'
 import { apiRequestRaw, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Badge, Button, Empty, Field, Modal, Notice, useFormChanges } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Modal, Notice, useFormChanges } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { QueryState } from './Workspace'
 import { useCruisePackageMutation } from './useCruisePackageMutation'
@@ -212,43 +212,68 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
           {!canWrite && <p>Quản lý hoạt động và dịch vụ chọn hoạt động, tour hoặc dịch vụ đủ điều kiện của chuyến để cấu hình bán thêm.</p>}
         </Empty>
       )}
-      {query.data?.map(a => (
-        <article key={a.id}>
-          <h4>{a.resourceName} · {addonPriceLabel(a.amount, a.currencyCode)}/{a.pricingUnit === 'PERSON' ? 'người' : a.serviceUnitCode ?? 'chưa xác định đơn vị'}</h4>
-          {a.currencyCode === 'USD' && <p>Cấu hình USD cũ được giữ nguyên, không tự quy đổi sang VND.{!a.publishedAt && ' Tạo cấu hình VND với giá đã được xác nhận để phát hành mới.'}</p>}
-          <p>{a.publishedAt ? 'Đã phát hành cấu hình dịch vụ mua thêm' : 'Cấu hình nháp'} · Phiên bản {a.revision}</p>
-          <p>{a.eligibility}</p>
-          <ul>
-            {a.salesWindows.map(w => (
-              <li key={w.stage}>
-                {stageNames[w.stage]}: {journeyTime(w.startsAt)} → {journeyTime(w.endsAt)} · Hạn chốt phục vụ {journeyTime(w.operationalCutoff)}
-              </li>
-            ))}
-          </ul>
-          {canWrite && !a.publishedAt && a.currencyCode === 'VND' && (
-            <Button
-              disabled={disabled}
-              onClick={() => {
-                pending.current = { kind: 'publish', id: a.id }
-                void mutation.run(
-                  () => apiRequestRaw(
-                    root(cruiseId) + `/${a.id}/publish`,
-                    value => {
-                      const saved = decode(response(value), cruiseId)
-                      if (saved.id !== a.id || !saved.publishedAt) throw new Error('Chưa xác nhận đúng Add-on đã phát hành.')
-                      return saved
-                    },
-                    { method: 'POST', body: { expectedRevision: a.revision } }
-                  ),
-                  'Đã phát hành cấu hình Add-on. Chưa tạo giao dịch mua hoặc giữ chỗ dịch vụ.'
-                )
-              }}
-            >
-              Phát hành cấu hình Add-on
-            </Button>
-          )}
-        </article>
-      ))}
+      {query.data && query.data.length > 0 && (
+        <DataTable
+          label="Danh sách dịch vụ mua thêm của chuyến"
+          numericColumns={[1]}
+          headers={['Nội dung bán thêm', 'Đơn giá', 'Giai đoạn bán', 'Trạng thái', 'Thao tác']}
+        >
+          {query.data.map(a => (
+            <tr key={a.id}>
+              <th scope="row">
+                <div>{a.resourceName}</div>
+                <small>{a.eligibility}</small>
+                {a.currencyCode === 'USD' && (
+                  <small>Cấu hình USD lịch sử được giữ nguyên, không tự quy đổi sang VND.</small>
+                )}
+              </th>
+              <td data-numeric>
+                {addonPriceLabel(a.amount, a.currencyCode)}/{a.pricingUnit === 'PERSON' ? 'người' : a.serviceUnitCode ?? 'đơn vị'}
+              </td>
+              <td>
+                <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'grid', gap: '4px' }}>
+                  {a.salesWindows.map(w => (
+                    <li key={w.stage}>
+                      <strong>{stageNames[w.stage]}</strong>: {journeyTime(w.startsAt)} → {journeyTime(w.endsAt)} (Chốt: {journeyTime(w.operationalCutoff)})
+                    </li>
+                  ))}
+                </ul>
+              </td>
+              <td>
+                <Badge label={a.publishedAt ? 'Đã phát hành' : `Bản nháp (v${a.revision})`} tone={a.publishedAt ? 'success' : 'neutral'} />
+              </td>
+              <td>
+                {canWrite && !a.publishedAt && a.currencyCode === 'VND' ? (
+                  <Button
+                    size="compact"
+                    autoWidth
+                    disabled={disabled}
+                    onClick={() => {
+                      pending.current = { kind: 'publish', id: a.id }
+                      void mutation.run(
+                        () => apiRequestRaw(
+                          root(cruiseId) + `/${a.id}/publish`,
+                          value => {
+                            const saved = decode(response(value), cruiseId)
+                            if (saved.id !== a.id || !saved.publishedAt) throw new Error('Chưa xác nhận đúng Add-on đã phát hành.')
+                            return saved
+                          },
+                          { method: 'POST', body: { expectedRevision: a.revision } }
+                        ),
+                        'Đã phát hành cấu hình dịch vụ mua thêm.'
+                      )
+                    }}
+                  >
+                    Phát hành
+                  </Button>
+                ) : (
+                  <span className={styles.offerMeta}>{a.publishedAt ? 'Đã áp dụng' : 'Chỉ xem'}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
 
       {canWrite && creating && (
         <Modal

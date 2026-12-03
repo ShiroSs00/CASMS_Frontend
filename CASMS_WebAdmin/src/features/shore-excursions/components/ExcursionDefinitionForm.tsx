@@ -135,20 +135,7 @@ export function ExcursionDefinitionForm({
         <form className={styles.form} onSubmit={submit} noValidate>
           <fieldset disabled={busy || !permitted}>
             <div className={styles.fullRow}><FormErrorSummary errors={errors} /></div>
-            <div className={styles.fullRow}>
-              <Field htmlFor="def-excursionName" label="Tên tour trên bờ *" error={errors.excursionName}>
-                <input
-                  id="def-excursionName"
-                  name="excursionName"
-                  required
-                  maxLength={250}
-                  value={values.excursionName}
-                  aria-invalid={Boolean(errors.excursionName)}
-                  onChange={(e) => change('excursionName', e.target.value)}
-                />
-              </Field>
-            </div>
-            <Field htmlFor="def-destinationId" label="Điểm đến *" error={errors.destinationId}>
+            <Field htmlFor="def-destinationId" label="1. Điểm đến *" error={errors.destinationId}>
               <select
                 id="def-destinationId"
                 name="destinationId"
@@ -166,7 +153,7 @@ export function ExcursionDefinitionForm({
                 ))}
               </select>
             </Field>
-            <Field htmlFor="def-supplierId" label="Nhà cung cấp *" error={errors.supplierId}>
+            <Field htmlFor="def-supplierId" label="2. Nhà cung cấp *" error={errors.supplierId}>
               <select
                 id="def-supplierId"
                 name="supplierId"
@@ -185,7 +172,42 @@ export function ExcursionDefinitionForm({
                 ))}
               </select>
             </Field>
-            <Field htmlFor="def-estimatedDurationMinutes" label="Thời lượng dự kiến (phút) *" error={errors.estimatedDurationMinutes}>
+            <div className={styles.fullRow}>
+              <Field htmlFor="def-excursionName" label="3. Tên tour trên bờ *" error={errors.excursionName}>
+                <input
+                  id="def-excursionName"
+                  name="excursionName"
+                  required
+                  maxLength={250}
+                  value={values.excursionName}
+                  aria-invalid={Boolean(errors.excursionName)}
+                  onChange={(e) => change('excursionName', e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field htmlFor="def-defaultMeetingPoint" label="Điểm tập trung dự kiến" error={errors.defaultMeetingPoint}>
+              <input
+                id="def-defaultMeetingPoint"
+                name="defaultMeetingPoint"
+                maxLength={250}
+                value={values.defaultMeetingPoint}
+                aria-invalid={Boolean(errors.defaultMeetingPoint)}
+                onChange={(e) => change('defaultMeetingPoint', e.target.value)}
+              />
+            </Field>
+            <Field htmlFor="def-status" label="Trạng thái danh mục" hint="Chỉ tour Đang áp dụng mới được chọn khi bố trí vào lần ghé cảng.">
+              <select
+                id="def-status"
+                name="status"
+                value={values.status}
+                onChange={(e) => change('status', e.target.value as ShoreExcursionDefinitionFormValues['status'])}
+              >
+                {definitionStatuses.map((status) => (
+                  <option key={status} value={status}>{definitionStatusLabels[status]}</option>
+                ))}
+              </select>
+            </Field>
+            <Field htmlFor="def-estimatedDurationMinutes" label="4. Thời lượng dự kiến (phút) *" error={errors.estimatedDurationMinutes}>
               <input
                 id="def-estimatedDurationMinutes"
                 name="estimatedDurationMinutes"
@@ -199,21 +221,7 @@ export function ExcursionDefinitionForm({
                 onChange={(e) => change('estimatedDurationMinutes', e.target.value)}
               />
             </Field>
-            <Field htmlFor="def-defaultRequiredStaffCount" label="Số nhân viên phục vụ mặc định *" error={errors.defaultRequiredStaffCount}>
-              <input
-                id="def-defaultRequiredStaffCount"
-                name="defaultRequiredStaffCount"
-                type="number"
-                min={1}
-                max={2147483647}
-                step={1}
-                required
-                value={values.defaultRequiredStaffCount}
-                aria-invalid={Boolean(errors.defaultRequiredStaffCount)}
-                onChange={(e) => change('defaultRequiredStaffCount', e.target.value)}
-              />
-            </Field>
-            <Field htmlFor="def-defaultMaximumCapacity" label="Sức chứa mặc định" error={errors.defaultMaximumCapacity}>
+            <Field htmlFor="def-defaultMaximumCapacity" label="5. Sức chứa mặc định" error={errors.defaultMaximumCapacity}>
               <input
                 id="def-defaultMaximumCapacity"
                 name="defaultMaximumCapacity"
@@ -239,7 +247,21 @@ export function ExcursionDefinitionForm({
                 onChange={(e) => change('defaultMinimumParticipants', e.target.value)}
               />
             </Field>
-            <Field htmlFor="def-defaultPrice" label={`Giá tham chiếu (${currencyLabel})`} error={errors.defaultPrice}>
+            <Field htmlFor="def-defaultRequiredStaffCount" label="6. Số nhân viên phục vụ mặc định *" error={errors.defaultRequiredStaffCount}>
+              <input
+                id="def-defaultRequiredStaffCount"
+                name="defaultRequiredStaffCount"
+                type="number"
+                min={1}
+                max={2147483647}
+                step={1}
+                required
+                value={values.defaultRequiredStaffCount}
+                aria-invalid={Boolean(errors.defaultRequiredStaffCount)}
+                onChange={(e) => change('defaultRequiredStaffCount', e.target.value)}
+              />
+            </Field>
+            <Field htmlFor="def-defaultPrice" label={`7. Giá tham chiếu (${currencyLabel})`} error={errors.defaultPrice}>
               <input
                 id="def-defaultPrice"
                 name="defaultPrice"
@@ -258,28 +280,6 @@ export function ExcursionDefinitionForm({
                 </select>
               </Field>
             )}
-            <Field htmlFor="def-defaultMeetingPoint" label="Điểm tập trung dự kiến" error={errors.defaultMeetingPoint}>
-              <input
-                id="def-defaultMeetingPoint"
-                name="defaultMeetingPoint"
-                maxLength={250}
-                value={values.defaultMeetingPoint}
-                aria-invalid={Boolean(errors.defaultMeetingPoint)}
-                onChange={(e) => change('defaultMeetingPoint', e.target.value)}
-              />
-            </Field>
-            <Field htmlFor="def-status" label="Trạng thái danh mục" hint="Chỉ tour Đang áp dụng mới được chọn khi bố trí vào lần ghé cảng.">
-              <select
-                id="def-status"
-                name="status"
-                value={values.status}
-                onChange={(e) => change('status', e.target.value as ShoreExcursionDefinitionFormValues['status'])}
-              >
-                {definitionStatuses.map((status) => (
-                  <option key={status} value={status}>{definitionStatusLabels[status]}</option>
-                ))}
-              </select>
-            </Field>
             <div className={styles.fullRow}>
               <Field htmlFor="def-description" label="Mô tả" error={errors.description}>
                 <textarea

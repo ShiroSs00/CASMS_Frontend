@@ -63,11 +63,19 @@ export function SupplierDetail({ supplier, embedded = false, actionInProgress = 
         Cần hoàn tất xác minh nhà cung cấp trước khi kích hoạt sử dụng cho các tour tham quan.
       </Notice>
     )}
-    <Panel title="Thông tin nhà cung cấp"><RecordFacts entries={[
-      ['Loại đối tác', (supplier.supplierType && supplierTypeLabels[supplier.supplierType]) || supplier.supplierType || 'Chưa phân loại'], ['Ghi chú', supplier.notes || 'Chưa có ghi chú'],
-      ['Tên liên hệ', supplier.contactName || 'Chưa có tên liên hệ'], ['Email', supplier.contactEmail || 'Chưa có email'],
-      ['Điện thoại', supplier.contactPhone || 'Chưa có số điện thoại'], ['Cập nhật', supplierDateTime(supplier.updatedAt)],
+    <Panel title="Thông tin doanh nghiệp"><RecordFacts entries={[
+      ['Tên doanh nghiệp', supplier.supplierName],
+      ['Phân loại', (supplier.supplierType && supplierTypeLabels[supplier.supplierType]) || supplier.supplierType || 'Chưa phân loại'],
+      ['Trạng thái hoạt động', supplierStatusLabels[supplier.status]],
+      ['Trạng thái xác minh', supplierVerificationLabels[supplier.verificationStatus]],
+      ['Ghi chú', supplier.notes || 'Chưa có ghi chú'],
+      ['Cập nhật', supplierDateTime(supplier.updatedAt)],
       ['Tạo lúc', supplierDateTime(supplier.createdAt)],
+    ]} /></Panel>
+    <Panel title="Thông tin liên hệ"><RecordFacts entries={[
+      ['Người liên hệ', supplier.contactName || 'Chưa có người liên hệ'],
+      ['Email', supplier.contactEmail || 'Chưa có email'],
+      ['Số điện thoại', supplier.contactPhone || 'Chưa có số điện thoại'],
     ]} /></Panel>
     {(() => {
       const verifierName = formatVerifier(supplier.verifiedBy)

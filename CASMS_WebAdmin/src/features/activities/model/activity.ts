@@ -10,7 +10,7 @@ export type Activity = {
   location: string | null;deckId?:string|null;deckNumber?:number|null;deckName?:string|null;cabinId?:string|null;cabinNumber?:string|null; capacity: number; price: number | null; currencyCode: string | null; status: string; cruiseId: string | null
 }
 export type ActivityDraft = {deckId?:string|null;cabinId?:string|null; activityCode: string; activityName: string; description: string; startTime: string; endTime: string; location: string; capacity: number; price: number | null; currencyCode: string; cruiseId: string }
-export type CruiseOption = { cruiseId: string; cruiseCode: string; cruiseName: string; departureDatetime: string; returnDatetime: string }
+export type CruiseOption = { cruiseId: string; cruiseCode: string; cruiseName: string; departureDatetime: string; returnDatetime: string; status?: string; shipId?: string | null }
 export type Availability = {
   activityId: string
   capacity: number

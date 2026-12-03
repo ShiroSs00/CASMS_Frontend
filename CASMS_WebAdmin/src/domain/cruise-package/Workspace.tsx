@@ -19,6 +19,7 @@ import {
   Notice,
   PageHeader,
   Panel,
+  Tabs,
   UnsavedForms,
   useFormChanges,
   useWorkspaceChange,
@@ -244,6 +245,14 @@ function BenefitEditor({
   }
 
   return (
+    <Modal
+      variant="drawer"
+      large
+      title="Thêm quyền lợi vào mẫu gói"
+      description="Chọn dịch vụ, hoạt động hoặc tour mẫu và cấu hình điều kiện áp dụng."
+      dirty={pending}
+      onClose={resetBenefit}
+    >
     <div className={styles.benefitBuilderBox}>
       <div className={styles.benefitBuilderHeader}>
         <div>
@@ -512,6 +521,7 @@ function BenefitEditor({
         )}
       </fieldset>
     </div>
+    </Modal>
   )
 }
 
@@ -663,7 +673,7 @@ function ShipCabinSelection({
             disabled={disabled || ships.loading || Boolean(ships.error) || !ships.data?.length}
             onChange={event => setSource(event.target.value)}
           >
-            <option value="">Chọn tàu trong đội tàu…</option>
+            <option value="">Chọn tàu…</option>
             {ships.data?.map(option => (
               <option key={option.id} value={option.id}>
                 {option.name}
@@ -698,7 +708,7 @@ function ShipCabinSelection({
         )}
       </div>
 
-      {ships.loading && <Loading label="Đang tải danh sách tàu trong đội tàu…" />}
+      {ships.loading && <Loading label="Đang tải danh sách tàu…" />}
       {ships.error && (
         <Notice title="Chưa tải được danh sách tàu" tone="error">
           <Button type="button" tone="secondary" onClick={ships.retry} disabled={disabled}>
@@ -708,7 +718,7 @@ function ShipCabinSelection({
       )}
       {ships.data?.length === 0 && (
         <p role="status" className={styles.helper}>
-          Chưa có tàu nào trong đội tàu để áp dụng mẫu gói.
+          Chưa có tàu nào để áp dụng mẫu gói.
         </p>
       )}
 
@@ -907,6 +917,7 @@ function TemplateVersions({
   const [benefits, setBenefits] = useState<(BenefitInput & { resourceName: string })[]>([])
   const [localError, setLocalError] = useState('')
   const [creating, setCreating] = useState(false)
+  const [detailTab, setDetailTab] = useState<'overview' | 'benefits' | 'versions'>('overview')
   const [dismissedEmptyComposer, setDismissedEmptyComposer] = useState(false)
   const [benefitPending, setBenefitPending] = useState(false)
   const [publishId, setPublishId] = useState<string | null>(null)
@@ -1026,7 +1037,7 @@ function TemplateVersions({
       {!isComposing && (
         <Panel className={styles.panel}>
           <div className={styles.sectionHeader}>
-            <h2>Phiên bản của mẫu ({template.code})</h2>
+            <h2>{latestVersion?.version.name ?? `Mẫu gói ${template.code}`}</h2>
             {canWrite && (
               <Button
                 id="fare-new-version"
@@ -1059,45 +1070,108 @@ function TemplateVersions({
               <p>Hãy soạn phiên bản đầu tiên để khai báo tên gói, hạng phòng và quyền lợi đi kèm.</p>
             </Empty>
           )}
-          {current && (
-            <section className={styles.versionSection} aria-label="Phiên bản hiện hành">
-              <div className={styles.versionSectionHeader}>
-                <h3>Phiên bản đang phát hành</h3>
-              </div>
-              <VersionCard item={current} />
-            </section>
-          )}
 
-          {drafts.length > 0 && (
-            <section className={styles.versionSection} aria-label="Bản nháp">
-              <div className={styles.versionSectionHeader}>
-                <h3>Bản nháp ({drafts.length})</h3>
-              </div>
-              {drafts.map(item => (
-                <VersionCard
-                  key={item.version.id}
-                  item={item}
-                  onPublish={
-                    canWrite && item.version.sourceShipId && (!current || item.version.versionNumber > current.version.versionNumber)
-                      ? () => setPublishId(item.version.id)
-                      : undefined
-                  }
-                  disabled={disabled}
-                  supersededDraft={Boolean(current && item.version.versionNumber <= current.version.versionNumber)}
-                />
-              ))}
-            </section>
-          )}
+          {query.data && query.data.length > 0 && (
+            <>
+              <Tabs
+                id={`template-detail-${template.id}`}
+                label="Chi tiết mẫu gói du thuyền"
+                value={detailTab}
+                onChange={setDetailTab}
+                items={[
+                  { key: 'overview', label: 'Tổng quan' },
+                  { key: 'benefits', label: `Quyền lợi (${(current ?? latestVersion)?.benefits.length ?? 0})` },
+                  { key: 'versions', label: `Phiên bản (${versions.length})` },
+                ]}
+              />
 
-          {history.length > 0 && (
-            <section className={styles.versionSection} aria-label="Lịch sử phiên bản">
-              <div className={styles.versionSectionHeader}>
-                <h3>Lịch sử phiên bản trước ({history.length})</h3>
-              </div>
-              {history.map(item => (
-                <VersionCard key={item.version.id} item={item} />
-              ))}
-            </section>
+              {detailTab === 'overview' && (current ?? latestVersion) && (() => {
+                const active = current ?? latestVersion!
+                return (
+                  <div className={styles.versionBody}>
+                    <div className={styles.versionFacts}>
+                      <div><h4>Mã mẫu</h4><p>{template.code}</p></div>
+                      <div><h4>Phiên bản hiển thị</h4><p>Phiên bản {active.version.versionNumber} · {lifecycle[active.version.status]}</p></div>
+                      <div><h4>Tàu áp dụng</h4><p>{active.sourceShipName ?? 'Mẫu lịch sử (chưa gắn tàu)'}</p></div>
+                      <div>
+                        <h4>Hạng cabin ({active.version.logicalCategories.length})</h4>
+                        <p>{active.version.logicalCategories.length > 0 ? active.version.logicalCategories.map(cabinTypeLabel).join(', ') : 'Chưa khai báo'}</p>
+                      </div>
+                      {active.version.description && (
+                        <div><h4>Mô tả</h4><p>{active.version.description}</p></div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {detailTab === 'benefits' && (current ?? latestVersion) && (() => {
+                const active = current ?? latestVersion!
+                return active.benefits.length === 0 ? (
+                  <Empty title="Phiên bản này chưa có quyền lợi đi kèm" />
+                ) : (
+                  <DataTable
+                    label="Danh sách quyền lợi của mẫu gói"
+                    headers={['Quyền lợi', 'Chính sách áp dụng', 'Định mức', 'Đăng ký trước', 'Điều kiện áp dụng']}
+                  >
+                    {active.benefits.map(b => (
+                      <tr key={b.id}>
+                        <th scope="row">{active.resourceNames[b.id] ?? b.id}</th>
+                        <td>{inclusionLabels[b.inclusion]}</td>
+                        <td>{b.quantityLimit != null ? benefitQuantity(b.quantityLimit, b) : 'Không giới hạn lượt'}</td>
+                        <td>{b.requiresReservation === true ? 'Phải đăng ký' : b.requiresReservation === false ? 'Không cần đăng ký' : 'Chưa cấu hình'}</td>
+                        <td>{b.eligibility}</td>
+                      </tr>
+                    ))}
+                  </DataTable>
+                )
+              })()}
+
+              {detailTab === 'versions' && (
+                <>
+                  {current && (
+                    <section className={styles.versionSection} aria-label="Phiên bản hiện hành">
+                      <div className={styles.versionSectionHeader}>
+                        <h3>Phiên bản đang phát hành</h3>
+                      </div>
+                      <VersionCard item={current} />
+                    </section>
+                  )}
+
+                  {drafts.length > 0 && (
+                    <section className={styles.versionSection} aria-label="Bản nháp">
+                      <div className={styles.versionSectionHeader}>
+                        <h3>Bản nháp ({drafts.length})</h3>
+                      </div>
+                      {drafts.map(item => (
+                        <VersionCard
+                          key={item.version.id}
+                          item={item}
+                          onPublish={
+                            canWrite && item.version.sourceShipId && (!current || item.version.versionNumber > current.version.versionNumber)
+                              ? () => setPublishId(item.version.id)
+                              : undefined
+                          }
+                          disabled={disabled}
+                          supersededDraft={Boolean(current && item.version.versionNumber <= current.version.versionNumber)}
+                        />
+                      ))}
+                    </section>
+                  )}
+
+                  {history.length > 0 && (
+                    <section className={styles.versionSection} aria-label="Lịch sử phiên bản">
+                      <div className={styles.versionSectionHeader}>
+                        <h3>Lịch sử phiên bản trước ({history.length})</h3>
+                      </div>
+                      {history.map(item => (
+                        <VersionCard key={item.version.id} item={item} />
+                      ))}
+                    </section>
+                  )}
+                </>
+              )}
+            </>
           )}
 
           {candidate && (
@@ -1782,7 +1856,7 @@ function TemplateWorkspace() {
             {rows.length > 0 && (
               <DataTable
                 label="Danh mục mẫu gói du thuyền"
-                headers={['Mẫu gói du thuyền', 'Tàu áp dụng', 'Hạng phòng và quyền lợi', 'Trạng thái phát hành', 'Bản nháp', 'Thao tác']}
+                headers={['Tên mẫu', 'Mã', 'Tàu áp dụng', 'Hạng cabin', 'Phiên bản', 'Trạng thái', 'Thao tác']}
               >
                 {rows.map(({ item, versions }) => {
                   const published = versions?.find(entry => entry.version.status === 'PUBLISHED')
@@ -1790,17 +1864,21 @@ function TemplateWorkspace() {
                   const primaryVersion = published ?? drafts[0]
                   const name = primaryVersion?.version.name
                   const categories = primaryVersion?.version.logicalCategories ?? []
-                  const benefitCount = primaryVersion?.benefits.length ?? 0
                   const shipName = primaryVersion?.sourceShipName
 
                   return (
                     <tr key={item.id}>
-                      <td>
-                        <div className={styles.catalogNameCell}>
-                          <strong>{name || 'Chưa đặt tên thương mại'}</strong>
-                          <span className={styles.codePill}>Mã: {item.code}</span>
-                        </div>
-                      </td>
+                      <th scope="row">
+                        <Button
+                          tone="text"
+                          size="compact"
+                          autoWidth
+                          onClick={() => setSelected(item.id)}
+                        >
+                          {name || 'Chưa đặt tên thương mại'}
+                        </Button>
+                      </th>
+                      <td><span className={styles.codePill}>{item.code}</span></td>
                       <td>
                         {shipName ? (
                           <strong>{shipName}</strong>
@@ -1811,36 +1889,23 @@ function TemplateWorkspace() {
                         )}
                       </td>
                       <td>
-                        {primaryVersion ? (
-                          <div className={styles.catalogStructureCell}>
-                            {categories.length > 0 && (
-                              <strong>
-                                {categories.map(cat => cabinTypeLabel(cat)).join(', ')}
-                              </strong>
-                            )}
-                            <span className={styles.helper}>
-                              {categories.length} hạng phòng · {benefitCount} quyền lợi đi kèm
-                            </span>
-                          </div>
-                        ) : (
-                          <span className={styles.helper}>Chưa cấu hình nội dung</span>
-                        )}
+                        {categories.length > 0
+                          ? categories.map(cat => cabinTypeLabel(cat)).join(', ')
+                          : <span className={styles.helper}>Chưa cấu hình</span>}
+                      </td>
+                      <td>
+                        {primaryVersion
+                          ? `Bản ${primaryVersion.version.versionNumber}${drafts.length > 0 && !published ? ' (Nháp)' : ''}`
+                          : '—'}
                       </td>
                       <td>
                         {published ? (
                           <Badge label="Đã phát hành" tone="success" />
                         ) : versions ? (
-                          <Badge label="Chưa phát hành" tone="warning" />
+                          <Badge label="Bản nháp" tone="warning" />
                         ) : (
                           'Chưa tải được'
                         )}
-                      </td>
-                      <td>
-                        {drafts.length === 1
-                          ? `Phiên bản ${drafts[0].version.versionNumber} (Nháp)`
-                          : drafts.length > 1
-                            ? `${drafts.length} bản nháp`
-                            : '—'}
                       </td>
                       <td>
                         <Button
@@ -1849,7 +1914,7 @@ function TemplateWorkspace() {
                           aria-label={`Mở mẫu ${item.code}`}
                           onClick={() => setSelected(item.id)}
                         >
-                          {primaryVersion ? 'Xem và cấu hình' : 'Soạn nội dung'}
+                          {primaryVersion ? 'Chi tiết' : 'Soạn nội dung'}
                         </Button>
                       </td>
                     </tr>

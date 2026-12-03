@@ -1,9 +1,10 @@
 import { PermissionLink as Link } from '@/shared/ui'
 import { useCallback, useState } from 'react'
+import { useNavigate } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, ListFilters, ListFooter, PageHeader } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, ListFilters, ListFooter, PageHeader, Tabs } from '@/shared/ui'
 import { servicePackageApi } from '../api/service-package-api'
 import { CatalogFrame, CatalogState } from '../components/CatalogUI'
 import { formatUnitCode, catalogTime, catalogConfig, formatCatalogType, catalogStatusLabel, requestStatusLabels, type CatalogKind } from '../model/catalog'
@@ -14,13 +15,32 @@ import { OnboardTaskWorkspace } from '../components/OnboardTaskWorkspace'
 
 function CatalogList({ kind }: { kind: CatalogKind }) {
   const access = useSessionAccess()
+  const navigate = useNavigate()
+  const isAsm = access.roles.includes('ACTIVITY_SERVICE_MANAGER')
+  const showServiceProductTabs = isAsm && (kind === 'services' || kind === 'products')
   const config = catalogConfig[kind], query = useReadQuery(kind, useCallback(signal => servicePackageApi.list(kind, signal), [kind]))
   const [search, setSearch] = useState(''), [status, setStatus] = useState('')
   const items = query.data?.filter(item => (!status || item.status === status) && `${item.name} ${item.code}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi'))) ?? []
   const defaultStatuses = kind === 'packages' ? ['ACTIVE', 'INACTIVE', 'DRAFT'] : ['ACTIVE', 'INACTIVE']
   const statuses = [...new Set([...defaultStatuses, ...(query.data?.map(item => item.status) ?? [])])]
   const filtered = Boolean(search || status)
-  return <CatalogFrame><PageHeader title={kind === 'packages' ? 'Gói dịch vụ bổ sung' : config.label} actions={access.canDo(catalogPermission(kind, 'create')) && <ButtonLink to={`${config.route}/new`}>Tạo {config.label.toLocaleLowerCase('vi')}</ButtonLink>} />
+  return <CatalogFrame>
+    <PageHeader
+      title={showServiceProductTabs ? 'Dịch vụ và mặt hàng' : kind === 'packages' ? 'Gói dịch vụ bổ sung' : config.label}
+      actions={access.canDo(catalogPermission(kind, 'create')) && <ButtonLink to={`${config.route}/new`}>Tạo {config.label.toLocaleLowerCase('vi')}</ButtonLink>}
+    />
+    {showServiceProductTabs && (
+      <Tabs
+        id="asm-service-product-catalog"
+        label="Danh mục dịch vụ và mặt hàng"
+        value={kind}
+        onChange={next => navigate(next === 'services' ? '/admin/services' : '/admin/products')}
+        items={[
+          { key: 'services', label: 'Dịch vụ' },
+          { key: 'products', label: 'Mặt hàng' },
+        ]}
+      />
+    )}
     <section className={styles.listWorkspace}>
         <ListFilters label="Bộ lọc danh mục" actions={filtered ? <Button tone="secondary" onClick={() => { setSearch(''); setStatus('') }}>Xóa lọc</Button> : undefined}>
           <Field htmlFor="catalog-search" label="Tìm kiếm"><input id="catalog-search" type="search" placeholder="Tên hoặc mã…" value={search} onChange={event => setSearch(event.target.value)} /></Field>
@@ -28,17 +48,17 @@ function CatalogList({ kind }: { kind: CatalogKind }) {
         </ListFilters>
         <CatalogState {...query} />
         {query.data && !items.length && <Empty title={query.data.length ? 'Không có kết quả phù hợp' : `Chưa có ${config.label.toLocaleLowerCase('vi')}`} />}
-        {query.data && items.length > 0 && (kind === 'services' ? <DataTable label="Danh mục dịch vụ chuẩn bị chuyến" numericColumns={[2,3,4]} headers={['Dịch vụ / mã','Loại / nhóm','Giá tham chiếu / đơn vị','Sức chứa danh mục','Nhân sự mặc định','Đặt lịch','Trạng thái','Thao tác']}>
+        {query.data && items.length > 0 && (kind === 'services' ? <DataTable label="Danh mục dịch vụ" numericColumns={[2]} headers={['Dịch vụ / mã','Nhóm','Giá tham chiếu','Đơn vị','Yêu cầu đặt trước','Trạng thái','Thao tác']}>
           {items.map(item=><tr key={item.id}>
-            <th scope="row"><span className={styles.recordName}>{item.name}</span><span className={styles.recordCode}>{item.code}</span></th>
-            <td>{formatCatalogType(item.type)}{item.categoryName&&<small>{formatCatalogType(item.categoryName)}</small>}</td>
-            <td data-numeric>{item.price==null?'Chưa cấu hình':`${item.price.toLocaleString('vi-VN')} ${item.currency??''}`}<small>{formatUnitCode(item.unitCode)||'Chưa có đơn vị tính'}</small></td>
-            <td data-numeric>{item.capacity??'Chưa cấu hình'}</td><td data-numeric>{item.defaultRequiredStaff??'Chưa cấu hình'}</td>
+            <th scope="row"><Link className={styles.recordName} to={`${config.route}/${item.id}`}>{item.name}</Link><span className={styles.recordCode}>{item.code}</span></th>
+            <td>{item.categoryName?formatCatalogType(item.categoryName):formatCatalogType(item.type)}</td>
+            <td data-numeric>{item.price==null?'Chưa cấu hình':`${item.price.toLocaleString('vi-VN')} ${item.currency??''}`}</td>
+            <td>{formatUnitCode(item.unitCode)||'Chưa cấu hình'}</td>
             <td>{item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'}</td>
             <td><Badge label={catalogStatusLabel(kind,item.status)} tone={item.status==='ACTIVE'?'success':'neutral'}/></td>
             <td><ButtonLink tone="text" size="compact" autoWidth to={`${config.route}/${item.id}`}>Chi tiết</ButtonLink></td>
           </tr>)}
-        </DataTable> : <DataTable label={`Danh sách ${config.label.toLocaleLowerCase('vi')}`} numericColumns={[2]} headers={['Tên / mã', 'Loại', 'Giá', 'Trạng thái', 'Thao tác']}>{items.map(item => <tr key={item.id}><td><span className={styles.recordName}>{item.name}</span><span className={styles.recordCode}>{item.code}</span></td><td>{kind === 'products' ? (productTypes[item.type] ?? formatCatalogType(item.type)) : formatCatalogType(item.type)}</td><td data-numeric>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`}</td><td><Badge label={catalogStatusLabel(kind, item.status)} tone={['ACTIVE', 'COMPLETED', 'AVAILABLE'].includes(item.status) ? 'success' : ['REJECTED', 'CANCELLED'].includes(item.status) ? 'error' : item.status === 'IN_PROGRESS' ? 'info' : 'neutral'} /></td><td><ButtonLink tone="text" size="compact" autoWidth to={`${config.route}/${item.id}`}>Chi tiết</ButtonLink></td></tr>)}</DataTable>)}
+        </DataTable> : <DataTable label={`Danh sách ${config.label.toLocaleLowerCase('vi')}`} numericColumns={[2]} headers={['Tên / mã', 'Loại', 'Giá', 'Trạng thái', 'Thao tác']}>{items.map(item => <tr key={item.id}><th scope="row"><Link className={styles.recordName} to={`${config.route}/${item.id}`}>{item.name}</Link><span className={styles.recordCode}>{item.code}</span></th><td>{kind === 'products' ? (productTypes[item.type] ?? formatCatalogType(item.type)) : formatCatalogType(item.type)}</td><td data-numeric>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`}</td><td><Badge label={catalogStatusLabel(kind, item.status)} tone={['ACTIVE', 'COMPLETED', 'AVAILABLE'].includes(item.status) ? 'success' : ['REJECTED', 'CANCELLED'].includes(item.status) ? 'error' : item.status === 'IN_PROGRESS' ? 'info' : 'neutral'} /></td><td><ButtonLink tone="text" size="compact" autoWidth to={`${config.route}/${item.id}`}>Chi tiết</ButtonLink></td></tr>)}</DataTable>)}
         {query.data && items.length > 0 && <ListFooter summary={`${items.length} kết quả`} />}
     </section>
 </CatalogFrame>

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Field, Modal } from '@/shared/ui'
 import { tourGroupApi } from '../api/tour-group-api'
@@ -26,7 +26,17 @@ const localizeRoleInCruise = (role?: string | null) => role ? (cruiseStaffRoleLa
 type Control = GroupAction | 'assign-guide' | 'assign-passenger' | 'remove-passenger'
 const labels: Record<Control, string> = { ...actionLabels, 'assign-guide':'Phân công hướng dẫn viên', 'assign-passenger': 'Thêm hành khách', 'remove-passenger': 'Gỡ hành khách' }
 const permission = (control: Control) => control==='assign-guide'?'TOUR_GROUP_GUIDE_ASSIGN': control === 'assign-passenger' ? 'TOUR_GROUP_PASSENGER_ASSIGN' : control === 'remove-passenger' ? 'TOUR_GROUP_PASSENGER_REMOVE' : 'TOUR_GROUP_STATUS_CHANGE'
-export function GroupControls({ group, onRefresh, children }: { group: TourGroup; onRefresh: () => void; children?: ReactNode }) {
+export function GroupControls({
+  group,
+  onRefresh,
+  hidePassengerActions = false,
+  children,
+}: {
+  group: TourGroup
+  onRefresh: () => void
+  hidePassengerActions?: boolean
+  children?: ReactNode
+}) {
   const access = useSessionAccess()
   const mutation = useTourMutation()
   const pending=useRef<{control:Control;id:string}|null>(null)
@@ -49,6 +59,29 @@ export function GroupControls({ group, onRefresh, children }: { group: TourGroup
         return tourGroupApi.assignPassenger(id, idValue.trim(), signal)
       }
       if (control === 'remove-passenger') return tourGroupApi.removePassenger(id, idValue.trim(), signal)
+      if (control === 'start') {
+        const [fresh, roster] = await Promise.all([tourGroupApi.get(id, signal), groupPassengerApi.list(id, signal)])
+        const activeRoster = roster.filter(row => row.assignmentStatus !== 'CANCELLED')
+        if (fresh.status !== 'ASSEMBLING') throw new ApiError('Nhóm phải ở trạng thái đang tập trung trước khi khởi hành.', 0)
+        if (!fresh.guideId) throw new ApiError('Nhóm chưa có hướng dẫn viên phụ trách.', 0)
+        if (!activeRoster.length) throw new ApiError('Nhóm chưa có hành khách được phân công.', 0)
+        const plannedStart = fresh.plannedDepartureTime ? Date.parse(fresh.plannedDepartureTime) : Number.NaN
+        if (!Number.isFinite(plannedStart) || Date.now() < plannedStart) {
+          throw new ApiError('Chưa đến giờ khởi hành dự kiến của nhóm.', 0)
+        }
+        if (activeRoster.some(row => row.assignmentStatus === 'ASSIGNED')) {
+          throw new ApiError('Vẫn còn hành khách chưa được điểm danh khởi hành.', 0)
+        }
+      }
+      if (control === 'complete') {
+        const [fresh, roster] = await Promise.all([tourGroupApi.get(id, signal), groupPassengerApi.list(id, signal)])
+        const activeRoster = roster.filter(row => row.assignmentStatus !== 'CANCELLED')
+        if (fresh.status !== 'DEPARTED') throw new ApiError('Nhóm phải đang trong trạng thái khởi hành trước khi xác nhận trở về.', 0)
+        if (!activeRoster.length) throw new ApiError('Nhóm chưa có hành khách hợp lệ để xác nhận trở về.', 0)
+        if (activeRoster.some(row => row.assignmentStatus !== 'COMPLETED')) {
+          throw new ApiError('Vẫn còn hành khách chưa được xác nhận trở về.', 0)
+        }
+      }
       return tourGroupApi.transition(id, control, reason.trim(), signal)
     })
     if (!result.ok) return
@@ -76,8 +109,8 @@ export function GroupControls({ group, onRefresh, children }: { group: TourGroup
     {mutation.needsReview&&<div role="status"><p>Chưa xác nhận được kết quả đã gửi. Đối chiếu trước khi thao tác tiếp.</p><Button tone="secondary" disabled={mutation.busy} onClick={()=>void review()}>Đối chiếu kết quả đã lưu</Button></div>}
     {preparing && <>
         {access.canDo('TOUR_GROUP_GUIDE_ASSIGN') && <Button tone="secondary" disabled={blocked} onClick={()=>open('assign-guide')}>Phân công hướng dẫn viên</Button>}
-        {access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') && <Button tone="secondary" disabled={blocked || !access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') || group.availableCapacity === 0} onClick={() => open('assign-passenger')}>{labels['assign-passenger']}</Button>}
-        {access.canDo('TOUR_GROUP_PASSENGER_REMOVE') && <Button tone="secondary" disabled={blocked || !access.canDo('TOUR_GROUP_PASSENGER_REMOVE') || group.assignedPassengers === 0} onClick={() => open('remove-passenger')}>{labels['remove-passenger']}</Button>}
+        {!hidePassengerActions && access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') && <Button tone="secondary" disabled={blocked || !access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') || group.availableCapacity === 0} onClick={() => open('assign-passenger')}>{labels['assign-passenger']}</Button>}
+        {!hidePassengerActions && access.canDo('TOUR_GROUP_PASSENGER_REMOVE') && <Button tone="secondary" disabled={blocked || !access.canDo('TOUR_GROUP_PASSENGER_REMOVE') || group.assignedPassengers === 0} onClick={() => open('remove-passenger')}>{labels['remove-passenger']}</Button>}
     </>}
     {groupActions(group.status).map(action => access.canDo(permission(action)) ? <Button key={action} tone={action === 'cancel' ? 'danger' : 'secondary'} disabled={blocked} onClick={() => open(action)}>{labels[action]}</Button> : null)}
     {control && access.canDo(permission(control)) && <Modal title={labels[control]} busy={mutation.busy} onClose={() => setControl(null)} footer={<div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => setControl(null)} data-overlay-dismiss>Quay lại</Button>{access.canDo(permission(control)) && <Button tone={control === 'cancel' || control === 'remove-passenger' ? 'danger' : 'primary'} disabled={blocked || !access.canDo(permission(control)) || (needsId && (options.loading || Boolean(options.error) || !isUuid(idValue.trim()))) || (control === 'cancel' && (!reason.trim() || reason.trim().length > 500))} onClick={() => void execute()}>{mutation.busy ? 'Đang xử lý…' : 'Xác nhận'}</Button>}</div>}>

@@ -8,7 +8,7 @@ export const ROLE_WORK_MODULES: Readonly<Record<string, readonly string[]>> = {
   HR_MANAGER: ['staffing', 'system'],
   CRUISE_MANAGER: ['trips', 'cruises', 'itineraries', 'itinerary-history', 'cruise-regulations'],
   OPERATIONS_MANAGER: ['cruise-plan-reviews', 'staffing-reviews', 'issues', 'regulations', 'destinations', 'ports', 'ship-regulations', 'cruise-regulations', 'itinerary-history'],
-  ACTIVITY_SERVICE_MANAGER: ['preparation-requests','activities', 'shore-excursions', 'tour-groups', 'suppliers', 'services', 'products', 'service-packages', 'package-assignments', 'cruise-package-templates', 'fare-package-templates', 'service-requests', 'cruises'],
+  ACTIVITY_SERVICE_MANAGER: ['preparation-requests', 'program-operations', 'activities', 'shore-excursions', 'tour-groups', 'suppliers', 'services', 'products', 'service-packages', 'package-assignments', 'cruise-package-templates', 'fare-package-templates', 'cruises'],
   BOOKING_AGENT: ['bookings', 'staff/checkin'],
   FINANCE_OFFICER: ['staff/finance', 'bookings'],
   ONBOARD_STAFF: ['activities', 'shore-excursions', 'tour-groups', 'service-requests'],
