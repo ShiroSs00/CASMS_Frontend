@@ -10,19 +10,24 @@ const OPERATIONAL_REGISTRATION_ROLES = ['ADMIN', 'OPERATIONS_MANAGER', 'ONBOARD_
 /** Match ActivityController at BE 15a113a, including its shared registration endpoints. */
 export function registrationAccess(access: Access, kind: 'activities' | 'excursions', capability?: RegistrationPhaseCapability) {
   if (capability?.canManageLifecycle === false || capability?.cruiseStatus === 'DRAFT') {
-    return { read: false, create: false, manage: false, attend: false }
+    return { read: false, create: false, manage: false, attend: false, readParticipation: false }
   }
   const roles = access.roles ?? []
-  const planningOnly = (roles.includes('ACTIVITY_SERVICE_MANAGER') || roles.includes('CRUISE_MANAGER'))
+  const crmPlanningOnly = roles.includes('CRUISE_MANAGER')
     && !roles.some(role => (OPERATIONAL_REGISTRATION_ROLES as readonly string[]).includes(role))
-  if (planningOnly) {
-    return { read: false, create: false, manage: false, attend: false }
+    && !roles.includes('ACTIVITY_SERVICE_MANAGER')
+  if (crmPlanningOnly) {
+    return { read: false, create: false, manage: false, attend: false, readParticipation: false }
   }
+  const isAsmOnly = roles.includes('ACTIVITY_SERVICE_MANAGER')
+    && !roles.some(role => (OPERATIONAL_REGISTRATION_ROLES as readonly string[]).includes(role))
   const canReadBookings = access.has ? access.has('BOOKING_READ') : true
+  const read = access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')
   return {
-    read: access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION'),
+    read,
     create: canReadBookings && access.canDo(kind === 'activities' ? 'ACTIVITY_REGISTRATION' : 'EXCURSION_BOOKING'),
     manage: access.canDo('ACTIVITY_REGISTRATION'),
-    attend: access.canDo('ACTIVITY_ATTENDANCE'),
+    attend: isAsmOnly ? false : access.canDo('ACTIVITY_ATTENDANCE'),
+    readParticipation: read && access.canDo('ACTIVITY_ATTENDANCE'),
   }
 }

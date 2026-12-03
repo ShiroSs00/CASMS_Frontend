@@ -5,7 +5,7 @@ import { Fragment, useCallback, useContext, useState } from 'react'
 import { useParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { RecordFacts, Badge, Button, ButtonLink, DataTable, Empty, Notice, PageHeader, Panel } from '@/shared/ui'
+import { RecordFacts, Badge, Button, ButtonLink, DataTable, Empty, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { AdminRoleContext, canRoleOpenAdminPath, staffRoleHome } from '@/shared/ui/admin-shell'
 import { servicePackageApi } from '../api/service-package-api'
 import { CatalogFrame, CatalogState } from '../components/CatalogUI'
@@ -70,23 +70,25 @@ const localizeCategoryName = (name?: string | null) => name ? (serviceCategoryLa
 
 function ServicePreparationFacts({item}:{item:CatalogItem}) {
   return <>
-    <Panel title="Thông tin dịch vụ"><RecordFacts entries={[
+    <Panel title="1. Thông tin chung"><RecordFacts entries={[
       ['Mã dịch vụ',item.code],['Loại',formatCatalogType(item.type)],['Nhóm dịch vụ',localizeCategoryName(item.categoryName)],
       ['Đơn vị tính',formatUnitCode(item.unitCode)||'Chưa cấu hình'],
       ...(item.description?[['Mô tả',item.description] as const]:[]),
     ]}/></Panel>
-    <Panel title="Giá và nguồn lực tham chiếu"><RecordFacts entries={[
+    <Panel title="2. Giá và nguồn lực"><RecordFacts entries={[
       ['Giá danh mục',item.price==null?'Chưa cấu hình':`${item.price.toLocaleString('vi-VN')} ${item.currency??''}`],
-      ['Sức chứa danh mục',item.capacity??'Chưa cấu hình'],['Nhân sự mặc định',item.defaultRequiredStaff==null?'Chưa cấu hình':`${item.defaultRequiredStaff} nhân viên`],
-      ['Thời lượng mỗi lượt',item.durationMinutes==null?'Chưa cấu hình':`${item.durationMinutes} phút`],
-      ['Thời gian cần đặt trước',item.advanceNoticeMinutes==null?'Theo cấu hình máy chủ':`${item.advanceNoticeMinutes} phút`],
+      ['Sức chứa mặc định',item.capacity??'Chưa cấu hình'],['Số nhân viên cần thiết',item.defaultRequiredStaff==null?'Chưa cấu hình':`${item.defaultRequiredStaff} nhân viên`],
+    ]}/></Panel>
+    <Panel title="3. Chính sách đặt trước"><RecordFacts entries={[
       ['Đặt lịch trước',item.requiresSchedule===true?'Bắt buộc':item.requiresSchedule===false?'Không bắt buộc':'Chưa cấu hình'],
-    ]}/><p>OPS chuẩn bị và mở nhận đặt tại từng chuyến. Số nhân viên được quản lý riêng trong phương án nhân sự.</p></Panel>
-    <Panel title="Kênh phục vụ, định mức và giờ hoạt động"><RecordFacts entries={[
+      ['Thời lượng mỗi lượt',item.durationMinutes==null?'Chưa cấu hình':`${item.durationMinutes} phút`],
+      ['Thời gian báo trước',item.advanceNoticeMinutes==null?'Theo cấu hình máy chủ':`${item.advanceNoticeMinutes} phút`],
+      ['Giờ hoạt động',serviceHoursLabel(item.operatingWindows,item.operatingPeriods)],
+    ]}/></Panel>
+    <Panel title="4. Kênh bán và định mức"><RecordFacts entries={[
       ...(Object.keys(servicePurchaseFlags) as (keyof typeof servicePurchaseFlags)[]).map(key=>[servicePurchaseFlags[key],item[key]==null?'Theo mặc định':item[key]?'Có':'Không'] as const),
       ['Định mức trước chuyến',item.preCruiseUsagePolicy?serviceUsagePolicyLabels[item.preCruiseUsagePolicy]:'Chưa cấu hình'],
-      ['Số lượng tối đa',item.preCruiseUsageLimit??'—'],['Múi giờ',item.usageTimeZone||'Giờ Việt Nam (mặc định)'],
-      ['Giờ hoạt động',serviceHoursLabel(item.operatingWindows,item.operatingPeriods)],
+      ['Số lượng tối đa',item.preCruiseUsageLimit??'—'],['Múi giờ tính định mức',item.usageTimeZone||'Giờ Việt Nam (mặc định)'],
     ]}/></Panel>
   </>
 }
@@ -95,20 +97,62 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
   const params = useParams(), id = recordId ?? params.id ?? '', config = catalogConfig[kind]
   const Frame = embedded ? Fragment : CatalogFrame
   const [benefitsVersion, setBenefitsVersion] = useState(0)
+  const [packageTab, setPackageTab] = useState<'overview' | 'benefits'>('overview')
   const roles=useContext(AdminRoleContext)
   const access=useSessionAccess()
   const back=canRoleOpenAdminPath(roles,config.route,'',access)?config.route:staffRoleHome(roles,access)??'/admin'
   const query = useReadQuery(access.userId + ':' + kind + ':' + id, useCallback(signal => servicePackageApi.get(kind, id, signal), [kind, id]))
   const item = query.data
+  const canEditPackageBenefits = kind === 'packages' && access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})
   return <Frame>{!embedded && <Link className={styles.backLink} to={back}>← {back === config.route ? config.label : 'Quay lại'}</Link>}{!embedded ? <PageHeader title={item?.name ?? config.label} actions={item && <div className={styles.detailToolbar}><Badge label={catalogStatusLabel(kind, item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>} /> : item && <div className={styles.detailToolbar}><Badge label={catalogStatusLabel(kind, item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /><CatalogActions kind={kind} item={item} onChanged={query.retry} onDeleted={onDeleted} /></div>}<CatalogState {...query} />
-    {item && <>{kind==='services'?<ServicePreparationFacts item={item}/>:<Panel title={kind==='products'?'Thông tin mặt hàng':'Thông tin gói dịch vụ bổ sung'}><RecordFacts entries={[
+    {item && kind === 'packages' && (
+      <>
+        <Tabs
+          id={`package-detail-${item.id}`}
+          label="Chi tiết gói dịch vụ bổ sung"
+          value={packageTab}
+          onChange={setPackageTab}
+          items={[
+            { key: 'overview', label: 'Tổng quan' },
+            { key: 'benefits', label: 'Thành phần và quyền lợi' },
+          ]}
+        />
+        {packageTab === 'overview' && (
+          <Panel title="Thông tin gói dịch vụ bổ sung">
+            <RecordFacts entries={[
+              ['Mã gói', item.code],
+              ['Loại gói', formatCatalogType(item.type)],
+              ['Giá', item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currency ?? ''}`],
+              ['Hiệu lực', `${item.startDate ?? '—'} → ${item.endDate ?? '—'}`],
+              ...(item.description ? [['Mô tả', item.description] as const] : []),
+            ]} />
+          </Panel>
+        )}
+        {packageTab === 'benefits' && (
+          <>
+            {canEditPackageBenefits && (
+              <PackageBenefitsEditor
+                key={item.id}
+                packageId={item.id}
+                status={item.status}
+                onChanged={() => setBenefitsVersion(version => version + 1)}
+              />
+            )}
+            <PackageBenefits
+              key={`${item.id}:${benefitsVersion}`}
+              id={item.id}
+              showComponents={!canEditPackageBenefits}
+            />
+          </>
+        )}
+      </>
+    )}
+    {item && kind !== 'packages' && <>{kind==='services'?<ServicePreparationFacts item={item}/>:<Panel title="Thông tin mặt hàng"><RecordFacts entries={[
       ['Mã',item.code],['Loại',formatCatalogType(item.type)],
       ['Giá',item.price==null?'Chưa cấu hình':`${item.price.toLocaleString('vi-VN')} ${item.currency??''}`],
-      ...(kind==='packages'?[['Hiệu lực',`${item.startDate??'—'} → ${item.endDate??'—'}`] as const]:[]),
       ...(item.description?[['Mô tả',item.description] as const]:[]),
     ]}/></Panel>}
-      {kind === 'packages' && access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']}) && <PackageBenefitsEditor key={item.id} packageId={item.id} status={item.status} onChanged={() => setBenefitsVersion(version => version + 1)} />}
-      {kind === 'services' && <><ServiceOperationsPanel key={'operations:' + item.id} serviceId={item.id} /><ServiceAvailability id={item.id} unitCode={item.unitCode} /></>}{kind === 'packages' && <PackageBenefits key={`${item.id}:${benefitsVersion}`} id={item.id} showComponents={!access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})} />}
+      {kind === 'services' && <><ServiceOperationsPanel key={'operations:' + item.id} serviceId={item.id} /><ServiceAvailability id={item.id} unitCode={item.unitCode} /></>}
     </>}
   </Frame>
 }

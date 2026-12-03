@@ -1,5 +1,5 @@
 import {wallTimeToInstant,SHIP_TIME_ZONE} from '@/shared/lib/journey-time'
-import { ApiError, apiRequestRaw } from '@/shared/api'
+import { ApiError, apiRequest, apiRequestRaw } from '@/shared/api'
 import {decodeEntitlement} from '@/domain/cruise-package'
 import { decodeActivityCatalogEntry, readActivityCatalog, unwrapActivityResponse } from '@/domain/activity-catalog'
 export type { ActivityCatalogEntry } from '@/domain/activity-catalog'
@@ -116,4 +116,16 @@ export const activityApi = {
     activityName: draft.activityName.trim(), description: draft.description.trim(), location: draft.location.trim(),deckId:draft.deckId??null,cabinId:draft.cabinId??null, cruiseId: draft.cruiseId,
     startTime: wallTimeToInstant(draft.startTime,SHIP_TIME_ZONE), endTime: wallTimeToInstant(draft.endTime,SHIP_TIME_ZONE), capacity: draft.capacity, price: draft.price, currencyCode: draft.currencyCode || undefined,
   } }),
+  cruiseStaff: async (cruiseId: string, signal?: AbortSignal): Promise<{ userId: string; username: string; fullName: string | null; status: string }[]> => {
+    const rows = await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/staff`, { signal })
+    if (!Array.isArray(rows)) return []
+    return rows
+      .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object' && 'userId' in row && typeof row.userId === 'string'))
+      .map(row => ({
+        userId: String(row.userId),
+        username: typeof row.username === 'string' ? row.username : '',
+        fullName: typeof row.fullName === 'string' && row.fullName.trim() ? row.fullName.trim() : null,
+        status: typeof row.status === 'string' ? row.status : '',
+      }))
+  },
 }

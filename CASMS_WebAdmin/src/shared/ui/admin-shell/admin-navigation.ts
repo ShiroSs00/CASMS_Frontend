@@ -39,6 +39,7 @@ const tools: readonly AdminNavigationItem[] = [
   { icon: 'bus', label: 'Tour trên bờ', to: '/admin/shore-excursions', permissionMode: 'ANY', permissions: ['EXCURSION_READ'] },
   { icon: 'contactRound', label: 'Nhóm khách', to: '/admin/tour-groups', permissionMode: 'ANY', permissions: ['TOUR_GROUP_READ'] },
   { icon: 'ticket', label: 'Đăng ký và điểm danh', to: '/admin/activity-registrations', permissionMode: 'ANY', permissions: ['ACTIVITY_ATTENDANCE', 'ACTIVITY_REGISTRATION'] },
+  { icon: 'calendarCheck', label: 'Điều hành chương trình', to: '/admin/program-operations', permissionMode: 'ANY', permissions: ['ACTIVITY_READ', 'EXCURSION_READ'] },
   { icon: 'calendarRange', label: 'Hoạt động trên tàu', to: '/admin/activities', permissionMode: 'ANY', permissions: ['ACTIVITY_READ'] },
   { icon: 'conciergeBell', label: 'Dịch vụ', to: '/admin/services', permissionMode: 'ANY', permissions: ['SERVICE_READ'] },
   { icon: 'package', label: 'Mặt hàng', to: '/admin/products', permissionMode: 'ANY', permissions: ['PRODUCT_MANAGE'] },
@@ -94,7 +95,12 @@ export function primaryStaffRole(roles: readonly string[]) { return staffRolePri
 export function staffRoleHome(roles: readonly string[], access?: AdminAccess) {
   if (!primaryStaffRole(access?.roles ?? roles) || access?.status !== 'ready') return null
   if (primaryStaffRole(access.roles ?? roles) === 'ONBOARD_STAFF') return roleNavigationItems(roles, access).find(item => item.to === '/admin/service-requests')?.to ?? null
-  if (primaryStaffRole(access.roles ?? roles) === 'ACTIVITY_SERVICE_MANAGER') return roleNavigationItems(roles, access).find(item => item.to !== '/admin/cruises')?.to ?? null
+  if (primaryStaffRole(access.roles ?? roles) === 'ACTIVITY_SERVICE_MANAGER') {
+    const items = roleNavigationItems(roles, access)
+    return items.find(item => item.to === '/admin/preparation-requests')?.to
+      ?? items.find(item => item.to !== '/admin/cruises')?.to
+      ?? null
+  }
   return roleNavigationItems(roles, access)[0]?.to ?? null
 }
 export function staffRoleLabel(roles: readonly string[]) {
@@ -274,23 +280,31 @@ export function roleNavigationGroups(roles: readonly string[], access: AdminAcce
     }))
   }
   if (primaryStaffRole(access.roles ?? roles) === 'ACTIVITY_SERVICE_MANAGER') {
-    const items = roleNavigationItems(roles, access).map(item =>
-      item.to === '/admin/cruises'
-        ? { ...item, label: 'Gói và dịch vụ theo chuyến' }
-        : item.to === '/admin/preparation-requests'
-          ? { ...item, label: 'Chuẩn bị chương trình' }
-          : item)
+    const items = roleNavigationItems(roles, access)
+    const labelByPath: Record<string, string> = {
+      '/admin/preparation-requests': 'Chuẩn bị chuyến',
+      '/admin/program-operations': 'Điều hành chương trình',
+      '/admin/services': 'Dịch vụ và mặt hàng',
+      '/admin/activities': 'Hoạt động và tour',
+      '/admin/service-packages': 'Gói dịch vụ bổ sung',
+      '/admin/cruise-package-templates': 'Mẫu gói du thuyền',
+      '/admin/suppliers': 'Nhà cung cấp',
+    }
     const groups = [
-      { id: 'preparation', label: 'Chuẩn bị cho chuyến', sections: ['preparation-requests', 'cruises', 'activities', 'shore-excursions'] },
-      { id: 'catalog', label: 'Danh mục và mẫu gói', sections: ['cruise-package-templates', 'services', 'products', 'service-packages', 'package-assignments'] },
-      { id: 'fulfillment', label: 'Đăng ký và phục vụ', sections: ['activity-registrations', 'tour-groups', 'service-requests'] },
-      { id: 'partners', label: 'Đối tác', sections: ['suppliers'] },
+      { id: 'cruise-management', label: 'Quản lý chuyến', sections: ['preparation-requests', 'program-operations'] },
+      { id: 'catalog', label: 'Danh mục', sections: ['services', 'activities', 'service-packages', 'cruise-package-templates', 'suppliers'] },
     ]
-    const result: AdminNavigationGroup[] = groups.map(g => ({ id: g.id, label: g.label, items: g.sections.flatMap(section => items.filter(i => i.to === '/admin/' + section)) })).filter(g => g.items.length > 0)
-    const covered = new Set(result.flatMap(g => g.items.map(i => i.to)))
-    const remaining = items.filter(i => !covered.has(i.to))
-    if (remaining.length) result.push({ id: 'other', label: 'Công việc khác được cấp quyền', items: remaining })
-    return result
+    return groups
+      .map(g => ({
+        id: g.id,
+        label: g.label,
+        items: g.sections.flatMap(section =>
+          items
+            .filter(i => i.to === '/admin/' + section)
+            .map(i => ({ ...i, label: labelByPath[i.to ?? ''] ?? i.label })),
+        ),
+      }))
+      .filter(g => g.items.length > 0)
   }
   const role = primaryStaffRole(access.roles ?? roles)
   const roleGroups: Record<string, readonly { id: string; label: string; paths: readonly string[] }[]> = {

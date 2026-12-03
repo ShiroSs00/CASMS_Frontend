@@ -1,6 +1,6 @@
 import { PermissionLink as Link } from '@/shared/ui'
 import { TechnicalDetails, RecordFacts } from '@/shared/ui'
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { journeyTime, validTimeZone } from '@/shared/lib/journey-time'
 import {cruiseContextReturn} from '@/shared/lib/cruise-context'
@@ -33,7 +33,9 @@ import {
 const root = '/admin/shore-excursions'
 export function ShoreExcursionListPage() {
   const access = useSessionAccess()
+  const navigate = useNavigate()
   const onboard = access.roles.includes('ONBOARD_STAFF') && !access.roles.some(role => !['ONBOARD_STAFF', 'PASSENGER'].includes(role))
+  const isAsm = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.some(role => ['ADMIN', 'CRUISE_MANAGER', 'OPERATIONS_MANAGER'].includes(role))
   const [search, setSearch] = useSearchParams()
   if (onboard) return <ScheduledExcursionList onboard />
   const explicitView = search.get('view')
@@ -48,23 +50,38 @@ export function ShoreExcursionListPage() {
   return (
     <ShoreLayout>
       <PageHeader
-        title="Tour trên bờ"
+        title={isAsm && view === 'catalog' ? 'Hoạt động và tour' : 'Tour trên bờ'}
         actions={
           view === 'catalog'
-            ? canCreateDefinition && <ButtonLink to={`${root}/new`}>Tạo tour trên bờ</ButtonLink>
+            ? canCreateDefinition && <ButtonLink to={`${root}/new`}>Tạo tour mẫu</ButtonLink>
             : canCreateSchedule && <ButtonLink to={`${root}/new?mode=schedule`}>Bố trí tour vào lần ghé</ButtonLink>
         }
       />
-      <Tabs
-        id="shore-excursions"
-        label="Chế độ xem tour trên bờ"
-        value={view}
-        onChange={changeView}
-        items={[
-          { key: 'catalog', label: 'Danh mục tour trên bờ' },
-          { key: 'schedule', label: 'Tour theo lần ghé cảng' },
-        ]}
-      />
+      {isAsm && view === 'catalog' ? (
+        <Tabs
+          id="asm-excursion-activity-catalog"
+          label="Danh mục hoạt động và tour"
+          value="excursions"
+          onChange={next => {
+            if (next === 'activities') navigate('/admin/activities')
+          }}
+          items={[
+            { key: 'activities', label: 'Hoạt động trên tàu' },
+            { key: 'excursions', label: 'Tour trên bờ' },
+          ]}
+        />
+      ) : (
+        <Tabs
+          id="shore-excursions"
+          label="Chế độ xem tour trên bờ"
+          value={view}
+          onChange={changeView}
+          items={[
+            { key: 'catalog', label: 'Danh mục tour trên bờ' },
+            { key: 'schedule', label: 'Tour theo lần ghé cảng' },
+          ]}
+        />
+      )}
       <section
         id={`shore-excursions-panel-${view}`}
         role="tabpanel"
@@ -302,13 +319,29 @@ function ScheduledExcursionList({ onboard, embedded = false }: { onboard: boolea
   </ShoreLayout>
 }
 
-export function ShoreExcursionDetailPage() {
+export type ExcursionRegistrationContext = {
+  kind: 'excursions'
+  id: string
+  cruiseId: string
+  status: string
+  startTime: string
+  endTime: string
+  canManageLifecycle?: boolean
+  cruiseStatus?: string | null
+}
+
+export type ShoreExcursionDetailSlots = {
+  renderRegistrations?: (props: { mode: 'registrations' | 'participation'; context: ExcursionRegistrationContext }) => ReactNode
+  renderTourGroups?: (props: { excursionId: string; returnTo?: string }) => ReactNode
+}
+
+export function ShoreExcursionDetailPage(slots: ShoreExcursionDetailSlots = {}) {
   const { excursionId = '' } = useParams()
   const [params] = useSearchParams()
   const kind = params.get('kind')
-  return <ExcursionDetailRouter key={`${excursionId}:${kind}`} id={excursionId} kind={kind} />
+  return <ExcursionDetailRouter key={`${excursionId}:${kind}`} id={excursionId} kind={kind} {...slots} />
 }
-function ExcursionDetailRouter({ id, kind }: { id: string; kind: string | null }) {
+function ExcursionDetailRouter({ id, kind, renderRegistrations, renderTourGroups }: { id: string; kind: string | null } & ShoreExcursionDetailSlots) {
   const load = useCallback(async (signal: AbortSignal): Promise<{ kind: 'scheduled'; item: ShoreExcursion } | { kind: 'definition'; item: ShoreExcursionDefinition }> => {
     if (kind === 'definition') {
       return { kind: 'definition', item: await shoreExcursionApi.getDefinition(id, signal) }
@@ -327,7 +360,7 @@ function ExcursionDetailRouter({ id, kind }: { id: string; kind: string | null }
   if (query.error != null) return <ShoreLayout><Link className={styles.link} to={root}>← Tour trên bờ</Link><ShoreError error={query.error} onRetry={query.reload} /></ShoreLayout>
   if (!query.data) return null
   if (query.data.kind === 'definition') return <DefinitionDetail item={query.data.item} onReload={query.reload} />
-  return <ScheduledExcursionDetail item={query.data.item} onReload={query.reload} />
+  return <ScheduledExcursionDetail item={query.data.item} onReload={query.reload} renderRegistrations={renderRegistrations} renderTourGroups={renderTourGroups} />
 }
 
 function DefinitionDetail({ item, onReload }: { item: ShoreExcursionDefinition; onReload: () => void }) {
@@ -447,11 +480,60 @@ function DefinitionDetail({ item, onReload }: { item: ShoreExcursionDefinition; 
   )
 }
 
-function ScheduledExcursionDetail({ item, onReload }: { item: ShoreExcursion; onReload: () => void }) {
+type ScheduledExcursionTab = 'overview' | 'registrations' | 'groups' | 'participation'
+
+function ScheduledExcursionDetail({
+  item,
+  onReload,
+  renderRegistrations,
+  renderTourGroups,
+}: {
+  item: ShoreExcursion
+  onReload: () => void
+} & ShoreExcursionDetailSlots) {
   const access = useSessionAccess()
+  const [searchParams, setSearchParams] = useSearchParams()
   const id = item.shoreExcursionId
+  const rawCruiseId = searchParams.get('cruiseId')?.trim() ?? null
+  const rawReturnTo = searchParams.get('returnTo')
+  const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, rawCruiseId) : null
+  const rawTab = searchParams.get('tab')
+  const activeTab: ScheduledExcursionTab =
+    rawTab === 'registrations' || rawTab === 'groups' || rawTab === 'participation' || rawTab === 'overview'
+      ? rawTab
+      : 'overview'
+
+  const setActiveTab = (next: string) => {
+    const nextTab: ScheduledExcursionTab =
+      next === 'registrations' || next === 'groups' || next === 'participation' || next === 'overview'
+        ? next
+        : 'overview'
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('tab', nextTab)
+    setSearchParams(nextParams, { replace: true })
+  }
+
+  const backTarget = safeReturnTo
+    || (rawCruiseId ? `/admin/program-operations?cruiseId=${encodeURIComponent(rawCruiseId)}` : `${root}?view=schedule`)
+  const backLabel = safeReturnTo?.startsWith('/admin/program-operations') || rawCruiseId
+    ? '← Quay lại điều hành chương trình'
+    : safeReturnTo
+      ? '← Quay lại chương trình chuyến'
+      : '← Tour theo lần ghé cảng'
+  const returnToGroups = `${root}/${encodeURIComponent(id)}?tab=groups${rawCruiseId ? `&cruiseId=${encodeURIComponent(rawCruiseId)}` : ''}`
+  const registrationContext = {
+    kind: 'excursions' as const,
+    id,
+    cruiseId: rawCruiseId ?? '',
+    status: item.status,
+    startTime: item.startTime,
+    endTime: item.plannedReturnTime,
+    canManageLifecycle: item.canManageLifecycle ?? undefined,
+    cruiseStatus: item.cruiseStatus ?? undefined,
+  }
+
   return <ShoreLayout>
-    <Link className={styles.link} to={`${root}?view=schedule`}>← Tour theo lần ghé cảng</Link>
+    <Link className={styles.link} to={backTarget}>{backLabel}</Link>
     <PageHeader title={item.excursionName} description={item.excursionCode ?? undefined} actions={<div className={styles.detailToolbar}>
       <ExcursionBadge status={item.status} />
       <ExcursionActions excursion={item} onRefresh={onReload}>
@@ -459,15 +541,70 @@ function ScheduledExcursionDetail({ item, onReload }: { item: ShoreExcursion; on
         <Button tone="secondary" onClick={onReload}>Tải lại</Button>
       </ExcursionActions>
     </div>} />
-    <ExcursionFacts item={item} />
-    {!item.cruiseStopId && <Notice title="Tour chưa gắn với lần ghé cảng">Chưa có chuyến khởi hành để đăng ký hoặc điểm danh hành khách. Tour này không tự trở thành quyền lợi trong Gói du thuyền.</Notice>}
-    <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
-      <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
-      {item.definitionId && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${item.definitionId}?kind=definition`}>Tour gốc trong danh mục</ButtonLink>}
-      {item.cruiseStopId && <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/tour-groups?excursionId=${item.shoreExcursionId}`}>Nhóm khách</ButtonLink>}
-      {item.cruiseStopId && (access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Đăng ký & điểm danh</ButtonLink>}
-    </nav>
-    {item.cruiseStopId && <ExcursionAvailability excursion={item} />}
+    {!item.cruiseStopId ? (
+      <>
+        <ExcursionFacts item={item} />
+        <Notice title="Tour chưa gắn với lần ghé cảng">Chưa có chuyến khởi hành để đăng ký hoặc điểm danh hành khách. Tour này không tự trở thành quyền lợi trong Gói du thuyền.</Notice>
+        <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
+          <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
+          {item.definitionId && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${item.definitionId}?kind=definition`}>Tour gốc trong danh mục</ButtonLink>}
+        </nav>
+      </>
+    ) : (
+      <>
+        <Tabs
+          id="excursion-detail-tabs"
+          label="Chi tiết tour trên bờ"
+          value={activeTab}
+          onChange={setActiveTab}
+          items={[
+            { key: 'overview', label: 'Tổng quan' },
+            { key: 'registrations', label: 'Đăng ký' },
+            { key: 'groups', label: 'Nhóm khách' },
+            { key: 'participation', label: 'Tiến độ tham gia' },
+          ]}
+        />
+        {activeTab === 'overview' && (
+          <>
+            <ExcursionFacts item={item} />
+            <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
+              <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
+              {item.definitionId && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${item.definitionId}?kind=definition`}>Tour gốc trong danh mục</ButtonLink>}
+              <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/tour-groups?excursionId=${item.shoreExcursionId}`}>Trang nhóm khách độc lập</ButtonLink>
+              {(access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Trang đăng ký độc lập</ButtonLink>}
+            </nav>
+            <ExcursionAvailability excursion={item} />
+          </>
+        )}
+        {activeTab === 'registrations' && (
+          renderRegistrations
+            ? renderRegistrations({ mode: 'registrations', context: registrationContext })
+            : (access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && (
+              <Panel title="Đăng ký tham gia">
+                <ButtonLink to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Mở đăng ký tour</ButtonLink>
+              </Panel>
+            )
+        )}
+        {activeTab === 'groups' && (
+          renderTourGroups
+            ? renderTourGroups({ excursionId: id, returnTo: returnToGroups })
+            : (
+              <Panel title="Nhóm khách">
+                <ButtonLink to={`/admin/tour-groups?excursionId=${encodeURIComponent(id)}`}>Mở nhóm khách</ButtonLink>
+              </Panel>
+            )
+        )}
+        {activeTab === 'participation' && (
+          renderRegistrations
+            ? renderRegistrations({ mode: 'participation', context: registrationContext })
+            : (access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && (
+              <Panel title="Tiến độ tham gia">
+                <ButtonLink to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Mở tiến độ tham gia</ButtonLink>
+              </Panel>
+            )
+        )}
+      </>
+    )}
   </ShoreLayout>
 }
 function ExcursionFacts({ item }: { item: ShoreExcursion }) {

@@ -1,12 +1,20 @@
 import { PermissionLink as Link } from '@/shared/ui'
-import { useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, ButtonLink, Empty, Field, FormErrorSummary, Loading, Notice, useUnsavedFormGuard } from '@/shared/ui'
 import { listExcursionOptions } from '../api/group-context-api'
+import { tourGroupApi } from '../api/tour-group-api'
 import { canUseGroupExcursion, displayTime, emptyGroupForm, excursionGroupDefaults, formToGroupRequest, groupToForm, inheritedGroupFields, validateGroupForm, type GroupFormValues, type GroupRequest, type TourGroup } from '../model/tour-group'
 import styles from './TourGroups.module.css'
+
+const guideRoleLabels: Record<string, string> = {
+  ONBOARD_STAFF: 'Nhân viên trên tàu (Ưu tiên)',
+  TOUR_GUIDE: 'Hướng dẫn viên',
+  ACTIVITY_STAFF: 'Nhân viên hoạt động',
+  COORDINATOR: 'Điều phối viên',
+}
 
 type InheritedField = typeof inheritedGroupFields[number]
 const fields: { key: InheritedField; label: string; type?: string; maxLength?: number }[] = [
@@ -16,9 +24,39 @@ const fields: { key: InheritedField; label: string; type?: string; maxLength?: n
   { key: 'plannedReturnTime', label: 'Giờ trở về dự kiến', type: 'datetime-local' },
   { key: 'assemblyTime', label: 'Giờ tập trung', type: 'datetime-local' },
 ]
-export function GroupForm({ initial, initialExcursionId = '', busy, onSave }: { initial?: TourGroup; initialExcursionId?: string; busy: boolean; onSave: (request: GroupRequest, allowLeave: () => void) => Promise<void> }) {
+export function GroupForm({
+  initial,
+  initialExcursionId = '',
+  cancelTo,
+  busy,
+  onSave,
+}: {
+  initial?: TourGroup
+  initialExcursionId?: string
+  cancelTo?: string
+  busy: boolean
+  onSave: (request: GroupRequest, allowLeave: () => void) => Promise<void>
+}) {
   const access = useSessionAccess()
   const excursions = useReadQuery('group-excursion-options', listExcursionOptions)
+  const initialGroupId = initial?.tourGroupId ?? null
+  const canLoadGuides = Boolean(initialGroupId && (access.canDo('TOUR_GROUP_GUIDE_ASSIGN') || access.canDo('TOUR_GROUP_UPDATE')))
+  const guideOptionsQuery = useReadQuery(
+    `group-form-guide-options:${access.userId ?? 'anon'}:${initialGroupId ?? 'new'}:${canLoadGuides}`,
+    useCallback(
+      (signal) => (canLoadGuides && initialGroupId ? tourGroupApi.guideOptions(initialGroupId, signal) : Promise.resolve([])),
+      [canLoadGuides, initialGroupId],
+    ),
+  )
+  const sortedGuideOptions = useMemo(() => {
+    const list = [...(guideOptionsQuery.data ?? [])]
+    return list.sort((a, b) => {
+      const aOnboard = a.roleInCruise.toUpperCase() === 'ONBOARD_STAFF' ? 0 : 1
+      const bOnboard = b.roleInCruise.toUpperCase() === 'ONBOARD_STAFF' ? 0 : 1
+      if (aOnboard !== bOnboard) return aOnboard - bOnboard
+      return a.name.localeCompare(b.name, 'vi')
+    })
+  }, [guideOptionsQuery.data])
   const [excursionId, setExcursionId] = useState(initial?.shoreExcursionId ?? initialExcursionId)
   const [contextError, setContextError] = useState('')
   const [draft, setDraft] = useState<Partial<GroupFormValues>>(() => {
@@ -96,8 +134,20 @@ export function GroupForm({ initial, initialExcursionId = '', busy, onSave }: { 
     {contextError && <Notice title="Kiểm tra chuyến tham quan" tone="error">{contextError}</Notice>}
     <form className={styles.form} onSubmit={submit} noValidate><fieldset disabled={busy}>
       <div className={styles.fullRow}><FormErrorSummary errors={errors} /></div>
-      <div className={styles.fullRow}><Field htmlFor="group-shoreExcursionId" label="Tour trên bờ *" error={errors.shoreExcursionId}>
-        <select id="group-shoreExcursionId" name="shoreExcursionId" required value={excursionId} disabled={excursions.loading || Boolean(excursions.error)} onChange={event => { setExcursionId(event.target.value); resetInherited(true) }}>
+      <div className={styles.fullRow}><Field
+        htmlFor="group-shoreExcursionId"
+        label="Tour trên bờ *"
+        error={errors.shoreExcursionId}
+        hint={!initial && initialExcursionId && selected ? 'Đã kế thừa tour trên bờ đang mở.' : undefined}
+      >
+        <select
+          id="group-shoreExcursionId"
+          name="shoreExcursionId"
+          required
+          value={excursionId}
+          disabled={Boolean(initial) || Boolean(initialExcursionId && selected) || excursions.loading || Boolean(excursions.error)}
+          onChange={event => { setExcursionId(event.target.value); resetInherited(true) }}
+        >
           <option value="">Chọn tour trên bờ</option>
           {excursions.data?.map(item => <option key={item.shoreExcursionId} value={item.shoreExcursionId} disabled={!canUseGroupExcursion(item)}>{item.excursionName}{item.excursionCode ? ` · ${item.excursionCode}` : ''}{item.startTime ? ` · ${displayTime(item.startTime)}` : ''}{!canUseGroupExcursion(item) ? ' · Không khả dụng' : ''}</option>)}
         </select>
@@ -125,9 +175,40 @@ export function GroupForm({ initial, initialExcursionId = '', busy, onSave }: { 
             <div className={styles.resetActions}><Button tone="secondary" size="compact" autoWidth onClick={() => resetInherited()}>Khôi phục theo tour</Button></div>
           </div>
         </details>}
+        {initial && canLoadGuides && (
+          <div className={styles.fullRow}>
+            <Field
+              htmlFor="group-guideId"
+              label="Hướng dẫn viên phụ trách"
+              error={errors.guideId}
+              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự ACTIVE của chuyến.' : 'Ưu tiên nhân viên trên tàu (ONBOARD_STAFF) đang công tác trên chuyến.'}
+            >
+              <select
+                id="group-guideId"
+                name="guideId"
+                disabled={guideOptionsQuery.loading}
+                value={values.guideId}
+                onChange={event => change('guideId', event.target.value)}
+              >
+                <option value="">Chưa phân công hướng dẫn viên</option>
+                {values.guideId && !sortedGuideOptions.some(item => item.id === values.guideId) && (
+                  <option value={values.guideId}>{initial.guideName || 'Hướng dẫn viên hiện tại'}</option>
+                )}
+                {sortedGuideOptions.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {guideRoleLabels[item.roleInCruise.toUpperCase()] ?? item.roleInCruise}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
+        {!initial && (
+          <p className={styles.hint}>Hướng dẫn viên phụ trách có thể được phân công ngay sau khi tạo nhóm từ danh sách nhân sự ACTIVE của chuyến.</p>
+        )}
         <div className={styles.fullRow}><Field htmlFor="group-notes" label="Ghi chú riêng cho nhóm" error={errors.notes}><textarea id="group-notes" name="notes" maxLength={500} value={values.notes} aria-invalid={!!errors.notes} onChange={event => change('notes', event.target.value)} /></Field></div>
       </>}
-      <div className={styles.actions}><ButtonLink tone="secondary" to={initial ? `/admin/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/admin/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/admin/tour-groups'}>Hủy</ButtonLink>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm'}</Button>}</div>
+      <div className={styles.actions}><ButtonLink tone="secondary" to={cancelTo || (initial ? `/admin/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/admin/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/admin/tour-groups')}>Hủy</ButtonLink>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm'}</Button>}</div>
     </fieldset></form>
   </>
 }

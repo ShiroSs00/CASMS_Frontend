@@ -11,6 +11,7 @@ import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHe
 import { formatOperatingBudget } from '../api/preparation-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { buildAsmPackageLink, parsePackageBenefitUnboundErrors } from '../staffing/v2-workflow'
+import { AsmPreparationInbox } from './AsmPreparationInbox'
 import { CruiseFrame } from './CruiseUI'
 import { PreparationEvidence } from './PreparationEvidence'
 import styles from '../staffing/Staffing.module.css'
@@ -341,12 +342,16 @@ const loadServiceLocationInbox = (signal: AbortSignal) =>
 export function CruiseWorkInboxPage() {
   const access = useSessionAccess()
   const [params] = useSearchParams()
-  if (primaryStaffRole(access.roles) === 'SHIP_MANAGER') {
+  const primaryRole = primaryStaffRole(access.roles)
+  if (primaryRole === 'SHIP_MANAGER') {
     const next = new URLSearchParams()
     next.set('section', 'handoff')
     const cruiseId = params.get('cruiseId')
     if (cruiseId) next.set('cruiseId', cruiseId)
     return <Navigate to={`/admin/staffing-reviews?${next.toString()}`} replace />
+  }
+  if (primaryRole === 'ACTIVITY_SERVICE_MANAGER' || (access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.includes('SHIP_MANAGER'))) {
+    return <AsmPreparationInbox />
   }
   return <CruiseWorkInboxContent />
 }

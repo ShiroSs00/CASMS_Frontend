@@ -1,15 +1,14 @@
 import { useSessionAccess } from '@/shared/auth'
-import { Fragment, useCallback } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { cruiseContextReturn } from '@/shared/lib/cruise-context'
-import { Badge, ButtonLink, PageHeader, Panel, RecordFacts } from '@/shared/ui'
+import { Badge, ButtonLink, Notice, PageHeader, Panel, RecordFacts, Tabs } from '@/shared/ui'
 import { activityApi } from '../api/activity-api'
 import { ActivityFrame, ActivityState } from '../components/ActivityUI'
 import { activityTime, activityStatusLabels, type Activity, type Availability } from '../model/activity'
 import { ActivityOperations } from '../components/ActivityOperations'
 import { RegistrationPanel } from '../components/RegistrationPanel'
-import { registrationAccess } from '../model/activity-permissions'
 import styles from '../components/Activities.module.css'
 
 function registrationStateLabel(availability: Availability): string {
@@ -32,27 +31,17 @@ function registrationStateLabel(availability: Availability): string {
   }
 }
 
-function ActivityRelated({
+function ActivityScheduleSummary({
   activity,
   available,
 }: {
   activity: Activity
   available: ReturnType<typeof useReadQuery<Availability | null>>
 }) {
-  const access = useSessionAccess()
   const id = activity.id
   const schedule = useReadQuery('activity-schedule:' + id, useCallback(signal => activityApi.schedule(id, signal), [id]))
   const availData = available.data
-  const regPolicy = registrationAccess(access, 'activities', {
-    canManageLifecycle: availData?.canManageLifecycle,
-    cruiseStatus: availData?.cruiseStatus,
-  })
-  const operationalAllowed = Boolean(
-    activity.cruiseId
-    && availData
-    && (regPolicy.read || regPolicy.attend),
-  )
-  return <>
+  return (
     <section className={styles.scheduleFacts} aria-label="Sức chứa và lịch hoạt động">
       <h2>Khả năng tiếp nhận</h2>
       <ActivityState {...available} />
@@ -68,21 +57,17 @@ function ActivityRelated({
       <ActivityState {...schedule} />
       {schedule.data && <p>{schedule.data.conflictFree ? 'Khu vực cho phép dùng chung theo lịch hoạt động. Nhân sự và các điều kiện tài nguyên khác được kiểm tra riêng.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}
     </section>
-    {operationalAllowed && activity.cruiseId && <RegistrationPanel
-      key={activity.id + activity.status}
-      context={{
-        kind: 'activities',
-        id,
-        cruiseId: activity.cruiseId,
-        status: activity.status,
-        startTime: activity.startTime,
-        endTime: activity.endTime,
-        canManageLifecycle: availData?.canManageLifecycle,
-        cruiseStatus: availData?.cruiseStatus,
-      }}
-    />}
-  </>
+  )
 }
+
+function staffInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase()
+}
+
+type DetailTab = 'overview' | 'registrations' | 'participation'
 const activityCategoryLabels: Record<string, string> = {
   ENTERTAINMENT: 'Giải trí & nghệ thuật',
   SPORTS_WELLNESS: 'Thể thao & sức khỏe',
@@ -101,10 +86,30 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
     'activity-availability:' + (occurrence?.id ?? ''),
     useCallback(signal => occurrence ? activityApi.availability(occurrence.id, signal) : Promise.resolve(null), [occurrence]),
   )
+  const [detailTab, setDetailTab] = useState<DetailTab>('overview')
   const rawReturnTo = searchParams.get('returnTo')
-  const contextCruiseId = searchParams.get('cruiseId') ?? occurrence?.cruiseId ?? null
+  const occurrenceCruiseId = occurrence?.cruiseId ?? null
+  const responsibleUserId = occurrence?.responsibleUserId ?? null
+  const contextCruiseId = searchParams.get('cruiseId') ?? occurrenceCruiseId
   const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, contextCruiseId) : null
-  const refreshAll = () => { query.retry(); availability.retry() }
+  const canReadCruiseStaff = Boolean(occurrenceCruiseId && responsibleUserId && access.canDo('CRUISE_STAFF_READ'))
+  const staffQuery = useReadQuery<{ userId: string; username: string; fullName: string | null; status: string }[] | null>(
+    `activity-cruise-staff:${access.userId ?? 'anon'}:${occurrenceCruiseId ?? ''}:${canReadCruiseStaff}`,
+    useCallback(
+      (signal) => (canReadCruiseStaff && occurrenceCruiseId ? activityApi.cruiseStaff(occurrenceCruiseId, signal) : Promise.resolve(null)),
+      [canReadCruiseStaff, occurrenceCruiseId],
+    ),
+  )
+  const assignedStaff = useMemo(() => {
+    if (!responsibleUserId || !staffQuery.data) return null
+    return (
+      staffQuery.data.find((item) => item.userId === responsibleUserId && item.status === 'ACTIVE')
+      ?? staffQuery.data.find((item) => item.userId === responsibleUserId)
+      ?? null
+    )
+  }, [responsibleUserId, staffQuery.data])
+  const refreshAll = () => { query.retry(); availability.retry(); staffQuery.retry() }
+  const returnLabel = safeReturnTo?.startsWith('/admin/program-operations') ? 'Quay lại điều hành chương trình' : 'Quay lại chương trình chuyến'
 
   if (access.roles.includes('ONBOARD_STAFF')) return <Frame>
     <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to={safeReturnTo ?? '/admin/activities'}>{safeReturnTo ? 'Quay lại chương trình chuyến' : 'Về lịch hoạt động'}</ButtonLink>} />
@@ -145,17 +150,105 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
     ]} /></Panel>
   </Frame>
   return <Frame>{!embedded && <PageHeader title={activity?.name ?? 'Chi tiết hoạt động'} actions={<>{safeReturnTo
-    ? <ButtonLink tone="secondary" to={safeReturnTo}>Quay lại chương trình chuyến</ButtonLink>
-    : <ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink>}</>} />}<ActivityState {...query} />
-    {occurrence && <><div className={styles.detailLayout}><Panel title="Thông tin hoạt động"><RecordFacts entries={[
-      ['Mã hoạt động', occurrence.code], ['Trạng thái', <Badge label={activityStatusLabels[occurrence.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={occurrence.status === 'CANCELLED' ? 'error' : occurrence.status === 'IN_PROGRESS' ? 'info' : occurrence.status === 'COMPLETED' ? 'success' : 'neutral'} />],
-      ['Thời gian', `${activityTime(occurrence.startTime)} → ${activityTime(occurrence.endTime)}`], ['Địa điểm', [occurrence.deckName||(occurrence.deckNumber!=null?`Boong ${occurrence.deckNumber}`:null),occurrence.cabinNumber?`Cabin ${occurrence.cabinNumber}`:null].filter(Boolean).join(' · ') || 'Chưa có địa điểm được liên kết'],
-      ['Mô tả địa điểm', occurrence.location || 'Chưa có mô tả'],
-      ['Sức chứa', occurrence.capacity], ['Giá tham gia', occurrence.price === null ? 'Chưa cấu hình' : `${occurrence.price.toLocaleString('vi-VN')} ${occurrence.currencyCode ?? 'VND'}`], ['Mô tả', occurrence.description || 'Chưa có mô tả'],
-    ]} />{safeReturnTo
-      ? <ButtonLink tone="secondary" to={safeReturnTo}>Quay lại chương trình chuyến</ButtonLink>
-      : occurrence.cruiseId
-        ? <ButtonLink tone="secondary" to={`/admin/cruises/${occurrence.cruiseId}`}>Xem chuyến khởi hành</ButtonLink>
-        : <p>Hoạt động nguồn dùng để lập chương trình chuyến đi.</p>}</Panel><aside className={styles.actionRail}><ActivityOperations activity={occurrence} availability={availability.data} availabilityLoading={availability.loading} availabilityError={availability.error} onChanged={refreshAll} onDeleted={onDeleted} /></aside></div><ActivityRelated activity={occurrence} available={availability} /></>}
+    ? <ButtonLink tone="secondary" to={safeReturnTo}>{returnLabel}</ButtonLink>
+    : occurrence?.cruiseId
+      ? <ButtonLink tone="secondary" to={`/admin/program-operations?cruiseId=${encodeURIComponent(occurrence.cruiseId)}`}>Điều hành chương trình</ButtonLink>
+      : <ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink>}</>} />}<ActivityState {...query} />
+    {occurrence && <>
+      <Tabs
+        id="activity-detail-tabs"
+        label="Chi tiết hoạt động"
+        value={detailTab}
+        onChange={setDetailTab}
+        items={[
+          { key: 'overview', label: 'Tổng quan' },
+          { key: 'registrations', label: 'Đăng ký' },
+          { key: 'participation', label: 'Tiến độ tham gia' },
+        ]}
+      />
+      {detailTab === 'overview' && (
+        <>
+          <div className={styles.detailLayout}>
+            <Panel title="Thông tin hoạt động">
+              <RecordFacts entries={[
+                ['Mã hoạt động', occurrence.code],
+                ['Trạng thái', <Badge label={activityStatusLabels[occurrence.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={occurrence.status === 'CANCELLED' ? 'error' : occurrence.status === 'IN_PROGRESS' ? 'info' : occurrence.status === 'COMPLETED' ? 'success' : 'neutral'} />],
+                ['Thời gian', `${activityTime(occurrence.startTime)} → ${activityTime(occurrence.endTime)}`],
+                ['Địa điểm', [occurrence.deckName || (occurrence.deckNumber != null ? `Boong ${occurrence.deckNumber}` : null), occurrence.cabinNumber ? `Cabin ${occurrence.cabinNumber}` : null].filter(Boolean).join(' · ') || 'Chưa có địa điểm được liên kết'],
+                ['Mô tả địa điểm', occurrence.location || 'Chưa có mô tả'],
+                ['Sức chứa', occurrence.capacity],
+                ['Giá tham gia', occurrence.price === null ? 'Chưa cấu hình' : `${occurrence.price.toLocaleString('vi-VN')} ${occurrence.currencyCode ?? 'VND'}`],
+                ...(assignedStaff ? [[
+                  'Nhân sự phụ trách',
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '999px',
+                      background: 'var(--bg-muted, #eaf1f4)',
+                      color: 'var(--brand-navy, #0b2a4a)',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                    }}>
+                      {staffInitials(assignedStaff.fullName ?? assignedStaff.username)}
+                    </span>
+                    <span>{assignedStaff.fullName ?? assignedStaff.username}</span>
+                  </span>,
+                ] as const] : []),
+                ['Mô tả', occurrence.description || 'Chưa có mô tả'],
+              ]} />
+              {safeReturnTo
+                ? <ButtonLink tone="secondary" to={safeReturnTo}>{returnLabel}</ButtonLink>
+                : occurrence.cruiseId
+                  ? <ButtonLink tone="secondary" to={`/admin/cruises/${occurrence.cruiseId}`}>Xem chuyến khởi hành</ButtonLink>
+                  : <p>Hoạt động nguồn dùng để lập chương trình chuyến đi.</p>}
+            </Panel>
+            <aside className={styles.actionRail}>
+              <ActivityOperations activity={occurrence} availability={availability.data} availabilityLoading={availability.loading} availabilityError={availability.error} onChanged={refreshAll} onDeleted={onDeleted} />
+            </aside>
+          </div>
+          <ActivityScheduleSummary activity={occurrence} available={availability} />
+        </>
+      )}
+      {detailTab === 'registrations' && (
+        occurrence.cruiseId
+          ? <RegistrationPanel
+            key={`${occurrence.id}:${occurrence.status}:reg`}
+            mode="registrations"
+            context={{
+              kind: 'activities',
+              id: occurrence.id,
+              cruiseId: occurrence.cruiseId,
+              status: occurrence.status,
+              startTime: occurrence.startTime,
+              endTime: occurrence.endTime,
+              canManageLifecycle: availability.data?.canManageLifecycle,
+              cruiseStatus: availability.data?.cruiseStatus,
+            }}
+          />
+          : <Notice title="Hoạt động chưa gắn chuyến khởi hành">Hoạt động chưa gắn với chuyến đi nên chưa có dữ liệu đăng ký.</Notice>
+      )}
+      {detailTab === 'participation' && (
+        occurrence.cruiseId
+          ? <RegistrationPanel
+            key={`${occurrence.id}:${occurrence.status}:part`}
+            mode="participation"
+            context={{
+              kind: 'activities',
+              id: occurrence.id,
+              cruiseId: occurrence.cruiseId,
+              status: occurrence.status,
+              startTime: occurrence.startTime,
+              endTime: occurrence.endTime,
+              canManageLifecycle: availability.data?.canManageLifecycle,
+              cruiseStatus: availability.data?.cruiseStatus,
+            }}
+          />
+          : <Notice title="Hoạt động chưa gắn chuyến khởi hành">Hoạt động chưa gắn với chuyến đi nên chưa có dữ liệu tiến độ tham gia.</Notice>
+      )}
+    </>}
   </Frame>
 }

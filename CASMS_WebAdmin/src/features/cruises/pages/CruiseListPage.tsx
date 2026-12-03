@@ -24,7 +24,15 @@ function CruiseListContentPage() {
   const { query, state, ships, shipsError, retryShips, updateQuery, resetQuery, retry } = useCruiseList()
   return <CruiseFrame>
     <div className={styles.content}>
-      <PageHeader title={serviceWorkspace ? 'Gói và dịch vụ theo chuyến' : booking ? 'Chuyến đang nhận đặt chỗ' : 'Danh sách chuyến khởi hành'} description={serviceWorkspace ? 'Chọn chuyến để tạo gói du thuyền hoặc cấu hình dịch vụ mua thêm.' : undefined} actions={access.canDo('CRUISE_CREATE') && <ButtonLink to="/admin/cruises/new">Tạo chuyến khởi hành</ButtonLink>} />
+      <PageHeader
+        title={serviceWorkspace ? 'Chuẩn bị chuyến — Chuyến được phép cấu hình' : booking ? 'Chuyến đang nhận đặt chỗ' : 'Danh sách chuyến khởi hành'}
+        actions={
+          <>
+            {serviceWorkspace && <ButtonLink tone="secondary" to="/admin/preparation-requests">Yêu cầu chuẩn bị</ButtonLink>}
+            {access.canDo('CRUISE_CREATE') && <ButtonLink to="/admin/cruises/new">Tạo chuyến khởi hành</ButtonLink>}
+          </>
+        }
+      />
       {(query.sourceTripId||query.sourceVersionId)&&<Notice title="Chuyến dùng lịch trình đã chọn"><Button tone="text" onClick={()=>updateQuery({sourceTripId:'',sourceVersionId:''})}>Bỏ lọc theo lịch trình</Button></Notice>}
       <CruiseFilters query={query} ships={ships} onChange={updateQuery} onReset={resetQuery} bookingOnly={booking} />
       {shipsError && <Notice title="Chưa tải được bộ lọc tàu" tone="warning"><p>{shipsError}</p><Button tone="secondary" onClick={retryShips}>Tải lại danh sách tàu</Button></Notice>}

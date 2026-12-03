@@ -138,6 +138,8 @@ function ServiceLocationRequestsInner({
   const [page, setPage] = useState(0)
   const [search, setSearch] = useState('')
   const [keyword, setKeyword] = useState('')
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [catalogTypeFilter, setCatalogTypeFilter] = useState('')
   const [catalogPicked, setCatalogPicked] = useState<Map<string, ServiceChoice>>(() => new Map())
   const [selected, setSelected] = useState<ProposalDraft[]>([])
   const [draftPage, setDraftPage] = useState(0)
@@ -169,10 +171,12 @@ function ServiceLocationRequestsInner({
   const guard = useUnsavedFormGuard(selected.length > 0 || catalogPicked.size > 0 || Boolean(reason), busy)
 
   const choices = useReadQuery(
-    `${root}:options:${page}:${keyword}:${!shipManagerMode && Boolean(view?.canPropose)}`,
+    `${root}:options:${page}:${keyword}:${!shipManagerMode && Boolean(view?.canPropose) && catalogOpen}`,
     useCallback(
-      signal => (!shipManagerMode && view?.canPropose ? apiRequest<Options>(`${root}/options`, { query: { page, size: 10, keyword }, signal }) : Promise.resolve(null)),
-      [root, page, keyword, shipManagerMode, view?.canPropose],
+      signal => (!shipManagerMode && view?.canPropose && catalogOpen
+        ? apiRequest<Options>(`${root}/options`, { query: { page, size: 10, keyword }, signal })
+        : Promise.resolve(null)),
+      [root, page, keyword, shipManagerMode, view?.canPropose, catalogOpen],
     ),
   )
 
@@ -189,11 +193,31 @@ function ServiceLocationRequestsInner({
     return pruneCatalogSelection(catalogPicked, excluded)
   }, [catalogPicked, alreadySentIds, draftIds])
 
+  const catalogTypeOptions = useMemo(() => {
+    const set = new Set<string>()
+    for (const service of choices.data?.content ?? []) {
+      if (service.type) set.add(service.type)
+    }
+    return [...set]
+  }, [choices.data?.content])
+
+  const filteredCatalogRows = useMemo(
+    () => (choices.data?.content ?? []).filter(service => !catalogTypeFilter || service.type === catalogTypeFilter),
+    [choices.data?.content, catalogTypeFilter],
+  )
+
   const selectableOnPage = useMemo(
-    () => (choices.data?.content ?? []).filter(service => !draftIds.has(service.id) && !alreadySentIds.has(service.id)),
-    [choices.data?.content, draftIds, alreadySentIds],
+    () => filteredCatalogRows.filter(service => !draftIds.has(service.id) && !alreadySentIds.has(service.id)),
+    [filteredCatalogRows, draftIds, alreadySentIds],
   )
   const allSelectableOnPagePicked = selectableOnPage.length > 0 && selectableOnPage.every(service => effectiveCatalogPicked.has(service.id))
+
+  const draftValidation = useMemo(
+    () => validateCheckedDrafts(selected, validDeckIds, alreadySentIds),
+    [selected, validDeckIds, alreadySentIds],
+  )
+  const validCheckedCount = draftValidation.valid.length
+  const invalidCheckedCount = draftValidation.errors.size
 
   const draftTotalPages = Math.max(1, Math.ceil(selected.length / DRAFT_PAGE_SIZE))
   const safeDraftPage = Math.min(draftPage, draftTotalPages - 1)
@@ -222,8 +246,8 @@ function ServiceLocationRequestsInner({
     const targetPage = Math.floor(firstIndex / DRAFT_PAGE_SIZE)
     if (targetPage !== safeDraftPage) setDraftPage(targetPage)
     requestAnimationFrame(() => {
-      const deckMissing = !targetDraft.deckId || !validDeckIds.has(targetDraft.deckId)
-      const control = deckMissing
+      const deckInvalid = Boolean(targetDraft.deckId) && !validDeckIds.has(targetDraft.deckId)
+      const control = deckInvalid
         ? deckSelectRefs.current.get(targetDraft.id)
         : noteInputRefs.current.get(targetDraft.id) ?? deckSelectRefs.current.get(targetDraft.id)
       control?.focus()
@@ -237,6 +261,7 @@ function ServiceLocationRequestsInner({
     setCatalogPicked(new Map())
     setDraftPage(0)
     setBatchMessage(null)
+    setCatalogOpen(false)
   }
 
   function openNoteDrawer(draft: ProposalDraft) {
@@ -459,157 +484,33 @@ function ServiceLocationRequestsInner({
             )}
 
             {!shipManagerMode && view.canPropose && (
-              <section aria-label="Dịch vụ có thể bố trí" className={styles.section}>
-                <div className={styles.heading}>
-                  <h3>Dịch vụ có thể bố trí</h3>
-                  <div className={styles.actions}>
-                    {choices.refreshing && <span className={styles.refreshingHint}>Đang làm mới danh mục…</span>}
-                    <Button tone="text" size="compact" onClick={choices.retry}>Tải lại danh mục</Button>
-                  </div>
+              <div className={styles.heading}>
+                <div>
+                  <h3>Đề nghị bố trí dịch vụ</h3>
+                  <p className={styles.sectionHint}>
+                    Boong đề xuất không bắt buộc. Quản lý tàu sẽ quyết định khu vực và máy POS thực tế trên tàu.
+                  </p>
                 </div>
-                <form className={styles.search} onSubmit={e => { e.preventDefault(); setKeyword(search.trim()); setPage(0) }}>
-                  <Field htmlFor={`${id}-search`} label="Tìm dịch vụ">
-                    <input
-                      id={`${id}-search`}
-                      type="search"
-                      placeholder="Tên hoặc mã dịch vụ"
-                      value={search}
-                      maxLength={200}
-                      onChange={e => setSearch(e.target.value)}
-                    />
-                  </Field>
-                  <Button type="submit" tone="secondary" autoWidth>Tìm kiếm</Button>
-                  {keyword && (
-                    <Button type="button" tone="text" onClick={() => { setSearch(''); setKeyword(''); setPage(0) }}>
-                      Xóa bộ lọc
-                    </Button>
-                  )}
-                </form>
-
-                {choices.loading && <Loading label="Đang tải danh mục dịch vụ…" />}
-                {choices.error && (
-                  <Notice tone="error" title="Chưa tải được danh mục dịch vụ">
-                    <p>{choices.error.message}</p>
-                    <Button tone="secondary" size="compact" onClick={choices.retry}>Thử lại</Button>
-                  </Notice>
-                )}
-
-                {!choices.loading && !choices.error && choices.data && (
-                  choices.data.content.length ? (
-                    <>
-                      <div className={styles.catalogSelectionBar}>
-                        <div className={styles.catalogSelectionSummary}>
-                          <label className={styles.checkboxLabel}>
-                            <input
-                              type="checkbox"
-                              aria-label={`Chọn trang này (${selectableOnPage.length})`}
-                              checked={allSelectableOnPagePicked}
-                              disabled={busy || !current || selectableOnPage.length === 0}
-                              onChange={e => setCatalogPicked(old => toggleCatalogPage(old, selectableOnPage, e.target.checked))}
-                            />
-                            <span>Chọn trang này ({selectableOnPage.length})</span>
-                          </label>
-                          <span aria-live="polite">
-                            Đã chọn xuyên trang: <strong>{effectiveCatalogPicked.size}</strong> dịch vụ
-                          </span>
-                        </div>
-                        <div className={styles.catalogSelectionActions}>
-                          {effectiveCatalogPicked.size > 0 && (
-                            <Button
-                              type="button"
-                              tone="text"
-                              size="compact"
-                              disabled={busy}
-                              onClick={() => setCatalogPicked(new Map())}
-                            >
-                              Bỏ chọn ({effectiveCatalogPicked.size})
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            disabled={busy || !current || effectiveCatalogPicked.size === 0}
-                            onClick={addPickedToDrafts}
-                          >
-                            Thêm vào đề xuất ({effectiveCatalogPicked.size})
-                          </Button>
-                        </div>
-                      </div>
-
-                      <DataTable
-                        label="Chọn dịch vụ"
-                        headers={['Chọn', 'Dịch vụ', 'Loại', 'Sức chứa', 'Nhân sự mặc định', 'Trạng thái']}
-                        numericColumns={[3, 4]}
-                      >
-                        {choices.data.content.map(service => {
-                          const alreadySelected = draftIds.has(service.id)
-                          const sent = alreadySentIds.has(service.id)
-                          const picked = effectiveCatalogPicked.has(service.id)
-                          return (
-                            <tr key={service.id} className={picked ? styles.selectedRow : undefined}>
-                              <td className={styles.checkboxCell}>
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Chọn dịch vụ ${service.name}`}
-                                  checked={picked}
-                                  disabled={busy || !current || alreadySelected || sent}
-                                  onChange={() => setCatalogPicked(old => toggleCatalogChoice(old, service))}
-                                />
-                              </td>
-                              <th scope="row">{service.name}</th>
-                              <td>{serviceTypes[service.type] ?? 'Dịch vụ khác'}</td>
-                              <td data-numeric="">{service.capacity ?? 'Chưa cấu hình'}</td>
-                              <td data-numeric="">{service.requiredStaff ?? 'Chưa cấu hình'}</td>
-                              <td>
-                                {sent ? (
-                                  <Badge label="Đã gửi" tone="success" />
-                                ) : alreadySelected ? (
-                                  <Badge label="Trong bản nháp" tone="info" />
-                                ) : picked ? (
-                                  <Badge label="Đang chọn" tone="warning" />
-                                ) : (
-                                  <span>Chưa chọn</span>
-                                )}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </DataTable>
-                    </>
-                  ) : (
-                    <Empty title="Không có dịch vụ phù hợp" />
-                  )
-                )}
-                {!choices.error && choices.data && (choices.data.totalPages > 1 || page > 0) && (
-                  <div className={styles.pagination}>
-                    <span>
-                      {choices.data.totalElements} dịch vụ · Trang {page + 1}
-                      {page < choices.data.totalPages ? `/${choices.data.totalPages}` : ''}
-                    </span>
-                    <Button tone="secondary" size="compact" disabled={page === 0 || choices.loading} onClick={() => setPage(n => Math.max(0, n - 1))}>
-                      Trang trước
-                    </Button>
-                    <Button tone="secondary" size="compact" disabled={page + 1 >= choices.data!.totalPages || choices.loading} onClick={() => setPage(n => n + 1)}>
-                      Trang sau
-                    </Button>
-                  </div>
-                )}
-              </section>
+                <div className={styles.actions}>
+                  <Button
+                    type="button"
+                    size="compact"
+                    autoWidth
+                    disabled={busy || !current}
+                    onClick={() => setCatalogOpen(true)}
+                  >
+                    + Chọn dịch vụ
+                  </Button>
+                </div>
+              </div>
             )}
 
-            <section aria-label={isShipReviewOnly ? 'Đề nghị boong theo dịch vụ' : 'Dịch vụ đã chọn'} className={styles.section}>
+            <section aria-label={isShipReviewOnly ? 'Đề nghị boong theo dịch vụ' : 'Danh sách bản nháp'} className={styles.section}>
               {!isShipReviewOnly && (
                 <div className={styles.heading}>
-                  <h3>Dịch vụ đã chọn ({selected.length})</h3>
+                  <h3>Danh sách bản nháp ({selected.length})</h3>
                   {query.refreshing && <span className={styles.refreshingHint}>Đang đối chiếu với máy chủ…</span>}
                 </div>
-              )}
-              {!shipManagerMode && view.canPropose && (
-                <p className={styles.sectionHint}>
-                  Boong là gợi ý. Quản lý tàu sẽ chọn vị trí phục vụ và máy POS thực tế.
-                </p>
               )}
               {isShipReviewOnly && (
                 <Notice tone="info" title="Phân biệt chấp thuận boong và bố trí khu vực & POS">
@@ -637,7 +538,7 @@ function ServiceLocationRequestsInner({
                         disabled={busy || !current}
                         onChange={e => setBulkDeckId(e.target.value)}
                       >
-                        <option value="">Chọn boong áp dụng hàng loạt</option>
+                        <option value="">Để Quản lý tàu lựa chọn</option>
                         {view.decks.map(deck => (
                           <option key={deck.id} value={deck.id}>{deck.name}</option>
                         ))}
@@ -647,16 +548,16 @@ function ServiceLocationRequestsInner({
                       tone="secondary"
                       size="compact"
                       autoWidth
-                      disabled={busy || !current || !bulkDeckId || checkedCount === 0}
+                      disabled={busy || !current || checkedCount === 0}
                       onClick={() => setSelected(old => applyBulkDeckToChecked(old, bulkDeckId))}
                     >
-                      Áp dụng boong ({checkedCount})
+                      Áp dụng cho {checkedCount} dòng
                     </Button>
                   </div>
 
                   <DataTable
                     label="Danh sách nháp đề xuất bố trí theo lô"
-                    headers={['Chọn', 'Dịch vụ', 'Boong đề xuất *', 'Nhu cầu bố trí *', 'Trạng thái', 'Thao tác']}
+                    headers={['Chọn', 'Dịch vụ', 'Boong đề xuất', 'Nhu cầu bố trí *', 'Trạng thái validation', 'Thao tác']}
                   >
                     <tr>
                       <td className={styles.checkboxCell}>
@@ -677,8 +578,9 @@ function ServiceLocationRequestsInner({
                     {visibleDrafts.map(draft => {
                       const trimmedLength = draft.note.trim().length
                       const noteOverLimit = trimmedLength > MAX_NOTE_LENGTH
-                      const deckInvalid = draft.rowStatus === 'error' && (!draft.deckId || !validDeckIds.has(draft.deckId))
-                      const noteInvalid = noteOverLimit || (draft.rowStatus === 'error' && !deckInvalid)
+                      const validationMsg = draftValidation.errors.get(draft.id) ?? null
+                      const deckInvalid = Boolean(draft.deckId) && !validDeckIds.has(draft.deckId)
+                      const noteInvalid = noteOverLimit || (draft.rowStatus === 'error' && !deckInvalid) || (draft.checked && Boolean(validationMsg) && !deckInvalid)
                       return (
                         <tr key={draft.id} className={draft.checked ? styles.selectedRow : undefined}>
                           <td className={styles.checkboxCell}>
@@ -693,7 +595,9 @@ function ServiceLocationRequestsInner({
                           <th scope="row">
                             <div>
                               <strong>{draft.name}</strong>
-                              {draft.rowError && <p role="alert" className={styles.rowError}>{draft.rowError}</p>}
+                              {(draft.rowError || (draft.checked && validationMsg)) && (
+                                <p role="alert" className={styles.rowError}>{draft.rowError ?? validationMsg}</p>
+                              )}
                             </div>
                           </th>
                           <td>
@@ -709,7 +613,7 @@ function ServiceLocationRequestsInner({
                               disabled={busy || !current}
                               onChange={e => setSelected(old => updateDraftDeck(old, draft.id, e.target.value))}
                             >
-                              <option value="">Chọn boong trên tàu</option>
+                              <option value="">Để Quản lý tàu lựa chọn</option>
                               {view.decks.map(deck => (
                                 <option key={deck.id} value={deck.id}>{deck.name}</option>
                               ))}
@@ -753,15 +657,23 @@ function ServiceLocationRequestsInner({
                                 draft.rowStatus === 'submitting'
                                   ? 'Đang gửi…'
                                   : draft.rowStatus === 'error'
-                                    ? 'Cần kiểm tra'
-                                    : 'Bản nháp — chưa gửi'
+                                    ? 'Lỗi máy chủ'
+                                    : !draft.checked
+                                      ? 'Chưa chọn gửi'
+                                      : validationMsg
+                                        ? 'Cần bổ sung'
+                                        : 'Hợp lệ'
                               }
                               tone={
                                 draft.rowStatus === 'submitting'
                                   ? 'info'
                                   : draft.rowStatus === 'error'
                                     ? 'error'
-                                    : 'neutral'
+                                    : !draft.checked
+                                      ? 'neutral'
+                                      : validationMsg
+                                        ? 'warning'
+                                        : 'success'
                               }
                             />
                           </td>
@@ -772,12 +684,12 @@ function ServiceLocationRequestsInner({
                               size="compact"
                               disabled={busy || !current}
                               onClick={() => {
-                                if ((!draft.note && !draft.deckId) || window.confirm('Bỏ dịch vụ và nội dung bố trí đang nhập?')) {
+                                if ((!draft.note && !draft.deckId) || window.confirm('Gỡ dịch vụ này khỏi danh sách bản nháp?')) {
                                   setSelected(old => removeDraft(old, draft.id))
                                 }
                               }}
                             >
-                              Bỏ chọn
+                              Gỡ
                             </Button>
                           </td>
                         </tr>
@@ -799,15 +711,15 @@ function ServiceLocationRequestsInner({
 
                   <div className={styles.draftFooter}>
                     <p className={styles.draftFooterSummary}>
-                      Sẵn sàng gửi <strong>{checkedCount}</strong>/{selected.length} dịch vụ trong bản nháp (tối đa 50 dịch vụ mỗi lô).
+                      Đã chọn gửi <strong>{checkedCount}</strong> dòng · Hợp lệ <strong>{validCheckedCount}</strong> · Cần bổ sung <strong>{invalidCheckedCount}</strong> (tối đa 50 dịch vụ/lô).
                     </p>
                     <Button
                       autoWidth
                       busy={busyId === 'batch'}
-                      disabled={busy || !current || checkedCount === 0}
+                      disabled={busy || !current || checkedCount === 0 || validCheckedCount > 50}
                       onClick={() => void submitBatch()}
                     >
-                      Gửi đề xuất ({checkedCount})
+                      Gửi đề xuất ({validCheckedCount})
                     </Button>
                   </div>
                 </>
@@ -816,7 +728,7 @@ function ServiceLocationRequestsInner({
               {!selected.length && !view.requests.length && (
                 <p>
                   {view.canPropose
-                    ? 'Đánh dấu các dịch vụ ở danh mục trên rồi bấm “Thêm vào đề xuất” để soạn lô đề xuất bố trí.'
+                    ? 'Bấm “+ Chọn dịch vụ” để chọn các dịch vụ cần bố trí trên tàu và soạn lô đề xuất.'
                     : 'Chưa có đề nghị bố trí dịch vụ.'}
                 </p>
               )}
@@ -1046,6 +958,161 @@ function ServiceLocationRequestsInner({
               )}
             </section>
           </>
+        )}
+
+        {catalogOpen && !shipManagerMode && view?.canPropose && (
+          <Modal
+            large
+            title="Chọn dịch vụ cần bố trí trên tàu"
+            description="Đánh dấu dịch vụ ở nhiều trang rồi thêm vào danh sách bản nháp."
+            busy={busy}
+            onClose={() => setCatalogOpen(false)}
+            footer={
+              <>
+                <Button tone="secondary" disabled={busy} onClick={() => setCatalogOpen(false)}>Đóng</Button>
+                <Button
+                  autoWidth
+                  disabled={busy || !current || effectiveCatalogPicked.size === 0}
+                  onClick={addPickedToDrafts}
+                >
+                  Thêm vào bản nháp ({effectiveCatalogPicked.size})
+                </Button>
+              </>
+            }
+          >
+            <div className={styles.section}>
+              <form className={styles.search} onSubmit={e => { e.preventDefault(); setKeyword(search.trim()); setPage(0) }}>
+                <Field htmlFor={`${id}-search`} label="Tìm dịch vụ">
+                  <input
+                    id={`${id}-search`}
+                    type="search"
+                    placeholder="Tên hoặc mã dịch vụ"
+                    value={search}
+                    maxLength={200}
+                    onChange={e => setSearch(e.target.value)}
+                  />
+                </Field>
+                <Field htmlFor={`${id}-type-filter`} label="Loại dịch vụ">
+                  <select
+                    id={`${id}-type-filter`}
+                    value={catalogTypeFilter}
+                    onChange={e => setCatalogTypeFilter(e.target.value)}
+                  >
+                    <option value="">Tất cả loại</option>
+                    {catalogTypeOptions.map(type => (
+                      <option key={type} value={type}>{serviceTypes[type] ?? type}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Button type="submit" tone="secondary" autoWidth>Tìm kiếm</Button>
+                {(keyword || catalogTypeFilter) && (
+                  <Button type="button" tone="text" onClick={() => { setSearch(''); setKeyword(''); setCatalogTypeFilter(''); setPage(0) }}>
+                    Xóa bộ lọc
+                  </Button>
+                )}
+              </form>
+
+              {choices.loading && <Loading label="Đang tải danh mục dịch vụ…" />}
+              {choices.error && (
+                <Notice tone="error" title="Chưa tải được danh mục dịch vụ">
+                  <p>{choices.error.message}</p>
+                  <Button tone="secondary" size="compact" onClick={choices.retry}>Thử lại</Button>
+                </Notice>
+              )}
+
+              {!choices.loading && !choices.error && choices.data && (
+                filteredCatalogRows.length ? (
+                  <>
+                    <div className={styles.catalogSelectionBar}>
+                      <div className={styles.catalogSelectionSummary}>
+                        <label className={styles.checkboxLabel}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Chọn trang này (${selectableOnPage.length})`}
+                            checked={allSelectableOnPagePicked}
+                            disabled={busy || !current || selectableOnPage.length === 0}
+                            onChange={e => setCatalogPicked(old => toggleCatalogPage(old, selectableOnPage, e.target.checked))}
+                          />
+                          <span>Chọn trang này ({selectableOnPage.length})</span>
+                        </label>
+                        <span aria-live="polite">
+                          Đã chọn xuyên trang: <strong>{effectiveCatalogPicked.size}</strong> dịch vụ
+                        </span>
+                      </div>
+                      {effectiveCatalogPicked.size > 0 && (
+                        <Button
+                          type="button"
+                          tone="text"
+                          size="compact"
+                          disabled={busy}
+                          onClick={() => setCatalogPicked(new Map())}
+                        >
+                          Bỏ chọn ({effectiveCatalogPicked.size})
+                        </Button>
+                      )}
+                    </div>
+
+                    <DataTable
+                      label="Chọn dịch vụ"
+                      headers={['Chọn', 'Dịch vụ', 'Loại', 'Sức chứa', 'Nhân sự mặc định', 'Trạng thái']}
+                      numericColumns={[3, 4]}
+                    >
+                      {filteredCatalogRows.map(service => {
+                        const alreadySelected = draftIds.has(service.id)
+                        const sent = alreadySentIds.has(service.id)
+                        const picked = effectiveCatalogPicked.has(service.id)
+                        return (
+                          <tr key={service.id} className={picked ? styles.selectedRow : undefined}>
+                            <td className={styles.checkboxCell}>
+                              <input
+                                type="checkbox"
+                                aria-label={`Chọn dịch vụ ${service.name}`}
+                                checked={picked}
+                                disabled={busy || !current || alreadySelected || sent}
+                                onChange={() => setCatalogPicked(old => toggleCatalogChoice(old, service))}
+                              />
+                            </td>
+                            <th scope="row">{service.name}</th>
+                            <td>{serviceTypes[service.type] ?? 'Dịch vụ khác'}</td>
+                            <td data-numeric="">{service.capacity ?? 'Chưa cấu hình'}</td>
+                            <td data-numeric="">{service.requiredStaff ?? 'Chưa cấu hình'}</td>
+                            <td>
+                              {sent ? (
+                                <Badge label="Đã gửi" tone="success" />
+                              ) : alreadySelected ? (
+                                <Badge label="Trong bản nháp" tone="info" />
+                              ) : picked ? (
+                                <Badge label="Đang chọn" tone="warning" />
+                              ) : (
+                                <span>Chưa chọn</span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </DataTable>
+                  </>
+                ) : (
+                  <Empty title="Không có dịch vụ phù hợp" />
+                )
+              )}
+
+              {!choices.error && choices.data && (choices.data.totalPages > 1 || page > 0) && (
+                <div className={styles.pagination}>
+                  <span>
+                    {choices.data.totalElements} dịch vụ · Trang {page + 1}
+                    {page < choices.data.totalPages ? `/${choices.data.totalPages}` : ''}
+                  </span>
+                  <Button tone="secondary" size="compact" disabled={page === 0 || choices.loading} onClick={() => setPage(n => Math.max(0, n - 1))}>
+                    Trang trước
+                  </Button>
+                  <Button tone="secondary" size="compact" disabled={page + 1 >= choices.data!.totalPages || choices.loading} onClick={() => setPage(n => n + 1)}>
+                    Trang sau
+                  </Button>
+                </div>
+              )}
+            </div>
+          </Modal>
         )}
 
         {noteDrawerDraft && (

@@ -1,0 +1,157 @@
+import { useCallback, useMemo } from 'react'
+import { PermissionLink as Link, Badge, Button, ButtonLink, DataTable, Empty, Loading, Panel } from '@/shared/ui'
+import { useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
+import { groupPassengerApi } from '../api/group-passenger-api'
+import { tourGroupApi } from '../api/tour-group-api'
+import { useTourResource } from '../hooks/useTourResource'
+import { displayTime, type TourGroup } from '../model/tour-group'
+import { GroupBadge, TourError } from './TourUI'
+import styles from './TourGroups.module.css'
+
+function guideInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase()
+}
+
+function groupStageProgress(group: TourGroup): string {
+  switch (group.status) {
+    case 'PLANNED':
+      if (!group.guideId) return 'Chờ phân công hướng dẫn viên'
+      if (group.assignedPassengers === 0) return 'Chờ phân bổ hành khách'
+      return 'Sẵn sàng xác nhận tập trung'
+    case 'ASSEMBLING':
+      return 'Đang tập trung · điểm danh khởi hành'
+    case 'DEPARTED':
+      return 'Đang di chuyển · chờ xác nhận trở về'
+    case 'RETURNED':
+      return 'Đã hoàn tất'
+    case 'CANCELLED':
+      return 'Đã hủy'
+  }
+}
+
+export function ExcursionTourGroupsPanel({
+  excursionId,
+  returnTo,
+}: {
+  excursionId: string
+  returnTo?: string
+}) {
+  const access = useSessionAccess()
+  const load = useCallback((signal: AbortSignal) => tourGroupApi.list({ excursionId }, signal), [excursionId])
+  const query = useTourResource(load)
+
+  const groups = useMemo(() => query.data ?? [], [query.data])
+  const preparableGroup = useMemo(
+    () => groups.find(item => item.status === 'PLANNED' || item.status === 'ASSEMBLING') ?? null,
+    [groups],
+  )
+  const canCheckUngrouped = Boolean(preparableGroup && access.canDo('TOUR_GROUP_PASSENGER_ASSIGN'))
+  const ungroupedQuery = useReadQuery<{ passengerId: string; fullName: string }[] | null>(
+    `excursion-ungrouped:${access.userId ?? 'anon'}:${excursionId}:${preparableGroup?.tourGroupId ?? ''}:${canCheckUngrouped}`,
+    useCallback(
+      async (signal) => {
+        if (!canCheckUngrouped || !preparableGroup) return null
+        try {
+          return await groupPassengerApi.eligible(preparableGroup.tourGroupId, signal)
+        } catch {
+          return null
+        }
+      },
+      [canCheckUngrouped, preparableGroup],
+    ),
+  )
+
+  const newGroupUrl = `/admin/tour-groups/new?excursionId=${encodeURIComponent(excursionId)}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ''}`
+
+  return (
+    <Panel title="Nhóm khách theo tour">
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+          <Badge label={`Tổng nhóm: ${groups.length}`} tone="info" />
+          {ungroupedQuery.data != null && (
+            <Badge
+              label={`Chưa phân nhóm (đủ điều kiện): ${ungroupedQuery.data.length}`}
+              tone={ungroupedQuery.data.length > 0 ? 'warning' : 'success'}
+            />
+          )}
+        </div>
+        <div className={styles.actions}>
+          {access.canDo('TOUR_GROUP_CREATE') && (
+            <ButtonLink to={newGroupUrl}>+ Tạo nhóm khách</ButtonLink>
+          )}
+          <Button tone="secondary" disabled={query.loading} onClick={query.reload}>
+            Tải lại
+          </Button>
+        </div>
+      </div>
+
+      {query.loading ? (
+        <Loading label="Đang tải danh sách nhóm khách…" />
+      ) : query.error != null ? (
+        <TourError error={query.error} onRetry={query.reload} />
+      ) : !groups.length ? (
+        <Empty title="Chưa có nhóm khách">
+          <p>Tạo nhóm khách mới để phân công hướng dẫn viên và phân bổ hành khách cho tour này.</p>
+        </Empty>
+      ) : (
+        <DataTable
+          label="Nhóm khách trong tour"
+          numericColumns={[2]}
+          headers={['Mã nhóm', 'Hướng dẫn viên', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
+        >
+          {groups.map((group) => {
+            const detailUrl = `/admin/tour-groups/${encodeURIComponent(group.tourGroupId)}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`
+            const guideDisplay = group.guideName?.trim() || (group.guideId ? 'Đã phân công' : '')
+            return (
+              <tr key={group.tourGroupId}>
+                <td>
+                  <Link className={styles.link} to={detailUrl}>
+                    <strong>{group.groupCode}</strong>
+                  </Link>
+                </td>
+                <td>
+                  {group.guideId ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: '24px',
+                          height: '24px',
+                          borderRadius: '999px',
+                          background: 'var(--bg-muted, #eaf1f4)',
+                          color: 'var(--brand-navy, #0b2a4a)',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {guideInitials(guideDisplay)}
+                      </span>
+                      <span>{guideDisplay}</span>
+                    </span>
+                  ) : (
+                    'Chưa phân công'
+                  )}
+                </td>
+                <td data-numeric>{`${group.assignedPassengers} / ${group.maximumCapacity}`}</td>
+                <td>{displayTime(group.assemblyTime)}</td>
+                <td><GroupBadge status={group.status} /></td>
+                <td>{groupStageProgress(group)}</td>
+                <td>
+                  <ButtonLink size="compact" autoWidth tone="secondary" to={detailUrl}>
+                    Mở nhóm
+                  </ButtonLink>
+                </td>
+              </tr>
+            )
+          })}
+        </DataTable>
+      )}
+    </Panel>
+  )
+}
