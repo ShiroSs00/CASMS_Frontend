@@ -209,9 +209,9 @@ export function PackageCoverageWorkspace({
   const loadErrorInfo = query.error ? describeCoverageError(query.error) : null
 
   return (
-    <Panel title="Dịch vụ cần chuẩn bị theo gói dự kiến">
+    <Panel title="Dịch vụ cần chuẩn bị theo gói du thuyền">
       <p style={{ margin: '0 0 var(--space-3, 12px)', fontSize: 'var(--text-sm, 13px)', color: 'var(--muted, #506777)' }}>
-        Đối chiếu dịch vụ từ các gói được chọn ở bước lập kế hoạch. Độc lập với thao tác kiểm tra theo gói du thuyền đã gắn ở tab Gói du thuyền và giá bán.
+        Đối chiếu thống nhất từ cả gói dự kiến và gói du thuyền đã gắn trên chuyến, đồng bộ với kiểm tra thành phần chương trình và điều kiện bàn giao ASM.
       </p>
       {query.loading && !data && <Loading label="Đang đối chiếu dịch vụ bắt buộc từ gói dự kiến…" />}
       {loadErrorInfo && (

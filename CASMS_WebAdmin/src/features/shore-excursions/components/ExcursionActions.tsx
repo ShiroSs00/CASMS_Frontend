@@ -30,9 +30,13 @@ export function ExcursionActions({ excursion, onRefresh, children }: { excursion
     if (action === 'remove') navigate('/admin/shore-excursions')
     else onRefresh()
   }
+  const inPreparation = excursion.canManageLifecycle === false || excursion.cruiseStatus === 'DRAFT'
+  const blockedInPreparation = (next: LifecycleAction) => inPreparation && (next === 'confirm' || next === 'reopen' || next === 'start')
+  const visibleActions = lifecycleActions(excursion.status).filter((next) => !blockedInPreparation(next))
   return <div className={styles.detailActions} role="group" aria-label="Thao tác chuyến tham quan">
       {children}
-      {lifecycleActions(excursion.status).map((next) => (access.canDo(permission(next)) ? <Button key={next} tone={next === 'cancel' ? 'danger' : 'secondary'} disabled={mutation.busy || !access.canDo(permission(next))} onClick={() => open(next)}>{labels[next]}</Button> : null))}
+      {inPreparation && <Notice title="Chuyến đang trong giai đoạn chuẩn bị">Không thể mở đăng ký hoặc vận hành tour tham quan khi chuyến khởi hành đang chuẩn bị.</Notice>}
+      {visibleActions.map((next) => (access.canDo(permission(next)) ? <Button key={next} tone={next === 'cancel' ? 'danger' : 'secondary'} disabled={mutation.busy || !access.canDo(permission(next))} onClick={() => open(next)}>{labels[next]}</Button> : null))}
       {canDeleteExcursion(excursion.status) && (access.canDo(permission('remove')) ? <Button tone="danger" disabled={mutation.busy || !access.canDo(permission('remove'))} onClick={() => open('remove')}>{labels.remove}</Button> : null)}
     {action && access.canDo(permission(action)) && <Modal title={labels[action]} busy={mutation.busy} onClose={() => setAction(null)} footer={<div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => setAction(null)} data-overlay-dismiss>Quay lại</Button>{access.canDo(permission(action)) && <Button tone={action === 'cancel' || action === 'remove' ? 'danger' : 'primary'} disabled={mutation.busy || !access.canDo(permission(action)) || (action === 'cancel' && (!reason.trim() || reason.trim().length > 500))} onClick={() => void execute()}>{mutation.busy ? 'Đang xử lý…' : labels[action]}</Button>}</div>}>
       <p className={styles.text}>{excursion.excursionName}</p>

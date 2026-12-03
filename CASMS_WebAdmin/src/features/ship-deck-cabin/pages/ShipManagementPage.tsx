@@ -1,6 +1,5 @@
 import {ShipAreas} from '../components/ShipAreas'
 import {ShipOverview} from '../components/ShipOverview'
-import { CruisePackageCabinMapping } from '@/domain/cruise-package'
 import { Suspense, useCallback, useContext, useState } from 'react'
 import { useLocation, useParams, useSearchParams } from 'react-router'
 import { PermissionLink as Link } from '@/shared/ui'
@@ -99,7 +98,6 @@ function ShipManagementContent({ id }: { id: string }) {
     {tab === 'schedule' && <ShipSchedule key={id} ship={ship} onDialog={setDialog} />}
     {tab === 'areas' && <ShipAreas key={id} shipId={id} initialDeck={params.get('deck') ?? ''} />}
     {(tab === 'decks' || tab === 'cabins') && <ShipInventory key={`${id}:${tab}:${params.get('deck')??''}`} ship={ship} view={tab} initialDeck={params.get('deck')??''} onDialog={setDialog}/>}
-    {tab==='cabins'&&!archived&&<CruisePackageCabinMapping shipId={id}/>}
     {renaming && !archived && <ShipRenameDialog id={id} initial={ship.name} onClose={() => setRenaming(false)} />}
     <FleetDialogs dialog={dialog} ship={ship} onChange={setDialog} onSaved={setSaved} />
   </div></AdminShell>

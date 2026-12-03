@@ -39,14 +39,17 @@ function extractMissingToursError(cause: ApiError | Error | null | undefined): {
 const offerConditionCopy: Record<string,string> = {
   OFFER_NOT_PUBLISHED:'Gói chưa được phát hành.',
   TEMPLATE_NOT_PUBLISHED:'Cần dùng phiên bản mẫu đã phát hành.',
-  SHIP_CHANGED:'Cần kiểm tra lại gói sau khi đổi tàu.',
+  SHIP_CHANGED:'Tàu của chuyến đã thay đổi; cần kiểm tra lại phiên bản gói phù hợp.',
   PRICE_NOT_APPROVED:'Giá cần được Quản lý vận hành duyệt.',
   OUTSIDE_SALES_WINDOW:'Chưa ở trong thời gian bán của gói.',
-  CABIN_MAPPING_INVENTORY_UNAVAILABLE:'Hạng phòng chưa có cabin khả dụng.',
-  BENEFIT_OCCURRENCE_UNBOUND:'Cần chọn lần phục vụ cho quyền lợi còn thiếu.',
+  CABIN_INVENTORY_EXHAUSTED:'Hạng cabin này đã hết phòng trống khả dụng trên chuyến.',
+  CABIN_MAPPING_INVENTORY_UNAVAILABLE:'Hạng cabin này đã hết phòng trống khả dụng trên chuyến.',
+  FARE_CABIN_TYPE_NOT_ON_SHIP:'Tàu hiện tại chưa có cabin thuộc hạng phòng của phiên bản gói.',
+  CABIN_TYPE_UNAVAILABLE_ON_SHIP:'Các cabin thuộc hạng phòng này trên tàu hiện chưa ở trạng thái sẵn sàng.',
   SERVICE_NOT_AVAILABLE_ON_SHIP:'Cần bố trí dịch vụ đang hoạt động trên tàu.',
-  BENEFIT_OCCURRENCE_WRONG_CRUISE:'Cần chọn lần phục vụ thuộc chuyến này.',
-  INCLUDED_BENEFIT_UNAVAILABLE:'Quyền lợi đi kèm chưa có suất phục vụ khả dụng.',
+  BENEFIT_OCCURRENCE_UNBOUND:'Cần liên kết quyền lợi với lần phục vụ/chương trình chuyến.',
+  BENEFIT_OCCURRENCE_WRONG_CRUISE:'Cần chọn lần phục vụ thuộc đúng chuyến khởi hành này.',
+  INCLUDED_BENEFIT_UNAVAILABLE:'Quyền lợi đi kèm chưa có lần phục vụ phù hợp trên chuyến.',
 }
 
 function toInputDateTime(iso?: string | null): string {
@@ -179,7 +182,7 @@ function OfferForm({
         }
         const ok = await run(
           () => existing ? cruisePackageApi.upgradeOffer(cruiseId, existing.offer.id, existing.offer.revision, input) : cruisePackageApi.createOffer(cruiseId, input),
-          existing ? 'Đã lưu cấu hình nâng phiên bản. Cần liên kết lại quyền lợi và tạo phiên bản giá mới.' : 'Đã lưu gói du thuyền nháp của chuyến. Chưa phát hành hoặc mở bán.'
+          existing ? 'Đã áp dụng phiên bản mẫu mới. Kiểm tra thành phần chương trình và tạo phiên bản giá mới.' : 'Đã lưu gói du thuyền nháp của chuyến. Chưa phát hành hoặc mở bán.'
         )
         if (ok) {
           onClose?.()
@@ -278,7 +281,7 @@ function OfferForm({
         )}
         {selected && references.length > 0 && (
           <Field htmlFor={`fare-logical-${prefix}`} label="Hạng cabin trên tàu"
-            hint="Quản lý tàu xác nhận các cabin cụ thể trước khi mở bán.">
+            hint="Hệ thống tự động đối chiếu cabin khả dụng trên tàu theo hạng cabin của phiên bản gói và dùng chung tồn kho thực tế.">
             <select
               id={`fare-logical-${prefix}`}
               required
@@ -417,25 +420,36 @@ function BenefitBinding({item,benefit,cruiseId,disabled,run}:{item:CruisePackage
     useCallback(signal=>canPick?cruisePackageApi.resources(type,cruiseId,signal):Promise.resolve([]),[canPick,cruiseId,type]))
   const options=resources.data?.filter(resource=>!usedIds.includes(resource.id)&&(!serviceId||resource.id===serviceId))??[]
   useFormChanges(Boolean(occurrence&&!usedIds.includes(occurrence)))
-  const name=item.template.resourceNames[benefit.id]??'Chưa đọc được tên quyền lợi'
-  const link=(id:string)=>run(()=>cruisePackageApi.bind(cruiseId,item.offer.id,item.offer.revision,benefit.id,id),'Đã liên kết quyền lợi.')
+  const details: string[] = [inclusionLabels[benefit.inclusion]]
+  if (benefit.quantityLimit != null) details.push(benefitQuantity(benefit.quantityLimit, benefit))
+  if (benefit.requiresReservation != null) {
+    details.push(benefit.requiresReservation ? 'Cần đặt lịch trước' : 'Không cần đặt lịch')
+  }
+  if (benefit.usageStartsAt || benefit.usageEndsAt) {
+    details.push(
+      `Hiệu lực: ${benefit.usageStartsAt ? journeyTime(benefit.usageStartsAt) : '—'} – ${benefit.usageEndsAt ? journeyTime(benefit.usageEndsAt) : '—'}`,
+    )
+  }
+  const link=(id:string)=>run(()=>cruisePackageApi.bind(cruiseId,item.offer.id,item.offer.revision,benefit.id,id),'Đã liên kết quyền lợi với chương trình chuyến.')
   return <div className={styles.offerRow}>
     <div>
-      <strong>{name}</strong>
-      <p className={styles.offerMeta}>{inclusionLabels[benefit.inclusion]}{benefit.quantityLimit!=null&&` · ${benefitQuantity(benefit.quantityLimit,benefit)}`}</p>
+      <strong>{item.template.resourceNames[benefit.id]??'Chưa đọc được tên quyền lợi'}</strong>
+      <p className={styles.offerMeta}>{details.join(' · ')}</p>
+      {benefit.eligibility && <p className={styles.offerMeta}>Điều kiện áp dụng: {benefit.eligibility}</p>}
+      {benefit.inclusion === 'NOT_INCLUDED' && <p className={styles.offerMeta}>Không bao gồm trong gói — không cần liên kết chương trình.</p>}
       {bindings.length>0&&<ul>{bindings.map(binding=><li key={binding.id}>{item.bindingNames[binding.id]??'Đã liên kết'}</li>)}</ul>}
     </div>
     {canPick&&<div className={styles.bindingAction}>
-      {resources.loading&&<p className={styles.offerMeta} role="status">Đang tải lần phục vụ…</p>}
-      {resources.error&&<Notice tone="error" title="Chưa tải được lần phục vụ"><p>Chưa xác minh được các lần phục vụ có thể liên kết. Tải lại trước khi chọn.</p><Button tone="secondary" autoWidth onClick={resources.retry}>Thử tải lại</Button></Notice>}
+      {resources.loading&&<p className={styles.offerMeta} role="status">Đang tải chương trình chuyến…</p>}
+      {resources.error&&<Notice tone="error" title="Chưa tải được danh sách chương trình"><p>Chưa xác minh được các mục chương trình có thể liên kết. Tải lại trước khi chọn.</p><Button tone="secondary" autoWidth onClick={resources.retry}>Thử tải lại</Button></Notice>}
       {!resources.loading&&!resources.error&&resources.data&&options.length===0&&<p className={styles.offerMeta}>
-        {serviceId?'Cần bố trí dịch vụ trên tàu.':bindings.length===0?'Cần thêm lần phục vụ vào chương trình chuyến.':'Đã liên kết các lần phục vụ hiện có.'}
+        {serviceId?'Cần bổ sung dịch vụ vào chương trình chuyến trước khi liên kết.':bindings.length===0?'Cần bổ sung hoạt động/tour vào chương trình chuyến.':'Đã liên kết các lần tổ chức hiện có (không nhân hạn mức quyền lợi).'}
       </p>}
       {!resources.loading&&!resources.error&&serviceId&&options.length>0&&<Button tone="secondary" autoWidth onClick={()=>void link(serviceId)}>Liên kết dịch vụ</Button>}
       {!resources.loading&&!resources.error&&!serviceId&&options.length>0&&<div className={styles.bindingControls}>
-        <Field htmlFor={`fare-binding-${item.offer.id}-${benefit.id}`} label="Lần phục vụ">
+        <Field htmlFor={`fare-binding-${item.offer.id}-${benefit.id}`} label="Chương trình chuyến">
           <select id={`fare-binding-${item.offer.id}-${benefit.id}`} value={occurrence} onChange={event=>setOccurrence(event.target.value)}>
-            <option value="">Chọn lần phục vụ</option>
+            <option value="">Chọn lần tổ chức</option>
             {options.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
           </select>
         </Field>
@@ -444,7 +458,7 @@ function BenefitBinding({item,benefit,cruiseId,disabled,run}:{item:CruisePackage
     </div>}
   </div>
 }
-function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClearError,templates,defaultOpen=true}:{shipName?:string|null;item:CruisePackageOffer;context:CruisePackageContext;disabled:boolean;run:Run;feedback:ReactNode;lastError?:ApiError|Error|null;onClearError?:()=>void;templates:ReturnType<typeof useShipPackageTemplates>;defaultOpen?:boolean}) {
+function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClearError,templates,defaultOpen=true,focusBenefits=false}:{shipName?:string|null;item:CruisePackageOffer;context:CruisePackageContext;disabled:boolean;run:Run;feedback:ReactNode;lastError?:ApiError|Error|null;onClearError?:()=>void;templates:ReturnType<typeof useShipPackageTemplates>;defaultOpen?:boolean;focusBenefits?:boolean}) {
   const access=useSessionAccess(),[amount,setAmount]=useState(''),[upgrade,setUpgrade]=useState(false),[editingWindow,setEditingWindow]=useState(false),[winStart,setWinStart]=useState(''),[winEnd,setWinEnd]=useState(''),[winError,setWinError]=useState(''),[addingPrice,setAddingPrice]=useState(false),[reasons,setReasons]=useState<Record<string,string>>({}),[autoBindResult,setAutoBindResult]=useState<AutoBindResult|null>(null)
   useFormChanges(Boolean(amount||editingWindow||item.prices.some(price=>price.status==='SUBMITTED'&&reasons[price.id]?.trim())))
   const configure=context.canConfigure,checker=context.canReviewPrice,cruiseId=context.cruiseId,unified=context.unifiedPackageReview
@@ -479,17 +493,16 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
   const price=item.prices.filter(entry=>entry.templateVersionId===item.offer.templateVersionId
     &&entry.offerCommercialRevision===item.offer.commercialRevision)
     .reduce<typeof item.prices[number]|null>((latest,entry)=>!latest||entry.revisionNumber>latest.revisionNumber?entry:latest,null)
-  const blockers=[...new Set(item.eligibility.blockers.map(blocker=>offerConditionCopy[blocker.code]
-    ??(blocker.code.startsWith('CABIN_MAPPING_')?'Quản lý tàu cần xác nhận cabin cho hạng phòng này.':blocker.message)))]
-  const needsBenefits=item.eligibility.blockers.some(({code})=>[
-    'BENEFIT_OCCURRENCE_UNBOUND','SERVICE_NOT_AVAILABLE_ON_SHIP','BENEFIT_OCCURRENCE_WRONG_CRUISE',
-  ].includes(code))
+  const blockers=[...new Set(item.eligibility.blockers.map(blocker=>offerConditionCopy[blocker.code]??blocker.message))]
+  const prepBlockers=[...new Set((item.preparationEligibility?.blockers??[]).map(blocker=>offerConditionCopy[blocker.code]??blocker.message))]
   const canStartPrice=context.canCreatePrice&&(!price||price.status==='RETURNED'||price.status==='APPROVED')
   const closePrice=()=>{setAmount('');setAddingPrice(false)}
   const vndCurrency=context.currency==='VND'
   const validAmount=vndCurrency?/^[1-9]\d{0,14}$/.test(amount.trim()):(/^\d{1,15}(\.\d{1,4})?$/.test(amount.trim())&&Number(amount.trim())>0)
   const benefits=item.template.benefits
-  const linkedCount=benefits.filter(benefit=>item.bindings.some(binding=>binding.benefitId===benefit.id)).length
+  const includedBenefits=benefits.filter(b=>b.inclusion!=='NOT_INCLUDED')
+  const linkedCount=includedBenefits.filter(b=>item.bindings.some(binding=>binding.benefitId===b.id)).length
+  const needsBenefits=includedBenefits.length>0&&linkedCount<includedBenefits.length
   return <article className={styles.offerCard}>
     <header className={styles.offerHeader}>
       <div>
@@ -526,10 +539,20 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
           </form>}
         </div>
       </details>
-      <details className={styles.offerSection}>
-        <summary><span>Quyền lợi và lần phục vụ</span><span className={styles.offerMeta}>{needsBenefits?'Cần liên kết':linkedCount>0?`${linkedCount} đã liên kết`:''}</span></summary>
+      <details className={styles.offerSection} open={focusBenefits || needsBenefits}>
+        <summary>
+          <span>Quyền lợi và liên kết chương trình</span>
+          <span className={styles.offerMeta}>
+            {includedBenefits.length === 0 ? 'Không có quyền lợi cần liên kết' : `${linkedCount}/${includedBenefits.length} đã liên kết`}
+          </span>
+        </summary>
         <div className={styles.offerBody}>
-          {configure && item.offer.status === 'DRAFT' && benefits.length > 0 && (
+          {includedBenefits.length > 0 && (
+            <p className={styles.offerMeta}>
+              Liên kết quyền lợi với chương trình chuyến (không phải từng suất đặt dịch vụ của khách). Liên kết nhiều lần tổ chức không nhân hạn mức quyền lợi.
+            </p>
+          )}
+          {configure && item.offer.status === 'DRAFT' && includedBenefits.length > 0 && (
             <div className={styles.listActions}>
               <Button
                 tone="secondary"
@@ -552,24 +575,14 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
               title="Kết quả tự động liên kết quyền lợi"
             >
               <p>
-                Đã liên kết tự động: <strong>{autoBindResult.boundBenefitIds.length}</strong> · Chưa có lần phục vụ:{' '}
-                <strong>{autoBindResult.missingBenefitIds.length}</strong> · Cần chọn đích danh (nhiều lần phục vụ):{' '}
-                <strong>{autoBindResult.ambiguousBindings.length}</strong>.
+                Đã liên kết {autoBindResult.boundBenefitIds.length} quyền lợi
+                {autoBindResult.missingBenefitIds.length > 0 ? ` · Còn thiếu ${autoBindResult.missingBenefitIds.length} quyền lợi chưa có trong chương trình` : ''}
+                {autoBindResult.ambiguousBindings.length > 0 ? ` · ${autoBindResult.ambiguousBindings.length} quyền lợi có nhiều ứng viên cần chọn thủ công` : ''}.
               </p>
-              {autoBindResult.ambiguousBindings.length > 0 && (
-                <ul>
-                  {autoBindResult.ambiguousBindings.map(amb => (
-                    <li key={amb.benefitId}>
-                      <strong>{item.template.resourceNames[amb.benefitId] ?? amb.benefitId}</strong>: có{' '}
-                      {amb.candidateOccurrenceIds.length} lần phục vụ phù hợp ({amb.code}) — vui lòng chọn đích danh bên dưới (hệ thống không tự chọn).
-                    </li>
-                  ))}
-                </ul>
-              )}
             </Notice>
           )}
           {benefits.length===0&&<p>Gói chưa có quyền lợi.</p>}
-          {benefits.map(benefit=><BenefitBinding key={benefit.id} item={item} benefit={benefit} cruiseId={cruiseId} disabled={!configure||item.offer.status!=='DRAFT'} run={run}/>)}
+          {benefits.map(benefit=><BenefitBinding key={benefit.id} item={item} benefit={benefit} cruiseId={cruiseId} disabled={disabled||!configure||item.offer.status!=='DRAFT'} run={run}/>)}
         </div>
       </details>
       <details className={styles.offerSection}>
@@ -579,17 +592,40 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
       <Button autoWidth tone="secondary" onClick={()=>setAddingPrice(true)}>{price?'Tạo giá thay thế':'Tạo giá nháp'}</Button>
     </div>}
     {!item.prices.length&&!context.canCreatePrice&&<p>Chưa có phiên bản giá.</p>}
-    {item.prices.map(price=><div key={price.id} className={styles.card}><strong>Phiên bản giá {price.revisionNumber}: {new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(price.amount))} {price.currencyCode}/người</strong><p>{lifecycle[price.status]}{price.id===item.currentApprovedPriceRevisionId?' · Giá hiện hành đã duyệt':''}{price.templateVersionId!==item.offer.templateVersionId||price.offerCommercialRevision!==item.offer.commercialRevision?' · Thuộc cấu hình thương mại trước':''}</p>{price.reviewReason&&<p>Lý do xét duyệt: {price.reviewReason}</p>}
-      {context.canCreatePrice&&price.status==='DRAFT'&&price.templateVersionId===item.offer.templateVersionId&&price.offerCommercialRevision===item.offer.commercialRevision&&<Button onClick={()=>void run(()=>cruisePackageApi.reviewPrice(cruiseId,item.offer.id,price.id,price.revision,'submit'),unified?'Đã gửi phiên bản giá để Quản lý lịch trình chọn vào hồ sơ chuyến.':'Đã gửi phiên bản giá để Quản lý vận hành xét duyệt.')}>{unified?`Gửi giá vào hồ sơ (bản ${price.revisionNumber})`:`Gửi duyệt phiên bản giá ${price.revisionNumber}`}</Button>}
-      {checker&&price.createdBy!==access.userId&&price.submittedBy!==access.userId&&price.status==='SUBMITTED'&&price.templateVersionId===item.offer.templateVersionId&&price.offerCommercialRevision===item.offer.commercialRevision&&<div className={styles.form}>
+    {item.prices.map(price=>{
+      const isLegacy = price.templateVersionId!==item.offer.templateVersionId||price.offerCommercialRevision!==item.offer.commercialRevision
+      const isCurrentApproved = price.id===item.currentApprovedPriceRevisionId
+      return <div key={price.id} className={styles.card}>
+        <strong>Phiên bản giá {price.revisionNumber}: {new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(price.amount))} {price.currencyCode}/người</strong>
+        <p>
+          <Badge label={lifecycle[price.status]} tone={price.status==='APPROVED'?'success':price.status==='RETURNED'?'error':'warning'}/>{' '}
+          {isCurrentApproved&&<Badge label="Giá hiện hành" tone="success"/>}{' '}
+          {isLegacy&&<Badge label="Thuộc cấu hình cũ" tone="neutral"/>}
+        </p>
+        {price.reviewReason&&<p>Lý do xét duyệt: {price.reviewReason}</p>}
+      {context.canCreatePrice&&price.status==='DRAFT'&&!isLegacy&&<Button onClick={()=>void run(()=>cruisePackageApi.reviewPrice(cruiseId,item.offer.id,price.id,price.revision,'submit'),unified?'Đã gửi phiên bản giá để Quản lý lịch trình chọn vào hồ sơ chuyến.':'Đã gửi phiên bản giá để Quản lý vận hành xét duyệt.')}>{unified?`Gửi giá vào hồ sơ (bản ${price.revisionNumber})`:`Gửi duyệt phiên bản giá ${price.revisionNumber}`}</Button>}
+      {checker&&price.createdBy!==access.userId&&price.submittedBy!==access.userId&&price.status==='SUBMITTED'&&!isLegacy&&<div className={styles.form}>
         <Field htmlFor={`fare-review-${price.id}`} label="Lý do xét duyệt (bắt buộc khi trả lại)"><textarea id={`fare-review-${price.id}`} maxLength={4000} value={reasons[price.id]??''} onChange={e=>setReasons(v=>({...v,[price.id]:e.target.value}))}/></Field>
         <div className={styles.actions}><Button onClick={()=>void run(()=>cruisePackageApi.reviewPrice(cruiseId,item.offer.id,price.id,price.revision,'approve',reasons[price.id]),'Đã phê duyệt phiên bản giá Gói du thuyền. Chưa phê duyệt thanh toán, hủy, phí hoặc mở bán.')}>Phê duyệt phiên bản giá {price.revisionNumber}</Button><Button tone="secondary" disabled={!reasons[price.id]?.trim()} onClick={()=>void run(()=>cruisePackageApi.reviewPrice(cruiseId,item.offer.id,price.id,price.revision,'return',reasons[price.id]),'Đã trả phiên bản giá kèm lý do.')}>Trả lại phiên bản giá {price.revisionNumber}</Button></div>
       </div>}
-    </div>)}
+    </div>})}
         </div>
       </details>
+      {item.preparationEligibility && (
+        <details className={styles.offerSection}>
+          <summary>
+            <span>Chuẩn bị gói (ASM)</span>
+            <span className={styles.offerMeta}>{item.preparationEligibility.eligible ? 'Đủ điều kiện chuẩn bị' : `Còn thiếu ${prepBlockers.length} mục`}</span>
+          </summary>
+          <div className={styles.offerBody}>
+            {item.preparationEligibility.eligible
+              ? <p>Thành phần bắt buộc và cấu hình gói phía ASM đã sẵn sàng (không phụ thuộc suất đặt dịch vụ hay duyệt giá OPS).</p>
+              : <ul>{prepBlockers.map(message => <li key={message}>{message}</li>)}</ul>}
+          </div>
+        </details>
+      )}
       {blockers.length>0&&<details className={styles.offerSection}>
-        <summary><span>Điều kiện mở bán</span><span className={styles.offerMeta}>Chưa đủ điều kiện</span></summary>
+        <summary><span>Điều kiện mở bán (CRM/OPS)</span><span className={styles.offerMeta}>Chưa mở bán</span></summary>
         <div className={styles.offerBody}><ul>{blockers.map(message=><li key={message}>{message}</li>)}</ul></div>
       </details>}
     {configure&&!unified&&item.offer.status==='DRAFT'&&<div className={styles.offerActions}>
@@ -620,13 +656,13 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
       disabled={disabled} busy={disabled} run={run} feedback={extractMissingToursError(lastError)?null:feedback} lastError={lastError} onClearError={onClearError} onClose={()=>{onClearError?.();setUpgrade(false)}}/>}
   </article>
 }
-type DepartureCruisePackagesProps = {cruiseId:string;onChanged:()=>void;shipName?:string|null;renderAssignment?:(onChanged:()=>void)=>ReactNode;embedded?:boolean}
-function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,embedded=false}:DepartureCruisePackagesProps) {
+type DepartureCruisePackagesProps = {cruiseId:string;onChanged:()=>void;shipName?:string|null;renderAssignment?:(onChanged:()=>void)=>ReactNode;embedded?:boolean;initialOfferId?:string}
+function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,embedded=false,initialOfferId}:DepartureCruisePackagesProps) {
   const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
   const [creatingOffer,setCreatingOffer]=useState(false)
   const [programCheckOpen,setProgramCheckOpen]=useState(false)
   const [programUpdateMessage,setProgramUpdateMessage]=useState('')
-  const [selectedOfferId,setSelectedOfferId]=useState<string|null>(null)
+  const [selectedOfferId,setSelectedOfferId]=useState<string|null>(initialOfferId ?? null)
   const [saved,setSaved]=useState<{userId:string|null;offers:CruisePackageOffer[];context:CruisePackageContext}|null>(null)
   const query=useReadQuery(`departure-fares:${access.userId}:${access.permissions.join(',')}:${cruiseId}:${epoch}`,useCallback(async signal=>{
     const [offers,context]=await Promise.all([cruisePackageApi.offers(cruiseId,signal),cruisePackageApi.context(cruiseId,signal)]);if(!signal.aborted)setSaved({offers,context,userId:access.userId});return {offers,context}
@@ -638,7 +674,8 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
   const canManageTemplates=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.canDo('TOUR_PACKAGE_MANAGE')
   const lockedReviewState=data?.context.planStatus==='APPROVED'||data?.context.planStatus==='SUBMITTED'
   const templates = useShipPackageTemplates(canManageTemplates && data?.context.canConfigure ? data.context.shipId : null, epoch)
-  const activeOffer = data?.offers.find(item => item.offer.id === selectedOfferId) ?? data?.offers[0] ?? null
+  const effectiveSelectedId = selectedOfferId ?? initialOfferId ?? null
+  const activeOffer = data?.offers.find(item => item.offer.id === effectiveSelectedId) ?? data?.offers[0] ?? null
   return <section className={styles.offerWorkspace} aria-label='Gói du thuyền của chuyến'>{!embedded&&<h2>Gói du thuyền của chuyến</h2>}
     <QueryState loading={query.loading} error={query.error}/>{!creatingOffer&&mutation.feedback}
     {programUpdateMessage&&<Notice tone="success" title="Đã cập nhật thành phần chương trình">{programUpdateMessage}</Notice>}
@@ -680,10 +717,12 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
           const latestPrice=item.prices.filter(entry=>entry.templateVersionId===item.offer.templateVersionId
             &&entry.offerCommercialRevision===item.offer.commercialRevision)
             .reduce<typeof item.prices[number]|null>((latest,entry)=>!latest||entry.revisionNumber>latest.revisionNumber?entry:latest,null)
-          const totalBenefits=item.template.benefits.length
-          const linkedCount=item.template.benefits.filter(benefit=>item.bindings.some(binding=>binding.benefitId===benefit.id)).length
-          const keyBenefitNames=item.template.benefits.slice(0,2).map(b=>item.template.resourceNames[b.id]).filter(Boolean)
-          const blockerCount=[...new Set(item.eligibility.blockers.map(blocker=>blocker.code))].length
+          const includedBenefits=item.template.benefits.filter(b=>b.inclusion!=='NOT_INCLUDED')
+          const totalBenefits=includedBenefits.length
+          const linkedCount=includedBenefits.filter(b=>item.bindings.some(binding=>binding.benefitId===b.id)).length
+          const keyBenefitNames=includedBenefits.slice(0,2).map(b=>item.template.resourceNames[b.id]).filter(Boolean)
+          const prepReady=item.preparationEligibility?.eligible
+          const saleReady=item.eligibility.eligible
           const cabinLabel=cabinTypeLabel(item.offer.proposedCabinType)
           const offerSubtitle=item.offer.logicalCategory&&item.offer.logicalCategory.trim().toLowerCase()!==cabinLabel.trim().toLowerCase()
             ? `${item.offer.logicalCategory} · ${cabinLabel}`
@@ -696,7 +735,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
             </th>
             <td>Phiên bản {item.template.version.versionNumber}</td>
             <td>
-              <div>{totalBenefits===0?'Không có quyền lợi':`${linkedCount}/${totalBenefits} đã liên kết`}</div>
+              <div>{totalBenefits===0?'Chưa có quyền lợi cần liên kết':`${linkedCount}/${totalBenefits} đã liên kết`}</div>
               {keyBenefitNames.length>0&&<span className={styles.offerMeta}>{keyBenefitNames.join(', ')}{totalBenefits>2?` +${totalBenefits-2}`:''}</span>}
             </td>
             <td>
@@ -704,7 +743,9 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
                 ? <>{`${new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(latestPrice.amount))} ${latestPrice.currencyCode}/người`} · <Badge label={lifecycle[latestPrice.status]} tone={latestPrice.status==='APPROVED'?'success':latestPrice.status==='RETURNED'?'error':'warning'}/></>
                 : 'Chưa có giá'}
             </td>
-            <td><Badge label={blockerCount===0?'Sẵn sàng mở bán':`Thiếu ${blockerCount} điều kiện`} tone={blockerCount===0?'success':'warning'}/></td>
+            <td>
+              <Badge label={saleReady?'Sẵn sàng mở bán':prepReady?'ASM đã chuẩn bị · Chờ CRM/OPS':'Đang chuẩn bị ASM'} tone={saleReady?'success':prepReady?'info':'warning'}/>
+            </td>
             <td>
               <Button
                 type="button"
@@ -734,6 +775,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
         onClearError={mutation.clearError}
         templates={templates}
         defaultOpen
+        focusBenefits={Boolean(initialOfferId && activeOffer.offer.id === initialOfferId)}
       />
     )}
     {creatingOffer&&<OfferForm key={data?.context.shipId} templates={templates} cruiseId={cruiseId} context={data?.context} shipName={shipName} disabled={disabled||!data?.context.canConfigure} run={mutation.run} busy={mutation.busy} feedback={extractMissingToursError(mutation.lastError)?null:mutation.feedback} lastError={mutation.lastError} onClearError={mutation.clearError} onClose={()=>{mutation.clearError();setCreatingOffer(false)}}/>}

@@ -242,6 +242,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 key={cruise.cruiseId}
                 shipName={detail.ship?.shipName}
                 cruiseId={cruise.cruiseId}
+                initialOfferId={params.get('offerId') ?? undefined}
                 onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
                 renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
               />
@@ -403,7 +404,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
           </Panel>}
 </section>}
             {section==='transaction-policy'&&operations&&<section id="departure-panel-transaction-policy" role="tabpanel" aria-labelledby="departure-tab-transaction-policy"><p>Chính sách cho các giao dịch tiếp theo. Phê duyệt hồ sơ gói và mở bán là các quyết định riêng.</p><DeparturePricingPolicy packageManaged={showSaleTerms} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()}/></section>}
-            {section==='fare-packages'&&<section id={"departure-panel-fare-packages"} role={"tabpanel"} aria-labelledby={"departure-tab-fare-packages"}><DepartureCruisePackages embedded key={cruise.cruiseId} shipName={detail.ship?.shipName} cruiseId={cruise.cruiseId} onChanged={()=>void reload()} renderAssignment={onChanged=><DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged}/>}/></section>}
+            {section==='fare-packages'&&<section id={"departure-panel-fare-packages"} role={"tabpanel"} aria-labelledby={"departure-tab-fare-packages"}><DepartureCruisePackages embedded key={cruise.cruiseId} shipName={detail.ship?.shipName} cruiseId={cruise.cruiseId} initialOfferId={params.get('offerId') ?? undefined} onChanged={()=>void reload()} renderAssignment={onChanged=><DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged}/>}/></section>}
             {section==='staff'&&<section id="departure-panel-staff" role="tabpanel" aria-labelledby="departure-tab-staff"><CruiseOperations key={cruise.cruiseId+':staff'} cruiseId={cruise.cruiseId} view="staff" onChanged={()=>void reload()}/></section>}
             {section==='preparation'&&<section id="departure-panel-preparation" role="tabpanel" aria-labelledby="departure-tab-preparation">{manager?<CruisePlanSubmission detail={detail} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onPrepare={()=>goSection('overview')} onSection={goSection}/>:<PreparationEvidence cruiseId={cruise.cruiseId} refreshKey={cruise.revision??0} onChanged={()=>void reload()} onNavigateSection={goSection}/>}</section>}
             {section==='changes'&&access.roles.includes('OPERATIONS_MANAGER')&&<section id="departure-panel-changes" aria-label="Thay đổi lịch và theo dõi xử lý" className={preparationStyles.content}><div className={preparationStyles.compactActions}><Button tone="text" onClick={()=>goSection('schedule')}>Quay lại lịch trình</Button></div><CruiseChangeTools cruise={cruise} onChanged={()=>void reload()}/></section>}

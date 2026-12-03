@@ -53,7 +53,7 @@ function staffingApprovalMeta(status?:string|null):{label:string;tone:'neutral'|
   case 'OPS_APPROVED':return {label:'Quản lý vận hành đã duyệt đồng bộ',tone:'success'}
   case 'PLANNER_CONFIRMED':return {label:'Quản lý lịch trình đã xác nhận · Chờ Quản lý vận hành duyệt',tone:'info'}
   case 'HR_APPROVED':return {label:'Quản lý nhân sự đã duyệt · Chờ Quản lý vận hành duyệt',tone:'info'}
-  case 'HR_SUBMITTED':return {label:'Quản lý nhân sự đã gửi · Chờ Quản lý lịch trình xác nhận',tone:'warning'}
+  case 'HR_SUBMITTED':return {label:'Chờ Quản lý lịch trình rà soát hồ sơ · Xác nhận đồng bộ khi nộp hồ sơ',tone:'warning'}
   case 'SHIP_CONFIRMED':return {label:'Quản lý tàu đã xác nhận · Chờ Quản lý lịch trình xác nhận',tone:'warning'}
   case 'SENT_TO_HR':return {label:'Quản lý nhân sự đang bố trí nhân sự',tone:'warning'}
   case 'PENDING_SHIP_REVIEW':return {label:'Chờ Quản lý tàu rà soát',tone:'warning'}
@@ -80,6 +80,8 @@ function conflictCopy(error:ApiError):string{
   case 'STAFFING_SHIP_REVIEW_STALE':return 'Dấu vân tay bố trí tàu/nhân sự đã lỗi thời so với cấu hình hiện tại. Toàn bộ giao dịch phê duyệt đã được hoàn tác — cần rà soát lại trước khi duyệt.'
   case 'STAFFING_SELF_APPROVAL':return 'Vi phạm quy tắc tách bạch người lập và người duyệt (maker-checker) trên hồ sơ nhân sự. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
   case 'STAFFING_CREW_SHORTAGE':return 'Phân công nhân sự chưa đủ định biên theo khung giờ vận hành. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
+  case 'STAFFING_HR_SUBMISSION_REQUIRED':return 'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.'
+  case 'STAFFING_REVIEW_IN_CRUISE_PLAN':return 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.'
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }
@@ -283,7 +285,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
      ] as const)}/>
      {pendingSections.length>0&&<Field htmlFor="departure-dossier-evidence" label={supplement?'Nội dung bổ sung hồ sơ *':'Nội dung và bằng chứng chuẩn bị *'} hint="Bắt buộc nhập tóm tắt chuẩn bị trước khi nộp hồ sơ cho Quản lý vận hành."><textarea id="departure-dossier-evidence" rows={5} value={evidence} onChange={event=>setEvidence(event.target.value)} required disabled={busy||uncertain}/></Field>}
     </>}
-    <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn và thuế/phí trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch và các điều kiện thương mại.'} Gửi hồ sơ chưa mở bán chuyến.</p>
+    <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự V2 trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự V2 và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự V2 và chưa mở bán chuyến.</p>
    </>}
    {action==='ready'&&<>
     <p>Xác nhận sẵn sàng thương mại trên bản kế hoạch, gói giá và thuế/phí đã được duyệt. Sau bước này vẫn cần quyết định mở bán riêng.</p>
@@ -302,7 +304,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
     </Notice>
    </>}
    {action==='request-revision'&&<>
-    <p>{data?.planStatus==='APPROVED'?'Kế hoạch sẽ mở lại cho Quản lý lịch trình chỉnh sửa và gửi duyệt lại. Xác nhận sẵn sàng trước đó sẽ mất hiệu lực.':'Hồ sơ sẽ được trả về Quản lý lịch trình chỉnh sửa. Mặc định các phiên bản giá gói và thuế/phí cảng đã hợp lệ sẽ được giữ nguyên.'}</p>
+    <p>{data?.planStatus==='APPROVED'?'Kế hoạch sẽ mở lại cho Quản lý lịch trình chỉnh sửa và gửi duyệt lại; phương án nhân sự V2 trở về bước rà soát của Quản lý lịch trình và giữ nguyên phân công nhân sự đã lưu. Xác nhận sẵn sàng trước đó sẽ mất hiệu lực.':'Hồ sơ sẽ được trả về Quản lý lịch trình chỉnh sửa và phương án nhân sự V2 trở về bước rà soát của Quản lý lịch trình (giữ nguyên phân công nhân sự đã lưu). Mặc định các phiên bản giá gói và thuế/phí cảng đã hợp lệ sẽ được giữ nguyên.'}</p>
     {data?.unifiedPackageReview&&<fieldset style={{border:'1px solid var(--border-soft, #D5E0E4)',borderRadius:'8px',padding:'12px 14px',margin:'8px 0',display:'grid',gap:'8px'}}>
      <legend style={{fontSize:'13px',fontWeight:600,padding:'0 6px'}}>Phạm vi cần lập lại (tùy chọn)</legend>
      <label style={{display:'flex',alignItems:'center',gap:'8px',fontSize:'13px',cursor:'pointer'}}>

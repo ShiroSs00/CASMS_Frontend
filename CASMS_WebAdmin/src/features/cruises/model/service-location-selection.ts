@@ -146,8 +146,8 @@ export function validateCheckedDrafts(
       errors.set(draft.id, 'Dịch vụ đã có đề nghị trên máy chủ. Đối chiếu bảng đã gửi trước khi bỏ bản nhập này.')
       continue
     }
-    if (!draft.deckId || !validDeckIds.has(draft.deckId)) {
-      errors.set(draft.id, 'Chọn boong hợp lệ trên tàu.')
+    if (draft.deckId && !validDeckIds.has(draft.deckId)) {
+      errors.set(draft.id, 'Boong gợi ý không thuộc tàu của chuyến khởi hành này.')
       continue
     }
     if (!draft.note.trim()) {

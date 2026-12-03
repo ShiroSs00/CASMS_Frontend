@@ -12,6 +12,7 @@ import { CruiseStaffAssignments } from '../components/CruiseStaffAssignments'
 import { CruiseFrame } from '../components/CruiseUI'
 import { PreparationEvidence } from '../components/PreparationEvidence'
 import { candidateStatusCopy, positionLabels, staffingApi, staffingError, staffingMissing, staffingNeedsReview, staffingStageGuidance, staffingStatusLabel, type StaffingAction, type StaffingRequest, type WorkPlan } from './staffing-api'
+import { isOpsActionableStaffingRequest } from './v2-workflow'
 import { ShipOperationsWorkspace } from './ShipOperationsWorkspace'
 import { StaffingV2 } from './StaffingV2'
 import styles from './Staffing.module.css'
@@ -63,7 +64,7 @@ function StaffingInbox({ review }: { review: boolean }) {
   const items = (inbox.data ?? []).filter(request => hr ? (
     request.status === 'SENT_TO_HR' || (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED')
   ) : (ship && (request.status === 'PENDING_SHIP_REVIEW' || (request.workflowVersion !== 'V2' && request.status === 'HR_SUBMITTED')))
-    || (operations && (request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED')))
+    || (operations && isOpsActionableStaffingRequest(request)))
   const actionableIds = new Set(items.map(item => item.id))
   const trackingItems = (pipeline.data ?? []).filter(request => {
     if (actionableIds.has(request.id)) return false
@@ -209,6 +210,16 @@ function StaffingInbox({ review }: { review: boolean }) {
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Làm mới</Button>
             }
           />
+          {operations && !hr && (
+            <Notice tone="info" title="Luồng V2 duyệt phương án nhân sự đồng bộ trong Hồ sơ chuyến">
+              <p>Với các chuyến chuẩn bị theo luồng V2, Quản lý vận hành phê duyệt hoặc yêu cầu chỉnh sửa trực tiếp trên Hồ sơ chuyến khởi hành thay vì duyệt nhân sự độc lập tại đây.</p>
+              <div className={styles.actions}>
+                <ButtonLink to="/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending" tone="secondary" size="compact" autoWidth>
+                  Mở danh sách duyệt hồ sơ chuyến
+                </ButtonLink>
+              </div>
+            </Notice>
+          )}
           <section className={styles.inbox} aria-label="Công việc nhân sự">
             {!isSingleListShip && !canAssignShipManager && <Tabs id="staffing-inbox" label="Công việc nhân sự" value={activeTab}
               items={visibleTabs.map(key=>({key,label:key==='ship_manager'?'Phân công Quản lý tàu':key==='actionable'?(hr?'Phân công nhân viên':'Chờ xác nhận'):(hr?'Theo dõi tiến độ':'Đã xử lý')}))}
@@ -622,7 +633,7 @@ function StaffingDetail({ requestId, onChanged, onCompleted, review, readOnly = 
         <StaffingV2
           request={request.data}
           refreshKey={refreshTick}
-          readOnly={readOnly}
+          readOnly={readOnly || (request.data.workflowVersion === 'V2' && review && access.roles.includes('OPERATIONS_MANAGER'))}
           unavailable={Boolean(request.refreshing || request.error)}
           onChanged={syncHeaderOnly}
           onCompleted={onCompleted}

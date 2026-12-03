@@ -356,7 +356,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
          <Button size="compact" tone="text" autoWidth onClick={()=>{setSearch('');setOnlyIssues(false);setPage(1)}}>Xóa bộ lọc</Button>
         </>
        )}
-       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain||kind==='serving-windows'&&!data.options.services.some(s=>s.scheduled)} onClick={()=>{setError('');setSourceId('');setSelectedStopId('');setSelectedServiceId('');setCreating(true)}}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
+       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain||kind==='serving-windows'&&(!data.options.ship.id||!data.options.services.some(s=>s.scheduled))} onClick={()=>{setError('');setSourceId('');setSelectedStopId('');setSelectedServiceId('');setCreating(true)}}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
       </div>
      </div>}
 
@@ -579,7 +579,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}}/>}
    {kind==='packages'&&editable&&crm&&<div className={styles.disclosureBody}><DeparturePackageManager cruiseId={cruiseId} onChanged={()=>{setEpoch(n=>n+1);onChanged()}}/></div>}
    {crm&&fixed&&(!fixedActivity||!data.options.ship.id)&&<Notice title={businessCopy('cruise.itinerary.FIXED')}>{fixedActivity?'Phân công tàu trước khi thêm hoạt động.':businessErrorMessage('FIXED_ITINERARY_READ_ONLY','')}</Notice>}
-   {crm&&kind==='serving-windows'&&data.options.services.filter(s=>s.scheduled).length===0&&<Notice title={data.options.ship.id?'Tàu chưa có dịch vụ cần xếp khung phục vụ':'Chưa phân công tàu'}>{data.options.ship.id?'Quản lý tàu cần gán dịch vụ cho tàu trước khi Quản lý lịch trình xếp khung phục vụ.':'Phân công tàu tại mục Tàu và quy định trước khi chọn dịch vụ.'}</Notice>}
+   {kind==='serving-windows'&&(!data.options.ship.id||!data.options.services.some(s=>s.scheduled))&&<Notice title={data.options.ship.id?'Chưa có dịch vụ cần đặt lịch':'Chưa phân công tàu'}>{data.options.ship.id?'Danh sách chưa có dịch vụ đang hoạt động cần đặt lịch. Quản lý dịch vụ cần kiểm tra cấu hình dịch vụ trước khi thêm lịch phục vụ.':'Quản lý lịch trình cần phân công tàu cho chuyến trước khi thêm lịch phục vụ.'}</Notice>}
    {coordinator&&editable&&<Modal title="Người phụ trách" busy={busy} onClose={()=>setCoordinator(null)} footer={
     <Button type="submit" form="program-coordinator" disabled={busy||uncertain||staff.loading||Boolean(staff.error)||!staff.data}>Lưu người phụ trách</Button>}>
     <p>{coordinator.row.name}</p>

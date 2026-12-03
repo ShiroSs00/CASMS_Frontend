@@ -40,8 +40,8 @@ type ActualPlacement = {
 type Request = {
   serviceId: string
   serviceName: string
-  deckName: string
-  status: 'PENDING' | 'CONFIRMED' | 'RETURNED'
+  deckName: string | null
+  status: 'PENDING' | 'CONFIRMED' | 'RETURNED' | 'WITHDRAWN'
   note: string
   reviewNote: string | null
   revision: number
@@ -67,9 +67,9 @@ type BatchResult = { view: View; rowErrors: BatchRowError[] }
 const DRAFT_PAGE_SIZE = 10
 const SENT_PAGE_SIZE = 10
 const MAX_NOTE_LENGTH = 500
-const statusLabels = { PENDING: 'Chờ Quản lý tàu', CONFIRMED: 'Đã xác nhận', RETURNED: 'Cần bổ sung' } as const
-const shipManagerStatusLabels = { PENDING: 'Chờ phân công vị trí', CONFIRMED: 'Đã ghi nhận đề xuất', RETURNED: 'Cần bổ sung' } as const
-const statusTones = { PENDING: 'warning', CONFIRMED: 'success', RETURNED: 'error' } as const
+const statusLabels = { PENDING: 'Chờ Quản lý tàu', CONFIRMED: 'Đã ghi nhận đề xuất', RETURNED: 'Cần bổ sung', WITHDRAWN: 'Đã thu hồi' } as const
+const shipManagerStatusLabels = { PENDING: 'Chờ phân công vị trí', CONFIRMED: 'Đã ghi nhận đề xuất', RETURNED: 'Cần bổ sung', WITHDRAWN: 'Đã thu hồi' } as const
+const statusTones = { PENDING: 'warning', CONFIRMED: 'success', RETURNED: 'error', WITHDRAWN: 'neutral' } as const
 const assignmentBlockerCopy: Record<string, string> = {
   STAFFING_REQUEST_REQUIRED: 'Chờ Quản lý lịch trình gửi yêu cầu phương án tàu/nhân sự để mở phân công vị trí thực tế.',
   ASM_COMPLETION_REQUIRED: 'Chờ Quản lý dịch vụ hoàn tất chương trình trước khi Quản lý tàu phân công vị trí.',
@@ -178,7 +178,7 @@ function ServiceLocationRequestsInner({
 
   const validDeckIds = useMemo(() => new Set((view?.decks ?? []).map(d => d.id)), [view?.decks])
   const alreadySentIds = useMemo(
-    () => new Set((view?.requests ?? []).filter(r => r.status !== 'RETURNED').map(r => r.serviceId)),
+    () => new Set((view?.requests ?? []).filter(r => r.status !== 'RETURNED' && r.status !== 'WITHDRAWN').map(r => r.serviceId)),
     [view?.requests],
   )
   const draftIds = useMemo(() => new Set(selected.map(item => item.id)), [selected])
@@ -295,7 +295,7 @@ function ServiceLocationRequestsInner({
           idempotencyKey,
           items: valid.map(item => ({
             serviceId: item.id,
-            deckId: item.deckId,
+            deckId: item.deckId || null,
             note: item.note.trim(),
           })),
         },
@@ -874,7 +874,7 @@ function ServiceLocationRequestsInner({
                           <tr key={request.serviceId}>
                             <th scope="row">{request.serviceName}</th>
                             <td>
-                              <span>{request.deckName}</span>
+                              <span>{request.deckName ?? 'Không gợi ý (Quản lý tàu tự chọn)'}</span>
                               {isShipReviewOnly && (
                                 <span style={{ display: 'block', fontSize: '12px', color: 'var(--ui-muted)' }}>
                                   Tham khảo từ ASM
@@ -973,7 +973,32 @@ function ServiceLocationRequestsInner({
                                       </Button>
                                     </div>
                                   )}
-                                  {!shipManagerMode && view.canPropose && request.status === 'RETURNED' && !selected.some(item => item.id === request.serviceId) && (
+                                  {!shipManagerMode && view.canPropose && request.status === 'PENDING' && (
+                                    <Button
+                                      size="compact"
+                                      tone="text"
+                                      disabled={busy || !current}
+                                      onClick={async () => {
+                                        if (lock.current) return
+                                        lock.current = true
+                                        setBusyId(request.serviceId)
+                                        setError(null)
+                                        try {
+                                          await apiRequest<View>(`${root}/${encodeURIComponent(request.serviceId)}?expectedRevision=${request.revision}`, { method: 'DELETE' })
+                                          query.retry()
+                                          onChanged?.()
+                                        } catch (cause) {
+                                          setError({ target: request.serviceId, message: cause instanceof Error ? cause.message : 'Không thể thu hồi đề xuất.' })
+                                        } finally {
+                                          lock.current = false
+                                          setBusyId(null)
+                                        }
+                                      }}
+                                    >
+                                      Thu hồi
+                                    </Button>
+                                  )}
+                                  {!shipManagerMode && view.canPropose && (request.status === 'RETURNED' || request.status === 'WITHDRAWN') && !selected.some(item => item.id === request.serviceId) && (
                                     <Button
                                       size="compact"
                                       tone="secondary"
