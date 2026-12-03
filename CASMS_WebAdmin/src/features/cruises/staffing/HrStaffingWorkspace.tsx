@@ -3,32 +3,21 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
-import { Badge, Button, DataTable, Empty, Field, Loading, Notice, PageHeader } from '@/shared/ui'
-import { HrPagination } from '@/shared/ui/HrPagination'
+import { Badge, Button, DataTable, Empty, Loading, Notice, PageHeader } from '@/shared/ui'
 import { CruiseFrame } from '../components/CruiseUI'
 import { staffingApi, staffingError } from './staffing-api'
 import {
   buildHrCruiseRows,
   describeTrackingRow,
   formatHrDateTime,
-  hrCruiseFilterLabels,
   type HrCruiseFilter,
   type HrCruiseRow,
 } from './hr-staffing-model'
-import { ShipManagerAssignmentModal } from './ShipManagerAssignmentModal'
+import { HrCruiseNavigator } from './HrCruiseNavigator'
+import { ShipManagerInlineForm } from './ShipManagerInlineForm'
 import { StaffingDetail } from './StaffingInboxPage'
 import styles from './HrStaffingWorkspace.module.css'
 import detailStyles from './HrStaffingDetail.module.css'
-
-const PAGE_SIZE_OPTIONS = [10, 20, 50] as const
-
-const FILTER_OPTIONS: readonly HrCruiseFilter[] = [
-  'ALL',
-  'NEEDS_ASSIGNMENT',
-  'NEEDS_REVIEW',
-  'WAITING_OTHERS',
-  'APPROVED',
-]
 
 function initialFilterFromLegacyTab(tabParam: string | null): HrCruiseFilter {
   if (tabParam === 'ship-manager' || tabParam === 'assign') return 'NEEDS_ASSIGNMENT'
@@ -49,19 +38,18 @@ export function HrStaffingWorkspace() {
     staffingApi.cruisesWithoutShipManager,
   )
 
-  // Preserved list state across list <-> detail navigation
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<HrCruiseFilter>(() =>
     initialFilterFromLegacyTab(searchParams.get('tab')),
   )
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(10)
+  const [detailExpanded, setDetailExpanded] = useState(false)
   const [savedBanner, setSavedBanner] = useState('')
   const [lastReviewedId, setLastReviewedId] = useState('')
-  const [assignShipManagerOpen, setAssignShipManagerOpen] = useState(false)
 
-  const selectedCruiseId = searchParams.get('cruiseId') ?? ''
-  const selectedRequestId = searchParams.get('requestId') ?? ''
+  const urlCruiseId = searchParams.get('cruiseId') ?? ''
+  const urlRequestId = searchParams.get('requestId') ?? ''
 
   const retryInbox = inbox.retry
   const retryPipeline = pipeline.retry
@@ -97,7 +85,38 @@ export function HrStaffingWorkspace() {
   const anyLoading = shipManagerQueue.loading || inbox.loading || pipeline.loading
   const allFailed = Boolean(shipManagerQueue.error && inbox.error && pipeline.error)
 
-  function openCruise(row: HrCruiseRow, explicitRequestId?: string) {
+  // Filter -> Paginate for Cruise Navigator
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase('vi')
+  const filteredRows = useMemo(
+    () =>
+      cruiseRows.filter(row => {
+        if (statusFilter !== 'ALL' && row.filterBucket !== statusFilter) return false
+        if (!normalizedQuery) return true
+        return (
+          row.cruiseName.toLocaleLowerCase('vi').includes(normalizedQuery) ||
+          row.cruiseCode.toLocaleLowerCase('vi').includes(normalizedQuery)
+        )
+      }),
+    [cruiseRows, statusFilter, normalizedQuery],
+  )
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const pagedRows = filteredRows.slice((safePage - 1) * pageSize, safePage * pageSize)
+
+  // Resolve active cruise selection (URL cruiseId -> URL legacy requestId -> auto-select first filtered row on desktop)
+  const resolvedCruiseFromUrl = urlCruiseId
+    ? cruiseRows.find(row => row.cruiseId === urlCruiseId) ?? null
+    : urlRequestId
+      ? cruiseRows.find(row => row.requests.some(req => req.id === urlRequestId)) ?? null
+      : null
+
+  const hasExplicitSelection = Boolean(urlCruiseId || urlRequestId)
+  const effectiveCruise = resolvedCruiseFromUrl ?? (!hasExplicitSelection ? filteredRows[0] ?? null : null)
+  const effectiveCruiseId = urlCruiseId || effectiveCruise?.cruiseId || ''
+
+  function selectCruise(row: HrCruiseRow, explicitRequestId?: string) {
+    setSavedBanner('')
     const nextParams = new URLSearchParams()
     nextParams.set('cruiseId', row.cruiseId)
     if (explicitRequestId) nextParams.set('requestId', explicitRequestId)
@@ -107,8 +126,8 @@ export function HrStaffingWorkspace() {
     )
   }
 
-  function closeDetail() {
-    setAssignShipManagerOpen(false)
+  function clearSelectionForMobile() {
+    setDetailExpanded(false)
     const nextParams = new URLSearchParams(searchParams)
     nextParams.delete('cruiseId')
     nextParams.delete('requestId')
@@ -116,428 +135,268 @@ export function HrStaffingWorkspace() {
     setSearchParams(nextParams)
   }
 
-  // Detail view (by cruiseId or legacy requestId)
-  if (selectedCruiseId || selectedRequestId) {
-    const matchedCruise = selectedCruiseId
-      ? cruiseRows.find(row => row.cruiseId === selectedCruiseId)
-      : cruiseRows.find(row => row.requests.some(req => req.id === selectedRequestId))
-
-    const resolvedRequestId =
-      selectedRequestId ||
-      (matchedCruise && !matchedCruise.ambiguousRequests ? matchedCruise.activeRequest?.id ?? '' : '')
-
-    // Case A: Cruise needs Ship Manager and has no StaffingRequest yet
-    if (matchedCruise && !resolvedRequestId && !matchedCruise.ambiguousRequests && matchedCruise.needsShipManager) {
-      const depLabel = formatHrDateTime(matchedCruise.departure)
-      const retLabel = formatHrDateTime(matchedCruise.returning)
-      return (
-        <CruiseFrame>
-          <div className={detailStyles.detailWorkspace}>
-            <header className={detailStyles.header}>
-              <div className={detailStyles.headerCopy}>
-                <div className={detailStyles.headerTitleRow}>
-                  <h1 className={detailStyles.headerTitle}>{matchedCruise.cruiseName}</h1>
-                  <Badge label="Chờ phân công Quản lý tàu" tone="info" />
-                </div>
-                <div className={detailStyles.headerMeta}>
-                  <span>{matchedCruise.cruiseCode}</span>
-                  {(depLabel || retLabel) && (
-                    <>
-                      <span className={detailStyles.headerMetaSep} aria-hidden="true">·</span>
-                      <span>{depLabel || '—'} – {retLabel || '—'}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-              <Button tone="secondary" size="compact" autoWidth onClick={closeDetail}>
-                Quay lại danh sách
-              </Button>
-            </header>
-
-            <section className={detailStyles.sectionBlock} aria-labelledby="hr-sm-only-heading">
-              <div className={detailStyles.sectionHeader}>
-                <h2 id="hr-sm-only-heading" className={detailStyles.sectionTitle}>Nhân sự quản lý</h2>
-              </div>
-              <DataTable
-                label="Phân công Quản lý tàu"
-                headers={['Vị trí', 'Người phụ trách', 'Tình trạng', 'Thao tác']}
-              >
-                <tr>
-                  <th scope="row">Quản lý tàu</th>
-                  <td><span className={detailStyles.cellSecondary}>Chưa phân công</span></td>
-                  <td><Badge label="Cần phân công" tone="info" /></td>
-                  <td>
-                    <Button
-                      size="compact"
-                      autoWidth
-                      onClick={() => setAssignShipManagerOpen(true)}
-                    >
-                      Phân công
-                    </Button>
-                  </td>
-                </tr>
-              </DataTable>
-            </section>
-
-            {assignShipManagerOpen && (
-              <ShipManagerAssignmentModal
-                cruise={{
-                  cruiseId: matchedCruise.cruiseId,
-                  cruiseName: matchedCruise.cruiseName,
-                  cruiseCode: matchedCruise.cruiseCode,
-                }}
-                onClose={() => setAssignShipManagerOpen(false)}
-                onAssigned={summary => {
-                  setAssignShipManagerOpen(false)
-                  setSavedBanner(`Đã phân công Quản lý tàu: ${summary}`)
-                  closeDetail()
-                  refreshAll()
-                }}
-              />
-            )}
-          </div>
-        </CruiseFrame>
-      )
+  function renderDetailContent() {
+    if (anyLoading && !effectiveCruise && !urlRequestId) {
+      return <Loading label="Đang tải thông tin chuyến…" />
     }
 
-    // Case B: Cruise has multiple StaffingRequests and none explicitly chosen
-    if (matchedCruise && matchedCruise.ambiguousRequests && !selectedRequestId) {
-      return (
-        <CruiseFrame>
-          <div className={detailStyles.detailWorkspace}>
-            <header className={detailStyles.header}>
-              <div className={detailStyles.headerCopy}>
-                <div className={detailStyles.headerTitleRow}>
-                  <h1 className={detailStyles.headerTitle}>{matchedCruise.cruiseName}</h1>
-                  <Badge label="Nhiều phương án liên quan" tone="warning" />
-                </div>
-                <div className={detailStyles.headerMeta}>
-                  <span>{matchedCruise.cruiseCode}</span>
-                </div>
-              </div>
-              <Button tone="secondary" size="compact" autoWidth onClick={closeDetail}>
-                Quay lại danh sách
-              </Button>
-            </header>
-
-            <Notice tone="warning" title="Chưa xác định phương án hiện hành duy nhất">
-              Chuyến khởi hành này hiện có {matchedCruise.requests.length} phương án nhân sự liên quan. Chọn đúng phương án bên dưới để xem chi tiết.
-            </Notice>
-
-            <DataTable
-              label="Danh sách phương án của chuyến"
-              headers={['Thời gian chuyến', 'Trạng thái hồ sơ', 'Bước xử lý', 'Thao tác']}
-            >
-              {matchedCruise.requests.map(req => {
-                const track = describeTrackingRow(req)
-                return (
-                  <tr key={req.id}>
-                    <td>{formatHrDateTime(req.departure) || '—'} – {formatHrDateTime(req.returning) || '—'}</td>
-                    <td><Badge label={track.recordStatusLabel} tone={track.recordStatusTone} /></td>
-                    <td>{track.currentStepLabel}</td>
-                    <td>
-                      <Button
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        onClick={() => openCruise(matchedCruise, req.id)}
-                      >
-                        Xem chi tiết
-                      </Button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </DataTable>
-          </div>
-        </CruiseFrame>
-      )
-    }
-
-    // Case C: Resolved StaffingRequest detail
-    if (resolvedRequestId) {
-      const canEdit = Boolean(
-        !inbox.error &&
-          matchedCruise?.canEditStaffing &&
-          matchedCruise.activeRequest?.id === resolvedRequestId,
-      )
-      const isKnownInSources =
-        lastReviewedId === resolvedRequestId ||
-        Boolean(matchedCruise) ||
-        (inbox.data ?? []).some(r => r.id === resolvedRequestId) ||
-        (pipeline.data ?? []).some(r => r.id === resolvedRequestId)
-
-      return (
-        <CruiseFrame>
-          <div className={styles.workspace}>
-            {isKnownInSources ? (
-              <StaffingDetail
-                key={resolvedRequestId}
-                requestId={resolvedRequestId}
-                review={false}
-                readOnly={!canEdit}
-                cruiseNeedsShipManager={Boolean(matchedCruise?.needsShipManager)}
-                onBack={closeDetail}
-                onCompleted={() => {
-                  closeDetail()
-                  refreshAll()
-                }}
-                onChanged={() => {
-                  setLastReviewedId(resolvedRequestId)
-                  refreshAll()
-                }}
-              />
-            ) : anyLoading ? (
-              <Loading label="Đang tải thông tin chuyến…" />
-            ) : failedSources.length > 0 ? (
-              <Notice tone="error" title="Chưa xác minh được phạm vi phương án">
-                <p>Không thể tải đầy đủ dữ liệu ({failedSources.join(', ')}). Vui lòng thử lại.</p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
-                  <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
-                    Thử lại
-                  </Button>
-                  <Button tone="text" size="compact" autoWidth onClick={closeDetail}>
-                    Quay lại danh sách
-                  </Button>
-                </div>
-              </Notice>
-            ) : (
-              <Notice tone="warning" title="Chuyến chưa thuộc phạm vi xử lý">
-                <p>Phương án nhân sự của chuyến này hiện chưa nằm trong phạm vi quản lý của bạn.</p>
-                <Button tone="secondary" size="compact" autoWidth onClick={closeDetail}>
-                  Quay lại danh sách
-                </Button>
-              </Notice>
-            )}
-          </div>
-        </CruiseFrame>
-      )
-    }
-
-    // Loading or not found cruiseId
-    return (
-      <CruiseFrame>
-        <div className={styles.workspace}>
-          {anyLoading ? (
-            <Loading label="Đang tải thông tin chuyến…" />
-          ) : failedSources.length > 0 ? (
-            <Notice tone="error" title="Chưa tải được dữ liệu chuyến">
-              <p>Không tải được nguồn {failedSources.join(', ')}.</p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
-                <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
-                  Thử lại
-                </Button>
-                <Button tone="text" size="compact" autoWidth onClick={closeDetail}>
-                  Quay lại danh sách
-                </Button>
-              </div>
-            </Notice>
-          ) : (
-            <Notice tone="warning" title="Không tìm thấy chuyến khởi hành trong phạm vi hiện tại">
-              <p>Chuyến có thể đã hoàn tất bước phân công Quản lý tàu và chưa chuyển sang bước phân công nhân viên.</p>
-              <Button tone="secondary" size="compact" autoWidth onClick={closeDetail}>
-                Quay lại danh sách
-              </Button>
-            </Notice>
-          )}
-        </div>
-      </CruiseFrame>
-    )
-  }
-
-  // Unified Cruise List
-  const normalizedQuery = searchQuery.trim().toLocaleLowerCase('vi')
-  const filteredRows = cruiseRows.filter(row => {
-    if (statusFilter !== 'ALL' && row.filterBucket !== statusFilter) return false
-    if (!normalizedQuery) return true
-    return (
-      row.cruiseName.toLocaleLowerCase('vi').includes(normalizedQuery) ||
-      row.cruiseCode.toLocaleLowerCase('vi').includes(normalizedQuery)
-    )
-  })
-
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
-  const safePage = Math.min(page, totalPages)
-  const pagedRows = filteredRows.slice((safePage - 1) * pageSize, safePage * pageSize)
-  const hasFilters = Boolean(searchQuery.trim() || statusFilter !== 'ALL')
-  const hasAnyScheduleData = cruiseRows.some(row => Boolean(row.departure || row.returning))
-
-  function resetFilters() {
-    setSearchQuery('')
-    setStatusFilter('ALL')
-    setPage(1)
-  }
-
-  return (
-    <CruiseFrame>
-      <div className={styles.workspace}>
-        <div className={styles.headerWrap}>
-          <PageHeader
-            title="Phân công nhân sự"
-            actions={
-              <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
-                Làm mới
-              </Button>
-            }
-          />
-        </div>
-
-        {savedBanner && (
-          <Notice tone="success" title="Đã cập nhật phân công">
-            {savedBanner}
-          </Notice>
-        )}
-
-        {failedSources.length > 0 && !allFailed && (
-          <Notice tone="warning" title="Danh sách chuyến chưa đầy đủ">
-            <p>
-              Chưa tải được dữ liệu từ nguồn: {failedSources.join(', ')}. Các chuyến từ nguồn hợp lệ vẫn được hiển thị bên dưới.
-            </p>
+    // Explicit URL selection not found in loaded sources
+    if (hasExplicitSelection && !effectiveCruise && !urlRequestId) {
+      if (failedSources.length > 0) {
+        return (
+          <Notice tone="error" title="Chưa tải được dữ liệu chuyến">
+            <p>Không tải được nguồn: {failedSources.join(', ')}.</p>
             <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
               Thử lại
             </Button>
           </Notice>
-        )}
+        )
+      }
+      return (
+        <Notice tone="info" title="Chuyến không còn trong phạm vi hiện tại">
+          <p>Chuyến khởi hành này đã hoàn tất thao tác hoặc chưa chuyển sang bước xử lý tiếp theo của Quản lý nhân sự.</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={clearSelectionForMobile}>
+            Chọn chuyến khác
+          </Button>
+        </Notice>
+      )
+    }
 
-        <section className={styles.panelSurface} aria-label="Danh sách chuyến khởi hành cần phân công nhân sự">
-          {cruiseRows.length > 0 && (
-            <div className={styles.toolbar}>
-              <div className={styles.searchField}>
-                <Field htmlFor="hr-cruise-search" label="Tìm kiếm chuyến khởi hành">
-                  <input
-                    id="hr-cruise-search"
-                    type="search"
-                    placeholder="Tên hoặc mã chuyến…"
-                    value={searchQuery}
-                    onChange={event => {
-                      setSearchQuery(event.target.value)
-                      setPage(1)
-                    }}
-                  />
-                </Field>
+    if (!effectiveCruise && !urlRequestId) {
+      return (
+        <div className={styles.emptyDetail}>
+          <Empty title="Chọn một chuyến khởi hành">
+            <p>Chọn chuyến ở danh sách bên trái để phân công Quản lý tàu, nhân viên phục vụ hoặc xem lịch làm việc.</p>
+          </Empty>
+        </div>
+      )
+    }
+
+    const resolvedRequestId =
+      urlRequestId ||
+      (effectiveCruise && !effectiveCruise.ambiguousRequests ? effectiveCruise.activeRequest?.id ?? '' : '')
+
+    // MODE A: Cruise needs Ship Manager and has NO StaffingRequest yet -> direct inline assignment form
+    if (effectiveCruise && !resolvedRequestId && !effectiveCruise.ambiguousRequests && effectiveCruise.needsShipManager) {
+      const depLabel = formatHrDateTime(effectiveCruise.departure)
+      const retLabel = formatHrDateTime(effectiveCruise.returning)
+      return (
+        <div className={detailStyles.detailWorkspace} key={`mode-a:${effectiveCruise.cruiseId}`}>
+          <header className={detailStyles.header}>
+            <div className={detailStyles.headerCopy}>
+              <div className={detailStyles.headerTitleRow}>
+                <h2 className={detailStyles.headerTitle}>{effectiveCruise.cruiseName}</h2>
+                <Badge label="Chờ phân công Quản lý tàu" tone="neutral" />
               </div>
-              <Field htmlFor="hr-cruise-filter" label="Tình trạng">
-                <select
-                  id="hr-cruise-filter"
-                  value={statusFilter}
-                  onChange={event => {
-                    setStatusFilter(event.target.value as HrCruiseFilter)
-                    setPage(1)
-                  }}
-                >
-                  {FILTER_OPTIONS.map(opt => (
-                    <option key={opt} value={opt}>
-                      {hrCruiseFilterLabels[opt]}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {hasFilters && (
-                <div className={styles.toolbarActions}>
-                  <Button tone="secondary" autoWidth onClick={resetFilters}>
-                    Xóa lọc
-                  </Button>
-                </div>
-              )}
+              <div className={detailStyles.headerMeta}>
+                <span>{effectiveCruise.cruiseCode}</span>
+                {(depLabel || retLabel) && (
+                  <>
+                    <span className={detailStyles.headerMetaSep} aria-hidden="true">·</span>
+                    <span>{depLabel || '—'} – {retLabel || '—'}</span>
+                  </>
+                )}
+              </div>
             </div>
-          )}
+            <div className={detailStyles.headerActions}>
+              <Button
+                tone="secondary"
+                size="compact"
+                autoWidth
+                className={detailStyles.desktopExpandBtn}
+                onClick={() => setDetailExpanded(prev => !prev)}
+              >
+                {detailExpanded ? 'Hiện danh sách' : 'Mở rộng'}
+              </Button>
+              <Button
+                tone="secondary"
+                size="compact"
+                autoWidth
+                className={detailStyles.narrowBackBtn}
+                onClick={clearSelectionForMobile}
+              >
+                Danh sách chuyến
+              </Button>
+            </div>
+          </header>
 
-          {anyLoading && cruiseRows.length === 0 ? (
-            <Loading label="Đang tải danh sách chuyến khởi hành…" />
-          ) : allFailed ? (
-            <Notice tone="error" title="Chưa tải được danh sách chuyến khởi hành">
-              <p>{staffingError(inbox.error ?? pipeline.error ?? shipManagerQueue.error)}</p>
+          <ShipManagerInlineForm
+            cruise={{
+              cruiseId: effectiveCruise.cruiseId,
+              cruiseName: effectiveCruise.cruiseName,
+              cruiseCode: effectiveCruise.cruiseCode,
+            }}
+            onAssigned={summary => {
+              setSavedBanner(`Đã phân công Quản lý tàu: ${summary}`)
+              refreshAll()
+            }}
+          />
+        </div>
+      )
+    }
+
+    // Ambiguous multiple requests for the same cruiseId
+    if (effectiveCruise && effectiveCruise.ambiguousRequests && !urlRequestId) {
+      return (
+        <div className={detailStyles.detailWorkspace} key={`ambig:${effectiveCruise.cruiseId}`}>
+          <header className={detailStyles.header}>
+            <div className={detailStyles.headerCopy}>
+              <div className={detailStyles.headerTitleRow}>
+                <h2 className={detailStyles.headerTitle}>{effectiveCruise.cruiseName}</h2>
+                <Badge label="Nhiều phương án liên quan" tone="warning" />
+              </div>
+              <div className={detailStyles.headerMeta}>
+                <span>{effectiveCruise.cruiseCode}</span>
+              </div>
+            </div>
+          </header>
+
+          <Notice tone="warning" title="Chưa xác định phương án hiện hành duy nhất">
+            Chuyến khởi hành này có {effectiveCruise.requests.length} phương án liên quan. Chọn đúng phương án để xem chi tiết.
+          </Notice>
+
+          <DataTable
+            label="Danh sách phương án của chuyến"
+            headers={['Thời gian chuyến', 'Trạng thái hồ sơ', 'Bước xử lý', 'Thao tác']}
+          >
+            {effectiveCruise.requests.map(req => {
+              const track = describeTrackingRow(req)
+              return (
+                <tr key={req.id}>
+                  <td>{formatHrDateTime(req.departure) || '—'} – {formatHrDateTime(req.returning) || '—'}</td>
+                  <td><Badge label={track.recordStatusLabel} tone={track.recordStatusTone} /></td>
+                  <td>{track.currentStepLabel}</td>
+                  <td>
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => selectCruise(effectiveCruise, req.id)}
+                    >
+                      Mở phương án
+                    </Button>
+                  </td>
+                </tr>
+              )
+            })}
+          </DataTable>
+        </div>
+      )
+    }
+
+    // MODE B / C / D: Resolved StaffingRequest detail (keyed by cruiseId + requestId to prevent stale bleed)
+    if (resolvedRequestId) {
+      const canEdit = Boolean(
+        !inbox.error &&
+          effectiveCruise?.canEditStaffing &&
+          effectiveCruise.activeRequest?.id === resolvedRequestId,
+      )
+      const isKnownInSources =
+        lastReviewedId === resolvedRequestId ||
+        Boolean(effectiveCruise) ||
+        (inbox.data ?? []).some(r => r.id === resolvedRequestId) ||
+        (pipeline.data ?? []).some(r => r.id === resolvedRequestId)
+
+      if (!isKnownInSources) {
+        if (anyLoading) return <Loading label="Đang tải phương án nhân sự…" />
+        if (failedSources.length > 0) {
+          return (
+            <Notice tone="error" title="Chưa xác minh được phạm vi phương án">
+              <p>Chưa tải được dữ liệu: {failedSources.join(', ')}.</p>
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
                 Thử lại
               </Button>
             </Notice>
-          ) : cruiseRows.length === 0 ? (
-            <Empty title="Chưa có chuyến khởi hành nào trong phạm vi phân công">
-              <p>Các chuyến cần phân công Quản lý tàu, đang chờ phân công nhân viên hoặc đang theo dõi sẽ hiển thị tại đây.</p>
-            </Empty>
-          ) : filteredRows.length === 0 ? (
-            <Empty title="Không tìm thấy chuyến khởi hành khớp bộ lọc">
-              <Button tone="secondary" size="compact" autoWidth onClick={resetFilters}>
-                Xóa bộ lọc
-              </Button>
-            </Empty>
-          ) : (
-            <>
-              <DataTable
-                label="Danh sách chuyến khởi hành phân công nhân sự"
-                headers={[
-                  'Chuyến khởi hành',
-                  ...(hasAnyScheduleData ? ['Thời gian'] : []),
-                  'Tiến độ nhân sự',
-                  'Tình trạng',
-                  'Thao tác',
-                ]}
-              >
-                {pagedRows.map(row => {
-                  const depLabel = formatHrDateTime(row.departure)
-                  const retLabel = formatHrDateTime(row.returning)
-                  return (
-                    <tr key={row.cruiseId}>
-                      <td>
-                        <div className={styles.cruiseCell}>
-                          <span className={styles.cruiseName}>{row.cruiseName}</span>
-                          <span className={styles.cruiseCode}>{row.cruiseCode}</span>
-                        </div>
-                      </td>
-                      {hasAnyScheduleData && (
-                        <td>
-                          {depLabel || retLabel ? (
-                            <>
-                              <span className={styles.scheduleText}>{depLabel || '—'}</span>
-                              {retLabel && <span className={styles.scheduleSub}>đến {retLabel}</span>}
-                            </>
-                          ) : (
-                            <span className={styles.metricSub}>—</span>
-                          )}
-                        </td>
-                      )}
-                      <td>
-                        <div className={styles.metricStack}>
-                          <span className={styles.metricPrimary}>{row.progressPrimary}</span>
-                          {row.progressSecondary && (
-                            <span className={styles.metricSub}>{row.progressSecondary}</span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <Badge label={row.statusLabel} tone={row.statusTone} />
-                      </td>
-                      <td className={styles.actionCell}>
-                        <Button
-                          tone={row.ctaLabel === 'Phân công' ? 'primary' : 'secondary'}
-                          size="compact"
-                          autoWidth
-                          onClick={() => openCruise(row)}
-                        >
-                          {row.ctaLabel}
-                        </Button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </DataTable>
+          )
+        }
+        return (
+          <Notice tone="warning" title="Phương án chưa thuộc phạm vi xử lý">
+            Phương án nhân sự này không nằm trong phạm vi quản lý hiện tại của bạn.
+          </Notice>
+        )
+      }
 
-              <HrPagination
+      return (
+        <StaffingDetail
+          key={`${effectiveCruiseId}:${resolvedRequestId}`}
+          requestId={resolvedRequestId}
+          review={false}
+          readOnly={!canEdit}
+          cruiseNeedsShipManager={Boolean(effectiveCruise?.needsShipManager)}
+          detailExpanded={detailExpanded}
+          onToggleExpand={() => setDetailExpanded(prev => !prev)}
+          onBack={clearSelectionForMobile}
+          onCompleted={() => {
+            setSavedBanner('Đã hoàn tất chuyển bước phương án nhân sự.')
+            refreshAll()
+          }}
+          onChanged={() => {
+            setLastReviewedId(resolvedRequestId)
+            refreshAll()
+          }}
+        />
+      )
+    }
+
+    return null
+  }
+
+  const showDetailOnNarrow = hasExplicitSelection
+
+  return (
+    <CruiseFrame>
+      <div className={styles.controlCenter}>
+        <div className={styles.headerWrap}>
+          <PageHeader title="Phân công nhân sự" />
+        </div>
+
+        {savedBanner && (
+          <Notice tone="success" title="Đã cập nhật">
+            {savedBanner}
+          </Notice>
+        )}
+
+        <div className={`${styles.splitLayout} ${detailExpanded ? styles.splitLayoutExpanded : ''}`}>
+          {!detailExpanded && (
+            <div className={showDetailOnNarrow ? styles.hideOnNarrow : undefined}>
+              <HrCruiseNavigator
+                rows={pagedRows}
+                filteredTotal={filteredRows.length}
+                selectedCruiseId={effectiveCruiseId}
+                loading={anyLoading}
+                allFailed={allFailed}
+                failedSources={failedSources}
+                errorMessage={staffingError(inbox.error ?? pipeline.error ?? shipManagerQueue.error)}
+                searchQuery={searchQuery}
+                statusFilter={statusFilter}
                 page={safePage}
                 pageSize={pageSize}
-                totalItems={filteredRows.length}
-                pageSizeOptions={PAGE_SIZE_OPTIONS}
-                itemLabel={failedSources.length > 0 ? 'chuyến đã tải' : 'chuyến'}
-                ariaLabel="Phân trang danh sách chuyến khởi hành"
-                onPageChange={setPage}
-                onPageSizeChange={nextSize => {
-                  setPageSize(nextSize)
+                onSearchChange={val => {
+                  setSearchQuery(val)
                   setPage(1)
                 }}
+                onStatusFilterChange={val => {
+                  setStatusFilter(val)
+                  setPage(1)
+                }}
+                onPageChange={setPage}
+                onPageSizeChange={size => {
+                  setPageSize(size)
+                  setPage(1)
+                }}
+                onSelectCruise={row => selectCruise(row)}
+                onRefresh={refreshAll}
               />
-            </>
+            </div>
           )}
-        </section>
+
+          <section
+            className={`${styles.detailPane} ${!showDetailOnNarrow ? styles.hideOnNarrow : ''}`}
+            aria-label="Chi tiết phân công theo chuyến"
+          >
+            {renderDetailContent()}
+          </section>
+        </div>
       </div>
     </CruiseFrame>
   )

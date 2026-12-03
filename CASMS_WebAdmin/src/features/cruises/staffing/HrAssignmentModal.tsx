@@ -51,6 +51,20 @@ export function HrAssignmentModal({
   const [error, setError] = useState('')
   const lock = useRef(false)
 
+  const duplicateNames = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of candidates) {
+      const info = displayEmployeeIdentityWithSecondary(c)
+      const norm = info.primary.toLocaleLowerCase('vi')
+      counts.set(norm, (counts.get(norm) ?? 0) + 1)
+    }
+    const dups = new Set<string>()
+    for (const [k, count] of counts) {
+      if (count > 1) dups.add(k)
+    }
+    return dups
+  }, [candidates])
+
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase('vi')
   const visibleCandidates = useMemo(() => {
     if (!normalizedQuery) return candidates
@@ -168,6 +182,8 @@ export function HrAssignmentModal({
                     {pagedCandidates.map(candidate => {
                       const info = displayEmployeeIdentityWithSecondary(candidate)
                       const checked = selectedUserId === candidate.userId
+                      const needDisambiguation = !info.hasProfileName || duplicateNames.has(info.primary.toLocaleLowerCase('vi'))
+                      const subText = [needDisambiguation ? info.secondary : null, candidate.note].filter(Boolean).join(' · ')
                       return (
                         <li key={candidate.userId}>
                           <label className={`${styles.candidateOption} ${checked ? styles.candidateOptionSelected : ''}`}>
@@ -184,11 +200,7 @@ export function HrAssignmentModal({
                             />
                             <div className={styles.candidateInfo}>
                               <span className={styles.candidateName}>{info.primary}</span>
-                              {(info.secondary || candidate.note) && (
-                                <span className={styles.candidateSub}>
-                                  {[info.secondary, candidate.note].filter(Boolean).join(' · ')}
-                                </span>
-                              )}
+                              {subText && <span className={styles.candidateSub}>{subText}</span>}
                             </div>
                           </label>
                         </li>

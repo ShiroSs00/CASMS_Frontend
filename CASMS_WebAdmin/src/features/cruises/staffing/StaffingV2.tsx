@@ -168,8 +168,8 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection, cruiseNeedsShipManager = false }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; cruiseNeedsShipManager?: boolean
+export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
@@ -1310,6 +1310,16 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
 
   const isHrRoleView = !coordinator && access.roles.includes('HR_MANAGER') && !ship && !ops
   const canAssignCruiseStaff = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
+  const returnDisabled = busy || stale || readOnly || unavailable || details.loading || details.refreshing || Boolean(details.error) || current.revision < request.revision
+  const returnDisabledReason = busy
+    ? 'Đang xử lý thao tác trước đó…'
+    : stale || current.revision < request.revision
+      ? 'Dữ liệu phương án đã thay đổi — hãy tải lại phiên bản mới trước khi trả phương án.'
+      : details.loading || details.refreshing || unavailable
+        ? 'Đang đồng bộ dữ liệu phương án mới nhất…'
+        : details.error
+          ? 'Chưa tải được dữ liệu phương án hiện hành.'
+          : undefined
 
   if (isHrRoleView) {
     const hrReadOnly = readOnly || !hr
@@ -1318,6 +1328,8 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         details={state}
         readOnly={hrReadOnly}
         cruiseNeedsShipManager={cruiseNeedsShipManager}
+        detailExpanded={detailExpanded}
+        onToggleExpand={onToggleExpand}
         workPlan={workPlanQuery.data}
         workPlanLoading={workPlanQuery.loading}
         workPlanError={workPlanQuery.error}
@@ -1329,6 +1341,8 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         canAssignNeeds={canAssignNeeds && !hrReadOnly}
         canAssignCruiseStaff={canAssignCruiseStaff}
         disabled={disabled}
+        returnDisabled={returnDisabled}
+        returnDisabledReason={returnDisabledReason}
         busy={busy}
         stale={stale}
         error={error}
