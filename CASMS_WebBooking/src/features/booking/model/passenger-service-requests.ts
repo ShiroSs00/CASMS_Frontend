@@ -20,16 +20,21 @@ export type ServiceRequestDraftErrors = {
 }
 
 export const SERVICE_REQUEST_STATUS_LABELS: Record<string, { label: string; tone: 'neutral' | 'info' | 'success' | 'warning' | 'error' }> = {
-  REQUESTED: { label: 'Đã gửi yêu cầu', tone: 'info' },
+  REQUESTED: { label: 'Đang chờ tiếp nhận', tone: 'info' },
   ACCEPTED: { label: 'Đã tiếp nhận', tone: 'info' },
   IN_PROGRESS: { label: 'Đang phục vụ', tone: 'warning' },
-  COMPLETED: { label: 'Hoàn tất', tone: 'success' },
+  COMPLETED: { label: 'Đã phục vụ', tone: 'success' },
   REJECTED: { label: 'Từ chối', tone: 'error' },
   CANCELLED: { label: 'Đã hủy', tone: 'neutral' },
+  NO_SHOW: { label: 'Khách không đến · Đã tính quyền lợi', tone: 'warning' },
 }
 
 export function canEditServiceRequest(request: Pick<CustomerServiceRequest, 'status'>): boolean {
   return request.status === 'REQUESTED'
+}
+
+export function canCancelServiceRequest(request: Pick<CustomerServiceRequest, 'status'>): boolean {
+  return request.status === 'REQUESTED' || request.status === 'ACCEPTED'
 }
 
 export function buildCreatePayloadSignature(input: {
@@ -173,6 +178,30 @@ export function serviceRequestErrorCopy(error: unknown): string {
         return 'Dịch vụ này không hỗ trợ đăng ký trước chuyến đi.'
       case 'SERVICE_NOT_RETAIL_ONBOARD':
         return 'Dịch vụ này hiện không mở bán trực tiếp trên tàu cho chuyến đi này.'
+      case 'SERVICE_SCHEDULE_FULL':
+        return 'Giờ bạn chọn vừa hết chỗ. Chọn giờ khác rồi xác nhận lại.'
+      case 'SERVICE_REQUEST_SLOT_CHANGED':
+        return 'Giờ đã đặt vừa thay đổi. Kiểm tra giờ hiện tại trước khi đổi tiếp.'
+      case 'SERVICE_REQUEST_RESCHEDULE_BLOCKED':
+        return 'Yêu cầu đã chuyển sang bước phục vụ nên không thể đổi giờ tại đây.'
+      case 'POS_CHARGE_IMMUTABLE':
+        return 'Yêu cầu đã ghi nhận thanh toán. Liên hệ bộ phận dịch vụ để được hỗ trợ thay đổi.'
+      case 'SERVICE_BOOKING_NOT_OPEN':
+        return 'Chuyến đi hiện chưa mở nhận đăng ký dịch vụ hoặc đã kết thúc. Vui lòng quay lại khi chuyến mở đăng ký.'
+      case 'FIXED_SLOT_NOT_BOOKABLE':
+        return 'Khung giờ bạn chọn hiện chưa mở nhận đặt. Vui lòng chọn khung giờ khác.'
+      case 'FIXED_SLOT_NOTICE_EXPIRED':
+        return 'Khung giờ này đã quá thời hạn đăng ký trước. Vui lòng chọn khung giờ muộn hơn.'
+      case 'ADDON_PURCHASE_REQUIRED':
+      case 'PREPAID_ENTITLEMENT_REQUIRED':
+        return 'Dịch vụ này chưa có trong quyền lợi gói của bạn và cần mua thêm trước khi đặt lịch.'
+      case 'ENTITLEMENT_EXHAUSTED':
+      case 'SERVICE_USAGE_LIMIT_EXCEEDED':
+        return 'Quyền lợi cho dịch vụ này đã dùng hết hoặc đang được giữ bởi yêu cầu khác.'
+      case 'SERVICE_NO_SHOW_TOO_EARLY':
+        return 'Chưa thể cập nhật trạng thái khi khung giờ phục vụ chưa kết thúc.'
+      case 'SERVICE_NO_SHOW_INVALID_STATE':
+        return 'Trạng thái yêu cầu đã thay đổi. Vui lòng làm mới danh sách để xem trạng thái mới nhất.'
       case 'SERVICE_USAGE_TIME_REQUIRED':
         return 'Vui lòng chọn khung giờ sử dụng hợp lệ cho dịch vụ này.'
       default:

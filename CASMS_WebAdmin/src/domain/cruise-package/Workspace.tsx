@@ -1,5 +1,6 @@
 import { SourceDefinitionEditor } from './SourceDefinitionEditor'
 import { useCallback, useEffect, useId, useRef, useState, type Ref, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
@@ -9,6 +10,7 @@ import {
   Icon,
   Badge,
   Button,
+  ButtonLink,
   DataTable,
   Empty,
   Field,
@@ -1557,6 +1559,9 @@ export function CruisePackageTemplatePage() {
 
 function TemplateWorkspace() {
   const access = useSessionAccess()
+  const [searchParams] = useSearchParams()
+  const rawReturnTo = searchParams.get('returnTo')
+  const safeReturnTo = rawReturnTo && rawReturnTo.startsWith('/admin/') && !rawReturnTo.startsWith('//') ? rawReturnTo : null
   const canWrite = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && access.canDo('TOUR_PACKAGE_MANAGE') && access.has('SHIP_READ')
   const [epoch, setEpoch] = useState(0)
   const [selected, setSelected] = useState('')
@@ -1668,19 +1673,26 @@ function TemplateWorkspace() {
                     })
                   }
                 >
-                  Về danh mục mẫu
+                  ← Quay lại danh mục mẫu
                 </Button>
               ) : (
-                canWrite && (
-                  <Button
-                    disabled={disabled}
-                    aria-controls="fare-template-create"
-                    onClick={() => setCreatingTemplate(true)}
-                  >
-                    <StepIcon kind="plus" />
-                    <span>Tạo mẫu gói mới</span>
-                  </Button>
-                )
+                <>
+                  {safeReturnTo && (
+                    <ButtonLink tone="secondary" to={safeReturnTo}>
+                      ← Quay lại
+                    </ButtonLink>
+                  )}
+                  {canWrite && (
+                    <Button
+                      disabled={disabled}
+                      aria-controls="fare-template-create"
+                      onClick={() => setCreatingTemplate(true)}
+                    >
+                      <StepIcon kind="plus" />
+                      <span>Tạo mẫu gói mới</span>
+                    </Button>
+                  )}
+                </>
               )
             }
           />

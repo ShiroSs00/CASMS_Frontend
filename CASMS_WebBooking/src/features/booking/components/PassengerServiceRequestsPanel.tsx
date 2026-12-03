@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react'
+import { ServiceRescheduleDialog } from './ServiceRescheduleDialog'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Empty, Field, Modal, Notice, Panel } from '@/shared/ui'
@@ -15,6 +16,7 @@ import { bookingWhen } from '../model/real-booking-view'
 import {
   applyStaleCatalogueRecovery,
   buildCreatePayloadSignature,
+  canCancelServiceRequest,
   canEditServiceRequest,
   resolveIdempotencyKey,
   SERVICE_REQUEST_STATUS_LABELS,
@@ -26,6 +28,8 @@ import {
 import styles from './LiveBooking.module.css'
 
 export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDetail }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer) }, [])
   const access = useSessionAccess()
   const activePassengers = booking.passengers.filter(p => p.participationStatus === 'Active')
   const [selectedPassengerId, setSelectedPassengerId] = useState<string>(() => activePassengers[0]?.bookingPassengerId ?? '')
@@ -62,9 +66,16 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [submitSuccess, setSubmitSuccess] = useState('')
+  const [submitUnknown, setSubmitUnknown] = useState(false)
   const [staleRecoveryNotice, setStaleRecoveryNotice] = useState('')
   const submitLock = useRef(false)
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null)
+
+  const [rescheduling, setRescheduling] = useState<CustomerServiceRequest | null>(null)
+  const [cancelling, setCancelling] = useState<CustomerServiceRequest | null>(null)
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+  const cancelLock = useRef(false)
 
   // Edit modal state (PUT /servicepackage/requests/{id} — strictly { quantity, note })
   const [editing, setEditing] = useState<CustomerServiceRequest | null>(null)
@@ -128,18 +139,25 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
         idempotencyKey: idem.key,
       })
       idempotencyRef.current = null
+      setSubmitUnknown(false)
       setDraft({ serviceId: '', serviceScheduleId: '', quantity: 1, note: '' })
       setAttempted(false)
       setSubmitSuccess(`Đã gửi yêu cầu dịch vụ "${selectedEntry.serviceName}" thành công.`)
       refreshAll()
     } catch (cause) {
-      if (isIdempotencyConflictError(cause)) {
+      const uncertain = !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500
+      if (uncertain) {
+        setSubmitUnknown(true)
+        setSubmitError('Kết quả gửi yêu cầu chưa xác định do gián đoạn mạng. Bấm "Kiểm tra kết quả vừa gửi" trước khi tạo yêu cầu khác.')
+      } else if (isIdempotencyConflictError(cause)) {
         idempotencyRef.current = null
+        setSubmitUnknown(false)
         setSubmitError(serviceRequestErrorCopy(cause))
       } else if (isServiceNotRegisteredForCruiseError(cause)) {
         // Workstream D: Stop submission, reload passenger catalogue ONCE, invalidate stale selection,
         // preserve safe quantity/note, and require explicit passenger confirmation (no auto-resubmit).
         idempotencyRef.current = null
+        setSubmitUnknown(false)
         setSubmitError(serviceRequestErrorCopy(cause))
         try {
           const refreshed = await customerExtrasApi.passengerCatalogue(effectivePassengerId)
@@ -156,11 +174,57 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
         }
         catalogueQuery.retry()
       } else {
+        setSubmitUnknown(false)
         setSubmitError(serviceRequestErrorCopy(cause))
       }
     } finally {
       submitLock.current = false
       setSubmitting(false)
+    }
+  }
+
+  async function reconcilePendingCreate() {
+    const pendingKey = idempotencyRef.current?.key
+    if (!pendingKey || submitLock.current) return
+    submitLock.current = true
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      const existing = await customerExtrasApi.requestByOperationKey(pendingKey)
+      idempotencyRef.current = null
+      setSubmitUnknown(false)
+      setDraft({ serviceId: '', serviceScheduleId: '', quantity: 1, note: '' })
+      setAttempted(false)
+      setSubmitSuccess(`Yêu cầu "${existing.serviceName ?? 'dịch vụ'}" đã được ghi nhận trước đó.`)
+      refreshAll()
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) {
+        setSubmitUnknown(false)
+        setSubmitError('Yêu cầu vừa gửi chưa được ghi nhận trên hệ thống. Bạn có thể bấm gửi lại với cùng lựa chọn.')
+      } else {
+        setSubmitError(serviceRequestErrorCopy(cause))
+      }
+    } finally {
+      submitLock.current = false
+      setSubmitting(false)
+    }
+  }
+
+  async function handleCancelConfirm() {
+    if (!cancelling || !canCancelServiceRequest(cancelling) || cancelLock.current || cancelBusy) return
+    cancelLock.current = true
+    setCancelBusy(true)
+    setCancelError('')
+    try {
+      await customerExtrasApi.cancelRequest(cancelling.id)
+      setCancelling(null)
+      setEditSuccess('Đã hủy yêu cầu dịch vụ. Chỗ và quyền lợi liên quan đã được giải phóng theo chính sách.')
+      refreshAll()
+    } catch (cause) {
+      setCancelError(serviceRequestErrorCopy(cause))
+    } finally {
+      cancelLock.current = false
+      setCancelBusy(false)
     }
   }
 
@@ -350,10 +414,10 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                       {selectedEntry.schedules.length === 0 ? 'Chưa có khung giờ mở' : '-- Chọn khung giờ --'}
                     </option>
                     {selectedEntry.schedules.map(sc => (
-                      <option key={sc.scheduleId} value={sc.scheduleId} disabled={sc.remainingCapacity <= 0}>
+                      <option key={sc.scheduleId} value={sc.scheduleId} disabled={sc.remainingCapacity < draft.quantity || Date.parse(sc.startsAt) <= now}>
                         {bookingWhen(sc.startsAt)} – {bookingWhen(sc.endsAt)}
                         {sc.location ? ` · ${sc.location}` : ''}
-                        {` (Còn ${sc.remainingCapacity} chỗ)`}
+                        {` · ${Math.round((Date.parse(sc.endsAt)-Date.parse(sc.startsAt))/60000)} phút · Còn ${sc.remainingCapacity} chỗ`}
                       </option>
                     ))}
                   </select>
@@ -406,8 +470,13 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                 </Notice>
               )}
               {submitError && (
-                <Notice tone="error" title="Chưa thể gửi yêu cầu dịch vụ">
-                  {submitError}
+                <Notice tone="error" title={submitUnknown ? 'Chưa xác nhận được kết quả gửi' : 'Chưa thể gửi yêu cầu dịch vụ'}>
+                  <p style={{ margin: 0 }}>{submitError}</p>
+                  {submitUnknown && (
+                    <Button tone="secondary" size="compact" autoWidth disabled={submitting} onClick={() => void reconcilePendingCreate()}>
+                      Kiểm tra kết quả vừa gửi
+                    </Button>
+                  )}
                 </Notice>
               )}
               {submitSuccess && (
@@ -458,8 +527,10 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
             <div style={{ display: 'grid', gap: '10px' }}>
               {passengerRequests.map(req => {
                 const statusInfo = SERVICE_REQUEST_STATUS_LABELS[req.status] ?? { label: req.status, tone: 'neutral' as const }
-                const serviceName = services.find(s => s.serviceId === req.serviceId)?.serviceName ?? `Dịch vụ #${req.serviceId.slice(0, 8)}`
+                const serviceName = req.serviceName || services.find(s => s.serviceId === req.serviceId)?.serviceName || `Dịch vụ #${req.serviceId.slice(0, 8)}`
+                const unitSnapshot = req.fulfillmentUnitCode || req.unitCode
                 const editable = canEditServiceRequest(req)
+                const cancellable = canCancelServiceRequest(req)
                 return (
                   <article
                     key={req.id}
@@ -480,19 +551,44 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                         <Badge label={statusInfo.label} tone={statusInfo.tone} />
                       </div>
                       <span style={{ fontSize: '13px', color: 'var(--text-secondary, #506777)', fontVariantNumeric: 'tabular-nums' }}>
-                        Số lượng: {req.quantity}
-                        {req.unitPriceSnapshot != null && req.currencySnapshot
-                          ? ` · Đơn giá: ${bookingMoney(req.unitPriceSnapshot, req.currencySnapshot)}`
-                          : ''}
+                        Số lượng: {req.quantity}{unitSnapshot ? ` ${unitSnapshot}` : ''}
+                        {req.fareBenefitSnapshotId
+                          ? ' · Sử dụng quyền lợi gói'
+                          : req.unitPriceSnapshot != null && req.currencySnapshot
+                            ? ` · Đơn giá: ${bookingMoney(req.unitPriceSnapshot, req.currencySnapshot)}`
+                            : ''}
                         {` · Gửi lúc: ${bookingWhen(req.requestTime)}`}
                       </span>
+                      {req.scheduledStart && (
+                        <span style={{ fontSize: '13px', fontVariantNumeric: 'tabular-nums' }}>
+                          Giờ sử dụng: {bookingWhen(req.scheduledStart)}{req.scheduledEnd ? ` → ${bookingWhen(req.scheduledEnd)}` : ''}
+                          {req.location ? ` · ${req.location}` : ''}
+                        </span>
+                      )}
+                      {req.status === 'NO_SHOW' && (
+                        <span style={{ fontSize: '13px', color: 'var(--warn, #995700)' }}>
+                          Bạn không đến sử dụng lượt đã đặt nên quyền lợi tương ứng đã được tính sử dụng theo chính sách{req.noShowAt ? ` (ghi nhận lúc ${bookingWhen(req.noShowAt)})` : ''}.
+                        </span>
+                      )}
                       {req.note && <span style={{ fontSize: '13px' }}>Ghi chú: {req.note}</span>}
                     </div>
-                    {editable && (
-                      <Button tone="secondary" size="compact" autoWidth onClick={() => openEditModal(req)}>
-                        Chỉnh sửa
-                      </Button>
-                    )}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                      {editable && req.scheduleId && req.assignedUserId == null && (
+                        <Button tone="secondary" size="compact" autoWidth onClick={() => setRescheduling(req)}>
+                          Đổi giờ sử dụng
+                        </Button>
+                      )}
+                      {editable && (
+                        <Button tone="secondary" size="compact" autoWidth onClick={() => openEditModal(req)}>
+                          Chỉnh sửa
+                        </Button>
+                      )}
+                      {cancellable && (
+                        <Button tone="danger" size="compact" autoWidth onClick={() => { setCancelling(req); setCancelError('') }}>
+                          Hủy yêu cầu
+                        </Button>
+                      )}
+                    </div>
                   </article>
                 )
               })}
@@ -500,6 +596,34 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
           )}
         </section>
 
+        {rescheduling && <ServiceRescheduleDialog key={`${effectivePassengerId}:${rescheduling.id}`} request={rescheduling} passengerId={effectivePassengerId} onClose={() => setRescheduling(null)} onSaved={() => { setRescheduling(null); setEditSuccess('Đã cập nhật giờ sử dụng dịch vụ.'); refreshAll() }}/>}
+        {cancelling && (
+          <Modal
+            busy={cancelBusy}
+            title="Hủy yêu cầu dịch vụ"
+            onClose={() => { if (!cancelBusy) setCancelling(null) }}
+            footer={
+              <>
+                <Button tone="secondary" disabled={cancelBusy} onClick={() => setCancelling(null)}>
+                  Quay lại
+                </Button>
+                <Button tone="danger" busy={cancelBusy} disabled={cancelBusy} onClick={() => void handleCancelConfirm()}>
+                  Xác nhận hủy yêu cầu
+                </Button>
+              </>
+            }
+          >
+            <div className={styles.stack}>
+              <p style={{ margin: 0 }}>
+                Xác nhận hủy yêu cầu <strong>{cancelling.serviceName || services.find(s => s.serviceId === cancelling.serviceId)?.serviceName || 'dịch vụ'}</strong> (số lượng {cancelling.quantity})?
+              </p>
+              <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary, #506777)' }}>
+                Chỗ đã giữ và quyền lợi tương ứng sẽ được hoàn lại theo chính sách áp dụng.
+              </p>
+              {cancelError && <Notice tone="error" title="Chưa thể hủy yêu cầu">{cancelError}</Notice>}
+            </div>
+          </Modal>
+        )}
         {editing && (
           <Modal
             busy={editBusy}

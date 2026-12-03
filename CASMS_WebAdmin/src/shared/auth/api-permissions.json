@@ -1,24 +1,83 @@
 [
   {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/operational-windows/{windowId}/reservation-slots/{slotId}/booking-status",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_VALIDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/FixedServiceSlotController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/operational-windows/{windowId}/reservation-slots",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_VALIDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/FixedServiceSlotController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/operational-windows/{windowId}/reservation-slots/preview",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_READ"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/FixedServiceSlotController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/operational-windows/{windowId}/reservation-slots",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_READ"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/FixedServiceSlotController.java"
+  },
+  {
     "method": "GET",
     "path": "/operation-permissions",
     "mode": "ANY",
-    "permissions": ["SERVICE_READ", "ACTIVITY_READ", "POS_MANAGE"],
+    "permissions": [
+      "SERVICE_READ",
+      "ACTIVITY_READ",
+      "POS_MANAGE"
+    ],
     "source": "com/casms/pos/ResourceOperationController.java"
   },
   {
     "method": "GET",
     "path": "/servicepackage/services/{id}/permissions",
     "mode": "ANY",
-    "permissions": ["SERVICE_READ", "POS_MANAGE"],
+    "permissions": [
+      "SERVICE_READ",
+      "POS_MANAGE"
+    ],
     "source": "com/casms/pos/ResourceOperationController.java"
   },
   {
     "method": "PUT",
     "path": "/servicepackage/services/{id}/permissions",
     "mode": "ALL",
-    "permissions": ["SERVICE_UPDATE"],
-    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "permissions": [
+      "SERVICE_UPDATE"
+    ],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/pos/ResourceOperationController.java"
   },
   {
@@ -686,6 +745,34 @@
       "SERVICE_REQUEST_CREATE"
     ],
     "source": "ServicepackageController; owner validated in ServiceRequestService"
+  },
+  {
+    "method": "GET",
+    "path": "/servicepackage/cruises/{cruiseId}/schedules/{scheduleId}/requests",
+    "mode": "ALL",
+    "permissions": [
+      "SERVICE_REQUEST_READ"
+    ],
+    "roles": [
+      "ADMIN",
+      "OPERATIONS_MANAGER",
+      "ONBOARD_STAFF"
+    ],
+    "source": "ServiceRosterController; cruise and assignment scope enforced in ServiceRosterService"
+  },
+  {
+    "method": "POST",
+    "path": "/servicepackage/cruises/{cruiseId}/schedules/{scheduleId}/requests/{requestId}/no-show",
+    "mode": "ALL",
+    "permissions": [
+      "SERVICE_REQUEST_EXECUTE"
+    ],
+    "roles": [
+      "ADMIN",
+      "OPERATIONS_MANAGER",
+      "ONBOARD_STAFF"
+    ],
+    "source": "ServiceRosterController; cruise and assignment scope enforced in ServiceRosterService"
   },
   {
     "method": "GET",

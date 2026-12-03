@@ -7,9 +7,9 @@ import { catalogTime, formatUnitCode } from '../model/catalog'
 import { CatalogFrame, CatalogState } from './CatalogUI'
 import styles from '@/shared/ui/AssignedTasks.module.css'
 
-const states: Record<string, string> = { REQUESTED: 'Chờ tiếp nhận', ACCEPTED: 'Chờ thực hiện', IN_PROGRESS: 'Đang phục vụ', COMPLETED: 'Đã phục vụ', REJECTED: 'Đã từ chối', CANCELLED: 'Đã hủy' }
-type Filter = 'active' | 'IN_PROGRESS' | 'COMPLETED' | 'all'
-const filters: [Filter, string][] = [['active', 'Chưa hoàn thành'], ['IN_PROGRESS', 'Đang phục vụ'], ['COMPLETED', 'Đã phục vụ'], ['all', 'Tất cả việc được giao']]
+const states: Record<string, string> = { REQUESTED: 'Chờ tiếp nhận', ACCEPTED: 'Chờ thực hiện', IN_PROGRESS: 'Đang phục vụ', COMPLETED: 'Đã phục vụ', REJECTED: 'Đã từ chối', CANCELLED: 'Đã hủy', NO_SHOW: 'Khách không đến · Đã tính quyền lợi' }
+type Filter = 'active' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW' | 'all'
+const filters: [Filter, string][] = [['active', 'Chưa hoàn thành'], ['IN_PROGRESS', 'Đang phục vụ'], ['COMPLETED', 'Đã phục vụ'], ['NO_SHOW', 'Khách không đến'], ['all', 'Tất cả việc được giao']]
 
 export function OnboardTaskWorkspace() {
   const access = useSessionAccess()

@@ -6,6 +6,7 @@ import { Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFil
 import { useSessionAccess } from '@/shared/auth'
 import { activityApi } from '../api/activity-api'
 import { ActivityFrame, ActivityState } from '../components/ActivityUI'
+import { registrationAccess } from '../model/activity-permissions'
 import { activityTime, activityStatusLabels } from '../model/activity'
 import styles from '../components/Activities.module.css'
 import { ActivitySchedule } from '../components/ActivitySchedule'
@@ -69,6 +70,7 @@ function ManagedActivityList() {
   }, [cruises.data, pickerSearch])
 
   const canCreate = access.canDo('ACTIVITY_CREATE')
+  const canOpenRegistrations = registrationAccess(access, 'activities').read
 
   return (
     <ActivityFrame>
@@ -76,9 +78,11 @@ function ManagedActivityList() {
         title="Hoạt động trên tàu"
         actions={
           <>
-            <ButtonLink tone="secondary" to="/admin/activity-registrations">
-              Đăng ký và điểm danh
-            </ButtonLink>
+            {canOpenRegistrations && (
+              <ButtonLink tone="secondary" to="/admin/activity-registrations">
+                Đăng ký và điểm danh
+              </ButtonLink>
+            )}
             {canCreate && (
               view === 'catalog' ? (
                 <ButtonLink to="/admin/activities/new">
