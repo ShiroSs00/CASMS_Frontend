@@ -11,7 +11,7 @@ import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { businessErrorMessage } from '@/shared/api/business-errors'
@@ -46,7 +46,7 @@ function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:Pl
   const key=recoveryStorageKey(userId,cruiseId)
   if(intent)sessionStorage.setItem(key,JSON.stringify(intent))
   else sessionStorage.removeItem(key)
- }catch{}
+ }catch{/* Storage may be unavailable; the in-memory recovery state remains active. */}
 }
 function staffingApprovalMeta(status?:string|null):{label:string;tone:'neutral'|'info'|'success'|'warning'|'error'}{
  switch(status){
@@ -85,7 +85,12 @@ function conflictCopy(error:ApiError):string{
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }
-export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
+type CruisePlanReviewProps = {cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
+export function CruisePlanReview(props:CruisePlanReviewProps){
+ const access=useSessionAccess()
+ return <CruisePlanReviewContent key={`${access.userId}:${props.cruiseId}`} {...props}/>
+}
+function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -95,13 +100,7 @@ export function CruisePlanReview({cruiseId,refreshKey=0,onChanged,onSection,onRe
  const [recoveryNotice,setRecoveryNotice]=useState<{tone:'success'|'info'|'warning'|'error';title:string;detail:string}|null>(null)
  const [uncertain,setUncertain]=useState<boolean>(()=>Boolean(loadStoredIntent(access.userId,cruiseId))),lock=useRef(false)
  const [evidence,setEvidence]=useState('')
- useEffect(()=>{
-  const stored=loadStoredIntent(access.userId,cruiseId)
-  setPendingIntent(stored)
-  setUncertain(Boolean(stored))
-  setAction(null);setReason('');setRecallPackages(false);setRecallSaleTerms(false);setEvidence('')
-  setError('');setSuccess('');setRecoveryNotice(null)
- },[cruiseId,access.userId])
+
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
  const readDossierBudget=allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')

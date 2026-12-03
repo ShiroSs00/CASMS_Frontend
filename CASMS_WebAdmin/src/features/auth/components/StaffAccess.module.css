@@ -1,15 +1,19 @@
 .authPage {
+  display: flex;
+  flex-direction: column;
   min-height: 100dvh;
+  width: 100%;
   color-scheme: light;
-  background: var(--surface-default);
+  background: var(--brand-pearl);
   color: var(--text-primary);
   font: 400 var(--text-base) / var(--leading-body) var(--font-family-body);
 }
 
 .splitLayout {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 46% 54%;
-  min-height: 100dvh;
+  grid-template-columns: 52% 48%;
   width: 100%;
 }
 
@@ -18,7 +22,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
+  min-height: 100%;
   background: var(--brand-navy);
   color: var(--accent-on);
   overflow: hidden;
@@ -31,9 +35,9 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center;
+  object-position: 62% 52%;
   z-index: -2;
-  opacity: 0.42;
+  opacity: 1;
 }
 
 .brandScrim {
@@ -42,9 +46,12 @@
   z-index: -1;
   background: linear-gradient(
     180deg,
-    rgb(6 26 43 / 78%) 0%,
-    rgb(11 42 74 / 82%) 50%,
-    rgb(6 26 43 / 95%) 100%
+    rgb(6 26 43 / 68%) 0%,
+    rgb(6 26 43 / 38%) 16%,
+    rgb(11 42 74 / 20%) 34%,
+    rgb(11 42 74 / 28%) 56%,
+    rgb(6 26 43 / 82%) 80%,
+    rgb(6 26 43 / 93%) 100%
   );
 }
 
@@ -53,9 +60,9 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: var(--space-8);
-  padding: clamp(32px, 5vw, 56px);
-  max-width: 560px;
+  gap: var(--space-7);
+  padding: clamp(40px, 4.5vw, 60px);
+  width: 100%;
 }
 
 .brandLogoWrap {
@@ -64,7 +71,7 @@
 }
 
 .brandLogoWrap img {
-  width: 164px;
+  width: 184px;
   height: auto;
 }
 
@@ -72,58 +79,79 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-bottom: var(--space-3);
-}
-
-.brandAccentLine {
-  display: block;
-  width: 40px;
-  height: 2px;
-  background: var(--brand-gold);
-  margin-bottom: var(--space-1);
-}
-
-.brandEyebrow {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--brand-sand);
+  max-width: 34rem;
 }
 
 .brandHeading {
   margin: 0;
   font-family: var(--font-family-heading);
-  font-size: clamp(26px, 2.4vw, 34px);
+  font-size: clamp(28px, 2.5vw, 38px);
   font-weight: 600;
-  line-height: 1.24;
+  line-height: 1.22;
   letter-spacing: -0.02em;
+  text-wrap: balance;
   color: var(--accent-on);
 }
 
 .brandSubtext {
   margin: 0;
-  max-width: 38ch;
-  font-size: var(--text-base);
-  line-height: 1.6;
-  color: rgb(255 255 255 / 78%);
+  max-width: 44ch;
+  font-size: clamp(15px, 1.05vw, 16px);
+  line-height: 1.55;
+  text-wrap: pretty;
+  color: rgb(255 255 255 / 88%);
 }
 
 /* Right Authentication Panel */
 .authPanel {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  padding: clamp(32px, 5vw, 56px) clamp(24px, 5vw, 48px);
-  background: var(--surface-default);
+  padding: clamp(32px, 4vw, 56px) clamp(24px, 4vw, 48px);
+  background: var(--brand-pearl);
+  overflow: hidden;
+  isolation: isolate;
 }
 
+/* Subtle nautical contour lines */
+.contourTopRight,
+.contourBottomLeft {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  color: var(--brand-navy);
+  opacity: 0.08;
+  z-index: 0;
+}
+
+.contourTopRight {
+  top: 0;
+  right: 0;
+  width: min(420px, 75%);
+  height: auto;
+}
+
+.contourBottomLeft {
+  bottom: 0;
+  left: 0;
+  width: min(400px, 72%);
+  height: auto;
+}
+
+/* Foreground Form Surface */
 .formZone {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  max-width: 420px;
+  max-width: 520px;
   min-width: 0;
+  padding: clamp(36px, 3.6vw, 48px);
+  background: var(--surface-default);
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  box-shadow: 0 2px 12px rgb(6 26 43 / 4%);
 }
 
 .mobileBrand {
@@ -132,7 +160,7 @@
 }
 
 .mobileBrand img {
-  width: 144px;
+  width: 152px;
   height: auto;
 }
 
@@ -144,39 +172,63 @@
 /* Laptop */
 @media (max-width: 1360px) {
   .splitLayout {
-    grid-template-columns: 44% 56%;
+    grid-template-columns: 48% 52%;
   }
 }
 
 /* Tablet */
 @media (max-width: 1023px) {
   .splitLayout {
-    grid-template-columns: 40% 60%;
+    grid-template-columns: 42% 58%;
   }
 
   .brandInner {
-    padding: 32px 28px;
+    padding: 36px 28px;
+  }
+
+  .brandLogoWrap img {
+    width: 160px;
   }
 
   .authPanel {
-    padding: 32px 28px;
+    padding: 32px 24px;
+  }
+
+  .formZone {
+    padding: 36px 32px;
   }
 }
 
 /* Mobile */
 @media (max-width: 767px) {
-  .splitLayout {
-    grid-template-columns: minmax(0, 1fr);
-    min-height: 100dvh;
+  .authPage {
+    background: var(--surface-default);
   }
 
-  .brandPanel {
+  .splitLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .brandPanel,
+  .contourTopRight,
+  .contourBottomLeft {
     display: none;
   }
 
   .authPanel {
     align-items: flex-start;
-    padding: 36px 24px 40px;
+    padding: 40px 24px 48px;
+    background: var(--surface-default);
+    overflow: visible;
+  }
+
+  .formZone {
+    max-width: 100%;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .mobileBrand {

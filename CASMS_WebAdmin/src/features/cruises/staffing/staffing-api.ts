@@ -214,6 +214,7 @@ export const staffingApi = {
 
 const errors: Record<string,string> = {
   STAFFING_ACTIVITY_COVERAGE_REQUIRED:'Còn ca hoạt động hoặc tour bờ chưa phân công người đủ điều kiện. Hoàn thiện phân ca trước khi gửi phương án.',
+  STAFFING_OPERATIONS_MANAGER_REQUIRED:'Chuyến khởi hành chưa có Quản lý vận hành. Hãy phân công Quản lý vận hành trước khi gửi phương án.',
   PREPARATION_BUDGET_REQUIRED:'Lưu ngân sách vận hành dự kiến trước khi gửi yêu cầu nhân sự.',
   STAFFING_REVISION_CONFLICT:'Yêu cầu đã được cập nhật. Tải lại trước khi gửi.',
   STAFFING_SOURCE_REVISION_STALE:'Tour đã thay đổi. Tải lại yêu cầu trước khi gửi.',

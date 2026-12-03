@@ -6,7 +6,7 @@ import { ButtonLink, Notice, Panel, RecordFacts } from '@/shared/ui'
  * Eligible cabins are derived automatically by the backend from (shipId, cabinType)
  * and share the real physical cabin inventory pool across offers of the same cabin type.
  */
-export function CruisePackageCabinMapping(_props: { shipId: string }) {
+export function CruisePackageCabinMapping() {
   return (
     <Panel title="Cabin theo gói du thuyền">
       <Notice tone="info" title="Đối chiếu cabin tự động theo tàu và hạng phòng">

@@ -9,7 +9,7 @@ function loginMessage(error: unknown): string {
     if (error.status === 0) {
       return 'Không thể kết nối đến hệ thống. Vui lòng thử lại.'
     }
-    if (error.code === 'ACCOUNT_DISABLED' || /disabled|locked|inactive/i.test(error.message)) {
+    if (error.code === 'ACCOUNT_DISABLED') {
       return 'Tài khoản hiện không khả dụng. Vui lòng liên hệ quản trị viên.'
     }
     if (
@@ -91,8 +91,8 @@ export function LoginForm({
         <h1>{expired ? 'Phiên đăng nhập đã hết hạn' : 'Đăng nhập'}</h1>
         <p className={styles.subtitle}>
           {expired
-            ? 'Vui lòng đăng nhập lại bằng tài khoản nhân viên OceVie để tiếp tục công việc.'
-            : 'Sử dụng tài khoản nhân viên OceVie để truy cập hệ thống.'}
+            ? 'Vui lòng đăng nhập lại để tiếp tục công việc.'
+            : 'Dành cho nhân viên OceVie.'}
         </p>
       </header>
 
@@ -116,6 +116,8 @@ export function LoginForm({
             className={styles.input}
             placeholder="Nhập tên đăng nhập"
             autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
             value={username}
             disabled={busy}
             required
@@ -188,7 +190,7 @@ export function LoginForm({
       </form>
 
       <p className={styles.help} id="auth-help">
-        Gặp sự cố đăng nhập? Liên hệ quản trị viên.
+        Không đăng nhập được? Liên hệ quản trị viên.
       </p>
     </div>
   )

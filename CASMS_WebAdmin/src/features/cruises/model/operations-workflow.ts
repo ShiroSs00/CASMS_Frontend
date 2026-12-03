@@ -29,7 +29,7 @@ const staffRoles:Readonly<Record<string,string>>={
  FINANCE_OFFICER:'Nhân viên tài chính',CUSTOMER_SERVICE:'Chăm sóc khách hàng',CAPTAIN:'Thuyền trưởng',DECK_OFFICER:'Sĩ quan boong',
 }
 export const operationsStaffRole=(role:string)=>staffRoles[role]??'Chưa xác định vai trò'
-export const operationsStaffStatus=(status:string)=>status==='ACTIVE'?'Đang được phân công':['INACTIVE','REMOVED','CANCELLED'].includes(status)?'Đã ngừng phân công':'Chưa xác định trạng thái'
+export const operationsStaffStatus=(status:string)=>status==='ACTIVE'?'Đang được phân công':status==='REMOVED'?'Đã gỡ phân công':['INACTIVE','CANCELLED'].includes(status)?'Đã ngừng phân công':'Chưa xác định trạng thái'
 
 /** Only facts present in the submitted dossier may identify a maker. */
 export function planMakerReason(data: PlanView, actorId: string | null): string | null {
