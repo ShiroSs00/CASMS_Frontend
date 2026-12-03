@@ -19,6 +19,10 @@ export function cruiseContextReturn(value:string|null,id:string|null):string|nul
       const query=new URLSearchParams({cruiseId:id})
       const tab=url.searchParams.get('tab')
       if(tab&&['schedule','activities','excursions'].includes(tab))query.set('tab',tab)
+      for(const key of ['itemQ','day','itemStatus']){
+        const val=url.searchParams.get(key)
+        if(val)query.set(key,val)
+      }
       return '/admin/program-operations?'+query.toString()
     }
     if(url.pathname!=='/admin/cruises/'+id)return fallback

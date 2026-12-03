@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { journeyTime } from '@/shared/lib/journey-time'
+import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { Badge, ButtonLink, PageHeader, Tabs } from '@/shared/ui'
 import { DepartureCruisePackages } from '@/domain/cruise-package'
 import type { CruiseDetailView } from '../model/cruise-view'
@@ -41,6 +41,18 @@ function safeAsmReturnUrl(value: string | null, fallback: string): string {
   } catch {
     return fallback
   }
+}
+
+function formatHeaderDates(startIso: string, endIso: string): string {
+  if (!startIso || !Number.isFinite(Date.parse(startIso))) return 'Chưa có lịch'
+  const s = zonedInput(startIso, SHIP_TIME_ZONE).slice(0, 10)
+  const [sy, sm, sd] = s.split('-')
+  if (!endIso || !Number.isFinite(Date.parse(endIso))) return `${sd}/${sm}/${sy}`
+  const e = zonedInput(endIso, SHIP_TIME_ZONE).slice(0, 10)
+  const [ey, em, ed] = e.split('-')
+  if (sy === ey && sm === em && sd === ed) return `${sd}/${sm}/${sy}`
+  if (sy === ey && sm === em) return `${sd}–${ed}/${sm}/${sy}`
+  return `${sd}/${sm}/${sy} – ${ed}/${em}/${ey}`
 }
 
 export function AsmCruiseWorkspace({
@@ -100,12 +112,22 @@ export function AsmCruiseWorkspace({
 
   const shipName = asmTask?.shipName ?? detail.ship?.shipName ?? (detail.supplementaryLoading ? 'Đang tải tàu…' : 'Chưa gán tàu')
   const backTo = safeAsmReturnUrl(params.get('returnTo'), '/admin/preparation-requests')
+  const dateRangeText = formatHeaderDates(cruise.departureDatetime, cruise.returnDatetime)
+
+  const readOnlyReason = (() => {
+    if (asmTask?.status === 'COMPLETED') return 'Chỉ xem · Đã bàn giao'
+    if (cruise.status === 'COMPLETED') return 'Chỉ xem · Chuyến đã kết thúc'
+    if (cruise.status === 'CANCELLED') return 'Chỉ xem · Chuyến đã hủy'
+    if (cruise.status === 'IN_PROGRESS') return 'Chỉ xem · Chuyến đang vận hành'
+    if (asmTask?.status === 'PENDING') return 'Chờ tiếp nhận yêu cầu'
+    return null
+  })()
 
   const tabItems: { key: AsmWorkspaceTab; label: string }[] = [
     { key: 'overview', label: 'Tổng quan' },
-    { key: 'packages', label: 'Gói và quyền lợi' },
+    { key: 'packages', label: 'Gói và giá' },
     { key: 'program', label: 'Chương trình' },
-    { key: 'locations', label: 'Bố trí dịch vụ' },
+    { key: 'locations', label: 'Đề nghị bố trí' },
     ...(hasHandoff ? [{ key: 'handoff' as const, label: 'Bàn giao' }] : []),
   ]
 
@@ -130,18 +152,22 @@ export function AsmCruiseWorkspace({
               <Badge label={cruiseStatusLabels[cruise.status]} tone="info" />
             )}
             <ButtonLink to={backTo} tone="secondary" size="compact">
-              ← Quay lại danh sách
+              Quay lại
             </ButtonLink>
           </>
         }
       />
 
       <div className={styles.headerMeta} aria-label="Thông tin chung của chuyến">
-        <span>Mã chuyến: <strong>{cruise.cruiseCode}</strong></span>
-        <span>Tàu: <strong>{shipName}</strong></span>
-        <span>
-          Khởi hành: <strong>{journeyTime(cruise.departureDatetime)}</strong> → <strong>{journeyTime(cruise.returnDatetime)}</strong>
-        </span>
+        <span><strong>{shipName}</strong></span>
+        <span className={styles.headerMetaSep} aria-hidden="true">·</span>
+        <span>{dateRangeText}</span>
+        {readOnlyReason && (
+          <>
+            <span className={styles.headerMetaSep} aria-hidden="true">·</span>
+            <span className={styles.readOnlyTag}>{readOnlyReason}</span>
+          </>
+        )}
       </div>
 
       <Tabs
@@ -164,7 +190,6 @@ export function AsmCruiseWorkspace({
             taskLoading={inboxQuery.loading}
             taskError={inboxQuery.error}
             onRetryTask={inboxQuery.retry}
-            onNavigateTab={next => setTab(next)}
             onChanged={refreshWorkspace}
           />
         )}
@@ -174,6 +199,7 @@ export function AsmCruiseWorkspace({
             key={cruise.cruiseId}
             shipName={detail.ship?.shipName}
             cruiseId={cruise.cruiseId}
+            cruiseStatus={cruise.status}
             initialOfferId={params.get('offerId') ?? undefined}
             isAsmWorkspace
             onChanged={refreshWorkspace}

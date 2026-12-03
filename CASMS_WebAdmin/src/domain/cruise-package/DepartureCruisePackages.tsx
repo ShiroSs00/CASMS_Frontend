@@ -431,7 +431,7 @@ function PackageBenefitInfo({item,benefit}:{item:CruisePackageOffer;benefit:Bene
     </div>
   </div>
 }
-function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClearError,templates,focusBenefits=false,onOpenProgramCheck}:{shipName?:string|null;item:CruisePackageOffer;context:CruisePackageContext;disabled:boolean;run:Run;feedback:ReactNode;lastError?:ApiError|Error|null;onClearError?:()=>void;templates:ReturnType<typeof useShipPackageTemplates>;defaultOpen?:boolean;focusBenefits?:boolean;onOpenProgramCheck?:()=>void}) {
+function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClearError,templates,focusBenefits=false,inDrawer=false,onOpenProgramCheck}:{shipName?:string|null;item:CruisePackageOffer;context:CruisePackageContext;disabled:boolean;run:Run;feedback:ReactNode;lastError?:ApiError|Error|null;onClearError?:()=>void;templates:ReturnType<typeof useShipPackageTemplates>;defaultOpen?:boolean;focusBenefits?:boolean;inDrawer?:boolean;onOpenProgramCheck?:()=>void}) {
   const access=useSessionAccess(),[detailTab,setDetailTab]=useState<'overview'|'benefits'|'prices'>(focusBenefits?'benefits':'overview'),[amount,setAmount]=useState(''),[upgrade,setUpgrade]=useState(false),[editingWindow,setEditingWindow]=useState(false),[winStart,setWinStart]=useState(''),[winEnd,setWinEnd]=useState(''),[winError,setWinError]=useState(''),[addingPrice,setAddingPrice]=useState(false),[reasons,setReasons]=useState<Record<string,string>>({})
   useFormChanges(Boolean(amount||editingWindow||item.prices.some(price=>price.status==='SUBMITTED'&&reasons[price.id]?.trim())))
   const configure=context.canConfigure,checker=context.canReviewPrice,cruiseId=context.cruiseId,unified=context.unifiedPackageReview
@@ -474,11 +474,16 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
   const validAmount=vndCurrency?/^[1-9]\d{0,14}$/.test(amount.trim()):(/^\d{1,15}(\.\d{1,4})?$/.test(amount.trim())&&Number(amount.trim())>0)
   const benefits=item.template.benefits
   const includedBenefits=benefits.filter(b=>b.inclusion!=='NOT_INCLUDED')
-  return <article className={styles.offerCard}>
+  return <article className={inDrawer ? undefined : styles.offerCard}>
     <header className={styles.offerHeader}>
       <div>
-        <h3>{item.template.version.name}</h3>
-        <p className={styles.offerMeta}>{item.offer.logicalCategory} · Mẫu phiên bản {item.template.version.versionNumber}</p>
+        {!inDrawer && <h3>{item.template.version.name}</h3>}
+        <p className={styles.offerMeta}>
+          {cabinTypeLabel(item.offer.proposedCabinType)} · Phiên bản mẫu {item.template.version.versionNumber}
+          {item.offer.logicalCategory && item.offer.logicalCategory.trim().toLowerCase() !== cabinTypeLabel(item.offer.proposedCabinType).trim().toLowerCase()
+            ? ` · ${item.offer.logicalCategory}`
+            : ''}
+        </p>
       </div>
       <div className={styles.offerPriceSummary}>
         <strong>{price?`${new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(price.amount))} ${price.currencyCode}/người`:'Chưa có giá'}</strong>
@@ -619,7 +624,7 @@ function OfferCard({item,context,disabled,run,shipName,feedback,lastError,onClea
       disabled={disabled} busy={disabled} run={run} feedback={extractMissingToursError(lastError)?null:feedback} lastError={lastError} onClearError={onClearError} onClose={()=>{onClearError?.();setUpgrade(false)}}/>}
   </article>
 }
-type DepartureCruisePackagesProps = {cruiseId:string;onChanged:()=>void;shipName?:string|null;renderAssignment?:(onChanged:()=>void)=>ReactNode;embedded?:boolean;initialOfferId?:string;isAsmWorkspace?:boolean}
+type DepartureCruisePackagesProps = {cruiseId:string;cruiseStatus?:string;onChanged:()=>void;shipName?:string|null;renderAssignment?:(onChanged:()=>void)=>ReactNode;embedded?:boolean;initialOfferId?:string;isAsmWorkspace?:boolean}
 
 type PackageIntentRefItem = { templateId: string; templateVersionId: string; name: string; cabinTypes: string[] }
 type PackageIntentRefView = { cruiseId: string; revision: number; intents: PackageIntentRefItem[] }
@@ -649,16 +654,12 @@ function AsmPackageIntentsBanner({
   )
 
   if (intentQuery.loading && !intentQuery.data) {
-    return (
-      <Panel title="Gói dự kiến từ Quản lý lịch trình (tham chiếu)">
-        <p className={styles.offerMeta}>Đang tải danh sách gói dự kiến…</p>
-      </Panel>
-    )
+    return <p className={styles.offerMeta}>Đang tải gói dự kiến…</p>
   }
 
   if (intentQuery.error) {
     return (
-      <Notice tone="warning" title="Chưa tải được gói dự kiến từ CRM">
+      <Notice tone="warning" title="Chưa tải được gói dự kiến">
         <p>{intentQuery.error.message}</p>
         <Button tone="secondary" size="compact" autoWidth onClick={intentQuery.retry}>
           Thử lại
@@ -668,58 +669,58 @@ function AsmPackageIntentsBanner({
   }
 
   const intents = intentQuery.data?.intents ?? []
+  if (intents.length === 0) {
+    return <p className={styles.offerMeta}>Chuyến chưa gắn gói dự kiến từ Quản lý lịch trình.</p>
+  }
+
   return (
-    <Panel
-      title="Gói dự kiến từ Quản lý lịch trình"
-      subtitle="Chỉ hiển thị để đối chiếu khi tạo gói thực tế của chuyến. Không thể chỉnh sửa tại đây."
-    >
-      {intents.length === 0 ? (
-        <p className={styles.offerMeta}>Quản lý lịch trình chưa chọn gói dự kiến cho chuyến này.</p>
-      ) : (
-        <DataTable
-          label="Danh sách gói dự kiến tham chiếu"
-          headers={['Tên mẫu gói dự kiến', 'Hạng cabin dự kiến', 'Đối chiếu gói thực tế', 'Thao tác']}
-        >
-          {intents.map(intent => {
-            const matchedOffers = offers.filter(
-              item => item.offer.templateVersionId === intent.templateVersionId || item.template.version.templateId === intent.templateId,
-            )
-            return (
-              <tr key={intent.templateVersionId}>
-                <th scope="row">{intent.name}</th>
-                <td>{intent.cabinTypes.map(cabinTypeLabel).join(', ')}</td>
-                <td>
-                  {matchedOffers.length > 0 ? (
-                    <Badge label={`Đã tạo ${matchedOffers.length} gói thực tế`} tone="success" />
-                  ) : (
-                    <Badge label="Chưa tạo gói thực tế" tone="warning" />
-                  )}
-                </td>
-                <td>
-                  {canCreateOffer ? (
-                    <Button
-                      tone={matchedOffers.length > 0 ? 'secondary' : 'primary'}
-                      size="compact"
-                      autoWidth
-                      disabled={disabled}
-                      onClick={() => onCreateFromIntent(intent.templateVersionId)}
-                    >
-                      Tạo gói từ mẫu này
-                    </Button>
-                  ) : (
-                    <span className={styles.offerMeta}>Tham chiếu</span>
-                  )}
-                </td>
-              </tr>
-            )
-          })}
-        </DataTable>
-      )}
-    </Panel>
+    <details open={canCreateOffer}>
+      <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--text-sm, 13px)', color: 'var(--fg, #0b2a4a)', marginBottom: '8px' }}>
+        Gói dự kiến từ Quản lý lịch trình ({intents.length})
+      </summary>
+      <DataTable
+        label="Danh sách gói dự kiến tham chiếu"
+        headers={['Mẫu gói dự kiến', 'Hạng cabin', 'Đối chiếu gói thực tế', 'Thao tác']}
+      >
+        {intents.map(intent => {
+          const matchedOffers = offers.filter(
+            item => item.offer.templateVersionId === intent.templateVersionId || item.template.version.templateId === intent.templateId,
+          )
+          return (
+            <tr key={intent.templateVersionId}>
+              <th scope="row">{intent.name}</th>
+              <td>{intent.cabinTypes.map(cabinTypeLabel).join(', ')}</td>
+              <td>
+                {matchedOffers.length > 0 ? (
+                  <Badge label={`Đã tạo ${matchedOffers.length} gói`} tone="success" />
+                ) : (
+                  <Badge label="Chưa tạo gói" tone="warning" />
+                )}
+              </td>
+              <td>
+                {canCreateOffer ? (
+                  <Button
+                    tone={matchedOffers.length > 0 ? 'secondary' : 'primary'}
+                    size="compact"
+                    autoWidth
+                    disabled={disabled}
+                    onClick={() => onCreateFromIntent(intent.templateVersionId)}
+                  >
+                    Tạo gói từ mẫu
+                  </Button>
+                ) : (
+                  <span className={styles.offerMeta}>Tham chiếu</span>
+                )}
+              </td>
+            </tr>
+          )
+        })}
+      </DataTable>
+    </details>
   )
 }
 
-function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,embedded=false,initialOfferId,isAsmWorkspace=false}:DepartureCruisePackagesProps) {
+function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,renderAssignment,embedded=false,initialOfferId,isAsmWorkspace=false}:DepartureCruisePackagesProps) {
   const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
   const [asmSection,setAsmSection]=useState<'offers'|'coverage'|'addons'>('offers')
   const [creatingOffer,setCreatingOffer]=useState(false)
@@ -772,7 +773,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
         value={asmSection}
         onChange={setAsmSection}
         items={[
-          { key: 'offers', label: `Gói thực tế & giá (${data?.offers.length ?? 0})` },
+          { key: 'offers', label: data ? `Gói thực tế (${data.offers.length})` : 'Gói thực tế' },
           { key: 'coverage', label: 'Đối chiếu chương trình' },
           { key: 'addons', label: 'Dịch vụ mua thêm' },
         ]}
@@ -780,7 +781,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
     )}
     {(!isAsmWorkspace || asmSection === 'offers') && <>
     {(embedded&&data?.offers.length||canManageTemplates)&&<div className={styles.packagesToolbar}>
-      {(embedded||isAsmWorkspace)&&data?.offers.length?<p className={styles.packagesCount}><strong>{data.offers.length}</strong> gói du thuyền đã cấu hình</p>:<span/>}
+      {(embedded||isAsmWorkspace)&&data?.offers.length?<p className={styles.packagesCount}><strong>{data.offers.length}</strong> gói thực tế</p>:<span/>}
       {canManageTemplates&&<div className={styles.listActions}>
         {data && data.offers.length > 0 && (
           <Button
@@ -788,13 +789,17 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
             size="compact"
             autoWidth
             disabled={disabled}
-            onClick={() => { setProgramUpdateMessage(''); setProgramCheckOpen(true) }}
+            onClick={() => {
+              setProgramUpdateMessage('')
+              if (isAsmWorkspace) setAsmSection('coverage')
+              else setProgramCheckOpen(true)
+            }}
           >
-            Kiểm tra và bổ sung dịch vụ, hoạt động
+            Đối chiếu chương trình
           </Button>
         )}
         {data?.context.canConfigure&&<Button size="compact" autoWidth disabled={disabled} onClick={()=>{mutation.clearError();setInitialOfferVersionId('');setCreatingOffer(true)}}>Thêm gói du thuyền</Button>}
-        <ButtonLink tone="secondary" size="compact" to={`/admin/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Mở mẫu gói du thuyền</ButtonLink>
+        {!isAsmWorkspace && <ButtonLink tone="secondary" size="compact" to={`/admin/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Mở mẫu gói du thuyền</ButtonLink>}
       </div>}
     </div>}
     {canManageTemplates && data?.context.canConfigure && !creatingOffer && templates.error && (
@@ -802,11 +807,21 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
         <Button tone="secondary" size="compact" onClick={templates.retry}>Tải lại mẫu gói</Button>
       </Notice>
     )}
-    {canManageTemplates&&data?.context.shipId&&!data.context.canConfigure&&<Notice
-      title={data.context.planStatus==='APPROVED'?'Hồ sơ đã phê duyệt · Chỉ xem':data.context.planStatus==='SUBMITTED'?'Hồ sơ đang chờ duyệt · Chỉ xem':'Chưa thể thêm gói cho chuyến'}
-      tone={lockedReviewState?'info':'warning'}>
-      {lockedReviewState?'Bạn có thể xem gói và phiên bản giá. Cấu hình gói đang được khóa theo trạng thái hồ sơ.':'Cấu hình gói chỉ khả dụng khi chuyến và hồ sơ đang cho phép chỉnh sửa.'}
-    </Notice>}
+    {canManageTemplates&&data?.context.shipId&&!data.context.canConfigure&&(isAsmWorkspace ? (
+      <p className={styles.offerMeta}>
+        {data.context.planStatus==='APPROVED'
+          ? 'Chỉ xem · Hồ sơ đã được phê duyệt.'
+          : data.context.planStatus==='SUBMITTED'
+            ? 'Chỉ xem · Hồ sơ đang chờ xét duyệt.'
+            : 'Chỉ xem · Cấu hình gói hiện đang khóa theo trạng thái chuyến.'}
+      </p>
+    ) : (
+      <Notice
+        title={data.context.planStatus==='APPROVED'?'Hồ sơ đã phê duyệt · Chỉ xem':data.context.planStatus==='SUBMITTED'?'Hồ sơ đang chờ duyệt · Chỉ xem':'Chưa thể thêm gói cho chuyến'}
+        tone={lockedReviewState?'info':'warning'}>
+        {lockedReviewState?'Bạn có thể xem gói và phiên bản giá. Cấu hình gói đang được khóa theo trạng thái hồ sơ.':'Cấu hình gói chỉ khả dụng khi chuyến và hồ sơ đang cho phép chỉnh sửa.'}
+      </Notice>
+    ))}
     {data&&!data.context.shipId&&<Notice title="Chưa được phân công tàu" tone="warning"><p>Cần có tàu trước khi cấu hình gói du thuyền của chuyến.</p></Notice>}
     {access.canDo('TOUR_PACKAGE_ASSIGN')&&renderAssignment?.(()=>{refresh();onChanged()})}
     {!creatingOffer&&data?.offers.length===0&&!access.canDo('TOUR_PACKAGE_ASSIGN')&&<Empty title="Chưa có gói du thuyền thực tế"><p>{canManageTemplates ? 'Chọn mẫu gói đã phát hành (hoặc tạo từ Gói dự kiến bên trên) trước khi đối chiếu thành phần chương trình và lập giá.' : 'Đang chờ Quản lý hoạt động và dịch vụ cấu hình gói và gửi phiên bản giá.'}</p></Empty>}
@@ -817,7 +832,8 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
             &&entry.offerCommercialRevision===item.offer.commercialRevision)
             .reduce<typeof item.prices[number]|null>((latest,entry)=>!latest||entry.revisionNumber>latest.revisionNumber?entry:latest,null)
           const prepReady=item.preparationEligibility?.eligible
-          const saleReady=item.eligibility.eligible
+          const cruiseClosed=cruiseStatus==='COMPLETED'||cruiseStatus==='CANCELLED'
+          const saleReady=!cruiseClosed&&item.eligibility.eligible
           const cabinLabel=cabinTypeLabel(item.offer.proposedCabinType)
           const isSelected = activeOffer?.offer.id === item.offer.id
           return <tr key={item.offer.id} className={isSelected ? styles.summarySelectedRow : undefined}>
@@ -827,7 +843,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
                 <span className={styles.offerMeta}>{item.offer.logicalCategory}</span>
               )}
             </th>
-            <td>Phiên bản {item.template.version.versionNumber}</td>
+            <td>v{item.template.version.versionNumber}</td>
             <td>{cabinLabel}</td>
             <td>
               <Badge
@@ -913,8 +929,7 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
     {data && activeOffer && <Modal
       variant="drawer"
       large
-      title={`Chi tiết gói · ${activeOffer.template.version.name}`}
-      description="Thông tin gói, quyền lợi và phiên bản giá của chuyến."
+      title={activeOffer.template.version.name}
       busy={mutation.busy}
       onClose={() => setSelectedOfferId(null)}
     >
@@ -930,11 +945,13 @@ function DepartureOffersWorkspace({cruiseId,onChanged,shipName,renderAssignment,
         onClearError={mutation.clearError}
         templates={templates}
         defaultOpen
+        inDrawer
         focusBenefits={Boolean(initialOfferId && activeOffer.offer.id === initialOfferId)}
         onOpenProgramCheck={canManageTemplates ? () => {
           setSelectedOfferId(null)
           setProgramUpdateMessage('')
-          setProgramCheckOpen(true)
+          if (isAsmWorkspace) setAsmSection('coverage')
+          else setProgramCheckOpen(true)
         } : undefined}
       />
     </Modal>}

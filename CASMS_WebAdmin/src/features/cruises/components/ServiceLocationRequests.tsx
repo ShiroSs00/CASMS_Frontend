@@ -447,11 +447,11 @@ function ServiceLocationRequestsInner({
 
   if (query.error instanceof ApiError && query.error.status === 403) {
     return (
-      <Panel title={shipManagerMode ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Bố trí dịch vụ'}>
+      <Panel title={shipManagerMode ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Đề nghị bố trí'}>
         <Notice tone="warning" title="Chưa có quyền xử lý chuyến này">
           <p>{query.error.message}</p>
           {!shipManagerMode && (
-            <ButtonLink to="/admin/preparation-requests" tone="secondary">Yêu cầu chuẩn bị chương trình</ButtonLink>
+            <ButtonLink to="/admin/preparation-requests" tone="secondary">Yêu cầu chuẩn bị chuyến</ButtonLink>
           )}
         </Notice>
         {guard.prompt}
@@ -460,7 +460,7 @@ function ServiceLocationRequestsInner({
   }
 
   return (
-    <Panel title={isShipReviewOnly ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Bố trí dịch vụ'}>
+    <Panel title={isShipReviewOnly ? 'Đề nghị boong từ Quản lý dịch vụ' : undefined}>
       <div className={styles.workspace}>
         {query.loading && <Loading label="Đang tải đề nghị bố trí…" />}
         {query.error && (
@@ -472,12 +472,12 @@ function ServiceLocationRequestsInner({
 
         {view && (
           <>
-            {view.operatingBudgetVnd && !isShipReviewOnly && (
+            {view.canPropose && view.operatingBudgetVnd && !isShipReviewOnly && (
               <p className={styles.budget}>
                 Ngân sách vận hành: <strong>{formatOperatingBudget(view.operatingBudgetVnd)}</strong>
               </p>
             )}
-            {view.deckBlocker && (
+            {view.canPropose && view.deckBlocker && (
               <Notice tone="warning" title={view.deckBlocker === 'SHIP_REQUIRED' ? 'Chuyến chưa có tàu' : 'Tàu chưa có boong phục vụ'}>
                 Hoàn tất cấu hình tàu và boong trước khi đề xuất bố trí.
               </Notice>
@@ -486,9 +486,9 @@ function ServiceLocationRequestsInner({
             {!shipManagerMode && view.canPropose && (
               <div className={styles.heading}>
                 <div>
-                  <h3>Đề nghị bố trí dịch vụ</h3>
+                  <h3>Đề nghị bố trí</h3>
                   <p className={styles.sectionHint}>
-                    Boong đề xuất không bắt buộc. Quản lý tàu sẽ quyết định khu vực và máy POS thực tế trên tàu.
+                    Boong đề xuất không bắt buộc. Quản lý tàu quyết định khu vực và máy POS thực tế trên tàu.
                   </p>
                 </div>
                 <div className={styles.actions}>
@@ -506,7 +506,7 @@ function ServiceLocationRequestsInner({
             )}
 
             <section aria-label={isShipReviewOnly ? 'Đề nghị boong theo dịch vụ' : 'Danh sách bản nháp'} className={styles.section}>
-              {!isShipReviewOnly && (
+              {!isShipReviewOnly && view.canPropose && (
                 <div className={styles.heading}>
                   <h3>Danh sách bản nháp ({selected.length})</h3>
                   {query.refreshing && <span className={styles.refreshingHint}>Đang đối chiếu với máy chủ…</span>}
@@ -716,10 +716,10 @@ function ServiceLocationRequestsInner({
                     <Button
                       autoWidth
                       busy={busyId === 'batch'}
-                      disabled={busy || !current || checkedCount === 0 || validCheckedCount > 50}
+                      disabled={busy || !current || !view.canPropose || validCheckedCount === 0 || invalidCheckedCount > 0 || validCheckedCount > 50}
                       onClick={() => void submitBatch()}
                     >
-                      Gửi đề xuất ({validCheckedCount})
+                      Gửi đề nghị ({validCheckedCount})
                     </Button>
                   </div>
                 </>

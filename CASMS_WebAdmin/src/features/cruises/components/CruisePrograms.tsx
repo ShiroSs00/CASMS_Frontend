@@ -239,15 +239,15 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   }finally{lock.current=false;setBusy(false)}
  }
  if(!allowed)return null
- return <Panel className={styles.programPanel} title={embedded&&!programWork&&!ops?undefined:ops?'Chương trình và dịch vụ đã cấu hình':programWork?businessCopy('program.configuration'):'Chương trình của chuyến'}>
+ return <Panel className={styles.programPanel} title={programWork||(embedded&&!ops)?undefined:ops?'Chương trình và dịch vụ đã cấu hình':'Chương trình của chuyến'}>
   {data?.plan.completionIssues && data.plan.completionIssues.length > 0 && <Notice title="Cần bổ sung trước khi hoàn tất chương trình" tone="warning">
     <ul>{data.plan.completionIssues.map((issue,index)=><li key={`${issue.code}:${issue.id}:${index}`}>{businessErrorMessage(issue.code,issue.message)}</li>)}</ul>
-    {data.plan.completionIssues.some(issue=>issue.kind==='SERVICE_WINDOW')&&<Button tone="secondary" autoWidth onClick={()=>{setKind('serving-windows');setSearch('')}}>Xem khung giờ phục vụ</Button>}
+    {data.plan.completionIssues.some(issue=>issue.kind==='SERVICE_WINDOW')&&<Button tone="secondary" autoWidth onClick={()=>{setKind('serving-windows');setSearch('')}}>Xem dịch vụ trong chương trình</Button>}
   </Notice>}
   {repairSuccess&&<Notice title="Đã sửa giờ hoạt động" tone="success">Giờ hợp lệ đã được khóa lại theo lịch trình cố định.</Notice>}
   {query.loading&&<Loading label="Đang tải chương trình của chuyến khởi hành…"/>}{query.error&&<Notice title={query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xử lý chương trình của chuyến này.':'Chưa tải được chương trình'} tone="error"><p>{query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xem hoặc cấu hình chương trình của chuyến khởi hành này.':query.error.message}</p><Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
   {data&&<>
-   {programWork&&!data.plan.mayConfigure&&<Notice title="Chương trình chỉ cho phép xem">{!['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)?'Hồ sơ chuyến hiện không cho phép chỉnh sửa chương trình.':'Công việc đang được một Quản lý dịch vụ khác xử lý hoặc đã bàn giao chờ bộ phận tiếp theo. Nếu cần bổ sung sau khi bàn giao, hãy yêu cầu Quản lý lịch trình hoặc Quản lý tàu mở lại.'}</Notice>}
+   {programWork&&!data.plan.mayConfigure&&<p style={{margin:'0 0 8px',fontSize:'var(--text-sm, 13px)',color:'var(--muted, #506777)'}}>{!['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)?'Chỉ xem · Hồ sơ chuyến hiện đang khóa chỉnh sửa chương trình.':'Chỉ xem · Chương trình hiện đang khóa chỉnh sửa theo trạng thái công việc.'}</p>}
    {editable&&kind==='activities'&&(creating||Boolean(editing))&&programModelBlocker(data.options)&&<Notice title="Chưa thể chọn khu vực hoạt động" tone="warning">
     {programModelBlocker(data.options)}
    </Notice>}
@@ -330,7 +330,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
                 <span className={styles.agendaDayCount}>{group.rows.length} mục</span>
               </header>
               <ul className={styles.agendaRows}>
-                {group.rows.map(({ item: entry, timeText, tzLabel }) => {
+                {group.rows.map(({ item: entry, timeText }) => {
                   const p = entry.row
                   const itemKind = entry.entryType === 'activity' ? 'activities' : entry.entryType === 'excursion' ? 'excursions' : 'serving-windows'
                   const activity = entry.entryType === 'activity' ? data.activities.find(a => a.id === p.id) : null
@@ -348,17 +348,14 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
                     ? (itemIssues.codes.has('ACTIVITY_AREA_REQUIRED') ? 'Chưa có khu vực hợp lệ' : data.options.activityAreas?.find(a => a.id === activity.areaId)?.name ?? 'Đã chọn khu vực')
                     : null
                   const typeIcon = entry.entryType === 'activity' ? 'calendarRange' : entry.entryType === 'excursion' ? 'bus' : 'conciergeBell'
-                  const typeLabel = entry.entryType === 'activity' ? 'Hoạt động trên tàu' : entry.entryType === 'excursion' ? 'Tour trên bờ' : 'Dịch vụ có lịch'
                   return (
                     <li key={`${entry.entryType}:${p.id}`} className={`${styles.agendaRow} ${itemIssues.hasIssue ? styles.agendaRowIssue : ''}`}>
                       <div className={styles.agendaTimeCol}>
                         <span className={styles.agendaTimeRange}>{timeText}</span>
-                        <span className={styles.agendaTimeZone}>{tzLabel}</span>
                       </div>
                       <div className={styles.agendaMainCol}>
                         <div className={styles.agendaTitleRow}>
-                          <Icon name={typeIcon} size={16} />
-                          <Badge tone={entry.entryType === 'excursion' ? 'info' : 'neutral'} label={typeLabel} />
+                          <Icon name={typeIcon} size={15} />
                           <h3>{p.name}</h3>
                           {itemIssues.badges.map(badge => <Badge key={badge.code} tone="error" label={badge.label} />)}
                         </div>
@@ -438,13 +435,35 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
        <Button tone="secondary" size="compact" autoWidth onClick={activeGroupQuery.retry}>Thử lại</Button>
       </Notice>
      )}
-     {kind==='serving-windows'&&operationalWindowsQuery.error&&(
+     {kind==='serving-windows'&&programWork&&data.plan.unifiedPackageReview&&(
+      <PackageCoverageWorkspace
+       cruiseId={cruiseId}
+       canSupplement={editable}
+       refreshKey={String(epoch)}
+       onChanged={()=>{setEpoch(n=>n+1);onChanged()}}
+      />
+     )}
+     {kind==='serving-windows'&&programWork&&!operationalWindowsQuery.error&&!operationalWindowsQuery.loading&&data.operationalWindows.length>0&&(
+      <details style={{marginTop:'8px'}}>
+       <summary style={{cursor:'pointer',fontSize:'var(--text-sm, 13px)',fontWeight:600,color:'var(--fg, #0b2a4a)'}}>
+        Khung giờ phục vụ đang hoạt động ({data.operationalWindows.length})
+       </summary>
+       <ul style={{margin:'8px 0 0',paddingLeft:'18px',display:'grid',gap:'4px',fontSize:'var(--text-sm, 13px)'}}>
+        {data.operationalWindows.map(win=>(
+         <li key={win.id}>
+          <strong>{win.serviceName}</strong> · {journeyTime(win.startsAt)} – {journeyTime(win.endsAt)} · {win.requiredStaffCount} nhân sự
+         </li>
+        ))}
+       </ul>
+      </details>
+     )}
+     {kind==='serving-windows'&&!programWork&&operationalWindowsQuery.error&&(
       <Notice tone="error" title="Chưa tải được khung giờ vận hành">
        <p>{operationalWindowsQuery.error.message}</p>
        <Button tone="secondary" size="compact" autoWidth onClick={operationalWindowsQuery.retry}>Thử lại</Button>
       </Notice>
      )}
-     {kind==='serving-windows'&&!operationalWindowsQuery.error&&!operationalWindowsQuery.loading&&data.operationalWindows.length>0&&(
+     {kind==='serving-windows'&&!programWork&&!operationalWindowsQuery.error&&!operationalWindowsQuery.loading&&data.operationalWindows.length>0&&(
       <Notice tone="info" title={`Khung giờ vận hành (FLOW-04): ${data.operationalWindows.length} khung đang hoạt động`}>
        Khung giờ vận hành (Operational Window) quản lý độc lập cho cả dịch vụ walk-in và đặt lịch, không yêu cầu vị trí vật lý. Danh sách bên dưới chỉ hiển thị Khung đặt chỗ (Reservation Slot).
       </Notice>
@@ -581,7 +600,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
          <h3 className={styles.agendaDayTitle}>{group.title}</h3>
          <span className={styles.agendaDayCount}>{group.rows.length} mục</span>
         </header>
-        <ul className={styles.agendaRows}>{group.rows.map(({item:p,timeText,tzLabel})=>{
+        <ul className={styles.agendaRows}>{group.rows.map(({item:p,timeText})=>{
          const itemIssues=issuesForItem(p)
          const activity=kind==='activities'?data.activities.find(a=>a.id===p.id):null
          const invalidArea=activity&&itemIssues.codes.has('ACTIVITY_AREA_REQUIRED')
@@ -593,7 +612,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
          return <li key={p.id} className={`${styles.agendaRow} ${itemIssues.hasIssue?styles.agendaRowIssue:''}`}>
           <div className={styles.agendaTimeCol}>
            <span className={styles.agendaTimeRange}>{timeText}</span>
-           <span className={styles.agendaTimeZone}>{tzLabel}</span>
           </div>
           <div className={styles.agendaMainCol}>
            <div className={styles.agendaTitleRow}>
@@ -643,7 +661,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
        </section>
       ))}</div>
      )}
-     {!activeGroupQuery.loading&&!activeGroupQuery.error&&!allItems.length&&(
+     {!activeGroupQuery.loading&&!activeGroupQuery.error&&!allItems.length&&!(programWork&&kind==='serving-windows')&&(
       <div className={styles.emptyProgram}>
        <strong>Chưa có {titles[kind].toLocaleLowerCase('vi')} trong chuyến khởi hành này.</strong>
        {crm&&!programWork&&<p style={{margin:'4px 0 0'}}>Quản lý dịch vụ phụ trách cấu hình mục này theo yêu cầu chuẩn bị chuyến.</p>}
@@ -778,7 +796,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
     {error&&<Notice title="Chưa lưu được nội dung" tone="error">{error}</Notice>}
     {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu bản đã lưu từ máy chủ trước khi gửi tiếp để tránh tạo trùng.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setCreating(false);setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
    </Modal>}
-   {data.plan.unifiedPackageReview && kind === 'serving-windows' && (
+   {data.plan.unifiedPackageReview && kind === 'serving-windows' && !programWork && (
      <PackageCoverageWorkspace
        cruiseId={cruiseId}
        canSupplement={editable}
