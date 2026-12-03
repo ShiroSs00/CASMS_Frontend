@@ -19,6 +19,7 @@ import {
   departmentList,
   EMPLOYEE_CODE_REGEX,
   accountStatus,
+  employeeInitials,
   resolveAccountStatusBadge,
   validateDateOfBirth,
   validatePhone,
@@ -104,26 +105,33 @@ export function EmployeesPage() {
   // Retry activation email state
   const [retryingEmployeeId, setRetryingEmployeeId] = useState<string | null>(null)
   const [detailEmployeeId, setDetailEmployeeId] = useState<string | null>(null)
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [openMenu, setOpenMenu] = useState<{ id: string; top: number; right: number } | null>(null)
   const [empPage, setEmpPage] = useState(1)
   const EMP_PAGE_SIZE = 20
 
   useEffect(() => {
-    if (!openMenuId) return
+    if (!openMenu) return
     function handlePointerDown(event: MouseEvent) {
       if (event.target instanceof Element && event.target.closest('[data-emp-menu]')) return
-      setOpenMenuId(null)
+      setOpenMenu(null)
     }
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpenMenuId(null)
+      if (event.key === 'Escape') setOpenMenu(null)
+    }
+    function handleScrollOrResize() {
+      setOpenMenu(null)
     }
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('scroll', handleScrollOrResize, true)
+    window.addEventListener('resize', handleScrollOrResize)
     return () => {
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('scroll', handleScrollOrResize, true)
+      window.removeEventListener('resize', handleScrollOrResize)
     }
-  }, [openMenuId])
+  }, [openMenu])
 
   const loadUsers = useCallback(async (signal: AbortSignal) => {
     if (!allowed) return []
@@ -314,9 +322,13 @@ export function EmployeesPage() {
       nextErrors.role = 'Vai trò đã chọn không thuộc danh sách vai trò được phép phân công.'
     }
     if (Object.keys(nextErrors).length > 0) {
+      const formEl = event.currentTarget
       setFieldErrors(nextErrors)
       setSaveError('Vui lòng kiểm tra các thông tin còn thiếu hoặc chưa hợp lệ bên dưới.')
       revealFormError()
+      requestAnimationFrame(() => {
+        formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+      })
       return
     }
     lock.current = true
@@ -404,8 +416,12 @@ export function EmployeesPage() {
     if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
     if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
     if (Object.keys(nextErrors).length > 0) {
+      const formEl = event.currentTarget
       setEditFieldErrors(nextErrors)
       setEditError('Vui lòng kiểm tra các thông tin còn thiếu hoặc chưa hợp lệ bên dưới.')
+      requestAnimationFrame(() => {
+        formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+      })
       return
     }
     setEditBusy(true)
@@ -650,7 +666,7 @@ export function EmployeesPage() {
                   const linkedAccount = usersById.get(rowUserId)
                   const accSt = resolveAccountStatusBadge(row.kind === 'employee' ? row.employee.status : null, linkedAccount?.status)
                   const isSelf = rowUserId === access.userId
-                  const menuOpen = row.kind === 'employee' && openMenuId === row.employee.employeeId
+                  const menuOpen = row.kind === 'employee' && openMenu?.id === row.employee.employeeId
                   const canRetryRow = row.kind === 'employee' && canUpdateEmployee && row.employee.status === 'PENDING_ACTIVATION'
                   const canInactivateRow = row.kind === 'employee' && canChangeStatus && row.employee.status !== 'INACTIVE' && !isSelf
                   const hasDropdownActions = row.kind === 'employee' && (canUpdateEmployee || canRetryRow || canInactivateRow)
@@ -658,13 +674,18 @@ export function EmployeesPage() {
                     <tr key={row.key}>
                       <th scope="row">
                         <div className={styles.staffCell}>
-                          <span className={styles.staffName}>{row.primaryName}</span>
-                          {row.kind === 'employee' ? (
-                            <>
-                              <small className={styles.employeeCode}>{row.employee.employeeCode}</small>
-                              <span className={styles.employeeEmail}>{row.employee.email}</span>
-                            </>
-                          ) : row.secondaryLine && <span className={styles.employeeEmail}>{row.secondaryLine}</span>}
+                          <span className={styles.avatarSm} aria-hidden="true">
+                            {employeeInitials(row.primaryName)}
+                          </span>
+                          <div className={styles.staffCellCopy}>
+                            <span className={styles.staffName}>{row.primaryName}</span>
+                            {row.kind === 'employee' ? (
+                              <>
+                                <small className={styles.employeeCode}>{row.employee.employeeCode}</small>
+                                <span className={styles.employeeEmail}>{row.employee.email}</span>
+                              </>
+                            ) : row.secondaryLine && <span className={styles.employeeEmail}>{row.secondaryLine}</span>}
+                          </div>
                         </div>
                       </th>
                       <td>{row.roleText}</td>
@@ -692,7 +713,7 @@ export function EmployeesPage() {
                                 size="compact"
                                 autoWidth
                                 onClick={() => {
-                                  setOpenMenuId(null)
+                                  setOpenMenu(null)
                                   setDetailEmployeeId(row.employee.employeeId)
                                 }}
                               >
@@ -706,19 +727,35 @@ export function EmployeesPage() {
                                     aria-label={`Thao tác khác cho ${row.employee.fullName}`}
                                     aria-haspopup="menu"
                                     aria-expanded={menuOpen}
-                                    onClick={() => setOpenMenuId(prev => (prev === row.employee.employeeId ? null : row.employee.employeeId))}
+                                    onClick={event => {
+                                      if (menuOpen) {
+                                        setOpenMenu(null)
+                                        return
+                                      }
+                                      const rect = event.currentTarget.getBoundingClientRect()
+                                      setOpenMenu({
+                                        id: row.employee.employeeId,
+                                        top: Math.min(rect.bottom + 4, window.innerHeight - 160),
+                                        right: Math.max(12, window.innerWidth - rect.right),
+                                      })
+                                    }}
                                   >
                                     <Icon name="moreHorizontal" size={16} />
                                   </button>
-                                  {menuOpen && (
-                                    <div className={styles.dropdownMenu} role="menu" aria-label={`Thao tác cho ${row.employee.fullName}`}>
+                                  {menuOpen && openMenu && (
+                                    <div
+                                      className={styles.dropdownMenuFixed}
+                                      style={{ top: `${openMenu.top}px`, right: `${openMenu.right}px` }}
+                                      role="menu"
+                                      aria-label={`Thao tác cho ${row.employee.fullName}`}
+                                    >
                                       {canUpdateEmployee && (
                                         <button
                                           type="button"
                                           role="menuitem"
                                           className={styles.dropdownItem}
                                           onClick={() => {
-                                            setOpenMenuId(null)
+                                            setOpenMenu(null)
                                             openEditModal(row.employee)
                                           }}
                                         >
@@ -732,7 +769,7 @@ export function EmployeesPage() {
                                           className={styles.dropdownItem}
                                           disabled={Boolean(retryingEmployeeId)}
                                           onClick={() => {
-                                            setOpenMenuId(null)
+                                            setOpenMenu(null)
                                             void retryActivationEmail(row.employee)
                                           }}
                                         >
@@ -745,7 +782,7 @@ export function EmployeesPage() {
                                           role="menuitem"
                                           className={`${styles.dropdownItem} ${styles.dropdownItemDanger}`}
                                           onClick={() => {
-                                            setOpenMenuId(null)
+                                            setOpenMenu(null)
                                             setInactivatingEmployee(row.employee)
                                             setInactivateReason('')
                                             setInactivateError('')
@@ -815,7 +852,7 @@ export function EmployeesPage() {
               </div>
             )}
 
-            <h3 className={styles.formHeading}>1. Thông tin cá nhân</h3>
+            <h3 className={styles.formHeading}>Thông tin cá nhân</h3>
             <Field htmlFor="emp-name" label="Họ và tên *" error={fieldErrors.fullName}>
               <input
                 id="emp-name"
@@ -845,14 +882,6 @@ export function EmployeesPage() {
               />
             </Field>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))', gap: '12px' }}>
-              <Field htmlFor="emp-gender" label="Giới tính" error={fieldErrors.gender}>
-                <select id="emp-gender" value={gender} disabled={saving} onChange={e => setGender(e.target.value)}>
-                  <option value="">Chưa chọn</option>
-                  <option value="MALE">Nam</option>
-                  <option value="FEMALE">Nữ</option>
-                  <option value="OTHER">Khác</option>
-                </select>
-              </Field>
               <Field htmlFor="emp-dob" label="Ngày sinh" error={fieldErrors.dateOfBirth}>
                 <input
                   id="emp-dob"
@@ -865,6 +894,14 @@ export function EmployeesPage() {
                     if (fieldErrors.dateOfBirth) setFieldErrors(prev => ({ ...prev, dateOfBirth: undefined }))
                   }}
                 />
+              </Field>
+              <Field htmlFor="emp-gender" label="Giới tính" error={fieldErrors.gender}>
+                <select id="emp-gender" value={gender} disabled={saving} onChange={e => setGender(e.target.value)}>
+                  <option value="">Chưa chọn</option>
+                  <option value="MALE">Nam</option>
+                  <option value="FEMALE">Nữ</option>
+                  <option value="OTHER">Khác</option>
+                </select>
               </Field>
             </div>
             <Field htmlFor="emp-address" label="Địa chỉ" error={fieldErrors.address}>
@@ -881,7 +918,7 @@ export function EmployeesPage() {
               />
             </Field>
 
-            <h3 className={styles.formHeading}>2. Thông tin công việc</h3>
+            <h3 className={styles.formHeading}>Thông tin công việc</h3>
             <Field htmlFor="emp-code" label="Mã nhân viên *" hint="Chữ không dấu, số, dấu chấm/gạch ngang/dưới (tối đa 50 ký tự)." error={fieldErrors.employeeCode}>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <input
@@ -911,6 +948,23 @@ export function EmployeesPage() {
                   Gợi ý mã
                 </Button>
               </div>
+            </Field>
+            <Field htmlFor="emp-role" label="Vai trò *" error={fieldErrors.role}>
+              <select
+                id="emp-role"
+                required
+                value={role}
+                disabled={saving || rolesQuery.loading}
+                aria-invalid={Boolean(fieldErrors.role)}
+                onChange={e => handleRoleChange(e.target.value)}
+              >
+                <option value="">{rolesQuery.loading ? 'Đang tải vai trò…' : 'Chọn vai trò'}</option>
+                {(rolesQuery.data ?? []).filter(item => item !== 'PASSENGER' && item !== 'POS').map(item => (
+                  <option key={item} value={item}>
+                    {roleLabels[item] ?? item}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field htmlFor="emp-dept" label="Bộ phận" error={fieldErrors.department}>
               <select
@@ -977,39 +1031,24 @@ export function EmployeesPage() {
               </Field>
             )}
 
-            <h3 className={styles.formHeading}>3. Tài khoản và vai trò</h3>
-            <Field htmlFor="emp-email" label="Email công việc *" hint="Nhân viên sẽ nhận email kích hoạt tài khoản sau khi tạo hồ sơ (không cần nhập mật khẩu)." error={fieldErrors.email}>
-              <input
-                id="emp-email"
-                type="email"
-                required
-                maxLength={100}
-                value={email}
-                disabled={saving}
-                aria-invalid={Boolean(fieldErrors.email)}
-                onChange={e => {
-                  setEmail(e.target.value)
-                  if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
-                }}
-              />
-            </Field>
-            <Field htmlFor="emp-role" label="Vai trò *" error={fieldErrors.role}>
-              <select
-                id="emp-role"
-                required
-                value={role}
-                disabled={saving || rolesQuery.loading}
-                aria-invalid={Boolean(fieldErrors.role)}
-                onChange={e => handleRoleChange(e.target.value)}
-              >
-                <option value="">{rolesQuery.loading ? 'Đang tải vai trò…' : 'Chọn vai trò'}</option>
-                {(rolesQuery.data ?? []).filter(item => item !== 'PASSENGER' && item !== 'POS').map(item => (
-                  <option key={item} value={item}>
-                    {roleLabels[item] ?? item}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <h3 className={styles.formHeading}>Tài khoản đăng nhập</h3>
+            <div className={styles.detailSpanFull}>
+              <Field htmlFor="emp-email" label="Email đăng nhập *" hint="Nhân viên sẽ nhận email kích hoạt tài khoản sau khi tạo hồ sơ." error={fieldErrors.email}>
+                <input
+                  id="emp-email"
+                  type="email"
+                  required
+                  maxLength={100}
+                  value={email}
+                  disabled={saving}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  onChange={e => {
+                    setEmail(e.target.value)
+                    if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
+                  }}
+                />
+              </Field>
+            </div>
           </form>
         </Modal>
       )}
@@ -1049,11 +1088,8 @@ export function EmployeesPage() {
         >
           <form id="edit-employee-form" noValidate onSubmit={submitEditEmployee} className={styles.employeeForm}>
             {editError && <div className={styles.formMessage}><Notice title="Chưa cập nhật được nhân viên" tone="error">{editError}</Notice></div>}
-            <div className={styles.readonlyStrip}>
-              <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
-              <span>Vai trò: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
-            </div>
-            <h3 className={styles.formHeading}>Thông tin nhân viên</h3>
+
+            <h3 className={styles.formHeading}>Thông tin cá nhân</h3>
             <Field htmlFor="edit-emp-name" label="Họ và tên *" error={editFieldErrors.fullName}>
               <input
                 id="edit-emp-name"
@@ -1065,26 +1101,6 @@ export function EmployeesPage() {
                 onChange={e => {
                   setEditFullName(e.target.value)
                   if (editFieldErrors.fullName) setEditFieldErrors(prev => ({ ...prev, fullName: undefined }))
-                }}
-              />
-            </Field>
-            <Field
-              htmlFor="edit-emp-email"
-              label="Email công việc *"
-              hint={editEmail.trim() !== editingEmployee.email ? 'Thay đổi email có thể thay đổi tên đăng nhập của nhân viên.' : undefined}
-              error={editFieldErrors.email}
-            >
-              <input
-                id="edit-emp-email"
-                type="email"
-                required
-                maxLength={100}
-                value={editEmail}
-                disabled={editBusy}
-                aria-invalid={Boolean(editFieldErrors.email)}
-                onChange={e => {
-                  setEditEmail(e.target.value)
-                  if (editFieldErrors.email) setEditFieldErrors(prev => ({ ...prev, email: undefined }))
                 }}
               />
             </Field>
@@ -1103,14 +1119,6 @@ export function EmployeesPage() {
               />
             </Field>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))', gap: '12px' }}>
-              <Field htmlFor="edit-emp-gender" label="Giới tính" error={editFieldErrors.gender}>
-                <select id="edit-emp-gender" value={editGender} disabled={editBusy} onChange={e => setEditGender(e.target.value)}>
-                  <option value="">Chưa chọn</option>
-                  <option value="MALE">Nam</option>
-                  <option value="FEMALE">Nữ</option>
-                  <option value="OTHER">Khác</option>
-                </select>
-              </Field>
               <Field htmlFor="edit-emp-dob" label="Ngày sinh" error={editFieldErrors.dateOfBirth}>
                 <input
                   id="edit-emp-dob"
@@ -1124,12 +1132,25 @@ export function EmployeesPage() {
                   }}
                 />
               </Field>
+              <Field htmlFor="edit-emp-gender" label="Giới tính" error={editFieldErrors.gender}>
+                <select id="edit-emp-gender" value={editGender} disabled={editBusy} onChange={e => setEditGender(e.target.value)}>
+                  <option value="">Chưa chọn</option>
+                  <option value="MALE">Nam</option>
+                  <option value="FEMALE">Nữ</option>
+                  <option value="OTHER">Khác</option>
+                </select>
+              </Field>
             </div>
             <Field htmlFor="edit-emp-address" label="Địa chỉ" error={editFieldErrors.address}>
               <input id="edit-emp-address" maxLength={350} value={editAddress} disabled={editBusy} placeholder="Số nhà, đường, quận/huyện, tỉnh/thành…" onChange={e => setEditAddress(e.target.value)} />
             </Field>
-            <h3 className={styles.formHeading}>Vị trí công tác</h3>
-            <Field htmlFor="edit-emp-dept" label="Phòng ban">
+
+            <h3 className={styles.formHeading}>Thông tin công việc</h3>
+            <div className={styles.readonlyStrip}>
+              <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
+              <span>Vai trò: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
+            </div>
+            <Field htmlFor="edit-emp-dept" label="Bộ phận" error={editFieldErrors.department}>
               <select
                 id="edit-emp-dept"
                 value={editDeptSelect}
@@ -1144,7 +1165,7 @@ export function EmployeesPage() {
                   }
                 }}
               >
-                <option value="">Chưa chọn phòng ban</option>
+                <option value="">Chưa chọn bộ phận</option>
                 {(isAdmin ? departmentList : hrDepartmentList).map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
@@ -1152,18 +1173,18 @@ export function EmployeesPage() {
               </select>
             </Field>
             {editDeptSelect === CUSTOM_OPTION && (
-              <Field htmlFor="edit-emp-dept-custom" label="Tên phòng ban khác">
+              <Field htmlFor="edit-emp-dept-custom" label="Tên bộ phận khác" error={editFieldErrors.department}>
                 <input
                   id="edit-emp-dept-custom"
                   maxLength={150}
                   value={editDeptCustom}
                   disabled={editBusy}
-                  placeholder="Nhập tên phòng ban"
+                  placeholder="Nhập tên bộ phận"
                   onChange={e => setEditDeptCustom(e.target.value)}
                 />
               </Field>
             )}
-            <Field htmlFor="edit-emp-pos" label="Chức vụ">
+            <Field htmlFor="edit-emp-pos" label="Chức vụ" error={editFieldErrors.position}>
               <select
                 id="edit-emp-pos"
                 value={editPosSelect}
@@ -1182,7 +1203,7 @@ export function EmployeesPage() {
               </select>
             </Field>
             {editPosSelect === CUSTOM_OPTION && (
-              <Field htmlFor="edit-emp-pos-custom" label="Tên chức vụ khác">
+              <Field htmlFor="edit-emp-pos-custom" label="Tên chức vụ khác" error={editFieldErrors.position}>
                 <input
                   id="edit-emp-pos-custom"
                   maxLength={150}
@@ -1193,6 +1214,30 @@ export function EmployeesPage() {
                 />
               </Field>
             )}
+
+            <h3 className={styles.formHeading}>Tài khoản đăng nhập</h3>
+            <div className={styles.detailSpanFull}>
+              <Field
+                htmlFor="edit-emp-email"
+                label="Email đăng nhập *"
+                hint={editEmail.trim() !== editingEmployee.email ? 'Thay đổi email có thể thay đổi tên đăng nhập của nhân viên.' : undefined}
+                error={editFieldErrors.email}
+              >
+                <input
+                  id="edit-emp-email"
+                  type="email"
+                  required
+                  maxLength={100}
+                  value={editEmail}
+                  disabled={editBusy}
+                  aria-invalid={Boolean(editFieldErrors.email)}
+                  onChange={e => {
+                    setEditEmail(e.target.value)
+                    if (editFieldErrors.email) setEditFieldErrors(prev => ({ ...prev, email: undefined }))
+                  }}
+                />
+              </Field>
+            </div>
           </form>
         </Modal>
       )}

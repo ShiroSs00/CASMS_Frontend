@@ -19,6 +19,7 @@ export function StaffingTrackingTab({
   items,
   loading,
   error,
+  inboxError = false,
   onRetry,
   searchQuery,
   onSearchChange,
@@ -31,6 +32,7 @@ export function StaffingTrackingTab({
   items: readonly StaffingRequest[]
   loading: boolean
   error: unknown
+  inboxError?: boolean
   onRetry: () => void
   searchQuery: string
   onSearchChange: (value: string) => void
@@ -158,6 +160,15 @@ export function StaffingTrackingTab({
         </div>
       )}
 
+      {inboxError && (
+        <Notice tone="warning" title="Chưa đối chiếu được hàng chờ phân công">
+          <p>Danh sách phân công nhân viên đang gặp lỗi tải dữ liệu. Một số phương án chờ phân công được tạm ẩn khỏi tab Theo dõi để tránh nhầm chế độ chỉ đọc.</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={onRetry}>
+            Tải lại dữ liệu
+          </Button>
+        </Notice>
+      )}
+
       {loading ? (
         <Loading label="Đang tải danh sách theo dõi phương án…" />
       ) : error ? (
@@ -186,7 +197,7 @@ export function StaffingTrackingTab({
               'Thời gian',
               'Trạng thái hồ sơ',
               'Tình trạng hiện tại',
-              'Bộ phận đang xử lý',
+              'Bước xử lý',
               'Thao tác',
             ]}
           >
@@ -219,12 +230,11 @@ export function StaffingTrackingTab({
                     {tracking.needsReview ? (
                       <div className={styles.metricStack}>
                         <Badge label="Cần rà soát" tone="warning" />
-                        {tracking.issues.length > 0 && (
-                          <ul className={styles.issueList}>
-                            {tracking.issues.map(issue => (
-                              <li key={issue}>{issue}</li>
-                            ))}
-                          </ul>
+                        {tracking.primaryIssue && (
+                          <span className={styles.metricSub}>
+                            {tracking.primaryIssue}
+                            {tracking.extraIssueCount > 0 ? ` (+${tracking.extraIssueCount} vấn đề khác)` : ''}
+                          </span>
                         )}
                       </div>
                     ) : (
@@ -234,7 +244,7 @@ export function StaffingTrackingTab({
                     )}
                   </td>
                   <td>
-                    <span className={styles.ownerText}>{tracking.currentOwner}</span>
+                    <span className={styles.ownerText}>{tracking.currentStepLabel}</span>
                   </td>
                   <td className={styles.actionCell}>
                     {canViewDetail ? (

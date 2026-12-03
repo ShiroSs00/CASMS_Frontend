@@ -180,13 +180,23 @@ export function EmployeeAssignmentTab({
                 progress.areaCount > 0 ? `${progress.areaCount} khu vực` : null,
               ].filter(Boolean)
 
-              const progressBadge = progress.bucket === 'NEEDS_REVIEW'
-                ? { label: 'Cần rà soát', tone: 'warning' as const }
-                : progress.bucket === 'CHECKED_COVERED'
-                  ? { label: 'Đủ theo nhu cầu đã kiểm tra', tone: 'success' as const }
-                  : progress.bucket === 'UNASSIGNED'
-                    ? { label: 'Chưa phân công', tone: 'neutral' as const }
-                    : { label: 'Đang phân công', tone: 'warning' as const }
+              const progressBadge = progress.shipPlanStale
+                ? { label: 'Phương án cần cập nhật', tone: 'warning' as const }
+                : progress.bucket === 'NEEDS_REVIEW'
+                  ? { label: 'Cần rà soát', tone: 'warning' as const }
+                  : progress.bucket === 'CHECKED_COVERED'
+                    ? { label: 'Đủ theo nhu cầu đã kiểm tra', tone: 'success' as const }
+                    : progress.bucket === 'UNASSIGNED'
+                      ? { label: 'Chưa phân công', tone: 'neutral' as const }
+                      : { label: 'Đang phân công', tone: 'warning' as const }
+
+              const actionLabel = progress.shipPlanStale
+                ? 'Rà soát'
+                : request.status !== 'SENT_TO_HR'
+                  ? 'Xem chi tiết'
+                  : progress.bucket === 'CHECKED_COVERED'
+                    ? 'Hoàn thiện phương án'
+                    : 'Phân công'
 
               return (
                 <tr key={request.id}>
@@ -209,7 +219,7 @@ export function EmployeeAssignmentTab({
                   <td>
                     <div className={styles.metricStack}>
                       <span className={styles.metricPrimary}>
-                        {demandParts.length > 0 ? demandParts.join(' · ') : 'Chưa có định biên'}
+                        {demandParts.length > 0 ? demandParts.join(' · ') : 'Không có nhu cầu'}
                       </span>
                       {progress.totalSlotsRequired > 0 && (
                         <span className={styles.metricSub}>
@@ -222,7 +232,7 @@ export function EmployeeAssignmentTab({
                     <div className={styles.metricStack}>
                       <Badge label={progressBadge.label} tone={progressBadge.tone} />
                       {progress.shipPlanStale ? (
-                        <span className={styles.metricSub}>Phương án tàu đã thay đổi</span>
+                        <span className={styles.metricSub}>Cần trả về Quản lý tàu</span>
                       ) : progress.totalSlotsGap > 0 ? (
                         <span className={styles.metricSub}>Thiếu {progress.totalSlotsGap} lượt phân công</span>
                       ) : progress.totalNeedGroups > 0 ? (
@@ -245,7 +255,7 @@ export function EmployeeAssignmentTab({
                         />
                       </div>
                     ) : (
-                      <span className={styles.metricSub}>—</span>
+                      <span className={styles.metricSub}>Không áp dụng</span>
                     )}
                   </td>
                   <td className={styles.actionCell}>
@@ -255,7 +265,7 @@ export function EmployeeAssignmentTab({
                       autoWidth
                       onClick={() => onOpenRequest(request)}
                     >
-                      {request.status === 'SENT_TO_HR' ? 'Phân công' : 'Xem chi tiết'}
+                      {actionLabel}
                     </Button>
                   </td>
                 </tr>

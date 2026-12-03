@@ -17,6 +17,8 @@ import {
   requiresReviewReload, resetImpactCopy, serviceAssignmentOptions, servicePlacementChoices,
 } from './ship-review'
 import { displayEmployeeIdentityWithSecondary, displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
+import { HrStaffingDetail } from './HrStaffingDetail'
+import { HrTrackingDetail } from './HrTrackingDetail'
 import { resolveStaffingNeedsView } from './staffing-filter'
 import { describeReturnImpact } from '../model/preparation-review-model'
 
@@ -167,8 +169,8 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode
+export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode
 }) {
   const access = useSessionAccess()
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
@@ -1306,6 +1308,93 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
       </div>
     </Panel>
   )
+
+  const isHrRoleView = !coordinator && access.roles.includes('HR_MANAGER') && !ship && !ops
+  const canAssignCruiseStaff = hr && access.canDo('CRUISE_STAFF_ASSIGN')
+
+  if (isHrRoleView) {
+    if (hr && !readOnly) {
+      return (
+        <HrStaffingDetail
+          details={state}
+          workPlan={workPlanQuery.data}
+          workPlanLoading={workPlanQuery.loading}
+          workPlanError={workPlanQuery.error}
+          onRetryWorkPlan={workPlanQuery.retry}
+          options={options.data}
+          optionsLoading={options.loading}
+          optionsError={options.error}
+          onRetryOptions={options.retry}
+          canAssignNeeds={canAssignNeeds}
+          canAssignCruiseStaff={canAssignCruiseStaff}
+          disabled={disabled}
+          busy={busy}
+          stale={stale}
+          error={error}
+          recoveryNotice={recoveryNotice}
+          activitySection={activitySection}
+          onBack={onBack}
+          onAssignServiceNeed={async (serviceId, userId, assigned) => {
+            await mutate(() => staffingApi.assignServiceNeed(current, serviceId, userId, assigned))
+          }}
+          onAssignAreaNeed={async (needId, userId, assigned) => {
+            await mutate(() => staffingApi.assignNeed(current, needId, userId, assigned))
+          }}
+          onAssignWindow={async (windowId, userId, assigned) => {
+            await mutate(async () => {
+              const updated = await staffingApi.assignOperationalWindow(current, windowId, userId, assigned)
+              workPlanQuery.retry()
+              return updated
+            })
+          }}
+          onAssignOperationsManager={async userId => {
+            await cruiseStaffApi.assign(current.cruiseId, {
+              userId,
+              roleInCruise: 'OPERATIONS_MANAGER',
+              notes: '',
+            })
+            details.retry()
+            options.retry()
+            workPlanQuery.retry()
+            onChanged()
+          }}
+          onSubmitToPlanner={() => {
+            void mutate(() => staffingApi.transition(current, 'HR_SUBMITTED'), true, {
+              action: 'HR_SUBMITTED',
+              expectedStatus: expectedStatusForAction('HR_SUBMITTED', current.status),
+            })
+          }}
+          onReturnToShip={async trimmedReason => {
+            await mutate(() => staffingApi.transition(current, 'HR_RETURN_SHIP', trimmedReason), true, {
+              action: 'HR_RETURN_SHIP',
+              expectedStatus: expectedStatusForAction('HR_RETURN_SHIP', current.status),
+              returnReason: trimmedReason,
+            })
+          }}
+          onReloadStale={() => {
+            setReturning(false)
+            setLatest(undefined)
+            setStale(false)
+            setError('')
+            details.retry()
+            options.retry()
+            workPlanQuery.retry()
+          }}
+        />
+      )
+    }
+
+    return (
+      <HrTrackingDetail
+        details={state}
+        workPlan={workPlanQuery.data}
+        workPlanLoading={workPlanQuery.loading}
+        workPlanError={workPlanQuery.error}
+        onRetryWorkPlan={workPlanQuery.retry}
+        onBack={onBack}
+      />
+    )
+  }
 
   return (
     <div className={styles.stack}>

@@ -1,4 +1,12 @@
-import { staffingMissing, staffingNeedsReview, staffingStatusLabel, staffingUncoveredWindows, type StaffingRequest } from './staffing-api'
+import {
+  staffingMissing,
+  staffingNeedsReview,
+  staffingStatusLabel,
+  staffingUncoveredWindows,
+  type ReviewDetails,
+  type StaffingRequest,
+} from './staffing-api'
+import { summarizeOperationalLeadership } from './employee-identity'
 
 export type HrProgressFilter = 'ALL' | 'UNASSIGNED' | 'IN_PROGRESS' | 'CHECKED_COVERED' | 'NEEDS_REVIEW'
 
@@ -23,6 +31,7 @@ export type HrStaffingProgress = {
   hasWindowData: boolean
   shipPlanStale: boolean
   needsReview: boolean
+  noServiceOrAreaDemand: boolean
   bucket: HrProgressBucket
 }
 
@@ -76,13 +85,14 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
     const totalSlotsGap = serviceGap + areaGap
     const totalNeedGroups = serviceNeeds.length + areaNeeds.length
     const coveredNeedGroups = coveredServiceGroups + coveredAreaGroups
+    const noServiceOrAreaDemand = totalNeedGroups === 0 && totalSlotsRequired === 0
 
     const bucket: HrProgressBucket =
       shipPlanStale || needsReview
         ? 'NEEDS_REVIEW'
         : totalSlotsRequired > 0 && totalSlotsAssigned === 0
           ? 'UNASSIGNED'
-          : totalNeedGroups > 0 && totalSlotsGap === 0 && uncoveredWindowCount === 0
+          : totalSlotsGap === 0 && uncoveredWindowCount === 0 && (totalNeedGroups > 0 || noServiceOrAreaDemand)
             ? 'CHECKED_COVERED'
             : 'IN_PROGRESS'
 
@@ -105,6 +115,7 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
       hasWindowData,
       shipPlanStale,
       needsReview,
+      noServiceOrAreaDemand,
       bucket,
     }
   }
@@ -119,6 +130,7 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
     if (req.assigned >= req.required) coveredServiceGroups += 1
   }
   const serviceGap = staffingMissing(request)
+  const noServiceOrAreaDemand = request.requirements.length === 0 && serviceRequired === 0
   const bucket: HrProgressBucket =
     shipPlanStale || needsReview
       ? 'NEEDS_REVIEW'
@@ -147,7 +159,129 @@ export function analyzeHrStaffingProgress(request: StaffingRequest): HrStaffingP
     hasWindowData: false,
     shipPlanStale,
     needsReview,
+    noServiceOrAreaDemand,
     bucket,
+  }
+}
+
+export type HrDetailTabKey = 'staff' | 'windows' | 'activities' | 'ship'
+
+export type HrReadinessBlocker = {
+  key: string
+  label: string
+  targetTab: HrDetailTabKey
+}
+
+export type HrDetailReadiness = {
+  progress: HrStaffingProgress
+  hasShipManager: boolean
+  hasOperationsManager: boolean
+  hasCaptain: boolean
+  unknownServiceDemand: boolean
+  activityCount: number
+  coveredActivitiesCount: number
+  missingActivitiesCount: number
+  unknownActivityDemand: boolean
+  uniqueAssignedServiceAndAreaUsers: number
+  blockers: HrReadinessBlocker[]
+  canSubmitToPlanner: boolean
+}
+
+function knownDemand(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value > 0
+}
+
+export function analyzeHrDetailReadiness(details: ReviewDetails): HrDetailReadiness {
+  const request = details.request
+  const progress = analyzeHrStaffingProgress(request)
+  const leadership = summarizeOperationalLeadership(details.staff)
+  const hasShipManager = details.staff.some(member => member.role === 'SHIP_MANAGER')
+  const serviceNeeds = request.serviceNeeds ?? []
+  const needs = request.needs ?? []
+
+  const unknownServiceDemand =
+    serviceNeeds.length === 0 &&
+    details.plannedServices.some(item => !knownDemand(item.requiredStaffCount))
+
+  const activityCount = details.activities.length
+  const unknownActivityDemand = details.activities.some(item => !knownDemand(item.requiredStaffCount))
+  const coveredActivitiesCount = details.activities.filter(
+    item => knownDemand(item.requiredStaffCount) && item.staffIds.length >= item.requiredStaffCount,
+  ).length
+  const missingActivitiesCount = Math.max(0, activityCount - coveredActivitiesCount)
+
+  const uniqueUsers = new Set<string>()
+  for (const s of serviceNeeds) {
+    for (const uid of s.assignedUserIds) uniqueUsers.add(uid)
+  }
+  for (const n of needs) {
+    for (const uid of n.assignedUserIds) uniqueUsers.add(uid)
+  }
+
+  const blockers: HrReadinessBlocker[] = []
+
+  if (progress.shipPlanStale) {
+    blockers.push({
+      key: 'ship-plan-stale',
+      label: 'Phương án tàu đã thay đổi, cần trả về Quản lý tàu cập nhật lại trước khi tiếp tục.',
+      targetTab: 'ship',
+    })
+  }
+  if (!leadership.hasOperationsManager) {
+    blockers.push({
+      key: 'ops-manager-required',
+      label: 'Thiếu Quản lý vận hành cho chuyến khởi hành.',
+      targetTab: 'staff',
+    })
+  }
+  if (unknownServiceDemand) {
+    blockers.push({
+      key: 'unknown-service-demand',
+      label: 'Chưa xác định đầy đủ định biên dịch vụ.',
+      targetTab: 'staff',
+    })
+  }
+  if (progress.totalSlotsGap > 0) {
+    blockers.push({
+      key: 'missing-staff-slots',
+      label: `Còn thiếu ${progress.totalSlotsGap} lượt phân công nhân viên phục vụ.`,
+      targetTab: 'staff',
+    })
+  }
+  if (progress.uncoveredWindowCount > 0) {
+    blockers.push({
+      key: 'uncovered-windows',
+      label: `Còn ${progress.uncoveredWindowCount} khung giờ vận hành chưa đủ nhân viên.`,
+      targetTab: 'windows',
+    })
+  }
+  if (unknownActivityDemand) {
+    blockers.push({
+      key: 'unknown-activity-demand',
+      label: 'Chưa xác định nhu cầu nhân sự của một số ca hoạt động hoặc tour bờ.',
+      targetTab: 'activities',
+    })
+  } else if (missingActivitiesCount > 0) {
+    blockers.push({
+      key: 'missing-activities',
+      label: `Còn ${missingActivitiesCount} ca hoạt động / tour bờ chưa đủ người phụ trách.`,
+      targetTab: 'activities',
+    })
+  }
+
+  return {
+    progress,
+    hasShipManager,
+    hasOperationsManager: leadership.hasOperationsManager,
+    hasCaptain: leadership.hasCaptain,
+    unknownServiceDemand,
+    activityCount,
+    coveredActivitiesCount,
+    missingActivitiesCount,
+    unknownActivityDemand,
+    uniqueAssignedServiceAndAreaUsers: uniqueUsers.size,
+    blockers,
+    canSubmitToPlanner: blockers.length === 0,
   }
 }
 
@@ -163,7 +297,11 @@ export const hrProgressFilterLabels: Record<HrProgressFilter, string> = {
  * Sort upcoming cruises soonest-first; past/overdue cruises follow (most recent first);
  * unknown/invalid dates sort last.
  */
-export function compareHrDeparturePriority(a: Pick<StaffingRequest, 'departure' | 'cruiseCode'>, b: Pick<StaffingRequest, 'departure' | 'cruiseCode'>, nowMs = Date.now()): number {
+export function compareHrDeparturePriority(
+  a: Pick<StaffingRequest, 'departure' | 'cruiseCode'>,
+  b: Pick<StaffingRequest, 'departure' | 'cruiseCode'>,
+  nowMs = Date.now(),
+): number {
   const aMs = Date.parse(a.departure)
   const bMs = Date.parse(b.departure)
   const aValid = Number.isFinite(aMs)
@@ -181,8 +319,8 @@ export function compareHrDeparturePriority(a: Pick<StaffingRequest, 'departure' 
 
   if (aUpcoming && bUpcoming) {
     if (aMs !== bMs) return aMs - bMs
-  } else {
-    if (aMs !== bMs) return bMs - aMs
+  } else if (aMs !== bMs) {
+    return bMs - aMs
   }
   return a.cruiseCode.localeCompare(b.cruiseCode, 'vi', { numeric: true })
 }
@@ -192,7 +330,9 @@ export type TrackingRowAnalysis = {
   recordStatusTone: 'neutral' | 'success' | 'warning' | 'info' | 'error'
   needsReview: boolean
   issues: string[]
-  currentOwner: string
+  primaryIssue: string | null
+  extraIssueCount: number
+  currentStepLabel: string
 }
 
 export function describeTrackingRow(request: StaffingRequest): TrackingRowAnalysis {
@@ -240,38 +380,39 @@ export function describeTrackingRow(request: StaffingRequest): TrackingRowAnalys
       recordStatusTone = 'neutral'
   }
 
-  let currentOwner: string
+  let currentStepLabel: string
   switch (request.status) {
     case 'PENDING_ASM':
-      currentOwner = 'Quản lý dịch vụ'
+      currentStepLabel = 'Quản lý dịch vụ'
       break
     case 'PENDING_SHIP_REVIEW':
-      currentOwner = 'Quản lý tàu'
+      currentStepLabel = 'Quản lý tàu'
       break
     case 'SHIP_REVIEWED':
-      currentOwner = 'Quản lý lịch trình'
+      currentStepLabel = 'Quản lý lịch trình'
       break
     case 'SENT_TO_HR':
-      currentOwner = 'Quản lý nhân sự'
+      currentStepLabel = 'Quản lý nhân sự'
       break
     case 'HR_SUBMITTED':
-      currentOwner = request.workflowVersion === 'V2' ? 'Quản lý lịch trình' : 'Quản lý tàu'
+      currentStepLabel = request.workflowVersion === 'V2' ? 'Quản lý lịch trình' : 'Quản lý tàu'
       break
     case 'SHIP_CONFIRMED':
-      currentOwner = request.workflowVersion !== 'V2' && request.shipReviewWorkflow ? 'Quản lý nhân sự' : 'Quản lý lịch trình'
+      currentStepLabel =
+        request.workflowVersion !== 'V2' && request.shipReviewWorkflow ? 'Quản lý nhân sự' : 'Quản lý lịch trình'
       break
     case 'PLANNER_CONFIRMED':
     case 'HR_APPROVED':
-      currentOwner = 'Quản lý vận hành'
+      currentStepLabel = 'Quản lý vận hành'
       break
     case 'OPS_APPROVED':
-      currentOwner = 'Quản lý vận hành'
+      currentStepLabel = needsReview ? 'Cần rà soát lại' : 'Đã hoàn tất'
       break
     case 'RETURNED':
-      currentOwner = 'Bộ phận liên quan'
+      currentStepLabel = 'Chờ bổ sung'
       break
     default:
-      currentOwner = 'Chưa xác định'
+      currentStepLabel = 'Chưa xác định'
   }
 
   return {
@@ -279,13 +420,32 @@ export function describeTrackingRow(request: StaffingRequest): TrackingRowAnalys
     recordStatusTone,
     needsReview,
     issues,
-    currentOwner,
+    primaryIssue: issues[0] ?? null,
+    extraIssueCount: Math.max(0, issues.length - 1),
+    currentStepLabel,
   }
 }
 
-const vnClock = new Intl.DateTimeFormat('vi-VN', {
-  dateStyle: 'short',
-  timeStyle: 'short',
+const vnDateTimeFmt = new Intl.DateTimeFormat('vi-VN', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Asia/Ho_Chi_Minh',
+  hourCycle: 'h23',
+})
+
+const vnDateFmt = new Intl.DateTimeFormat('vi-VN', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'Asia/Ho_Chi_Minh',
+})
+
+const vnTimeFmt = new Intl.DateTimeFormat('vi-VN', {
+  hour: '2-digit',
+  minute: '2-digit',
   timeZone: 'Asia/Ho_Chi_Minh',
   hourCycle: 'h23',
 })
@@ -294,5 +454,19 @@ export function formatHrDateTime(value: string | null | undefined): string {
   if (!value) return ''
   const parsed = Date.parse(value)
   if (!Number.isFinite(parsed)) return ''
-  return vnClock.format(new Date(parsed))
+  return vnDateTimeFmt.format(new Date(parsed))
+}
+
+export function formatHrDate(value: string | null | undefined): string {
+  if (!value) return ''
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) return ''
+  return vnDateFmt.format(new Date(parsed))
+}
+
+export function formatHrTime24(value: string | null | undefined): string {
+  if (!value) return ''
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) return ''
+  return vnTimeFmt.format(new Date(parsed))
 }
