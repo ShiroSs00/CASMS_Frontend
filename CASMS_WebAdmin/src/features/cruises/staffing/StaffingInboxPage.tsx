@@ -189,7 +189,7 @@ function StaffingInbox({ review }: { review: boolean }) {
             <Notice tone="info" title="Luồng V2 duyệt phương án nhân sự đồng bộ trong Hồ sơ chuyến">
               <p>Với các chuyến chuẩn bị theo luồng V2, Quản lý vận hành phê duyệt hoặc yêu cầu chỉnh sửa trực tiếp trên Hồ sơ chuyến khởi hành thay vì duyệt nhân sự độc lập tại đây.</p>
               <div className={styles.actions}>
-                <ButtonLink to="/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending" tone="secondary" size="compact" autoWidth>
+                <ButtonLink to="/operations/reviews?mode=tour-dossiers&filter=pending" tone="secondary" size="compact" autoWidth>
                   Mở danh sách duyệt hồ sơ chuyến
                 </ButtonLink>
               </div>
@@ -461,10 +461,10 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
         {!isHrV2View && <RequestHeader request={request.data} onBack={onBack} />}
         {review && access.roles.includes('SHIP_MANAGER') && request.data.status === 'PENDING_SHIP_REVIEW' && (
           <div className={styles.rowMeta}>
-            <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/service-locations?cruiseId=${encodeURIComponent(request.data.cruiseId)}`}>
+            <ButtonLink tone="secondary" size="compact" autoWidth to={`/ship-management/service-locations?cruiseId=${encodeURIComponent(request.data.cruiseId)}`}>
               Xem đề nghị bố trí dịch vụ của chuyến
             </ButtonLink>
-            <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/cruises/${encodeURIComponent(request.data.cruiseId)}?section=preparation`}>
+            <ButtonLink tone="secondary" size="compact" autoWidth to={`/ship-management/preparation/${encodeURIComponent(request.data.cruiseId)}?section=preparation`}>
               Xem toàn bộ hồ sơ chuẩn bị
             </ButtonLink>
           </div>
@@ -1002,7 +1002,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                         </p>
                         {access.canDo('USER_READ') && (
                           <div style={{ marginTop: '8px' }}>
-                            <ButtonLink to="/admin/system" tone="secondary" size="compact" autoWidth>
+                            <ButtonLink to="/hr/employees" tone="secondary" size="compact" autoWidth>
                               Mở Tài khoản nhân sự
                             </ButtonLink>
                           </div>

@@ -1,6 +1,7 @@
 import { useSessionAccess } from '@/shared/auth'
+import { routes, workspaceFromPathname } from '@/shared/routing'
 import { Fragment, useCallback, useMemo, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { useLocation, useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { Badge, ButtonLink, Notice, PageHeader, Panel, RecordFacts, Tabs } from '@/shared/ui'
@@ -109,10 +110,15 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
     )
   }, [responsibleUserId, staffQuery.data])
   const refreshAll = () => { query.retry(); availability.retry(); staffQuery.retry() }
-  const returnLabel = safeReturnTo?.startsWith('/admin/program-operations') ? 'Quay lại điều hành chương trình' : 'Quay lại chương trình chuyến'
+  const location = useLocation()
+  const isOnboardWorkspace = workspaceFromPathname(location.pathname) === 'onboard-staff'
+  const returnLabel =
+    safeReturnTo?.startsWith('/asm/programs') || safeReturnTo?.startsWith('/admin/program-operations')
+      ? 'Quay lại quản lý chương trình'
+      : 'Quay lại chương trình chuyến'
 
-  if (access.roles.includes('ONBOARD_STAFF')) return <Frame>
-    <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to={safeReturnTo ?? '/admin/activities'}>{safeReturnTo ? 'Quay lại chương trình chuyến' : 'Về lịch hoạt động'}</ButtonLink>} />
+  if (isOnboardWorkspace || (!location.pathname.startsWith('/asm/') && access.roles.includes('ONBOARD_STAFF'))) return <Frame>
+    <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to={safeReturnTo ?? routes.onboardStaff.activities.list()}>{safeReturnTo ? 'Quay lại chương trình chuyến' : 'Về lịch hoạt động'}</ButtonLink>} />
     <ActivityState {...query} />
     {occurrence && <>
       <Panel title="Nhiệm vụ và địa điểm"><RecordFacts entries={[
@@ -131,11 +137,11 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
   </Frame>
   if (activity?.catalogEntry === true) return <Frame>
     <ActivityOperations key={activity.id} activity={activity} onChanged={query.retry} onDeleted={onDeleted} renderCatalogHeader={deleteAction => {
-      const editAction = access.canDo('ACTIVITY_UPDATE') && <ButtonLink tone={embedded ? 'secondary' : 'primary'} to={`/admin/activities/${activity.id}/edit`}>Chỉnh sửa</ButtonLink>
+      const editAction = access.canDo('ACTIVITY_UPDATE') && <ButtonLink tone={embedded ? 'secondary' : 'primary'} to={routes.asm.catalog.activities.edit(activity.id)}>Chỉnh sửa</ButtonLink>
       return embedded
         ? (editAction || deleteAction) && <div className={styles.actions}>{editAction}{deleteAction}</div>
         : <PageHeader title={activity.name} actions={<>
-          <ButtonLink tone="secondary" to="/admin/activities">Danh mục hoạt động</ButtonLink>
+          <ButtonLink tone="secondary" to={routes.asm.catalog.activities.list()}>Danh mục hoạt động</ButtonLink>
           {editAction}
           {deleteAction}
         </>} />
@@ -152,8 +158,8 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
   return <Frame>{!embedded && <PageHeader title={activity?.name ?? 'Chi tiết hoạt động'} actions={<>{safeReturnTo
     ? <ButtonLink tone="secondary" to={safeReturnTo}>{returnLabel}</ButtonLink>
     : occurrence?.cruiseId
-      ? <ButtonLink tone="secondary" to={`/admin/program-operations?cruiseId=${encodeURIComponent(occurrence.cruiseId)}`}>Điều hành chương trình</ButtonLink>
-      : <ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink>}</>} />}<ActivityState {...query} />
+      ? <ButtonLink tone="secondary" to={routes.asm.programs.detail(occurrence.cruiseId)}>Quản lý chương trình</ButtonLink>
+      : <ButtonLink tone="secondary" to={routes.asm.catalog.activities.list()}>Danh sách hoạt động</ButtonLink>}</>} />}<ActivityState {...query} />
     {occurrence && <>
       <Tabs
         id="activity-detail-tabs"
@@ -203,7 +209,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
               {safeReturnTo
                 ? <ButtonLink tone="secondary" to={safeReturnTo}>{returnLabel}</ButtonLink>
                 : occurrence.cruiseId
-                  ? <ButtonLink tone="secondary" to={`/admin/cruises/${occurrence.cruiseId}`}>Xem chuyến khởi hành</ButtonLink>
+                  ? <ButtonLink tone="secondary" to={routes.asm.preparation.detail(occurrence.cruiseId)}>Xem chuẩn bị chuyến</ButtonLink>
                   : <p>Hoạt động nguồn dùng để lập chương trình chuyến đi.</p>}
             </Panel>
             <aside className={styles.actionRail}>

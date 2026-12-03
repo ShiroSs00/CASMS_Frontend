@@ -17,7 +17,7 @@ import styles from '../components/TourGroups.module.css'
 import { useTourMutation, useTourResource } from '../hooks/useTourResource'
 import { canPrepareGroup, displayTime, groupStatuses, groupStatusLabels, isUuid, type GroupRequest, type TourGroup } from '../model/tour-group'
 
-const root = '/admin/tour-groups'
+const root = '/asm/catalog/tour-groups'
 export function TourGroupListPage() {
   const access = useSessionAccess()
   const onboard = access.roles.includes('ONBOARD_STAFF') && !access.roles.some(role=>!['ONBOARD_STAFF','PASSENGER'].includes(role))
@@ -71,7 +71,13 @@ function GroupDetail({ id }: { id: string }) {
   const access = useSessionAccess()
   const [search] = useSearchParams()
   const rawReturnTo = search.get('returnTo')?.trim() ?? ''
-  const safeReturnTo = rawReturnTo.startsWith('/admin/shore-excursions/') ? rawReturnTo : ''
+  const safeReturnTo =
+    rawReturnTo.startsWith('/asm/catalog/excursions/')
+    || rawReturnTo.startsWith('/asm/programs/')
+    || rawReturnTo.startsWith('/onboard-staff/excursions/')
+    || rawReturnTo.startsWith('/admin/shore-excursions/')
+      ? rawReturnTo
+      : ''
   const load = useCallback((signal: AbortSignal) => tourGroupApi.get(id, signal), [id])
   const query = useTourResource(load), group = query.data
   const [receipt, setReceipt] = useState<PassengerReceipt | null>(null)
@@ -79,14 +85,14 @@ function GroupDetail({ id }: { id: string }) {
   const isAsmOnly = access.roles.includes('ACTIVITY_SERVICE_MANAGER')
     && !access.roles.includes('ONBOARD_STAFF')
     && !access.roles.includes('POS_STAFF')
-  const backUrl = safeReturnTo || (group ? `/admin/shore-excursions/${encodeURIComponent(group.shoreExcursionId)}?tab=groups` : root)
+  const backUrl = safeReturnTo || (group ? `/asm/catalog/excursions/${encodeURIComponent(group.shoreExcursionId)}?tab=groups` : root)
   return <TourLayout><Link className={styles.link} to={backUrl}>{group || safeReturnTo ? '← Nhóm khách của tour' : '← Nhóm tour'}</Link>
     {receipt && <Notice title="Đã cập nhật phân công"><p>{receipt.message}</p>{receipt.targetId && <Link className={styles.link} to={`${root}/${receipt.targetId}`}>Xem nhóm đích {receipt.targetCode}</Link>}</Notice>}
     {query.loading ? <Loading label="Đang tải chi tiết nhóm…" /> : query.error != null ? <TourError error={query.error} onRetry={query.reload} /> : group && <>
       <PageHeader title={`Nhóm ${group.groupCode}`} description={group.excursionName} actions={<div className={styles.detailToolbar}>
         <GroupBadge status={group.status} />
         <GroupControls group={group} onRefresh={query.reload} hidePassengerActions>
-          <ButtonLink tone="secondary" to={`/admin/shore-excursions/${group.shoreExcursionId}`}>Tour trên bờ</ButtonLink>
+          <ButtonLink tone="secondary" to={`/asm/catalog/excursions/${group.shoreExcursionId}`}>Tour trên bờ</ButtonLink>
           {canPrepareGroup(group.status) && access.canDo('TOUR_GROUP_UPDATE') && <ButtonLink tone="secondary" to={`${root}/${id}/edit`}>Chỉnh sửa</ButtonLink>}
           <Button tone="secondary" onClick={query.reload}>Tải lại</Button>
         </GroupControls>
@@ -128,8 +134,14 @@ export function TourGroupFormPage() {
   const [search] = useSearchParams()
   const excursionId = search.get('excursionId')?.trim() ?? ''
   const rawReturnTo = search.get('returnTo')?.trim() ?? ''
-  const safeReturnTo = rawReturnTo.startsWith('/admin/shore-excursions/') ? rawReturnTo : ''
-  const back = groupId ? `${root}/${groupId}` : safeReturnTo || (isUuid(excursionId) ? `/admin/shore-excursions/${encodeURIComponent(excursionId)}?tab=groups` : root)
+  const safeReturnTo =
+    rawReturnTo.startsWith('/asm/catalog/excursions/')
+    || rawReturnTo.startsWith('/asm/programs/')
+    || rawReturnTo.startsWith('/onboard-staff/excursions/')
+    || rawReturnTo.startsWith('/admin/shore-excursions/')
+      ? rawReturnTo
+      : ''
+  const back = groupId ? `${root}/${groupId}` : safeReturnTo || (isUuid(excursionId) ? `/asm/catalog/excursions/${encodeURIComponent(excursionId)}?tab=groups` : root)
   return <TourLayout><Link className={styles.link} to={back}>← {groupId ? 'Chi tiết nhóm' : 'Nhóm tour'}</Link><PageHeader title={groupId ? 'Chỉnh sửa nhóm tour' : 'Tạo nhóm tour'}  />{groupId ? <EditGroup key={groupId} id={groupId} cancelTo={back} /> : <SaveGroup key={excursionId} initialExcursionId={excursionId} cancelTo={back} />}</TourLayout>
 }
 function EditGroup({ id, cancelTo }: { id: string; cancelTo?: string }) {

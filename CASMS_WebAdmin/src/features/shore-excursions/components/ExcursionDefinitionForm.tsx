@@ -104,7 +104,7 @@ export function ExcursionDefinitionForm({
 
   const showCurrencySelect = Boolean(values.defaultPrice.trim()) && values.currencyCode === 'USD'
   const currencyLabel = values.currencyCode || 'VND'
-  const backTo = returnTo ?? (initial ? `/admin/shore-excursions/${initial.definitionId}?kind=definition` : '/admin/shore-excursions')
+  const backTo = returnTo ?? (initial ? `/asm/catalog/excursions/${initial.definitionId}?kind=definition` : '/asm/catalog/excursions')
 
   return (
     <>

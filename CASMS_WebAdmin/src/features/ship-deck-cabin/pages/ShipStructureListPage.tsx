@@ -30,7 +30,7 @@ function StructurePage({ view: initialView }: { view: 'decks' | 'cabins' }) {
     <div className={styles.dashboardHeading}><PageHeader title="Boong và phòng"  /></div>
     {selected && <Panel className={styles.structureToolbar}><div className={styles.shipPicker}>
       <Field htmlFor="structure-ship" label="Tàu"><select id="structure-ship" value={selectedId} disabled={!ships.data?.length || ships.loading} onChange={event => { const next = new URLSearchParams({ view }); if (event.target.value) next.set('ship', event.target.value); setParams(next) }}><option value="">Chọn tàu</option>{ships.data?.map(ship => <option key={ship.id} value={ship.id}>{ship.name} · {ship.code}</option>)}</select></Field>
-      <Link className={styles.textLink} to="/admin/decks">Tất cả tàu <span aria-hidden="true">↗</span></Link>
+      <Link className={styles.textLink} to="/ship-management/decks">Tất cả tàu <span aria-hidden="true">↗</span></Link>
     </div>
     </Panel>}
     {!access.canDo('SHIP_READ') && <Notice title="Chưa có quyền xem tàu" tone="warning">Tài khoản cần quyền đọc tàu để chọn dữ liệu quản lý.</Notice>}
@@ -41,15 +41,15 @@ function StructurePage({ view: initialView }: { view: 'decks' | 'cabins' }) {
     {!selected && Boolean(ships.data?.length) && <section aria-label="Chọn tàu để xem cấu trúc">
       <DataTable label="Cấu trúc đội tàu" numericColumns={[1, 2]} headers={['Tàu', 'Số boong', 'Sức chứa', 'Trạng thái', 'Thao tác']}>
         {ships.data?.map(ship => <tr key={ship.id}>
-          <th scope="row"><Link to={`/admin/decks?${new URLSearchParams({ ship: ship.id, view })}`}>{ship.name}</Link><small>{ship.code}</small></th>
+          <th scope="row"><Link to={`/ship-management/decks?${new URLSearchParams({ ship: ship.id, view })}`}>{ship.name}</Link><small>{ship.code}</small></th>
           <td data-numeric>{ship.totalDecks}</td><td data-numeric>{ship.capacity.toLocaleString('vi-VN')} khách</td>
-          <td><StatusBadge status={ship.status} /></td><td><Link to={`/admin/decks?${new URLSearchParams({ ship: ship.id, view })}`}>Xem boong và cabin</Link></td>
+          <td><StatusBadge status={ship.status} /></td><td><Link to={`/ship-management/decks?${new URLSearchParams({ ship: ship.id, view })}`}>Xem boong và cabin</Link></td>
         </tr>)}
       </DataTable>
     </section>}
     {selected && <nav className={styles.structureTabs} aria-label="Cấu trúc tàu">
-      {([['decks', 'Boong', 'DECK_READ'], ['cabins', 'Cabin', 'CABIN_READ']] as const).filter(([, , permission])=>access.canDo(permission)).map(([tab, label])=><Link key={tab} to={`/admin/decks?${new URLSearchParams({ ship:selected.id, view:tab })}`} aria-current={view===tab?'page':undefined}>{label}</Link>)}
-      {access.canDo('SHIP_CONFIGURATION_READ')&&<Link to={`/admin/ships/${selected.id}?tab=areas`}>Khu vực dịch vụ <span aria-hidden="true">↗</span></Link>}
+      {([['decks', 'Boong', 'DECK_READ'], ['cabins', 'Cabin', 'CABIN_READ']] as const).filter(([, , permission])=>access.canDo(permission)).map(([tab, label])=><Link key={tab} to={`/ship-management/decks?${new URLSearchParams({ ship:selected.id, view:tab })}`} aria-current={view===tab?'page':undefined}>{label}</Link>)}
+      {access.canDo('SHIP_CONFIGURATION_READ')&&<Link to={`/ship-management/ships/${selected.id}?tab=areas`}>Khu vực dịch vụ <span aria-hidden="true">↗</span></Link>}
     </nav>}
     {selected ? <SelectedInventory key={`${view}:${selected.id}:${params.get('deck') ?? ''}`} ship={selected} view={view} deck={params.get('deck') ?? ''} />
       : null}

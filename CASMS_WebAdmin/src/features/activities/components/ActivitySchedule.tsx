@@ -1,5 +1,6 @@
 import { Badge, ButtonLink, DataTable } from '@/shared/ui'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
+import { routes } from '@/shared/routing'
 import { activityStatusLabels, activityTime, type Activity } from '../model/activity'
 import styles from './ActivitySchedule.module.css'
 
@@ -20,11 +21,11 @@ export function ActivitySchedule({ items, cruises }: { items: readonly Activity[
           const cruise = item.cruiseId ? cruises.get(item.cruiseId) : undefined
           return <tr key={item.id}>
             <td className={styles.time}><time dateTime={item.startTime}>{clock(item.startTime)}</time><small>đến <time dateTime={item.endTime}>{sameDay(item.startTime, item.endTime) ? clock(item.endTime) : activityTime(item.endTime)}</time></small></td>
-            <td><ButtonLink tone="text" size="compact" to={`/admin/activities/${item.id}`}>{item.name}</ButtonLink><small>{item.code}</small><small>{cruise ? `${cruise.code} — ${cruise.name}` : 'Chưa gắn chuyến'}</small></td>
+            <td><ButtonLink tone="text" size="compact" to={item.cruiseId ? routes.asm.programs.activity(item.cruiseId, item.id) : routes.asm.catalog.activities.detail(item.id)}>{item.name}</ButtonLink><small>{item.code}</small><small>{cruise ? `${cruise.code} — ${cruise.name}` : 'Chưa gắn chuyến'}</small></td>
             <td>{item.location || 'Chưa xác định'}</td>
             <td data-numeric>{item.capacity}</td>
             <td><Badge label={activityStatusLabels[item.status] ?? 'Chưa xác định'} tone={item.status === 'CANCELLED' ? 'error' : item.status === 'COMPLETED' ? 'success' : item.status === 'IN_PROGRESS' ? 'info' : 'neutral'} /></td>
-            <td>{item.cruiseId && <ButtonLink tone="text" size="compact" to={`/admin/cruises/${encodeURIComponent(item.cruiseId)}?work=program&programKind=activities`}>Chương trình chuyến</ButtonLink>}</td>
+            <td>{item.cruiseId && <ButtonLink tone="text" size="compact" to={routes.asm.preparation.program(item.cruiseId, { programKind: 'activities' })}>Chương trình chuyến</ButtonLink>}</td>
           </tr>
         })}
       </DataTable>

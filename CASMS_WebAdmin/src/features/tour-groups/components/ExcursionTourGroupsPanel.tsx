@@ -65,7 +65,7 @@ export function ExcursionTourGroupsPanel({
     ),
   )
 
-  const newGroupUrl = `/admin/tour-groups/new?excursionId=${encodeURIComponent(excursionId)}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ''}`
+  const newGroupUrl = `/asm/catalog/tour-groups/new?excursionId=${encodeURIComponent(excursionId)}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ''}`
 
   return (
     <Panel title="Nhóm khách theo tour">
@@ -104,7 +104,7 @@ export function ExcursionTourGroupsPanel({
           headers={['Mã nhóm', 'Hướng dẫn viên', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
         >
           {groups.map((group) => {
-            const detailUrl = `/admin/tour-groups/${encodeURIComponent(group.tourGroupId)}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`
+            const detailUrl = `/asm/catalog/tour-groups/${encodeURIComponent(group.tourGroupId)}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`
             const guideDisplay = group.guideName?.trim() || (group.guideId ? 'Đã phân công' : '')
             return (
               <tr key={group.tourGroupId}>

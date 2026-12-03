@@ -4,6 +4,7 @@ import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
+import { routes } from '@/shared/routing'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { cruiseApi } from '../api/cruise-api'
 import { formatOperatingBudget } from '../api/preparation-api'
@@ -180,7 +181,7 @@ export function AsmPreparationInbox() {
   const safeInboxPage = Math.min(page, totalInboxPages)
   const visibleInboxTasks = filteredTasks.slice((safeInboxPage - 1) * PAGE_SIZE, safeInboxPage * PAGE_SIZE)
 
-  const currentReturnUrl = `/admin/preparation-requests${params.toString() ? `?${params.toString()}` : ''}`
+  const currentReturnUrl = `${routes.asm.preparation.list()}${params.toString() ? `?${params.toString()}` : ''}`
   const hasInboxFilters = Boolean(search.trim() || statusFilter !== 'ALL' || departureDate)
   const hasCruiseFilters = Boolean(search.trim() || departureDate)
 
@@ -206,7 +207,9 @@ export function AsmPreparationInbox() {
       retryInbox()
       if (mode === 'cruises') retryCruises()
       setPreviewTaskKey(null)
-      navigate(`/admin/cruises/${encodeURIComponent(task.cruiseId)}?work=program&asmTab=overview&returnTo=${encodeURIComponent(currentReturnUrl)}`)
+      navigate(routes.asm.preparation.detail(task.cruiseId, { returnTo: currentReturnUrl }), {
+        state: { cruiseCode: task.cruiseCode },
+      })
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
         setAcceptError('Trạng thái yêu cầu vừa thay đổi trên máy chủ. Danh sách đã được làm mới, hãy kiểm tra lại trước khi thao tác.')
@@ -351,7 +354,7 @@ export function AsmPreparationInbox() {
                   headers={['Chuyến khởi hành', 'Tàu', 'Thời gian (UTC+7)', 'Phụ trách', 'Trạng thái', 'Thao tác']}
                 >
                   {visibleInboxTasks.map(task => {
-                    const detailUrl = `/admin/cruises/${encodeURIComponent(task.cruiseId)}?work=program&returnTo=${encodeURIComponent(currentReturnUrl)}`
+                    const detailUrl = routes.asm.preparation.detail(task.cruiseId, { returnTo: currentReturnUrl })
                     const schedule = formatCompactSchedule(task.departureAt, task.returnAt)
                     const needsAcceptFirst = task.status === 'PENDING' && task.canAccept
                     return (
@@ -518,10 +521,8 @@ export function AsmPreparationInbox() {
                     const needsAcceptFirst = Boolean(linkedTask && linkedTask.status === 'PENDING' && linkedTask.canAccept)
                     const canContinuePrep = Boolean(linkedTask && (linkedTask.status === 'IN_PROGRESS' || linkedTask.status === 'RETURNED') && linkedTask.canRespond)
                     const isOperationalPhase = cruise.status === 'IN_PROGRESS' || cruise.status === 'COMPLETED'
-                    const detailUrl = linkedTask
-                      ? `/admin/cruises/${encodeURIComponent(cruise.cruiseId)}?work=program&returnTo=${encodeURIComponent(currentReturnUrl)}`
-                      : `/admin/cruises/${encodeURIComponent(cruise.cruiseId)}?returnTo=${encodeURIComponent(currentReturnUrl)}`
-                    const opsUrl = `/admin/program-operations?cruiseId=${encodeURIComponent(cruise.cruiseId)}`
+                    const detailUrl = routes.asm.preparation.detail(cruise.cruiseId, { returnTo: currentReturnUrl })
+                    const opsUrl = routes.asm.programs.detail(cruise.cruiseId)
                     const schedule = formatCompactSchedule(cruise.departureDatetime, cruise.returnDatetime)
                     return (
                       <tr key={cruise.cruiseId}>
@@ -652,7 +653,7 @@ export function AsmPreparationInbox() {
                 </Button>
               ) : (
                 <ButtonLink
-                  to={`/admin/cruises/${encodeURIComponent(previewTask.cruiseId)}?work=program&asmTab=overview&returnTo=${encodeURIComponent(currentReturnUrl)}`}
+                  to={routes.asm.preparation.detail(previewTask.cruiseId, { returnTo: currentReturnUrl })}
                 >
                   Mở chi tiết chuyến
                 </ButtonLink>

@@ -204,7 +204,7 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
    setPendingIntent(null);setUncertain(false);setAction(null)
    if(action==='submit')setEvidence('')
    if(action==='request-revision'){setRecallPackages(false);setRecallSaleTerms(false)}
-   if(action==='request-revision'&&mode==='review'){void navigate('/admin/cruise-plan-reviews?mode=tour-dossiers&filter=returned');return}
+   if(action==='request-revision'&&mode==='review'){void navigate('/operations/reviews?mode=tour-dossiers&filter=returned');return}
    setSuccess(actual.subsequentlyUpdated?'Quyết định đã được ghi nhận. Hồ sơ hiện có cập nhật mới hơn từ hệ thống.':confirmedDecisionCopy(capturedIntent))
    setEpoch(n=>n+1);query.retry();onChanged?.()
   }

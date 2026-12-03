@@ -1,4 +1,5 @@
 export { CruiseDetailPage } from './pages/CruiseDetailPage'
+export { AsmPreparationDetailPage } from './pages/AsmPreparationDetailPage'
 export { CruiseFormPage } from './pages/CruiseFormPage'
 export { CruiseListPage } from './pages/CruiseListPage'
 export { CruiseOperations } from './components/CruiseOperations'

@@ -25,7 +25,7 @@ export function FleetDialogs({ dialog, ship, onChange, onSaved }: { dialog: Flee
   if (dialog.type === 'deleteShip') {
     if (!access.canDo('SHIP_DELETE')) return null
     return <Modal title="Xóa tàu chưa sử dụng?" description={`${ship.code} · ${ship.name}`} busy={mutation.busy} onClose={() => onChange(null)} protectChanges={false}
-      footer={<><Button tone="secondary" data-overlay-dismiss disabled={mutation.busy} onClick={() => onChange(null)}>Hủy</Button><Button tone="danger" disabled={mutation.busy} onClick={() => void mutation.run(async () => { if (!access.canDo('SHIP_DELETE')) return; await shipDeckCabinApi.deleteUnused('ships', ship.id); onChange(null); navigate('/admin/ships') })}>{mutation.busy ? 'Đang xóa…' : 'Xác nhận xóa'}</Button></>}>
+      footer={<><Button tone="secondary" data-overlay-dismiss disabled={mutation.busy} onClick={() => onChange(null)}>Hủy</Button><Button tone="danger" disabled={mutation.busy} onClick={() => void mutation.run(async () => { if (!access.canDo('SHIP_DELETE')) return; await shipDeckCabinApi.deleteUnused('ships', ship.id); onChange(null); navigate('/ship-management/ships') })}>{mutation.busy ? 'Đang xóa…' : 'Xác nhận xóa'}</Button></>}>
       {mutation.error && <Notice title="Chưa xóa được tàu" tone="error">{fleetError(mutation.error)}</Notice>}
     </Modal>
   }

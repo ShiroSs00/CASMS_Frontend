@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { ApiError } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { routes } from '@/shared/routing'
 import { Button, ButtonLink, EditorLayout, Field, FormErrorSummary, FormSection, Notice, PageHeader, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { activityApi, type ActivityCatalogEntry } from '../api/activity-api'
 import { ActivityFrame } from '../components/ActivityUI'
@@ -29,7 +30,7 @@ export function ActivityCatalogEditor({ initial }: { initial?: ActivityCatalogEn
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState('')
   const guard = useUnsavedFormGuard(JSON.stringify(draft) !== JSON.stringify(baseline), busy)
   const allowed = access.canDo(initial ? 'ACTIVITY_UPDATE' : 'ACTIVITY_CREATE')
-  const back = initial ? `/admin/activities/${initial.id}` : '/admin/activities'
+  const back = initial ? routes.asm.catalog.activities.detail(initial.id) : routes.asm.catalog.activities.list()
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -67,7 +68,7 @@ export function ActivityCatalogEditor({ initial }: { initial?: ActivityCatalogEn
         throw new ApiError('Phản hồi chưa xác nhận đúng hoạt động đã lưu.', 502)
       }
       guard.allowLeave()
-      navigate(`/admin/activities/${saved.id}`)
+      navigate(routes.asm.catalog.activities.detail(saved.id))
     } catch (reason) {
       setUncertain(Boolean(savedId) || mutationOutcomeUnknown(reason))
       setError(reason instanceof Error ? reason.message : 'Chưa lưu được hoạt động.')

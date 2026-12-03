@@ -54,7 +54,7 @@ export function CruisePackageMappingEvidence({
           <ul>
             {mapping.cabinIds.map((id, index) => (
               <li key={id}>
-                <ButtonLink tone="secondary" to={`/admin/cabins/${encodeURIComponent(id)}`}>
+                <ButtonLink tone="secondary" to={`/ship-management/cabins/${encodeURIComponent(id)}`}>
                   Xem cabin {index + 1}
                 </ButtonLink>
               </li>

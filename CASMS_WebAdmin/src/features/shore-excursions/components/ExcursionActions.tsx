@@ -27,7 +27,7 @@ export function ExcursionActions({ excursion, onRefresh, children }: { excursion
     })
     if (!result.ok) return
     setAction(null)
-    if (action === 'remove') navigate('/admin/shore-excursions')
+    if (action === 'remove') navigate('/asm/catalog/excursions')
     else onRefresh()
   }
   const inPreparation = excursion.canManageLifecycle === false || excursion.cruiseStatus === 'DRAFT'

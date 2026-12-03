@@ -48,11 +48,11 @@ export function SupplierDetail({ supplier, embedded = false, actionInProgress = 
     }
   }
   const actions = <div className={styles.actions}>
-    {access.canDo('SUPPLIER_UPDATE') && <ButtonLink to={`/admin/suppliers/${supplier.id}/edit`}>Chỉnh sửa</ButtonLink>}
+    {access.canDo('SUPPLIER_UPDATE') && <ButtonLink to={`/asm/suppliers/${supplier.id}/edit`}>Chỉnh sửa</ButtonLink>}
     {access.canDo('SUPPLIER_VERIFY') && supplier.verificationStatus !== 'VERIFIED' && <Button tone="secondary" disabled={actionInProgress !== null} onClick={() => { onDismissFeedback?.(); setVerifyNoteError(''); setShowVerifyModal(true) }}>Xác minh nhà cung cấp</Button>}
     {access.canDo('SUPPLIER_STATUS_CHANGE') && <Button tone="secondary" busy={isStatusBusy} disabled={supplier.status === 'INACTIVE' && !canActivate} title={supplier.status === 'INACTIVE' && !canActivate ? 'Cần xác minh nhà cung cấp trước khi kích hoạt.' : undefined} onClick={onToggleStatus}>{supplier.status === 'ACTIVE' ? 'Tạm dừng' : 'Kích hoạt'}</Button>}
     {access.canDo('SUPPLIER_DELETE') && <Button tone="danger" disabled={actionInProgress !== null} onClick={() => { onDismissFeedback?.(); setShowDeleteModal(true) }}>Xóa</Button>}
-    <ButtonLink tone="secondary" to={`/admin/shore-excursions?supplierId=${supplier.id}`}>Các chuyến tham quan</ButtonLink>
+    <ButtonLink tone="secondary" to={`/asm/catalog/excursions?supplierId=${supplier.id}`}>Các chuyến tham quan</ButtonLink>
   </div>
   return <div className={styles.stack}>
     {!embedded ? <PageHeader title={supplier.supplierName} actions={actions} /> : actions}

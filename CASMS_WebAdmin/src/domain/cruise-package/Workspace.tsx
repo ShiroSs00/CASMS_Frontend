@@ -1635,7 +1635,7 @@ function TemplateWorkspace() {
   const access = useSessionAccess()
   const [searchParams] = useSearchParams()
   const rawReturnTo = searchParams.get('returnTo')
-  const safeReturnTo = rawReturnTo && rawReturnTo.startsWith('/admin/') && !rawReturnTo.startsWith('//') ? rawReturnTo : null
+  const safeReturnTo = rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//') && !rawReturnTo.includes('\\') ? rawReturnTo : null
   const canWrite = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && access.canDo('TOUR_PACKAGE_MANAGE') && access.has('SHIP_READ')
   const [epoch, setEpoch] = useState(0)
   const [selected, setSelected] = useState('')

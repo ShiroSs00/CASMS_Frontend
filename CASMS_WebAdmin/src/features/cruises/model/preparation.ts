@@ -9,8 +9,16 @@ export function preparationSection(value: string | null): DepartureSection {
   return departureSections.some(([key]) => key === value) ? value as DepartureSection : 'overview'
 }
 export function cruiseListReturn(value: string | null): string {
-  if (!value) return '/admin/cruises'
-  try { const url = new URL(value, 'https://ocvviet.local'); return url.origin === 'https://ocvviet.local' && url.pathname === '/admin/cruises' ? url.pathname + url.search : '/admin/cruises' } catch { return '/admin/cruises' }
+  if (!value) return '/cruise-management/cruises'
+  try {
+    const url = new URL(value, 'https://ocvviet.local')
+    if (url.origin !== 'https://ocvviet.local') return '/cruise-management/cruises'
+    if (url.pathname === '/cruise-management/cruises' || url.pathname === '/operations/cruises') {
+      return url.pathname + url.search
+    }
+    if (url.pathname === '/admin/cruises') return '/cruise-management/cruises' + url.search
+    return '/cruise-management/cruises'
+  } catch { return '/cruise-management/cruises' }
 }
 export function preparationIssueSection(check: ReadinessCheck): DepartureSection {
   return check.key === 'SHIP' || check.key === 'CONFIGURATION' ? 'resources' : check.key === 'ITINERARY' || check.key === 'PORTS' || check.key === 'SCHEDULE' ? 'schedule' : 'checks'

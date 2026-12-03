@@ -1276,7 +1276,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
                         )}
                       />
                       {candidates.length === 0 && access.canDo('USER_CREATE') && (
-                        <ButtonLink to="/admin/system" tone="secondary" size="compact" autoWidth>
+                        <ButtonLink to="/hr/employees" tone="secondary" size="compact" autoWidth>
                           Bổ sung nhân viên mới →
                         </ButtonLink>
                       )}
@@ -1374,7 +1374,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
                           </select>
                         </Field>
                         {candidates.length === 0 && access.canDo('USER_CREATE') && (
-                          <ButtonLink to="/admin/system" tone="secondary" size="compact" autoWidth>
+                          <ButtonLink to="/hr/employees" tone="secondary" size="compact" autoWidth>
                             Bổ sung nhân viên mới →
                           </ButtonLink>
                         )}

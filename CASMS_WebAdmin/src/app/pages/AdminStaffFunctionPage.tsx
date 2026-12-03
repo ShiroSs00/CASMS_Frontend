@@ -6,8 +6,9 @@ import { useSessionAccess } from '@/shared/auth'
 import { DepartureManifestWorkspace } from '@/domain/cruise-manifest'
 import { CruiseOperations } from '@/features/cruises'
 
-export function AdminStaffFunctionPage() {
-  const { area } = useParams()
+export function AdminStaffFunctionPage({ area: propArea }: { area?: 'checkin' | 'finance' } = {}) {
+  const { area: paramArea } = useParams()
+  const area = propArea ?? paramArea
   const access = useSessionAccess()
   if (area === 'finance') return <FinanceBookingsPage />
   if (area === 'checkin' && access.roles.includes('BOOKING_AGENT') && !access.has('CRUISE_MANIFEST_READ')) {

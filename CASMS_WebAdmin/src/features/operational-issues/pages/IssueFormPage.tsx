@@ -121,7 +121,7 @@ export function IssueFormPage() {
           description: form.description.trim(),
         })
         unsavedGuard.allowLeave()
-        navigate(`/admin/issues/${updated.id}`)
+        navigate(`/operations/issues/${updated.id}`)
       } else {
         const created = await operationalIssuesApi.create({
           shipId: form.shipId.trim(),
@@ -132,7 +132,7 @@ export function IssueFormPage() {
           description: form.description.trim(),
         })
         unsavedGuard.allowLeave()
-        navigate(`/admin/issues/${created.id}`)
+        navigate(`/operations/issues/${created.id}`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Thao tác không thành công.')
@@ -148,7 +148,7 @@ export function IssueFormPage() {
         title={isEdit ? `Chỉnh sửa sự cố ${existingIssue ? existingIssue.code : ''}` : 'Báo cáo sự cố mới'}
 
         actions={
-          <Link className={styles.secondaryButton} to={isEdit && issueId ? `/admin/issues/${issueId}` : '/admin/issues'}>
+          <Link className={styles.secondaryButton} to={isEdit && issueId ? `/operations/issues/${issueId}` : '/operations/issues'}>
             Hủy và quay lại
           </Link>
         }
@@ -158,7 +158,7 @@ export function IssueFormPage() {
 
       {!allowed && <Notice title="Chưa có quyền lưu sự cố" tone="warning">{access.status === 'loading' ? 'Đang tải quyền tài khoản…' : access.error || 'Tài khoản chưa có quyền thực hiện thao tác này.'}</Notice>}
       {!isEdit && [ships, cruises, cabins].some(query => query.loading) && <Loading label="Đang tải danh mục tàu, chuyến và cabin…" />}
-      {!isEdit && ships.data?.length === 0 && <Notice title="Chưa có tàu để gắn sự cố">Cần có tàu trong danh mục trước khi báo cáo sự cố. <Link to="/admin/ships">Mở danh mục tàu</Link></Notice>}
+      {!isEdit && ships.data?.length === 0 && <Notice title="Chưa có tàu để gắn sự cố">Cần có tàu trong danh mục trước khi báo cáo sự cố. <Link to="/ship-management/ships">Mở danh mục tàu</Link></Notice>}
       {!isEdit && [ships, cruises, cabins].map((query, index) => query.error && <Notice key={index} title={`Không tải được ${['tàu', 'chuyến', 'cabin'][index]}`} tone="error">{query.error.message}<Button onClick={query.retry}>Thử lại</Button></Notice>)}
       {error && (
         <Notice title="Lỗi thao tác" tone="error">
@@ -171,7 +171,7 @@ export function IssueFormPage() {
           <p>
             {existingIssue ? <>Sự cố đang ở trạng thái <strong>{issueStatusLabels[existingIssue.status]}</strong>. Chỉ có thể chỉnh sửa sự cố đang mở.</> : 'Chưa tải được hồ sơ sự cố để chỉnh sửa.'}
           </p>
-          <Link className={styles.secondaryButton} to={`/admin/issues/${issueId}`}>Quay lại chi tiết</Link>
+          <Link className={styles.secondaryButton} to={`/operations/issues/${issueId}`}>Quay lại chi tiết</Link>
         </Notice>
       )}
 
@@ -264,7 +264,7 @@ export function IssueFormPage() {
                 type="button"
                 tone="secondary"
                 disabled={busy}
-                onClick={() => navigate(isEdit && issueId ? `/admin/issues/${issueId}` : '/admin/issues')}
+                onClick={() => navigate(isEdit && issueId ? `/operations/issues/${issueId}` : '/operations/issues')}
               >
                 Hủy
               </Button>

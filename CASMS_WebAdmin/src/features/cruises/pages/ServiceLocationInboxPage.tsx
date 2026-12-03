@@ -23,7 +23,7 @@ export function ServiceLocationInboxPage() {
     if (requestId) next.set('requestId', requestId)
     const serviceId = params.get('serviceId')
     if (serviceId) next.set('serviceId', serviceId)
-    return <Navigate to={`/admin/staffing-reviews?${next.toString()}`} replace />
+    return <Navigate to={`/ship-management/staffing-reviews?${next.toString()}`} replace />
   }
   return <LegacyServiceLocationInbox requestedId={requestedId} params={params} setParams={setParams} />
 }

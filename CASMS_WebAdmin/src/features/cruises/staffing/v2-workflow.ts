@@ -73,14 +73,14 @@ export function getV2DossierLink(
   if (!isV2Workflow(request)) return null
   if (role === 'CRM' && (request.status === 'HR_SUBMITTED' || request.status === 'SHIP_CONFIRMED')) {
     return {
-      to: `/admin/cruises/${encodeURIComponent(request.cruiseId)}?section=preparation`,
+      to: `/cruise-management/cruises/${encodeURIComponent(request.cruiseId)}?section=preparation`,
       label: 'Mở hồ sơ chuyến',
       description: 'Quản lý lịch trình rà soát tổng thể và bấm Gửi duyệt trong Hồ sơ chuyến để đồng bộ xác nhận nhân sự và trình Quản lý vận hành.',
     }
   }
   if (role === 'OPS' && request.status === 'PLANNER_CONFIRMED') {
     return {
-      to: '/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending',
+      to: '/operations/reviews?mode=tour-dossiers&filter=pending',
       label: 'Mở danh sách duyệt hồ sơ chuyến',
       description: 'Phê duyệt hoặc yêu cầu chỉnh sửa phương án nhân sự luồng V2 được thực hiện đồng bộ trực tiếp trong Hồ sơ chuyến khởi hành.',
     }
@@ -232,6 +232,6 @@ export function parsePackageBenefitUnboundErrors(
 }
 
 export function buildAsmPackageLink(cruiseId: string, offerId?: string | null): string {
-  const base = `/admin/cruises/${encodeURIComponent(cruiseId)}?work=program&asmTab=packages`
+  const base = `/asm/preparation/${encodeURIComponent(cruiseId)}/packages`
   return offerId ? `${base}&offerId=${encodeURIComponent(offerId)}` : base
 }

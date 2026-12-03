@@ -53,7 +53,7 @@ function FormContent({ kind, data, ship, deck, cabin, hostId, deckId }:
         : kind === 'decks' ? await shipDeckCabinApi.saveDeck(deckDraft, source?.id)
           : await shipDeckCabinApi.saveCabin(cabinDraft, source?.id)
       setDirty(false)
-      navigate(returnTo??`/admin/${kind}/${saved.id}`, { state: { saved: true } })
+      navigate(returnTo??`/ship-management/${kind}/${saved.id}`, { state: { saved: true } })
     })
   }
   const deckShip = data.ships.find((row) => row.id === deckDraft.shipId)
@@ -107,10 +107,10 @@ function FormContent({ kind, data, ship, deck, cabin, hostId, deckId }:
               <SelectField label="Trạng thái *" value={cabinDraft.status} disabled={mutation.busy} error={errors.status} onChange={(value) => changeCabin('status', value as CabinStatus)}>{Object.entries(cabinStatuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</SelectField>
               <label className={`${styles.check} ${styles.full}`}><input type="checkbox" checked={cabinDraft.accessible} aria-invalid={Boolean(errors.accessible)} disabled={mutation.busy} onChange={(event) => changeCabin('accessible', event.target.checked)} />Hỗ trợ người khuyết tật / tiếp cận</label>
               {errors.accessible && <Notice title="Thông tin tiếp cận chưa hợp lệ" tone="error">{errors.accessible}</Notice>}
-              {!data.decks.some((row) => row.shipId === cabinDraft.shipId) && cabinDraft.shipId && <div className={styles.full}><Notice title="Tàu chưa có boong" tone="warning">Tạo boong cho tàu trước khi thêm cabin. <Link className={styles.link} to={`/admin/decks/new?ship=${cabinDraft.shipId}`}>Thêm boong</Link></Notice></div>}
+              {!data.decks.some((row) => row.shipId === cabinDraft.shipId) && cabinDraft.shipId && <div className={styles.full}><Notice title="Tàu chưa có boong" tone="warning">Tạo boong cho tàu trước khi thêm cabin. <Link className={styles.link} to={`/ship-management/decks/new?ship=${cabinDraft.shipId}`}>Thêm boong</Link></Notice></div>}
             </FormSection>}
           </div>
-          <div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => navigate(source ? `/admin/${kind}/${source.id}` : `/admin/${kind}${hostId && kind !== 'ships' ? `?ship=${hostId}` : ''}`)}>Hủy</Button><Button type="submit" disabled={mutation.busy || !permitted}>{mutation.busy ? 'Đang lưu…' : source ? 'Lưu thay đổi' : `Tạo ${kindLabels[kind]}`}</Button></div>
+          <div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => navigate(source ? `/ship-management/${kind}/${source.id}` : `/ship-management/${kind}${hostId && kind !== 'ships' ? `?ship=${hostId}` : ''}`)}>Hủy</Button><Button type="submit" disabled={mutation.busy || !permitted}>{mutation.busy ? 'Đang lưu…' : source ? 'Lưu thay đổi' : `Tạo ${kindLabels[kind]}`}</Button></div>
         </Panel>
       </form></EditorLayout>
     </div>
@@ -125,9 +125,9 @@ function FormPage({ kind }: { kind: EntityKind }) {
   const contextError = kind === 'decks' ? deckValidationContextError(data) : kind === 'cabins' ? cabinValidationContextError(data) : ''
   if (contextError) return <DataState loading={false} error={contextError} retry={retry} />
   if (entity.loading || entity.error) return <DataState loading={entity.loading} error={entity.error} retry={entity.retry} />
-  if (id && !entity.data) return <NotFound back={`/admin/${kind}`} />
+  if (id && !entity.data) return <NotFound back={`/ship-management/${kind}`} />
   const item = entity.data
-  if (item && 'code' in item && item.shipTypeId) return <Navigate replace to={`/admin/ships/${item.id}`} />
+  if (item && 'code' in item && item.shipTypeId) return <Navigate replace to={`/ship-management/ships/${item.id}`} />
   return <FormContent key={`${kind}:${id ?? 'new'}`} kind={kind} data={data} hostId={params.get('ship') ?? (kind === 'cabins' ? data.decks.find(row => row.id === params.get('deck'))?.shipId ?? '' : '')} deckId={params.get('deck') ?? ''}
     ship={item && 'code' in item ? item : undefined}
     deck={item && !('code' in item) && !('deckId' in item) ? item : undefined}

@@ -348,7 +348,7 @@ export function CruiseWorkInboxPage() {
     next.set('section', 'handoff')
     const cruiseId = params.get('cruiseId')
     if (cruiseId) next.set('cruiseId', cruiseId)
-    return <Navigate to={`/admin/staffing-reviews?${next.toString()}`} replace />
+    return <Navigate to={`/ship-management/staffing-reviews?${next.toString()}`} replace />
   }
   if (primaryRole === 'ACTIVITY_SERVICE_MANAGER' || (access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.includes('SHIP_MANAGER'))) {
     return <AsmPreparationInbox />
@@ -502,14 +502,14 @@ function CruiseWorkInboxContent() {
               {isShipManager && pendingLocationCount > 0 ? (
                 <>
                   <p>Hiện có <strong>{pendingLocationCount} đề nghị bố trí dịch vụ</strong> từ Quản lý dịch vụ đang chờ bạn duyệt.</p>
-                  <ButtonLink to="/admin/service-locations" autoWidth>
+                  <ButtonLink to="/ship-management/service-locations" autoWidth>
                     Chuyển tới Đề nghị bố trí dịch vụ →
                   </ButtonLink>
                 </>
               ) : isShipManager && pendingStaffingCount > 0 ? (
                 <>
                   <p>Hiện có <strong>{pendingStaffingCount} phương án tàu</strong> đang chờ bạn xác nhận.</p>
-                  <ButtonLink to="/admin/staffing-reviews" autoWidth>
+                  <ButtonLink to="/ship-management/staffing-reviews" autoWidth>
                     Mở Chuẩn bị phương án tàu →
                   </ButtonLink>
                 </>
@@ -597,11 +597,11 @@ export function ShipHandoffWorkItem({ task, onChanged, current }: { task: Cruise
 
 function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => void; current: boolean }) {
   const access = useSessionAccess()
-  const cruisePath = `/admin/cruises/${encodeURIComponent(task.cruiseId)}`
+  const cruisePath = task.group === 'ASM' ? `/asm/preparation/${encodeURIComponent(task.cruiseId)}` : `/ship-management/preparation/${encodeURIComponent(task.cruiseId)}`
   const programContext = '?work=program'
   const canOpenProgram = task.group === 'ASM' && canRoleOpenAdminPath(access.roles, cruisePath, programContext, access)
-  const canOpenLocations = task.group === 'SHIP' && canRoleOpenAdminPath(access.roles, '/admin/service-locations', '', access)
-  const canOpenStaffingReview = task.group === 'SHIP' && canRoleOpenAdminPath(access.roles, '/admin/staffing-reviews', '', access)
+  const canOpenLocations = task.group === 'SHIP' && canRoleOpenAdminPath(access.roles, '/ship-management/service-locations', '', access)
+  const canOpenStaffingReview = task.group === 'SHIP' && canRoleOpenAdminPath(access.roles, '/ship-management/staffing-reviews', '', access)
   const shipTemplates = useShipPackageTemplates(task.group === 'ASM' ? task.shipId : null)
   const shouldReadOffers = task.group === 'ASM' && task.canRespond && access.has('TOUR_PACKAGE_MANAGE')
   const asmOffers = useReadQuery(
@@ -656,12 +656,12 @@ function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => v
             </ButtonLink>
           )}
           {task.canRespond && task.group === 'SHIP' && canOpenLocations && (
-            <ButtonLink to={`/admin/service-locations?cruiseId=${encodeURIComponent(task.cruiseId)}`} tone="secondary" size="compact" autoWidth>
+            <ButtonLink to={`/ship-management/service-locations?cruiseId=${encodeURIComponent(task.cruiseId)}`} tone="secondary" size="compact" autoWidth>
               Đề nghị bố trí dịch vụ
             </ButtonLink>
           )}
           {task.canRespond && task.group === 'SHIP' && canOpenStaffingReview && (
-            <ButtonLink to="/admin/staffing-reviews" tone="secondary" size="compact" autoWidth>
+            <ButtonLink to="/ship-management/staffing-reviews" tone="secondary" size="compact" autoWidth>
               Phương án tàu
             </ButtonLink>
           )}

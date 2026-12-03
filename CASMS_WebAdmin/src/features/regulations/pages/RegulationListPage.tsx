@@ -127,7 +127,7 @@ export function RegulationListPage() {
         title="Quy định vận hành"
 
         actions={access.canDo('REGULATION_CREATE')&&
-          <Button disabled={!access.canDo('REGULATION_CREATE')} onClick={() => {if(access.canDo('REGULATION_CREATE'))navigate('/admin/regulations/new')}}>
+          <Button disabled={!access.canDo('REGULATION_CREATE')} onClick={() => {if(access.canDo('REGULATION_CREATE'))navigate('/operations/regulations/new')}}>
             Tạo quy định
           </Button>
         }
@@ -277,7 +277,7 @@ export function RegulationListPage() {
                       {appliedQuery.effectiveOnly&&<td><StatusBadge status={item.effectiveStatus} /></td>}
                       <td>
                         <Button tone="text" size="compact" autoWidth
-                          onClick={() => navigate(`/admin/regulations/${item.id}`)}
+                          onClick={() => navigate(`/operations/regulations/${item.id}`)}
                           type="button"
                         >
                           Xem {item.code}

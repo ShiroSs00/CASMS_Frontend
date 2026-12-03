@@ -139,7 +139,7 @@ export function SupplierDetailPage({ recordId, embedded = false, onDeleted, onCh
     setActionFeedback(null)
     try {
       await supplierApi.deleteUnused(supplier.id)
-      if (embedded && onDeleted) onDeleted(); else navigate('/admin/suppliers')
+      if (embedded && onDeleted) onDeleted(); else navigate('/asm/suppliers')
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setActionFeedback({
@@ -169,7 +169,7 @@ export function SupplierDetailPage({ recordId, embedded = false, onDeleted, onCh
           <h1>{error.isNotFound ? 'Không tìm thấy nhà cung cấp' : 'Lỗi tải dữ liệu'}</h1>
           <p>{error.message}</p>
           <div className={styles.headerActions}>
-            <Link to="/admin/suppliers" className={styles.returnLink}>
+            <Link to="/asm/suppliers" className={styles.returnLink}>
               Quay lại danh sách
             </Link>
             {!error.isNotFound && (

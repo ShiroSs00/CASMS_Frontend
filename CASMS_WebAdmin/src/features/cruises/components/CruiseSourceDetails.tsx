@@ -15,7 +15,7 @@ export function CruiseSourceDetails({cruise}:{cruise:CruiseRecord}) {
       <p><strong>{cruise.sourceTripCode??'Chưa có mã lịch trình mẫu'}</strong> · {cruise.sourceVersionNumber==null?'Chưa có số phiên bản':'Phiên bản '+cruise.sourceVersionNumber}</p>
       <div className={styles.sourceReferenceActions}>
     {cruise.sourceTripId&&access.roles.includes('CRUISE_MANAGER')&&access.canDo('CRUISE_CREATE')&&<Button tone="secondary" size="compact" autoWidth onClick={()=>setPreview(true)}>Xem lịch trình mẫu</Button>}
-    {access.has('CRUISE_READ')&&<ButtonLink tone="secondary" size="compact" autoWidth to={'/admin/cruises?'+new URLSearchParams({sourceVersionId:cruise.sourceVersionId,...(cruise.sourceTripId?{sourceTripId:cruise.sourceTripId}:{})})}>Các chuyến cùng mẫu</ButtonLink>}
+    {access.has('CRUISE_READ')&&<ButtonLink tone="secondary" size="compact" autoWidth to={'/cruise-management/cruises?'+new URLSearchParams({sourceVersionId:cruise.sourceVersionId,...(cruise.sourceTripId?{sourceTripId:cruise.sourceTripId}:{})})}>Các chuyến cùng mẫu</ButtonLink>}
       </div>
     </div>
 

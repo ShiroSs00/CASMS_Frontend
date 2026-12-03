@@ -639,8 +639,8 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
              tone="secondary"
              autoWidth
              to={programWork
-              ? `/admin/activities/${p.id}?cruiseId=${encodeURIComponent(cruiseId)}&returnTo=${encodeURIComponent(`/admin/cruises/${cruiseId}?work=program&asmTab=program`)}`
-              : `/admin/activities/${p.id}?cruiseId=${encodeURIComponent(cruiseId)}&returnTo=${encodeURIComponent(`/admin/cruises/${cruiseId}?section=program`)}`}
+              ? `/asm/programs/${encodeURIComponent(cruiseId)}/activities/${encodeURIComponent(p.id)}?cruiseId=${encodeURIComponent(cruiseId)}&returnTo=${encodeURIComponent(`/asm/preparation/${cruiseId}/program`)}`
+              : `/asm/programs/${encodeURIComponent(cruiseId)}/activities/${encodeURIComponent(p.id)}?cruiseId=${encodeURIComponent(cruiseId)}&returnTo=${encodeURIComponent(`/cruise-management/cruises/${cruiseId}?section=program`)}`}
              aria-label={(programWork ? 'Xem chi tiết hoạt động: ' : 'Điều hành hoạt động: ') + p.name}
             >
              {programWork ? 'Xem chi tiết' : 'Điều hành'}

@@ -37,7 +37,7 @@ export function DepartureSourcePicker({
           <Button tone="secondary" autoWidth disabled={disabled} onClick={() => {setInput('');setFilter({keyword:'',page:0})}}>Xóa từ khóa</Button>
         </Empty> : <Empty title="Chưa có mẫu lịch trình">
           <p>Tạo mẫu trong mục Lập lịch trình để dùng khi tạo tour.</p>
-          {!disabled && <ButtonLink to="/admin/trips" tone="secondary" autoWidth>Mở Lập lịch trình</ButtonLink>}
+          {!disabled && <ButtonLink to="/cruise-management/trips" tone="secondary" autoWidth>Mở Lập lịch trình</ButtonLink>}
         </Empty>
       )}
       {query.data.totalPages>1&&<div style={{display:'flex',gap:12,alignItems:'center',marginTop:'10px'}}><Button tone="secondary" disabled={disabled||filter.page===0} onClick={()=>setFilter(old=>({...old,page:old.page-1}))}>Trang trước</Button><span>Trang {filter.page+1}/{query.data.totalPages}</span><Button tone="secondary" disabled={disabled||filter.page+1>=query.data.totalPages} onClick={()=>setFilter(old=>({...old,page:old.page+1}))}>Trang sau</Button></div>}

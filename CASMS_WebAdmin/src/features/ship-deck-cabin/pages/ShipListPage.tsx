@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
+import { activeWorkspacePrefix } from '@/shared/routing'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, PermissionLink } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { PageControls } from '../ship-types/Catalog'
@@ -60,7 +61,8 @@ function Filters({ filters, options, canViewArchive, onSubmit, onReset }: {
 
 export function ShipListPage() {
   const access = useSessionAccess()
-  const { search: locationSearch, state } = useLocation()
+  const { pathname, search: locationSearch, state } = useLocation()
+  const wsBase = activeWorkspacePrefix(pathname, 'ship-management')
   const [, setParams] = useSearchParams()
   const params = new URLSearchParams(locationSearch)
   const filters = readShipListFilters(params)
@@ -93,7 +95,7 @@ export function ShipListPage() {
 
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Danh sách tàu"
-      actions={access.roles.includes('SHIP_MANAGER') && <ButtonLink to="/admin/ships/new">Tạo tàu</ButtonLink>} />
+      actions={access.roles.includes('SHIP_MANAGER') && wsBase === '/ship-management' && <ButtonLink to="/ship-management/ships/new">Tạo tàu</ButtonLink>} />
     {state?.archivedShipName && <Notice title="Đã lưu trữ tàu" tone="success">{state.archivedShipName}</Notice>}
     {types.error && <Notice tone="warning" title="Chưa tải được toàn bộ danh mục loại tàu">
       Danh sách tàu vẫn tra cứu được. <Button tone="text" onClick={types.retry}>Tải lại danh mục</Button>
@@ -113,11 +115,11 @@ export function ShipListPage() {
           </Empty> : result.data.content.length ? <DataTable label="Danh sách tàu" numericColumns={[2]}
             headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Hạn đăng kiểm', 'Trạng thái', 'Thao tác']}>
             {result.data.content.map(ship => <tr key={ship.id}>
-              <th scope="row"><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
+              <th scope="row"><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
               <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : '—'}</td>
               <td className={styles.number}>{ship.capacity.toLocaleString('vi-VN')}</td>
               <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{ship.classificationExpiryDate ? formatDate(ship.classificationExpiryDate) : 'Chưa cung cấp'}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
-              <td><PermissionLink to={'/admin/ships/' + ship.id} state={{ listQuery }}
+              <td><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}
                 aria-label={'Chi tiết tàu ' + ship.name}>Chi tiết</PermissionLink></td>
             </tr>)}
           </DataTable> : <Empty title={filtered ? 'Không có tàu phù hợp' : 'Chưa có tàu trong phạm vi quản lý'}>

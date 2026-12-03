@@ -77,7 +77,7 @@ function CruiseRoute({ item }: { item: CruiseListItem }) {
   </div>
 }
 
-export function CruiseTable({ items, returnTo='/admin/cruises', bookingOnly=false }: { items: CruiseListItem[]; returnTo?:string; bookingOnly?:boolean }) {
+export function CruiseTable({ items, returnTo='/cruise-management/cruises', bookingOnly=false }: { items: CruiseListItem[]; returnTo?:string; bookingOnly?:boolean }) {
   return <div className={styles.cruiseResults}>
     <DataTable label="Danh sách chuyến khởi hành" headers={['Chuyến khởi hành', 'Tuyến đi', 'Ngày khởi hành', 'Tàu', bookingOnly?'Trạng thái bán':'Trạng thái']}>
       {items.map((item) => {
@@ -86,7 +86,7 @@ export function CruiseTable({ items, returnTo='/admin/cruises', bookingOnly=fals
         const progress = cruiseListProgress(item)
         return <tr key={item.cruise.cruiseId}>
           <td>
-            <div className={styles.tripCell}><Link className={styles.rowLink} to={`/admin/cruises/${item.cruise.cruiseId}?${new URLSearchParams({returnTo})}`}>{item.cruise.cruiseName}</Link><span>{item.cruise.cruiseCode}</span></div>
+            <div className={styles.tripCell}><Link className={styles.rowLink} to={`/cruise-management/cruises/${item.cruise.cruiseId}?${new URLSearchParams({returnTo})}`}>{item.cruise.cruiseName}</Link><span>{item.cruise.cruiseCode}</span></div>
             <div className={styles.compactTourInfo}>
               <CruiseRoute item={item} />
               <span>Khởi hành {departure}</span>
@@ -116,7 +116,7 @@ export function CruiseListContent({ state, query, onPage, onRetry, bookingOnly=f
     ? <Empty title="Không có chuyến khởi hành phù hợp với bộ lọc" />
     : <Empty title={bookingOnly ? 'Chưa có chuyến đang nhận đặt chỗ' : 'Chưa có chuyến khởi hành'} />
   return <>
-    <CruiseTable items={state.data.items} returnTo={'/admin/cruises?'+serializeCruiseQuery(query)} bookingOnly={bookingOnly} />
+    <CruiseTable items={state.data.items} returnTo={'/cruise-management/cruises?'+serializeCruiseQuery(query)} bookingOnly={bookingOnly} />
     <div className={styles.pagination}><span>Hiển thị {(state.data.page - 1) * state.data.pageSize + 1}–{Math.min(state.data.page * state.data.pageSize, state.data.total)} trong {state.data.total} chuyến</span><div><Button tone="secondary" disabled={state.data.page <= 1} onClick={() => onPage(state.data.page - 1)}>Trước</Button><span className={styles.pageNumber}>{state.data.page}/{state.data.pageCount}</span><Button tone="secondary" disabled={state.data.page >= state.data.pageCount} onClick={() => onPage(state.data.page + 1)}>Sau</Button></div></div>
   </>
 }

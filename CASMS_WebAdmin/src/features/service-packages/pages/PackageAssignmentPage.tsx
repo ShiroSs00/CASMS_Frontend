@@ -21,7 +21,7 @@ const bookingLabels = { Draft: 'Chờ xác nhận', Confirmed: 'Đã xác nhận
 export function PackageAssignmentPage() {
   return <CatalogFrame><PageHeader title="Phân bổ gói dịch vụ"
 
-    actions={<ButtonLink tone="secondary" to="/admin/service-packages">Danh mục gói</ButtonLink>} />
+    actions={<ButtonLink tone="secondary" to="/asm/catalog/service-packages">Danh mục gói</ButtonLink>} />
 
     <BookingPackageAssignments />
   </CatalogFrame>

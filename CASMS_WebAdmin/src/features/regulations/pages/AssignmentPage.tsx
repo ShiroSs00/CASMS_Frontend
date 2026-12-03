@@ -310,9 +310,9 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
         title={title}
         description={snapshot?.host.description}
         actions={<>
-          {access.has('REGULATION_READ') && <ButtonLink tone="secondary" to="/admin/regulations">Danh mục quy định</ButtonLink>}
-          {type==='ship'&&routeId&&<ButtonLink tone="secondary" to={`/admin/ships/${encodeURIComponent(routeId)}`}>← Quay lại thông tin tàu</ButtonLink>}
-          {type==='cruise'&&routeId&&<ButtonLink tone="secondary" to={`/admin/cruises/${encodeURIComponent(routeId)}?section=resources`}>Về chuyến khởi hành</ButtonLink>}
+          {access.has('REGULATION_READ') && <ButtonLink tone="secondary" to="/operations/regulations">Danh mục quy định</ButtonLink>}
+          {type==='ship'&&routeId&&<ButtonLink tone="secondary" to={`/ship-management/ships/${encodeURIComponent(routeId)}`}>← Quay lại thông tin tàu</ButtonLink>}
+          {type==='cruise'&&routeId&&<ButtonLink tone="secondary" to={`/cruise-management/cruises/${encodeURIComponent(routeId)}?section=resources`}>Về chuyến khởi hành</ButtonLink>}
           {assignButton}
         </>}
       />

@@ -210,7 +210,7 @@ function TypeDetail({ id }: { id: string }) {
   }
   return <div className={`${styles.stack} ${styles.designPage} ${styles.detailWorkspace}`}>
     <header className={styles.detailHeader}>
-      <nav aria-label="Đường dẫn loại tàu"><PermissionLink to={admin ? '/admin/ship-types' : '/admin/ships'}>← {admin ? 'Loại tàu' : 'Danh sách tàu'}</PermissionLink></nav>
+      <nav aria-label="Đường dẫn loại tàu"><PermissionLink to={admin ? '/admin/ship-types' : '/ship-management/ships'}>← {admin ? 'Loại tàu' : 'Danh sách tàu'}</PermissionLink></nav>
       <div className={styles.detailHeaderRow}>
         <div className={styles.detailIdentity}><h1>{type?.name ?? 'Chi tiết loại tàu'}</h1>{type && <TypeStatusBadge status={type.status} />}</div>
         {type && <div className={styles.detailActions}>
@@ -218,7 +218,7 @@ function TypeDetail({ id }: { id: string }) {
             {type.status === 'ACTIVE' ? 'Ngừng sử dụng' : 'Bật sử dụng'}
           </Button>}
           {admin ? <ButtonLink to={'/admin/ship-types/' + id + '/edit'} autoWidth>Cập nhật thiết kế</ButtonLink>
-            : type.status === 'ACTIVE' && access.canDo('SHIP_READ') && <ButtonLink to={'/admin/ships/new?type=' + id}>Tạo tàu từ loại này</ButtonLink>}
+            : type.status === 'ACTIVE' && access.canDo('SHIP_READ') && <ButtonLink to={'/ship-management/ships/new?type=' + id}>Tạo tàu từ loại này</ButtonLink>}
         </div>}
       </div>
     </header>

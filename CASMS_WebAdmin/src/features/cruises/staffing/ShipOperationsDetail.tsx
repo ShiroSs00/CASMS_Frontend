@@ -126,7 +126,7 @@ export function ShipOperationsDetail({
                 tone="secondary"
                 size="compact"
                 autoWidth
-                to={`/admin/cruises/${encodeURIComponent(cruiseId)}?section=preparation`}
+                to={`/ship-management/preparation/${encodeURIComponent(cruiseId)}?section=preparation`}
               >
                 Hồ sơ chuẩn bị chuyến
               </ButtonLink>

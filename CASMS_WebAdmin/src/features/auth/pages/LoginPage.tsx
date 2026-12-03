@@ -6,15 +6,15 @@ import { authSession } from '../model/auth-session'
 import { Navigate, useSearchParams } from 'react-router'
 import { AuthPageShell } from '../components/AuthPageShell'
 import { LoginForm } from '../components/LoginForm'
-import { safeAdminReturnTo } from '../model/auth-types'
+import { safeStaffReturnTo } from '../model/auth-types'
 import { useAuth } from '../useAuth'
 
 export function LoginPage() {
   const auth = useAuth()
   const [params] = useSearchParams()
   const access = useSessionAccess()
-  const adminReturnTo = safeAdminReturnTo(params.get('returnTo'))
-  const destination = (roles: readonly string[]) => roleSafeAdminReturnTo(roles,adminReturnTo,access) ?? '/admin'
+  const staffReturnTo = safeStaffReturnTo(params.get('returnTo'))
+  const destination = (roles: readonly string[]) => roleSafeAdminReturnTo(roles, staffReturnTo, access) ?? '/403'
   const [arrivedExpired] = useState(auth.status === 'expired')
   const expired = arrivedExpired || params.get('reason') === 'expired'
   useEffect(() => { authSession.acknowledgeExpiry() }, [])

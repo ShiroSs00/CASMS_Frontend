@@ -77,11 +77,11 @@ export function SupplierFormPage() {
       if (mode === 'create') {
         const created = await supplierApi.create(payload)
         allowLeave?.()
-        navigate(`/admin/suppliers/${created.id}`)
+        navigate(`/asm/suppliers/${created.id}`)
       } else if (supplierId) {
         const updated = await supplierApi.update(supplierId, payload)
         allowLeave?.()
-        navigate(returnTo??`/admin/suppliers/${updated.id}`)
+        navigate(returnTo??`/asm/suppliers/${updated.id}`)
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -112,7 +112,7 @@ export function SupplierFormPage() {
             <h1>{error.isNotFound ? 'Không tìm thấy nhà cung cấp' : 'Lỗi tải dữ liệu'}</h1>
             <p>{error.message}</p>
             <div className={styles.actions}>
-              <Link className={styles.returnLink} to="/admin/suppliers">
+              <Link className={styles.returnLink} to="/asm/suppliers">
                 Quay lại danh sách
               </Link>
               {!error.isNotFound && (
@@ -142,8 +142,8 @@ export function SupplierFormPage() {
               onCancel={() =>
                 navigate(
                   returnTo ?? (mode === 'edit' && supplierId
-                    ? `/admin/suppliers/${supplierId}`
-                    : '/admin/suppliers'),
+                    ? `/asm/suppliers/${supplierId}`
+                    : '/asm/suppliers'),
                 )
               }
             /></EditorLayout>

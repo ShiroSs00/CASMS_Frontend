@@ -11,9 +11,9 @@ export type CatalogItem = { durationMinutes?: number | null; advanceNoticeMinute
 export type ServiceRequest = { serviceName?: string | null; passengerName?: string | null; bookingReference?: string | null; cruiseName?: string | null; shipName?: string | null; scheduledStart?: string | null; scheduledEnd?: string | null; location?: string | null; unitCode?: string | null; usageMode?: 'LEGACY' | 'PRE_CRUISE' | 'ONBOARD' | null; usagePolicySnapshot?: ServiceUsagePolicy | null; usageLimitSnapshot?: number | null; usageTimeZoneSnapshot?: string | null; fareBenefitSnapshotId?:string|null;fulfillmentUnitCode?:string|null;fulfilledQuantity?:number|null;noShowAt?:string|null;id: string; serviceId: string; passengerId: string; bookingId: string | null; bookingPassengerId: string | null; scheduleId?: string | null; unitPriceSnapshot?: number | null; currencySnapshot?: string | null; quantity: number; note: string | null; status: string; assignedUserId: string | null; requestTime: string; completedAt: string | null }
 export type Benefits = { packageInfo: CatalogItem; services: { packageId: string; serviceId: string; benefitType: string }[]; activities: { packageId: string; activityId: string; benefitType: string }[]; excursions: { packageId: string; excursionId: string; benefitType: string }[]; entitlements?: { id: string; packageId: string; categoryId: string; benefitType: string; quantityLimit: number | null; unitCode: string | null; discountPercent: number | null; ownerScope: string | null }[] }
 export const catalogConfig = {
-  services: { label: 'Dịch vụ', route: '/admin/services' },
-  products: { label: 'Mặt hàng bán lẻ', route: '/admin/products' },
-  packages: { label: 'Gói dịch vụ', route: '/admin/service-packages' },
+  services: { label: 'Dịch vụ', route: '/asm/catalog/services' },
+  products: { label: 'Mặt hàng bán lẻ', route: '/asm/catalog/products' },
+  packages: { label: 'Gói dịch vụ', route: '/asm/catalog/service-packages' },
 } satisfies Record<CatalogKind, { label: string; route: string }>
 const catalogStatuses:Record<CatalogKind,Record<string,string>>={
   services:{ACTIVE:'Đang hoạt động',INACTIVE:'Ngừng hoạt động',SUSPENDED:'Tạm ngừng'},

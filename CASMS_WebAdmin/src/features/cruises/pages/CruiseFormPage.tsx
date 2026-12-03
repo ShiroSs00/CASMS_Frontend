@@ -516,12 +516,12 @@ export function CruiseFormPage() {
             throw shipError
           }
         }
-        guard.allowLeave(); navigate(`/admin/cruises/${persisted.cruiseId}`, { replace: false })
+        guard.allowLeave(); navigate(`/cruise-management/cruises/${persisted.cruiseId}`, { replace: false })
         return
       }
       const saved = await createIntent.execute(input, cruiseApi.createCruise)
       if (!editing && input.sourceVersionId && saved.sourceVersionId !== input.sourceVersionId) { setUncertain(true); setSubmitError('Hệ thống đã tạo bản ghi nhưng phản hồi chưa xác nhận đúng phiên bản nguồn. Mở bản ghi để đối chiếu trước khi thực hiện tiếp.'); return }
-      guard.allowLeave(); navigate(`/admin/cruises/${saved.cruiseId}`, { replace: !editing })
+      guard.allowLeave(); navigate(`/cruise-management/cruises/${saved.cruiseId}`, { replace: !editing })
     } catch (error) {
       if (editing ? mutationOutcomeUnknown(error) : createIntent.record?.status === 'unknown' || createIntent.storageError) setUncertain(true)
       if (error instanceof ApiError && error.code === 'STALE_REVISION') setSubmitError('Chuyến khởi hành đã được người khác cập nhật. Nội dung bạn nhập vẫn được giữ. Mở bản đã lưu ở thẻ khác để đối chiếu trước khi chỉnh tiếp.')
@@ -589,9 +589,9 @@ export function CruiseFormPage() {
 
   function returnToSelectedSchedule() {
     if (!source.data) return
-    const target = '/admin/trips/' + encodeURIComponent(source.data.tripId) + '/schedule?' + new URLSearchParams({
+    const target = '/cruise-management/trips/' + encodeURIComponent(source.data.tripId) + '/schedule?' + new URLSearchParams({
       versionId: source.data.versionId,
-      returnTo: '/admin/cruises/new?sourceVersionId=' + source.data.versionId,
+      returnTo: '/cruise-management/cruises/new?sourceVersionId=' + source.data.versionId,
     }).toString()
     guard.allowLeave()
     navigate(target, {
@@ -680,7 +680,7 @@ export function CruiseFormPage() {
       {uncertain && <Notice title={createIntent.record?.status === 'succeeded' ? 'Đã tạo chuyến khởi hành' : editing ? 'Chưa xác nhận được thay đổi' : 'Chưa rõ chuyến khởi hành đã được tạo hay chưa'} tone="warning">
         {createIntent.record?.status !== 'succeeded' && <p>{editing ? 'Mở lại chuyến khởi hành hoặc đối chiếu trực tiếp với máy chủ trước khi thử lại để tránh nộp trùng.' : 'Thông tin bạn đã nhập vẫn ở đây. Kiểm tra Danh sách chuyến khởi hành trước khi thử lại.'}</p>}
         {editing && pendingShipIntent && <Button type="button" tone="secondary" disabled={busy} onClick={() => void reconcileShipAssignment()}>Đối chiếu kết quả phân công tàu</Button>}
-        <ButtonLink tone="secondary" to={createIntent.record?.cruiseId ? '/admin/cruises/' + createIntent.record.cruiseId : editing ? '/admin/cruises/' + cruiseId : '/admin/cruises'}>
+        <ButtonLink tone="secondary" to={createIntent.record?.cruiseId ? '/cruise-management/cruises/' + createIntent.record.cruiseId : editing ? '/cruise-management/cruises/' + cruiseId : '/cruise-management/cruises'}>
           {createIntent.record?.status === 'succeeded' && createIntent.record.cruiseId ? 'Mở chuyến vừa tạo' : editing ? 'Mở chi tiết chuyến' : 'Mở Danh sách chuyến khởi hành'}
         </ButtonLink>
         {!editing && createIntent.record?.status === 'unknown' && access.canDo('CRUISE_CREATE') && <Button disabled={busy || createIntent.storageError} onClick={() => void saveDraft(true)}>Thử tạo lại</Button>}
@@ -691,7 +691,7 @@ export function CruiseFormPage() {
         }}>Tạo chuyến khởi hành khác</Button>}
       </Notice>}
       <PageHeader title={editing ? 'Chỉnh sửa chuyến khởi hành' : 'Tạo chuyến khởi hành'}
-        actions={!editing && access.canDo('CRUISE_READ') && <ButtonLink tone="secondary" to="/admin/cruises">Về danh sách chuyến khởi hành</ButtonLink>} />
+        actions={!editing && access.canDo('CRUISE_READ') && <ButtonLink tone="secondary" to="/cruise-management/cruises">Về danh sách chuyến khởi hành</ButtonLink>} />
       {!editing && !sourceId && <DepartureSourcePicker value={sourceId} disabled={busy || uncertain} onChange={chooseSource} />}
       {changeSourceOpen && <Modal large title="Đổi lịch trình mẫu đã chọn" onClose={() => setChangeSourceOpen(false)} footer={<Button tone="secondary" onClick={() => setChangeSourceOpen(false)}>Đóng</Button>}>
         <DepartureSourcePicker value={sourceId} disabled={busy || uncertain} hidePreviewButton asPanel={false} onChange={(id, name) => { chooseSource(id, name); setChangeSourceOpen(false) }} />
@@ -965,8 +965,8 @@ export function CruiseFormPage() {
           {portsError && <Notice title="Không tải được danh sách cảng" tone="error"><p>{portsError}</p><Button type="button" tone="secondary" onClick={() => { setPortsLoading(true); setPortsError(''); setPortsAttempt(value => value + 1) }}>Tải lại danh sách cảng</Button></Notice>}
           {detailError && <Notice title="Không tải được chuyến" tone="error"><p>{detailError}</p><Button type="button" tone="secondary" onClick={() => { setLoading(true); setDetailError(''); setDetailAttempt(value => value + 1) }}>Tải lại chuyến</Button></Notice>}
           {loadedId === cruiseId && currentStatus !== 'DRAFT' && <Notice title="Không thể sửa chuyến" tone="warning"><p>Chỉ chuyến khởi hành ở trạng thái Nháp mới được chỉnh sửa.</p></Notice>}
-          {submitError && <Notice title="Chưa xác nhận được kết quả lưu" tone="error"><p>{submitError}</p>{cruiseId && <PermissionLink target="_blank" rel="noopener noreferrer" to={'/admin/cruises/' + encodeURIComponent(cruiseId)}>Xem bản đã lưu ở thẻ khác để đối chiếu</PermissionLink>}</Notice>}
-          <div className={styles.formActions}><Button type="button" tone="secondary" disabled={busy} onClick={() => navigate(cruiseId ? `/admin/cruises/${cruiseId}` : '/admin/cruises')}>Hủy</Button>{access.canDo('CRUISE_UPDATE_DRAFT') && <Button type="submit" tone="primary" value="draft" disabled={busy || !canSave}>{busy ? 'Đang lưu…' : 'Lưu thay đổi'}</Button>}</div>
+          {submitError && <Notice title="Chưa xác nhận được kết quả lưu" tone="error"><p>{submitError}</p>{cruiseId && <PermissionLink target="_blank" rel="noopener noreferrer" to={'/cruise-management/cruises/' + encodeURIComponent(cruiseId)}>Xem bản đã lưu ở thẻ khác để đối chiếu</PermissionLink>}</Notice>}
+          <div className={styles.formActions}><Button type="button" tone="secondary" disabled={busy} onClick={() => navigate(cruiseId ? `/cruise-management/cruises/${cruiseId}` : '/cruise-management/cruises')}>Hủy</Button>{access.canDo('CRUISE_UPDATE_DRAFT') && <Button type="submit" tone="primary" value="draft" disabled={busy || !canSave}>{busy ? 'Đang lưu…' : 'Lưu thay đổi'}</Button>}</div>
         </Panel></fieldset>
       </form></EditorLayout>}
     </div>

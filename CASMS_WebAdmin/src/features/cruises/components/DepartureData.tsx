@@ -108,10 +108,10 @@ export function ScheduleContents({
                       <ButtonLink
                         tone="secondary"
                         size="compact"
-                        to={'/admin/shore-excursions/new?' + new URLSearchParams({
+                        to={'/asm/catalog/excursions/new?' + new URLSearchParams({
                           cruiseId,
                           cruiseStopId: stop.cruiseStopId,
-                          returnTo: '/admin/cruises/' + cruiseId + '?section=schedule',
+                          returnTo: '/cruise-management/cruises/' + cruiseId + '?section=schedule',
                         })}
                       >
                         Tạo tour cho lần ghé này

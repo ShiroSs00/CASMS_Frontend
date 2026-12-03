@@ -1,8 +1,9 @@
 import { useSessionAccess } from '@/shared/auth'
+import { accessibleWorkspaces, workspaceLandingPath } from '@/shared/routing'
 import { Icon } from '@/shared/ui'
-import { staffRoleLabel } from '@/shared/ui/admin-shell'
+import { resolveActiveWorkspace, staffRoleLabel } from '@/shared/ui/admin-shell'
 import { useEffect, useId, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../useAuth'
 import styles from './AdminAccountActions.module.css'
 
@@ -29,6 +30,7 @@ export function AdminAccountActions({
 } = {}) {
   const auth = useAuth()
   const access = useSessionAccess()
+  const location = useLocation()
   const navigate = useNavigate()
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -75,7 +77,9 @@ export function AdminAccountActions({
   const initialsSource = fullName || username
   const initials = deriveInitials(initialsSource, email)
   const roles = access.status === 'ready' && access.userId === auth.user.id ? access.roles : []
-  const roleLabel = roles.length ? staffRoleLabel(roles) : ''
+  const activeWorkspace = roles.length ? resolveActiveWorkspace(location.pathname, roles, access) : null
+  const roleLabel = roles.length ? staffRoleLabel(roles, activeWorkspace) : ''
+  const workspaces = roles.length ? accessibleWorkspaces(roles, access) : []
 
   async function logout() {
     if (lock.current) return
@@ -122,6 +126,39 @@ export function AdminAccountActions({
             {email && <span className={styles.email}>{email}</span>}
             {roleLabel && <span className={styles.menuRole}>{roleLabel}</span>}
           </div>
+
+          {workspaces.length > 1 && (
+            <>
+              <div className={styles.menuDivider} role="separator" />
+              <div className={styles.workspaceSection} role="group" aria-label="Chuyển khu vực làm việc">
+                <span className={styles.workspaceHeading}>Khu vực làm việc</span>
+                {workspaces.map(ws => {
+                  const isCurrent = ws.id === activeWorkspace
+                  const target = workspaceLandingPath(ws.id, roles, access)
+                  if (!target) return null
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isCurrent}
+                      className={`${styles.workspaceBtn} ${isCurrent ? styles.workspaceBtnActive : ''}`}
+                      onClick={() => {
+                        setOpen(false)
+                        if (!isCurrent) {
+                          navigate(target)
+                        }
+                      }}
+                    >
+                      <span>{ws.label}</span>
+                      {isCurrent && <Icon name="check" size={14} />}
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
           <div className={styles.menuDivider} role="separator" />
           <button
             type="button"
