@@ -40,7 +40,7 @@ export function decodeCruisePackagePurchaseSelection(value:unknown):CruisePackag
 export function decodeCruisePackageCatalog(value:unknown,cruiseId:string):CruisePackageCatalog {
   const r=fareObject(value)
   if(r.cruiseId!==cruiseId||typeof r.fareManaged!=='boolean')throw new Error('Danh mục gói du thuyền không khớp chuyến khởi hành.')
-  const offers=list(r.offers,value=>{const o=fareObject(value);if(o.cruiseId!==cruiseId||o.priceUnit!=='PERSON')throw new Error('Giá gói du thuyền không đúng đơn vị hoặc chuyến khởi hành.');const selection=decodeCruisePackagePurchaseSelection(o.selection);if(fareCurrency(o.currencyCode)!==selection.currencyCode||!selection.logicalCategoryId||!selection.cabinMappingId||!selection.physicalCabinIds.length)throw new Error('Gói du thuyền mở bán chưa có bằng chứng mapping cabin.');return {cruiseId,selection,currencyCode:selection.currencyCode,priceUnit:'PERSON' as const}})
+  const offers=list(r.offers,value=>{const o=fareObject(value);if(o.cruiseId!==cruiseId||o.priceUnit!=='PERSON')throw new Error('Giá gói du thuyền không đúng đơn vị hoặc chuyến khởi hành.');const selection=decodeCruisePackagePurchaseSelection(o.selection);if(fareCurrency(o.currencyCode)!==selection.currencyCode||!selection.logicalCategoryId||!selection.physicalCabinIds.length)throw new Error('Gói du thuyền mở bán chưa có danh sách cabin phù hợp theo hạng phòng.');return {cruiseId,selection,currencyCode:selection.currencyCode,priceUnit:'PERSON' as const}})
   if(new Set(offers.map(o=>o.selection.offerId)).size!==offers.length)throw new Error('Danh mục gói du thuyền bị trùng.')
   return {cruiseId,fareManaged:r.fareManaged,offers}
 }

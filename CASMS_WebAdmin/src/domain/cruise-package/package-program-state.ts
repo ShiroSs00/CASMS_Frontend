@@ -22,6 +22,8 @@ export type ProgramDraftEntry = {
   resourceId: string
   resourceName: string
   requiresSchedule: boolean
+  required: boolean
+  selected: boolean
   targets: ProgramTarget[]
   // SERVICE fields
   serviceDeckId: string
@@ -66,6 +68,7 @@ export function buildProgramDrafts(
         ...prev,
         resourceName: item.resourceName,
         requiresSchedule: item.requiresSchedule,
+        required: item.required,
         targets: item.targets,
       }
     }
@@ -75,6 +78,8 @@ export function buildProgramDrafts(
       resourceId: item.resourceId,
       resourceName: item.resourceName,
       requiresSchedule: item.requiresSchedule,
+      required: item.required,
+      selected: item.required,
       targets: item.targets,
       serviceDeckId: '',
       serviceLocationNote: '',
@@ -147,7 +152,8 @@ export function buildProgramUpdatePayload(
   const depMs = options.departure ? Date.parse(options.departure) : Number.NaN
   const arrMs = options.arrival ? Date.parse(options.arrival) : Number.NaN
 
-  for (const draft of drafts) {
+  const selectedDrafts = drafts.filter(d => d.selected)
+  for (const draft of selectedDrafts) {
     const targets = draft.targets.map(t => ({
       offerId: t.offerId,
       offerRevision: t.offerRevision,
@@ -155,9 +161,6 @@ export function buildProgramUpdatePayload(
     }))
 
     if (draft.resourceType === 'SERVICE') {
-      if (!draft.serviceDeckId) {
-        setErr(draft.key, 'serviceDeckId', 'Chọn boong gợi ý cho dịch vụ.')
-      }
       const note = draft.serviceLocationNote.trim()
       if (!note) {
         setErr(draft.key, 'serviceLocationNote', 'Nhập nhu cầu bố trí dịch vụ.')
@@ -165,57 +168,13 @@ export function buildProgramUpdatePayload(
         setErr(draft.key, 'serviceLocationNote', 'Nhu cầu bố trí tối đa 500 ký tự.')
       }
 
-      let serviceSchedule: ProgramUpdateItem['serviceSchedule'] = null
-      if (draft.requiresSchedule) {
-        let startsAt = ''
-        let endsAt = ''
-        if (!draft.startsAt) setErr(draft.key, 'startsAt', 'Chọn thời điểm bắt đầu phục vụ.')
-        if (!draft.endsAt) setErr(draft.key, 'endsAt', 'Chọn thời điểm kết thúc phục vụ.')
-        if (draft.startsAt && draft.endsAt) {
-          try {
-            startsAt = wallTimeToInstant(draft.startsAt, SHIP_TIME_ZONE)
-            endsAt = wallTimeToInstant(draft.endsAt, SHIP_TIME_ZONE)
-            const sMs = Date.parse(startsAt)
-            const eMs = Date.parse(endsAt)
-            if (sMs >= eMs) {
-              setErr(draft.key, 'endsAt', 'Giờ kết thúc phải sau giờ bắt đầu.')
-            } else if ((!Number.isNaN(depMs) && sMs < depMs) || (!Number.isNaN(arrMs) && eMs > arrMs)) {
-              setErr(draft.key, 'startsAt', 'Thời gian phục vụ phải nằm trong khoảng thời gian chuyến đi.')
-            }
-          } catch {
-            setErr(draft.key, 'startsAt', 'Thời gian phục vụ không đúng định dạng 24h.')
-          }
-        }
-        const loc = draft.serviceLocation.trim()
-        if (!loc) setErr(draft.key, 'location', 'Nhập địa điểm phục vụ.')
-        const cap = parseOptionalPositiveInt(draft.serviceCapacity)
-        if (!cap.valid || cap.value == null) {
-          setErr(draft.key, 'capacity', 'Nhập sức chứa khách là số nguyên dương.')
-        }
-        const staff = parseOptionalPositiveInt(draft.serviceStaffCount)
-        if (!staff.valid) {
-          setErr(draft.key, 'requiredStaffCount', 'Số nhân viên yêu cầu phải là số nguyên dương.')
-        }
-        if (startsAt && endsAt && loc && cap.valid && cap.value != null && staff.valid) {
-          serviceSchedule = {
-            startsAt,
-            endsAt,
-            location: loc,
-            capacity: cap.value,
-            requiredStaffCount: staff.value,
-            supplierId: draft.supplierId || null,
-          }
-        }
-      }
-
       if (!errors[draft.key]) {
         items.push({
           resourceType: 'SERVICE',
           resourceId: draft.resourceId,
           targets,
-          serviceDeckId: draft.serviceDeckId,
+          serviceDeckId: draft.serviceDeckId || null,
           serviceLocationNote: note,
-          ...(draft.requiresSchedule && serviceSchedule ? { serviceSchedule } : {}),
         })
       }
       continue

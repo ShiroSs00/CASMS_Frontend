@@ -1,7 +1,7 @@
 import { useCallback, useId, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
-import { useShipPackageTemplates } from '@/domain/cruise-package'
+import { cruisePackageApi, useShipPackageTemplates } from '@/domain/cruise-package'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
@@ -10,6 +10,7 @@ import { canRoleOpenAdminPath, primaryStaffRole } from '@/shared/ui/admin-shell'
 import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { staffingApi } from '../staffing/staffing-api'
+import { buildAsmPackageLink, parsePackageBenefitUnboundErrors } from '../staffing/v2-workflow'
 import { CruiseFrame } from './CruiseUI'
 import { PreparationEvidence } from './PreparationEvidence'
 import styles from '../staffing/Staffing.module.css'
@@ -597,15 +598,21 @@ function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => v
   const canOpenLocations = task.group === 'SHIP' && canRoleOpenAdminPath(access.roles, '/admin/service-locations', '', access)
   const canOpenStaffingReview = task.group === 'SHIP' && canRoleOpenAdminPath(access.roles, '/admin/staffing-reviews', '', access)
   const shipTemplates = useShipPackageTemplates(task.group === 'ASM' ? task.shipId : null)
+  const shouldReadOffers = task.group === 'ASM' && task.canRespond && access.has('TOUR_PACKAGE_MANAGE')
+  const asmOffers = useReadQuery(
+    `handoff-asm-offers:${task.cruiseId}:${task.revision}:${shouldReadOffers}`,
+    useCallback(
+      signal => (shouldReadOffers ? cruisePackageApi.offers(task.cruiseId, signal) : Promise.resolve([])),
+      [shouldReadOffers, task.cruiseId],
+    ),
+  )
   const [response, setResponse] = useState('')
   const field = useId()
   const action = useWorkMutation(`${root}/${task.cruiseId}/${task.group}`, () => { setResponse(''); onChanged() })
   const respond = (type: Action) => { if (current) void action.run('PUT', { action: type, revision: task.revision, response: response.trim() }) }
-  const details = action.error instanceof ApiError && action.error.code === 'ITINERARY_PROGRAMS_INCOMPLETE'
-    ? action.error.details : null
-  const issues = details && typeof details === 'object' && 'issues' in details && Array.isArray(details.issues)
-    ? [...new Set(details.issues.flatMap(issue => typeof issue?.message === 'string' ? [issue.message as string] : []))]
-    : []
+  const parsedIssues = parsePackageBenefitUnboundErrors(action.error, asmOffers.data)
+  const unboundGroups = parsedIssues.unboundGroups
+  const issues = parsedIssues.otherIssues
 
   const sourcePlanLabel = task.sourceTripCode
     ? `${task.sourceTripCode}${task.sourceTripName ? ` · ${task.sourceTripName}` : ''}`
@@ -770,6 +777,40 @@ function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => v
       {action.error && (
         <Notice title="Chưa thể gửi phản hồi" tone="error">
           <p>{action.error.message}</p>
+          {unboundGroups.length > 0 && (
+            <div style={{ display: 'grid', gap: '8px', marginTop: '8px' }}>
+              <p><strong>Còn quyền lợi gói du thuyền chưa liên kết với chương trình chuyến:</strong></p>
+              <ul>
+                {unboundGroups.map(group => (
+                  <li key={group.key}>
+                    <div>
+                      <strong>{group.packageName}</strong>
+                      {group.items.length > 1 ? ` (${group.items.length} quyền lợi chưa liên kết)` : ''}
+                    </div>
+                    <ul>
+                      {group.items.map((item, index) => (
+                        <li key={item.benefitId ?? `${group.key}:${index}`}>{item.message}</li>
+                      ))}
+                    </ul>
+                    {canOpenProgram && (
+                      <div style={{ marginTop: '4px' }}>
+                        <ButtonLink
+                          to={buildAsmPackageLink(task.cruiseId, group.offerId)}
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                        >
+                          {group.offerId
+                            ? 'Mở gói để liên kết quyền lợi →'
+                            : 'Mở danh sách Gói du thuyền để chọn gói →'}
+                        </ButtonLink>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {issues.length > 0 && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
           {action.error instanceof ApiError && action.error.code === 'HANDOFF_CHANGED' && (
             <Button tone="secondary" size="compact" autoWidth onClick={onChanged}>

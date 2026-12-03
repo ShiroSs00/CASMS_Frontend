@@ -98,6 +98,7 @@ export type ShoreExcursion = {
   minimumParticipants: number | null; maximumCapacity: number; requiredStaffCount: number; registeredParticipants: number; availableCapacity: number
   price: number | null; currencyCode: string | null; status: ExcursionStatus; cancellationReason: string | null
   createdAt: string; updatedAt: string
+  cruiseStatus?: string | null; canManageLifecycle?: boolean | null; lifecycleBlocker?: string | null
 }
 export type ExcursionRequest = {
   cruiseStopId: string; supplierId: string; excursionName: string
@@ -162,6 +163,9 @@ export function normalizeExcursion(value: unknown): ShoreExcursion {
     cancellationReason: optionalText('cancellationReason'),
     createdAt: date('createdAt'),
     updatedAt: date('updatedAt'),
+    cruiseStatus: optionalText('cruiseStatus'),
+    canManageLifecycle: typeof row.canManageLifecycle === 'boolean' ? row.canManageLifecycle : null,
+    lifecycleBlocker: optionalText('lifecycleBlocker'),
   }
 }
 export function normalizeExcursions(value: unknown): ShoreExcursion[] {

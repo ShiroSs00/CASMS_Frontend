@@ -40,7 +40,7 @@ export type CabinMappingEvidence={mappingId:string|null;cabinIds:string[];revisi
 export type CruisePackageVersion = { logicalCategoryReferences:LogicalCategoryReference[]; version: { id: string; templateId: string; sourceShipId: string | null; revision: number; versionNumber: number; name: string; description?: string | null; logicalCategories: string[]; status: 'DRAFT' | 'PUBLISHED' | 'SUPERSEDED' }; sourceShipName: string | null; benefits: Benefit[]; resourceNames: Record<string,string> }
 export type CruisePackagePrice = { id: string; offerId: string; templateVersionId: string; offerCommercialRevision: number; revision: number; revisionNumber: number; amount: string; createdBy:string; submittedBy:string|null; currencyCode: 'USD' | 'VND'; priceUnit: 'PERSON'; status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'RETURNED'; reviewReason?: string | null }
 export type CruisePackageContext = { currency:'VND'|'USD'; cruiseId:string; shipId:string|null; planStatus:string; canConfigure:boolean; canCreatePrice:boolean; canReviewPrice:boolean; unifiedPackageReview:boolean; departureDatetime?:string|null; returnDatetime?:string|null; bookingOpensAt?:string|null; bookingClosesAt?:string|null }
-export type CruisePackageOffer = { template:CruisePackageVersion; bindingNames:Record<string,string>; cabinMapping:CabinMappingEvidence;offer: { logicalCategoryId:string|null;id: string; cruiseId: string; templateVersionId: string; revision: number; commercialRevision: number; shipId: string; logicalCategory: string; proposedCabinType: string; salesStart: string; salesEnd: string; status: 'DRAFT' | 'PUBLISHED'; saleEnabled:boolean }; bindings: { id: string; benefitId: string; onboardActivityId?: string | null; shoreExcursionId?: string | null; serviceId?: string | null }[]; prices: CruisePackagePrice[]; currentApprovedPriceRevisionId?: string | null; publicationEligible?: boolean; eligibility: { eligible: boolean; blockers: { code: string; message: string; dependencyId: string | null }[] } }
+export type CruisePackageOffer = { template:CruisePackageVersion; bindingNames:Record<string,string>; cabinMapping:CabinMappingEvidence;offer: { logicalCategoryId:string|null;id: string; cruiseId: string; templateVersionId: string; revision: number; commercialRevision: number; shipId: string; logicalCategory: string; proposedCabinType: string; salesStart: string; salesEnd: string; status: 'DRAFT' | 'PUBLISHED'; saleEnabled:boolean }; bindings: { id: string; benefitId: string; onboardActivityId?: string | null; shoreExcursionId?: string | null; serviceId?: string | null }[]; prices: CruisePackagePrice[]; currentApprovedPriceRevisionId?: string | null; publicationEligible?: boolean; eligibility: { eligible: boolean; blockers: { code: string; message: string; dependencyId: string | null }[] }; preparationEligibility?: { eligible: boolean; blockers: { code: string; message: string; dependencyId: string | null }[] } | null }
 export type BenefitInput = BenefitUsage & { resourceType: ResourceType; resourceId: string; inclusion: Inclusion; quantityLimit: number | null; eligibility: string }
 export type ShipBackedVersionInput = {
   expectedTemplateRevision: number
@@ -56,7 +56,7 @@ export type AutoBindResult = { offer: CruisePackageOffer; boundBenefitIds: strin
 export type ProgramResourceType = 'ACTIVITY' | 'SERVICE'
 export type ProgramTarget = { offerId: string; offerRevision: number; benefitId: string; offerName: string }
 export type ProgramTargetRevision = { offerId: string; offerRevision: number; benefitId: string }
-export type ProgramItem = { resourceType: ProgramResourceType; resourceId: string; resourceName: string; requiresSchedule: boolean; targets: ProgramTarget[] }
+export type ProgramItem = { resourceType: ProgramResourceType; resourceId: string; resourceName: string; requiresSchedule: boolean; targets: ProgramTarget[]; required: boolean }
 export type ProgramCheck = { cruiseRevision: number; canUpdate: boolean; items: ProgramItem[] }
 export type ProgramActivitySchedule = {
   startTime: string
@@ -154,7 +154,13 @@ export const decodeCruisePackageOffer = (value: unknown): CruisePackageOffer => 
   const blockers=array(e.blockers, item=>{ const b=row(item); return { code:string(b.code), message:string(b.message), dependencyId:optionalId(b.dependencyId) } })
   if (e.eligible===Boolean(blockers.length)) throw new Error('Kết quả điều kiện bán không nhất quán.')
   const definition=version(r.template); if (definition.version.id!==o.templateVersionId) throw new Error('Phiên bản mẫu không khớp gói du thuyền.');
-  return { publicationEligible: r.publicationEligibility == null ? undefined : row(r.publicationEligibility).eligible === true, cabinMapping:decodeMapping(r.cabinMapping),template:definition, bindingNames:Object.fromEntries(Object.entries(row(r.bindingNames)).map(([key,name])=>[uuid(key),string(name)])), offer:{ logicalCategoryId:optionalId(o.logicalCategoryId),id, cruiseId, templateVersionId:uuid(o.templateVersionId), revision:revision(o.revision), commercialRevision:revision(o.commercialRevision), shipId:uuid(o.shipId), logicalCategory:string(o.logicalCategory), proposedCabinType:string(o.proposedCabinType), salesStart:instant(o.salesStart), salesEnd:instant(o.salesEnd), status:status(o.status,['DRAFT','PUBLISHED']), saleEnabled:o.saleEnabled }, bindings:array(r.bindings,item=>{ const b=row(item); return { id:uuid(b.id), benefitId:uuid(b.benefitId), ...reference(b) } }), prices, currentApprovedPriceRevisionId:optionalId(r.currentApprovedPriceRevisionId), eligibility:{ eligible:e.eligible, blockers } }
+  const prep = r.preparationEligibility == null ? null : (() => {
+    const pe = row(r.preparationEligibility)
+    if (typeof pe.eligible !== 'boolean') throw new Error('Chưa xác định được điều kiện chuẩn bị gói du thuyền.')
+    const pBlockers = array(pe.blockers, item => { const b = row(item); return { code: string(b.code), message: string(b.message), dependencyId: optionalId(b.dependencyId) } })
+    return { eligible: pe.eligible, blockers: pBlockers }
+  })()
+  return { publicationEligible: r.publicationEligibility == null ? undefined : row(r.publicationEligibility).eligible === true, cabinMapping:decodeMapping(r.cabinMapping),template:definition, bindingNames:Object.fromEntries(Object.entries(row(r.bindingNames)).map(([key,name])=>[uuid(key),string(name)])), offer:{ logicalCategoryId:optionalId(o.logicalCategoryId),id, cruiseId, templateVersionId:uuid(o.templateVersionId), revision:revision(o.revision), commercialRevision:revision(o.commercialRevision), shipId:uuid(o.shipId), logicalCategory:string(o.logicalCategory), proposedCabinType:string(o.proposedCabinType), salesStart:instant(o.salesStart), salesEnd:instant(o.salesEnd), status:status(o.status,['DRAFT','PUBLISHED']), saleEnabled:o.saleEnabled }, bindings:array(r.bindings,item=>{ const b=row(item); return { id:uuid(b.id), benefitId:uuid(b.benefitId), ...reference(b) } }), prices, currentApprovedPriceRevisionId:optionalId(r.currentApprovedPriceRevisionId), eligibility:{ eligible:e.eligible, blockers }, preparationEligibility: prep }
 }
 function decodeMapping(value:unknown):CabinMappingEvidence {const m=row(value);return{mappingId:optionalId(m.mappingId),cabinIds:array(m.cabinIds,uuid),revision:m.revision==null?null:revision(m.revision),confirmedBy:optionalId(m.confirmedBy),confirmedAt:m.confirmedAt==null?null:instant(m.confirmedAt),blockers:array(m.blockers,value=>{const b=row(value);return{code:string(b.code),message:string(b.message)}})}}
 export function decodeProgramCheck(value: unknown): ProgramCheck {
@@ -171,6 +177,7 @@ export function decodeProgramCheck(value: unknown): ProgramCheck {
         resourceId: uuid(entry.resourceId),
         resourceName: string(entry.resourceName),
         requiresSchedule: entry.requiresSchedule,
+        required: entry.required !== false,
         targets: array(entry.targets, target => {
           const t = row(target)
           return {

@@ -10,8 +10,8 @@ const v2WaitingCopy: Record<string, string> = {
   PENDING_ASM: 'Quản lý dịch vụ đang phụ trách chuẩn bị chương trình và xác định số nhân viên cần cho từng dịch vụ, hoạt động.',
   PENDING_SHIP_REVIEW: 'Đang chờ Quản lý tàu mở khu vực, gắn máy POS và bố trí dịch vụ, rồi chuyển Quản lý nhân sự phân công.',
   SENT_TO_HR: 'Đang chờ Quản lý nhân sự phân công đủ nhân viên cho từng dịch vụ, khu vực và ca hoạt động.',
-  HR_SUBMITTED: 'Quản lý nhân sự đã hoàn tất phân công và chuyển thẳng về Quản lý lịch trình rà soát trước khi trình Quản lý vận hành.',
-  PLANNER_CONFIRMED: 'Đã gửi Quản lý vận hành xem xét và phê duyệt phương án nhân sự.',
+  HR_SUBMITTED: 'Quản lý nhân sự đã hoàn tất phân công. Rà soát phương án bên dưới hoặc mở Hồ sơ chuyến để gửi duyệt đồng bộ cho Quản lý vận hành.',
+  PLANNER_CONFIRMED: 'Hồ sơ chuyến và phương án nhân sự đã gửi đồng bộ cho Quản lý vận hành xét duyệt.',
 }
 
 export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetRequired, onRefresh, providedQuery }: {

@@ -119,12 +119,14 @@
 
 /* Compact Accessible Time-Picker Popover */
 .popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
+  position: fixed;
+  inset: auto;
+  margin: 0;
   z-index: 60;
   width: 268px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
   background: var(--surface, #ffffff);
   border: 1px solid var(--border-soft, #d5e0e4);
   border-radius: var(--radius-md, 10px);

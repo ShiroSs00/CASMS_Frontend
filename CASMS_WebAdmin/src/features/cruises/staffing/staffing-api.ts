@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from '@/shared/api'
+import { getV2StaffingStatusLabel, isForbiddenV2StaffingAction } from './v2-workflow'
 
 export type Requirement = { serviceId: string; serviceName: string; required: number; assigned: number }
 export type NeedInput = { areaId: string; positionCode: string; requiredCount: number }
@@ -183,9 +184,20 @@ export const staffingApi = {
     apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/window-assignments`, {
       method: 'PUT', body: { expectedRevision: request.revision, operationalWindowId, userId, assigned },
     }).then(value => decodeSnapshot(value, request.id)),
-  transition: (request: StaffingRequest, action: StaffingAction, comment?: string) => apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/${action}`, {
-    method:'POST', body:{expectedRevision:request.revision,comment},
-  }).then(value => decodeSnapshot(value, request.id)),
+  transition: (request: StaffingRequest, action: StaffingAction, comment?: string) => {
+    if (isForbiddenV2StaffingAction(request, action)) {
+      return Promise.reject(
+        new ApiError(
+          'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+          409,
+          'STAFFING_REVIEW_IN_CRUISE_PLAN',
+        ),
+      )
+    }
+    return apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/${action}`, {
+      method: 'POST', body: { expectedRevision: request.revision, comment },
+    }).then(value => decodeSnapshot(value, request.id))
+  },
   assignService: (cruise: string, user: string, serviceId: string) =>
     apiRequest<void>(staffPath(cruise,user)+'/service', {method:'PUT',body:{serviceId}}),
   unassignService: (cruise: string, user: string) =>
@@ -232,6 +244,10 @@ const errors: Record<string,string> = {
   STAFFING_RETURN_REASON_REQUIRED:'Vui lòng nhập lý do rõ ràng trước khi trả yêu cầu về bước trước.',
   STAFFING_SHIP_CONFIRMATION_REQUIRED:'Phương án cần được Quản lý tàu hiện tại xác nhận sau phân công trước khi chuyển tiếp.',
   STAFFING_REQUEST_NOT_FOUND:'Không tìm thấy yêu cầu nhân sự này.',
+  STAFFING_REVIEW_IN_CRUISE_PLAN:'Trình duyệt và phê duyệt nhân sự của luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+  STAFF_VOYAGE_SERVICE_CONFLICT:'Nhân viên đã được phân công cho dịch vụ khác trên chuyến này. Mỗi nhân viên phục vụ trên tàu chỉ phụ trách một dịch vụ trong cùng chuyến, kể cả các ca không trùng giờ.',
+  STAFFING_HR_SUBMISSION_REQUIRED:'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
+  PACKAGE_BENEFIT_UNBOUND:'Còn quyền lợi trong gói du thuyền chưa được liên kết với chương trình chuyến. Mở mục Gói du thuyền và giá bán để liên kết.',
 }
 export function staffingError(error: unknown) {
   return error instanceof ApiError && error.code && errors[error.code]
@@ -247,7 +263,8 @@ export const staffingStatus: Record<string,string> = {
 }
 
 export function staffingStatusLabel(request: StaffingRequest) {
-  if (request.workflowVersion === 'V2' && request.status === 'HR_SUBMITTED') return 'Chờ Quản lý lịch trình rà soát'
+  const v2Label = getV2StaffingStatusLabel(request)
+  if (v2Label) return v2Label
   if (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED') return 'Chờ Quản lý nhân sự duyệt'
   return staffingStatus[request.status] ?? 'Trạng thái chưa xác định'
 }
