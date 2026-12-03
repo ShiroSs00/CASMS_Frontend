@@ -564,8 +564,8 @@ function ShipManagerRow({
   )
 }
 
-export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, cruiseNeedsShipManager = false }: {
-  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; cruiseNeedsShipManager?: boolean
+export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
+  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
@@ -631,6 +631,8 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
           refreshKey={refreshTick}
           readOnly={readOnly}
           cruiseNeedsShipManager={cruiseNeedsShipManager}
+          detailExpanded={detailExpanded}
+          onToggleExpand={onToggleExpand}
           unavailable={Boolean(request.refreshing || request.error)}
           onBack={onBack}
           onChanged={syncHeaderOnly}

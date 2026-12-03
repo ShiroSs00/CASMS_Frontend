@@ -22,6 +22,7 @@ export function HrPagination({
   pageSizeOptions,
   itemLabel = 'mục',
   ariaLabel = 'Phân trang danh sách',
+  compact = false,
   onPageChange,
   onPageSizeChange,
 }: {
@@ -31,36 +32,35 @@ export function HrPagination({
   pageSizeOptions?: readonly number[]
   itemLabel?: string
   ariaLabel?: string
+  compact?: boolean
   onPageChange: (nextPage: number) => void
   onPageSizeChange?: (nextSize: number) => void
 }) {
   const selectId = useId()
   if (totalItems === 0) return null
 
+  const minOption = pageSizeOptions && pageSizeOptions.length > 0 ? Math.min(...pageSizeOptions) : pageSize
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+
+  // When all records fit on a single page even at the smallest page size, omit redundant pagination controls.
+  if (totalPages === 1 && totalItems <= minOption) {
+    return null
+  }
+
   const safePage = Math.min(Math.max(1, page), totalPages)
   const startIdx = (safePage - 1) * pageSize + 1
   const endIdx = Math.min(safePage * pageSize, totalItems)
   const pages = buildPageNumbers(safePage, totalPages)
-  const showFirstLast = totalPages > 7
-
-  if (totalPages === 1 && (!pageSizeOptions || pageSizeOptions.length <= 1)) {
-    return (
-      <div className={styles.bar}>
-        <span>
-          Hiển thị {startIdx}–{endIdx} / {totalItems} {itemLabel}
-        </span>
-      </div>
-    )
-  }
+  const showFirstLast = !compact && totalPages > 7
+  const showPageSize = Boolean(pageSizeOptions && pageSizeOptions.length > 1 && onPageSizeChange && totalItems > minOption)
 
   return (
     <nav className={styles.bar} aria-label={ariaLabel}>
       <div className={styles.left}>
         <span>
-          Hiển thị {startIdx}–{endIdx} / {totalItems} {itemLabel}
+          {startIdx}–{endIdx} / {totalItems} {itemLabel}
         </span>
-        {pageSizeOptions && pageSizeOptions.length > 1 && onPageSizeChange && (
+        {showPageSize && pageSizeOptions && onPageSizeChange && (
           <label className={styles.sizeControl} htmlFor={selectId}>
             <span>Mỗi trang</span>
             <select
@@ -101,23 +101,29 @@ export function HrPagination({
             Trước
           </button>
 
-          {pages.map((entry, idx) =>
-            entry === 'ellipsis' ? (
-              <span key={`e-${idx}`} className={styles.ellipsis} aria-hidden="true">
-                …
-              </span>
-            ) : (
-              <button
-                key={entry}
-                type="button"
-                className={`${styles.pageBtn} ${entry === safePage ? styles.pageBtnActive : ''}`}
-                aria-current={entry === safePage ? 'page' : undefined}
-                aria-label={`Trang ${entry}`}
-                onClick={() => onPageChange(entry)}
-              >
-                {entry}
-              </button>
-            ),
+          {compact ? (
+            <span className={styles.ellipsis}>
+              {safePage}/{totalPages}
+            </span>
+          ) : (
+            pages.map((entry, idx) =>
+              entry === 'ellipsis' ? (
+                <span key={`e-${idx}`} className={styles.ellipsis} aria-hidden="true">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={entry}
+                  type="button"
+                  className={`${styles.pageBtn} ${entry === safePage ? styles.pageBtnActive : ''}`}
+                  aria-current={entry === safePage ? 'page' : undefined}
+                  aria-label={`Trang ${entry}`}
+                  onClick={() => onPageChange(entry)}
+                >
+                  {entry}
+                </button>
+              ),
+            )
           )}
 
           <button

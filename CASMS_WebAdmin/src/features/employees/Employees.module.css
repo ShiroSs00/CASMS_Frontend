@@ -14,7 +14,15 @@
 @media (max-width: 960px) { .detail { grid-template-columns: 1fr; } }
 @media (max-width: 540px) { .facts { grid-template-columns: 1fr; gap: 20px; } .permissionDetails ul { columns: 1; } }
 
-.listWorkspace { display:grid; gap:var(--space-4); min-width:0; }
+.listWorkspace {
+  display:grid;
+  gap:var(--space-4);
+  min-width:0;
+  padding:var(--space-5, 20px);
+  background:var(--ui-surface, #fff);
+  border:1px solid var(--ui-border, #d5e0e4);
+  border-radius:var(--radius-md, 8px);
+}
 .filters { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-3) var(--space-4); }
 .filters > * { min-width:0; flex:0 1 13rem; }
 .filters > *:has(input[type='search']) { flex-basis:20rem; }

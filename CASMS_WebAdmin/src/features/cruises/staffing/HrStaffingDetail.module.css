@@ -32,10 +32,145 @@
 .headerTitle {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--text-2xl, 24px);
+  font-size: var(--text-xl, 19px);
   line-height: 1.25;
   font-weight: 600;
   color: var(--ui-ink, #0b2a4a);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.desktopExpandBtn {
+  display: inline-flex;
+}
+
+.narrowBackBtn {
+  display: none;
+}
+
+/* Mode A: Inline Ship Manager Form */
+.inlineFormCard {
+  display: grid;
+  gap: var(--space-4, 16px);
+  max-width: 36rem;
+}
+
+.inlineFormBody {
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.inlineFormActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-1, 4px);
+}
+
+/* Overview compact checklist (no 4 oversized KPI cards) */
+.overviewList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ui-border, #d5e0e4);
+}
+
+.overviewRow {
+  display: grid;
+  grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2, 8px) var(--space-4, 16px);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ui-border, #d5e0e4);
+}
+
+.overviewLabel {
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-muted, #506777);
+}
+
+.overviewValue {
+  font-size: var(--text-sm, 13.5px);
+  font-weight: 600;
+  color: var(--ui-ink, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+}
+
+.overviewWarn {
+  color: var(--warn, #995700);
+}
+
+.overviewAction {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Compact leadership list in Assign view */
+.compactList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ui-border, #d5e0e4);
+}
+
+.compactListRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px) var(--space-4, 16px);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ui-border, #d5e0e4);
+}
+
+.compactListLabel {
+  min-width: 11rem;
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-muted, #506777);
+}
+
+.compactListValue {
+  flex: 1 1 12rem;
+  font-size: var(--text-sm, 13.5px);
+  font-weight: 600;
+  color: var(--ui-ink, #0b2a4a);
+}
+
+.inlineSearchInput {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border, #718391);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--ui-surface, #fff);
+  color: var(--ui-ink, #0b2a4a);
+  font: inherit;
+  font-size: var(--text-xs, 12.5px);
+  min-width: 11rem;
+}
+
+@media (max-width: 1080px) {
+  .desktopExpandBtn {
+    display: none;
+  }
+
+  .narrowBackBtn {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 640px) {
+  .overviewRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .overviewAction {
+    justify-content: flex-start;
+  }
 }
 
 .headerMeta {

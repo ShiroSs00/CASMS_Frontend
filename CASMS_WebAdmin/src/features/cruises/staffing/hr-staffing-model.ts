@@ -457,7 +457,7 @@ export function compareHrCruisePriority(
   return a.cruiseCode.localeCompare(b.cruiseCode, 'vi', { numeric: true })
 }
 
-export type HrDetailTabKey = 'management' | 'serving' | 'shifts'
+export type HrDetailTabKey = 'overview' | 'assign' | 'schedule'
 
 export type HrReadinessBlocker = {
   key: string
@@ -471,6 +471,9 @@ export type HrDetailReadiness = {
   servingReadiness: ReadinessState
   windowReadiness: ReadinessState
   activityReadiness: ReadinessState
+  totalWindowsCount: number
+  coveredWindowsCount: number
+  uncoveredWindowsCount: number
   hasShipManager: boolean
   hasOperationsManager: boolean
   hasCaptain: boolean
@@ -523,7 +526,11 @@ export function analyzeHrDetailReadiness(
     ? 'UNKNOWN'
     : progress.serviceAndAreaReadiness
 
+  // Unified single source of truth for operational service windows
   let windowReadiness: ReadinessState = progress.windowReadiness
+  let totalWindowsCount = progress.totalWindowCount
+  let uncoveredWindowsCount = progress.uncoveredWindowCount
+
   if (workPlanState) {
     if (workPlanState.loading || workPlanState.error) {
       if (serviceNeeds.length > 0 && windowReadiness !== 'UNMET') {
@@ -531,14 +538,17 @@ export function analyzeHrDetailReadiness(
       }
     } else if (workPlanState.data) {
       const svcWindows = workPlanState.data.windows.filter(w => w.kind === 'SERVICE')
-      if (svcWindows.length === 0 && serviceNeeds.length === 0) {
-        windowReadiness = 'NOT_APPLICABLE'
-      } else if (svcWindows.length > 0) {
-        const uncovered = svcWindows.filter(w => (w.userIds?.length ?? 0) < (w.requiredStaffCount ?? 1)).length
-        windowReadiness = uncovered > 0 ? 'UNMET' : 'MET'
+      totalWindowsCount = svcWindows.length
+      if (svcWindows.length === 0) {
+        uncoveredWindowsCount = 0
+        windowReadiness = serviceNeeds.length === 0 ? 'NOT_APPLICABLE' : progress.windowReadiness === 'UNMET' ? 'UNMET' : 'NOT_APPLICABLE'
+      } else {
+        uncoveredWindowsCount = svcWindows.filter(w => (w.userIds?.length ?? 0) < (w.requiredStaffCount ?? 1)).length
+        windowReadiness = uncoveredWindowsCount > 0 ? 'UNMET' : 'MET'
       }
     }
   }
+  const coveredWindowsCount = Math.max(0, totalWindowsCount - uncoveredWindowsCount)
 
   const activityReadiness: ReadinessState =
     activityCount === 0
@@ -555,56 +565,56 @@ export function analyzeHrDetailReadiness(
     blockers.push({
       key: 'ship-plan-stale',
       label: 'Phương án tàu đã thay đổi, cần Quản lý tàu cập nhật lại.',
-      targetTab: 'serving',
+      targetTab: 'overview',
     })
   }
   if (!leadership.hasOperationsManager) {
     blockers.push({
       key: 'ops-manager-required',
       label: 'Thiếu Quản lý vận hành cho chuyến khởi hành.',
-      targetTab: 'management',
+      targetTab: 'assign',
     })
   }
   if (servingReadiness === 'UNKNOWN') {
     blockers.push({
       key: 'unknown-service-demand',
       label: 'Chưa xác định đầy đủ định biên dịch vụ.',
-      targetTab: 'serving',
+      targetTab: 'assign',
     })
   } else if (progress.totalSlotsGap > 0) {
     blockers.push({
       key: 'missing-staff-slots',
       label: `Còn thiếu ${progress.totalSlotsGap} lượt phân công nhân viên phục vụ.`,
-      targetTab: 'serving',
+      targetTab: 'assign',
     })
   }
   if (windowReadiness === 'UNKNOWN') {
     blockers.push({
       key: 'unknown-windows',
       label: 'Chưa xác định tình trạng khung giờ vận hành.',
-      targetTab: 'shifts',
+      targetTab: 'schedule',
     })
   } else if (windowReadiness === 'UNMET') {
     blockers.push({
       key: 'uncovered-windows',
       label:
-        progress.uncoveredWindowCount > 0
-          ? `Còn ${progress.uncoveredWindowCount} khung giờ vận hành chưa đủ nhân viên.`
-          : 'Còn khung giờ vận hành chưa đủ nhân viên.',
-      targetTab: 'shifts',
+        totalWindowsCount > 0
+          ? `Khung giờ dịch vụ: ${coveredWindowsCount}/${totalWindowsCount} đáp ứng.`
+          : `Còn ${uncoveredWindowsCount} khung giờ vận hành chưa đủ nhân viên.`,
+      targetTab: 'schedule',
     })
   }
   if (activityReadiness === 'UNKNOWN') {
     blockers.push({
       key: 'unknown-activity-demand',
       label: 'Chưa xác định nhu cầu của một số ca hoạt động hoặc tour bờ.',
-      targetTab: 'shifts',
+      targetTab: 'schedule',
     })
   } else if (activityReadiness === 'UNMET') {
     blockers.push({
       key: 'missing-activities',
-      label: `Còn ${missingActivitiesCount} ca hoạt động / tour bờ chưa đủ người phụ trách.`,
-      targetTab: 'shifts',
+      label: `Hoạt động và tour bờ: ${coveredActivitiesCount}/${activityCount} ca đáp ứng.`,
+      targetTab: 'schedule',
     })
   }
 
@@ -614,6 +624,9 @@ export function analyzeHrDetailReadiness(
     servingReadiness,
     windowReadiness,
     activityReadiness,
+    totalWindowsCount,
+    coveredWindowsCount,
+    uncoveredWindowsCount,
     hasShipManager,
     hasOperationsManager: leadership.hasOperationsManager,
     hasCaptain: leadership.hasCaptain,
