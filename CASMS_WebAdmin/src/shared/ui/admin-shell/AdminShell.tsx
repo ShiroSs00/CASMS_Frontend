@@ -59,7 +59,7 @@ export function AdminShell({
     items: { label: string; to: string; active: boolean; state?: unknown }[]
   }
 }) {
-  const { pathname, search, hash } = useLocation()
+  const { pathname, search, hash, state: locationState } = useLocation()
   const access = useSessionAccess()
   const roles = useContext(AdminRoleContext)
   const roleLabel = staffRoleLabel(roles)
@@ -144,10 +144,6 @@ export function AdminShell({
   const currentGroups = roleNavigationGroups(roles, access)
   const allNavItems = currentGroups.flatMap(group => group.items)
 
-  if (activeTo === '/admin/staffing' && currentGroups.some(group => group.id === 'hr-staffing')) {
-    const tab = new URLSearchParams(search).get('tab')
-    activeTo = `/admin/staffing?tab=${tab === 'assign' || tab === 'tracking' || tab === 'ship-manager' ? tab : 'ship-manager'}`
-  }
   if (activeTo === '/admin/itinerary-history' && !allNavItems.some(item => item.to === '/admin/itinerary-history')) {
     activeTo = '/admin/cruises'
   }
@@ -238,8 +234,20 @@ export function AdminShell({
         { label: 'Quản lý thiết bị trên tàu' },
       ]
     }
+    if (normalizedPath === '/admin/staffing' && (searchParams.get('cruiseId') || searchParams.get('requestId'))) {
+      const tabParam = searchParams.get('tab')
+      const stateRecord = (locationState && typeof locationState === 'object' ? locationState : null) as { cruiseCode?: string; fromTab?: string } | null
+      const tabKey = stateRecord?.fromTab ?? (tabParam === 'tracking' ? 'tracking' : 'assign')
+      const tabLabel = tabKey === 'tracking' ? 'Theo dõi' : 'Nhân viên'
+      const cruiseCode = typeof stateRecord?.cruiseCode === 'string' && stateRecord.cruiseCode.trim() ? stateRecord.cruiseCode.trim() : null
+      return [
+        { label: parentLabel, to: canLink('/admin/staffing') },
+        { label: tabLabel, to: canLink(`/admin/staffing?tab=${tabKey}`) },
+        { label: cruiseCode ?? 'Chi tiết phương án' },
+      ]
+    }
     if (
-      (normalizedPath === '/admin/staffing-reviews' || normalizedPath === '/admin/staffing')
+      normalizedPath === '/admin/staffing-reviews'
       && (searchParams.get('cruiseId') || searchParams.get('requestId'))
     ) {
       return [

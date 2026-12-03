@@ -17,5 +17,23 @@ export const cruiseStaffApi={
   async list(cruiseId:string,signal?:AbortSignal){const value=await apiRequest<unknown>(root(cruiseId),{signal});if(!Array.isArray(value))throw new ApiError('Danh sách phân công chưa hợp lệ.',502);return value.map(v=>assignment(v,cruiseId))},
   async options(cruiseId:string,signal?:AbortSignal):Promise<CruiseStaffOptions>{const r=object(await apiRequest(root(cruiseId)+'/options',{signal}));if(!Array.isArray(r.roles)||!Array.isArray(r.users))throw new ApiError('Chưa đọc được vai trò và tài khoản được phép phân công.',502);const roles=r.roles.map(text);if(new Set(roles).size!==roles.length)throw new ApiError('Danh sách vai trò bị trùng.',502);return {roles,users:r.users.map(value=>{const u=object(value);if(!Array.isArray(u.allowedRoles)||u.allowedRoles.some(role=>!roles.includes(String(role))))throw new ApiError('Vai trò tài khoản không khớp quy định phân công.',502);const rawFullName=typeof u.fullName==='string'&&u.fullName.trim()?u.fullName.trim():null;return{userId:id(u.userId),username:text(u.username),fullName:rawFullName,allowedRoles:u.allowedRoles.map(text)}})}},
   async assign(cruiseId:string,body:{userId:string;roleInCruise:string;notes:string}){const saved=assignment(await apiRequest(root(cruiseId),{method:'POST',body}),cruiseId);if(saved.userId!==body.userId||saved.roleInCruise!==body.roleInCruise||saved.status!=='ACTIVE')throw new ApiError('Chưa xác nhận đúng nhân sự và vai trò đã phân công.',502);const rows=await cruiseStaffApi.list(cruiseId);if(!rows.some(r=>r.cruiseStaffId===saved.cruiseStaffId&&r.userId===saved.userId&&r.roleInCruise===saved.roleInCruise&&r.status==='ACTIVE'))throw new ApiError('Chưa đối chiếu được assignment đã lưu.',502);return saved},
-  async remove(cruiseId:string,assignmentId:string,userId:string){await apiRequest(root(cruiseId)+'/'+encodeURIComponent(userId),{method:'DELETE'});const rows=await cruiseStaffApi.list(cruiseId);const ended=rows.find(r=>r.cruiseStaffId===assignmentId);if(!ended||ended.status!=='CANCELLED'||!ended.endedAt)throw new ApiError('Chưa xác nhận được kết thúc assignment; cần tải lại lịch sử.',502);return 'Đã kết thúc phân công, lịch sử được giữ nguyên.'},
+  async remove(cruiseId:string,assignmentId:string,userId:string,reason?:string){
+    const query:Record<string,string>={assignmentId}
+    const trimmedReason=reason?.trim()
+    if(trimmedReason)query.reason=trimmedReason
+    await apiRequest<void>(root(cruiseId)+'/'+encodeURIComponent(userId),{method:'DELETE',query})
+    try{
+      const rows=await cruiseStaffApi.list(cruiseId)
+      const ended=rows.find(r=>r.cruiseStaffId===assignmentId)
+      if(ended){
+        if(ended.status==='ACTIVE')throw new ApiError('Chưa xác nhận được việc gỡ phân công; cần tải lại danh sách.',502)
+        if(ended.status==='REMOVED'&&ended.endedAt)return 'Đã gỡ phân công nhân sự, lịch sử được giữ nguyên.'
+      }
+      if(rows.some(r=>r.cruiseStaffId===assignmentId&&r.status==='ACTIVE'))throw new ApiError('Chưa xác nhận được việc gỡ phân công; cần tải lại danh sách.',502)
+      return 'Đã gỡ phân công nhân sự.'
+    }catch(cause){
+      if(cause instanceof ApiError&&cause.status===502)throw cause
+      return 'Đã gỡ phân công thành công nhưng chưa tải lại được danh sách. Vui lòng làm mới để đối chiếu.'
+    }
+  },
 }

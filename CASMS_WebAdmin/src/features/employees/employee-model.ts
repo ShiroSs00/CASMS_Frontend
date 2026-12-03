@@ -68,9 +68,53 @@ export const EMPLOYEE_CODE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,49}$/
 export const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' }> = {
   ACTIVE: { label: 'Đang hoạt động', tone: 'success' },
   PENDING_ACTIVATION: { label: 'Chờ kích hoạt', tone: 'warning' },
-  INACTIVE: { label: 'Ngừng hoạt động', tone: 'neutral' },
+  INACTIVE: { label: 'Đã vô hiệu hóa', tone: 'neutral' },
   LOCKED: { label: 'Đã khóa', tone: 'error' },
   DISABLED: { label: 'Đã vô hiệu hóa', tone: 'neutral' },
+}
+
+export const genderLabels: Record<string, string> = {
+  MALE: 'Nam',
+  FEMALE: 'Nữ',
+  OTHER: 'Khác',
+}
+
+export function formatGender(value: string | null | undefined): string {
+  if (!value?.trim()) return 'Chưa cập nhật'
+  return genderLabels[value.trim()] ?? value.trim()
+}
+
+export function resolveAccountStatusBadge(
+  employeeStatus: string | null,
+  linkedAccountStatus: string | null | undefined,
+): { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' } {
+  if (!linkedAccountStatus) {
+    return { label: 'Chưa xác định', tone: 'neutral' }
+  }
+  if (employeeStatus === 'PENDING_ACTIVATION' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Chưa kích hoạt', tone: 'warning' }
+  }
+  if (linkedAccountStatus === 'ACTIVE') {
+    return { label: 'Đang hoạt động', tone: 'success' }
+  }
+  if (linkedAccountStatus === 'LOCKED') {
+    return { label: 'Đã khóa', tone: 'error' }
+  }
+  if (linkedAccountStatus === 'DISABLED') {
+    return { label: 'Đã vô hiệu hóa', tone: 'neutral' }
+  }
+  return { label: 'Chưa xác định', tone: 'neutral' }
+}
+
+export function validateDateOfBirth(value: string): string | undefined {
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  const parsed = Date.parse(trimmed)
+  if (!Number.isFinite(parsed)) return 'Ngày sinh chưa hợp lệ.'
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  if (parsed >= today.getTime()) return 'Ngày sinh phải trước ngày hiện tại.'
+  return undefined
 }
 
 export type UnifiedStaffRow =
@@ -136,5 +180,10 @@ export type EmployeeFieldErrors = {
   fullName?: string
   email?: string
   phone?: string
+  gender?: string
+  dateOfBirth?: string
+  address?: string
+  department?: string
+  position?: string
   role?: string
 }

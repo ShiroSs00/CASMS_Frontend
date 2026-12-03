@@ -1,0 +1,264 @@
+.workspace {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-4, 16px);
+}
+
+.tabSection {
+  display: grid;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+}
+
+.tabLabelWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tabCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--surface-warm, #f3ebdd);
+  color: var(--fg, #0b2a4a);
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.tabCountError {
+  background: rgba(180, 35, 24, 0.1);
+  color: var(--danger, #b42318);
+}
+
+.panelSurface {
+  display: grid;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3, 12px) var(--space-4, 16px);
+}
+
+.toolbar > * {
+  min-width: 0;
+  flex: 0 1 13.5rem;
+}
+
+.toolbar > .searchField {
+  flex: 1 1 18rem;
+  max-width: 24rem;
+}
+
+.toolbarActions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+}
+
+.resultsBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.cruiseCell {
+  display: grid;
+  gap: 2px;
+  min-width: 11rem;
+}
+
+.cruiseName {
+  font-weight: 600;
+  color: var(--ui-ink, #0b2a4a);
+  line-height: 1.35;
+}
+
+.cruiseCode {
+  font-size: var(--text-xs, 12px);
+  color: var(--ui-muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.scheduleText {
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-ink, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scheduleSub {
+  display: block;
+  font-size: var(--text-xs, 12px);
+  color: var(--ui-muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricStack {
+  display: grid;
+  gap: 4px;
+  align-items: start;
+  justify-items: start;
+}
+
+.metricPrimary {
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--ui-ink, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricSub {
+  font-size: var(--text-xs, 12px);
+  color: var(--ui-muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.issueList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-xs, 12px);
+  color: var(--warn, #995700);
+}
+
+.ownerText {
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-ink, #0b2a4a);
+  white-space: nowrap;
+}
+
+.actionCell {
+  white-space: nowrap;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding-top: var(--space-2, 8px);
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.paginationControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+/* Modal for Ship Manager assignment */
+.modalBody {
+  display: grid;
+  gap: var(--space-4, 16px);
+}
+
+.cruiseSummary {
+  display: grid;
+  gap: 4px;
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  background: var(--surface-subtle, #f4f7f8);
+  border: 1px solid var(--ui-border, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.cruiseSummary strong {
+  font-size: var(--text-base, 14px);
+  color: var(--ui-ink, #0b2a4a);
+}
+
+.cruiseSummary span {
+  font-size: var(--text-xs, 12px);
+  color: var(--ui-muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.candidateList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2, 8px);
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.candidateOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--ui-border, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--ui-surface, #fff);
+  cursor: pointer;
+  transition: border-color var(--motion-fast, 150ms) var(--ease-standard, ease), background-color var(--motion-fast, 150ms) var(--ease-standard, ease);
+}
+
+.candidateOption:hover {
+  border-color: var(--border, #718391);
+  background: var(--surface-subtle, #f4f7f8);
+}
+
+.candidateOptionSelected {
+  border-color: var(--fg-2, #0e6b7a);
+  background: var(--surface-warm, #f3ebdd);
+}
+
+.candidateOption input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent, #0b2a4a);
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.candidateMeta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.candidateName {
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--ui-ink, #0b2a4a);
+}
+
+.candidateSub {
+  font-size: var(--text-xs, 12px);
+  color: var(--ui-muted, #506777);
+}
+
+@media (max-width: 720px) {
+  .toolbar > *,
+  .toolbar > .searchField {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .scheduleText {
+    white-space: normal;
+  }
+}
