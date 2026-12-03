@@ -3,6 +3,7 @@ import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, Empty, Field, Loading, Notice } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
@@ -126,11 +127,11 @@ export function ShipManagerInlineForm({
       ) : (
         <div className={styles.inlineFormBody}>
           {candidates.length > PAGE_SIZE && (
-            <Field htmlFor="inline-sm-search" label="Tìm kiếm Quản lý tàu">
+            <Field htmlFor="inline-sm-search" label="Tìm nhân viên">
               <input
                 id="inline-sm-search"
                 type="search"
-                placeholder="Tìm theo họ tên hoặc tài khoản…"
+                placeholder="Tìm nhân viên"
                 value={searchQuery}
                 disabled={busy}
                 onChange={event => {
@@ -164,6 +165,7 @@ export function ShipManagerInlineForm({
                             if (error) setError('')
                           }}
                         />
+                        <EmployeeAvatar name={info.primary} userId={user.userId} size="md" />
                         <div className={styles.candidateInfo}>
                           <span className={styles.candidateName}>{info.primary}</span>
                           {needDisambiguation && info.secondary && (
@@ -187,9 +189,10 @@ export function ShipManagerInlineForm({
             </>
           )}
 
-          <Field htmlFor="inline-sm-notes" label="Ghi chú (tùy chọn)">
+          <Field htmlFor="inline-sm-notes" label="Ghi chú (không bắt buộc)">
             <textarea
               id="inline-sm-notes"
+              className={styles.compactTextarea}
               rows={2}
               maxLength={500}
               placeholder="Ghi chú bàn giao nếu cần…"

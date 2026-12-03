@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
@@ -16,6 +17,7 @@ import {
 import { HrCruiseNavigator } from './HrCruiseNavigator'
 import { ShipManagerInlineForm } from './ShipManagerInlineForm'
 import { StaffingDetail } from './StaffingInboxPage'
+import { useCoalescedRefresh } from './useCoalescedRefresh'
 import styles from './HrStaffingWorkspace.module.css'
 import detailStyles from './HrStaffingDetail.module.css'
 
@@ -55,13 +57,24 @@ export function HrStaffingWorkspace() {
   const retryPipeline = pipeline.retry
   const retryShipManagerQueue = shipManagerQueue.retry
 
-  const refreshAll = useCallback(() => {
+  const refreshAllRaw = useCallback(() => {
     retryInbox()
     retryPipeline()
     retryShipManagerQueue()
   }, [retryInbox, retryPipeline, retryShipManagerQueue])
 
-  usePageActivation(refreshAll, true, 'STAFFING_')
+  const anyInFlight =
+    shipManagerQueue.loading ||
+    shipManagerQueue.refreshing ||
+    inbox.loading ||
+    inbox.refreshing ||
+    pipeline.loading ||
+    pipeline.refreshing
+  const anyRefreshing = shipManagerQueue.refreshing || inbox.refreshing || pipeline.refreshing
+
+  const { triggerPassive, triggerManual: refreshAll } = useCoalescedRefresh(refreshAllRaw, anyInFlight)
+
+  usePageActivation(triggerPassive, true, 'STAFFING_')
 
   const cruiseRows = useMemo(
     () =>
@@ -204,9 +217,11 @@ export function HrStaffingWorkspace() {
                 size="compact"
                 autoWidth
                 className={detailStyles.desktopExpandBtn}
+                aria-label={detailExpanded ? 'Thu gọn chi tiết và hiện danh sách chuyến' : 'Mở rộng vùng chi tiết'}
+                title={detailExpanded ? 'Hiện danh sách chuyến' : 'Mở rộng chi tiết'}
                 onClick={() => setDetailExpanded(prev => !prev)}
               >
-                {detailExpanded ? 'Hiện danh sách' : 'Mở rộng'}
+                {detailExpanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
               </Button>
               <Button
                 tone="secondary"
@@ -364,6 +379,7 @@ export function HrStaffingWorkspace() {
                 filteredTotal={filteredRows.length}
                 selectedCruiseId={effectiveCruiseId}
                 loading={anyLoading}
+                refreshing={anyRefreshing}
                 allFailed={allFailed}
                 failedSources={failedSources}
                 errorMessage={staffingError(inbox.error ?? pipeline.error ?? shipManagerQueue.error)}

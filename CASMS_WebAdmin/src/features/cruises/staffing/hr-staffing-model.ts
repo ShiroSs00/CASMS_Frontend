@@ -1,4 +1,6 @@
+import { ApiError } from '@/shared/api'
 import {
+  staffingError,
   staffingMissing,
   staffingNeedsReview,
   staffingStatusLabel,
@@ -10,6 +12,109 @@ import {
 import { summarizeOperationalLeadership } from './employee-identity'
 
 export type ReadinessState = 'MET' | 'UNMET' | 'NOT_APPLICABLE' | 'UNKNOWN'
+
+export type HrSyncState =
+  | { kind: 'ready' }
+  | { kind: 'initial_loading' }
+  | { kind: 'background_refreshing' }
+  | { kind: 'refresh_failed'; message: string; retryable: boolean }
+  | { kind: 'permission_denied'; message: string }
+  | { kind: 'not_found'; message: string }
+  | { kind: 'revision_conflict'; message: string }
+  | { kind: 'mutation_pending' }
+
+export function resolveHrSyncState({
+  busy,
+  stale,
+  revisionBehind,
+  requestRefreshing,
+  requestError,
+  detailsLoading,
+  detailsRefreshing,
+  detailsError,
+}: {
+  busy: boolean
+  stale: boolean
+  revisionBehind: boolean
+  requestRefreshing: boolean
+  requestError: unknown
+  detailsLoading: boolean
+  detailsRefreshing: boolean
+  detailsError: unknown
+}): HrSyncState {
+  if (busy) return { kind: 'mutation_pending' }
+  const activeError = requestError ?? detailsError
+  if (activeError instanceof ApiError && activeError.status === 403) {
+    return { kind: 'permission_denied', message: staffingError(activeError) }
+  }
+  if (activeError instanceof ApiError && activeError.status === 404) {
+    return { kind: 'not_found', message: staffingError(activeError) }
+  }
+  if (stale || revisionBehind) {
+    return {
+      kind: 'revision_conflict',
+      message: 'Dữ liệu phương án đã thay đổi, cần tải lại phiên bản mới.',
+    }
+  }
+  if (activeError) {
+    return {
+      kind: 'refresh_failed',
+      message: staffingError(activeError),
+      retryable: true,
+    }
+  }
+  if (detailsLoading) {
+    return { kind: 'initial_loading' }
+  }
+  if (requestRefreshing || detailsRefreshing) {
+    return { kind: 'background_refreshing' }
+  }
+  return { kind: 'ready' }
+}
+
+export type ReturnActionGuard = {
+  disabled: boolean
+  reason?: string
+  retryable?: boolean
+}
+
+export function resolveReturnActionGuard({
+  canReturnWorkflow,
+  readOnly,
+  syncState,
+}: {
+  canReturnWorkflow: boolean
+  readOnly: boolean
+  syncState: HrSyncState
+}): ReturnActionGuard {
+  if (readOnly || !canReturnWorkflow) {
+    return {
+      disabled: true,
+      reason: 'Phương án không còn ở bước cho phép trả về.',
+    }
+  }
+  switch (syncState.kind) {
+    case 'mutation_pending':
+      return { disabled: true, reason: 'Đang thực hiện thao tác trước đó.' }
+    case 'permission_denied':
+    case 'not_found':
+      return { disabled: true, reason: syncState.message }
+    case 'revision_conflict':
+      return { disabled: true, reason: syncState.message, retryable: true }
+    case 'refresh_failed':
+      return {
+        disabled: true,
+        reason: 'Không thể cập nhật dữ liệu phương án hiện hành.',
+        retryable: syncState.retryable,
+      }
+    case 'initial_loading':
+      return { disabled: true, reason: 'Đang tải dữ liệu phương án hiện hành.' }
+    case 'background_refreshing':
+      return { disabled: true, reason: 'Đang cập nhật dữ liệu phương án.' }
+    case 'ready':
+      return { disabled: false }
+  }
+}
 
 export type HrCruiseFilter = 'ALL' | 'NEEDS_ASSIGNMENT' | 'NEEDS_REVIEW' | 'WAITING_OTHERS' | 'APPROVED'
 
@@ -785,4 +890,113 @@ export function formatHrTime24(value: string | null | undefined): string {
   const parsed = Date.parse(value)
   if (!Number.isFinite(parsed)) return ''
   return vnTimeFmt.format(new Date(parsed))
+}
+
+export type HrActivityAssignmentRow = {
+  key: string
+  kind: 'ONBOARD' | 'SHORE'
+  name: string
+  dateKey: string | null
+  timeLabel: string
+  fullDateTimeLabel: string
+  startsAtMs: number
+  requiredCount: number | null
+  assignedIds: string[]
+  staffNames: Map<string, string>
+  resourceId?: string
+  definitionId?: string
+  coverageState: 'MET' | 'UNMET' | 'UNKNOWN'
+}
+
+/**
+ * Shared derived model for ONBOARD activities and SHORE excursions.
+ * Preserves each distinct occurrence (by windowId/resourceId) — never merges two shifts with the same name.
+ */
+export function buildHrActivityRows(
+  details: ReviewDetails,
+  workPlan: WorkPlan | null | undefined,
+): HrActivityAssignmentRow[] {
+  const rows: HrActivityAssignmentRow[] = []
+  const coveredResourceIds = new Set<string>()
+  const coveredDefinitionIds = new Set<string>()
+
+  for (const win of workPlan?.windows ?? []) {
+    if (win.kind !== 'ONBOARD' && win.kind !== 'SHORE') continue
+    const dStart = formatHrDate(win.startsAt)
+    const dEnd = formatHrDate(win.endsAt)
+    const tStart = formatHrTime24(win.startsAt)
+    const tEnd = formatHrTime24(win.endsAt)
+    const crossesMidnight = Boolean(dStart && dEnd && dStart !== dEnd)
+    const timeLabel =
+      dStart && tStart && tEnd
+        ? crossesMidnight
+          ? `${dStart} ${tStart}–${dEnd} ${tEnd}`
+          : `${tStart}–${tEnd}`
+        : 'Chưa xác định'
+    const fullDateTimeLabel =
+      dStart && tStart && tEnd
+        ? crossesMidnight
+          ? `${dStart} ${tStart}–${dEnd} ${tEnd}`
+          : `${tStart}–${tEnd} · ${dStart}`
+        : 'Chưa xác định thời gian'
+
+    const staffNames = new Map<string, string>()
+    for (const s of win.staff ?? []) {
+      if (s.fullName?.trim()) staffNames.set(s.userId, s.fullName.trim())
+    }
+
+    if (win.resourceId) coveredResourceIds.add(win.resourceId)
+    if (win.definitionId) coveredDefinitionIds.add(win.definitionId)
+
+    const assignedIds = win.userIds ?? []
+    const requiredCount =
+      typeof win.requiredStaffCount === 'number' && Number.isInteger(win.requiredStaffCount) && win.requiredStaffCount > 0
+        ? win.requiredStaffCount
+        : null
+    const coverageState: HrActivityAssignmentRow['coverageState'] =
+      requiredCount === null ? 'UNKNOWN' : assignedIds.length >= requiredCount ? 'MET' : 'UNMET'
+
+    rows.push({
+      key: `occ:${win.windowId}`,
+      kind: win.kind,
+      name: win.name,
+      dateKey: dStart || null,
+      timeLabel,
+      fullDateTimeLabel,
+      startsAtMs: Date.parse(win.startsAt) || Number.MAX_SAFE_INTEGER,
+      requiredCount,
+      assignedIds,
+      staffNames,
+      resourceId: win.resourceId,
+      definitionId: win.definitionId,
+      coverageState,
+    })
+  }
+
+  for (const act of details.activities) {
+    if (coveredResourceIds.has(act.activityId) || coveredDefinitionIds.has(act.activityId)) continue
+    const kind: 'ONBOARD' | 'SHORE' = act.kind === 'SHORE' ? 'SHORE' : 'ONBOARD'
+    const requiredCount =
+      typeof act.requiredStaffCount === 'number' && Number.isInteger(act.requiredStaffCount) && act.requiredStaffCount > 0
+        ? act.requiredStaffCount
+        : null
+    const coverageState: HrActivityAssignmentRow['coverageState'] =
+      requiredCount === null ? 'UNKNOWN' : act.staffIds.length >= requiredCount ? 'MET' : 'UNMET'
+
+    rows.push({
+      key: `act:${act.activityId}`,
+      kind,
+      name: act.name,
+      dateKey: null,
+      timeLabel: 'Chưa xác định',
+      fullDateTimeLabel: 'Chưa xác định thời gian',
+      startsAtMs: Number.MAX_SAFE_INTEGER,
+      requiredCount,
+      assignedIds: act.staffIds,
+      staffNames: new Map(),
+      coverageState,
+    })
+  }
+
+  return rows.sort((a, b) => a.startsAtMs - b.startsAtMs || a.name.localeCompare(b.name, 'vi'))
 }

@@ -406,29 +406,29 @@ export function EmployeeImportModal({
               </div>
 
               {invalidCount > 0 && batch.rows.length > 0 && (
-                <div className={styles.importFilterToggle} role="group" aria-label="Lọc dòng kiểm tra">
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={!onlyErrorRows ? 'primary' : 'secondary'}
+                <div className={styles.segmentedControl} role="group" aria-label="Lọc dòng kiểm tra">
+                  <button
+                    type="button"
+                    className={`${styles.segmentBtn} ${!onlyErrorRows ? styles.segmentBtnActive : ''}`}
+                    aria-pressed={!onlyErrorRows}
                     onClick={() => {
                       setOnlyErrorRows(false)
                       setPage(1)
                     }}
                   >
                     Tất cả ({batch.rows.length})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={onlyErrorRows ? 'primary' : 'secondary'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.segmentBtn} ${onlyErrorRows ? styles.segmentBtnActive : ''}`}
+                    aria-pressed={onlyErrorRows}
                     onClick={() => {
                       setOnlyErrorRows(true)
                       setPage(1)
                     }}
                   >
                     Chỉ dòng lỗi ({invalidCount})
-                  </Button>
+                  </button>
                 </div>
               )}
             </div>

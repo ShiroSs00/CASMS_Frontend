@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
 import styles from './HrStaffingDetail.module.css'
@@ -155,11 +156,11 @@ export function HrAssignmentModal({
         ) : (
           <>
             {candidates.length > PAGE_SIZE && (
-              <Field htmlFor="hr-assign-candidate-search" label="Tìm kiếm ứng viên">
+              <Field htmlFor="hr-assign-candidate-search" label="Tìm nhân viên">
                 <input
                   id="hr-assign-candidate-search"
                   type="search"
-                  placeholder="Tìm theo họ tên hoặc email…"
+                  placeholder="Tìm nhân viên"
                   value={searchQuery}
                   disabled={busy}
                   onChange={event => {
@@ -172,7 +173,7 @@ export function HrAssignmentModal({
 
             <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
               <legend style={{ fontSize: 'var(--text-sm, 13px)', fontWeight: 600, color: 'var(--ui-ink)', marginBottom: '2px' }}>
-                Chọn nhân viên ({candidates.length})
+                Người phụ trách ({candidates.length})
               </legend>
               {visibleCandidates.length === 0 ? (
                 <Empty title="Không tìm thấy ứng viên khớp từ khóa" />
@@ -198,6 +199,7 @@ export function HrAssignmentModal({
                                 if (error) setError('')
                               }}
                             />
+                            <EmployeeAvatar name={info.primary} userId={candidate.userId} size="md" />
                             <div className={styles.candidateInfo}>
                               <span className={styles.candidateName}>{info.primary}</span>
                               {subText && <span className={styles.candidateSub}>{subText}</span>}

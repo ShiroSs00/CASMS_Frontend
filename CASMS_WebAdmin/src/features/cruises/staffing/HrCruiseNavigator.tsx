@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import { Button, Empty, Loading, Notice } from '@/shared/ui'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import {
@@ -36,6 +37,7 @@ export function HrCruiseNavigator({
   filteredTotal,
   selectedCruiseId,
   loading,
+  refreshing = false,
   allFailed,
   failedSources,
   errorMessage,
@@ -54,6 +56,7 @@ export function HrCruiseNavigator({
   filteredTotal: number
   selectedCruiseId: string
   loading: boolean
+  refreshing?: boolean
   allFailed: boolean
   failedSources: readonly string[]
   errorMessage: string
@@ -83,23 +86,31 @@ export function HrCruiseNavigator({
               </span>
             )}
           </div>
-          <Button tone="text" size="compact" autoWidth onClick={onRefresh}>
-            Làm mới
+          <Button
+            tone="text"
+            size="compact"
+            autoWidth
+            aria-label={refreshing ? 'Đang làm mới danh sách chuyến' : 'Làm mới danh sách chuyến'}
+            title="Làm mới"
+            onClick={onRefresh}
+          >
+            <RefreshCw size={14} className={refreshing ? styles.refreshSpin : undefined} aria-hidden="true" />
+            <span>Làm mới</span>
           </Button>
         </div>
 
         <div className={styles.navControls}>
           <input
-            aria-label="Tìm kiếm chuyến theo tên hoặc mã"
+            aria-label="Tìm chuyến"
             type="search"
             className={styles.navInput}
-            placeholder="Tìm tên hoặc mã chuyến…"
+            placeholder="Tên hoặc mã chuyến"
             value={searchQuery}
             onChange={event => onSearchChange(event.target.value)}
           />
           <div className={styles.navFilterRow}>
             <select
-              aria-label="Lọc theo tình trạng"
+              aria-label="Tình trạng"
               className={styles.navSelect}
               value={statusFilter}
               onChange={event => onStatusFilterChange(event.target.value as HrCruiseFilter)}
@@ -190,16 +201,17 @@ export function HrCruiseNavigator({
                     className={`${styles.navItem} ${selected ? styles.navItemSelected : ''}`}
                     onClick={() => onSelectCruise(row)}
                   >
-                    <div className={styles.navItemTop}>
-                      <span className={styles.navItemCode}>{row.cruiseCode}</span>
-                      <span className={`${styles.navItemStatus} ${statusToneClass}`}>
-                        {row.statusLabel}
-                      </span>
-                    </div>
                     <span className={styles.navItemName} title={row.cruiseName}>
                       {row.cruiseName}
                     </span>
-                    {dateRange && <span className={styles.navItemMeta}>{dateRange}</span>}
+                    <span className={styles.navItemMeta}>
+                      {dateRange ? `${row.cruiseCode} · ${dateRange}` : row.cruiseCode}
+                    </span>
+                    {row.statusLabel && (
+                      <span className={`${styles.navItemStatus} ${statusToneClass}`}>
+                        {row.statusLabel}
+                      </span>
+                    )}
                   </button>
                 </li>
               )
