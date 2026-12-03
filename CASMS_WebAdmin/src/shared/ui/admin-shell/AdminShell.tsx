@@ -235,15 +235,11 @@ export function AdminShell({
       ]
     }
     if (normalizedPath === '/admin/staffing' && (searchParams.get('cruiseId') || searchParams.get('requestId'))) {
-      const tabParam = searchParams.get('tab')
-      const stateRecord = (locationState && typeof locationState === 'object' ? locationState : null) as { cruiseCode?: string; fromTab?: string } | null
-      const tabKey = stateRecord?.fromTab ?? (tabParam === 'tracking' ? 'tracking' : 'assign')
-      const tabLabel = tabKey === 'tracking' ? 'Theo dõi' : 'Nhân viên'
+      const stateRecord = (locationState && typeof locationState === 'object' ? locationState : null) as { cruiseCode?: string } | null
       const cruiseCode = typeof stateRecord?.cruiseCode === 'string' && stateRecord.cruiseCode.trim() ? stateRecord.cruiseCode.trim() : null
       return [
         { label: parentLabel, to: canLink('/admin/staffing') },
-        { label: tabLabel, to: canLink(`/admin/staffing?tab=${tabKey}`) },
-        { label: cruiseCode ?? 'Chi tiết phương án' },
+        { label: cruiseCode ?? 'Chi tiết chuyến' },
       ]
     }
     if (

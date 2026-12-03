@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { HrPagination } from '@/shared/ui/HrPagination'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
 import styles from './HrStaffingDetail.module.css'
+
+const PAGE_SIZE = 8
 
 export type HrCandidateItem = {
   userId: string
@@ -43,6 +46,7 @@ export function HrAssignmentModal({
 }) {
   const [selectedUserId, setSelectedUserId] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
@@ -57,6 +61,11 @@ export function HrAssignmentModal({
     })
   }, [candidates, normalizedQuery])
 
+  const totalPages = Math.max(1, Math.ceil(visibleCandidates.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedCandidates = visibleCandidates.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+
+  // Keep selected candidate valid across pagination without auto-selecting
   const selectedCandidate = candidates.find(c => c.userId === selectedUserId)
 
   async function handleConfirm() {
@@ -131,7 +140,7 @@ export function HrAssignmentModal({
           </Empty>
         ) : (
           <>
-            {candidates.length > 4 && (
+            {candidates.length > PAGE_SIZE && (
               <Field htmlFor="hr-assign-candidate-search" label="Tìm kiếm ứng viên">
                 <input
                   id="hr-assign-candidate-search"
@@ -139,7 +148,10 @@ export function HrAssignmentModal({
                   placeholder="Tìm theo họ tên hoặc email…"
                   value={searchQuery}
                   disabled={busy}
-                  onChange={event => setSearchQuery(event.target.value)}
+                  onChange={event => {
+                    setSearchQuery(event.target.value)
+                    setPage(1)
+                  }}
                 />
               </Field>
             )}
@@ -151,37 +163,48 @@ export function HrAssignmentModal({
               {visibleCandidates.length === 0 ? (
                 <Empty title="Không tìm thấy ứng viên khớp từ khóa" />
               ) : (
-                <ul className={styles.candidateList} role="radiogroup" aria-label={title}>
-                  {visibleCandidates.map(candidate => {
-                    const info = displayEmployeeIdentityWithSecondary(candidate)
-                    const checked = selectedUserId === candidate.userId
-                    return (
-                      <li key={candidate.userId}>
-                        <label className={`${styles.candidateOption} ${checked ? styles.candidateOptionSelected : ''}`}>
-                          <input
-                            type="radio"
-                            name="hr-assignment-candidate"
-                            value={candidate.userId}
-                            checked={checked}
-                            disabled={busy}
-                            onChange={() => {
-                              setSelectedUserId(candidate.userId)
-                              if (error) setError('')
-                            }}
-                          />
-                          <div className={styles.candidateInfo}>
-                            <span className={styles.candidateName}>{info.primary}</span>
-                            {(info.secondary || candidate.note) && (
-                              <span className={styles.candidateSub}>
-                                {[info.secondary, candidate.note].filter(Boolean).join(' · ')}
-                              </span>
-                            )}
-                          </div>
-                        </label>
-                      </li>
-                    )
-                  })}
-                </ul>
+                <>
+                  <ul className={styles.candidateList} role="radiogroup" aria-label={title}>
+                    {pagedCandidates.map(candidate => {
+                      const info = displayEmployeeIdentityWithSecondary(candidate)
+                      const checked = selectedUserId === candidate.userId
+                      return (
+                        <li key={candidate.userId}>
+                          <label className={`${styles.candidateOption} ${checked ? styles.candidateOptionSelected : ''}`}>
+                            <input
+                              type="radio"
+                              name="hr-assignment-candidate"
+                              value={candidate.userId}
+                              checked={checked}
+                              disabled={busy}
+                              onChange={() => {
+                                setSelectedUserId(candidate.userId)
+                                if (error) setError('')
+                              }}
+                            />
+                            <div className={styles.candidateInfo}>
+                              <span className={styles.candidateName}>{info.primary}</span>
+                              {(info.secondary || candidate.note) && (
+                                <span className={styles.candidateSub}>
+                                  {[info.secondary, candidate.note].filter(Boolean).join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                          </label>
+                        </li>
+                      )
+                    })}
+                  </ul>
+
+                  <HrPagination
+                    page={safePage}
+                    pageSize={PAGE_SIZE}
+                    totalItems={visibleCandidates.length}
+                    itemLabel="ứng viên"
+                    ariaLabel="Phân trang danh sách ứng viên"
+                    onPageChange={setPage}
+                  />
+                </>
               )}
             </fieldset>
           </>

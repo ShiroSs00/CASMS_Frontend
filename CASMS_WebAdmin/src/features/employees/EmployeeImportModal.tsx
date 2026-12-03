@@ -2,7 +2,10 @@ import { useRef, useState, type DragEvent } from 'react'
 import { ApiError, apiRequest, getApiAccessToken, getApiBaseUrl } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Modal, Notice } from '@/shared/ui'
+import { HrPagination } from '@/shared/ui/HrPagination'
 import styles from './Employees.module.css'
+
+const IMPORT_PAGE_SIZE_OPTIONS = [20, 50] as const
 
 type ImportRowResult = {
   rowNumber: number
@@ -66,6 +69,8 @@ export function EmployeeImportModal({
   const [dragActive, setDragActive] = useState(false)
   const [batch, setBatch] = useState<ImportBatch | null>(null)
   const [onlyErrorRows, setOnlyErrorRows] = useState(false)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number>(20)
   const [busy, setBusy] = useState<'template' | 'upload' | 'confirm' | 'check' | 'result' | null>(null)
   const [error, setError] = useState('')
   const [confirmUncertain, setConfirmUncertain] = useState(false)
@@ -83,6 +88,9 @@ export function EmployeeImportModal({
       ? batch.rows.filter(r => r.result === 'INVALID' || r.result === 'FAILED')
       : batch.rows
     : []
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const pagedRows = visibleRows.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   function acceptFile(file: File | null) {
     setError('')
@@ -403,7 +411,10 @@ export function EmployeeImportModal({
                     size="compact"
                     autoWidth
                     tone={!onlyErrorRows ? 'primary' : 'secondary'}
-                    onClick={() => setOnlyErrorRows(false)}
+                    onClick={() => {
+                      setOnlyErrorRows(false)
+                      setPage(1)
+                    }}
                   >
                     Tất cả ({batch.rows.length})
                   </Button>
@@ -411,7 +422,10 @@ export function EmployeeImportModal({
                     size="compact"
                     autoWidth
                     tone={onlyErrorRows ? 'primary' : 'secondary'}
-                    onClick={() => setOnlyErrorRows(true)}
+                    onClick={() => {
+                      setOnlyErrorRows(true)
+                      setPage(1)
+                    }}
                   >
                     Chỉ dòng lỗi ({invalidCount})
                   </Button>
@@ -436,9 +450,9 @@ export function EmployeeImportModal({
             )}
 
             {visibleRows.length > 0 && (
-              <div className={styles.importTableScroll}>
+              <>
                 <DataTable label="Kết quả kiểm tra dữ liệu nhập Excel" headers={['Dòng', 'Mã nhân viên', 'Trạng thái', 'Chi tiết']}>
-                  {visibleRows.map(row => {
+                  {pagedRows.map(row => {
                     const meta = rowResultMeta[row.result] ?? { label: row.result, tone: 'neutral' as const }
                     return (
                       <tr key={row.rowNumber}>
@@ -450,7 +464,21 @@ export function EmployeeImportModal({
                     )
                   })}
                 </DataTable>
-              </div>
+
+                <HrPagination
+                  page={safePage}
+                  pageSize={pageSize}
+                  totalItems={visibleRows.length}
+                  pageSizeOptions={IMPORT_PAGE_SIZE_OPTIONS}
+                  itemLabel="dòng"
+                  ariaLabel="Phân trang kết quả kiểm tra Excel"
+                  onPageChange={setPage}
+                  onPageSizeChange={size => {
+                    setPageSize(size)
+                    setPage(1)
+                  }}
+                />
+              </>
             )}
           </div>
         )}

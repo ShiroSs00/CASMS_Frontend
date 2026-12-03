@@ -564,8 +564,8 @@ function ShipManagerRow({
   )
 }
 
-export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false }: {
-  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean
+export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, cruiseNeedsShipManager = false }: {
+  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; cruiseNeedsShipManager?: boolean
 }) {
   const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
@@ -630,11 +630,12 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
           request={request.data}
           refreshKey={refreshTick}
           readOnly={readOnly}
+          cruiseNeedsShipManager={cruiseNeedsShipManager}
           unavailable={Boolean(request.refreshing || request.error)}
           onBack={onBack}
           onChanged={syncHeaderOnly}
           onCompleted={onCompleted}
-          activitySection={!review && !readOnly && request.data.status === 'SENT_TO_HR'
+          activitySection={!isHrV2View && !review && !readOnly && request.data.status === 'SENT_TO_HR'
             ? <Assignments request={request.data} refresh={syncAll} activityOnly unavailable={Boolean(request.refreshing || request.error)} />
             : undefined}
         />

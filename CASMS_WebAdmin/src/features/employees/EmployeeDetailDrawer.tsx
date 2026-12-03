@@ -1,10 +1,10 @@
 import { Badge, Button, Modal } from '@/shared/ui'
 import {
   accountStatus,
-  employeeInitials,
   formatGender,
   formatIsoDateToVn,
   resolveAccountStatusBadge,
+  resolveUnifiedEmployeeStatus,
   roleLabels,
   type EmployeeView,
   type UserLookup,
@@ -36,23 +36,21 @@ export function EmployeeDetailDrawer({
 }) {
   const profileBadge = accountStatus(employee.status)
   const accountBadge = resolveAccountStatusBadge(employee.status, linkedAccount?.status)
+  const unifiedStatus = resolveUnifiedEmployeeStatus(employee.status, linkedAccount?.status)
   const roleText = employee.roles.map(code => roleLabels[code] ?? code).join(', ') || 'Chưa phân vai trò'
-  const activationText =
-    employee.status === 'PENDING_ACTIVATION'
-      ? 'Đang chờ kích hoạt qua email'
-      : employee.status === 'ACTIVE'
-        ? 'Đã kích hoạt'
-        : employee.status === 'INACTIVE'
-          ? 'Đã vô hiệu hóa'
-          : 'Chưa xác định'
+  const positionTrimmed = employee.position?.trim() ?? ''
+  const showPositionSeparately =
+    !positionTrimmed || positionTrimmed.toLocaleLowerCase('vi') !== roleText.toLocaleLowerCase('vi')
 
+  const showActivationLine = employee.status === 'PENDING_ACTIVATION'
   const canRetry = canUpdate && employee.status === 'PENDING_ACTIVATION'
   const canInactivate = canChangeStatus && employee.status !== 'INACTIVE' && !isSelf
 
   return (
     <Modal
       variant="drawer"
-      title="Hồ sơ nhân viên"
+      title={employee.fullName}
+      description={`Mã nhân viên: ${employee.employeeCode}`}
       onClose={onClose}
       footer={
         <>
@@ -60,12 +58,7 @@ export function EmployeeDetailDrawer({
             Đóng
           </Button>
           {canUpdate && (
-            <Button
-              onClick={() => {
-                onClose()
-                onEdit(employee)
-              }}
-            >
+            <Button onClick={() => onEdit(employee)}>
               Sửa thông tin
             </Button>
           )}
@@ -73,20 +66,10 @@ export function EmployeeDetailDrawer({
       }
     >
       <div className={styles.drawerSections}>
-        {/* Identity Header */}
-        <div className={styles.drawerIdentity}>
-          <span className={styles.avatarLg} aria-hidden="true">
-            {employeeInitials(employee.fullName)}
-          </span>
-          <div className={styles.drawerIdentityCopy}>
-            <strong className={styles.drawerIdentityName}>{employee.fullName}</strong>
-            <span className={styles.drawerIdentityMeta}>
-              {employee.employeeCode} · {roleText}
-            </span>
-            <div className={styles.drawerIdentityBadges}>
-              <Badge label={profileBadge.label} tone={profileBadge.tone} />
-            </div>
-          </div>
+        {/* Primary Status Strip */}
+        <div className={styles.drawerStatusRow}>
+          <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
+          {unifiedStatus.note && <span className={styles.mutedText}>{unifiedStatus.note}</span>}
         </div>
 
         {/* Thông tin cá nhân */}
@@ -102,7 +85,7 @@ export function EmployeeDetailDrawer({
               <dd>{formatGender(employee.gender)}</dd>
             </div>
             <div>
-              <dt>Số điện thoại</dt>
+              <dt>Điện thoại</dt>
               <dd>{employee.phone || 'Chưa cập nhật'}</dd>
             </div>
             <div className={styles.detailSpanFull}>
@@ -124,10 +107,12 @@ export function EmployeeDetailDrawer({
               <dt>Bộ phận</dt>
               <dd>{employee.department || 'Chưa cập nhật'}</dd>
             </div>
-            <div>
-              <dt>Chức vụ</dt>
-              <dd>{employee.position || 'Chưa cập nhật'}</dd>
-            </div>
+            {showPositionSeparately && (
+              <div>
+                <dt>Chức vụ</dt>
+                <dd>{positionTrimmed || 'Chưa cập nhật'}</dd>
+              </div>
+            )}
             <div>
               <dt>Trạng thái hồ sơ</dt>
               <dd><Badge label={profileBadge.label} tone={profileBadge.tone} /></dd>
@@ -135,9 +120,9 @@ export function EmployeeDetailDrawer({
           </dl>
         </section>
 
-        {/* Tài khoản đăng nhập */}
+        {/* Tài khoản */}
         <section className={styles.drawerGroup} aria-labelledby="emp-detail-account">
-          <h3 id="emp-detail-account" className={styles.drawerGroupTitle}>Tài khoản đăng nhập</h3>
+          <h3 id="emp-detail-account" className={styles.drawerGroupTitle}>Tài khoản</h3>
           <dl className={styles.detailGrid}>
             <div className={styles.detailSpanFull}>
               <dt>Email đăng nhập</dt>
@@ -147,10 +132,12 @@ export function EmployeeDetailDrawer({
               <dt>Trạng thái tài khoản</dt>
               <dd><Badge label={accountBadge.label} tone={accountBadge.tone} /></dd>
             </div>
-            <div>
-              <dt>Tình trạng kích hoạt</dt>
-              <dd>{activationText}</dd>
-            </div>
+            {showActivationLine && (
+              <div>
+                <dt>Tình trạng kích hoạt</dt>
+                <dd>Đang chờ kích hoạt qua email</dd>
+              </div>
+            )}
           </dl>
 
           {canRetry && (
@@ -173,19 +160,16 @@ export function EmployeeDetailDrawer({
         {canInactivate && (
           <section className={styles.drawerDangerZone} aria-labelledby="emp-detail-danger">
             <div>
-              <h3 id="emp-detail-danger" className={styles.drawerDangerTitle}>Vô hiệu hóa hồ sơ</h3>
+              <h3 id="emp-detail-danger" className={styles.drawerDangerTitle}>Vô hiệu hóa nhân viên</h3>
               <p className={styles.drawerDangerText}>
-                Ngừng quyền đăng nhập của nhân viên và đánh giá lại các phân công chưa khởi hành.
+                Nhân viên sẽ ngừng đăng nhập và các phân công chưa khởi hành có thể bị gỡ.
               </p>
             </div>
             <Button
               tone="danger"
               size="compact"
               autoWidth
-              onClick={() => {
-                onClose()
-                onInactivate(employee)
-              }}
+              onClick={() => onInactivate(employee)}
             >
               Vô hiệu hóa
             </Button>

@@ -3,10 +3,13 @@ import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { HrPagination } from '@/shared/ui/HrPagination'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
 import { staffingError, type StaffingRequest } from './staffing-api'
 import styles from './HrStaffingWorkspace.module.css'
+
+const PAGE_SIZE = 8
 
 export type ShipManagerQueueItem = Pick<StaffingRequest, 'cruiseId' | 'cruiseName' | 'cruiseCode'>
 
@@ -27,6 +30,7 @@ export function ShipManagerAssignmentModal({
 
   const [selectedUserId, setSelectedUserId] = useState('')
   const [candidateSearch, setCandidateSearch] = useState('')
+  const [page, setPage] = useState(1)
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -47,6 +51,11 @@ export function ShipManagerAssignmentModal({
     })
   }, [candidates, normalizedSearch])
 
+  const totalPages = Math.max(1, Math.ceil(visibleCandidates.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedCandidates = visibleCandidates.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+
+  // Preserve selection across pages
   const selectedCandidate = candidates.find(user => user.userId === selectedUserId)
 
   async function handleConfirm() {
@@ -125,53 +134,67 @@ export function ShipManagerAssignmentModal({
           </Empty>
         ) : (
           <>
-            {candidates.length > 5 && (
+            {candidates.length > PAGE_SIZE && (
               <Field htmlFor="ship-manager-candidate-search" label="Tìm kiếm Quản lý tàu">
                 <input
                   id="ship-manager-candidate-search"
                   type="search"
-                  placeholder="Tìm theo họ tên hoặc tài khoản…"
+                  placeholder="Tìm theo họ tên hoặc email…"
                   value={candidateSearch}
                   disabled={busy}
-                  onChange={event => setCandidateSearch(event.target.value)}
+                  onChange={event => {
+                    setCandidateSearch(event.target.value)
+                    setPage(1)
+                  }}
                 />
               </Field>
             )}
 
             <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
-              <legend style={{ fontSize: 'var(--text-sm, 13px)', fontWeight: 600, color: 'var(--ui-ink)', marginBottom: '4px' }}>
+              <legend style={{ fontSize: 'var(--text-sm, 13px)', fontWeight: 600, color: 'var(--ui-ink)', marginBottom: '2px' }}>
                 Chọn Quản lý tàu phụ trách ({candidates.length})
               </legend>
               {visibleCandidates.length === 0 ? (
                 <Empty title="Không tìm thấy Quản lý tàu khớp từ khóa" />
               ) : (
-                <ul className={styles.candidateList} role="radiogroup" aria-label="Danh sách Quản lý tàu phù hợp">
-                  {visibleCandidates.map(user => {
-                    const info = displayEmployeeIdentityWithSecondary(user)
-                    const checked = selectedUserId === user.userId
-                    return (
-                      <li key={user.userId}>
-                        <label className={`${styles.candidateOption} ${checked ? styles.candidateOptionSelected : ''}`}>
-                          <input
-                            type="radio"
-                            name="ship-manager-candidate"
-                            value={user.userId}
-                            checked={checked}
-                            disabled={busy}
-                            onChange={() => {
-                              setSelectedUserId(user.userId)
-                              if (error) setError('')
-                            }}
-                          />
-                          <div className={styles.candidateMeta}>
-                            <span className={styles.candidateName}>{info.primary}</span>
-                            {info.secondary && <span className={styles.candidateSub}>{info.secondary}</span>}
-                          </div>
-                        </label>
-                      </li>
-                    )
-                  })}
-                </ul>
+                <>
+                  <ul className={styles.candidateList} role="radiogroup" aria-label="Danh sách Quản lý tàu phù hợp">
+                    {pagedCandidates.map(user => {
+                      const info = displayEmployeeIdentityWithSecondary(user)
+                      const checked = selectedUserId === user.userId
+                      return (
+                        <li key={user.userId}>
+                          <label className={`${styles.candidateOption} ${checked ? styles.candidateOptionSelected : ''}`}>
+                            <input
+                              type="radio"
+                              name="ship-manager-candidate"
+                              value={user.userId}
+                              checked={checked}
+                              disabled={busy}
+                              onChange={() => {
+                                setSelectedUserId(user.userId)
+                                if (error) setError('')
+                              }}
+                            />
+                            <div className={styles.candidateMeta}>
+                              <span className={styles.candidateName}>{info.primary}</span>
+                              {info.secondary && <span className={styles.candidateSub}>{info.secondary}</span>}
+                            </div>
+                          </label>
+                        </li>
+                      )
+                    })}
+                  </ul>
+
+                  <HrPagination
+                    page={safePage}
+                    pageSize={PAGE_SIZE}
+                    totalItems={visibleCandidates.length}
+                    itemLabel="ứng viên"
+                    ariaLabel="Phân trang danh sách Quản lý tàu"
+                    onPageChange={setPage}
+                  />
+                </>
               )}
             </fieldset>
 

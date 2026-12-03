@@ -106,6 +106,45 @@ export function resolveAccountStatusBadge(
   return { label: 'Chưa xác định', tone: 'neutral' }
 }
 
+/**
+ * Presentation mapping combining independent Employee status & User account status
+ * into a single scannable status column for HR list without hiding mismatches.
+ */
+export function resolveUnifiedEmployeeStatus(
+  employeeStatus: string,
+  linkedAccountStatus: string | null | undefined,
+): { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; note: string | null } {
+  if (!linkedAccountStatus) {
+    const base = statusLabels[employeeStatus] ?? { label: employeeStatus, tone: 'neutral' as const }
+    return { label: base.label, tone: base.tone, note: 'Tài khoản chưa xác định' }
+  }
+  if (employeeStatus === 'ACTIVE' && linkedAccountStatus === 'ACTIVE') {
+    return { label: 'Đang hoạt động', tone: 'success', note: null }
+  }
+  if (employeeStatus === 'PENDING_ACTIVATION' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Chờ kích hoạt', tone: 'warning', note: null }
+  }
+  if (employeeStatus === 'INACTIVE' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Đã vô hiệu hóa', tone: 'neutral', note: null }
+  }
+  if (linkedAccountStatus === 'LOCKED') {
+    return {
+      label: 'Tài khoản đã khóa',
+      tone: 'error',
+      note: employeeStatus === 'INACTIVE' ? 'Hồ sơ đã vô hiệu hóa' : null,
+    }
+  }
+  if (employeeStatus === 'ACTIVE' && linkedAccountStatus === 'DISABLED') {
+    return { label: 'Tài khoản bị vô hiệu hóa', tone: 'warning', note: 'Hồ sơ đang hoạt động' }
+  }
+  if (employeeStatus === 'INACTIVE' && linkedAccountStatus === 'ACTIVE') {
+    return { label: 'Đã vô hiệu hóa', tone: 'warning', note: 'Tài khoản vẫn đang mở' }
+  }
+  const empMeta = statusLabels[employeeStatus] ?? { label: employeeStatus, tone: 'neutral' as const }
+  const accMeta = resolveAccountStatusBadge(employeeStatus, linkedAccountStatus)
+  return { label: empMeta.label, tone: empMeta.tone, note: `Tài khoản: ${accMeta.label}` }
+}
+
 export function validateDateOfBirth(value: string): string | undefined {
   const trimmed = value.trim()
   if (!trimmed) return undefined
