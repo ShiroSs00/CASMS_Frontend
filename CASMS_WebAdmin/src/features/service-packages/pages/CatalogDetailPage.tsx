@@ -5,7 +5,7 @@ import { Fragment, useCallback, useContext, useState } from 'react'
 import { useParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { RecordFacts, Badge, Button, ButtonLink, DataTable, Empty, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
+import { RecordFacts, Badge, ButtonLink, DataTable, Empty, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { AdminRoleContext, canRoleOpenAdminPath, staffRoleHome } from '@/shared/ui/admin-shell'
 import { servicePackageApi } from '../api/service-package-api'
 import { CatalogFrame, CatalogState } from '../components/CatalogUI'
@@ -164,30 +164,8 @@ export function ServiceRequestDetailPage() {
   const access = useSessionAccess()
   const query = useReadQuery('service-request:' + access.userId + ':' + id, useCallback(signal => servicePackageApi.request(id, signal), [id]))
   const request = query.data
-  if (access.roles.includes('ONBOARD_STAFF')) return <CatalogFrame>
-    <PageHeader title={request?.serviceName || 'Yêu cầu dịch vụ được giao'} description={request ? [request.cruiseName, request.shipName].filter(Boolean).join(' · ') : undefined} actions={<ButtonLink tone="secondary" to="/onboard-staff/service-requests">Về công việc phục vụ</ButtonLink>} />
-    <CatalogState {...query} />
-    {query.error && <Button tone="secondary" onClick={query.retry}>Tải lại yêu cầu</Button>}
-    {request && <>
-      <Panel title="Nội dung cần phục vụ"><RecordFacts entries={[
-        ['Khách cần phục vụ', request.passengerName || 'Chưa ghi nhận tên khách'],
-        ['Địa điểm', request.location || 'Chưa ghi địa điểm phục vụ'],
-        ['Số lượng yêu cầu', `${request.quantity} ${formatUnitCode(request.unitCode) || ''}`],
-        ['Giờ phục vụ', request.scheduledStart ? catalogTime(request.scheduledStart) : 'Chưa đặt khung giờ'],
-        ['Kết thúc dự kiến', request.scheduledEnd ? catalogTime(request.scheduledEnd) : 'Chưa đặt khung giờ'],
-        ['Trạng thái', requestStatusLabels[request.status] ?? 'Trạng thái chưa được hỗ trợ'],
-        ['Mã đặt chỗ', request.bookingReference || 'Chưa liên kết đặt chỗ'],
-        ['Lưu ý của khách', request.note || 'Không có lưu ý'],
-      ]} /></Panel>
-      <ServiceRequestActions key={request.id} request={request} onChanged={query.retry} />
-      {(request.completedAt || request.noShowAt) && <Panel title="Kết quả đã ghi nhận"><RecordFacts entries={[
-        ...(request.completedAt ? [['Hoàn thành lúc', catalogTime(request.completedAt)] as [string, string]] : []),
-        ...(request.noShowAt ? [['Ghi nhận khách không đến lúc', catalogTime(request.noShowAt)] as [string, string]] : []),
-        ['Số lượng đã ghi nhận', request.fulfilledQuantity == null ? 'Chưa có dữ liệu số lượng' : `${request.fulfilledQuantity} ${formatUnitCode(request.fulfillmentUnitCode) || formatUnitCode(request.unitCode) || ''}`],
-      ]} /></Panel>}
-    </>}
-  </CatalogFrame>
-  return <CatalogFrame><Link className={styles.backLink} to="/onboard-staff/service-requests">← Yêu cầu dịch vụ</Link><PageHeader title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
+
+  return <CatalogFrame><Link className={styles.backLink} to="/customer-service/service-requests">← Yêu cầu dịch vụ</Link><PageHeader title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
     {request && <><ServiceRequestActions key={request.id} request={request} onChanged={query.retry} /><Panel title="Thông tin yêu cầu"><RecordFacts entries={[
       ['Trạng thái', requestStatusLabels[request.status] ?? 'Trạng thái chưa được hỗ trợ'], ['Số lượng', request.quantity],
       ['Giá tham chiếu danh mục', request.unitPriceSnapshot != null && request.currencySnapshot ? `${Number(request.unitPriceSnapshot).toLocaleString('vi-VN')} ${request.currencySnapshot}` : 'Chưa ghi nhận'],

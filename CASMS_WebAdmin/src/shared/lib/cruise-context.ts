@@ -16,7 +16,7 @@ export function readinessContextReturn(
 
 function defaultCruiseFallback(id: string, currentPathname?: string): string {
   const ws: StaffWorkspaceId | null = currentPathname ? workspaceFromPathname(currentPathname) : null
-  if (ws === 'asm') return routes.asm.preparation.program(id)
+  if (ws === 'asm') return currentPathname?.startsWith('/asm/programs') ? routes.asm.programs.detail(id) : routes.asm.preparation.program(id)
   if (ws === 'operations') return routes.operations.reviews.detail(id)
   if (ws === 'ship-management') return routes.shipManagement.preparation.detail(id)
   if (ws === 'cruise-management') return routes.cruiseManagement.cruises.detail(id, { section: 'program' })
@@ -64,6 +64,9 @@ export function cruiseContextReturn(
       }
       return routes.asm.programs.detail(id, Object.fromEntries(query.entries()))
     }
+
+    const resourceMatch = new RegExp(`^/asm/programs/${id}/(?:activities/[0-9a-f-]+|excursions/[0-9a-f-]+(?:/groups(?:/[0-9a-f-]+)?)?)$`, 'i').exec(cleanPath)
+    if (resourceMatch) return url.pathname + url.search + url.hash
 
     // 2. Canonical ASM Preparation: /asm/preparation/:cruiseId(/program|/locations|/packages|/handoff)?
     const asmPrepMatch = new RegExp(`^/asm/preparation/${id}(?:/(program|locations|packages|handoff))?$`).exec(cleanPath)
@@ -130,4 +133,16 @@ export function operationalContext(params: URLSearchParams, currentPathname?: st
     stopId: validCruiseContextId(stopId) ? stopId : null,
     returnTo: cruiseContextReturn(params.get('returnTo'), cruiseId, currentPathname),
   }
+}
+
+/** Accept only a local return within this verified cruise and excursion. */
+export function programResourceReturn(value: string | null, cruiseId: string, excursionId: string): string | null {
+  if (!value || /[\\\r\n]/.test(value) || !validCruiseContextId(cruiseId) || !validCruiseContextId(excursionId)) return null
+  try {
+    const url = new URL(value, 'https://ocevie.invalid')
+    if (url.origin !== 'https://ocevie.invalid') return null
+    const base = routes.asm.programs.excursion(cruiseId, excursionId)
+    if (url.pathname !== base && url.pathname !== `${base}/groups` && !new RegExp(`^${base}/groups/[0-9a-f-]+$`, 'i').test(url.pathname)) return null
+    return url.pathname + url.search + url.hash
+  } catch { return null }
 }

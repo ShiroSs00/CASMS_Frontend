@@ -126,11 +126,6 @@ function candidateForNotification(
     }
   }
 
-  if (type.startsWith('SERVICE_REQUEST_')) {
-    if (roles.includes('ONBOARD_STAFF')) {
-      return { to: routes.onboardStaff.serviceRequests.list(), actionLabel: 'Xem công việc phục vụ' }
-    }
-  }
 
   if (type === 'NEW_BOOKING' || type.startsWith('BOOKING_') || type.startsWith('PAYMENT_')) {
     if (roles.includes('FINANCE_OFFICER')) {

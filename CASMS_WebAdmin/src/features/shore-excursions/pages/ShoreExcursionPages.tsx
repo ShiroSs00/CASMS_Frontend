@@ -1,3 +1,4 @@
+import { routes } from '@/shared/routing'
 import { PermissionLink as Link } from '@/shared/ui'
 import { TechnicalDetails, RecordFacts } from '@/shared/ui'
 import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
@@ -34,10 +35,8 @@ const root = '/asm/catalog/excursions'
 export function ShoreExcursionListPage() {
   const access = useSessionAccess()
   const navigate = useNavigate()
-  const onboard = access.roles.includes('ONBOARD_STAFF') && !access.roles.some(role => !['ONBOARD_STAFF', 'PASSENGER'].includes(role))
-  const isAsm = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.some(role => ['ADMIN', 'CRUISE_MANAGER', 'OPERATIONS_MANAGER'].includes(role))
+  const isAsm = true
   const [search, setSearch] = useSearchParams()
-  if (onboard) return <ScheduledExcursionList onboard />
   const explicitView = search.get('view')
   const view = explicitView === 'schedule' || (!explicitView && Boolean(search.get('cruiseStopId'))) ? 'schedule' : 'catalog'
   function changeView(next: 'catalog' | 'schedule') {
@@ -332,7 +331,7 @@ export type ExcursionRegistrationContext = {
 
 export type ShoreExcursionDetailSlots = {
   renderRegistrations?: (props: { mode: 'registrations' | 'participation'; context: ExcursionRegistrationContext }) => ReactNode
-  renderTourGroups?: (props: { excursionId: string; returnTo?: string }) => ReactNode
+  renderTourGroups?: (props: { excursionId: string; cruiseId?: string; returnTo?: string }) => ReactNode
 }
 
 export function ShoreExcursionDetailPage(slots: ShoreExcursionDetailSlots = {}) {
@@ -494,9 +493,10 @@ function ScheduledExcursionDetail({
   const access = useSessionAccess()
   const [searchParams, setSearchParams] = useSearchParams()
   const id = item.shoreExcursionId
-  const rawCruiseId = searchParams.get('cruiseId')?.trim() ?? null
+  const { cruiseId: pathCruiseId } = useParams()
+  const rawCruiseId = pathCruiseId ?? searchParams.get('cruiseId')?.trim() ?? null
   const rawReturnTo = searchParams.get('returnTo')
-  const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, rawCruiseId) : null
+  const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, rawCruiseId, '/asm/programs') : null
   const rawTab = searchParams.get('tab')
   const activeTab: ScheduledExcursionTab =
     rawTab === 'registrations' || rawTab === 'groups' || rawTab === 'participation' || rawTab === 'overview'
@@ -516,11 +516,12 @@ function ScheduledExcursionDetail({
   const backTarget = safeReturnTo
     || (rawCruiseId ? `/asm/programs/${encodeURIComponent(rawCruiseId)}` : `${root}?view=schedule`)
   const backLabel = safeReturnTo?.startsWith('/asm/programs') || safeReturnTo?.startsWith('/admin/program-operations') || rawCruiseId
-    ? '← Quay lại điều hành chương trình'
+    ? '← Quay lại quản lý chương trình'
     : safeReturnTo
       ? '← Quay lại chương trình chuyến'
       : '← Tour theo lần ghé cảng'
-  const returnToGroups = `${root}/${encodeURIComponent(id)}?tab=groups${rawCruiseId ? `&cruiseId=${encodeURIComponent(rawCruiseId)}` : ''}`
+  const detailQuery = Object.fromEntries(searchParams.entries())
+  const returnToGroups = rawCruiseId ? routes.asm.programs.excursion(rawCruiseId, id, { ...detailQuery, tab: 'groups' }) : `${root}/${encodeURIComponent(id)}?tab=groups`
   const registrationContext = {
     kind: 'excursions' as const,
     id,
@@ -537,7 +538,7 @@ function ScheduledExcursionDetail({
     <PageHeader title={item.excursionName} description={item.excursionCode ?? undefined} actions={<div className={styles.detailToolbar}>
       <ExcursionBadge status={item.status} />
       <ExcursionActions excursion={item} onRefresh={onReload}>
-        {canEditExcursion(item.status) && access.canDo('EXCURSION_UPDATE') && <ButtonLink tone="secondary" to={`${root}/${id}/edit`}>Chỉnh sửa</ButtonLink>}
+        {canEditExcursion(item.status) && access.canDo('EXCURSION_UPDATE') && <ButtonLink tone="secondary" to={rawCruiseId ? routes.asm.programs.excursionEdit(rawCruiseId, id, { ...detailQuery, returnTo: routes.asm.programs.excursion(rawCruiseId, id, detailQuery) }) : `${root}/${id}/edit`}>Chỉnh sửa</ButtonLink>}
         <Button tone="secondary" onClick={onReload}>Tải lại</Button>
       </ExcursionActions>
     </div>} />
@@ -570,8 +571,6 @@ function ScheduledExcursionDetail({
             <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
               <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
               {item.definitionId && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${item.definitionId}?kind=definition`}>Tour gốc trong danh mục</ButtonLink>}
-              <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/catalog/tour-groups?excursionId=${item.shoreExcursionId}`}>Trang nhóm khách độc lập</ButtonLink>
-              {(access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Trang đăng ký độc lập</ButtonLink>}
             </nav>
             <ExcursionAvailability excursion={item} />
           </>
@@ -587,7 +586,7 @@ function ScheduledExcursionDetail({
         )}
         {activeTab === 'groups' && (
           renderTourGroups
-            ? renderTourGroups({ excursionId: id, returnTo: returnToGroups })
+            ? renderTourGroups({ excursionId: id, cruiseId: rawCruiseId ?? undefined, returnTo: returnToGroups })
             : (
               <Panel title="Nhóm khách">
                 <ButtonLink to={`/asm/catalog/tour-groups?excursionId=${encodeURIComponent(id)}`}>Mở nhóm khách</ButtonLink>
@@ -623,7 +622,7 @@ function ExcursionFacts({ item }: { item: ShoreExcursion }) {
 
 export function ShoreExcursionFormPage() {
   const access = useSessionAccess()
-  const { excursionId } = useParams()
+  const { excursionId, cruiseId: pathCruiseId } = useParams()
   const [params] = useSearchParams()
   const kind = params.get('kind')
   const mode = params.get('mode')
@@ -633,7 +632,7 @@ export function ShoreExcursionFormPage() {
     ? kind === 'definition'
     : (kind === 'definition' || (mode !== 'schedule' && !hasStopContext && canCreateDefinition))
   const contextKey = JSON.stringify([excursionId, kind, mode, params.get('cruiseId'), params.get('cruiseStopId'), params.get('definitionId'), params.get('returnTo')])
-  const returnTo = cruiseContextReturn(params.get('returnTo'), params.get('cruiseId'))
+  const returnTo = pathCruiseId && excursionId ? routes.asm.programs.excursion(pathCruiseId, excursionId, Object.fromEntries(params.entries())) : cruiseContextReturn(params.get('returnTo'), params.get('cruiseId'))
   return (
     <ShoreLayout>
       <Link className={styles.link} to={returnTo ?? (mode === 'schedule' ? `${root}?view=schedule` : root)}>
@@ -715,6 +714,7 @@ function SaveDefinition({ initial }: { initial?: ShoreExcursionDefinition }) {
 }
 function SaveExcursion({ initial }: { initial?: ShoreExcursion }) {
   const access = useSessionAccess()
+  const { cruiseId: pathCruiseId } = useParams()
   const navigate = useNavigate(), mutation = useShoreMutation(),[params]=useSearchParams()
   async function save(request: ExcursionRequest, allowLeave: () => void, definitionId?: string) {
     if (!access.canDo(initial ? 'EXCURSION_UPDATE' : 'EXCURSION_CREATE')) return
@@ -738,7 +738,7 @@ function SaveExcursion({ initial }: { initial?: ShoreExcursion }) {
       if (saved.cruiseStopId !== request.cruiseStopId || initial && saved.shoreExcursionId !== initial.shoreExcursionId) throw new ApiError('Phản hồi chưa khớp chuyến tham quan hoặc lần ghé cảng. Đối chiếu kết quả trước khi gửi tiếp.', 502)
       return saved
     })
-    if (result.ok) {allowLeave();navigate(cruiseContextReturn(params.get('returnTo'),params.get('cruiseId'))??`${root}/${result.value.shoreExcursionId}`)}
+    if (result.ok) {allowLeave();navigate(pathCruiseId ? routes.asm.programs.excursion(pathCruiseId, result.value.shoreExcursionId, Object.fromEntries(params.entries())) : cruiseContextReturn(params.get('returnTo'),params.get('cruiseId'))??`${root}/${result.value.shoreExcursionId}`)}
   }
   return <Panel title="Thông tin chuyến tham quan">{mutation.error != null && <ShoreError error={mutation.error} />}<>{mutation.unknown&&<Notice title="Cần kiểm tra kết quả trước khi gửi lại" tone="warning">Chưa xác định được kết quả lưu. Đối chiếu danh sách tour của lần ghé cảng; thao tác gửi lại hiện bị khóa.</Notice>}<ExcursionForm initial={initial} busy={mutation.busy||mutation.unknown} pending={mutation.busy} onSave={save} /></></Panel>
 }

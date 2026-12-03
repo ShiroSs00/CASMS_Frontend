@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from 'react'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { primaryStaffRole } from '@/shared/ui/admin-shell'
+import { workspaceFromPathname } from '@/shared/routing'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
@@ -34,8 +34,8 @@ export function StaffingInboxPage() {
 }
 
 export function StaffingReviewInboxPage() {
-  const access = useSessionAccess()
-  if (primaryStaffRole(access.roles) === 'SHIP_MANAGER') {
+  const workspace = workspaceFromPathname(useLocation().pathname)
+  if (workspace === 'ship-management') {
     return <ShipOperationsWorkspace />
   }
   return <StaffingInbox review />

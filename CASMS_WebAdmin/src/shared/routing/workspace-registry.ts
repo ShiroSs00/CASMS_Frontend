@@ -12,7 +12,6 @@ export type StaffWorkspaceId =
   | 'hr'
   | 'operations'
   | 'booking-agent'
-  | 'onboard-staff'
   | 'finance'
   | 'checkin'
   | 'customer-service'
@@ -89,14 +88,6 @@ export const STAFF_WORKSPACES: Readonly<Record<StaffWorkspaceId, StaffWorkspaceD
     shortLabel: 'Đặt chỗ',
     defaultLandingPath: '/booking-agent/bookings',
   },
-  'onboard-staff': {
-    id: 'onboard-staff',
-    role: 'ONBOARD_STAFF',
-    prefix: '/onboard-staff',
-    label: 'Nhân viên phục vụ',
-    shortLabel: 'Phục vụ trên tàu',
-    defaultLandingPath: '/onboard-staff/service-requests',
-  },
   finance: {
     id: 'finance',
     role: 'FINANCE_OFFICER',
@@ -130,7 +121,6 @@ export const STAFF_WORKSPACE_PRIORITY: readonly StaffWorkspaceId[] = [
   'operations',
   'ship-management',
   'asm',
-  'onboard-staff',
   'booking-agent',
   'customer-service',
   'checkin',
@@ -145,7 +135,6 @@ export const ROLE_TO_WORKSPACE: Readonly<Record<string, StaffWorkspaceId>> = {
   HR_MANAGER: 'hr',
   OPERATIONS_MANAGER: 'operations',
   BOOKING_AGENT: 'booking-agent',
-  ONBOARD_STAFF: 'onboard-staff',
   FINANCE_OFFICER: 'finance',
   CHECKIN_STAFF: 'checkin',
   CUSTOMER_SERVICE: 'customer-service',
@@ -744,7 +733,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['ACTIVITY_SERVICE_MANAGER'],
     permissionRequirements: [ANY_REQ(['ACTIVITY_READ', 'EXCURSION_READ'])],
     navigationKey: '/asm/programs',
-    breadcrumbLabel: 'Điều hành chương trình',
+    breadcrumbLabel: 'Quản lý chương trình',
   }),
   route({
     id: 'asm.programs.activityEdit',
@@ -1533,127 +1522,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
   }),
 
   // =========================================================================
-  // ONBOARD STAFF (/onboard-staff)
   // =========================================================================
-  route({
-    id: 'onboardStaff.root',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [],
-    breadcrumbLabel: 'Nhân viên phục vụ',
-    isWorkspaceRoot: true,
-  }),
-  route({
-    id: 'onboardStaff.serviceRequests.list',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/service-requests',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE'])],
-    navigationKey: '/onboard-staff/service-requests',
-    breadcrumbLabel: 'Công việc phục vụ',
-  }),
-  route({
-    id: 'onboardStaff.serviceRequests.new',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/service-requests/new',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['SERVICE_REQUEST_CREATE'])],
-    actionPermissions: ['SERVICE_REQUEST_CREATE'],
-    navigationKey: '/onboard-staff/service-requests',
-    breadcrumbLabel: 'Tạo yêu cầu dịch vụ',
-    parentRouteId: 'onboardStaff.serviceRequests.list',
-  }),
-  route({
-    id: 'onboardStaff.serviceRequests.edit',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/service-requests/:id/edit',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [
-      ANY_REQ(['SERVICE_REQUEST_CREATE', 'SERVICE_REQUEST_EXECUTE']),
-      ANY_REQ(['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE']),
-    ],
-    actionPermissions: ['SERVICE_REQUEST_CREATE', 'SERVICE_REQUEST_EXECUTE'],
-    navigationKey: '/onboard-staff/service-requests',
-    breadcrumbLabel: 'Cập nhật yêu cầu dịch vụ',
-    parentRouteId: 'onboardStaff.serviceRequests.list',
-  }),
-  route({
-    id: 'onboardStaff.serviceRequests.detail',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/service-requests/:id',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE'])],
-    navigationKey: '/onboard-staff/service-requests',
-    breadcrumbLabel: 'Chi tiết yêu cầu dịch vụ',
-    parentRouteId: 'onboardStaff.serviceRequests.list',
-  }),
-  route({
-    id: 'onboardStaff.activities.list',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/activities',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['ACTIVITY_READ'])],
-    navigationKey: '/onboard-staff/activities',
-    breadcrumbLabel: 'Hoạt động được phân công',
-  }),
-  route({
-    id: 'onboardStaff.activities.detail',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/activities/:activityId',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['ACTIVITY_READ'])],
-    navigationKey: '/onboard-staff/activities',
-    breadcrumbLabel: 'Chi tiết hoạt động',
-    parentRouteId: 'onboardStaff.activities.list',
-  }),
-  route({
-    id: 'onboardStaff.excursions.list',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/excursions',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['EXCURSION_READ'])],
-    navigationKey: '/onboard-staff/excursions',
-    breadcrumbLabel: 'Tour trên bờ được giao',
-  }),
-  route({
-    id: 'onboardStaff.excursions.detail',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/excursions/:excursionId',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['EXCURSION_READ'])],
-    navigationKey: '/onboard-staff/excursions',
-    breadcrumbLabel: 'Chi tiết tour trên bờ',
-    parentRouteId: 'onboardStaff.excursions.list',
-  }),
-  route({
-    id: 'onboardStaff.tourGroups.list',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/tour-groups',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['TOUR_GROUP_READ'])],
-    navigationKey: '/onboard-staff/tour-groups',
-    breadcrumbLabel: 'Nhóm khách được giao',
-  }),
-  route({
-    id: 'onboardStaff.tourGroups.detail',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/tour-groups/:groupId',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['TOUR_GROUP_READ'])],
-    navigationKey: '/onboard-staff/tour-groups',
-    breadcrumbLabel: 'Chi tiết nhóm khách',
-    parentRouteId: 'onboardStaff.tourGroups.list',
-  }),
-  route({
-    id: 'onboardStaff.activityRegistrations',
-    workspace: 'onboard-staff',
-    path: '/onboard-staff/activity-registrations',
-    allowedRoles: ['ONBOARD_STAFF'],
-    permissionRequirements: [ANY_REQ(['ACTIVITY_ATTENDANCE', 'ACTIVITY_REGISTRATION'])],
-    navigationKey: '/onboard-staff/activities',
-    breadcrumbLabel: 'Đăng ký và điểm danh',
-  }),
 
   // =========================================================================
   // FINANCE (/finance)

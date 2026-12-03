@@ -33,6 +33,9 @@ function persist(session: AuthSession) {
   if (!canSignIn(session.user)) {
     const roles = session.user.roles
     clear('anonymous')
+    if (roles.includes('ONBOARD_STAFF')) {
+      throw new Error('Tài khoản này sử dụng ứng dụng nhân viên trên thiết bị di động.')
+    }
     if (roles.length === 0) {
       throw new Error('Tài khoản chưa được phân vai trò trên Cổng quản trị. Vui lòng liên hệ Quản trị hệ thống để được cấp quyền.')
     }

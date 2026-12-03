@@ -2,8 +2,9 @@ import { apiRequestRaw } from '@/shared/api'
 import { isUuid, type GroupExcursion } from '../model/tour-group'
 
 export type ExcursionOption = GroupExcursion
-export async function listExcursionOptions(signal?: AbortSignal): Promise<ExcursionOption[]> {
-  return apiRequestRaw('/shore-excursions', value => {
+export async function listExcursionOptions(signal?: AbortSignal, excursionId?: string): Promise<ExcursionOption[]> {
+  return apiRequestRaw(excursionId ? `/shore-excursions/${encodeURIComponent(excursionId)}` : '/shore-excursions', value => {
+    if (excursionId) value = [value]
     const invalid = () => new Error('Danh mục chuyến tham quan không đúng định dạng.')
     const list = Array.isArray(value)
       ? value

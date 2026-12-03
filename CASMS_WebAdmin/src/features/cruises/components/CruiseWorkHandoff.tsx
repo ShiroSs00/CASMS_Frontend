@@ -1,12 +1,13 @@
 import { useCallback, useId, useRef, useState } from 'react'
-import { Navigate, useSearchParams } from 'react-router'
+import { Navigate, useLocation, useSearchParams } from 'react-router'
+import { workspaceFromPathname } from '@/shared/routing'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { cruisePackageApi, useShipPackageTemplates } from '@/domain/cruise-package'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { canRoleOpenAdminPath, primaryStaffRole } from '@/shared/ui/admin-shell'
+import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
 import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { staffingApi } from '../staffing/staffing-api'
@@ -340,17 +341,16 @@ const loadServiceLocationInbox = (signal: AbortSignal) =>
   apiRequest<ServiceLocationInboxItem[]>('/cruise/service-locations/inbox', { signal })
 
 export function CruiseWorkInboxPage() {
-  const access = useSessionAccess()
+  const workspace = workspaceFromPathname(useLocation().pathname)
   const [params] = useSearchParams()
-  const primaryRole = primaryStaffRole(access.roles)
-  if (primaryRole === 'SHIP_MANAGER') {
+  if (workspace === 'ship-management') {
     const next = new URLSearchParams()
     next.set('section', 'handoff')
     const cruiseId = params.get('cruiseId')
     if (cruiseId) next.set('cruiseId', cruiseId)
     return <Navigate to={`/ship-management/staffing-reviews?${next.toString()}`} replace />
   }
-  if (primaryRole === 'ACTIVITY_SERVICE_MANAGER' || (access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.includes('SHIP_MANAGER'))) {
+  if (workspace === 'asm') {
     return <AsmPreparationInbox />
   }
   return <CruiseWorkInboxContent />

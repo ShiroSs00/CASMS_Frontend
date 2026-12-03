@@ -11,7 +11,6 @@ import { formatUnitCode, catalogTime, catalogConfig, formatCatalogType, catalogS
 
 import styles from '../components/Catalog.module.css'
 import { catalogPermission, productTypes } from '../model/catalog-editor'
-import { OnboardTaskWorkspace } from '../components/OnboardTaskWorkspace'
 
 function CatalogList({ kind }: { kind: CatalogKind }) {
   const access = useSessionAccess()
@@ -71,8 +70,7 @@ function requestSearchText(value: string) {
 }
 
 export function ServiceRequestListPage() {
-  const access = useSessionAccess()
-  return access.roles.includes('ONBOARD_STAFF') ? <OnboardTaskWorkspace /> : <ManagedServiceRequestList />
+  return <ManagedServiceRequestList />
 }
 function ManagedServiceRequestList() {
   const access = useSessionAccess()
@@ -90,7 +88,7 @@ function ManagedServiceRequestList() {
       service?.code, service?.name].some(value => value && requestSearchText(value).includes(term))
   }) ?? []
   const filtered = Boolean(search || status)
-  return <CatalogFrame><PageHeader title="Yêu cầu dịch vụ" actions={access.canDo('SERVICE_REQUEST_CREATE') && <ButtonLink to="/onboard-staff/service-requests/new">Tạo yêu cầu dịch vụ</ButtonLink>} />
+  return <CatalogFrame><PageHeader title="Yêu cầu dịch vụ" actions={access.canDo('SERVICE_REQUEST_CREATE') && <ButtonLink to="/customer-service/service-requests/new">Tạo yêu cầu dịch vụ</ButtonLink>} />
     <section className={styles.listWorkspace}>
         <ListFilters label="Bộ lọc yêu cầu dịch vụ" actions={filtered ? <Button tone="secondary" onClick={() => { setSearch(''); setStatus('') }}>Xóa lọc</Button> : undefined}>
           <Field htmlFor="request-search" label="Tìm yêu cầu"><input id="request-search" type="search" placeholder="Tên dịch vụ, mã yêu cầu hoặc ghi chú…" value={search} onChange={event => setSearch(event.target.value)} /></Field>
@@ -99,7 +97,7 @@ function ManagedServiceRequestList() {
         <CatalogState {...query} />
         {query.data && !items.length && <Empty title={query.data.length ? 'Không có kết quả phù hợp' : 'Chưa có yêu cầu dịch vụ'} />}
         {query.data && items.length > 0 && <DataTable label="Yêu cầu dịch vụ" numericColumns={[2]} headers={['Dịch vụ', 'Khách / Đặt chỗ', 'Số lượng', 'Người xử lý', 'Trạng thái', 'Yêu cầu lúc', 'Thao tác']}>
-          {items.map(item => <tr key={item.id}><td>{item.serviceName ?? serviceById.get(item.serviceId)?.name ?? 'Chưa tải được tên dịch vụ'}{canReadServices && <> · <Link to={'/asm/catalog/services/' + item.serviceId}>Xem</Link></>}</td><td>{item.passengerName || 'Chưa có tên hành khách'}{item.bookingReference && <small>{item.bookingReference}</small>}{item.cruiseName && <small>{item.cruiseName}</small>}</td><td data-numeric>{item.quantity}</td><td>{item.assignedUserId ? (item.assignedUserId === access.userId ? 'Bạn' : 'Đã phân công nhân viên') : 'Chưa phân công'}</td><td><Badge label={requestStatusLabels[item.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={['ACTIVE', 'COMPLETED', 'AVAILABLE'].includes(item.status) ? 'success' : ['REJECTED', 'CANCELLED'].includes(item.status) ? 'error' : item.status === 'IN_PROGRESS' ? 'info' : 'neutral'} /></td><td>{catalogTime(item.requestTime)}</td><td><Link to={'/onboard-staff/service-requests/' + item.id}>Chi tiết</Link></td></tr>)}
+          {items.map(item => <tr key={item.id}><td>{item.serviceName ?? serviceById.get(item.serviceId)?.name ?? 'Chưa tải được tên dịch vụ'}{canReadServices && <> · <Link to={'/asm/catalog/services/' + item.serviceId}>Xem</Link></>}</td><td>{item.passengerName || 'Chưa có tên hành khách'}{item.bookingReference && <small>{item.bookingReference}</small>}{item.cruiseName && <small>{item.cruiseName}</small>}</td><td data-numeric>{item.quantity}</td><td>{item.assignedUserId ? (item.assignedUserId === access.userId ? 'Bạn' : 'Đã phân công nhân viên') : 'Chưa phân công'}</td><td><Badge label={requestStatusLabels[item.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={['ACTIVE', 'COMPLETED', 'AVAILABLE'].includes(item.status) ? 'success' : ['REJECTED', 'CANCELLED'].includes(item.status) ? 'error' : item.status === 'IN_PROGRESS' ? 'info' : 'neutral'} /></td><td>{catalogTime(item.requestTime)}</td><td><Link to={'/customer-service/service-requests/' + item.id}>Chi tiết</Link></td></tr>)}
         </DataTable>}
         {query.data && items.length > 0 && <ListFooter summary={`${items.length} kết quả`} />}
     </section>

@@ -1,6 +1,6 @@
-import { routes } from '@/shared/routing'
+import { routes, workspaceFromPathname } from '@/shared/routing'
 import { useCallback, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, CollectionSummary, DataTable, Empty, Field, ListFilters, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
@@ -11,7 +11,6 @@ import { registrationAccess } from '../model/activity-permissions'
 import { activityTime, activityStatusLabels } from '../model/activity'
 import styles from '../components/Activities.module.css'
 import { ActivitySchedule } from '../components/ActivitySchedule'
-import { AssignedActivityWorkspace } from '../components/AssignedActivityWorkspace'
 
 const activityCategoryLabels: Record<string, string> = {
   ENTERTAINMENT: 'Giải trí & nghệ thuật',
@@ -21,13 +20,12 @@ const activityCategoryLabels: Record<string, string> = {
 }
 
 export function ActivityListPage() {
-  const access = useSessionAccess()
-  return access.roles.includes('ONBOARD_STAFF') ? <AssignedActivityWorkspace /> : <ManagedActivityList />
+  return <ManagedActivityList />
 }
 function ManagedActivityList() {
   const access = useSessionAccess()
   const navigate = useNavigate()
-  const isAsm = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !access.roles.some(role => ['ADMIN', 'CRUISE_MANAGER', 'OPERATIONS_MANAGER'].includes(role))
+  const isAsm = workspaceFromPathname(useLocation().pathname) === 'asm'
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'schedule' ? 'schedule' : 'catalog'
   const query = useReadQuery(`activities:${view}`, useCallback(signal => view === 'schedule' ? activityApi.list(signal) : Promise.resolve([]), [view]))

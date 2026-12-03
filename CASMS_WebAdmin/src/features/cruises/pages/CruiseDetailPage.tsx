@@ -1,4 +1,5 @@
-import { AsmCruiseWorkspace } from '../components/AsmCruiseWorkspace'
+import { workspaceFromPathname } from '@/shared/routing'
+import { useLocation } from 'react-router'
 import { FixedServiceReservations } from '@/domain/service-reservations'
 import { DepartureStart } from '../components/DepartureStart'
 import { CruisePreparationOverview } from '../components/CruisePreparationOverview'
@@ -73,11 +74,9 @@ export function CruiseDetailPage({ renderRegulationAssignment }: CruiseDetailPro
 function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) {
   const access = useSessionAccess()
   const [params,setParams]=useSearchParams(),[checkEpoch,setCheckEpoch]=useState(0)
-  const planningRole=access.roles.includes('CRUISE_MANAGER')
-  const serviceWorkspace=access.roles.includes('ACTIVITY_SERVICE_MANAGER') && access.has('TOUR_PACKAGE_MANAGE') &&
-    (params.get('work')==='program'||!access.roles.some(role => ['ADMIN','CRUISE_MANAGER','OPERATIONS_MANAGER'].includes(role)))
-  const operations=!serviceWorkspace&&access.roles.includes('OPERATIONS_MANAGER')&&(!planningRole||params.get('work')==='review')
-  const manager=planningRole&&!operations&&!serviceWorkspace
+  const workspace = workspaceFromPathname(useLocation().pathname)
+  const operations = workspace === 'operations'
+  const manager = workspace === 'cruise-management'
   const sectionAccess=manager?{...access,roles:access.roles.filter(role=>role!=='OPERATIONS_MANAGER')}:access
   const sectionLabel=(key:DepartureSection)=>allowedDepartureSections(sectionAccess).find(([section])=>section===key)?.[1]
   const { cruiseId } = useParams()
@@ -167,22 +166,12 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
       {state.status === 'error' && (state.forbidden
         ? <Notice title="Chuyến khởi hành ngoài phạm vi công việc" tone="warning">
             {operations ? <><p>Bạn chỉ xem được hồ sơ đã chuyển cho vận hành.</p><ButtonLink tone="secondary" to="/operations/reviews">Về hồ sơ đã tiếp nhận</ButtonLink></>
-              : serviceWorkspace ? <><p>Mở chuyến khởi hành từ yêu cầu được giao để xem chương trình.</p><ButtonLink tone="secondary" to="/asm/preparation">Về yêu cầu chuẩn bị chương trình</ButtonLink></>
                 : <><p>Bạn chỉ xem được các chuyến khởi hành trong phạm vi công việc của mình.</p><ButtonLink tone="secondary" to="/cruise-management/cruises">Về danh sách chuyến khởi hành</ButtonLink></>}
           </Notice>
         : <Notice title="Không tải được chuyến khởi hành" tone="error"><p>{state.error}</p><Button onClick={()=>void reload()}>Thử lại</Button></Notice>)}
       {state.data && (() => {
         const detail = state.data
         const cruise = detail.cruise
-        if (serviceWorkspace) {
-          return (
-            <AsmCruiseWorkspace
-              detail={detail}
-              checkEpoch={checkEpoch}
-              onReload={() => { setCheckEpoch(n => n + 1); void reload() }}
-            />
-          )
-        }
         const showDepartureStart = Boolean(sectionLabel('departure-start')) && ['PUBLISHED', 'IN_PROGRESS', 'COMPLETED'].includes(cruise.status)
         return <>
           {detail.supplementaryLoading && <Loading label="Đang tải thông tin liên quan đến chuyến…" />}

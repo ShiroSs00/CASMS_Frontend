@@ -72,7 +72,7 @@ export function AsmPreparationInbox() {
   const [params, setParams] = useSearchParams()
   const canReadCruises = access.has('CRUISE_READ')
 
-  const mode = params.get('mode') === 'cruises' && canReadCruises ? 'cruises' : 'inbox'
+  const mode = params.get('mode') === 'cruises' && canReadCruises ? 'cruises' : params.get('mode') === 'history' ? 'history' : 'inbox'
   const search = params.get('q') ?? ''
   const rawStatus = params.get('status') ?? 'ALL'
   const statusFilter: 'ALL' | CruiseWorkTask['status'] =
@@ -137,6 +137,7 @@ export function AsmPreparationInbox() {
   const deduplicatedTasks = useMemo(() => {
     const map = new Map<string, CruiseWorkTask>()
     for (const task of inboxQuery.data ?? []) {
+      if (task.group !== 'ASM') continue
       const existing = map.get(task.cruiseId)
       if (!existing || (task.group === 'ASM' && existing.group !== 'ASM')) {
         map.set(task.cruiseId, task)
@@ -162,6 +163,7 @@ export function AsmPreparationInbox() {
   const filteredTasks = useMemo(() => {
     const kw = search.trim().toLocaleLowerCase('vi')
     return deduplicatedTasks.filter(task => {
+      if ((task.status === 'COMPLETED') !== (mode === 'history')) return false
       if (statusFilter !== 'ALL' && task.status !== statusFilter) return false
       if (departureDate && taskDateKey(task.departureAt) !== departureDate) return false
       if (!kw) return true
@@ -175,7 +177,7 @@ export function AsmPreparationInbox() {
         .toLocaleLowerCase('vi')
         .includes(kw)
     })
-  }, [deduplicatedTasks, statusFilter, departureDate, search])
+  }, [deduplicatedTasks, statusFilter, departureDate, search, mode])
 
   const totalInboxPages = Math.max(1, Math.ceil(filteredTasks.length / PAGE_SIZE))
   const safeInboxPage = Math.min(page, totalInboxPages)
@@ -241,22 +243,23 @@ export function AsmPreparationInbox() {
           }
         />
 
-        {canReadCruises && (
+        {(
           <Tabs
             id="asm-prep-mode"
             label="Chế độ danh sách chuẩn bị chuyến"
-            value={mode}
+            value={mode === 'cruises' ? 'inbox' : mode}
             onChange={next => {
               updateParams({ mode: next === 'inbox' ? null : next, status: null, q: null, departureDate: null, page: null })
             }}
             items={[
-              { key: 'inbox', label: inboxReady ? `Yêu cầu chuẩn bị (${deduplicatedTasks.length})` : 'Yêu cầu chuẩn bị' },
-              { key: 'cruises', label: 'Chuyến phụ trách' },
+              { key: 'inbox', label: 'Công việc cần xử lý' },
+              { key: 'history', label: 'Lịch sử bàn giao' },
             ]}
           />
         )}
 
-        {mode === 'inbox' && (
+        {canReadCruises && <div><Button tone="text" autoWidth onClick={() => updateParams({ mode: mode === 'cruises' ? null : 'cruises', page: null, status: null })}>{mode === 'cruises' ? 'Về công việc cần xử lý' : 'Tra cứu chuyến chưa có yêu cầu bàn giao'}</Button>{mode === 'cruises' && <p className={asmStyles.mutedNote}>Danh sách theo quyền đọc. Quyền cấu hình được xác minh khi mở từng chuyến.</p>}</div>}
+        {mode !== 'cruises' && (
           <div className={asmStyles.tabPanel}>
             <div className={asmStyles.inboxToolbar} role="search" aria-label="Lọc yêu cầu chuẩn bị">
               <div className={asmStyles.toolbarSearch}>
@@ -281,7 +284,7 @@ export function AsmPreparationInbox() {
                     <option value="PENDING">{statuses.PENDING}</option>
                     <option value="IN_PROGRESS">{statuses.IN_PROGRESS}</option>
                     <option value="RETURNED">{statuses.RETURNED}</option>
-                    <option value="COMPLETED">{statuses.COMPLETED}</option>
+
                   </select>
                 </Field>
               </div>
@@ -328,7 +331,7 @@ export function AsmPreparationInbox() {
                     autoWidth
                     onClick={() => updateParams({ mode: 'cruises', page: null })}
                   >
-                    Xem Chuyến phụ trách
+                    Tra cứu chuyến chưa có yêu cầu
                   </Button>
                 )}
               </Empty>
@@ -459,7 +462,7 @@ export function AsmPreparationInbox() {
 
         {mode === 'cruises' && canReadCruises && (
           <div className={asmStyles.tabPanel}>
-            <div className={asmStyles.inboxToolbar} role="search" aria-label="Lọc chuyến phụ trách">
+            <div className={asmStyles.inboxToolbar} role="search" aria-label="Lọc chuyến chưa có yêu cầu">
               <div className={asmStyles.toolbarSearch}>
                 <Field htmlFor="asm-cruises-search" label="Tìm chuyến">
                   <input
@@ -495,7 +498,7 @@ export function AsmPreparationInbox() {
               )}
             </div>
 
-            {cruisesQuery.loading && !cruisesQuery.data && <Loading label="Đang tải danh sách chuyến phụ trách…" />}
+            {cruisesQuery.loading && !cruisesQuery.data && <Loading label="Đang tải danh sách chuyến chưa có yêu cầu…" />}
             {cruisesQuery.error && (
               <Notice tone="error" title="Chưa tải được danh sách chuyến">
                 <p>{cruisesQuery.error.message}</p>
@@ -512,10 +515,10 @@ export function AsmPreparationInbox() {
             {cruisesQuery.data && cruisesQuery.data.items.length > 0 && (
               <>
                 <DataTable
-                  label="Danh sách chuyến phụ trách"
+                  label="Danh sách chuyến chưa có yêu cầu"
                   headers={['Chuyến khởi hành', 'Tàu', 'Thời gian (UTC+7)', 'Trạng thái chuyến', 'Bàn giao ASM', 'Thao tác']}
                 >
-                  {cruisesQuery.data.items.map(item => {
+                  {cruisesQuery.data.items.filter(item => !taskByCruiseId.has(item.cruise.cruiseId)).map(item => {
                     const cruise = item.cruise
                     const linkedTask = taskByCruiseId.get(cruise.cruiseId)
                     const needsAcceptFirst = Boolean(linkedTask && linkedTask.status === 'PENDING' && linkedTask.canAccept)
@@ -570,7 +573,7 @@ export function AsmPreparationInbox() {
                             ) : isOperationalPhase ? (
                               <>
                                 <ButtonLink to={opsUrl} tone="secondary" size="compact" autoWidth>
-                                  Điều hành
+                                  Xem chương trình
                                 </ButtonLink>
                                 <ButtonLink to={detailUrl} tone="text" size="compact" autoWidth>
                                   Xem chi tiết

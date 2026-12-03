@@ -50,7 +50,6 @@ const staffRolePriority = [
   'OPERATIONS_MANAGER',
   'SHIP_MANAGER',
   'ACTIVITY_SERVICE_MANAGER',
-  'ONBOARD_STAFF',
   'BOOKING_AGENT',
   'CUSTOMER_SERVICE',
   'CHECKIN_STAFF',
@@ -379,40 +378,6 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
         { icon: 'calendarDays', label: 'Chuyến mở bán', to: '/booking-agent/bookings/cruises', permissionMode: 'ANY', permissions: ['BOOKING_READ'] },
         { icon: 'search', label: 'Tra cứu đặt chỗ', to: '/booking-agent/bookings/lookup', permissionMode: 'ANY', permissions: ['BOOKING_READ'] },
         { icon: 'scanLine', label: 'Check-in', to: '/booking-agent/checkin', permissionMode: 'ANY', permissions: ['CHECKIN_READ', 'CHECKIN_CREATE', 'CHECKIN_UPDATE'] },
-      ],
-    },
-  ],
-  'onboard-staff': [
-    {
-      id: 'service-requests',
-      label: 'Công việc phục vụ',
-      direct: true,
-      items: [
-        { icon: 'clipboardList', label: 'Công việc phục vụ', to: '/onboard-staff/service-requests', permissionMode: 'ANY', permissions: ['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE'] },
-      ],
-    },
-    {
-      id: 'activities',
-      label: 'Hoạt động được phân công',
-      direct: true,
-      items: [
-        { icon: 'calendarRange', label: 'Hoạt động được phân công', to: '/onboard-staff/activities', permissionMode: 'ANY', permissions: ['ACTIVITY_READ'] },
-      ],
-    },
-    {
-      id: 'excursions',
-      label: 'Tour trên bờ được giao',
-      direct: true,
-      items: [
-        { icon: 'bus', label: 'Tour trên bờ được giao', to: '/onboard-staff/excursions', permissionMode: 'ANY', permissions: ['EXCURSION_READ'] },
-      ],
-    },
-    {
-      id: 'tour-groups',
-      label: 'Nhóm khách được giao',
-      direct: true,
-      items: [
-        { icon: 'contactRound', label: 'Nhóm khách được giao', to: '/onboard-staff/tour-groups', permissionMode: 'ANY', permissions: ['TOUR_GROUP_READ'] },
       ],
     },
   ],

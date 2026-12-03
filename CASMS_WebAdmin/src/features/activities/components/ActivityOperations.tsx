@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
+import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { routes } from '@/shared/routing'
 import { Button, ButtonLink, Field, Modal, Notice, Panel } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
@@ -20,6 +21,9 @@ export function ActivityOperations({ activity, availability, availabilityLoading
   onDeleted?: () => void
   renderCatalogHeader?: (deleteAction: ReactNode) => ReactNode
 }) {
+  const { cruiseId: pathCruiseId } = useParams()
+  const [search] = useSearchParams()
+  const currentReturn = pathCruiseId ? cruiseContextReturn(search.get('returnTo'), pathCruiseId, '/asm/programs') : null
   const access = useSessionAccess(), navigate = useNavigate(), lock = useRef(false)
   const [action, setAction] = useState<keyof typeof labels | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [weatherOpen, setWeatherOpen] = useState(false)
@@ -97,7 +101,7 @@ export function ActivityOperations({ activity, availability, availabilityLoading
         await activityApi.remove(activity.id)
         setAction(null)
         if (onDeleted) onDeleted()
-        else navigate(routes.asm.catalog.activities.list())
+        else navigate(currentReturn ?? routes.asm.catalog.activities.list())
       } else {
         await activityApi.lifecycle(activity.id, action)
         onChanged()
@@ -122,7 +126,7 @@ export function ActivityOperations({ activity, availability, availabilityLoading
     {renderCatalogHeader ? renderCatalogHeader(deleteAction) : (canUpdate || canManageLifecycle || canWeatherReschedule || inPreparation) && <Panel title={inPreparation ? 'Chuẩn bị hoạt động' : 'Điều hành hoạt động'}>
       {inPreparation && <Notice title="Chuyến đang trong giai đoạn chuẩn bị">Hoạt động đang được cấu hình cho chương trình chuyến. Không cần mở đăng ký hay vận hành hành khách ở bước này.</Notice>}
       <div className={styles.actions}>
-        {occurrence?.status === 'PLANNED' && canUpdate && <ButtonLink tone="secondary" to={occurrence.cruiseId ? routes.asm.programs.activityEdit(occurrence.cruiseId, activity.id) : routes.asm.catalog.activities.edit(activity.id)}>Chỉnh sửa</ButtonLink>}
+        {occurrence?.status === 'PLANNED' && canUpdate && <ButtonLink tone="secondary" to={occurrence.cruiseId ? routes.asm.programs.activityEdit(occurrence.cruiseId, activity.id, { ...Object.fromEntries(search.entries()), returnTo: routes.asm.programs.activity(occurrence.cruiseId, activity.id, Object.fromEntries(search.entries())) }) : routes.asm.catalog.activities.edit(activity.id)}>Chỉnh sửa</ButtonLink>}
         {canWeatherReschedule && <Button tone="secondary" disabled={busy} onClick={openWeatherModal}>Dời lịch do thời tiết</Button>}
         {canManageLifecycle && lifecycle.map(item => <Button key={item} tone={item === 'cancel' ? 'danger' : 'secondary'} disabled={busy} onClick={() => openAction(item)}>{labels[item]}</Button>)}
         {deleteAction}

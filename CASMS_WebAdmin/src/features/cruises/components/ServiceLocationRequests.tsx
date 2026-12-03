@@ -110,6 +110,7 @@ function createIdempotencyKey(): string {
 
 type ServiceLocationRequestsProps = {
   cruiseId: string
+  focusService?: { id: string; name: string } | null
   onChanged?: () => void
   unavailable?: boolean
   shipManagerMode?: boolean
@@ -125,6 +126,7 @@ export function ServiceLocationRequests(props: ServiceLocationRequestsProps) {
 
 function ServiceLocationRequestsInner({
   cruiseId,
+  focusService,
   onChanged,
   unavailable = false,
   shipManagerMode = false,
@@ -163,10 +165,21 @@ function ServiceLocationRequestsInner({
   const deckSelectRefs = useRef<Map<string, HTMLSelectElement>>(new Map())
   const noteInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map())
 
+  const [focusedId, setFocusedId] = useState<string | null>(null)
+  if (focusService && query.data && focusedId !== focusService.id) {
+    setFocusedId(focusService.id)
+    setSentSearch(focusService.name)
+    setSentPage(0)
+    const request = query.data.requests.find(row => row.serviceId === focusService.id)
+    if (query.data.canPropose && (!request || request.status === 'RETURNED' || request.status === 'WITHDRAWN')) {
+      setSelected(old => addProposalSelection(old, { id: focusService.id, name: focusService.name, type: 'OTHER', capacity: null, requiredStaff: null, createdAt: null }, request?.note ?? ''))
+      setDraftPage(0)
+    }
+  }
   const view = query.data
   const busy = busyId !== null
   const current = !unavailable && !query.loading && !query.refreshing && !query.error
-  const isShipReviewOnly = shipManagerMode || Boolean(view && !view.canPropose && view.canReview)
+  const isShipReviewOnly = shipManagerMode
   const activeStatusLabels = isShipReviewOnly ? shipManagerStatusLabels : statusLabels
   const guard = useUnsavedFormGuard(selected.length > 0 || catalogPicked.size > 0 || Boolean(reason), busy)
 
@@ -403,7 +416,7 @@ function ServiceLocationRequestsInner({
   }
 
   async function submitReview(url: string, body: object, target: string, done: () => void) {
-    if (lock.current || !current) return
+    if (!shipManagerMode || !view?.canReview || lock.current || !current) return
     lock.current = true
     setBusyId(target)
     setError(null)
@@ -869,7 +882,7 @@ function ServiceLocationRequestsInner({
                                 )
                               ) : (
                                 <>
-                                  {view.canReview && request.status === 'PENDING' && returnId !== request.serviceId && (
+                                  {shipManagerMode && view.canReview && request.status === 'PENDING' && returnId !== request.serviceId && (
                                     <div className={styles.actions}>
                                       <Button
                                         tone="text"

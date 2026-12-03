@@ -1,3 +1,4 @@
+import { routes } from '@/shared/routing'
 import { useCallback, useMemo } from 'react'
 import { PermissionLink as Link, Badge, Button, ButtonLink, DataTable, Empty, Loading, Panel } from '@/shared/ui'
 import { useReadQuery } from '@/shared/api'
@@ -35,9 +36,11 @@ function groupStageProgress(group: TourGroup): string {
 
 export function ExcursionTourGroupsPanel({
   excursionId,
+  cruiseId,
   returnTo,
 }: {
   excursionId: string
+  cruiseId?: string
   returnTo?: string
 }) {
   const access = useSessionAccess()
@@ -65,13 +68,14 @@ export function ExcursionTourGroupsPanel({
     ),
   )
 
-  const newGroupUrl = `/asm/catalog/tour-groups/new?excursionId=${encodeURIComponent(excursionId)}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ''}`
+  const navQuery = returnTo ? { returnTo } : undefined
+  const newGroupUrl = cruiseId ? routes.asm.programs.groupNew(cruiseId, excursionId, navQuery) : ''
 
   return (
     <Panel title="Nhóm khách theo tour">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-          <Badge label={`Tổng nhóm: ${groups.length}`} tone="info" />
+          <Badge label={query.loading || query.error ? 'Chưa xác minh số nhóm' : `Tổng nhóm: ${groups.length}`} tone="info" />
           {ungroupedQuery.data != null && (
             <Badge
               label={`Chưa phân nhóm (đủ điều kiện): ${ungroupedQuery.data.length}`}
@@ -80,7 +84,7 @@ export function ExcursionTourGroupsPanel({
           )}
         </div>
         <div className={styles.actions}>
-          {access.canDo('TOUR_GROUP_CREATE') && (
+          {cruiseId && access.canDo('TOUR_GROUP_CREATE') && (
             <ButtonLink to={newGroupUrl}>+ Tạo nhóm khách</ButtonLink>
           )}
           <Button tone="secondary" disabled={query.loading} onClick={query.reload}>
@@ -104,7 +108,7 @@ export function ExcursionTourGroupsPanel({
           headers={['Mã nhóm', 'Hướng dẫn viên', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
         >
           {groups.map((group) => {
-            const detailUrl = `/asm/catalog/tour-groups/${encodeURIComponent(group.tourGroupId)}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`
+            const detailUrl = cruiseId ? routes.asm.programs.groupDetail(cruiseId, excursionId, group.tourGroupId, navQuery) : routes.asm.catalog.tourGroups.detail(group.tourGroupId)
             const guideDisplay = group.guideName?.trim() || (group.guideId ? 'Đã phân công' : '')
             return (
               <tr key={group.tourGroupId}>

@@ -382,3 +382,10 @@
     animation: none;
   }
 }
+
+.workspace [hidden] { display: none; }
+.workspace :where(td, th) { vertical-align: top; }
+.workspace :where(th, td) :where(a, button) { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .tabPanel { animation: none; }
+}

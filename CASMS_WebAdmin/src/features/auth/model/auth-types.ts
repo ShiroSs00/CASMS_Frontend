@@ -1,4 +1,4 @@
-import { isStaffWorkspacePath } from '@/shared/routing'
+import { isStaffWorkspacePath, ROLE_TO_WORKSPACE } from '@/shared/routing'
 
 export const AUTH_ROLES = [
   'ADMIN', 'CRUISE_MANAGER', 'HR_MANAGER', 'SHIP_MANAGER', 'OPERATIONS_MANAGER', 'ACTIVITY_SERVICE_MANAGER', 'BOOKING_AGENT',
@@ -11,7 +11,7 @@ export type AuthState = { status: 'loading' | 'anonymous' | 'authenticated' | 'e
 
 // Coarse navigation UX only. Backend remains the authority for every action.
 export const isStaff = (user: AuthUser | null | undefined) =>
-  Boolean(user?.roles.some((role) => role !== 'PASSENGER' && role !== 'POS'))
+  Boolean(user?.roles.some((role) => Object.hasOwn(ROLE_TO_WORKSPACE, role)))
 export const canSignIn = isStaff
 
 export function safeStaffReturnTo(value: string | null): string | null {

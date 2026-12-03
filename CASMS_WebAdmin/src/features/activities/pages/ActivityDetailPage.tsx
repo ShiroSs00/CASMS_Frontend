@@ -1,7 +1,7 @@
 import { useSessionAccess } from '@/shared/auth'
-import { routes, workspaceFromPathname } from '@/shared/routing'
+import { routes } from '@/shared/routing'
 import { Fragment, useCallback, useMemo, useState } from 'react'
-import { useLocation, useParams, useSearchParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { Badge, ButtonLink, Notice, PageHeader, Panel, RecordFacts, Tabs } from '@/shared/ui'
@@ -91,8 +91,8 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
   const rawReturnTo = searchParams.get('returnTo')
   const occurrenceCruiseId = occurrence?.cruiseId ?? null
   const responsibleUserId = occurrence?.responsibleUserId ?? null
-  const contextCruiseId = searchParams.get('cruiseId') ?? occurrenceCruiseId
-  const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, contextCruiseId) : null
+  const contextCruiseId = params.cruiseId ?? searchParams.get('cruiseId') ?? occurrenceCruiseId
+  const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, contextCruiseId, '/asm/programs') : null
   const canReadCruiseStaff = Boolean(occurrenceCruiseId && responsibleUserId && access.canDo('CRUISE_STAFF_READ'))
   const staffQuery = useReadQuery<{ userId: string; username: string; fullName: string | null; status: string }[] | null>(
     `activity-cruise-staff:${access.userId ?? 'anon'}:${occurrenceCruiseId ?? ''}:${canReadCruiseStaff}`,
@@ -110,31 +110,11 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
     )
   }, [responsibleUserId, staffQuery.data])
   const refreshAll = () => { query.retry(); availability.retry(); staffQuery.retry() }
-  const location = useLocation()
-  const isOnboardWorkspace = workspaceFromPathname(location.pathname) === 'onboard-staff'
   const returnLabel =
     safeReturnTo?.startsWith('/asm/programs') || safeReturnTo?.startsWith('/admin/program-operations')
       ? 'Quay lại quản lý chương trình'
       : 'Quay lại chương trình chuyến'
 
-  if (isOnboardWorkspace || (!location.pathname.startsWith('/asm/') && access.roles.includes('ONBOARD_STAFF'))) return <Frame>
-    <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to={safeReturnTo ?? routes.onboardStaff.activities.list()}>{safeReturnTo ? 'Quay lại chương trình chuyến' : 'Về lịch hoạt động'}</ButtonLink>} />
-    <ActivityState {...query} />
-    {occurrence && <>
-      <Panel title="Nhiệm vụ và địa điểm"><RecordFacts entries={[
-        ['Bắt đầu · giờ Việt Nam', activityTime(occurrence.startTime)],
-        ['Kết thúc · giờ Việt Nam', activityTime(occurrence.endTime)],
-        ['Địa điểm', occurrence.location || 'Chưa ghi địa điểm'],
-        ['Boong / cabin', [occurrence.deckName || (occurrence.deckNumber != null ? `Boong ${occurrence.deckNumber}` : ''), occurrence.cabinNumber ? `Cabin ${occurrence.cabinNumber}` : ''].filter(Boolean).join(' · ') || 'Chưa ghi nhận'],
-        ['Trạng thái hoạt động', activityStatusLabels[occurrence.status] ?? 'Cần kiểm tra trạng thái'],
-        ['Hướng dẫn thực hiện', occurrence.description || 'Chưa có hướng dẫn bổ sung'],
-      ]} /></Panel>
-      {occurrence.cruiseId && availability.data && availability.data.canManageLifecycle !== false && availability.data.cruiseStatus !== 'DRAFT' && (
-        <RegistrationPanel context={{ kind: 'activities', id: occurrence.id, cruiseId: occurrence.cruiseId, status: occurrence.status, startTime: occurrence.startTime, endTime: occurrence.endTime, canManageLifecycle: availability.data.canManageLifecycle, cruiseStatus: availability.data.cruiseStatus }} />
-      )}
-      <ActivityOperations activity={occurrence} availability={availability.data} availabilityLoading={availability.loading} availabilityError={availability.error} onChanged={refreshAll} />
-    </>}
-  </Frame>
   if (activity?.catalogEntry === true) return <Frame>
     <ActivityOperations key={activity.id} activity={activity} onChanged={query.retry} onDeleted={onDeleted} renderCatalogHeader={deleteAction => {
       const editAction = access.canDo('ACTIVITY_UPDATE') && <ButtonLink tone={embedded ? 'secondary' : 'primary'} to={routes.asm.catalog.activities.edit(activity.id)}>Chỉnh sửa</ButtonLink>
@@ -242,6 +222,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
           ? <RegistrationPanel
             key={`${occurrence.id}:${occurrence.status}:part`}
             mode="participation"
+            readOnlyAttendance
             context={{
               kind: 'activities',
               id: occurrence.id,

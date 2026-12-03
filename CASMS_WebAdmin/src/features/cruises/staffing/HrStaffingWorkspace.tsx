@@ -142,6 +142,10 @@ export function HrStaffingWorkspace() {
   }
 
   function renderDetailContent() {
+    if (urlCruiseId && urlRequestId) {
+      if (anyLoading) return <Loading label="Đang xác minh phương án của chuyến…" />
+      if (!effectiveCruise?.requests.some(request => request.id === urlRequestId)) return <Notice title="Phương án không khớp chuyến đang mở" tone="error"><p>Chọn lại phương án trong chuyến khởi hành.</p><Button tone="secondary" onClick={clearSelectionForMobile}>Chọn chuyến khác</Button></Notice>
+    }
     if (anyLoading && !effectiveCruise && !urlRequestId) {
       return <Loading label="Đang tải thông tin chuyến…" />
     }

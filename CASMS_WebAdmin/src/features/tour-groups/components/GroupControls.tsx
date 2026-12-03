@@ -64,6 +64,7 @@ export function GroupControls({
         const activeRoster = roster.filter(row => row.assignmentStatus !== 'CANCELLED')
         if (fresh.status !== 'ASSEMBLING') throw new ApiError('Nhóm phải ở trạng thái đang tập trung trước khi khởi hành.', 0)
         if (!fresh.guideId) throw new ApiError('Nhóm chưa có hướng dẫn viên phụ trách.', 0)
+        if (activeRoster.length !== fresh.assignedPassengers) throw new ApiError('Chưa xác minh đầy đủ danh sách hành khách. Tải lại nhóm trước khi tiếp tục.', 0)
         if (!activeRoster.length) throw new ApiError('Nhóm chưa có hành khách được phân công.', 0)
         const plannedStart = fresh.plannedDepartureTime ? Date.parse(fresh.plannedDepartureTime) : Number.NaN
         if (!Number.isFinite(plannedStart) || Date.now() < plannedStart) {
@@ -77,6 +78,7 @@ export function GroupControls({
         const [fresh, roster] = await Promise.all([tourGroupApi.get(id, signal), groupPassengerApi.list(id, signal)])
         const activeRoster = roster.filter(row => row.assignmentStatus !== 'CANCELLED')
         if (fresh.status !== 'DEPARTED') throw new ApiError('Nhóm phải đang trong trạng thái khởi hành trước khi xác nhận trở về.', 0)
+        if (activeRoster.length !== fresh.assignedPassengers) throw new ApiError('Chưa xác minh đầy đủ danh sách hành khách. Tải lại nhóm trước khi tiếp tục.', 0)
         if (!activeRoster.length) throw new ApiError('Nhóm chưa có hành khách hợp lệ để xác nhận trở về.', 0)
         if (activeRoster.some(row => row.assignmentStatus !== 'COMPLETED')) {
           throw new ApiError('Vẫn còn hành khách chưa được xác nhận trở về.', 0)

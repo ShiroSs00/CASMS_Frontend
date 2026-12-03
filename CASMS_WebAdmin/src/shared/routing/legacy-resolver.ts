@@ -259,7 +259,6 @@ export function resolveLegacyAdminPath(
     const rest = cleanPath.slice('/admin/service-requests'.length)
     return firstAuthorized(
       [
-        `/onboard-staff/service-requests${rest}${rawSuffix}`,
         `/customer-service/service-requests${rest}${rawSuffix}`,
       ],
       currentRoles,
@@ -282,7 +281,6 @@ export function resolveLegacyAdminPath(
     }
     candidates.push(
       `/asm/catalog/activities${rest}${rawSuffix}`,
-      `/onboard-staff/activities${rest}${rawSuffix}`,
     )
     return firstAuthorized(candidates, currentRoles, access)
   }
@@ -302,7 +300,6 @@ export function resolveLegacyAdminPath(
     }
     candidates.push(
       `/asm/catalog/excursions${rest}${rawSuffix}`,
-      `/onboard-staff/excursions${rest}${rawSuffix}`,
     )
     return firstAuthorized(candidates, currentRoles, access)
   }
@@ -313,7 +310,6 @@ export function resolveLegacyAdminPath(
     return firstAuthorized(
       [
         `/asm/catalog/tour-groups${rest}${rawSuffix}`,
-        `/onboard-staff/tour-groups${rest}${rawSuffix}`,
       ],
       currentRoles,
       access,
@@ -347,7 +343,6 @@ export function resolveLegacyAdminPath(
     return firstAuthorized(
       [
         `/asm/activity-registrations${rawSuffix}`,
-        `/onboard-staff/activity-registrations${rawSuffix}`,
       ],
       currentRoles,
       access,

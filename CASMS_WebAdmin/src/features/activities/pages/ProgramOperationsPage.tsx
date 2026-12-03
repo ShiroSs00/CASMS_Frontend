@@ -103,7 +103,7 @@ function cruiseActionLabel(status?: string): string {
   switch (status) {
     case 'IN_PROGRESS':
     case 'PUBLISHED':
-      return 'Mở điều hành'
+      return 'Mở chương trình'
     case 'COMPLETED':
       return 'Xem kết quả'
     default:
@@ -425,7 +425,7 @@ function CruiseOperationPicker({
     <ActivityFrame>
       <div className={styles.workspace}>
         <PageHeader
-          title="Điều hành chương trình"
+          title="Quản lý chương trình"
           actions={<Button tone="secondary" size="compact" onClick={onRetry}>Làm mới</Button>}
         />
 
@@ -838,7 +838,7 @@ export function ProgramOperationsPage({
     <ActivityFrame>
       <div className={styles.workspace}>
         <PageHeader
-          title={selectedCruise ? selectedCruise.cruiseName : 'Điều hành chương trình'}
+          title={selectedCruise ? selectedCruise.cruiseName : 'Quản lý chương trình'}
           breadcrumbItems={[
             { label: 'Quản lý chương trình', to: backListUrl },
             { label: selectedCruise?.cruiseCode ?? selectedCruiseId, to: routes.asm.programs.detail(selectedCruiseId) },
@@ -870,7 +870,7 @@ export function ProgramOperationsPage({
 
         <Tabs
           id="program-ops-tabs"
-          label="Điều hành chương trình chuyến"
+          label="Quản lý chương trình chuyến"
           value={activeTab}
           onChange={(next) => updateDetailParams({ tab: next })}
           items={[

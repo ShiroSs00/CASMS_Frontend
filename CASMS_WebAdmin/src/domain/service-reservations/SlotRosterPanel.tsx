@@ -192,7 +192,7 @@ export function SlotRosterPanel({
             Ghi nhận không đến
           </Button>
         )}
-        <ButtonLink tone="secondary" size="compact" autoWidth to={`/onboard-staff/service-requests/${row.id}`}>
+        <ButtonLink tone="secondary" size="compact" autoWidth to={`/customer-service/service-requests/${row.id}`}>
           Chi tiết
         </ButtonLink>
       </div>

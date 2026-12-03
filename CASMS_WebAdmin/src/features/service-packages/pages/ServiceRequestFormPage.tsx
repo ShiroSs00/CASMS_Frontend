@@ -15,7 +15,7 @@ export function ServiceRequestFormPage() {
   const { id } = useParams()
   const load = useCallback((signal: AbortSignal) => id ? servicePackageApi.request(id, signal) : Promise.resolve(null), [id])
   const query = useReadQuery(`request-form:${id}`, load)
-  return <CatalogFrame><PageHeader title={id ? 'Chỉnh sửa yêu cầu dịch vụ' : 'Tạo yêu cầu dịch vụ'}  actions={<ButtonLink tone="secondary" to={id ? `/onboard-staff/service-requests/${id}` : '/onboard-staff/service-requests'}>Quay lại</ButtonLink>} />
+  return <CatalogFrame><PageHeader title={id ? 'Chỉnh sửa yêu cầu dịch vụ' : 'Tạo yêu cầu dịch vụ'}  actions={<ButtonLink tone="secondary" to={id ? `/customer-service/service-requests/${id}` : '/customer-service/service-requests'}>Quay lại</ButtonLink>} />
     {id && <CatalogState {...query} />}{(!id || query.data) && (query.data && query.data.status !== 'REQUESTED' ? <Notice title="Yêu cầu không còn chờ tiếp nhận">Chỉ yêu cầu đang chờ tiếp nhận mới được chỉnh sửa.</Notice> : <RequestEditor key={id ?? 'new'} initial={query.data ?? undefined} />)}
   </CatalogFrame>
 }
@@ -52,7 +52,7 @@ function RequestEditor({ initial }: { initial?: ServiceRequest }) {
     const payload = JSON.stringify({ serviceId, bookingPassengerId, slotId, quantity: Number(quantity), note })
     if (requestKey.current?.payload !== payload) requestKey.current = { payload, key: crypto.randomUUID() }
     lock.current = true; setBusy(true); setError('')
-    try { const saved = await servicePackageApi.saveRequest({ serviceId, bookingPassengerId, serviceScheduleId: slotId, idempotencyKey: requestKey.current.key, quantity: Number(quantity), note }, initial?.id); guard.allowLeave(); navigate(`/onboard-staff/service-requests/${saved.id}`) }
+    try { const saved = await servicePackageApi.saveRequest({ serviceId, bookingPassengerId, serviceScheduleId: slotId, idempotencyKey: requestKey.current.key, quantity: Number(quantity), note }, initial?.id); guard.allowLeave(); navigate(`/customer-service/service-requests/${saved.id}`) }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Chưa lưu được yêu cầu. Dữ liệu đã nhập được giữ lại.') }
     finally { lock.current = false; setBusy(false) }
   }

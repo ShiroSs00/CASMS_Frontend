@@ -21,11 +21,10 @@ function workspaceRoot(workspace?: StaffWorkspaceId) {
   }
 }
 
-function asmPrepTab(tab?: 'overview' | 'program' | 'locations' | 'packages' | 'handoff') {
+function asmPrepTab() {
   return async () => {
     const { AsmPreparationDetailPage } = await import('@/features/cruises')
-    const Component: ComponentType = () => <AsmPreparationDetailPage tab={tab} />
-    return { Component }
+    return { Component: AsmPreparationDetailPage }
   }
 }
 
@@ -103,11 +102,11 @@ const asmRoutes: RouteObject[] = [
   { path: '/asm', lazy: workspaceRoot('asm') },
   // Preparation
   { path: '/asm/preparation', lazy: featurePage(() => import('@/features/cruises'), 'CruiseWorkInboxPage') },
-  { path: '/asm/preparation/:cruiseId', lazy: asmPrepTab('overview') },
-  { path: '/asm/preparation/:cruiseId/program', lazy: asmPrepTab('program') },
-  { path: '/asm/preparation/:cruiseId/locations', lazy: asmPrepTab('locations') },
-  { path: '/asm/preparation/:cruiseId/packages', lazy: asmPrepTab('packages') },
-  { path: '/asm/preparation/:cruiseId/handoff', lazy: asmPrepTab('handoff') },
+  { path: '/asm/preparation/:cruiseId', lazy: asmPrepTab() },
+  { path: '/asm/preparation/:cruiseId/program', lazy: asmPrepTab() },
+  { path: '/asm/preparation/:cruiseId/locations', lazy: asmPrepTab() },
+  { path: '/asm/preparation/:cruiseId/packages', lazy: asmPrepTab() },
+  { path: '/asm/preparation/:cruiseId/handoff', lazy: asmPrepTab() },
   // Programs
   { path: '/asm/programs', lazy: async () => ({ Component: (await import('./pages/ProgramOperationsRoute')).ProgramOperationsRoute }) },
   { path: '/asm/programs/:cruiseId', lazy: async () => ({ Component: (await import('./pages/ProgramOperationsRoute')).ProgramOperationsRoute }) },
@@ -136,10 +135,10 @@ const asmRoutes: RouteObject[] = [
   { path: '/asm/catalog/excursions/new', lazy: featurePage(() => import('@/features/shore-excursions'), 'ShoreExcursionFormPage') },
   { path: '/asm/catalog/excursions/:excursionId', lazy: async () => ({ Component: (await import('./pages/ShoreExcursionDetailRoute')).ShoreExcursionDetailRoute }) },
   { path: '/asm/catalog/excursions/:excursionId/edit', lazy: featurePage(() => import('@/features/shore-excursions'), 'ShoreExcursionFormPage') },
-  { path: '/asm/catalog/tour-groups', lazy: featurePage(() => import('@/features/tour-groups'), 'TourGroupListPage') },
-  { path: '/asm/catalog/tour-groups/new', lazy: featurePage(() => import('@/features/tour-groups'), 'TourGroupFormPage') },
-  { path: '/asm/catalog/tour-groups/:groupId', lazy: featurePage(() => import('@/features/tour-groups'), 'TourGroupDetailPage') },
-  { path: '/asm/catalog/tour-groups/:groupId/edit', lazy: featurePage(() => import('@/features/tour-groups'), 'TourGroupFormPage') },
+  { path: '/asm/catalog/tour-groups', lazy: featurePage(() => import('./pages/LegacyTourGroupRoute'), 'LegacyTourGroupRoute') },
+  { path: '/asm/catalog/tour-groups/new', lazy: featurePage(() => import('./pages/LegacyTourGroupRoute'), 'LegacyTourGroupRoute') },
+  { path: '/asm/catalog/tour-groups/:groupId', lazy: featurePage(() => import('./pages/LegacyTourGroupRoute'), 'LegacyTourGroupRoute') },
+  { path: '/asm/catalog/tour-groups/:groupId/edit', lazy: featurePage(() => import('./pages/LegacyTourGroupRoute'), 'LegacyTourGroupRoute') },
   { path: '/asm/catalog/service-packages', lazy: featurePage(() => import('@/features/service-packages'), 'PackageListPage') },
   { path: '/asm/catalog/service-packages/new', lazy: featurePage(() => import('@/features/service-packages'), 'PackageFormPage') },
   { path: '/asm/catalog/service-packages/:id', lazy: featurePage(() => import('@/features/service-packages'), 'PackageDetailPage') },
@@ -210,22 +209,7 @@ const bookingAgentRoutes: RouteObject[] = [
 ]
 
 // =========================================================================
-// 8. ONBOARD STAFF WORKSPACE (/onboard-staff)
 // =========================================================================
-const onboardStaffRoutes: RouteObject[] = [
-  { path: '/onboard-staff', lazy: workspaceRoot('onboard-staff') },
-  { path: '/onboard-staff/service-requests', lazy: featurePage(() => import('@/features/service-packages'), 'ServiceRequestListPage') },
-  { path: '/onboard-staff/service-requests/new', lazy: featurePage(() => import('@/features/service-packages'), 'ServiceRequestFormPage') },
-  { path: '/onboard-staff/service-requests/:id', lazy: featurePage(() => import('@/features/service-packages'), 'ServiceRequestDetailPage') },
-  { path: '/onboard-staff/service-requests/:id/edit', lazy: featurePage(() => import('@/features/service-packages'), 'ServiceRequestFormPage') },
-  { path: '/onboard-staff/activities', lazy: featurePage(() => import('@/features/activities'), 'ActivityListPage') },
-  { path: '/onboard-staff/activities/:activityId', lazy: featurePage(() => import('@/features/activities'), 'ActivityDetailPage') },
-  { path: '/onboard-staff/excursions', lazy: featurePage(() => import('@/features/shore-excursions'), 'ShoreExcursionListPage') },
-  { path: '/onboard-staff/excursions/:excursionId', lazy: async () => ({ Component: (await import('./pages/ShoreExcursionDetailRoute')).ShoreExcursionDetailRoute }) },
-  { path: '/onboard-staff/tour-groups', lazy: featurePage(() => import('@/features/tour-groups'), 'TourGroupListPage') },
-  { path: '/onboard-staff/tour-groups/:groupId', lazy: featurePage(() => import('@/features/tour-groups'), 'TourGroupDetailPage') },
-  { path: '/onboard-staff/activity-registrations', lazy: featurePage(() => import('@/features/activities'), 'ActivityRegistrationPage') },
-]
 
 // =========================================================================
 // 9. FINANCE WORKSPACE (/finance)
@@ -286,11 +270,18 @@ export const router = createBrowserRouter([
                   ...adminWorkspaceRoutes,
                   ...shipManagementRoutes,
                   ...cruiseManagementRoutes,
-                  ...asmRoutes,
+                  ...asmRoutes.map(route => {
+                    if (!route.path?.startsWith('/asm/programs/:cruiseId/') || !route.lazy || typeof route.lazy !== 'function') return route
+                    const load = route.lazy
+                    return { ...route, lazy: async () => {
+                      const [loaded, { AsmProgramResourceBoundary }] = await Promise.all([load(), import('./pages/AsmProgramResourceBoundary')])
+                      const Page = loaded.Component as ComponentType
+                      return { ...loaded, Component: () => <AsmProgramResourceBoundary><Page /></AsmProgramResourceBoundary> }
+                    } }
+                  }),
                   ...hrRoutes,
                   ...operationsRoutes,
                   ...bookingAgentRoutes,
-                  ...onboardStaffRoutes,
                   ...financeRoutes,
                   ...legacyRoleRoutes,
                   ...legacyAdminFallbackRoutes,

@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -10,7 +10,6 @@ import type { CruiseDetailView } from '../model/cruise-view'
 import { cruiseStatusLabels } from '../model/cruise-view'
 import { CruisePrograms } from './CruisePrograms'
 import { DeparturePackageManager } from './DeparturePackageManager'
-import { ServiceLocationRequests } from './ServiceLocationRequests'
 import { AsmCruiseOverview, type AsmWorkspaceTab } from './AsmCruiseOverview'
 import { AsmCruiseHandoff } from './AsmCruiseHandoff'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
@@ -164,13 +163,15 @@ export function AsmCruiseWorkspace({
     return null
   })()
 
-  const tabItems: { key: AsmWorkspaceTab; label: string }[] = [
+  const tabItems: { key: AsmWorkspaceTab; label: string; disabled?: boolean }[] = [
     { key: 'overview', label: 'Tổng quan' },
-    { key: 'packages', label: 'Gói và giá' },
     { key: 'program', label: 'Chương trình' },
-    { key: 'locations', label: 'Đề nghị bố trí' },
-    ...(hasHandoff ? [{ key: 'handoff' as const, label: 'Bàn giao' }] : []),
+    { key: 'packages', label: 'Gói và giá' },
+    { key: 'handoff', label: 'Bàn giao', disabled: !hasHandoff },
   ]
+
+  const [visited, setVisited] = useState<AsmWorkspaceTab[]>([activeTab])
+  if (!visited.includes(activeTab)) setVisited([...visited, activeTab])
 
   const refreshWorkspace = () => {
     inboxQuery.retry()
@@ -235,7 +236,8 @@ export function AsmCruiseWorkspace({
           />
         )}
 
-        {activeTab === 'packages' && (
+        {visited.includes('packages') && (
+          <div hidden={activeTab !== 'packages'}>
           <DepartureCruisePackages
             key={cruise.cruiseId}
             shipName={detail.ship?.shipName}
@@ -245,12 +247,13 @@ export function AsmCruiseWorkspace({
             isAsmWorkspace
             onChanged={refreshWorkspace}
             renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
-          />
+          /></div>
         )}
 
-        {activeTab === 'program' && (
+        {visited.includes('program') && (
+          <div hidden={activeTab !== 'program'}>
           <CruisePrograms
-            key={`${cruise.cruiseId}:${checkEpoch}`}
+            key={cruise.cruiseId}
             cruiseId={cruise.cruiseId}
             departure={cruise.departureDatetime}
             arrival={cruise.returnDatetime}
@@ -259,16 +262,9 @@ export function AsmCruiseWorkspace({
             autoOpenCreate={autoOpenProgramCreate}
             programWork
             onChanged={refreshWorkspace}
-          />
+          /></div>
         )}
 
-        {activeTab === 'locations' && (
-          <ServiceLocationRequests
-            key={`${cruise.cruiseId}:${checkEpoch}`}
-            cruiseId={cruise.cruiseId}
-            onChanged={refreshWorkspace}
-          />
-        )}
 
         {activeTab === 'handoff' && asmTask && (
           <AsmCruiseHandoff

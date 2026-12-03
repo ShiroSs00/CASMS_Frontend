@@ -1,3 +1,7 @@
+import { useLocation, useSearchParams } from 'react-router'
+import { PackageProgramWorkspace } from '@/domain/cruise-package'
+import { workspaceFromPathname } from '@/shared/routing'
+import { ServiceLocationRequests } from './ServiceLocationRequests'
 import {mutationOutcomeUnknown} from '@/shared/lib/mutation-outcome'
 import {readActivityCatalog} from '@/domain/activity-catalog'
 import {packageComponents} from '../api/scoped-package'
@@ -28,7 +32,7 @@ type Kind='schedule'|'activities'|'excursions'|'packages'|'serving-windows'
 type Choice={id:string;name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number;arrivalTime?:string|null;departureTime?:string|null;allAboardTime?:string|null}
 type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;name:string;ownerCruiseId?:string|null;price?:number|null;currency?:string|null;currencyCode?:string|null;capacity?:number|null;requiredStaffCount?:number|null;location?:string|null;startsAt?:string;endsAt?:string;cruiseStopId?:string|null}
 type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
-const titles:Record<Kind,string>={schedule:'Lịch chương trình',activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':'Dịch vụ'}
+const titles:Record<Kind,string>={schedule:'Lịch theo ngày',activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':'Dịch vụ'}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
 type CruiseProgramsProps = CruiseTimeRange & {
   cruiseId: string
@@ -46,7 +50,12 @@ export function CruisePrograms(props: CruiseProgramsProps) {
 }
 
 function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false}:CruiseProgramsProps){
- const access=useSessionAccess(),crm=access.roles.includes('CRUISE_MANAGER')&&access.has('CRUISE_UPDATE_DRAFT'),ops=access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_READ'),asm=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.has('TOUR_PACKAGE_MANAGE'),allowed=crm||ops||(programWork&&asm),root=`/cruise-plans/${cruiseId}`
+ const [routeParams] = useSearchParams()
+ const [programCheckOpen, setProgramCheckOpen] = useState(routeParams.get('programCheck') === '1')
+ const [locationsOpen, setLocationsOpen] = useState(routeParams.get('locations') === '1')
+ const [locationService, setLocationService] = useState<{ id: string; name: string } | null>(null)
+ const workspace = workspaceFromPathname(useLocation().pathname)
+ const access=useSessionAccess(),crm=workspace==='cruise-management'&&access.has('CRUISE_UPDATE_DRAFT'),ops=workspace==='operations'&&access.has('CRUISE_READ'),asm=workspace==='asm'&&access.has('TOUR_PACKAGE_MANAGE'),allowed=crm||ops||(programWork&&asm),root=`/cruise-plans/${cruiseId}`
  const readPlan=useCallback((signal?:AbortSignal):Promise<ProgramContext> =>
   programWork?apiRequest(`/cruise-work/${cruiseId}/program-context`,{signal}):mainflowApi.get(cruiseId,signal),
   [programWork,cruiseId])
@@ -120,6 +129,15 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
      },
     }
   : null
+ const routeContext = JSON.stringify([routeParams.get('programKind'), routeParams.get('programCheck'), routeParams.get('locations')])
+ const [appliedRouteContext, setAppliedRouteContext] = useState(routeContext)
+ if (programWork && appliedRouteContext !== routeContext) {
+  setAppliedRouteContext(routeContext)
+  const requested = routeParams.get('programKind')
+  if (requested === 'activities' || requested === 'excursions' || requested === 'serving-windows') setKind(requested)
+  if (routeParams.get('programCheck') === '1') setProgramCheckOpen(true)
+  if (routeParams.get('locations') === '1') setLocationsOpen(true)
+ }
  const kind:Kind = manualKind ?? (programWork ? 'schedule' : (data ? ((['activities','excursions'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities'))
  const activeGroupQuery = kind === 'activities' ? activitiesQuery : kind === 'excursions' ? excursionsQuery : kind === 'packages' ? packagesQuery : kind === 'serving-windows' ? servingWindowsQuery : { loading: activitiesQuery.loading || excursionsQuery.loading, refreshing: activitiesQuery.refreshing || excursionsQuery.refreshing, error: activitiesQuery.error ?? excursionsQuery.error, retry: () => { activitiesQuery.retry(); excursionsQuery.retry(); servingWindowsQuery.retry() } }
  const choosingActivity=programWork&&creating&&kind==='activities'
@@ -246,6 +264,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   </Notice>}
   {repairSuccess&&<Notice title="Đã sửa giờ hoạt động" tone="success">Giờ hợp lệ đã được khóa lại theo lịch trình cố định.</Notice>}
   {query.loading&&<Loading label="Đang tải chương trình của chuyến khởi hành…"/>}{query.error&&<Notice title={query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xử lý chương trình của chuyến này.':'Chưa tải được chương trình'} tone="error"><p>{query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xem hoặc cấu hình chương trình của chuyến khởi hành này.':query.error.message}</p><Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
+  {programWork && <div className={styles.actions}><Button tone="secondary" autoWidth onClick={() => setProgramCheckOpen(true)}>Đối chiếu quyền lợi gói</Button></div>}
   {data&&<>
    {programWork&&!data.plan.mayConfigure&&<p style={{margin:'0 0 8px',fontSize:'var(--text-sm, 13px)',color:'var(--muted, #506777)'}}>{!['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)?'Chỉ xem · Hồ sơ chuyến hiện đang khóa chỉnh sửa chương trình.':'Chỉ xem · Chương trình hiện đang khóa chỉnh sửa theo trạng thái công việc.'}</p>}
    {editable&&kind==='activities'&&(creating||Boolean(editing))&&programModelBlocker(data.options)&&<Notice title="Chưa thể chọn khu vực hoạt động" tone="warning">
@@ -440,6 +459,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
        cruiseId={cruiseId}
        canSupplement={editable}
        refreshKey={String(epoch)}
+       onManageLocations={service => { setLocationService(service); setLocationsOpen(true) }}
        onChanged={()=>{setEpoch(n=>n+1);onChanged()}}
       />
      )}
@@ -676,6 +696,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
     </>
    })()}
    </section>
+   {programWork && kind === 'serving-windows' && !locationsOpen && <Button tone="secondary" autoWidth onClick={() => setLocationsOpen(true)}>Quản lý đề nghị bố trí</Button>}
    {areaEditing&&editable&&<Modal busy={busy} title="Chọn khu vực hoạt động"
       description={areaEditing.name} onClose={()=>setAreaEditing(null)} footer={<>
         <Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>setAreaEditing(null)}>Hủy</Button>
@@ -804,7 +825,10 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
        onChanged={() => { setEpoch(n => n + 1); onChanged() }}
      />
    )}
-  </>}{!creating&&!areaEditing&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
+  </>}
+   {programWork && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} /></div>}
+   {programWork && <PackageProgramWorkspace cruiseId={cruiseId} departure={departure} arrival={arrival} open={programCheckOpen} onClose={() => setProgramCheckOpen(false)} onUpdated={() => { setEpoch(n => n + 1); onChanged() }} />}
+  {!creating&&!areaEditing&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
  </Panel>
 }
 
