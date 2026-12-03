@@ -10,7 +10,7 @@ export function AuthPageShell({ children, expired = false }: { children: ReactNo
       <div className={styles.splitLayout}>
         <aside className={styles.brandPanel} aria-label="Nhận diện thương hiệu OceVie">
           <img
-            src="/images/ports/port-klang-cruise.webp"
+            src="/images/auth/login-cruise-hero.webp"
             alt=""
             aria-hidden="true"
             className={styles.brandBackdrop}
@@ -23,11 +23,11 @@ export function AuthPageShell({ children, expired = false }: { children: ReactNo
             </div>
 
             <div className={styles.brandCopy}>
-              <span className={styles.brandAccentLine} aria-hidden="true" />
-              <p className={styles.brandEyebrow}>OceVie</p>
-              <h2 className={styles.brandHeading}>Hệ thống quản trị du thuyền</h2>
+              <h2 className={styles.brandHeading}>
+                {'Hệ thống quản\u00A0trị du\u00A0thuyền'}
+              </h2>
               <p className={styles.brandSubtext}>
-                Quản lý và vận hành dịch vụ du thuyền trên một nền tảng thống nhất.
+                Quản lý hoạt động kinh doanh và vận hành du thuyền.
               </p>
             </div>
           </div>
