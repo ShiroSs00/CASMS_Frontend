@@ -47,7 +47,7 @@ function ServiceStaffChoice({request,serviceId,external,used,disabled,onAssign}:
 const actions = {
   PENDING_SHIP_REVIEW: { approve: 'SHIP_CHECKED', label: 'Xác nhận và chuyển Nhân sự', back: 'SHIP_RETURN_ASM', backLabel: 'Trả Quản lý dịch vụ và hoạt động bổ sung chương trình' },
   SHIP_REVIEWED: { approve: 'SEND_TO_HR', label: 'Gửi Quản lý nhân sự phân công', back: 'CRM_RETURN_SHIP', backLabel: 'Trả Quản lý tàu' },
-  SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý lịch trình rà soát', back: 'HR_RETURN_SHIP', backLabel: 'Báo thiếu hoặc yêu cầu kiểm tra lại tàu' },
+  SENT_TO_HR: { approve: 'HR_SUBMITTED', label: 'Gửi Quản lý lịch trình', back: 'HR_RETURN_SHIP', backLabel: 'Yêu cầu bổ sung' },
   HR_SUBMITTED: { approve: 'PLANNER_CONFIRMED', label: 'Xác nhận & gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   SHIP_CONFIRMED: { approve: 'PLANNER_CONFIRMED', label: 'Gửi Quản lý vận hành duyệt', back: 'CRM_RETURN_HR', backLabel: 'Trả Quản lý nhân sự bổ sung' },
   PLANNER_CONFIRMED: { approve: 'OPS_APPROVED', label: 'Duyệt phương án nhân sự', back: 'OPS_RETURN_CRM', backLabel: 'Trả Quản lý lịch trình' },
@@ -397,6 +397,7 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
         setLatest({ key: refreshKey, data: { ...state, request: result } })
         details.retry()
         options.retry()
+        workPlanQuery.retry()
       }
       if (finish) onCompleted()
       else onChanged()
@@ -1246,7 +1247,14 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
                             }}
                           >
                             <option value="" disabled>{candidates.length ? 'Chọn nhân viên đủ điều kiện' : 'Chưa có người phù hợp'}</option>
-                            {candidates.map(user => <option key={user.userId} value={user.userId}>{user.username}</option>)}
+                            {candidates.map(user => {
+                              const info = displayEmployeeIdentityWithSecondary(user)
+                              return (
+                                <option key={user.userId} value={user.userId}>
+                                  {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
+                                </option>
+                              )
+                            })}
                           </select>
                         </Field>
                         {candidates.length === 0 && access.canDo('USER_CREATE') && (
@@ -1307,9 +1315,9 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
             <div className={styles.rowMeta}>
               <Badge label={staffingStatusLabel(current)} tone={current.status === 'OPS_APPROVED' ? (approvedHasShortage ? 'warning' : 'success') : 'info'} />
               {(current.shipPlanStale || approvedHasShortage) && (
-                <Badge label="Phương án cần rà soát lại" tone="warning" />
+                <Badge label="Cần rà soát" tone="warning" />
               )}
-              <span className={styles.subtle}>Bản #{current.revision}</span>
+              {!hr && <span className={styles.subtle}>Bản #{current.revision}</span>}
             </div>
             <p className={styles.stageGuideTitle}>{stageGuide.title}</p>
             <p className={styles.stageGuideText}>{stageGuide.detail}</p>
@@ -1363,8 +1371,8 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           <span className={styles.summarySub}>
             {state.ship ? `${availableCabins}/${totalCabins} cabin sẵn sàng phục vụ` : 'Cần gán tàu trước khi kiểm tra'}
           </span>
-          {state.staff.find(member => member.role === 'SHIP_MANAGER')?.username && <span className={styles.summarySub}>
-            Quản lý tàu: {state.staff.find(member => member.role === 'SHIP_MANAGER')?.username}
+          {state.staff.find(member => member.role === 'SHIP_MANAGER') && <span className={styles.summarySub}>
+            Quản lý tàu: {displayEmployeeName(state.staff.find(member => member.role === 'SHIP_MANAGER'))}
           </span>}
           {current.workflowVersion === 'V2' && state.ship && <span className={styles.summarySub}>
             {state.ship.modelId ? 'Có mô hình tàu sẵn sàng đang áp dụng' : 'Chưa có mô hình tàu sẵn sàng'}
@@ -1570,92 +1578,128 @@ export function StaffingV2({ request, onChanged, onCompleted, coordinator = fals
           <div className={styles.hrAssignments}>{staffingAssignmentPanel}</div>
           </div>
           {serviceWindows.length > 0 && (
-            <Panel title="Phân công theo từng khung giờ vận hành dịch vụ">
+            <Panel title="Khung giờ vận hành dịch vụ">
               <p className={styles.subtle} style={{ marginTop: 0 }}>
-                Phân công trực tiếp nhân viên cho từng khung giờ vận hành riêng biệt (không ghi đè ca không chồng lấn; khoảng giờ nửa mở [bắt đầu, kết thúc)).
+                Phân công nhân viên phục vụ trên tàu cho từng khung giờ vận hành (giờ 24h).
               </p>
-              <DataTable
-                label="Danh sách khung giờ vận hành dịch vụ cần phân công"
-                headers={['Dịch vụ', 'Khung giờ (24h)', 'Định biên', 'Nhân viên đã phân công', 'Thao tác']}
-              >
-                {serviceWindows.map(win => {
-                  const reqCount = win.requiredStaffCount ?? 1
-                  const assignedIds = win.userIds ?? []
-                  const covered = assignedIds.length >= reqCount
-                  const externalStaff = (options.data?.users ?? []).filter(u => !assignedIds.includes(u.userId))
-                  return (
-                    <tr key={win.windowId}>
-                      <th scope="row">{win.name}</th>
-                      <td>{journeyTime(win.startsAt)} – {journeyTime(win.endsAt)}</td>
-                      <td>
-                        <Badge
-                          tone={covered ? 'success' : 'warning'}
-                          label={`${assignedIds.length}/${reqCount} người`}
-                        />
-                      </td>
-                      <td>
-                        {assignedIds.length === 0 ? (
-                          <span className={styles.subtle}>Chưa phân công</span>
-                        ) : (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                            {assignedIds.map(uid => {
-                              const label = win.staff?.find(s => s.userId === uid)?.fullName || name(uid)
-                              return (
-                                <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                  <span>{label}</span>
-                                  {canAssignNeeds && (
-                                    <Button
-                                      tone="text"
-                                      size="compact"
-                                      autoWidth
-                                      disabled={disabled}
-                                      onClick={() => void mutate(async () => {
-                                        const updated = await staffingApi.assignOperationalWindow(current, win.windowId, uid, false)
-                                        workPlanQuery.retry()
-                                        return updated
-                                      })}
-                                    >
-                                      Gỡ
-                                    </Button>
-                                  )}
-                                </span>
-                              )
-                            })}
+              {(() => {
+                const dayFmt = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
+                const timeFmt = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23' })
+                const byDay = new Map<string, typeof serviceWindows>()
+                const sortedWindows = [...serviceWindows].sort((a, b) => (Date.parse(a.startsAt) || 0) - (Date.parse(b.startsAt) || 0))
+                for (const win of sortedWindows) {
+                  const dayKey = Number.isFinite(Date.parse(win.startsAt)) ? dayFmt.format(new Date(win.startsAt)) : 'Chưa xác định ngày'
+                  const bucket = byDay.get(dayKey) ?? []
+                  bucket.push(win)
+                  byDay.set(dayKey, bucket)
+                }
+                const dayEntries = [...byDay.entries()]
+                return (
+                  <div className={styles.section}>
+                    {dayEntries.map(([dayLabel, windowsInDay]) => (
+                      <div key={dayLabel} className={styles.section}>
+                        {dayEntries.length > 1 && (
+                          <div className={styles.sectionHeadingRow}>
+                            <h3>Ngày {dayLabel}</h3>
+                            <span className={styles.subtle}>{windowsInDay.length} khung giờ</span>
                           </div>
                         )}
-                      </td>
-                      <td>
-                        {canAssignNeeds && (
-                          <select
-                            aria-label={`Phân công nhân viên cho ${win.name}`}
-                            value=""
-                            disabled={disabled}
-                            onChange={event => {
-                              const picked = event.target.value
-                              if (!picked) return
-                              void mutate(async () => {
-                                const updated = await staffingApi.assignOperationalWindow(current, win.windowId, picked, true)
-                                workPlanQuery.retry()
-                                return updated
-                              })
-                            }}
-                          >
-                            <option value="" disabled>Chọn nhân viên…</option>
-                            {externalStaff.map(user => {
-                              const info = displayEmployeeIdentityWithSecondary(user)
-                              return (
-                                <option key={user.userId} value={user.userId}>
-                                  {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
-                                </option>
-                              )
-                            })}
-                          </select>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </DataTable>
+                        <DataTable
+                          label={`Khung giờ vận hành ngày ${dayLabel}`}
+                          headers={['Dịch vụ', 'Ngày & khung giờ (24h)', 'Nhu cầu', 'Nhân viên đã phân công', 'Thao tác']}
+                        >
+                          {windowsInDay.map(win => {
+                            const reqCount = win.requiredStaffCount ?? 1
+                            const assignedIds = win.userIds ?? []
+                            const covered = assignedIds.length >= reqCount
+                            const externalStaff = (options.data?.users ?? []).filter(
+                              u => u.allowedRoles.includes('ONBOARD_STAFF') && !assignedIds.includes(u.userId),
+                            )
+                            const startValid = Number.isFinite(Date.parse(win.startsAt))
+                            const endValid = Number.isFinite(Date.parse(win.endsAt))
+                            const timeRange = startValid && endValid
+                              ? `${dayLabel} · ${timeFmt.format(new Date(win.startsAt))} – ${timeFmt.format(new Date(win.endsAt))}`
+                              : `${journeyTime(win.startsAt)} – ${journeyTime(win.endsAt)}`
+                            return (
+                              <tr key={win.windowId}>
+                                <th scope="row">{win.name}</th>
+                                <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{timeRange}</td>
+                                <td>
+                                  <Badge
+                                    tone={covered ? 'success' : 'warning'}
+                                    label={`${assignedIds.length}/${reqCount} người`}
+                                  />
+                                </td>
+                                <td>
+                                  {assignedIds.length === 0 ? (
+                                    <span className={styles.subtle}>Chưa phân công</span>
+                                  ) : (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                      {assignedIds.map(uid => {
+                                        const label = win.staff?.find(s => s.userId === uid)?.fullName || name(uid)
+                                        return (
+                                          <span key={uid} className={styles.assignedChip}>
+                                            <span>{label}</span>
+                                            {canAssignNeeds && (
+                                              <Button
+                                                tone="text"
+                                                size="compact"
+                                                autoWidth
+                                                disabled={disabled}
+                                                onClick={() => void mutate(async () => {
+                                                  const updated = await staffingApi.assignOperationalWindow(current, win.windowId, uid, false)
+                                                  workPlanQuery.retry()
+                                                  return updated
+                                                })}
+                                              >
+                                                Gỡ
+                                              </Button>
+                                            )}
+                                          </span>
+                                        )
+                                      })}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  {canAssignNeeds && (
+                                    <select
+                                      aria-label={`Phân công nhân viên cho ${win.name}`}
+                                      value=""
+                                      disabled={disabled || options.loading}
+                                      onChange={event => {
+                                        const picked = event.target.value
+                                        if (!picked) return
+                                        void mutate(async () => {
+                                          const updated = await staffingApi.assignOperationalWindow(current, win.windowId, picked, true)
+                                          workPlanQuery.retry()
+                                          return updated
+                                        })
+                                      }}
+                                    >
+                                      <option value="" disabled>
+                                        {externalStaff.length > 0 ? 'Chọn nhân viên…' : 'Chưa có nhân viên phù hợp'}
+                                      </option>
+                                      {externalStaff.map(user => {
+                                        const info = displayEmployeeIdentityWithSecondary(user)
+                                        return (
+                                          <option key={user.userId} value={user.userId}>
+                                            {info.primary}{info.secondary ? ` (${info.secondary})` : ''}
+                                          </option>
+                                        )
+                                      })}
+                                    </select>
+                                  )}
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </DataTable>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })()}
             </Panel>
           )}
           {!stale && !current.shipPlanStale && activitySection}
