@@ -1,15 +1,15 @@
-import { useCallback, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
-import { apiRequest, useReadQuery } from '@/shared/api'
+import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
+import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { cruiseApi } from '../api/cruise-api'
+import { formatOperatingBudget } from '../api/preparation-api'
 import { cruiseStatusLabels } from '../model/cruise-view'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import { CruiseFrame } from './CruiseUI'
-import styles from '../staffing/Staffing.module.css'
 import asmStyles from './AsmCruiseWorkspace.module.css'
 
 const PAGE_SIZE = 10
@@ -34,21 +34,40 @@ function staffInitials(name: string): string {
   return name.slice(0, 2).toUpperCase()
 }
 
-function actionLabel(status: CruiseWorkTask['status']): string {
-  switch (status) {
-    case 'PENDING':
-      return 'Tiếp nhận & chuẩn bị'
-    case 'RETURNED':
-      return 'Bổ sung ngay'
-    case 'IN_PROGRESS':
-      return 'Tiếp tục chuẩn bị'
-    case 'COMPLETED':
-      return 'Xem chi tiết'
+function formatDateHeading(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-')
+  return y && m && d ? `${d}/${m}/${y}` : isoDate
+}
+
+function formatCompactSchedule(startIso?: string | null, endIso?: string | null): { primary: string; secondary: string | null } {
+  if (!startIso || !Number.isFinite(Date.parse(startIso))) {
+    return { primary: 'Chưa có lịch', secondary: null }
+  }
+  const s = zonedInput(startIso, SHIP_TIME_ZONE)
+  const sDate = formatDateHeading(s.slice(0, 10))
+  const sClock = s.slice(11, 16)
+  if (!endIso || !Number.isFinite(Date.parse(endIso))) {
+    return { primary: `${sDate} ${sClock}`, secondary: null }
+  }
+  const e = zonedInput(endIso, SHIP_TIME_ZONE)
+  const eDate = formatDateHeading(e.slice(0, 10))
+  const eClock = e.slice(11, 16)
+  if (sDate === eDate) return { primary: sDate, secondary: `${sClock} – ${eClock}` }
+  return { primary: `${sDate} – ${eDate}`, secondary: `${sClock} → ${eClock}` }
+}
+
+function taskDateKey(iso?: string | null): string {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return ''
+  try {
+    return zonedInput(iso, SHIP_TIME_ZONE).slice(0, 10)
+  } catch {
+    return iso.slice(0, 10)
   }
 }
 
 export function AsmPreparationInbox() {
   const access = useSessionAccess()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const canReadCruises = access.has('CRUISE_READ')
 
@@ -69,7 +88,7 @@ export function AsmPreparationInbox() {
   )
 
   const cruisesQuery = useReadQuery(
-    `asm-configurable-cruises:${access.userId}:${mode}:${page}:${search}:${departureDate}`,
+    `asm-assigned-cruises:${access.userId}:${mode}:${page}:${search}:${departureDate}`,
     useCallback(
       signal => {
         if (mode !== 'cruises' || !canReadCruises) return Promise.resolve(null)
@@ -90,15 +109,18 @@ export function AsmPreparationInbox() {
     ),
   )
 
-  const [searchInput, setSearchInput] = useState(search)
+  const [previewTaskKey, setPreviewTaskKey] = useState<string | null>(null)
+  const [acceptBusy, setAcceptBusy] = useState(false)
+  const [acceptError, setAcceptError] = useState<string | null>(null)
+  const acceptLock = useRef(false)
 
   const updateParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(patch)) {
-      if (!v) next.delete(k)
+      if (!v || v === 'ALL') next.delete(k)
       else next.set(k, v)
     }
-    setParams(next, { preventScrollReset: true })
+    setParams(next, { replace: true, preventScrollReset: true })
   }
 
   const retryInbox = inboxQuery.retry
@@ -134,21 +156,13 @@ export function AsmPreparationInbox() {
     [deduplicatedTasks],
   )
 
-  const statusCounts = useMemo(
-    () => ({
-      PENDING: deduplicatedTasks.filter(t => t.status === 'PENDING').length,
-      IN_PROGRESS: deduplicatedTasks.filter(t => t.status === 'IN_PROGRESS').length,
-      RETURNED: deduplicatedTasks.filter(t => t.status === 'RETURNED').length,
-      COMPLETED: deduplicatedTasks.filter(t => t.status === 'COMPLETED').length,
-    }),
-    [deduplicatedTasks],
-  )
+  const previewTask = previewTaskKey ? taskByCruiseId.get(previewTaskKey) ?? null : null
 
   const filteredTasks = useMemo(() => {
     const kw = search.trim().toLocaleLowerCase('vi')
     return deduplicatedTasks.filter(task => {
       if (statusFilter !== 'ALL' && task.status !== statusFilter) return false
-      if (departureDate && (!task.departureAt || !task.departureAt.startsWith(departureDate))) return false
+      if (departureDate && taskDateKey(task.departureAt) !== departureDate) return false
       if (!kw) return true
       return [
         task.cruiseCode,
@@ -170,396 +184,543 @@ export function AsmPreparationInbox() {
   const hasInboxFilters = Boolean(search.trim() || statusFilter !== 'ALL' || departureDate)
   const hasCruiseFilters = Boolean(search.trim() || departureDate)
 
+  function openTaskDrawer(task: CruiseWorkTask) {
+    setAcceptError(null)
+    setPreviewTaskKey(task.cruiseId)
+  }
+
+  async function acceptAndOpen(task: CruiseWorkTask) {
+    if (!task.canAccept || acceptLock.current) return
+    acceptLock.current = true
+    setAcceptBusy(true)
+    setAcceptError(null)
+    try {
+      await apiRequest(`/cruise-work/${encodeURIComponent(task.cruiseId)}/ASM`, {
+        method: 'PUT',
+        body: {
+          action: 'ACCEPT',
+          revision: task.revision,
+          response: '',
+        },
+      })
+      retryInbox()
+      if (mode === 'cruises') retryCruises()
+      setPreviewTaskKey(null)
+      navigate(`/admin/cruises/${encodeURIComponent(task.cruiseId)}?work=program&asmTab=overview&returnTo=${encodeURIComponent(currentReturnUrl)}`)
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
+        setAcceptError('Trạng thái yêu cầu vừa thay đổi trên máy chủ. Danh sách đã được làm mới, hãy kiểm tra lại trước khi thao tác.')
+        retryInbox()
+      } else if (cause instanceof ApiError && cause.status === 401) {
+        setAcceptError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại rồi thử tiếp nhận.')
+      } else if (cause instanceof ApiError && cause.status === 403) {
+        setAcceptError('Tài khoản hiện không có quyền tiếp nhận yêu cầu chuẩn bị cho chuyến này.')
+      } else {
+        setAcceptError(cause instanceof Error ? cause.message : 'Chưa thể tiếp nhận yêu cầu chuẩn bị.')
+      }
+    } finally {
+      acceptLock.current = false
+      setAcceptBusy(false)
+    }
+  }
+
+  const inboxReady = inboxQuery.data != null && !inboxQuery.error
+
   return (
     <CruiseFrame>
-      <div className={styles.workspace}>
-        <div className={styles.stack}>
-          <PageHeader
-            title="Chuẩn bị chuyến"
-            actions={
-              <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
-                Làm mới
-              </Button>
-            }
+      <div className={asmStyles.workspace}>
+        <PageHeader
+          title="Chuẩn bị chuyến"
+          actions={
+            <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>
+              Làm mới
+            </Button>
+          }
+        />
+
+        {canReadCruises && (
+          <Tabs
+            id="asm-prep-mode"
+            label="Chế độ danh sách chuẩn bị chuyến"
+            value={mode}
+            onChange={next => {
+              updateParams({ mode: next === 'inbox' ? null : next, status: null, q: null, departureDate: null, page: null })
+            }}
+            items={[
+              { key: 'inbox', label: inboxReady ? `Yêu cầu chuẩn bị (${deduplicatedTasks.length})` : 'Yêu cầu chuẩn bị' },
+              { key: 'cruises', label: 'Chuyến phụ trách' },
+            ]}
           />
+        )}
 
-          {canReadCruises && (
-            <Tabs
-              id="asm-prep-mode"
-              label="Chế độ danh sách chuẩn bị chuyến"
-              value={mode}
-              onChange={next => {
-                setSearchInput('')
-                updateParams({ mode: next === 'inbox' ? null : next, status: null, q: null, departureDate: null, page: null })
-              }}
-              items={[
-                { key: 'inbox', label: `Yêu cầu chuẩn bị (${deduplicatedTasks.length})` },
-                { key: 'cruises', label: 'Chuyến được phép cấu hình' },
-              ]}
-            />
-          )}
-
-          {mode === 'inbox' && (
-            <Panel>
-              <div className={styles.section}>
-                <div className={asmStyles.inboxStatusRow} role="tablist" aria-label="Lọc theo trạng thái công việc">
+        {mode === 'inbox' && (
+          <div className={asmStyles.tabPanel}>
+            <div className={asmStyles.inboxToolbar} role="search" aria-label="Lọc yêu cầu chuẩn bị">
+              <div className={asmStyles.toolbarSearch}>
+                <Field htmlFor="asm-inbox-search" label="Tìm chuyến">
+                  <input
+                    id="asm-inbox-search"
+                    type="search"
+                    placeholder="Tên chuyến, mã chuyến, tàu hoặc phụ trách…"
+                    value={search}
+                    onChange={e => updateParams({ q: e.target.value, page: null })}
+                  />
+                </Field>
+              </div>
+              <div className={asmStyles.toolbarSelect}>
+                <Field htmlFor="asm-inbox-status" label="Trạng thái">
+                  <select
+                    id="asm-inbox-status"
+                    value={statusFilter}
+                    onChange={e => updateParams({ status: e.target.value, page: null })}
+                  >
+                    <option value="ALL">Tất cả trạng thái</option>
+                    <option value="PENDING">{statuses.PENDING}</option>
+                    <option value="IN_PROGRESS">{statuses.IN_PROGRESS}</option>
+                    <option value="RETURNED">{statuses.RETURNED}</option>
+                    <option value="COMPLETED">{statuses.COMPLETED}</option>
+                  </select>
+                </Field>
+              </div>
+              <div className={asmStyles.toolbarDate}>
+                <Field htmlFor="asm-inbox-date" label="Ngày khởi hành">
+                  <input
+                    id="asm-inbox-date"
+                    type="date"
+                    value={departureDate}
+                    onChange={e => updateParams({ departureDate: e.target.value || null, page: null })}
+                  />
+                </Field>
+              </div>
+              {hasInboxFilters && (
+                <div className={asmStyles.toolbarActions}>
                   <Button
+                    tone="secondary"
                     size="compact"
                     autoWidth
-                    tone={statusFilter === 'ALL' ? 'primary' : 'secondary'}
-                    onClick={() => updateParams({ status: null, page: null })}
+                    onClick={() => updateParams({ q: null, status: null, departureDate: null, page: null })}
                   >
-                    Tất cả ({deduplicatedTasks.length})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={statusFilter === 'PENDING' ? 'primary' : 'secondary'}
-                    onClick={() => updateParams({ status: 'PENDING', page: null })}
-                  >
-                    {statuses.PENDING} ({statusCounts.PENDING})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={statusFilter === 'IN_PROGRESS' ? 'primary' : 'secondary'}
-                    onClick={() => updateParams({ status: 'IN_PROGRESS', page: null })}
-                  >
-                    {statuses.IN_PROGRESS} ({statusCounts.IN_PROGRESS})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={statusFilter === 'RETURNED' ? 'primary' : 'secondary'}
-                    onClick={() => updateParams({ status: 'RETURNED', page: null })}
-                  >
-                    {statuses.RETURNED} ({statusCounts.RETURNED})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={statusFilter === 'COMPLETED' ? 'primary' : 'secondary'}
-                    onClick={() => updateParams({ status: 'COMPLETED', page: null })}
-                  >
-                    {statuses.COMPLETED} ({statusCounts.COMPLETED})
+                    Xóa lọc
                   </Button>
                 </div>
+              )}
+            </div>
 
-                <form
-                  className={asmStyles.inboxToolbar}
-                  onSubmit={e => {
-                    e.preventDefault()
-                    updateParams({ q: searchInput.trim() || null, page: null })
-                  }}
-                >
-                  <Field htmlFor="asm-inbox-search" label="Tìm chuyến">
-                    <input
-                      id="asm-inbox-search"
-                      type="search"
-                      placeholder="Tên chuyến, mã chuyến hoặc tàu…"
-                      value={searchInput}
-                      onChange={e => {
-                        setSearchInput(e.target.value)
-                        updateParams({ q: e.target.value.trim() || null, page: null })
-                      }}
-                    />
-                  </Field>
-                  <Field htmlFor="asm-inbox-date" label="Ngày khởi hành">
-                    <input
-                      id="asm-inbox-date"
-                      type="date"
-                      value={departureDate}
-                      onChange={e => updateParams({ departureDate: e.target.value || null, page: null })}
-                    />
-                  </Field>
-                  {hasInboxFilters && (
-                    <Button
-                      tone="secondary"
-                      size="compact"
-                      autoWidth
-                      onClick={() => {
-                        setSearchInput('')
-                        updateParams({ q: null, status: null, departureDate: null, page: null })
-                      }}
-                    >
-                      Xóa bộ lọc
-                    </Button>
-                  )}
-                </form>
+            {inboxQuery.loading && !inboxQuery.data && <Loading label="Đang tải danh sách yêu cầu chuẩn bị…" />}
+            {inboxQuery.error && (
+              <Notice tone="error" title="Chưa tải được danh sách yêu cầu chuẩn bị">
+                <p>{inboxQuery.error.message}</p>
+                <Button tone="secondary" size="compact" autoWidth onClick={inboxQuery.retry}>
+                  Tải lại
+                </Button>
+              </Notice>
+            )}
 
-                {inboxQuery.loading && !inboxQuery.data && <Loading label="Đang tải danh sách yêu cầu chuẩn bị…" />}
-                {inboxQuery.error && (
-                  <Notice tone="error" title="Chưa tải được danh sách yêu cầu chuẩn bị">
-                    <p>{inboxQuery.error.message}</p>
-                    <Button tone="secondary" size="compact" autoWidth onClick={inboxQuery.retry}>
-                      Tải lại
-                    </Button>
-                  </Notice>
+            {inboxReady && deduplicatedTasks.length === 0 && (
+              <Empty title="Chưa có yêu cầu chuẩn bị chuyến nào">
+                {canReadCruises && (
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => updateParams({ mode: 'cruises', page: null })}
+                  >
+                    Xem Chuyến phụ trách
+                  </Button>
                 )}
+              </Empty>
+            )}
 
-                {inboxQuery.data && deduplicatedTasks.length === 0 && (
-                  <Empty title="Chưa có yêu cầu chuẩn bị chuyến nào">
-                    {canReadCruises && (
+            {inboxReady && deduplicatedTasks.length > 0 && visibleInboxTasks.length === 0 && (
+              <Empty title="Không có yêu cầu phù hợp bộ lọc">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => updateParams({ q: null, status: null, departureDate: null, page: null })}
+                >
+                  Xóa lọc
+                </Button>
+              </Empty>
+            )}
+
+            {inboxReady && visibleInboxTasks.length > 0 && (
+              <>
+                <DataTable
+                  label="Danh sách yêu cầu chuẩn bị chuyến"
+                  headers={['Chuyến khởi hành', 'Tàu', 'Thời gian (UTC+7)', 'Phụ trách', 'Trạng thái', 'Thao tác']}
+                >
+                  {visibleInboxTasks.map(task => {
+                    const detailUrl = `/admin/cruises/${encodeURIComponent(task.cruiseId)}?work=program&returnTo=${encodeURIComponent(currentReturnUrl)}`
+                    const schedule = formatCompactSchedule(task.departureAt, task.returnAt)
+                    const needsAcceptFirst = task.status === 'PENDING' && task.canAccept
+                    return (
+                      <tr key={`${task.cruiseId}:${task.revision}`}>
+                        <th scope="row">
+                          {needsAcceptFirst ? (
+                            <button
+                              type="button"
+                              className={asmStyles.tableTitleLink}
+                              onClick={() => openTaskDrawer(task)}
+                            >
+                              {task.cruiseName}
+                            </button>
+                          ) : (
+                            <Link className={asmStyles.tableTitleLink} to={detailUrl}>
+                              {task.cruiseName}
+                            </Link>
+                          )}
+                          <span className={asmStyles.tableSubCode}>{task.cruiseCode}</span>
+                        </th>
+                        <td>{task.shipName ?? 'Chưa phân công tàu'}</td>
+                        <td>
+                          <span>{schedule.primary}</span>
+                          {schedule.secondary && <span className={asmStyles.tableSubCode}>{schedule.secondary}</span>}
+                        </td>
+                        <td>
+                          {task.assignee ? (
+                            <span className={asmStyles.avatarRow}>
+                              <span className={asmStyles.avatarBadge} aria-hidden="true">
+                                {staffInitials(task.assignee)}
+                              </span>
+                              <span>{task.assignee}</span>
+                            </span>
+                          ) : (
+                            <span className={asmStyles.tableSubCode}>Chưa tiếp nhận</span>
+                          )}
+                        </td>
+                        <td>
+                          <Badge label={statuses[task.status]} tone={statusTones[task.status]} />
+                        </td>
+                        <td>
+                          {needsAcceptFirst ? (
+                            <Button
+                              tone="primary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => openTaskDrawer(task)}
+                            >
+                              Xem yêu cầu
+                            </Button>
+                          ) : (
+                            <ButtonLink
+                              to={detailUrl}
+                              tone={task.status === 'RETURNED' ? 'primary' : 'secondary'}
+                              size="compact"
+                              autoWidth
+                            >
+                              {task.status === 'RETURNED'
+                                ? 'Bổ sung ngay'
+                                : task.status === 'IN_PROGRESS'
+                                  ? 'Tiếp tục chuẩn bị'
+                                  : 'Xem chi tiết'}
+                            </ButtonLink>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+
+                {totalInboxPages > 1 && (
+                  <div className={asmStyles.paginationBar}>
+                    <span>
+                      Trang {safeInboxPage} / {totalInboxPages} · {filteredTasks.length} yêu cầu
+                    </span>
+                    <div className={asmStyles.actionsRow}>
                       <Button
                         tone="secondary"
                         size="compact"
                         autoWidth
-                        onClick={() => updateParams({ mode: 'cruises', page: null })}
+                        disabled={safeInboxPage <= 1}
+                        onClick={() => updateParams({ page: safeInboxPage - 1 <= 1 ? null : String(safeInboxPage - 1) })}
                       >
-                        Xem danh sách chuyến được phép cấu hình
+                        Trước
                       </Button>
-                    )}
-                  </Empty>
-                )}
-
-                {inboxQuery.data && deduplicatedTasks.length > 0 && visibleInboxTasks.length === 0 && (
-                  <Empty title="Không có yêu cầu phù hợp bộ lọc">
-                    <Button
-                      tone="secondary"
-                      size="compact"
-                      autoWidth
-                      onClick={() => {
-                        setSearchInput('')
-                        updateParams({ q: null, status: null, departureDate: null, page: null })
-                      }}
-                    >
-                      Xóa bộ lọc
-                    </Button>
-                  </Empty>
-                )}
-
-                {inboxQuery.data && visibleInboxTasks.length > 0 && (
-                  <>
-                    <DataTable
-                      label="Danh sách công việc chuẩn bị chuyến"
-                      headers={['Chuyến khởi hành', 'Tàu', 'Ngày khởi hành', 'Người phụ trách', 'Trạng thái công việc', 'Thao tác']}
-                    >
-                      {visibleInboxTasks.map(task => {
-                        const detailUrl = `/admin/cruises/${encodeURIComponent(task.cruiseId)}?work=program&returnTo=${encodeURIComponent(currentReturnUrl)}`
-                        return (
-                          <tr key={`${task.cruiseId}:${task.revision}`}>
-                            <th scope="row">
-                              <Link className={asmStyles.tableTitleLink} to={detailUrl}>
-                                {task.cruiseName}
-                              </Link>
-                              <span className={asmStyles.tableSubCode}>{task.cruiseCode}</span>
-                            </th>
-                            <td>{task.shipName ?? 'Chưa phân công tàu'}</td>
-                            <td>
-                              {task.departureAt ? (
-                                <>
-                                  {journeyTime(task.departureAt)}
-                                  {task.returnAt && (
-                                    <span className={asmStyles.tableSubCode}>→ {journeyTime(task.returnAt)}</span>
-                                  )}
-                                </>
-                              ) : (
-                                'Chưa có lịch'
-                              )}
-                            </td>
-                            <td>
-                              {task.assignee ? (
-                                <span className={asmStyles.avatarRow}>
-                                  <span className={asmStyles.avatarBadge} aria-hidden="true">
-                                    {staffInitials(task.assignee)}
-                                  </span>
-                                  <span>{task.assignee}</span>
-                                </span>
-                              ) : (
-                                <span className={asmStyles.tableSubCode}>Chưa tiếp nhận</span>
-                              )}
-                            </td>
-                            <td>
-                              <Badge label={statuses[task.status]} tone={statusTones[task.status]} />
-                            </td>
-                            <td>
-                              <ButtonLink
-                                to={detailUrl}
-                                tone={task.status === 'PENDING' || task.status === 'RETURNED' ? 'primary' : 'secondary'}
-                                size="compact"
-                                autoWidth
-                              >
-                                {actionLabel(task.status)}
-                              </ButtonLink>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </DataTable>
-
-                    <div className={asmStyles.paginationBar}>
-                      <span>
-                        Hiển thị {(safeInboxPage - 1) * PAGE_SIZE + 1}–{(safeInboxPage - 1) * PAGE_SIZE + visibleInboxTasks.length} / {filteredTasks.length} chuyến
-                      </span>
-                      {totalInboxPages > 1 && (
-                        <div className={asmStyles.actionsRow}>
-                          <Button
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            disabled={safeInboxPage <= 1}
-                            onClick={() => updateParams({ page: safeInboxPage - 1 <= 1 ? null : String(safeInboxPage - 1) })}
-                          >
-                            Trang trước
-                          </Button>
-                          <span>Trang {safeInboxPage}/{totalInboxPages}</span>
-                          <Button
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            disabled={safeInboxPage >= totalInboxPages}
-                            onClick={() => updateParams({ page: String(safeInboxPage + 1) })}
-                          >
-                            Trang sau
-                          </Button>
-                        </div>
-                      )}
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={safeInboxPage >= totalInboxPages}
+                        onClick={() => updateParams({ page: String(safeInboxPage + 1) })}
+                      >
+                        Sau
+                      </Button>
                     </div>
-                  </>
+                  </div>
                 )}
-              </div>
-            </Panel>
-          )}
+              </>
+            )}
+          </div>
+        )}
 
-          {mode === 'cruises' && canReadCruises && (
-            <Panel>
-              <div className={styles.section}>
-                <form
-                  className={asmStyles.inboxToolbar}
-                  onSubmit={e => {
-                    e.preventDefault()
-                    updateParams({ q: searchInput.trim() || null, page: null })
-                  }}
-                >
-                  <Field htmlFor="asm-cruises-search" label="Tìm chuyến">
-                    <input
-                      id="asm-cruises-search"
-                      type="search"
-                      placeholder="Tên hoặc mã chuyến…"
-                      value={searchInput}
-                      onChange={e => setSearchInput(e.target.value)}
-                    />
-                  </Field>
-                  <Field htmlFor="asm-cruises-date" label="Ngày khởi hành">
-                    <input
-                      id="asm-cruises-date"
-                      type="date"
-                      value={departureDate}
-                      onChange={e => updateParams({ departureDate: e.target.value || null, page: null })}
-                    />
-                  </Field>
-                  <Button type="submit" tone="secondary" size="compact" autoWidth>
-                    Tìm kiếm
+        {mode === 'cruises' && canReadCruises && (
+          <div className={asmStyles.tabPanel}>
+            <div className={asmStyles.inboxToolbar} role="search" aria-label="Lọc chuyến phụ trách">
+              <div className={asmStyles.toolbarSearch}>
+                <Field htmlFor="asm-cruises-search" label="Tìm chuyến">
+                  <input
+                    id="asm-cruises-search"
+                    type="search"
+                    placeholder="Tên hoặc mã chuyến…"
+                    value={search}
+                    onChange={e => updateParams({ q: e.target.value, page: null })}
+                  />
+                </Field>
+              </div>
+              <div className={asmStyles.toolbarDate}>
+                <Field htmlFor="asm-cruises-date" label="Ngày khởi hành">
+                  <input
+                    id="asm-cruises-date"
+                    type="date"
+                    value={departureDate}
+                    onChange={e => updateParams({ departureDate: e.target.value || null, page: null })}
+                  />
+                </Field>
+              </div>
+              {hasCruiseFilters && (
+                <div className={asmStyles.toolbarActions}>
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => updateParams({ q: null, departureDate: null, page: null })}
+                  >
+                    Xóa lọc
                   </Button>
-                  {hasCruiseFilters && (
-                    <Button
-                      tone="text"
-                      size="compact"
-                      autoWidth
-                      onClick={() => {
-                        setSearchInput('')
-                        updateParams({ q: null, departureDate: null, page: null })
-                      }}
-                    >
-                      Xóa bộ lọc
-                    </Button>
-                  )}
-                </form>
+                </div>
+              )}
+            </div>
 
-                {cruisesQuery.loading && !cruisesQuery.data && <Loading label="Đang tải danh sách chuyến…" />}
-                {cruisesQuery.error && (
-                  <Notice tone="error" title="Chưa tải được danh sách chuyến">
-                    <p>{cruisesQuery.error.message}</p>
-                    <Button tone="secondary" size="compact" autoWidth onClick={cruisesQuery.retry}>
-                      Tải lại
-                    </Button>
-                  </Notice>
-                )}
+            {cruisesQuery.loading && !cruisesQuery.data && <Loading label="Đang tải danh sách chuyến phụ trách…" />}
+            {cruisesQuery.error && (
+              <Notice tone="error" title="Chưa tải được danh sách chuyến">
+                <p>{cruisesQuery.error.message}</p>
+                <Button tone="secondary" size="compact" autoWidth onClick={cruisesQuery.retry}>
+                  Tải lại
+                </Button>
+              </Notice>
+            )}
 
-                {cruisesQuery.data && cruisesQuery.data.items.length === 0 && (
-                  <Empty title="Không có chuyến phù hợp" />
-                )}
+            {cruisesQuery.data && cruisesQuery.data.items.length === 0 && (
+              <Empty title={hasCruiseFilters ? 'Không có chuyến phù hợp bộ lọc' : 'Chưa có chuyến trong phạm vi đọc'} />
+            )}
 
-                {cruisesQuery.data && cruisesQuery.data.items.length > 0 && (
-                  <>
-                    <DataTable
-                      label="Danh sách chuyến được phép cấu hình"
-                      headers={['Chuyến khởi hành', 'Tàu', 'Ngày khởi hành', 'Trạng thái chuyến', 'Công việc ASM', 'Thao tác']}
-                    >
-                      {cruisesQuery.data.items.map(item => {
-                        const cruise = item.cruise
-                        const linkedTask = taskByCruiseId.get(cruise.cruiseId)
-                        const detailUrl = linkedTask
-                          ? `/admin/cruises/${encodeURIComponent(cruise.cruiseId)}?work=program&returnTo=${encodeURIComponent(currentReturnUrl)}`
-                          : `/admin/cruises/${encodeURIComponent(cruise.cruiseId)}?returnTo=${encodeURIComponent(currentReturnUrl)}`
-                        return (
-                          <tr key={cruise.cruiseId}>
-                            <th scope="row">
-                              <Link className={asmStyles.tableTitleLink} to={detailUrl}>
-                                {cruise.cruiseName}
-                              </Link>
-                              <span className={asmStyles.tableSubCode}>{cruise.cruiseCode}</span>
-                            </th>
-                            <td>{item.ship?.shipName ?? 'Chưa gán tàu'}</td>
-                            <td>
-                              {journeyTime(cruise.departureDatetime)}
-                              <span className={asmStyles.tableSubCode}>→ {journeyTime(cruise.returnDatetime)}</span>
-                            </td>
-                            <td>
-                              <Badge label={cruiseStatusLabels[cruise.status]} tone="info" />
-                            </td>
-                            <td>
-                              {linkedTask ? (
-                                <Badge label={statuses[linkedTask.status]} tone={statusTones[linkedTask.status]} />
-                              ) : (
-                                <span className={asmStyles.tableSubCode}>Chưa có bàn giao</span>
-                              )}
-                            </td>
-                            <td>
-                              <ButtonLink to={detailUrl} tone="secondary" size="compact" autoWidth>
-                                Mở không gian chuẩn bị
+            {cruisesQuery.data && cruisesQuery.data.items.length > 0 && (
+              <>
+                <DataTable
+                  label="Danh sách chuyến phụ trách"
+                  headers={['Chuyến khởi hành', 'Tàu', 'Thời gian (UTC+7)', 'Trạng thái chuyến', 'Bàn giao ASM', 'Thao tác']}
+                >
+                  {cruisesQuery.data.items.map(item => {
+                    const cruise = item.cruise
+                    const linkedTask = taskByCruiseId.get(cruise.cruiseId)
+                    const needsAcceptFirst = Boolean(linkedTask && linkedTask.status === 'PENDING' && linkedTask.canAccept)
+                    const canContinuePrep = Boolean(linkedTask && (linkedTask.status === 'IN_PROGRESS' || linkedTask.status === 'RETURNED') && linkedTask.canRespond)
+                    const isOperationalPhase = cruise.status === 'IN_PROGRESS' || cruise.status === 'COMPLETED'
+                    const detailUrl = linkedTask
+                      ? `/admin/cruises/${encodeURIComponent(cruise.cruiseId)}?work=program&returnTo=${encodeURIComponent(currentReturnUrl)}`
+                      : `/admin/cruises/${encodeURIComponent(cruise.cruiseId)}?returnTo=${encodeURIComponent(currentReturnUrl)}`
+                    const opsUrl = `/admin/program-operations?cruiseId=${encodeURIComponent(cruise.cruiseId)}`
+                    const schedule = formatCompactSchedule(cruise.departureDatetime, cruise.returnDatetime)
+                    return (
+                      <tr key={cruise.cruiseId}>
+                        <th scope="row">
+                          {needsAcceptFirst && linkedTask ? (
+                            <button
+                              type="button"
+                              className={asmStyles.tableTitleLink}
+                              onClick={() => openTaskDrawer(linkedTask)}
+                            >
+                              {cruise.cruiseName}
+                            </button>
+                          ) : (
+                            <Link className={asmStyles.tableTitleLink} to={detailUrl}>
+                              {cruise.cruiseName}
+                            </Link>
+                          )}
+                          <span className={asmStyles.tableSubCode}>{cruise.cruiseCode}</span>
+                        </th>
+                        <td>{item.ship?.shipName ?? 'Chưa phân công tàu'}</td>
+                        <td>
+                          <span>{schedule.primary}</span>
+                          {schedule.secondary && <span className={asmStyles.tableSubCode}>{schedule.secondary}</span>}
+                        </td>
+                        <td>
+                          <Badge label={cruiseStatusLabels[cruise.status]} tone={cruise.status === 'IN_PROGRESS' ? 'warning' : cruise.status === 'COMPLETED' ? 'success' : 'info'} />
+                        </td>
+                        <td>
+                          {linkedTask ? (
+                            <Badge label={statuses[linkedTask.status]} tone={statusTones[linkedTask.status]} />
+                          ) : (
+                            <span className={asmStyles.tableSubCode}>Chưa có yêu cầu</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className={asmStyles.actionsRow}>
+                            {needsAcceptFirst && linkedTask ? (
+                              <Button tone="primary" size="compact" autoWidth onClick={() => openTaskDrawer(linkedTask)}>
+                                Xem yêu cầu
+                              </Button>
+                            ) : canContinuePrep ? (
+                              <ButtonLink to={detailUrl} tone="primary" size="compact" autoWidth>
+                                Tiếp tục chuẩn bị
                               </ButtonLink>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </DataTable>
+                            ) : isOperationalPhase ? (
+                              <>
+                                <ButtonLink to={opsUrl} tone="secondary" size="compact" autoWidth>
+                                  Điều hành
+                                </ButtonLink>
+                                <ButtonLink to={detailUrl} tone="text" size="compact" autoWidth>
+                                  Xem chi tiết
+                                </ButtonLink>
+                              </>
+                            ) : (
+                              <ButtonLink to={detailUrl} tone="secondary" size="compact" autoWidth>
+                                Xem chi tiết
+                              </ButtonLink>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
 
-                    <div className={asmStyles.paginationBar}>
-                      <span>
-                        Hiển thị {(cruisesQuery.data.page - 1) * cruisesQuery.data.pageSize + 1}–{Math.min(cruisesQuery.data.page * cruisesQuery.data.pageSize, cruisesQuery.data.total)} / {cruisesQuery.data.total} chuyến
-                      </span>
-                      {cruisesQuery.data.pageCount > 1 && (
-                        <div className={asmStyles.actionsRow}>
-                          <Button
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            disabled={cruisesQuery.data.page <= 1}
-                            onClick={() => updateParams({ page: cruisesQuery.data!.page - 1 <= 1 ? null : String(cruisesQuery.data!.page - 1) })}
-                          >
-                            Trang trước
-                          </Button>
-                          <span>Trang {cruisesQuery.data.page}/{cruisesQuery.data.pageCount}</span>
-                          <Button
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            disabled={cruisesQuery.data.page >= cruisesQuery.data.pageCount}
-                            onClick={() => updateParams({ page: String(cruisesQuery.data!.page + 1) })}
-                          >
-                            Trang sau
-                          </Button>
-                        </div>
-                      )}
+                {cruisesQuery.data.pageCount > 1 && (
+                  <div className={asmStyles.paginationBar}>
+                    <span>
+                      Trang {cruisesQuery.data.page} / {cruisesQuery.data.pageCount} · {cruisesQuery.data.total} chuyến
+                    </span>
+                    <div className={asmStyles.actionsRow}>
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={cruisesQuery.data.page <= 1}
+                        onClick={() => updateParams({ page: cruisesQuery.data!.page - 1 <= 1 ? null : String(cruisesQuery.data!.page - 1) })}
+                      >
+                        Trước
+                      </Button>
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={cruisesQuery.data.page >= cruisesQuery.data.pageCount}
+                        onClick={() => updateParams({ page: String(cruisesQuery.data!.page + 1) })}
+                      >
+                        Sau
+                      </Button>
                     </div>
-                  </>
+                  </div>
                 )}
-              </div>
-            </Panel>
-          )}
-        </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
+
+      {previewTask && (
+        <Modal
+          variant="drawer"
+          title="Yêu cầu chuẩn bị chuyến"
+          description={`${previewTask.cruiseName} · ${previewTask.cruiseCode}`}
+          busy={acceptBusy}
+          protectChanges={false}
+          onClose={() => {
+            if (!acceptBusy) {
+              setPreviewTaskKey(null)
+              setAcceptError(null)
+            }
+          }}
+          footer={
+            <>
+              <Button
+                tone="secondary"
+                disabled={acceptBusy}
+                data-overlay-dismiss
+                onClick={() => {
+                  setPreviewTaskKey(null)
+                  setAcceptError(null)
+                }}
+              >
+                Đóng
+              </Button>
+              {previewTask.canAccept ? (
+                <Button busy={acceptBusy} onClick={() => void acceptAndOpen(previewTask)}>
+                  Tiếp nhận & mở chuẩn bị
+                </Button>
+              ) : (
+                <ButtonLink
+                  to={`/admin/cruises/${encodeURIComponent(previewTask.cruiseId)}?work=program&asmTab=overview&returnTo=${encodeURIComponent(currentReturnUrl)}`}
+                >
+                  Mở chi tiết chuyến
+                </ButtonLink>
+              )}
+            </>
+          }
+        >
+          <div className={asmStyles.drawerBody}>
+            <div className={asmStyles.actionsRow}>
+              <Badge label={statuses[previewTask.status]} tone={statusTones[previewTask.status]} />
+              {previewTask.assignee && (
+                <span className={asmStyles.avatarRow}>
+                  <span className={asmStyles.avatarBadge} aria-hidden="true">{staffInitials(previewTask.assignee)}</span>
+                  <span>Phụ trách: <strong>{previewTask.assignee}</strong></span>
+                </span>
+              )}
+            </div>
+
+            <dl className={asmStyles.drawerFacts}>
+              <div>
+                <dt>Chuyến khởi hành</dt>
+                <dd>{previewTask.cruiseName} ({previewTask.cruiseCode})</dd>
+              </div>
+              <div>
+                <dt>Tàu</dt>
+                <dd>
+                  {previewTask.shipName ?? 'Chưa phân công tàu'}
+                  {previewTask.shipCapacity != null ? ` · ${previewTask.shipCapacity} khách` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt>Thời gian (UTC+7)</dt>
+                <dd>{formatCompactSchedule(previewTask.departureAt, previewTask.returnAt).primary}</dd>
+              </div>
+              {previewTask.expectedPassengerCount != null && (
+                <div>
+                  <dt>Khách dự kiến</dt>
+                  <dd>{previewTask.expectedPassengerCount} hành khách</dd>
+                </div>
+              )}
+              {previewTask.operatingBudgetVnd && (
+                <div>
+                  <dt>Ngân sách vận hành</dt>
+                  <dd>{formatOperatingBudget(previewTask.operatingBudgetVnd)}</dd>
+                </div>
+              )}
+            </dl>
+
+            <div className={asmStyles.dossierBox}>
+              <h3 className={asmStyles.dossierTitle}>Nội dung yêu cầu</h3>
+              <p className={asmStyles.briefText}>{previewTask.request || 'Chưa có mô tả bổ sung.'}</p>
+            </div>
+
+            {previewTask.response && (
+              <div className={asmStyles.dossierBox}>
+                <h3 className={asmStyles.dossierTitle}>Phản hồi gần nhất</h3>
+                <p className={asmStyles.briefText}>{previewTask.response}</p>
+              </div>
+            )}
+
+            {acceptError && (
+              <Notice tone="error" title="Chưa thể tiếp nhận yêu cầu">
+                <p>{acceptError}</p>
+              </Notice>
+            )}
+          </div>
+        </Modal>
+      )}
     </CruiseFrame>
   )
 }

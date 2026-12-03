@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cruisePackageApi } from '@/domain/cruise-package'
-import { Badge, Button, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Notice } from '@/shared/ui'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { parsePackageBenefitUnboundErrors } from '../staffing/v2-workflow'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
@@ -17,28 +17,20 @@ type ProgramContextData = {
   completionIssues?: CompletionIssue[]
 }
 
-const taskStatusLabels: Record<CruiseWorkTask['status'], string> = {
-  PENDING: 'Chờ tiếp nhận',
-  IN_PROGRESS: 'Đang chuẩn bị',
-  COMPLETED: 'Đã bàn giao',
-  RETURNED: 'Cần bổ sung',
-}
-
-const taskStatusTones: Record<CruiseWorkTask['status'], 'neutral' | 'warning' | 'success'> = {
-  PENDING: 'neutral',
-  IN_PROGRESS: 'warning',
-  COMPLETED: 'success',
-  RETURNED: 'warning',
+function staffInitials(name: string): string {
+  const parts = name.replace(/[_.-]+/g, ' ').trim().split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+  return name.slice(0, 2).toUpperCase()
 }
 
 function resolveIssueTarget(issue: CompletionIssue): { tab: AsmWorkspaceTab; label: string; offerId?: string } | null {
   const kind = issue.kind.toUpperCase()
   const code = issue.code.toUpperCase()
   if (kind.includes('LOCATION') || code.includes('LOCATION') || code.includes('DECK')) {
-    return { tab: 'locations', label: 'Mở Bố trí dịch vụ' }
+    return { tab: 'locations', label: 'Mở Đề nghị bố trí' }
   }
   if (kind.includes('OFFER') || kind.includes('PACKAGE') || code.includes('PRICE') || code.includes('PACKAGE')) {
-    return { tab: 'packages', label: 'Mở Gói và quyền lợi', offerId: issue.id || undefined }
+    return { tab: 'packages', label: 'Mở Gói và giá', offerId: issue.id || undefined }
   }
   if (kind.includes('ACTIVITY') || kind.includes('EXCURSION') || kind.includes('SERVICE')) {
     return { tab: 'program', label: 'Mở Chương trình' }
@@ -64,15 +56,19 @@ export function AsmCruiseHandoff({
   const [mutationError, setMutationError] = useState<Error | null>(null)
   const lock = useRef(false)
 
+  const isCompleted = task.status === 'COMPLETED'
+
   const programContext = useReadQuery(
-    `asm-handoff-context:${access.userId}:${cruiseId}:${task.revision}`,
+    `asm-handoff-context:${access.userId}:${cruiseId}:${task.revision}:${isCompleted}`,
     useCallback(
-      signal => apiRequest<ProgramContextData>(`/cruise-work/${encodeURIComponent(cruiseId)}/program-context`, { signal }),
-      [cruiseId],
+      signal => (isCompleted
+        ? Promise.resolve(null)
+        : apiRequest<ProgramContextData>(`/cruise-work/${encodeURIComponent(cruiseId)}/program-context`, { signal })),
+      [cruiseId, isCompleted],
     ),
   )
 
-  const canReadOffers = access.has('TOUR_PACKAGE_MANAGE')
+  const canReadOffers = !isCompleted && access.has('TOUR_PACKAGE_MANAGE')
   const offersQuery = useReadQuery(
     `asm-handoff-offers:${access.userId}:${cruiseId}:${task.revision}:${canReadOffers}`,
     useCallback(
@@ -112,10 +108,31 @@ export function AsmCruiseHandoff({
 
   const parsedErrors = parsePackageBenefitUnboundErrors(mutationError, offersQuery.data)
 
+  const contextVerified = Boolean(
+    programContext.data
+    && !programContext.loading
+    && !programContext.refreshing
+    && !programContext.error,
+  )
+
+  const canCompleteNow = Boolean(
+    task.canRespond
+    && contextVerified
+    && completionIssues.length === 0
+    && responseText.trim().length > 0
+    && !busy,
+  )
+
+  const canReturnNow = Boolean(
+    task.canRespond
+    && responseText.trim().length > 0
+    && !busy,
+  )
+
   async function submitAction(action: 'ACCEPT' | 'COMPLETE' | 'RETURN') {
     if (lock.current) return
-    if (action === 'COMPLETE' && !responseText.trim()) return
-    if (action === 'RETURN' && !responseText.trim()) return
+    if (action === 'COMPLETE' && !canCompleteNow) return
+    if (action === 'RETURN' && !canReturnNow) return
     lock.current = true
     setBusy(true)
     setMutationError(null)
@@ -144,63 +161,80 @@ export function AsmCruiseHandoff({
     }
   }
 
+  if (isCompleted) {
+    return (
+      <div className={styles.tabPanel}>
+        <div className={styles.dossierBox}>
+          <div className={styles.dossierHeader}>
+            <h2 className={styles.dossierTitle}>Hồ sơ bàn giao</h2>
+            <span className={styles.readOnlyTag}>Đã khóa chỉnh sửa</span>
+          </div>
+
+          {task.assignee && (
+            <div className={styles.avatarRow}>
+              <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
+              <span>Người thực hiện: <strong>{task.assignee}</strong></span>
+            </div>
+          )}
+
+          <div>
+            <span className={styles.summaryLabel}>Nội dung bàn giao</span>
+            <p className={styles.briefText}>{task.response || 'Không có ghi chú bổ sung.'}</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className={styles.tabPanel}>
-      <Panel title="Trạng thái bàn giao chương trình">
-        <div className={styles.actionsRow}>
-          <Badge label={taskStatusLabels[task.status]} tone={taskStatusTones[task.status]} />
-          {task.assignee && <span>Phụ trách: <strong>{task.assignee}</strong></span>}
-          {programContext.data && (
-            <Badge
-              label={programContext.data.mayConfigure ? 'Đang được phép chỉnh sửa' : 'Đã khóa chỉnh sửa'}
-              tone={programContext.data.mayConfigure ? 'info' : 'neutral'}
-            />
-          )}
-        </div>
+      {task.status === 'RETURNED' && task.response && (
+        <Notice tone="warning" title="Yêu cầu bổ sung">
+          <p>{task.response}</p>
+        </Notice>
+      )}
 
-        {task.status === 'RETURNED' && task.response && (
-          <Notice tone="warning" title="Yêu cầu bổ sung">
-            <p>{task.response}</p>
-          </Notice>
-        )}
-
-        {task.status === 'COMPLETED' && task.response && (
-          <Notice tone="success" title="Đã hoàn tất bàn giao">
-            <p>{task.response}</p>
-          </Notice>
-        )}
-
-        {task.canAccept && (
-          <div className={styles.actionsRow}>
-            <Button busy={busy} autoWidth onClick={() => void submitAction('ACCEPT')}>
+      {task.canAccept && (
+        <div className={styles.dossierBox}>
+          <div className={styles.dossierHeader}>
+            <h2 className={styles.dossierTitle}>Chờ tiếp nhận yêu cầu</h2>
+            <Button busy={busy} size="compact" autoWidth onClick={() => void submitAction('ACCEPT')}>
               Tiếp nhận yêu cầu
             </Button>
           </div>
-        )}
-      </Panel>
+          <p className={styles.mutedNote}>Tiếp nhận yêu cầu chuẩn bị trước khi kiểm tra điều kiện và bàn giao.</p>
+        </div>
+      )}
 
-      <Panel title="Kiểm tra điều kiện bàn giao">
+      <section className={styles.sectionBlock} aria-label="Điều kiện bàn giao từ máy chủ">
+        <div className={styles.dossierHeader}>
+          <h2 className={styles.sectionHeading}>Điều kiện bàn giao</h2>
+          <Button tone="secondary" size="compact" autoWidth disabled={programContext.loading} onClick={programContext.retry}>
+            Kiểm tra lại
+          </Button>
+        </div>
+
         {programContext.loading && !programContext.data && (
-          <Loading label="Đang kiểm tra điều kiện hoàn tất từ máy chủ…" />
+          <Loading label="Đang kiểm tra điều kiện bàn giao từ máy chủ…" />
         )}
 
         {programContext.error && (
-          <Notice tone="warning" title="Chưa xác minh được điều kiện từ máy chủ">
+          <Notice tone="error" title="Chưa xác minh được điều kiện từ máy chủ">
             <p>{programContext.error.message}</p>
             <Button tone="secondary" size="compact" autoWidth onClick={programContext.retry}>
-              Tải lại kiểm tra
+              Thử lại
             </Button>
           </Notice>
         )}
 
-        {programContext.data && completionIssues.length === 0 && (
-          <Empty title="Không có điều kiện chặn từ máy chủ">
-            <p>Các thành phần chương trình theo kiểm tra hiện tại đã đáp ứng điều kiện bàn giao.</p>
-          </Empty>
+        {contextVerified && completionIssues.length === 0 && (
+          <p className={styles.mutedNote}>
+            <Badge label="Đủ điều kiện bàn giao" tone="success" /> Không có điều kiện chặn từ máy chủ ở thời điểm kiểm tra.
+          </p>
         )}
 
         {programContext.data && completionIssues.length > 0 && (
-          <Notice tone="error" title={`Cần xử lý ${completionIssues.length} điều kiện bắt buộc trước khi bàn giao`}>
+          <Notice tone="error" title={`Còn ${completionIssues.length} điều kiện bắt buộc trước khi hoàn tất`}>
             <ul className={styles.blockerList}>
               {completionIssues.map((issue, idx) => {
                 const target = resolveIssueTarget(issue)
@@ -227,8 +261,7 @@ export function AsmCruiseHandoff({
         )}
 
         {offerReminders.length > 0 && (
-          <Notice tone="info" title="Nội dung cần kiểm tra trước khi bàn giao">
-            <p>Các mục sau không tự động chặn bàn giao nhưng nên hoàn tất trước khi chuyển bước tiếp theo:</p>
+          <Notice tone="info" title="Lưu ý về phiên bản giá">
             <ul className={styles.blockerList}>
               {offerReminders.map(reminder => (
                 <li key={reminder.id} className={styles.blockerItem}>
@@ -246,10 +279,11 @@ export function AsmCruiseHandoff({
             </ul>
           </Notice>
         )}
-      </Panel>
+      </section>
 
       {task.canRespond && (
-        <Panel title="Gửi kết quả bàn giao">
+        <section className={styles.dossierBox} aria-label="Gửi kết quả bàn giao">
+          <h2 className={styles.dossierTitle}>Gửi kết quả bàn giao</h2>
           <Field htmlFor={fieldId} label="Tóm tắt kết quả bàn giao *">
             <textarea
               id={fieldId}
@@ -257,7 +291,7 @@ export function AsmCruiseHandoff({
               maxLength={2000}
               required
               disabled={busy}
-              placeholder="VD: Đã hoàn tất gói du thuyền, phiên bản giá, lịch hoạt động, tour bờ và đề nghị bố trí dịch vụ."
+              placeholder="VD: Đã hoàn tất gói thực tế, phiên bản giá, lịch chương trình và đề nghị bố trí dịch vụ."
               value={responseText}
               onChange={event => setResponseText(event.target.value)}
             />
@@ -282,7 +316,7 @@ export function AsmCruiseHandoff({
                         autoWidth
                         onClick={() => onNavigateTab('packages', group.offerId ? { offerId: group.offerId } : undefined)}
                       >
-                        Mở Gói và quyền lợi →
+                        Mở Gói và giá →
                       </Button>
                     </li>
                   ))}
@@ -307,21 +341,21 @@ export function AsmCruiseHandoff({
             <Button
               autoWidth
               busy={busy}
-              disabled={!responseText.trim()}
+              disabled={!canCompleteNow}
               onClick={() => void submitAction('COMPLETE')}
             >
-              {task.staffingStatus === 'PENDING_ASM' ? 'Hoàn tất chương trình' : 'Gửi kết quả bàn giao'}
+              Hoàn tất
             </Button>
             <Button
               tone="secondary"
               autoWidth
-              disabled={busy || !responseText.trim()}
+              disabled={!canReturnNow}
               onClick={() => void submitAction('RETURN')}
             >
-              Trả lại yêu cầu bổ sung
+              Trả lại yêu cầu
             </Button>
           </div>
-        </Panel>
+        </section>
       )}
     </div>
   )

@@ -372,7 +372,7 @@ export function PackageCoverageWorkspace({
                           <div>
                             <strong>{item.serviceName}</strong>
                             <div>
-                              <small>{item.requiresSchedule ? 'Đặt lịch' : 'Walk-in (không cần slot đặt chỗ)'}</small>
+                              <small>{item.requiresSchedule ? 'Cần đặt lịch' : 'Phục vụ trực tiếp'}</small>
                             </div>
                             {rowError && (
                               <Notice tone="error" title="Lỗi bổ sung dòng này">

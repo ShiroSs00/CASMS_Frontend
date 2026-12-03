@@ -2,8 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
-import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, Empty, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, Loading, Notice } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { packageIntents } from '../api/plan-packages'
 import type { CruiseDetailView } from '../model/cruise-view'
@@ -38,7 +37,6 @@ export function AsmCruiseOverview({
   taskLoading,
   taskError,
   onRetryTask,
-  onNavigateTab,
   onChanged,
 }: {
   detail: CruiseDetailView
@@ -46,7 +44,6 @@ export function AsmCruiseOverview({
   taskLoading: boolean
   taskError: Error | null
   onRetryTask: () => void
-  onNavigateTab: (tab: AsmWorkspaceTab) => void
   onChanged: () => void
 }) {
   const access = useSessionAccess()
@@ -79,6 +76,10 @@ export function AsmCruiseOverview({
       if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
         setAcceptError('Trạng thái bàn giao vừa thay đổi trên máy chủ. Đang tải lại yêu cầu mới nhất.')
         onChanged()
+      } else if (cause instanceof ApiError && cause.status === 401) {
+        setAcceptError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
+      } else if (cause instanceof ApiError && cause.status === 403) {
+        setAcceptError('Tài khoản hiện không có quyền tiếp nhận yêu cầu chuẩn bị này.')
       } else {
         setAcceptError(cause instanceof Error ? cause.message : 'Chưa tiếp nhận được yêu cầu chuẩn bị.')
       }
@@ -88,12 +89,16 @@ export function AsmCruiseOverview({
     }
   }
 
-  const shipName = task?.shipName ?? detail.ship?.shipName ?? 'Chưa phân công tàu'
   const shipCapacity = task?.shipCapacity ?? detail.ship?.totalCapacity ?? detail.capacity.shipTotalCapacity
   const expectedGuests = task?.expectedPassengerCount ?? cruise.expectedPassengerCount
   const budgetVnd = task?.operatingBudgetVnd ?? null
-  const scheduleRange = `${journeyTime(task?.departureAt ?? cruise.departureDatetime)} → ${journeyTime(task?.returnAt ?? cruise.returnDatetime)}`
   const itineraryDays = detail.itinerary?.schedule ?? []
+  const itineraryError = detail.supplementaryErrors?.itinerary
+
+  const capacitySummary = [
+    expectedGuests != null ? `Dự kiến ${expectedGuests} khách` : null,
+    shipCapacity != null ? `Sức chứa tàu ${shipCapacity} khách` : null,
+  ].filter(Boolean).join(' · ') || 'Chưa cập nhật quy mô khách'
 
   return (
     <div className={styles.tabPanel}>
@@ -107,68 +112,42 @@ export function AsmCruiseOverview({
       )}
 
       {task && task.status === 'RETURNED' && task.response && (
-        <Notice tone="warning" title="Nội dung cần bổ sung theo phản hồi">
+        <Notice tone="warning" title="Yêu cầu bổ sung từ Quản lý lịch trình">
           <p>{task.response}</p>
         </Notice>
       )}
 
-      {task && (task.staffingStatus === 'PENDING_ASM' || task.staffingStatus === 'PENDING_SHIP_REVIEW') && task.shipAssigned === false && (
-        <Notice tone="info" title="Chuyến chưa phân công Quản lý tàu">
-          <p>Bạn vẫn có thể chuẩn bị gói, chương trình và đề nghị bố trí dịch vụ; kết quả sẽ chuyển tiếp khi Quản lý tàu được phân công.</p>
-        </Notice>
-      )}
-
-      <div className={styles.summaryGrid} aria-label="Thông số chuyến khởi hành">
-        <div className={styles.summaryCard}>
-          <span className={styles.summaryLabel}>Tàu và sức chứa</span>
-          <span className={styles.summaryValue}>
-            {shipName}
-            {shipCapacity != null ? ` · ${shipCapacity} khách` : ''}
-          </span>
+      <div className={styles.factsStrip} aria-label="Quy mô khách và ngân sách vận hành">
+        <div className={styles.factGroup}>
+          <span className={styles.summaryLabel}>Khách dự kiến và sức chứa</span>
+          <span className={styles.summaryValue}>{capacitySummary}</span>
         </div>
-        <div className={styles.summaryCard}>
-          <span className={styles.summaryLabel}>Quy mô khách dự kiến</span>
-          <span className={styles.summaryValue}>
-            {expectedGuests != null ? `${expectedGuests} hành khách` : 'Chưa cập nhật'}
-          </span>
-        </div>
-        <div className={styles.summaryCard}>
+        <div className={styles.factGroup}>
           <span className={styles.summaryLabel}>Ngân sách vận hành</span>
           <span className={styles.summaryValue}>
             {budgetVnd ? formatOperatingBudget(budgetVnd) : 'Chưa thiết lập'}
           </span>
-        </div>
-        <div className={styles.summaryCard}>
-          <span className={styles.summaryLabel}>Thời gian hành trình</span>
-          <span className={styles.summaryValue}>{scheduleRange}</span>
         </div>
       </div>
 
       {taskLoading && !task && <Loading label="Đang kiểm tra yêu cầu bàn giao…" />}
 
       {task && (
-        <Panel title="Yêu cầu chuẩn bị từ Quản lý lịch trình">
-          <div className={styles.actionsRow}>
-            <Badge label={taskStatusLabels[task.status]} tone={taskStatusTones[task.status]} />
-            {task.assignee && (
-              <span className={styles.avatarRow}>
-                <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
-                <span>Phụ trách: <strong>{task.assignee}</strong></span>
-              </span>
-            )}
-          </div>
-
-          <div className={styles.briefBox}>
-            <span className={styles.briefLabel}>Nội dung yêu cầu</span>
-            <p className={styles.briefText}>{task.request}</p>
-          </div>
-
-          {task.status !== 'RETURNED' && task.response && (
-            <div className={styles.summaryCard}>
-              <span className={styles.summaryLabel}>Kết quả đã bàn giao</span>
-              <p className={styles.briefText}>{task.response}</p>
+        <div className={styles.dossierBox}>
+          <div className={styles.dossierHeader}>
+            <h2 className={styles.dossierTitle}>Yêu cầu chuẩn bị</h2>
+            <div className={styles.actionsRow}>
+              {task.assignee && (
+                <span className={styles.avatarRow}>
+                  <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
+                  <span>{task.assignee}</span>
+                </span>
+              )}
+              <Badge label={taskStatusLabels[task.status]} tone={taskStatusTones[task.status]} />
             </div>
-          )}
+          </div>
+
+          <p className={styles.briefText}>{task.request}</p>
 
           {acceptError && (
             <Notice tone="error" title="Chưa thể tiếp nhận yêu cầu">
@@ -176,52 +155,30 @@ export function AsmCruiseOverview({
             </Notice>
           )}
 
-          <div className={styles.actionsRow}>
-            {task.canAccept && (
+          {task.canAccept && (
+            <div className={styles.actionsRow}>
               <Button busy={acceptBusy} autoWidth onClick={() => void acceptTask()}>
                 Tiếp nhận yêu cầu
               </Button>
-            )}
-            <Button tone={task.canAccept ? 'secondary' : 'primary'} autoWidth onClick={() => onNavigateTab('packages')}>
-              Gói và quyền lợi
-            </Button>
-            <Button tone="secondary" autoWidth onClick={() => onNavigateTab('program')}>
-              Chương trình theo ngày
-            </Button>
-            <Button tone="secondary" autoWidth onClick={() => onNavigateTab('locations')}>
-              Bố trí dịch vụ
-            </Button>
-            {task.canRespond && (
-              <Button tone="secondary" autoWidth onClick={() => onNavigateTab('handoff')}>
-                Kiểm tra và bàn giao
-              </Button>
-            )}
-          </div>
-        </Panel>
+            </div>
+          )}
+        </div>
       )}
 
-      {!task && !taskLoading && (
-        <Panel title="Phạm vi chuẩn bị chuyến">
-          <div className={styles.actionsRow}>
-            <Button autoWidth onClick={() => onNavigateTab('packages')}>
-              Gói và quyền lợi
-            </Button>
-            <Button tone="secondary" autoWidth onClick={() => onNavigateTab('program')}>
-              Chương trình theo ngày
-            </Button>
-            <Button tone="secondary" autoWidth onClick={() => onNavigateTab('locations')}>
-              Bố trí dịch vụ
-            </Button>
+      {task && task.status === 'COMPLETED' && task.response && (
+        <div className={styles.dossierBox}>
+          <div className={styles.dossierHeader}>
+            <h2 className={styles.dossierTitle}>Kết quả bàn giao</h2>
+            <Badge label="Đã hoàn tất" tone="success" />
           </div>
-        </Panel>
+          <p className={styles.briefText}>{task.response}</p>
+        </div>
       )}
 
       <div className={styles.twoCol}>
-        <Panel
-          title="Gói dự kiến từ Quản lý lịch trình"
-          subtitle="Danh sách gói dự kiến do CRM chọn để tham chiếu khi tạo gói thực tế và đối chiếu quyền lợi. Không thể chỉnh sửa tại đây."
-        >
-          {intentsQuery.loading && <Loading label="Đang tải gói dự kiến…" />}
+        <section className={styles.sectionBlock} aria-label="Gói dự kiến">
+          <h2 className={styles.sectionHeading}>Gói dự kiến</h2>
+          {intentsQuery.loading && !intentsQuery.data && <Loading label="Đang tải gói dự kiến…" />}
           {intentsQuery.error && (
             <Notice tone="error" title="Chưa tải được gói dự kiến">
               <p>{intentsQuery.error.message}</p>
@@ -231,52 +188,54 @@ export function AsmCruiseOverview({
             </Notice>
           )}
           {intentsQuery.data && intentsQuery.data.intents.length === 0 && (
-            <Empty title="Chưa có gói dự kiến từ Quản lý lịch trình" />
+            <p className={styles.mutedNote}>Chuyến chưa gắn gói dự kiến từ Quản lý lịch trình.</p>
           )}
           {intentsQuery.data && intentsQuery.data.intents.length > 0 && (
-            <>
-              <ul className={styles.intentList}>
-                {intentsQuery.data.intents.map(intent => (
-                  <li key={intent.templateVersionId} className={styles.intentItem}>
-                    <div>
-                      <strong>{intent.name}</strong>
-                      <div className={styles.intentMeta}>
-                        {intent.cabinTypes.map(cabinTypeLabel).join(', ')}
-                      </div>
-                    </div>
-                    <Badge label="Gói dự kiến (tham chiếu)" tone="info" />
-                  </li>
-                ))}
-              </ul>
-              <div>
-                <Button tone="secondary" size="compact" autoWidth onClick={() => onNavigateTab('packages')}>
-                  Tạo và đối chiếu gói thực tế →
-                </Button>
-              </div>
-            </>
-          )}
-        </Panel>
-
-        <Panel
-          title="Lịch trình dự kiến của chuyến"
-          subtitle={detail.itinerary?.routeLabel || `${detail.departurePort.portName || 'Cảng đi'} → ${detail.returnPort.portName || 'Cảng về'}`}
-        >
-          {itineraryDays.length === 0 ? (
-            <Empty title="Chưa có chi tiết lịch trình theo ngày" />
-          ) : (
-            <ul className={styles.scheduleList}>
-              {itineraryDays.map(day => (
-                <li key={`${day.day}:${day.label}`} className={styles.scheduleItem}>
-                  <span className={styles.dayTag}>Ngày {day.day}</span>
-                  <div>
-                    <strong>{day.label}</strong>
-                    <div className={styles.intentMeta}>{day.planned}</div>
+            <ul className={styles.intentList}>
+              {intentsQuery.data.intents.map(intent => (
+                <li key={intent.templateVersionId} className={styles.intentItem}>
+                  <div className={styles.intentMeta}>
+                    <span className={styles.intentTitle}>{intent.name}</span>
+                    <span className={styles.intentSub}>
+                      {intent.cabinTypes.length > 0
+                        ? intent.cabinTypes.map(cabinTypeLabel).join(', ')
+                        : 'Chưa khai báo hạng cabin'}
+                    </span>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-        </Panel>
+        </section>
+
+        <section className={styles.sectionBlock} aria-label="Lịch trình">
+          <h2 className={styles.sectionHeading}>Lịch trình</h2>
+          {detail.supplementaryLoading && !detail.itinerary && <Loading label="Đang tải lịch trình…" />}
+          {itineraryError && (
+            <Notice tone="error" title="Chưa tải được lịch trình">
+              <p>{itineraryError}</p>
+            </Notice>
+          )}
+          {!detail.supplementaryLoading && !itineraryError && !detail.itinerary && (
+            <p className={styles.mutedNote}>Chuyến chưa có lịch trình công bố.</p>
+          )}
+          {detail.itinerary && itineraryDays.length === 0 && (
+            <p className={styles.mutedNote}>{detail.itinerary.routeLabel || detail.itinerary.itineraryName}</p>
+          )}
+          {itineraryDays.length > 0 && (
+            <ol className={styles.itineraryList}>
+              {itineraryDays.map(day => (
+                <li key={day.day} className={styles.itineraryDay}>
+                  <span className={styles.dayBadge}>Ngày {day.day}</span>
+                  <span>
+                    <strong>{day.label}</strong>
+                    {day.planned ? ` · ${day.planned}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       </div>
     </div>
   )

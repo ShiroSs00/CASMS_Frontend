@@ -1,6 +1,8 @@
 .content { min-width:0; }
-.filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin-block: 16px; }
-.filters label { display: grid; gap: 6px; min-width: 220px; }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3, 12px) var(--space-4, 16px); margin-block: 12px 16px; }
+.filters > * { flex: 1 1 220px; min-width: 0; }
+.filters > button, .filters > a { flex: 0 0 auto; }
+.filters > label { display: grid; gap: 6px; min-width: 0; }
 .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .listResults { display: grid; gap: var(--space-5); min-width: 0; }
 .listResults > * { min-width: 0; }
@@ -18,7 +20,7 @@ fieldset.form { margin:0; padding:0; border:0; min-width:0; }
 .actions { gap:var(--space-3); }
 
 /* OceVie desktop: use shared semantic presentation, retain feature behavior. */
-.filters label { min-width:0; flex:1 1 220px; font-size:14px; line-height:1.5; }
+.filters label { flex: none; min-width: 0; font-size: var(--text-sm, 13px); line-height: 1.4; }
 .actions { gap:var(--space-3); }
 
 /* Keep field rows aligned; wrap according to available form width. */

@@ -44,7 +44,7 @@ const tools: readonly AdminNavigationItem[] = [
   { icon: 'conciergeBell', label: 'Dịch vụ', to: '/admin/services', permissionMode: 'ANY', permissions: ['SERVICE_READ'] },
   { icon: 'package', label: 'Mặt hàng', to: '/admin/products', permissionMode: 'ANY', permissions: ['PRODUCT_MANAGE'] },
   { icon: 'gift', label: 'Gói dịch vụ bổ sung', to: '/admin/service-packages', permissionMode: 'ANY', permissions: ['TOUR_PACKAGE_MANAGE', 'PACKAGE_COMPONENT_MANAGE'] },
-  { icon: 'gift', label: 'Mẫu gói du thuyền', to: '/admin/cruise-package-templates', permissionMode: 'ALL', permissions: ['TOUR_PACKAGE_MANAGE'] },
+  { icon: 'layers', label: 'Mẫu gói du thuyền', to: '/admin/cruise-package-templates', permissionMode: 'ALL', permissions: ['TOUR_PACKAGE_MANAGE'] },
   { icon: 'clipboardList', label: 'Yêu cầu dịch vụ', to: '/admin/service-requests', permissionMode: 'ANY', permissions: ['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE'] },
   { icon: 'ticket', label: 'Phân bổ gói dịch vụ', to: '/admin/package-assignments', permissionMode: 'ANY', permissions: ['TOUR_PACKAGE_ASSIGN', 'BOOKING_READ'] },
   { icon: 'scanLine', label: 'Check-in', to: '/admin/staff/checkin', permissionMode: 'ANY', permissions: ['CHECKIN_READ', 'CHECKIN_CREATE', 'CHECKIN_UPDATE'] },
