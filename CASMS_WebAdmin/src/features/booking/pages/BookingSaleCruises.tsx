@@ -10,7 +10,7 @@ import styles from '../components/BookingAgent.module.css'
 export function BookingSaleCruises() {
   return <RealBookingFrame><div className={styles.workspace}>
     <PageHeader title="Chuyến đang mở bán"
-      actions={<ButtonLink to="/admin/bookings" tone="secondary">Về danh sách đặt chỗ</ButtonLink>} />
+      actions={<ButtonLink to="/booking-agent/bookings" tone="secondary">Về danh sách đặt chỗ</ButtonLink>} />
     <BookingSaleCatalogue />
   </div></RealBookingFrame>
 }
@@ -67,7 +67,7 @@ export function BookingSaleCatalogue({ inDrawer = false }: { inDrawer?: boolean 
             <Badge tone={cruise.sellable ? 'success' : 'warning'} label={cruise.sellable ? 'Có thể đặt chỗ' : saleLabels[cruise.saleState ?? ''] ?? 'Hiện không nhận đặt chỗ'} />
             {!cruise.sellable && cruise.stopReason && <p>{cruise.stopReason}</p>}
             {cruise.sellable && access.canDo('BOOKING_CREATE') && <ButtonLink tone="secondary" autoWidth
-              to={'/admin/bookings/new?cruiseId=' + encodeURIComponent(cruise.cruiseId)}>Tạo đặt chỗ</ButtonLink>}
+              to={'/booking-agent/bookings/new?cruiseId=' + encodeURIComponent(cruise.cruiseId)}>Tạo đặt chỗ</ButtonLink>}
           </div>
         </li>)}
       </ul> : <Empty className={styles.registerEmpty} title={!hasFilters ? 'Chưa có chuyến mở bán trong phạm vi xem' : 'Không có chuyến phù hợp bộ lọc'}>

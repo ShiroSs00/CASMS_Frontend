@@ -43,7 +43,13 @@ export function RealBookingList() {
       || item.bookingReference.toLocaleLowerCase('vi-VN').includes(normalizedSearch)
       || item.cruiseName.toLocaleLowerCase('vi-VN').includes(normalizedSearch)
     );
-    const root = '/admin/bookings';
+    const root = (typeof window !== 'undefined' && window.location.pathname.startsWith('/finance/')
+    ? '/finance/bookings'
+    : typeof window !== 'undefined' && window.location.pathname.startsWith('/checkin/')
+      ? '/checkin/bookings'
+      : typeof window !== 'undefined' && window.location.pathname.startsWith('/customer-service/')
+        ? '/customer-service/bookings'
+        : '/booking-agent/bookings');
     const filtered = Boolean(status || cruiseId || normalizedSearch);
     const cruiseFilter = useRef<HTMLSelectElement>(null);
     const resetFilters = () => {
@@ -143,7 +149,7 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
     return <RealBookingFrame><div className={agentStyles.workspace}>
       <PageHeader title={booking?.bookingReference ?? 'Chi tiết đặt chỗ'}
         description={booking?.cruiseName}
-        actions={<ButtonLink tone="secondary" to={'/admin/bookings' + search}>Về danh sách đặt chỗ</ButtonLink>} />
+        actions={<ButtonLink tone="secondary" to={'/booking-agent/bookings' + search}>Về danh sách đặt chỗ</ButtonLink>} />
       {booking && <div className={agentStyles.detailSummary}>
         <div className={agentStyles.detailSummaryMeta}>
           <BookingStatusBadge status={booking.bookingStatus} />
@@ -187,7 +193,7 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
 export function BookingLookupPage() {
     const [params] = useSearchParams();
     return <RealBookingFrame><div className={agentStyles.workspace}>
-      <PageHeader title="Tra cứu đặt chỗ" actions={<ButtonLink tone="secondary" to="/admin/bookings">Về danh sách đặt chỗ</ButtonLink>} />
+      <PageHeader title="Tra cứu đặt chỗ" actions={<ButtonLink tone="secondary" to="/booking-agent/bookings">Về danh sách đặt chỗ</ButtonLink>} />
       <BookingLookup initialReference={params.get('reference') ?? ''} />
     </div></RealBookingFrame>;
 }
@@ -267,7 +273,7 @@ function BookingLookup({ initialReference = '', onClose }: { initialReference?: 
       {form}
       {data && <div className={agentStyles.lookupMatch}>
         <Notice title={`Đã tìm thấy ${data.bookingReference}`} tone="success">{data.cruiseName}</Notice>
-        <ButtonLink tone="secondary" autoWidth to={'/admin/bookings/' + encodeURIComponent(data.bookingId)}>Xem chi tiết đặt chỗ</ButtonLink>
+        <ButtonLink tone="secondary" autoWidth to={'/booking-agent/bookings/' + encodeURIComponent(data.bookingId)}>Xem chi tiết đặt chỗ</ButtonLink>
       </div>}
     </Modal>;
     return <div className={agentStyles.lookupWorkspace}>
@@ -275,7 +281,7 @@ function BookingLookup({ initialReference = '', onClose }: { initialReference?: 
       {data && <section aria-label="Kết quả tra cứu">
         <div className={agentStyles.lookupMatch}>
           <p role="status">Đã tìm thấy đặt chỗ {data.bookingReference}.</p>
-          <ButtonLink tone="secondary" autoWidth to={'/admin/bookings/' + encodeURIComponent(data.bookingId)}>Mở chi tiết đặt chỗ</ButtonLink>
+          <ButtonLink tone="secondary" autoWidth to={'/booking-agent/bookings/' + encodeURIComponent(data.bookingId)}>Mở chi tiết đặt chỗ</ButtonLink>
         </div>
         <BookingRecord booking={data} />
       </section>}

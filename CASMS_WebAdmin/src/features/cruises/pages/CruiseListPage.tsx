@@ -10,7 +10,7 @@ import { bookingCruiseView } from '../model/cruise-visibility'
 export function CruiseListPage() {
   const access = useSessionAccess()
   if (access.roles.includes('OPERATIONS_MANAGER') && !access.roles.some(role=>['ADMIN','CRUISE_MANAGER'].includes(role))) {
-    return <Navigate replace to="/admin/cruise-plan-reviews"/>
+    return <Navigate replace to="/operations/reviews"/>
   }
   return <CruiseListContentPage/>
 }
@@ -28,8 +28,8 @@ function CruiseListContentPage() {
         title={serviceWorkspace ? 'Chuẩn bị chuyến — Chuyến được phép cấu hình' : booking ? 'Chuyến đang nhận đặt chỗ' : 'Danh sách chuyến khởi hành'}
         actions={
           <>
-            {serviceWorkspace && <ButtonLink tone="secondary" to="/admin/preparation-requests">Yêu cầu chuẩn bị</ButtonLink>}
-            {access.canDo('CRUISE_CREATE') && <ButtonLink to="/admin/cruises/new">Tạo chuyến khởi hành</ButtonLink>}
+            {serviceWorkspace && <ButtonLink tone="secondary" to="/asm/preparation">Yêu cầu chuẩn bị</ButtonLink>}
+            {access.canDo('CRUISE_CREATE') && <ButtonLink to="/cruise-management/cruises/new">Tạo chuyến khởi hành</ButtonLink>}
           </>
         }
       />

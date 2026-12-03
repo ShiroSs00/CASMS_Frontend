@@ -160,7 +160,7 @@ export function RegulationFormPage() {
       } else {
         saved = await regulationsApi.create(draft)
       }
-      guard.allowLeave(); navigate(`/admin/regulations/${saved.id}`)
+      guard.allowLeave(); navigate(`/operations/regulations/${saved.id}`)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'DUPLICATE_CODE') {
         setErrors((current) => ({ ...current, code: 'Mã quy định đã tồn tại.' }))
@@ -189,7 +189,7 @@ export function RegulationFormPage() {
       <AdminFrame>
         <PageHeader title="Không tìm thấy quy định"  />
         <Notice title="Dữ liệu không tồn tại" tone="error">
-          <Button onClick={() => navigate('/admin/regulations')} tone="secondary">Về danh sách</Button>
+          <Button onClick={() => navigate('/operations/regulations')} tone="secondary">Về danh sách</Button>
         </Notice>
       </AdminFrame>
     )
@@ -205,7 +205,7 @@ export function RegulationFormPage() {
         <Notice title="Không thể chỉnh sửa trực tiếp quy định đang có hiệu lực" tone="warning">
           <p>Theo quy chuẩn quản lý phiên bản bất biến, hãy tạo phiên bản nháp mới để chỉnh sửa và kích hoạt thay thế.</p>
           <div className={styles.formActions}>
-            <Button tone="secondary" onClick={() => navigate(`/admin/regulations/${source.id}`)}>Quay lại chi tiết</Button>
+            <Button tone="secondary" onClick={() => navigate(`/operations/regulations/${source.id}`)}>Quay lại chi tiết</Button>
             {access.canDo('REGULATION_CREATE') && (
               <Button
                 busy={submitting}
@@ -216,7 +216,7 @@ export function RegulationFormPage() {
                   setSubmitting(true)
                   setSubmitError('')
                   void regulationsApi.createVersion(source.id)
-                    .then((next) => navigate(`/admin/regulations/${next.id}/edit`))
+                    .then((next) => navigate(`/operations/regulations/${next.id}/edit`))
                     .catch((err: unknown) => setSubmitError(err instanceof Error ? err.message : 'Không tạo được phiên bản mới.'))
                     .finally(() => { submitLock.current = false; setSubmitting(false) })
                 }}
@@ -332,7 +332,7 @@ export function RegulationFormPage() {
           <div className={styles.formActions}>
             <Button
               disabled={submitting}
-              onClick={() => navigate(source ? `/admin/regulations/${source.id}` : '/admin/regulations')}
+              onClick={() => navigate(source ? `/operations/regulations/${source.id}` : '/operations/regulations')}
               tone="secondary"
             >
               Hủy

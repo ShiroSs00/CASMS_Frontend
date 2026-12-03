@@ -76,7 +76,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   function finish(id: string) {
     saveAttempt(storageKey, null)
     guard.allowLeave()
-    navigate('/admin/ships/' + id, { replace: true })
+    navigate('/ship-management/ships/' + id, { replace: true })
   }
 
   function recover() {
@@ -139,7 +139,7 @@ function ProvisionForm({ userId, initial, initialError }: { userId: string; init
   const isFormValid = Boolean(name.trim() && name.trim().length <= 100 && Object.keys(creationValidation(profile)).length === 0)
   return <div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Tạo tàu"
-      actions={<ButtonLink to="/admin/ships" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách tàu</ButtonLink>} />
+      actions={<ButtonLink to="/ship-management/ships" tone="secondary" autoWidth><span aria-hidden="true">←</span> Về danh sách tàu</ButtonLink>} />
     {failure ? <Notice title="Chưa thực hiện được thao tác" tone="error">
       {shipError(failure)}
       {issues.length > 0 && <ul>{issues.map((issue, index) => <li key={index}>{[issue.objectIdentifier, issue.message].filter(Boolean).join(' · ')}</li>)}</ul>}

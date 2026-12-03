@@ -1,7 +1,15 @@
 import { useSessionAccess } from '@/shared/auth'
 import {
+  getWorkspaceRouteById,
+  matchWorkspaceRoute,
+  STAFF_WORKSPACES,
+  workspaceLandingPath,
+} from '@/shared/routing'
+import {
   canRoleOpenAdminPath,
+  resolveActiveWorkspace,
   roleNavigationGroups,
+  staffRoleHome,
   staffRoleLabel,
   type AdminNavigationItem,
 } from './admin-navigation'
@@ -62,7 +70,13 @@ export function AdminShell({
   const { pathname, search, hash, state: locationState } = useLocation()
   const access = useSessionAccess()
   const roles = useContext(AdminRoleContext)
-  const roleLabel = staffRoleLabel(roles)
+  const activeWorkspace = resolveActiveWorkspace(pathname, roles, access)
+  const workspaceTitle = staffRoleLabel(roles, activeWorkspace)
+  const workspaceHome =
+    (activeWorkspace ? workspaceLandingPath(activeWorkspace, roles, access) : null)
+    ?? staffRoleHome(roles, access)
+    ?? '/'
+
   const [menu, setMenu] = useState({ path: pathname, open: false })
   const [collapsedPref, setCollapsedPref] = useState<boolean>(readSidebarPreference)
   const [navigationQuery, setNavigationQuery] = useState('')
@@ -123,44 +137,17 @@ export function AdminShell({
   }, [menuOpen, pathname])
 
   const account = useContext(AdminAccountContext)
-  const normalizedPath = pathname.replace(/\/$/, '')
-  const parts = normalizedPath.split('/')
-  const creatingCruise = normalizedPath === '/admin/cruises/new'
-
-  let activeTo = normalizedPath.startsWith('/admin/staff/') ? normalizedPath : parts.slice(0, 3).join('/')
-  if (creatingCruise) activeTo = ''
-  else if (normalizedPath === '/admin/trips/geography' || normalizedPath.startsWith('/admin/trips/geography/')) activeTo = '/admin/trips/geography'
-  else if (normalizedPath === '/admin/bookings/lookup' || normalizedPath === '/admin/bookings/cruises') activeTo = normalizedPath
-  else if (normalizedPath.startsWith('/admin/bookings/')) activeTo = '/admin/bookings'
-  else if (normalizedPath.includes('/regulations')) {
-    activeTo = normalizedPath.startsWith('/admin/cruises/')
-      ? '/admin/cruises'
-      : normalizedPath.startsWith('/admin/ships/')
-        ? '/admin/ships'
-        : '/admin/regulations'
-  } else if (normalizedPath.startsWith('/admin/itinerary-history')) activeTo = '/admin/itinerary-history'
-  else if (normalizedPath.startsWith('/admin/activity-registrations')) activeTo = '/admin/activity-registrations'
-
-  const currentGroups = roleNavigationGroups(roles, access)
+  const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  const matchedRoute = matchWorkspaceRoute(normalizedPath)
+  const currentGroups = roleNavigationGroups(roles, access, activeWorkspace)
   const allNavItems = currentGroups.flatMap(group => group.items)
 
-  if (activeTo === '/admin/itinerary-history' && !allNavItems.some(item => item.to === '/admin/itinerary-history')) {
-    activeTo = '/admin/cruises'
-  }
-  if (activeTo === '/admin/cabins' && allNavItems.some(item => item.to === '/admin/decks' && item.label === 'Boong và phòng')) {
-    activeTo = '/admin/decks'
-  }
-  // Keep Quản lý tàu active for Ship Manager when viewing nested decks/cabins routes
-  if (
-    (activeTo === '/admin/decks' || activeTo === '/admin/cabins')
-    && !allNavItems.some(item => item.to === activeTo)
-    && allNavItems.some(item => item.to === '/admin/ships')
-  ) {
-    activeTo = '/admin/ships'
-  }
-
+  // Determine active sidebar item directly from route registry metadata (never fragile segment slicing)
+  const creatingCruise = matchedRoute?.id === 'cruiseManagement.cruises.new'
+  const activeTo = creatingCruise ? '' : (matchedRoute?.navigationKey ?? '')
   const activeNavItem = allNavItems.find(item => item.to === activeTo)
-  const activeLabel = creatingCruise ? 'Tạo chuyến khởi hành' : activeNavItem?.label
+  const activeLabel = creatingCruise ? 'Tạo chuyến khởi hành' : (activeNavItem?.label ?? matchedRoute?.breadcrumbLabel)
+
   const query = navigationQuery.trim().toLocaleLowerCase('vi-VN')
   const contextParent = allNavItems.find(item => item.to === contextNavigation?.parentTo)
   const contextIdentityMatches = Boolean(
@@ -182,9 +169,9 @@ export function AdminShell({
     }))
     .filter(group => group.items.length)
   const selectedContext = contextNavigation?.items.find(item => item.active)
-  const pageLabel = selectedContext?.label ?? activeLabel ?? roleLabel
+  const pageLabel = selectedContext?.label ?? activeLabel ?? workspaceTitle
 
-  // Build contextual header breadcrumb (never exposes raw UUIDs, raw route segments, or query strings)
+  // Build contextual header breadcrumb (never exposes raw UUIDs, technical prefixes, or query strings)
   const breadcrumbs: BreadcrumbSegment[] = (() => {
     const canLink = (to: string | undefined): string | undefined => {
       if (!to) return undefined
@@ -213,37 +200,40 @@ export function AdminShell({
     }
 
     if (creatingCruise) {
-      const cruisesItem = allNavItems.find(i => i.to === '/admin/cruises')
+      const cruisesItem = allNavItems.find(i => i.to === '/cruise-management/cruises')
       return cruisesItem
         ? [{ label: cruisesItem.label, to: canLink(cruisesItem.to) }, { label: 'Tạo chuyến khởi hành' }]
         : [{ label: 'Tạo chuyến khởi hành' }]
     }
 
-    if (normalizedPath === '/admin') {
-      return [{ label: 'Tổng quan' }]
+    if (matchedRoute?.isWorkspaceRoot) {
+      return [{ label: activeWorkspace ? STAFF_WORKSPACES[activeWorkspace].label : 'Tổng quan' }]
     }
 
     const searchParams = new URLSearchParams(search)
-    const parentLabel = activeNavItem?.label ?? roleLabel
+    const parentLabel = activeNavItem?.label ?? workspaceTitle
     const parentPath = activeNavItem?.to
 
-    // Query-driven detail routes (ship-models?ship=..., staffing-reviews?cruiseId=... / requestId=...)
-    if (normalizedPath === '/admin/ship-models' && searchParams.get('ship')) {
+    // Query-driven detail routes
+    if ((matchedRoute?.id === 'shipManagement.shipModels' || matchedRoute?.id === 'admin.shipModels') && searchParams.get('ship')) {
       return [
-        { label: parentLabel, to: canLink('/admin/ship-models') },
+        { label: parentLabel, to: canLink(parentPath) },
         { label: 'Quản lý thiết bị trên tàu' },
       ]
     }
-    if (normalizedPath === '/admin/staffing' && (searchParams.get('cruiseId') || searchParams.get('requestId'))) {
+    if (
+      (matchedRoute?.id === 'hr.staffing.list' || matchedRoute?.id === 'hr.staffing.detail')
+      && (searchParams.get('cruiseId') || searchParams.get('requestId') || matchedRoute.id === 'hr.staffing.detail')
+    ) {
       const stateRecord = (locationState && typeof locationState === 'object' ? locationState : null) as { cruiseCode?: string } | null
       const cruiseCode = typeof stateRecord?.cruiseCode === 'string' && stateRecord.cruiseCode.trim() ? stateRecord.cruiseCode.trim() : null
       return [
-        { label: parentLabel, to: canLink('/admin/staffing') },
+        { label: parentLabel, to: canLink('/hr/staffing') },
         { label: cruiseCode ?? 'Chi tiết chuyến' },
       ]
     }
     if (
-      normalizedPath === '/admin/staffing-reviews'
+      (matchedRoute?.id === 'shipManagement.staffingReviews' || matchedRoute?.id === 'operations.staffingReviews')
       && (searchParams.get('cruiseId') || searchParams.get('requestId'))
     ) {
       return [
@@ -252,20 +242,28 @@ export function AdminShell({
       ]
     }
 
-    // Nested / detail / create / edit routes
+    // Registry-driven nested routes (e.g. Chuẩn bị chuyến / Gói và giá)
     const isTopLevelItem = parentPath === normalizedPath
-    if (!isTopLevelItem && parentPath) {
-      const lastSegment = parts[parts.length - 1]
-      let detailLabel = 'Chi tiết'
-      if (lastSegment === 'new') detailLabel = 'Tạo mới'
-      else if (lastSegment === 'edit') detailLabel = 'Chỉnh sửa'
-      else if (lastSegment === 'regulations') detailLabel = 'Quy định áp dụng'
-      else if (normalizedPath.startsWith('/admin/decks')) detailLabel = 'Chi tiết boong'
-      else if (normalizedPath.startsWith('/admin/cabins')) detailLabel = 'Chi tiết cabin'
-      return [
-        { label: parentLabel, to: canLink(parentPath) },
-        { label: detailLabel },
-      ]
+    if (!isTopLevelItem && parentPath && matchedRoute) {
+      const crumbs: BreadcrumbSegment[] = [{ label: parentLabel, to: canLink(parentPath) }]
+      const parentDef = matchedRoute.parentRouteId ? getWorkspaceRouteById(matchedRoute.parentRouteId) : undefined
+      if (parentDef && !parentDef.path.includes(':') && parentDef.path !== parentPath && parentDef.breadcrumbLabel) {
+        crumbs.push({ label: parentDef.breadcrumbLabel, to: canLink(parentDef.path) })
+      }
+      const stateRecord = (locationState && typeof locationState === 'object' ? locationState : null) as { cruiseCode?: string; entityLabel?: string } | null
+      const entityLabel =
+        (typeof stateRecord?.cruiseCode === 'string' && stateRecord.cruiseCode.trim())
+        || (typeof stateRecord?.entityLabel === 'string' && stateRecord.entityLabel.trim())
+        || null
+      if (entityLabel) {
+        crumbs.push({ label: entityLabel })
+      }
+      if (matchedRoute.breadcrumbLabel && matchedRoute.breadcrumbLabel !== parentLabel) {
+        crumbs.push({ label: matchedRoute.breadcrumbLabel })
+      } else if (!entityLabel) {
+        crumbs.push({ label: 'Chi tiết' })
+      }
+      return crumbs
     }
 
     return [{ label: parentLabel }]
@@ -398,9 +396,9 @@ export function AdminShell({
       >
         <div className={styles.brandRow}>
           <Link
-            to="/admin"
+            to={workspaceHome}
             className={styles.brand}
-            aria-label="Trang chủ OceVie"
+            aria-label={`Trang chủ ${workspaceTitle}`}
             onClick={closeMenu}
           >
             <BrandLogo variant="light" compact={desktopCollapsed} />
@@ -483,7 +481,7 @@ export function AdminShell({
       </aside>
 
       <div className={styles.mainColumn}>
-        <title>{`OceVie — ${roleLabel}${contextNavigation ? ' / ' + contextNavigation.label : ''}${pageLabel !== roleLabel ? ' / ' + pageLabel : ''}`}</title>
+        <title>{`OceVie — ${workspaceTitle}${contextNavigation ? ' / ' + contextNavigation.label : ''}${pageLabel !== workspaceTitle ? ' / ' + pageLabel : ''}`}</title>
         <main id="admin-shell-main" tabIndex={-1} className={`${styles.main} ${styles[`width_${width}`]}`}>
           <ConnectionNotice />
           {children}

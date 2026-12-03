@@ -1,8 +1,9 @@
 import { useCallback } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
+import { routes } from '@/shared/routing'
 import { Badge, ButtonLink, PageHeader, Tabs } from '@/shared/ui'
 import { DepartureCruisePackages } from '@/domain/cruise-package'
 import type { CruiseDetailView } from '../model/cruise-view'
@@ -34,8 +35,24 @@ function safeAsmReturnUrl(value: string | null, fallback: string): string {
   try {
     const url = new URL(value, 'https://ocevie.invalid')
     if (url.origin !== 'https://ocevie.invalid') return fallback
-    if (['/admin/preparation-requests', '/admin/cruises', '/admin/program-operations'].includes(url.pathname)) {
+    if (
+      url.pathname === '/asm/preparation'
+      || url.pathname === '/asm/programs'
+      || url.pathname.startsWith('/asm/programs/')
+    ) {
       return url.pathname + url.search
+    }
+    if (url.pathname === '/admin/preparation-requests') {
+      return `/asm/preparation${url.search}`
+    }
+    if (url.pathname === '/admin/program-operations') {
+      const cid = url.searchParams.get('cruiseId')
+      if (cid) {
+        const next = new URLSearchParams(url.searchParams)
+        next.delete('cruiseId')
+        return routes.asm.programs.detail(cid, Object.fromEntries(next.entries()))
+      }
+      return `/asm/programs${url.search}`
     }
     return fallback
   } catch {
@@ -58,15 +75,20 @@ function formatHeaderDates(startIso: string, endIso: string): string {
 export function AsmCruiseWorkspace({
   detail,
   checkEpoch,
+  routeTab,
   onReload,
 }: {
   detail: CruiseDetailView
   checkEpoch: number
+  routeTab?: AsmWorkspaceTab
   onReload: () => void
 }) {
   const access = useSessionAccess()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const cruise = detail.cruise
+  const isCanonicalAsmRoute = location.pathname.startsWith('/asm/preparation/')
 
   const inboxQuery = useReadQuery(
     `cruise-work-inbox:${access.userId}:${checkEpoch}`,
@@ -78,7 +100,7 @@ export function AsmCruiseWorkspace({
   ) ?? null
 
   const hasHandoff = Boolean(asmTask)
-  const rawTab = params.get('asmTab')
+  const rawTab = routeTab ?? params.get('asmTab')
   const hasProgramDeepLink = Boolean(params.get('programKind') || params.get('openCreate') === '1')
   const hasOfferDeepLink = Boolean(params.get('offerId'))
 
@@ -92,15 +114,34 @@ export function AsmCruiseWorkspace({
     if (hasOfferDeepLink) return 'packages'
     if (hasProgramDeepLink) return 'program'
     if (hasHandoff) return 'overview'
-    return params.get('work') === 'program' ? 'program' : 'packages'
+    return params.get('work') === 'program' ? 'program' : 'overview'
   })()
 
   const setTab = (next: AsmWorkspaceTab, extra?: { offerId?: string }) => {
     const query = new URLSearchParams(params)
-    query.set('asmTab', next)
     query.delete('openCreate')
+    query.delete('work')
     if (extra?.offerId) query.set('offerId', extra.offerId)
     else query.delete('offerId')
+
+    if (isCanonicalAsmRoute) {
+      query.delete('asmTab')
+      const q = Object.fromEntries(query.entries())
+      const nextUrl =
+        next === 'program'
+          ? routes.asm.preparation.program(cruise.cruiseId, q)
+          : next === 'locations'
+            ? routes.asm.preparation.locations(cruise.cruiseId, q)
+            : next === 'packages'
+              ? routes.asm.preparation.packages(cruise.cruiseId, q)
+              : next === 'handoff'
+                ? routes.asm.preparation.handoff(cruise.cruiseId, q)
+                : routes.asm.preparation.detail(cruise.cruiseId, q)
+      navigate(nextUrl, { preventScrollReset: true, state: { cruiseCode: cruise.cruiseCode } })
+      return
+    }
+
+    query.set('asmTab', next)
     setParams(query, { preventScrollReset: true })
   }
 
@@ -111,7 +152,7 @@ export function AsmCruiseWorkspace({
   const autoOpenProgramCreate = params.get('openCreate') === '1'
 
   const shipName = asmTask?.shipName ?? detail.ship?.shipName ?? (detail.supplementaryLoading ? 'Đang tải tàu…' : 'Chưa gán tàu')
-  const backTo = safeAsmReturnUrl(params.get('returnTo'), '/admin/preparation-requests')
+  const backTo = safeAsmReturnUrl(params.get('returnTo'), routes.asm.preparation.list())
   const dateRangeText = formatHeaderDates(cruise.departureDatetime, cruise.returnDatetime)
 
   const readOnlyReason = (() => {
@@ -142,7 +183,7 @@ export function AsmCruiseWorkspace({
         title={cruise.cruiseName}
         breadcrumbItems={[
           { label: 'Chuẩn bị chuyến', to: backTo },
-          { label: cruise.cruiseCode, to: `/admin/cruises/${cruise.cruiseId}` },
+          { label: cruise.cruiseCode, to: routes.asm.preparation.detail(cruise.cruiseId) },
         ]}
         actions={
           <>

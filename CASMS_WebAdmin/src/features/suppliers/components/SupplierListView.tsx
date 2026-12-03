@@ -30,7 +30,7 @@ export function SupplierListView({ rows, filters, totalCount, loading = false, e
         {loading ? <Loading label="Đang tải nhà cung cấp…" /> : error ? <Notice title="Không tải được nhà cung cấp" tone="error"><p>{error}</p>{onRetry && <Button tone="secondary" onClick={onRetry}>Thử lại</Button>}</Notice> : rows.length ? <>
           <DataTable label="Danh sách nhà cung cấp" headers={['Nhà cung cấp', 'Loại', 'Liên hệ', 'Trạng thái', 'Xác minh', 'Cập nhật', 'Thao tác']}>
             {rows.map(row => <tr key={row.id}>
-              <th scope="row"><PermissionLink className={styles.name} to={`/admin/suppliers/${row.id}`}>{row.supplierName}</PermissionLink></th>
+              <th scope="row"><PermissionLink className={styles.name} to={`/asm/suppliers/${row.id}`}>{row.supplierName}</PermissionLink></th>
               <td><span className={styles.type}>{row.supplierType ? (supplierTypeLabels[row.supplierType] ?? row.supplierType) : 'Chưa phân loại'}</span></td>
               <td><div className={styles.contact}>
                 {row.contactName && <strong>{row.contactName}</strong>}
@@ -41,7 +41,7 @@ export function SupplierListView({ rows, filters, totalCount, loading = false, e
               <td><Badge label={supplierStatusLabels[row.status]} tone={row.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
               <td><Badge label={supplierVerificationLabels[row.verificationStatus]} tone={row.verificationStatus === 'VERIFIED' ? 'success' : row.verificationStatus === 'REJECTED' ? 'error' : 'warning'} /></td>
               <td><time className={styles.date} dateTime={row.updatedAt}>{supplierUpdatedDate(row.updatedAt)}</time></td>
-              <td><ButtonLink tone="text" size="compact" autoWidth to={`/admin/suppliers/${row.id}`}>Chi tiết</ButtonLink></td>
+              <td><ButtonLink tone="text" size="compact" autoWidth to={`/asm/suppliers/${row.id}`}>Chi tiết</ButtonLink></td>
             </tr>)}
           </DataTable>
         </> : <Empty title={totalCount ? 'Không tìm thấy nhà cung cấp phù hợp' : 'Chưa có nhà cung cấp'}>

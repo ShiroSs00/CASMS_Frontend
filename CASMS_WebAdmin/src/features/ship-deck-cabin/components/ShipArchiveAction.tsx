@@ -36,7 +36,7 @@ export function ShipArchiveAction({ ship }: { ship: Ship }) {
     try {
       if (confirm) {
         const archived = await shipDeckCabinApi.archiveShip(ship.id)
-        navigate('/admin/ships', { replace: true, state: { archivedShipName: archived.name } })
+        navigate('/ship-management/ships', { replace: true, state: { archivedShipName: archived.name } })
       } else {
         setResult(await shipDeckCabinApi.archiveEligibility(ship.id))
       }

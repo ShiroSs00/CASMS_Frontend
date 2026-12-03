@@ -43,7 +43,7 @@ export function OnboardTaskWorkspace() {
             <dl><div><dt>Phục vụ khách</dt><dd>{task.passengerName || 'Chưa có tên khách'}</dd></div><div><dt>Địa điểm</dt><dd>{task.location || 'Chưa ghi địa điểm phục vụ'}</dd></div><div><dt>Số lượng</dt><dd>{task.quantity} {formatUnitCode(task.unitCode) || ''}</dd></div></dl>
             {task.note && <p className={styles.note}><strong>Khách lưu ý: </strong>{task.note}</p>}
           </div>
-          <div className={styles.action}><ButtonLink tone={['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(task.status) ? 'primary' : 'secondary'} autoWidth to={`/admin/service-requests/${task.id}`}>{task.status === 'REQUESTED' ? 'Tiếp nhận yêu cầu' : task.status === 'ACCEPTED' ? 'Bắt đầu phục vụ' : task.status === 'IN_PROGRESS' ? 'Ghi nhận kết quả' : 'Xem kết quả'}</ButtonLink></div>
+          <div className={styles.action}><ButtonLink tone={['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(task.status) ? 'primary' : 'secondary'} autoWidth to={`/onboard-staff/service-requests/${task.id}`}>{task.status === 'REQUESTED' ? 'Tiếp nhận yêu cầu' : task.status === 'ACCEPTED' ? 'Bắt đầu phục vụ' : task.status === 'IN_PROGRESS' ? 'Ghi nhận kết quả' : 'Xem kết quả'}</ButtonLink></div>
         </li>)}
       </ol>}
     </section>

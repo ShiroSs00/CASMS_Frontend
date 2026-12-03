@@ -309,7 +309,7 @@ export function CruisePlanQueuePage() {
             tone={filter === 'pending' && blockerCount === 0 ? 'primary' : 'secondary'}
             size="compact"
             autoWidth
-            to={`/admin/cruises/${encodeURIComponent(plan.cruiseId)}?work=review&step=review&section=overview`}
+            to={`/operations/reviews/${encodeURIComponent(plan.cruiseId)}?work=review&step=review&section=overview`}
           >
             {filter === 'pending' ? 'Xét duyệt' : 'Xem kế hoạch'}
           </ButtonLink>

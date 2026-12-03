@@ -1,3 +1,4 @@
+import { routes } from '@/shared/routing'
 import type { IconName } from '@/shared/ui'
 import { canRoleOpenAdminPath, type AdminAccess } from '@/shared/ui/admin-shell/admin-navigation'
 
@@ -66,69 +67,77 @@ function candidateForNotification(
 
   if (type === 'STAFFING_SHIP_MANAGER_NEEDED') {
     return roles.includes('HR_MANAGER')
-      ? { to: '/admin/staffing?tab=ship-manager', actionLabel: 'Phân công quản lý tàu' }
+      ? { to: routes.hr.staffing.list(), actionLabel: 'Xem phân công nhân sự' }
       : null
   }
 
   if (type === 'STAFFING_WORKFLOW' || type === 'STAFFING_SENT_TO_HR') {
     if (roles.includes('HR_MANAGER')) {
-      return { to: '/admin/staffing', actionLabel: 'Xem phân công nhân sự' }
+      return { to: routes.hr.staffing.list(), actionLabel: 'Xem phân công nhân sự' }
     }
     if (roles.includes('SHIP_MANAGER')) {
-      return { to: '/admin/staffing-reviews', actionLabel: 'Xem phương án vận hành' }
+      return { to: routes.shipManagement.staffingReviews(), actionLabel: 'Xem phương án vận hành' }
     }
     if (roles.includes('OPERATIONS_MANAGER')) {
-      return { to: '/admin/staffing-reviews', actionLabel: 'Xem duyệt nhân sự' }
+      return { to: routes.operations.staffingReviews(), actionLabel: 'Xem duyệt nhân sự' }
     }
     if (roles.includes('ACTIVITY_SERVICE_MANAGER')) {
-      return { to: '/admin/preparation-requests', actionLabel: 'Xem yêu cầu chuẩn bị' }
+      return { to: routes.asm.preparation.list(), actionLabel: 'Xem yêu cầu chuẩn bị' }
     }
     if (roles.includes('CRUISE_MANAGER')) {
-      return { to: '/admin/cruises', actionLabel: 'Xem danh sách chuyến' }
+      return { to: routes.cruiseManagement.cruises.list(), actionLabel: 'Xem danh sách chuyến' }
     }
   }
 
   if (type === 'CRUISE_PLAN_SUBMITTED') {
     if (roles.includes('OPERATIONS_MANAGER')) {
-      return { to: '/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending', actionLabel: 'Xem hồ sơ chuyến' }
+      return { to: routes.operations.reviews.list({ mode: 'tour-dossiers', filter: 'pending' }), actionLabel: 'Xem hồ sơ chuyến' }
     }
-    return { to: '/admin/cruises', actionLabel: 'Xem danh sách chuyến' }
+    if (roles.includes('CRUISE_MANAGER')) {
+      return { to: routes.cruiseManagement.cruises.list(), actionLabel: 'Xem danh sách chuyến' }
+    }
   }
 
   if (type === 'CRUISE_PLAN_REVISION_REQUESTED' || type === 'CRUISE_PLAN_REJECTED') {
     if (roles.includes('CRUISE_MANAGER')) {
-      return { to: '/admin/cruises', actionLabel: 'Xem danh sách chuyến' }
+      return { to: routes.cruiseManagement.cruises.list(), actionLabel: 'Xem danh sách chuyến' }
     }
     if (roles.includes('OPERATIONS_MANAGER')) {
       const filter = type === 'CRUISE_PLAN_REJECTED' ? 'reviewed' : 'returned'
-      return { to: `/admin/cruise-plan-reviews?mode=tour-dossiers&filter=${filter}`, actionLabel: 'Xem hồ sơ chuyến' }
+      return { to: routes.operations.reviews.list({ mode: 'tour-dossiers', filter }), actionLabel: 'Xem hồ sơ chuyến' }
     }
   }
 
   if (type === 'CRUISE_PLAN_APPROVED' || type === 'CRUISE_READY_FOR_SALE' || type === 'CRUISE_OPENED_FOR_SALE') {
     if (roles.includes('CRUISE_MANAGER')) {
-      return { to: '/admin/cruises', actionLabel: 'Xem danh sách chuyến' }
+      return { to: routes.cruiseManagement.cruises.list(), actionLabel: 'Xem danh sách chuyến' }
     }
     if (roles.includes('SHIP_MANAGER')) {
-      return { to: '/admin/staffing-reviews', actionLabel: 'Xem phương án vận hành' }
+      return { to: routes.shipManagement.staffingReviews(), actionLabel: 'Xem phương án vận hành' }
     }
     if (roles.includes('ACTIVITY_SERVICE_MANAGER')) {
-      return { to: '/admin/preparation-requests', actionLabel: 'Xem yêu cầu chuẩn bị' }
+      return { to: routes.asm.preparation.list(), actionLabel: 'Xem yêu cầu chuẩn bị' }
     }
     if (roles.includes('BOOKING_AGENT')) {
-      return { to: '/admin/bookings/cruises', actionLabel: 'Xem chuyến mở bán' }
+      return { to: routes.bookingAgent.bookings.cruises(), actionLabel: 'Xem chuyến mở bán' }
     }
     if (roles.includes('OPERATIONS_MANAGER')) {
-      return { to: '/admin/cruise-plan-reviews?mode=tour-dossiers&filter=reviewed', actionLabel: 'Xem hồ sơ chuyến' }
+      return { to: routes.operations.reviews.list({ mode: 'tour-dossiers', filter: 'reviewed' }), actionLabel: 'Xem hồ sơ chuyến' }
+    }
+  }
+
+  if (type.startsWith('SERVICE_REQUEST_')) {
+    if (roles.includes('ONBOARD_STAFF')) {
+      return { to: routes.onboardStaff.serviceRequests.list(), actionLabel: 'Xem công việc phục vụ' }
     }
   }
 
   if (type === 'NEW_BOOKING' || type.startsWith('BOOKING_') || type.startsWith('PAYMENT_')) {
     if (roles.includes('FINANCE_OFFICER')) {
-      return { to: '/admin/staff/finance', actionLabel: 'Xem chi tiết thanh toán' }
+      return { to: routes.finance.transactions(), actionLabel: 'Xem chi tiết thanh toán' }
     }
     if (roles.includes('BOOKING_AGENT')) {
-      return { to: '/admin/bookings', actionLabel: 'Xem danh sách đặt chỗ' }
+      return { to: routes.bookingAgent.bookings.list(), actionLabel: 'Xem danh sách đặt chỗ' }
     }
   }
 

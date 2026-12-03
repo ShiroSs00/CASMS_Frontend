@@ -30,7 +30,7 @@ function DetailPage({ kind }: { kind: EntityKind }) {
   const mutation = useMutation()
   if (entity.loading || entity.error) return <DataState loading={entity.loading} error={entity.error} retry={entity.retry} />
   const item = entity.data
-  if (!item) return <NotFound back={`/admin/${kind}`} />
+  if (!item) return <NotFound back={`/ship-management/${kind}`} />
   const open = (next: Operation) => { if (!access.canDo(operationPermission(kind, next))) return; mutation.clear(); setOperation(next) }
   const hostId = 'shipId' in item ? item.shipId : ''
   const hasShipChecks = 'code' in item && (access.canDo(operationPermission(kind, 'schedule')) || access.canDo(operationPermission(kind, 'ready')) || access.canDo(operationPermission(kind, 'affected')))
@@ -41,10 +41,10 @@ function DetailPage({ kind }: { kind: EntityKind }) {
   return <>
     <PageHeader title={entityName(item)}
       actions={<>
-        <Button tone="secondary" size="compact" autoWidth onClick={() => navigate(`/admin/${kind}${hostId ? `?ship=${hostId}` : ''}`)}>Về danh sách</Button>
-        {'code' in item && access.canDo('SHIP_REGULATION_READ') && <Link className={styles.link} to={`/admin/ships/${id}/regulations`}>Quy định áp dụng</Link>}
+        <Button tone="secondary" size="compact" autoWidth onClick={() => navigate(`/ship-management/${kind}${hostId ? `?ship=${hostId}` : ''}`)}>Về danh sách</Button>
+        {'code' in item && access.canDo('SHIP_REGULATION_READ') && <Link className={styles.link} to={`/ship-management/ships/${id}/regulations`}>Quy định áp dụng</Link>}
         {'status' in item && access.canDo(operationPermission(kind, 'status')) && <Button tone="secondary" size="compact" autoWidth onClick={() => open('status')}>Đổi trạng thái</Button>}
-        {access.canDo(entityPermission(kind, 'UPDATE')) && <Link className={styles.link} to={`/admin/${kind}/${id}/edit`}>Chỉnh sửa</Link>}
+        {access.canDo(entityPermission(kind, 'UPDATE')) && <Link className={styles.link} to={`/ship-management/${kind}/${id}/edit`}>Chỉnh sửa</Link>}
       </>} />
     {(location.state as { saved?: boolean } | null)?.saved && <Notice title="Đã lưu thay đổi" tone="success">Thông tin đã được cập nhật trong hệ thống.</Notice>}
     {'code' in item ? <ShipInfo ship={item} /> : 'deckId' in item ? <CabinInfo cabin={item} /> : <DeckInfo deck={item} />}
@@ -73,7 +73,7 @@ function DetailPage({ kind }: { kind: EntityKind }) {
       : <OperationDialog item={item} kind={kind} ships={'code' in item ? [item] : []} operation={operation} onClose={() => setOperation(null)} />)}
     {deleting && access.canDo(entityPermission(kind, 'DELETE')) && <Modal title={`Xóa ${kindLabels[kind]} chưa sử dụng?`} busy={mutation.busy} onClose={() => setDeleting(false)} footer={<>
       <Button tone="secondary" disabled={mutation.busy} onClick={() => setDeleting(false)} data-overlay-dismiss>Hủy</Button>
-      <Button tone="danger" busy={mutation.busy} disabled={mutation.busy} onClick={() => void mutation.run(async () => { if (!access.canDo(entityPermission(kind, 'DELETE'))) return; await shipDeckCabinApi.deleteUnused(kind, id); navigate(`/admin/${kind}${hostId ? `?ship=${hostId}` : ''}`) })}>{mutation.busy ? 'Đang xóa…' : 'Xóa'}</Button>
+      <Button tone="danger" busy={mutation.busy} disabled={mutation.busy} onClick={() => void mutation.run(async () => { if (!access.canDo(entityPermission(kind, 'DELETE'))) return; await shipDeckCabinApi.deleteUnused(kind, id); navigate(`/ship-management/${kind}${hostId ? `?ship=${hostId}` : ''}`) })}>{mutation.busy ? 'Đang xóa…' : 'Xóa'}</Button>
     </>}>
       <div className={styles.stack}><Notice title={entityName(item)} tone="warning">Xác nhận xóa đối tượng này khỏi hệ thống. Thao tác có thể bị từ chối khi còn dữ liệu liên quan.</Notice>
         {mutation.error && <Notice title="Xóa thất bại" tone="error">{mutation.error}</Notice>}

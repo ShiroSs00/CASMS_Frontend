@@ -220,7 +220,7 @@ export function CruiseRegulationsPanel({
                       <ButtonLink
                         tone="secondary"
                         size="compact"
-                        to={`/admin/cruises/${encodeURIComponent(cruise.cruiseId)}/regulations`}
+                        to={`/cruise-management/cruises/${encodeURIComponent(cruise.cruiseId)}/regulations`}
                       >
                         Quản lý & gỡ quy định
                       </ButtonLink>

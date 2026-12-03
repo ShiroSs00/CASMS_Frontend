@@ -4,6 +4,7 @@ import { Suspense, useCallback, useContext, useState } from 'react'
 import { useLocation, useParams, useSearchParams } from 'react-router'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
+import { activeWorkspacePrefix } from '@/shared/routing'
 import { ApiError } from '@/shared/api'
 import { Badge, Button, ButtonLink, Empty, Loading, Notice } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
@@ -26,9 +27,10 @@ function ShipManagementContent({ id }: { id: string }) {
   const access = useSessionAccess()
   const ShipRecordViewer = useContext(ShipViewerContext)?.RecordViewer
   const [params] = useSearchParams()
-  const { state } = useLocation()
+  const { pathname, state } = useLocation()
+  const wsBase = activeWorkspacePrefix(pathname, 'ship-management')
   const listQuery = typeof state?.listQuery === 'string' ? state.listQuery : null
-  const fleetPath = listQuery ? '/admin/ships?' + listQuery : '/admin/ships'
+  const fleetPath = listQuery ? `${wsBase}/ships?${listQuery}` : `${wsBase}/ships`
   const [dialog, setDialog] = useState<FleetDialog | null>(null)
   const [saved, setSaved] = useState('')
   const [renaming, setRenaming] = useState(false)
@@ -56,7 +58,7 @@ function ShipManagementContent({ id }: { id: string }) {
   }
   const tab = requested && availableTabs[requested] ? requested : 'overview'
   const backToDesign = admin && state?.from === 'design' && tab === 'model'
-  const back = backToDesign ? (ship.shipTypeId ? '/admin/ship-types/' + ship.shipTypeId : '/admin/ship-models') : fleetPath
+  const back = backToDesign ? (ship.shipTypeId ? `${wsBase}/ship-types/${ship.shipTypeId}` : `${wsBase}/ship-models`) : fleetPath
   const sections = [
     { key: 'overview', label: 'Hồ sơ tàu', visible: true },
     { key: 'decks', label: 'Boong', visible: availableTabs.decks },
@@ -65,14 +67,14 @@ function ShipManagementContent({ id }: { id: string }) {
     { key: 'model', label: 'Mô hình 3D', visible: availableTabs.model },
     { key: 'schedule', label: 'Lịch hoạt động', visible: availableTabs.schedule },
   ].filter(section => section.visible)
-  return <AdminShell contextNavigation={{ ariaLabel: 'Thông tin trong tàu', label: ship.name, description: ship.code, parentTo: '/admin/ships', parentHref: fleetPath, parentState: state, items: sections.map(section => ({
-    label: section.label, to: `/admin/ships/${id}` + (section.key === 'overview' ? '' : `?tab=${section.key}`), active: tab === section.key, state,
+  return <AdminShell contextNavigation={{ ariaLabel: 'Thông tin trong tàu', label: ship.name, description: ship.code, parentTo: `${wsBase}/ships`, parentHref: fleetPath, parentState: state, items: sections.map(section => ({
+    label: section.label, to: `${wsBase}/ships/${id}` + (section.key === 'overview' ? '' : `?tab=${section.key}`), active: tab === section.key, state,
   })) }}><div className={`${styles.stack} ${styles.shipDetailPage}`}>
     <header className={styles.shipDetailHeading}>
       <div className={styles.detailToolbar}>
         <Link className={styles.backToFleet} to={back}><span aria-hidden="true">←</span> {backToDesign && ship.shipTypeId ? 'Chi tiết loại tàu' : backToDesign ? 'Thiết lập định vị' : 'Danh sách tàu'}</Link>
         <div className={styles.shipActions}>
-          {access.canDo('SHIP_REGULATION_READ') && <ButtonLink tone="secondary" to={`/admin/ships/${id}/regulations`}>Quy định áp dụng</ButtonLink>}
+          {access.canDo('SHIP_REGULATION_READ') && <ButtonLink tone="secondary" to={`${wsBase}/ships/${id}/regulations`}>Quy định áp dụng</ButtonLink>}
           {!archived && manager && !admin && ship.status === 'DRAFT' && access.canDo('SHIP_ARCHIVE') && <ShipArchiveAction ship={ship} />}
           {!archived && ship.status !== 'RETIRED' && access.canDo('SHIP_STATUS_CHANGE')&&<Button tone="secondary" autoWidth disabled={query.loading} onClick={()=>setDialog({type:'operation',kind:'ships',item:ship,operation:'status'})}>Cập nhật trạng thái</Button>}
           {!archived && manager && ship.shipTypeId && !access.canDo('SHIP_UPDATE') && <Button autoWidth onClick={() => setRenaming(true)}>Đổi tên</Button>}
@@ -90,7 +92,7 @@ function ShipManagementContent({ id }: { id: string }) {
       <ShipOverview ship={ship}/>
       {ship.shipTypeId && ship.designReference && manufacturingFields.some(({ key }) => ship.designReference?.manufacturingMetadata?.[key] != null) &&
         <section className={styles.typeInformation} aria-labelledby="ship-design-heading"><div className={styles.sectionHeading}>
-          <h3 id="ship-design-heading">Thiết kế</h3><Link to={'/admin/ship-types/' + ship.shipTypeId}>{ship.shipTypeName || ship.shipTypeCode}</Link>
+          <h3 id="ship-design-heading">Thiết kế</h3><Link to={`${wsBase}/ship-types/${ship.shipTypeId}`}>{ship.shipTypeName || ship.shipTypeCode}</Link>
         </div><DesignVersionFacts design={ship.designReference} showReference={false} /></section>}
       {manager && ship.shipTypeId && <OperationalRecords id={id} archived={archived} />}
     </>}

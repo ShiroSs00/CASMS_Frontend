@@ -198,7 +198,7 @@ export function ProgramDestinations({ detail }: { detail: CruiseDetailView }) {
   return (
     <Panel title="Danh mục và công việc liên quan">
       <div className={styles.links}>
-        {access.has('ACTIVITY_READ') && canOpen('/admin/activities') && (
+        {access.has('ACTIVITY_READ') && canOpen('/asm/catalog/activities') && (
           <div className={styles.linkRow}>
             <div>
               <strong>Hoạt động trên tàu</strong>
@@ -207,13 +207,13 @@ export function ProgramDestinations({ detail }: { detail: CruiseDetailView }) {
             <ButtonLink
               tone="secondary"
               to={
-                access.canDo('ACTIVITY_CREATE') && canOpen('/admin/activities/new')
-                  ? '/admin/activities/new?' +
+                access.canDo('ACTIVITY_CREATE') && canOpen('/asm/catalog/activities/new')
+                  ? '/asm/catalog/activities/new?' +
                     new URLSearchParams({
                       cruiseId: detail.cruise.cruiseId,
-                      returnTo: '/admin/cruises/' + detail.cruise.cruiseId + '?section=program',
+                      returnTo: '/cruise-management/cruises/' + detail.cruise.cruiseId + '?section=program',
                     })
-                  : '/admin/activities?' + new URLSearchParams({ cruiseId: detail.cruise.cruiseId })
+                  : '/asm/catalog/activities?' + new URLSearchParams({ cruiseId: detail.cruise.cruiseId })
               }
             >
               {access.canDo('ACTIVITY_CREATE') ? 'Tạo hoạt động cho chuyến' : 'Mở hoạt động'}
@@ -231,7 +231,7 @@ export function ProgramDestinations({ detail }: { detail: CruiseDetailView }) {
             {allowedDepartureSections(access).some(([key]) => key === 'schedule') ? (
               <ButtonLink
                 tone="secondary"
-                to={'/admin/cruises/' + encodeURIComponent(detail.cruise.cruiseId) + '?section=schedule'}
+                to={'/cruise-management/cruises/' + encodeURIComponent(detail.cruise.cruiseId) + '?section=schedule'}
               >
                 Xem lịch và lần ghé
               </ButtonLink>
@@ -240,7 +240,7 @@ export function ProgramDestinations({ detail }: { detail: CruiseDetailView }) {
             )}
           </div>
         )}
-        {access.has('SERVICE_READ') && canOpen('/admin/services') && (
+        {access.has('SERVICE_READ') && canOpen('/asm/catalog/services') && (
           <div className={styles.linkRow}>
             <div>
               <strong>Dịch vụ và khung phục vụ</strong>
@@ -248,7 +248,7 @@ export function ProgramDestinations({ detail }: { detail: CruiseDetailView }) {
                 Cần đối chiếu kế hoạch phục vụ và bằng chứng với bộ phận phụ trách. Khung phục vụ không mặc nhiên tạo suất đặt hoặc xác nhận hoàn tất.
               </p>
             </div>
-            <ButtonLink tone="secondary" to="/admin/services">
+            <ButtonLink tone="secondary" to="/asm/catalog/services">
               Mở dịch vụ
             </ButtonLink>
           </div>
@@ -297,13 +297,13 @@ export function DepartureSalesBoundary({ cruiseId }: { cruiseId: string }) {
         </p>
         <p>Phát hành chuyến khởi hành và kết quả sẵn sàng vận hành không thay thế điều kiện mở bán.</p>
       </div>
-      {access.has('BOOKING_READ') && canRoleOpenAdminPath(access.roles, '/admin/bookings', '', access) && (
+      {access.has('BOOKING_READ') && canRoleOpenAdminPath(access.roles, '/booking-agent/bookings', '', access) && (
         <div className={styles.linkRow}>
           <div>
             <strong>Đặt chỗ hiện có</strong>
             <p>Tra cứu theo chuyến khởi hành trong chức năng đặt chỗ.</p>
           </div>
-          <ButtonLink tone="secondary" to="/admin/bookings">
+          <ButtonLink tone="secondary" to="/booking-agent/bookings">
             Mở danh sách đặt chỗ
           </ButtonLink>
         </div>

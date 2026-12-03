@@ -121,9 +121,9 @@ export function GroupForm({
         <p>Cần tạo ít nhất một chuyến tham quan bờ trước khi lập nhóm tour.</p>
         <div className={styles.actions}>
           {access.canDo('EXCURSION_CREATE') && (
-            <ButtonLink to="/admin/shore-excursions/new">+ Tạo tour bờ</ButtonLink>
+            <ButtonLink to="/asm/catalog/excursions/new">+ Tạo tour bờ</ButtonLink>
           )}
-          <ButtonLink tone="secondary" to="/admin/tour-groups">Quay lại</ButtonLink>
+          <ButtonLink tone="secondary" to="/asm/catalog/tour-groups">Quay lại</ButtonLink>
         </div>
       </Empty>
     )
@@ -162,7 +162,7 @@ export function GroupForm({
             <div><dt>Tập trung / khởi hành</dt><dd>{selected.startTime ? displayTime(selected.startTime) : 'Chưa có — bổ sung bên dưới'}</dd></div>
             <div><dt>Trở về dự kiến</dt><dd>{selected.plannedReturnTime ? displayTime(selected.plannedReturnTime) : 'Chưa có — bổ sung bên dưới'}</dd></div>
           </dl>
-          <p className={styles.hint}>{initial || customCount > 0 ? 'Nhóm đang có điều chỉnh riêng.' : 'Nhóm mặc định dùng thông tin của tour.'} <Link className={styles.link} to={`/admin/shore-excursions/${selected.shoreExcursionId}`}>Xem tour trên bờ</Link></p>
+          <p className={styles.hint}>{initial || customCount > 0 ? 'Nhóm đang có điều chỉnh riêng.' : 'Nhóm mặc định dùng thông tin của tour.'} <Link className={styles.link} to={`/asm/catalog/excursions/${selected.shoreExcursionId}`}>Xem tour trên bờ</Link></p>
         </section>
         {missingFields.length > 0 && <section className={styles.formSection} aria-labelledby="group-missing-title">
           <h3 id="group-missing-title">Bổ sung thông tin còn thiếu</h3>
@@ -208,7 +208,7 @@ export function GroupForm({
         )}
         <div className={styles.fullRow}><Field htmlFor="group-notes" label="Ghi chú riêng cho nhóm" error={errors.notes}><textarea id="group-notes" name="notes" maxLength={500} value={values.notes} aria-invalid={!!errors.notes} onChange={event => change('notes', event.target.value)} /></Field></div>
       </>}
-      <div className={styles.actions}><ButtonLink tone="secondary" to={cancelTo || (initial ? `/admin/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/admin/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/admin/tour-groups')}>Hủy</ButtonLink>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm'}</Button>}</div>
+      <div className={styles.actions}><ButtonLink tone="secondary" to={cancelTo || (initial ? `/asm/catalog/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/asm/catalog/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/asm/catalog/tour-groups')}>Hủy</ButtonLink>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm'}</Button>}</div>
     </fieldset></form>
   </>
 }

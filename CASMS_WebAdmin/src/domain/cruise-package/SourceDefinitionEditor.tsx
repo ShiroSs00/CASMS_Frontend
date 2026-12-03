@@ -74,7 +74,7 @@ export function SourceDefinitionEditor({ type, onCreated, onPendingChange, onOpe
       </>}
       <p>Đây là nội dung dùng chung. Ngày giờ, địa điểm trên tàu và sức chứa sẽ được cấu hình khi lập lần phục vụ thực tế.</p>
       {type === 'ACTIVITY' && <p>Hoạt động tạo tại đây chưa có sức chứa. Bổ sung sức chứa trong danh mục hoặc nhập khi lập lịch cho chuyến.</p>}
-      {type === 'ACTIVITY' && access.canDo('ACTIVITY_READ') && <ButtonLink tone="secondary" to="/admin/activities">Mở danh mục hoạt động</ButtonLink>}
+      {type === 'ACTIVITY' && access.canDo('ACTIVITY_READ') && <ButtonLink tone="secondary" to="/asm/catalog/activities">Mở danh mục hoạt động</ButtonLink>}
       <Button tone="secondary" disabled={!name.trim() || (type === 'EXCURSION' && !validExcursionFields)} onClick={() => void create()}>Tạo và chọn nội dung</Button>
       <Button tone="text" onClick={() => { if (pending) setConfirmDiscard(true); else discardAndClose() }}>Hủy tạo nội dung</Button>
     </fieldset>}

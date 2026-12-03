@@ -30,7 +30,7 @@ import {
   type ShoreExcursionDefinitionRequest,
 } from '../model/shore-excursion'
 
-const root = '/admin/shore-excursions'
+const root = '/asm/catalog/excursions'
 export function ShoreExcursionListPage() {
   const access = useSessionAccess()
   const navigate = useNavigate()
@@ -63,7 +63,7 @@ export function ShoreExcursionListPage() {
           label="Danh mục hoạt động và tour"
           value="excursions"
           onChange={next => {
-            if (next === 'activities') navigate('/admin/activities')
+            if (next === 'activities') navigate('/asm/catalog/activities')
           }}
           items={[
             { key: 'activities', label: 'Hoạt động trên tàu' },
@@ -474,7 +474,7 @@ function DefinitionDetail({ item, onReload }: { item: ShoreExcursionDefinition; 
         </Modal>
       )}
       <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
-        <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
+        <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
       </nav>
     </ShoreLayout>
   )
@@ -514,8 +514,8 @@ function ScheduledExcursionDetail({
   }
 
   const backTarget = safeReturnTo
-    || (rawCruiseId ? `/admin/program-operations?cruiseId=${encodeURIComponent(rawCruiseId)}` : `${root}?view=schedule`)
-  const backLabel = safeReturnTo?.startsWith('/admin/program-operations') || rawCruiseId
+    || (rawCruiseId ? `/asm/programs/${encodeURIComponent(rawCruiseId)}` : `${root}?view=schedule`)
+  const backLabel = safeReturnTo?.startsWith('/asm/programs') || safeReturnTo?.startsWith('/admin/program-operations') || rawCruiseId
     ? '← Quay lại điều hành chương trình'
     : safeReturnTo
       ? '← Quay lại chương trình chuyến'
@@ -546,7 +546,7 @@ function ScheduledExcursionDetail({
         <ExcursionFacts item={item} />
         <Notice title="Tour chưa gắn với lần ghé cảng">Chưa có chuyến khởi hành để đăng ký hoặc điểm danh hành khách. Tour này không tự trở thành quyền lợi trong Gói du thuyền.</Notice>
         <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
-          <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
+          <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
           {item.definitionId && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${item.definitionId}?kind=definition`}>Tour gốc trong danh mục</ButtonLink>}
         </nav>
       </>
@@ -568,10 +568,10 @@ function ScheduledExcursionDetail({
           <>
             <ExcursionFacts item={item} />
             <nav className={styles.relatedLinks} aria-label="Liên kết liên quan">
-              <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
+              <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/suppliers/${item.supplierId}`}>Nhà cung cấp</ButtonLink>
               {item.definitionId && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${item.definitionId}?kind=definition`}>Tour gốc trong danh mục</ButtonLink>}
-              <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/tour-groups?excursionId=${item.shoreExcursionId}`}>Trang nhóm khách độc lập</ButtonLink>
-              {(access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" size="compact" autoWidth to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Trang đăng ký độc lập</ButtonLink>}
+              <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/catalog/tour-groups?excursionId=${item.shoreExcursionId}`}>Trang nhóm khách độc lập</ButtonLink>
+              {(access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && <ButtonLink tone="secondary" size="compact" autoWidth to={`/asm/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Trang đăng ký độc lập</ButtonLink>}
             </nav>
             <ExcursionAvailability excursion={item} />
           </>
@@ -581,7 +581,7 @@ function ScheduledExcursionDetail({
             ? renderRegistrations({ mode: 'registrations', context: registrationContext })
             : (access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && (
               <Panel title="Đăng ký tham gia">
-                <ButtonLink to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Mở đăng ký tour</ButtonLink>
+                <ButtonLink to={`/asm/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Mở đăng ký tour</ButtonLink>
               </Panel>
             )
         )}
@@ -590,7 +590,7 @@ function ScheduledExcursionDetail({
             ? renderTourGroups({ excursionId: id, returnTo: returnToGroups })
             : (
               <Panel title="Nhóm khách">
-                <ButtonLink to={`/admin/tour-groups?excursionId=${encodeURIComponent(id)}`}>Mở nhóm khách</ButtonLink>
+                <ButtonLink to={`/asm/catalog/tour-groups?excursionId=${encodeURIComponent(id)}`}>Mở nhóm khách</ButtonLink>
               </Panel>
             )
         )}
@@ -599,7 +599,7 @@ function ScheduledExcursionDetail({
             ? renderRegistrations({ mode: 'participation', context: registrationContext })
             : (access.canDo('ACTIVITY_ATTENDANCE') || access.canDo('ACTIVITY_REGISTRATION')) && (
               <Panel title="Tiến độ tham gia">
-                <ButtonLink to={`/admin/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Mở tiến độ tham gia</ButtonLink>
+                <ButtonLink to={`/asm/activity-registrations?excursionId=${encodeURIComponent(id)}`}>Mở tiến độ tham gia</ButtonLink>
               </Panel>
             )
         )}

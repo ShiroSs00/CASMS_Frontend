@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { routes } from '@/shared/routing'
 import { Badge, Button, ButtonLink, Empty, Field, PageHeader } from '@/shared/ui'
 import { activityApi } from '../api/activity-api'
 import { activityStatusLabels, activityTime } from '../model/activity'
@@ -41,7 +42,7 @@ export function AssignedActivityWorkspace() {
             <p className={styles.context}>{cruises.data?.find(cruise => cruise.cruiseId === item.cruiseId)?.cruiseName ?? (cruises.loading ? 'Đang tải tên chuyến…' : 'Chưa đọc được tên chuyến')}</p>
             <dl><div><dt>Địa điểm</dt><dd>{item.location || 'Chưa ghi địa điểm'}</dd></div><div><dt>Boong / cabin</dt><dd>{[item.deckName || (item.deckNumber != null ? `Boong ${item.deckNumber}` : ''), item.cabinNumber ? `Cabin ${item.cabinNumber}` : ''].filter(Boolean).join(' · ') || 'Chưa ghi nhận'}</dd></div></dl>
           </div>
-          <div className={styles.action}><ButtonLink autoWidth tone={item.status === 'IN_PROGRESS' ? 'primary' : 'secondary'} to={`/admin/activities/${item.id}`}>{item.status === 'IN_PROGRESS' ? 'Điểm danh hành khách' : 'Xem nhiệm vụ'}</ButtonLink></div>
+          <div className={styles.action}><ButtonLink autoWidth tone={item.status === 'IN_PROGRESS' ? 'primary' : 'secondary'} to={routes.onboardStaff.activities.detail(item.id)}>{item.status === 'IN_PROGRESS' ? 'Điểm danh hành khách' : 'Xem nhiệm vụ'}</ButtonLink></div>
         </li>)}
       </ol>}
     </section>

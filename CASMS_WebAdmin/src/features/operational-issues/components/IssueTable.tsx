@@ -19,12 +19,12 @@ export function IssueTable({ issues }: { issues: OperationalIssue[] }) {
                 <Link
                   className={styles.issueLink}
                   state={{ returnTo }}
-                  to={`/admin/issues/${issue.id}`}
+                  to={`/operations/issues/${issue.id}`}
                 >
                   {issue.code}
                 </Link>
               </td>
-              <td><Link className={styles.issueName} state={{ returnTo }} to={`/admin/issues/${issue.id}`}>{issue.displayTitle}</Link></td>
+              <td><Link className={styles.issueName} state={{ returnTo }} to={`/operations/issues/${issue.id}`}>{issue.displayTitle}</Link></td>
               <td>
                 <IssueSeverityBadge severity={issue.severity} />
               </td>

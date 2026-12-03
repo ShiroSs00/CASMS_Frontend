@@ -31,7 +31,7 @@ export function IssueDetailPage() {
   const { issueId } = useParams()
   const location = useLocation()
   const { state, reload } = useIssueDetail(issueId)
-  const returnTo = (location.state as DetailLocationState | null)?.returnTo ?? '/admin/issues'
+  const returnTo = (location.state as DetailLocationState | null)?.returnTo ?? '/operations/issues'
   return (
     <AdminFrame>
       {state.status === 'loading' ? <IssueListState kind="loading" /> : null}
@@ -39,7 +39,7 @@ export function IssueDetailPage() {
         <section className={styles.statePanel}>
           <h1>Không tìm thấy sự cố</h1>
           <p>{state.error}</p>
-          <Link className={styles.secondaryButton} to="/admin/issues">
+          <Link className={styles.secondaryButton} to="/operations/issues">
             Về danh sách
           </Link>
         </section>
@@ -48,7 +48,7 @@ export function IssueDetailPage() {
         <section className={styles.statePanel}>
           <h1>Bạn chưa có quyền truy cập</h1>
           <p>{state.error}</p>
-          <Link className={styles.secondaryButton} to="/admin/issues">
+          <Link className={styles.secondaryButton} to="/operations/issues">
             Về danh sách
           </Link>
         </section>
@@ -63,12 +63,12 @@ export function IssueDetailPage() {
             actions={<>
 
               {state.issue.status === 'OPEN' && access.canDo('OPERATIONAL_ISSUE_UPDATE') && (
-                <Link className={styles.secondaryButton} to={`/admin/issues/${state.issue.id}/edit`}>
+                <Link className={styles.secondaryButton} to={`/operations/issues/${state.issue.id}/edit`}>
                   Chỉnh sửa sự cố
                 </Link>
               )}
-              <Link className={styles.secondaryButton} to={`/admin/ships/${state.issue.ship.id}`}>Xem tàu liên quan</Link>
-              {state.issue.cruise && <Link className={styles.secondaryButton} to={`/admin/cruises/${state.issue.cruise.id}`}>Xem chuyến liên quan</Link>}
+              <Link className={styles.secondaryButton} to={`/ship-management/ships/${state.issue.ship.id}`}>Xem tàu liên quan</Link>
+              {state.issue.cruise && <Link className={styles.secondaryButton} to={`/operations/cruises/${state.issue.cruise.id}`}>Xem chuyến liên quan</Link>}
               <Link className={styles.secondaryButton} to={returnTo}>Quay lại danh sách</Link>
                         </>} />
           <div className={styles.detailGrid}>

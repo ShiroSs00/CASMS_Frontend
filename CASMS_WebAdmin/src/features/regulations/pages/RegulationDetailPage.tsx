@@ -72,7 +72,7 @@ export function RegulationDetailPage() {
     lock.current = true; setBusy(true); setError(''); setSuccess('')
     try {
       const next = await regulationsApi.createVersion(regulationId)
-      navigate(`/admin/regulations/${next.id}/edit`)
+      navigate(`/operations/regulations/${next.id}/edit`)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Không tạo được phiên bản quy định mới.')
     } finally {
@@ -85,7 +85,7 @@ export function RegulationDetailPage() {
     lock.current = true; setBusy(true); setError('')
     try {
       await regulationsApi.deleteUnused(regulationId)
-      navigate('/admin/regulations')
+      navigate('/operations/regulations')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Không thể xóa quy định.')
     } finally {
@@ -95,11 +95,11 @@ export function RegulationDetailPage() {
 
   return <AdminFrame>
     {loading && <LoadingPanel />}
-    {!loading && !data && <><PageHeader title={error ? 'Không tải được quy định' : 'Không tìm thấy quy định'} description={error || 'Quy định không tồn tại hoặc đã được xóa.'} /><Button tone="secondary" onClick={() => navigate('/admin/regulations')}>Về danh sách</Button></>}
+    {!loading && !data && <><PageHeader title={error ? 'Không tải được quy định' : 'Không tìm thấy quy định'} description={error || 'Quy định không tồn tại hoặc đã được xóa.'} /><Button tone="secondary" onClick={() => navigate('/operations/regulations')}>Về danh sách</Button></>}
     {data && <>
-      <PageHeader title={data.regulation.name} description={`${data.regulation.code} · ${typeLabels[data.regulation.type]}`} actions={<><Button tone="secondary" onClick={() => navigate('/admin/regulations')}>Về danh sách</Button>{data.regulation.status === 'ACTIVE'
+      <PageHeader title={data.regulation.name} description={`${data.regulation.code} · ${typeLabels[data.regulation.type]}`} actions={<><Button tone="secondary" onClick={() => navigate('/operations/regulations')}>Về danh sách</Button>{data.regulation.status === 'ACTIVE'
         ? (access.canDo('REGULATION_CREATE') ? <Button busy={busy} disabled={busy} onClick={() => void handleCreateVersion()}>Tạo phiên bản mới</Button> : null)
-        : (access.canDo('REGULATION_UPDATE') ? <Button disabled={!access.canDo('REGULATION_UPDATE')} onClick={() => navigate(`/admin/regulations/${regulationId}/edit`)}>Chỉnh sửa</Button> : null)}</>} />
+        : (access.canDo('REGULATION_UPDATE') ? <Button disabled={!access.canDo('REGULATION_UPDATE')} onClick={() => navigate(`/operations/regulations/${regulationId}/edit`)}>Chỉnh sửa</Button> : null)}</>} />
       <div className={styles.summaryBadges}><StatusBadge status={data.regulation.status} /></div>
       {error && !nextStatus && !deleteOpen && <Notice title="Chưa thể thực hiện" tone="error">{error}</Notice>}
       {success && <Notice title="Đã cập nhật" tone="success">{success}</Notice>}

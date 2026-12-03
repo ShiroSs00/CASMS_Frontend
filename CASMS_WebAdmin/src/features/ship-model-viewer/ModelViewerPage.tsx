@@ -317,7 +317,8 @@ export function ModelViewerPage() {
   }
 
   const listQuery = listParams().toString()
-  const listPath = '/admin/ship-models' + (listQuery ? '?' + listQuery : '')
+  const modelRoot = window.location.pathname.startsWith('/admin/') ? '/admin/ship-models' : '/ship-management/ship-models'
+  const listPath = modelRoot + (listQuery ? '?' + listQuery : '')
 
   function selectShipParams(id: string) {
     const next = listParams()
@@ -474,7 +475,7 @@ export function ModelViewerPage() {
                         <td>
                           <Link
                             className={styles.designLink}
-                            to={'/admin/ship-models?' + selectShipParams(row.shipId).toString()}
+                            to={(window.location.pathname.startsWith('/admin/') ? '/admin/ship-models?' : '/ship-management/ship-models?') + selectShipParams(row.shipId).toString()}
                             aria-label={'Quản lý thiết bị tàu ' + row.shipCode}
                           >
                             Quản lý thiết bị

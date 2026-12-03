@@ -129,7 +129,7 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
   return <>{guard.prompt}
     {(stops.loading || suppliers.loading) && <Loading label="Đang tải điểm dừng và nhà cung cấp…" />}
     {[stops, suppliers].map((query, index) => query.error && <Notice key={index} tone="error" title={`Không tải được ${index ? 'nhà cung cấp' : 'điểm dừng'}`}>{query.error.message}<Button onClick={query.retry}>Thử lại</Button></Notice>)}
-    {!stops.loading && stops.data?.length === 0 && <Notice title="Chưa có điểm dừng">Cần có chuyến khởi hành và lần ghé cảng để bố trí lịch tổ chức. <Link to="/admin/cruises">Xem chuyến khởi hành</Link></Notice>}
+    {!stops.loading && stops.data?.length === 0 && <Notice title="Chưa có điểm dừng">Cần có chuyến khởi hành và lần ghé cảng để bố trí lịch tổ chức. <Link to="/cruise-management/cruises">Xem chuyến khởi hành</Link></Notice>}
     {contextError && <Notice tone="error" title="Kiểm tra thông tin liên quan">{contextError}</Notice>}
     <EditorLayout ><form className={styles.form} onSubmit={submit} noValidate>
       <fieldset disabled={busy}>
@@ -166,7 +166,7 @@ export function ExcursionForm({ initial, busy, pending=busy, onSave }: { initial
             inputMode={key === 'price' ? 'decimal' : undefined} value={key === 'startTime' || key === 'plannedReturnTime' ? timeValue(key) : effectiveValues[key]} disabled={(type==='datetime-local'&&!hasZone) || (key === 'excursionName' && Boolean(activeDefinition))} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? `excursion-${key}-hint` : undefined}
             onChange={(event) => change(key, event.target.value)} />
         </Field></div>)}
-        <div className={styles.actions}><Link className={styles.link} to={returnTo ?? (initial ? `/admin/shore-excursions/${initial.shoreExcursionId}` : '/admin/shore-excursions')}>Quay lại</Link>{access.canDo(initial ? 'EXCURSION_UPDATE' : 'EXCURSION_CREATE') && <Button type="submit" disabled={busy || Boolean(terminalBlocker) || stops.loading || suppliers.loading || Boolean(stops.error || suppliers.error) || !stops.data?.length}>{busy ? 'Đang lưu…' : 'Lưu chuyến tham quan'}</Button>}</div>
+        <div className={styles.actions}><Link className={styles.link} to={returnTo ?? (initial ? `/asm/catalog/excursions/${initial.shoreExcursionId}` : '/asm/catalog/excursions')}>Quay lại</Link>{access.canDo(initial ? 'EXCURSION_UPDATE' : 'EXCURSION_CREATE') && <Button type="submit" disabled={busy || Boolean(terminalBlocker) || stops.loading || suppliers.loading || Boolean(stops.error || suppliers.error) || !stops.data?.length}>{busy ? 'Đang lưu…' : 'Lưu chuyến tham quan'}</Button>}</div>
       </fieldset>
     </form></EditorLayout>
   </>

@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { journeyTime, SHIP_TIME_ZONE, validTimeZone, zonedInput } from '@/shared/lib/journey-time'
+import { routes } from '@/shared/routing'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Icon, Loading, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { activityApi } from '../api/activity-api'
 import { ActivityFrame } from '../components/ActivityUI'
@@ -325,11 +326,12 @@ function buildDetailReturnTo(
   day: string,
   itemStatus: string,
 ): string {
-  const q = new URLSearchParams({ cruiseId, tab })
-  if (itemQ.trim()) q.set('itemQ', itemQ.trim())
-  if (day) q.set('day', day)
-  if (itemStatus && itemStatus !== 'ALL') q.set('itemStatus', itemStatus)
-  return `/admin/program-operations?${q.toString()}`
+  return routes.asm.programs.detail(cruiseId, {
+    tab,
+    itemQ: itemQ.trim() || undefined,
+    day: day || undefined,
+    itemStatus: itemStatus && itemStatus !== 'ALL' ? itemStatus : undefined,
+  })
 }
 
 function renderRegistrationCell(
@@ -500,9 +502,7 @@ function CruiseOperationPicker({
               headers={['Chuyến khởi hành', 'Thời gian (UTC+7)', 'Trạng thái', 'Thao tác']}
             >
               {paged.map((cruise) => {
-                const detailParams = new URLSearchParams({ cruiseId: cruise.cruiseId })
-                if (listBackQuery) detailParams.set('fromList', listBackQuery)
-                const targetUrl = `/admin/program-operations?${detailParams.toString()}`
+                const targetUrl = routes.asm.programs.detail(cruise.cruiseId, listBackQuery ? { fromList: listBackQuery } : undefined)
                 const statusLabel = cruise.status
                   ? (CRUISE_STATUS_LABELS[cruise.status as CruiseStatus] ?? cruise.status)
                   : 'Chưa xác định'
@@ -568,8 +568,9 @@ export function ProgramOperationsPage({
   fetchExcursions?: (signal?: AbortSignal) => Promise<ProgramExcursionRecord[]>
 } = {}) {
   const access = useSessionAccess()
+  const { cruiseId: paramCruiseId } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
-  const selectedCruiseId = searchParams.get('cruiseId')?.trim() ?? ''
+  const selectedCruiseId = paramCruiseId?.trim() || searchParams.get('cruiseId')?.trim() || ''
   const rawTab = searchParams.get('tab')
   const activeTab: ProgramTab = rawTab === 'activities' || rawTab === 'excursions' || rawTab === 'schedule' ? rawTab : 'schedule'
   const itemSearch = searchParams.get('itemQ') ?? ''
@@ -705,14 +706,15 @@ export function ProgramOperationsPage({
   const updateDetailParams = useCallback(
     (patch: Record<string, string | null>) => {
       const next = new URLSearchParams(searchParams)
-      next.set('cruiseId', selectedCruiseId)
+      if (!paramCruiseId && selectedCruiseId) next.set('cruiseId', selectedCruiseId)
+      else next.delete('cruiseId')
       for (const [key, value] of Object.entries(patch)) {
         if (!value || value === 'ALL') next.delete(key)
         else next.set(key, value)
       }
       setSearchParams(next, { replace: true, preventScrollReset: true })
     },
-    [searchParams, selectedCruiseId, setSearchParams],
+    [paramCruiseId, searchParams, selectedCruiseId, setSearchParams],
   )
 
   const activitiesReady = canReadActivities && activitiesQuery.data != null && !activitiesQuery.error
@@ -817,7 +819,7 @@ export function ProgramOperationsPage({
     }),
   ])
 
-  const backListUrl = fromList ? `/admin/program-operations?${fromList}` : '/admin/program-operations'
+  const backListUrl = fromList ? `${routes.asm.programs.list()}?${fromList}` : routes.asm.programs.list()
   const returnTo = buildDetailReturnTo(selectedCruiseId, activeTab, itemSearch, selectedDay, statusFilter)
   const cruiseStatusText = selectedCruise?.status
     ? (CRUISE_STATUS_LABELS[selectedCruise.status as CruiseStatus] ?? selectedCruise.status)
@@ -838,8 +840,8 @@ export function ProgramOperationsPage({
         <PageHeader
           title={selectedCruise ? selectedCruise.cruiseName : 'Điều hành chương trình'}
           breadcrumbItems={[
-            { label: 'Điều hành chương trình', to: backListUrl },
-            { label: selectedCruise?.cruiseCode ?? selectedCruiseId, to: `/admin/program-operations?cruiseId=${encodeURIComponent(selectedCruiseId)}` },
+            { label: 'Quản lý chương trình', to: backListUrl },
+            { label: selectedCruise?.cruiseCode ?? selectedCruiseId, to: routes.asm.programs.detail(selectedCruiseId) },
           ]}
           actions={
             <>
@@ -1005,7 +1007,7 @@ export function ProgramOperationsPage({
                   {group.rows.map((row) => {
                     if (row.item.kind === 'activity') {
                       const act = row.item.activity
-                      const detailUrl = `/admin/activities/${encodeURIComponent(act.id)}?cruiseId=${encodeURIComponent(selectedCruiseId)}&returnTo=${encodeURIComponent(returnTo)}`
+                      const detailUrl = routes.asm.programs.activity(selectedCruiseId, act.id, { cruiseId: selectedCruiseId, returnTo })
                       const locationText = [
                         act.deckName || (act.deckNumber != null ? `Boong ${act.deckNumber}` : null),
                         act.cabinNumber ? `Cabin ${act.cabinNumber}` : null,
@@ -1034,7 +1036,7 @@ export function ProgramOperationsPage({
                       )
                     }
                     const ex = row.item.excursion
-                    const detailUrl = `/admin/shore-excursions/${encodeURIComponent(ex.shoreExcursionId)}?cruiseId=${encodeURIComponent(selectedCruiseId)}&returnTo=${encodeURIComponent(returnTo)}`
+                    const detailUrl = routes.asm.programs.excursion(selectedCruiseId, ex.shoreExcursionId, { cruiseId: selectedCruiseId, returnTo })
                     return (
                       <tr key={`exc-${ex.shoreExcursionId}`}>
                         <td className={styles.numericCell}>{row.timeText}</td>
@@ -1107,7 +1109,7 @@ export function ProgramOperationsPage({
                 headers={['Hoạt động', 'Thời gian (UTC+7)', 'Địa điểm', 'Khách đăng ký', 'Sức chứa', 'Trạng thái', 'Thao tác']}
               >
                 {filteredActivities.map((act) => {
-                  const detailUrl = `/admin/activities/${encodeURIComponent(act.id)}?cruiseId=${encodeURIComponent(selectedCruiseId)}&returnTo=${encodeURIComponent(returnTo)}`
+                  const detailUrl = routes.asm.programs.activity(selectedCruiseId, act.id, { cruiseId: selectedCruiseId, returnTo })
                   const locationText = [
                     act.deckName || (act.deckNumber != null ? `Boong ${act.deckNumber}` : null),
                     act.cabinNumber ? `Cabin ${act.cabinNumber}` : null,
@@ -1181,7 +1183,7 @@ export function ProgramOperationsPage({
                 headers={['Tour trên bờ', 'Thời gian', 'Điểm tập trung & Nhà cung cấp', 'Khách đăng ký', 'Sức chứa', 'Trạng thái', 'Thao tác']}
               >
                 {filteredExcursions.map((ex) => {
-                  const detailUrl = `/admin/shore-excursions/${encodeURIComponent(ex.shoreExcursionId)}?cruiseId=${encodeURIComponent(selectedCruiseId)}&returnTo=${encodeURIComponent(returnTo)}`
+                  const detailUrl = routes.asm.programs.excursion(selectedCruiseId, ex.shoreExcursionId, { cruiseId: selectedCruiseId, returnTo })
                   const tz = ex.cruiseStopId && validTimeZone(stopTimeZones.get(ex.cruiseStopId))
                     ? stopTimeZones.get(ex.cruiseStopId)!
                     : SHIP_TIME_ZONE

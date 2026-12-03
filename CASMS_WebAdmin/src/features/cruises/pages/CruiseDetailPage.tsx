@@ -166,9 +166,9 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
       {state.status === 'loading' && !state.data && <Loading label="Đang tải chi tiết chuyến khởi hành…" />}
       {state.status === 'error' && (state.forbidden
         ? <Notice title="Chuyến khởi hành ngoài phạm vi công việc" tone="warning">
-            {operations ? <><p>Bạn chỉ xem được hồ sơ đã chuyển cho vận hành.</p><ButtonLink tone="secondary" to="/admin/cruise-plan-reviews">Về hồ sơ đã tiếp nhận</ButtonLink></>
-              : serviceWorkspace ? <><p>Mở chuyến khởi hành từ yêu cầu được giao để xem chương trình.</p><ButtonLink tone="secondary" to="/admin/preparation-requests">Về yêu cầu chuẩn bị chương trình</ButtonLink></>
-                : <><p>Bạn chỉ xem được các chuyến khởi hành trong phạm vi công việc của mình.</p><ButtonLink tone="secondary" to="/admin/cruises">Về danh sách chuyến khởi hành</ButtonLink></>}
+            {operations ? <><p>Bạn chỉ xem được hồ sơ đã chuyển cho vận hành.</p><ButtonLink tone="secondary" to="/operations/reviews">Về hồ sơ đã tiếp nhận</ButtonLink></>
+              : serviceWorkspace ? <><p>Mở chuyến khởi hành từ yêu cầu được giao để xem chương trình.</p><ButtonLink tone="secondary" to="/asm/preparation">Về yêu cầu chuẩn bị chương trình</ButtonLink></>
+                : <><p>Bạn chỉ xem được các chuyến khởi hành trong phạm vi công việc của mình.</p><ButtonLink tone="secondary" to="/cruise-management/cruises">Về danh sách chuyến khởi hành</ButtonLink></>}
           </Notice>
         : <Notice title="Không tải được chuyến khởi hành" tone="error"><p>{state.error}</p><Button onClick={()=>void reload()}>Thử lại</Button></Notice>)}
       {state.data && (() => {
@@ -187,7 +187,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
         return <>
           {detail.supplementaryLoading && <Loading label="Đang tải thông tin liên quan đến chuyến…" />}
           {Object.entries(detail.supplementaryErrors ?? {}).map(([key, message]) => <Notice key={key} title={`Chưa tải được ${{ ship: 'tàu', departurePort: 'cảng đi', returnPort: 'cảng về', readiness: 'điều kiện sẵn sàng', capacity: 'sức chứa', issues: 'sự cố', regulations: 'quy định', itinerary: 'lịch trình' }[key] ?? 'thông tin liên quan'}`} tone="error"><p>{message}</p><Button onClick={()=>void reload()}>Thử lại</Button></Notice>)}
-          <PageHeader title={cruise.cruiseName} description={cruise.cruiseCode} actions={<>{showDepartureStart&&section!=='departure-start'&&<Button tone="secondary" onClick={()=>goSection('departure-start')}>Chuẩn bị xuất bến</Button>}<ButtonLink to={operations?'/admin/cruise-plan-reviews':cruiseListReturn(params.get('returnTo'))} tone="secondary">{operations?'Về hồ sơ đã tiếp nhận':'Danh sách chuyến khởi hành'}</ButtonLink>{!reviewStep&&(!manager||crmCanEdit)&&cruise.status === 'DRAFT' && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={`/admin/cruises/${cruise.cruiseId}/edit`} tone="primary">Chỉnh sửa chuyến khởi hành</ButtonLink>}</>} />
+          <PageHeader title={cruise.cruiseName} description={cruise.cruiseCode} actions={<>{showDepartureStart&&section!=='departure-start'&&<Button tone="secondary" onClick={()=>goSection('departure-start')}>Chuẩn bị xuất bến</Button>}<ButtonLink to={operations?'/operations/reviews':cruiseListReturn(params.get('returnTo'))} tone="secondary">{operations?'Về hồ sơ đã tiếp nhận':'Danh sách chuyến khởi hành'}</ButtonLink>{!reviewStep&&(!manager||crmCanEdit)&&cruise.status === 'DRAFT' && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={`/cruise-management/cruises/${cruise.cruiseId}/edit`} tone="primary">Chỉnh sửa chuyến khởi hành</ButtonLink>}</>} />
           <CruisePreparationOverview
             detail={detail}
             saleState={sellability.data?.publicSaleState}
@@ -287,7 +287,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 {!detail.ship&&detail.shipAssignmentContext?.shipId&&<p>Tàu hiện tại: {detail.shipAssignmentContext.shipName??'Chưa tải được tên tàu'} · {detail.shipAssignmentContext.shipCode??'Chưa tải được mã tàu'}</p>}
                 {!detail.ship && !detail.shipAssignmentContext?.shipId && <p className={preparationStyles.overviewStatusMeta}>Chuyến khởi hành chưa được phân công tàu.</p>}
                 {detail.shipCompatibility&&(!detail.shipCompatibility.compatible ? <Notice title="Cần đối chiếu điều kiện tàu" tone="warning"><p>{detail.shipCompatibility.issues.join(' ')}</p></Notice> : <div className={preparationStyles.shipCompatRow}><Badge label="Đủ điều kiện hoạt động" tone="success" /></div>)}
-                {detail.ship&&access.has('SHIP_READ')&&<div className={preparationStyles.actionGroup}><ButtonLink tone="secondary" size="compact" to={`/admin/ships/${encodeURIComponent(detail.ship.shipId)}`}>Xem hồ sơ tàu</ButtonLink></div>}
+                {detail.ship&&access.has('SHIP_READ')&&<div className={preparationStyles.actionGroup}><ButtonLink tone="secondary" size="compact" to={`/ship-management/ships/${encodeURIComponent(detail.ship.shipId)}`}>Xem hồ sơ tàu</ButtonLink></div>}
               </Panel>}
               {access.canDo('CRUISE_REGULATION_READ') && (
                 <CruiseRegulationsPanel
@@ -322,7 +322,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                   refreshKey={checkEpoch} onChanged={() => void reload()} onScheduleChange={() => goSection('changes')} />}
               {access.canDo('OPERATIONAL_ISSUE_READ') && <Panel title={detail.supplementaryLoading || detail.supplementaryErrors?.issues ? 'Sự cố liên quan' : `Sự cố liên quan · ${detail.issues.filter((issue) => issue.status === 'OPEN' || issue.status === 'IN_PROGRESS').length} đang mở`}>
             {detail.issues.length ? <ul className={styles.compactList}>{detail.issues.map((issue) => <li key={issue.issueId}><span><Badge label={issueSeverityVi[issue.severity] ?? 'Chưa phân loại'} tone={issue.severity === 'CRITICAL' ? 'error' : issue.severity === 'HIGH' ? 'warning' : 'info'} /> <strong>{issue.issueCode}</strong></span><span>{issue.description} · {issueStatusVi[issue.status] ?? 'Chưa xác định'}</span></li>)}</ul> : !detail.supplementaryLoading && !detail.supplementaryErrors?.issues && <Empty title="Không có sự cố liên quan" />}
-            <Link className={styles.inlineLink} to={`/admin/issues?cruise=${cruise.cruiseId}`}>Xem danh sách sự cố →</Link>
+            <Link className={styles.inlineLink} to={`/operations/issues?cruise=${cruise.cruiseId}`}>Xem danh sách sự cố →</Link>
           </Panel>}
 </section>}
             {section==='transaction-policy'&&operations&&<section id="departure-panel-transaction-policy" role="tabpanel" aria-labelledby="departure-tab-transaction-policy"><p>Chính sách cho các giao dịch tiếp theo. Phê duyệt hồ sơ gói và mở bán là các quyết định riêng.</p><DeparturePricingPolicy packageManaged={showSaleTerms} cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()}/></section>}
@@ -358,7 +358,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                   refreshKey={checkEpoch} onChanged={() => void reload()} onScheduleChange={() => goSection('changes')} />}
               {access.canDo('OPERATIONAL_ISSUE_READ') && <Panel title={detail.supplementaryLoading || detail.supplementaryErrors?.issues ? 'Sự cố liên quan' : `Sự cố liên quan · ${detail.issues.filter((issue) => issue.status === 'OPEN' || issue.status === 'IN_PROGRESS').length} đang mở`}>
             {detail.issues.length ? <ul className={styles.compactList}>{detail.issues.map((issue) => <li key={issue.issueId}><span><Badge label={issueSeverityVi[issue.severity] ?? 'Chưa phân loại'} tone={issue.severity === 'CRITICAL' ? 'error' : issue.severity === 'HIGH' ? 'warning' : 'info'} /> <strong>{issue.issueCode}</strong></span><span>{issue.description} · {issueStatusVi[issue.status] ?? 'Chưa xác định'}</span></li>)}</ul> : !detail.supplementaryLoading && !detail.supplementaryErrors?.issues && <Empty title="Không có sự cố liên quan" />}
-            <Link className={styles.inlineLink} to={`/admin/issues?cruise=${cruise.cruiseId}`}>Xem danh sách sự cố →</Link>
+            <Link className={styles.inlineLink} to={`/operations/issues?cruise=${cruise.cruiseId}`}>Xem danh sách sự cố →</Link>
           </Panel>}
 </>}
             </section>}

@@ -1,3 +1,4 @@
+import { routes } from '@/shared/routing'
 import { useCallback, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -87,7 +88,7 @@ function ManagedActivityList() {
         actions={
           <>
             {canOpenRegistrations && (
-              <ButtonLink tone="secondary" to="/admin/activity-registrations">
+              <ButtonLink tone="secondary" to={routes.asm.activityRegistrations()}>
                 Đăng ký và điểm danh
               </ButtonLink>
             )}
@@ -106,7 +107,7 @@ function ManagedActivityList() {
                       Xếp lịch vào chuyến
                     </Button>
                   )}
-                  <ButtonLink to="/admin/activities/new">
+                  <ButtonLink to={routes.asm.catalog.activities.new()}>
                     Tạo hoạt động mẫu
                   </ButtonLink>
                 </>
@@ -132,7 +133,7 @@ function ManagedActivityList() {
           label="Danh mục hoạt động và tour"
           value="activities"
           onChange={next => {
-            if (next === 'excursions') navigate('/admin/shore-excursions')
+            if (next === 'excursions') navigate(routes.asm.catalog.excursions.list())
           }}
           items={[
             { key: 'activities', label: 'Hoạt động trên tàu' },
@@ -189,7 +190,7 @@ function ManagedActivityList() {
                   {catalogItems.map(item => (
                     <tr key={item.id}>
                       <th scope="row">
-                        <Link className={styles.recordName} to={`/admin/activities/${item.id}`}>{item.name}</Link>
+                        <Link className={styles.recordName} to={routes.asm.catalog.activities.detail(item.id)}>{item.name}</Link>
                         <span className={styles.recordCode}>{item.code}</span>
                       </th>
                       <td>{item.category ? (activityCategoryLabels[item.category] ?? item.category) : 'Chưa phân loại'}</td>
@@ -197,7 +198,7 @@ function ManagedActivityList() {
                       <td data-numeric>{item.requiredStaffCount ?? 1}</td>
                       <td data-numeric>{item.price == null ? 'Chưa cấu hình' : `${item.price.toLocaleString('vi-VN')} ${item.currencyCode ?? ''}`}</td>
                       <td>
-                        <ButtonLink tone="text" size="compact" autoWidth to={`/admin/activities/${item.id}`}>Chi tiết</ButtonLink>
+                        <ButtonLink tone="text" size="compact" autoWidth to={routes.asm.catalog.activities.detail(item.id)}>Chi tiết</ButtonLink>
                       </td>
                     </tr>
                   ))}
@@ -327,7 +328,7 @@ function ManagedActivityList() {
                       autoWidth
                       onClick={() => {
                         setPickerOpen(false)
-                        navigate(`/admin/cruises/${encodeURIComponent(item.cruiseId)}?work=program&programKind=activities&openCreate=1`)
+                        navigate(routes.asm.preparation.program(item.cruiseId, { programKind: 'activities', openCreate: 1 }))
                       }}
                     >
                       Xếp lịch hoạt động

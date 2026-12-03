@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
@@ -29,6 +29,7 @@ export function HrStaffingWorkspace() {
   const access = useSessionAccess()
   const location = useLocation()
   const navigate = useNavigate()
+  const { cruiseId: paramCruiseId } = useParams()
   const [searchParams] = useSearchParams()
 
   const inbox = useReadQuery(`staffing-inbox:${access.userId}`, staffingApi.inbox)
@@ -44,7 +45,7 @@ export function HrStaffingWorkspace() {
   const [savedBanner, setSavedBanner] = useState('')
   const [lastReviewedId, setLastReviewedId] = useState('')
 
-  const urlCruiseId = searchParams.get('cruiseId') ?? ''
+  const urlCruiseId = paramCruiseId?.trim() || searchParams.get('cruiseId') || ''
   const urlRequestId = searchParams.get('requestId') ?? ''
 
   const retryInbox = inbox.retry

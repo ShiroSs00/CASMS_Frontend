@@ -36,7 +36,7 @@ export function ShipInfo({ ship }: { ship: Ship }) {
         ['Boong thực tế / cấu hình', `${value.actualDeckCount} / ${value.configuredTotalDecks}`],
         ['Số cabin', value.actualCabinCount], ['Cabin sẵn sàng', value.availableCabinCount],
       ]} />
-      <div className={styles.actions}><Link className={styles.link} to={`/admin/decks?ship=${ship.id}`}>Boong</Link><Link className={styles.link} to={`/admin/cabins?ship=${ship.id}`}>Cabin</Link></div>
+      <div className={styles.actions}><Link className={styles.link} to={`/ship-management/decks?ship=${ship.id}`}>Boong</Link><Link className={styles.link} to={`/ship-management/cabins?ship=${ship.id}`}>Cabin</Link></div>
     </> : <Notice title="Chưa có dữ liệu sức chứa" tone="warning">Hệ thống chưa trả báo cáo sức chứa.</Notice>}</ServicePanel>
     <ServicePanel title="Chuyến hiện tại" query={current}>{(value) => value ? <Definition rows={[
       ['Mã chuyến', value.code], ['Hành trình', value.name], ['Trạng thái', domainStatus('cruise', value.status)], ['Thời gian', `${formatDate(value.departure)} → ${formatDate(value.returnAt)}`],
@@ -58,7 +58,7 @@ export function DeckInfo({ deck }: { deck: Deck }) {
     <Panel title="Thông tin boong"><Definition rows={[
       ['Boong số', deck.number], ['Tên boong', deck.name || 'Chưa đặt tên'],
       ['Tàu', <>
-        <Link className={styles.link} to={`/admin/ships/${deck.shipId}`}>{parent.data ? `${parent.data.code} · ${parent.data.name}` : 'Xem tàu liên kết'}</Link>
+        <Link className={styles.link} to={`/ship-management/ships/${deck.shipId}`}>{parent.data ? `${parent.data.code} · ${parent.data.name}` : 'Xem tàu liên kết'}</Link>
         <DataState loading={parent.loading} error={parent.error} retry={parent.retry} />
       </>],
       ['Ngày tạo', formatDate(deck.createdAt)], ['Cập nhật gần nhất', formatDate(deck.updatedAt)],
@@ -67,8 +67,8 @@ export function DeckInfo({ deck }: { deck: Deck }) {
       ['Tổng số cabin', value.totalCabins], ['Cabin sẵn sàng', value.availableCabins], ['Tổng sức chứa hành khách', `${value.totalPassengerCapacity} khách`],
     ]} /> : <Notice title="Chưa nhận được thông tin sức chứa" tone="warning">Hệ thống chưa trả báo cáo boong.</Notice>}</ServicePanel>
     <ServicePanel title={`Cabin trên boong ${deck.number}`} query={cabins}>{(rows) => rows?.length ? <DataTable label="Cabin trên boong" numericColumns={[2]} headers={['Số cabin', 'Loại phòng', 'Sức chứa', 'Trạng thái', 'Thao tác']}>
-      {rows.map((row) => <tr key={row.id}><td>{row.number}</td><td>{cabinTypes[row.type]}</td><td data-numeric>{row.capacity} khách</td><td><StatusBadge status={row.status} /></td><td><Link className={styles.link} to={`/admin/cabins/${row.id}`}>Chi tiết</Link></td></tr>)}
-    </DataTable> : <Empty title="Boong chưa có cabin"><Link className={styles.link} to={`/admin/cabins/new?ship=${deck.shipId}&deck=${deck.id}`}>Thêm cabin</Link></Empty>}</ServicePanel>
+      {rows.map((row) => <tr key={row.id}><td>{row.number}</td><td>{cabinTypes[row.type]}</td><td data-numeric>{row.capacity} khách</td><td><StatusBadge status={row.status} /></td><td><Link className={styles.link} to={`/ship-management/cabins/${row.id}`}>Chi tiết</Link></td></tr>)}
+    </DataTable> : <Empty title="Boong chưa có cabin"><Link className={styles.link} to={`/ship-management/cabins/new?ship=${deck.shipId}&deck=${deck.id}`}>Thêm cabin</Link></Empty>}</ServicePanel>
   </>
 }
 export function CabinInfo({ cabin }: { cabin: Cabin }) {
@@ -89,9 +89,9 @@ export function CabinInfo({ cabin }: { cabin: Cabin }) {
   return <>
     <Panel title="Thông tin cabin"><Definition rows={[
       ['Số cabin', cabin.number], ['Loại phòng', cabinTypes[cabin.type]], ['Trạng thái', <StatusBadge status={cabin.status} />],
-      ['Tàu', <><Link className={styles.link} to={`/admin/ships/${cabin.shipId}`}>{parentShip.data ? `${parentShip.data.code} · ${parentShip.data.name}` : 'Xem tàu liên kết'}</Link>
+      ['Tàu', <><Link className={styles.link} to={`/ship-management/ships/${cabin.shipId}`}>{parentShip.data ? `${parentShip.data.code} · ${parentShip.data.name}` : 'Xem tàu liên kết'}</Link>
         <DataState loading={parentShip.loading} error={parentShip.error} retry={parentShip.retry} /></>],
-      ['Boong', <><Link className={styles.link} to={`/admin/decks/${cabin.deckId}`}>{parentDeck.data ? `Boong ${parentDeck.data.number} · ${parentDeck.data.name || 'Chưa đặt tên'}` : 'Xem boong liên kết'}</Link>
+      ['Boong', <><Link className={styles.link} to={`/ship-management/decks/${cabin.deckId}`}>{parentDeck.data ? `Boong ${parentDeck.data.number} · ${parentDeck.data.name || 'Chưa đặt tên'}` : 'Xem boong liên kết'}</Link>
         <DataState loading={parentDeck.loading} error={parentDeck.error} retry={parentDeck.retry} /></>],
       ['Sức chứa', `${cabin.capacity} khách`], ['Hỗ trợ tiếp cận', cabin.accessible ? 'Có' : 'Không'],
     ]} /></Panel>

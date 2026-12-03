@@ -451,7 +451,7 @@ function ServiceLocationRequestsInner({
         <Notice tone="warning" title="Chưa có quyền xử lý chuyến này">
           <p>{query.error.message}</p>
           {!shipManagerMode && (
-            <ButtonLink to="/admin/preparation-requests" tone="secondary">Yêu cầu chuẩn bị chuyến</ButtonLink>
+            <ButtonLink to="/asm/preparation" tone="secondary">Yêu cầu chuẩn bị chuyến</ButtonLink>
           )}
         </Notice>
         {guard.prompt}
@@ -800,7 +800,7 @@ function ServiceLocationRequestsInner({
                                 <Notice tone="error" title="Chưa cập nhật được bố trí">
                                   <p>{error.message}</p>
                                   {error.code === 'SERVICE_LOCATION_NOT_AVAILABLE' && (
-                                    <ButtonLink tone="secondary" size="compact" to={view.shipId ? `/admin/ships/${encodeURIComponent(view.shipId)}?tab=areas` : '/admin/ships'}>
+                                    <ButtonLink tone="secondary" size="compact" to={view.shipId ? `/ship-management/ships/${encodeURIComponent(view.shipId)}?tab=areas` : '/ship-management/ships'}>
                                       Cấu hình khu vực trên tàu
                                     </ButtonLink>
                                   )}

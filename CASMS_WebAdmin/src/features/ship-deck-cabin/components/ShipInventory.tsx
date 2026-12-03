@@ -54,8 +54,8 @@ export function ShipInventory({ ship, view, initialDeck = '', onDialog }: { ship
             <td className={styles.inventoryNumber}>{deck.number}</td><th scope="row">{deck.name || 'Chưa đặt tên'}</th>
             <td className={styles.inventoryNumber}>{counts?.get(deck.id)?.total ?? '—'}</td><td className={styles.inventoryNumber}>{counts?.get(deck.id)?.available ?? '—'}</td>
             <td><div className={styles.inventoryRowActions}>
-              {access.canDo('CABIN_READ') && <Link state={state} className={styles.textLink} to={`/admin/ships/${ship.id}?${new URLSearchParams({tab:'cabins',deck:deck.id})}`}>Cabin</Link>}
-              {access.canDo('SHIP_CONFIGURATION_READ') && <Link state={state} className={styles.textLink} to={`/admin/ships/${ship.id}?${new URLSearchParams({tab:'areas',deck:deck.id})}`}>Khu vực dịch vụ</Link>}
+              {access.canDo('CABIN_READ') && <Link state={state} className={styles.textLink} to={`/ship-management/ships/${ship.id}?${new URLSearchParams({tab:'cabins',deck:deck.id})}`}>Cabin</Link>}
+              {access.canDo('SHIP_CONFIGURATION_READ') && <Link state={state} className={styles.textLink} to={`/ship-management/ships/${ship.id}?${new URLSearchParams({tab:'areas',deck:deck.id})}`}>Khu vực dịch vụ</Link>}
               {!ship.archivedAt && access.canDo('DECK_UPDATE') && <Button tone="text" size="compact" disabled={decks.loading} onClick={() => onDialog({ type: 'edit', target: { kind: 'decks', item: deck } })}>Chỉnh sửa</Button>}
             </div></td>
           </tr>)}

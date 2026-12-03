@@ -39,7 +39,7 @@ export function IssueListPage() {
         title="Sự cố vận hành"
         actions={
           canCreate ? (
-            <ButtonLink to="/admin/issues/new">Báo cáo sự cố</ButtonLink>
+            <ButtonLink to="/operations/issues/new">Báo cáo sự cố</ButtonLink>
           ) : undefined
         }
       />

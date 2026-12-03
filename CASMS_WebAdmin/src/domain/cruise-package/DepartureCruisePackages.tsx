@@ -210,7 +210,7 @@ function OfferForm({
       {!existing && templates.data?.length === 0 && (
         <Notice title="Tàu chưa có mẫu gói đã phát hành" tone="warning">
           <p>Chọn tàu này khi tạo mẫu rồi phát hành để dùng cho chuyến.</p>
-          <ButtonLink tone="secondary" to={`/admin/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Mở danh sách mẫu gói</ButtonLink>
+          <ButtonLink tone="secondary" to={`/asm/catalog/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Mở danh sách mẫu gói</ButtonLink>
         </Notice>
       )}
 
@@ -235,7 +235,7 @@ function OfferForm({
               </ul>
             )}
             <div className={styles.listActions}>
-              <ButtonLink tone="secondary" size="compact" to={`/admin/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>
+              <ButtonLink tone="secondary" size="compact" to={`/asm/catalog/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>
                 Mở danh sách mẫu gói
               </ButtonLink>
             </div>
@@ -799,7 +799,7 @@ function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,rend
           </Button>
         )}
         {data?.context.canConfigure&&<Button size="compact" autoWidth disabled={disabled} onClick={()=>{mutation.clearError();setInitialOfferVersionId('');setCreatingOffer(true)}}>Thêm gói du thuyền</Button>}
-        {!isAsmWorkspace && <ButtonLink tone="secondary" size="compact" to={`/admin/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Mở mẫu gói du thuyền</ButtonLink>}
+        {!isAsmWorkspace && <ButtonLink tone="secondary" size="compact" to={`/asm/catalog/cruise-package-templates?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Mở mẫu gói du thuyền</ButtonLink>}
       </div>}
     </div>}
     {canManageTemplates && data?.context.canConfigure && !creatingOffer && templates.error && (

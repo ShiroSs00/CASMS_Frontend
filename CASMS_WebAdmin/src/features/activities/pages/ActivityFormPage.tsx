@@ -5,6 +5,7 @@ import { FormErrorSummary } from '@/shared/ui'
 import { useCallback,useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { cruiseContextReturn, validCruiseContextId } from '@/shared/lib/cruise-context'
+import { routes } from '@/shared/routing'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, Field, FormSection, Notice, PageHeader, Panel } from '@/shared/ui'
@@ -77,7 +78,7 @@ function ActivityEditor({ activityId }: { activityId: string }) {
     setErrors(invalid); setError('')
     if (Object.keys(invalid).length) { form.current?.querySelector<HTMLElement>(`[name="${Object.keys(invalid)[0]}"]`)?.focus(); return }
     lock.current = true; setBusy(true)
-    try { const saved = await activityApi.save(draft, activityId); if(saved.cruiseId!==draft.cruiseId||activityId&&saved.id!==activityId||(saved.deckId??null)!==(draft.deckId??null)||(saved.cabinId??null)!==(draft.cabinId??null))throw new ApiError('Phản hồi chưa xác nhận đúng hoạt động và chuyến khởi hành. Đối chiếu dữ liệu đã lưu trước khi gửi tiếp.',502); if(mounted.current){guard.allowLeave();navigate(returnTo??('/admin/activities/' + saved.id))} }
+    try { const saved = await activityApi.save(draft, activityId); if(saved.cruiseId!==draft.cruiseId||activityId&&saved.id!==activityId||(saved.deckId??null)!==(draft.deckId??null)||(saved.cabinId??null)!==(draft.cabinId??null))throw new ApiError('Phản hồi chưa xác nhận đúng hoạt động và chuyến khởi hành. Đối chiếu dữ liệu đã lưu trước khi gửi tiếp.',502); if(mounted.current){guard.allowLeave();navigate(returnTo ?? (saved.cruiseId ? routes.asm.programs.activity(saved.cruiseId, saved.id) : routes.asm.catalog.activities.detail(saved.id)))} }
     catch (reason) { if(mutationOutcomeUnknown(reason))setUncertain(true); setError(mutationOutcomeUnknown(reason) ? 'Chưa xác định kết quả lưu hoạt động. Thông tin đã nhập được giữ lại; đối chiếu danh sách trước khi tạo yêu cầu mới.' : reason instanceof ApiError && reason.message.includes('evaluate expression') ? 'Hệ thống đang gặp lỗi kiểm tra quyền hoạt động. Vui lòng liên hệ quản trị viên.' : reason instanceof Error ? reason.message : 'Chưa lưu được hoạt động.') }
     finally { lock.current = false; setBusy(false) }
   }
@@ -87,7 +88,7 @@ function ActivityEditor({ activityId }: { activityId: string }) {
   const input = (name: keyof ActivityDraft) => ({ id: 'activity-' + name, name, disabled: !permitted || busy || uncertain || !editable, 'aria-invalid': Boolean(errors[name]), 'aria-describedby': errors[name] ? `activity-${name}-hint` : undefined })
   return <ActivityFrame><PageHeader title={activityId ? 'Chỉnh sửa hoạt động' : 'Tạo hoạt động trên tàu'} /><ActivityState {...cruises} />
     {!authorityPermitted && <Notice title="Không có quyền lưu hoạt động" tone="warning">Liên hệ quản trị viên để được cấp quyền phù hợp.</Notice>}{programAccess.reason && <Notice title="Quyền sửa chương trình"><p>{programAccess.reason}</p><Button tone="secondary" onClick={programAccess.retry}>Kiểm tra lại quyền sửa</Button></Notice>}{activityId && loadedId === activityId && !editable && <Notice title={draft.cruiseId?"Chỉ sửa hoạt động đã lên kế hoạch":"Hoạt động nguồn"} tone="warning">{draft.cruiseId?"Hoạt động đang ở trạng thái không cho phép chỉnh sửa.":"Hoạt động này chưa gắn chuyến khởi hành. Biểu mẫu hiện tại chỉ chỉnh sửa hoạt động của chuyến khởi hành."}</Notice>}{error && <Notice title="Chưa thể thực hiện" tone="error"><p>{error}</p>{activityId && loadedId !== activityId && <Button onClick={() => setAttempt(value => value + 1)}>Tải lại hoạt động</Button>}</Notice>}
-    {cruises.data && !cruises.data.length && <Notice title="Chưa có chuyến du lịch"><p>Tạo chuyến trước khi lập hoạt động trên tàu.</p><ButtonLink to="/admin/cruises/new">Tạo chuyến</ButtonLink></Notice>}
+    {cruises.data && !cruises.data.length && <Notice title="Chưa có chuyến du lịch"><p>Tạo chuyến trước khi lập hoạt động trên tàu.</p><ButtonLink to={routes.cruiseManagement.cruises.new()}>Tạo chuyến</ButtonLink></Notice>}
     <EditorLayout ><form ref={form} onSubmit={submit} noValidate><Panel title="Thông tin hoạt động">
           <FormErrorSummary errors={errors} /><div className={styles.form}>
       <FormSection title="Thông tin chung">
@@ -133,7 +134,7 @@ function ActivityEditor({ activityId }: { activityId: string }) {
         </select>
       </Field>}
       </FormSection>
-    </div><div className={styles.actions}><Button tone="secondary" disabled={busy} onClick={() => navigate(activityId ? '/admin/activities/' + activityId : '/admin/activities')}>Hủy</Button><Button type="submit" busy={busy} disabled={!permitted || uncertain || Boolean(activityId && !editable) || !cruises.data?.length || Boolean(activityId && loadedId !== activityId)}>{busy ? 'Đang lưu…' : activityId ? 'Lưu thay đổi' : 'Tạo hoạt động'}</Button></div></Panel></form></EditorLayout>
+    </div><div className={styles.actions}><Button tone="secondary" disabled={busy} onClick={() => navigate(returnTo ?? (activityId ? (draft.cruiseId ? routes.asm.programs.activity(draft.cruiseId, activityId) : routes.asm.catalog.activities.detail(activityId)) : routes.asm.catalog.activities.list()))}>Hủy</Button><Button type="submit" busy={busy} disabled={!permitted || uncertain || Boolean(activityId && !editable) || !cruises.data?.length || Boolean(activityId && loadedId !== activityId)}>{busy ? 'Đang lưu…' : activityId ? 'Lưu thay đổi' : 'Tạo hoạt động'}</Button></div></Panel></form></EditorLayout>
   {guard.prompt}</ActivityFrame>
 }
 

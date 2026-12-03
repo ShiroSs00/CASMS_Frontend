@@ -29,9 +29,9 @@ function PackageBenefits({ id, showComponents = true }: { id: string; showCompon
     {showComponents && <>
     {!query.data.services.length && !query.data.activities.length && !query.data.excursions.length && <Empty title="Gói chưa có dịch vụ, hoạt động hoặc tham quan liên kết" />}
     <ul className={styles.benefits}>
-      {query.data.services.map(item => <li key={'service-' + item.serviceId}>{canServices ? <Link to={'/admin/services/' + item.serviceId}>{names.data?.find(s => s.id === item.serviceId)?.name ?? 'Dịch vụ liên kết'}</Link> : 'Dịch vụ trong gói'} · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
-      {query.data.activities.map(item => <li key={'activity-' + item.activityId}><Link to={'/admin/activities/' + item.activityId}>Xem hoạt động liên kết</Link> · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
-      {query.data.excursions.map(item => <li key={'excursion-' + item.excursionId}><Link to={'/admin/shore-excursions/' + item.excursionId}>Xem tham quan bờ liên kết</Link> · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
+      {query.data.services.map(item => <li key={'service-' + item.serviceId}>{canServices ? <Link to={'/asm/catalog/services/' + item.serviceId}>{names.data?.find(s => s.id === item.serviceId)?.name ?? 'Dịch vụ liên kết'}</Link> : 'Dịch vụ trong gói'} · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
+      {query.data.activities.map(item => <li key={'activity-' + item.activityId}><Link to={'/asm/catalog/activities/' + item.activityId}>Xem hoạt động liên kết</Link> · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
+      {query.data.excursions.map(item => <li key={'excursion-' + item.excursionId}><Link to={'/asm/catalog/excursions/' + item.excursionId}>Xem tham quan bờ liên kết</Link> · {benefitLabels[item.benefitType] ?? 'Quyền lợi chưa có nhãn'}</li>)}
     </ul></>}{query.data.entitlements && query.data.entitlements.length > 0 && <DataTable label="Ưu đãi theo nhóm dịch vụ" headers={['Nhóm dịch vụ', 'Quyền lợi', 'Định mức', 'Giảm giá']}>
       {query.data.entitlements.map(item => {
         const rawCategoryName = categories.data?.find(c => c.id === item.categoryId)?.name
@@ -100,7 +100,7 @@ export function CatalogDetail({ kind, recordId, embedded = false, onDeleted }: {
   const [packageTab, setPackageTab] = useState<'overview' | 'benefits'>('overview')
   const roles=useContext(AdminRoleContext)
   const access=useSessionAccess()
-  const back=canRoleOpenAdminPath(roles,config.route,'',access)?config.route:staffRoleHome(roles,access)??'/admin'
+  const back=canRoleOpenAdminPath(roles,config.route,'',access)?config.route:staffRoleHome(roles,access)??'/'
   const query = useReadQuery(access.userId + ':' + kind + ':' + id, useCallback(signal => servicePackageApi.get(kind, id, signal), [kind, id]))
   const item = query.data
   const canEditPackageBenefits = kind === 'packages' && access.can({mode:'ANY',permissions:['TOUR_PACKAGE_MANAGE','PACKAGE_COMPONENT_MANAGE']})
@@ -165,7 +165,7 @@ export function ServiceRequestDetailPage() {
   const query = useReadQuery('service-request:' + access.userId + ':' + id, useCallback(signal => servicePackageApi.request(id, signal), [id]))
   const request = query.data
   if (access.roles.includes('ONBOARD_STAFF')) return <CatalogFrame>
-    <PageHeader title={request?.serviceName || 'Yêu cầu dịch vụ được giao'} description={request ? [request.cruiseName, request.shipName].filter(Boolean).join(' · ') : undefined} actions={<ButtonLink tone="secondary" to="/admin/service-requests">Về công việc phục vụ</ButtonLink>} />
+    <PageHeader title={request?.serviceName || 'Yêu cầu dịch vụ được giao'} description={request ? [request.cruiseName, request.shipName].filter(Boolean).join(' · ') : undefined} actions={<ButtonLink tone="secondary" to="/onboard-staff/service-requests">Về công việc phục vụ</ButtonLink>} />
     <CatalogState {...query} />
     {query.error && <Button tone="secondary" onClick={query.retry}>Tải lại yêu cầu</Button>}
     {request && <>
@@ -187,7 +187,7 @@ export function ServiceRequestDetailPage() {
       ]} /></Panel>}
     </>}
   </CatalogFrame>
-  return <CatalogFrame><Link className={styles.backLink} to="/admin/service-requests">← Yêu cầu dịch vụ</Link><PageHeader title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
+  return <CatalogFrame><Link className={styles.backLink} to="/onboard-staff/service-requests">← Yêu cầu dịch vụ</Link><PageHeader title="Chi tiết yêu cầu dịch vụ"  /><CatalogState {...query} />
     {request && <><ServiceRequestActions key={request.id} request={request} onChanged={query.retry} /><Panel title="Thông tin yêu cầu"><RecordFacts entries={[
       ['Trạng thái', requestStatusLabels[request.status] ?? 'Trạng thái chưa được hỗ trợ'], ['Số lượng', request.quantity],
       ['Giá tham chiếu danh mục', request.unitPriceSnapshot != null && request.currencySnapshot ? `${Number(request.unitPriceSnapshot).toLocaleString('vi-VN')} ${request.currencySnapshot}` : 'Chưa ghi nhận'],
@@ -198,6 +198,6 @@ export function ServiceRequestDetailPage() {
       ['Đặt theo lịch', request.scheduleId ? 'Đã chọn khung giờ khi đặt' : 'Không có khung giờ liên kết'],
       ['Yêu cầu lúc', catalogTime(request.requestTime)], ['Hoàn thành lúc', catalogTime(request.completedAt)],
       ['Phân công', request.assignedUserId ? 'Đã phân công nhân viên' : 'Chưa phân công'], ['Ghi chú', request.note || 'Không có ghi chú'],
-    ]} /><ButtonLink tone="secondary" to={'/admin/services/' + request.serviceId}>Xem dịch vụ được yêu cầu</ButtonLink>{!request.bookingPassengerId && <Notice title="Chưa liên kết hành khách của đặt chỗ">Yêu cầu hiện chưa có liên kết hành khách thuộc đặt chỗ.</Notice>}</Panel></>}
+    ]} /><ButtonLink tone="secondary" to={'/asm/catalog/services/' + request.serviceId}>Xem dịch vụ được yêu cầu</ButtonLink>{!request.bookingPassengerId && <Notice title="Chưa liên kết hành khách của đặt chỗ">Yêu cầu hiện chưa có liên kết hành khách thuộc đặt chỗ.</Notice>}</Panel></>}
   </CatalogFrame>
 }
