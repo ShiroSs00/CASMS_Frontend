@@ -175,3 +175,20 @@
 
 .offerWorkspace { display:grid; gap:var(--space-4); min-width:0; }
 .offerWorkspace > h2 { margin:0; font-size:var(--text-xl); }
+.summarySelectedRow { background: var(--surface-subtle, var(--surface-warm)); }
+.programCheckBody { display: grid; gap: var(--space-4); min-width: 0; }
+.programGroup { display: grid; gap: var(--space-2); }
+.programGroup h4 { margin: 0; font-size: var(--text-base); color: var(--fg); }
+.programMissingList { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.programMissingRow {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.programTargets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
+.supplementCard { border: 1px solid var(--border-soft); border-radius: var(--radius-md); overflow: hidden; }
+.fieldErrorInline { margin: 0; color: var(--danger); font-size: var(--text-sm); font-weight: 500; }
+.templatePreviewList { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); font-size: var(--text-sm); color: var(--muted); }

@@ -297,3 +297,14 @@
 .hrNeeds h3 { margin: 0; font-size: var(--text-lg); }
 .hrAssignments { min-width: 0; }
 @media (max-width: 1200px) { .hrPlanning { grid-template-columns: minmax(0, 1fr); } .hrNeeds { position: static; } }
+
+/* Prompt 05: Explicit Ship Manager Deck -> Area -> POS placement drawer */
+.placementDrawerBody { display: grid; gap: var(--space-4, 16px); min-width: 0; }
+.placementProposalCard { display: grid; gap: var(--space-1, 4px); padding: var(--space-3, 12px) var(--space-4, 16px); background: var(--surface-warm, #f3ebdd); border: 1px solid var(--ui-border, #d5e0e4); border-left: 3px solid var(--fg-2, #0e6b7a); border-radius: var(--radius-sm, 6px); }
+.placementProposalCard p { margin: 0; font-size: var(--text-sm, 13px); color: var(--ui-ink, #0b2a4a); }
+.placementSummaryCard { display: grid; gap: var(--space-3, 12px); padding: var(--space-3, 12px) var(--space-4, 16px); background: var(--surface-subtle, #f4f7f8); border: 1px solid var(--ui-border, #d5e0e4); border-radius: var(--radius-sm, 6px); }
+.placementSummaryGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2, 8px) var(--space-4, 16px); margin: 0; }
+.placementSummaryGrid dt { font-size: var(--text-xs, 12px); color: var(--ui-muted, #506777); }
+.placementSummaryGrid dd { margin: 2px 0 0; font-size: var(--text-sm, 13px); font-weight: 600; color: var(--ui-ink, #0b2a4a); overflow-wrap: anywhere; }
+.placementBlockerList { margin: 0; padding-left: var(--space-4, 16px); display: grid; gap: var(--space-1, 4px); font-size: var(--text-sm, 13px); }
+@media (max-width: 640px) { .placementSummaryGrid { grid-template-columns: minmax(0, 1fr); } }

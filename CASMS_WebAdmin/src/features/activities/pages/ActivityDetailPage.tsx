@@ -1,25 +1,83 @@
 import { useSessionAccess } from '@/shared/auth'
 import { Fragment, useCallback } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
+import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { Badge, ButtonLink, PageHeader, Panel, RecordFacts } from '@/shared/ui'
 import { activityApi } from '../api/activity-api'
 import { ActivityFrame, ActivityState } from '../components/ActivityUI'
-import { activityTime, activityStatusLabels, type Activity } from '../model/activity'
+import { activityTime, activityStatusLabels, type Activity, type Availability } from '../model/activity'
 import { ActivityOperations } from '../components/ActivityOperations'
 import { RegistrationPanel } from '../components/RegistrationPanel'
 import styles from '../components/Activities.module.css'
 
-function ActivityRelated({ activity }: { activity: Activity }) {
+function registrationStateLabel(availability: Availability): string {
+  if (availability.acceptingRegistrations) return 'Đang nhận đăng ký'
+  switch (availability.registrationBlocker) {
+    case 'CRUISE_IN_PREPARATION':
+      return 'Chưa nhận đăng ký (chuyến đang chuẩn bị)'
+    case 'ACTIVITY_NOT_OPEN':
+      return 'Chưa mở đăng ký'
+    case 'ACTIVITY_EXPIRED':
+      return 'Đã qua thời gian đăng ký'
+    case 'CAPACITY_FULL':
+      return 'Đã đủ sức chứa'
+    case 'ACTIVITY_CANCELLED':
+      return 'Hoạt động đã hủy'
+    case 'ACTIVITY_COMPLETED':
+      return 'Hoạt động đã hoàn thành'
+    default:
+      return availability.status === 'OPEN' ? 'Đang nhận đăng ký' : 'Chưa nhận đăng ký'
+  }
+}
+
+function ActivityRelated({
+  activity,
+  available,
+}: {
+  activity: Activity
+  available: ReturnType<typeof useReadQuery<Availability | null>>
+}) {
   const access = useSessionAccess()
   const id = activity.id
-  const available = useReadQuery('activity-availability:' + id, useCallback(signal => activityApi.availability(id, signal), [id]))
   const schedule = useReadQuery('activity-schedule:' + id, useCallback(signal => activityApi.schedule(id, signal), [id]))
+  const availData = available.data
+  const operationalAllowed = Boolean(
+    activity.cruiseId
+    && availData
+    && availData.canManageLifecycle !== false
+    && availData.cruiseStatus !== 'DRAFT'
+    && access.can({ mode: 'ANY', permissions: ['ACTIVITY_ATTENDANCE', 'ACTIVITY_REGISTRATION'] }),
+  )
   return <>
-    <section className={styles.scheduleFacts} aria-label="Sức chứa và lịch hoạt động"><h2>Khả năng tiếp nhận</h2><ActivityState {...available} />{available.data && <RecordFacts entries={[
-      ['Chỗ còn lại', available.data.availableSeats], ['Sức chứa', available.data.capacity],
-    ]} />}<ActivityState {...schedule} />{schedule.data && <p>{schedule.data.conflictFree ? 'Khu vực cho phép dùng chung theo lịch hoạt động. Nhân sự và các điều kiện tài nguyên khác được kiểm tra riêng.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}</section>
-    {activity.cruiseId && access.can({mode:'ANY',permissions:['ACTIVITY_ATTENDANCE','ACTIVITY_REGISTRATION']}) && <RegistrationPanel key={activity.id + activity.status} context={{kind: 'activities', id, cruiseId: activity.cruiseId, status: activity.status, startTime: activity.startTime, endTime: activity.endTime}} />}
+    <section className={styles.scheduleFacts} aria-label="Sức chứa và lịch hoạt động">
+      <h2>Khả năng tiếp nhận</h2>
+      <ActivityState {...available} />
+      {availData && <RecordFacts entries={[
+        ['Trạng thái tiếp nhận', registrationStateLabel(availData)],
+        ['Sức chứa cấu hình', `${availData.capacity} chỗ`],
+        ...(availData.acceptingRegistrations
+          ? [['Chỗ còn có thể đăng ký', `${availData.availableSeats} chỗ`] as const]
+          : availData.physicalRemaining != null
+            ? [['Sức chứa vật lý còn lại', `${availData.physicalRemaining} chỗ`] as const]
+            : []),
+      ]} />}
+      <ActivityState {...schedule} />
+      {schedule.data && <p>{schedule.data.conflictFree ? 'Khu vực cho phép dùng chung theo lịch hoạt động. Nhân sự và các điều kiện tài nguyên khác được kiểm tra riêng.' : `Cần kiểm tra ${schedule.data.conflicts} xung đột lịch.`}</p>}
+    </section>
+    {operationalAllowed && activity.cruiseId && <RegistrationPanel
+      key={activity.id + activity.status}
+      context={{
+        kind: 'activities',
+        id,
+        cruiseId: activity.cruiseId,
+        status: activity.status,
+        startTime: activity.startTime,
+        endTime: activity.endTime,
+        canManageLifecycle: availData?.canManageLifecycle,
+        cruiseStatus: availData?.cruiseStatus,
+      }}
+    />}
   </>
 }
 const activityCategoryLabels: Record<string, string> = {
@@ -31,24 +89,36 @@ const activityCategoryLabels: Record<string, string> = {
 
 export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { recordId?: string; embedded?: boolean; onDeleted?: () => void } = {}) {
   const access = useSessionAccess()
-  const params = useParams(), activityId = recordId ?? params.activityId ?? ''
+  const params = useParams(), [searchParams] = useSearchParams(), activityId = recordId ?? params.activityId ?? ''
   const Frame = embedded ? Fragment : ActivityFrame
   const query = useReadQuery('activity:' + access.userId + ':' + activityId, useCallback(signal => activityApi.read(activityId, signal), [activityId]))
   const activity = query.data
+  const occurrence = activity && activity.catalogEntry !== true ? activity : null
+  const availability = useReadQuery(
+    'activity-availability:' + (occurrence?.id ?? ''),
+    useCallback(signal => occurrence ? activityApi.availability(occurrence.id, signal) : Promise.resolve(null), [occurrence]),
+  )
+  const rawReturnTo = searchParams.get('returnTo')
+  const contextCruiseId = searchParams.get('cruiseId') ?? occurrence?.cruiseId ?? null
+  const safeReturnTo = rawReturnTo ? cruiseContextReturn(rawReturnTo, contextCruiseId) : null
+  const refreshAll = () => { query.retry(); availability.retry() }
+
   if (access.roles.includes('ONBOARD_STAFF')) return <Frame>
-    <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to="/admin/activities">Về lịch hoạt động</ButtonLink>} />
+    <PageHeader title={activity?.name ?? 'Hoạt động được phân công'} actions={<ButtonLink tone="secondary" to={safeReturnTo ?? '/admin/activities'}>{safeReturnTo ? 'Quay lại chương trình chuyến' : 'Về lịch hoạt động'}</ButtonLink>} />
     <ActivityState {...query} />
-    {activity && activity.catalogEntry !== true && <>
+    {occurrence && <>
       <Panel title="Nhiệm vụ và địa điểm"><RecordFacts entries={[
-        ['Bắt đầu · giờ Việt Nam', activityTime(activity.startTime)],
-        ['Kết thúc · giờ Việt Nam', activityTime(activity.endTime)],
-        ['Địa điểm', activity.location || 'Chưa ghi địa điểm'],
-        ['Boong / cabin', [activity.deckName || (activity.deckNumber != null ? `Boong ${activity.deckNumber}` : ''), activity.cabinNumber ? `Cabin ${activity.cabinNumber}` : ''].filter(Boolean).join(' · ') || 'Chưa ghi nhận'],
-        ['Trạng thái hoạt động', activityStatusLabels[activity.status] ?? 'Cần kiểm tra trạng thái'],
-        ['Hướng dẫn thực hiện', activity.description || 'Chưa có hướng dẫn bổ sung'],
+        ['Bắt đầu · giờ Việt Nam', activityTime(occurrence.startTime)],
+        ['Kết thúc · giờ Việt Nam', activityTime(occurrence.endTime)],
+        ['Địa điểm', occurrence.location || 'Chưa ghi địa điểm'],
+        ['Boong / cabin', [occurrence.deckName || (occurrence.deckNumber != null ? `Boong ${occurrence.deckNumber}` : ''), occurrence.cabinNumber ? `Cabin ${occurrence.cabinNumber}` : ''].filter(Boolean).join(' · ') || 'Chưa ghi nhận'],
+        ['Trạng thái hoạt động', activityStatusLabels[occurrence.status] ?? 'Cần kiểm tra trạng thái'],
+        ['Hướng dẫn thực hiện', occurrence.description || 'Chưa có hướng dẫn bổ sung'],
       ]} /></Panel>
-      {activity.cruiseId && <RegistrationPanel context={{ kind: 'activities', id: activity.id, cruiseId: activity.cruiseId, status: activity.status, startTime: activity.startTime, endTime: activity.endTime }} />}
-      <ActivityOperations activity={activity} onChanged={query.retry} />
+      {occurrence.cruiseId && availability.data && availability.data.canManageLifecycle !== false && availability.data.cruiseStatus !== 'DRAFT' && (
+        <RegistrationPanel context={{ kind: 'activities', id: occurrence.id, cruiseId: occurrence.cruiseId, status: occurrence.status, startTime: occurrence.startTime, endTime: occurrence.endTime, canManageLifecycle: availability.data.canManageLifecycle, cruiseStatus: availability.data.cruiseStatus }} />
+      )}
+      <ActivityOperations activity={occurrence} availability={availability.data} availabilityLoading={availability.loading} availabilityError={availability.error} onChanged={refreshAll} />
     </>}
   </Frame>
   if (activity?.catalogEntry === true) return <Frame>
@@ -71,12 +141,18 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
       ...(activity.description ? [['Mô tả', activity.description] as const] : []),
     ]} /></Panel>
   </Frame>
-  return <Frame>{!embedded && <PageHeader title={activity?.name ?? 'Chi tiết hoạt động'}  actions={<><ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink></>} />}<ActivityState {...query} />
-    {activity && <><div className={styles.detailLayout}><Panel title="Thông tin hoạt động"><RecordFacts entries={[
-      ['Mã hoạt động', activity.code], ['Trạng thái', <Badge label={activityStatusLabels[activity.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={activity.status === 'CANCELLED' ? 'error' : activity.status === 'IN_PROGRESS' ? 'info' : activity.status === 'COMPLETED' ? 'success' : 'neutral'} />],
-      ['Thời gian', `${activityTime(activity.startTime)} → ${activityTime(activity.endTime)}`], ['Địa điểm', [activity.deckName||(activity.deckNumber!=null?`Boong ${activity.deckNumber}`:null),activity.cabinNumber?`Cabin ${activity.cabinNumber}`:null].filter(Boolean).join(' · ') || 'Chưa có địa điểm được liên kết'],
-      ['Mô tả địa điểm', activity.location || 'Chưa có mô tả'],
-      ['Sức chứa', activity.capacity], ['Giá tham gia', activity.price === null ? 'Chưa cấu hình' : `${activity.price.toLocaleString('vi-VN')} ${activity.currencyCode ?? 'VND'}`], ['Mô tả', activity.description || 'Chưa có mô tả'],
-    ]} />{activity.cruiseId?<ButtonLink tone="secondary" to={`/admin/cruises/${activity.cruiseId}`}>Xem chuyến khởi hành</ButtonLink>:<p>Hoạt động nguồn dùng để lập chương trình chuyến đi.</p>}</Panel><aside className={styles.actionRail}><ActivityOperations activity={activity} onChanged={query.retry} onDeleted={onDeleted} /></aside></div><ActivityRelated activity={activity} /></>}
+  return <Frame>{!embedded && <PageHeader title={activity?.name ?? 'Chi tiết hoạt động'} actions={<>{safeReturnTo
+    ? <ButtonLink tone="secondary" to={safeReturnTo}>Quay lại chương trình chuyến</ButtonLink>
+    : <ButtonLink tone="secondary" to="/admin/activities">Danh sách hoạt động</ButtonLink>}</>} />}<ActivityState {...query} />
+    {occurrence && <><div className={styles.detailLayout}><Panel title="Thông tin hoạt động"><RecordFacts entries={[
+      ['Mã hoạt động', occurrence.code], ['Trạng thái', <Badge label={activityStatusLabels[occurrence.status] ?? 'Trạng thái chưa được hỗ trợ'} tone={occurrence.status === 'CANCELLED' ? 'error' : occurrence.status === 'IN_PROGRESS' ? 'info' : occurrence.status === 'COMPLETED' ? 'success' : 'neutral'} />],
+      ['Thời gian', `${activityTime(occurrence.startTime)} → ${activityTime(occurrence.endTime)}`], ['Địa điểm', [occurrence.deckName||(occurrence.deckNumber!=null?`Boong ${occurrence.deckNumber}`:null),occurrence.cabinNumber?`Cabin ${occurrence.cabinNumber}`:null].filter(Boolean).join(' · ') || 'Chưa có địa điểm được liên kết'],
+      ['Mô tả địa điểm', occurrence.location || 'Chưa có mô tả'],
+      ['Sức chứa', occurrence.capacity], ['Giá tham gia', occurrence.price === null ? 'Chưa cấu hình' : `${occurrence.price.toLocaleString('vi-VN')} ${occurrence.currencyCode ?? 'VND'}`], ['Mô tả', occurrence.description || 'Chưa có mô tả'],
+    ]} />{safeReturnTo
+      ? <ButtonLink tone="secondary" to={safeReturnTo}>Quay lại chương trình chuyến</ButtonLink>
+      : occurrence.cruiseId
+        ? <ButtonLink tone="secondary" to={`/admin/cruises/${occurrence.cruiseId}`}>Xem chuyến khởi hành</ButtonLink>
+        : <p>Hoạt động nguồn dùng để lập chương trình chuyến đi.</p>}</Panel><aside className={styles.actionRail}><ActivityOperations activity={occurrence} availability={availability.data} availabilityLoading={availability.loading} availabilityError={availability.error} onChanged={refreshAll} onDeleted={onDeleted} /></aside></div><ActivityRelated activity={occurrence} available={availability} /></>}
   </Frame>
 }

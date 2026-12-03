@@ -1,13 +1,43 @@
-import type { Placement, PlacementBlocker, ReviewDetails, StaffingAction, StaffingRequest } from './staffing-api'
+import type {
+  AssignmentOption,
+  AssignmentOptionBlocker,
+  Placement,
+  PlacementBlocker,
+  ReviewDetails,
+  StaffingAction,
+  StaffingRequest,
+} from './staffing-api'
 
 export const placementGuidance: Record<PlacementBlocker, string> = {
   SERVICE_INACTIVE: 'Quản lý hoạt động và dịch vụ cần kiểm tra trạng thái hoạt động của dịch vụ.',
-  SHIP_MODEL_REQUIRED: 'Quản trị hệ thống cần nhập và kích hoạt mô hình 3D cho tàu trước khi lập phương án khu vực.',
-  DECK_SERVICE_REQUIRED: 'Quản lý tàu hoặc Quản trị hệ thống cần gán dịch vụ cho boong phù hợp trong hồ sơ tàu.',
-  AREA_SERVICE_REQUIRED: 'Quản trị hệ thống cần gắn dịch vụ vào khu vực phục vụ trong mô hình 3D của tàu.',
-  SERVICE_AREA_POS_REQUIRED: 'Quản trị hệ thống cần đăng ký và liên kết máy POS đang hoạt động cho khu vực phục vụ.',
-  SERVICE_POS_PERMISSION_REQUIRED: 'Quản lý hoạt động và dịch vụ cần kiểm tra thao tác cho phép của dịch vụ; Quản trị hệ thống đối chiếu giới hạn khu vực và POS.',
-  ACTIVE_AREA_POS_SELECTION_REQUIRED: 'Quản lý tàu cần mở khu vực và chọn đúng máy POS đã cấu hình cho dịch vụ.',
+  SHIP_MODEL_REQUIRED: 'Cần hoàn tất và kích hoạt mô hình 3D sẵn sàng cho tàu trước khi phân công khu vực.',
+  DECK_SERVICE_REQUIRED: 'Quản lý tàu có thể mở khu vực phục vụ và chọn máy POS hợp lệ để phân công dịch vụ lên boong tương ứng.',
+  AREA_SERVICE_REQUIRED: 'Quản lý tàu có thể chọn khu vực phục vụ và máy POS hợp lệ; nếu dịch vụ bị tắt tại khu vực, cần kiểm tra lại cấu hình vật lý của tàu.',
+  SERVICE_AREA_POS_REQUIRED: 'Quản lý tàu cần gắn máy POS đang bật và đủ quyền dịch vụ cho khu vực phục vụ.',
+  SERVICE_POS_PERMISSION_REQUIRED: 'Kiểm tra quyền dịch vụ của máy POS hoặc chính sách vận hành của dịch vụ trước khi phân công.',
+  ACTIVE_AREA_POS_SELECTION_REQUIRED: 'Quản lý tàu cần mở khu vực và gắn máy POS phù hợp cho chuyến này trước khi lưu phân công dịch vụ.',
+}
+
+export const assignmentOptionBlockerCopy: Record<AssignmentOptionBlocker, string> = {
+  ACTIVITY_AREA_CONFLICT: 'Khu vực này đang dùng cho hoạt động, không thể bố trí dịch vụ phục vụ.',
+  SERVICE_POS_PERMISSION_REQUIRED: 'Máy POS hoặc chính sách dịch vụ chưa có quyền phục vụ dịch vụ tại khu vực này.',
+  POS_AREA_LINK_DISABLED: 'Liên kết giữa máy POS và khu vực này đang bị tắt trong hồ sơ tàu.',
+  AREA_SERVICE_DISABLED: 'Dịch vụ này đang bị tắt tại khu vực này trong hồ sơ tàu.',
+  AREA_NOT_ACTIVE: 'Khu vực chưa được mở trong phương án tàu của chuyến này (sẽ mở khi lưu).',
+  AREA_POS_NOT_SELECTED: 'Khu vực chưa gắn máy POS này cho chuyến (sẽ gắn POS trước khi lưu phân công dịch vụ).',
+}
+
+const SOFT_OPTION_BLOCKERS = new Set<AssignmentOptionBlocker>(['AREA_NOT_ACTIVE', 'AREA_POS_NOT_SELECTED'])
+
+export function assignmentOptionHardBlockers(option: AssignmentOption): AssignmentOptionBlocker[] {
+  return option.blockers.filter(blocker => !SOFT_OPTION_BLOCKERS.has(blocker))
+}
+
+export function serviceAssignmentOptions(
+  _details: ReviewDetails,
+  service: ReviewDetails['plannedServices'][number],
+): AssignmentOption[] {
+  return service.assignmentOptions ?? []
 }
 
 export function shipReviewReady(details: ReviewDetails) {
@@ -19,10 +49,60 @@ export function placementKey(placement: Placement) {
 }
 
 export function servicePlacementChoices(details: ReviewDetails, service: ReviewDetails['plannedServices'][number]) {
-  if (details.request.workflowVersion === 'V2') return service.eligiblePlacements ?? []
+  if (details.request.workflowVersion === 'V2') {
+    const assignableFromOptions = (service.assignmentOptions ?? [])
+      .filter(option => option.assignable)
+      .map(option => ({ areaId: option.areaId, terminalId: option.terminalId }))
+    if (assignableFromOptions.length > 0) {
+      const seen = new Set<string>()
+      return [...(service.eligiblePlacements ?? []), ...assignableFromOptions].filter(item => {
+        const key = placementKey(item)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    }
+    return service.eligiblePlacements ?? []
+  }
   return details.areas.flatMap(area => service.eligibleAreaIds.includes(area.areaId)
     ? area.terminals.slice(0, 1).map(terminal => ({ areaId: area.areaId, terminalId: terminal.terminalId }))
     : [])
+}
+
+export function findVerifiedServicePlacement(
+  details: ReviewDetails,
+  service: ReviewDetails['plannedServices'][number],
+): {
+  placement: Placement
+  deckName: string | null
+  areaName: string
+  terminalName: string
+} | null {
+  const isV2 = details.request.workflowVersion === 'V2'
+  const candidates = servicePlacementChoices(details, service)
+  const selectedIds = details.request.activeAreaIds ?? []
+  const activeAreas = isV2
+    ? details.areas.filter(area => selectedIds.includes(area.areaId))
+    : details.areas
+  const matched = service.placements.find(item => (
+    isV2
+      ? candidates.some(candidate => placementKey(candidate) === placementKey(item))
+      : activeAreas.some(area => area.areaId === item.areaId)
+  ))
+  if (!matched) return null
+  const option = (service.assignmentOptions ?? []).find(
+    o => o.areaId === matched.areaId && o.terminalId === matched.terminalId,
+  )
+  const area = details.areas.find(a => a.areaId === matched.areaId)
+  const terminal = area?.terminals.find(t => t.terminalId === matched.terminalId)
+    ?? area?.eligibleTerminals.find(t => t.terminalId === matched.terminalId)
+    ?? details.terminalOptions.find(t => t.terminalId === matched.terminalId)
+  return {
+    placement: matched,
+    deckName: option?.deckName ?? null,
+    areaName: option?.areaName ?? area?.name ?? 'Khu vực phục vụ',
+    terminalName: option?.terminalName ?? terminal?.name ?? 'Máy POS',
+  }
 }
 
 export function resetImpactCopy(request: StaffingRequest, action: 'save' | StaffingAction) {

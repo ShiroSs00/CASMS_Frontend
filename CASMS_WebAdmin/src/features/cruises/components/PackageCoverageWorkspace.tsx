@@ -26,6 +26,78 @@ const statusTones: Record<CoverageItem['status'], 'success' | 'warning' | 'error
   INVALID: 'error',
 }
 
+function describeCoverageError(err: unknown): {
+  title: string
+  message: string
+  retryable: boolean
+  detail: string | null
+} {
+  if (err instanceof ApiError) {
+    const parts = [err.status ? `HTTP ${err.status}` : null, err.code ?? null].filter(Boolean)
+    const detail = parts.length > 0 ? parts.join(' · ') : null
+    if (err.status === 403) {
+      return {
+        title: 'Chưa có quyền đối chiếu dịch vụ theo gói dự kiến',
+        message: 'Tài khoản chưa được phân quyền hoặc chưa nhận phân công chuẩn bị cho chuyến này. Liên hệ Quản lý lịch trình nếu cần cấp phạm vi xử lý.',
+        retryable: false,
+        detail,
+      }
+    }
+    if (err.status === 404) {
+      return {
+        title: 'Không tìm thấy chuyến khởi hành',
+        message: 'Chuyến khởi hành không tồn tại hoặc đã bị gỡ khỏi danh sách chuẩn bị.',
+        retryable: false,
+        detail,
+      }
+    }
+    if (err.status === 409) {
+      return {
+        title: 'Dữ liệu đối chiếu đã thay đổi',
+        message: err.message || 'Phiên bản gói dự kiến hoặc dịch vụ đã thay đổi. Tải lại để lấy trạng thái mới nhất.',
+        retryable: true,
+        detail,
+      }
+    }
+    if (err.code === 'DECODE_ERROR' || err.status === 502) {
+      return {
+        title: 'Dữ liệu phản hồi không đúng định dạng',
+        message: err.message || 'Không đọc được cấu trúc đối chiếu dịch vụ gói dự kiến từ máy chủ.',
+        retryable: true,
+        detail,
+      }
+    }
+    if (err.status === 0) {
+      return {
+        title: 'Không thể kết nối máy chủ',
+        message: 'Kiểm tra kết nối mạng rồi tải lại mục đối chiếu gói dự kiến. Chương trình hoạt động bên trên vẫn có thể xem bình thường.',
+        retryable: true,
+        detail,
+      }
+    }
+    if (err.status >= 500) {
+      return {
+        title: 'Máy chủ gặp sự cố khi đối chiếu gói dự kiến',
+        message: 'Chưa thể tải danh sách dịch vụ cần chuẩn bị theo gói dự kiến lúc này. Chương trình hoạt động vẫn giữ nguyên.',
+        retryable: true,
+        detail,
+      }
+    }
+    return {
+      title: 'Chưa đối chiếu được dịch vụ theo gói dự kiến',
+      message: err.message || 'Yêu cầu đối chiếu dịch vụ gói chưa hoàn tất.',
+      retryable: true,
+      detail,
+    }
+  }
+  return {
+    title: 'Chưa đối chiếu được dịch vụ theo gói dự kiến',
+    message: err instanceof Error ? err.message : 'Không tải được dữ liệu đối chiếu gói dự kiến.',
+    retryable: true,
+    detail: null,
+  }
+}
+
 export function PackageCoverageWorkspace({
   cruiseId,
   canSupplement,
@@ -134,21 +206,47 @@ export function PackageCoverageWorkspace({
     }
   }
 
-  if (query.error instanceof ApiError && query.error.status === 403) return null
+  const loadErrorInfo = query.error ? describeCoverageError(query.error) : null
 
   return (
-    <Panel title="Phủ dịch vụ gói dự kiến (Package Coverage)">
-      {query.loading && <Loading label="Đang đối chiếu dịch vụ bắt buộc từ gói dự kiến…" />}
-      {(query.error || error) && (
-        <Notice tone="error" title="Cần đối chiếu phủ dịch vụ gói">
-          <p>{error || query.error?.message || 'Không tải được dữ liệu phủ dịch vụ gói.'}</p>
+    <Panel title="Dịch vụ cần chuẩn bị theo gói dự kiến">
+      <p style={{ margin: '0 0 var(--space-3, 12px)', fontSize: 'var(--text-sm, 13px)', color: 'var(--muted, #506777)' }}>
+        Đối chiếu dịch vụ từ các gói được chọn ở bước lập kế hoạch. Độc lập với thao tác kiểm tra theo gói du thuyền đã gắn ở tab Gói du thuyền và giá bán.
+      </p>
+      {query.loading && !data && <Loading label="Đang đối chiếu dịch vụ bắt buộc từ gói dự kiến…" />}
+      {loadErrorInfo && (
+        <Notice tone="error" title={loadErrorInfo.title}>
+          <p>{loadErrorInfo.message}</p>
+          {data && (
+            <p>
+              Đang hiển thị dữ liệu đã tải trước đó (có thể đã cũ). Các thao tác bổ sung đang tạm khóa cho đến khi tải lại thành công.
+            </p>
+          )}
+          {loadErrorInfo.detail && (
+            <details style={{ marginTop: 'var(--space-2, 8px)' }}>
+              <summary>Chi tiết kỹ thuật</summary>
+              <code>{loadErrorInfo.detail}</code>
+            </details>
+          )}
+          {loadErrorInfo.retryable && (
+            <div style={{ marginTop: 'var(--space-2, 8px)' }}>
+              <Button tone="secondary" size="compact" autoWidth onClick={() => { setError(''); query.retry() }}>
+                Tải lại mục đối chiếu
+              </Button>
+            </div>
+          )}
+        </Notice>
+      )}
+      {error && (
+        <Notice tone="error" title="Chưa bổ sung được dịch vụ gói">
+          <p>{error}</p>
           <Button tone="secondary" size="compact" autoWidth onClick={() => { setError(''); query.retry() }}>
-            Tải lại
+            Tải lại mục đối chiếu
           </Button>
         </Notice>
       )}
 
-      {data && !query.loading && (
+      {data && (!query.loading || Boolean(loadErrorInfo)) && (
         <div style={{ display: 'grid', gap: 'var(--space-4, 16px)' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2, 8px)', alignItems: 'center' }}>
             <Badge label={`Bắt buộc: ${data.summary.requiredCount}`} tone="neutral" />
@@ -177,8 +275,8 @@ export function PackageCoverageWorkspace({
           )}
 
           {allItems.length === 0 ? (
-            <Empty title="Chưa có dịch vụ nào từ gói dự kiến">
-              <p>Khi Quản lý lịch trình chọn mẫu gói dự kiến (Stage A), danh sách dịch vụ bắt buộc và tùy chọn sẽ hiển thị tại đây.</p>
+            <Empty title="Chưa có gói dự kiến hoặc dịch vụ cần đối chiếu">
+              <p>Khi Quản lý lịch trình chọn gói dự kiến ở bước lập kế hoạch, danh sách dịch vụ bắt buộc và tùy chọn sẽ hiển thị tại đây. Để kiểm tra quyền lợi từ gói đã gắn lên chuyến, chuyển sang tab Gói du thuyền và giá bán.</p>
             </Empty>
           ) : (
             <>
@@ -286,7 +384,7 @@ export function PackageCoverageWorkspace({
                         <td>{item.serviceType ? (serviceTypes[item.serviceType] ?? item.serviceType) : 'Dịch vụ khác'}</td>
                         <td>
                           <Badge
-                            label={item.group === 'REQUIRED' ? 'Bắt buộc (G02)' : 'Tùy chọn (không chặn G02)'}
+                            label={item.group === 'REQUIRED' ? 'Bắt buộc' : 'Tùy chọn'}
                             tone={item.group === 'REQUIRED' ? 'warning' : 'neutral'}
                           />
                         </td>

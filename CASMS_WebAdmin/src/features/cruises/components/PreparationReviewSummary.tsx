@@ -8,8 +8,12 @@ import type { PlanView } from '../api/mainflow-api'
 import { packageCoverage } from '../api/plan-packages'
 import {
   buildPreparationReviewModel,
+  resolveSourceState,
+  type CoreCruiseFacts,
+  type SourceLoadState,
   type WorkHandoffSummary,
 } from '../model/preparation-review-model'
+import type { DepartureSection } from '../model/preparation'
 import {
   staffingApi,
   staffingShipStatusLabels,
@@ -25,27 +29,52 @@ const roleLabels: Record<string, string> = {
   FINANCE_OFFICER: 'Nhân viên tài chính',
 }
 
+function stateBadge(state: SourceLoadState): { label: string; tone: 'neutral' | 'warning' | 'error' } | null {
+  switch (state) {
+    case 'loading':
+      return { label: 'Đang tải…', tone: 'neutral' }
+    case 'denied':
+      return { label: 'Chưa có quyền xác minh', tone: 'warning' }
+    case 'error':
+      return { label: 'Lỗi tải dữ liệu', tone: 'error' }
+    default:
+      return null
+  }
+}
+
 export function PreparationReviewSummary({
   audience,
   cruiseId,
   refreshKey,
+  core,
   plan,
+  planState,
+  planError,
   workData,
+  workState,
   staffingData,
+  staffingState,
+  onSection,
   onRefresh,
 }: {
   audience: 'crm' | 'ops'
   cruiseId: string
   refreshKey: string | number
+  core?: CoreCruiseFacts | null
   plan?: PlanView | null
+  planState?: SourceLoadState
+  planError?: Error | null
   workData?: WorkHandoffSummary | null
+  workState?: SourceLoadState
   staffingData?: Preparation | null
+  staffingState?: SourceLoadState
+  onSection?: (section: DepartureSection) => void
   onRefresh?: () => void
 }) {
   const access = useSessionAccess()
   const canReadCoverage = access.has('CRUISE_READ') || access.has('TOUR_PACKAGE_MANAGE')
-  const shouldFetchStaffing = staffingData === undefined && access.has('CRUISE_READ')
-  const shouldFetchWork = workData === undefined && access.has('CRUISE_READ')
+  const shouldFetchStaffing = staffingData === undefined && staffingState === undefined && access.has('CRUISE_READ')
+  const shouldFetchWork = workData === undefined && workState === undefined && access.has('CRUISE_READ')
 
   const coverageQuery = useReadQuery(
     `prep-review-coverage:${access.userId}:${cruiseId}:${refreshKey}:${canReadCoverage}`,
@@ -84,12 +113,55 @@ export function PreparationReviewSummary({
     ),
   )
 
+  const effectivePlanState: SourceLoadState = planState ?? resolveSourceState({
+    error: planError,
+    hasData: Boolean(plan),
+  })
+  const effectiveWorkState: SourceLoadState = workState ?? resolveSourceState({
+    loading: shouldFetchWork && fetchedWork.loading,
+    refreshing: shouldFetchWork && fetchedWork.refreshing,
+    error: shouldFetchWork ? fetchedWork.error : null,
+    hasData: Boolean(effectiveWork),
+  })
+  const effectiveStaffingState: SourceLoadState = staffingState ?? resolveSourceState({
+    loading: shouldFetchStaffing && fetchedStaffing.loading,
+    refreshing: shouldFetchStaffing && fetchedStaffing.refreshing,
+    error: shouldFetchStaffing ? fetchedStaffing.error : null,
+    hasData: Boolean(effectiveStaffing),
+    isEmpty: Boolean(effectiveStaffing && !effectiveStaffing.request),
+  })
+  const effectiveDetailsState: SourceLoadState = requestId
+    ? resolveSourceState({
+        loading: detailsQuery.loading,
+        refreshing: detailsQuery.refreshing,
+        error: detailsQuery.error,
+        hasData: Boolean(detailsQuery.data),
+      })
+    : 'empty'
+  const effectiveCoverageState: SourceLoadState = canReadCoverage
+    ? resolveSourceState({
+        loading: coverageQuery.loading,
+        refreshing: coverageQuery.refreshing,
+        error: coverageQuery.error,
+        hasData: Boolean(coverageQuery.data),
+        isEmpty: Boolean(coverageQuery.data && coverageQuery.data.summary.requiredCount === 0),
+      })
+    : 'denied'
+
   const model = buildPreparationReviewModel({
+    core: core ?? null,
     plan: plan ?? null,
     work: effectiveWork ?? null,
     staffing: effectiveStaffing ?? null,
     reviewDetails: detailsQuery.data ?? null,
     coverage: coverageQuery.data ?? null,
+    sources: {
+      plan: effectivePlanState,
+      work: effectiveWorkState,
+      staffing: effectiveStaffingState,
+      reviewDetails: effectiveDetailsState,
+      coverage: effectiveCoverageState,
+    },
   })
 
   const refreshAll = () => {
@@ -102,6 +174,7 @@ export function PreparationReviewSummary({
 
   const isLoading = (shouldFetchStaffing && fetchedStaffing.loading)
     || (Boolean(requestId) && detailsQuery.loading && !detailsQuery.data)
+    || effectivePlanState === 'loading'
 
   const is403 = (err: unknown) => err instanceof ApiError && err.status === 403
   const detailsError = detailsQuery.error && !is403(detailsQuery.error) ? detailsQuery.error : null
@@ -111,44 +184,99 @@ export function PreparationReviewSummary({
     ? 'Tổng hợp hồ sơ chuẩn bị trước khi Quản lý vận hành phê duyệt'
     : 'Tổng quan rà soát cuối của Quản lý lịch trình'
 
+  const shipFactLabel = (() => {
+    switch (model.cruise.shipAssignmentFact) {
+      case 'ASSIGNED':
+        return model.cruise.shipName ?? 'Đã gán tàu'
+      case 'LOADING':
+        return 'Đang tải thông tin tàu…'
+      case 'UNVERIFIED':
+        return 'Chưa xác minh được tàu (nguồn dữ liệu lỗi)'
+      case 'UNASSIGNED':
+        return 'Chưa gán tàu'
+    }
+  })()
+
+  const planStatusFactLabel = (() => {
+    if (effectivePlanState === 'loading') return 'Đang tải trạng thái kế hoạch…'
+    if (effectivePlanState === 'denied') return 'Chưa có quyền xem hồ sơ kế hoạch'
+    if (effectivePlanState === 'error') return 'Lỗi tải kế hoạch — thử lại để đối chiếu'
+    if (!model.cruise.planStatus) return 'Chưa có dữ liệu kế hoạch'
+    const base = `${domainStatus('cruise.plan', model.cruise.planStatus)} · Bản #${model.cruise.planRevision ?? 0}`
+    return effectivePlanState === 'stale' ? `${base} (đang cập nhật)` : base
+  })()
+
+  const asmStateOverride = stateBadge(effectiveWorkState) ?? (effectiveCoverageState === 'error' || effectiveCoverageState === 'denied' ? stateBadge(effectiveCoverageState) : null)
+  const shipStateOverride = stateBadge(effectiveDetailsState) ?? (effectiveStaffingState === 'error' || effectiveStaffingState === 'denied' || effectiveStaffingState === 'loading' ? stateBadge(effectiveStaffingState) : null)
+  const hrStateOverride = stateBadge(effectiveDetailsState) ?? (effectiveStaffingState === 'error' || effectiveStaffingState === 'denied' || effectiveStaffingState === 'loading' ? stateBadge(effectiveStaffingState) : null)
+  const commercialStateOverride = stateBadge(effectivePlanState)
+
   const stageCards = [
     {
       label: 'Quản lý dịch vụ và hoạt động',
-      value: model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang chuẩn bị' : 'Chưa xác minh',
-      tone: model.asm.status === 'COMPLETED' ? 'success' as const : model.asm.status === 'PENDING' ? 'warning' as const : 'neutral' as const,
-      meta: model.asm.coverageAvailable
-        ? `${model.asm.plannedPackageServices}/${model.asm.requiredPackageServices} dịch vụ gói bắt buộc`
-        : `${model.asm.plannedServiceCount} dịch vụ · ${model.asm.activityCount} hoạt động`,
+      value: asmStateOverride
+        ? asmStateOverride.label
+        : model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang chuẩn bị' : 'Chưa xác minh',
+      tone: asmStateOverride
+        ? asmStateOverride.tone
+        : model.asm.status === 'COMPLETED' ? 'success' as const : model.asm.status === 'PENDING' ? 'warning' as const : 'neutral' as const,
+      meta: asmStateOverride
+        ? (effectiveWorkState === 'denied' || effectiveCoverageState === 'denied'
+            ? 'Không có quyền đọc nguồn này'
+            : 'Không hiển thị 0 giả khi nguồn chưa sẵn sàng')
+        : model.asm.coverageAvailable
+          ? `${model.asm.plannedPackageServices}/${model.asm.requiredPackageServices} dịch vụ gói bắt buộc`
+          : `${model.asm.plannedServiceCount} dịch vụ · ${model.asm.activityCount} hoạt động`,
     },
     {
       label: 'Quản lý tàu (Khu vực & POS)',
-      value: model.ship.shipPlanStale ? 'Cần rà soát lại (lỗi thời)' : model.ship.stageCompleted ? 'Đã cấu hình' : 'Chưa hoàn tất',
-      tone: model.ship.shipPlanStale ? 'error' as const : model.ship.stageCompleted ? 'success' as const : 'warning' as const,
-      meta: `${model.ship.posCoveredCount}/${model.ship.activeAreaCount} khu vực có POS · ${model.ship.placedServiceCount}/${model.ship.totalPlannedServices} dịch vụ`,
+      value: shipStateOverride
+        ? shipStateOverride.label
+        : model.ship.shipPlanStale ? 'Cần rà soát lại (lỗi thời)' : model.ship.stageCompleted ? 'Đã cấu hình' : 'Chưa hoàn tất',
+      tone: shipStateOverride
+        ? shipStateOverride.tone
+        : model.ship.shipPlanStale ? 'error' as const : model.ship.stageCompleted ? 'success' as const : 'warning' as const,
+      meta: shipStateOverride
+        ? (effectiveDetailsState === 'denied' || effectiveStaffingState === 'denied'
+            ? 'Chưa có quyền xác minh phương án tàu'
+            : 'Chưa đối chiếu được dữ liệu khu vực & POS')
+        : `${model.ship.posCoveredCount}/${model.ship.activeAreaCount} khu vực có POS · ${model.ship.placedServiceCount}/${model.ship.totalPlannedServices} dịch vụ`,
     },
     {
       label: 'Quản lý nhân sự',
-      value: model.hr.status === 'OPS_APPROVED'
-        ? 'Quản lý vận hành đã duyệt'
-        : model.hr.stageCompleted
-          ? (model.hr.status === 'HR_SUBMITTED' ? 'Chờ Quản lý tàu xác nhận' : 'Đã phân công')
-          : 'Chưa hoàn tất',
-      tone: model.hr.status === 'OPS_APPROVED'
-        ? 'success' as const
-        : model.hr.stageCompleted
-          ? (model.hr.status === 'HR_SUBMITTED' ? 'warning' as const : 'info' as const)
-          : 'warning' as const,
-      meta: `Quản lý vận hành: ${model.hr.hasOperationsManager ? 'Đã có' : 'Chưa có'} · Định biên: ${model.hr.totalAssigned}/${model.hr.totalRequired}`,
+      value: hrStateOverride
+        ? hrStateOverride.label
+        : model.hr.status === 'OPS_APPROVED'
+          ? 'Quản lý vận hành đã duyệt'
+          : model.hr.stageCompleted
+            ? (model.hr.status === 'HR_SUBMITTED' ? 'Chờ Quản lý lịch trình rà soát' : 'Đã phân công')
+            : 'Chưa hoàn tất',
+      tone: hrStateOverride
+        ? hrStateOverride.tone
+        : model.hr.status === 'OPS_APPROVED'
+          ? 'success' as const
+          : model.hr.stageCompleted
+            ? (model.hr.status === 'HR_SUBMITTED' ? 'warning' as const : 'info' as const)
+            : 'warning' as const,
+      meta: hrStateOverride
+        ? 'Chưa xác minh được định biên và lãnh đạo vận hành'
+        : `Quản lý vận hành: ${model.hr.hasOperationsManager ? 'Đã có' : 'Chưa có'} · Định biên: ${model.hr.totalAssigned}/${model.hr.totalRequired}`,
     },
     {
       label: 'Thương mại & điều khoản',
-      value: plan
-        ? (plan.planBlockers.length === 0 ? 'Đủ điều kiện trình' : `Còn ${plan.planBlockers.length} điều kiện chặn`)
-        : 'Chưa tải được',
-      tone: plan
-        ? (plan.planBlockers.length === 0 ? 'success' as const : 'warning' as const)
-        : 'neutral' as const,
-      meta: plan ? `Bản kế hoạch #${plan.revision} · ${domainStatus('cruise.plan', plan.planStatus)}` : '—',
+      value: commercialStateOverride
+        ? commercialStateOverride.label
+        : plan
+          ? (plan.planBlockers.length === 0 ? 'Đủ điều kiện trình' : `Còn ${plan.planBlockers.length} điều kiện chặn`)
+          : 'Chưa có dữ liệu',
+      tone: commercialStateOverride
+        ? commercialStateOverride.tone
+        : plan
+          ? (plan.planBlockers.length === 0 ? 'success' as const : 'warning' as const)
+          : 'neutral' as const,
+      meta: commercialStateOverride
+        ? (effectivePlanState === 'denied' ? 'Không có quyền đọc hồ sơ kế hoạch' : 'Lỗi tải hồ sơ kế hoạch — bấm Làm mới để đối chiếu')
+        : plan ? `Bản kế hoạch #${plan.revision} · ${domainStatus('cruise.plan', plan.planStatus)}` : '—',
     },
   ]
 
@@ -168,6 +296,17 @@ export function PreparationReviewSummary({
         </Button>
       </div>
       {isLoading && <Loading label="Đang tổng hợp dữ liệu chuẩn bị liên phòng ban…" />}
+      {(effectivePlanState === 'error' || (effectivePlanState === 'stale' && Boolean(planError))) && (
+        <Notice tone={effectivePlanState === 'error' ? 'error' : 'warning'} title="Chưa tải được trạng thái kế hoạch (Plan API lỗi)">
+          <p>{planError?.message || 'Không thể xác minh trạng thái kế hoạch và điều kiện trình duyệt. Thông tin chuyến và tàu từ dữ liệu gốc vẫn được giữ nguyên.'}</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Tải lại kế hoạch</Button>
+        </Notice>
+      )}
+      {effectivePlanState === 'denied' && (
+        <Notice tone="warning" title="Chưa có quyền xem hồ sơ kế hoạch">
+          <p>Tài khoản hiện tại không có quyền xác minh nguồn hồ sơ kế hoạch — mục này không được coi là đã hoàn tất.</p>
+        </Notice>
+      )}
       {detailsError && (
         <Notice tone="error" title="Chưa tải đầy đủ chi tiết tàu và nhân sự">
           <p>{detailsError.message}</p>
@@ -177,18 +316,19 @@ export function PreparationReviewSummary({
       {coverageError && (
         <Notice tone="warning" title="Chưa tải được dữ liệu phủ dịch vụ gói">
           <p>{coverageError.message}</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={coverageQuery.retry}>Tải lại phủ gói</Button>
         </Notice>
       )}
 
-      {/* 1. Cruise Preparation Summary */}
+      {/* 1. Cruise Preparation Summary (Core verified facts never wiped by plan 500) */}
       <RecordFacts
         entries={[
           ['Chuyến khởi hành', model.cruise.cruiseName ? `${model.cruise.cruiseName} (${model.cruise.cruiseCode})` : model.cruise.cruiseCode],
-          ['Tàu phụ trách', model.cruise.shipName ?? 'Chưa gán tàu'],
+          ['Tàu phụ trách', shipFactLabel],
           ['Khởi hành (UTC+7)', model.cruise.departureDatetime ? journeyTime(model.cruise.departureDatetime, SHIP_TIME_ZONE) : '—'],
-          ['Trạng thái kế hoạch', model.cruise.planStatus ? `${domainStatus('cruise.plan', model.cruise.planStatus)} · Bản #${model.cruise.planRevision ?? 0}` : 'Chưa tải được'],
-          ['Trạng thái nhân sự', model.cruise.staffingStatus ? `${model.cruise.staffingStatusText}${model.cruise.staffingRevision != null ? ` · Bản #${model.cruise.staffingRevision}` : ''}` : 'Chưa khởi tạo'],
-          ['Sẵn sàng mở bán (tách biệt)', model.cruise.readyStatus ? domainStatus('cruise.ready', model.cruise.readyStatus) : '—'],
+          ['Trạng thái kế hoạch', planStatusFactLabel],
+          ['Trạng thái nhân sự', model.cruise.staffingStatus ? `${model.cruise.staffingStatusText}${model.cruise.staffingRevision != null ? ` · Bản #${model.cruise.staffingRevision}` : ''}` : model.cruise.staffingStatusText],
+          ['Sẵn sàng mở bán (tách biệt)', model.cruise.readyStatus ? domainStatus('cruise.ready', model.cruise.readyStatus) : (effectivePlanState === 'error' ? 'Chưa xác minh' : '—')],
         ]}
       />
 
@@ -220,6 +360,43 @@ export function PreparationReviewSummary({
           </div>
         ))}
       </div>
+
+      {/* 2b. Decision-oriented "Việc cần hoàn tất" action list */}
+      {model.actionItems.length > 0 && (
+        <section aria-label="Việc cần hoàn tất" style={{ marginTop: '14px', display: 'grid', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <h3 style={{ margin: 0, fontSize: '15px' }}>Việc cần hoàn tất ({model.actionItems.length})</h3>
+            <span className={styles.subtle}>Xếp theo các hạng mục đang chặn hoàn tất chuẩn bị</span>
+          </div>
+          <DataTable
+            label="Danh sách việc cần hoàn tất theo bộ phận phụ trách"
+            headers={['Hạng mục', 'Còn thiếu', 'Phụ trách', 'Ảnh hưởng', 'Hành động']}
+          >
+            {model.actionItems.map(item => (
+              <tr key={item.id}>
+                <th scope="row">{item.itemName}</th>
+                <td>{item.missingWhat}</td>
+                <td><Badge tone={item.severity === 'blocking' ? 'warning' : 'info'} label={item.ownerRole} /></td>
+                <td>{item.impact}</td>
+                <td>
+                  {onSection && item.targetSection ? (
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => onSection(item.targetSection!)}
+                    >
+                      {item.actionLabel ?? 'Xem chi tiết'}
+                    </Button>
+                  ) : (
+                    <span className={styles.subtle}>Theo dõi tiến độ</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+        </section>
+      )}
 
       {model.hr.status === 'HR_SUBMITTED' && !model.ship.shipPlanStale && (
         <Notice tone="info" title="Sẵn sàng cho Quản lý lịch trình rà soát và trình duyệt">
@@ -303,11 +480,11 @@ export function PreparationReviewSummary({
             <h4>1. Chuẩn bị của Quản lý dịch vụ và hoạt động</h4>
             <RecordFacts
               entries={[
-                ['Trạng thái bàn giao Quản lý dịch vụ và hoạt động', model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang thực hiện' : 'Chưa xác minh'],
-                ['Dịch vụ trong chương trình', String(model.asm.plannedServiceCount)],
-                ['Hoạt động & tour bờ', String(model.asm.activityCount)],
-                ['Độ phủ dịch vụ gói bắt buộc', model.asm.coverageAvailable ? `${model.asm.plannedPackageServices}/${model.asm.requiredPackageServices} (Thiếu: ${model.asm.missingPackageServices})` : 'Chưa có dữ liệu phủ gói'],
-                ['Khung giờ vận hành dịch vụ', model.asm.operationalWindowTotal > 0 ? `${model.asm.operationalWindowTotal} khung giờ (${model.asm.uncoveredWindowTotal} khung thiếu người)` : 'Theo định biên dịch vụ'],
+                ['Trạng thái bàn giao Quản lý dịch vụ và hoạt động', asmStateOverride ? asmStateOverride.label : (model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang thực hiện' : 'Chưa xác minh')],
+                ['Dịch vụ trong chương trình', shipStateOverride ? 'Chưa xác minh' : String(model.asm.plannedServiceCount)],
+                ['Hoạt động & tour bờ', shipStateOverride ? 'Chưa xác minh' : String(model.asm.activityCount)],
+                ['Độ phủ dịch vụ gói bắt buộc', effectiveCoverageState === 'loading' ? 'Đang tải…' : effectiveCoverageState === 'error' ? 'Lỗi tải dữ liệu phủ gói' : effectiveCoverageState === 'denied' ? 'Chưa có quyền xem phủ gói' : model.asm.coverageAvailable ? `${model.asm.plannedPackageServices}/${model.asm.requiredPackageServices} (Thiếu: ${model.asm.missingPackageServices})` : 'Không có dịch vụ gói bắt buộc'],
+                ['Khung giờ vận hành dịch vụ', hrStateOverride ? 'Chưa xác minh' : (model.asm.operationalWindowTotal > 0 ? `${model.asm.operationalWindowTotal} khung giờ (${model.asm.uncoveredWindowTotal} khung thiếu người)` : 'Theo định biên dịch vụ')],
               ]}
             />
             {model.asm.missingServiceNames.length > 0 && (
@@ -321,12 +498,12 @@ export function PreparationReviewSummary({
             <h4>2. Chuẩn bị của Quản lý tàu & POS</h4>
             <RecordFacts
               entries={[
-                ['Tàu & trạng thái', model.ship.shipName ? `${model.ship.shipName}${model.ship.shipStatus ? ` (${staffingShipStatusLabels[model.ship.shipStatus] ?? model.ship.shipStatus})` : ''}` : 'Chưa gán tàu'],
-                ['Mô hình 3D tàu', model.ship.hasModel ? 'Đã có mô hình' : 'Chưa xác minh / chưa gắn'],
-                ['Khu vực mở & POS', `${model.ship.posCoveredCount}/${model.ship.activeAreaCount} khu vực đã gắn POS`],
-                ['Bố trí dịch vụ', `${model.ship.placedServiceCount}/${model.ship.totalPlannedServices} dịch vụ đã đặt khu vực`],
-                ['Lỗi bố trí tồn đọng', model.ship.placementBlockerCount > 0 ? `${model.ship.placementBlockerCount} dịch vụ bị chặn` : 'Không có'],
-                ['Hiệu lực phương án tàu', model.ship.shipPlanStale ? 'Lỗi thời — cần rà soát lại' : model.ship.shipPlanReady === true ? 'Hợp lệ' : 'Chưa sẵn sàng'],
+                ['Tàu & trạng thái', model.ship.shipName ? `${model.ship.shipName}${model.ship.shipStatus ? ` (${staffingShipStatusLabels[model.ship.shipStatus] ?? model.ship.shipStatus})` : ''}` : shipFactLabel],
+                ['Mô hình 3D tàu', shipStateOverride ? 'Chưa xác minh' : (model.ship.hasModel ? 'Đã có mô hình' : 'Chưa xác minh / chưa gắn')],
+                ['Khu vực mở & POS', shipStateOverride ? 'Chưa xác minh' : `${model.ship.posCoveredCount}/${model.ship.activeAreaCount} khu vực đã gắn POS`],
+                ['Bố trí dịch vụ', shipStateOverride ? 'Chưa xác minh' : `${model.ship.placedServiceCount}/${model.ship.totalPlannedServices} dịch vụ đã đặt khu vực`],
+                ['Lỗi bố trí tồn đọng', shipStateOverride ? 'Chưa xác minh' : (model.ship.placementBlockerCount > 0 ? `${model.ship.placementBlockerCount} dịch vụ bị chặn` : 'Không có')],
+                ['Hiệu lực phương án tàu', shipStateOverride ? shipStateOverride.label : (model.ship.shipPlanStale ? 'Lỗi thời — cần rà soát lại' : model.ship.shipPlanReady === true ? 'Hợp lệ' : 'Chưa sẵn sàng')],
               ]}
             />
           </section>
@@ -335,11 +512,11 @@ export function PreparationReviewSummary({
             <h4>3. Chuẩn bị của Quản lý nhân sự & Lãnh đạo vận hành</h4>
             <RecordFacts
               entries={[
-                ['Trạng thái yêu cầu nhân sự', model.hr.statusText],
-                ['Quản lý vận hành chuyến', model.hr.hasOperationsManager ? model.hr.operationsManagers.map(m => `${m.primary}${m.secondary ? ` (${m.secondary})` : ''}`).join(', ') : 'Chưa phân công (bắt buộc)'],
-                ['Thuyền trưởng (tách biệt với Quản lý vận hành)', model.hr.hasCaptain ? model.hr.captains.map(m => `${m.primary}${m.secondary ? ` (${m.secondary})` : ''}`).join(', ') : 'Chưa ghi nhận'],
-                ['Định biên dịch vụ & khu vực', `${model.hr.totalAssigned}/${model.hr.totalRequired}${model.hr.shortfallCount > 0 ? ` (Thiếu ${model.hr.shortfallCount})` : ' (Đủ người)'}`],
-                ['Phân ca hoạt động & tour bờ', model.hr.totalActivities > 0 ? `${model.hr.activitiesCoveredCount}/${model.hr.totalActivities} ca đủ người` : 'Không có ca yêu cầu'],
+                ['Trạng thái yêu cầu nhân sự', hrStateOverride ? hrStateOverride.label : model.hr.statusText],
+                ['Quản lý vận hành chuyến', hrStateOverride ? 'Chưa xác minh' : (model.hr.hasOperationsManager ? model.hr.operationsManagers.map(m => `${m.primary}${m.secondary ? ` (${m.secondary})` : ''}`).join(', ') : 'Chưa phân công (bắt buộc)')],
+                ['Thuyền trưởng (tách biệt với Quản lý vận hành)', hrStateOverride ? 'Chưa xác minh' : (model.hr.hasCaptain ? model.hr.captains.map(m => `${m.primary}${m.secondary ? ` (${m.secondary})` : ''}`).join(', ') : 'Chưa ghi nhận')],
+                ['Định biên dịch vụ & khu vực', hrStateOverride ? 'Chưa xác minh' : `${model.hr.totalAssigned}/${model.hr.totalRequired}${model.hr.shortfallCount > 0 ? ` (Thiếu ${model.hr.shortfallCount})` : ' (Đủ người)'}`],
+                ['Phân ca hoạt động & tour bờ', hrStateOverride ? 'Chưa xác minh' : (model.hr.totalActivities > 0 ? `${model.hr.activitiesCoveredCount}/${model.hr.totalActivities} ca đủ người` : 'Không có ca yêu cầu')],
               ]}
             />
             {model.hr.staffRoster.length > 0 && (

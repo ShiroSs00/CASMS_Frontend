@@ -75,8 +75,11 @@ export async function packageCoverage(id: string, signal?: AbortSignal): Promise
     { signal },
   )
   if (!data || data.cruiseId !== id || !Number.isSafeInteger(data.revision) || data.revision < 0
-    || !data.summary || !Array.isArray(data.requiredItems) || !Array.isArray(data.optionalItems)) {
-    throw new ApiError('Không đọc được dữ liệu phủ dịch vụ gói.', 502)
+    || !data.summary
+    || !Number.isSafeInteger(data.summary.requiredCount)
+    || !Number.isSafeInteger(data.summary.missingCount)
+    || !Array.isArray(data.requiredItems) || !Array.isArray(data.optionalItems)) {
+    throw new ApiError('Dữ liệu đối chiếu dịch vụ gói dự kiến không đúng định dạng.', 502, 'DECODE_ERROR')
   }
   return data
 }

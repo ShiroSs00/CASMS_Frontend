@@ -9,6 +9,25 @@ export type ServiceNeed = {
   operationalWindowCount?: number; uncoveredWindowCount?: number
 }
 export type Placement = { areaId: string; terminalId: string }
+export type AssignmentOptionBlocker =
+  | 'ACTIVITY_AREA_CONFLICT'
+  | 'SERVICE_POS_PERMISSION_REQUIRED'
+  | 'POS_AREA_LINK_DISABLED'
+  | 'AREA_SERVICE_DISABLED'
+  | 'AREA_NOT_ACTIVE'
+  | 'AREA_POS_NOT_SELECTED'
+export type AssignmentOptionAction = 'OPEN_AREA' | 'ASSIGN_AREA_POS' | 'ASSIGN_SERVICE'
+export type AssignmentOption = {
+  deckId: string
+  deckName: string
+  areaId: string
+  areaName: string
+  terminalId: string
+  terminalName: string
+  assignable: boolean
+  blockers: AssignmentOptionBlocker[]
+  availableActions: AssignmentOptionAction[]
+}
 export type PlacementBlocker = 'SERVICE_INACTIVE' | 'SHIP_MODEL_REQUIRED' | 'DECK_SERVICE_REQUIRED'
   | 'AREA_SERVICE_REQUIRED' | 'SERVICE_AREA_POS_REQUIRED' | 'SERVICE_POS_PERMISSION_REQUIRED'
   | 'ACTIVE_AREA_POS_SELECTION_REQUIRED'
@@ -20,6 +39,7 @@ export type ReviewDetails = {
   plannedServices: { serviceId: string; name: string; eligibleAreaIds: string[]; placements: Placement[];
     eligiblePlacements?: Placement[]; configuredPlacements?: Placement[]; placementBlocker?: PlacementBlocker | null;
     requiredStaffCount?: number;
+    assignmentOptions?: AssignmentOption[];
     proposal?: { deckName: string; note: string; status: 'PENDING' | 'CONFIRMED' | 'RETURNED' } | null }[]
   activities: { activityId: string; kind: string; name: string; staffIds: string[]; requiredStaffCount?: number }[]
   staff: { userId: string; fullName?: string | null; username?: string | null; role: string }[]
@@ -85,12 +105,27 @@ function validPlacements(value: Placement[] | undefined) {
   return value === undefined || Array.isArray(value)
     && value.every(pair => typeof pair?.areaId === 'string' && typeof pair.terminalId === 'string')
 }
+function validAssignmentOptions(value: AssignmentOption[] | undefined) {
+  return value === undefined || Array.isArray(value)
+    && value.every(option =>
+      typeof option?.deckId === 'string'
+      && typeof option.deckName === 'string'
+      && typeof option.areaId === 'string'
+      && typeof option.areaName === 'string'
+      && typeof option.terminalId === 'string'
+      && typeof option.terminalName === 'string'
+      && typeof option.assignable === 'boolean'
+      && Array.isArray(option.blockers)
+      && Array.isArray(option.availableActions),
+    )
+}
 function decodeReview(value: ReviewDetails, id: string) {
   decodeSnapshot(value?.request, id)
   if ((value.shipPlanReady != null && typeof value.shipPlanReady !== 'boolean')
     || !Array.isArray(value.plannedServices)
     || value.plannedServices.some(service => !Array.isArray(service.placements) || !validPlacements(service.placements)
-      || !validPlacements(service.eligiblePlacements) || !validPlacements(service.configuredPlacements))) {
+      || !validPlacements(service.eligiblePlacements) || !validPlacements(service.configuredPlacements)
+      || !validAssignmentOptions(service.assignmentOptions))) {
     throw new ApiError('Chưa đọc được cấu hình khu vực và máy POS.', 502)
   }
   return value
@@ -174,8 +209,14 @@ const errors: Record<string,string> = {
   STAFFING_CREW_SHORTAGE:'Còn khu vực, dịch vụ hoặc ca hoạt động thiếu người. Kiểm tra phân công trước khi gửi.',
   STAFFING_SHIP_PLAN_INCOMPLETE:'Kiểm tra tàu, POS, vị trí phục vụ và nhu cầu của từng khu vực mở.',
   STAFFING_SHIP_REVIEW_STALE:'Cấu hình phục vụ đã thay đổi. Trả yêu cầu để quản lý tàu kiểm tra lại.',
-  STAFFING_SERVICE_POS_PERMISSION_REQUIRED:'Dịch vụ chưa được phép phục vụ tại khu vực và POS này.',
+  STAFFING_SERVICE_POS_PERMISSION_REQUIRED:'Dịch vụ chưa được phép phục vụ tại khu vực và máy POS này.',
+  STAFFING_AREA_POS_REQUIRED:'Khu vực này chưa gắn máy POS tương ứng trong phương án tàu.',
   STAFFING_POS_PLACEMENT_OUT_OF_SCOPE:'Máy POS không còn thuộc phạm vi hoặc không còn đủ quyền tại khu vực này. Tải lại phương án để kiểm tra.',
+  POS_AREA_LINK_DISABLED:'Liên kết giữa máy POS và khu vực này đang bị tắt trong cấu hình tàu.',
+  POS_AREA_SERVICE_DISABLED:'Dịch vụ này đang bị tắt tại khu vực đã chọn trong cấu hình tàu.',
+  POS_PERMISSION_OUTSIDE_PARENT_SCOPE:'Chính sách vận hành của dịch vụ chưa bật quyền đọc/phục vụ trên máy POS.',
+  SERVICE_LOCATION_ASSIGNMENT_REQUIRED:'Không còn bước xác nhận boong riêng lẻ. Hãy phân công boong, khu vực và máy POS thực tế.',
+  HANDOFF_MANAGED_BY_STAFFING:'Yêu cầu đã chuyển sang rà soát tàu. Hãy dùng thao tác trả bổ sung ASM ở phần phương án nhân sự để mở lại quyền chỉnh sửa cho ASM.',
   STAFFING_NEED_ASSIGNMENT_INVALID:'Nhân viên chưa đủ điều kiện, đã được bố trí cho vị trí khác hoặc vị trí đã đủ người.',
   STAFFING_WINDOW_NOT_FOUND:'Khung giờ vận hành dịch vụ không tồn tại hoặc không thuộc chuyến khởi hành này.',
   STAFF_WORK_TIME_CONFLICT:'Nhân viên đã có ca trùng giờ. Hãy chọn người khác.',

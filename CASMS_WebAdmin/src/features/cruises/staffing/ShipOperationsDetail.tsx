@@ -24,17 +24,20 @@ const clock = new Intl.DateTimeFormat('vi-VN', {
   hourCycle: 'h23',
 })
 
-function formatDateTime(value: string | null | undefined) {
-  if (!value) return 'Chưa có lịch'
+function formatDateTime(value: string | null | undefined, fallback: string) {
+  if (!value) return fallback
   const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? 'Chưa có lịch' : clock.format(d)
+  return Number.isNaN(d.getTime()) ? fallback : clock.format(d)
 }
 
 export function ShipOperationsDetail({
   cruise,
   cruiseId,
   requestedRequestId,
+  requestedServiceId = '',
   initialSection,
+  contextLoading = false,
+  contextUnavailable = false,
   onBack,
   onChanged,
   onSelectSection,
@@ -42,10 +45,13 @@ export function ShipOperationsDetail({
   cruise: ShipOperationCruise | null
   cruiseId: string
   requestedRequestId: string
+  requestedServiceId?: string
   initialSection: ShipOperationSection
+  contextLoading?: boolean
+  contextUnavailable?: boolean
   onBack: () => void
   onChanged: () => void
-  onSelectSection: (section: ShipOperationSection) => void
+  onSelectSection: (section: ShipOperationSection, options?: { requestId?: string; serviceId?: string }) => void
 }) {
   const [refreshTick, setRefreshTick] = useState(0)
   const [selectedRequestId, setSelectedRequestId] = useState(requestedRequestId)
@@ -78,9 +84,6 @@ export function ShipOperationsDetail({
 
   const request: StaffingRequest | null = staffingQuery.data ?? cruise?.primaryStaffing ?? null
   const canEditStaffing = Boolean(request && isShipManagerActionableStaffing(request))
-  const placedServiceIds = request?.serviceNeeds?.length
-    ? new Set(request.serviceNeeds.map(item => item.serviceId))
-    : undefined
 
   const refreshAll = () => {
     setRefreshTick(tick => tick + 1)
@@ -95,8 +98,8 @@ export function ShipOperationsDetail({
   tabs.push({
     key: 'service-locations',
     label: cruise?.pendingServiceLocations
-      ? `Đề nghị boong dịch vụ (${cruise.pendingServiceLocations})`
-      : 'Đề nghị boong dịch vụ',
+      ? `Dịch vụ cần bố trí (${cruise.pendingServiceLocations})`
+      : 'Dịch vụ cần bố trí',
   })
   if (showHandoffTab) {
     tabs.push({ key: 'handoff', label: 'Xác nhận tàu độc lập' })
@@ -106,6 +109,11 @@ export function ShipOperationsDetail({
   const cruiseCode = cruise?.cruiseCode ?? request?.cruiseCode ?? ''
   const departure = cruise?.departureAt ?? request?.departure ?? null
   const returning = cruise?.returnAt ?? request?.returning ?? null
+  const scheduleFallback = (contextLoading || staffingQuery.loading)
+    ? 'Đang tải lịch…'
+    : (contextUnavailable || staffingQuery.error)
+      ? 'Chưa xác minh lịch'
+      : 'Chưa có lịch'
 
   return (
     <div className={styles.stack}>
@@ -139,7 +147,9 @@ export function ShipOperationsDetail({
             <h2>{cruiseCode ? `${cruiseCode} · ${cruiseTitle}` : cruiseTitle}</h2>
             <p className={styles.subtle}>
               {cruise?.shipName ? `${cruise.shipName} · ` : ''}
-              {formatDateTime(departure)} – {formatDateTime(returning)} (giờ Việt Nam)
+              {departure
+                ? `${formatDateTime(departure, scheduleFallback)} – ${formatDateTime(returning, scheduleFallback)} (giờ Việt Nam)`
+                : scheduleFallback}
             </p>
           </div>
           <div className={styles.rowMeta} role="status">
@@ -218,6 +228,7 @@ export function ShipOperationsDetail({
                 key={`${request.id}:${request.revision}`}
                 request={request}
                 refreshKey={refreshTick}
+                initialServiceId={requestedServiceId || undefined}
                 readOnly={!canEditStaffing}
                 unavailable={Boolean(staffingQuery.refreshing || staffingQuery.error)}
                 onChanged={() => {
@@ -247,7 +258,13 @@ export function ShipOperationsDetail({
           key={`${cruiseId}:${refreshTick}`}
           cruiseId={cruiseId}
           shipManagerMode
-          placedServiceIds={placedServiceIds}
+          onAssignService={(serviceId, assignmentRequestId) => {
+            if (assignmentRequestId) setSelectedRequestId(assignmentRequestId)
+            onSelectSection('staffing', {
+              requestId: assignmentRequestId ?? (activeRequestId || undefined),
+              serviceId,
+            })
+          }}
           onChanged={onChanged}
         />
       )}

@@ -9,12 +9,12 @@ import { attendanceActions } from '../model/activity-actions'
 import { registrationAccess } from '../model/activity-permissions'
 import { ActivityState } from './ActivityUI'
 import {OperationalCruisePackageEntitlement} from '@/domain/cruise-package'
-type Context = { kind: 'activities' | 'excursions'; id: string; cruiseId: string; status: string; startTime: string; endTime: string }
+type Context = { kind: 'activities' | 'excursions'; id: string; cruiseId: string; status: string; startTime: string; endTime: string; canManageLifecycle?: boolean; cruiseStatus?: string | null }
 const labels = { create: 'Đăng ký tham gia', update: 'Lưu số chỗ và ghi chú', confirm: 'Xác nhận đăng ký', cancel: 'Hủy đăng ký', 'check-in': 'Điểm danh vào', checkout: 'Ghi nhận ra', complete: 'Hoàn thành lượt tham gia', 'no-show': 'Ghi nhận vắng mặt' }
 export function RegistrationPanel({ context }: { context: Context }) {
   const now = useActivityClock()
   const access = useSessionAccess(), lock = useRef(false)
-  const policy=registrationAccess(access,context.kind)
+  const policy=registrationAccess(access,context.kind,{ canManageLifecycle: context.canManageLifecycle, cruiseStatus: context.cruiseStatus })
   const load = useCallback((signal: AbortSignal) => policy.read ? activityApi.registrations(context.kind === 'activities' ? context.id : undefined, signal).then(rows => rows.filter(item => context.kind === 'activities' ? item.activityId === context.id : item.excursionId === context.id)) : Promise.resolve(null), [context.id, context.kind, policy.read])
   const list = useReadQuery('registrations:' + access.userId + ':' + policy.read + ':' + context.kind + context.id, load)
   const [selected, setSelected] = useState(''), [passengerId, setPassengerId] = useState(''), [quantity, setQuantity] = useState(1), [reason, setReason] = useState('')

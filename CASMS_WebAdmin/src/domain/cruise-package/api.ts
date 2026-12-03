@@ -53,6 +53,40 @@ export type ShipBackedVersionInput = {
 export type OfferInput = { logicalCategoryId:string;templateVersionId: string; logicalCategory: string; proposedCabinType: string; salesStart: string; salesEnd: string }
 export type AutoBindAmbiguous = { benefitId: string; resourceType: ResourceType; code: string; candidateOccurrenceIds: string[] }
 export type AutoBindResult = { offer: CruisePackageOffer; boundBenefitIds: string[]; missingBenefitIds: string[]; ambiguousBindings: AutoBindAmbiguous[] }
+export type ProgramResourceType = 'ACTIVITY' | 'SERVICE'
+export type ProgramTarget = { offerId: string; offerRevision: number; benefitId: string; offerName: string }
+export type ProgramTargetRevision = { offerId: string; offerRevision: number; benefitId: string }
+export type ProgramItem = { resourceType: ProgramResourceType; resourceId: string; resourceName: string; requiresSchedule: boolean; targets: ProgramTarget[] }
+export type ProgramCheck = { cruiseRevision: number; canUpdate: boolean; items: ProgramItem[] }
+export type ProgramActivitySchedule = {
+  startTime: string
+  endTime: string
+  location: string
+  deckId?: string | null
+  cabinId?: string | null
+  capacity?: number | null
+  meetingPoint?: string | null
+  requiredStaffCount?: number | null
+  areaId?: string | null
+}
+export type ProgramServiceSchedule = {
+  startsAt: string
+  endsAt: string
+  location: string
+  capacity: number
+  requiredStaffCount?: number | null
+  supplierId?: string | null
+}
+export type ProgramUpdateItem = {
+  resourceType: ProgramResourceType
+  resourceId: string
+  targets: ProgramTargetRevision[]
+  activitySchedule?: ProgramActivitySchedule | null
+  serviceSchedule?: ProgramServiceSchedule | null
+  serviceDeckId?: string | null
+  serviceLocationNote?: string | null
+}
+export type ProgramUpdate = { expectedCruiseRevision: number; items: ProgramUpdateItem[] }
 
 type Row = Record<string, unknown>
 function row(value: unknown): Row { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Dữ liệu gói du thuyền không đúng định dạng.'); return value as Row }
@@ -123,6 +157,33 @@ export const decodeCruisePackageOffer = (value: unknown): CruisePackageOffer => 
   return { publicationEligible: r.publicationEligibility == null ? undefined : row(r.publicationEligibility).eligible === true, cabinMapping:decodeMapping(r.cabinMapping),template:definition, bindingNames:Object.fromEntries(Object.entries(row(r.bindingNames)).map(([key,name])=>[uuid(key),string(name)])), offer:{ logicalCategoryId:optionalId(o.logicalCategoryId),id, cruiseId, templateVersionId:uuid(o.templateVersionId), revision:revision(o.revision), commercialRevision:revision(o.commercialRevision), shipId:uuid(o.shipId), logicalCategory:string(o.logicalCategory), proposedCabinType:string(o.proposedCabinType), salesStart:instant(o.salesStart), salesEnd:instant(o.salesEnd), status:status(o.status,['DRAFT','PUBLISHED']), saleEnabled:o.saleEnabled }, bindings:array(r.bindings,item=>{ const b=row(item); return { id:uuid(b.id), benefitId:uuid(b.benefitId), ...reference(b) } }), prices, currentApprovedPriceRevisionId:optionalId(r.currentApprovedPriceRevisionId), eligibility:{ eligible:e.eligible, blockers } }
 }
 function decodeMapping(value:unknown):CabinMappingEvidence {const m=row(value);return{mappingId:optionalId(m.mappingId),cabinIds:array(m.cabinIds,uuid),revision:m.revision==null?null:revision(m.revision),confirmedBy:optionalId(m.confirmedBy),confirmedAt:m.confirmedAt==null?null:instant(m.confirmedAt),blockers:array(m.blockers,value=>{const b=row(value);return{code:string(b.code),message:string(b.message)}})}}
+export function decodeProgramCheck(value: unknown): ProgramCheck {
+  const r = row(value)
+  if (typeof r.canUpdate !== 'boolean') throw new Error('Không xác định được quyền cập nhật chương trình chuyến.')
+  return {
+    cruiseRevision: revision(r.cruiseRevision),
+    canUpdate: r.canUpdate,
+    items: array(r.items, item => {
+      const entry = row(item)
+      if (typeof entry.requiresSchedule !== 'boolean') throw new Error('Thiếu thông tin lịch của thành phần chương trình.')
+      return {
+        resourceType: status(entry.resourceType, ['ACTIVITY', 'SERVICE'] as const),
+        resourceId: uuid(entry.resourceId),
+        resourceName: string(entry.resourceName),
+        requiresSchedule: entry.requiresSchedule,
+        targets: array(entry.targets, target => {
+          const t = row(target)
+          return {
+            offerId: uuid(t.offerId),
+            offerRevision: revision(t.offerRevision),
+            benefitId: uuid(t.benefitId),
+            offerName: string(t.offerName),
+          }
+        }),
+      }
+    }),
+  }
+}
 function request<T>(path: string, decode: (value: unknown) => T, options: { method?: 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal } = {}) {
   return apiRequestRaw(path,(value,statusCode)=>{
     try { const envelope=row(value); if (envelope.success!==true) throw new Error('Server chưa xác nhận kết quả.'); return decode(envelope.data) }
@@ -217,4 +278,6 @@ export const cruisePackageApi = {
   createPrice:(cruiseId:string,offerId:string,expectedOfferRevision:number,amount:string)=>request(`${departure(cruiseId)}/${offerId}/prices`,matchedOffer(cruiseId,offerId),{method:'POST',body:{expectedOfferRevision,amount}}),
   reviewPrice:(cruiseId:string,offerId:string,priceId:string,expectedRevision:number,action:'submit'|'approve'|'return',reason?:string)=>request(`${departure(cruiseId)}/${offerId}/prices/${priceId}/${action}`,v=>{const result=matchedOffer(cruiseId,offerId)(v);const target=result.prices.find(p=>p.id===priceId);if(!target||target.status!==(action==='submit'?'SUBMITTED':action==='approve'?'APPROVED':'RETURNED'))throw new Error('Chưa xác nhận kết quả xét duyệt đúng revision giá.');return result},{method:'POST',body:{expectedRevision,reason}}),
   publishOffer:(cruiseId:string,offerId:string,expectedRevision:number)=>request(`${departure(cruiseId)}/${offerId}/publish`,v=>{const result=matchedOffer(cruiseId,offerId)(v);if(result.offer.status!=='PUBLISHED')throw new Error('Chưa xác nhận phát hành gói du thuyền.');return result},{method:'POST',body:{expectedRevision}}),
+  programCheck:(cruiseId:string,signal?:AbortSignal)=>request<ProgramCheck>(`${departure(cruiseId)}/program-check`,decodeProgramCheck,{signal}),
+  programUpdate:(cruiseId:string,body:ProgramUpdate)=>request<ProgramCheck>(`${departure(cruiseId)}/program-update`,decodeProgramCheck,{method:'POST',body}),
 }

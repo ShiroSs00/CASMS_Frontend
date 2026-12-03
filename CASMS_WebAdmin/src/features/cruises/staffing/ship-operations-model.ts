@@ -12,6 +12,10 @@ export type ServiceLocationInboxItem = {
   name: string
   code: string
   pending: number
+  shipId?: string | null
+  shipName?: string | null
+  departureAt?: string | null
+  returnAt?: string | null
 }
 
 export type ShipOperationBucket = 'ACTIONABLE' | 'NEEDS_REVIEW' | 'TRACKING'
@@ -155,6 +159,9 @@ export function aggregateShipOperations(input: {
     const entry = ensure(item.cruiseId, {
       cruiseCode: item.code,
       cruiseName: item.name,
+      shipName: item.shipName ?? null,
+      departureAt: item.departureAt ?? null,
+      returnAt: item.returnAt ?? null,
     })
     entry.pendingServiceLocations = Math.max(entry.pendingServiceLocations, item.pending ?? 0)
   }
@@ -216,7 +223,7 @@ export function aggregateShipOperations(input: {
       )
     }
     if (hasActionableLocations) {
-      actionLabels.push(`${entry.pendingServiceLocations} đề nghị boong chờ duyệt`)
+      actionLabels.push(`${entry.pendingServiceLocations} dịch vụ cần bố trí`)
     }
     if (hasActionableHandoff) {
       actionLabels.push('Xác nhận tàu độc lập')
@@ -239,7 +246,7 @@ export function aggregateShipOperations(input: {
         statusTone = 'info'
       }
     } else if (hasActionableLocations) {
-      statusLabel = 'Chờ chấp thuận boong'
+      statusLabel = 'Dịch vụ cần bố trí'
       statusTone = 'warning'
     } else if (entry.handoffTask) {
       statusLabel = entry.handoffTask.status === 'COMPLETED' ? 'Đã xác nhận tàu' : 'Chờ xác nhận tàu'

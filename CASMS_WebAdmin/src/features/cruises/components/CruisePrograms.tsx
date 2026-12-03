@@ -30,11 +30,26 @@ type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;responsib
 type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
 const titles:Record<Kind,string>={activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':businessCopy('program.SERVING_WINDOW')}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
-export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false}:CruiseTimeRange&{cruiseId:string;itineraryMode?:'FIXED'|'CUSTOM';onChanged:()=>void;programWork?:boolean;initialKind?:Kind;autoOpenCreate?:boolean;embedded?:boolean}){
+type CruiseProgramsProps = CruiseTimeRange & {
+  cruiseId: string
+  itineraryMode?: 'FIXED' | 'CUSTOM'
+  onChanged: () => void
+  programWork?: boolean
+  initialKind?: Kind
+  autoOpenCreate?: boolean
+  embedded?: boolean
+}
+
+export function CruisePrograms(props: CruiseProgramsProps) {
+  const access = useSessionAccess()
+  return <CruiseProgramsInner key={`${props.cruiseId}:${access.userId ?? 'anon'}`} {...props} />
+}
+
+function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false}:CruiseProgramsProps){
  const access=useSessionAccess(),crm=access.roles.includes('CRUISE_MANAGER')&&access.has('CRUISE_UPDATE_DRAFT'),ops=access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_READ'),asm=access.roles.includes('ACTIVITY_SERVICE_MANAGER')&&access.has('TOUR_PACKAGE_MANAGE'),allowed=crm||ops||(programWork&&asm),root=`/cruise-plans/${cruiseId}`
  const readPlan=useCallback((signal?:AbortSignal):Promise<ProgramContext> =>
-  ops&&!programWork&&!crm?mainflowApi.get(cruiseId,signal):apiRequest(`/cruise-work/${cruiseId}/program-context`,{signal}),
-  [ops,programWork,crm,cruiseId])
+  programWork?apiRequest(`/cruise-work/${cruiseId}/program-context`,{signal}):mainflowApi.get(cruiseId,signal),
+  [programWork,cruiseId])
  const [epoch,setEpoch]=useState(0),[manualKind,setKind]=useState<Kind|null>(initialKind??null),[editing,setEditing]=useState<{activity:ScopedActivity;revision:number}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false),lock=useRef(false)
  const autoOpened=useRef(false)
  const [repairing,setRepairing]=useState<string|null>(null),[repairSuccess,setRepairSuccess]=useState(false)
@@ -56,46 +71,79 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
  const [editingProgram,setEditingProgram]=useState<{kind:'excursions'|'serving-windows';entry:EditableProgram}|null>(null)
  const [selectedStopId,setSelectedStopId]=useState('')
  const [selectedServiceId,setSelectedServiceId]=useState('')
- const query=useReadQuery(`scoped-programs:${cruiseId}:${epoch}:${allowed}`,useCallback(async signal=>{
+
+ // Independent queries per domain group so one endpoint failure never wipes other groups or creates false-empty counts.
+ const planQuery=useReadQuery(`scoped-plan:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(
+  signal=>allowed?readPlan(signal):Promise.resolve(null),[allowed,readPlan]))
+ const optionsQuery=useReadQuery(`scoped-options:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(async signal=>{
   if(!allowed)return null
-  const plan=await readPlan(signal)
-  const [options,activityRows,excursionRows,packages,windows,operationalWindows]=await Promise.all([
-   apiRequest<Options>(root+'/program-options',{signal}),
-   apiRequest<ScopedActivity[]>(root+'/activities',{signal}),
-   apiRequest<ExcursionCommercial[]>(root+'/excursions',{signal}),
-   plan.unifiedPackageReview?Promise.resolve([]):apiRequest<Program[]>(root+'/packages',{signal}),
-   apiRequest<Program[]>(root+'/serving-windows',{signal}),
-   apiRequest<{id:string;serviceId:string;serviceName:string;startsAt:string;endsAt:string;requiredStaffCount:number}[]>(root+'/operational-windows',{signal}).catch(()=>[]),
-  ])
-  const activities=decodeActivities(activityRows,cruiseId)
-  const excursions=decodeCommercialExcursions(excursionRows)
-  return {plan,options:{...options,activityAreas:effectiveActivityAreas(options)},activities,excursions,operationalWindows,programs:{activities:activities.map(a=>({...a,currency:a.currencyCode})),excursions,packages,'serving-windows':windows}}
- },[allowed,cruiseId,root,readPlan]))
- const data=query.data
+  const opts=await apiRequest<Options>(root+'/program-options',{signal})
+  return {...opts,activityAreas:effectiveActivityAreas(opts)}
+ },[allowed,root]))
+ const activitiesQuery=useReadQuery(`scoped-activities:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(async signal=>{
+  if(!allowed)return null
+  return decodeActivities(await apiRequest<ScopedActivity[]>(root+'/activities',{signal}),cruiseId)
+ },[allowed,cruiseId,root]))
+ const excursionsQuery=useReadQuery(`scoped-excursions:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(async signal=>{
+  if(!allowed)return null
+  return decodeCommercialExcursions(await apiRequest<ExcursionCommercial[]>(root+'/excursions',{signal}))
+ },[allowed,root]))
+ const needLegacyPackages=Boolean(allowed&&planQuery.data&&!planQuery.data.unifiedPackageReview)
+ const packagesQuery=useReadQuery(`scoped-packages:${access.userId}:${cruiseId}:${epoch}:${needLegacyPackages}`,useCallback(
+  signal=>needLegacyPackages?apiRequest<Program[]>(root+'/packages',{signal}):Promise.resolve([]),[needLegacyPackages,root]))
+ const servingWindowsQuery=useReadQuery(`scoped-serving-windows:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(
+  signal=>allowed?apiRequest<Program[]>(root+'/serving-windows',{signal}):Promise.resolve(null),[allowed,root]))
+ const operationalWindowsQuery=useReadQuery(`scoped-operational-windows:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(
+  signal=>allowed?apiRequest<{id:string;serviceId:string;serviceName:string;startsAt:string;endsAt:string;requiredStaffCount:number}[]>(root+'/operational-windows',{signal}):Promise.resolve(null),[allowed,root]))
+
+ const retryAll = () => {
+  planQuery.retry(); optionsQuery.retry(); activitiesQuery.retry()
+  excursionsQuery.retry(); packagesQuery.retry(); servingWindowsQuery.retry(); operationalWindowsQuery.retry()
+ }
+ const query = {
+  loading: planQuery.loading || optionsQuery.loading,
+  refreshing: planQuery.refreshing || optionsQuery.refreshing,
+  error: planQuery.error ?? optionsQuery.error,
+  retry: retryAll,
+ }
+ const activities = activitiesQuery.data ?? []
+ const excursions = excursionsQuery.data ?? []
+ const packages = packagesQuery.data ?? []
+ const servingWindows = servingWindowsQuery.data ?? []
+ const data = planQuery.data && optionsQuery.data
+  ? {
+     plan: planQuery.data,
+     options: optionsQuery.data,
+     activities,
+     excursions,
+     operationalWindows: operationalWindowsQuery.data ?? [],
+     programs: {
+      activities: activities.map(a => ({ ...a, currency: a.currencyCode })),
+      excursions,
+      packages,
+      'serving-windows': servingWindows,
+     },
+    }
+  : null
  const kind:Kind = manualKind ?? (data ? ((['activities','excursions','serving-windows'] as Kind[]).find(k=>data.programs[k].length>0) ?? 'activities') : 'activities')
+ const activeGroupQuery = kind === 'activities' ? activitiesQuery : kind === 'excursions' ? excursionsQuery : kind === 'packages' ? packagesQuery : servingWindowsQuery
  const choosingActivity=programWork&&creating&&kind==='activities'
  const catalog=useReadQuery(`program-activity-catalog:${access.userId}:${choosingActivity}`,useCallback(
   signal=>choosingActivity?readActivityCatalog(signal):Promise.resolve([]),[choosingActivity]))
  const source=catalog.data?.find(item=>item.id===sourceId)
- const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error),fixed=itineraryMode!=='CUSTOM'&&['activities','excursions'].includes(kind)
+ const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error&&!activeGroupQuery.error),fixed=itineraryMode!=='CUSTOM'&&['activities','excursions'].includes(kind)
  const fixedActivity=itineraryMode==='FIXED'&&kind==='activities'
  const isPackageKind:boolean=kind==='packages'
  const canCreate=Boolean(editable&&!isPackageKind&&(!fixed||fixedActivity&&Boolean(data?.options.ship.id)))
+ const hasData = Boolean(data)
  useEffect(()=>{
-  setEditing(null);setAreaEditing(null);setCreating(false);setCoordinator(null)
-  setEditingPackage(null);setEditingExcursion(null);setEditingProgram(null)
-  setSelectedArea('');setSourceId('');setSelectedStopId('');setSelectedServiceId('')
-  setRepairing(null);setRepairSuccess(false);setSearch('');setOnlyIssues(false)
-  setError('');setUncertain(false);autoOpened.current=false
- },[cruiseId,access.userId])
- useEffect(()=>{
-  if(!autoOpenCreate||autoOpened.current||!data||!canCreate)return
+  if(!autoOpenCreate||autoOpened.current||!hasData||!canCreate)return
   autoOpened.current=true
   setError('')
   setSourceId('')
   setSelectedStopId('')
   setCreating(true)
- },[autoOpenCreate,data,canCreate])
+ },[autoOpenCreate,hasData,canCreate])
  async function saveCoordinator(event:FormEvent){
   event.preventDefault()
   if(!editable||!coordinator||lock.current||uncertain||!canReadStaff||!staff.data||staff.error||staff.loading)return
@@ -270,7 +318,20 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
     }))
 
     return <>
-     {kind==='serving-windows'&&data.operationalWindows.length>0&&(
+     {activeGroupQuery.loading && <Loading label={`Đang tải ${titles[kind].toLocaleLowerCase('vi')}…`} />}
+     {activeGroupQuery.error && (
+      <Notice tone="error" title={`Chưa tải được ${titles[kind].toLocaleLowerCase('vi')}`}>
+       <p>{activeGroupQuery.error.message}</p>
+       <Button tone="secondary" size="compact" autoWidth onClick={activeGroupQuery.retry}>Thử lại</Button>
+      </Notice>
+     )}
+     {kind==='serving-windows'&&operationalWindowsQuery.error&&(
+      <Notice tone="error" title="Chưa tải được khung giờ vận hành">
+       <p>{operationalWindowsQuery.error.message}</p>
+       <Button tone="secondary" size="compact" autoWidth onClick={operationalWindowsQuery.retry}>Thử lại</Button>
+      </Notice>
+     )}
+     {kind==='serving-windows'&&!operationalWindowsQuery.error&&!operationalWindowsQuery.loading&&data.operationalWindows.length>0&&(
       <Notice tone="info" title={`Khung giờ vận hành (FLOW-04): ${data.operationalWindows.length} khung đang hoạt động`}>
        Khung giờ vận hành (Operational Window) quản lý độc lập cho cả dịch vụ walk-in và đặt lịch, không yêu cầu vị trí vật lý. Danh sách bên dưới chỉ hiển thị Khung đặt chỗ (Reservation Slot).
       </Notice>
@@ -443,7 +504,19 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
            {(kind==='activities'||kind==='excursions')&&<span>{formatSessionPrice(p.price,p.currency)}</span>}
           </div>
           {(editable||activity&&access.canDo('ACTIVITY_READ'))&&<div className={styles.agendaActionsCol}>
-           {activity&&access.canDo('ACTIVITY_READ')&&<ButtonLink size="compact" tone="secondary" autoWidth to={`/admin/activities/${p.id}`} aria-label={'Điều hành hoạt động: '+p.name}>Điều hành</ButtonLink>}
+           {activity&&access.canDo('ACTIVITY_READ')&&(
+            <ButtonLink
+             size="compact"
+             tone="secondary"
+             autoWidth
+             to={programWork
+              ? `/admin/activities/${p.id}?cruiseId=${encodeURIComponent(cruiseId)}&returnTo=${encodeURIComponent(`/admin/cruises/${cruiseId}?work=program&asmTab=program`)}`
+              : `/admin/activities/${p.id}?cruiseId=${encodeURIComponent(cruiseId)}&returnTo=${encodeURIComponent(`/admin/cruises/${cruiseId}?section=program`)}`}
+             aria-label={(programWork ? 'Xem chi tiết hoạt động: ' : 'Điều hành hoạt động: ') + p.name}
+            >
+             {programWork ? 'Xem chi tiết' : 'Điều hành'}
+            </ButtonLink>
+           )}
            {editable&&<>
            {activity&&invalidArea&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{
             setError('');setSelectedArea('');setAreaEditing(activity)
@@ -462,7 +535,7 @@ export function CruisePrograms({cruiseId,departure,arrival,itineraryMode,onChang
        </section>
       ))}</div>
      )}
-     {!allItems.length&&(
+     {!activeGroupQuery.loading&&!activeGroupQuery.error&&!allItems.length&&(
       <div className={styles.emptyProgram}>
        <strong>Chưa có {titles[kind].toLocaleLowerCase('vi')} trong chuyến khởi hành này.</strong>
        {crm&&!programWork&&<p style={{margin:'4px 0 0'}}>Quản lý dịch vụ phụ trách cấu hình mục này theo yêu cầu chuẩn bị chuyến.</p>}

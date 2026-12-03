@@ -14,6 +14,7 @@ import { preparationApi, type OperatingBudget as Budget } from '../api/preparati
 import { usePlanQuery } from '../hooks/usePlanQuery'
 import { CruiseManagerTasks } from './CruiseManagerTasks'
 import { PreparationReviewSummary } from './PreparationReviewSummary'
+import { resolveSourceState, type CoreCruiseFacts } from '../model/preparation-review-model'
 import styles from './ManagerWorkspace.module.css'
 
 function budgetStatusMeta(budget: Budget | null | undefined, loading: boolean, error: Error | null) {
@@ -56,6 +57,7 @@ function coordinationStatusMeta(
 /** Task workspace: CRM's plan inputs and cross-team coordination have separate outcomes. */
 export function CruisePlanWorkspace({
   cruiseId,
+  coreCruise,
   refreshKey,
   onChanged,
   onSection,
@@ -64,6 +66,7 @@ export function CruisePlanWorkspace({
   coordinator,
 }: {
   cruiseId: string
+  coreCruise?: CoreCruiseFacts | null
   refreshKey: string
   onChanged: () => void
   onSection: (section: DepartureSection) => void
@@ -117,10 +120,32 @@ export function CruisePlanWorkspace({
         <PreparationReviewSummary
           audience="crm"
           cruiseId={cruiseId}
+          core={coreCruise}
           refreshKey={`${refreshKey}:${budgetChanges}:${handoffChanges}`}
           plan={plan.data}
+          planState={resolveSourceState({
+            loading: plan.loading,
+            refreshing: plan.refreshing,
+            error: plan.error,
+            hasData: Boolean(plan.data),
+          })}
+          planError={plan.error}
           workData={work.data}
+          workState={canPrepare ? resolveSourceState({
+            loading: work.loading,
+            refreshing: work.refreshing,
+            error: work.error,
+            hasData: Boolean(work.data),
+          }) : 'denied'}
           staffingData={staffing.data}
+          staffingState={canPrepare ? resolveSourceState({
+            loading: staffing.loading,
+            refreshing: staffing.refreshing,
+            error: staffing.error,
+            hasData: Boolean(staffing.data),
+            isEmpty: Boolean(staffing.data && !staffing.data.request),
+          }) : 'denied'}
+          onSection={onSection}
           onRefresh={() => {
             plan.retry()
             staffing.retry()

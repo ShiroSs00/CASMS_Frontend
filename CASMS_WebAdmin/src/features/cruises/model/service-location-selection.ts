@@ -39,6 +39,69 @@ export function addProposalSelection(selected: ProposalDraft[], service: Service
   ]
 }
 
+/** Adds multiple catalog services into drafts in one action without duplicating existing drafts or sent requests. */
+export function addProposalSelections(
+  selected: ProposalDraft[],
+  services: Iterable<ServiceChoice>,
+  alreadySentIds: ReadonlySet<string> = new Set(),
+): ProposalDraft[] {
+  const existing = new Set(selected.map(item => item.id))
+  const additions: ProposalDraft[] = []
+  for (const service of services) {
+    if (existing.has(service.id) || alreadySentIds.has(service.id)) continue
+    existing.add(service.id)
+    additions.push({
+      ...service,
+      deckId: '',
+      note: '',
+      checked: true,
+      rowStatus: 'idle',
+      rowError: null,
+    })
+  }
+  if (additions.length === 0) return selected
+  return [...additions, ...selected]
+}
+
+export function toggleCatalogChoice(
+  picked: ReadonlyMap<string, ServiceChoice>,
+  service: ServiceChoice,
+): Map<string, ServiceChoice> {
+  const next = new Map(picked)
+  if (next.has(service.id)) next.delete(service.id)
+  else next.set(service.id, service)
+  return next
+}
+
+export function toggleCatalogPage(
+  picked: ReadonlyMap<string, ServiceChoice>,
+  pageServices: readonly ServiceChoice[],
+  checked: boolean,
+): Map<string, ServiceChoice> {
+  const next = new Map(picked)
+  for (const service of pageServices) {
+    if (checked) next.set(service.id, service)
+    else next.delete(service.id)
+  }
+  return next
+}
+
+export function pruneCatalogSelection(
+  picked: ReadonlyMap<string, ServiceChoice>,
+  excludedIds: ReadonlySet<string>,
+): Map<string, ServiceChoice> {
+  let changed = false
+  const next = new Map<string, ServiceChoice>()
+  for (const [id, service] of picked) {
+    if (excludedIds.has(id)) {
+      changed = true
+    } else {
+      next.set(id, service)
+    }
+  }
+  return changed ? next : new Map(picked)
+}
+
 export function toggleDraftChecked(drafts: ProposalDraft[], serviceId: string): ProposalDraft[] {
   return drafts.map(item => (item.id === serviceId ? { ...item, checked: !item.checked } : item))
 }

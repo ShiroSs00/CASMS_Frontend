@@ -217,6 +217,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
             <section id={`asm-work-panel-${asmTab}`} role="tabpanel" aria-labelledby={`asm-work-tab-${asmTab}`}>
             {asmTab === 'program' && isProgramWork && (
               <CruisePrograms
+                key={`${cruise.cruiseId}:${checkEpoch}`}
                 cruiseId={cruise.cruiseId}
                 departure={cruise.departureDatetime}
                 arrival={cruise.returnDatetime}
@@ -224,12 +225,16 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 initialKind={initialProgramKind}
                 autoOpenCreate={autoOpenProgramCreate}
                 programWork
-                onChanged={() => void reload()}
+                onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
               />
             )}
 
             {asmTab === 'locations' && (
-              <ServiceLocationRequests key={cruise.cruiseId} cruiseId={cruise.cruiseId} />
+              <ServiceLocationRequests
+                key={`${cruise.cruiseId}:${checkEpoch}`}
+                cruiseId={cruise.cruiseId}
+                onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
+              />
             )}
 
             {asmTab === 'packages' && (
@@ -237,7 +242,7 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 key={cruise.cruiseId}
                 shipName={detail.ship?.shipName}
                 cruiseId={cruise.cruiseId}
-                onChanged={() => void reload()}
+                onChanged={() => { setCheckEpoch(n => n + 1); void reload() }}
                 renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
               />
             )}
@@ -302,7 +307,25 @@ function CruiseDetailContent({ renderRegulationAssignment }: CruiseDetailProps) 
                 onStop={access.has('CRUISE_STOP_SALE') && !cruise.stoppedAt &&
                   sellability.data?.publicSaleState === 'OPEN_FOR_SALE' ? ()=>setStopSaleModalOpen(true) : undefined}
               />}
-              {!operations&&<CruisePlanWorkspace cruiseId={cruise.cruiseId} refreshKey={`${checkEpoch}:${cruise.revision}`} onChanged={()=>void reload()} onSection={goSection} sections={allowedDepartureSections(sectionAccess).map(([key])=>key)} itineraryMode={cruise.itineraryMode} coordinator={manager}/>}{!manager&&!cruise.sourceVersionId&&<PreparationOverview detail={detail} loading={state.status==='loading'} onSection={goSection}/>}
+              {!operations&&<CruisePlanWorkspace
+                cruiseId={cruise.cruiseId}
+                coreCruise={{
+                  cruiseCode: cruise.cruiseCode,
+                  cruiseName: cruise.cruiseName,
+                  shipId: cruise.shipId ?? detail.ship?.shipId ?? detail.shipAssignmentContext?.shipId ?? null,
+                  shipName: detail.ship?.shipName ?? detail.shipAssignmentContext?.shipName ?? null,
+                  shipLoading: Boolean(detail.supplementaryLoading && !detail.ship && cruise.shipId),
+                  shipError: Boolean(detail.supplementaryErrors?.ship),
+                  departureDatetime: cruise.departureDatetime,
+                  returnDatetime: cruise.returnDatetime,
+                }}
+                refreshKey={`${checkEpoch}:${cruise.revision}`}
+                onChanged={()=>void reload()}
+                onSection={goSection}
+                sections={allowedDepartureSections(sectionAccess).map(([key])=>key)}
+                itineraryMode={cruise.itineraryMode}
+                coordinator={manager}
+              />}{!manager&&!cruise.sourceVersionId&&<PreparationOverview detail={detail} loading={state.status==='loading'} onSection={goSection}/>}
               {(access.roles.includes('ACTIVITY_SERVICE_MANAGER') && access.has('TOUR_PACKAGE_MANAGE') ||
                 access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')) &&
                 <ServiceLocationRequests key={cruise.cruiseId} cruiseId={cruise.cruiseId} />}

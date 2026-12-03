@@ -11,7 +11,18 @@ export type Activity = {
 }
 export type ActivityDraft = {deckId?:string|null;cabinId?:string|null; activityCode: string; activityName: string; description: string; startTime: string; endTime: string; location: string; capacity: number; price: number | null; currencyCode: string; cruiseId: string }
 export type CruiseOption = { cruiseId: string; cruiseCode: string; cruiseName: string; departureDatetime: string; returnDatetime: string }
-export type Availability = { activityId: string; capacity: number; availableSeats: number; status: string }
+export type Availability = {
+  activityId: string
+  capacity: number
+  availableSeats: number
+  status: string
+  physicalRemaining?: number
+  acceptingRegistrations?: boolean
+  registrationBlocker?: string | null
+  canManageLifecycle?: boolean
+  lifecycleBlocker?: string | null
+  cruiseStatus?: string | null
+}
 export type ScheduleCheck = { activityId: string; conflictFree: boolean; conflicts: number }
 export type Registration = { id: string; bookingPassengerId: string; passengerName?: string | null; bookingReference?: string | null; activityId: string | null; excursionId: string | null; quantity: number; status: string; registeredAt: string; notes?: string | null }
 export type Participation = { id: string; registrationId: string; status: string; checkInTime: string | null; checkOutTime: string | null }

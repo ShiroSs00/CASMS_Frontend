@@ -57,7 +57,12 @@ export const activityApi = {
   get: (id: string, signal?: AbortSignal) => apiRequestRaw(byId(id), record, { signal }),
   availability: (id: string, signal?: AbortSignal) => apiRequestRaw(byId(id) + '/availability', (value, status) => {
     const dto = unwrapActivityResponse(value, status) as Availability | null
-    if (!dto || dto.activityId !== id || !Number.isSafeInteger(dto.capacity) || !Number.isSafeInteger(dto.availableSeats)) throw new ApiError('Không đọc được số chỗ còn lại.', status)
+    if (!dto || dto.activityId !== id || !Number.isSafeInteger(dto.capacity) || !Number.isSafeInteger(dto.availableSeats)
+      || (dto.physicalRemaining != null && !Number.isSafeInteger(dto.physicalRemaining))
+      || (dto.acceptingRegistrations != null && typeof dto.acceptingRegistrations !== 'boolean')
+      || (dto.canManageLifecycle != null && typeof dto.canManageLifecycle !== 'boolean')) {
+      throw new ApiError('Không đọc được thông tin khả năng tiếp nhận của hoạt động.', status, 'DECODE_ERROR')
+    }
     return dto
   }, { signal }),
   schedule: (id: string, signal?: AbortSignal) => apiRequestRaw(byId(id) + '/schedule-check', (value, status) => {
