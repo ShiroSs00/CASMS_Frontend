@@ -81,6 +81,7 @@
 .navSelect {
   width: 100%;
   height: 36px;
+  min-height: 36px;
   padding: 0 10px;
   border: 1px solid var(--border, #718391);
   border-radius: var(--radius-sm, 6px);
@@ -90,10 +91,15 @@
   font-size: var(--text-sm, 13px);
 }
 
+.navSelect {
+  padding-right: 28px;
+}
+
 .navInput:focus-visible,
 .navSelect:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .navFilterRow {
@@ -317,6 +323,27 @@
 .candidateSub {
   font-size: var(--text-xs, 12px);
   color: var(--ui-muted, #506777);
+}
+
+.compactTextarea {
+  min-height: 68px !important;
+  resize: vertical;
+}
+
+.refreshSpin {
+  animation: hrSpin 900ms linear infinite;
+}
+
+@keyframes hrSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .refreshSpin {
+    animation: none;
+  }
 }
 
 /* Narrow / compact viewport: sequential list -> detail */

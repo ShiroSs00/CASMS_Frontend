@@ -39,6 +39,7 @@
 
 .headerActions { display:flex; flex-wrap:wrap; gap:var(--space-2, 8px); }
 .resultBar { font-size:var(--text-sm, 13px); color:var(--ui-muted, #506777); font-variant-numeric:tabular-nums; }
+.staffCellRow { display:flex; align-items:center; gap:10px; min-width:0; }
 .staffCellCopy { display:grid; gap:2px; min-width:0; }
 .staffName { font-weight:600; color:var(--ui-ink, #0b2a4a); }
 .mutedText { color:var(--ui-muted, #506777); font-size:var(--text-sm, 13px); }
@@ -47,6 +48,28 @@
 
 .drawerSections { display:grid; gap:var(--space-5, 20px); }
 .drawerStatusRow { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2, 8px); }
+.drawerProfileHeader { display:flex; align-items:center; gap:14px; }
+.drawerProfileCopy { display:grid; gap:4px; min-width:0; }
+.drawerProfileNameRow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.drawerProfileName { font-size:var(--text-lg, 16px); font-weight:600; color:var(--ui-ink, #0b2a4a); }
+
+.segmentedControl {
+  display:inline-flex; align-items:center;
+  border:1px solid var(--ui-border, #d5e0e4);
+  border-radius:var(--radius-sm, 6px);
+  background:var(--surface-subtle, #f4f7f8);
+  padding:2px; gap:2px;
+}
+.segmentBtn {
+  height:30px; padding:0 10px; border:0; border-radius:4px;
+  background:transparent; color:var(--ui-muted, #506777);
+  font:inherit; font-size:var(--text-xs, 12.5px); font-weight:500; cursor:pointer;
+}
+.segmentBtnActive {
+  background:rgba(14, 107, 122, 0.12);
+  color:var(--fg-2, #0e6b7a); font-weight:600;
+}
+.segmentBtn:focus-visible { outline:2px solid var(--fg-2, #0e6b7a); outline-offset:1px; box-shadow:none; }
 
 .drawerGroup { display:grid; gap:var(--space-3, 12px); padding-top:var(--space-4, 16px); border-top:1px solid var(--ui-border, #d5e0e4); }
 .drawerGroupTitle { margin:0; font-size:var(--text-base, 14px); font-weight:600; color:var(--ui-ink, #0b2a4a); }

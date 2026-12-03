@@ -3,6 +3,7 @@ import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { cruiseStaffApi, type CruiseStaffOptions } from '../api/cruise-staff-api'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
@@ -21,6 +22,8 @@ export function HrShiftCandidateModal({
   windowLabel,
   missingCount,
   options,
+  canMutate = true,
+  mutationBlockedReason,
   onClose,
   onChanged,
 }: {
@@ -33,6 +36,8 @@ export function HrShiftCandidateModal({
   windowLabel: string
   missingCount: number
   options: CruiseStaffOptions | null | undefined
+  canMutate?: boolean
+  mutationBlockedReason?: string
   onClose: () => void
   onChanged: () => void
 }) {
@@ -43,6 +48,7 @@ export function HrShiftCandidateModal({
       signal => staffingApi.candidates(cruiseId, kind, resourceId, signal),
       [cruiseId, kind, resourceId],
     ),
+    `hr-shift-candidates:${access.userId}:${cruiseId}:${kind}:${resourceId}`,
   )
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -50,6 +56,12 @@ export function HrShiftCandidateModal({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const lock = useRef(false)
+  const canGrantQualification = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
+  const actionBlocked =
+    !canMutate ||
+    candidatesQuery.loading ||
+    candidatesQuery.refreshing ||
+    Boolean(candidatesQuery.error)
 
   const candidates = useMemo(() => candidatesQuery.data ?? [], [candidatesQuery.data])
   const candidateIds = useMemo(() => new Set(candidates.map(c => c.userId)), [candidates])
@@ -90,6 +102,14 @@ export function HrShiftCandidateModal({
 
   async function runAction(userId: string, operation: () => Promise<unknown>, closeOnSuccess = false) {
     if (lock.current) return
+    if (!canMutate) {
+      setError(mutationBlockedReason || 'Trạng thái phương án đã thay đổi. Hãy cập nhật dữ liệu trước khi tiếp tục.')
+      return
+    }
+    if (candidatesQuery.loading || candidatesQuery.refreshing || candidatesQuery.error) {
+      setError('Dữ liệu ứng viên chưa sẵn sàng. Vui lòng chờ hoặc tải lại danh sách.')
+      return
+    }
     lock.current = true
     setBusyId(userId)
     setError('')
@@ -114,7 +134,7 @@ export function HrShiftCandidateModal({
 
   return (
     <Modal
-      title="Phân công ca hoạt động / tour bờ"
+      title="Phân công hoạt động / tour bờ"
       busy={Boolean(busyId)}
       onClose={() => { if (!busyId) onClose() }}
       footer={
@@ -127,11 +147,17 @@ export function HrShiftCandidateModal({
         <div className={styles.modalContext}>
           <strong>{shiftName}</strong>
           <div className={styles.modalContextMeta}>
-            <span>{kind === 'SHORE' ? 'Tour trên bờ' : 'Hoạt động trên tàu'}</span>
+            <span>{kind === 'SHORE' ? 'Tour tham quan trên bờ' : 'Hoạt động trên tàu'}</span>
             {windowLabel && <span>{windowLabel}</span>}
             {missingCount > 0 && <span>Còn thiếu: {missingCount} người</span>}
           </div>
         </div>
+
+        {!canMutate && (
+          <Notice tone="warning" title="Không thể phân công lúc này">
+            {mutationBlockedReason || 'Phương án đã thay đổi trạng thái hoặc cần tải lại phiên bản mới.'}
+          </Notice>
+        )}
 
         {error && (
           <Notice tone="error" title="Chưa hoàn tất thao tác" role="alert">
@@ -153,11 +179,11 @@ export function HrShiftCandidateModal({
         ) : (
           <>
             {combinedList.length > PAGE_SIZE && (
-              <Field htmlFor="hr-shift-candidate-search" label="Tìm kiếm nhân viên">
+              <Field htmlFor="hr-shift-candidate-search" label="Tìm nhân viên">
                 <input
                   id="hr-shift-candidate-search"
                   type="search"
-                  placeholder="Tìm theo họ tên hoặc email…"
+                  placeholder="Tìm nhân viên"
                   value={searchQuery}
                   disabled={Boolean(busyId)}
                   onChange={event => {
@@ -176,27 +202,37 @@ export function HrShiftCandidateModal({
                   {paged.map(person => {
                     const info = displayEmployeeIdentityWithSecondary(person)
                     const isBusy = busyId === person.userId
+                    const isConflict = person.source === 'cruise' && person.status === 'SCHEDULE_CONFLICT'
+                    const isAlready = person.source === 'cruise' && person.status === 'ALREADY_ASSIGNED'
+                    const isMissingQual = person.source === 'cruise' && person.status === 'MISSING_QUALIFICATION'
+                    const statusLabel =
+                      person.source === 'external'
+                        ? 'Chưa thuộc chuyến'
+                        : isConflict
+                          ? 'Trùng lịch'
+                          : isAlready
+                            ? 'Đã phân công'
+                            : isMissingQual
+                              ? 'Chưa đủ điều kiện phụ trách'
+                              : candidateStatusCopy[person.status]
+
                     return (
                       <li key={person.userId} className={styles.candidateOption} style={{ justifyContent: 'space-between', cursor: 'default' }}>
-                        <div className={styles.candidateInfo}>
-                          <span className={styles.candidateName}>{info.primary}</span>
-                          <span className={styles.candidateSub}>
-                            {[
-                              info.secondary,
-                              person.source === 'external'
-                                ? 'Chưa gán vào chuyến'
-                                : candidateStatusCopy[person.status],
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
+                        <div className={styles.candidateLeading}>
+                          <EmployeeAvatar name={info.primary} userId={person.userId} size="md" />
+                          <div className={styles.candidateInfo}>
+                            <span className={styles.candidateName}>{info.primary}</span>
+                            <span className={styles.candidateSub}>
+                              {[info.secondary, statusLabel].filter(Boolean).join(' · ')}
+                            </span>
+                          </div>
                         </div>
                         {person.source === 'cruise' && person.status === 'AVAILABLE' ? (
                           <Button
                             size="compact"
                             autoWidth
                             busy={isBusy}
-                            disabled={Boolean(busyId)}
+                            disabled={Boolean(busyId) || actionBlocked}
                             onClick={() =>
                               void runAction(
                                 person.userId,
@@ -205,15 +241,15 @@ export function HrShiftCandidateModal({
                               )
                             }
                           >
-                            Phân ca
+                            Phân công
                           </Button>
-                        ) : person.source === 'cruise' && person.status === 'MISSING_QUALIFICATION' ? (
+                        ) : isMissingQual && canGrantQualification ? (
                           <Button
                             tone="secondary"
                             size="compact"
                             autoWidth
                             busy={isBusy}
-                            disabled={Boolean(busyId)}
+                            disabled={Boolean(busyId) || actionBlocked}
                             onClick={() =>
                               void runAction(
                                 person.userId,
@@ -224,13 +260,13 @@ export function HrShiftCandidateModal({
                           >
                             Cho phép phụ trách
                           </Button>
-                        ) : person.source === 'external' ? (
+                        ) : person.source === 'external' && canGrantQualification ? (
                           <Button
                             tone="secondary"
                             size="compact"
                             autoWidth
                             busy={isBusy}
-                            disabled={Boolean(busyId)}
+                            disabled={Boolean(busyId) || actionBlocked}
                             onClick={() =>
                               void runAction(
                                 person.userId,
@@ -247,7 +283,10 @@ export function HrShiftCandidateModal({
                             Thêm vào chuyến
                           </Button>
                         ) : (
-                          <Badge label={candidateStatusCopy[person.status]} tone="neutral" />
+                          <Badge
+                            label={statusLabel}
+                            tone={isConflict ? 'warning' : 'neutral'}
+                          />
                         )}
                       </li>
                     )

@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import styles from './HrPagination.module.css'
 
 function buildPageNumbers(current: number, total: number): (number | 'ellipsis')[] {
@@ -52,13 +53,13 @@ export function HrPagination({
   const endIdx = Math.min(safePage * pageSize, totalItems)
   const pages = buildPageNumbers(safePage, totalPages)
   const showFirstLast = !compact && totalPages > 7
-  const showPageSize = Boolean(pageSizeOptions && pageSizeOptions.length > 1 && onPageSizeChange && totalItems > minOption)
+  const showPageSize = Boolean(!compact && pageSizeOptions && pageSizeOptions.length > 1 && onPageSizeChange && totalItems > minOption)
 
   return (
     <nav className={styles.bar} aria-label={ariaLabel}>
       <div className={styles.left}>
         <span>
-          {startIdx}–{endIdx} / {totalItems} {itemLabel}
+          {startIdx}–{endIdx} / {totalItems}{compact ? '' : ` ${itemLabel}`}
         </span>
         {showPageSize && pageSizeOptions && onPageSizeChange && (
           <label className={styles.sizeControl} htmlFor={selectId}>
@@ -98,7 +99,7 @@ export function HrPagination({
             aria-label="Trang trước"
             onClick={() => onPageChange(safePage - 1)}
           >
-            Trước
+            <ChevronLeft size={15} aria-hidden="true" />
           </button>
 
           {compact ? (
@@ -133,7 +134,7 @@ export function HrPagination({
             aria-label="Trang sau"
             onClick={() => onPageChange(safePage + 1)}
           >
-            Sau
+            <ChevronRight size={15} aria-hidden="true" />
           </button>
           {showFirstLast && (
             <button

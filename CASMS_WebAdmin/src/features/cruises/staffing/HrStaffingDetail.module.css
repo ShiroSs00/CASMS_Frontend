@@ -141,15 +141,133 @@
 }
 
 .inlineSearchInput {
-  height: 32px;
+  height: 36px;
   padding: 0 10px;
   border: 1px solid var(--border, #718391);
   border-radius: var(--radius-sm, 6px);
   background: var(--ui-surface, #fff);
   color: var(--ui-ink, #0b2a4a);
   font: inherit;
-  font-size: var(--text-xs, 12.5px);
+  font-size: var(--text-sm, 13px);
   min-width: 11rem;
+}
+
+.inlineSelect {
+  height: 36px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--border, #718391);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--ui-surface, #fff);
+  color: var(--ui-ink, #0b2a4a);
+  font: inherit;
+  font-size: var(--text-sm, 13px);
+}
+
+.inlineSearchInput:focus-visible,
+.inlineSelect:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.syncIndicator {
+  font-size: var(--text-xs, 12px);
+  color: var(--ui-muted, #506777);
+  font-weight: 500;
+}
+
+.inlinePeople {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.inlinePerson {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sectionTitleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.segmentedControl {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ui-border, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-subtle, #f4f7f8);
+  padding: 2px;
+  gap: 2px;
+}
+
+.segmentBtn {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-muted, #506777);
+  font: inherit;
+  font-size: var(--text-xs, 12.5px);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast, 150ms) var(--ease-standard, ease), color var(--motion-fast, 150ms) var(--ease-standard, ease);
+}
+
+.segmentBtn:hover:not(.segmentBtnActive) {
+  color: var(--ui-ink, #0b2a4a);
+}
+
+.segmentBtnActive {
+  background: rgba(14, 107, 122, 0.12);
+  color: var(--fg-2, #0e6b7a);
+  font-weight: 600;
+}
+
+.segmentBtn:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.staffCellStack {
+  display: grid;
+  gap: 4px;
+}
+
+.countRatio {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ui-ink, #0b2a4a);
+}
+
+.candidateLeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.compactTextarea {
+  min-height: 68px !important;
+  resize: vertical;
+}
+
+.returnImpactNote {
+  margin: 0;
+  padding: 10px 12px;
+  background: rgba(153, 87, 0, 0.07);
+  border: 1px solid rgba(153, 87, 0, 0.25);
+  border-radius: var(--radius-sm, 6px);
+  font-size: var(--text-sm, 13px);
+  color: var(--ui-ink, #0b2a4a);
 }
 
 @media (max-width: 1080px) {
@@ -351,8 +469,9 @@
 }
 
 .chipRemoveBtn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 .chipRemoveBtn:disabled {

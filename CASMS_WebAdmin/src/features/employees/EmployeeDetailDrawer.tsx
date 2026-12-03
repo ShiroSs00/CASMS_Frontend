@@ -1,4 +1,5 @@
 import { Badge, Button, Modal } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import {
   accountStatus,
   formatGender,
@@ -49,8 +50,7 @@ export function EmployeeDetailDrawer({
   return (
     <Modal
       variant="drawer"
-      title={employee.fullName}
-      description={`Mã nhân viên: ${employee.employeeCode}`}
+      title="Hồ sơ nhân viên"
       onClose={onClose}
       footer={
         <>
@@ -66,10 +66,19 @@ export function EmployeeDetailDrawer({
       }
     >
       <div className={styles.drawerSections}>
-        {/* Primary Status Strip */}
-        <div className={styles.drawerStatusRow}>
-          <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
-          {unifiedStatus.note && <span className={styles.mutedText}>{unifiedStatus.note}</span>}
+        {/* Profile Identity Header: Avatar + Name + Code + Unified Status */}
+        <div className={styles.drawerProfileHeader}>
+          <EmployeeAvatar name={employee.fullName} userId={employee.userId} size="lg" />
+          <div className={styles.drawerProfileCopy}>
+            <div className={styles.drawerProfileNameRow}>
+              <strong className={styles.drawerProfileName}>{employee.fullName}</strong>
+              <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
+            </div>
+            <span className={styles.mutedText}>
+              {employee.employeeCode}
+              {unifiedStatus.note ? ` · ${unifiedStatus.note}` : ''}
+            </span>
+          </div>
         </div>
 
         {/* Thông tin cá nhân */}

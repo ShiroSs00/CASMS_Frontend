@@ -3,6 +3,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { useSearchParams } from 'react-router'
@@ -564,11 +565,11 @@ export function EmployeesPage() {
       {allowed && !selectedAccount && (
         <section className={styles.listWorkspace} aria-label="Nhân sự và tài khoản">
             <div className={styles.filters}>
-              <Field htmlFor="system-search" label="Tìm kiếm">
+              <Field htmlFor="system-search" label="Tìm nhân viên">
                 <input
                   id="system-search"
                   type="search"
-                  placeholder="Tìm mã NV, họ tên, email…"
+                  placeholder="Tên, mã nhân viên hoặc email"
                   value={searchTerm}
                   onChange={e => { setSearchTerm(e.target.value); setEmpPage(1) }}
                 />
@@ -691,7 +692,7 @@ export function EmployeesPage() {
               ) : (
                 <DataTable
                   label="Danh sách nhân viên"
-                  headers={['Họ và tên', 'Vai trò', 'Bộ phận', 'Tình trạng', 'Thao tác']}
+                  headers={['Họ và tên', 'Vai trò', 'Bộ phận', 'Tình trạng', 'Chi tiết']}
                 >
                   {pagedRows.map(row => {
                     if (row.kind !== 'employee') return null
@@ -702,9 +703,12 @@ export function EmployeesPage() {
                     return (
                       <tr key={row.key}>
                         <th scope="row">
-                          <div className={styles.staffCellCopy}>
-                            <span className={styles.staffName}>{emp.fullName}</span>
-                            {hasDuplicateName && <small className={styles.employeeCode}>{emp.employeeCode}</small>}
+                          <div className={styles.staffCellRow}>
+                            <EmployeeAvatar name={emp.fullName} userId={emp.userId} size="sm" />
+                            <div className={styles.staffCellCopy}>
+                              <span className={styles.staffName}>{emp.fullName}</span>
+                              {hasDuplicateName && <small className={styles.employeeCode}>{emp.employeeCode}</small>}
+                            </div>
                           </div>
                         </th>
                         <td>{row.roleText}</td>

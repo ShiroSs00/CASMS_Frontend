@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Badge, Button, DataTable, Empty, Loading, Notice } from '@/shared/ui'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button, DataTable, Empty, Loading, Notice } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { formatHrDate, formatHrTime24 } from './hr-staffing-model'
 import { staffingError, type ReviewDetails, type WorkPlan } from './staffing-api'
@@ -58,6 +60,7 @@ export function HrStaffingSchedule({
   workPlanError,
   onRetryWorkPlan,
   canAssignNeeds,
+  isStalePlan = false,
   disabled,
   optionsLoading,
   shiftRemoveBusy,
@@ -73,6 +76,7 @@ export function HrStaffingSchedule({
   workPlanError: unknown
   onRetryWorkPlan: () => void
   canAssignNeeds: boolean
+  isStalePlan?: boolean
   disabled: boolean
   optionsLoading: boolean
   shiftRemoveBusy: boolean
@@ -92,7 +96,8 @@ export function HrStaffingSchedule({
 
   const allItems = useMemo<HrScheduleItem[]>(() => {
     const items: HrScheduleItem[] = []
-    const coveredActivities = new Set<string>()
+    const coveredResourceIds = new Set<string>()
+    const coveredDefinitionIds = new Set<string>()
 
     for (const win of workPlan?.windows ?? []) {
       const kind: ScheduleItemKind =
@@ -119,8 +124,8 @@ export function HrStaffingSchedule({
       const fullTimeLabel =
         dStart && tStart && tEnd
           ? crossesMidnight
-            ? `${dStart} ${tStart} – ${dEnd} ${tEnd}`
-            : `${tStart} – ${tEnd}`
+            ? `${dStart} ${tStart}–${dEnd} ${tEnd}`
+            : `${tStart}–${tEnd}`
           : 'Chưa xác định'
 
       const staffNames = new Map<string, string>()
@@ -129,7 +134,8 @@ export function HrStaffingSchedule({
       }
 
       if (win.kind === 'ONBOARD' || win.kind === 'SHORE') {
-        coveredActivities.add(`${win.kind}:${win.name}`)
+        if (win.resourceId) coveredResourceIds.add(win.resourceId)
+        if (win.definitionId) coveredDefinitionIds.add(win.definitionId)
       }
 
       items.push({
@@ -152,8 +158,8 @@ export function HrStaffingSchedule({
     }
 
     for (const act of details.activities) {
+      if (coveredResourceIds.has(act.activityId) || coveredDefinitionIds.has(act.activityId)) continue
       const actKind = act.kind === 'SHORE' ? 'SHORE' : 'ONBOARD'
-      if (coveredActivities.has(`${actKind}:${act.name}`)) continue
       items.push({
         key: `act:${act.activityId}`,
         kind: actKind === 'SHORE' ? 'SHORE_EXCURSION' : 'ONBOARD_ACTIVITY',
@@ -266,20 +272,20 @@ export function HrStaffingSchedule({
         <div className={schedStyles.toolbarGroup}>
           {viewMode === 'timeline' && availableDays.length > 0 && (
             <>
-              <Button
-                tone="secondary"
-                size="compact"
-                autoWidth
+              <button
+                type="button"
+                className={schedStyles.dateNavBtn}
                 disabled={dayIndex <= 0}
                 aria-label="Ngày trước"
+                title="Ngày trước"
                 onClick={() => {
                   if (dayIndex > 0) setSelectedDay(availableDays[dayIndex - 1])
                 }}
               >
-                Trước
-              </Button>
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
               <select
-                aria-label="Chọn ngày xem lịch"
+                aria-label="Ngày làm việc"
                 className={schedStyles.dateSelect}
                 value={activeDay}
                 onChange={event => setSelectedDay(event.target.value)}
@@ -290,25 +296,25 @@ export function HrStaffingSchedule({
                   </option>
                 ))}
               </select>
-              <Button
-                tone="secondary"
-                size="compact"
-                autoWidth
+              <button
+                type="button"
+                className={schedStyles.dateNavBtn}
                 disabled={dayIndex < 0 || dayIndex >= availableDays.length - 1}
-                aria-label="Ngày sau"
+                aria-label="Ngày tiếp theo"
+                title="Ngày tiếp theo"
                 onClick={() => {
                   if (dayIndex >= 0 && dayIndex < availableDays.length - 1) {
                     setSelectedDay(availableDays[dayIndex + 1])
                   }
                 }}
               >
-                Sau
-              </Button>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
             </>
           )}
 
           <select
-            aria-label="Lọc loại công việc"
+            aria-label="Loại công việc"
             className={schedStyles.filterSelect}
             value={kindFilter}
             onChange={event => {
@@ -319,20 +325,20 @@ export function HrStaffingSchedule({
             <option value="ALL">Tất cả loại</option>
             <option value="SERVICE_WINDOW">Dịch vụ</option>
             <option value="ONBOARD_ACTIVITY">Hoạt động trên tàu</option>
-            <option value="SHORE_EXCURSION">Tour bờ</option>
+            <option value="SHORE_EXCURSION">Tour tham quan trên bờ</option>
           </select>
 
-          <Button
-            size="compact"
-            autoWidth
-            tone={onlyShortfall ? 'primary' : 'secondary'}
+          <button
+            type="button"
+            className={`${schedStyles.filterToggleBtn} ${onlyShortfall ? schedStyles.filterToggleBtnActive : ''}`}
+            aria-pressed={onlyShortfall}
             onClick={() => {
               setOnlyShortfall(prev => !prev)
               setListPage(1)
             }}
           >
-            {onlyShortfall ? 'Đang lọc: Còn thiếu' : 'Còn thiếu'}
-          </Button>
+            Còn thiếu
+          </button>
         </div>
 
         <div className={schedStyles.viewToggle} role="group" aria-label="Chế độ hiển thị lịch">
@@ -440,11 +446,8 @@ export function HrStaffingSchedule({
                 <div>
                   <h3 className={schedStyles.selectedShiftTitle}>{selectedShift.name}</h3>
                   <div className={schedStyles.selectedShiftMeta}>
-                    <span>{kindLabel(selectedShift.kind)}</span>
-                    {selectedShift.dateKey && <span>Ngày {selectedShift.dateKey}</span>}
-                    <span>Giờ: {selectedShift.fullTimeLabel}</span>
+                    <span>{selectedShift.fullTimeLabel}</span>
                     <span>
-                      Nhu cầu:{' '}
                       {selectedShift.requiredCount !== null
                         ? `${selectedShift.assignedIds.length}/${selectedShift.requiredCount} người`
                         : 'Chưa xác định'}
@@ -465,7 +468,11 @@ export function HrStaffingSchedule({
                       {selectedShift.assignedIds.map(uid => {
                         const label = selectedShift.staffNames.get(uid) || staffName(uid)
                         return (
-                          <span key={uid} className={detailStyles.staffChip}>
+                          <span
+                            key={uid}
+                            className={`${detailStyles.staffChip} ${isStalePlan ? detailStyles.staffChipStale : ''}`}
+                          >
+                            <EmployeeAvatar name={label} userId={uid} size="xs" />
                             <span>{label}</span>
                             {canAssignNeeds && selectedShift.kind === 'SERVICE_WINDOW' && selectedShift.windowId && (
                               <button
@@ -504,7 +511,7 @@ export function HrStaffingSchedule({
                   )}
                 </div>
 
-                {canAssignNeeds && (
+                {canAssignNeeds ? (
                   <div>
                     {selectedShift.kind === 'SERVICE_WINDOW' && selectedShift.windowId ? (
                       <Button
@@ -513,7 +520,7 @@ export function HrStaffingSchedule({
                         disabled={disabled || optionsLoading}
                         onClick={() => onOpenServiceWindowModal(selectedShift)}
                       >
-                        Chọn người
+                        Phân công
                       </Button>
                     ) : (selectedShift.kind === 'ONBOARD_ACTIVITY' || selectedShift.kind === 'SHORE_EXCURSION') &&
                       selectedShift.resourceId &&
@@ -524,11 +531,15 @@ export function HrStaffingSchedule({
                         disabled={disabled}
                         onClick={() => onOpenActivityShiftModal(selectedShift)}
                       >
-                        Phân ca
+                        Phân công
                       </Button>
                     ) : null}
                   </div>
-                )}
+                ) : isStalePlan ? (
+                  <span className={detailStyles.cellSecondary}>
+                    Đang khóa do phương án tàu thay đổi
+                  </span>
+                ) : null}
               </div>
             </section>
           )}
@@ -549,9 +560,21 @@ export function HrStaffingSchedule({
                       {item.requiredCount !== null ? `${item.assignedIds.length}/${item.requiredCount}` : 'Chưa xác định'}
                     </td>
                     <td>
-                      {item.assignedIds.length === 0
-                        ? <span className={detailStyles.cellSecondary}>Chưa phân công</span>
-                        : item.assignedIds.map(uid => item.staffNames.get(uid) || staffName(uid)).join(', ')}
+                      {item.assignedIds.length === 0 ? (
+                        <span className={detailStyles.cellSecondary}>Chưa phân công</span>
+                      ) : (
+                        <div className={detailStyles.staffChips}>
+                          {item.assignedIds.map(uid => {
+                            const label = item.staffNames.get(uid) || staffName(uid)
+                            return (
+                              <span key={uid} className={detailStyles.staffChip}>
+                                <EmployeeAvatar name={label} userId={uid} size="xs" />
+                                <span>{label}</span>
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -565,7 +588,7 @@ export function HrStaffingSchedule({
           <DataTable
             label="Danh sách ca làm việc"
             headers={
-              canAssignNeeds
+              canAssignNeeds || isStalePlan
                 ? ['Công việc', 'Loại', 'Giờ làm việc (24h)', 'Nhân sự', 'Thao tác']
                 : ['Công việc', 'Loại', 'Giờ làm việc (24h)', 'Nhân sự']
             }
@@ -582,19 +605,24 @@ export function HrStaffingSchedule({
                     <span className={detailStyles.cellSecondary}>{item.fullTimeLabel}</span>
                   </td>
                   <td>
-                    <div style={{ display: 'grid', gap: '4px' }}>
+                    <div className={detailStyles.staffCellStack}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                          {knownReq ? `${item.assignedIds.length}/${item.requiredCount}` : 'Chưa xác định'}
+                        <span
+                          className={`${detailStyles.countRatio} ${knownReq && !met ? detailStyles.overviewWarn : ''}`}
+                        >
+                          {knownReq ? `${item.assignedIds.length}/${item.requiredCount} người` : 'Chưa xác định'}
                         </span>
-                        {knownReq && !met && <Badge label="Thiếu" tone="warning" />}
                       </div>
                       {item.assignedIds.length > 0 && (
                         <div className={detailStyles.staffChips}>
                           {item.assignedIds.map(uid => {
                             const label = item.staffNames.get(uid) || staffName(uid)
                             return (
-                              <span key={uid} className={detailStyles.staffChip}>
+                              <span
+                                key={uid}
+                                className={`${detailStyles.staffChip} ${isStalePlan ? detailStyles.staffChipStale : ''}`}
+                              >
+                                <EmployeeAvatar name={label} userId={uid} size="xs" />
                                 <span>{label}</span>
                                 {canAssignNeeds && item.kind === 'SERVICE_WINDOW' && item.windowId && (
                                   <button
@@ -631,9 +659,9 @@ export function HrStaffingSchedule({
                       )}
                     </div>
                   </td>
-                  {canAssignNeeds && (
-                    <td>
-                      {item.kind === 'SERVICE_WINDOW' && item.windowId ? (
+                  {(canAssignNeeds || isStalePlan) && (
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {canAssignNeeds && item.kind === 'SERVICE_WINDOW' && item.windowId ? (
                         <Button
                           tone="secondary"
                           size="compact"
@@ -641,9 +669,10 @@ export function HrStaffingSchedule({
                           disabled={disabled || optionsLoading}
                           onClick={() => onOpenServiceWindowModal(item)}
                         >
-                          Chọn người
+                          Phân công
                         </Button>
-                      ) : (item.kind === 'ONBOARD_ACTIVITY' || item.kind === 'SHORE_EXCURSION') &&
+                      ) : canAssignNeeds &&
+                        (item.kind === 'ONBOARD_ACTIVITY' || item.kind === 'SHORE_EXCURSION') &&
                         item.resourceId &&
                         item.definitionId ? (
                         <Button
@@ -653,10 +682,15 @@ export function HrStaffingSchedule({
                           disabled={disabled}
                           onClick={() => onOpenActivityShiftModal(item)}
                         >
-                          Phân ca
+                          Phân công
                         </Button>
                       ) : (
-                        <span className={detailStyles.cellSecondary}>—</span>
+                        <span
+                          className={detailStyles.cellSecondary}
+                          title={isStalePlan ? 'Cần cập nhật phương án tàu trước khi tiếp tục phân công.' : undefined}
+                        >
+                          —
+                        </span>
                       )}
                     </td>
                   )}

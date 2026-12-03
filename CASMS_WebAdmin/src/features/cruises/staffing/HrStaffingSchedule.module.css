@@ -21,55 +21,114 @@
 
 .dateSelect,
 .filterSelect {
-  height: 34px;
-  padding: 0 26px 0 10px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--border, #718391);
   border-radius: var(--radius-sm, 6px);
   background: var(--ui-surface, #fff);
   color: var(--ui-ink, #0b2a4a);
   font: inherit;
-  font-size: var(--text-xs, 12.5px);
+  font-size: var(--text-sm, 13px);
   font-variant-numeric: tabular-nums;
 }
 
+.dateNavBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border, #718391);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--ui-surface, #fff);
+  color: var(--ui-ink, #0b2a4a);
+  cursor: pointer;
+}
+
+.dateNavBtn:hover:not(:disabled) {
+  background: var(--surface-subtle, #f4f7f8);
+}
+
+.dateNavBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.filterToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border, #718391);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--ui-surface, #fff);
+  color: var(--ui-ink, #0b2a4a);
+  font: inherit;
+  font-size: var(--text-sm, 13px);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filterToggleBtn:hover {
+  background: var(--surface-subtle, #f4f7f8);
+}
+
+.filterToggleBtnActive {
+  background: rgba(14, 107, 122, 0.12);
+  border-color: var(--fg-2, #0e6b7a);
+  color: var(--fg-2, #0e6b7a);
+  font-weight: 600;
+}
+
 .dateSelect:focus-visible,
-.filterSelect:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+.filterSelect:focus-visible,
+.dateNavBtn:focus-visible,
+.filterToggleBtn:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .viewToggle {
   display: inline-flex;
-  border: 1px solid var(--border, #718391);
+  align-items: center;
+  border: 1px solid var(--ui-border, #d5e0e4);
   border-radius: var(--radius-sm, 6px);
-  overflow: hidden;
+  background: var(--surface-subtle, #f4f7f8);
+  padding: 2px;
+  gap: 2px;
 }
 
 .viewToggleBtn {
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   border: 0;
-  background: var(--ui-surface, #fff);
-  color: var(--ui-ink, #0b2a4a);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-muted, #506777);
   font: inherit;
-  font-size: var(--text-xs, 12.5px);
+  font-size: var(--text-sm, 13px);
   font-weight: 500;
   cursor: pointer;
 }
 
-.viewToggleBtn + .viewToggleBtn {
-  border-left: 1px solid var(--ui-border, #d5e0e4);
+.viewToggleBtn:hover:not(.viewToggleBtnActive) {
+  color: var(--ui-ink, #0b2a4a);
 }
 
 .viewToggleBtnActive {
-  background: var(--accent, #0b2a4a);
-  color: var(--accent-on, #fff);
+  background: rgba(14, 107, 122, 0.12);
+  color: var(--fg-2, #0e6b7a);
   font-weight: 600;
 }
 
 .viewToggleBtn:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--fg-2, #0e6b7a);
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 /* Day Timeline */
@@ -184,8 +243,9 @@
 }
 
 .shiftBlock:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .shiftBlockMet {

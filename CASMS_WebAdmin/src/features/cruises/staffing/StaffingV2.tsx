@@ -18,6 +18,7 @@ import {
 } from './ship-review'
 import { displayEmployeeIdentityWithSecondary, displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import { HrStaffingDetail } from './HrStaffingDetail'
+import { resolveHrSyncState, resolveReturnActionGuard } from './hr-staffing-model'
 import { resolveStaffingNeedsView } from './staffing-filter'
 import { describeReturnImpact } from '../model/preparation-review-model'
 
@@ -168,8 +169,8 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, refreshKey = 0, initialServiceId, activitySection, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
+export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, cruiseNeedsShipManager = false, detailExpanded = false, onToggleExpand }: {
+  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; cruiseNeedsShipManager?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
@@ -213,10 +214,16 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
   const crm = !readOnly && coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
   const ops = !readOnly && !coordinator && stage === 'PLANNER_CONFIRMED'
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
-  const options = useReadQuery(`staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
-    useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]))
-  const workPlanQuery = useReadQuery(`staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
-    useCallback(signal => staffingApi.workPlan(request.cruiseId, signal), [request.cruiseId]))
+  const options = useReadQuery(
+    `staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
+    useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]),
+    `staffing-need-candidates:${access.userId}:${request.cruiseId}:${hr}`,
+  )
+  const workPlanQuery = useReadQuery(
+    `staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
+    useCallback(signal => staffingApi.workPlan(request.cruiseId, signal), [request.cruiseId]),
+    `staffing-work-plan:${access.userId}:${request.cruiseId}`,
+  )
   const serviceWindows = (workPlanQuery.data?.windows ?? []).filter(w => w.kind === 'SERVICE')
 
   const buildInitialPlacementDraft = useCallback((
@@ -366,8 +373,22 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
     change: () => Promise<ReviewDetails | StaffingRequest>,
     finish = false,
     intent?: { action?: StaffingAction; expectedStatus?: string; returnReason?: string },
-  ) {
-    if (lock.current || stale || readOnly || unavailable || details.refreshing || details.error) return
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
+    if (lock.current) {
+      return { ok: false, message: 'Đang thực hiện thao tác trước đó. Vui lòng chờ hoàn tất.' }
+    }
+    if (readOnly) {
+      return { ok: false, message: 'Phương án hiện ở chế độ chỉ đọc.' }
+    }
+    if (stale) {
+      return { ok: false, message: 'Dữ liệu phương án đã thay đổi. Hãy tải lại phiên bản mới trước khi thao tác.' }
+    }
+    if (requestError || details.error) {
+      return { ok: false, message: 'Chưa cập nhật được dữ liệu phương án hiện hành. Hãy thử tải lại.' }
+    }
+    if (requestRefreshing || details.refreshing || unavailable) {
+      return { ok: false, message: 'Đang cập nhật dữ liệu phương án mới nhất. Vui lòng thử lại sau giây lát.' }
+    }
     const beforeStatus = state?.request.status ?? request.status
     const beforeRevision = state?.request.revision ?? request.revision
     const targetRequestId = state?.request.id ?? request.id
@@ -394,6 +415,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         }
         details.retry()
         options.retry()
+        workPlanQuery.retry()
       } else if (!finish && state) {
         setLatest({ key: refreshKey, data: { ...state, request: result } })
         details.retry()
@@ -402,6 +424,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
       }
       if (finish) onCompleted()
       else onChanged()
+      return { ok: true }
     } catch (cause) {
       if (mutationOutcomeUnknown(cause)) {
         const controller = new AbortController()
@@ -423,18 +446,19 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
               detail: `Kết nối bị gián đoạn sau khi gửi, nhưng phương án đã được chuyển sang trạng thái "${staffingStatusLabel(nextReq)}" (Bản #${nextReq.revision}). Không cần gửi lại.`,
             })
             onChanged()
-            return
+            return { ok: true }
           }
           if (nextReq.revision === beforeRevision && nextReq.status === beforeStatus) {
             setLatest({ key: refreshKey, data: reloaded })
             setStale(false)
             setError('')
+            const msg = 'Kết nối gián đoạn — đã đối chiếu với máy chủ và xác nhận chưa ghi nhận thay đổi.'
             setRecoveryNotice({
               tone: 'warning',
               title: 'Kết nối gián đoạn — chưa ghi nhận thay đổi',
               detail: 'Hệ thống đã đối chiếu với máy chủ và xác nhận yêu cầu vẫn ở trạng thái cũ. Bạn có thể kiểm tra lại và thử gửi lại.',
             })
-            return
+            return { ok: false, message: msg }
           }
           setLatest({ key: refreshKey, data: reloaded })
           setReturning(false)
@@ -447,7 +471,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
             detail: `Phương án hiện ở trạng thái "${staffingStatusLabel(nextReq)}" (Bản #${nextReq.revision}).`,
           })
           onChanged()
-          return
+          return { ok: false, message: `Phương án đã chuyển sang trạng thái "${staffingStatusLabel(nextReq)}".` }
         } catch (recoveryError) {
           if (recoveryError instanceof ApiError && recoveryError.status === 403 && intent?.expectedStatus === 'PENDING_ASM') {
             setReturning(false)
@@ -456,16 +480,18 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
             setStale(false)
             setError('')
             onCompleted()
-            return
+            return { ok: true }
           }
-          setError(staffingError(cause))
+          const msg = staffingError(cause)
+          setError(msg)
           setLatest(undefined)
           setStale(true)
           details.retry()
-          return
+          return { ok: false, message: msg }
         }
       }
-      setError(staffingError(cause))
+      const msg = staffingError(cause)
+      setError(msg)
       if (cause instanceof ApiError && requiresReviewReload(cause.code)) {
         setLatest(undefined)
         setStale(true)
@@ -475,6 +501,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         setReturning(false)
         details.retry()
       }
+      return { ok: false, message: msg }
     } finally {
       lock.current = false
       setBusy(false)
@@ -1310,19 +1337,34 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
 
   const isHrRoleView = !coordinator && access.roles.includes('HR_MANAGER') && !ship && !ops
   const canAssignCruiseStaff = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
-  const returnDisabled = busy || stale || readOnly || unavailable || details.loading || details.refreshing || Boolean(details.error) || current.revision < request.revision
-  const returnDisabledReason = busy
-    ? 'Đang xử lý thao tác trước đó…'
-    : stale || current.revision < request.revision
-      ? 'Dữ liệu phương án đã thay đổi — hãy tải lại phiên bản mới trước khi trả phương án.'
-      : details.loading || details.refreshing || unavailable
-        ? 'Đang đồng bộ dữ liệu phương án mới nhất…'
-        : details.error
-          ? 'Chưa tải được dữ liệu phương án hiện hành.'
-          : undefined
+  const hrSyncState = resolveHrSyncState({
+    busy,
+    stale,
+    revisionBehind: current.revision < request.revision,
+    requestRefreshing,
+    requestError,
+    detailsLoading: details.loading,
+    detailsRefreshing: details.refreshing,
+    detailsError: details.error,
+  })
+  const hrReadOnly = readOnly || !hr
+  const returnGuard = resolveReturnActionGuard({
+    canReturnWorkflow: hr,
+    readOnly: hrReadOnly,
+    syncState: hrSyncState,
+  })
+  const hrMutationDisabled = hrReadOnly || hrSyncState.kind !== 'ready'
+  const retryHrSync = () => {
+    setLatest(undefined)
+    setStale(false)
+    setError('')
+    onRetryRequest?.()
+    details.retry()
+    options.retry()
+    workPlanQuery.retry()
+  }
 
   if (isHrRoleView) {
-    const hrReadOnly = readOnly || !hr
     return (
       <HrStaffingDetail
         details={state}
@@ -1330,6 +1372,8 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         cruiseNeedsShipManager={cruiseNeedsShipManager}
         detailExpanded={detailExpanded}
         onToggleExpand={onToggleExpand}
+        syncState={hrSyncState}
+        onRetrySync={retryHrSync}
         workPlan={workPlanQuery.data}
         workPlanLoading={workPlanQuery.loading}
         workPlanError={workPlanQuery.error}
@@ -1340,9 +1384,10 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
         onRetryOptions={options.retry}
         canAssignNeeds={canAssignNeeds && !hrReadOnly}
         canAssignCruiseStaff={canAssignCruiseStaff}
-        disabled={disabled}
-        returnDisabled={returnDisabled}
-        returnDisabledReason={returnDisabledReason}
+        disabled={hrMutationDisabled}
+        returnDisabled={returnGuard.disabled}
+        returnDisabledReason={returnGuard.reason}
+        returnRetryable={returnGuard.retryable}
         busy={busy}
         stale={stale}
         error={error}
@@ -1355,17 +1400,20 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
           onChanged()
         }}
         onAssignServiceNeed={async (serviceId, userId, assigned) => {
-          await mutate(() => staffingApi.assignServiceNeed(current, serviceId, userId, assigned))
+          const res = await mutate(() => staffingApi.assignServiceNeed(current, serviceId, userId, assigned))
+          if (!res.ok) throw new Error(res.message)
         }}
         onAssignAreaNeed={async (needId, userId, assigned) => {
-          await mutate(() => staffingApi.assignNeed(current, needId, userId, assigned))
+          const res = await mutate(() => staffingApi.assignNeed(current, needId, userId, assigned))
+          if (!res.ok) throw new Error(res.message)
         }}
         onAssignWindow={async (windowId, userId, assigned) => {
-          await mutate(async () => {
+          const res = await mutate(async () => {
             const updated = await staffingApi.assignOperationalWindow(current, windowId, userId, assigned)
             workPlanQuery.retry()
             return updated
           })
+          if (!res.ok) throw new Error(res.message)
         }}
         onAssignOperationsManager={async userId => {
           await cruiseStaffApi.assign(current.cruiseId, {
@@ -1385,20 +1433,16 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
           })
         }}
         onReturnToShip={async trimmedReason => {
-          await mutate(() => staffingApi.transition(current, 'HR_RETURN_SHIP', trimmedReason), true, {
+          const res = await mutate(() => staffingApi.transition(current, 'HR_RETURN_SHIP', trimmedReason), true, {
             action: 'HR_RETURN_SHIP',
             expectedStatus: expectedStatusForAction('HR_RETURN_SHIP', current.status),
             returnReason: trimmedReason,
           })
+          if (!res.ok) throw new Error(res.message)
         }}
         onReloadStale={() => {
           setReturning(false)
-          setLatest(undefined)
-          setStale(false)
-          setError('')
-          details.retry()
-          options.retry()
-          workPlanQuery.retry()
+          retryHrSync()
         }}
       />
     )

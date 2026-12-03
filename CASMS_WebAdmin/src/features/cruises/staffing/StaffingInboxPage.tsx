@@ -16,6 +16,7 @@ import { displayEmployeeIdentityWithSecondary } from './employee-identity'
 import { HrStaffingWorkspace } from './HrStaffingWorkspace'
 import { ShipOperationsWorkspace } from './ShipOperationsWorkspace'
 import { StaffingV2 } from './StaffingV2'
+import { useCoalescedRefresh } from './useCoalescedRefresh'
 import styles from './Staffing.module.css'
 
 const clock = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23' })
@@ -573,7 +574,19 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
     `staffing-request:${access.userId}:${requestId}`,
     useCallback(signal => staffingApi.detail(requestId, signal), [requestId]),
   )
-  usePageActivation(() => { request.retry(); setRefreshTick(tick => tick + 1) }, true, 'STAFFING_')
+  const isHrV2Candidate = !review && access.roles.includes('HR_MANAGER')
+  const retryRequest = request.retry
+  const handlePassiveRefresh = useCallback(() => {
+    retryRequest()
+    if (!isHrV2Candidate) {
+      setRefreshTick(tick => tick + 1)
+    }
+  }, [retryRequest, isHrV2Candidate])
+  const { triggerPassive, triggerManual } = useCoalescedRefresh(
+    handlePassiveRefresh,
+    request.loading || request.refreshing,
+  )
+  usePageActivation(triggerPassive, true, 'STAFFING_')
   if (request.loading) return <Panel><Loading label="Đang mở thông tin tour…" /></Panel>
   if (!request.data) {
     const accessLost = request.error instanceof ApiError && (request.error.status === 403 || request.error.status === 404)
@@ -583,7 +596,7 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
         <div className={styles.actions}>
           {accessLost
             ? <Button tone="secondary" size="compact" autoWidth onClick={onCompleted}>Quay lại danh sách</Button>
-            : <Button tone="secondary" size="compact" autoWidth onClick={request.retry}>Thử lại</Button>}
+            : <Button tone="secondary" size="compact" autoWidth onClick={triggerManual}>Thử lại</Button>}
         </div>
       </Notice>
     )
@@ -600,20 +613,20 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
   }
   if (request.data.workflowVersion === 'V2' || request.data.status === 'PENDING_SHIP_REVIEW') {
     const syncHeaderOnly = () => {
-      request.retry()
+      retryRequest()
       onChanged()
     }
     const syncAll = () => {
       setRefreshTick(tick => tick + 1)
-      request.retry()
+      retryRequest()
       onChanged()
     }
     const isHrV2View = !review && access.roles.includes('HR_MANAGER')
     return (
       <div className={styles.stack}>
-        {request.error && <Notice tone="error" title="Chưa cập nhật được yêu cầu">
+        {!isHrV2View && request.error && <Notice tone="error" title="Chưa cập nhật được yêu cầu">
           <p>Đang hiển thị bản gần nhất. Tải lại để tiếp tục xử lý.</p>
-          <Button tone="secondary" onClick={request.retry}>Thử lại</Button>
+          <Button tone="secondary" onClick={triggerManual}>Thử lại</Button>
         </Notice>}
         {!isHrV2View && <RequestHeader request={request.data} onBack={onBack} />}
         {review && access.roles.includes('SHIP_MANAGER') && request.data.status === 'PENDING_SHIP_REVIEW' && (
@@ -634,6 +647,9 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
           detailExpanded={detailExpanded}
           onToggleExpand={onToggleExpand}
           unavailable={Boolean(request.refreshing || request.error)}
+          requestRefreshing={request.refreshing}
+          requestError={request.error}
+          onRetryRequest={triggerManual}
           onBack={onBack}
           onChanged={syncHeaderOnly}
           onCompleted={onCompleted}
@@ -648,7 +664,7 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
       </div>
     )
   }
-  return <RequestView request={request.data} review={review} onBack={onBack} refresh={() => { request.retry(); onChanged() }} />
+  return <RequestView request={request.data} review={review} onBack={onBack} refresh={() => { retryRequest(); onChanged() }} />
 }
 
 function RequestHeader({ request, tone, onBack }: { request: StaffingRequest; tone?: 'neutral' | 'success' | 'warning' | 'info' | 'error'; onBack?: () => void }) {

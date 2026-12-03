@@ -3,6 +3,7 @@ import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
@@ -135,11 +136,11 @@ export function ShipManagerAssignmentModal({
         ) : (
           <>
             {candidates.length > PAGE_SIZE && (
-              <Field htmlFor="ship-manager-candidate-search" label="Tìm kiếm Quản lý tàu">
+              <Field htmlFor="ship-manager-candidate-search" label="Tìm nhân viên">
                 <input
                   id="ship-manager-candidate-search"
                   type="search"
-                  placeholder="Tìm theo họ tên hoặc email…"
+                  placeholder="Tìm nhân viên"
                   value={candidateSearch}
                   disabled={busy}
                   onChange={event => {
@@ -152,7 +153,7 @@ export function ShipManagerAssignmentModal({
 
             <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
               <legend style={{ fontSize: 'var(--text-sm, 13px)', fontWeight: 600, color: 'var(--ui-ink)', marginBottom: '2px' }}>
-                Chọn Quản lý tàu phụ trách ({candidates.length})
+                Người phụ trách ({candidates.length})
               </legend>
               {visibleCandidates.length === 0 ? (
                 <Empty title="Không tìm thấy Quản lý tàu khớp từ khóa" />
@@ -176,6 +177,7 @@ export function ShipManagerAssignmentModal({
                                 if (error) setError('')
                               }}
                             />
+                            <EmployeeAvatar name={info.primary} userId={user.userId} size="md" />
                             <div className={styles.candidateMeta}>
                               <span className={styles.candidateName}>{info.primary}</span>
                               {info.secondary && <span className={styles.candidateSub}>{info.secondary}</span>}
@@ -198,12 +200,13 @@ export function ShipManagerAssignmentModal({
               )}
             </fieldset>
 
-            <Field htmlFor="ship-manager-assign-notes" label="Ghi chú phân công (tùy chọn)">
+            <Field htmlFor="ship-manager-assign-notes" label="Ghi chú (không bắt buộc)">
               <textarea
                 id="ship-manager-assign-notes"
+                className={styles.compactTextarea}
                 rows={2}
                 maxLength={500}
-                placeholder="Ghi chú bàn giao hoặc lưu ý phụ trách nếu cần…"
+                placeholder="Ghi chú bàn giao nếu cần…"
                 value={notes}
                 disabled={busy}
                 onChange={event => setNotes(event.target.value)}

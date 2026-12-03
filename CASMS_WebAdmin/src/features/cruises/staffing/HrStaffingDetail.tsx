@@ -1,14 +1,19 @@
 import { useMemo, useRef, useState } from 'react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { Badge, Button, DataTable, Empty, Field, Modal, Notice, Tabs } from '@/shared/ui'
+import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import type { CruiseStaffOptions } from '../api/cruise-staff-api'
 import { describeReturnImpact } from '../model/preparation-review-model'
 import { displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import {
   analyzeHrDetailReadiness,
+  buildHrActivityRows,
   describeTrackingRow,
   formatHrDateTime,
+  type HrActivityAssignmentRow,
   type HrDetailTabKey,
+  type HrSyncState,
 } from './hr-staffing-model'
 import { HrAssignmentModal, type HrCandidateItem } from './HrAssignmentModal'
 import { HrShiftCandidateModal } from './HrShiftCandidateModal'
@@ -47,6 +52,8 @@ export function HrStaffingDetail({
   cruiseNeedsShipManager = false,
   detailExpanded = false,
   onToggleExpand,
+  syncState = { kind: 'ready' },
+  onRetrySync,
   workPlan,
   workPlanLoading,
   workPlanError,
@@ -60,6 +67,7 @@ export function HrStaffingDetail({
   disabled,
   returnDisabled,
   returnDisabledReason,
+  returnRetryable = false,
   busy,
   stale,
   error,
@@ -79,6 +87,8 @@ export function HrStaffingDetail({
   cruiseNeedsShipManager?: boolean
   detailExpanded?: boolean
   onToggleExpand?: () => void
+  syncState?: HrSyncState
+  onRetrySync?: () => void
   workPlan: WorkPlan | null | undefined
   workPlanLoading: boolean
   workPlanError: unknown
@@ -92,6 +102,7 @@ export function HrStaffingDetail({
   disabled: boolean
   returnDisabled: boolean
   returnDisabledReason?: string
+  returnRetryable?: boolean
   busy: boolean
   stale: boolean
   error: string
@@ -131,6 +142,12 @@ export function HrStaffingDetail({
   const [servingSearch, setServingSearch] = useState('')
   const [servingPage, setServingPage] = useState(1)
   const [servingPageSize, setServingPageSize] = useState<number>(10)
+
+  const [activityKindFilter, setActivityKindFilter] = useState<'ALL' | 'ONBOARD' | 'SHORE'>('ALL')
+  const [activityCoverageFilter, setActivityCoverageFilter] = useState<'ALL' | 'UNMET' | 'MET' | 'UNKNOWN'>('ALL')
+  const [activitySearch, setActivitySearch] = useState('')
+  const [activityPage, setActivityPage] = useState(1)
+  const [activityPageSize, setActivityPageSize] = useState<number>(10)
 
   const [modalTarget, setModalTarget] = useState<ActiveModalTarget | null>(null)
   const [shiftModalTarget, setShiftModalTarget] = useState<ShiftModalTarget | null>(null)
@@ -214,6 +231,33 @@ export function HrStaffingDetail({
     safeServingPage * servingPageSize,
   )
 
+  // Activity & Shore Excursion rows (shared occurrence-preserving derived model)
+  const activityRows = useMemo(
+    () => buildHrActivityRows(details, workPlan),
+    [details, workPlan],
+  )
+  const hasUnknownActivityCoverage = useMemo(
+    () => activityRows.some(row => row.coverageState === 'UNKNOWN'),
+    [activityRows],
+  )
+  const normalizedActivitySearch = activitySearch.trim().toLocaleLowerCase('vi')
+  const filteredActivityRows = useMemo(
+    () =>
+      activityRows.filter(row => {
+        if (activityKindFilter !== 'ALL' && row.kind !== activityKindFilter) return false
+        if (activityCoverageFilter !== 'ALL' && row.coverageState !== activityCoverageFilter) return false
+        if (!normalizedActivitySearch) return true
+        return row.name.toLocaleLowerCase('vi').includes(normalizedActivitySearch)
+      }),
+    [activityRows, activityKindFilter, activityCoverageFilter, normalizedActivitySearch],
+  )
+  const activityTotalPages = Math.max(1, Math.ceil(filteredActivityRows.length / activityPageSize))
+  const safeActivityPage = Math.min(activityPage, activityTotalPages)
+  const pagedActivityRows = filteredActivityRows.slice(
+    (safeActivityPage - 1) * activityPageSize,
+    safeActivityPage * activityPageSize,
+  )
+
   const modalCandidates = useMemo<HrCandidateItem[]>(() => {
     if (!modalTarget || !options?.users) return []
     if (modalTarget.kind === 'ops-manager') {
@@ -254,7 +298,7 @@ export function HrStaffingDetail({
   async function handleConfirmReturn() {
     const trimmed = returnReason.trim()
     if (!trimmed) {
-      setReturnError('Vui lòng nhập lý do trả phương án về Quản lý tàu.')
+      setReturnError('Vui lòng nhập lý do trả phương án.')
       return
     }
     if (returnLock.current || returnBusy || returnDisabled) return
@@ -274,7 +318,7 @@ export function HrStaffingDetail({
   }
 
   async function handleRemoveActivityShift(kind: 'ONBOARD' | 'SHORE', resourceId: string, userId: string) {
-    if (shiftRemoveBusy || disabled) return
+    if (shiftRemoveBusy || disabled || !canAssignNeeds) return
     setShiftRemoveBusy(true)
     setShiftRemoveError('')
     try {
@@ -313,6 +357,19 @@ export function HrStaffingDetail({
     })
   }
 
+  function handleOpenActivityRowModal(row: HrActivityAssignmentRow) {
+    if (!row.resourceId || !row.definitionId) return
+    const gap = row.requiredCount !== null ? Math.max(0, row.requiredCount - row.assignedIds.length) : 1
+    setShiftModalTarget({
+      kind: row.kind,
+      resourceId: row.resourceId,
+      definitionId: row.definitionId,
+      shiftName: row.name,
+      windowLabel: row.fullDateTimeLabel,
+      missingCount: gap,
+    })
+  }
+
   const isStalePlan = Boolean(current.shipPlanStale)
   const depLabel = formatHrDateTime(current.departure)
   const retLabel = formatHrDateTime(current.returning)
@@ -327,12 +384,12 @@ export function HrStaffingDetail({
     const list: string[] = []
     if (readiness.progress.shipPlanStale) list.push('Phương án tàu đã thay đổi')
     if (!readiness.hasOperationsManager) list.push('Thiếu Quản lý vận hành')
-    if (readiness.progress.totalSlotsGap > 0) list.push(`Thiếu ${readiness.progress.totalSlotsGap} lượt nhân viên phục vụ`)
+    if (readiness.progress.totalSlotsGap > 0) list.push(`Thiếu ${readiness.progress.totalSlotsGap} lượt định biên dịch vụ`)
     if (readiness.windowReadiness === 'UNMET') {
       list.push(
         readiness.totalWindowsCount > 0
-          ? `Khung giờ dịch vụ: ${readiness.coveredWindowsCount}/${readiness.totalWindowsCount} đáp ứng`
-          : 'Còn khung giờ vận hành chưa đủ nhân viên',
+          ? `Ca dịch vụ: ${readiness.coveredWindowsCount}/${readiness.totalWindowsCount} đáp ứng`
+          : 'Còn ca dịch vụ chưa đủ nhân viên',
       )
     }
     if (readiness.missingActivitiesCount > 0) list.push(`Thiếu ${readiness.missingActivitiesCount} ca hoạt động / tour bờ`)
@@ -345,20 +402,20 @@ export function HrStaffingDetail({
     { key: 'schedule', label: 'Lịch làm việc' },
   ]
 
-  // Single-source-of-truth overview summary strings (eliminates contradictory text!)
+  // Phase 3: Distinct coverage metrics with explicit units
   const servingSummaryText =
     readiness.servingReadiness === 'NOT_APPLICABLE'
       ? 'Không áp dụng'
       : readiness.servingReadiness === 'UNKNOWN'
         ? 'Chưa xác định'
-        : `${readiness.progress.totalSlotsAssigned}/${readiness.progress.totalSlotsRequired} lượt đáp ứng`
+        : `${readiness.progress.totalSlotsAssigned}/${readiness.progress.totalSlotsRequired} lượt phân công`
 
   const windowSummaryText =
     readiness.windowReadiness === 'NOT_APPLICABLE'
       ? 'Không áp dụng'
       : readiness.windowReadiness === 'UNKNOWN'
         ? 'Chưa xác định'
-        : `${readiness.coveredWindowsCount}/${readiness.totalWindowsCount} khung giờ đáp ứng`
+        : `${readiness.coveredWindowsCount}/${readiness.totalWindowsCount} ca đáp ứng`
 
   const activitySummaryText =
     readiness.activityReadiness === 'NOT_APPLICABLE'
@@ -367,9 +424,19 @@ export function HrStaffingDetail({
         ? 'Chưa xác định'
         : `${readiness.coveredActivitiesCount}/${readiness.activityCount} ca đáp ứng`
 
+  const shiftModalBlockedReason = isStalePlan
+    ? 'Cần cập nhật phương án tàu trước khi tiếp tục phân công.'
+    : !canAssignNeeds
+      ? 'Phương án hiện không ở bước cho phép phân công.'
+      : syncState.kind === 'revision_conflict'
+        ? syncState.message
+        : syncState.kind === 'refresh_failed'
+          ? 'Không thể cập nhật dữ liệu phương án. Hãy thử tải lại.'
+          : undefined
+
   return (
     <div className={styles.detailWorkspace}>
-      {/* 1. Header — real workflow status, no duplicate title/status */}
+      {/* 1. Header — real workflow status, subtle background refresh indicator */}
       <header className={styles.header}>
         <div className={styles.headerCopy}>
           <div className={styles.headerTitleRow}>
@@ -383,11 +450,16 @@ export function HrStaffingDetail({
                       ? 'warning'
                       : 'success'
                     : current.status === 'SENT_TO_HR'
-                      ? 'info'
+                      ? 'neutral'
                       : tracking.recordStatusTone
                 }
               />
             </div>
+            {syncState.kind === 'background_refreshing' && (
+              <span className={styles.syncIndicator} role="status">
+                Đang cập nhật…
+              </span>
+            )}
           </div>
           <div className={styles.headerMeta}>
             <span className={styles.headerMetaItem}>{current.cruiseCode}</span>
@@ -420,9 +492,11 @@ export function HrStaffingDetail({
               size="compact"
               autoWidth
               className={styles.desktopExpandBtn}
+              aria-label={detailExpanded ? 'Thu gọn chi tiết và hiện danh sách chuyến' : 'Mở rộng vùng chi tiết'}
+              title={detailExpanded ? 'Hiện danh sách chuyến' : 'Mở rộng chi tiết'}
               onClick={onToggleExpand}
             >
-              {detailExpanded ? 'Hiện danh sách' : 'Mở rộng'}
+              {detailExpanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
             </Button>
           )}
           {onBack && (
@@ -440,7 +514,11 @@ export function HrStaffingDetail({
       </header>
 
       {/* 2. Single Consolidated Alert Zone */}
-      {stale ? (
+      {syncState.kind === 'permission_denied' || syncState.kind === 'not_found' ? (
+        <Notice tone="warning" title="Không còn quyền thao tác trên phương án">
+          {syncState.message}
+        </Notice>
+      ) : syncState.kind === 'revision_conflict' || stale ? (
         <Notice tone="warning" title="Dữ liệu phương án vừa được cập nhật">
           <p>Phiên bản phương án đã thay đổi. Tải lại dữ liệu mới nhất trước khi tiếp tục.</p>
           <div className={styles.alertActions}>
@@ -449,10 +527,20 @@ export function HrStaffingDetail({
             </Button>
           </div>
         </Notice>
+      ) : syncState.kind === 'refresh_failed' ? (
+        <Notice tone="error" title="Không thể cập nhật dữ liệu phương án">
+          <p>{syncState.message}</p>
+          {onRetrySync && (
+            <div className={styles.alertActions}>
+              <Button tone="secondary" size="compact" autoWidth onClick={onRetrySync}>
+                Thử lại
+              </Button>
+            </div>
+          )}
+        </Notice>
       ) : isStalePlan ? (
         <Notice tone="warning" title="Phương án tàu đã thay đổi">
           Cần Quản lý tàu cập nhật trước khi tiếp tục phân công.
-          {readOnly ? ' Hồ sơ hiện ở chế độ chỉ đọc đối với Quản lý nhân sự.' : ''}
         </Notice>
       ) : readOnly && readOnlyIssues.length > 0 ? (
         <Notice tone="warning" title="Hồ sơ cần rà soát">
@@ -488,7 +576,6 @@ export function HrStaffingDetail({
         id={`hr-cruise-detail-views-panel-${activeTab}`}
         role="tabpanel"
         aria-labelledby={`hr-cruise-detail-views-tab-${activeTab}`}
-        tabIndex={0}
       >
         {/* VIEW 1: TỔNG QUAN */}
         {activeTab === 'overview' && (
@@ -497,9 +584,21 @@ export function HrStaffingDetail({
               <li className={styles.overviewRow}>
                 <span className={styles.overviewLabel}>Quản lý tàu</span>
                 <span className={styles.overviewValue}>
-                  {shipManagers.length > 0
-                    ? shipManagers.map(m => displayEmployeeName(m)).join(', ')
-                    : 'Chưa phân công'}
+                  {shipManagers.length > 0 ? (
+                    <span className={styles.inlinePeople}>
+                      {shipManagers.map(m => {
+                        const display = displayEmployeeName(m)
+                        return (
+                          <span key={m.userId} className={styles.inlinePerson}>
+                            <EmployeeAvatar name={display} userId={m.userId} size="xs" />
+                            <span>{display}</span>
+                          </span>
+                        )
+                      })}
+                    </span>
+                  ) : (
+                    <span className={styles.cellSecondary}>Chưa phân công</span>
+                  )}
                 </span>
                 <div className={styles.overviewAction}>
                   {cruiseNeedsShipManager && canAssignCruiseStaff && (
@@ -513,9 +612,21 @@ export function HrStaffingDetail({
               <li className={styles.overviewRow}>
                 <span className={styles.overviewLabel}>Quản lý vận hành</span>
                 <span className={`${styles.overviewValue} ${!readiness.hasOperationsManager ? styles.overviewWarn : ''}`}>
-                  {leadership.hasOperationsManager
-                    ? leadership.operationsManagers.map(m => displayEmployeeName(m)).join(', ')
-                    : 'Chưa phân công'}
+                  {leadership.hasOperationsManager ? (
+                    <span className={styles.inlinePeople}>
+                      {leadership.operationsManagers.map(m => {
+                        const display = displayEmployeeName(m)
+                        return (
+                          <span key={m.userId} className={styles.inlinePerson}>
+                            <EmployeeAvatar name={display} userId={m.userId} size="xs" />
+                            <span>{display}</span>
+                          </span>
+                        )
+                      })}
+                    </span>
+                  ) : (
+                    'Chưa phân công'
+                  )}
                 </span>
                 <div className={styles.overviewAction}>
                   {!readOnly && !leadership.hasOperationsManager && canAssignCruiseStaff && (
@@ -527,7 +638,7 @@ export function HrStaffingDetail({
               </li>
 
               <li className={styles.overviewRow}>
-                <span className={styles.overviewLabel}>Nhân viên phục vụ</span>
+                <span className={styles.overviewLabel}>Định biên dịch vụ</span>
                 <span
                   className={`${styles.overviewValue} ${
                     readiness.servingReadiness === 'UNMET' || readiness.servingReadiness === 'UNKNOWN'
@@ -547,7 +658,7 @@ export function HrStaffingDetail({
               </li>
 
               <li className={styles.overviewRow}>
-                <span className={styles.overviewLabel}>Khung giờ dịch vụ</span>
+                <span className={styles.overviewLabel}>Ca dịch vụ</span>
                 <span
                   className={`${styles.overviewValue} ${
                     readiness.windowReadiness === 'UNMET' || readiness.windowReadiness === 'UNKNOWN'
@@ -579,8 +690,8 @@ export function HrStaffingDetail({
                 </span>
                 <div className={styles.overviewAction}>
                   {readiness.activityReadiness !== 'NOT_APPLICABLE' && (
-                    <Button tone="text" size="compact" autoWidth onClick={() => setActiveTab('schedule')}>
-                      Xem lịch
+                    <Button tone="text" size="compact" autoWidth onClick={() => setActiveTab('assign')}>
+                      Xem phân công
                     </Button>
                   )}
                 </div>
@@ -589,10 +700,10 @@ export function HrStaffingDetail({
           </section>
         )}
 
-        {/* VIEW 2: PHÂN CÔNG (Nhân sự quản lý compact list + Nhân viên phục vụ compact table) */}
+        {/* VIEW 2: PHÂN CÔNG (1. Nhân sự quản lý, 2. Nhân viên phục vụ, 3. Hoạt động và tour bờ) */}
         {activeTab === 'assign' && (
           <div className={styles.tabPanel}>
-            {/* Nhân sự quản lý compact list */}
+            {/* Group 1: Nhân sự quản lý */}
             <section className={styles.sectionBlock} aria-labelledby="hr-assign-mgmt-heading">
               <div className={styles.sectionHeader}>
                 <h3 id="hr-assign-mgmt-heading" className={styles.sectionTitle}>Nhân sự quản lý</h3>
@@ -601,9 +712,21 @@ export function HrStaffingDetail({
                 <li className={styles.compactListRow}>
                   <span className={styles.compactListLabel}>Quản lý tàu</span>
                   <span className={styles.compactListValue}>
-                    {shipManagers.length > 0
-                      ? shipManagers.map(m => displayEmployeeName(m)).join(', ')
-                      : <span className={styles.cellSecondary}>Chưa phân công</span>}
+                    {shipManagers.length > 0 ? (
+                      <span className={styles.inlinePeople}>
+                        {shipManagers.map(m => {
+                          const display = displayEmployeeName(m)
+                          return (
+                            <span key={m.userId} className={styles.inlinePerson}>
+                              <EmployeeAvatar name={display} userId={m.userId} size="sm" />
+                              <span>{display}</span>
+                            </span>
+                          )
+                        })}
+                      </span>
+                    ) : (
+                      <span className={styles.cellSecondary}>Chưa phân công</span>
+                    )}
                   </span>
                   {cruiseNeedsShipManager && canAssignCruiseStaff && (
                     <Button
@@ -621,9 +744,21 @@ export function HrStaffingDetail({
                 <li className={styles.compactListRow}>
                   <span className={styles.compactListLabel}>Quản lý vận hành</span>
                   <span className={styles.compactListValue}>
-                    {leadership.hasOperationsManager
-                      ? leadership.operationsManagers.map(m => displayEmployeeName(m)).join(', ')
-                      : <span className={styles.overviewWarn}>Chưa phân công</span>}
+                    {leadership.hasOperationsManager ? (
+                      <span className={styles.inlinePeople}>
+                        {leadership.operationsManagers.map(m => {
+                          const display = displayEmployeeName(m)
+                          return (
+                            <span key={m.userId} className={styles.inlinePerson}>
+                              <EmployeeAvatar name={display} userId={m.userId} size="sm" />
+                              <span>{display}</span>
+                            </span>
+                          )
+                        })}
+                      </span>
+                    ) : (
+                      <span className={styles.overviewWarn}>Chưa phân công</span>
+                    )}
                   </span>
                   {!readOnly && canAssignCruiseStaff && (
                     <Button
@@ -642,25 +777,42 @@ export function HrStaffingDetail({
                   <li className={styles.compactListRow}>
                     <span className={styles.compactListLabel}>Thuyền trưởng</span>
                     <span className={styles.compactListValue}>
-                      {leadership.captains.map(m => displayEmployeeName(m)).join(', ')}
+                      <span className={styles.inlinePeople}>
+                        {leadership.captains.map(m => {
+                          const display = displayEmployeeName(m)
+                          return (
+                            <span key={m.userId} className={styles.inlinePerson}>
+                              <EmployeeAvatar name={display} userId={m.userId} size="sm" />
+                              <span>{display}</span>
+                            </span>
+                          )
+                        })}
+                      </span>
                     </span>
                   </li>
                 )}
               </ul>
             </section>
 
-            {/* Nhân viên phục vụ compact table */}
+            {/* Group 2: Nhân viên phục vụ dịch vụ và khu vực */}
             <section className={styles.sectionBlock} aria-labelledby="hr-assign-serving-heading">
               <div className={styles.sectionHeader}>
-                <h3 id="hr-assign-serving-heading" className={styles.sectionTitle}>Nhân viên phục vụ</h3>
+                <div className={styles.sectionTitleGroup}>
+                  <h3 id="hr-assign-serving-heading" className={styles.sectionTitle}>Nhân viên phục vụ</h3>
+                  {readiness.windowReadiness === 'UNMET' && readiness.servingReadiness === 'MET' && (
+                    <Button tone="text" size="compact" autoWidth onClick={() => setActiveTab('schedule')}>
+                      Còn ca dịch vụ thiếu người · Xem lịch
+                    </Button>
+                  )}
+                </div>
                 {unifiedServingRows.length > 0 && (
-                  <div className={styles.filterGroup} role="group" aria-label="Lọc nhu cầu nhân viên phục vụ">
+                  <div className={styles.filterGroup}>
                     {unifiedServingRows.length > 5 && (
                       <input
-                        aria-label="Tìm công việc hoặc khu vực"
+                        aria-label="Tìm công việc phục vụ"
                         type="search"
                         className={styles.inlineSearchInput}
-                        placeholder="Tìm công việc…"
+                        placeholder="Tìm công việc"
                         value={servingSearch}
                         onChange={event => {
                           setServingSearch(event.target.value)
@@ -668,39 +820,26 @@ export function HrStaffingDetail({
                         }}
                       />
                     )}
-                    <Button
-                      size="compact"
-                      autoWidth
-                      tone={servingFilter === 'ALL' ? 'primary' : 'secondary'}
-                      onClick={() => {
-                        setServingFilter('ALL')
-                        setServingPage(1)
-                      }}
-                    >
-                      Tất cả
-                    </Button>
-                    <Button
-                      size="compact"
-                      autoWidth
-                      tone={servingFilter === 'MISSING' ? 'primary' : 'secondary'}
-                      onClick={() => {
-                        setServingFilter('MISSING')
-                        setServingPage(1)
-                      }}
-                    >
-                      Còn thiếu
-                    </Button>
-                    <Button
-                      size="compact"
-                      autoWidth
-                      tone={servingFilter === 'MET' ? 'primary' : 'secondary'}
-                      onClick={() => {
-                        setServingFilter('MET')
-                        setServingPage(1)
-                      }}
-                    >
-                      Đã đủ
-                    </Button>
+                    <div className={styles.segmentedControl} role="group" aria-label="Mức độ đáp ứng định biên dịch vụ">
+                      {([
+                        ['ALL', 'Tất cả'],
+                        ['MISSING', 'Còn thiếu'],
+                        ['MET', 'Đã đủ'],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`${styles.segmentBtn} ${servingFilter === key ? styles.segmentBtnActive : ''}`}
+                          aria-pressed={servingFilter === key}
+                          onClick={() => {
+                            setServingFilter(key)
+                            setServingPage(1)
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -735,7 +874,7 @@ export function HrStaffingDetail({
                 <>
                   <DataTable
                     label="Bảng phân công nhân viên phục vụ"
-                    headers={canAssignNeeds ? ['Công việc', 'Nhân sự', 'Thao tác'] : ['Công việc', 'Nhân sự']}
+                    headers={!readOnly ? ['Công việc', 'Định biên', 'Thao tác'] : ['Công việc', 'Định biên']}
                   >
                     {pagedServingRows.map(row => {
                       const gap = Math.max(0, row.requiredCount - row.assignedUserIds.length)
@@ -746,50 +885,50 @@ export function HrStaffingDetail({
                             <span className={styles.cellSecondary}>{row.areaName}</span>
                           </th>
                           <td>
-                            <div style={{ display: 'grid', gap: '4px' }}>
+                            <div className={styles.staffCellStack}>
                               <span
-                                style={{
-                                  fontVariantNumeric: 'tabular-nums',
-                                  fontWeight: 600,
-                                  color: gap > 0 ? 'var(--warn, #995700)' : 'var(--ui-ink, #0b2a4a)',
-                                }}
+                                className={`${styles.countRatio} ${gap > 0 ? styles.overviewWarn : ''}`}
                               >
                                 {row.assignedUserIds.length}/{row.requiredCount} người
                               </span>
                               {row.assignedUserIds.length > 0 && (
                                 <div className={styles.staffChips}>
-                                  {row.assignedUserIds.map(uid => (
-                                    <span
-                                      key={uid}
-                                      className={`${styles.staffChip} ${isStalePlan ? styles.staffChipStale : ''}`}
-                                    >
-                                      <span>{staffName(uid)}</span>
-                                      {canAssignNeeds && (
-                                        <button
-                                          type="button"
-                                          className={styles.chipRemoveBtn}
-                                          disabled={disabled}
-                                          aria-label={`Gỡ ${staffName(uid)} khỏi ${row.name}`}
-                                          onClick={() => {
-                                            if (row.kind === 'service') {
-                                              void onAssignServiceNeed(row.id, uid, false)
-                                            } else {
-                                              void onAssignAreaNeed(row.id, uid, false)
-                                            }
-                                          }}
-                                        >
-                                          Gỡ
-                                        </button>
-                                      )}
-                                    </span>
-                                  ))}
+                                  {row.assignedUserIds.map(uid => {
+                                    const label = staffName(uid)
+                                    return (
+                                      <span
+                                        key={uid}
+                                        className={`${styles.staffChip} ${isStalePlan ? styles.staffChipStale : ''}`}
+                                      >
+                                        <EmployeeAvatar name={label} userId={uid} size="xs" />
+                                        <span>{label}</span>
+                                        {canAssignNeeds && (
+                                          <button
+                                            type="button"
+                                            className={styles.chipRemoveBtn}
+                                            disabled={disabled}
+                                            aria-label={`Gỡ ${label} khỏi ${row.name}`}
+                                            onClick={() => {
+                                              if (row.kind === 'service') {
+                                                void onAssignServiceNeed(row.id, uid, false)
+                                              } else {
+                                                void onAssignAreaNeed(row.id, uid, false)
+                                              }
+                                            }}
+                                          >
+                                            Gỡ
+                                          </button>
+                                        )}
+                                      </span>
+                                    )
+                                  })}
                                 </div>
                               )}
                             </div>
                           </td>
-                          {canAssignNeeds && (
+                          {!readOnly && (
                             <td style={{ whiteSpace: 'nowrap' }}>
-                              {gap > 0 ? (
+                              {canAssignNeeds && gap > 0 ? (
                                 <Button
                                   tone="secondary"
                                   size="compact"
@@ -817,10 +956,15 @@ export function HrStaffingDetail({
                                     }
                                   }}
                                 >
-                                  Chọn người
+                                  Phân công
                                 </Button>
                               ) : (
-                                <span className={styles.cellSecondary}>—</span>
+                                <span
+                                  className={styles.cellSecondary}
+                                  title={isStalePlan ? 'Cần cập nhật phương án tàu trước khi tiếp tục phân công.' : undefined}
+                                >
+                                  —
+                                </span>
                               )}
                             </td>
                           )}
@@ -845,6 +989,193 @@ export function HrStaffingDetail({
                 </>
               )}
             </section>
+
+            {/* Group 3: Hoạt động và tour bờ */}
+            <section className={styles.sectionBlock} aria-labelledby="hr-assign-activities-heading">
+              <div className={styles.sectionHeader}>
+                <h3 id="hr-assign-activities-heading" className={styles.sectionTitle}>Hoạt động và tour bờ</h3>
+                {activityRows.length > 0 && (
+                  <div className={styles.filterGroup}>
+                    {activityRows.length > 5 && (
+                      <input
+                        aria-label="Tìm hoạt động hoặc tour bờ"
+                        type="search"
+                        className={styles.inlineSearchInput}
+                        placeholder="Tìm công việc"
+                        value={activitySearch}
+                        onChange={event => {
+                          setActivitySearch(event.target.value)
+                          setActivityPage(1)
+                        }}
+                      />
+                    )}
+                    <select
+                      aria-label="Loại công việc"
+                      className={styles.inlineSelect}
+                      value={activityKindFilter}
+                      onChange={event => {
+                        setActivityKindFilter(event.target.value as 'ALL' | 'ONBOARD' | 'SHORE')
+                        setActivityPage(1)
+                      }}
+                    >
+                      <option value="ALL">Tất cả loại</option>
+                      <option value="ONBOARD">Hoạt động trên tàu</option>
+                      <option value="SHORE">Tour tham quan trên bờ</option>
+                    </select>
+                    <div className={styles.segmentedControl} role="group" aria-label="Mức độ đáp ứng hoạt động và tour bờ">
+                      {([
+                        ['ALL', 'Tất cả'],
+                        ['UNMET', 'Còn thiếu'],
+                        ['MET', 'Đã đủ'],
+                        ...(hasUnknownActivityCoverage ? ([['UNKNOWN', 'Chưa xác định']] as const) : []),
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`${styles.segmentBtn} ${activityCoverageFilter === key ? styles.segmentBtnActive : ''}`}
+                          aria-pressed={activityCoverageFilter === key}
+                          onClick={() => {
+                            setActivityCoverageFilter(key)
+                            setActivityPage(1)
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {workPlanError ? (
+                <Notice tone="error" title="Chưa tải được lịch hoạt động và tour bờ">
+                  <p>{staffingError(workPlanError)}</p>
+                  <Button tone="secondary" size="compact" autoWidth onClick={onRetryWorkPlan}>
+                    Thử lại
+                  </Button>
+                </Notice>
+              ) : activityRows.length === 0 ? (
+                <Empty title="Không có hoạt động hoặc tour bờ cho chuyến này" />
+              ) : filteredActivityRows.length === 0 ? (
+                <Empty title="Không có hoạt động khớp bộ lọc">
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setActivityKindFilter('ALL')
+                      setActivityCoverageFilter('ALL')
+                      setActivitySearch('')
+                      setActivityPage(1)
+                    }}
+                  >
+                    Xóa lọc
+                  </Button>
+                </Empty>
+              ) : (
+                <>
+                  <DataTable
+                    label="Bảng phân công hoạt động và tour bờ"
+                    headers={!readOnly ? ['Hoạt động', 'Thời gian', 'Nhân sự', 'Thao tác'] : ['Hoạt động', 'Thời gian', 'Nhân sự']}
+                  >
+                    {pagedActivityRows.map(row => {
+                      const canAssignRow = Boolean(canAssignNeeds && row.resourceId && row.definitionId)
+                      return (
+                        <tr key={row.key}>
+                          <th scope="row">
+                            <span className={styles.cellPrimary}>{row.name}</span>
+                            <span className={styles.cellSecondary}>
+                              {row.kind === 'SHORE' ? 'Tour tham quan trên bờ' : 'Hoạt động trên tàu'}
+                            </span>
+                          </th>
+                          <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                            <span className={styles.cellSecondary}>{row.fullDateTimeLabel}</span>
+                          </td>
+                          <td>
+                            <div className={styles.staffCellStack}>
+                              <span
+                                className={`${styles.countRatio} ${
+                                  row.coverageState === 'UNMET' || row.coverageState === 'UNKNOWN'
+                                    ? styles.overviewWarn
+                                    : ''
+                                }`}
+                              >
+                                {row.requiredCount !== null
+                                  ? `${row.assignedIds.length}/${row.requiredCount} người`
+                                  : 'Chưa xác định'}
+                              </span>
+                              {row.assignedIds.length > 0 && (
+                                <div className={styles.staffChips}>
+                                  {row.assignedIds.map(uid => {
+                                    const label = row.staffNames.get(uid) || staffName(uid)
+                                    return (
+                                      <span
+                                        key={uid}
+                                        className={`${styles.staffChip} ${isStalePlan ? styles.staffChipStale : ''}`}
+                                      >
+                                        <EmployeeAvatar name={label} userId={uid} size="xs" />
+                                        <span>{label}</span>
+                                        {canAssignNeeds && row.resourceId && (
+                                          <button
+                                            type="button"
+                                            className={styles.chipRemoveBtn}
+                                            disabled={disabled || shiftRemoveBusy}
+                                            aria-label={`Gỡ ${label} khỏi ${row.name}`}
+                                            onClick={() => void handleRemoveActivityShift(row.kind, row.resourceId!, uid)}
+                                          >
+                                            Gỡ
+                                          </button>
+                                        )}
+                                      </span>
+                                    )
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          {!readOnly && (
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              {canAssignRow ? (
+                                <Button
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  disabled={disabled}
+                                  onClick={() => handleOpenActivityRowModal(row)}
+                                >
+                                  Phân công
+                                </Button>
+                              ) : (
+                                <span
+                                  className={styles.cellSecondary}
+                                  title={isStalePlan ? 'Cần cập nhật phương án tàu trước khi tiếp tục phân công.' : undefined}
+                                >
+                                  —
+                                </span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
+                  </DataTable>
+
+                  <HrPagination
+                    page={safeActivityPage}
+                    pageSize={activityPageSize}
+                    totalItems={filteredActivityRows.length}
+                    pageSizeOptions={TABLE_PAGE_OPTIONS}
+                    itemLabel="hoạt động"
+                    ariaLabel="Phân trang hoạt động và tour bờ"
+                    onPageChange={setActivityPage}
+                    onPageSizeChange={size => {
+                      setActivityPageSize(size)
+                      setActivityPage(1)
+                    }}
+                  />
+                </>
+              )}
+            </section>
           </div>
         )}
 
@@ -857,6 +1188,7 @@ export function HrStaffingDetail({
             workPlanError={workPlanError}
             onRetryWorkPlan={onRetryWorkPlan}
             canAssignNeeds={canAssignNeeds}
+            isStalePlan={isStalePlan}
             disabled={disabled}
             optionsLoading={optionsLoading}
             shiftRemoveBusy={shiftRemoveBusy}
@@ -875,13 +1207,27 @@ export function HrStaffingDetail({
           <div className={styles.actionBarRow}>
             <div className={styles.actionBarStatus}>
               {isStalePlan ? (
-                <span>
-                  {returnDisabled && returnDisabledReason
-                    ? returnDisabledReason
-                    : 'Trả phương án về Quản lý tàu để cập nhật cấu hình.'}
-                </span>
+                returnDisabled && returnDisabledReason ? (
+                  <>
+                    <span>{returnDisabledReason}</span>
+                    {returnRetryable && onRetrySync && (
+                      <Button tone="text" size="compact" autoWidth onClick={onRetrySync}>
+                        Thử lại
+                      </Button>
+                    )}
+                  </>
+                ) : null
+              ) : returnDisabled && returnDisabledReason && syncState.kind !== 'ready' ? (
+                <>
+                  <span>{returnDisabledReason}</span>
+                  {returnRetryable && onRetrySync && (
+                    <Button tone="text" size="compact" autoWidth onClick={onRetrySync}>
+                      Thử lại
+                    </Button>
+                  )}
+                </>
               ) : readiness.canSubmitToPlanner ? (
-                <span>Các điều kiện kiểm tra hiện tại đã đáp ứng.</span>
+                <span>Đủ điều kiện gửi Quản lý lịch trình.</span>
               ) : (
                 <>
                   <span>Còn {readiness.blockers.length} điều kiện chưa đáp ứng</span>
@@ -1016,6 +1362,8 @@ export function HrStaffingDetail({
           windowLabel={shiftModalTarget.windowLabel}
           missingCount={shiftModalTarget.missingCount}
           options={options}
+          canMutate={canAssignNeeds && !disabled}
+          mutationBlockedReason={shiftModalBlockedReason}
           onClose={() => setShiftModalTarget(null)}
           onChanged={onChangedAll}
         />
@@ -1056,7 +1404,7 @@ export function HrStaffingDetail({
               </Button>
               <Button
                 busy={returnBusy}
-                disabled={returnBusy || !returnReason.trim()}
+                disabled={returnBusy || returnDisabled || !returnReason.trim()}
                 onClick={() => void handleConfirmReturn()}
               >
                 {returnBusy ? 'Đang gửi…' : 'Xác nhận trả về'}
@@ -1065,23 +1413,19 @@ export function HrStaffingDetail({
           }
         >
           <div className={styles.modalBody}>
-            <Notice tone="warning" title="Tác động khi trả phương án">
-              {resetSummary}
-            </Notice>
+            {resetSummary && <p className={styles.returnImpactNote}>{resetSummary}</p>}
             {returnError && (
               <Notice tone="error" title="Chưa thể trả phương án" role="alert">
                 {returnError}
               </Notice>
             )}
-            <Field
-              htmlFor="hr-return-ship-reason"
-              label="Lý do trả phương án *"
-              hint="Nêu rõ nội dung cần Quản lý tàu rà soát hoặc cập nhật lại."
-            >
+            <Field htmlFor="hr-return-ship-reason" label="Lý do trả phương án *">
               <textarea
                 id="hr-return-ship-reason"
+                className={styles.compactTextarea}
                 rows={3}
                 required
+                placeholder="Nội dung cần cập nhật…"
                 disabled={returnBusy}
                 value={returnReason}
                 onChange={event => {
