@@ -5,9 +5,9 @@ import { journeyTime, SHIP_TIME_ZONE, validTimeZone, zonedInput } from '@/shared
 import type { ShipVenueOptions } from '@/domain/ship-venue'
 import styles from './ManagerWorkspace.module.css'
 
-export type ActivityArea = { id: string; name: string; deckId: string }
+export type ActivityArea = { id: string; name: string; deckId: string; modelId?: string; modelStatus?: string; usage?: string }
 export type CruiseVenueOptions = ShipVenueOptions & {
-  ship: ShipVenueOptions['ship'] & { modelId?: string | null }
+  ship: ShipVenueOptions['ship'] & { modelId?: string | null; modelStatus?: string | null }
   activityAreas?: ActivityArea[]
 }
 export type CruiseTimeRange = { departure: string; arrival: string }
@@ -16,7 +16,7 @@ export function ActivityAreaField({ options }: { options: CruiseVenueOptions }) 
   const areas = options.activityAreas ?? []
   const decks = new Map(options.decks.map(deck => [deck.id, deck]))
   const hint = !options.activityAreas ? 'Chưa tải được danh sách khu vực.'
-    : !areas.length ? 'Tàu chưa có khu vực phù hợp cho hoạt động.' : undefined
+    : !areas.length ? 'Chưa có khu vực tổ chức hoạt động trên mô hình Sẵn sàng của chuyến. Liên hệ bộ phận quản lý mô hình để hoàn tất phân loại khu vực và kiểm tra mô hình.' : 'Chỉ chọn khu vực hoạt động thuộc đúng mô hình Sẵn sàng của tàu.'
 
   return <Field htmlFor="program-activity-area" label="Khu vực hoạt động *" hint={hint}>
     <select id="program-activity-area" name="areaId" required>

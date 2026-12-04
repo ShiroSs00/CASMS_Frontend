@@ -16,6 +16,7 @@ import {businessCopy} from '@/shared/i18n/business-copy'
 import {journeyTime} from '@/shared/lib/journey-time'
 import {Badge,Button,ButtonLink,Empty,Field,Icon,Loading,Notice,Panel,Tabs,Modal} from '@/shared/ui'
 import {programInstant} from '../model/program-time'
+import {programCreationBlocker,validateExcursionInput,type ExcursionStop,type PlannedDestination} from '../model/excursion-create'
 import {buildProgramAgenda,collectProgramItemIssues,formatSessionCapacity,formatSessionPrice,formatSessionStaff,resolveProgramFilterView} from '../model/program-agenda'
 import {groupExcursionsByPort,paginateCollection,summarizeSelectionScope,togglePageSelection} from '@/shared/lib/program-workspace'
 import {effectiveActivityAreas,programModelBlocker,programServiceLabel} from '../model/program-options'
@@ -29,9 +30,9 @@ import {CruiseExcursionCommercialEditor} from './CruiseExcursionCommercialEditor
 import {ScopedProgramEditor,type EditableProgram} from './ScopedProgramEditor'
 import styles from './ManagerWorkspace.module.css'
 type Kind='schedule'|'activities'|'excursions'|'packages'|'serving-windows'
-type Choice={id:string;name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number;arrivalTime?:string|null;departureTime?:string|null;allAboardTime?:string|null}
+type Choice=ExcursionStop&{name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number}
 type Program={id:string;cruiseId?:string;sourceActivityId?:string|null;name:string;ownerCruiseId?:string|null;price?:number|null;currency?:string|null;currencyCode?:string|null;capacity?:number|null;requiredStaffCount?:number|null;location?:string|null;startsAt?:string;endsAt?:string;cruiseStopId?:string|null}
-type Options=CruiseVenueOptions&{services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
+type Options=CruiseVenueOptions&{itineraryMode?:'FIXED'|'CUSTOM';destinations?:PlannedDestination[];services:(Choice&{configuredOnShip?:boolean})[];suppliers:Choice[];stops:Choice[]}
 const titles:Record<Kind,string>={schedule:'Lịch theo ngày',activities:businessCopy('program.onboardActivity'),excursions:businessCopy('program.SHORE_EXCURSION'),packages:businessCopy('program.TOUR_PACKAGE'),'serving-windows':'Dịch vụ'}
 type ProgramContext = {planStatus:string;unifiedPackageReview?:boolean;mayConfigure?:boolean;completionIssues?:{code:string;kind:string;id:string;message:string}[];programIssues?:ProgramIssue[];windows:{expectedRevision:number}}
 type CruiseProgramsProps = CruiseTimeRange & {
@@ -68,6 +69,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const [page,setPage]=useState(1),[pageSize,setPageSize]=useState(10),[groupByPort,setGroupByPort]=useState(true)
  const [selectedIds,setSelectedIds]=useState<Set<string>>(()=>new Set())
  const [sourceId,setSourceId]=useState('')
+ const pendingExcursion=useRef<{body:Record<string,unknown>;before:Set<string>;revision:number}|null>(null)
 
  const [editingPackage,setEditingPackage]=useState<string|null>(null)
  const [editingExcursion,setEditingExcursion]=useState<{entry:ExcursionCommercial;revision:number}|null>(null)
@@ -144,9 +146,16 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const catalog=useReadQuery(`program-activity-catalog:${access.userId}:${choosingActivity}`,useCallback(
   signal=>choosingActivity?readActivityCatalog(signal):Promise.resolve([]),[choosingActivity]))
  const source=catalog.data?.find(item=>item.id===sourceId)
- const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error&&!activeGroupQuery.error),fixed=itineraryMode!=='CUSTOM'&&['activities','excursions'].includes(kind)
- const fixedActivity=itineraryMode==='FIXED'&&kind==='activities'
- const canCreate=Boolean(editable&&(kind==='activities'||kind==='excursions')&&(!fixed||fixedActivity&&Boolean(data?.options.ship.id)))
+ const effectiveMode=data?.options.itineraryMode??itineraryMode
+ const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error&&!activeGroupQuery.error),fixed=effectiveMode==='FIXED'&&['activities','excursions'].includes(kind)
+ const fixedActivity=effectiveMode==='FIXED'&&kind==='activities'
+ const creationBlocker=programCreationBlocker(kind,effectiveMode,editable,Boolean(data?.options.ship.id))
+ const canCreate=creationBlocker===null
+ function openCreate(target:'activities'|'excursions'){
+  const blocker=programCreationBlocker(target,effectiveMode,editable,Boolean(data?.options.ship.id))
+  if(blocker||busy||uncertain){setError(blocker??'Cần đối chiếu thao tác trước trước khi thêm nội dung.');return}
+  setKind(target);setError('');setSourceId('');setSelectedStopId('');setCreating(true)
+ }
  const hasData = Boolean(data)
  useEffect(()=>{
   if(!autoOpenCreate||autoOpened.current||!hasData||!canCreate)return
@@ -223,17 +232,29 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   if(fromCatalog&&capacity===null&&source?.capacity==null){setError('Hoạt động nguồn chưa có sức chứa. Nhập sức chứa cho lần phục vụ này.');return}
   if(fromCatalog)body={sourceActivityId:sourceId,...activityVenue,startTime:instant('start'),endTime:instant('end'),capacity,requiredStaffCount:requiredStaffCount??source?.requiredStaffCount??1}
   else if(kind==='activities')body={cruiseId,activityName:text('name'),...activityVenue,description:text('description'),startTime:instant('start'),endTime:instant('end'),capacity:Number(text('capacity')),requiredStaffCount:requiredStaffCount??1,price:null,currencyCode:'VND'}
-  else if(kind==='excursions')body={cruiseStopId:text('stop'),supplierId:text('supplier'),excursionName:text('name'),meetingPoint:text('location'),startTime:instant('start'),plannedReturnTime:instant('end'),maximumCapacity:Number(text('capacity')),requiredStaffCount:requiredStaffCount??1,price:null,currencyCode:'VND'}
+  else if(kind==='excursions'){
+   const input={cruiseStopId:text('stop'),destinationId:text('destination'),supplierId:text('supplier'),startTime:instant('start'),plannedReturnTime:instant('end'),minimumParticipants:Number(text('minimumParticipants')),maximumCapacity:Number(text('capacity')),requiredStaffCount:requiredStaffCount??1,price:text('price'),currencyCode:text('currencyCode')}
+   const issue=validateExcursionInput(input,data.options.stops,data.options.destinations??[],data.options.suppliers)
+   if(issue){setError(issue);return}
+   body={...input,excursionName:text('name'),meetingPoint:text('location'),price:Number(input.price)}
+  }
   else if(kind==='packages')body={name:text('name'),description:text('description'),type:text('type'),price:Number(text('price')),currency:'VND'}
   else body={serviceId:text('service'),cruiseStopId:text('stop')||null,supplierId:text('supplier')||null,startsAt:instant('start'),endsAt:instant('end'),location:text('location'),capacity:Number(text('capacity')),requiredStaffCount:requiredStaffCount??1}
   lock.current=true;setBusy(true);setError('')
   let written=false
+  if(kind==='excursions')pendingExcursion.current={body,before:new Set(data.excursions.map(e=>e.id)),revision:data.plan.windows.expectedRevision}
   try{
    const saved=await apiRequest<{id?:string;shoreExcursionId?:string}>(root+'/'+kind+(fromCatalog?'/from-catalog':''),{method:'POST',ifMatch:data.plan.windows.expectedRevision,query:area?{areaId:area.id}:undefined,body})
    written=true
    const rows=await apiRequest<Program[]>(root+'/'+kind),id=saved.id??saved.shoreExcursionId
    const actual=rows.find(row=>row.id===id)
    if(!id||!actual)throw new ApiError('',502)
+   if(kind==='excursions'){
+    if(actual.cruiseId!==cruiseId)throw new ApiError('Tour đọc lại không thuộc chuyến đang xử lý. Giữ bản nhập để đối chiếu.',502)
+    const detail=await apiRequest<{shoreExcursionId:string;cruiseStopId:string;destinationId:string;supplierId:string;excursionName:string;minimumParticipants:number;maximumCapacity:number;requiredStaffCount:number;price:number;currencyCode:string;startTime:string;plannedReturnTime:string;meetingPoint:string}>(root+'/excursions/'+encodeURIComponent(id))
+    if(detail.shoreExcursionId!==id||detail.cruiseStopId!==body.cruiseStopId||detail.destinationId!==body.destinationId||detail.supplierId!==body.supplierId||detail.excursionName!==body.excursionName||detail.minimumParticipants!==body.minimumParticipants||detail.maximumCapacity!==body.maximumCapacity||detail.requiredStaffCount!==body.requiredStaffCount||detail.price!==body.price||detail.currencyCode!==body.currencyCode||Date.parse(detail.startTime)!==Date.parse(String(body.startTime))||Date.parse(detail.plannedReturnTime)!==Date.parse(String(body.plannedReturnTime))||detail.meetingPoint!==body.meetingPoint||(await readPlan()).windows.expectedRevision<=data.plan.windows.expectedRevision)throw new ApiError('Chưa đối chiếu được đầy đủ tour đã lưu. Giữ bản nhập và kiểm tra lại dữ liệu trước khi gửi tiếp.',502)
+    pendingExcursion.current=null
+   }
    if(kind==='activities'){
     const activity=actual as ScopedActivity
     if(activity.areaId!==area?.id){
@@ -253,8 +274,25 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   }catch(reason){
    setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''))
    if(written||mutationOutcomeUnknown(reason)){setUncertain(true);query.retry()}
-   if(reason instanceof ApiError&&(reason.status===403||reason.code==='PLAN_FROZEN'||reason.code==='STALE_REVISION')){setCreating(false);query.retry()}
+   else if(kind==='excursions')pendingExcursion.current=null
+   if(reason instanceof ApiError&&(reason.status===403||reason.code==='PLAN_FROZEN'||reason.code==='STALE_REVISION')){if(kind!=='excursions')setCreating(false);query.retry()}
+   else if(kind==='excursions'&&reason instanceof ApiError&&['EXCURSION_SUPPLIER_INVALID','EXCURSION_DESTINATION_NOT_PLANNED','EXCURSION_DESTINATION_INACTIVE'].includes(reason.code??''))query.retry()
   }finally{lock.current=false;setBusy(false)}
+ }
+ async function reconcileExcursion(){
+  const pending=pendingExcursion.current
+  if(!pending||busy)return
+  setBusy(true)
+  try{
+   const rows=decodeCommercialExcursions(await apiRequest<ExcursionCommercial[]>(root+'/excursions'))
+   const matches=rows.filter(row=>!pending.before.has(row.id)&&row.name===pending.body.excursionName&&row.cruiseStopId===pending.body.cruiseStopId&&Date.parse(row.startsAt??'')===Date.parse(String(pending.body.startTime))&&Date.parse(row.endsAt??'')===Date.parse(String(pending.body.plannedReturnTime)))
+   if(matches.length!==1||(await readPlan()).windows.expectedRevision<=pending.revision){setError('Chưa xác nhận được tour vừa gửi. Giữ bản nhập và kiểm tra lại; chưa gửi thêm để tránh tạo trùng.');return}
+   const detail=await apiRequest<Record<string,unknown>>(root+'/excursions/'+encodeURIComponent(matches[0].id))
+   const fields=['cruiseStopId','destinationId','supplierId','excursionName','meetingPoint','minimumParticipants','maximumCapacity','requiredStaffCount','price','currencyCode']
+   if(fields.some(key=>detail[key]!==pending.body[key])){setError('Tour đọc lại chưa khớp bản vừa gửi. Giữ bản nhập và liên hệ bộ phận phụ trách để đối chiếu.');return}
+   pendingExcursion.current=null;setUncertain(false);setCreating(false);setError('');setEpoch(n=>n+1);onChanged()
+  }catch(reason){setError(businessErrorMessage(reason instanceof ApiError?reason.code:undefined,reason instanceof Error?reason.message:''))}
+  finally{setBusy(false)}
  }
  if(!allowed)return null
  return <Panel className={styles.programPanel} title={programWork||(embedded&&!ops)?undefined:ops?'Chương trình và dịch vụ đã cấu hình':'Chương trình của chuyến'}>
@@ -266,6 +304,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   {query.loading&&<Loading label="Đang tải chương trình của chuyến khởi hành…"/>}{query.error&&<Notice title={query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xử lý chương trình của chuyến này.':'Chưa tải được chương trình'} tone="error"><p>{query.error instanceof ApiError&&query.error.status===403?'Bạn chưa có quyền xem hoặc cấu hình chương trình của chuyến khởi hành này.':query.error.message}</p><Button onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
   {programWork && <div className={styles.actions}><Button tone="secondary" autoWidth onClick={() => setProgramCheckOpen(true)}>Đối chiếu quyền lợi gói</Button></div>}
   {data&&<>
+   {programWork&&effectiveMode!=='FIXED'&&effectiveMode!=='CUSTOM'&&<Notice tone="warning" title="Chưa thể thêm chương trình">Chưa đọc được loại hành trình của chuyến. Tải lại dữ liệu trước khi thêm chương trình.<Button tone="secondary" autoWidth onClick={query.retry}>Tải lại dữ liệu</Button></Notice>}
    {programWork&&!data.plan.mayConfigure&&<p style={{margin:'0 0 8px',fontSize:'var(--text-sm, 13px)',color:'var(--muted, #506777)'}}>{!['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)?'Chỉ xem · Hồ sơ chuyến hiện đang khóa chỉnh sửa chương trình.':'Chỉ xem · Chương trình hiện đang khóa chỉnh sửa theo trạng thái công việc.'}</p>}
    {editable&&kind==='activities'&&(creating||Boolean(editing))&&programModelBlocker(data.options)&&<Notice title="Chưa thể chọn khu vực hoạt động" tone="warning">
     {programModelBlocker(data.options)}
@@ -325,8 +364,8 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
           )}
           {editable && (
             <>
-              <Button size="compact" tone="secondary" autoWidth onClick={() => { setKind('activities'); setError(''); setSourceId(''); setCreating(true) }}>+ Thêm hoạt động</Button>
-              <Button size="compact" tone="secondary" autoWidth onClick={() => { setKind('excursions'); setError(''); setSelectedStopId(''); setCreating(true) }}>+ Thêm tour bờ</Button>
+              <Button size="compact" tone="secondary" autoWidth disabled={busy||uncertain||Boolean(programCreationBlocker('activities',effectiveMode,editable,Boolean(data.options.ship.id)))} onClick={() => openCreate('activities')}>+ Thêm hoạt động</Button>
+              <Button size="compact" tone="secondary" autoWidth disabled={busy||uncertain||Boolean(programCreationBlocker('excursions',effectiveMode,editable,Boolean(data.options.ship.id)))} onClick={() => openCreate('excursions')}>+ Thêm tour bờ</Button>
             </>
           )}
         </div>
@@ -508,7 +547,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
          <Button size="compact" tone="text" autoWidth onClick={()=>{setSearch('');setOnlyIssues(false);setPage(1)}}>Xóa bộ lọc</Button>
         </>
        )}
-       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain||kind==='serving-windows'&&(!data.options.ship.id||!data.options.services.some(s=>s.scheduled))} onClick={()=>{setError('');setSourceId('');setSelectedStopId('');setSelectedServiceId('');setCreating(true)}}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
+       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>openCreate(kind==='excursions'?'excursions':'activities')}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
       </div>
      </div>}
 
@@ -726,8 +765,9 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}}/>}
    {kind==='packages'&&editable&&crm&&<div className={styles.disclosureBody}><DeparturePackageManager cruiseId={cruiseId} onChanged={()=>{setEpoch(n=>n+1);onChanged()}}/></div>}
    {crm&&fixed&&(!fixedActivity||!data.options.ship.id)&&<Notice title={businessCopy('cruise.itinerary.FIXED')}>{fixedActivity?'Phân công tàu trước khi thêm hoạt động.':businessErrorMessage('FIXED_ITINERARY_READ_ONLY','')}</Notice>}
-   {creating&&canCreate&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
-   <form id="cruise-program-create" className={styles.modalForm} key={kind} noValidate onSubmit={create}><fieldset disabled={busy||uncertain}>
+   {creating&&['activities','excursions'].includes(kind)&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||!canCreate||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
+   {!canCreate&&<Notice tone="warning" title="Chưa thể lưu chương trình">{creationBlocker}</Notice>}
+   <form id="cruise-program-create" className={styles.modalForm} key={kind} noValidate onSubmit={create}><fieldset disabled={busy||uncertain||!canCreate}>
     {kind==='activities'&&<>
      <div className={styles.activityFull}>
       <Field htmlFor="program-activity-source" label={fixedActivity?'1. Hoạt động mẫu *':'1. Hoạt động mẫu'} hint={!fixedActivity?'Có thể chọn mẫu hoặc nhập hoạt động riêng.':undefined}>
@@ -781,21 +821,28 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
         </Notice>
        </div>
       )}
-      <Field htmlFor="program-name" label="2. Tên tour trên bờ *"><input id="program-name" name="name" required/></Field>
+      <Field htmlFor="program-name" label="2. Tên tour trên bờ *"><input id="program-name" name="name" maxLength={250} required/></Field>
+      <Field htmlFor="program-destination" label="Điểm tham quan trong lần ghé *" hint={selectedStopId&&!(data.options.destinations??[]).some(d=>d.cruiseStopId===selectedStopId)?'Lần ghé chưa có điểm tham quan. Quản lý lịch trình cần bổ sung điểm đến trước khi tạo tour.':'Chỉ chọn điểm tham quan đã có trong kế hoạch của lần ghé cảng.'}>
+       <select key={selectedStopId} id="program-destination" name="destination" required disabled={!selectedStopId}><option value="">Chọn điểm tham quan</option>{(data.options.destinations??[]).filter(d=>d.cruiseStopId===selectedStopId).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
+      </Field>
       <Field htmlFor="program-supplier" label="3. Nhà cung cấp *"><select id="program-supplier" name="supplier" required><option value="">Chọn nhà cung cấp</option>{data.options.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
       <Field htmlFor="program-location" label="4. Điểm tập trung *"><input id="program-location" name="location" maxLength={250} required/></Field>
       <ActivityTimeFields
-        key={`excursions:${stopZone??'ship'}`}
-        departure={departure}
-        arrival={arrival}
+        key={`excursions:${selectedStopId}:${stopZone??'ship'}`}
+        departure={selectedStop?.arrivalTime??departure}
+        arrival={selectedStop?.departureTime??arrival}
         title="5. Thời gian bắt đầu và trở về"
         timezoneNote={selectedStopId ? `Giờ địa phương cảng (${stopZone ?? 'UTC+7'})` : 'Giờ địa phương cảng'}
         timeZone={stopZone}
       />
+      {selectedStop&&<p>Trở lại tàu trước {journeyTime(selectedStop.allAboardTime??selectedStop.departureTime??arrival,stopZone??undefined)}.{selectedStop.disembarkationStartTime?` Tour phải kết thúc trước hoặc đúng giờ trả khách: ${journeyTime(selectedStop.disembarkationStartTime,stopZone??undefined)}.`:''}</p>}
+      <Field htmlFor="program-minimum" label="Số khách tối thiểu *"><input id="program-minimum" name="minimumParticipants" type="number" min={1} max={2147483647} step={1} defaultValue={1} required/></Field>
       <Field htmlFor="program-capacity" label="6. Sức chứa tối đa *"><input id="program-capacity" name="capacity" type="number" min={1} max={2147483647} step={1} required/></Field>
       <Field htmlFor="program-required-staff" label="Số nhân viên cần thiết *" hint="Quản lý nhân sự sẽ phân công đủ số nhân viên này phụ trách tour.">
         <input id="program-required-staff" name="requiredStaffCount" type="number" min={1} max={2147483647} step={1} defaultValue={1} required/>
       </Field>
+      <Field htmlFor="program-excursion-price" label="Giá tour / khách *" hint="Nhập 0 nếu tour miễn phí."><input id="program-excursion-price" name="price" type="number" min={0} step="0.0001" defaultValue={0} required/></Field>
+      <Field htmlFor="program-excursion-currency" label="Tiền tệ *"><select id="program-excursion-currency" name="currencyCode" defaultValue="VND"><option value="VND">VND</option><option value="USD">USD</option></select></Field>
      </>
     })()}
     {kind==='serving-windows'&&(()=>{
@@ -815,7 +862,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
     })()}
     </fieldset></form>
     {error&&<Notice title="Chưa lưu được nội dung" tone="error">{error}</Notice>}
-    {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu bản đã lưu từ máy chủ trước khi gửi tiếp để tránh tạo trùng.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setCreating(false);setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
+    {uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Đối chiếu bản đã lưu từ máy chủ trước khi gửi tiếp để tránh tạo trùng.</p><Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={kind==='excursions'?()=>void reconcileExcursion():()=>{setCreating(false);setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
    </Modal>}
    {data.plan.unifiedPackageReview && kind === 'serving-windows' && !programWork && (
      <PackageCoverageWorkspace
@@ -828,7 +875,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   </>}
    {programWork && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} /></div>}
    {programWork && <PackageProgramWorkspace cruiseId={cruiseId} departure={departure} arrival={arrival} open={programCheckOpen} onClose={() => setProgramCheckOpen(false)} onUpdated={() => { setEpoch(n => n + 1); onChanged() }} />}
-  {!creating&&!areaEditing&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth onClick={()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
+  {!creating&&!areaEditing&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={pendingExcursion.current?()=>void reconcileExcursion():()=>{setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}
  </Panel>
 }
 
