@@ -1,6 +1,6 @@
-import { useCallback, useState, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
-import { apiRequest, useReadQuery } from '@/shared/api'
+import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { routes } from '@/shared/routing'
 import { journeyTime } from '@/shared/lib/journey-time'
@@ -11,19 +11,18 @@ import { usePageActivation } from '@/shared/lib/usePageActivation'
 import { cruiseStatusLabels } from '../model/cruise-view'
 import { cruiseListReturn, type DepartureSection } from '../model/preparation'
 import { planReviewStates } from '../model/plan-review'
-import { preparationApi } from '../api/preparation-api'
-import { staffingApi } from '../staffing/staffing-api'
-import { StaffingPreparation } from '../staffing/StaffingPreparation'
+import { preparationApi,formatOperatingBudget } from '../api/preparation-api'
 import { CruiseFrame } from './CruiseUI'
 import { OperatingBudget } from './OperatingBudget'
-import { CruiseWorkHandoff, type Work } from './CruiseWorkHandoff'
-import { CruisePrograms } from './CruisePrograms'
 import { PlanSnapshot } from './PlanSnapshot'
 import { CruisePlanReview } from './CruisePlanReview'
 import { PlanPackageSelection, FrozenPlanPackages } from './PlanPackageSelection'
 import { DepartureScheduleRead } from './DepartureData'
 import { DepartureDelayHistory } from './DepartureDelayHistory'
 import { CruiseRegulationsPanel } from './CruiseRegulationsPanel'
+import { CrmCoordination } from './CrmCoordination'
+import { CrmProgramResults } from './CrmProgramResults'
+import type { OperatingBudget as Budget } from '../api/preparation-api'
 import styles from './CrmCruiseWorkspace.module.css'
 
 type Tab = 'overview' | 'schedule' | 'coordination' | 'packages' | 'dossier'
@@ -43,8 +42,11 @@ export function CrmCruiseWorkspace({ renderRegulationAssignment }: { renderRegul
   const [params, setParams] = useSearchParams()
   const { state, refresh } = useCruiseDetail(cruiseId, 'crm')
   const [epoch, setEpoch] = useState(0)
+  const [resultsOpen,setResultsOpen]=useState(params.get('section')==='program'||params.has('result'))
+  const liveBudget=Boolean(state.data&&!['COMPLETED','CANCELLED'].includes(state.data.cruise.status))
+  const budget=useReadQuery(`crm-budget:${cruiseId}:${epoch}:${liveBudget}`,useCallback(signal=>liveBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[cruiseId,liveBudget]),`crm-budget:${cruiseId}`)
   const plan = usePlanQuery(cruiseId, String(epoch), access.has('CRUISE_READ'))
-  const reload = () => { setEpoch(value => value + 1); plan.retry(); void refresh() }
+  const reload = () => { setEpoch(value => value + 1); plan.retry(); budget.retry(); void refresh() }
   usePageActivation(reload, Boolean(cruiseId), ['STAFFING_', 'CRUISE_'])
   const tab = crmTab(params.get('section'), params.get('step') === 'review')
   const [visited, setVisited] = useState<Tab[]>([tab])
@@ -54,6 +56,8 @@ export function CrmCruiseWorkspace({ renderRegulationAssignment }: { renderRegul
     next.set('section', section); next.delete('step'); next.delete('stage')
     setParams(next, { preventScrollReset: true })
   }
+  const showResults=()=>{setResultsOpen(true);onSection('program');requestAnimationFrame(()=>document.getElementById('crm-program-results')?.focus())}
+  const showBudget=()=>{onSection('overview');requestAnimationFrame(()=>{const target=document.getElementById('crm-budget');target?.scrollIntoView({block:'center'});target?.focus()})}
   if (!state.data) return <CruiseFrame>{state.status === 'error' ? <Notice title="Chưa mở được chuyến khởi hành" tone="error"><p>{state.error}</p><Button onClick={reload}>Thử lại</Button></Notice> : <Loading label="Đang tải chuyến khởi hành…" />}</CruiseFrame>
   const detail = state.data, cruise = detail.cruise
   const historical = cruise.status === 'COMPLETED' || cruise.status === 'CANCELLED'
@@ -65,52 +69,31 @@ export function CrmCruiseWorkspace({ renderRegulationAssignment }: { renderRegul
       <ButtonLink tone="secondary" to={cruiseListReturn(params.get('returnTo'))}>Danh sách chuyến</ButtonLink>
       {editable && access.canDo('CRUISE_UPDATE_DRAFT') && <ButtonLink to={routes.cruiseManagement.cruises.edit(cruiseId, { returnTo: routes.cruiseManagement.cruises.detail(cruiseId, Object.fromEntries(params.entries())) })}>Chỉnh sửa chuyến</ButtonLink>}
     </>} />
-    <div className={styles.context}><strong>{cruise.cruiseCode}</strong><Badge label={cruiseStatusLabels[cruise.status]} tone={historical ? 'neutral' : 'info'} />{plan.data && !plan.error && <Badge label={planReviewStates[plan.data.planStatus].title} tone={planReviewStates[plan.data.planStatus].tone} />}<span>{detail.ship?.shipName ?? (detail.supplementaryErrors?.ship ? 'Chưa tải được tàu' : cruise.shipId ? 'Đang xác minh tàu' : 'Chưa chọn tàu')}</span><span>{journeyTime(cruise.departureDatetime)} – {journeyTime(cruise.returnDatetime)}</span></div>
+    <section className={styles.cruiseIdentity} aria-label="Thông tin chuyến khởi hành"><div className={styles.identityStatus}><strong>{cruise.cruiseCode}</strong><Badge label={cruiseStatusLabels[cruise.status]} tone={historical?'neutral':'info'}/>{plan.data&&!plan.error&&<Badge label={planReviewStates[plan.data.planStatus].title} tone={planReviewStates[plan.data.planStatus].tone}/>}</div><dl className={styles.identityFacts}><div><dt>Tàu</dt><dd>{detail.ship?.shipName??(cruise.shipId?'Chưa xác minh được tàu':'Chưa chọn tàu')}</dd></div><div><dt>Khởi hành</dt><dd>{journeyTime(cruise.departureDatetime)}</dd></div><div><dt>Kết thúc</dt><dd>{journeyTime(cruise.returnDatetime)}</dd></div><div><dt>Khách dự kiến</dt><dd>{cruise.expectedPassengerCount==null?'Chưa thiết lập':`${cruise.expectedPassengerCount} khách`}</dd></div></dl></section>
     {state.status === 'error' && <Notice title="Chưa cập nhật được thông tin chuyến" tone="error"><p>{state.error}</p><Button onClick={reload}>Tải lại</Button></Notice>}
     {plan.error && <Notice title="Chưa xác minh được trạng thái hồ sơ" tone="error"><p>{plan.error.message}</p><Button onClick={plan.retry}>Thử lại</Button></Notice>}
     <Tabs id="crm-cruise" label="Nội dung chuyến khởi hành" value={tab} onChange={next => onSection(sections[next])} items={[{ key: 'overview', label: 'Tổng quan' }, { key: 'schedule', label: 'Lịch trình' }, { key: 'coordination', label: 'Phối hợp chuyến' }, { key: 'packages', label: 'Gói và giá' }, { key: 'dossier', label: 'Hồ sơ xét duyệt' }]} />
     {visited.includes('overview') && <section hidden={tab !== 'overview'} role="tabpanel" id="crm-cruise-panel-overview" aria-labelledby="crm-cruise-tab-overview" className={styles.panel}>
-      <Panel title="Thông tin điều phối"><RecordFacts entries={[
-        ['Khách dự kiến', cruise.expectedPassengerCount == null ? 'Chưa thiết lập' : `${cruise.expectedPassengerCount} khách`],
-        ['Sức chứa tàu', detail.ship?.totalCapacity == null ? 'Chưa xác minh' : `${detail.ship.totalCapacity} khách`],
-        ['Lịch trình nguồn', cruise.sourceTripCode ? `${cruise.sourceTripCode}${cruise.sourceVersionNumber != null ? ` · Phiên bản ${cruise.sourceVersionNumber}` : ''}` : 'Chưa có thông tin nguồn'],
-      ]} />{cruise.sourceTripId && cruise.sourceVersionId && <ButtonLink tone="secondary" to={`${routes.cruiseManagement.trips.list()}/${encodeURIComponent(cruise.sourceTripId)}/schedule?${new URLSearchParams({ versionId: cruise.sourceVersionId, returnTo: routes.cruiseManagement.cruises.detail(cruiseId) })}`}>Xem lịch trình mẫu</ButtonLink>}
-      {editable && ['CRUISE_ASSIGN_SHIP', 'CRUISE_CHANGE_SHIP'].some(permission => access.canDo(permission)) && <ButtonLink tone="secondary" to={routes.cruiseManagement.cruises.edit(cruiseId)}>Chọn hoặc đổi tàu</ButtonLink>}</Panel>
-      <CrmBudget cruiseId={cruiseId} refreshKey={refreshKey} editable={editable} onChanged={reload} />
+      <div className={styles.overviewGrid}>
+       <section className={styles.overviewSection}><h2>Thông tin chuyến</h2><RecordFacts entries={[["Khách dự kiến",cruise.expectedPassengerCount==null?'Chưa thiết lập':`${cruise.expectedPassengerCount} khách`],["Thời gian",`${journeyTime(cruise.departureDatetime)} – ${journeyTime(cruise.returnDatetime)}`]]}/></section>
+       <section className={styles.overviewSection}><h2>Tàu được chọn</h2><RecordFacts entries={[["Tàu",detail.ship?.shipName??'Chưa xác minh'],["Sức chứa",detail.ship?.totalCapacity==null?'Chưa xác minh':`${detail.ship.totalCapacity} khách`]]}/>{editable&&['CRUISE_ASSIGN_SHIP','CRUISE_CHANGE_SHIP'].some(permission=>access.canDo(permission))&&<ButtonLink tone="secondary" to={routes.cruiseManagement.cruises.edit(cruiseId,{returnTo:routes.cruiseManagement.cruises.detail(cruiseId,Object.fromEntries(params.entries()))})}>Chọn hoặc đổi tàu</ButtonLink>}</section>
+       <div id="crm-budget" tabIndex={-1} className={styles.overviewSection}><CrmBudget query={budget} cruiseId={cruiseId} editable={editable} onChanged={reload} historical={historical} snapshot={plan.data?.submittedSnapshot}/></div>
+       <section className={styles.overviewSection}><h2>Lịch trình nguồn</h2><p>{cruise.sourceTripCode??'Chưa có thông tin nguồn'}{cruise.sourceVersionNumber!=null?` · Phiên bản ${cruise.sourceVersionNumber}`:''}</p>{cruise.sourceTripId&&cruise.sourceVersionId&&<ButtonLink tone="secondary" to={`${routes.cruiseManagement.trips.list()}/${encodeURIComponent(cruise.sourceTripId)}/schedule?${new URLSearchParams({versionId:cruise.sourceVersionId,returnTo:routes.cruiseManagement.cruises.detail(cruiseId)})}`}>Xem lịch trình mẫu</ButtonLink>}</section>
+      </div>
       {access.canDo('CRUISE_REGULATION_READ') && <CruiseRegulationsPanel detail={detail} loading={detail.supplementaryLoading} error={detail.supplementaryErrors?.regulations} checkEpoch={epoch} canAssign={editable && access.canDo('CRUISE_REGULATION_ASSIGN')} canReadDetail={access.canDo('CRUISE_REGULATION_READ')} onReloadDetail={reload} renderAssignment={editable ? renderRegulationAssignment : undefined} />}
     </section>}
-    {visited.includes('schedule') && <section hidden={tab !== 'schedule'} role="tabpanel" id="crm-cruise-panel-schedule" aria-labelledby="crm-cruise-tab-schedule" className={styles.panel}><DepartureScheduleRead cruise={cruise} readOnly /><DepartureDelayHistory id={cruiseId} userId={access.userId ?? ''} refreshKey={epoch} /></section>}
+    {visited.includes('schedule') && <section hidden={tab !== 'schedule'} role="tabpanel" id="crm-cruise-panel-schedule" aria-labelledby="crm-cruise-tab-schedule" className={styles.panel}><DepartureScheduleRead cruise={cruise} readOnly presentation="crm" toolbarAction={<Button tone="text" onClick={showResults}>Xem kết quả chương trình</Button>} /><DepartureDelayHistory id={cruiseId} userId={access.userId ?? ''} refreshKey={epoch} /></section>}
     {visited.includes('coordination') && <section hidden={tab !== 'coordination'} role="tabpanel" id="crm-cruise-panel-coordination" aria-labelledby="crm-cruise-tab-coordination" className={styles.panel}>
-      {historical ? <Panel title="Kết quả phối hợp"><p>Chỉ xem kết quả đã lưu của chuyến.</p>{plan.data?.submittedSnapshot != null ? <Button onClick={() => onSection('preparation')}>Xem hồ sơ đã gửi</Button> : <p>Chưa có dữ liệu lịch sử được xác minh.</p>}</Panel> : <CrmCoordination cruiseId={cruiseId} refreshKey={refreshKey} editable={verified && cruise.status === 'DRAFT' && access.canDo('CRUISE_PREPARATION_SUBMIT')} onChanged={reload} />}
-      {historical ? plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" includePricing={false} /> : <CrmProgramResults initialOpen={params.get('section') === 'program'} cruiseId={cruiseId} departure={cruise.departureDatetime} arrival={cruise.returnDatetime} itineraryMode={cruise.itineraryMode} embedded onChanged={reload} />}
-      <Button tone="secondary" autoWidth onClick={() => onSection('preparation')}>Rà soát hồ sơ xét duyệt</Button>
+      {historical ? <Panel title="Kết quả phối hợp"><p>Chỉ xem kết quả đã lưu của chuyến.</p>{plan.data?.submittedSnapshot != null ? <Button onClick={() => onSection('preparation')}>Xem hồ sơ đã gửi</Button> : <p>Chưa có dữ liệu lịch sử được xác minh.</p>}</Panel> : <CrmCoordination budget={budget} plan={plan} onBudget={showBudget} onResults={showResults} onDossier={()=>onSection('preparation')} cruiseId={cruiseId} refreshKey={refreshKey} editable={verified && cruise.status === 'DRAFT' && access.canDo('CRUISE_PREPARATION_SUBMIT')} onChanged={reload} />}
+      {historical ? plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" includePricing={false} /> : (resultsOpen||params.get('section')==='program'?<CrmProgramResults cruiseId={cruiseId}/>:null)}
     </section>}
     {visited.includes('packages') && <section hidden={tab !== 'packages'} role="tabpanel" id="crm-cruise-panel-packages" aria-labelledby="crm-cruise-tab-packages" className={styles.panel}>
-      {historical ? plan.data?.submittedSnapshot != null ? <FrozenPlanPackages snapshot={plan.data.submittedSnapshot} /> : <Notice title="Chưa có bằng chứng gói và giá lịch sử"><p>Chưa xác minh được gói đã áp dụng cho chuyến.</p></Notice> : <PlanPackageSelection cruiseId={cruiseId} refreshKey={refreshKey} preparation readOnly={!editable} onSaved={reload} />}
+      {historical ? plan.data?.submittedSnapshot != null ? <FrozenPlanPackages snapshot={plan.data.submittedSnapshot} /> : <Notice title="Chưa có bằng chứng gói và giá lịch sử"><p>Chưa xác minh được gói đã áp dụng cho chuyến.</p></Notice> : <PlanPackageSelection presentation="crm" cruiseId={cruiseId} refreshKey={refreshKey} preparation readOnly={!editable} onSaved={reload} />}
     </section>}
-    {visited.includes('dossier') && <section hidden={tab !== 'dossier'} role="tabpanel" id="crm-cruise-panel-dossier" aria-labelledby="crm-cruise-tab-dossier" className={styles.panel}><CruisePlanReview cruiseId={cruiseId} itineraryMode={cruise.itineraryMode} refreshKey={refreshKey} mode="dossier" packageSelectionPlacement="external" historical={historical} readOnly={historical || !verified} onSection={onSection} onChanged={reload} /></section>}
+    {visited.includes('dossier') && <section hidden={tab !== 'dossier'} role="tabpanel" id="crm-cruise-panel-dossier" aria-labelledby="crm-cruise-tab-dossier" className={styles.panel}><CruisePlanReview providedBudget={budget} cruiseId={cruiseId} itineraryMode={cruise.itineraryMode} refreshKey={refreshKey} mode="dossier" packageSelectionPlacement="external" historical={historical} readOnly={historical || !verified} onSection={onSection} onChanged={reload} /></section>}
   </div></UnsavedForms></CruiseFrame>
 }
-function CrmBudget({ cruiseId, refreshKey, editable, onChanged }: { cruiseId: string; refreshKey: string; editable: boolean; onChanged: () => void }) {
-  const query = useReadQuery(`crm-budget:${cruiseId}:${refreshKey}`, useCallback(signal => preparationApi.operatingBudget(cruiseId, signal), [cruiseId]), `crm-budget:${cruiseId}`)
-  return <Panel title="Ngân sách vận hành"><OperatingBudget cruiseId={cruiseId} budget={query.data} loading={query.loading || query.refreshing} loadError={query.error} retry={query.retry} onSaved={onChanged} readOnly={!editable} /></Panel>
-}
-function CrmCoordination({ cruiseId, refreshKey, editable, onChanged }: { cruiseId: string; refreshKey: string; editable: boolean; onChanged: () => void }) {
-  const access = useSessionAccess()
-  const allowed = access.has('CRUISE_PREPARATION_READ') || access.has('CRUISE_PREPARATION_SUBMIT')
-  const staffing = useReadQuery(`crm-staffing:${cruiseId}:${refreshKey}:${allowed}`, useCallback(signal => allowed ? staffingApi.preparation(cruiseId, signal) : Promise.resolve(null), [cruiseId, allowed]), `crm-staffing:${cruiseId}`)
-  const work = useReadQuery(`crm-handoffs:${cruiseId}:${refreshKey}:${allowed}`, useCallback(signal => allowed ? apiRequest<Work>(`/cruise-work/${encodeURIComponent(cruiseId)}`, { signal }) : Promise.resolve(null), [cruiseId, allowed]), `crm-handoffs:${cruiseId}`)
-  const budget = useReadQuery(`crm-coordination-budget:${cruiseId}:${refreshKey}:${allowed}`, useCallback(signal => allowed ? preparationApi.operatingBudget(cruiseId, signal) : Promise.resolve(null), [cruiseId, allowed]))
-  return <Panel title="Tiến độ phối hợp chuyến">
-    {!allowed ? <Notice title="Chưa có quyền xem tiến độ"><p>Liên hệ quản trị viên để kiểm tra phạm vi công việc.</p></Notice> : <>
-      <StaffingPreparation cruiseId={cruiseId} refreshKey={refreshKey} providedQuery={staffing} presentation="coordination" readOnly={!editable} onStarted={onChanged} onBudgetRequired={budget.retry} onRefresh={onChanged} />
-      <CruiseWorkHandoff cruiseId={cruiseId} providedQuery={work} coordinated budgetAmount={budget.data?.amountVnd ?? null} budgetLoading={budget.loading || budget.refreshing} budgetUnavailable={!editable || Boolean(budget.error)} />
-    </>}
-  </Panel>
-}
-
-function CrmProgramResults({ initialOpen, ...props }: ComponentProps<typeof CruisePrograms> & { initialOpen: boolean }) {
-  const [expanded, setExpanded] = useState(initialOpen)
-  const [opened, setOpened] = useState(initialOpen)
-  return <details className={styles.disclosure} open={expanded} onToggle={event => { const next = event.currentTarget.open; setExpanded(next); if (next) setOpened(true) }}><summary>Kết quả chương trình, hoạt động và dịch vụ</summary>{opened && <CruisePrograms {...props} />}</details>
+function CrmBudget({cruiseId,query,editable,onChanged,historical,snapshot}:{cruiseId:string;query:{data:Budget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void};editable:boolean;onChanged:()=>void;historical:boolean;snapshot:unknown}) {
+ if(historical){const source=snapshot&&typeof snapshot==='object'&&'cruise' in snapshot?snapshot.cruise:null;const amount=source&&typeof source==='object'&&'operating_budget_vnd' in source?source.operating_budget_vnd:null;return <><h2>Ngân sách trong hồ sơ đã gửi</h2><p>{typeof amount==='string'&&/^[1-9][0-9]{0,17}$/.test(amount)?formatOperatingBudget(amount):'Chưa có bằng chứng ngân sách lịch sử.'}</p></>}
+ return <><h2>Ngân sách vận hành</h2><OperatingBudget cruiseId={cruiseId} budget={query.data} loading={query.loading||Boolean(query.refreshing)} loadError={query.error} retry={query.retry} onSaved={onChanged} readOnly={!editable}/></>
 }

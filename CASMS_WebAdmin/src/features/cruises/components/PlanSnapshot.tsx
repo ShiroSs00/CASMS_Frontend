@@ -21,24 +21,24 @@ function clock(instant:unknown,zone:unknown=SHIP_TIME_ZONE){
  catch{return `${journeyTime(instant,'UTC')} · UTC — chưa xác định múi giờ cảng`}
 }
 const percentage=(v:unknown)=>{const number=numeric(v);return number==null?'Chưa thiết lập':new Intl.NumberFormat('vi-VN',{style:'percent',maximumFractionDigits:2}).format(number)}
-export function PlanSnapshot({snapshot,includePricing=true,audience='ops'}:{snapshot:unknown;includePricing?:boolean;audience?:'crm'|'ops'}){
+export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all'}:{snapshot:unknown;includePricing?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'}){
  const s=object(snapshot),c=object(s.cruise),ports=rows(s.ports)
  const portFor=(id:unknown)=>ports.find(port=>port.port_id===id)
- return <div className={styles.snapshot}>
-  <section className={styles.overview} aria-label="Thông tin chuyến khởi hành đã gửi">
+ return <div className={styles.snapshot} data-audience={audience}>
+  {(section==='all'||section==='summary')&&<section className={styles.overview} aria-label="Thông tin chuyến khởi hành đã gửi">
   <RecordFacts entries={[
    ['Ngân sách vận hành',typeof c.operating_budget_vnd==='string'&&/^[1-9][0-9]{0,17}$/.test(c.operating_budget_vnd)?formatOperatingBudget(c.operating_budget_vnd):'Chưa có ngân sách chính xác trong bản đã gửi'],
    ['Mã chuyến khởi hành',value(c.cruise_code)],['Tên chuyến khởi hành',value(c.cruise_name)],
    ['Khởi hành',clock(c.departure_datetime)],['Kết thúc',clock(c.return_datetime)],
    ['Phạm vi',domainStatus('source.scope',String(c.planned_scope))],['Cấu trúc lịch',domainStatus('cruise.itinerary',String(c.itinerary_mode))],
   ]}/>
-  </section>
-  {Array.isArray(s.regulations)&&<SnapshotGroup collapsible={audience === 'crm'} title="Quy định trong hồ sơ" count={rows(s.regulations).length} unit="quy định">
+  </section>}
+  {Array.isArray(s.regulations)&&<SnapshotGroup visible={section==='all'||section==='regulations'} title="Quy định trong hồ sơ" count={rows(s.regulations).length} unit="quy định">
     <DataTable label="Quy định đã gửi" headers={['Quy định','Loại','Giá trị','Phạm vi','Trạng thái']}>
       {rows(s.regulations).map((rule,index)=><tr key={String(rule.regulation_id??index)}><th scope="row">{value(rule.name)}</th><td>{regulationTypeLabels[rule.regulation_type as SharedRegulationType]??'Chưa xác định loại'}</td><td>{formatRegulationValue(typeof rule.value==='string'?rule.value:null,typeof rule.unit==='string'?rule.unit:null)}</td><td>{rule.owning_cruise_id?'Riêng chuyến này':rule.scope==='GLOBAL'?'Toàn hệ thống':rule.scope==='SHIP'?'Theo tàu':'Được gán cho chuyến'}</td><td>{regulationStatusLabels[rule.status as SharedRegulationStatus]??'Chưa xác định trạng thái'}</td></tr>)}
     </DataTable>
   </SnapshotGroup>}
-  <SnapshotGroup collapsible={audience === 'crm'} title="Lần ghé cảng" count={rows(s.stops).length} unit="lần ghé">
+  <SnapshotGroup visible={section==='all'||section==='schedule'} title="Lần ghé cảng" count={rows(s.stops).length} unit="lần ghé">
   {rows(s.stops).length?<DataTable label="Lần ghé cảng trong bản đã gửi" headers={['Thứ tự','Cảng','Dự kiến đến','Dự kiến rời','Hạn trở lại tàu']}>
     {[...rows(s.stops)].sort((a,b)=>(numeric(a.stop_order)??999)-(numeric(b.stop_order)??999)).map((stop,index)=>{const port=portFor(stop.port_id);return <tr key={String(stop.cruise_stop_id??index)}>
       <td>{value(stop.stop_order)}</td><th scope="row">{value(port?.port_name)}</th>
@@ -46,27 +46,27 @@ export function PlanSnapshot({snapshot,includePricing=true,audience='ops'}:{snap
     </tr>})}
   </DataTable>:<p>Không có lần ghé cảng trong bản đã gửi.</p>}
   </SnapshotGroup>
-  <SnapshotGroup collapsible={audience === 'crm'} title="Hoạt động trên tàu" count={rows(s.activities).length} unit="hoạt động">
+  <SnapshotGroup visible={section==='all'||section==='program'} title="Hoạt động trên tàu" count={rows(s.activities).length} unit="hoạt động">
   {rows(s.activities).length?<DataTable label="Hoạt động trong bản đã gửi" headers={['Hoạt động','Bắt đầu','Kết thúc','Sức chứa','Giá']}>
     {rows(s.activities).map((a,index)=><tr key={String(a.onboard_activity_id??index)}><th scope="row">{value(a.activity_name)}</th><td>{clock(a.start_time)}</td><td>{clock(a.end_time)}</td><td>{value(a.capacity)}</td><td>{money(a.price,a.currency_code)}</td></tr>)}
   </DataTable>:<p>Không có hoạt động trên tàu trong bản đã gửi.</p>}
   </SnapshotGroup>
-  <SnapshotGroup collapsible={audience === 'crm'} title="Tour trên bờ" count={rows(s.excursions).length} unit="tour">
+  <SnapshotGroup visible={section==='all'||section==='program'} title="Tour trên bờ" count={rows(s.excursions).length} unit="tour">
   {rows(s.excursions).length?<DataTable label="Tour trên bờ trong bản đã gửi" headers={['Tour trên bờ','Cảng','Bắt đầu','Dự kiến trở lại tàu','Sức chứa','Giá']}>
     {rows(s.excursions).map((e,index)=>{const stop=rows(s.stops).find(row=>row.cruise_stop_id===e.cruise_stop_id),port=portFor(stop?.port_id);return <tr key={String(e.shore_excursion_id??index)}>
       <th scope="row">{value(e.excursion_name)}</th><td>{value(port?.port_name)}</td><td>{clock(e.start_time,port?.time_zone_id??null)}</td><td>{clock(e.planned_return_time,port?.time_zone_id??null)}</td><td>{value(e.maximum_capacity)}</td><td>{money(e.price,e.currency_code)}</td>
     </tr>})}
   </DataTable>:<p>Không có tour trên bờ trong bản đã gửi.</p>}
   </SnapshotGroup>
-  <SnapshotGroup collapsible={audience === 'crm'} title="Lịch phục vụ" count={rows(s.servingWindows).length} unit="khung giờ">
+  <SnapshotGroup visible={section==='all'||section==='program'} title="Lịch phục vụ" count={rows(s.servingWindows).length} unit="khung giờ">
   {rows(s.servingWindows).length?<DataTable label="Lịch phục vụ trong bản đã gửi" headers={['Dịch vụ','Bắt đầu','Kết thúc','Địa điểm','Sức chứa']}>
     {rows(s.servingWindows).map((w,index)=><tr key={String(w.service_schedule_id??index)}><th scope="row">{value(rows(s.services).find(service=>service.service_id===w.service_id)?.service_name)}</th><td>{clock(w.starts_at)}</td><td>{clock(w.ends_at)}</td><td>{value(w.location)}</td><td>{value(w.capacity)}</td></tr>)}
   </DataTable>:<p>Không có lịch phục vụ trong bản đã gửi.</p>}
   </SnapshotGroup>
-  {!Array.isArray(s.packageEvidence)&&<SnapshotGroup collapsible={audience === 'crm'} title="Gói dịch vụ áp dụng" count={rows(s.packages).length} unit="gói">
+  {!Array.isArray(s.packageEvidence)&&<SnapshotGroup visible={section==='all'||section==='summary'} title="Gói dịch vụ áp dụng" count={rows(s.packages).length} unit="gói">
   {rows(s.packages).length?rows(s.packages).map((row,index)=>{const p=object(row.package);return <RecordFacts key={String(p.tour_package_id??index)} entries={[["Tên gói",value(p.package_name)],["Giá",money(p.price,p.currency_code)]]}/> }):<p>Chưa gắn gói dịch vụ trong kế hoạch đã gửi.</p>}
   </SnapshotGroup>}
-  {includePricing&&<SnapshotGroup collapsible={audience === 'crm'} title="Chính sách giá đã gửi" count={rows(s.policy).length} unit="chính sách">
+  {includePricing&&<SnapshotGroup visible={section==='all'||section==='summary'} title="Chính sách giá đã gửi" count={rows(s.policy).length} unit="chính sách">
   {rows(s.policy).map((p,index)=><RecordFacts key={String(p.pricing_policy_id??index)} entries={[
    ['Phiên bản',value(p.policy_version)],['Tiền tệ',value(p.currency)],
    ['Phòng trong',money(p.interior_base_fare,p.currency)],['Phòng hướng biển',money(p.ocean_view_base_fare,p.currency)],['Phòng ban công',money(p.balcony_base_fare,p.currency)],['Phòng Suite',money(p.suite_base_fare,p.currency)],
@@ -78,9 +78,9 @@ export function PlanSnapshot({snapshot,includePricing=true,audience='ops'}:{snap
  </div>
 }
 
-function SnapshotGroup({title,count,unit,children,collapsible=false}:{title:string;count:number;unit:string;children:ReactNode;collapsible?:boolean}){
+function SnapshotGroup({title,count,unit,children,visible=true}:{title:string;count:number;unit:string;children:ReactNode;visible?:boolean}){
+ if(!visible)return null
  if(count===0)return <div className={styles.emptyGroup}><span>{title}</span><span>Không có trong bản đã gửi</span></div>
- if (collapsible) return <details className={styles.group}><summary className={styles.groupHeading}>{title} · {count} {unit}</summary><div className={styles.groupBody}>{children}</div></details>
  return <section className={styles.group} aria-label={title}>
   <header className={styles.groupHeading}><h4>{title}</h4><span>{count} {unit}</span></header>
   <div className={styles.groupBody}>{children}</div>

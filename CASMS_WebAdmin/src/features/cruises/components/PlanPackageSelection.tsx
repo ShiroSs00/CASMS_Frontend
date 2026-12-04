@@ -7,7 +7,7 @@ import { planEvidence, frozenResource, evidenceText, evidenceNumber, evidenceRow
 import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
 import catalog from './PlanPackageCatalog.module.css'
-import { Badge, Button, Empty, Field, Loading, Notice, Panel, useFormChanges } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, useFormChanges } from '@/shared/ui'
 import { packageIntents, planPackages, type Choice } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
@@ -205,7 +205,7 @@ function PreliminaryPackageIntentPanel({
   )
 }
 
-export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, onPackages, refreshKey = '', readOnly = false }: { cruiseId: string; onSaved: () => void; preparation?: boolean; onPackages?: () => void; refreshKey?: string; readOnly?: boolean }) {
+export function PlanPackageSelection({ presentation='catalog', cruiseId, onSaved, preparation = false, onPackages, refreshKey = '', readOnly = false }: { presentation?:'catalog'|'crm'; cruiseId: string; onSaved: () => void; preparation?: boolean; onPackages?: () => void; refreshKey?: string; readOnly?: boolean }) {
   const [routeParams] = useSearchParams()
   const access = useSessionAccess()
   const editable = !readOnly && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_UPDATE_DRAFT')
@@ -458,7 +458,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
       )}
 
       {data && !query.loading && !query.error && totalOffers === 0 && (
-        <Empty title="Chưa có gói vé thương mại (FarePackage) cho chuyến này" />
+        <Empty title="Chưa có gói và giá đã chuẩn bị cho chuyến này" />
       )}
 
       {data && !query.loading && !query.error && totalOffers > 0 && visibleOffers.length === 0 && (
@@ -470,7 +470,17 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
         </Empty>
       )}
 
-      {visibleOffers.length > 0 && (
+      {presentation==='crm'&&visibleOffers.length>0&&<DataTable label="Gói và giá chuẩn bị cho hồ sơ" headers={['Gói du thuyền','Hạng cabin','Quyền lợi','Phiên bản giá','Giá/người','Lựa chọn']} numericColumns={[4]}>
+        {visibleOffers.map(candidate=>{const {product,eligiblePriceRevisionId}=candidate,id=product.offer.id,d=resolveOfferDimensions(candidate,selected);const disabled=!editable||busy||query.loading||query.refreshing||Boolean(query.error);return <tr key={id}>
+          <th scope="row">{product.template.version.name}<span className={catalog.tableMeta}>Mẫu phiên bản {product.template.version.versionNumber}</span></th>
+          <td>{formatCabinCategory(product.offer.logicalCategory,product.offer.proposedCabinType)}</td>
+          <td><Button tone="text" size="compact" onClick={()=>setActiveDetailOfferId(id)}>{product.template.benefits.length} quyền lợi · Xem chi tiết</Button></td>
+          <td>{d.activePrice?`Phiên bản ${d.activePrice.revisionNumber}`:'Chưa có giá hợp lệ'}<span className={catalog.tableMeta}>{d.selection.label}</span>{d.staleSelection&&d.canSelect&&eligiblePriceRevisionId&&<Button tone="text" size="compact" disabled={disabled} onClick={()=>updateOfferToCurrentPrice(id,eligiblePriceRevisionId)}>Cập nhật phiên bản giá đủ điều kiện</Button>}{d.blockers.length>0&&<ul className={catalog.tableReasons}>{d.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul>}</td>
+          <td>{d.activePrice?formatPackagePrice(d.activePrice):'—'}</td>
+          <td><Button tone="secondary" size="compact" aria-pressed={d.isSelected} disabled={disabled||!d.isSelected&&!d.canSelect} onClick={()=>updateOfferSelection(id,eligiblePriceRevisionId,!d.isSelected)}>{d.isSelected?'Bỏ khỏi hồ sơ':'Chọn vào hồ sơ'}</Button></td>
+        </tr>})}
+      </DataTable>}
+      {presentation!=='crm'&&visibleOffers.length > 0 && (
         <div className={catalog.catalogGrid}>
           {visibleOffers.map(candidate => {
             const { product, eligiblePriceRevisionId } = candidate
@@ -679,7 +689,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
 
       {/* Sticky Selection Summary */}
       {((data?.offers.length ?? 0) > 0 || selected.length > 0) && (
-        <aside className={catalog.stickySummary} aria-label="Tóm tắt lựa chọn gói của chuyến">
+        <aside className={catalog.stickySummary} aria-label="Gói được chọn vào hồ sơ">
           <div className={catalog.stickySummaryInfo}>
             <Badge
               label={`Đã thêm: ${selected.length} gói`}

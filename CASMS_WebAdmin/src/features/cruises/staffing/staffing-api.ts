@@ -58,6 +58,7 @@ export type StaffingRequest = {
   operatingBudgetVnd?: string | null
   returnReason?: string | null
   workflowVersion?: 'LEGACY' | 'V2'
+  hrBeforeShip?: boolean
   shipReviewWorkflow?: boolean
   asmProgramWorkflow?: boolean
   activeAreaIds?: string[]
@@ -84,6 +85,7 @@ export type Preparation = {
   scheduleRevision: number; request: StaffingRequest | null; services: { id: string; name: string }[]
   hasOperatingBudget: boolean
   requiresReplanning?: boolean
+  departmentProgress?: {department:string;status:string;incompleteCount:number;blockers:string[]}[]
 }
 const path = '/cruises/staffing-requests'
 const planPath = (id: string) => `/cruises/${encodeURIComponent(id)}/staffing-requests`
