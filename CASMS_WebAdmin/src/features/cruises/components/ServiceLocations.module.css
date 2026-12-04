@@ -62,6 +62,17 @@
 .search { display: flex; align-items: end; flex-wrap: wrap; gap: var(--space-3); }
 .search > div, .filterBar > div { flex: 0 1 20rem; min-width: 0; }
 .selectedRow { background: var(--surface-subtle, var(--surface-warm)); }
+.draftTable { min-width: 0; }
+.draftTable table { table-layout: fixed; min-width: 52rem; }
+.draftTable :is(th, td) { vertical-align: top; }
+.draftTable thead th:first-child { width: 4rem; white-space: nowrap; }
+.draftTable thead th:nth-child(2) { width: 21%; }
+.draftTable thead th:nth-child(3) { width: 23%; }
+.draftTable thead th:last-child { width: 4.5rem; }
+.draftTable :is(.inlineSelect, .noteCell) { min-width: 0; }
+.draftService { display: grid; justify-items: start; gap: var(--space-2); }
+.draftService strong { overflow-wrap: anywhere; }
+.draftTable tr:focus-visible { outline: 2px solid var(--brand-teal); outline-offset: -2px; }
 .inlineSelect { width: 100%; min-width: 11.5rem; }
 .noteCell { display: grid; gap: var(--space-1); min-width: 17rem; }
 .inlineNote {
@@ -109,6 +120,9 @@
 .section td p { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .pagination { justify-content: end; font-variant-numeric: tabular-nums; }
 .pagination span { margin-inline-end: auto; }
+@media (max-width: 1200px) {
+  .draftTable table { min-width: 40rem; }
+}
 @media (max-width: 640px) {
   .search > div, .filterBar > div, .bulkBar > div { flex-basis: 100%; }
   .catalogSelectionActions { margin-inline-start: 0; }
