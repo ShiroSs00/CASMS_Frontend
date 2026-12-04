@@ -11,6 +11,8 @@ import { PassengerServiceRequestsPanel } from '../components/PassengerServiceReq
 import { PublicBookingRecord } from '../components/PublicBookingRecord'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { bookingMoney } from '../model/booking-presentation'
+import { bookingNextAction, collectibleBalance } from '../model/booking-financials'
+import { isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingStatusName, bookingWhen } from '../model/real-booking-view'
 import styles from '../components/LiveBooking.module.css'
 
@@ -139,11 +141,7 @@ export function MyBookingsPage() {
                   {visibleRows.map(item => {
                     const isConfirmed = item.bookingStatus === 'Confirmed'
                     const isCancelled = item.bookingStatus === 'Cancelled'
-                    const ctaLabel = isCancelled
-                      ? 'Xem chi tiết'
-                      : isConfirmed
-                        ? 'Quản lý chuyến đi'
-                        : 'Tiếp tục thanh toán'
+                    const ctaLabel = bookingNextAction(item)
                     return (
                       <article
                         key={item.bookingId}
@@ -314,7 +312,10 @@ export function MyBookingDetailPage() {
           <>
             {(() => {
               const b = detailQuery.data
-              const isPaid = b.outstandingBalance != null && b.outstandingBalance <= 0
+              const remaining = collectibleBalance(b)
+              const isPaid = b.fullyPaid === true
+              if (b.bookingStatus === 'Cancelled') return <Notice title="Đặt chỗ đã hủy" tone="neutral">Không cần thanh toán thêm cho đặt chỗ này. Xem các khoản đã thu và đã hoàn bên dưới.</Notice>
+              if (isBookingHoldExpired(b.bookingStatus, b.holdExpiresAt, renderNow)) return <Notice title="Đã hết thời hạn giữ chỗ" tone="warning">Không chuyển khoản theo mã cũ. Nếu đã thanh toán, kiểm tra lịch sử giao dịch bên dưới hoặc liên hệ hỗ trợ để đối chiếu.</Notice>
               const contractDone = b.contractStatus === 'Accepted'
               const departed = Boolean(b.departureDatetime && Date.parse(b.departureDatetime) <= renderNow)
               return (
@@ -339,7 +340,7 @@ export function MyBookingDetailPage() {
                   <div style={{ display: 'grid', gap: '4px' }}>
                     <span style={{ fontSize: '12px', color: 'var(--text-secondary, #506777)' }}>2. Thanh toán</span>
                     <Badge
-                      label={isPaid ? 'Đã thanh toán đủ' : b.outstandingBalance != null && b.currency ? `Còn ${bookingMoney(b.outstandingBalance, b.currency)}` : 'Chờ thanh toán'}
+                      label={isPaid ? 'Đã thanh toán đủ' : remaining != null && b.currency ? `Còn cần thanh toán ${bookingMoney(remaining, b.currency)}` : 'Chưa cập nhật số tiền cần thanh toán'}
                       tone={isPaid ? 'success' : 'warning'}
                     />
                   </div>

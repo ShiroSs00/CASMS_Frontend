@@ -1,8 +1,8 @@
 import { Badge } from '@/shared/ui'
 import type { BookingDetail } from '../api/real-booking-api'
 import { bookingMoney } from '../model/booking-presentation'
-import { financialMoney, paymentState } from '../model/booking-financials'
-import { isBookingHoldExpired } from '../model/booking-hold-expiry'
+import { collectibleBalance, financialMoney, paymentState } from '../model/booking-financials'
+import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingWhen } from '../model/real-booking-view'
 import styles from './LiveBooking.module.css'
 
@@ -10,17 +10,17 @@ export function BookingInstallments({ booking }: { booking: BookingDetail }) {
   const installments = [...booking.installments].sort((a, b) => a.sequenceNo - b.sequenceNo)
   const total = booking.agreedFareAmount
   const paidKnown = booking.totalPaidAmount != null
-  const remainingKnown = booking.outstandingBalance != null
+  const remainingKnown = collectibleBalance(booking) != null
   const paid = paidKnown ? Math.max(0, booking.totalPaidAmount as number) : null
-  const remaining = remainingKnown ? Math.max(0, booking.outstandingBalance as number) : null
+  const remaining = remainingKnown ? Math.max(0, collectibleBalance(booking) as number) : null
   const pct = total > 0 && paid != null ? Math.min(100, Math.round((paid / total) * 100)) : null
   const isBookingCancelled = booking.bookingStatus === 'Cancelled'
-  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
+  const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
   const firstUnpaidSeq = installments.find(i => i.status !== 'Cancelled' && i.paid === false)?.sequenceNo ?? null
 
   return (
     <div className={styles.installmentWrap}>
-      <div className={styles.paymentProgressCard} role="region" aria-label="Tiến độ thanh toán đặt chỗ">
+      {!isBookingCancelled && <div className={styles.paymentProgressCard} role="region" aria-label="Tiến độ thanh toán đặt chỗ">
         <div className={styles.paymentProgressHead}>
           <div>
             <span className={styles.helper}>Tiến độ thanh toán</span>
@@ -54,23 +54,20 @@ export function BookingInstallments({ booking }: { booking: BookingDetail }) {
                 : <>Đã hoàn thành <strong>{pct}%</strong> tổng giá trị đặt chỗ
                     {booking.holdExpiresAt && (remaining == null || remaining > 0) ? ` · Hạn giữ chỗ: ${bookingWhen(booking.holdExpiresAt)}` : ''}</>}
         </p>
-      </div>
+      </div>}
 
       <h3>Lịch thanh toán từng đợt ({installments.length} đợt)</h3>
       {!installments.length && <p>Chưa có lịch thanh toán. Liên hệ bộ phận đặt chỗ để được hỗ trợ.</p>}
       <ol className={styles.installmentTimeline} aria-label="Các đợt thanh toán">
-        {installments.map((item, index) => {
-          const isPaid = item.paid === true
+        {installments.map(item => {
+          const isPaid = item.paid === true || item.status === 'Paid'
+          const partiallyPaid = !isPaid && (item.paidAmount ?? 0) > 0
           const isUnpaid = item.paid === false
           const isUnknown = item.paid == null
           const isCancelled = item.status === 'Cancelled' || isBookingCancelled
           const isExpiredUnpaid = holdExpired && !isPaid && !isCancelled
           const isNextDue = isUnpaid && !isCancelled && !isExpiredUnpaid && item.sequenceNo === firstUnpaidSeq
-          const title = booking.paymentPlan === 'STAGES' && installments.length === 3
-            ? ['Đợt 1 · Đặt cọc giữ chỗ', 'Đợt 2 · Thanh toán giữa kỳ', 'Đợt 3 · Tất toán phần còn lại'][index]
-            : item.installmentType === 'FinalFare'
-              ? (booking.paymentPlan === 'FULL' ? 'Thanh toán toàn bộ' : 'Đợt 2 · Thanh toán phần còn lại')
-              : 'Đợt 1 · Đặt cọc giữ chỗ'
+          const title = item.description?.trim() || `Đợt ${item.sequenceNo} · ${item.installmentType === 'Deposit' ? 'Đặt cọc' : item.installmentType === 'FinalFare' ? 'Thanh toán phần còn lại' : 'Thanh toán theo hợp đồng'}`
           return (
             <li
               key={item.sequenceNo}
@@ -83,16 +80,18 @@ export function BookingInstallments({ booking }: { booking: BookingDetail }) {
                 <div className={styles.installmentCardHead}>
                   <div>
                     <p className={styles.helper}>
-                      Đợt {item.sequenceNo} · {isCancelled ? 'Đã hủy' : 'Theo lịch hợp đồng'}
+                      Đợt {item.sequenceNo} · {isBookingCancelled ? 'Đơn đã hủy' : isCancelled ? 'Đợt đã hủy' : 'Theo lịch hợp đồng'}
                     </p>
                     <h4>{title}</h4>
                   </div>
                   <Badge
                     label={
-                      isCancelled
-                        ? 'Đã hủy'
-                        : isPaid
-                          ? 'Đã thanh toán'
+                      isPaid
+                        ? 'Đã thanh toán'
+                        : partiallyPaid
+                          ? 'Đã thanh toán một phần'
+                        : isCancelled
+                          ? 'Đã hủy'
                           : isExpiredUnpaid
                             ? 'Hết hạn giữ chỗ'
                             : isUnknown
@@ -102,10 +101,12 @@ export function BookingInstallments({ booking }: { booking: BookingDetail }) {
                                 : 'Chưa thanh toán'
                     }
                     tone={
-                      isCancelled
-                        ? 'neutral'
-                        : isPaid
-                          ? 'success'
+                      isPaid
+                        ? 'success'
+                        : partiallyPaid
+                          ? 'info'
+                        : isCancelled
+                          ? 'neutral'
                           : isExpiredUnpaid
                             ? 'error'
                             : isUnknown

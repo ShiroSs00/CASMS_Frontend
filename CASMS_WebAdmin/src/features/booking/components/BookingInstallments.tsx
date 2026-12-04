@@ -1,6 +1,6 @@
 import type { BookingDetail } from '../api/real-booking-api'
 import { bookingMoney } from '../model/booking-presentation'
-import { isBookingHoldExpired } from '../model/booking-hold-expiry'
+import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingWhen } from '../model/real-booking-view'
 import styles from './LiveBooking.module.css'
 import { Badge, Notice } from '@/shared/ui'
@@ -14,7 +14,7 @@ const contractStatusMap: Record<string, { label: string; tone: 'warning' | 'succ
 export function BookingInstallments({ booking, showContract = true }: { booking: BookingDetail; showContract?: boolean }) {
   const installments = [...booking.installments].sort((a,b)=>a.sequenceNo-b.sequenceNo)
   const contractMeta = booking.contractStatus ? contractStatusMap[booking.contractStatus] : undefined
-  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
+  const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
   return <>{showContract && booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' && !holdExpired && <Notice title="Chưa thể xác nhận đặt chỗ" tone="warning">Hợp đồng chưa được ghi nhận chấp nhận. Bộ phận được phân quyền cần đối chiếu bản ký và ghi nhận hợp đồng trước khi xác nhận đặt chỗ.</Notice>}
     
     <dl className={styles.summary}>
@@ -23,28 +23,27 @@ export function BookingInstallments({ booking, showContract = true }: { booking:
     </dl>
     {!installments.length && <p className={styles.helper}>Chưa có lịch thanh toán. Liên hệ bộ phận đặt chỗ để được hỗ trợ.</p>}
     {installments.length > 0 && <ol className={styles.installments} aria-label="Các đợt thanh toán">
-    {installments.map((item,index)=>{
+    {installments.map(item=>{
       const cancelled = item.status === 'Cancelled' || booking.bookingStatus === 'Cancelled'
       const paidFlag = item.paid
-      const isPaid = !cancelled && paidFlag === true
+      const isPaid = paidFlag === true || item.status === 'Paid'
+      const partiallyPaid = !isPaid && (item.paidAmount ?? 0) > 0
       const isUnpaid = !cancelled && paidFlag === false
       const isUnknown = !cancelled && paidFlag == null
       const expiredUnpaid = !cancelled && !isPaid && holdExpired
-      const scheduleStateLabel = cancelled ? 'Đã hủy' : 'Theo lịch hợp đồng'
-      const collectionBadge = cancelled
-        ? { label: 'Đã hủy', tone: 'error' as const }
-        : isPaid
-          ? { label: 'Đã thanh toán', tone: 'success' as const }
+      const scheduleStateLabel = booking.bookingStatus === 'Cancelled' ? 'Đơn đã hủy' : cancelled ? 'Đợt đã hủy' : 'Theo lịch hợp đồng'
+      const collectionBadge = isPaid
+        ? { label: 'Đã thanh toán', tone: 'success' as const }
+        : partiallyPaid
+          ? { label: 'Đã thanh toán một phần', tone: 'info' as const }
+        : cancelled
+          ? { label: 'Đã hủy', tone: 'neutral' as const }
           : expiredUnpaid
             ? { label: 'Hết hạn giữ chỗ', tone: 'error' as const }
             : isUnpaid
               ? { label: 'Chưa thanh toán', tone: 'warning' as const }
               : { label: 'Chưa xác minh trạng thái', tone: 'neutral' as const }
-      const fallbackTitle = booking.paymentPlan === 'STAGES' && installments.length === 3
-        ? ['Đợt 1: Đặt cọc giữ chỗ', 'Đợt 2: Thanh toán giữa kỳ', 'Đợt 3: Thanh toán phần còn lại'][index]
-        : item.installmentType === 'FinalFare'
-          ? (booking.paymentPlan === 'FULL' ? 'Thanh toán toàn bộ' : 'Đợt 2: Thanh toán phần còn lại')
-          : 'Đợt 1: Đặt cọc giữ chỗ'
+      const fallbackTitle = `Đợt ${item.sequenceNo} · ${item.installmentType === 'Deposit' ? 'Đặt cọc' : item.installmentType === 'FinalFare' ? 'Thanh toán phần còn lại' : 'Thanh toán theo hợp đồng'}`
       const formatOptionalMoney = (value: number | null | undefined) =>
         value == null ? 'Chưa cập nhật' : bookingMoney(value, item.currency)
       return <li key={item.installmentId ?? item.sequenceNo}>
@@ -55,8 +54,8 @@ export function BookingInstallments({ booking, showContract = true }: { booking:
           <Badge label={collectionBadge.label} tone={collectionBadge.tone} />
         </div>
         <h3>{item.description ?? fallbackTitle}</h3>
-        <span className={styles.helper}>Phải thu</span>
-        <strong className={styles.numericCell}>{bookingMoney(item.requiredAmount, item.currency)}</strong>
+        <span className={styles.helper}>{cancelled ? 'Giá trị đợt thanh toán' : 'Phải thu'}</span>
+        <strong>{bookingMoney(item.requiredAmount, item.currency)}</strong>
         <p className={styles.helper}>
           Đã thu: <strong>{formatOptionalMoney(item.paidAmount)}</strong> · Còn lại:{' '}
           <strong>{formatOptionalMoney(item.outstandingAmount)}</strong>

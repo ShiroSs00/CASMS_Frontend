@@ -6,6 +6,7 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api'
 import {
   CheckoutOutcomeUncertainError,
+  matchesPendingAttemptIntent,
   sepayPaymentApi,
   vietQrAttemptStorage,
   type BookingPaymentOptions,
@@ -14,6 +15,7 @@ import {
   type SepayCheckoutOrder,
 } from '../api/sepay-payment-api'
 import { bookingMoney } from '../model/booking-presentation'
+import { collectibleBalance } from '../model/booking-financials'
 import { HOLD_EXPIRED_CUSTOMER_COPY, isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingWhen } from '../model/real-booking-view'
 import { VietQrCheckoutModal } from './VietQrCheckoutModal'
@@ -68,7 +70,8 @@ export function BookingPaymentActionCard({
 
   if (!isPassenger) return null
   if (booking.bookingStatus === 'Cancelled') return null
-  const isFullyPaid = booking.outstandingBalance != null && booking.outstandingBalance <= 0
+  const isFullyPaid = booking.fullyPaid === true
+  const collectionBlocked = collectibleBalance(booking) === 0 && !isFullyPaid
   const draftHoldExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, nowMs)
   const needsContractAcceptance =
     booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted'
@@ -156,6 +159,7 @@ export function BookingPaymentActionCard({
       </div>
     )
   }
+  if (collectionBlocked) return <Notice title="Không có khoản cần thanh toán thêm" tone="info">Các khoản đã ghi nhận đang được đối chiếu. Bạn có thể xem số tiền và lịch sử giao dịch bên dưới.</Notice>
   return (
     <BookingPaymentActionCardContent
       key={`${userId}:${booking.bookingId}`}
@@ -291,7 +295,7 @@ function BookingPaymentActionCardContent({
   const selectedSequenceNo = selectedType === 'FULL' ? null : (recommended?.sequenceNo ?? null)
   const selectedLabel =
     selectedType === 'FULL'
-      ? 'Thanh toán toàn bộ số dư còn lại'
+      ? 'Thanh toán số tiền còn được thu'
       : (recommended?.label ?? 'Thanh toán đặt chỗ')
   const selectedDueAt =
     selectedType === 'FULL' ? (options.fullPaymentOption?.dueAt ?? null) : (recommended?.dueAt ?? null)
@@ -318,6 +322,7 @@ function BookingPaymentActionCardContent({
 
     // B03-03: Preserve original unresolved intent verbatim; never silently generate a replacement key while unknown.
     const intent: PendingAttemptIntent = unresolvedIntent ?? {
+      bookingId: booking.bookingId,
       idempotencyKey: `VQR-${booking.bookingId.slice(0, 8)}-${selectedType}-${selectedSequenceNo ?? 0}-${crypto.randomUUID().slice(0, 8)}`,
       paymentType: selectedType,
       installmentId: selectedInstallmentId,
@@ -349,8 +354,12 @@ function BookingPaymentActionCardContent({
         reason instanceof ApiError
         && (reason.status === 409 || (reason.code != null && BALANCE_CONFLICT_CODES.has(reason.code)))
       ) {
-        vietQrAttemptStorage.clear(userId, booking.bookingId)
-        setUnresolvedIntent(null)
+        if (!unresolvedIntent) {
+          // A definitively rejected new attempt can be discarded. An earlier unknown
+          // attempt must remain available for readback even when its replay conflicts.
+          vietQrAttemptStorage.clear(userId, booking.bookingId)
+          setUnresolvedIntent(null)
+        }
         setBalanceChanged(true)
         setError(
           reason.code === 'BOOKING_HOLD_EXPIRED'
@@ -385,8 +394,10 @@ function BookingPaymentActionCardContent({
   }
 
   function reopenMatchingPending(order: SepayCheckoutOrder) {
-    vietQrAttemptStorage.clear(userId, booking.bookingId)
-    setUnresolvedIntent(null)
+    if (unresolvedIntent && matchesPendingAttemptIntent(unresolvedIntent, order)) {
+      vietQrAttemptStorage.clear(userId, booking.bookingId)
+      setUnresolvedIntent(null)
+    }
     setError('')
     setActiveOrder(order)
   }
@@ -447,7 +458,7 @@ function BookingPaymentActionCardContent({
                     Nội dung chuyển khoản: <strong className={styles.monoCode}>{payablePendingOrder.transferContent}</strong>
                   </p>
                 </div>
-                <Button autoWidth onClick={() => reopenMatchingPending(payablePendingOrder)}>
+                <Button tone={booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' ? 'secondary' : 'primary'} autoWidth onClick={() => reopenMatchingPending(payablePendingOrder)}>
                   Mở lại mã VietQR đang chờ
                 </Button>
               </div>
@@ -461,16 +472,19 @@ function BookingPaymentActionCardContent({
             </Notice>
           )}
 
-          {unresolvedIntent && !payablePendingOrder && (
+          {unresolvedIntent && (
             <Notice title="Yêu cầu tạo mã VietQR trước chưa rõ kết quả" tone="warning">
               <p>
                 Hệ thống đang giữ nguyên yêu cầu cho khoản{' '}
                 <strong>{bookingMoney(unresolvedIntent.expectedAmountVnd, 'VND')}</strong> để tránh tạo trùng lệnh
                 thanh toán. Hãy tải lại trạng thái đặt chỗ trước, hoặc thử lại đúng yêu cầu cũ.
               </p>
+              {payablePendingOrder && !matchesPendingAttemptIntent(unresolvedIntent, payablePendingOrder) && (
+                <p>Mã VietQR đang chờ bên trên thuộc khoản khác. Yêu cầu trước vẫn được giữ lại; không chuyển khoản lần nữa khi chưa đối chiếu kết quả.</p>
+              )}
               {storageUnavailable && (
                 <p className={styles.helper}>
-                  Trình duyệt không hỗ trợ lưu tạm phiên (sessionStorage); không tải lại trang trước khi hoàn tất đối chiếu.
+                  Trình duyệt chưa lưu được yêu cầu này. Giữ trang đang mở và kiểm tra kết quả trước khi thử lại.
                 </p>
               )}
               <div className={styles.actions}>
@@ -524,7 +538,7 @@ function BookingPaymentActionCardContent({
                       onChange={() => setChoiceMode('FULL')}
                     />
                     <span>
-                      <strong>Thanh toán toàn bộ còn lại</strong> ·{' '}
+                      <strong>Thanh toán số tiền còn được thu</strong> ·{' '}
                       {bookingMoney(options.fullPaymentOption?.amountVnd ?? options.outstandingBalanceVnd, 'VND')}
                     </span>
                   </label>
@@ -532,7 +546,7 @@ function BookingPaymentActionCardContent({
               )}
 
               <div className={styles.actions}>
-                <Button autoWidth busy={busy} disabled={busy} onClick={() => void startCheckout(false)}>
+                <Button tone={booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' ? 'secondary' : 'primary'} autoWidth busy={busy} disabled={busy} onClick={() => void startCheckout(false)}>
                   {busy
                     ? 'Đang tạo mã VietQR…'
                     : `Thanh toán qua VietQR · ${bookingMoney(selectedAmountVnd, 'VND')}`}

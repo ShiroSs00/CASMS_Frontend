@@ -16,6 +16,11 @@ export type AvailableCabin = {
     estimatedPrice?: number | null;
 };
 export type BookingListItem = BookingSummary & {
+    holdExpiresAt: string | null;
+    contractStatus: string | null;
+    outstandingBalance: number | null;
+    collectibleOutstanding: number | null;
+    fullyPaid: boolean | null;
     createdAt: string | null;
     agreedFareAmount: number | null;
     currency: string | null;
@@ -327,6 +332,11 @@ export const realBookingApi = {
             const row = item as Record<string, unknown>;
             return {
                 ...summary,
+                holdExpiresAt: typeof row.holdExpiresAt === 'string' && Number.isFinite(Date.parse(row.holdExpiresAt)) ? row.holdExpiresAt : null,
+                contractStatus: typeof row.contractStatus === 'string' ? row.contractStatus : null,
+                outstandingBalance: financialAmount(row.outstandingBalance),
+                collectibleOutstanding: financialAmount(row.collectibleOutstanding),
+                fullyPaid: financialFlag(row.fullyPaid),
                 createdAt: typeof row.createdAt === 'string' ? row.createdAt : null,
                 agreedFareAmount: typeof row.agreedFareAmount === 'number' && Number.isFinite(row.agreedFareAmount) ? row.agreedFareAmount : null,
                 currency: typeof row.currency === 'string' ? row.currency : null,

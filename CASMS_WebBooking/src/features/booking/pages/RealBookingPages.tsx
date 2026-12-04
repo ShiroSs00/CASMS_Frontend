@@ -10,6 +10,8 @@ import { BookingPaymentActionCard } from '../components/BookingPaymentActionCard
 import { CustomerCancellation } from '../components/CustomerCancellation';
 import { PublicBookingRecord } from '../components/PublicBookingRecord';
 import { bookingLookupFailure, isBookingLookupMismatch } from '../model/booking-feedback';
+import { collectibleBalance } from '../model/booking-financials';
+import { useDeadlinePassed } from '@/shared/lib/use-deadline';
 import styles from '../components/LiveBooking.module.css';
 export { PublicBookingRecord as BookingRecord } from '../components/PublicBookingRecord';
 export function BookingLookupPage() {
@@ -81,12 +83,14 @@ export function BookingLookupPage() {
         setMismatch('');
     }
     const contactDescription = ['lookup-contact-help', fields.contact && 'lookup-contact-error', mismatch && 'lookup-mismatch'].filter(Boolean).join(' ');
+    const holdExpired = useDeadlinePassed(data?.holdExpiresAt, data?.bookingStatus === 'Draft');
     const canShowGuestPayPrompt =
         !isPassenger
         && data != null
         && data.bookingStatus !== 'Cancelled'
         && data.currency === 'VND'
-        && (data.outstandingBalance == null || data.outstandingBalance > 0);
+        && !holdExpired
+        && (collectibleBalance(data) ?? 0) > 0;
     return <RealBookingFrame><div className={styles.stack}>
     <div className={styles.journeyTopline}><Link to="/cruises">← Khám phá hành trình</Link></div>
     <PageHeader title="Tra cứu đặt chỗ" breadcrumb="HÀNH TRÌNH / ĐẶT CHỖ"/>
