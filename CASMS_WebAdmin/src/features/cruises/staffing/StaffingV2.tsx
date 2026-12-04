@@ -1,3 +1,4 @@
+import { CoordinatorStaffingActions } from './CoordinatorStaffingActions'
 import { Icon } from '@/shared/ui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
@@ -21,7 +22,7 @@ import { HrStaffingDetail } from './HrStaffingDetail'
 import { resolveHrSyncState, resolveReturnActionGuard } from './hr-staffing-model'
 import { resolveStaffingNeedsView } from './staffing-filter'
 import { describeReturnImpact } from '../model/preparation-review-model'
-import { getV2DossierLink, isV2HistoricalStatus, isV2Workflow, isVoyageServiceConflictError } from './v2-workflow'
+import { staffingHrBeforeShip, getV2DossierLink, isV2HistoricalStatus, isV2Workflow, isVoyageServiceConflictError } from './v2-workflow'
 
 function ServiceStaffChoice({request,serviceId,external,used,disabled,inlineError,selectedUserId,onAssign}: {
   request:StaffingRequest;serviceId:string;external:{userId:string;username:string;fullName?:string|null}[];used:Set<string>;disabled:boolean;inlineError?:string;selectedUserId?:string;onAssign:(id:string)=>void
@@ -172,8 +173,8 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
-  request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; detailExpanded?: boolean; onToggleExpand?: () => void
+function StaffingV2Editor({ presentation = 'full', request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
+  presentation?: 'full' | 'coordination'; request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const mountedRef = useRef(true)
@@ -588,7 +589,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
           ? getV2DossierLink(current, 'OPS')
           : null)
     : null
-  const v2HistoricalState = current.workflowVersion === 'V2' && isV2HistoricalStatus(current.status)
+  const v2HistoricalState = !staffingHrBeforeShip(current) && current.workflowVersion === 'V2' && isV2HistoricalStatus(current.status)
   const action = readOnly
     ? undefined
     : legacyShip
@@ -1608,6 +1609,7 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
 
   return (
     <div className={styles.stack}>
+      {presentation !== 'coordination' && <>
       {current.workflowVersion === 'V2' && stageGuide && (
         <div className={styles.stageGuideBanner} role="region" aria-label="Trạng thái bước hiện tại">
           <div className={styles.stageGuideMain}>
@@ -2100,6 +2102,12 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
           </div>
         </Notice>
       )}
+      </>}
+      {presentation === 'coordination' && <>
+        {error && <Notice title="Chưa hoàn tất thao tác phối hợp" tone="error">{error}<Button tone="secondary" onClick={details.retry}>Tải lại phương án</Button></Notice>}
+        {recoveryNotice && <Notice title={recoveryNotice.title} tone={recoveryNotice.tone}>{recoveryNotice.detail}</Notice>}
+        {(stale || details.error) && <Notice title="Cần xác minh phương án mới nhất" tone="warning"><Button onClick={details.retry}>Tải lại</Button></Notice>}
+      </>}
       {action && (
         <div className={styles.handoffCard} role="region" aria-label="Xác nhận và chuyển bước xét duyệt">
           <div className={styles.handoffCardHeader}>
@@ -2551,4 +2559,9 @@ export function StaffingV2({ request, onChanged, onCompleted, onBack, coordinato
       )}
     </div>
   )
+}
+
+export function StaffingV2(props: Parameters<typeof StaffingV2Editor>[0]) {
+ if(props.coordinator&&props.presentation==='coordination')return <CoordinatorStaffingActions request={props.request} disabled={Boolean(props.readOnly||props.unavailable||props.requestRefreshing||props.requestError)} onChanged={props.onCompleted}/>
+ return <StaffingV2Editor {...props}/>
 }

@@ -572,7 +572,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['CRUISE_MANAGER'],
     permissionRequirements: [ALL_REQ(['TRIP_READ'], ['CRUISE_MANAGER'])],
     navigationKey: '/cruise-management/trips/geography',
-    breadcrumbLabel: 'Phạm vi tour',
+    breadcrumbLabel: 'Phạm vi hành trình',
   }),
   route({
     id: 'cruiseManagement.trips.info',

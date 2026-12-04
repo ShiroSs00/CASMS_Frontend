@@ -91,7 +91,7 @@ const cruiseManagementRoutes: RouteObject[] = [
   { path: '/cruise-management/cruises/new', lazy: featurePage(() => import('@/features/cruises'), 'CruiseFormPage') },
   { path: '/cruise-management/cruises/:cruiseId', lazy: featurePage(() => import('./pages/AdminCruiseDetailPage'), 'AdminCruiseDetailPage') },
   { path: '/cruise-management/cruises/:cruiseId/edit', lazy: featurePage(() => import('@/features/cruises'), 'CruiseFormPage') },
-  { path: '/cruise-management/cruises/:cruiseId/regulations', lazy: featurePage(() => import('@/features/regulations'), 'CruiseRegulationsPage') },
+  { path: '/cruise-management/cruises/:cruiseId/regulations', lazy: featurePage(() => import('./pages/CrmCruiseRegulationsRoute'), 'CrmCruiseRegulationsRoute') },
   { path: '/cruise-management/itinerary-history', lazy: featurePage(() => import('@/features/itineraries'), 'ItineraryHistoryPage') },
 ]
 

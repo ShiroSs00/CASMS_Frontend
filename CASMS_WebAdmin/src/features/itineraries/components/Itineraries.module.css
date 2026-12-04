@@ -109,3 +109,14 @@
 @media(max-width:760px) { .dayChoices { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); } }
 
 .listWorkspace { display:grid; gap:var(--space-4); min-width:0; }
+
+.historyPagination { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:center; padding-block:var(--space-4); border-block-start:1px solid var(--border-default); }
+.historyPagination > span { margin-inline-end:auto; font-variant-numeric:tabular-nums; color:var(--text-secondary); }
+
+.crmHistory { padding:var(--space-5); background:var(--surface-default); border:1px solid var(--border-default); border-radius:var(--radius-panel); }
+.crmHistory table td:first-child { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.historyReason { margin:var(--space-2) 0 0; color:var(--text-secondary); font-size:var(--text-sm); max-width:50ch; }
+.historyDetail { display:grid; gap:var(--space-5); }
+.historyDetail>dl { display:grid; grid-template-columns:minmax(7rem,.4fr) minmax(0,1fr); gap:var(--space-3); margin:0; }
+.historyDetail>dl dd { margin:0; overflow-wrap:anywhere; }
+.historyDetail>dl dt { color:var(--text-secondary); }

@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -6,7 +7,7 @@ import { planEvidence, frozenResource, evidenceText, evidenceNumber, evidenceRow
 import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
 import catalog from './PlanPackageCatalog.module.css'
-import { Badge, Button, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, useFormChanges } from '@/shared/ui'
 import { packageIntents, planPackages, type Choice } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
@@ -67,6 +68,7 @@ function PreliminaryPackageIntentPanel({
     || draftIds.some(id => !savedIds.includes(id))
   )
 
+  useFormChanges(hasChanges, busy)
   const templates = useMemo(() => {
     const kw = search.trim().toLowerCase()
     return (data?.eligibleTemplates ?? []).filter(tpl => {
@@ -115,9 +117,9 @@ function PreliminaryPackageIntentPanel({
   }
 
   return (
-    <Panel title="Gói dự kiến — Preliminary Package Intent (Stage A)" className={styles.selectionPanel}>
+    <Panel title="Gói dự kiến" className={styles.selectionPanel}>
       <p>
-        Chọn các mẫu gói đã phát hành (PUBLISHED) thuộc đúng tàu của chuyến để Quản lý dịch vụ đối chiếu dịch vụ bắt buộc.
+        Chọn các mẫu gói đã phát hành thuộc đúng tàu của chuyến để Quản lý dịch vụ đối chiếu dịch vụ bắt buộc.
         Bước này <strong>không yêu cầu</strong> tạo gói thương mại, bảng giá hay phê duyệt giá.
       </p>
       {intentQuery.loading && <Loading label="Đang tải mẫu gói dự kiến…" />}
@@ -203,9 +205,10 @@ function PreliminaryPackageIntentPanel({
   )
 }
 
-export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, onPackages, refreshKey = '' }: { cruiseId: string; onSaved: () => void; preparation?: boolean; onPackages?: () => void; refreshKey?: string }) {
+export function PlanPackageSelection({ presentation='catalog', cruiseId, onSaved, preparation = false, onPackages, refreshKey = '', readOnly = false }: { presentation?:'catalog'|'crm'; cruiseId: string; onSaved: () => void; preparation?: boolean; onPackages?: () => void; refreshKey?: string; readOnly?: boolean }) {
+  const [routeParams] = useSearchParams()
   const access = useSessionAccess()
-  const editable = access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_UPDATE_DRAFT')
+  const editable = !readOnly && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_UPDATE_DRAFT')
   const query = useReadQuery('plan-package-selection:' + access.userId + ':' + access.status + ':' + cruiseId + ':' + refreshKey, useCallback(signal => planPackages(cruiseId, signal), [cruiseId]))
   const terms = useReadQuery('plan-package-terms:' + access.userId + ':' + cruiseId + ':' + refreshKey, useCallback(signal => saleTermsApi.read(cruiseId, signal), [cruiseId]))
   const [draft, setDraft] = useState<Choice[] | null>(null)
@@ -215,7 +218,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
   const [benefitFilter, setBenefitFilter] = useState<CatalogBenefitFilter>('ALL')
   const [sortBy, setSortBy] = useState<CatalogSortOption>('DEFAULT')
   const [offerPage, setOfferPage] = useState(0)
-  const [activeDetailOfferId, setActiveDetailOfferId] = useState<string | null>(null)
+  const [activeDetailOfferId, setActiveDetailOfferId] = useState<string | null>(routeParams.get('offerId'))
   const [error, setError] = useState('')
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -227,6 +230,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
   const hasChanges = draft !== null && Boolean(data) && (draft.length !== data!.selections.length
     || draft.some(choice => !data!.selections.some(saved => saved.offerId === choice.offerId && saved.priceRevisionId === choice.priceRevisionId)))
 
+  useFormChanges(hasChanges, busy)
   const cabinOptions = useMemo(() => extractCabinCategoryOptions(data?.offers ?? []), [data])
   const showBenefitFilter = useMemo(() => hasAnyPackageBenefits(data?.offers ?? []), [data])
 
@@ -313,14 +317,14 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
 
   return <>
     <PreliminaryPackageIntentPanel cruiseId={cruiseId} editable={editable} onSaved={onSaved} refreshKey={refreshKey} />
-    <Panel title="Danh mục gói vé thương mại (FarePackage) cho chuyến" className={styles.selectionPanel}>
+    <Panel title="Gói và giá đã chuẩn bị" className={styles.selectionPanel}>
       <div className={catalog.catalogIntro}>
         <div className={catalog.catalogIntroCopy}>
           {!query.loading && !query.error && selectionState && (
             <strong>{selectionState.title}</strong>
           )}
           <p>
-            Khám phá giá bán mỗi hành khách, hạng cabin và quyền lợi đi kèm của từng gói vé thương mại trước khi thêm vào hồ sơ trình Quản lý vận hành xét duyệt. Tách biệt với gói dịch vụ vận hành do Quản lý dịch vụ và hoạt động chuẩn bị.
+            Đối chiếu quyền lợi và chọn gói cùng phiên bản giá để đưa vào hồ sơ xét duyệt.
           </p>
         </div>
         {onPackages && Boolean(data?.offers.length) && (
@@ -454,7 +458,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
       )}
 
       {data && !query.loading && !query.error && totalOffers === 0 && (
-        <Empty title="Chưa có gói vé thương mại (FarePackage) cho chuyến này" />
+        <Empty title="Chưa có gói và giá đã chuẩn bị cho chuyến này" />
       )}
 
       {data && !query.loading && !query.error && totalOffers > 0 && visibleOffers.length === 0 && (
@@ -466,7 +470,17 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
         </Empty>
       )}
 
-      {visibleOffers.length > 0 && (
+      {presentation==='crm'&&visibleOffers.length>0&&<DataTable label="Gói và giá chuẩn bị cho hồ sơ" headers={['Gói du thuyền','Hạng cabin','Quyền lợi','Phiên bản giá','Giá/người','Lựa chọn']} numericColumns={[4]}>
+        {visibleOffers.map(candidate=>{const {product,eligiblePriceRevisionId}=candidate,id=product.offer.id,d=resolveOfferDimensions(candidate,selected);const disabled=!editable||busy||query.loading||query.refreshing||Boolean(query.error);return <tr key={id}>
+          <th scope="row">{product.template.version.name}<span className={catalog.tableMeta}>Mẫu phiên bản {product.template.version.versionNumber}</span></th>
+          <td>{formatCabinCategory(product.offer.logicalCategory,product.offer.proposedCabinType)}</td>
+          <td><Button tone="text" size="compact" onClick={()=>setActiveDetailOfferId(id)}>{product.template.benefits.length} quyền lợi · Xem chi tiết</Button></td>
+          <td>{d.activePrice?`Phiên bản ${d.activePrice.revisionNumber}`:'Chưa có giá hợp lệ'}<span className={catalog.tableMeta}>{d.selection.label}</span>{d.staleSelection&&d.canSelect&&eligiblePriceRevisionId&&<Button tone="text" size="compact" disabled={disabled} onClick={()=>updateOfferToCurrentPrice(id,eligiblePriceRevisionId)}>Cập nhật phiên bản giá đủ điều kiện</Button>}{d.blockers.length>0&&<ul className={catalog.tableReasons}>{d.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul>}</td>
+          <td>{d.activePrice?formatPackagePrice(d.activePrice):'—'}</td>
+          <td><Button tone="secondary" size="compact" aria-pressed={d.isSelected} disabled={disabled||!d.isSelected&&!d.canSelect} onClick={()=>updateOfferSelection(id,eligiblePriceRevisionId,!d.isSelected)}>{d.isSelected?'Bỏ khỏi hồ sơ':'Chọn vào hồ sơ'}</Button></td>
+        </tr>})}
+      </DataTable>}
+      {presentation!=='crm'&&visibleOffers.length > 0 && (
         <div className={catalog.catalogGrid}>
           {visibleOffers.map(candidate => {
             const { product, eligiblePriceRevisionId } = candidate
@@ -675,7 +689,7 @@ export function PlanPackageSelection({ cruiseId, onSaved, preparation = false, o
 
       {/* Sticky Selection Summary */}
       {((data?.offers.length ?? 0) > 0 || selected.length > 0) && (
-        <aside className={catalog.stickySummary} aria-label="Tóm tắt lựa chọn gói của chuyến">
+        <aside className={catalog.stickySummary} aria-label="Gói được chọn vào hồ sơ">
           <div className={catalog.stickySummaryInfo}>
             <Badge
               label={`Đã thêm: ${selected.length} gói`}
@@ -869,5 +883,16 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
         </div>
       </section>
     </div>
+  </section>
+}
+
+export function PlanTermsReference({ cruiseId, refreshKey, editable, onChanged }: { cruiseId: string; refreshKey: string; editable: boolean; onChanged: () => void }) {
+  const terms = useReadQuery(`crm-dossier-terms:${cruiseId}:${refreshKey}`, useCallback(signal => saleTermsApi.read(cruiseId, signal), [cruiseId]))
+  return <section className={styles.selectionTerms} aria-label="Thuế và phí cảng của hồ sơ"><h3>Thuế và phí cảng</h3>
+    {terms.loading ? <Loading label="Đang tải thuế và phí cảng…" /> : terms.error ? <Notice title="Chưa xác minh được thuế và phí cảng" tone="error"><Button onClick={terms.retry}>Thử lại</Button></Notice> : terms.data && <>
+      <Badge label={termsLabels[terms.data.status]} tone={terms.data.status === 'APPROVED' ? 'success' : 'neutral'} />
+      {terms.data.terms && <p>Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}</p>}
+      {editable && ['MISSING', 'RETURNED'].includes(terms.data.status) && <SaleTermsSetupButton cruiseId={cruiseId} onSent={onChanged} />}
+    </>}
   </section>
 }

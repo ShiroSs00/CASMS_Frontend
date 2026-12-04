@@ -265,7 +265,12 @@ export const cruiseApi = {
     if (!Array.isArray(ports) || ports.some(port => !port || typeof port.portId !== 'string' || !port.portId || typeof port.portName !== 'string' || !port.portName.trim() || port.status !== 'ACTIVE') || new Set(ports.map(port=>port.portId)).size !== ports.length) throw new ApiError('Không đọc được danh sách cảng hoạt động. Vui lòng thử lại.',502)
     return [...ports].sort((a,b)=>a.portName.localeCompare(b.portName,'vi'))
   },
-  async getDetail(id: string, signal?: AbortSignal, onCore?: (detail: CruiseDetailView) => void): Promise<CruiseDetailView> {
+  async readRecord(id: string, signal?: AbortSignal) {
+    const dto = await apiRequest<CruiseDto>(byId(id), { signal })
+    if (dto?.cruiseId !== id) throw new ApiError('Chuyến trả về không khớp đường dẫn.', 502)
+    return toCruise(dto)
+  },
+  async getDetail(id: string, signal?: AbortSignal, onCore?: (detail: CruiseDetailView) => void, audience: 'all' | 'crm' = 'all'): Promise<CruiseDetailView> {
     const dto = await apiRequest<CruiseDto>(byId(id), { signal })
     if(dto?.cruiseId!==id||typeof dto.status!=='string')throw new ApiError('Chi tiết trả về chưa khớp chuyến khởi hành đã chọn.',502)
     const cruise = toCruise(dto)
@@ -282,9 +287,9 @@ export const cruiseApi = {
       optional('SHIP_READ', () => dto.ship ? Promise.resolve(dto.ship) : getShip(cruise.shipId, signal)),
       optional('PORT_READ', () => dto.departurePort ? Promise.resolve(dto.departurePort) : getPort(cruise.departurePortId, signal)),
       optional('PORT_READ', () => dto.returnPort ? Promise.resolve(dto.returnPort) : getPort(cruise.returnPortId, signal)),
-      optional('CRUISE_VALIDATE', () => readReadiness(id, signal)),
-      cruise.shipId ? optional('CRUISE_VALIDATE', () => apiRequest<CapacityDto>(`${byId(id)}/validate-capacity`, { signal })) : Promise.resolve(null),
-      optional('OPERATIONAL_ISSUE_READ', () => apiRequest<CruiseDetailView['issues']>('/operational-issues', { query: { cruiseId: id }, signal })),
+      audience === 'crm' ? Promise.resolve(null) : optional('CRUISE_VALIDATE', () => readReadiness(id, signal)),
+      audience !== 'crm' && cruise.shipId ? optional('CRUISE_VALIDATE', () => apiRequest<CapacityDto>(`${byId(id)}/validate-capacity`, { signal })) : Promise.resolve(null),
+      audience === 'crm' ? Promise.resolve(null) : optional('OPERATIONAL_ISSUE_READ', () => apiRequest<CruiseDetailView['issues']>('/operational-issues', { query: { cruiseId: id }, signal })),
       optional('CRUISE_REGULATION_READ', () => readEffectiveRegulations(id, cruise.departureDatetime, signal)),
       optional('ITINERARY_READ', () => linkedItinerary(id, signal)),
       access.roles.includes('CRUISE_MANAGER')&&hasPermissions(access,{mode:'ANY',permissions:['CRUISE_ASSIGN_SHIP','CRUISE_CHANGE_SHIP','CRUISE_UNASSIGN_SHIP']})

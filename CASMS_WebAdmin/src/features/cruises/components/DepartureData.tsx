@@ -45,6 +45,7 @@ export function ScheduleContents({
   allowActions = true,
   selectedDay,
   hideSummaryFacts = false,
+  routeOnly = false,
 }: {
   schedule: DepartureSchedule
   preview?: boolean
@@ -52,6 +53,7 @@ export function ScheduleContents({
   entryTitles?: Record<string, string>
   allowActions?: boolean
   selectedDay?: number
+  routeOnly?: boolean
   hideSummaryFacts?: boolean
 }) {
   const access = useSessionAccess()
@@ -147,7 +149,7 @@ export function ScheduleContents({
                 </div>
               ))}
 
-              {day.entries.length > 0 && (
+              {!routeOnly && day.entries.length > 0 && (
                 <div className={scheduleStyles.dayEntriesBlock}>
                   <h3>{preview ? 'Chương trình từ lịch trình nguồn' : 'Hoạt động & điểm dừng trong ngày'}</h3>
                   <ul className={scheduleStyles.scheduleEntries}>
@@ -187,7 +189,7 @@ export function ScheduleContents({
                 </div>
               )}
 
-              {!day.entries.length && (
+              {!routeOnly && !day.entries.length && (
                 <p className={scheduleStyles.dayEmptyNote}>
                   {day.dayType === 'SEA_DAY' && !day.stops.length
                     ? 'Ngày trên biển · Chưa có chương trình trong lịch.'
@@ -239,7 +241,9 @@ export function DepartureScheduleRead({
   readOnly = false,
   embedded = false,
   toolbarAction,
+  presentation = 'full',
 }: {
+  presentation?: 'full' | 'crm'
   cruise: CruiseRecord
   readOnly?: boolean
   embedded?: boolean
@@ -250,7 +254,7 @@ export function DepartureScheduleRead({
     `departure-schedule:${cruise.cruiseId}:${cruise.revision ?? cruise.updatedAt}`,
     useCallback(signal => departureApi.schedule(cruise.cruiseId, signal), [cruise.cruiseId]),
   )
-  const canReadPrograms = access.roles.includes('CRUISE_MANAGER') && access.has('CRUISE_UPDATE_DRAFT')
+  const canReadPrograms = presentation !== 'crm' && access.roles.includes('CRUISE_MANAGER') && access.has('CRUISE_UPDATE_DRAFT')
   const programNames = useReadQuery(
     `schedule-program-names:${access.userId}:${cruise.cruiseId}:${cruise.revision}:${canReadPrograms}`,
     useCallback(async signal => {
@@ -304,6 +308,7 @@ export function DepartureScheduleRead({
             </Notice>
           )}
           <ScheduleContents
+            routeOnly={presentation === 'crm'}
             schedule={query.data}
             cruiseId={cruise.cruiseId}
             entryTitles={entryTitles}

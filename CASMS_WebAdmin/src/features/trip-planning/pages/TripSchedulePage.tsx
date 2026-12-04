@@ -107,7 +107,9 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   const [version,setVersion]=useState(initial),[content,setContent]=useState<Content>(()=>normalizedContent(initial))
   const [selected,setSelected]=useState(1),[busy,setBusy]=useState(''),lock=useRef(false)
   const [fault,setFault]=useState<PlanningFault|null>(null),[message,setMessage]=useState(''),[report,setReport]=useState<Report|null>(null),[uncertain,setUncertain]=useState(false),[serverLocked,setServerLocked]=useState(false)
-  const [history,setHistory]=useState(false),[compare,setCompare]=useState(false)
+  const [history,setHistory]=useState(false),[compare,setCompare]=useState(false),[summaryOpen,setSummaryOpen]=useState(false)
+  const [navigation]=useSearchParams()
+  const listHref=root+(navigation.get('list')?'?'+navigation.get('list'):'')
   const [stopDrawer,setStopDrawer]=useState<{stop?:Stop;violation?:Violation;allAboardOnly?:boolean}|null>(null),[entryDrawer,setEntryDrawer]=useState<{kind:Entry['kind'];entry?:Entry;stopClientKey?:string;violation?:Violation}|null>(null)
   const [showMissingFields,setShowMissingFields]=useState(false)
   const [located,setLocated]=useState<Violation|null>(null)
@@ -310,12 +312,12 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
 
   return <>
     {version.status==='IN_REVIEW'&&<Notice title="Mẫu theo quy trình duyệt cũ · Chỉ xem">Quy trình duyệt mẫu đã dừng. Nội dung, trạng thái và lịch sử của phiên bản này được giữ nguyên.</Notice>}
-    <div className={styles.editorTop}>
+    <div className={`${styles.editorTop} ${styles.plannerHeader}`}>
       <header className={styles.editorHeading}>
         <div className={styles.editorTitle}>
           <h1>{trip.name}</h1>
           <div className={styles.editorMeta}>
-            <span>{trip.tripCode}</span>
+            <span>{trip.tripCode}</span><span>Phiên bản {version.versionNumber}</span>
             <span>{content.days.length} ngày</span>
             {trip.tripType && <span>{trip.tripType === 'ROUND_TRIP' ? 'Khứ hồi' : 'Một chiều'}</span>}
             {departureWindowLabel(trip) && <span>Khởi hành: {departureWindowLabel(trip)}</span>}
@@ -323,9 +325,9 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
           </div>
         </div>
         <div className={styles.actions}>
-          <Link className={styles.versionLink} to={`${root}/${trip.tripId}/info`}>Thông tin khung chuyến</Link>
+          <Button tone="secondary" size="compact" onClick={()=>setSummaryOpen(true)}>Xem toàn hành trình</Button><details className={styles.plannerMenu}><summary>Tùy chọn khung chuyến</summary><div><Link to={`${root}/${trip.tripId}/info?${new URLSearchParams({list:navigation.get('list')??''})}`}>Thông tin khung chuyến</Link>
           <Button tone="text" size="compact" disabled={Boolean(busy)} onClick={()=>setHistory(true)}>Lịch sử thay đổi</Button>
-          <Link className={styles.versionLink} to={root}>Danh sách chuyến</Link>
+          <Link to={listHref}>Danh sách khung chuyến</Link></div></details>
         </div>
       </header>
       {((trip.versions?.length??0)>1 || (onNew&&!versions.working&&!(version.status==='DRAFT'||version.status==='IN_REVIEW'))) && (
@@ -349,18 +351,19 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     {trip.durationIssue&&<Notice title="Cần kiểm tra thời lượng" tone="warning">{trip.durationIssue}</Notice>}
     {fault&&<Notice title="Chưa hoàn tất thao tác" tone="error">{fault.message}{fault.code==='DUPLICATE_DESTINATION_VISIT'&&fault.violations[0]&&<Button tone="secondary" onClick={()=>locate(fault.violations[0])}>Mở lần ghé cần sửa</Button>}{uncertain&&<Button onClick={()=>setCompare(true)} disabled={Boolean(busy)}>Đối chiếu bản đã lưu</Button>}</Notice>}
 
-    <div className={styles.layout}>
+    <div className={`${styles.layout} ${styles.plannerLayout}`}>
       <nav className={`${styles.rail} ${styles.dayNavigator}`} aria-label="Hành trình">
         <h2>Hành trình {content.days.length} ngày</h2>
         <ol className={styles.routeDays}>{routeDays.map(({day: routeDay, role, place, points}) => {
-          const dayErrorCount = violationRows.filter(issue => {
+          const dayIssues = mergePlanningViolations(violationRows,timingIssues).filter(issue => {
             if (issue.severity !== 'ERROR') return false
             const t = violationTarget(issue, content)
             const stop = t.key ? content.stops.find(s => s.clientKey === t.key) : undefined
             const entry = t.key ? content.entries.find(e => e.clientKey === t.key) : undefined
             const issueDay = t.dayNumber ?? stop?.arrivalDayNumber ?? entry?.startDayNumber
             return issueDay === routeDay.dayNumber
-          }).length
+          })
+          const dayErrorCount=dayIssues.length
           return (
           <li key={routeDay.key}>
             <button type="button" className={styles.dayButton} aria-current={day?.key === routeDay.key} aria-controls="planning-day-panel" onClick={() => setSelected(routeDay.dayNumber)}>
@@ -376,7 +379,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
                     <span>{point.clockLabel}</span>{point.clock && <> <b className={styles.routeClock}>{shortTime(point.clock)}</b></>}
                   </small>
                 </span>) : <strong>{place}</strong>}
-              </span>
+              <small className={styles.dayCompletion}>{dayErrorCount ? dayIssues[0].message : version.status==='PUBLISHED' ? 'Phiên bản đã chốt' : points.length || routeDay.dayType==='SEA_DAY' ? 'Đã nhập thông tin · Chờ kiểm tra khi chốt' : 'Cần cấu hình hành trình'}</small></span>
             </button>
           </li>
           )
@@ -391,12 +394,13 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
           {canRemoveDay&&day&&<Button tone="secondary" size="compact" disabled={Boolean(busy)} onClick={()=>setDayChange({remove:day.dayNumber})}>Xóa Ngày {day.dayNumber}</Button>}
         </div>}
       </nav>
-      <section id="planning-day-panel" aria-label="Ngày đang xem">{day?<DayPane key={day.key} content={content} day={day} editable={canEdit} busy={Boolean(busy)||uncertain} violation={located} violations={violationRows} departurePorts={{...ports,data:ports.data.filter(port=>portMatchesScope(port,trip.info))}} departureWindow={{earliest:trip.info.earliestDeparture,latest:trip.info.latestDeparture}} onDeparture={value=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,...value}:d)})} onDisembarkation={handleDisembarkation}
+      <section className={styles.plannerCanvas} id="planning-day-panel" aria-label="Ngày đang xem"><nav className={styles.plannerDayActions} aria-label="Chuyển ngày"><Button tone="text" size="compact" disabled={selected<=1} onClick={()=>setSelected(n=>n-1)}>Ngày trước</Button><span>Ngày {day?.dayNumber??selected}/{content.days.length}</span><Button tone="text" size="compact" disabled={selected>=content.days.length} onClick={()=>setSelected(n=>n+1)}>Ngày sau</Button></nav>{day?<DayPane key={day.key} content={content} day={day} editable={canEdit} busy={Boolean(busy)||uncertain} violation={located} violations={violationRows} departurePorts={{...ports,data:ports.data.filter(port=>portMatchesScope(port,trip.info))}} departureWindow={{earliest:trip.info.earliestDeparture,latest:trip.info.latestDeparture}} onDeparture={value=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,...value}:d)})} onDisembarkation={handleDisembarkation}
         onTitle={title=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,title}:d)})}
         onType={dayType=>{if(dayType==='SEA_DAY'&&content.stops.some(s=>s.arrivalDayNumber<=day.dayNumber&&s.departureDayNumber>=day.dayNumber)){setMessage('Ngày còn lần ghé cảng. Hãy xử lý lần ghé và tham quan liên quan trước khi chuyển thành ngày trên biển.');return}edit({...content,days:content.days.map(d=>d.key===day.key?{...d,dayType}:d)})}}
         onStop={(stop,allAboardOnly)=>setStopDrawer({stop,allAboardOnly})} onEntry={(kind,entry,stopClientKey)=>setEntryDrawer({kind,entry,stopClientKey})}
         onRemoveStop={s=>setRemoval({kind:'stop',key:s.clientKey})} onRemoveEntry={e=>{if(e.kind!=='SERVING_WINDOW')setRemoval({kind:'entry',key:e.clientKey})}}
         />:<Empty title="Phiên bản chưa có ngày"/>}</section></div>
+    {summaryOpen&&<Modal wide quiet protectChanges={false} title="Toàn hành trình đang xem" onClose={()=>setSummaryOpen(false)}><ol className={styles.journeyOverview}>{routeDays.map(({day,role,place,points})=><li key={day.key}><Button tone="text" onClick={()=>{setSelected(day.dayNumber);setSummaryOpen(false)}}>Ngày {day.dayNumber} · {role || (day.dayType==='SEA_DAY'?'Trên biển':'Ghé cảng')}</Button><strong>{place}</strong>{points.map(point=><span key={point.key}>{point.name} · {point.clockLabel} {shortTime(point.clock)}</span>)}</li>)}</ol>
     {(()=>{
       const q=timelineSearch.trim().toLowerCase()
       const filteredEntries=content.entries.filter(entry=>{
@@ -466,9 +470,10 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         </Panel>
       )
     })()}
+    </Modal>}
     {located&&<div id="planning-located-error" tabIndex={-1}><Notice title="Cần sửa trước khi chốt" tone="warning">{located.message}{(located.entityType==='TRIP'||located.fieldPath?.startsWith('trip.'))&&<Link to={`${root}/${trip.tripId}/info`}>Mở thông tin chuyến</Link>}</Notice></div>}
     {version.status==='PUBLISHED'?<DepartureSourceSummary trip={trip} version={version}/>:<footer className={styles.footer} aria-label="Thao tác lịch trình" aria-busy={Boolean(busy)}>
-      <div className={styles.saveState} role="status"><span>{busy||message||(version.status==='DRAFT'?'Lịch trình đang soạn':versionLabels[version.status])}</span></div>
+      <div className={styles.saveState} role="status"><span>{busy||message||(version.status==='DRAFT'?(dirty?'Có thay đổi chưa lưu':'Bản nháp đã lưu'):versionLabels[version.status])}</span></div>
       <div className={styles.actions}>
         {showValidationResult&&<Button tone="text" size="compact" aria-controls="planning-validation" onClick={showValidation}>Đến kết quả kiểm tra</Button>}
         {editable&&<Button tone="secondary" busy={Boolean(busy)} disabled={!dirty||Boolean(busy)||uncertain} onClick={()=>void saveDraft()}>Lưu nháp</Button>}

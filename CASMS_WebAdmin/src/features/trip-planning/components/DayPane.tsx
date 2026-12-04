@@ -175,10 +175,45 @@ export function DayPane({
           isFirstDay ? legacyDeparture?.portName || day.departurePortName || 'Khởi hành' :
           isLastDay ? disembarkationStop?.portName || 'Cảng cuối' : daySummary?.place || `Lịch ngày ${day.dayNumber}`}</h2>
       </header>
-      <div className={styles.dayContent}>
+          {editable && <section className={styles.boundaryFields} aria-label="Cấu hình ngày">
+
+          <div className={styles.grid}>
+            {(!isLastDay || !day.dayType || fieldError('planning-day-type')) && (
+              <Field htmlFor="planning-day-type" label="Loại ngày" error={fieldError('planning-day-type')}>
+                {isLastDay ? (
+                  <input id="planning-day-type" readOnly aria-invalid={Boolean(fieldError('planning-day-type'))} value="Có cảng kết thúc" />
+                ) : (
+                  <select
+                    id="planning-day-type"
+                    aria-invalid={Boolean(fieldError('planning-day-type'))}
+                    value={day.dayType ?? ''}
+                    disabled={busy}
+                    onChange={e => onType(e.target.value as Day['dayType'])}
+                  >
+                    <option value="">Chọn loại ngày</option>
+                    <option value="SEA_DAY">Ngày trên biển</option>
+                    <option value="PORT_DAY">Ghé cảng</option>
+                  </select>
+                )}
+              </Field>
+            )}
+
+            <Field htmlFor="planning-day-title" label="Tiêu đề ngày (tùy chọn)" error={fieldError('planning-day-title')}>
+              <input
+                id="planning-day-title"
+                aria-invalid={Boolean(fieldError('planning-day-title'))}
+                value={day.title ?? ''}
+                disabled={busy}
+                maxLength={200}
+                onChange={e => onTitle(e.target.value)}
+              />
+            </Field>
+          </div>
+          </section>}
+      <div className={styles.dayContent}><div className={styles.boundaryLayout}>
           {isFirstDay && (
             <section className={styles.boundaryFields}>
-              <h3>Giờ và cảng khởi hành</h3>
+              <h3>Khởi hành</h3>{editable&&!legacyDeparture&&!day.departurePortId&&<p className={styles.muted}>Chọn cảng khởi hành trước khi nhập giờ.</p>}
               {(!editable || legacyDeparture) && <div className={styles.portSummary}>
                 <strong>{legacyDeparture?.portName || day.departurePortName || 'Chưa chọn cảng'}</strong>
                 <div><small>{!legacyDeparture&&departureWindow?.earliest&&departureWindow.latest?'Khung giờ khởi hành · giờ Việt Nam':'Khởi hành · giờ Việt Nam'}</small><b>{!legacyDeparture&&departureWindow?.earliest&&departureWindow.latest?departureWindowLabel({earliestDeparture:departureWindow.earliest,latestDeparture:departureWindow.latest}):shortTime(legacyDeparture?.plannedDepartureTime || day.plannedDepartureTime)}</b></div>
@@ -209,13 +244,13 @@ export function DayPane({
                 />
               {!(departureWindow?.earliest && departureWindow?.latest) && (
                 <div className={styles.timeGrid}>
-                  <Time24Field
+                  <Time24Field placeholder="HH:mm" hint=""
                     id="planning-departure-time"
                     label="Giờ khởi hành *"
                     error={fieldError('planning-departure-time')}
                     required
                     value={day.plannedDepartureTime ?? ''}
-                    disabled={busy}
+                    disabled={busy || !day.departurePortId}
                     onChange={val => onDeparture?.({ plannedDepartureTime: val || null })}
                   />
                 </div>
@@ -261,8 +296,9 @@ export function DayPane({
                     </select>
                   </Field> : <Button tone="text" size="compact" disabled={busy} onClick={() => setArrivalDayExpanded(true)}>Cập cảng trước ngày kết thúc</Button>}
               </div>}
+              {!disembarkationStop?.portId&&<p className={styles.muted}>Chọn cảng cuối để nhập các mốc cập cảng và kết thúc.</p>}
               <div className={styles.timeGrid}>
-                <Time24Field
+                <Time24Field placeholder="HH:mm" hint=""
                   id="planning-disembarkation-arrival"
                   label="Giờ tàu cập cảng cuối *"
                   error={fieldError('planning-disembarkation-arrival')}
@@ -273,7 +309,7 @@ export function DayPane({
                     onDisembarkation?.(disembarkationStop?.portId ?? null, { plannedArrivalTime: val || null })
                   }
                 />
-                <Time24Field
+                <Time24Field placeholder="HH:mm" hint=""
                   id="planning-disembarkation-time"
                   label="Giờ kết thúc chuyến dự kiến *"
                   error={fieldError('planning-disembarkation-time')}
@@ -296,7 +332,7 @@ export function DayPane({
                       {disembarkationDays.map(d => <option key={d.key} value={d.dayNumber}>Ngày {d.dayNumber}</option>)}
                     </select>}
                   </Field>
-                  <Time24Field
+                  <Time24Field placeholder="HH:mm" hint=""
                     id="planning-disembarkation-start"
                     label="Bắt đầu trả khách *"
                     error={disembarkationError('disembarkationStartTime')}
@@ -349,42 +385,9 @@ export function DayPane({
               {disembarkationStop && shoreTours(disembarkationStop)}
             </section>
           )}
-          {editable && <section className={styles.boundaryFields} aria-label="Cấu hình ngày">
-          <h3>Cấu hình ngày</h3>
-          <div className={styles.grid}>
-            {(!isLastDay || !day.dayType || fieldError('planning-day-type')) && (
-              <Field htmlFor="planning-day-type" label="Loại ngày" error={fieldError('planning-day-type')}>
-                {isLastDay ? (
-                  <input id="planning-day-type" readOnly aria-invalid={Boolean(fieldError('planning-day-type'))} value="Có cảng kết thúc" />
-                ) : (
-                  <select
-                    id="planning-day-type"
-                    aria-invalid={Boolean(fieldError('planning-day-type'))}
-                    value={day.dayType ?? ''}
-                    disabled={busy}
-                    onChange={e => onType(e.target.value as Day['dayType'])}
-                  >
-                    <option value="">Chọn loại ngày</option>
-                    <option value="SEA_DAY">Ngày trên biển</option>
-                    <option value="PORT_DAY">Ghé cảng</option>
-                  </select>
-                )}
-              </Field>
-            )}
 
-            <Field htmlFor="planning-day-title" label="Tiêu đề ngày (tùy chọn)" error={fieldError('planning-day-title')}>
-              <input
-                id="planning-day-title"
-                aria-invalid={Boolean(fieldError('planning-day-title'))}
-                value={day.title ?? ''}
-                disabled={busy}
-                maxLength={200}
-                onChange={e => onTitle(e.target.value)}
-              />
-            </Field>
-          </div>
-          </section>}
 
+      </div>
       {(canConfigurePort || visits.length > 0) && (
           <section className={styles.boundaryFields} aria-label="Điểm ghé cảng trong ngày">
             <div className={styles.sectionTitle}>

@@ -15,17 +15,17 @@ type SaveContent={name:string;description:string;regulationType:string;value:str
 type Recovery={kind:'save'|'activate'|'delete';id:string|null;knownIds:string[];expected?:SaveContent}
 type Draft = { name:string; description:string; regulationType:string; value:string; unit:string; effectiveFrom:string; effectiveTo:string }
 const empty = ():Draft => ({name:'',description:'',regulationType:'',value:'',unit:'',effectiveFrom:'',effectiveTo:''})
-type Props={cruiseId:string;canCreate:boolean;onSaved:()=>void}
+type Props={cruiseId:string;canCreate:boolean;canWrite?:boolean;onSaved:()=>void}
 export function CruisePrivateRegulations(props:Props){
   const managed=useContext(Changes)
   return managed?<PrivateRegulationsForm {...props}/>:<UnsavedForms><PrivateRegulationsForm {...props}/></UnsavedForms>
 }
-function PrivateRegulationsForm({cruiseId,canCreate,onSaved}:Props) {
+function PrivateRegulationsForm({cruiseId,canCreate,canWrite=true,onSaved}:Props) {
   const access=useSessionAccess()
   const path=`/cruise/${encodeURIComponent(cruiseId)}/regulations/private`
   const query=useReadQuery(`private-regulations:${access.userId}:${cruiseId}`,useCallback(signal=>apiRequest<{regulations:RegulationDto[];canCreate:boolean;canActivate:boolean;canRemove:boolean;blockedReason:string|null}>(path,{signal}),[path]))
   const [recovery,setRecovery]=useState<Recovery|null>(null),[stale,setStale]=useState(false)
-  const writable = !query.loading && !query.error && !recovery
+  const writable = canWrite && !query.loading && !query.refreshing && !query.error && !recovery
   const mayCreate = canCreate && writable && Boolean(query.data?.canCreate)
   const [draft,setDraft]=useState<Draft|null>(null),[editingId,setEditingId]=useState<string|null>(null),[editingRevision,setEditingRevision]=useState<number|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[errors,setErrors]=useState<Record<string,string>>({})
@@ -33,7 +33,7 @@ function PrivateRegulationsForm({cruiseId,canCreate,onSaved}:Props) {
   useFormChanges(Boolean(recovery)||Boolean(draft && JSON.stringify(draft)!==JSON.stringify(empty())),busy)
   function change(field:keyof Draft,value:string){setDraft(old=>old?{...old,[field]:value}:old);setErrors(old=>({...old,[field]:''}))}
   async function mutate(action:()=>Promise<unknown>,intent:Recovery){
-    if(lock.current||recovery)return
+    if(!writable||lock.current||recovery)return
     lock.current=true;setBusy(true);setError('')
     try{await action();setDraft(null);setEditingId(null);query.retry();onSaved()}
     catch(cause){setError(cause instanceof Error?cause.message:'Chưa lưu được quy định. Nội dung nhập vẫn được giữ.');setStale(cause instanceof ApiError&&cause.code==='STALE_REVISION');if(mutationOutcomeUnknown(cause))setRecovery(intent);query.retry()}

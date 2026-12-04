@@ -1,3 +1,6 @@
+import { buildPreparationReviewModel } from '../model/preparation-review-model'
+import { useSessionAccess } from '@/shared/auth'
+import { staffingHrBeforeShip,staffingWorkflowTeams } from './v2-workflow'
 import { useCallback, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { Badge, Button, Loading, Notice } from '@/shared/ui'
@@ -14,10 +17,11 @@ const v2WaitingCopy: Record<string, string> = {
   PLANNER_CONFIRMED: 'Hồ sơ chuyến và phương án nhân sự đã gửi đồng bộ cho Quản lý vận hành xét duyệt.',
 }
 
-export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetRequired, onRefresh, providedQuery }: {
-  cruiseId: string; refreshKey: string; onStarted: () => void; onBudgetRequired: () => void; onRefresh?: () => void
+export function StaffingPreparation({ presentation = 'full', readOnly = false, canStart = true, cruiseId, refreshKey, onStarted, onBudgetRequired, onRefresh, providedQuery }: {
+  presentation?: 'full' | 'coordination' | 'actions'; readOnly?: boolean; canStart?:boolean; cruiseId: string; refreshKey: string; onStarted: () => void; onBudgetRequired: () => void; onRefresh?: () => void
   providedQuery?: { data: Preparation | null; loading: boolean; refreshing?: boolean; error: Error | null; retry: () => void }
 }) {
+  const access = useSessionAccess()
   const provided = Boolean(providedQuery)
   const fallback = useReadQuery(
     'staffing-preparation:' + cruiseId + ':' + refreshKey,
@@ -27,8 +31,9 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
+  const [reviewOpen,setReviewOpen]=useState(false)
   const data = query.data
-  if (query.error instanceof ApiError && query.error.status === 403) return null
+  if (query.error instanceof ApiError && query.error.status === 403) return presentation === 'coordination' ? <Notice title="Chưa có quyền xem tiến độ"><p>Không thể xác minh tình trạng phối hợp của chuyến.</p></Notice> : null
   if (query.loading && !data) return <Loading label="Đang tải phương án nhân sự…" />
   if (!data) {
     return (
@@ -44,10 +49,11 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
   const actionable = current?.status === 'SHIP_REVIEWED'
     || (current?.workflowVersion === 'V2' && current?.status === 'HR_SUBMITTED')
     || current?.status === 'SHIP_CONFIRMED'
+    || (current && staffingHrBeforeShip(current) && current.status === 'PLANNER_CONFIRMED')
     || current?.status === 'OPS_APPROVED' || (current?.shipPlanStale && current.status === 'PLANNER_CONFIRMED')
 
   async function start() {
-    if (lock.current || query.refreshing || query.error || !data?.hasOperatingBudget) return
+    if (!canStart || readOnly || !access.canDo('CRUISE_PREPARATION_SUBMIT') || lock.current || query.refreshing || query.error || !data?.hasOperatingBudget) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -68,6 +74,44 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
       setBusy(false)
     }
   }
+
+  const legacyConfirmation = current && !v2 && !readOnly && current.status === 'SHIP_CONFIRMED' && !current.shipReviewWorkflow && <Button busy={busy} disabled={query.refreshing || Boolean(query.error)} autoWidth
+          onClick={async () => {
+            if (lock.current || readOnly || query.refreshing || query.error || !access.canDo('CRUISE_PREPARATION_SUBMIT')) return
+            lock.current = true
+            setBusy(true)
+            setError('')
+            try {
+              await staffingApi.transition(current, 'PLANNER_CONFIRMED')
+              query.retry()
+            } catch (cause) {
+              setError(staffingError(cause))
+            } finally {
+              setBusy(false)
+              lock.current = false
+            }
+          }}>Gửi phương án cho Quản lý vận hành</Button>
+  const stageFacts = buildPreparationReviewModel({ staffing: data, sources: { staffing: query.error ? 'error' : query.refreshing ? 'stale' : current ? 'ready' : 'empty' } })
+  if (presentation === 'actions') return <>
+    {v2&&(actionable||reviewOpen)&&<><Button disabled={readOnly||Boolean(query.refreshing||query.error)} tone="secondary" size="compact" aria-expanded={reviewOpen} onClick={()=>setReviewOpen(value=>!value)}>Rà soát phương án</Button>{reviewOpen&&<StaffingV2 readOnly={readOnly} request={current!} coordinator presentation="coordination" unavailable={Boolean(query.refreshing||query.error)} onChanged={()=>{}} onCompleted={()=>{query.retry();onRefresh?.()}}/>}</>}
+    {legacyConfirmation}
+    {!active&&!readOnly&&access.canDo('CRUISE_PREPARATION_SUBMIT')&&<Button busy={busy} disabled={!canStart||Boolean(query.refreshing||query.error)||!data.hasOperatingBudget} onClick={()=>void start()}>{data.requiresReplanning?'Gửi lại yêu cầu phối hợp':'Gửi yêu cầu phối hợp'}</Button>}
+    {error&&<Notice title="Chưa hoàn tất thao tác" tone="error">{error}</Notice>}
+  </>
+  if (presentation === 'coordination') return <section aria-label="Tổng hợp phối hợp chuyến" className={workspaceStyles.deptUnitBox}>
+    {query.refreshing && <p role="status">Đang cập nhật tiến độ…</p>}
+    {query.error && <Notice title="Chưa cập nhật được tiến độ" tone="error"><p>{staffingError(query.error)}</p><Button onClick={query.retry}>Thử lại</Button></Notice>}
+    {current ? <>
+      <p><Badge label={staffingStatusLabel(current)} tone={current.status === 'OPS_APPROVED' ? 'success' : 'info'} /></p>
+      <dl className={workspaceStyles.coordinationFacts}><div><dt>Quản lý nhân sự</dt><dd>{query.error || query.refreshing ? 'Chưa xác minh được' : stageFacts.hr.stageCompleted ? 'Đã hoàn thành bước phân công' : current.status === 'SENT_TO_HR' ? 'Đang xử lý' : 'Theo tiến độ phương án'}</dd></div><div><dt>Quản lý tàu</dt><dd>{query.error || query.refreshing ? 'Chưa xác minh được' : stageFacts.ship.stageCompleted ? 'Đã hoàn thành bước rà soát' : current.status === 'PENDING_SHIP_REVIEW' ? 'Đang xử lý' : 'Theo tiến độ phương án'}</dd></div></dl>
+      <ol className={workspaceStyles.coordinationTeams}>{staffingWorkflowTeams(current).map(team => <li key={team}>{team}</li>)}</ol>
+      {current.returnReason && <Notice title="Nội dung cần bổ sung" tone="warning">{current.returnReason}</Notice>}
+      {!readOnly && actionable && <StaffingV2 request={current} coordinator presentation="coordination" unavailable={Boolean(query.refreshing || query.error)} onChanged={() => {}} onCompleted={() => { query.retry(); onRefresh?.() }} />}
+      {legacyConfirmation}
+    </> : <p>Chưa có yêu cầu phối hợp đã được ghi nhận.</p>}
+    {!active && !readOnly && access.canDo('CRUISE_PREPARATION_SUBMIT') && <><Button busy={busy} disabled={Boolean(query.refreshing || query.error) || !data.hasOperatingBudget} onClick={() => void start()}>Gửi yêu cầu phối hợp</Button>{!data.hasOperatingBudget && <p>Lưu ngân sách vận hành trước khi gửi yêu cầu.</p>}</>}
+    {error && <Notice title="Chưa hoàn tất thao tác" tone="error">{error}</Notice>}
+  </section>
 
   return (
     <section className={workspaceStyles.deptUnitBox} aria-label="Điều phối chuẩn bị chuyến">
@@ -158,22 +202,7 @@ export function StaffingPreparation({ cruiseId, refreshKey, onStarted, onBudgetR
             <strong>{row.serviceName}</strong><span>{row.assigned}/{row.required} đã bố trí</span>
           </li>)}
         </ul>
-        {current.status === 'SHIP_CONFIRMED' && !current.shipReviewWorkflow && <Button busy={busy} disabled={query.refreshing || Boolean(query.error)} autoWidth
-          onClick={async () => {
-            if (lock.current) return
-            lock.current = true
-            setBusy(true)
-            setError('')
-            try {
-              await staffingApi.transition(current, 'PLANNER_CONFIRMED')
-              query.retry()
-            } catch (cause) {
-              setError(staffingError(cause))
-            } finally {
-              setBusy(false)
-              lock.current = false
-            }
-          }}>Gửi phương án cho Quản lý vận hành</Button>}
+        {legacyConfirmation}
       </>}
       {!active && <div className={workspaceStyles.coordinationStart}>
         {data.requiresReplanning && <Notice title="Phương án trước không còn hiệu lực" tone="warning">

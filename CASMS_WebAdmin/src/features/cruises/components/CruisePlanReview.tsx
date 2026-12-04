@@ -1,10 +1,14 @@
+import { CrmDossierNavigation, CrmDossierSection } from './CrmDossierNavigation'
+import { useCrmDossierNavigation } from '../hooks/useCrmDossierNavigation'
+import crmStyles from './CrmCruiseWorkspace.module.css'
+import { workspaceFromPathname } from '@/shared/routing'
 import { OperatingBudgetHistory } from './OperatingBudgetHistory'
 import type { ReactNode } from 'react'
-import {useNavigate} from 'react-router'
+import {useLocation,useNavigate} from 'react-router'
 import {usePlanQuery} from '../hooks/usePlanQuery'
 import {planEvidence} from '../model/plan-evidence'
 import {uniqueConditionCodes} from '../model/operations-issues'
-import {FrozenPlanPackages,PlanPackageSelection} from './PlanPackageSelection'
+import {FrozenPlanPackages,PlanPackageSelection,PlanTermsReference} from './PlanPackageSelection'
 import {allowedDepartureSections,type DepartureSection} from '../model/preparation'
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
@@ -18,7 +22,7 @@ import { businessErrorMessage } from '@/shared/api/business-errors'
 import { ApiError, apiRequest } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
-import { Badge, Button, Field, Loading, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { evaluateDecisionEvidence, mainflowApi, type MainflowAction, type PlanDecisionIntent, type PlanView } from '../api/mainflow-api'
 import {preparationWallTime,preparationInstant} from '../model/preparation-time'
@@ -85,12 +89,13 @@ function conflictCopy(error:ApiError):string{
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }
-type CruisePlanReviewProps = {cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
+type BudgetRead={data:import('../api/preparation-api').OperatingBudget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void}
+type CruisePlanReviewProps = {providedBudget?:BudgetRead;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
 export function CruisePlanReview(props:CruisePlanReviewProps){
  const access=useSessionAccess()
  return <CruisePlanReviewContent key={`${access.userId}:${props.cruiseId}`} {...props}/>
 }
-function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent}:{cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}){
+function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -103,19 +108,24 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
 
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
- const readDossierBudget=allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
- const dossierBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId]))
+ const dossierNav=useCrmDossierNavigation()
+ const crmDossier=mode==='dossier'&&packageSelectionPlacement==='external'
+ const readDossierBudget=!readOnly&&allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
+ const hasProvidedBudget=Boolean(providedBudget)
+ const fallbackBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget&&!hasProvidedBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId,hasProvidedBudget]))
+ const dossierBudget=providedBudget??fallbackBudget
  const coordinatorSections=coordinatorDossierSections(dossier.data?.sections??[])
  const pendingSections=coordinatorSections.filter(section=>!['SUBMITTED','CONFIRMED'].includes(section.status))
  const dossierAllowed=Boolean(dossier.data&&!dossier.loading&&!dossier.error&&dossier.data.coordinatorUserId===access.userId&&access.has('CRUISE_PREPARATION_SUBMIT')&&pendingSections.every(section=>section.allowedActions.includes('SUBMIT')))
  const dossierValid=dossierAllowed&&(pendingSections.length===0||Boolean(evidence.trim()))
 
- const crm=access.roles.includes('CRUISE_MANAGER')&&access.canDo('CRUISE_UPDATE_DRAFT'),ops=access.roles.includes('OPERATIONS_MANAGER')&&access.canDo('ITINERARY_APPROVE')
+ const activeWorkspace = workspaceFromPathname(useLocation().pathname)
+ const crm=activeWorkspace==='cruise-management'&&access.roles.includes('CRUISE_MANAGER')&&access.canDo('CRUISE_UPDATE_DRAFT'),ops=activeWorkspace==='operations'&&access.roles.includes('OPERATIONS_MANAGER')&&access.canDo('ITINERARY_APPROVE')
  const data=query.data
  const makerReason=data?planMakerReason(data,access.userId):null
  const evidenceMissing=Boolean(data?.unifiedPackageReview&&data.planStatus==='SUBMITTED'&&!planEvidence(data.submittedSnapshot).valid)
- const manager=access.roles.includes('CRUISE_MANAGER')&&(embedded||mode==='submit'||!access.roles.includes('OPERATIONS_MANAGER'))
- const availableActions=data?planReviewActions(data,access).filter(action=>{
+ const manager=activeWorkspace==='cruise-management'
+ const availableActions=data&&!readOnly?planReviewActions(data,access).filter(action=>{
   if(mode==='ready')return action==='ready'
   if(mode==='review')return ['approve','reject','request-revision'].includes(action)
   if(mode==='submit'||mode==='dossier')return ['submit','withdraw'].includes(action)
@@ -226,7 +236,7 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
  const blockers = data ? uniqueConditionCodes(data.planBlockers).filter(code =>
    !(mode === 'prepare' && manager && ['ASM_HANDOFF_PENDING', 'SHIP_HANDOFF_PENDING'].includes(code))
    && (!packagePreparation || !packagePreparationBlockers.some(handled => handled === code))) : []
- const planConditions = data && blockers.length > 0 && (
+ const planConditions = !readOnly && data && blockers.length > 0 && (
   <div className={styles.blockerChecklist} role="region" aria-label={packagePreparation ? 'Điều kiện khác của hồ sơ' : planConditionTitle(manager,data.planStatus)}>
    <div className={styles.blockerChecklistHead}>
     <strong>{packagePreparation ? 'Điều kiện khác của hồ sơ' : planConditionTitle(manager,data.planStatus)}</strong>
@@ -249,14 +259,14 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
    </ul>
   </div>
  )
- const editablePlan=Boolean(data&&crm&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus))
+ const editablePlan=Boolean(!readOnly&&!query.loading&&!query.refreshing&&!query.error&&data&&crm&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus))
  const refreshPlan=()=>{setEpoch(n=>n+1);query.retry();onChanged?.()}
  if(!allowed)return null
  if(mode==='summary')return null
  if(mode==='prepare'){
   const timeFields=<>
    {query.loading&&<Loading/>}{query.error&&<Notice title="Chưa tải được khung thời gian" tone="error"><p>{safeError(query.error)}</p><Button tone="secondary" onClick={query.retry}>Thử lại</Button></Notice>}
-   {data&&<PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={refreshPlan} editable={editablePlan}/>}
+   {data&&<PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={refreshPlan} editable={editablePlan}/>}
   </>
   return <>
   {manager&&planConditions}
@@ -269,7 +279,7 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
  </>
  }
  const supplement=Boolean(data&&['SUBMITTED','APPROVED'].includes(data.planStatus))
- const submitLabel=supplement?'Gửi bổ sung':'Gửi duyệt'
+ const submitLabel=supplement?'Gửi bổ sung hồ sơ':'Gửi hồ sơ xét duyệt'
  const actionLabel=(value:MainflowAction)=>value==='ready'?'Xác nhận sẵn sàng mở bán':value==='approve'?'Phê duyệt kế hoạch':value==='reject'?'Từ chối kế hoạch':value==='request-revision'?'Yêu cầu chỉnh sửa kế hoạch':businessCopy(actionKeys[value])
  const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&evidenceMissing)||(action==='submit'&&!dossierValid)||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
    {action==='submit'&&<>
@@ -393,7 +403,7 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
         <div className={styles.dossierStatusTitle}>
           <Badge label={approvalNeedsReview ? 'Kế hoạch cần đối chiếu lại' : planReviewStates[data.planStatus].title} tone={approvalNeedsReview ? 'warning' : planReviewStates[data.planStatus].tone} />
           {data.submittedRevision != null && (
-            <span className={styles.dossierVersionTag}>Bản đã gửi #{data.submittedRevision}</span>
+            <><span className={styles.dossierVersionTag}>Kế hoạch hiện tại #{data.revision}</span><span className={styles.dossierVersionTag}>Bản đã gửi #{data.submittedRevision}</span></>
           )}
         </div>
         {(data.submittedAt || data.reviewedAt) && (
@@ -419,6 +429,8 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
       </div>
     </div>
 
+    {crmDossier&&<CrmDossierNavigation current={dossierNav.current} onChange={dossierNav.select}/>}
+    <CrmDossierSection name="summary" current={dossierNav.current} enabled={crmDossier}>
     {planConditions}
 
     {readDossierBudget && data.submittedSnapshot == null && (
@@ -444,31 +456,38 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
       </div>
     )}
 
-    <div className={styles.dossierColumns}>
+    {crmDossier&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary" includePricing={false}/>}
+    </CrmDossierSection>
+    <div className={crmDossier?crmStyles.dossierGrid:styles.dossierColumns}><CrmDossierSection name="terms" current={dossierNav.current} enabled={crmDossier}>
+    {packageSelectionPlacement==='external' && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Xem gói và phiên bản giá đã chọn</Button>}
+    {!historical && packageSelectionPlacement==='external' && data.submittedSnapshot == null && <PlanTermsReference cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} editable={editablePlan} onChanged={refreshPlan} />}
       <div className={styles.dossierMainCol}>
-        {editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+        {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+        {historical&&!data.unifiedPackageReview&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary"/>}
         {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
-        {!data.unifiedPackageReview&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
-      </div>
-      <aside className={styles.dossierSupporting} aria-label="Khung thời gian nhận đặt chỗ và hướng dẫn">
+        {!data.unifiedPackageReview&&!historical&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
+      </div></CrmDossierSection><CrmDossierSection name="windows" current={dossierNav.current} enabled={crmDossier}>
+      {historical&&<p>Các mốc nhận đặt chỗ và hướng dẫn lịch sử chưa được xác minh trong phần dữ liệu này.</p>}
+      {!historical && <aside className={styles.dossierSupporting} aria-label="Khung thời gian nhận đặt chỗ và hướng dẫn">
         <section className={styles.dossierWindowsCard}>
           <h3>Nhận đặt chỗ và hướng dẫn</h3>
-          <PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={refreshPlan} editable={editablePlan}/>
+          <PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={refreshPlan} editable={editablePlan}/>
         </section>
-      </aside>
-    </div>
+      </aside>}
+    </CrmDossierSection></div>
 
     {data.submittedSnapshot != null && (
-      <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi">
-        <h3>Nội dung bản kế hoạch đã gửi</h3>
-        <PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} />
-      </section>
+      crmDossier ? <>{(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></CrmDossierSection>)}</> : <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>
     )}
     {data.planStatus === 'APPROVED' && preparationContent}
+    {crmDossier&&<>
+      {data.submittedSnapshot==null&&(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled><p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>{onSection&&<Button tone="secondary" onClick={()=>onSection(group==='schedule'?'schedule':group==='program'?'program':'overview')}>Xem dữ liệu hiện tại</Button>}</CrmDossierSection>)}
+      <CrmDossierSection name="history" current={dossierNav.current} enabled><h3>Lịch sử xét duyệt</h3>{data.recentEvents?.length?<ol className={crmStyles.decisionHistory}>{data.recentEvents.map(event=><li key={event.eventId}><strong>{({SUBMIT:'Gửi hồ sơ',SUPPLEMENT_PREPARATION:'Gửi bổ sung hồ sơ',WITHDRAW:'Thu hồi hồ sơ',APPROVE:'Phê duyệt',REJECT:'Từ chối',REQUEST_REVISION:'Yêu cầu bổ sung',SET_READY:'Xác nhận điều kiện vận hành'} as Record<string,string>)[event.action]??'Cập nhật hồ sơ'} · Phiên bản {event.revision}</strong><span>{event.occurredAt?journeyTime(event.occurredAt):'Chưa có thời điểm'}</span>{event.reason&&<p>{event.reason}</p>}</li>)}</ol>:<p>Chưa có sự kiện xét duyệt trong dữ liệu trả về.</p>}</CrmDossierSection>
+    </>}
    </> : <>
    {planConditions}
    {mode==='review'&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}
-   {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${data.windows.expectedRevision}`} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
+   {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
    {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
    {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
    {data.submittedSnapshot!=null&&(mode==='review'
@@ -485,9 +504,10 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
   {actionDialog}
  </Panel>
 }
-function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>void;editable?:boolean}){
+function PlanWindows({data,onSaved,editable=true,preserveDraftOnRefresh=false}:{data:PlanView;onSaved:()=>void;editable?:boolean;preserveDraftOnRefresh?:boolean}){
  const [open,setOpen]=useState(false),[attempted,setAttempted]=useState(false),[touched,setTouched]=useState<Record<string,boolean>>({})
  const [windows,setWindows]=useState(data.windows),[staleServer,setStaleServer]=useState<PlanView['windows']|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),lock=useRef(false)
+ useFormChanges(open && JSON.stringify(windows) !== JSON.stringify(data.windows), busy || uncertain)
  const fields=[['bookingOpensAt','cruise.window.bookingOpen'],['bookingClosesAt','cruise.window.bookingClose'],['guidanceOpensAt','cruise.window.guidanceOpen'],['guidanceClosesAt','cruise.window.guidanceClose']] as const
  type WindowField=typeof fields[number][0]
  const departure=useReadQuery(`window-departure:${data.cruiseId}:${data.windows.expectedRevision}:${open}`,useCallback(async signal=>{
@@ -509,18 +529,18 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
  if(departureAt!==null&&windows.bookingOpensAt&&Date.parse(windows.bookingOpensAt)>=departureAt)errors.bookingOpensAt='Mở nhận đặt chỗ phải trước giờ khởi hành.'
  if(departureAt!==null&&windows.guidanceOpensAt&&Date.parse(windows.guidanceOpensAt)>=departureAt)errors.guidanceOpensAt='Bắt đầu hướng dẫn phải trước giờ khởi hành.'
  async function save(){
-  if(lock.current||uncertain||departure.loading||departure.error||!departure.data)return
+  if(!editable||preserveDraftOnRefresh&&staleServer||lock.current||uncertain||departure.loading||departure.error||!departure.data)return
   setAttempted(true)
   const invalid=fields.find(([key])=>errors[key])
   if(invalid){document.getElementById(invalid[0])?.focus();return}
   lock.current=true;setBusy(true);setError('')
-  try{await mainflowApi.windows(data,windows);setStaleServer(null);setOpen(false);onSaved()}
+  try{const saved=await mainflowApi.windows(data,windows);if(preserveDraftOnRefresh&&(saved.readbackUnverified||saved.subsequentlyUpdated)){setUncertain(Boolean(saved.readbackUnverified));setStaleServer(saved.subsequentlyUpdated?saved.windows:null);setError('Chưa xác nhận được kết quả khớp bản nhập. Đối chiếu hồ sơ trước khi lưu tiếp.');return}setStaleServer(null);setOpen(false);onSaved()}
   catch(e){
    if(e instanceof ApiError&&(e.status===409||e.code==='STALE_REVISION')){
     try{
      const latest=await mainflowApi.get(data.cruiseId)
      setStaleServer(latest.windows)
-     setWindows(current=>({...current,expectedRevision:latest.windows.expectedRevision}))
+     if(!preserveDraftOnRefresh)setWindows(current=>({...current,expectedRevision:latest.windows.expectedRevision}))
      departure.retry()
      setError('Hồ sơ chuyến đã được cập nhật lên phiên bản '+latest.windows.expectedRevision+'. Đối chiếu các mốc hiện hành trên hệ thống bên dưới trước khi bấm lưu lại — nội dung bạn vừa nhập vẫn được giữ nguyên.')
     }catch{
@@ -538,7 +558,7 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
   <p className={styles.sectionMeta}>Các mốc nhận đặt chỗ và hướng dẫn hiển thị theo giờ Việt Nam (UTC+7).</p>
   <RecordFacts entries={fields.map(([key,label])=>[businessCopy(label),data.windows[key]?journeyTime(data.windows[key]!,SHIP_TIME_ZONE):'Chưa thiết lập'] as const)}/>
   {editable&&<Button tone="secondary" disabled={busy||uncertain} onClick={()=>{setWindows(data.windows);setStaleServer(null);setError('');setAttempted(false);setTouched({});setOpen(true)}}>Tùy chỉnh thời gian nhận đặt chỗ và hướng dẫn</Button>}
-  {open&&<Modal wide busy={busy} title={businessCopy('cruise.window.title')} description="Tất cả ngày giờ bên dưới theo giờ Việt Nam." onClose={()=>setOpen(false)} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setOpen(false)} data-overlay-dismiss>Hủy</Button><Button type="submit" form="plan-windows-form" disabled={busy||uncertain||departure.loading||Boolean(departure.error)||!departure.data}>{busy?'Đang lưu…':businessCopy('cruise.window.save')}</Button></>}>
+  {open&&<Modal wide busy={busy} title={businessCopy('cruise.window.title')} description="Tất cả ngày giờ bên dưới theo giờ Việt Nam." onClose={()=>setOpen(false)} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setOpen(false)} data-overlay-dismiss>Hủy</Button><Button type="submit" form="plan-windows-form" disabled={!editable||busy||uncertain||Boolean(preserveDraftOnRefresh&&staleServer)||departure.loading||Boolean(departure.error)||!departure.data}>{busy?'Đang lưu…':businessCopy('cruise.window.save')}</Button></>}>
    {departure.loading&&<Loading label="Đang tải giờ khởi hành để đối chiếu…"/>}
    {departure.error&&<Notice title="Chưa tải được giờ khởi hành" tone="error"><Button tone="secondary" onClick={departure.retry}>Tải lại giờ khởi hành</Button></Notice>}
    {departure.data&&!departure.loading&&!departure.error&&<div className={styles.sectionActions} style={{alignItems:'center',justifyContent:'space-between'}}>
@@ -546,7 +566,7 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
     <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setWindows(data.windows);setTouched({});setAttempted(false);setError('')}}>Khôi phục mốc từ hồ sơ</Button>
    </div>}
    <form id="plan-windows-form" noValidate onSubmit={event=>{event.preventDefault();void save()}}>
-    <fieldset className={styles.windowFields} disabled={busy||uncertain}><legend>Lịch nhận đặt chỗ và hướng dẫn</legend>{([['Nhận đặt chỗ',fields.slice(0,2)],['Khung hướng dẫn trước chuyến',fields.slice(2)]] as const).map(([title,group])=><section className={styles.windowGroup} key={title}><h3>{title}</h3><div className={styles.fieldGrid}>{group.map(([key,label])=>{
+    <fieldset className={styles.windowFields} disabled={!editable||busy||uncertain}><legend>Lịch nhận đặt chỗ và hướng dẫn</legend>{([['Nhận đặt chỗ',fields.slice(0,2)],['Khung hướng dẫn trước chuyến',fields.slice(2)]] as const).map(([title,group])=><section className={styles.windowGroup} key={title}><h3>{title}</h3><div className={styles.fieldGrid}>{group.map(([key,label])=>{
      const fieldError=attempted||touched[key]?errors[key]:undefined
      const hint=key==='guidanceOpensAt'?'Không sớm hơn thời điểm đóng nhận đặt chỗ.':key==='guidanceClosesAt'?'Không muộn hơn giờ khởi hành.':undefined
      const minBound=key==='bookingClosesAt'?wallMinute(windows.bookingOpensAt):key==='guidanceOpensAt'?wallMinute(windows.bookingClosesAt):key==='guidanceClosesAt'?wallMinute(windows.guidanceOpensAt):undefined
@@ -556,7 +576,7 @@ function PlanWindows({data,onSaved,editable=true}:{data:PlanView;onSaved:()=>voi
    </form>
    {staleServer&&<Notice title={`Mốc hiện hành trên hệ thống (phiên bản ${staleServer.expectedRevision})`} tone="warning">
     <RecordFacts entries={fields.map(([key,label])=>[businessCopy(label),staleServer[key]?journeyTime(staleServer[key]!,SHIP_TIME_ZONE):'Chưa thiết lập'] as const)}/>
-    <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setWindows(staleServer);setStaleServer(null);setError('')}}>Lấy mốc hiện hành từ hệ thống</Button>
+    <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy||uncertain} onClick={()=>{setWindows(staleServer);setStaleServer(null);setError('')}}>Lấy mốc hiện hành từ hệ thống</Button>{preserveDraftOnRefresh && <Button type="button" tone="secondary" disabled={!editable||busy||uncertain} onClick={() => { if (window.confirm('Đã đối chiếu các mốc hiện hành? Giữ bản nhập để lưu trên phiên bản này có thể thay đổi nội dung của người khác.')) { setWindows(current => ({ ...current, expectedRevision: staleServer.expectedRevision })); setStaleServer(null); setError('') } }}>Giữ bản nhập sau đối chiếu</Button>}
    </Notice>}
    {error&&<Notice title="Chưa lưu được khung thời gian" tone="error">{error}</Notice>}
    {uncertain&&<Notice title={businessCopy('cruise.window.unconfirmed')}>{businessCopy('cruise.window.reloadBeforeRetry')}</Notice>}

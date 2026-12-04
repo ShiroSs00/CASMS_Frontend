@@ -99,7 +99,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const servingWindowsQuery=useReadQuery(`scoped-serving-windows:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(
   signal=>allowed?apiRequest<Program[]>(root+'/serving-windows',{signal}):Promise.resolve(null),[allowed,root]))
  const operationalWindowsQuery=useReadQuery(`scoped-operational-windows:${access.userId}:${cruiseId}:${epoch}:${allowed}`,useCallback(
-  signal=>allowed?apiRequest<{id:string;serviceId:string;serviceName:string;startsAt:string;endsAt:string;requiredStaffCount:number}[]>(root+'/operational-windows',{signal}):Promise.resolve(null),[allowed,root]))
+  signal=>allowed&&!crm?apiRequest<{id:string;serviceId:string;serviceName:string;startsAt:string;endsAt:string;requiredStaffCount:number}[]>(root+'/operational-windows',{signal}):Promise.resolve(null),[allowed,root,crm]))
 
  const retryAll = () => {
   planQuery.retry(); optionsQuery.retry(); activitiesQuery.retry()
