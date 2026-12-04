@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import managerStyles from './ManagerWorkspace.module.css'
+import { planReviewStates } from '../model/plan-review'
 import { cruiseListProgress } from '../model/cruise-status-presentation'
 
 import { serializeCruiseQuery } from '../model/cruise-query'
@@ -82,7 +83,7 @@ function CruiseRoute({ item }: { item: CruiseListItem }) {
 export function CruiseTable({ items, returnTo='/cruise-management/cruises', bookingOnly=false }: { items: CruiseListItem[]; returnTo?:string; bookingOnly?:boolean }) {
   const crm = workspaceFromPathname(useLocation().pathname) === 'cruise-management'
   return <div className={styles.cruiseResults}>
-    <DataTable label="Danh sách chuyến khởi hành" headers={['Chuyến khởi hành', 'Tuyến đi', 'Ngày khởi hành', 'Tàu', bookingOnly?'Trạng thái bán':'Trạng thái', ...(crm ? ['Thao tác'] : [])]}>
+    <DataTable label="Danh sách chuyến khởi hành" headers={['Chuyến khởi hành', 'Tuyến đi', 'Ngày khởi hành', 'Tàu', bookingOnly?'Trạng thái bán':crm?'Hồ sơ và trạng thái':'Trạng thái', ...(crm ? ['Thao tác'] : [])]}>
       {items.map((item) => {
         const shipName = item.ship?.shipName ?? (item.cruise.shipId ? 'Chưa tải được thông tin tàu' : 'Chưa chọn tàu')
         const departure = <time dateTime={item.cruise.departureDatetime}>{formatDate(item.cruise.departureDatetime)}</time>
@@ -99,7 +100,7 @@ export function CruiseTable({ items, returnTo='/cruise-management/cruises', book
           <td><CruiseRoute item={item} /></td>
           <td><div className={styles.tripDates}>{departure}<span>Kết thúc <time dateTime={item.cruise.returnDatetime}>{formatDate(item.cruise.returnDatetime)}</time></span></div></td>
           <td>{shipName}</td>
-          <td>{bookingOnly?<Badge label="Đang nhận đặt chỗ" tone="success"/>:<div className={styles.listProgress}><CruiseStatusBadge status={item.cruise.status}/>{progress.map(line => <span key={line}>{line}</span>)}</div>}</td>
+          <td>{bookingOnly?<Badge label="Đang nhận đặt chỗ" tone="success"/>:<div className={styles.listProgress}><CruiseStatusBadge status={item.cruise.status}/>{crm?<><span>Hồ sơ</span>{item.planStatus?<Badge label={planReviewStates[item.planStatus].title} tone={planReviewStates[item.planStatus].tone}/>:<span>Chưa xác minh được</span>}</>:progress.map(line => <span key={line}>{line}</span>)}</div>}</td>
           {crm && <td><ButtonLink tone="secondary" size="compact" autoWidth to={`/cruise-management/cruises/${item.cruise.cruiseId}?${new URLSearchParams({returnTo})}`}>Xem chuyến</ButtonLink></td>}
         </tr>
       })}

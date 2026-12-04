@@ -1,3 +1,4 @@
+import { CoordinatorStaffingActions } from './CoordinatorStaffingActions'
 import { Icon } from '@/shared/ui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
@@ -172,7 +173,7 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-export function StaffingV2({ presentation = 'full', request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
+function StaffingV2Editor({ presentation = 'full', request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
   presentation?: 'full' | 'coordination'; request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
@@ -2558,4 +2559,9 @@ export function StaffingV2({ presentation = 'full', request, onChanged, onComple
       )}
     </div>
   )
+}
+
+export function StaffingV2(props: Parameters<typeof StaffingV2Editor>[0]) {
+ if(props.coordinator&&props.presentation==='coordination')return <CoordinatorStaffingActions request={props.request} disabled={Boolean(props.readOnly||props.unavailable||props.requestRefreshing||props.requestError)} onChanged={props.onCompleted}/>
+ return <StaffingV2Editor {...props}/>
 }

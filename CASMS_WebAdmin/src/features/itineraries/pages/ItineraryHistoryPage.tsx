@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation,useSearchParams } from 'react-router'
 
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -13,6 +13,7 @@ import { historyDifferences, historyFieldLabel, historyValue } from '../model/hi
 const types = { TIME_CHANGE: 'Đổi thời gian', PORT_OMITTED: 'Bỏ cảng', PORT_SUBSTITUTED: 'Thay cảng', STOP_REORDERED: 'Đổi thứ tự', EXCURSION_IMPACT: 'Ảnh hưởng tham quan', OTHER: 'Khác' } as const
 export function ItineraryHistoryPage() {
   const access = useSessionAccess()
+  const crm=useLocation().pathname.startsWith('/cruise-management/')
   const [params] = useSearchParams()
   const [itineraryId, setItineraryId] = useState(params.get('itineraryId') ?? '')
   const [recordItineraryId, setRecordItineraryId] = useState(params.get('itineraryId') ?? '')
@@ -74,7 +75,7 @@ export function ItineraryHistoryPage() {
     />
     {plans.error && <Notice title="Không tải được danh sách lịch trình" tone="error">{plans.error.message}<Button onClick={plans.retry}>Thử lại</Button></Notice>}
     {success && <Notice title="Đã ghi nhật ký" tone="success">{success}</Notice>}
-    <section className={styles.historyContent} aria-label="Tra cứu nhật ký lịch trình">
+    <section className={`${styles.historyContent} ${crm?styles.crmHistory:''}`} aria-label="Tra cứu nhật ký lịch trình">
         <div className={styles.historyFilters}>
           <Field htmlFor="history-itinerary" label="Lịch trình"><select id="history-itinerary" value={itineraryId} disabled={busy || plans.loading || Boolean(plans.error)} onChange={event => { setItineraryId(event.target.value); setPage(1); setStopId(''); setSelected(null); setConfirmed(false) }}><option value="">Tất cả lịch trình</option>{plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {item.startDate}</option>)}</select></Field>
           <Field htmlFor="history-type" label="Loại thay đổi"><select id="history-type" value={changeType} disabled={busy} onChange={event => { setChangeType(event.target.value); setPage(1); setConfirmed(false) }}><option value="">Tất cả loại thay đổi</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
@@ -91,14 +92,12 @@ export function ItineraryHistoryPage() {
         {history.data && history.data.length > 0 && (
           <DataTable
             label="Nhật ký thay đổi lịch trình"
-            headers={['Thời điểm', 'Loại thay đổi', 'Nội dung', 'Lý do', 'Thao tác']}
+            headers={crm?['Thời điểm','Đối tượng thay đổi','Nội dung và lý do','Loại thay đổi','Bằng chứng','Thao tác']:['Thời điểm', 'Loại thay đổi', 'Nội dung', 'Lý do', 'Thao tác']}
           >
             {history.data.slice((currentPage - 1) * 15, currentPage * 15).map(entry => (
               <tr key={entry.changeHistoryId}>
                 <td>{entry.changedAt ? new Date(entry.changedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '—'}</td>
-                <td>{entry.changeType ? types[entry.changeType] : 'Khác'}</td>
-                <td><strong>{entry.changeSummary || 'Thay đổi lịch trình'}</strong></td>
-                <td>{entry.reason || '—'}</td>
+                {crm?<><td>{entry.changedEntityType==='CruiseStop'?'Lần ghé cảng':entry.changedEntityType==='Itinerary'?'Lịch trình':'Thay đổi hành trình'}</td><td><strong>{entry.changeSummary||'Thay đổi lịch trình'}</strong>{entry.reason&&<p className={styles.historyReason}>{entry.reason}</p>}</td><td>{entry.changeType?types[entry.changeType]:'Khác'}</td><td>{entry.beforeData||entry.afterData?'Có dữ liệu đối chiếu':'Chưa kèm dữ liệu'}</td></>:<><td>{entry.changeType ? types[entry.changeType] : 'Khác'}</td><td><strong>{entry.changeSummary || 'Thay đổi lịch trình'}</strong></td><td>{entry.reason || '—'}</td></>}
                 <td>
                   <Button tone="text" size="compact" autoWidth onClick={() => setSelected(entry.changeHistoryId)}>
                     Xem chi tiết
@@ -110,10 +109,10 @@ export function ItineraryHistoryPage() {
         )}
         {history.data && history.data.length > 15 && <nav className={styles.historyPagination} aria-label="Phân trang lịch sử"><span>{history.data.length} bản ghi · Trang {currentPage}/{pageCount}</span><Button tone="secondary" size="compact" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Trước</Button><Button tone="secondary" size="compact" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Sau</Button></nav>}
     </section>
-    {selected && <Modal title="Chi tiết nhật ký" onClose={() => setSelected(null)}>
+    {selected && <Modal variant={crm?'drawer':'modal'} wide={crm} title={crm?'Chi tiết thay đổi lịch trình':'Chi tiết nhật ký'} onClose={() => setSelected(null)}>
       {detail.loading && <Loading label="Đang tải bản ghi…" />}
       {detail.error && <Notice tone="error" title="Không tải được bản ghi">{detail.error.message}<Button onClick={detail.retry}>Thử lại</Button></Notice>}
-      {detail.data && <HistoryDetails entry={detail.data} />}
+      {detail.data && <HistoryDetails entry={detail.data} crm={crm} />}
     </Modal>}
     {recording && access.canDo('ITINERARY_CHANGE_RECORD') && (
       <Modal
@@ -164,12 +163,12 @@ function formatSnapshot(raw: unknown): string {
   try { return JSON.stringify(raw, null, 2) } catch { return String(raw) }
 }
 
-function HistoryDetails({ entry }: { entry: ItineraryHistoryEntry }) {
+function HistoryDetails({ entry,crm=false }: { entry: ItineraryHistoryEntry;crm?:boolean }) {
   const beforeText = formatSnapshot(entry.beforeData)
   const afterText = formatSnapshot(entry.afterData)
   const differences = historyDifferences(entry.beforeData, entry.afterData)
   return (
-    <div style={{ display: 'grid', gap: '12px' }}>
+    <div className={crm?styles.historyDetail:undefined} style={crm?undefined:{display:'grid',gap:'12px'}}>
       <dl>
         <dt>Nội dung</dt><dd>{entry.changeSummary || 'Chưa có'}</dd>
         <dt>Lý do</dt><dd>{entry.reason || 'Chưa có'}</dd>

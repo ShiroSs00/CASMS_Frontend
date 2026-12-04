@@ -8,7 +8,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { canRoleOpenAdminPath } from '@/shared/ui/admin-shell'
-import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Empty, Field, Loading, Modal, Notice, PageHeader, Panel, useFormChanges } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { buildAsmPackageLink, parsePackageBenefitUnboundErrors } from '../staffing/v2-workflow'
@@ -163,7 +163,7 @@ export function CruiseWorkHandoff({
   )
 }
 
-function ReopenProgram({ task, onChanged }: { task: Task; onChanged: () => void }) {
+function ReopenProgram({ task, onChanged, enabled = true }: { task: Task; onChanged: () => void; enabled?: boolean }) {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -171,7 +171,7 @@ function ReopenProgram({ task, onChanged }: { task: Task; onChanged: () => void 
   const lock = useRef(false)
   const id = useId()
   async function submit() {
-    if (lock.current || !reason.trim()) return
+    if (!enabled || lock.current || !reason.trim()) return
     lock.current = true; setBusy(true); setError('')
     try {
       const saved = await apiRequest<Work>(`${root}/${encodeURIComponent(task.cruiseId)}/ASM/reopen`, {
@@ -188,10 +188,10 @@ function ReopenProgram({ task, onChanged }: { task: Task; onChanged: () => void 
     } finally { lock.current = false; setBusy(false) }
   }
   return <>
-    <Button tone="secondary" autoWidth onClick={() => { setOpen(true); setError('') }}>Yêu cầu bổ sung chương trình</Button>
+    <Button tone="secondary" autoWidth disabled={!enabled} onClick={() => { setOpen(true); setError('') }}>Yêu cầu bổ sung chương trình</Button>
     {open && <Modal title="Yêu cầu Quản lý dịch vụ bổ sung" busy={busy} dirty={Boolean(reason)} onClose={() => { if (!busy) setOpen(false) }} footer={<>
       <Button tone="secondary" disabled={busy} onClick={() => setOpen(false)}>Quay lại</Button>
-      <Button busy={busy} disabled={!reason.trim()} onClick={() => void submit()}>Trả chương trình để bổ sung</Button>
+      <Button busy={busy} disabled={!enabled || !reason.trim()} onClick={() => void submit()}>Trả chương trình để bổ sung</Button>
     </>}>
       <p>Yêu cầu đã hoàn thành sẽ chuyển về chờ nhận việc. Quản lý dịch vụ cần nhận lại, bổ sung và gửi kết quả mới.</p>
       <p>Thay đổi lịch phục vụ có thể làm phương án nhân sự cần được kiểm tra lại. Hồ sơ đã gửi xét duyệt phải được mở lại theo quy trình trước khi sửa.</p>
@@ -249,21 +249,24 @@ function TaskStatus({ task, compact = false }: { task: Task; compact?: boolean }
   )
 }
 
-function ComposeRequest({ path, group, task, onChanged }: { path: string; group: Group; task?: Task; onChanged: () => void }) {
+function ComposeRequest({ path, group, task, onChanged, enabled = true, preserveDraft = false }: { path: string; group: Group; task?: Task; onChanged: () => void; enabled?: boolean;preserveDraft?:boolean }) {
   const [open, setOpen] = useState(false)
   const formId = useId()
+  const [opened,setOpened]=useState(false)
   return <div className={workspaceStyles.handoffAction}>
-    <Button tone="secondary" size="compact" autoWidth aria-expanded={open} aria-controls={formId} onClick={() => setOpen(!open)}>
+    <Button tone="secondary" size="compact" autoWidth disabled={!enabled} aria-expanded={open} aria-controls={formId} onClick={() => {setOpened(true);setOpen(!open)}}>
       {task?.status === 'RETURNED' ? 'Bổ sung và gửi lại yêu cầu' : `Gửi yêu cầu riêng cho ${teams[group]}`}
     </Button>
     {!task && <p className={workspaceStyles.sectionMeta}>Dùng khi cần giao nội dung riêng cho bộ phận này.</p>}
     <div id={formId} hidden={!open}>
-      <SendRequest path={path} group={group} initialMessage={task?.request ?? ''} onChanged={onChanged} />
+      {opened && <SendRequest preserveDraft={preserveDraft} enabled={enabled} path={path} group={group} initialMessage={task?.request ?? ''} onChanged={onChanged} />}
     </div>
   </div>
 }
 
-function SendRequest({ path, group, initialMessage, onChanged }: {
+function SendRequest({ path, group, initialMessage, onChanged, enabled = true, preserveDraft = false }: {
+  enabled?: boolean
+  preserveDraft?:boolean
   path: string
   group: Group
   initialMessage: string
@@ -272,12 +275,13 @@ function SendRequest({ path, group, initialMessage, onChanged }: {
   const [message, setMessage] = useState(initialMessage)
   const id = useId()
   const send = useWorkMutation(path, onChanged)
+  useFormChanges(preserveDraft&&message!==initialMessage,send.busy)
   return (
     <form
       className={styles.form}
       onSubmit={event => {
         event.preventDefault()
-        if (message.trim()) void send.run('POST', { request: message.trim() })
+        if (enabled && message.trim()) void send.run('POST', { request: message.trim() })
       }}
     >
       <Field
@@ -299,7 +303,7 @@ function SendRequest({ path, group, initialMessage, onChanged }: {
           onChange={event => setMessage(event.target.value)}
         />
       </Field>
-      <Button type="submit" autoWidth busy={send.busy} disabled={!message.trim()}>
+      <Button type="submit" autoWidth busy={send.busy} disabled={!enabled || !message.trim()}>
         Gửi yêu cầu chuẩn bị
       </Button>
       {send.error && (
@@ -826,4 +830,13 @@ function WorkItem({ task, onChanged, current }: { task: Task; onChanged: () => v
       )}
     </div>
   )
+}
+
+/** CRM action slot. Mutations and recovery stay in the existing request controls. */
+export function CrmWorkActions({cruiseId,work,enabled,budgetReady,onChanged,group='ASM'}:{group?:Group;cruiseId:string;work:Work;enabled:boolean;budgetReady:boolean;onChanged:()=>void}) {
+  const task=work.tasks.find(item=>item.group===group)
+  return <>
+    {group==='ASM'&&task&&work.canReopenAsm&&<ReopenProgram task={task} enabled={enabled} onChanged={onChanged}/>}
+    {(group==='ASM'||work.shipAssigned)&&showStandaloneHandoff(work.canDispatch,true,task?.status,work.staffingRequestId)&&<ComposeRequest preserveDraft path={`${root}/${encodeURIComponent(cruiseId)}/${group}`} group={group} task={task} enabled={enabled&&budgetReady} onChanged={onChanged}/>}
+  </>
 }

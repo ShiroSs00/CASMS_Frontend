@@ -1,3 +1,6 @@
+import { CrmDossierNavigation, CrmDossierSection } from './CrmDossierNavigation'
+import { useCrmDossierNavigation } from '../hooks/useCrmDossierNavigation'
+import crmStyles from './CrmCruiseWorkspace.module.css'
 import { workspaceFromPathname } from '@/shared/routing'
 import { OperatingBudgetHistory } from './OperatingBudgetHistory'
 import type { ReactNode } from 'react'
@@ -86,12 +89,13 @@ function conflictCopy(error:ApiError):string{
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }
-type CruisePlanReviewProps = {packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
+type BudgetRead={data:import('../api/preparation-api').OperatingBudget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void}
+type CruisePlanReviewProps = {providedBudget?:BudgetRead;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
 export function CruisePlanReview(props:CruisePlanReviewProps){
  const access=useSessionAccess()
  return <CruisePlanReviewContent key={`${access.userId}:${props.cruiseId}`} {...props}/>
 }
-function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
+function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -104,8 +108,12 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
 
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
+ const dossierNav=useCrmDossierNavigation()
+ const crmDossier=mode==='dossier'&&packageSelectionPlacement==='external'
  const readDossierBudget=!readOnly&&allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
- const dossierBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId]))
+ const hasProvidedBudget=Boolean(providedBudget)
+ const fallbackBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget&&!hasProvidedBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId,hasProvidedBudget]))
+ const dossierBudget=providedBudget??fallbackBudget
  const coordinatorSections=coordinatorDossierSections(dossier.data?.sections??[])
  const pendingSections=coordinatorSections.filter(section=>!['SUBMITTED','CONFIRMED'].includes(section.status))
  const dossierAllowed=Boolean(dossier.data&&!dossier.loading&&!dossier.error&&dossier.data.coordinatorUserId===access.userId&&access.has('CRUISE_PREPARATION_SUBMIT')&&pendingSections.every(section=>section.allowedActions.includes('SUBMIT')))
@@ -421,6 +429,8 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
       </div>
     </div>
 
+    {crmDossier&&<CrmDossierNavigation current={dossierNav.current} onChange={dossierNav.select}/>}
+    <CrmDossierSection name="summary" current={dossierNav.current} enabled={crmDossier}>
     {planConditions}
 
     {readDossierBudget && data.submittedSnapshot == null && (
@@ -446,29 +456,34 @@ function CruisePlanReviewContent({cruiseId,refreshKey=0,onChanged,onSection,onRe
       </div>
     )}
 
+    {crmDossier&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary" includePricing={false}/>}
+    </CrmDossierSection>
+    <div className={crmDossier?crmStyles.dossierGrid:styles.dossierColumns}><CrmDossierSection name="terms" current={dossierNav.current} enabled={crmDossier}>
     {packageSelectionPlacement==='external' && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Xem gói và phiên bản giá đã chọn</Button>}
     {!historical && packageSelectionPlacement==='external' && data.submittedSnapshot == null && <PlanTermsReference cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} editable={editablePlan} onChanged={refreshPlan} />}
-    <div className={styles.dossierColumns}>
       <div className={styles.dossierMainCol}>
         {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+        {historical&&!data.unifiedPackageReview&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary"/>}
         {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
-        {!data.unifiedPackageReview&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
-      </div>
+        {!data.unifiedPackageReview&&!historical&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
+      </div></CrmDossierSection><CrmDossierSection name="windows" current={dossierNav.current} enabled={crmDossier}>
+      {historical&&<p>Các mốc nhận đặt chỗ và hướng dẫn lịch sử chưa được xác minh trong phần dữ liệu này.</p>}
       {!historical && <aside className={styles.dossierSupporting} aria-label="Khung thời gian nhận đặt chỗ và hướng dẫn">
         <section className={styles.dossierWindowsCard}>
           <h3>Nhận đặt chỗ và hướng dẫn</h3>
           <PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={refreshPlan} editable={editablePlan}/>
         </section>
       </aside>}
-    </div>
+    </CrmDossierSection></div>
 
     {data.submittedSnapshot != null && (
-      <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi">
-        <h3>Nội dung bản kế hoạch đã gửi</h3>
-        <PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience={manager ? 'crm' : 'ops'} />
-      </section>
+      crmDossier ? <>{(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></CrmDossierSection>)}</> : <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>
     )}
     {data.planStatus === 'APPROVED' && preparationContent}
+    {crmDossier&&<>
+      {data.submittedSnapshot==null&&(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled><p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>{onSection&&<Button tone="secondary" onClick={()=>onSection(group==='schedule'?'schedule':group==='program'?'program':'overview')}>Xem dữ liệu hiện tại</Button>}</CrmDossierSection>)}
+      <CrmDossierSection name="history" current={dossierNav.current} enabled><h3>Lịch sử xét duyệt</h3>{data.recentEvents?.length?<ol className={crmStyles.decisionHistory}>{data.recentEvents.map(event=><li key={event.eventId}><strong>{({SUBMIT:'Gửi hồ sơ',SUPPLEMENT_PREPARATION:'Gửi bổ sung hồ sơ',WITHDRAW:'Thu hồi hồ sơ',APPROVE:'Phê duyệt',REJECT:'Từ chối',REQUEST_REVISION:'Yêu cầu bổ sung',SET_READY:'Xác nhận điều kiện vận hành'} as Record<string,string>)[event.action]??'Cập nhật hồ sơ'} · Phiên bản {event.revision}</strong><span>{event.occurredAt?journeyTime(event.occurredAt):'Chưa có thời điểm'}</span>{event.reason&&<p>{event.reason}</p>}</li>)}</ol>:<p>Chưa có sự kiện xét duyệt trong dữ liệu trả về.</p>}</CrmDossierSection>
+    </>}
    </> : <>
    {planConditions}
    {mode==='review'&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}

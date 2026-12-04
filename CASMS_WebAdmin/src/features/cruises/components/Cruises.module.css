@@ -1019,3 +1019,16 @@
 .crmForm .formActions { gap:var(--space-3); padding-block:var(--space-4); }
 @media (max-width:1100px) { .crmList .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .crmForm .departureCreateLayout { grid-template-columns:minmax(14rem,.8fr) minmax(0,1.5fr); } }
 @media (max-width:760px) { .crmList .filters,.crmForm .departureCreateLayout { grid-template-columns:minmax(0,1fr); } .crmForm .departureCreateSource { position:static; } }
+
+.crmResultsToolbar { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:var(--space-3); }
+.crmResultsToolbar h2 { margin:0; font-size:var(--text-xl); }
+.crmList .filters { grid-template-columns:minmax(15rem,2fr) minmax(13rem,1.2fr) minmax(10rem,1fr) minmax(12rem,1.2fr) auto; }
+.crmList table :where(th,td):last-child { position:sticky; right:0; background:var(--surface-default); min-width:8rem; }
+.crmForm .departureCreateLayout { display:grid; grid-template-columns:minmax(0,1fr) minmax(18rem,.6fr); align-items:start; gap:var(--space-5); }
+.crmForm .departureCreateSource { position:sticky; top:var(--space-4); display:grid; gap:var(--space-4); }
+.departurePreview { display:grid; gap:var(--space-4); padding:var(--space-5); border:1px solid var(--border-default); border-radius:var(--radius-panel); background:var(--surface-default); }
+.departurePreview h2 { margin:0; font-size:var(--text-xl); }
+.crmForm .departureTiming { display:grid; gap:var(--space-3); padding:0; border:0; background:transparent; }
+.crmForm .crmEditGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-5); align-items:start; }
+@media (max-width:1150px) { .crmList .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:900px) { .crmForm .departureCreateLayout,.crmForm .crmEditGrid { grid-template-columns:1fr; } .crmForm .departureCreateSource { position:static; } }

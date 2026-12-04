@@ -1,9 +1,9 @@
 import { routes } from '@/shared/routing'
 import { businessCopy } from '@/shared/i18n/business-copy'
-import { useCallback, useState } from 'react'
-import { Link } from 'react-router'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
-import { Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader } from '@/shared/ui'
 import { usePlanning } from '../hooks'
 import type { TripFilters } from '../api/gateway'
 import { type Trip } from '../model/plan'
@@ -12,10 +12,12 @@ import { versionContext, workingVersionLabel } from '../model/version-context'
 
 export function TripListPage() {
   const { gateway, root, can } = usePlanning()
-  const [page, setPage] = useState(0)
-  const [statusFilter, setStatusFilter] = useState('')
-  const [filters, setFilters] = useState<TripFilters>({ search: '', durationGroup: '', plannedScope: '' })
-  const [searchText, setSearchText] = useState('')
+  const [params,setParams]=useSearchParams()
+  const [page, setPage] = useState(()=>Math.max(0,Number(params.get('page'))||0))
+  const [statusFilter, setStatusFilter] = useState(()=>params.get('status')??'')
+  const [filters, setFilters] = useState<TripFilters>({ search: params.get('search')??'', durationGroup: (params.get('duration')??'') as TripFilters['durationGroup'], plannedScope: (params.get('scope')??'') as TripFilters['plannedScope'] })
+  const [searchText, setSearchText] = useState(filters.search)
+  useEffect(()=>{const next=new URLSearchParams();if(page)next.set('page',String(page));if(statusFilter)next.set('status',statusFilter);if(filters.search)next.set('search',filters.search);if(filters.durationGroup)next.set('duration',filters.durationGroup);if(filters.plannedScope)next.set('scope',filters.plannedScope);setParams(next,{replace:true})},[page,statusFilter,filters,setParams])
 
   const list = useReadQuery(
     `trips:${gateway.mode}:${page}:${statusFilter}:${JSON.stringify(filters)}`,
@@ -33,8 +35,8 @@ export function TripListPage() {
 
   return (
     <>
-      <PageHeader title="Khung chuyến và lịch trình"
-        actions={can('TRIP_CREATE') && !gateway.readOnly ? <ButtonLink to={`${root}/new`}>Tạo khung chuyến</ButtonLink> : undefined} />
+      <PageHeader title="Khung chuyến"
+        actions={can('TRIP_CREATE') && !gateway.readOnly ? <ButtonLink to={`${root}/new?${new URLSearchParams({list:params.toString()})}`}>Tạo khung chuyến</ButtonLink> : undefined} />
       <section className={styles.listPanel} aria-label="Khung chuyến">
         <form
           className={`${styles.filters} ${styles.tripFilters}`}
@@ -130,7 +132,7 @@ export function TripListPage() {
             ) : (
               can('TRIP_CREATE') &&
               !gateway.readOnly && (
-                <Link className={styles.primaryLink} to={`${root}/new`}>
+                <Link className={styles.primaryLink} to={`${root}/new?${new URLSearchParams({list:params.toString()})}`}>
                   Tạo khung chuyến
                 </Link>
               )
@@ -141,10 +143,10 @@ export function TripListPage() {
             label="Khung chuyến"
             headers={['Khung chuyến', 'Phạm vi và thời lượng', 'Phiên bản đã chốt', 'Bản nháp', 'Cập nhật', 'Thao tác']}
           >
-            {[...list.data.content].sort((a, b) => b.tripCode.localeCompare(a.tripCode, 'vi', { numeric: true })).map(trip => (
+            {list.data.content.map(trip => (
               <TripListRow
                 key={trip.tripId}
-                trip={trip}
+                trip={trip} listQuery={params.toString()}
 
               />
             ))}
@@ -183,7 +185,8 @@ export function TripListPage() {
   )
 }
 
-function TripListRow({ trip }: { trip: Trip }) {
+function TripListRow({ trip, listQuery }: { trip: Trip; listQuery: string }) {
+  const scheduleQuery=new URLSearchParams({list:listQuery})
   const { gateway, root, can } = usePlanning()
 
   const [inspectVersions, setInspectVersions] = useState(false)
@@ -216,7 +219,7 @@ function TripListRow({ trip }: { trip: Trip }) {
   return (
     <tr>
       <th scope="row">
-        <Link className={styles.tripName} to={`${root}/${trip.tripId}/schedule`}>
+        <Link className={styles.tripName} to={`${root}/${trip.tripId}/schedule?${scheduleQuery}`}>
           {trip.name}
         </Link>
         <span className={styles.cellMeta}>
@@ -239,23 +242,19 @@ function TripListRow({ trip }: { trip: Trip }) {
           : needsContext && detail.loading ? <span role="status">Đang xác minh mẫu…</span>
           : detail.error ? <div><span>Chưa tải được mẫu đã chốt.</span><Button tone="text" size="compact" onClick={detail.retry}>Tải lại</Button></div>
           : contextMissing && !inspectVersions ? <Button tone="text" size="compact" onClick={() => setInspectVersions(true)}>Đối chiếu phiên bản đã chốt</Button>
-          : published !== undefined ? <Link className={styles.templateReference} to={`${root}/${trip.tripId}/schedule?view=published`}>Mẫu {published}<span>Đã chốt</span></Link>
-          : <span className={styles.muted}>Chưa có mẫu đã chốt</span>}
+          : published !== undefined ? <div className={styles.versionCell}><Badge label={`Đã chốt · Bản ${published}`} tone="success"/><Link to={`${root}/${trip.tripId}/schedule?${scheduleQuery}&view=published`}>Xem phiên bản đã chốt</Link></div>
+          : <span className={styles.muted}>—</span>}
       </td>
       <td>
         <div className={styles.tripNextTask}>
-          <span>{working !== undefined ? `${workingVersionLabel(workingStatus ?? 'DRAFT')} · Bản ${working}` : isArchived ? 'Tra cứu lịch trình đã lưu' : 'Chưa có bản chỉnh sửa'}</span>
+          {working!==undefined?<Badge label={`${workingVersionLabel(workingStatus??'DRAFT')} · Bản ${working}`} tone="warning"/>:<span>—</span>}
         </div>
       </td>
-      <td>{trip.updatedAt ? new Date(trip.updatedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa có dữ liệu'}</td>
+      <td>{trip.updatedAt ? new Date(trip.updatedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '—'}</td>
       <td><div className={styles.tableActions}>
-          {versions.published && can('CRUISE_CREATE') && <ButtonLink tone="secondary" size="compact" to={routes.cruiseManagement.cruises.new({ sourceVersionId: versions.published.versionId })}>Tạo chuyến khởi hành</ButtonLink>}
-          <ButtonLink tone="text" size="compact" to={`${root}/${trip.tripId}/schedule`}>Xem lịch trình</ButtonLink>
-          {(canContinueDraft || published === undefined) && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${trip.tripId}/schedule`}>
-            {canContinueDraft ? 'Tiếp tục bản nháp' : 'Mở lịch trình'}
-          </ButtonLink>}
-        </div>
-      </td>
+        <ButtonLink tone="secondary" size="compact" to={`${root}/${trip.tripId}/schedule?${scheduleQuery}`}>{canContinueDraft?'Tiếp tục bản nháp':'Xem lịch trình'}</ButtonLink>
+        {versions.published && can('CRUISE_CREATE') && <ButtonLink tone="text" size="compact" to={routes.cruiseManagement.cruises.new({sourceVersionId:versions.published.versionId})}>Tạo chuyến khởi hành</ButtonLink>}
+      </div></td>
     </tr>
   )
 }
