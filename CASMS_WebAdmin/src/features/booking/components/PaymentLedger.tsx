@@ -438,7 +438,7 @@ function PaymentLedgerContent({
 
       <p className={styles.helper}>
         Giao dịch VietQR được hệ thống ghi nhận tự động khi tiền vào khớp chính xác lệnh thu; mọi khoản sai lệch được
-        chuyển sang mục Đối soát VietQR / SePay. Ghi nhận tiền không thay thế việc chấp nhận hợp đồng bản cứng.
+        chuyển sang mục Đối soát VietQR / SePay. Ghi nhận tiền không thay thế việc chấp nhận hợp đồng điện tử hoặc đối chiếu bản ký.
       </p>
 
       {pending && (

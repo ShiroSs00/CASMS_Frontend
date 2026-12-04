@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Notice } from '@/shared/ui'
@@ -6,6 +6,7 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api'
 import {
   CheckoutOutcomeUncertainError,
+  matchesPendingAttemptIntent,
   sepayPaymentApi,
   vietQrAttemptStorage,
   type BookingPaymentOptions,
@@ -14,6 +15,7 @@ import {
   type SepayCheckoutOrder,
 } from '../api/sepay-payment-api'
 import { bookingMoney } from '../model/booking-presentation'
+import { collectibleBalance } from '../model/booking-financials'
 import { HOLD_EXPIRED_CUSTOMER_COPY, isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingWhen } from '../model/real-booking-view'
 import { VietQrCheckoutModal } from './VietQrCheckoutModal'
@@ -43,11 +45,63 @@ export function BookingPaymentActionCard({
   const access = useSessionAccess()
   const isPassenger = access.status === 'ready' && access.roles.includes('PASSENGER')
   const userId = access.userId ?? ''
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [paidDraftContractBusy, setPaidDraftContractBusy] = useState(false)
+  const [paidDraftContractError, setPaidDraftContractError] = useState('')
+  const [paidDraftContractNotice, setPaidDraftContractNotice] = useState('')
+
+  // BP-002: Schedule automatic expiry transition at holdExpiresAt without requiring manual reload.
+  useEffect(() => {
+    if (booking.bookingStatus !== 'Draft' || !booking.holdExpiresAt) return
+    const expiresMs = Date.parse(booking.holdExpiresAt)
+    if (Number.isNaN(expiresMs)) return
+    const delayMs = expiresMs - Date.now()
+    if (delayMs <= 0) {
+      const timer = window.setTimeout(() => setNowMs(Date.now()), 0)
+      return () => window.clearTimeout(timer)
+    }
+    const cappedDelay = Math.min(delayMs + 250, 2_147_483_647)
+    const timer = window.setTimeout(() => {
+      setNowMs(Date.now())
+      onBookingReload()
+    }, cappedDelay)
+    return () => window.clearTimeout(timer)
+  }, [booking.bookingStatus, booking.holdExpiresAt, onBookingReload])
+
   if (!isPassenger) return null
   if (booking.bookingStatus === 'Cancelled') return null
-  const isFullyPaid = booking.outstandingBalance != null && booking.outstandingBalance <= 0
-  const draftHoldExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
-  if (isFullyPaid && !draftHoldExpired) {
+  const isFullyPaid = booking.fullyPaid === true
+  const collectionBlocked = collectibleBalance(booking) === 0 && !isFullyPaid
+  const draftHoldExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, nowMs)
+  const needsContractAcceptance =
+    booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted'
+
+  async function acceptPaidDraftContract() {
+    if (paidDraftContractBusy) return
+    if (isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, Date.now())) {
+      setNowMs(Date.now())
+      setPaidDraftContractError(HOLD_EXPIRED_CUSTOMER_COPY)
+      onBookingReload()
+      return
+    }
+    setPaidDraftContractBusy(true)
+    setPaidDraftContractError('')
+    setPaidDraftContractNotice('')
+    try {
+      await realBookingApi.acceptContract(booking.bookingId, `E-CONTRACT-${booking.bookingReference}`)
+      setPaidDraftContractNotice('Đã chấp nhận hợp đồng điện tử thành công.')
+      onBookingReload()
+    } catch (reason) {
+      setPaidDraftContractError(
+        reason instanceof Error ? reason.message : 'Chưa thể chấp nhận hợp đồng điện tử. Vui lòng thử lại.',
+      )
+    } finally {
+      setPaidDraftContractBusy(false)
+    }
+  }
+
+  // BP-001: Only short-circuit to completed state when contract is accepted and booking is Confirmed.
+  if (isFullyPaid && !draftHoldExpired && !needsContractAcceptance) {
     return (
       <div className={styles.paymentActionBox} role="status">
         <div className={styles.paymentHeaderRow}>
@@ -60,6 +114,42 @@ export function BookingPaymentActionCard({
       </div>
     )
   }
+  if (isFullyPaid && !draftHoldExpired && needsContractAcceptance) {
+    return (
+      <div className={styles.paymentActionBox} role="region" aria-label="Hoàn tất hợp đồng điện tử">
+        <div className={styles.paymentHeaderRow}>
+          <strong>Trạng thái thanh toán</strong>
+          <Badge label="Đã thanh toán đủ" tone="success" />
+        </div>
+        <Notice title="Xác nhận hợp đồng điện tử để hoàn tất đặt chỗ" tone="info">
+          <p>
+            Đặt chỗ đã thanh toán đủ. Vui lòng chấp nhận hợp đồng điện tử để hệ thống chuyển đặt chỗ sang{' '}
+            <strong>Đã xác nhận</strong> trước khi hết thời hạn giữ chỗ.
+          </p>
+          <div className={styles.actions}>
+            <Button
+              autoWidth
+              busy={paidDraftContractBusy}
+              disabled={paidDraftContractBusy}
+              onClick={() => void acceptPaidDraftContract()}
+            >
+              {paidDraftContractBusy ? 'Đang ghi nhận hợp đồng…' : 'Chấp nhận hợp đồng điện tử'}
+            </Button>
+          </div>
+        </Notice>
+        {paidDraftContractNotice && (
+          <Notice title="Hợp đồng điện tử" tone="success">
+            {paidDraftContractNotice}
+          </Notice>
+        )}
+        {paidDraftContractError && (
+          <Notice title="Chưa thể chấp nhận hợp đồng" tone="error">
+            {paidDraftContractError}
+          </Notice>
+        )}
+      </div>
+    )
+  }
   if (isFullyPaid && draftHoldExpired) {
     return (
       <div className={styles.paymentActionBox} role="status">
@@ -69,11 +159,13 @@ export function BookingPaymentActionCard({
       </div>
     )
   }
+  if (collectionBlocked) return <Notice title="Không có khoản cần thanh toán thêm" tone="info">Các khoản đã ghi nhận đang được đối chiếu. Bạn có thể xem số tiền và lịch sử giao dịch bên dưới.</Notice>
   return (
     <BookingPaymentActionCardContent
       key={`${userId}:${booking.bookingId}`}
       userId={userId}
       booking={booking}
+      nowMs={nowMs}
       onBookingReload={onBookingReload}
     />
   )
@@ -82,10 +174,12 @@ export function BookingPaymentActionCard({
 function BookingPaymentActionCardContent({
   userId,
   booking,
+  nowMs,
   onBookingReload,
 }: {
   userId: string
   booking: BookingDetail
+  nowMs: number
   onBookingReload: () => void
 }) {
   const optionsQuery = useReadQuery(
@@ -111,6 +205,18 @@ function BookingPaymentActionCardContent({
 
   async function acceptOnlineContract() {
     if (contractBusy || lock.current) return
+    if (
+      isBookingHoldExpired(
+        optionsQuery.data?.bookingStatus ?? booking.bookingStatus,
+        optionsQuery.data?.holdExpiresAt ?? booking.holdExpiresAt,
+        Date.now(),
+      )
+    ) {
+      setError(HOLD_EXPIRED_CUSTOMER_COPY)
+      onBookingReload()
+      optionsQuery.retry()
+      return
+    }
     setContractBusy(true)
     setError('')
     setContractNotice('')
@@ -166,6 +272,7 @@ function BookingPaymentActionCardContent({
   const holdExpired = isBookingHoldExpired(
     options.bookingStatus ?? booking.bookingStatus,
     options.holdExpiresAt ?? booking.holdExpiresAt,
+    nowMs,
   )
   const isResolvingUnknown = Boolean(unresolvedIntent)
   const canSwitchToFull = Boolean(
@@ -188,13 +295,25 @@ function BookingPaymentActionCardContent({
   const selectedSequenceNo = selectedType === 'FULL' ? null : (recommended?.sequenceNo ?? null)
   const selectedLabel =
     selectedType === 'FULL'
-      ? 'Thanh toán toàn bộ số dư còn lại'
+      ? 'Thanh toán số tiền còn được thu'
       : (recommended?.label ?? 'Thanh toán đặt chỗ')
   const selectedDueAt =
     selectedType === 'FULL' ? (options.fullPaymentOption?.dueAt ?? null) : (recommended?.dueAt ?? null)
 
   async function startCheckout(replayOnly = false) {
     if (lock.current || !options || !options.vietQrEligible || holdExpired) return
+    if (
+      isBookingHoldExpired(
+        options.bookingStatus ?? booking.bookingStatus,
+        options.holdExpiresAt ?? booking.holdExpiresAt,
+        Date.now(),
+      )
+    ) {
+      setError(HOLD_EXPIRED_CUSTOMER_COPY)
+      onBookingReload()
+      optionsQuery.retry()
+      return
+    }
     if (unresolvedIntent && !replayOnly) return
     lock.current = true
     setBusy(true)
@@ -203,6 +322,7 @@ function BookingPaymentActionCardContent({
 
     // B03-03: Preserve original unresolved intent verbatim; never silently generate a replacement key while unknown.
     const intent: PendingAttemptIntent = unresolvedIntent ?? {
+      bookingId: booking.bookingId,
       idempotencyKey: `VQR-${booking.bookingId.slice(0, 8)}-${selectedType}-${selectedSequenceNo ?? 0}-${crypto.randomUUID().slice(0, 8)}`,
       paymentType: selectedType,
       installmentId: selectedInstallmentId,
@@ -234,8 +354,12 @@ function BookingPaymentActionCardContent({
         reason instanceof ApiError
         && (reason.status === 409 || (reason.code != null && BALANCE_CONFLICT_CODES.has(reason.code)))
       ) {
-        vietQrAttemptStorage.clear(userId, booking.bookingId)
-        setUnresolvedIntent(null)
+        if (!unresolvedIntent) {
+          // A definitively rejected new attempt can be discarded. An earlier unknown
+          // attempt must remain available for readback even when its replay conflicts.
+          vietQrAttemptStorage.clear(userId, booking.bookingId)
+          setUnresolvedIntent(null)
+        }
         setBalanceChanged(true)
         setError(
           reason.code === 'BOOKING_HOLD_EXPIRED'
@@ -270,8 +394,10 @@ function BookingPaymentActionCardContent({
   }
 
   function reopenMatchingPending(order: SepayCheckoutOrder) {
-    vietQrAttemptStorage.clear(userId, booking.bookingId)
-    setUnresolvedIntent(null)
+    if (unresolvedIntent && matchesPendingAttemptIntent(unresolvedIntent, order)) {
+      vietQrAttemptStorage.clear(userId, booking.bookingId)
+      setUnresolvedIntent(null)
+    }
     setError('')
     setActiveOrder(order)
   }
@@ -279,7 +405,7 @@ function BookingPaymentActionCardContent({
   return (
     <div className={styles.paymentActionBox}>
       {booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' && !holdExpired && (
-        <Notice title="Xác nhận hợp đồng điện tử (RG-11)" tone="info">
+        <Notice title="Xác nhận hợp đồng điện tử" tone="info">
           <p>
             Để đặt chỗ tự động chuyển sang <strong>Đã xác nhận</strong> ngay khi thanh toán đủ khoản yêu cầu qua
             VietQR, vui lòng chấp nhận hợp đồng điện tử trực tuyến.
@@ -332,7 +458,7 @@ function BookingPaymentActionCardContent({
                     Nội dung chuyển khoản: <strong className={styles.monoCode}>{payablePendingOrder.transferContent}</strong>
                   </p>
                 </div>
-                <Button autoWidth onClick={() => reopenMatchingPending(payablePendingOrder)}>
+                <Button tone={booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' ? 'secondary' : 'primary'} autoWidth onClick={() => reopenMatchingPending(payablePendingOrder)}>
                   Mở lại mã VietQR đang chờ
                 </Button>
               </div>
@@ -346,16 +472,19 @@ function BookingPaymentActionCardContent({
             </Notice>
           )}
 
-          {unresolvedIntent && !payablePendingOrder && (
+          {unresolvedIntent && (
             <Notice title="Yêu cầu tạo mã VietQR trước chưa rõ kết quả" tone="warning">
               <p>
                 Hệ thống đang giữ nguyên yêu cầu cho khoản{' '}
                 <strong>{bookingMoney(unresolvedIntent.expectedAmountVnd, 'VND')}</strong> để tránh tạo trùng lệnh
                 thanh toán. Hãy tải lại trạng thái đặt chỗ trước, hoặc thử lại đúng yêu cầu cũ.
               </p>
+              {payablePendingOrder && !matchesPendingAttemptIntent(unresolvedIntent, payablePendingOrder) && (
+                <p>Mã VietQR đang chờ bên trên thuộc khoản khác. Yêu cầu trước vẫn được giữ lại; không chuyển khoản lần nữa khi chưa đối chiếu kết quả.</p>
+              )}
               {storageUnavailable && (
                 <p className={styles.helper}>
-                  Trình duyệt không hỗ trợ lưu tạm phiên (sessionStorage); không tải lại trang trước khi hoàn tất đối chiếu.
+                  Trình duyệt chưa lưu được yêu cầu này. Giữ trang đang mở và kiểm tra kết quả trước khi thử lại.
                 </p>
               )}
               <div className={styles.actions}>
@@ -409,7 +538,7 @@ function BookingPaymentActionCardContent({
                       onChange={() => setChoiceMode('FULL')}
                     />
                     <span>
-                      <strong>Thanh toán toàn bộ còn lại</strong> ·{' '}
+                      <strong>Thanh toán số tiền còn được thu</strong> ·{' '}
                       {bookingMoney(options.fullPaymentOption?.amountVnd ?? options.outstandingBalanceVnd, 'VND')}
                     </span>
                   </label>
@@ -417,7 +546,7 @@ function BookingPaymentActionCardContent({
               )}
 
               <div className={styles.actions}>
-                <Button autoWidth busy={busy} disabled={busy} onClick={() => void startCheckout(false)}>
+                <Button tone={booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' ? 'secondary' : 'primary'} autoWidth busy={busy} disabled={busy} onClick={() => void startCheckout(false)}>
                   {busy
                     ? 'Đang tạo mã VietQR…'
                     : `Thanh toán qua VietQR · ${bookingMoney(selectedAmountVnd, 'VND')}`}

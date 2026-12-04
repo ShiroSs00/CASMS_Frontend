@@ -3,6 +3,7 @@ import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Empty, Field, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api'
+import { isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingMutationFailure } from '../model/booking-mutation'
 import { canManageBooking } from '../model/booking-permissions'
 import { bookingContractStatus } from '../model/real-booking-view'
@@ -37,6 +38,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
   const canChangeCabin = cabinPermission && legacyPassengers.length > 0
   const contractMissing = booking.contractStatus !== 'Accepted'
   const depositShort = booking.totalPaidAmount != null && booking.totalPaidAmount < booking.requiredDepositAmount
+  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
 
   const choosingCabin = action === 'cabin'
   const cabins = useReadQuery('booking-change-cabins:' + booking.cruiseId + ':' + choosingCabin,
@@ -47,7 +49,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
     : undefined
   const currentCabin = cabins.data?.find(item => item.cabinId === person?.cabinId)
   const targetCabin = candidates?.find(item => item.cabinId === cabinId)
-  const canSubmit = action === 'confirm' ? canConfirm && !contractMissing && !depositShort && !depositRejection?.needsReadback
+  const canSubmit = action === 'confirm' ? canConfirm && !holdExpired && !contractMissing && !depositShort && !depositRejection?.needsReadback
     : action === 'cancel' ? canCancel && Boolean(reason.trim())
     : action === 'cabin' && canChangeCabin && targetCabin != null
 

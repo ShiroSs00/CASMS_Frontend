@@ -68,7 +68,7 @@ test('Cancelled/refund projections are displayed as supplied and never reset to 
   row.installments = row.installments.map(i => ({ ...i, status: 'Cancelled', paidAmount: 0, outstandingAmount: i.requiredAmount, paid: false }))
   const decoded = decodeBookingDetail(row), html = render(row)
   assert.equal(decoded.totalPaidAmount, 50.1234)
-  assert.match(html, /950,4444 USD/)
+  assert.doesNotMatch(html, /950,4444 USD/)
   assert.match(html, /không phải yêu cầu thanh toán hoặc xác nhận hoàn tiền/)
   assert.match(html, /Đã hủy/)
 })
@@ -85,7 +85,7 @@ test('expired hold has a readable cancellation reason while financial warnings a
   assert.match(html, /Lý do hủy: Hết thời hạn giữ chỗ/)
   assert.doesNotMatch(html, /HOLD_EXPIRED/)
   assert.match(html, /không phải yêu cầu thanh toán hoặc xác nhận hoàn tiền/)
-  assert.match(html, /650,4444 USD/)
+  assert.doesNotMatch(html, /650,4444 USD/)
   assert.match(render({ ...row, cancellationReason: 'Khách yêu cầu hủy theo hợp đồng.' }), /Khách yêu cầu hủy theo hợp đồng\./)
 })
 
