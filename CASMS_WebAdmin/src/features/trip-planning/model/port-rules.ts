@@ -387,8 +387,8 @@ export function departureWindowTemplateViolations(
       })
     }
 
-    let checkPointSec: number | null = null
-    let cutoffSec: number | null = null
+    let checkPointSec: number | null
+    let cutoffSec: number | null
     if (entry.kind === 'SHORE_EXCURSION') {
       const stop = content.stops.find(s => s.clientKey === entry.stopClientKey)
       if (!stop || !stop.plannedArrivalTime) continue

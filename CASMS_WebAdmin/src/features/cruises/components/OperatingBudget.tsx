@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessErrorMessage } from '@/shared/api/business-errors'
-import { Badge, Button, Field, Notice } from '@/shared/ui'
+import { Badge, Button, Field, Notice, useFormChanges } from '@/shared/ui'
 import { formatOperatingBudget, operatingBudgetInput, preparationApi, type OperatingBudget as Budget } from '../api/preparation-api'
 import styles from './ManagerWorkspace.module.css'
 
@@ -14,6 +14,7 @@ export function OperatingBudget({
   retry,
   onSaved,
   prioritizeEntry = false,
+  readOnly = false,
 }: {
   cruiseId: string
   budget: Budget | null
@@ -21,13 +22,14 @@ export function OperatingBudget({
   loadError: Error | null
   retry: () => void
   onSaved: () => void
+  readOnly?: boolean
   prioritizeEntry?: boolean
 }) {
   const [recovered, setRecovered] = useState<{ source: Budget | null; value: Budget } | null>(null)
   const budget = recovered?.source === sourceBudget ? recovered.value : sourceBudget
   const [uncertain, setUncertain] = useState(false)
   const current = !loading && !loadError && !uncertain
-  const canEditBudget = current && Boolean(budget?.canEdit)
+  const canEditBudget = !readOnly && current && Boolean(budget?.canEdit)
   const field = useId()
   const [draft, setDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -36,6 +38,7 @@ export function OperatingBudget({
   const lock = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const entryRequired = prioritizeEntry && canEditBudget && !budget?.amountVnd
+  useFormChanges(draft !== null && draft !== (budget?.amountVnd ?? ''), busy || uncertain)
   const explicitEditing = draft !== null
   const editing = explicitEditing || entryRequired
   useEffect(() => {
@@ -113,13 +116,13 @@ export function OperatingBudget({
           </div>
         </div>
       )}
-      {budget?.canEdit && editing && (
+      {canEditBudget && editing && (
         <form
           className={styles.budgetEditor}
           noValidate
           onSubmit={async event => {
             event.preventDefault()
-            if (!canEditBudget || !value || value === budget.amountVnd || lock.current) return
+            if (!budget || !canEditBudget || !value || value === budget.amountVnd || lock.current) return
             lock.current = true
             setBusy(true)
             setError('')
@@ -160,7 +163,7 @@ export function OperatingBudget({
               required
               disabled={busy || !current}
               onChange={event => setDraft(event.target.value)}
-            /><Button type="submit" autoWidth busy={busy} disabled={!canEditBudget || !value || value === budget.amountVnd}>Lưu ngân sách</Button></div>
+            /><Button type="submit" autoWidth busy={busy} disabled={!canEditBudget || !value || value === budget?.amountVnd}>Lưu ngân sách</Button></div>
           </Field>
           <div className={styles.budgetActions}>
             {!entryRequired && <Button

@@ -109,3 +109,6 @@
 @media(max-width:760px) { .dayChoices { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); } }
 
 .listWorkspace { display:grid; gap:var(--space-4); min-width:0; }
+
+.historyPagination { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:center; padding-block:var(--space-4); border-block-start:1px solid var(--border-default); }
+.historyPagination > span { margin-inline-end:auto; font-variant-numeric:tabular-nums; color:var(--text-secondary); }

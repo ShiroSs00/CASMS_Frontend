@@ -289,7 +289,7 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
       label: 'Thiết kế hành trình',
       items: [
         { icon: 'route', label: 'Khung chuyến', to: '/cruise-management/trips', permissionMode: 'ALL', permissions: ['TRIP_READ'] },
-        { icon: 'globe', label: 'Phạm vi tour', to: '/cruise-management/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] },
+        { icon: 'globe', label: 'Phạm vi hành trình', to: '/cruise-management/trips/geography', permissionMode: 'ALL', permissions: ['TRIP_READ'], roles: ['CRUISE_MANAGER'] },
       ],
     },
     {

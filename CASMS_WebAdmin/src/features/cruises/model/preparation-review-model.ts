@@ -1,3 +1,4 @@
+import { staffingHrBeforeShip } from '../staffing/v2-workflow'
 import type { PlanView } from '../api/mainflow-api'
 import type { PackageCoverageView } from '../api/plan-packages'
 import { displayEmployeeIdentityWithSecondary, summarizeOperationalLeadership, type EmployeeIdentityRef } from '../staffing/employee-identity'
@@ -245,7 +246,7 @@ export function buildPreparationReviewModel(input: {
   const shipSummary = details ? buildShipReviewSummary(details) : null
   const plannedServices = details?.plannedServices ?? []
   const placementBlockerCount = plannedServices.filter(svc => Boolean(svc.placementBlocker)).length
-  const shipStageCompleted = Boolean(req && !req.shipPlanStale && SHIP_COMPLETED_STATUSES.has(req.status))
+  const shipStageCompleted = Boolean(req && !req.shipPlanStale && (staffingHrBeforeShip(req) ? ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : SHIP_COMPLETED_STATUSES.has(req.status)))
 
   const staffList = details?.staff ?? []
   const leadership = summarizeOperationalLeadership(staffList)
@@ -265,7 +266,7 @@ export function buildPreparationReviewModel(input: {
     const needed = act.requiredStaffCount ?? 1
     return act.staffIds.length >= needed
   }).length
-  const hrStageCompleted = Boolean(req && HR_COMPLETED_STATUSES.has(req.status))
+  const hrStageCompleted = Boolean(req && (staffingHrBeforeShip(req) ? ['PENDING_SHIP_REVIEW', 'SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : HR_COMPLETED_STATUSES.has(req.status)))
 
   const blocking: ValidationItem[] = []
   const warnings: ValidationItem[] = []
@@ -347,9 +348,9 @@ export function buildPreparationReviewModel(input: {
   if (asmStatus === 'PENDING') {
     incomplete.push({ code: 'ASM_PENDING', label: 'Quản lý dịch vụ chưa hoàn tất chương trình' })
   }
-  if (!req || ['RETURNED', 'CANCELLED'].includes(req.status)) {
+  if (['ready', 'empty'].includes(sources.staffing) && (!req || ['RETURNED', 'CANCELLED'].includes(req.status))) {
     incomplete.push({ code: 'STAFFING_NOT_STARTED', label: 'Chưa có phương án tàu và nhân sự đang xử lý' })
-  } else {
+  } else if (req && sources.staffing === 'ready') {
     if (!shipStageCompleted && !req.shipPlanStale) {
       incomplete.push({ code: 'SHIP_REVIEW_PENDING', label: 'Quản lý tàu chưa hoàn tất bố trí khu vực và máy POS' })
     }

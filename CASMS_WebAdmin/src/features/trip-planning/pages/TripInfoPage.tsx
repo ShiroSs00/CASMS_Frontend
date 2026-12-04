@@ -65,9 +65,9 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
     {!full&&<Notice title={trip?'Phạm vi chỉnh sửa hiện có':'Chức năng tạo đang chờ cập nhật'} tone="warning">{trip?'Chế độ hiện tại chỉ lưu tên và giới thiệu. Thời lượng, nhiều miền/quốc gia của biểu mẫu mới chưa có hợp đồng lưu đầy đủ.':'Chưa thể tạo khung chuyến ở đây. Bạn có thể quay lại danh sách và mở lịch trình của chuyến đã có.'}</Notice>}
     {!permitted&&<Notice title="Chỉ xem thông tin chuyến">Tài khoản hoặc trạng thái chuyến hiện tại không cho phép chỉnh sửa.</Notice>}
     {trip?.durationIssue&&<Notice title="Cần đối soát thời lượng" tone="warning">{trip.durationIssue}</Notice>}{locked&&<Notice title="Thời lượng đã khóa">Chuyến đi có mẫu đã chốt nên không thể đổi số ngày. Nếu cần đổi thời lượng, hãy <Link to={`${root}/new`}>tạo khung chuyến mới</Link>.</Notice>}
-    {recovery&&<OperationRecovery operation={operation} onClose={()=>setRecovery(false)}/>}<Panel title="Khung chuyến"><form id="trip-info" className={styles.single} onSubmit={e=>void save(e)} noValidate>
+    {recovery&&<OperationRecovery operation={operation} onClose={()=>setRecovery(false)}/>}<Panel><form id="trip-info" className={styles.single} onSubmit={e=>void save(e)} noValidate>
       <section className={styles.infoSection} aria-label="Tên và giới thiệu khung chuyến">
-      <Field htmlFor="trip-name" label="Tên chuyến *" error={show('name')}><input id="trip-name" value={form.name} maxLength={200} required disabled={!permitted||busy} aria-invalid={Boolean(show('name'))} onBlur={()=>setTouched(t=>({...t,name:true}))} onChange={e=>change('name',e.target.value)}/></Field>
+      <Field htmlFor="trip-name" label="Tên khung chuyến *" error={show('name')}><input id="trip-name" value={form.name} maxLength={200} required disabled={!permitted||busy} aria-invalid={Boolean(show('name'))} onBlur={()=>setTouched(t=>({...t,name:true}))} onChange={e=>change('name',e.target.value)}/></Field>
       <Field htmlFor="trip-description" label="Giới thiệu (tùy chọn)"><textarea id="trip-description" rows={4} value={form.description} disabled={!permitted||busy} onChange={e=>change('description',e.target.value)}/></Field>
       </section>
       <section className={styles.infoSection} aria-labelledby="trip-scope-heading">
@@ -80,12 +80,7 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
         <h3 id="trip-duration-heading">Thời lượng</h3>
       {(() => {
         const durationOptions = durations.data.filter(item => supportedDuration(item.id))
-        const effectiveOptions = durationOptions.length
-          ? durationOptions
-          : [
-              { id: 'SHORT', label: 'Ngắn ngày · 1–2 ngày' },
-              { id: 'LONG', label: 'Dài ngày · 3–5 ngày' },
-            ]
+        const effectiveOptions = durationOptions
         const fallbackBand = form.durationBand || (trip ? (trip.durationDays <= 2 ? 'SHORT' : 'LONG') : '')
         return <Field htmlFor="trip-band" label="Thời lượng *" error={durations.error||show('durationBand')}><select id="trip-band" value={fallbackBand} disabled={!permitted||busy||locked||(durations.loading&&!trip)||Boolean(durations.error)||(gateway.mode==='api'&&Boolean(trip))} aria-invalid={Boolean(show('durationBand'))} onBlur={()=>setTouched(t=>({...t,durationBand:true}))} onChange={e=>change('durationBand',e.target.value as TripInfo['durationBand'])}><option value="">{durations.loading&&!trip?'Đang tải thời lượng…':'Chọn thời lượng'}</option>{effectiveOptions.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select>{durations.error&&<Button type="button" tone="text" onClick={durations.retry}>Tải lại thời lượng</Button>}{gateway.mode==='api'&&trip&&!locked&&<small>Chuyến đang có giữ nhóm thời lượng để bảo toàn số ngày và nội dung. Chọn nhóm khác khi tạo chuyến mới.</small>}</Field>
       })()}
@@ -97,7 +92,7 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
         <div className={styles.departureTimeFields}>
           {([
             ['earliestDeparture', 'Giờ khởi hành sớm nhất'],
-            ['latestDeparture', 'Giờ khởi hành trễ nhất'],
+            ['latestDeparture', 'Giờ khởi hành muộn nhất'],
           ] as const).map(([field, label]) => (
             <Time24Field
               key={field}

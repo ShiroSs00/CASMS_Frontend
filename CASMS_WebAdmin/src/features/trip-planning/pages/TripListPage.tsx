@@ -1,3 +1,4 @@
+import { routes } from '@/shared/routing'
 import { businessCopy } from '@/shared/i18n/business-copy'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
@@ -138,7 +139,7 @@ export function TripListPage() {
         ) : (
           <DataTable
             label="Khung chuyến"
-            headers={['Khung chuyến', 'Hành trình', 'Mẫu đã chốt', 'Bản đang thiết kế']}
+            headers={['Khung chuyến', 'Phạm vi và thời lượng', 'Phiên bản đã chốt', 'Bản nháp', 'Cập nhật', 'Thao tác']}
           >
             {[...list.data.content].sort((a, b) => b.tripCode.localeCompare(a.tripCode, 'vi', { numeric: true })).map(trip => (
               <TripListRow
@@ -185,11 +186,13 @@ export function TripListPage() {
 function TripListRow({ trip }: { trip: Trip }) {
   const { gateway, root, can } = usePlanning()
 
-  const needsContext =
+  const [inspectVersions, setInspectVersions] = useState(false)
+  const contextMissing =
     Boolean(trip.structuralLockedAt || trip.status === 'READY') &&
     trip.latestVersionStatus !== 'PUBLISHED' &&
     !trip.versions
 
+  const needsContext = inspectVersions && contextMissing
   const detail = useReadQuery(
     `trip-list-context:${gateway.mode}:${trip.tripId}:${trip.revision}`,
     useCallback(
@@ -218,11 +221,7 @@ function TripListRow({ trip }: { trip: Trip }) {
         </Link>
         <span className={styles.cellMeta}>
           {trip.tripCode}
-          {trip.updatedAt
-            ? ` · Cập nhật ${new Date(trip.updatedAt).toLocaleDateString('vi-VN', {
-                timeZone: 'Asia/Ho_Chi_Minh',
-              })}`
-            : ''}
+
         </span>
       </th>
       <td>
@@ -239,14 +238,21 @@ function TripListRow({ trip }: { trip: Trip }) {
         {isArchived ? <span className={styles.muted}>Đã ngừng sử dụng</span>
           : needsContext && detail.loading ? <span role="status">Đang xác minh mẫu…</span>
           : detail.error ? <div><span>Chưa tải được mẫu đã chốt.</span><Button tone="text" size="compact" onClick={detail.retry}>Tải lại</Button></div>
+          : contextMissing && !inspectVersions ? <Button tone="text" size="compact" onClick={() => setInspectVersions(true)}>Đối chiếu phiên bản đã chốt</Button>
           : published !== undefined ? <Link className={styles.templateReference} to={`${root}/${trip.tripId}/schedule?view=published`}>Mẫu {published}<span>Đã chốt</span></Link>
           : <span className={styles.muted}>Chưa có mẫu đã chốt</span>}
       </td>
       <td>
         <div className={styles.tripNextTask}>
           <span>{working !== undefined ? `${workingVersionLabel(workingStatus ?? 'DRAFT')} · Bản ${working}` : isArchived ? 'Tra cứu lịch trình đã lưu' : 'Chưa có bản chỉnh sửa'}</span>
+        </div>
+      </td>
+      <td>{trip.updatedAt ? new Date(trip.updatedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa có dữ liệu'}</td>
+      <td><div className={styles.tableActions}>
+          {versions.published && can('CRUISE_CREATE') && <ButtonLink tone="secondary" size="compact" to={routes.cruiseManagement.cruises.new({ sourceVersionId: versions.published.versionId })}>Tạo chuyến khởi hành</ButtonLink>}
+          <ButtonLink tone="text" size="compact" to={`${root}/${trip.tripId}/schedule`}>Xem lịch trình</ButtonLink>
           {(canContinueDraft || published === undefined) && <ButtonLink tone="secondary" size="compact" autoWidth to={`${root}/${trip.tripId}/schedule`}>
-            {canContinueDraft ? 'Sửa bản nháp' : 'Xem lịch trình'}
+            {canContinueDraft ? 'Tiếp tục bản nháp' : 'Mở lịch trình'}
           </ButtonLink>}
         </div>
       </td>

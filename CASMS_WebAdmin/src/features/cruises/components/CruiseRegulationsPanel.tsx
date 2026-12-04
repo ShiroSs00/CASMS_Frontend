@@ -1,3 +1,4 @@
+import { useCruiseRegulationWriteAccess } from '../hooks/useCruiseRegulationWriteAccess'
 import { CruisePrivateRegulations } from './CruisePrivateRegulations'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Badge, Button, ButtonLink, Loading, Notice, Panel } from '@/shared/ui'
@@ -62,6 +63,7 @@ export function CruiseRegulationsPanel({
   void canReadShip
   void canReadShipRegulations
   const { cruise, departurePort } = detail
+  const writeAllowed = useCruiseRegulationWriteAccess(cruise.cruiseId, cruise.status)
   const [referenceMode, setReferenceMode] = useState<RegulationReferenceMode>('departure')
   const [nowRetryTick, setNowRetryTick] = useState(0)
   const [modeLoading, setModeLoading] = useState(false)
@@ -153,7 +155,7 @@ export function CruiseRegulationsPanel({
     <Panel
       title={`Quy định vận hành${countSuffix}`}
     >
-      <CruisePrivateRegulations cruiseId={cruise.cruiseId} canCreate={canAssign && cruise.status === 'DRAFT'} onSaved={handleAssigned}/>
+      <CruisePrivateRegulations cruiseId={cruise.cruiseId} canWrite={writeAllowed} canCreate={writeAllowed && canAssign && cruise.status === 'DRAFT'} onSaved={handleAssigned}/>
       <div className={styles.regReferenceBar}>
         <div className={styles.regReferenceMeta}>
           <span className={styles.regReferenceLabel}>
@@ -215,14 +217,14 @@ export function CruiseRegulationsPanel({
                     <span className={styles.regGroupRole}>{group.roleLabel.replace(/\s*·\s*Chỉ đọc/gi, '')}</span>
                   </div>
                   <div className={styles.regGroupActions}>
-                    {isCruiseGroup && canAssign && renderAssignment?.(cruise.cruiseId, handleAssigned)}
+                    {isCruiseGroup && writeAllowed && canAssign && renderAssignment?.(cruise.cruiseId, handleAssigned)}
                     {isCruiseGroup && canReadDetail && (
                       <ButtonLink
                         tone="secondary"
                         size="compact"
                         to={`/cruise-management/cruises/${encodeURIComponent(cruise.cruiseId)}/regulations`}
                       >
-                        Quản lý & gỡ quy định
+                        Xem quy định đã gán
                       </ButtonLink>
                     )}
                   </div>

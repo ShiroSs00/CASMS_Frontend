@@ -1,6 +1,6 @@
 import { useSessionAccess } from '@/shared/auth'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 
 import { cruiseApi } from '../api/cruise-api'
 import type { ShipRecord } from '../model/cruise-record'
@@ -20,10 +20,11 @@ export type CruiseListState =
 
 export function useCruiseList() {
   const access = useSessionAccess()
+  const crmWorkspace = useLocation().pathname.startsWith('/cruise-management/')
   const canShips = access.has('SHIP_READ')
   const booking = bookingCruiseView(access.roles)
   const [searchParams, setSearchParams] = useSearchParams()
-  const query = useMemo(() => ({...parseCruiseQuery(searchParams), ...(booking ? {status: '' as const} : {})}), [searchParams, booking])
+  const query = useMemo(() => ({...parseCruiseQuery(crmWorkspace && !searchParams.has('pageSize') ? new URLSearchParams([...searchParams, ['pageSize', '12']]) : searchParams), ...(booking ? {status: '' as const} : {})}), [searchParams, booking, crmWorkspace])
   const sessionKey = `${access.userId}:${access.status}:${access.roles.join(',')}:${access.permissions.join(',')}`
   const queryKey = useMemo(() => `${sessionKey}:${serializeCruiseQuery(query)}`, [query, sessionKey])
   const sequence = useRef(0)

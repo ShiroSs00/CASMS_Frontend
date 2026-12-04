@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { useReadQuery } from '@/shared/api'
-import { Badge, Button, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { geographyApi, type GeographyItem } from '../api/geography'
 import styles from '../Planning.module.css'
 
@@ -12,6 +12,7 @@ export function GeographyPage() {
   const countries = useReadQuery(`geography-countries:${access.userId}:${allowed}`, useCallback(signal => allowed ? geographyApi.countries(signal) : Promise.resolve(null), [allowed]))
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
+  const [page, setPage] = useState(1)
   const [countryCode, setCountryCode] = useState('')
   const [adding, setAdding] = useState(false)
   const [target, setTarget] = useState<GeographyItem | null>(null)
@@ -64,14 +65,14 @@ export function GeographyPage() {
   }
 
   return <>
-    <PageHeader title="Phạm vi tour" description="Thay đổi ở đây không ảnh hưởng lịch trình đã lưu."
+    <PageHeader title="Phạm vi hành trình" description="Thay đổi ở đây không ảnh hưởng lịch trình đã lưu."
       actions={<Button autoWidth disabled={busy || uncertain || !list.data || list.loading || Boolean(list.error)} onClick={() => { setAdding(true); setError('') }}>Thêm quốc gia</Button>} />
     {message && <p role="status">{message}</p>}
     {error && <Notice tone="error" title="Chưa xác nhận được thay đổi"><p>{error}</p><Button tone="secondary" disabled={busy} onClick={() => void reconcile()}>Tải lại để kiểm tra</Button></Notice>}
     <section aria-label="Phạm vi lập chuyến">
       <div className={styles.geographyToolbar}>
-        <Field htmlFor="geography-search" label="Tìm quốc gia hoặc miền"><input id="geography-search" type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
-        <Field htmlFor="geography-filter" label="Trạng thái sử dụng"><select id="geography-filter" value={filter} onChange={event => setFilter(event.target.value)}><option value="">Tất cả</option><option value="ACTIVE">Đang sử dụng</option><option value="INACTIVE">Ngừng sử dụng</option></select></Field>
+        <Field htmlFor="geography-search" label="Tìm quốc gia hoặc miền"><input id="geography-search" type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} /></Field>
+        <Field htmlFor="geography-filter" label="Trạng thái sử dụng"><select id="geography-filter" value={filter} onChange={event => { setFilter(event.target.value); setPage(1) }}><option value="">Tất cả</option><option value="ACTIVE">Đang sử dụng</option><option value="INACTIVE">Ngừng sử dụng</option></select></Field>
         {Boolean(search || filter) && <Button tone="secondary" autoWidth onClick={() => { setSearch(''); setFilter('') }}>Xóa lọc</Button>}
       </div>
       {adding && <Modal title="Thêm quốc gia vào phạm vi lập chuyến" busy={busy} onClose={() => { if (!busy) setAdding(false) }} footer={<><Button tone="secondary" disabled={busy} onClick={() => setAdding(false)}>Hủy</Button><Button type="submit" form="geography-add-country" busy={busy} disabled={!countryCode || uncertain || Boolean(countries.error) || countries.loading}>Thêm quốc gia</Button></>}>
@@ -88,14 +89,15 @@ export function GeographyPage() {
           const items = visible.filter(item => item.kind === kind)
           const title = kind === 'REGION' ? `Các miền Việt Nam (${items.length})` : `Quốc gia (${items.length})`
           return items.length > 0 && <Panel key={kind} title={title} className={styles.geographyGroup}>
-            <ul className={styles.geographyList}>{items.map(item => <li key={item.code}>
-              <div className={styles.geographyName}>
-                <strong>{item.label}</strong>
-                {item.code && <span className={styles.muted}>{item.code}</span>}
-              </div>
-              <Badge label={item.status === 'ACTIVE' ? 'Đang sử dụng' : 'Ngừng sử dụng'} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} />
-              <Button tone="secondary" size="compact" autoWidth disabled={busy || uncertain || item.kind === 'REGION' && !vietnamActive} onClick={() => { setTarget(item); setTargetStatus(item.status); setError('') }}>Chỉnh sửa</Button>
-            </li>)}</ul>
+            {(() => {
+              const pages = Math.max(1, Math.ceil(items.length / 20))
+              const currentPage = kind === 'COUNTRY' ? Math.min(page, pages) : 1
+              const rows = kind === 'COUNTRY' ? items.slice((currentPage - 1) * 20, currentPage * 20) : items
+              return <><DataTable label={title} headers={kind === 'COUNTRY' ? ['Quốc gia', 'Mã quốc gia', 'Trạng thái', 'Thao tác'] : ['Miền', 'Trạng thái', 'Thao tác']}>
+                {rows.map(item => <tr key={item.code}><th scope="row">{item.label}</th>{kind === 'COUNTRY' && <td>{item.code}</td>}<td><Badge label={item.status === 'ACTIVE' ? 'Đang sử dụng' : 'Ngừng sử dụng'} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} /></td><td><Button tone="secondary" size="compact" autoWidth disabled={busy || uncertain || item.kind === 'REGION' && !vietnamActive} onClick={() => { setTarget(item); setTargetStatus(item.status); setError('') }}>Chỉnh sửa</Button></td></tr>)}
+              </DataTable>{kind === 'COUNTRY' && pages > 1 && <nav className={styles.pagination} aria-label="Phân trang quốc gia"><span>{items.length} quốc gia · Trang {currentPage}/{pages}</span><div className={styles.actions}><Button tone="secondary" size="compact" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Trước</Button><Button tone="secondary" size="compact" disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)}>Sau</Button></div></nav>}</>
+            })()}
+
             {kind === 'REGION' && !vietnamActive && <Notice tone="info" title="Cần kích hoạt Việt Nam">Cho phép lựa chọn Việt Nam trước khi sử dụng các miền.</Notice>}
           </Panel>
         })}

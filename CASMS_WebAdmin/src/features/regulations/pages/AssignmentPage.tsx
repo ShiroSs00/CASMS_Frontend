@@ -42,12 +42,14 @@ function AssignmentTable({
   onRemove,
   removePermission,
   checkedAt,
+  canWrite = true,
 }: {
   rows: AssignedRegulation[]
   direct: boolean
   onRemove: (item: AssignedRegulation) => void
   removePermission: string
   checkedAt: string
+  canWrite?: boolean
 }) {
   const access = useSessionAccess()
   if (!rows.length) {
@@ -58,7 +60,7 @@ function AssignmentTable({
     )
   }
 
-  const showActions = direct && access.canDo(removePermission)
+  const showActions = canWrite && direct && access.canDo(removePermission)
 
   return (
     <TableScroll>
@@ -99,8 +101,9 @@ function AssignmentTable({
   )
 }
 
-function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; routeId?: string; onAssigned?: () => void }) {
+function RegulationAssignments({ type, routeId, onAssigned, writeAllowed = true }: { type: HostType; routeId?: string; onAssigned?: () => void; writeAllowed?: boolean }) {
   const access = useSessionAccess()
+  const canWrite = writeAllowed
   const prefix = type === 'ship' ? 'SHIP_REGULATION' : 'CRUISE_REGULATION'
   const [loadedSnapshot, setSnapshot] = useState<AssignmentSnapshot | null>(null)
   const snapshot = loadedSnapshot?.host.id === routeId ? loadedSnapshot : null
@@ -178,7 +181,7 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
   }, [success])
 
   const openAssign = async () => {
-    if (!access.canDo(`${prefix}_ASSIGN`) || (!onAssigned && (!snapshot || loadError)) || outcomeUnknown) return
+    if (!canWrite || !access.canDo(`${prefix}_ASSIGN`) || (!onAssigned && (!snapshot || loadError)) || outcomeUnknown) return
     requestSequence.current += 1
     setAssignOpen(true)
     setCandidates([])
@@ -251,7 +254,7 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
   )
 
   const assign = async () => {
-    if (!selected || !selected.capabilities.canAssign.allowed || checking || !conflict?.canProceed || mutationLock.current || outcomeUnknown || !access.canDo(`${prefix}_ASSIGN`) || (!onAssigned && !snapshot)) return
+    if (!canWrite || !selected || !selected.capabilities.canAssign.allowed || checking || !conflict?.canProceed || mutationLock.current || outcomeUnknown || !access.canDo(`${prefix}_ASSIGN`) || (!onAssigned && !snapshot)) return
     mutationLock.current = true
     setSubmitting(true)
     setActionError('')
@@ -275,7 +278,7 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
   }
 
   const remove = async () => {
-    if (!removeItem || !removeItem.capabilities.canRemove.allowed || mutationLock.current || outcomeUnknown || !access.canDo(`${prefix}_REMOVE`) || !snapshot) return
+    if (!canWrite || !removeItem || !removeItem.capabilities.canRemove.allowed || mutationLock.current || outcomeUnknown || !access.canDo(`${prefix}_REMOVE`) || !snapshot) return
     mutationLock.current = true
     setSubmitting(true)
     setActionError('')
@@ -299,7 +302,7 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
 
   const title = `${snapshot?.host.name ?? (type === 'ship' ? 'Tàu' : 'Chuyến khởi hành')} · Quy định`
 
-  const assignButton = access.canDo(`${prefix}_ASSIGN`) && <Button autoWidth size={onAssigned ? 'compact' : undefined}
+  const assignButton = canWrite && access.canDo(`${prefix}_ASSIGN`) && <Button autoWidth size={onAssigned ? 'compact' : undefined}
     disabled={outcomeUnknown || (!onAssigned && (loading || Boolean(loadError) || !snapshot))} onClick={() => void openAssign()}>
     Gán quy định
   </Button>
@@ -365,25 +368,25 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
         type === 'cruise' ? (
           <>
             <Panel title={`Quy định kế thừa (Toàn hệ thống & Tàu) · ${snapshot.inherited.length}`}>
-              <AssignmentTable checkedAt={snapshot.checkedAt} direct={false} removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.inherited} />
+              <AssignmentTable canWrite={canWrite} checkedAt={snapshot.checkedAt} direct={false} removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.inherited} />
             </Panel>
             <Panel title={`Riêng cho chuyến (gán trực tiếp) · ${snapshot.direct.length}`}>
-              <AssignmentTable checkedAt={snapshot.checkedAt} direct removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.direct} />
+              <AssignmentTable canWrite={canWrite} checkedAt={snapshot.checkedAt} direct removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.direct} />
             </Panel>
           </>
         ) : (
           <>
             <Panel title={`Gán trực tiếp cho tàu · ${snapshot.direct.length}`}>
-              <AssignmentTable checkedAt={snapshot.checkedAt} direct removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.direct} />
+              <AssignmentTable canWrite={canWrite} checkedAt={snapshot.checkedAt} direct removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.direct} />
             </Panel>
             <Panel title={`Quy định chung · ${snapshot.inherited.length}`}>
-              <AssignmentTable checkedAt={snapshot.checkedAt} direct={false} removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.inherited} />
+              <AssignmentTable canWrite={canWrite} checkedAt={snapshot.checkedAt} direct={false} removePermission={`${prefix}_REMOVE`} onRemove={setRemoveItem} rows={snapshot.inherited} />
             </Panel>
           </>
         )
       ) : null}
 
-      {assignOpen && access.canDo(`${prefix}_ASSIGN`) ? (
+      {assignOpen && canWrite && access.canDo(`${prefix}_ASSIGN`) ? (
         <Modal busy={submitting}
           description={snapshot?.host.name ?? (type === 'cruise' ? 'Chọn quy định áp dụng riêng cho chuyến khởi hành.' : 'Chọn quy định áp dụng cho tàu.')}
           onClose={() => {
@@ -489,7 +492,7 @@ function RegulationAssignments({ type, routeId, onAssigned }: { type: HostType; 
         </Modal>
       ) : null}
 
-      {removeItem && access.canDo(`${prefix}_REMOVE`) ? (
+      {removeItem && canWrite && access.canDo(`${prefix}_REMOVE`) ? (
         <Modal busy={submitting}
           description="Chỉ gỡ quy định khỏi đối tượng này, không xóa quy định trong danh mục."
           onClose={() => {
@@ -536,9 +539,9 @@ export function ShipRegulationsPage() {
   return <RegulationAssignments key={shipId} type="ship" routeId={shipId} />
 }
 
-export function CruiseRegulationsPage() {
+export function CruiseRegulationsPage({ writeAllowed = true }: { writeAllowed?: boolean } = {}) {
   const { cruiseId } = useParams()
-  return <RegulationAssignments key={cruiseId} type="cruise" routeId={cruiseId} />
+  return <RegulationAssignments key={cruiseId} type="cruise" routeId={cruiseId} writeAllowed={writeAllowed} />
 }
 
 export function CruiseRegulationAssign({ cruiseId, onAssigned }: { cruiseId: string; onAssigned: () => void }) {
