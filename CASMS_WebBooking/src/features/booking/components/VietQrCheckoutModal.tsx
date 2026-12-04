@@ -309,10 +309,10 @@ function VietQrCheckoutModalContent({
             <p>
               Trạng thái đặt chỗ:{' '}
               <strong>
-                {effectiveBookingStatus ? (bookingStatusName[effectiveBookingStatus] ?? effectiveBookingStatus) : 'Đang cập nhật'}
+                {effectiveBookingStatus ? (bookingStatusName[effectiveBookingStatus] ?? 'Đang cập nhật') : 'Đang cập nhật'}
               </strong>
               {effectiveContractStatus
-                ? ` · ${contractLabel[effectiveContractStatus] ?? effectiveContractStatus}`
+                ? ` · ${contractLabel[effectiveContractStatus] ?? 'Hợp đồng đang cập nhật'}`
                 : ''}
             </p>
             {effectiveBookingStatus === 'Draft' && effectiveContractStatus !== 'Accepted' && (

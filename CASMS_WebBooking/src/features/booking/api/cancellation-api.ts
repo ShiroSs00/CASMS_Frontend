@@ -37,14 +37,14 @@ const VALID_ACTIONS = new Set<string>(['verify', 'approve', 'reject', 'withdraw'
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`Phản hồi ${label} không đúng định dạng dữ liệu.`)
+    throw responseDataError(`Phản hồi ${label} không đúng định dạng dữ liệu.`)
   }
   return value as Record<string, unknown>
 }
 
 function nonEmptyString(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) {
-    throw new Error(`Thiếu trường bắt buộc ${field} trong phản hồi yêu cầu hủy.`)
+    throw responseDataError(`Thiếu trường bắt buộc ${field} trong phản hồi yêu cầu hủy.`)
   }
   return value.trim()
 }
@@ -52,7 +52,7 @@ function nonEmptyString(value: unknown, field: string): string {
 function validTimestamp(value: unknown, field: string): string {
   const text = nonEmptyString(value, field)
   if (!Number.isFinite(Date.parse(text))) {
-    throw new Error(`Thời gian ${field} không hợp lệ trong phản hồi yêu cầu hủy.`)
+    throw responseDataError(`Thời gian ${field} không hợp lệ trong phản hồi yêu cầu hủy.`)
   }
   return text
 }
@@ -60,7 +60,7 @@ function validTimestamp(value: unknown, field: string): string {
 function optionalNullableString(value: unknown, field: string): string | null | undefined {
   if (value === undefined || value === null) return value
   if (typeof value !== 'string') {
-    throw new Error(`Trường ${field} không đúng kiểu chuỗi.`)
+    throw responseDataError(`Trường ${field} không đúng kiểu chuỗi.`)
   }
   return value
 }
@@ -76,11 +76,11 @@ export function decodeCancellationCase(raw: unknown): CancellationCase {
   const bookingId = nonEmptyString(row.bookingId, 'bookingId')
   const scenario = nonEmptyString(row.scenario, 'scenario')
   if (!VALID_SCENARIOS.has(scenario)) {
-    throw new Error(`Loại yêu cầu hủy không được hỗ trợ: ${scenario}`)
+    throw responseDataError(`Loại yêu cầu hủy không được hỗ trợ: ${scenario}`)
   }
   const status = nonEmptyString(row.status, 'status')
   if (!VALID_STATUSES.has(status)) {
-    throw new Error(`Trạng thái yêu cầu hủy không được hỗ trợ: ${status}`)
+    throw responseDataError(`Trạng thái yêu cầu hủy không được hỗ trợ: ${status}`)
   }
   if (typeof row.reason !== 'string') {
     throw new Error('Thiếu lý do yêu cầu hủy trong phản hồi.')
@@ -88,16 +88,16 @@ export function decodeCancellationCase(raw: unknown): CancellationCase {
   const requestedAt = validTimestamp(row.requestedAt, 'requestedAt')
   const departureAt = validTimestamp(row.departureAt, 'departureAt')
   if (typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 0) {
-    throw new Error('Phiên bản (revision) của yêu cầu hủy không hợp lệ.')
+    throw responseDataError('Phiên bản (revision) của yêu cầu hủy không hợp lệ.')
   }
   if (!Array.isArray(row.allowedActions)) {
-    throw new Error('Thiếu danh sách thao tác hợp lệ (allowedActions) của yêu cầu hủy.')
+    throw responseDataError('Thiếu danh sách thao tác hợp lệ (allowedActions) của yêu cầu hủy.')
   }
   const allowedActions: CancellationAction[] = []
   const seenActions = new Set<string>()
   for (const item of row.allowedActions) {
     if (typeof item !== 'string' || !VALID_ACTIONS.has(item)) {
-      throw new Error(`Thao tác yêu cầu hủy không hợp lệ: ${String(item)}`)
+      throw responseDataError(`Thao tác yêu cầu hủy không hợp lệ: ${String(item)}`)
     }
     if (!seenActions.has(item)) {
       seenActions.add(item)
@@ -184,4 +184,9 @@ export const cancellationApi = {
     }
     return decoded
   },
+}
+
+function responseDataError(detail: string): Error {
+  console.warn('Booking response validation:', detail)
+  return new Error('Thông tin yêu cầu hủy chưa đầy đủ. Tải lại để kiểm tra trước khi tiếp tục.')
 }

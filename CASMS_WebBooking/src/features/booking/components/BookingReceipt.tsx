@@ -4,12 +4,16 @@ import { Button, ButtonLink, Notice } from '@/shared/ui'
 import type { BookingDetail } from '../api/real-booking-api'
 import { BookingRecord } from '../pages/RealBookingPages'
 import styles from './BookingParty.module.css'
+import { collectibleBalance } from '../model/booking-financials'
+import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 
 export function BookingReceipt({ booking, headingRef, onNew }: { booking: BookingDetail; headingRef: Ref<HTMLHeadingElement>; onNew: () => void }) {
   const [copied, setCopied] = useState('')
   const access = useSessionAccess()
   const isPassenger = access.status === 'ready' && access.roles.includes('PASSENGER')
-  const canPayVnd = booking.bookingStatus !== 'Cancelled' && booking.currency === 'VND' && (booking.outstandingBalance == null || booking.outstandingBalance > 0)
+  const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
+  const canPayVnd = booking.bookingStatus !== 'Cancelled' && !holdExpired
+    && booking.currency === 'VND' && (collectibleBalance(booking) ?? 0) > 0
 
   return <div className={styles.flow}>
     <section className={styles.receiptHero} aria-label="Xác nhận tiếp nhận đặt chỗ">
