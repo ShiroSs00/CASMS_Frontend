@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Badge, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
 import type { BookingDetail } from '../api/real-booking-api'
 import { bookingMoney } from '../model/booking-presentation'
-import { isBookingHoldExpired } from '../model/booking-hold-expiry'
+import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingBirthDate, bookingContractStatus, bookingNationalityName, bookingStatusName, bookingWhen } from '../model/real-booking-view'
 import { BookingInstallments } from './BookingInstallments'
 import styles from './BookingAgent.module.css'
@@ -35,7 +35,7 @@ export function BookingPaymentFacts({ booking }: { booking: BookingDetail }) {
 
 export function BookingRecord({ booking, contractAction, summaryInHeader = false }:
   { booking: BookingDetail; contractAction?: ReactNode; summaryInHeader?: boolean }) {
-  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
+  const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
   return <div className={styles.sections}>
     <Panel title="Thông tin chuyến">
       <RecordFacts entries={[

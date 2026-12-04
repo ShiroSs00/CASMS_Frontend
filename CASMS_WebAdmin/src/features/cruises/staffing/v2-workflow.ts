@@ -52,6 +52,7 @@ export function getV2StaffingStatusLabel(
     case 'PLANNER_CONFIRMED':
       return 'Đã gửi hồ sơ chuyến · Chờ Quản lý vận hành duyệt'
     case 'SHIP_REVIEWED':
+      if (staffingHrBeforeShip(request)) return 'Chờ Quản lý lịch trình rà soát hồ sơ'
       return 'Phương án tàu (trạng thái cũ) · Cần rà soát lại'
     case 'SHIP_CONFIRMED':
       return 'Đã xác nhận phương án tàu (trạng thái cũ) · Chờ hồ sơ chuyến'
@@ -71,7 +72,7 @@ export function getV2DossierLink(
   role: 'CRM' | 'OPS' | 'SHIP',
 ): V2DossierLink | null {
   if (!isV2Workflow(request)) return null
-  if (role === 'CRM' && (request.status === 'HR_SUBMITTED' || request.status === 'SHIP_CONFIRMED')) {
+  if (role === 'CRM' && (staffingHrBeforeShip(request) ? request.status === 'SHIP_REVIEWED' : request.status === 'HR_SUBMITTED' || request.status === 'SHIP_CONFIRMED')) {
     return {
       to: `/cruise-management/cruises/${encodeURIComponent(request.cruiseId)}?section=preparation`,
       label: 'Mở hồ sơ chuyến',
@@ -234,4 +235,12 @@ export function parsePackageBenefitUnboundErrors(
 export function buildAsmPackageLink(cruiseId: string, offerId?: string | null): string {
   const base = `/asm/preparation/${encodeURIComponent(cruiseId)}/packages`
   return offerId ? `${base}&offerId=${encodeURIComponent(offerId)}` : base
+}
+
+export function staffingHrBeforeShip(request: Pick<StaffingRequest, 'workflowVersion'>): boolean {
+  return request.workflowVersion === 'V2' && 'hrBeforeShip' in request && request.hrBeforeShip === true
+}
+export function staffingWorkflowTeams(request: Pick<StaffingRequest, 'workflowVersion'>): readonly string[] {
+  const hr = 'Quản lý nhân sự', ship = 'Quản lý tàu'
+  return ['Quản lý hoạt động và dịch vụ', ...(staffingHrBeforeShip(request) ? [hr, ship] : [ship, hr]), 'Quản lý lịch trình', 'Quản lý vận hành']
 }

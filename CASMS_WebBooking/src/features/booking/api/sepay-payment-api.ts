@@ -102,6 +102,7 @@ export type BookingPaymentOptions = {
   agreedFareAmountVnd: number
   totalPaidAmountVnd: number
   outstandingBalance: number
+  collectibleOutstanding: number | null
   outstandingBalanceVnd: number
   fullyPaid: boolean
   vietQrEligible: boolean
@@ -161,14 +162,14 @@ export type SepayPaymentStatus = {
 
 function requireNonNegativeMoney(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value >= MAX_SAFE_MONEY) {
-    throw new Error(`Dữ liệu số tiền không hợp lệ (${field}).`)
+    throw responseDataError(`Dữ liệu số tiền không hợp lệ (${field}).`)
   }
   return value
 }
 
 function requireWholePositiveVnd(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value >= MAX_SAFE_MONEY) {
-    throw new Error(`Số tiền VND không hợp lệ (${field}).`)
+    throw responseDataError(`Số tiền VND không hợp lệ (${field}).`)
   }
   return value
 }
@@ -190,21 +191,21 @@ function asNullableString(value: unknown): string | null {
 function asNullableTimestamp(value: unknown, field: string): string | null {
   if (value == null || value === '') return null
   if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) {
-    throw new Error(`Mốc thời gian không hợp lệ (${field}).`)
+    throw responseDataError(`Mốc thời gian không hợp lệ (${field}).`)
   }
   return value
 }
 
 function requireBool(value: unknown, field: string): boolean {
   if (typeof value !== 'boolean') {
-    throw new Error(`Trạng thái boolean không hợp lệ (${field}).`)
+    throw responseDataError(`Trạng thái boolean không hợp lệ (${field}).`)
   }
   return value
 }
 
 function requireCurrency(value: unknown, field: string): string {
   if (typeof value !== 'string' || !ISO_CURRENCY.test(value.trim())) {
-    throw new Error(`Đơn vị tiền tệ không hợp lệ (${field}).`)
+    throw responseDataError(`Đơn vị tiền tệ không hợp lệ (${field}).`)
   }
   return value.trim()
 }
@@ -349,6 +350,7 @@ export function decodePaymentOptions(value: unknown, expectedBookingId: string):
     agreedFareAmountVnd,
     totalPaidAmountVnd,
     outstandingBalance,
+    collectibleOutstanding: asNullableMoney(row.collectibleOutstanding, 'collectibleOutstanding'),
     outstandingBalanceVnd,
     fullyPaid,
     vietQrEligible,
@@ -471,25 +473,38 @@ export function verifyCheckoutOrderIdentity(
   if (order.paymentChannel !== 'VIETQR' || order.paymentCurrency !== 'VND') {
     throw new CheckoutOutcomeUncertainError('Kênh hoặc tiền tệ của lệnh VietQR không khớp yêu cầu. Tải lại để đối chiếu.')
   }
-  if (request.installmentId && order.installmentId && order.installmentId !== request.installmentId) {
+  if ((order.installmentId ?? null) !== (request.installmentId ?? null)) {
     throw new CheckoutOutcomeUncertainError('Đợt thanh toán trong lệnh VietQR không khớp đợt đã chọn. Tải lại để đối chiếu.')
   }
-  if (request.sequenceNo != null && order.sequenceNo != null && order.sequenceNo !== request.sequenceNo) {
+  if ((order.sequenceNo ?? null) !== (request.sequenceNo ?? null)) {
     throw new CheckoutOutcomeUncertainError('Số thứ tự đợt thanh toán không khớp yêu cầu. Tải lại để đối chiếu.')
   }
   if (request.expectedAmountVnd != null && order.amountVnd !== request.expectedAmountVnd) {
     throw new CheckoutOutcomeUncertainError('Số tiền trên lệnh VietQR không khớp số tiền bạn đã xác nhận. Tải lại để đối chiếu.')
   }
+  if (order.idempotencyKey && order.idempotencyKey !== request.idempotencyKey) {
+    throw new CheckoutOutcomeUncertainError('Mã thanh toán thuộc yêu cầu khác. Giữ nguyên yêu cầu trước và tải lại để đối chiếu.')
+  }
   return order
 }
 
 export type PendingAttemptIntent = {
+  bookingId: string
   idempotencyKey: string
   paymentType: CheckoutPaymentType
   installmentId: string | null
   sequenceNo: number | null
   expectedAmountVnd: number
   expectedOutstandingBalance: number | null
+}
+
+export function matchesPendingAttemptIntent(intent: PendingAttemptIntent, order: SepayCheckoutOrder): boolean {
+  return intent.bookingId === order.bookingId
+    && intent.paymentType === order.paymentType
+    && intent.installmentId === (order.installmentId ?? null)
+    && intent.sequenceNo === (order.sequenceNo ?? null)
+    && intent.expectedAmountVnd === order.amountVnd
+    && (!order.idempotencyKey || intent.idempotencyKey === order.idempotencyKey)
 }
 
 function attemptKey(userId: string, bookingId: string) {
@@ -511,8 +526,12 @@ export const vietQrAttemptStorage = {
         && typeof parsed.expectedAmountVnd === 'number'
         && Number.isSafeInteger(parsed.expectedAmountVnd)
         && parsed.expectedAmountVnd > 0
+        && (parsed.bookingId == null || parsed.bookingId === bookingId)
+        && (parsed.installmentId == null || (typeof parsed.installmentId === 'string' && parsed.installmentId.trim().length > 0))
+        && (parsed.sequenceNo == null || (Number.isSafeInteger(parsed.sequenceNo) && parsed.sequenceNo > 0))
       ) {
         return {
+          bookingId,
           idempotencyKey: parsed.idempotencyKey,
           paymentType: parsed.paymentType as CheckoutPaymentType,
           installmentId: parsed.installmentId ?? null,
@@ -589,4 +608,9 @@ export const sepayPaymentApi = {
     const raw = await apiRequest<unknown>(`/payment/sepay/status/${encodeURIComponent(paymentId)}`, { signal })
     return decodePaymentStatus(raw, paymentId, expectedBookingId)
   },
+}
+
+function responseDataError(detail: string): Error {
+  console.warn('Booking response validation:', detail)
+  return new Error('Thông tin thanh toán chưa đầy đủ. Tải lại để kiểm tra trước khi tiếp tục.')
 }

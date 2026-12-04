@@ -585,3 +585,11 @@
 @media(max-width:520px) { .dossierSummaryFacts { grid-template-columns:minmax(0, 1fr); } }
 @media(max-width:1100px) { .progressSidebar { border-inline-start:0; border-block-start:1px solid var(--border-default); padding:var(--space-4) 0 0; } }
 .sourcePickerBody { display:grid; gap:var(--space-4); min-width:0; }
+
+.coordinationTeams { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); list-style:none; gap:var(--space-3); padding:0; margin-block:var(--space-4); }
+.coordinationTeams > li { padding:var(--space-3); background:var(--surface-subtle); border-radius:var(--radius-control); color:var(--text-primary); font-size:var(--text-sm); }
+
+.coordinationFacts { display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:var(--space-4); margin-block:var(--space-4); }
+.coordinationFacts > div { display:grid; gap:var(--space-2); padding-block:var(--space-3); border-block-end:1px solid var(--border-default); }
+.coordinationFacts dt { font-weight:600; color:var(--text-primary); }
+.coordinationFacts dd { margin:0; color:var(--text-secondary); }

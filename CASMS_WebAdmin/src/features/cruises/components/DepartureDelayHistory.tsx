@@ -48,8 +48,8 @@ export function DepartureDelayHistory({
               )}
             </div>
             <Badge
-              label={data.events.length === 0 ? 'Đúng lịch gốc' : `Dời +${data.totalDelayMinutes} phút`}
-              tone={data.events.length === 0 ? 'success' : 'warning'}
+              label={data.events.length === 0 ? 'Không ghi nhận điều chỉnh lịch' : `Dời +${data.totalDelayMinutes} phút`}
+              tone={data.events.length === 0 ? 'neutral' : 'warning'}
             />
           </div>
 

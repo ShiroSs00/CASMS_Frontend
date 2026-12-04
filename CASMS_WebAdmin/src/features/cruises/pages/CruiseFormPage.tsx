@@ -1,3 +1,5 @@
+import { usePlanQuery } from '../hooks/usePlanQuery'
+import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { departureWindowIncludes, departureWindowInputs, parseDepartureMinute } from '@/domain/trip-departure-window'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { InheritedSourcePlan } from '../components/InheritedSourcePlan'
@@ -117,6 +119,8 @@ export function CruiseFormPage() {
   const access = useSessionAccess()
   const { cruiseId } = useParams()
   const editing = Boolean(cruiseId)
+  const editPlan = usePlanQuery(cruiseId ?? '', 'cruise-editor', editing && access.has('CRUISE_READ'))
+  const editPlanVerified = !editing || Boolean(editPlan.data && !editPlan.loading && !editPlan.refreshing && !editPlan.error && ['DRAFT', 'WITHDRAWN', 'REVISION_REQUESTED'].includes(editPlan.data.planStatus))
   const canChooseInitialShip = access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_ASSIGN_SHIP') && access.canDo('SHIP_READ')
   const canManageEditShip = access.roles.includes('CRUISE_MANAGER') && access.can({ mode: 'ANY', permissions: ['CRUISE_ASSIGN_SHIP', 'CRUISE_CHANGE_SHIP', 'CRUISE_UNASSIGN_SHIP'] }) && access.canDo('SHIP_READ')
   const navigate = useNavigate()
@@ -285,7 +289,7 @@ export function CruiseFormPage() {
   const suitableShips = eligibilityKey && eligible.data?.expectedPassengerCount === passengerCount &&
     eligible.data?.sourceVersionId === sourceId && eligible.data?.sourceVersionRevision === previewRevision &&
     Date.parse(eligible.data.departureDatetime) === scheduleInstant(draft.departureDatetime).getTime() ? eligible.data.ships : []
-  const canSave = !outsideDepartureWindow && (!sourceId || appliedPreview === JSON.stringify([sourceId, draft.departureDatetime]) && previewRevision != null && source.data?.revision === previewRevision) && (editing || Boolean(sourceId)) && (editing || validPassengerCount) && (editing || !canChooseInitialShip || suitableShips.some(ship => ship.shipId === draft.shipId)) && !uncertain && !invalidSource && createIntent.owner === (access.userId ?? '') && (!sourceId || !source.loading && !source.error && source.data?.versionId === sourceId) && !portsLoading && !portsError && access.canDo(editing ? 'CRUISE_UPDATE_DRAFT' : 'CRUISE_CREATE') && (!editing || (loadedId === cruiseId && currentStatus === 'DRAFT'))
+  const canSave = editPlanVerified && !outsideDepartureWindow && (!sourceId || appliedPreview === JSON.stringify([sourceId, draft.departureDatetime]) && previewRevision != null && source.data?.revision === previewRevision) && (editing || Boolean(sourceId)) && (editing || validPassengerCount) && (editing || !canChooseInitialShip || suitableShips.some(ship => ship.shipId === draft.shipId)) && !uncertain && !invalidSource && createIntent.owner === (access.userId ?? '') && (!sourceId || !source.loading && !source.error && source.data?.versionId === sourceId) && !portsLoading && !portsError && access.canDo(editing ? 'CRUISE_UPDATE_DRAFT' : 'CRUISE_CREATE') && (!editing || (loadedId === cruiseId && currentStatus === 'DRAFT'))
 
   useEffect(() => {
     if (!cruiseId) return
@@ -521,7 +525,7 @@ export function CruiseFormPage() {
       }
       const saved = await createIntent.execute(input, cruiseApi.createCruise)
       if (!editing && input.sourceVersionId && saved.sourceVersionId !== input.sourceVersionId) { setUncertain(true); setSubmitError('Hệ thống đã tạo bản ghi nhưng phản hồi chưa xác nhận đúng phiên bản nguồn. Mở bản ghi để đối chiếu trước khi thực hiện tiếp.'); return }
-      guard.allowLeave(); navigate(`/cruise-management/cruises/${saved.cruiseId}`, { replace: !editing })
+      guard.allowLeave(); navigate(editing ? cruiseContextReturn(new URLSearchParams(location.search).get('returnTo'), saved.cruiseId, '/cruise-management') ?? `/cruise-management/cruises/${saved.cruiseId}` : `/cruise-management/cruises/${saved.cruiseId}`, { replace: !editing })
     } catch (error) {
       if (editing ? mutationOutcomeUnknown(error) : createIntent.record?.status === 'unknown' || createIntent.storageError) setUncertain(true)
       if (error instanceof ApiError && error.code === 'STALE_REVISION') setSubmitError('Chuyến khởi hành đã được người khác cập nhật. Nội dung bạn nhập vẫn được giữ. Mở bản đã lưu ở thẻ khác để đối chiếu trước khi chỉnh tiếp.')
@@ -551,7 +555,8 @@ export function CruiseFormPage() {
     }
   }
 
-  if (loading) return <CruiseFrame><Loading label="Đang tải chuyến khởi hành…" /></CruiseFrame>
+  if (editing && !editPlanVerified && !editPlan.loading) return <CruiseFrame><Notice title="Chuyến hiện chỉ cho phép xem" tone="warning"><p>{editPlan.error ? 'Chưa xác minh được trạng thái hồ sơ.' : 'Hồ sơ hoặc trạng thái chuyến không cho phép chỉnh sửa.'}</p><ButtonLink tone="secondary" to={`/cruise-management/cruises/${cruiseId}`}>Về chi tiết chuyến</ButtonLink>{editPlan.error && <Button onClick={editPlan.retry}>Thử lại</Button>}</Notice></CruiseFrame>
+  if (loading || editing && editPlan.loading) return <CruiseFrame><Loading label="Đang tải chuyến khởi hành…" /></CruiseFrame>
 
   const windowBounds = source.data ? departureWindowInputs(source.data) : { earliestDeparture: '', latestDeparture: '' }
   const hasDepartureWindow = Boolean(windowBounds.earliestDeparture && windowBounds.latestDeparture)

@@ -827,14 +827,12 @@ function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,rend
     {access.canDo('TOUR_PACKAGE_ASSIGN')&&renderAssignment?.(()=>{refresh();onChanged()})}
     {!creatingOffer&&data?.offers.length===0&&!access.canDo('TOUR_PACKAGE_ASSIGN')&&<Empty title="Chưa có gói du thuyền thực tế"><p>{canManageTemplates ? 'Chọn mẫu gói đã phát hành (hoặc tạo từ Gói dự kiến bên trên) trước khi đối chiếu thành phần chương trình và lập giá.' : 'Đang chờ Quản lý hoạt động và dịch vụ cấu hình gói và gửi phiên bản giá.'}</p></Empty>}
     {data&&data.offers.length>0&&<div className={styles.packagesTableWrap}>
-      <DataTable label="Tổng hợp gói du thuyền của chuyến" numericColumns={[4]} headers={['Tên gói','Phiên bản mẫu','Hạng cabin','Đáp ứng chương trình','Phiên bản giá','Trạng thái giá','Thao tác']}>
+      <DataTable label="Tổng hợp gói du thuyền của chuyến" numericColumns={[4]} headers={['Tên gói','Phiên bản mẫu','Hạng cabin',cruiseStatus === 'COMPLETED' || cruiseStatus === 'CANCELLED' ? 'Quyền lợi đã ghi nhận' : 'Đáp ứng quyền lợi','Phiên bản giá','Trạng thái giá','Thao tác']}>
         {data.offers.map(item=>{
           const latestPrice=item.prices.filter(entry=>entry.templateVersionId===item.offer.templateVersionId
             &&entry.offerCommercialRevision===item.offer.commercialRevision)
             .reduce<typeof item.prices[number]|null>((latest,entry)=>!latest||entry.revisionNumber>latest.revisionNumber?entry:latest,null)
           const prepReady=item.preparationEligibility?.eligible
-          const cruiseClosed=cruiseStatus==='COMPLETED'||cruiseStatus==='CANCELLED'
-          const saleReady=!cruiseClosed&&item.eligibility.eligible
           const cabinLabel=cabinTypeLabel(item.offer.proposedCabinType)
           const isSelected = activeOffer?.offer.id === item.offer.id
           return <tr key={item.offer.id} className={isSelected ? styles.summarySelectedRow : undefined}>
@@ -848,8 +846,8 @@ function DepartureOffersWorkspace({cruiseId,cruiseStatus,onChanged,shipName,rend
             <td>{cabinLabel}</td>
             <td>
               <Badge
-                label={saleReady ? 'Sẵn sàng mở bán' : prepReady ? 'Đủ điều kiện ASM' : 'Cần bổ sung chương trình'}
-                tone={saleReady ? 'success' : prepReady ? 'info' : 'warning'}
+                label={prepReady ? 'Đáp ứng quyền lợi' : 'Cần bổ sung chương trình'}
+                tone={prepReady ? 'success' : 'warning'}
               />
             </td>
             <td data-numeric>

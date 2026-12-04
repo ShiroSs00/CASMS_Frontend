@@ -13,7 +13,7 @@ type DetailState = (
   | { status: 'error'; data: CruiseDetailView | null; error: string; forbidden: boolean }
 ) & {contextKey?:string}
 
-export function useCruiseDetail(cruiseId: string | undefined) {
+export function useCruiseDetail(cruiseId: string | undefined, audience: 'all' | 'crm' = 'all') {
   const access=useSessionAccess(),contextKey=JSON.stringify([access.userId,access.status,access.roles,access.permissions])
   const [state, setState] = useState<DetailState>({ status: 'loading', data: null, error: null })
   const sequence = useRef(0)
@@ -33,7 +33,7 @@ export function useCruiseDetail(cruiseId: string | undefined) {
     if (signal?.aborted) controller.abort()
     return cruiseApi.getDetail(cruiseId, controller.signal, data => {
       if (!controller.signal.aborted && sequence.current === attempt) setState(previous => ({ status: 'loading', data: pendingDetail(data, previous.contextKey===contextKey ? previous.data : null), error: null,contextKey }))
-    }).then((data) => {
+    }, audience).then((data) => {
       if (!controller.signal.aborted && sequence.current === attempt) setState({ status: 'ready', data, error: null,contextKey })
     }).catch((error: unknown) => {
       const forbidden=error instanceof ApiError && [401,403].includes(error.status)
@@ -41,7 +41,7 @@ export function useCruiseDetail(cruiseId: string | undefined) {
         error: error instanceof Error ? error.message : 'Không tải được chuyến khởi hành.',
         forbidden,contextKey }))
     }).finally(() => signal?.removeEventListener('abort', abort))
-  }, [cruiseId,contextKey])
+  }, [cruiseId,contextKey,audience])
 
   const load = useCallback(() => {
     setState((previous) => ({ status: 'loading', data: previous.contextKey===contextKey && previous.data ? unverifiedDetail(previous.data) : null, error: null,contextKey }))

@@ -23,9 +23,9 @@ function CruiseListContentPage() {
     access.has('TOUR_PACKAGE_MANAGE')
   const { query, state, ships, shipsError, retryShips, updateQuery, resetQuery, retry } = useCruiseList()
   return <CruiseFrame>
-    <div className={styles.content}>
+    <div className={`${styles.content} ${styles.crmList}`}>
       <PageHeader
-        title={serviceWorkspace ? 'Chuẩn bị chuyến — Chuyến được phép cấu hình' : booking ? 'Chuyến đang nhận đặt chỗ' : 'Danh sách chuyến khởi hành'}
+        title={serviceWorkspace ? 'Chuẩn bị chuyến — Chuyến được phép cấu hình' : booking ? 'Chuyến đang nhận đặt chỗ' : 'Chuyến khởi hành'}
         actions={
           <>
             {serviceWorkspace && <ButtonLink tone="secondary" to="/asm/preparation">Yêu cầu chuẩn bị</ButtonLink>}

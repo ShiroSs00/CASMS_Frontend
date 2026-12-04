@@ -18,6 +18,7 @@ export function ItineraryHistoryPage() {
   const [recordItineraryId, setRecordItineraryId] = useState(params.get('itineraryId') ?? '')
   const [changeType, setChangeType] = useState('')
   const [recordChangeType, setRecordChangeType] = useState('')
+  const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<string | null>(null)
   const [recording, setRecording] = useState(false)
   const [stopId, setStopId] = useState('')
@@ -28,6 +29,8 @@ export function ItineraryHistoryPage() {
   const plans = useReadQuery('history-itinerary-options', itineraryApi.allItineraries)
   const load = useCallback((signal: AbortSignal) => itineraryHistoryApi.search({ itineraryId: itineraryId || undefined, changeType: changeType || undefined }, signal), [itineraryId, changeType])
   const history = useReadQuery(`history:${itineraryId}:${changeType}`, load)
+  const pageCount = Math.max(1, Math.ceil((history.data?.length ?? 0) / 15))
+  const currentPage = Math.min(page, pageCount)
   const canStops = access.canDo('CRUISE_STOP_READ')
   const activeRecordItineraryId = recording ? recordItineraryId : itineraryId
   const loadStops = useCallback((signal: AbortSignal) => activeRecordItineraryId && canStops ? itineraryApi.listStops(activeRecordItineraryId, signal) : Promise.resolve([]), [activeRecordItineraryId, canStops])
@@ -73,8 +76,8 @@ export function ItineraryHistoryPage() {
     {success && <Notice title="Đã ghi nhật ký" tone="success">{success}</Notice>}
     <section className={styles.historyContent} aria-label="Tra cứu nhật ký lịch trình">
         <div className={styles.historyFilters}>
-          <Field htmlFor="history-itinerary" label="Lịch trình"><select id="history-itinerary" value={itineraryId} disabled={busy || plans.loading || Boolean(plans.error)} onChange={event => { setItineraryId(event.target.value); setStopId(''); setSelected(null); setConfirmed(false) }}><option value="">Tất cả lịch trình</option>{plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {item.startDate}</option>)}</select></Field>
-          <Field htmlFor="history-type" label="Loại thay đổi"><select id="history-type" value={changeType} disabled={busy} onChange={event => { setChangeType(event.target.value); setConfirmed(false) }}><option value="">Tất cả loại thay đổi</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
+          <Field htmlFor="history-itinerary" label="Lịch trình"><select id="history-itinerary" value={itineraryId} disabled={busy || plans.loading || Boolean(plans.error)} onChange={event => { setItineraryId(event.target.value); setPage(1); setStopId(''); setSelected(null); setConfirmed(false) }}><option value="">Tất cả lịch trình</option>{plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {item.startDate}</option>)}</select></Field>
+          <Field htmlFor="history-type" label="Loại thay đổi"><select id="history-type" value={changeType} disabled={busy} onChange={event => { setChangeType(event.target.value); setPage(1); setConfirmed(false) }}><option value="">Tất cả loại thay đổi</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
           {hasFilters && <Button tone="secondary" autoWidth disabled={busy} onClick={() => { setItineraryId(''); setChangeType(''); setStopId(''); setSelected(null); setConfirmed(false) }}>Xóa lọc</Button>}
         </div>
         {history.loading && <Loading label="Đang tải nhật ký…" />}
@@ -90,7 +93,7 @@ export function ItineraryHistoryPage() {
             label="Nhật ký thay đổi lịch trình"
             headers={['Thời điểm', 'Loại thay đổi', 'Nội dung', 'Lý do', 'Thao tác']}
           >
-            {history.data.map(entry => (
+            {history.data.slice((currentPage - 1) * 15, currentPage * 15).map(entry => (
               <tr key={entry.changeHistoryId}>
                 <td>{entry.changedAt ? new Date(entry.changedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '—'}</td>
                 <td>{entry.changeType ? types[entry.changeType] : 'Khác'}</td>
@@ -105,6 +108,7 @@ export function ItineraryHistoryPage() {
             ))}
           </DataTable>
         )}
+        {history.data && history.data.length > 15 && <nav className={styles.historyPagination} aria-label="Phân trang lịch sử"><span>{history.data.length} bản ghi · Trang {currentPage}/{pageCount}</span><Button tone="secondary" size="compact" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Trước</Button><Button tone="secondary" size="compact" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Sau</Button></nav>}
     </section>
     {selected && <Modal title="Chi tiết nhật ký" onClose={() => setSelected(null)}>
       {detail.loading && <Loading label="Đang tải bản ghi…" />}

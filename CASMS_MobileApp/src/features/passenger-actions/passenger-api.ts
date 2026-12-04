@@ -26,6 +26,7 @@ const bookingSummary = z.object({
 });
 const bookingDetail = bookingSummary.omit({ passengerCount: true }).extend({
   returnDatetime: date, shipName: nullableText, requiredDepositAmount: financialAmount,
+  grossCollectedAmount: financialAmount, completedRefundAmount: financialAmount, collectibleOutstanding: financialAmount, holdExpiresAt: date.nullable().default(null),
   totalPaidAmount: financialAmount, outstandingBalance: financialAmount, fullyPaid: z.boolean().nullable().default(null),
   contractReference: nullableText, contractStatus: z.enum(['Draft', 'Accepted', 'Cancelled']).nullable().default(null), contractSigningInstructions: nullableText, cancellationReason: nullableText,
   paymentPlan: z.enum(['FULL', 'DEPOSIT', 'STAGES']).nullable().default(null),
@@ -62,7 +63,7 @@ const checkin = z.object({
 const payment = z.object({
   paymentId: uuid, bookingId: uuid, operationType: z.enum(['Collect', 'Void']),
   requestedAmount: z.number().nullish(), confirmedAmount: z.number().nullish(), currency: z.string(),
-  requestedAt: date.nullish(), confirmedAt: date.nullish(), status: z.enum(['Pending', 'Confirmed', 'Failed', 'Cancelled']),
+  requestedAt: date.nullish(), confirmedAt: date.nullish(), status: z.enum(['Pending', 'Initiated', 'Authorized', 'Captured', 'Confirmed', 'Failed', 'Cancelled', 'PartiallyRefunded', 'Refunded']),
 });
 const personalVoyage = z.object({
   bookingId: uuid, bookingReference: z.string(), bookingPassengerId: uuid, cruiseId: uuid, cruiseName: z.string(), cruiseStatus,

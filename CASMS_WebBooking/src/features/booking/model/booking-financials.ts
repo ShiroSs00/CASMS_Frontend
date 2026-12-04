@@ -1,4 +1,16 @@
 import { bookingMoney } from './booking-presentation'
+import { isBookingHoldExpired } from './booking-hold-expiry'
+
+export function collectibleBalance(booking: { bookingStatus?: string; collectibleOutstanding?: number | null; outstandingBalance?: number | null }): number | null {
+  return booking.bookingStatus === 'Cancelled' ? 0 : (booking.collectibleOutstanding ?? booking.outstandingBalance ?? null)
+}
+
+export function bookingNextAction(booking: { bookingStatus: string; holdExpiresAt?: string | null; contractStatus?: string | null; fullyPaid?: boolean | null; collectibleOutstanding?: number | null; outstandingBalance?: number | null }, now = Date.now()): string {
+  if (booking.bookingStatus === 'Cancelled' || isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, now)) return 'Xem chi tiết'
+  if (booking.bookingStatus === 'Confirmed') return 'Quản lý chuyến đi'
+  if (booking.fullyPaid === true && booking.contractStatus === 'Draft') return 'Chấp nhận hợp đồng'
+  return (collectibleBalance(booking) ?? 0) > 0 ? 'Tiếp tục thanh toán' : 'Xem chi tiết'
+}
 
 export function financialAmount(value: unknown): number | null {
   if (value == null) return null

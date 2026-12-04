@@ -84,3 +84,12 @@ test('private permission grants cannot be borrowed from another account and toke
   const row = await decode({ ...fixture(), activationToken: 'do-not-carry' });
   assert.equal('activationToken' in row, false);
 });
+
+test('BP08 retains refund, collectible and hold fields and all settled gateway statuses', async () => {
+  const row = await decode({ ...fixture(), grossCollectedAmount: 500, completedRefundAmount: 100, collectibleOutstanding: 600, holdExpiresAt: '2027-01-01T00:00:00Z' });
+  assert.deepEqual([row.grossCollectedAmount, row.completedRefundAmount, row.collectibleOutstanding, row.holdExpiresAt], [500,100,600,'2027-01-01T00:00:00Z']);
+  for (const status of ['Initiated','Authorized','Captured','PartiallyRefunded','Refunded']) {
+    const api = createPassengerApi({ request: async () => [{ paymentId:id(10),bookingId:id(1),operationType:'Collect',currency:'USD',status }] });
+    assert.equal((await api.payments(id(1)))[0].status,status);
+  }
+});
