@@ -150,8 +150,8 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error&&!activeGroupQuery.error),fixed=effectiveMode==='FIXED'&&['activities','excursions'].includes(kind)
  const fixedActivity=effectiveMode==='FIXED'&&kind==='activities'
  const creationBlocker=programCreationBlocker(kind,effectiveMode,editable,Boolean(data?.options.ship.id))
- const canCreate=creationBlocker===null
- function openCreate(target:'activities'|'excursions'){
+ const canCreate=['activities'].includes(kind)&&creationBlocker===null
+ function openCreate(target:'activities'){
   const blocker=programCreationBlocker(target,effectiveMode,editable,Boolean(data?.options.ship.id))
   if(blocker||busy||uncertain){setError(blocker??'Cần đối chiếu thao tác trước trước khi thêm nội dung.');return}
   setKind(target);setError('');setSourceId('');setSelectedStopId('');setCreating(true)
@@ -365,7 +365,6 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
           {editable && (
             <>
               <Button size="compact" tone="secondary" autoWidth disabled={busy||uncertain||Boolean(programCreationBlocker('activities',effectiveMode,editable,Boolean(data.options.ship.id)))} onClick={() => openCreate('activities')}>+ Thêm hoạt động</Button>
-              <Button size="compact" tone="secondary" autoWidth disabled={busy||uncertain||Boolean(programCreationBlocker('excursions',effectiveMode,editable,Boolean(data.options.ship.id)))} onClick={() => openCreate('excursions')}>+ Thêm tour bờ</Button>
             </>
           )}
         </div>
@@ -547,7 +546,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
          <Button size="compact" tone="text" autoWidth onClick={()=>{setSearch('');setOnlyIssues(false);setPage(1)}}>Xóa bộ lọc</Button>
         </>
        )}
-       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>openCreate(kind==='excursions'?'excursions':'activities')}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
+       {canCreate&&!editing&&!editingPackage&&!editingExcursion&&!editingProgram&&<Button size="compact" autoWidth disabled={busy||uncertain} onClick={()=>openCreate('activities')}>+ Thêm {titles[kind].toLocaleLowerCase('vi')}</Button>}
       </div>
      </div>}
 
@@ -765,7 +764,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}}/>}
    {kind==='packages'&&editable&&crm&&<div className={styles.disclosureBody}><DeparturePackageManager cruiseId={cruiseId} onChanged={()=>{setEpoch(n=>n+1);onChanged()}}/></div>}
    {crm&&fixed&&(!fixedActivity||!data.options.ship.id)&&<Notice title={businessCopy('cruise.itinerary.FIXED')}>{fixedActivity?'Phân công tàu trước khi thêm hoạt động.':businessErrorMessage('FIXED_ITINERARY_READ_ONLY','')}</Notice>}
-   {creating&&['activities','excursions'].includes(kind)&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||!canCreate||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
+   {creating&&['activities'].includes(kind)&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||!canCreate||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
    {!canCreate&&<Notice tone="warning" title="Chưa thể lưu chương trình">{creationBlocker}</Notice>}
    <form id="cruise-program-create" className={styles.modalForm} key={kind} noValidate onSubmit={create}><fieldset disabled={busy||uncertain||!canCreate}>
     {kind==='activities'&&<>

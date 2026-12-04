@@ -21,6 +21,8 @@ import {
   updateDraftDeck,
   updateDraftNote,
   validateCheckedDrafts,
+  confirmedProposalIds,
+  proposalErrorField,
   type BatchRowError,
   type ProposalDraft,
   type ServiceChoice,
@@ -45,6 +47,7 @@ type Request = {
   note: string
   reviewNote: string | null
   revision: number
+  proposedDeckId?: string | null
   actualPlacement?: ActualPlacement | null
 }
 type View = {
@@ -78,16 +81,16 @@ const assignmentBlockerCopy: Record<string, string> = {
   CRUISE_NOT_EDITABLE: 'Chuyến không còn ở trạng thái chuẩn bị.',
 }
 
-function extractBatchRowErrors(cause: unknown): Map<string, string> {
-  const map = new Map<string, string>()
+function extractBatchRowErrors(cause: unknown): Map<string, BatchRowError> {
+  const map = new Map<string, BatchRowError>()
   if (!(cause instanceof ApiError) || !cause.details || typeof cause.details !== 'object') return map
   const details = cause.details as { rowErrors?: unknown }
   if (!Array.isArray(details.rowErrors)) return map
   for (const item of details.rowErrors) {
     if (item && typeof item === 'object') {
-      const row = item as { serviceId?: unknown; message?: unknown }
+      const row = item as { serviceId?: unknown; message?: unknown; code?: unknown }
       if (typeof row.serviceId === 'string' && typeof row.message === 'string') {
-        map.set(row.serviceId, row.message)
+        map.set(row.serviceId, {serviceId:row.serviceId,message:row.message,code:typeof row.code==='string'?row.code:''})
       }
     }
   }
@@ -157,11 +160,12 @@ function ServiceLocationRequestsInner({
   const [returnId, setReturnId] = useState('')
   const [reason, setReason] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [pendingCheck,setPendingCheck]=useState(false)
   const [batchMessage, setBatchMessage] = useState<{ tone: 'success' | 'warning' | 'error'; title: string; detail: string } | null>(null)
   const [error, setError] = useState<{ target: string; message: string; code?: string } | null>(null)
 
   const lock = useRef(false)
-  const pendingBatchRef = useRef<{ signature: string; idempotencyKey: string } | null>(null)
+  const pendingBatchRef = useRef<{ signature: string; idempotencyKey: string; drafts: ProposalDraft[]; revision: number | undefined } | null>(null)
   const deckSelectRefs = useRef<Map<string, HTMLSelectElement>>(new Map())
   const noteInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map())
 
@@ -252,7 +256,7 @@ function ServiceLocationRequestsInner({
 
   const noteDrawerDraft = noteDrawerId ? selected.find(item => item.id === noteDrawerId) ?? null : null
 
-  function focusFirstInvalidDraft(drafts: readonly ProposalDraft[], errors: ReadonlyMap<string, string>) {
+  function focusFirstInvalidDraft(drafts: readonly ProposalDraft[], errors: ReadonlyMap<string, string>, codes?: ReadonlyMap<string,string>) {
     const firstIndex = drafts.findIndex(item => errors.has(item.id))
     if (firstIndex < 0) return
     const targetDraft = drafts[firstIndex]
@@ -260,7 +264,9 @@ function ServiceLocationRequestsInner({
     if (targetPage !== safeDraftPage) setDraftPage(targetPage)
     requestAnimationFrame(() => {
       const deckInvalid = Boolean(targetDraft.deckId) && !validDeckIds.has(targetDraft.deckId)
-      const control = deckInvalid
+      const field = codes ? proposalErrorField(codes.get(targetDraft.id))
+        : deckInvalid ? 'deck' : !targetDraft.note.trim() || targetDraft.note.trim().length>MAX_NOTE_LENGTH ? 'note' : 'row'
+      const control = field === 'row' ? document.getElementById(`${id}-draft-${targetDraft.id}`) : field === 'deck'
         ? deckSelectRefs.current.get(targetDraft.id)
         : noteInputRefs.current.get(targetDraft.id) ?? deckSelectRefs.current.get(targetDraft.id)
       control?.focus()
@@ -290,14 +296,14 @@ function ServiceLocationRequestsInner({
   }
 
   async function submitBatch() {
-    if (lock.current || !current || !view?.canPropose || checkedCount === 0) return
+    if (lock.current || pendingCheck || !current || !view?.canPropose || checkedCount === 0) return
     const { valid, errors: clientErrors } = validateCheckedDrafts(selected, validDeckIds, alreadySentIds)
     if (clientErrors.size > 0) {
       setSelected(old => applyDraftRowErrors(old, clientErrors))
       setBatchMessage({
         tone: 'error',
         title: 'Chưa thể gửi lô đề xuất',
-        detail: `Có ${clientErrors.size} dịch vụ được chọn chưa điền đủ boong hợp lệ hoặc nhu cầu bố trí (tối đa ${MAX_NOTE_LENGTH} ký tự). Toàn bộ bản nhập vẫn được giữ.`,
+        detail: `Có ${clientErrors.size} dịch vụ cần kiểm tra trước khi gửi. Xem hướng dẫn tại từng dòng; nội dung đang nhập vẫn được giữ.`,
       })
       focusFirstInvalidDraft(selected, clientErrors)
       return
@@ -317,7 +323,7 @@ function ServiceLocationRequestsInner({
     const idempotencyKey = pendingBatchRef.current?.signature === signature
       ? pendingBatchRef.current.idempotencyKey
       : createIdempotencyKey()
-    pendingBatchRef.current = { signature, idempotencyKey }
+    pendingBatchRef.current = { signature, idempotencyKey, drafts:valid.map(item=>({...item})), revision:view.cruiseRevision??undefined }
 
     lock.current = true
     setBusyId('batch')
@@ -338,17 +344,19 @@ function ServiceLocationRequestsInner({
           })),
         },
       })
+      const latest = await apiRequest<View>(root)
+      const confirmedIds = confirmedProposalIds(valid, latest.requests ?? [])
+      if (confirmedIds.size !== submittingIds.size) {
+        pendingBatchRef.current = null
+        throw new ApiError('Nội dung đọc lại chưa khớp bản vừa gửi. Giữ bản nháp để đối chiếu.',409,'SERVICE_LOCATION_SAVED_CONTENT_CHANGED')
+      }
+      if (result.rowErrors.length) throw new ApiError('Máy chủ chưa xác nhận toàn bộ đề nghị.',502)
       pendingBatchRef.current = null
-      const confirmedIds = new Set(
-        (result.view?.requests ?? [])
-          .filter(req => submittingIds.has(req.serviceId) && req.status !== 'RETURNED')
-          .map(req => req.serviceId),
-      )
       setSelected(old => removeConfirmedSavedDrafts(old, confirmedIds))
       setBatchMessage({
         tone: 'success',
         title: 'Đã gửi lô đề xuất bố trí',
-        detail: `Đã lưu thành công ${confirmedIds.size} đề xuất bố trí theo boong trong một giao dịch.`,
+        detail: `Đã ghi nhận ${confirmedIds.size} đề nghị bố trí dịch vụ. Quản lý tàu sẽ chọn boong, khu vực và POS.`,
       })
       query.retry()
       choices.retry()
@@ -356,26 +364,24 @@ function ServiceLocationRequestsInner({
     } catch (cause) {
       const uncertain = mutationOutcomeUnknown(cause)
       const isConflict = cause instanceof ApiError && cause.status === 409
-      const serverRowErrors = extractBatchRowErrors(cause)
+      const serverErrors = extractBatchRowErrors(cause)
+      const serverRowErrors = new Map([...serverErrors].map(([key,row])=>[key,row.message]))
+      const serverRowCodes = new Map([...serverErrors].map(([key,row])=>[key,row.code]))
       if (serverRowErrors.size > 0) {
         pendingBatchRef.current = null
-        setSelected(old => applyDraftRowErrors(old, serverRowErrors))
+        setSelected(old => applyDraftRowErrors(old, serverRowErrors, serverRowCodes))
         setBatchMessage({
           tone: 'error',
           title: 'Lô đề xuất bị từ chối (chưa lưu dòng nào)',
           detail: cause instanceof Error ? cause.message : 'Có dòng đề xuất không hợp lệ. Kiểm tra lỗi từng dòng bên dưới.',
         })
-        focusFirstInvalidDraft(selected, serverRowErrors)
+        focusFirstInvalidDraft(selected, serverRowErrors, serverRowCodes)
       } else if (uncertain || isConflict) {
         // Reconcile against live server state before allowing retry; never claim unconfirmed success.
         let reconciledIds = new Set<string>()
         try {
           const latest = await apiRequest<View>(root)
-          reconciledIds = new Set(
-            (latest.requests ?? [])
-              .filter(req => submittingIds.has(req.serviceId) && req.status !== 'RETURNED')
-              .map(req => req.serviceId),
-          )
+          reconciledIds = confirmedProposalIds(valid, latest.requests ?? [])
         } catch {
           // If reconciliation GET also fails, keep all drafts intact.
         }
@@ -385,15 +391,16 @@ function ServiceLocationRequestsInner({
         } else {
           setSelected(old => applyDraftRowErrors(old, new Map()))
         }
+        setPendingCheck(uncertain && reconciledIds.size !== submittingIds.size)
         setBatchMessage({
           tone: 'warning',
           title: isConflict
-            ? 'Phiên bản chuyến đã thay đổi'
+            ? 'Cần đối chiếu đề nghị'
             : 'Chưa xác nhận được kết quả từ máy chủ',
           detail: isConflict
             ? (reconciledIds.size > 0
                 ? `Đã tải lại dữ liệu mới nhất và đối chiếu ${reconciledIds.size} dòng đã lưu. Kiểm tra các dòng nháp còn lại trước khi gửi lại.`
-                : 'Dữ liệu chuyến đã thay đổi trên máy chủ. Đã làm mới danh sách; toàn bộ bản nháp của bạn vẫn được giữ để kiểm tra trước khi gửi lại.')
+                : 'Dữ liệu trên máy chủ chưa khớp bản đang nhập. Danh sách đã được làm mới; toàn bộ bản nháp vẫn được giữ để bạn đối chiếu trước khi gửi lại.')
             : (reconciledIds.size > 0
                 ? `Đối chiếu lại máy chủ thấy ${reconciledIds.size} dòng đã được ghi nhận; các dòng chưa xác nhận vẫn được giữ nguyên trong bản nháp.`
                 : 'Chưa xác nhận được lô đã lưu hay chưa. Toàn bộ bản nháp vẫn được giữ; đối chiếu bảng đã gửi trước khi gửi lại.'),
@@ -413,6 +420,33 @@ function ServiceLocationRequestsInner({
       lock.current = false
       setBusyId(null)
     }
+  }
+
+  async function checkPendingBatch() {
+    const pending=pendingBatchRef.current
+    if(!pending||lock.current)return
+    lock.current=true;setBusyId('check')
+    try{
+      await apiRequest<BatchResult>(`${root}/batch`,{method:'POST',body:{expectedCruiseRevision:pending.revision,idempotencyKey:pending.idempotencyKey,items:pending.drafts.map(item=>({serviceId:item.id,deckId:item.deckId||null,note:item.note.trim()}))}})
+      const latest=await apiRequest<View>(root)
+      const saved=confirmedProposalIds(pending.drafts,latest.requests??[])
+      if(saved.size!==pending.drafts.length){
+        pendingBatchRef.current=null;setPendingCheck(false)
+        setBatchMessage({tone:'warning',title:'Đề nghị cần đối chiếu',detail:'Nội dung trên máy chủ đã thay đổi. Bản nháp vẫn được giữ; kiểm tra các đề nghị đã gửi trước khi tiếp tục.'})
+        return
+      }
+      setSelected(old=>removeConfirmedSavedDrafts(old,confirmedProposalIds(old.filter(item=>saved.has(item.id)),latest.requests??[])))
+      pendingBatchRef.current=null;setPendingCheck(false)
+      setBatchMessage({tone:'success',title:'Đã xác nhận kết quả gửi',detail:`Đã ghi nhận đúng ${saved.size} đề nghị. Nội dung được đối chiếu với bản vừa gửi.`})
+      onChanged?.()
+    }catch(cause){
+      const errors=extractBatchRowErrors(cause)
+      if(!mutationOutcomeUnknown(cause)){
+        pendingBatchRef.current=null;setPendingCheck(false)
+        setSelected(old=>applyDraftRowErrors(old,new Map([...errors].map(([key,row])=>[key,row.message])),new Map([...errors].map(([key,row])=>[key,row.code]))))
+      }
+      setBatchMessage({tone:'warning',title:'Chưa xác nhận được kết quả gửi',detail:cause instanceof Error?cause.message:'Bản nháp vẫn được giữ. Kiểm tra lại lần gửi trước khi thao tác tiếp.'})
+    }finally{query.retry();choices.retry();lock.current=false;setBusyId(null)}
   }
 
   async function submitReview(url: string, body: object, target: string, done: () => void) {
@@ -460,7 +494,7 @@ function ServiceLocationRequestsInner({
 
   if (query.error instanceof ApiError && query.error.status === 403) {
     return (
-      <Panel title={shipManagerMode ? 'Đề nghị boong từ Quản lý dịch vụ' : 'Đề nghị bố trí'}>
+      <Panel title={shipManagerMode ? 'Đề nghị bố trí dịch vụ' : 'Đề nghị bố trí'}>
         <Notice tone="warning" title="Chưa có quyền xử lý chuyến này">
           <p>{query.error.message}</p>
           {!shipManagerMode && (
@@ -473,7 +507,7 @@ function ServiceLocationRequestsInner({
   }
 
   return (
-    <Panel title={isShipReviewOnly ? 'Đề nghị boong từ Quản lý dịch vụ' : undefined}>
+    <Panel title={isShipReviewOnly ? 'Đề nghị bố trí dịch vụ' : undefined}>
       <div className={styles.workspace}>
         {query.loading && <Loading label="Đang tải đề nghị bố trí…" />}
         {query.error && (
@@ -501,7 +535,7 @@ function ServiceLocationRequestsInner({
                 <div>
                   <h3>Đề nghị bố trí</h3>
                   <p className={styles.sectionHint}>
-                    Boong đề xuất không bắt buộc. Quản lý tàu quyết định khu vực và máy POS thực tế trên tàu.
+                    Boong gợi ý không bắt buộc. Quản lý tàu quyết định boong, khu vực và POS thực tế.
                   </p>
                 </div>
                 <div className={styles.actions}>
@@ -509,7 +543,7 @@ function ServiceLocationRequestsInner({
                     type="button"
                     size="compact"
                     autoWidth
-                    disabled={busy || !current}
+                    disabled={busy || pendingCheck || !current}
                     onClick={() => setCatalogOpen(true)}
                   >
                     + Chọn dịch vụ
@@ -518,7 +552,7 @@ function ServiceLocationRequestsInner({
               </div>
             )}
 
-            <section aria-label={isShipReviewOnly ? 'Đề nghị boong theo dịch vụ' : 'Danh sách bản nháp'} className={styles.section}>
+            <section aria-label={isShipReviewOnly ? 'Đề nghị bố trí dịch vụ' : 'Danh sách bản nháp'} className={styles.section}>
               {!isShipReviewOnly && view.canPropose && (
                 <div className={styles.heading}>
                   <h3>Danh sách bản nháp ({selected.length})</h3>
@@ -526,8 +560,8 @@ function ServiceLocationRequestsInner({
                 </div>
               )}
               {isShipReviewOnly && (
-                <Notice tone="info" title="Phân biệt chấp thuận boong và bố trí khu vực & POS">
-                  Chấp thuận boong chỉ xác nhận vị trí boong dự kiến với Quản lý dịch vụ. Việc chọn khu vực vật lý cụ thể và gắn máy POS được thực hiện trong phần Phương án khu vực &amp; nhân sự.
+                <Notice tone="info" title="Phân công vị trí cung cấp dịch vụ">
+                  Quản lý tàu chọn boong, khu vực và POS trong phương án bố trí. Boong do Quản lý dịch vụ gợi ý chỉ là thông tin tham khảo.
                 </Notice>
               )}
               {!view.shipAssigned && Boolean(selected.length || view.requests.some(item => item.status === 'PENDING')) && (
@@ -540,18 +574,19 @@ function ServiceLocationRequestsInner({
                   {batchMessage.detail}
                 </Notice>
               )}
+              {pendingCheck&&<Notice tone="warning" title="Cần kiểm tra kết quả lần gửi trước"><p>Bản nháp đang được giữ để tránh gửi thành một đề nghị khác. Kiểm tra lại lần gửi để tiếp tục.</p><Button tone="secondary" autoWidth disabled={busy} onClick={()=>void checkPendingBatch()}>Kiểm tra lại lần gửi</Button></Notice>}
 
               {!shipManagerMode && view.canPropose && selected.length > 0 && (
                 <>
                   <div className={styles.bulkBar}>
-                    <Field htmlFor={`${id}-bulk-deck`} label="Gán nhanh boong cho các dòng đã chọn">
+                    <Field htmlFor={`${id}-bulk-deck`} label="Gợi ý boong cho dịch vụ đã chọn (tùy chọn)">
                       <select
                         id={`${id}-bulk-deck`}
                         value={bulkDeckId}
-                        disabled={busy || !current}
+                        disabled={busy || pendingCheck || !current}
                         onChange={e => setBulkDeckId(e.target.value)}
                       >
-                        <option value="">Để Quản lý tàu lựa chọn</option>
+                        <option value="">Không gợi ý</option>
                         {view.decks.map(deck => (
                           <option key={deck.id} value={deck.id}>{deck.name}</option>
                         ))}
@@ -561,16 +596,16 @@ function ServiceLocationRequestsInner({
                       tone="secondary"
                       size="compact"
                       autoWidth
-                      disabled={busy || !current || checkedCount === 0}
+                      disabled={busy || pendingCheck || !current || checkedCount === 0}
                       onClick={() => setSelected(old => applyBulkDeckToChecked(old, bulkDeckId))}
                     >
                       Áp dụng cho {checkedCount} dòng
                     </Button>
                   </div>
 
-                  <DataTable
+                  <div className={styles.draftTable}><DataTable
                     label="Danh sách nháp đề xuất bố trí theo lô"
-                    headers={['Chọn', 'Dịch vụ', 'Boong đề xuất', 'Nhu cầu bố trí *', 'Trạng thái validation', 'Thao tác']}
+                    headers={['Chọn', 'Dịch vụ', 'Boong gợi ý (tùy chọn)', 'Nhu cầu bố trí *', 'Thao tác']}
                   >
                     <tr>
                       <td className={styles.checkboxCell}>
@@ -578,11 +613,11 @@ function ServiceLocationRequestsInner({
                           type="checkbox"
                           aria-label="Chọn tất cả dịch vụ nháp trên trang này"
                           checked={allVisibleDraftsChecked}
-                          disabled={busy || !current}
+                          disabled={busy || pendingCheck || !current}
                           onChange={e => setSelected(old => toggleAllDraftsChecked(old, visibleDrafts.map(d => d.id), e.target.checked))}
                         />
                       </td>
-                      <td colSpan={5}>
+                      <td colSpan={4}>
                         <small>
                           Chọn/bỏ chọn {visibleDrafts.length} dòng trên trang này · Đang chọn gửi {checkedCount}/{selected.length} dịch vụ (bản nhập được giữ khi chuyển trang).
                         </small>
@@ -593,21 +628,22 @@ function ServiceLocationRequestsInner({
                       const noteOverLimit = trimmedLength > MAX_NOTE_LENGTH
                       const validationMsg = draftValidation.errors.get(draft.id) ?? null
                       const deckInvalid = Boolean(draft.deckId) && !validDeckIds.has(draft.deckId)
-                      const noteInvalid = noteOverLimit || (draft.rowStatus === 'error' && !deckInvalid) || (draft.checked && Boolean(validationMsg) && !deckInvalid)
+                      const noteInvalid = noteOverLimit || (draft.checked && !draft.note.trim()) || (draft.rowStatus === 'error' && proposalErrorField(draft.rowErrorCode)==='note')
                       return (
-                        <tr key={draft.id} className={draft.checked ? styles.selectedRow : undefined}>
+                        <tr key={draft.id} id={`${id}-draft-${draft.id}`} tabIndex={-1} className={draft.checked ? styles.selectedRow : undefined}>
                           <td className={styles.checkboxCell}>
                             <input
                               type="checkbox"
                               aria-label={`Chọn gửi ${draft.name}`}
                               checked={draft.checked}
-                              disabled={busy || !current}
+                              disabled={busy || pendingCheck || !current}
                               onChange={() => setSelected(old => toggleDraftChecked(old, draft.id))}
                             />
                           </td>
                           <th scope="row">
-                            <div>
+                            <div className={styles.draftService}>
                               <strong>{draft.name}</strong>
+                              <Badge label={draft.rowStatus==='submitting'?'Đang gửi…':draft.rowStatus==='error'?'Cần kiểm tra':!draft.checked?'Chưa chọn gửi':validationMsg?'Cần bổ sung':'Đủ thông tin để gửi'} tone={draft.rowStatus==='submitting'?'info':draft.rowStatus==='error'?'error':!draft.checked?'neutral':validationMsg?'warning':'neutral'}/>
                               {(draft.rowError || (draft.checked && validationMsg)) && (
                                 <p role="alert" className={styles.rowError}>{draft.rowError ?? validationMsg}</p>
                               )}
@@ -623,10 +659,10 @@ function ServiceLocationRequestsInner({
                               aria-invalid={deckInvalid || undefined}
                               className={styles.inlineSelect}
                               value={draft.deckId}
-                              disabled={busy || !current}
+                              disabled={busy || pendingCheck || !current}
                               onChange={e => setSelected(old => updateDraftDeck(old, draft.id, e.target.value))}
                             >
-                              <option value="">Để Quản lý tàu lựa chọn</option>
+                              <option value="">Không gợi ý</option>
                               {view.decks.map(deck => (
                                 <option key={deck.id} value={deck.id}>{deck.name}</option>
                               ))}
@@ -645,7 +681,7 @@ function ServiceLocationRequestsInner({
                                 rows={2}
                                 placeholder="Nhập nhu cầu bố trí, khu vực gợi ý hoặc lưu ý vận hành…"
                                 value={draft.note}
-                                disabled={busy || !current}
+                                disabled={busy || pendingCheck || !current}
                                 onChange={e => setSelected(old => updateDraftNote(old, draft.id, e.target.value))}
                               />
                               <div className={styles.noteMeta}>
@@ -656,46 +692,22 @@ function ServiceLocationRequestsInner({
                                   type="button"
                                   tone="text"
                                   size="compact"
-                                  disabled={busy || !current}
+                                  autoWidth
+                                  aria-label={`Nhập chi tiết nhu cầu bố trí cho ${draft.name}`}
+                                  disabled={busy || pendingCheck || !current}
                                   onClick={() => openNoteDrawer(draft)}
                                 >
-                                  Mở rộng
+                                  Nhập chi tiết
                                 </Button>
                               </div>
                             </div>
-                          </td>
-                          <td>
-                            <Badge
-                              label={
-                                draft.rowStatus === 'submitting'
-                                  ? 'Đang gửi…'
-                                  : draft.rowStatus === 'error'
-                                    ? 'Lỗi máy chủ'
-                                    : !draft.checked
-                                      ? 'Chưa chọn gửi'
-                                      : validationMsg
-                                        ? 'Cần bổ sung'
-                                        : 'Hợp lệ'
-                              }
-                              tone={
-                                draft.rowStatus === 'submitting'
-                                  ? 'info'
-                                  : draft.rowStatus === 'error'
-                                    ? 'error'
-                                    : !draft.checked
-                                      ? 'neutral'
-                                      : validationMsg
-                                        ? 'warning'
-                                        : 'success'
-                              }
-                            />
                           </td>
                           <td>
                             <Button
                               type="button"
                               tone="text"
                               size="compact"
-                              disabled={busy || !current}
+                              disabled={busy || pendingCheck || !current}
                               onClick={() => {
                                 if ((!draft.note && !draft.deckId) || window.confirm('Gỡ dịch vụ này khỏi danh sách bản nháp?')) {
                                   setSelected(old => removeDraft(old, draft.id))
@@ -708,7 +720,7 @@ function ServiceLocationRequestsInner({
                         </tr>
                       )
                     })}
-                  </DataTable>
+                  </DataTable></div>
 
                   {draftTotalPages > 1 && (
                     <div className={styles.pagination}>
@@ -724,12 +736,12 @@ function ServiceLocationRequestsInner({
 
                   <div className={styles.draftFooter}>
                     <p className={styles.draftFooterSummary}>
-                      Đã chọn gửi <strong>{checkedCount}</strong> dòng · Hợp lệ <strong>{validCheckedCount}</strong> · Cần bổ sung <strong>{invalidCheckedCount}</strong> (tối đa 50 dịch vụ/lô).
+                      Đã chọn <strong>{checkedCount}</strong> dịch vụ · Đủ thông tin để gửi <strong>{validCheckedCount}</strong> · Cần kiểm tra <strong>{invalidCheckedCount}</strong> (tối đa 50 dịch vụ/lần).
                     </p>
                     <Button
                       autoWidth
                       busy={busyId === 'batch'}
-                      disabled={busy || !current || !view.canPropose || validCheckedCount === 0 || invalidCheckedCount > 0 || validCheckedCount > 50}
+                      disabled={busy || pendingCheck || !current || !view.canPropose || validCheckedCount === 0 || invalidCheckedCount > 0 || validCheckedCount > 50}
                       onClick={() => void submitBatch()}
                     >
                       Gửi đề nghị ({validCheckedCount})
@@ -828,12 +840,12 @@ function ServiceLocationRequestsInner({
                                       rows={2}
                                       maxLength={MAX_NOTE_LENGTH}
                                       value={reason}
-                                      disabled={busy || !current}
+                                      disabled={busy || pendingCheck || !current}
                                       onChange={e => setReason(e.target.value)}
                                     />
                                   </Field>
-                                  <Button type="submit" size="compact" disabled={busy || !current || !reason.trim()}>Gửi trả lại</Button>
-                                  <Button type="button" tone="text" disabled={busy || !current} onClick={() => { setReturnId(''); setReason('') }}>Hủy</Button>
+                                  <Button type="submit" size="compact" disabled={busy || pendingCheck || !current || !reason.trim()}>Gửi trả lại</Button>
+                                  <Button type="button" tone="text" disabled={busy || pendingCheck || !current} onClick={() => { setReturnId(''); setReason('') }}>Hủy</Button>
                                 </form>
                               )}
                             </td>
@@ -870,7 +882,7 @@ function ServiceLocationRequestsInner({
                                     size="compact"
                                     tone={hasValidActual ? 'secondary' : 'primary'}
                                     autoWidth
-                                    disabled={busy || !current}
+                                    disabled={busy || pendingCheck || !current}
                                     onClick={() => onAssignService(request.serviceId, view.assignmentRequestId ?? null)}
                                   >
                                     {hasValidActual ? 'Đổi vị trí' : 'Phân công vị trí'}
@@ -887,7 +899,7 @@ function ServiceLocationRequestsInner({
                                       <Button
                                         tone="text"
                                         size="compact"
-                                        disabled={busy || !current}
+                                        disabled={busy || pendingCheck || !current}
                                         onClick={() => {
                                           setReason('')
                                           setError(null)
@@ -902,7 +914,7 @@ function ServiceLocationRequestsInner({
                                     <Button
                                       size="compact"
                                       tone="text"
-                                      disabled={busy || !current}
+                                      disabled={busy || pendingCheck || !current}
                                       onClick={async () => {
                                         if (lock.current) return
                                         lock.current = true
@@ -927,7 +939,7 @@ function ServiceLocationRequestsInner({
                                     <Button
                                       size="compact"
                                       tone="secondary"
-                                      disabled={busy || !current}
+                                      disabled={busy || pendingCheck || !current}
                                       onClick={() => {
                                         const matched = choices.data?.content.find(c => c.id === request.serviceId)
                                         setSelected(old => addProposalSelection(
@@ -985,7 +997,7 @@ function ServiceLocationRequestsInner({
                 <Button tone="secondary" disabled={busy} onClick={() => setCatalogOpen(false)}>Đóng</Button>
                 <Button
                   autoWidth
-                  disabled={busy || !current || effectiveCatalogPicked.size === 0}
+                  disabled={busy || pendingCheck || !current || effectiveCatalogPicked.size === 0}
                   onClick={addPickedToDrafts}
                 >
                   Thêm vào bản nháp ({effectiveCatalogPicked.size})
@@ -1043,7 +1055,7 @@ function ServiceLocationRequestsInner({
                             type="checkbox"
                             aria-label={`Chọn trang này (${selectableOnPage.length})`}
                             checked={allSelectableOnPagePicked}
-                            disabled={busy || !current || selectableOnPage.length === 0}
+                            disabled={busy || pendingCheck || !current || selectableOnPage.length === 0}
                             onChange={e => setCatalogPicked(old => toggleCatalogPage(old, selectableOnPage, e.target.checked))}
                           />
                           <span>Chọn trang này ({selectableOnPage.length})</span>
@@ -1081,7 +1093,7 @@ function ServiceLocationRequestsInner({
                                 type="checkbox"
                                 aria-label={`Chọn dịch vụ ${service.name}`}
                                 checked={picked}
-                                disabled={busy || !current || alreadySelected || sent}
+                                disabled={busy || pendingCheck || !current || alreadySelected || sent}
                                 onChange={() => setCatalogPicked(old => toggleCatalogChoice(old, service))}
                               />
                             </td>
@@ -1168,7 +1180,7 @@ function ServiceLocationRequestsInner({
                 </Button>
                 <Button
                   busy={busyId === returnTarget.serviceId}
-                  disabled={busy || !current || !reason.trim() || reason.trim().length > MAX_NOTE_LENGTH}
+                  disabled={busy || pendingCheck || !current || !reason.trim() || reason.trim().length > MAX_NOTE_LENGTH}
                   onClick={() => review(returnTarget, false, reason)}
                 >
                   Gửi yêu cầu bổ sung
@@ -1186,7 +1198,7 @@ function ServiceLocationRequestsInner({
                 rows={4}
                 maxLength={MAX_NOTE_LENGTH}
                 value={reason}
-                disabled={busy || !current}
+                disabled={busy || pendingCheck || !current}
                 onChange={e => setReason(e.target.value)}
               />
             </Field>

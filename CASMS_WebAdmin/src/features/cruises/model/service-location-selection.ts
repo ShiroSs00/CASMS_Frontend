@@ -15,12 +15,39 @@ export type ProposalDraft = ServiceChoice & {
   checked: boolean
   rowStatus: ProposalRowStatus
   rowError: string | null
+  rowErrorCode?: string | null
 }
 
 export type BatchRowError = {
   serviceId: string
   code: string
   message: string
+}
+
+export function proposalErrorField(code?: string | null): 'note' | 'deck' | 'row' {
+  if (code === 'SERVICE_LOCATION_NOTE_REQUIRED') return 'note'
+  if (code === 'DECK_NOT_ON_CRUISE_SHIP') return 'deck'
+  return 'row'
+}
+
+function clearEditedError(draft: ProposalDraft, field: 'note' | 'deck'): Partial<ProposalDraft> {
+  return draft.rowErrorCode && proposalErrorField(draft.rowErrorCode) !== field
+    ? {} : { rowStatus: 'idle', rowError: null, rowErrorCode: null }
+}
+
+/** A matching service ID alone never proves that this draft was saved. */
+export function confirmedProposalIds(drafts: readonly ProposalDraft[], requests: readonly {
+  serviceId: string; status: string; note: string; proposedDeckId?: string | null
+}[]): Set<string> {
+  const result = new Set<string>()
+  for (const draft of drafts) {
+    if (requests.some(request => request.serviceId === draft.id
+      && (request.status === 'PENDING' || request.status === 'CONFIRMED')
+      && request.proposedDeckId !== undefined
+      && (request.proposedDeckId ?? '') === draft.deckId
+      && request.note.trim() === draft.note.trim())) result.add(draft.id)
+  }
+  return result
 }
 
 /** Selection is independent of the visible results page and newly selected services appear first. */
@@ -113,19 +140,19 @@ export function toggleAllDraftsChecked(drafts: ProposalDraft[], serviceIds: stri
 
 export function updateDraftDeck(drafts: ProposalDraft[], serviceId: string, deckId: string): ProposalDraft[] {
   return drafts.map(item => (
-    item.id === serviceId ? { ...item, deckId, rowStatus: 'idle', rowError: null } : item
+    item.id === serviceId ? { ...item, deckId, ...clearEditedError(item, 'deck') } : item
   ))
 }
 
 export function applyBulkDeckToChecked(drafts: ProposalDraft[], deckId: string): ProposalDraft[] {
   return drafts.map(item => (
-    item.checked ? { ...item, deckId, rowStatus: 'idle', rowError: null } : item
+    item.checked ? { ...item, deckId, ...clearEditedError(item, 'deck') } : item
   ))
 }
 
 export function updateDraftNote(drafts: ProposalDraft[], serviceId: string, note: string): ProposalDraft[] {
   return drafts.map(item => (
-    item.id === serviceId ? { ...item, note, rowStatus: 'idle', rowError: null } : item
+    item.id === serviceId ? { ...item, note, ...clearEditedError(item, 'note') } : item
   ))
 }
 
@@ -142,6 +169,9 @@ export function validateCheckedDrafts(
   const errors = new Map<string, string>()
   for (const draft of drafts) {
     if (!draft.checked) continue
+    if (draft.rowStatus === 'error' && draft.rowErrorCode && proposalErrorField(draft.rowErrorCode) === 'row') {
+      errors.set(draft.id, draft.rowError ?? 'Kiểm tra lại dịch vụ trước khi gửi.'); continue
+    }
     if (alreadySentIds.has(draft.id)) {
       errors.set(draft.id, 'Dịch vụ đã có đề nghị trên máy chủ. Đối chiếu bảng đã gửi trước khi bỏ bản nhập này.')
       continue
@@ -169,11 +199,11 @@ export function markDraftsSubmitting(drafts: ProposalDraft[], submittingIds: Set
   ))
 }
 
-export function applyDraftRowErrors(drafts: ProposalDraft[], errors: Map<string, string>): ProposalDraft[] {
+export function applyDraftRowErrors(drafts: ProposalDraft[], errors: Map<string, string>, codes?: ReadonlyMap<string, string>): ProposalDraft[] {
   return drafts.map(item => {
     const message = errors.get(item.id)
-    if (message) return { ...item, rowStatus: 'error', rowError: message }
-    if (item.rowStatus === 'submitting') return { ...item, rowStatus: 'idle', rowError: null }
+    if (message) return { ...item, rowStatus: 'error', rowError: message, rowErrorCode: codes?.get(item.id) ?? null }
+    if (item.rowStatus === 'submitting') return { ...item, rowStatus: 'idle', rowError: null, rowErrorCode: null }
     return item
   })
 }
