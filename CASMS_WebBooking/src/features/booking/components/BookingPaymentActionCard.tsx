@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Notice } from '@/shared/ui'
@@ -43,11 +43,62 @@ export function BookingPaymentActionCard({
   const access = useSessionAccess()
   const isPassenger = access.status === 'ready' && access.roles.includes('PASSENGER')
   const userId = access.userId ?? ''
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [paidDraftContractBusy, setPaidDraftContractBusy] = useState(false)
+  const [paidDraftContractError, setPaidDraftContractError] = useState('')
+  const [paidDraftContractNotice, setPaidDraftContractNotice] = useState('')
+
+  // BP-002: Schedule automatic expiry transition at holdExpiresAt without requiring manual reload.
+  useEffect(() => {
+    if (booking.bookingStatus !== 'Draft' || !booking.holdExpiresAt) return
+    const expiresMs = Date.parse(booking.holdExpiresAt)
+    if (Number.isNaN(expiresMs)) return
+    const delayMs = expiresMs - Date.now()
+    if (delayMs <= 0) {
+      const timer = window.setTimeout(() => setNowMs(Date.now()), 0)
+      return () => window.clearTimeout(timer)
+    }
+    const cappedDelay = Math.min(delayMs + 250, 2_147_483_647)
+    const timer = window.setTimeout(() => {
+      setNowMs(Date.now())
+      onBookingReload()
+    }, cappedDelay)
+    return () => window.clearTimeout(timer)
+  }, [booking.bookingStatus, booking.holdExpiresAt, onBookingReload])
+
   if (!isPassenger) return null
   if (booking.bookingStatus === 'Cancelled') return null
   const isFullyPaid = booking.outstandingBalance != null && booking.outstandingBalance <= 0
-  const draftHoldExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
-  if (isFullyPaid && !draftHoldExpired) {
+  const draftHoldExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, nowMs)
+  const needsContractAcceptance =
+    booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted'
+
+  async function acceptPaidDraftContract() {
+    if (paidDraftContractBusy) return
+    if (isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, Date.now())) {
+      setNowMs(Date.now())
+      setPaidDraftContractError(HOLD_EXPIRED_CUSTOMER_COPY)
+      onBookingReload()
+      return
+    }
+    setPaidDraftContractBusy(true)
+    setPaidDraftContractError('')
+    setPaidDraftContractNotice('')
+    try {
+      await realBookingApi.acceptContract(booking.bookingId, `E-CONTRACT-${booking.bookingReference}`)
+      setPaidDraftContractNotice('Đã chấp nhận hợp đồng điện tử thành công.')
+      onBookingReload()
+    } catch (reason) {
+      setPaidDraftContractError(
+        reason instanceof Error ? reason.message : 'Chưa thể chấp nhận hợp đồng điện tử. Vui lòng thử lại.',
+      )
+    } finally {
+      setPaidDraftContractBusy(false)
+    }
+  }
+
+  // BP-001: Only short-circuit to completed state when contract is accepted and booking is Confirmed.
+  if (isFullyPaid && !draftHoldExpired && !needsContractAcceptance) {
     return (
       <div className={styles.paymentActionBox} role="status">
         <div className={styles.paymentHeaderRow}>
@@ -57,6 +108,42 @@ export function BookingPaymentActionCard({
         <p className={styles.helper}>
           Đặt chỗ đã hoàn tất thanh toán. Không còn khoản phải trả trước khi khởi hành.
         </p>
+      </div>
+    )
+  }
+  if (isFullyPaid && !draftHoldExpired && needsContractAcceptance) {
+    return (
+      <div className={styles.paymentActionBox} role="region" aria-label="Hoàn tất hợp đồng điện tử">
+        <div className={styles.paymentHeaderRow}>
+          <strong>Trạng thái thanh toán</strong>
+          <Badge label="Đã thanh toán đủ" tone="success" />
+        </div>
+        <Notice title="Xác nhận hợp đồng điện tử để hoàn tất đặt chỗ" tone="info">
+          <p>
+            Đặt chỗ đã thanh toán đủ. Vui lòng chấp nhận hợp đồng điện tử để hệ thống chuyển đặt chỗ sang{' '}
+            <strong>Đã xác nhận</strong> trước khi hết thời hạn giữ chỗ.
+          </p>
+          <div className={styles.actions}>
+            <Button
+              autoWidth
+              busy={paidDraftContractBusy}
+              disabled={paidDraftContractBusy}
+              onClick={() => void acceptPaidDraftContract()}
+            >
+              {paidDraftContractBusy ? 'Đang ghi nhận hợp đồng…' : 'Chấp nhận hợp đồng điện tử'}
+            </Button>
+          </div>
+        </Notice>
+        {paidDraftContractNotice && (
+          <Notice title="Hợp đồng điện tử" tone="success">
+            {paidDraftContractNotice}
+          </Notice>
+        )}
+        {paidDraftContractError && (
+          <Notice title="Chưa thể chấp nhận hợp đồng" tone="error">
+            {paidDraftContractError}
+          </Notice>
+        )}
       </div>
     )
   }
@@ -74,6 +161,7 @@ export function BookingPaymentActionCard({
       key={`${userId}:${booking.bookingId}`}
       userId={userId}
       booking={booking}
+      nowMs={nowMs}
       onBookingReload={onBookingReload}
     />
   )
@@ -82,10 +170,12 @@ export function BookingPaymentActionCard({
 function BookingPaymentActionCardContent({
   userId,
   booking,
+  nowMs,
   onBookingReload,
 }: {
   userId: string
   booking: BookingDetail
+  nowMs: number
   onBookingReload: () => void
 }) {
   const optionsQuery = useReadQuery(
@@ -111,6 +201,18 @@ function BookingPaymentActionCardContent({
 
   async function acceptOnlineContract() {
     if (contractBusy || lock.current) return
+    if (
+      isBookingHoldExpired(
+        optionsQuery.data?.bookingStatus ?? booking.bookingStatus,
+        optionsQuery.data?.holdExpiresAt ?? booking.holdExpiresAt,
+        Date.now(),
+      )
+    ) {
+      setError(HOLD_EXPIRED_CUSTOMER_COPY)
+      onBookingReload()
+      optionsQuery.retry()
+      return
+    }
     setContractBusy(true)
     setError('')
     setContractNotice('')
@@ -166,6 +268,7 @@ function BookingPaymentActionCardContent({
   const holdExpired = isBookingHoldExpired(
     options.bookingStatus ?? booking.bookingStatus,
     options.holdExpiresAt ?? booking.holdExpiresAt,
+    nowMs,
   )
   const isResolvingUnknown = Boolean(unresolvedIntent)
   const canSwitchToFull = Boolean(
@@ -195,6 +298,18 @@ function BookingPaymentActionCardContent({
 
   async function startCheckout(replayOnly = false) {
     if (lock.current || !options || !options.vietQrEligible || holdExpired) return
+    if (
+      isBookingHoldExpired(
+        options.bookingStatus ?? booking.bookingStatus,
+        options.holdExpiresAt ?? booking.holdExpiresAt,
+        Date.now(),
+      )
+    ) {
+      setError(HOLD_EXPIRED_CUSTOMER_COPY)
+      onBookingReload()
+      optionsQuery.retry()
+      return
+    }
     if (unresolvedIntent && !replayOnly) return
     lock.current = true
     setBusy(true)
@@ -279,7 +394,7 @@ function BookingPaymentActionCardContent({
   return (
     <div className={styles.paymentActionBox}>
       {booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted' && !holdExpired && (
-        <Notice title="Xác nhận hợp đồng điện tử (RG-11)" tone="info">
+        <Notice title="Xác nhận hợp đồng điện tử" tone="info">
           <p>
             Để đặt chỗ tự động chuyển sang <strong>Đã xác nhận</strong> ngay khi thanh toán đủ khoản yêu cầu qua
             VietQR, vui lòng chấp nhận hợp đồng điện tử trực tuyến.

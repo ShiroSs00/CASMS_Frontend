@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -245,7 +245,7 @@ export function MyBookingsPage() {
 
 export function MyBookingDetailPage() {
   const { bookingId = '' } = useParams()
-  const [renderNow] = useState(() => Date.now())
+  const [renderNow, setRenderNow] = useState(() => Date.now())
   const access = useSessionAccess()
   const ready = access.status === 'ready' && access.roles.includes('PASSENGER') && Boolean(access.userId) && Boolean(bookingId)
 
@@ -253,6 +253,25 @@ export function MyBookingDetailPage() {
     `my-booking-detail:${access.userId ?? ''}:${bookingId}:${ready}`,
     useCallback(signal => (ready ? realBookingApi.getMine(bookingId, signal) : Promise.resolve(null)), [ready, bookingId]),
   )
+
+  const holdBookingStatus = detailQuery.data?.bookingStatus
+  const holdExpiresAt = detailQuery.data?.holdExpiresAt
+  const reloadBooking = detailQuery.retry
+  useEffect(() => {
+    if (holdBookingStatus !== 'Draft' || !holdExpiresAt) return
+    const expiresMs = Date.parse(holdExpiresAt)
+    if (Number.isNaN(expiresMs)) return
+    const delayMs = expiresMs - Date.now()
+    if (delayMs <= 0) {
+      const timer = window.setTimeout(() => setRenderNow(Date.now()), 0)
+      return () => window.clearTimeout(timer)
+    }
+    const timer = window.setTimeout(() => {
+      setRenderNow(Date.now())
+      reloadBooking()
+    }, Math.min(delayMs + 250, 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [holdBookingStatus, holdExpiresAt, reloadBooking])
 
   const isForbidden = detailQuery.error instanceof ApiError && detailQuery.error.status === 403
 
