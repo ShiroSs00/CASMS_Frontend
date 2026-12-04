@@ -254,22 +254,24 @@ export function MyBookingDetailPage() {
     useCallback(signal => (ready ? realBookingApi.getMine(bookingId, signal) : Promise.resolve(null)), [ready, bookingId]),
   )
 
+  const holdBookingStatus = detailQuery.data?.bookingStatus
+  const holdExpiresAt = detailQuery.data?.holdExpiresAt
+  const reloadBooking = detailQuery.retry
   useEffect(() => {
-    const b = detailQuery.data
-    if (!b || b.bookingStatus !== 'Draft' || !b.holdExpiresAt) return
-    const expiresMs = Date.parse(b.holdExpiresAt)
+    if (holdBookingStatus !== 'Draft' || !holdExpiresAt) return
+    const expiresMs = Date.parse(holdExpiresAt)
     if (Number.isNaN(expiresMs)) return
     const delayMs = expiresMs - Date.now()
     if (delayMs <= 0) {
-      setRenderNow(Date.now())
-      return
+      const timer = window.setTimeout(() => setRenderNow(Date.now()), 0)
+      return () => window.clearTimeout(timer)
     }
     const timer = window.setTimeout(() => {
       setRenderNow(Date.now())
-      detailQuery.retry()
+      reloadBooking()
     }, Math.min(delayMs + 250, 2_147_483_647))
     return () => window.clearTimeout(timer)
-  }, [detailQuery.data?.bookingStatus, detailQuery.data?.holdExpiresAt, detailQuery.retry])
+  }, [holdBookingStatus, holdExpiresAt, reloadBooking])
 
   const isForbidden = detailQuery.error instanceof ApiError && detailQuery.error.status === 403
 

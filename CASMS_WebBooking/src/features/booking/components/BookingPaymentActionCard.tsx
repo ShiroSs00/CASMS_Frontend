@@ -55,8 +55,8 @@ export function BookingPaymentActionCard({
     if (Number.isNaN(expiresMs)) return
     const delayMs = expiresMs - Date.now()
     if (delayMs <= 0) {
-      setNowMs(Date.now())
-      return
+      const timer = window.setTimeout(() => setNowMs(Date.now()), 0)
+      return () => window.clearTimeout(timer)
     }
     const cappedDelay = Math.min(delayMs + 250, 2_147_483_647)
     const timer = window.setTimeout(() => {
