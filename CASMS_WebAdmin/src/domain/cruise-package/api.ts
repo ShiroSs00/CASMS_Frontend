@@ -38,7 +38,7 @@ export type ShipCabinOption = {
 }
 export type CabinMappingEvidence={mappingId:string|null;cabinIds:string[];revision:number|null;confirmedBy:string|null;confirmedAt:string|null;blockers:{code:string;message:string}[]}
 export type CruisePackageVersion = { logicalCategoryReferences:LogicalCategoryReference[]; version: { id: string; templateId: string; sourceShipId: string | null; revision: number; versionNumber: number; name: string; description?: string | null; logicalCategories: string[]; status: 'DRAFT' | 'PUBLISHED' | 'SUPERSEDED' }; sourceShipName: string | null; benefits: Benefit[]; resourceNames: Record<string,string> }
-export type CruisePackagePrice = { id: string; offerId: string; templateVersionId: string; offerCommercialRevision: number; revision: number; revisionNumber: number; amount: string; createdBy:string; submittedBy:string|null; currencyCode: 'USD' | 'VND'; priceUnit: 'PERSON'; status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'RETURNED'; reviewReason?: string | null }
+export type CruisePackagePrice = { id: string; offerId: string; templateVersionId: string; offerCommercialRevision: number; revision: number; revisionNumber: number; amount: string; createdBy:string; submittedBy:string|null; currencyCode: 'USD' | 'VND'; priceUnit: 'PERSON'; status: 'DRAFT' | 'READY' | 'SUBMITTED' | 'APPROVED' | 'RETURNED'; reviewReason?: string | null }
 export type CruisePackageContext = { currency:'VND'|'USD'; cruiseId:string; shipId:string|null; planStatus:string; canConfigure:boolean; canCreatePrice:boolean; canReviewPrice:boolean; unifiedPackageReview:boolean; departureDatetime?:string|null; returnDatetime?:string|null; bookingOpensAt?:string|null; bookingClosesAt?:string|null }
 export type CruisePackageOffer = { template:CruisePackageVersion; bindingNames:Record<string,string>; cabinMapping:CabinMappingEvidence;offer: { logicalCategoryId:string|null;id: string; cruiseId: string; templateVersionId: string; revision: number; commercialRevision: number; shipId: string; logicalCategory: string; proposedCabinType: string; salesStart: string; salesEnd: string; status: 'DRAFT' | 'PUBLISHED'; saleEnabled:boolean }; bindings: { id: string; benefitId: string; onboardActivityId?: string | null; shoreExcursionId?: string | null; serviceId?: string | null }[]; prices: CruisePackagePrice[]; currentApprovedPriceRevisionId?: string | null; publicationEligible?: boolean; eligibility: { eligible: boolean; blockers: { code: string; message: string; dependencyId: string | null }[] }; preparationEligibility?: { eligible: boolean; blockers: { code: string; message: string; dependencyId: string | null }[] } | null }
 export type BenefitInput = BenefitUsage & { resourceType: ResourceType; resourceId: string; inclusion: Inclusion; quantityLimit: number | null; eligibility: string }
@@ -142,7 +142,7 @@ function savedDraft(value: unknown, input: ShipBackedVersionInput, templateId?: 
   }
   return result
 }
-const price = (value: unknown): CruisePackagePrice => { const r=row(value); return { id:uuid(r.id), offerId:uuid(r.offerId), templateVersionId:uuid(r.templateVersionId), offerCommercialRevision:revision(r.offerCommercialRevision), revision:revision(r.revision), revisionNumber:revision(r.revisionNumber), amount:decimal(r.amount), createdBy:uuid(r.createdBy), submittedBy:optionalId(r.submittedBy), currencyCode:status(r.currencyCode,['USD','VND']), priceUnit:status(r.priceUnit,['PERSON']), status:status(r.status,['DRAFT','SUBMITTED','APPROVED','RETURNED']), reviewReason:optionalText(r.reviewReason) } }
+const price = (value: unknown): CruisePackagePrice => { const r=row(value); return { id:uuid(r.id), offerId:uuid(r.offerId), templateVersionId:uuid(r.templateVersionId), offerCommercialRevision:revision(r.offerCommercialRevision), revision:revision(r.revision), revisionNumber:revision(r.revisionNumber), amount:decimal(r.amount), createdBy:uuid(r.createdBy), submittedBy:optionalId(r.submittedBy), currencyCode:status(r.currencyCode,['USD','VND']), priceUnit:status(r.priceUnit,['PERSON']), status:status(r.status,['DRAFT','READY','SUBMITTED','APPROVED','RETURNED']), reviewReason:optionalText(r.reviewReason) } }
 export const decodeCruisePackageOffer = (value: unknown): CruisePackageOffer => {
   const r=row(value), o=row(r.offer), e=row(r.eligibility)
   if (typeof e.eligible!=='boolean'||typeof o.saleEnabled!=='boolean') throw new Error('Chưa xác định được điều kiện bán gói du thuyền.')
@@ -189,7 +189,7 @@ export function decodeProgramCheck(value: unknown): ProgramCheck {
     }),
   }
 }
-function request<T>(path: string, decode: (value: unknown) => T, options: { method?: 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal } = {}) {
+function request<T>(path: string, decode: (value: unknown) => T, options: { method?: 'POST' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal; query?: Record<string, number> } = {}) {
   return apiRequestRaw(path,(value,statusCode)=>{
     try { const envelope=row(value); if (envelope.success!==true) throw new Error('Server chưa xác nhận kết quả.'); return decode(envelope.data) }
     catch (error) { throw new ApiError(error instanceof Error?error.message:'Không đọc được dữ liệu gói du thuyền.',statusCode) }
@@ -260,6 +260,9 @@ export const cruisePackageApi = {
   offers:(cruiseId:string,signal?:AbortSignal)=>request(departure(cruiseId),v=>array(v,matchedOffer(cruiseId)),{signal}),
   cabinOptions:(cruiseId:string,signal?:AbortSignal)=>request(`${departure(cruiseId)}/cabin-options`,v=>array(v,item=>status(item,['INTERIOR','OCEAN_VIEW','BALCONY','SUITE'])),{signal}),
   createOffer:(cruiseId:string,body:OfferInput)=>request(departure(cruiseId),matchedOffer(cruiseId),{method:'POST',body}),
+  removeOffer:(cruiseId:string,offerId:string,expectedRevision:number)=>request(`${departure(cruiseId)}/${encodeURIComponent(offerId)}`,value=>{
+    if(value!=null)throw new Error('Chưa xác nhận được kết quả gỡ gói khỏi chuyến.')
+  },{method:'DELETE',query:{expectedRevision}}),
   upgradeOffer:(cruiseId:string,offerId:string,expectedRevision:number,body:OfferInput)=>request(`${departure(cruiseId)}/${offerId}/upgrade-version`,matchedOffer(cruiseId,offerId),{method:'POST',body:{expectedRevision,offer:body}}),
   updateSalesWindow:(cruiseId:string,offerId:string,expectedRevision:number,salesStart:string,salesEnd:string)=>request(`${departure(cruiseId)}/${offerId}/sales-window`,matchedOffer(cruiseId,offerId),{method:'PATCH',body:{expectedRevision,salesStart,salesEnd}}),
   createPrice:(cruiseId:string,offerId:string,expectedOfferRevision:number,amount:string)=>request(`${departure(cruiseId)}/${offerId}/prices`,matchedOffer(cruiseId,offerId),{method:'POST',body:{expectedOfferRevision,amount}}),

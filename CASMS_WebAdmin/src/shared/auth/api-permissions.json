@@ -1470,6 +1470,14 @@
     "source": "farepackage/controller"
   },
   {
+    "method": "DELETE",
+    "path": "/cruise/{cruiseId}/cruise-package-offers/{offerId}",
+    "mode": "ALL",
+    "permissions": ["TOUR_PACKAGE_MANAGE"],
+    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "source": "DepartureCruisePackageController.remove"
+  },
+  {
     "method": "POST",
     "path": "/cruise/{cruiseId}/cruise-package-offers/{offerId}/upgrade-version",
     "mode": "ALL",

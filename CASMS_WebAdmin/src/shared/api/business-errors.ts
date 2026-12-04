@@ -1,5 +1,14 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  ACTIVITY_AREA_MODEL_MISMATCH:'Khu vực không thuộc mô hình đang chọn cho tàu của chuyến. Tải lại danh sách và chọn khu vực trên đúng mô hình.',
+  ACTIVITY_AREA_MODEL_NOT_READY:'Mô hình khu vực chưa sẵn sàng. Cần hoàn tất kiểm tra và phát hành mô hình trước khi gán hoạt động.',
+  ACTIVITY_AREA_INCOMPATIBLE:'Khu vực chưa được phân loại để tổ chức hoạt động. Chọn khu vực hoạt động đã cấu hình; hệ thống không tự đổi phân loại khi gán lịch.',
+  ACTIVITY_AREA_RESOURCE_CONFLICT:'Khu vực đang được dùng cho dịch vụ hoặc POS dịch vụ. Chọn khu vực khác hoặc yêu cầu Quản lý tàu xử lý bố trí xung đột.',
+  POS_AREA_CLASSIFICATION_REQUIRED:'Khu vực chưa có phân loại phù hợp để vận hành. Hoàn tất phân loại trên bản nháp và kiểm tra mô hình Sẵn sàng trước khi gắn dịch vụ hoặc POS.',
+  AREA_HAS_ACTIVITY_PLACEMENTS:'Khu vực đã được dùng trong lịch hoạt động. Cần rà soát các hoạt động liên quan trước khi đổi phân loại; lịch hiện tại được giữ nguyên.',
+  FARE_TEMPLATE_ALREADY_APPLIED:'Gói này đã có trong chuyến. Bạn có thể chỉnh sửa gói hiện có thay vì thêm lại.',
+  FARE_OFFER_IN_USE:'Gói đang được sử dụng trong đặt chỗ hoặc hồ sơ chuyến nên chưa thể gỡ. Cần xử lý các liên kết này trước.',
+  FARE_OFFER_RETIRED:'Gói này đã được gỡ khỏi chuyến. Danh sách gói đã được cập nhật.',
   PROGRAM_DETAILS_REQUIRED:'Bổ sung số chỗ, giá dịch vụ riêng, tiền tệ và địa điểm trước khi hoàn tất chương trình.',
   SERVICE_OUTSIDE_OPERATING_HOURS:'Lần phục vụ nằm ngoài giờ hoạt động của dịch vụ. Chọn khung giờ phù hợp.',
   SERVICE_USAGE_TIME_REQUIRED:'Chọn lịch phục vụ để kiểm tra giờ hoạt động của dịch vụ.',
@@ -21,6 +30,7 @@ const messages:Readonly<Record<string,string>>={
   EXCURSION_DESTINATION_REQUIRED:'Danh mục tour chưa được gắn điểm đến.',
   EXCURSION_DURATION_BELOW_ESTIMATE:'Khoảng thời gian bố trí tour không được ngắn hơn thời lượng dự kiến trong danh mục.',
   EXCURSION_MINIMUM_EXCEEDS_CAPACITY:'Số khách tối thiểu không được vượt quá sức chứa tối đa.',
+  EXCURSION_SUPPLIER_INVALID:'Nhà cung cấp của tour chưa hoạt động hoặc chưa được xác minh. Chọn nhà cung cấp đủ điều kiện trong danh sách mới nhất.',
   EXCURSION_DESTINATION_INACTIVE:'Điểm đến của tour phải đang hoạt động.',
   EXCURSION_DEFINITION_DESTINATION_ALREADY_SET:'Danh mục tour đã được gắn điểm đến trước đó.',
   DESTINATION_REQUIRED:'Điểm dừng chưa có điểm đến hoạt động. Vui lòng chọn điểm đến hoặc cập nhật lịch trình.',
