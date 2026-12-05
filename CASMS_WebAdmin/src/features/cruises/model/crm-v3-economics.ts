@@ -24,6 +24,18 @@ export function formatMoney(value: Decimal | null | undefined, currency = 'VND')
   return formatDecimal(value, currency === 'VND' ? '₫' : currency)
 }
 
+/** Multiply decimal coefficients without converting money to binary floating point. */
+export function multiplyDecimals(left: Decimal | null, right: Decimal | null): string | null {
+  const a = decimalText(left), b = decimalText(right)
+  if (!a || !b) return null
+  const scale = (a.split('.')[1]?.length ?? 0) + (b.split('.')[1]?.length ?? 0)
+  const product = BigInt(a.replace('.', '')) * BigInt(b.replace('.', ''))
+  const negative = product < 0n
+  const digits = (negative ? -product : product).toString().padStart(scale + 1, '0')
+  const text = scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits
+  return `${negative ? '-' : ''}${text}`
+}
+
 export function readDecimalInput(raw: string, digits: number, fraction = 4) {
   const value = raw.trim().replace(',', '.')
   const pattern = fraction ? `^\\d{1,${digits}}(?:\\.\\d{1,${fraction}})?$` : `^[1-9]\\d{0,${digits - 1}}$`

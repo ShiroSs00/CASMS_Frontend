@@ -1,37 +1,41 @@
-import { apiRequest } from '@/shared/api'
+import { ApiError, apiRequest } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import type { CruiseWorkTask } from '../components/CruiseWorkHandoff'
 
-export type SupplyKind = 'SERVICE' | 'ACTIVITY' | 'SHORE'
-export type SupplyTarget = { kind: SupplyKind; id: string; name: string }
+import { quantityError, selectionKind, selectionOccurrenceId, type ServiceSupplySelection, type ServiceSupplyOption, type SupplyOccurrence } from '../model/service-supply'
+export type SupplyTarget = Pick<SupplyOccurrence, 'kind' | 'id' | 'name'>
+export type SupplySelection = ServiceSupplySelection
+export type SupplyOption = ServiceSupplyOption
 
-type SupplyCommercialTerms = {
-  supplierId: string
-  offeringId: string
-  stationId: string | null
-  unitCost: number
-  currency: string
-  unit: string
-  costComponent: string
-  engagementType: string | null
+type Row = Record<string, unknown>
+const row = (value: unknown): value is Row => value !== null && typeof value === 'object' && !Array.isArray(value)
+const text = (value: unknown): value is string => typeof value === 'string'
+const nullableText = (value: unknown): value is string | null => value === null || text(value)
+const decimal = (value: unknown): value is string | number => (typeof value === 'number'
+  || typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) && Number.isFinite(Number(value)) && Number(value) >= 0
+const nullableDecimal = (value: unknown) => value === null || decimal(value)
+const invalid = () => new ApiError('Chưa xác minh được dữ liệu nguồn cung dịch vụ. Tải lại trước khi thao tác.', 502)
+function selection(value: unknown): value is ServiceSupplySelection {
+  return row(value) && text(value.assignmentId) && nullableText(value.serviceScheduleId)
+    && nullableText(value.supplierId) && nullableText(value.offeringId) && nullableText(value.stationId) && decimal(value.quantity)
+    && Number(value.quantity) > 0 && nullableDecimal(value.unitCost) && nullableText(value.currency)
+    && nullableText(value.unit) && nullableText(value.costComponent) && nullableText(value.engagementType)
+    && text(value.status) && nullableText(value.activityId) && nullableText(value.excursionId)
 }
-
-export type SupplySelection = SupplyCommercialTerms & {
-  assignmentId: string
-  serviceScheduleId: string | null
-  activityId: string | null
-  excursionId: string | null
-  quantity: number
-  status: string
+export function decodeServiceSupply(value: unknown): ServiceSupplySelection[] {
+  if (!Array.isArray(value) || !value.every(selection)) throw invalid()
+  return value
 }
-
-export type SupplyOption = SupplyCommercialTerms & {
-  code: string
-  supplierName: string
-  maxQuantity: number | null
-  selectable: boolean
+export function decodeServiceSupplyOptions(value: unknown): ServiceSupplyOption[] {
+  if (!Array.isArray(value) || !value.every((item): item is ServiceSupplyOption => row(item)
+    && text(item.offeringId) && text(item.code) && text(item.supplierId) && text(item.supplierName)
+    && nullableText(item.stationId) && decimal(item.unitCost) && text(item.currency) && text(item.unit)
+    && text(item.costComponent) && nullableText(item.engagementType) && typeof item.selectable === 'boolean'
+    && (item.maxQuantity === null || typeof item.maxQuantity === 'number'
+      && Number.isSafeInteger(item.maxQuantity) && item.maxQuantity > 0))) throw invalid()
+  return value
 }
-
+export type ServiceSalePriceView = { scheduleId: string; amount: string | number; currency: string; reason: string; cruiseRevision: number }
 const selectionPath = (cruiseId: string) => '/cruise-plans/' + encodeURIComponent(cruiseId) + '/service-supply'
 
 function targetPath(cruiseId: string, target: SupplyTarget) {
@@ -41,35 +45,36 @@ function targetPath(cruiseId: string, target: SupplyTarget) {
 
 export function selectionsFor(rows: SupplySelection[], target: SupplyTarget) {
   const key = target.kind === 'SERVICE' ? 'serviceScheduleId' : target.kind === 'ACTIVITY' ? 'activityId' : 'excursionId'
-  return rows.filter(row => row[key] === target.id)
-}
-
-function validTerms(row: SupplyCommercialTerms | null) {
-  return Boolean(row && typeof row.offeringId === 'string' && typeof row.supplierId === 'string' &&
-    Number.isFinite(row.unitCost) && row.unitCost >= 0 && typeof row.currency === 'string' &&
-    typeof row.unit === 'string' && typeof row.costComponent === 'string')
+  return rows.filter(row => selectionKind(row) === target.kind && row[key] === target.id)
 }
 
 export const asmSupplyApi = {
-  async list(cruiseId: string, signal?: AbortSignal) {
-    const rows = await apiRequest<SupplySelection[]>(selectionPath(cruiseId), { signal })
-    if (!Array.isArray(rows) || rows.some(row => !validTerms(row) || !row.assignmentId || !row.status || !Number.isFinite(row.quantity) || row.quantity <= 0)) {
-      throw new Error('Dữ liệu nguồn cung chưa đọc được.')
+  saveServiceSalePrice: async (cruiseId: string, scheduleId: string, revision: number, amount: string, reason: string): Promise<ServiceSalePriceView> => {
+    if (!Number.isSafeInteger(revision) || revision < 0 || !/^\d{1,15}$/.test(amount.trim()) || !reason.trim() || reason.trim().length > 1000) {
+      throw new ApiError('Nhập giá bán nguyên VND từ 0 trở lên, tối đa 15 chữ số và lý do không quá 1.000 ký tự.', 422)
     }
-    return rows
+    const value = await apiRequest<unknown>(`/cruise-plans/${encodeURIComponent(cruiseId)}/service-schedules/${encodeURIComponent(scheduleId)}/sale-price`, {
+      method: 'PUT', ifMatch: revision, body: { amount: Number(amount), reason: reason.trim() },
+    })
+    if (!row(value) || value.scheduleId !== scheduleId || !decimal(value.amount) || Number(value.amount) !== Number(amount)
+      || value.currency !== 'VND' || value.reason !== reason.trim() || value.cruiseRevision !== revision + 1) throw new ApiError('Chưa xác minh được giá bán lịch dịch vụ đã lưu.', 502)
+    return { scheduleId, amount: value.amount, currency: value.currency, reason: value.reason, cruiseRevision: revision + 1 }
+  },
+  async list(cruiseId: string, signal?: AbortSignal) {
+    return decodeServiceSupply(await apiRequest<unknown>(selectionPath(cruiseId), { signal }))
   },
   async options(cruiseId: string, target: SupplyTarget, signal?: AbortSignal) {
-    const rows = await apiRequest<SupplyOption[]>(targetPath(cruiseId, target) + '/options', { signal })
-    if (!Array.isArray(rows) || rows.some(row => !validTerms(row) || typeof row.supplierName !== 'string' ||
-        typeof row.selectable !== 'boolean' || (row.maxQuantity != null && !Number.isSafeInteger(row.maxQuantity)))) {
-      throw new Error('Dữ liệu phương án cung ứng chưa đọc được.')
-    }
-    return rows
+    return decodeServiceSupplyOptions(await apiRequest<unknown>(targetPath(cruiseId, target) + '/options', { signal }))
   },
-  select(cruiseId: string, target: SupplyTarget, offeringId: string, quantity: string) {
-    return apiRequest<SupplySelection>(targetPath(cruiseId, target), {
-      method: 'POST', body: { offeringId, quantity },
+  async select(cruiseId: string, target: SupplyTarget, offeringId: string, quantity: string) {
+    const problem = quantityError(quantity)
+    if (problem) throw new ApiError(problem, 422)
+    const value = await apiRequest<unknown>(targetPath(cruiseId, target), {
+      method: 'POST', body: { offeringId, quantity: Number(quantity) },
     })
+    if (!selection(value) || !value.supplierId || selectionKind(value) !== target.kind || selectionOccurrenceId(value) !== target.id
+      || value.offeringId !== offeringId || value.status !== 'DRAFT' || Number(value.quantity) !== Number(quantity)) throw invalid()
+    return value
   },
   cancel(cruiseId: string, target: SupplyTarget) {
     return apiRequest<void>(targetPath(cruiseId, target), { method: 'DELETE' })
@@ -108,7 +113,9 @@ export async function respondAsmHandoff(intent: AsmHandoffIntent) {
   } catch (cause) {
     if (!mutationOutcomeUnknown(cause)) throw cause
     if (await readAsmHandoff(intent).catch(() => null) !== 'confirmed') throw cause
+    return
   }
+  if (await readAsmHandoff(intent) !== 'confirmed') throw new ApiError('Chưa xác nhận được trạng thái bàn giao từ dữ liệu hiện hành.', 502)
 }
 
 export type CompletionIssue = { code: string; kind: string; id: string | null; message: string }
