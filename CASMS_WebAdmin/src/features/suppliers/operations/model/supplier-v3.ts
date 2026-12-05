@@ -1,0 +1,476 @@
+import type { SupplierStatus, SupplierVerification } from '../../model/supplier-list'
+
+export type SupplierEngagement = 'LONG_TERM' | 'SHORT_TERM'
+
+export type SupplierCapability =
+  | 'SHORE_TOUR'
+  | 'ONBOARD_SERVICE'
+  | 'ONBOARD_ACTIVITY'
+  | 'CREW_SUPPLY'
+  | 'HOUSEKEEPING_CREW'
+  | 'INSURANCE'
+  | 'INTERNAL_SHIP'
+  | 'UNCLASSIFIED'
+
+/** External capabilities that OPS is permitted to assign via PUT /suppliers/{id}/classification. */
+export const ASSIGNABLE_EXTERNAL_CAPABILITIES = [
+  'ONBOARD_SERVICE',
+  'ONBOARD_ACTIVITY',
+  'SHORE_TOUR',
+  'CREW_SUPPLY',
+  'HOUSEKEEPING_CREW',
+  'INSURANCE',
+] as const satisfies readonly SupplierCapability[]
+
+export type AssignableExternalCapability = (typeof ASSIGNABLE_EXTERNAL_CAPABILITIES)[number]
+
+export type SupplierCostComponent = 'ALL_IN' | 'DIRECT_NON_LABOR'
+export type SupplierCurrency = 'VND' | 'USD'
+export type SupplierContractStatus = 'DRAFT' | 'ACTIVE' | 'EXPIRED' | string
+export type SupplierMemberStatus = 'PENDING' | 'ACTIVE' | 'INACTIVE'
+export type OfferingSourceKind = 'SERVICE' | 'ACTIVITY' | 'EXCURSION' | 'WORKFORCE'
+
+export type SupplierClassificationDto = {
+  supplierId: string
+  supplierName: string
+  status: SupplierStatus | string
+  verificationStatus: SupplierVerification | string
+  engagementType: SupplierEngagement | null
+  capabilities: SupplierCapability[]
+}
+
+export type SupplierClassificationRequest = {
+  engagementType: SupplierEngagement
+  capabilities: AssignableExternalCapability[]
+}
+
+export type SupplierContractDto = {
+  contractId: string
+  code: string
+  version: number
+  status: SupplierContractStatus
+  engagementType: SupplierEngagement | null
+  validFrom: string
+  validTo: string
+  terms: string
+  previousContractId: string | null
+  signedOn: string | null
+  documentRef: string | null
+}
+
+export type SupplierContractCreateRequest = {
+  code: string
+  engagementType: SupplierEngagement
+  validFrom: string
+  validTo: string
+  terms: string
+}
+
+export type SupplierContractActivateRequest = {
+  signedOn: string
+  documentRef: string
+}
+
+export type SupplierContractRenewRequest = {
+  engagementType: SupplierEngagement
+  validFrom: string
+  validTo: string
+  terms: string
+}
+
+export type SupplierOfferingDto = {
+  offeringId: string
+  code: string
+  serviceId: string | null
+  activityId: string | null
+  excursionId: string | null
+  workforcePosition: string | null
+  shipId: string | null
+  areaId: string | null
+  unit: string
+  unitCost: number | string
+  currency: SupplierCurrency | string
+  maxQuantity: number | null
+  terms: string | null
+  costComponent: SupplierCostComponent | null
+}
+
+export type SupplierOfferingCreateRequest = {
+  code: string
+  serviceId?: string | null
+  activityId?: string | null
+  excursionId?: string | null
+  workforcePosition?: string | null
+  shipId?: string | null
+  areaId?: string | null
+  unit: string
+  unitCost: number
+  currency: SupplierCurrency
+  maxQuantity?: number | null
+  terms?: string | null
+  costComponent: SupplierCostComponent
+}
+
+export type SupplierStationDto = {
+  stationId: string
+  shipId: string
+  areaId: string
+  terminalId: string
+  revision: number
+  placementReady: boolean
+}
+
+export type SupplierStationSaveRequest = {
+  areaId: string
+  terminalId: string
+  expectedRevision: number
+}
+
+export type SupplierWorkforceMemberDto = {
+  memberId: string
+  memberCode: string
+  fullName: string
+  positionCode: string
+  credentialReference: string | null
+  credentialValidUntil: string | null
+  status: SupplierMemberStatus
+  revision: number
+}
+
+export type SupplierWorkforceRequest = {
+  memberCode: string
+  fullName: string
+  positionCode: string
+  credentialReference: string | null
+  credentialValidUntil: string | null
+  status: SupplierMemberStatus
+  expectedRevision: number
+}
+
+export type SupplierOpsTab =
+  | 'overview'
+  | 'classification'
+  | 'contracts'
+  | 'offerings'
+  | 'stations'
+  | 'workforce'
+
+export const SUPPLIER_OPS_TABS: ReadonlyArray<{ id: SupplierOpsTab; label: string }> = [
+  { id: 'overview', label: 'Tổng quan nhà cung cấp' },
+  { id: 'classification', label: 'Phân loại năng lực' },
+  { id: 'contracts', label: 'Hợp đồng cung ứng' },
+  { id: 'offerings', label: 'Offering và phạm vi cung ứng' },
+  { id: 'stations', label: 'Station dịch vụ' },
+  { id: 'workforce', label: 'Nhân sự nhà cung cấp' },
+]
+
+export const ENGAGEMENT_LABELS: Readonly<Record<SupplierEngagement, string>> = {
+  LONG_TERM: 'Hợp tác dài hạn',
+  SHORT_TERM: 'Hợp tác ngắn hạn',
+}
+
+export const CAPABILITY_LABELS: Readonly<Record<SupplierCapability, string>> = {
+  ONBOARD_SERVICE: 'Dịch vụ trên tàu',
+  ONBOARD_ACTIVITY: 'Hoạt động trên tàu',
+  SHORE_TOUR: 'Tour trên bờ',
+  CREW_SUPPLY: 'Cung ứng thuyền viên',
+  HOUSEKEEPING_CREW: 'Cung ứng nhân sự buồng phòng',
+  INSURANCE: 'Bảo hiểm du lịch',
+  INTERNAL_SHIP: 'Nguồn nội bộ tàu',
+  UNCLASSIFIED: 'Chưa phân loại',
+}
+
+export const COST_COMPONENT_LABELS: Readonly<Record<SupplierCostComponent, string>> = {
+  ALL_IN: 'Trọn gói (đã gồm nhân công)',
+  DIRECT_NON_LABOR: 'Chi phí trực tiếp (không gồm nhân công)',
+}
+
+export const CONTRACT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  DRAFT: 'Bản nháp',
+  ACTIVE: 'Đang hiệu lực',
+  EXPIRED: 'Hết hiệu lực',
+}
+
+export const MEMBER_STATUS_LABELS: Readonly<Record<SupplierMemberStatus, string>> = {
+  PENDING: 'Chờ kích hoạt',
+  ACTIVE: 'Đang sử dụng',
+  INACTIVE: 'Ngừng sử dụng',
+}
+
+export const SUPPLIER_STATUS_LABELS: Readonly<Record<string, string>> = {
+  ACTIVE: 'Đang hoạt động',
+  INACTIVE: 'Tạm ngưng',
+}
+
+export const SUPPLIER_VERIFICATION_LABELS: Readonly<Record<string, string>> = {
+  VERIFIED: 'Đã xác minh',
+  PENDING: 'Chờ xác minh',
+  REJECTED: 'Từ chối xác minh',
+}
+
+export const OFFERING_SOURCE_LABELS: Readonly<Record<OfferingSourceKind, string>> = {
+  SERVICE: 'Dịch vụ trên tàu',
+  ACTIVITY: 'Hoạt động trên tàu',
+  EXCURSION: 'Tour trên bờ',
+  WORKFORCE: 'Chức danh nhân sự',
+}
+
+export const WORKFORCE_POSITION_SUGGESTIONS: ReadonlyArray<{ code: string; label: string }> = [
+  { code: 'CAPTAIN', label: 'Thuyền trưởng (CAPTAIN)' },
+  { code: 'HOUSEKEEPER', label: 'Nhân sự buồng phòng (HOUSEKEEPER)' },
+  { code: 'SHIP_CREW', label: 'Thuyền viên vận hành (SHIP_CREW)' },
+  { code: 'DECK_CREW', label: 'Thủy thủ boong (DECK_CREW)' },
+  { code: 'ENGINE_CREW', label: 'Kỹ thuật máy tàu (ENGINE_CREW)' },
+]
+
+export const SUPPLIER_V3_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SUPPLIER_CAPABILITY_INVALID:
+    'Năng lực phân loại không hợp lệ. Chỉ chọn các năng lực cung ứng bên ngoài đã xác định.',
+  SUPPLIER_CONTRACT_PERIOD_OVERLAP:
+    'Khoảng thời gian hiệu lực bị trùng với phiên bản hợp đồng đang có hiệu lực cùng mã.',
+  SUPPLIER_CONTRACT_RENEWAL_INVALID:
+    'Chỉ có thể gia hạn từ phiên bản mới nhất đã kích hoạt hoặc đã hết hiệu lực.',
+  SUPPLIER_CONTRACT_NOT_READY:
+    'Chưa đủ điều kiện nghiệp vụ: nhà cung cấp cần đang hoạt động, đã xác minh và có phạm vi cung ứng phù hợp.',
+  SUPPLIER_CONTRACT_DATES_INVALID:
+    'Khoảng ngày hiệu lực hoặc ngày ký hợp đồng không hợp lệ. Kiểm tra lại ngày bắt đầu, ngày kết thúc và ngày ký.',
+  STALE_REVISION:
+    'Dữ liệu đã được cập nhật bởi thao tác khác. Hệ thống đang tải lại phiên bản mới nhất để bạn đối chiếu trước khi lưu tiếp.',
+  SUPPLIER_STATION_OFFERING_INVALID:
+    'Station dịch vụ chỉ áp dụng cho phạm vi cung ứng dịch vụ trên tàu thuộc hợp đồng dài hạn và khớp tàu/khu vực.',
+  SUPPLIER_STATION_PLACEMENT_INVALID:
+    'Khu vực hoặc máy POS không hợp lệ. Chọn khu vực dịch vụ thuộc mô hình tàu đã sẵn sàng và máy POS đang bật có quyền đọc dịch vụ tại đúng khu vực.',
+  SUPPLIER_MEMBER_CODE_EXISTS:
+    'Mã nhân sự này đã tồn tại trong danh sách của nhà cung cấp. Vui lòng dùng mã khác.',
+  SUPPLIER_MEMBER_CREDENTIAL_INVALID:
+    'Thông tin chứng từ năng lực chưa hợp lệ. Nếu nhập mã tham chiếu cần kèm ngày hết hạn; chức danh Thuyền trưởng bắt buộc có chứng từ còn hạn khi kích hoạt.',
+  SUPPLIER_WORKFORCE_CAPABILITY_REQUIRED:
+    'Nhà cung cấp chưa có năng lực cung ứng thuyền viên hoặc nhân sự buồng phòng. Hãy cập nhật phân loại năng lực trước.',
+  SUPPLIER_CONTRACT_CODE_EXISTS: 'Mã hợp đồng đã tồn tại cho nhà cung cấp này.',
+  SUPPLIER_CONTRACT_IMMUTABLE: 'Hợp đồng không còn ở trạng thái bản nháp nên không thể bổ sung hoặc kích hoạt lại.',
+  SUPPLIER_OFFERING_SCOPE_INVALID:
+    'Phạm vi cung ứng không khớp năng lực của nhà cung cấp, danh mục nguồn hoặc khu vực thuộc tàu đã chọn.',
+  SUPPLIER_OFFERING_CODE_EXISTS: 'Mã offering đã tồn tại trong hợp đồng này.',
+  SUPPLIER_MEMBER_CREATE_INVALID: 'Nhân sự mới phải được tạo ở trạng thái Chờ kích hoạt với phiên bản 0.',
+  SUPPLIER_MEMBER_CODE_IMMUTABLE: 'Mã nhân sự không thể thay đổi sau khi đã tạo.',
+}
+
+export function formatEngagement(value: SupplierEngagement | null | undefined): string {
+  return value ? ENGAGEMENT_LABELS[value] : 'Chưa phân loại'
+}
+
+export function formatCapability(value: SupplierCapability | string): string {
+  return CAPABILITY_LABELS[value as SupplierCapability] ?? value
+}
+
+export function formatCostComponent(value: SupplierCostComponent | null | undefined): string {
+  return value ? COST_COMPONENT_LABELS[value] : 'Chưa xác định'
+}
+
+export function formatContractStatus(status: string): string {
+  return CONTRACT_STATUS_LABELS[status] ?? status
+}
+
+export function contractStatusTone(status: string): 'neutral' | 'success' | 'warning' | 'info' | 'error' {
+  if (status === 'ACTIVE') return 'success'
+  if (status === 'DRAFT') return 'info'
+  if (status === 'EXPIRED') return 'warning'
+  return 'neutral'
+}
+
+export function memberStatusTone(status: SupplierMemberStatus): 'neutral' | 'success' | 'warning' | 'info' | 'error' {
+  if (status === 'ACTIVE') return 'success'
+  if (status === 'PENDING') return 'warning'
+  return 'neutral'
+}
+
+export function supplierStatusTone(status: string): 'neutral' | 'success' | 'warning' | 'info' | 'error' {
+  return status === 'ACTIVE' ? 'success' : 'neutral'
+}
+
+export function verificationStatusTone(status: string): 'neutral' | 'success' | 'warning' | 'info' | 'error' {
+  if (status === 'VERIFIED') return 'success'
+  if (status === 'REJECTED') return 'error'
+  return 'warning'
+}
+
+export function formatMoney(amount: number | string, currency: string): string {
+  const num = typeof amount === 'number' ? amount : Number(amount)
+  if (!Number.isFinite(num)) return `${amount} ${currency}`
+  const formatted = new Intl.NumberFormat('vi-VN', {
+    maximumFractionDigits: currency === 'VND' ? 0 : 2,
+  }).format(num)
+  return `${formatted} ${currency}`
+}
+
+export function formatIsoDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  if (!match) return value
+  return `${match[3]}/${match[2]}/${match[1]}`
+}
+
+export function isAssignableExternalCapability(value: string): value is AssignableExternalCapability {
+  return (ASSIGNABLE_EXTERNAL_CAPABILITIES as readonly string[]).includes(value)
+}
+
+export function hasWorkforceCapability(capabilities: readonly SupplierCapability[]): boolean {
+  return capabilities.includes('CREW_SUPPLY') || capabilities.includes('HOUSEKEEPING_CREW')
+}
+
+export function offeringSourceKind(offering: SupplierOfferingDto): OfferingSourceKind {
+  if (offering.serviceId) return 'SERVICE'
+  if (offering.activityId) return 'ACTIVITY'
+  if (offering.excursionId) return 'EXCURSION'
+  return 'WORKFORCE'
+}
+
+export function isStationEligibleOffering(
+  contract: SupplierContractDto | null | undefined,
+  offering: SupplierOfferingDto | null | undefined,
+): boolean {
+  return Boolean(contract && offering && contract.engagementType === 'LONG_TERM' && offering.serviceId)
+}
+
+export type SupplierReadinessSummary = {
+  classified: boolean
+  verified: boolean
+  active: boolean
+  readyForSupplySelection: boolean
+  blockers: string[]
+  nextStep: string
+}
+
+export function evaluateSupplierReadiness(
+  classification: Pick<SupplierClassificationDto, 'status' | 'verificationStatus' | 'engagementType' | 'capabilities'>,
+  contracts?: readonly SupplierContractDto[],
+): SupplierReadinessSummary {
+  const validCapabilities = classification.capabilities.filter(isAssignableExternalCapability)
+  const classified = Boolean(classification.engagementType && validCapabilities.length > 0)
+  const verified = classification.verificationStatus === 'VERIFIED'
+  const active = classification.status === 'ACTIVE'
+  const blockers: string[] = []
+
+  if (!classified) {
+    blockers.push('Chưa phân loại hình thức hợp tác hoặc chưa gắn năng lực cung ứng bên ngoài.')
+  }
+  if (!verified) {
+    blockers.push(
+      classification.verificationStatus === 'REJECTED'
+        ? 'Hồ sơ nhà cung cấp đã bị từ chối xác minh.'
+        : 'Hồ sơ nhà cung cấp chưa được xác minh.',
+    )
+  }
+  if (!active) {
+    blockers.push('Nhà cung cấp đang tạm ngưng hoạt động.')
+  }
+
+  const hasActiveContract = Boolean(contracts?.some((c) => c.status === 'ACTIVE'))
+  if (contracts && !hasActiveContract) {
+    blockers.push('Chưa có hợp đồng cung ứng ở trạng thái Đang hiệu lực.')
+  }
+
+  let nextStep = 'Đối tác đã sẵn sàng cho vận hành hợp đồng, station và danh mục nhân sự.'
+  if (!classified) {
+    nextStep = 'Thực hiện phân loại hình thức hợp tác và năng lực cung ứng ở tab Phân loại năng lực.'
+  } else if (!verified || !active) {
+    nextStep = 'Hoàn tất xác minh và kích hoạt hồ sơ nhà cung cấp trước khi kích hoạt hợp đồng hoặc nhân sự.'
+  } else if (contracts && contracts.length === 0) {
+    nextStep = 'Tạo hợp đồng bản nháp đầu tiên và bổ sung phạm vi cung ứng (offering).'
+  } else if (contracts && !hasActiveContract) {
+    nextStep = 'Bổ sung đầy đủ offering cho hợp đồng nháp và kích hoạt bằng chứng từ đã ký.'
+  }
+
+  return {
+    classified,
+    verified,
+    active,
+    readyForSupplySelection: classified && verified && active && (contracts ? hasActiveContract : true),
+    blockers,
+    nextStep,
+  }
+}
+
+/** Group contracts by code, sorted by version descending within each group. */
+export function groupContractsByCode(
+  contracts: readonly SupplierContractDto[],
+): Array<{ code: string; versions: SupplierContractDto[]; latestVersion: number }> {
+  const map = new Map<string, SupplierContractDto[]>()
+  for (const contract of contracts) {
+    const list = map.get(contract.code) ?? []
+    list.push(contract)
+    map.set(contract.code, list)
+  }
+  return [...map.entries()]
+    .map(([code, versions]) => {
+      const sorted = [...versions].sort((a, b) => b.version - a.version)
+      return {
+        code,
+        versions: sorted,
+        latestVersion: sorted[0]?.version ?? 0,
+      }
+    })
+    .sort((a, b) => a.code.localeCompare(b.code, 'vi'))
+}
+
+export function canRenewContract(
+  contract: SupplierContractDto,
+  allContracts: readonly SupplierContractDto[],
+): boolean {
+  if (contract.status !== 'ACTIVE' && contract.status !== 'EXPIRED') return false
+  const latest = allContracts
+    .filter((item) => item.code === contract.code)
+    .reduce((max, item) => Math.max(max, item.version), 0)
+  return contract.version === latest
+}
+
+export function nextDayIso(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate)
+  if (!match) return ''
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1))
+  return date.toISOString().slice(0, 10)
+}
+
+export function todayVietnamIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+}
+
+export function memberCredentialWarning(member: SupplierWorkforceMemberDto): string | null {
+  const today = todayVietnamIso()
+  const isCaptain = member.positionCode.trim().toUpperCase() === 'CAPTAIN'
+  const hasRef = Boolean(member.credentialReference?.trim())
+  const hasDate = Boolean(member.credentialValidUntil)
+
+  if (isCaptain && !hasRef) {
+    return 'Thuyền trưởng cần bổ sung chứng từ năng lực còn hiệu lực trước khi kích hoạt.'
+  }
+  if (hasRef && !hasDate) {
+    return 'Thiếu ngày hết hạn cho chứng từ năng lực.'
+  }
+  if (member.credentialValidUntil && member.credentialValidUntil < today) {
+    return `Chứng từ đã hết hạn từ ${formatIsoDate(member.credentialValidUntil)}.`
+  }
+  return null
+}
+
+export function formatSupplierV3Error(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object') {
+    const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined
+    if (code && SUPPLIER_V3_ERROR_MESSAGES[code]) {
+      return SUPPLIER_V3_ERROR_MESSAGES[code]
+    }
+    const status = 'status' in error && typeof error.status === 'number' ? error.status : undefined
+    if (status === 401) return 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.'
+    if (status === 403) return 'Bạn không có quyền thực hiện thao tác này trong không gian Quản lý vận hành.'
+    if (status === 404) return 'Đối tượng không còn tồn tại hoặc không thuộc danh mục nhà cung cấp bên ngoài.'
+    if ('message' in error && typeof error.message === 'string' && error.message.trim()) {
+      return error.message
+    }
+  }
+  return fallback
+}

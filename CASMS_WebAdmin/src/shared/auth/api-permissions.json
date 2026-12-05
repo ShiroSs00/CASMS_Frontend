@@ -1,5 +1,158 @@
 [
   {
+    "method": "GET",
+    "path": "/suppliers/classifications",
+    "mode": "ANY",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/classification",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/contracts",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/contracts",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/contracts/{contractId}/activate",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/contracts/{contractId}/renew",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings/{offeringId}/stations",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings/{offeringId}/stations/{shipId}",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/workforce",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/workforce",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/workforce/{memberId}",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ],
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/activity/controller/SupplierController.java"
+  },
+  {
     "method": "PUT",
     "path": "/cruise-plans/{cruiseId}/operational-windows/{windowId}/reservation-slots/{slotId}/booking-status",
     "mode": "ALL",
