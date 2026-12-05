@@ -24,10 +24,8 @@ export function isForbiddenV2StaffingAction(
   request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined,
   action: StaffingAction,
 ): boolean {
-  if (request?.workflowVersion === 'V3') {
-    return ['HR_SUBMITTED', 'SEND_TO_HR', 'HR_APPROVED', 'HR_RETURN_SHIP', 'HR_RETURN_STAFF', 'CRM_RETURN_HR', 'CRM_RETURN_SHIP',
-      'PLANNER_CONFIRMED', 'OPS_APPROVED', 'OPS_RETURN_CRM', 'SHIP_CONFIRMED', 'RETURNED'].includes(action)
-  }
+  if (request?.workflowVersion === 'V3') return action !== 'SHIP_CHECKED' && action !== 'SHIP_RETURN_FINANCE'
+  if (action === 'SHIP_RETURN_FINANCE') return true
   return isV2Workflow(request) && FORBIDDEN_V2_STAFFING_ACTIONS.has(action)
 }
 

@@ -46,7 +46,7 @@ export function ShipOperationsWorkspace() {
   const staffingPipelineQuery = useReadQuery(`ship-ops-staffing-pipeline:${access.userId}`, staffingApi.pipeline)
 
   const [search, setSearch] = useState('')
-  const [bucketFilter, setBucketFilter] = useState<'PENDING' | 'TRACKING' | 'ALL'>('PENDING')
+  const [bucketFilter, setBucketFilter] = useState<'PENDING' | 'NEEDS_REVIEW' | 'TRACKING' | 'ALL'>('PENDING')
   const [pageSize, setPageSize] = useState<number>(10)
   const [page, setPage] = useState(0)
 
@@ -116,8 +116,8 @@ export function ShipOperationsWorkspace() {
     handoffQuery.refreshing || locationQuery.refreshing || staffingInboxQuery.refreshing || staffingPipelineQuery.refreshing
 
   const sourceErrors = [
-    staffingInboxQuery.error ? 'Hàng chờ phương án nhân sự' : null,
-    staffingPipelineQuery.error ? 'Tiến độ quy trình nhân sự' : null,
+    staffingInboxQuery.error ? 'Hàng chờ phương án tàu' : null,
+    staffingPipelineQuery.error ? 'Tiến độ chuẩn bị chuyến' : null,
     locationQuery.error ? 'Dịch vụ cần bố trí' : null,
     handoffQuery.error ? 'Xác nhận tàu độc lập' : null,
   ].filter((item): item is string => Boolean(item))
@@ -129,16 +129,19 @@ export function ShipOperationsWorkspace() {
       <CruiseFrame>
         <div className={styles.workspace}>
           <ShipOperationsDetail
-            key={detailCruiseId || requestedRequestId}
+            key={`${access.userId}:${requestedCruiseId || requestedRequestId}`}
             cruise={selectedCruise}
             cruiseId={detailCruiseId}
             requestedRequestId={requestedRequestId}
             requestedServiceId={requestedServiceId}
             initialSection={requestedSection}
+            inboxRequests={staffingInboxQuery.stale ? null : staffingInboxQuery.data}
+            staffingContextFresh={!staffingInboxQuery.stale && !staffingPipelineQuery.stale}
             contextLoading={anyLoading && !selectedCruise}
             contextUnavailable={sourceErrors.length > 0 && !selectedCruise}
             onBack={closeDetail}
             onChanged={refreshAll}
+            onPlacementChanged={retryLocations}
             onSelectSection={(section, options) => {
               const next = new URLSearchParams(searchParams)
               next.set('section', section)
@@ -155,6 +158,7 @@ export function ShipOperationsWorkspace() {
 
   const counts = {
     PENDING: rows.filter(r => r.bucket === 'ACTIONABLE' || r.bucket === 'NEEDS_REVIEW').length,
+    NEEDS_REVIEW: rows.filter(r => r.needsReview).length,
     TRACKING: rows.filter(r => r.bucket === 'TRACKING').length,
     ALL: rows.length,
   }
@@ -162,6 +166,7 @@ export function ShipOperationsWorkspace() {
   const kw = search.trim().toLowerCase()
   const filtered = rows.filter(row => {
     if (bucketFilter === 'PENDING' && row.bucket !== 'ACTIONABLE' && row.bucket !== 'NEEDS_REVIEW') return false
+    if (bucketFilter === 'NEEDS_REVIEW' && !row.needsReview) return false
     if (bucketFilter === 'TRACKING' && row.bucket !== 'TRACKING') return false
     if (!kw) return true
     const haystack = `${row.cruiseCode} ${row.cruiseName} ${row.shipName ?? ''} ${row.statusLabel}`.toLowerCase()
@@ -204,10 +209,11 @@ export function ShipOperationsWorkspace() {
           <Panel>
             <div className={styles.section}>
               <div className={styles.inboxToolbar}>
-                <div className={styles.inboxTabs} role="tablist" aria-label="Lọc theo trạng thái xử lý">
+                <div className={styles.inboxTabs} role="group" aria-label="Lọc theo trạng thái xử lý">
                   <Button
                     size="compact"
                     autoWidth
+                    aria-pressed={bucketFilter === 'PENDING'}
                     tone={bucketFilter === 'PENDING' ? 'primary' : 'secondary'}
                     onClick={() => { setBucketFilter('PENDING'); setPage(0) }}
                   >
@@ -216,14 +222,25 @@ export function ShipOperationsWorkspace() {
                   <Button
                     size="compact"
                     autoWidth
-                    tone={bucketFilter === 'TRACKING' ? 'primary' : 'secondary'}
-                    onClick={() => { setBucketFilter('TRACKING'); setPage(0) }}
+                    aria-pressed={bucketFilter === 'NEEDS_REVIEW'}
+                    tone={bucketFilter === 'NEEDS_REVIEW' ? 'primary' : 'secondary'}
+                    onClick={() => { setBucketFilter('NEEDS_REVIEW'); setPage(0) }}
                   >
-                    Đã xử lý ({counts.TRACKING})
+                    Cần rà soát ({counts.NEEDS_REVIEW})
                   </Button>
                   <Button
                     size="compact"
                     autoWidth
+                    aria-pressed={bucketFilter === 'TRACKING'}
+                    tone={bucketFilter === 'TRACKING' ? 'primary' : 'secondary'}
+                    onClick={() => { setBucketFilter('TRACKING'); setPage(0) }}
+                  >
+                    Đang theo dõi ({counts.TRACKING})
+                  </Button>
+                  <Button
+                    size="compact"
+                    autoWidth
+                    aria-pressed={bucketFilter === 'ALL'}
                     tone={bucketFilter === 'ALL' ? 'primary' : 'secondary'}
                     onClick={() => { setBucketFilter('ALL'); setPage(0) }}
                   >
@@ -313,7 +330,7 @@ export function ShipOperationsWorkspace() {
                         <tr key={row.cruiseId}>
                           <td>
                             <span className={styles.tableCellTitle}>{row.cruiseName}</span>
-                            <span className={styles.tableCellSub}>{row.cruiseCode || row.cruiseId}</span>
+                            <span className={styles.tableCellSub}>{row.cruiseCode || 'Chưa có mã chuyến'}</span>
                           </td>
                           <td>
                             <span className={styles.tableCellSub}>

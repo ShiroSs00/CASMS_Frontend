@@ -28,7 +28,7 @@ export type ShipOperationCruise = {
   departureAt: string | null
   returnAt: string | null
   handoffTask: CruiseWorkTask | null
-  managedByV2Staffing: boolean
+  managedByStaffingReview: boolean
   pendingServiceLocations: number
   staffingRequests: StaffingRequest[]
   primaryStaffing: StaffingRequest | null
@@ -47,12 +47,14 @@ export type ShipOperationCruise = {
 
 export function isShipManagerActionableStaffing(request: StaffingRequest): boolean {
   if (request.status === 'PENDING_SHIP_REVIEW') return true
-  if (request.status === 'HR_SUBMITTED' && request.workflowVersion !== 'V2') return true
+  if (request.status === 'HR_SUBMITTED' && request.workflowVersion !== 'V2' && request.workflowVersion !== 'V3') return true
   return false
 }
 
 function pickPrimaryStaffing(requests: StaffingRequest[]): StaffingRequest | null {
   if (!requests.length) return null
+  const activeV3 = requests.find(request => request.workflowVersion === 'V3' && !['CANCELLED', 'RETURNED'].includes(request.status))
+  if (activeV3) return activeV3
   const actionable = requests.find(isShipManagerActionableStaffing)
   if (actionable) return actionable
   const nonCancelled = requests.filter(r => r.status !== 'CANCELLED')
@@ -181,6 +183,7 @@ export function aggregateShipOperations(input: {
     }
   }
 
+  const shipInboxIds = new Set(input.staffingInbox.filter(row => row.status === 'PENDING_SHIP_REVIEW').map(row => row.id))
   const rows: ShipOperationCruise[] = []
   for (const entry of byCruise.values()) {
     const staffingRequests = [...entry.staffingById.values()].sort((a, b) => b.revision - a.revision)
@@ -195,14 +198,17 @@ export function aggregateShipOperations(input: {
       continue
     }
 
-    const managedByV2Staffing = Boolean(
-      primaryStaffing && primaryStaffing.workflowVersion === 'V2' && primaryStaffing.status !== 'CANCELLED',
+    const managedByStaffingReview = Boolean(
+      primaryStaffing && ((primaryStaffing.workflowVersion === 'V2' && primaryStaffing.status !== 'CANCELLED') ||
+        (primaryStaffing.workflowVersion === 'V3' && !['CANCELLED', 'RETURNED'].includes(primaryStaffing.status))),
     )
-    const hasActionableStaffing = staffingRequests.some(isShipManagerActionableStaffing)
+    const hasActionableStaffing = primaryStaffing?.workflowVersion === 'V3'
+      ? primaryStaffing.status === 'PENDING_SHIP_REVIEW' && shipInboxIds.has(primaryStaffing.id)
+      : staffingRequests.some(isShipManagerActionableStaffing)
     const hasActionableLocations = entry.pendingServiceLocations > 0
     const hasActionableHandoff = Boolean(
       entry.handoffTask
-      && !managedByV2Staffing
+      && !managedByStaffingReview
       && entry.handoffTask.status !== 'COMPLETED',
     )
     const isActionable = hasActionableStaffing || hasActionableLocations || hasActionableHandoff
@@ -217,7 +223,7 @@ export function aggregateShipOperations(input: {
     const actionLabels: string[] = []
     if (hasActionableStaffing) {
       actionLabels.push(
-        primaryStaffing?.status === 'PENDING_SHIP_REVIEW'
+        primaryStaffing?.workflowVersion === 'V3' ? 'Kiểm tra phương án vận hành tàu' : primaryStaffing?.status === 'PENDING_SHIP_REVIEW'
           ? 'Mở khu vực, POS & dịch vụ'
           : 'Xác nhận nhân sự sau phân công',
       )
@@ -261,7 +267,7 @@ export function aggregateShipOperations(input: {
       departureAt: entry.departureAt,
       returnAt: entry.returnAt,
       handoffTask: entry.handoffTask,
-      managedByV2Staffing,
+      managedByStaffingReview,
       pendingServiceLocations: entry.pendingServiceLocations,
       staffingRequests,
       primaryStaffing,
