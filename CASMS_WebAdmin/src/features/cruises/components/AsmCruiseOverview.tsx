@@ -1,10 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
-import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { Badge, Button, Loading, Notice } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { packageIntents } from '../api/plan-packages'
+import { respondAsmHandoff } from '../api/asm-v3-api'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import type { CruiseDetailView } from '../model/cruise-view'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import styles from './AsmCruiseWorkspace.module.css'
@@ -62,18 +64,15 @@ export function AsmCruiseOverview({
   )
 
   async function acceptTask() {
-    if (!task || !task.canAccept || acceptLock.current) return
+    if (!task || !task.canAccept || taskLoading || taskError || acceptLock.current) return
     acceptLock.current = true
     setAcceptBusy(true)
     setAcceptError('')
     try {
-      await apiRequest(`/cruise-work/${encodeURIComponent(cruise.cruiseId)}/ASM`, {
-        method: 'PUT',
-        body: { action: 'ACCEPT', revision: task.revision, response: '' },
-      })
+      await respondAsmHandoff({ cruiseId: cruise.cruiseId, action: 'ACCEPT', revision: task.revision, response: '' })
       onChanged()
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
+      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED' || mutationOutcomeUnknown(cause)) {
         setAcceptError('Trạng thái bàn giao vừa thay đổi trên máy chủ. Đang tải lại yêu cầu mới nhất.')
         onChanged()
       } else if (cause instanceof ApiError && cause.status === 401) {
@@ -155,7 +154,7 @@ export function AsmCruiseOverview({
             </Notice>
           )}
 
-          {task.canAccept && (
+          {task.canAccept && !taskLoading && !taskError && (
             <div className={styles.actionsRow}>
               <Button busy={acceptBusy} autoWidth onClick={() => void acceptTask()}>
                 Tiếp nhận yêu cầu

@@ -15,6 +15,8 @@ const ISSUE_LABELS: Record<string, string> = {
   EXCURSION_DESTINATION_NOT_SERVED: 'Điểm tham quan chưa hợp lệ',
   EXCURSION_SUPPLIER_INVALID: 'Nhà cung cấp chưa hợp lệ',
   SERVING_WINDOW_INVALID: 'Lịch phục vụ chưa hợp lệ',
+  V3_PROGRAM_SUPPLY_REQUIRED: 'Thiếu nguồn cung hợp lệ',
+  V3_PROGRAM_PRICE_REQUIRED: 'Thiếu giá bán hợp lệ',
   PROGRAM_DETAILS_REQUIRED: 'Thiếu thông tin cấu hình',
   ACTIVITY_CAPACITY_REQUIRED: 'Thiếu thông tin cấu hình',
   EXCURSION_CAPACITY_REQUIRED: 'Thiếu thông tin cấu hình',
@@ -52,8 +54,9 @@ export function collectProgramItemIssues({
 
   const matchesCompletionKind = (issue: CompletionIssue) =>
     (kind === 'activities' && issue.kind === 'ACTIVITY')
-    || (kind === 'excursions' && issue.kind === 'EXCURSION')
-    || (kind === 'serving-windows' && issue.kind === 'SERVICE_WINDOW' && issue.code !== 'INCLUDED_BENEFIT_UNAVAILABLE')
+    || (kind === 'excursions' && (issue.kind === 'EXCURSION' || issue.kind === 'SHORE'))
+    || (kind === 'serving-windows' && ((issue.kind === 'SERVICE_WINDOW' && issue.code !== 'INCLUDED_BENEFIT_UNAVAILABLE') ||
+      (issue.kind === 'SERVICE' && (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' || issue.code === 'V3_PROGRAM_PRICE_REQUIRED'))))
 
   const foundCodes: string[] = []
   if (kind === 'activities' && validAreaIds && (!areaId || !validAreaIds.has(areaId))) {

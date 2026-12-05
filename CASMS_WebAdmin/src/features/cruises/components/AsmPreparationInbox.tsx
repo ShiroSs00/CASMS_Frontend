@@ -7,6 +7,8 @@ import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { routes } from '@/shared/routing'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { cruiseApi } from '../api/cruise-api'
+import { respondAsmHandoff } from '../api/asm-v3-api'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { cruiseStatusLabels } from '../model/cruise-view'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
@@ -193,19 +195,12 @@ export function AsmPreparationInbox() {
   }
 
   async function acceptAndOpen(task: CruiseWorkTask) {
-    if (!task.canAccept || acceptLock.current) return
+    if (!task.canAccept || inboxQuery.stale || acceptLock.current) return
     acceptLock.current = true
     setAcceptBusy(true)
     setAcceptError(null)
     try {
-      await apiRequest(`/cruise-work/${encodeURIComponent(task.cruiseId)}/ASM`, {
-        method: 'PUT',
-        body: {
-          action: 'ACCEPT',
-          revision: task.revision,
-          response: '',
-        },
-      })
+      await respondAsmHandoff({ cruiseId: task.cruiseId, action: 'ACCEPT', revision: task.revision, response: '' })
       retryInbox()
       if (mode === 'cruises') retryCruises()
       setPreviewTaskKey(null)
@@ -213,7 +208,7 @@ export function AsmPreparationInbox() {
         state: { cruiseCode: task.cruiseCode },
       })
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
+      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED' || mutationOutcomeUnknown(cause)) {
         setAcceptError('Trạng thái yêu cầu vừa thay đổi trên máy chủ. Danh sách đã được làm mới, hãy kiểm tra lại trước khi thao tác.')
         retryInbox()
       } else if (cause instanceof ApiError && cause.status === 401) {
@@ -651,7 +646,7 @@ export function AsmPreparationInbox() {
                 Đóng
               </Button>
               {previewTask.canAccept ? (
-                <Button busy={acceptBusy} onClick={() => void acceptAndOpen(previewTask)}>
+                <Button busy={acceptBusy} disabled={inboxQuery.stale} onClick={() => void acceptAndOpen(previewTask)}>
                   Tiếp nhận & mở chuẩn bị
                 </Button>
               ) : (

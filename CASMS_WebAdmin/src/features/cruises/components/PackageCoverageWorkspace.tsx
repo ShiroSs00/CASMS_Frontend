@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { serviceTypes } from '@/shared/i18n/service-labels'
@@ -104,9 +104,11 @@ export function PackageCoverageWorkspace({
   onChanged,
   refreshKey = '',
   onManageLocations,
+  focusServiceId,
 }: {
   cruiseId: string
   canSupplement: boolean
+  focusServiceId?: string
   onChanged?: () => void
   refreshKey?: string
   onManageLocations?: (service: { id: string; name: string }) => void
@@ -129,7 +131,11 @@ export function PackageCoverageWorkspace({
   const [lastResult, setLastResult] = useState<SupplementResult | null>(null)
   const lock = useRef(false)
 
+  const focusedRow = useRef<HTMLTableRowElement>(null)
   const data = query.data
+  useEffect(() => {
+    if (focusServiceId && data && !query.stale) focusedRow.current?.focus()
+  }, [data, focusServiceId, query.stale])
   const allItems = useMemo<CoverageItem[]>(
     () => (data ? [...data.requiredItems, ...data.optionalItems] : []),
     [data],
@@ -155,8 +161,8 @@ export function PackageCoverageWorkspace({
         if (!hay.includes(kw)) return false
       }
       return true
-    })
-  }, [allItems, filter, search])
+    }).sort((a, b) => Number(b.serviceId === focusServiceId) - Number(a.serviceId === focusServiceId))
+  }, [allItems, filter, focusServiceId, search])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages - 1)
@@ -361,7 +367,7 @@ export function PackageCoverageWorkspace({
                     const rowError = rowErrorMap.get(item.serviceId)
                     const checked = selectedIds.includes(item.serviceId)
                     return (
-                      <tr key={item.serviceId}>
+                      <tr key={item.serviceId} ref={item.serviceId===focusServiceId?focusedRow:undefined} tabIndex={item.serviceId===focusServiceId?-1:undefined}>
                         {canSupplement && (
                           <td>
                             <input
