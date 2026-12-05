@@ -1,5 +1,17 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  CHARGE_NEW_EFFECTIVE_VERSION_REQUIRED:'Tạo mức có hiệu lực mới để điều chỉnh nội dung đã lưu.',
+  CHARGE_EFFECTIVE_PERIOD_INVALID:'Ngày hết hiệu lực phải sau ngày bắt đầu.',
+  CHARGE_EFFECTIVE_PERIOD_OVERLAP:'Phạm vi và khoảng hiệu lực trùng với một bản ghi hiện có.',
+  CHARGE_CATALOG_RECORD_NOT_FOUND:'Không tìm thấy bản ghi danh mục hoặc cảng.',
+  PORT_FEE_PUBLISHED_SOURCE_REQUIRED:'Phí công bố cần URL của nguồn công bố.',
+  REGULATION_DOCUMENT_IMMUTABLE:'Phiên bản này chỉ đọc. Tạo phiên bản nháp mới để thay đổi nội dung.',
+  REGULATION_DOCUMENT_CODE_IMMUTABLE:'Mã văn bản được giữ nguyên sau khi tạo.',
+  REGULATION_DOCUMENT_EXPIRED:'Phiên bản đã hết hiệu lực và không thể phát hành.',
+  REGULATION_DOCUMENT_PERIOD_OVERLAP:'Khoảng hiệu lực trùng với phiên bản đã phát hành.',
+  REGULATION_DOCUMENT_NOT_PUBLISHED:'Chỉ có thể ngừng áp dụng phiên bản đã phát hành.',
+  REGULATION_DOCUMENT_INVALID_PERIOD:'Ngày hết hiệu lực phải sau ngày bắt đầu.',
+  REGULATION_DOCUMENT_UNSAFE_CONTENT:'Chỉ dùng Markdown văn bản, không chèn HTML hoặc liên kết chủ động.',
   SERVICE_SALE_PRICE_VND_REQUIRED:'Giá bán lịch dịch vụ V3 dùng số nguyên VND. Đối chiếu tiền tệ của hồ sơ chuyến trước khi lưu.',
   V3_SERVICE_SCHEDULE_NOT_FOUND:'Lịch dịch vụ V3 không còn trong phạm vi được điều chỉnh. Tải lại hồ sơ và đối chiếu đúng lịch trên tàu.',
   CRUISE_SUPPLY_SCOPE_FORBIDDEN:'Bạn không còn quyền xử lý nguồn cung của chuyến. Đối chiếu phân công ASM và trạng thái bàn giao.',

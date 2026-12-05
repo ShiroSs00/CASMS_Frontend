@@ -273,6 +273,12 @@ export const routes = {
       edit: (destinationId: string, query?: QueryRecord) =>
         buildUrl(`/operations/destinations/${encodeSegment(destinationId)}/edit`, query),
     },
+    taxRates: (query?: QueryRecord) => buildUrl('/operations/tax-rates', query),
+    portPassengerFees: (query?: QueryRecord) => buildUrl('/operations/port-passenger-fees', query),
+    regulationDocuments: {
+      list: (query?: QueryRecord) => buildUrl('/operations/regulation-documents', query),
+      detail: (documentId: string, query?: QueryRecord) => buildUrl(`/operations/regulation-documents/${encodeSegment(documentId)}`, query),
+    },
     regulations: {
       list: (query?: QueryRecord) => buildUrl('/operations/regulations', query),
       new: (query?: QueryRecord) => buildUrl('/operations/regulations/new', query),

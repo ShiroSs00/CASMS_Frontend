@@ -10,7 +10,7 @@ export const evidenceRows = (value: unknown): EvidenceRow[] => Array.isArray(val
 export const evidenceText = (value: unknown): string | null => typeof value === 'string' && value.trim() ? value : null
 export const evidenceNumber = (value: unknown): number | null => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value)) ? Number(value) : null
 const id = (value: unknown): string | null => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : null
-export type FrozenPackage = { offerId: string | null; templateId: string | null; name: string | null; version: number | null; category: string | null; categoryId: string | null; priceId: string | null; priceRevision: number | null; amount: number | null; currency: string | null; priceUnit: string | null; makers: string[]; benefits: EvidenceRow[]; bindings: EvidenceRow[]; valid: boolean }
+export type FrozenPackage = { offerId: string | null; templateId: string | null; name: string | null; version: number | null; category: string | null; categoryId: string | null; priceId: string | null; priceRevision: number | null; amount: number | null; currency: string | null; priceUnit: string | null; maxSaleQuantity: number | null; maxCabins: number | null; makers: string[]; benefits: EvidenceRow[]; bindings: EvidenceRow[]; valid: boolean }
 function positiveVnd(value: unknown) {
   const text = typeof value === 'number' || typeof value === 'string' ? decimalText(value) : ''
   const integer = text.replace(/\.0+$/, '')
@@ -33,11 +33,12 @@ function validRoomRate(row: EvidenceRow) {
 
 export function planEvidence(snapshot: unknown) {
   const source = evidenceRow(snapshot)
+  const limit = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
   const packages = evidenceRows(source.packageEvidence).map((item): FrozenPackage => {
     const offer = evidenceRow(item.offer), template = evidenceRow(item.template), price = evidenceRow(item.price)
     const offerId = id(offer.offer_id), templateId = id(template.template_version_id), priceId = id(price.price_revision_id)
     const amount = evidenceNumber(price.amount), priceRevision = evidenceNumber(price.revision_number)
-    return { offerId, templateId, name: evidenceText(template.name), version: evidenceNumber(template.version_number), category: evidenceText(offer.logical_category), categoryId: id(offer.logical_category_id), priceId, priceRevision, amount, currency: evidenceText(price.currency_code), priceUnit: evidenceText(price.price_unit), makers: [id(price.created_by), id(price.submitted_by)].filter((v): v is string => v !== null), benefits: evidenceRows(item.benefits), bindings: evidenceRows(item.bindings),
+    return { offerId, templateId, name: evidenceText(template.name), version: evidenceNumber(template.version_number), category: evidenceText(offer.logical_category), categoryId: id(offer.logical_category_id), priceId, priceRevision, amount, currency: evidenceText(price.currency_code), priceUnit: evidenceText(price.price_unit), maxSaleQuantity: limit(offer.max_sale_quantity), maxCabins: limit(offer.max_cabins), makers: [id(price.created_by), id(price.submitted_by)].filter((v): v is string => v !== null), benefits: evidenceRows(item.benefits), bindings: evidenceRows(item.bindings),
       valid: Boolean(offerId && templateId && priceId && evidenceText(template.name) && evidenceText(offer.logical_category) && Number.isSafeInteger(template.version_number) && Number(template.version_number)>0 && offer.cruise_id === evidenceRow(source.cruise).cruise_id && price.offer_id === offerId && offer.template_version_id === templateId && price.template_version_id === templateId && amount !== null && amount >= 0 && priceRevision !== null && Number.isSafeInteger(priceRevision) && priceRevision > 0 && ['USD','VND'].includes(String(price.currency_code)) && price.price_unit === 'PERSON') }
   })
   const terms = evidenceRow(source.saleTerms)

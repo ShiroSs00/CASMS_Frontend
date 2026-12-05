@@ -124,7 +124,7 @@ export function RegulationListPage() {
   return (
     <AdminFrame>
       <PageHeader
-        title="Quy định vận hành"
+        title="Quy định vận hành lịch sử"
 
         actions={access.canDo('REGULATION_CREATE')&&
           <Button disabled={!access.canDo('REGULATION_CREATE')} onClick={() => {if(access.canDo('REGULATION_CREATE'))navigate('/operations/regulations/new')}}>
@@ -133,6 +133,7 @@ export function RegulationListPage() {
         }
       />
 
+      {showCompliance && <Button onClick={() => navigate('/operations/regulation-documents')}>Mở văn bản quy định theo phiên bản</Button>}
       {showCompliance && <Panel title="Tổng hợp quy định theo phạm vi">
         <ListFilters className={styles.regulationFilters} label="Bộ lọc báo cáo quy định" onSubmit={applyComplianceFilters}
           actions={<Button type="submit">Xem tổng hợp</Button>}>

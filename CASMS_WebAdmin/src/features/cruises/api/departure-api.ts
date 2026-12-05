@@ -53,7 +53,7 @@ export const departureApi = {
   async publicSellability(id:string,signal?:AbortSignal) { return decodePublicSellability(await apiRequest(path(id)+'/sellability',{signal}),id) },
   async auditEvents(id:string,signal?:AbortSignal) { return decodeAuditEvents(await apiRequest(path(id)+'/audit-events',{signal}),id) },
   async notificationAggregate(id:string,signal?:AbortSignal) { return decodeNotificationAggregate(await apiRequest(path(id)+'/impact-notifications/aggregate',{signal}),id) },
-  async saleReadiness(id: string, signal?: AbortSignal) { return decodeSaleReadiness(await apiRequest(path(id) + '/sale-readiness', { signal }), id) },
+  async saleReadiness(id: string, signal?: AbortSignal, saleScope?: 'CABIN_ONLY') { return decodeSaleReadiness(await apiRequest(path(id) + '/sale-readiness', { signal, query: { saleScope } }), id) },
   async impact(id: string, input: ChangeInput, signal?: AbortSignal) { return decodeChange(await apiRequest(path(id) + '/preview-change-impact', { method: 'POST', body: input, signal }), id) },
   async tasks(id: string, status?: string, signal?: AbortSignal) {
     const value = await apiRequest<unknown>(path(id) + '/impact-tasks', { query: { status: status || undefined }, signal })
