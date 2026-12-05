@@ -57,7 +57,7 @@ export const asmSupplyApi = {
       method: 'PUT', ifMatch: revision, body: { amount: Number(amount), reason: reason.trim() },
     })
     if (!row(value) || value.scheduleId !== scheduleId || !decimal(value.amount) || Number(value.amount) !== Number(amount)
-      || value.currency !== 'VND' || value.reason !== reason.trim() || value.cruiseRevision !== revision + 1) throw new ApiError('Chưa xác minh được giá bán lịch dịch vụ đã lưu.', 502)
+      || value.currency !== 'VND' || value.reason !== reason.trim() || value.cruiseRevision !== revision + 1) throw new ApiError('Chưa đọc được xác nhận ghi giá bán từ máy chủ.', 502)
     return { scheduleId, amount: value.amount, currency: value.currency, reason: value.reason, cruiseRevision: revision + 1 }
   },
   async list(cruiseId: string, signal?: AbortSignal) {

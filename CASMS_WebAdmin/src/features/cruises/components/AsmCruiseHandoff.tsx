@@ -28,12 +28,14 @@ export function AsmCruiseHandoff({
   cruiseId,
   task,
   taskFresh,
+  active,
   onNavigateTab,
   onChanged,
 }: {
   cruiseId: string
   task: CruiseWorkTask
   taskFresh: boolean
+  active: boolean
   onNavigateTab: (tab: AsmWorkspaceTab, extra?: AsmTaskLink) => void
   onChanged: () => void
 }) {
@@ -44,21 +46,22 @@ export function AsmCruiseHandoff({
   const [mutationError, setMutationError] = useState<Error | null>(null)
   const [pending, setPending] = useState<AsmHandoffIntent | null>(null)
   const lock = useRef(false)
-  const guard = useUnsavedFormGuard(Boolean(responseText.trim()), busy || !!pending)
+  const workspacePath = `/asm/preparation/${encodeURIComponent(cruiseId)}`
+  const guard = useUnsavedFormGuard(Boolean(responseText.trim()), busy || !!pending, (_, next) =>
+    busy || !!pending || (next.pathname !== workspacePath && !next.pathname.startsWith(workspacePath + '/')))
 
   const isCompleted = task.status === 'COMPLETED'
+  const readContext = active && !isCompleted
 
   const programContext = useReadQuery(
-    `asm-handoff-context:${access.userId}:${cruiseId}:${task.revision}:${isCompleted}`,
+    `asm-handoff-context:${access.userId}:${cruiseId}:${task.revision}:${readContext}`,
     useCallback(
-      signal => (isCompleted
-        ? Promise.resolve(null)
-        : apiRequest<ProgramContextData>(`/cruise-work/${encodeURIComponent(cruiseId)}/program-context`, { signal })),
-      [cruiseId, isCompleted],
+      signal => readContext ? apiRequest<ProgramContextData>(`/cruise-work/${encodeURIComponent(cruiseId)}/program-context`, { signal }) : Promise.resolve(null),
+      [cruiseId, readContext],
     ),
   )
 
-  const canReadOffers = !isCompleted && access.has('TOUR_PACKAGE_MANAGE')
+  const canReadOffers = active && !isCompleted && access.has('TOUR_PACKAGE_MANAGE')
   const offersQuery = useReadQuery(
     `asm-handoff-offers:${access.userId}:${cruiseId}:${task.revision}:${canReadOffers}`,
     useCallback(
@@ -70,7 +73,6 @@ export function AsmCruiseHandoff({
   const contextIssues = useMemo(() => decodeCompletionIssues(programContext.data?.completionIssues), [programContext.data?.completionIssues])
   const details = mutationError instanceof ApiError && mutationError.status === 422 ? mutationError.details : null
   const rejectedIssues = details && typeof details === 'object' && 'issues' in details ? decodeCompletionIssues(details.issues) : null
-  const completionIssues = rejectedIssues ?? contextIssues ?? []
 
   const offerReminders = useMemo(() => {
     const offers = offersQuery.data ?? []
@@ -98,15 +100,11 @@ export function AsmCruiseHandoff({
 
   const parsedErrors = parsePackageBenefitUnboundErrors(mutationError, offersQuery.data)
 
-  const contextVerified = Boolean(
-    programContext.data
-    && contextIssues !== null
-    && !programContext.loading
-    && !programContext.refreshing
-    && !programContext.error,
-  )
+  // A 422 triggers retry(), so a subsequent non-stale read is newer than that rejection.
+  const contextVerified = readContext && !programContext.stale && contextIssues !== null
+  const completionIssues = contextVerified ? contextIssues : rejectedIssues ?? contextIssues ?? []
 
-  const mayRespond = taskFresh && Number.isSafeInteger(task.revision) && task.revision >= 0 &&
+  const mayRespond = active && taskFresh && Number.isSafeInteger(task.revision) && task.revision >= 0 &&
     task.status === 'IN_PROGRESS' && task.canRespond === true && Boolean(task.assignee?.trim())
   const canCompleteNow = Boolean(
     mayRespond && !pending
@@ -157,7 +155,7 @@ export function AsmCruiseHandoff({
   }
 
   async function submitAction(action: AsmHandoffIntent['action']) {
-    if (lock.current || pending || !taskFresh) return
+    if (lock.current || pending || !taskFresh || !active) return
     if (action === 'ACCEPT' && (!task.canAccept || task.status !== 'PENDING')) return
     if (action === 'COMPLETE' && !canCompleteNow) return
     if (action === 'RETURN' && !canReturnNow) return
@@ -236,12 +234,12 @@ export function AsmCruiseHandoff({
       <section className={styles.sectionBlock} aria-label="Điều kiện bàn giao từ máy chủ">
         <div className={styles.dossierHeader}>
           <h2 className={styles.sectionHeading}>Điều kiện bàn giao</h2>
-          <Button tone="secondary" size="compact" autoWidth disabled={programContext.loading || busy || !!pending} onClick={() => { setMutationError(null); programContext.retry() }}>
+          <Button tone="secondary" size="compact" autoWidth disabled={programContext.loading || programContext.refreshing || busy || !!pending} onClick={programContext.retry}>
             Kiểm tra lại
           </Button>
         </div>
 
-        {programContext.loading && !programContext.data && (
+        {(programContext.loading || programContext.refreshing) && (
           <Loading label="Đang kiểm tra điều kiện bàn giao từ máy chủ…" />
         )}
 
@@ -263,7 +261,9 @@ export function AsmCruiseHandoff({
         )}
 
         {completionIssues.length > 0 && (
-          <Notice tone="error" title={`Còn ${completionIssues.length} điều kiện bắt buộc trước khi hoàn tất`}>
+          <Notice tone={contextVerified ? 'error' : 'warning'} title={contextVerified
+            ? `Còn ${completionIssues.length} điều kiện bàn giao`
+            : rejectedIssues ? 'Điều kiện từ lần gửi trước' : 'Điều kiện từ lần kiểm tra trước'}>
             <ul className={styles.blockerList}>
               {completionIssues.map((issue, idx) => {
                 const target = resolveIssueTarget(issue)
@@ -328,8 +328,12 @@ export function AsmCruiseHandoff({
           </Field>
 
           {mutationError && !pending && (
-            <Notice tone="error" title="Chưa thể gửi bàn giao">
+            <Notice tone="error" title="Kết quả lần gửi trước">
               <p>{mutationError.message}</p>
+              {contextVerified && !!rejectedIssues?.length && <details>
+                <summary>Xem điều kiện từ lần gửi trước</summary>
+                <ul>{rejectedIssues.map((issue, index) => <li key={index}>{asmIssueText(issue)}</li>)}</ul>
+              </details>}
               {parsedErrors.unboundGroups.length > 0 && (
                 <ul>
                   {parsedErrors.unboundGroups.map(group => (

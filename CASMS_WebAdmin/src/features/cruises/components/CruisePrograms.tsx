@@ -28,10 +28,10 @@ import {CruisePackageEditor} from './CruisePackageEditor'
 import {decodeCommercialExcursions,type ExcursionCommercial} from '../api/scoped-excursion'
 import {CruiseExcursionCommercialEditor} from './CruiseExcursionCommercialEditor'
 import {ScopedProgramEditor,type EditableProgram} from './ScopedProgramEditor'
-import { asmSupplyApi, selectionsFor, type SupplyTarget } from '../api/asm-v3-api'
+import { asmSupplyApi, decodeCompletionIssues, selectionsFor, type SupplyTarget } from '../api/asm-v3-api'
 import { AsmSupplyRow, AsmSupplySelection } from './AsmSupplySelection'
 import { ProgramSupplyWorkspace } from './ProgramSupplyWorkspace'
-import { ServiceSalePriceEditor } from './ServiceSalePriceEditor'
+import { ServiceSalePriceEditor, type ServicePriceWriteStatus } from './ServiceSalePriceEditor'
 import { scheduleSupplyBlocker, type SupplyOccurrence } from '../model/service-supply'
 import styles from './ManagerWorkspace.module.css'
 type Kind='schedule'|'activities'|'excursions'|'packages'|'serving-windows'
@@ -66,6 +66,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const resourceId = routeParams.get('resourceId')
  const focusedRow = useRef<HTMLLIElement>(null)
  const [servicePriceTarget, setServicePriceTarget] = useState<{ occurrence: SupplyOccurrence; revision: number } | null>(null)
+ const [servicePriceWrites, setServicePriceWrites] = useState<Record<string, ServicePriceWriteStatus>>({})
  const [handledFocus, setHandledFocus] = useState('')
  const [supplyTarget, setSupplyTarget] = useState<SupplyTarget | null>(null)
  const [programCheckOpen, setProgramCheckOpen] = useState(routeParams.get('programCheck') === '1')
@@ -76,7 +77,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const readPlan=useCallback((signal?:AbortSignal):Promise<ProgramContext> =>
   programWork?apiRequest(`/cruise-work/${cruiseId}/program-context`,{signal}):mainflowApi.get(cruiseId,signal),
   [programWork,cruiseId])
- const [epoch,setEpoch]=useState(0),[manualKind,setKind]=useState<Kind|null>(initialKind??(requestedKind==='activities'||requestedKind==='excursions'||requestedKind==='serving-windows'?requestedKind:null)),[editing,setEditing]=useState<{activity:ScopedActivity;revision:number}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false),lock=useRef(false)
+ const [epoch,setEpoch]=useState(0),[manualKind,setKind]=useState<Kind|null>(initialKind??(requestedKind==='activities'||requestedKind==='excursions'||requestedKind==='serving-windows'?requestedKind:null)),[editing,setEditing]=useState<{activity:ScopedActivity;revision:number;requirePrice?:boolean}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false),lock=useRef(false)
  const autoOpened=useRef(false)
  const [repairing,setRepairing]=useState<string|null>(null),[repairSuccess,setRepairSuccess]=useState(false)
  const [areaEditing,setAreaEditing]=useState<ScopedActivity|null>(null)
@@ -172,6 +173,9 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   signal=>choosingActivity?readActivityCatalog(signal):Promise.resolve([]),[choosingActivity]))
  const source=catalog.data?.find(item=>item.id===sourceId)
  const effectiveMode=data?.options.itineraryMode??itineraryMode
+ const planEditable = programWork && asm && asmActive && !planQuery.stale &&
+  planQuery.data?.mayConfigure === true && ['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(planQuery.data.planStatus) &&
+  Number.isSafeInteger(planQuery.data.windows?.expectedRevision) && planQuery.data.windows.expectedRevision >= 0
  const editable=Boolean(programWork&&asm&&data?.plan.mayConfigure&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.plan.planStatus)&&!query.loading&&!query.refreshing&&!query.error&&!activeGroupQuery.error),fixed=effectiveMode==='FIXED'&&['activities','excursions'].includes(kind)
  // Assignment existence is not eligibility. Positive options evidence and BE enforce first-selection eligibility.
  const supplyOccurrences: SupplyOccurrence[] = [
@@ -179,25 +183,53 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   ...activities.map(row => ({ ...row, kind: 'ACTIVITY' as const, timeZoneId: undefined })),
   ...excursions.map(row => ({ ...row, kind: 'SHORE' as const, timeZoneId: data?.options.stops.find(stop => stop.id === row.cruiseStopId)?.timeZoneId })),
  ]
- const occurrenceFor = (target: SupplyTarget) => supplyOccurrences.find(row => row.kind === target.kind && row.id === target.id)
+ const currentOccurrence = (target: SupplyTarget) => {
+  const targetQuery = target.kind === 'SERVICE' ? servingWindowsQuery : target.kind === 'ACTIVITY' ? activitiesQuery : excursionsQuery
+  if (targetQuery.stale || targetQuery.loading || targetQuery.refreshing || targetQuery.error ||
+      !targetQuery.data?.some(row => row.id === target.id)) return undefined
+  return supplyOccurrences.find(row => row.kind === target.kind && row.id === target.id)
+ }
  const supplyBlocked = (target: SupplyTarget) => {
-  const occurrence = occurrenceFor(target)
+  const occurrence = currentOccurrence(target)
   return target.kind === 'SERVICE' && occurrence ? scheduleSupplyBlocker(occurrence, departure, arrival) : null
  }
  const salePriceText = (item: Program) => programWork && (item.price == null || !item.currency?.trim())
   ? 'Chưa có giá bán hợp lệ' : (programWork ? 'Giá bán ' : '') + formatSessionPrice(item.price, item.currency)
- const canEditSupply = editable && asmCanWriteSupply && readSupply && !activeGroupQuery.loading && !activeGroupQuery.refreshing && !supplyQuery.stale && !!supplyQuery.data
+ const canEditSupply = (target: SupplyTarget) => planEditable && asmCanWriteSupply && readSupply &&
+  !busy && !uncertain && !supplyQuery.stale && !!supplyQuery.data && !!currentOccurrence(target) && !supplyBlocked(target)
+ const servicePriceBlocker = (target: SupplyTarget): string | null => {
+  const occurrence = currentOccurrence(target)
+  if (!occurrence) return 'Chưa xác minh được lịch dịch vụ hiện hành.'
+  if (occurrence.cruiseStopId != null) return 'Chỉ lịch dịch vụ trên tàu mới được điều chỉnh giá tại đây.'
+  if (!planEditable) return 'Hồ sơ hoặc phân công ASM hiện chưa cho phép điều chỉnh chương trình.'
+  // GET /serving-windows omits status, operationalWindowId and the current sale price.
+  // Program context does not prove V3 staffing or VND sale currency.
+  return 'Thiếu dữ liệu để xác minh giá hiện hành và điều kiện chỉnh giá của lịch dịch vụ.'
+ }
+ const servicePriceDetails = (target: SupplyTarget) => {
+  const occurrence = currentOccurrence(target)
+  const revision = planQuery.data?.windows?.expectedRevision
+  return programWork && asm && asmActive && target.kind === 'SERVICE' && occurrence && revision != null
+   ? { occurrence, revision }
+   : null
+ }
  const supplyKind = kind === 'serving-windows' ? 'SERVICE' : kind === 'activities' ? 'ACTIVITY' : kind === 'excursions' ? 'SHORE' : null
- const renderSupply = (item: Program) => {
-  if (!readSupply || !supplyKind || !supplyQuery.data || supplyQuery.error || supplyQuery.stale) return null
-  const target: SupplyTarget = { kind: supplyKind, id: item.id, name: item.name }
+ const renderSupply = (item: Program, itemKind: SupplyTarget['kind'] | null = supplyKind) => {
+  if (!readSupply || !itemKind || !supplyQuery.data || supplyQuery.error || supplyQuery.stale) return null
+  const target: SupplyTarget = { kind: itemKind, id: item.id, name: item.name }
   const blocked = supplyBlocked(target)
-  return <><AsmSupplyRow name={target.name} rows={selectionsFor(supplyQuery.data, target)} supplierNames={supplierNames}
-   canEdit={canEditSupply && !blocked && !busy && !uncertain} onOpen={() => setSupplyTarget(target)} />
-   {blocked && <p>{blocked}</p>}
-   {target.kind === 'SERVICE' && canEditSupply && !blocked && <Button size="compact" tone="secondary" disabled={busy || uncertain}
-    onClick={() => { if (data) setServicePriceTarget({ occurrence: occurrenceFor(target) ?? target, revision: data.plan.windows.expectedRevision }) }}>Giá bán lịch dịch vụ</Button>}</>
-
+  return <>
+   <AsmSupplyRow name={target.name} rows={selectionsFor(supplyQuery.data, target)} supplierNames={supplierNames}
+    canEdit={canEditSupply(target)} onOpen={() => setSupplyTarget(target)} />
+   {blocked && <p className={styles.agendaSubline}>{blocked}</p>}
+  </>
+ }
+ const renderServicePrice = (item: Program) => {
+  const details = servicePriceDetails({ kind: 'SERVICE', id: item.id, name: item.name })
+  if (!details) return null
+  return <Button size="compact" tone="secondary" autoWidth disabled={busy || uncertain}
+   aria-label={`Xem tình trạng giá bán: ${item.name}`}
+   onClick={() => setServicePriceTarget(details)}>Xem tình trạng giá bán</Button>
  }
  useEffect(() => {
   if (focusedId && asmActive && !activeGroupQuery.loading) focusedRow.current?.focus()
@@ -209,15 +241,18 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  if (programWork && asm && asmActive && focusedId && data && requestedKind === kind && handledFocus !== focusToken
    && !activeGroupQuery.loading && !activeGroupQuery.refreshing && !activeGroupQuery.error) {
   const targetKind = requestedKind === 'serving-windows' ? 'SERVICE' : requestedKind === 'activities' ? 'ACTIVITY' : requestedKind === 'excursions' ? 'SHORE' : null
-  const target = supplyOccurrences.find(row => row.kind === targetKind && row.id === focusedId)
+  const target = targetKind ? currentOccurrence({ kind: targetKind, id: focusedId, name: '' }) : undefined
   if (target && focusAction === 'supply' && readSupply && !supplyQuery.stale && supplyQuery.data) {
    setSupplyTarget(target); setHandledFocus(focusToken)
   }
-  if (target && focusAction === 'price' && editable && asmCanWriteSupply) {
-   if (target.kind === 'SERVICE') setServicePriceTarget({ occurrence: target, revision: data.plan.windows.expectedRevision })
-   else if (target.kind === 'ACTIVITY') {
+  if (target && focusAction === 'price' && target.kind === 'SERVICE') {
+   const details = servicePriceDetails(target)
+   if (details) { setServicePriceTarget(details); setHandledFocus(focusToken) }
+  }
+  if (target && focusAction === 'price' && target.kind !== 'SERVICE' && editable && asmCanWriteSupply) {
+   if (target.kind === 'ACTIVITY') {
     const activity = activities.find(row => row.id === target.id)
-    if (activity) setEditing({ activity, revision: data.plan.windows.expectedRevision })
+    if (activity) setEditing({ activity, revision: data.plan.windows.expectedRevision, requirePrice: true })
    } else {
     const entry = excursions.find(row => row.id === target.id)
     if (entry) setEditingExcursion({ entry, revision: data.plan.windows.expectedRevision })
@@ -403,10 +438,10 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
       if(focusedId){const query=new URLSearchParams(routeParams);query.delete('occurrenceId');query.delete('programKind');query.delete('programAction');setRouteParams(query,{replace:true,preventScrollReset:true})}
       setKind(next);setSearch('');setOnlyIssues(false);setPage(1);setError('')
      }} />
-   {readSupply && data && <ProgramSupplyWorkspace rows={supplyQuery.data ?? []} occurrences={supplyOccurrences} suppliers={data.options.suppliers}
-    issues={data.plan.completionIssues ?? []} loading={supplyQuery.loading || supplyQuery.refreshing}
-    error={supplyQuery.error ?? activitiesQuery.error ?? excursionsQuery.error ?? servingWindowsQuery.error}
-    stale={supplyQuery.stale || planQuery.stale || activitiesQuery.stale || excursionsQuery.stale || servingWindowsQuery.stale}
+   {readSupply && data && <ProgramSupplyWorkspace compact rows={supplyQuery.data ?? []} occurrences={supplyOccurrences}
+    suppliers={Array.from(supplierNames, ([id, name]) => ({ id, name }))}
+    issues={planQuery.stale ? null : decodeCompletionIssues(data.plan.completionIssues)} loading={supplyQuery.loading || supplyQuery.refreshing}
+    error={supplyQuery.error} stale={supplyQuery.stale}
     onRefresh={retryAll} onOpen={target => setSupplyTarget(target)}/>}
    <section id={`cruise-program-panel-${kind}`} role="tabpanel" aria-labelledby={`cruise-program-tab-${kind}`}>
    {kind === 'schedule' ? (() => {
@@ -514,6 +549,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
                         {entry.entryType === 'service' && (
                           <p className={styles.agendaSubline}>{p.location || 'Chưa có địa điểm'}</p>
                         )}
+                        {renderSupply(p, entry.entryType === 'service' ? 'SERVICE' : entry.entryType === 'activity' ? 'ACTIVITY' : 'SHORE')}
                       </div>
                       <div className={styles.agendaMetricCol}>
                         <span><strong>{formatSessionCapacity(p.capacity)}</strong> · {formatSessionStaff(p.requiredStaffCount)}</span>
@@ -784,7 +820,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
           <div className={styles.agendaMetricCol}>
            <span><strong>{formatSessionCapacity(p.capacity)}</strong> · {formatSessionStaff(p.requiredStaffCount)}</span>
            {(kind==='activities'||kind==='excursions')&&<span>{salePriceText(p)}</span>}
-           {programWork&&servingWindow&&<span>Giá bán dịch vụ chưa đọc được từ lịch hiện hành</span>}
+           {programWork&&servingWindow&&<><span>Chưa đọc được giá bán hiện hành</span>{renderServicePrice(p)}</>}
           </div>
           {(editable||activity&&access.canDo('ACTIVITY_READ'))&&<div className={styles.agendaActionsCol}>
            {activity&&access.canDo('ACTIVITY_READ')&&(
@@ -851,7 +887,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
       {error&&<Notice title="Chưa lưu được khu vực" tone="error">{error}</Notice>}
    </Modal>}
    {repairing&&editable&&<ActivityTimeRepair cruiseId={cruiseId} activityId={repairing} onClose={()=>setRepairing(null)} onSaved={()=>{setRepairing(null);setRepairSuccess(true);setEpoch(n=>n+1);onChanged()}}/>}
-   {editing&&editable&&<CruiseActivityEditor key={editing.activity.id} editPrice={programWork && asm && asmCanWriteSupply} activity={editing.activity} revision={editing.revision} fixed={itineraryMode!=='CUSTOM'} departure={departure} arrival={arrival} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);setEpoch(n=>n+1);onChanged()}}/>}
+   {editing&&editable&&<CruiseActivityEditor key={editing.activity.id} requirePrice={editing.requirePrice} editPrice={programWork && asm && asmCanWriteSupply} activity={editing.activity} revision={editing.revision} fixed={itineraryMode!=='CUSTOM'} departure={departure} arrival={arrival} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);setEpoch(n=>n+1);onChanged()}}/>}
 
    {editingPackage&&<CruisePackageEditor cruiseId={cruiseId} packageId={editingPackage} onClose={()=>setEditingPackage(null)} onSaved={()=>{setEditingPackage(null);setEpoch(n=>n+1);onChanged()}}/>}
 
@@ -955,11 +991,14 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   </>}
    {programWork && asmActive && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} /></div>}
    {supplyTarget && asmActive && <AsmSupplySelection cruiseId={cruiseId} target={supplyTarget}
-    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply && !supplyBlocked(supplyTarget)}
+    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
     onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();planQuery.retry();onChanged()}} />}
    {servicePriceTarget && asmActive && <ServiceSalePriceEditor key={`${cruiseId}:${servicePriceTarget.occurrence.id}`} cruiseId={cruiseId} occurrence={servicePriceTarget.occurrence}
-    revision={servicePriceTarget.revision} canEdit={canEditSupply && !supplyBlocked(servicePriceTarget.occurrence)}
-    onClose={()=>setServicePriceTarget(null)} onRefresh={retryAll} onSaved={()=>{setServicePriceTarget(null);retryAll();onChanged()}}/>}
+    revision={servicePriceTarget.revision}
+    blockedReason={servicePriceBlocker(servicePriceTarget.occurrence)}
+    writeStatus={servicePriceWrites[servicePriceTarget.occurrence.id]}
+    onWriteStatus={status=>setServicePriceWrites(previous=>({...previous,[servicePriceTarget.occurrence.id]:status}))}
+    onClose={()=>setServicePriceTarget(null)} onRefresh={retryAll}/>}
    {programWork && asmActive && <PackageProgramWorkspace cruiseId={cruiseId} departure={departure} arrival={arrival}
     focusResource={resourceId&&(resourceKind==='ACTIVITY'||resourceKind==='SERVICE')?{id:resourceId,kind:resourceKind}:undefined} open={programCheckOpen} onClose={() => setProgramCheckOpen(false)} onUpdated={() => { setEpoch(n => n + 1); onChanged() }} />}
   {!creating&&!areaEditing&&error&&<Notice title="Không thể hoàn tất thao tác" tone="error">{error}</Notice>}{!creating&&!areaEditing&&uncertain&&<Notice title="Hệ thống chưa xác nhận được kết quả" tone="warning"><p>Hệ thống đang đối chiếu dữ liệu mới nhất từ máy chủ trước khi cho phép thao tác tiếp.</p><Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={()=>{if(pendingExcursion.current){void reconcileExcursion();return}setUncertain(false);setError('');setEpoch(n=>n+1);query.retry()}}>Kiểm tra lại dữ liệu từ máy chủ</Button></Notice>}

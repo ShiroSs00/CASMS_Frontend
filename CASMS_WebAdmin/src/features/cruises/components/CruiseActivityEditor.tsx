@@ -31,6 +31,7 @@ export function CruiseActivityEditor({
   onSaved,
   onClose,
   editPrice = false,
+  requirePrice = false,
 }: {
   activity: ScopedActivity
   revision: number
@@ -40,6 +41,7 @@ export function CruiseActivityEditor({
   onSaved: () => void
   onClose: () => void
   editPrice?: boolean
+  requirePrice?: boolean
 }) {
   // Controlled draft state preserves user input on validation failure (F00-T43).
   const [name, setName] = useState(activity.name)
@@ -48,7 +50,7 @@ export function CruiseActivityEditor({
   const [endWall, setEndWall] = useState(() => shipTime(activity.endTime))
   const [capacityText, setCapacityText] = useState(activity.capacity != null ? String(activity.capacity) : '')
   const [staffText, setStaffText] = useState(String(activity.requiredStaffCount ?? 1))
-  const [priceText, setPriceText] = useState(activity.price === null ? '' : String(activity.price))
+  const [priceText, setPriceText] = useState(activity.price != null ? String(activity.price) : '')
   const [currencyText, setCurrencyText] = useState(activity.currencyCode ?? '')
 
   const [busy, setBusy] = useState(false)
@@ -66,10 +68,13 @@ export function CruiseActivityEditor({
 
   const minDate = departure ? formatIsoDateInZone(departure, SHIP_TIME_ZONE) : undefined
   const maxDate = arrival ? formatIsoDateInZone(arrival, SHIP_TIME_ZONE) : undefined
+  const updatesPrice = editPrice && (requirePrice || priceText.trim() !== String(activity.price ?? '') ||
+    currencyText.trim() !== (activity.currencyCode ?? ''))
+  const currencyUnavailable = !updatesPrice && !activity.currencyCode?.trim()
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (lock.current || uncertain) return
+    if (lock.current || uncertain || currencyUnavailable) return
     if (!fixed && !name.trim()) {
       setError('Vui lòng nhập tên hoạt động.')
       return
@@ -85,8 +90,8 @@ export function CruiseActivityEditor({
       return
     }
     let start = activity.startTime
-    if (editPrice && (!priceText.trim() || !Number.isFinite(Number(priceText)) || Number(priceText) < 0 || !/^[A-Z]{3}$/.test(currencyText.trim()))) {
-      setError('Nhập giá bán từ 0 trở lên và mã tiền tệ gồm 3 chữ cái in hoa. Giá vốn nguồn cung được giữ riêng.')
+    if (updatesPrice && (!priceText.trim() || !Number.isFinite(Number(priceText)) || Number(priceText) < 0 || !['VND', 'USD'].includes(currencyText.trim()))) {
+      setError('Nhập giá bán từ 0 trở lên và chọn VND hoặc USD.')
       return
     }
     let end = activity.endTime
@@ -108,7 +113,9 @@ export function CruiseActivityEditor({
       }
     }
     // FIXED retains exact source fields, including seconds, null description and location IDs.
-    const body: ActivityInput = {
+    const currencyCode = updatesPrice ? currencyText.trim() : activity.currencyCode
+    if (!currencyCode?.trim()) return
+    const body: Omit<ActivityInput, 'price'> & { price: number | null } = {
       cruiseId: activity.cruiseId,
       activityName: fixed ? activity.name : name.trim(),
       description: fixed ? activity.description : description.trim(),
@@ -120,8 +127,8 @@ export function CruiseActivityEditor({
       cabinId: activity.cabinId,
       capacity,
       requiredStaffCount,
-      price: editPrice ? Number(priceText) : activity.price ?? 0,
-      currencyCode: editPrice ? currencyText.trim() : activity.currencyCode ?? 'VND',
+      price: updatesPrice ? Number(priceText) : activity.price ?? null,
+      currencyCode,
     }
     lock.current = true
     setBusy(true)
@@ -129,7 +136,8 @@ export function CruiseActivityEditor({
     setAllocated(null)
     setScheduleField(null)
     try {
-      await updateScopedActivity(activity.cruiseId, activity.id, revision, body)
+      // The scoped PUT accepts null to retain the existing price. The shared helper compares null in its readback.
+      await updateScopedActivity(activity.cruiseId, activity.id, revision, body as ActivityInput)
       onSaved()
     } catch (reason) {
       setError(businessErrorMessage(reason instanceof ApiError ? reason.code : undefined, ''))
@@ -157,7 +165,7 @@ export function CruiseActivityEditor({
           <Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={onClose}>
             Hủy
           </Button>
-          <Button type="submit" form="activity-edit-form" disabled={busy || uncertain}>
+          <Button type="submit" form="activity-edit-form" disabled={busy || uncertain || currencyUnavailable}>
             {busy ? 'Đang lưu…' : fixed ? 'Lưu thay đổi' : businessCopy('program.action.saveDraft')}
           </Button>
         </>
@@ -254,19 +262,21 @@ export function CruiseActivityEditor({
             />
           </Field>
           {editPrice ? <>
-            <Field htmlFor="activity-edit-price" label="Giá bán hoạt động *" hint="Giá 0 hợp lệ khi có tiền tệ. Không dùng giá vốn offering thay giá bán."><input id="activity-edit-price" inputMode="decimal" value={priceText} onChange={event => setPriceText(event.target.value)} required/></Field>
-            <Field htmlFor="activity-edit-currency" label="Tiền tệ giá bán *"><input id="activity-edit-currency" value={currencyText} maxLength={3} onChange={event => setCurrencyText(event.target.value.toUpperCase())} required/></Field>
+            <Field htmlFor="activity-edit-price" label="Giá bán hoạt động" hint={updatesPrice ? 'Nhập 0 khi xác nhận hoạt động miễn phí.' : 'Để trống nếu giá chưa được xác định.'}><input id="activity-edit-price" inputMode="decimal" value={priceText} onChange={event => setPriceText(event.target.value)} required={updatesPrice}/></Field>
+            <Field htmlFor="activity-edit-currency" label="Tiền tệ giá bán"><select id="activity-edit-currency" value={currencyText} onChange={event => setCurrencyText(event.target.value)} required={updatesPrice}>
+              <option value="" disabled>Chọn tiền tệ</option><option value="VND">VND</option><option value="USD">USD</option>
+            </select></Field>
           </> : <p>
-            Giá danh mục:{' '}
+            Giá bán hiện hành{' '}
             <strong>
-              {activity.price != null && activity.price >= 0
-                ? `${new Intl.NumberFormat('vi-VN').format(activity.price)} ${activity.currencyCode ?? 'VND'}`
-                : 'Chưa thiết lập giá riêng'}
-            </strong>{' '}
-            (do Quản lý dịch vụ &amp; hoạt động cấu hình)
+              {activity.price != null && activity.price >= 0 && activity.currencyCode?.trim()
+                ? `${new Intl.NumberFormat('vi-VN').format(activity.price)} ${activity.currencyCode}`
+                : 'Chưa xác định'}
+            </strong>
           </p>}
         </fieldset>
 
+        {currencyUnavailable && <Notice title="Chưa xác định tiền tệ của hoạt động" tone="warning">{editPrice ? 'Nhập giá bán và chọn tiền tệ trước khi lưu thay đổi.' : 'Cần người có quyền xác nhận giá bán và tiền tệ trước khi lưu thay đổi.'}</Notice>}
         {error && <Notice title={businessCopy('program.activity.saveFailed')} tone="error">{error}</Notice>}
         {uncertain && (
           <Notice title={businessCopy('program.activity.unconfirmed')}>
