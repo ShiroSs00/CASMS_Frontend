@@ -10,6 +10,8 @@ import { planReviewStates } from '../model/plan-review'
 import { staffingApi } from '../staffing/staffing-api'
 import { staffingHrBeforeShip } from '../staffing/v2-workflow'
 import { StaffingPreparation } from '../staffing/StaffingPreparation'
+import { CrmV3Preparation } from './CrmV3Preparation'
+import { CrmV3SupplySummary } from './CrmV3SupplySummary'
 import { CrmWorkActions, type Work } from './CruiseWorkHandoff'
 import styles from './CrmCruiseWorkspace.module.css'
 
@@ -19,6 +21,7 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
  const access=useSessionAccess()
  const [params,setParams]=useSearchParams()
  const allowed=access.has('CRUISE_PREPARATION_READ')||access.has('CRUISE_PREPARATION_SUBMIT')
+ const canReadSupply=access.has('CRUISE_PREPARATION_SUBMIT')
  const staffing=useReadQuery(`crm-staffing:${cruiseId}:${refreshKey}:${allowed}`,useCallback(signal=>allowed?staffingApi.preparation(cruiseId,signal):Promise.resolve(null),[cruiseId,allowed]),`crm-staffing:${cruiseId}`)
  const work=useReadQuery(`crm-handoffs:${cruiseId}:${refreshKey}:${allowed}`,useCallback(signal=>allowed?apiRequest<Work>(`/cruise-work/${encodeURIComponent(cruiseId)}`,{signal}):Promise.resolve(null),[cruiseId,allowed]),`crm-handoffs:${cruiseId}`)
  const staffSource=allowed?resolveSourceState({...staffing,hasData:Boolean(staffing.data),isEmpty:!staffing.data?.request}):'denied'
@@ -28,11 +31,21 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
  const current=staffing.data?.request
  const asm=work.data?.tasks.find(task=>task.group==='ASM')
  const standaloneShip=work.data?.tasks.find(task=>task.group==='SHIP')
- const facts=buildPreparationReviewModel({staffing:staffing.data,work:work.data,plan:plan.data,sources:{staffing:staffSource,work:workSource,plan:planSource}})
- const budgetReady=budgetSource==='ready'&&Boolean(budget.data?.amountVnd)
  const linkedRequest=params.get('requestId')
  const requestMatches=!linkedRequest||current?.id===linkedRequest
  const write=editable&&requestMatches&&access.canDo('CRUISE_PREPARATION_SUBMIT')
+ const reload=()=>{staffing.retry();work.retry();onChanged()}
+ const oldLink=linkedRequest&&!requestMatches&&(staffSource==='ready'||staffSource==='empty')&&<Notice title="Yêu cầu trong liên kết không còn là yêu cầu hiện hành" tone="warning">
+  <Button tone="secondary" onClick={()=>{const next=new URLSearchParams(params);next.delete('requestId');setParams(next,{preventScrollReset:true})}}>Xem yêu cầu hiện hành</Button>
+ </Notice>
+ if (!current || current.workflowVersion === 'V3') return <>
+  {oldLink}
+  <CrmV3Preparation preparation={staffing.data} source={staffSource} work={work.data} workSource={workSource}
+    canDispatch={write} onReload={reload} onBudget={onBudget} onResults={onResults} onDossier={onDossier}/>
+  {canReadSupply && <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={refreshKey}/>}
+ </>
+ const facts=buildPreparationReviewModel({staffing:staffing.data,work:work.data,plan:plan.data,sources:{staffing:staffSource,work:workSource,plan:planSource}})
+ const budgetReady=budgetSource==='ready'&&Boolean(budget.data?.amountVnd)
  const departmentRows=[
   {key:'asm',name:'Quản lý hoạt động và dịch vụ',source:workSource,complete:workSource==='ready'&&asm?.status==='COMPLETED',status:asm?({PENDING:'Chờ tiếp nhận',IN_PROGRESS:'Đang xử lý',COMPLETED:'Đã bàn giao',RETURNED:'Cần bổ sung'} as const)[asm.status]:sourceLabels[workSource],summary:asm?.response||asm?.request,person:asm?.assignee,exists:Boolean(asm||current?.asmProgramWorkflow)},
   ...((current&&staffingHrBeforeShip(current))?['hr','ship']:['ship','hr']).map(key=>{
@@ -52,9 +65,9 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
  })
  const actual=rows.filter(row=>row.exists)
  const verified=actual.length>0&&actual.every(row=>row.source==='ready')
- return <section className={styles.coordination} aria-labelledby="crm-progress-title">
+ return <><section className={styles.coordination} aria-labelledby="crm-progress-title">
   <header className={styles.sectionHead}><div><h2 id="crm-progress-title">Tiến độ chuẩn bị chuyến</h2><p role="status">{verified?`${actual.filter(row=>row.complete).length}/${actual.length} bộ phận hoàn thành`:'Tiến độ chỉ tính từ các yêu cầu đã được xác minh.'}</p></div><Button tone="text" size="compact" onClick={()=>{staffing.retry();work.retry();budget.retry();plan.retry()}}>Cập nhật tiến độ</Button></header>
-  {linkedRequest&&!requestMatches&&(staffSource==='ready'||staffSource==='empty')&&<Notice title="Yêu cầu trong liên kết không còn là yêu cầu hiện hành" tone="warning"><p>Tiến độ dưới đây là dữ liệu hiện tại của chuyến; cần đối chiếu trước khi thao tác.</p><Button tone="secondary" onClick={()=>{const next=new URLSearchParams(params);next.delete('requestId');setParams(next,{preventScrollReset:true})}}>Xem yêu cầu hiện hành</Button></Notice>}
+  {oldLink}
   {staffSource==='ready'&&current?.returnReason&&<Notice title="Nội dung cần bổ sung" tone="warning">{current.returnReason}</Notice>}
   <ol className={styles.departmentList}>{rows.map(row=><li key={row.key} className={styles.departmentRow}>
    <span className={styles.departmentMark} aria-hidden="true"><Icon name={row.complete?'circleCheck':row.source==='denied'||row.source==='error'?'circleAlert':'clock'} size={22}/></span>
@@ -71,5 +84,5 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
    <div>{budgetSource==='loading'||budgetSource==='stale'?<p role="status">Đang xác minh ngân sách…</p>:budgetSource==='error'||budgetSource==='denied'?<><p>Chưa xác minh được ngân sách.</p><Button tone="text" onClick={budget.retry}>Tải lại ngân sách</Button></>:!budget.data?.amountVnd?<><p>Chưa thiết lập ngân sách vận hành.</p>{write&&<Button tone="secondary" onClick={onBudget}>Nhập ngân sách</Button>}</>:<p>Ngân sách đã thiết lập{!write?' · Chỉ xem':''}.</p>}</div>
    <div className={styles.inlineActions}>{allowed&&staffing.data&&<StaffingPreparation cruiseId={cruiseId} refreshKey={refreshKey} providedQuery={staffing} presentation="actions" readOnly={!write||!['ready','empty'].includes(staffSource)} canStart={budgetReady&&Boolean(plan.data&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(plan.data.planStatus))} onStarted={onChanged} onBudgetRequired={onBudget} onRefresh={onChanged}/>}<Button onClick={onDossier}>Rà soát hồ sơ xét duyệt</Button></div>
   </div>
- </section>
+ </section>{canReadSupply && <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={refreshKey}/>}</>
 }

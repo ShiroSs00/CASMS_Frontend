@@ -709,7 +709,7 @@ export function BleSetup({
                   <Button size="compact" autoWidth onClick={() => setViewMode('list')}>
                     Mở Danh sách thiết bị
                   </Button>
-                  <ButtonLink to={`/ship-management/ships/${encodeURIComponent(ship)}?tab=decks`} tone="secondary" size="compact" autoWidth>
+                  <ButtonLink to={`${window.location.pathname.startsWith('/admin/') ? '/admin' : '/ship-management'}/ships/${encodeURIComponent(ship)}?tab=structure`} tone="secondary" size="compact" autoWidth>
                     Xem cấu trúc boong tàu
                   </ButtonLink>
                 </div>

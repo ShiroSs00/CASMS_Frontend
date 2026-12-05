@@ -133,25 +133,50 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
     })
   }
 
+  const manifestProblems = preview ? metadataIssues(preview.manifest) : []
+  const currentStep = pending ? 4 : !design ? 1 : !preview || manifestProblems.length > 0 ? 2 : 3
+  const stepLabels = [
+    { step: 1, title: 'Nhập file thiết kế', hint: 'Chọn tệp .zip chứa manifest và mô hình 3D' },
+    { step: 2, title: 'Kiểm tra cấu trúc', hint: 'Xác thực boong, cabin, khu vực và thông số bắt buộc' },
+    { step: 3, title: 'Đối chiếu thông tin', hint: 'Xem trước thông số chỉ đọc và mô hình 3D' },
+    { step: 4, title: id ? 'Áp dụng thiết kế' : 'Xác nhận tạo loại tàu', hint: 'Lưu phiên bản thiết kế vào danh mục loại tàu' },
+  ] as const
+
   return <div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title={id ? 'Cập nhật thiết kế loại tàu' : 'Tạo loại tàu'}
+      description={id ? 'Thay thế gói thiết kế cho loại tàu hiện có. Thông số chỉ đọc sẽ được cập nhật từ tệp manifest.' : 'Nhập tệp thiết kế .zip để kiểm tra cấu trúc boong, cabin, khu vực và tạo loại tàu mới.'}
       actions={<ButtonLink to={returnPath} tone="secondary" autoWidth><span aria-hidden="true">←</span> {id ? 'Về chi tiết loại tàu' : 'Về danh sách loại tàu'}</ButtonLink>} />
+    <ol className={`${styles.designSteps} ${styles.fourSteps} ${styles.provisionSteps}`} aria-label="Quy trình nhập thiết kế loại tàu">
+      {stepLabels.map(item => (
+        <li
+          key={item.step}
+          aria-current={currentStep === item.step ? 'step' : undefined}
+          data-complete={currentStep > item.step ? 'true' : undefined}
+        >
+          <span>{item.step}</span>
+          <div>
+            <strong>{item.title}</strong>
+            <small>{item.hint}</small>
+          </div>
+        </li>
+      ))}
+    </ol>
     {!canUpload && <Notice title="Chưa có quyền nhập thiết kế" tone="warning">Tài khoản cần quyền tạo loại tàu và đọc mô hình.</Notice>}
     {error && <Notice title="Chưa thực hiện được thao tác" tone="error">{error}
       {issues.length > 0 && <ul>{issues.map((issue, index) => <li key={index}>{[issue.objectIdentifier, issue.message].filter(Boolean).join(' · ')}</li>)}</ul>}
     </Notice>}
     {status && <Notice title="Kết quả kiểm tra" tone="info">{status}</Notice>}
     {pending ? <Panel title="Xác minh trạng thái lưu">
-      <p>Mã {pending.modelKey}. Hệ thống sẽ kiểm tra thiết kế đã gửi.</p>
+      <p>Mã loại thiết kế: <strong>{pending.modelKey}</strong> · Phiên bản: <strong>{pending.assetVersion}</strong>. Hệ thống sẽ kiểm tra trạng thái lưu của gói thiết kế vừa gửi.</p>
       <div className={styles.actions}>
         <Button busy={Boolean(busy)} onClick={() => checkResult(pending)}>Kiểm tra kết quả</Button>
         {checked && <Button tone="secondary" disabled={Boolean(busy)} onClick={() => confirm(pending)}>{actionLabel}</Button>}
       </div>
     </Panel> : <>
 
-      {!design && <section className={styles.workflowSection} aria-label="Nhập thiết kế">
+      {!design && <section className={styles.workflowSection} aria-label="Bước 1: Nhập file thiết kế">
         <form onSubmit={event => { event.preventDefault(); upload() }}>
-          <Field htmlFor="ship-bundle" label="Tệp thiết kế *" error={fileError} hint="Sử dụng gói thiết kế định dạng .zip.">
+          <Field htmlFor="ship-bundle" label="Tệp thiết kế *" error={fileError} hint="Sử dụng gói thiết kế định dạng .zip có chứa manifest và mô hình 3D.">
             <input ref={fileInput} hidden id="ship-bundle" type="file" accept=".zip,application/zip" disabled={Boolean(busy) || !canUpload}
               onChange={event => { setFile(event.target.files?.[0] ?? null); setFileError('') }} />
             <div className={styles.designFilePicker}>
@@ -163,21 +188,24 @@ function DesignForm({ id, originalKey }: { id?: string; originalKey?: string }) 
             </div>
           </Field>
           <div className={styles.designFormActions}>
+            <p>Hệ thống tự đọc mã loại, thông số kỹ thuật, boong, cabin và khu vực từ tệp .zip.</p>
             <Button type="submit" busy={Boolean(busy)} disabled={!canUpload}>{busy || 'Kiểm tra thiết kế'}</Button>
           </div>
         </form>
       </section>}
-      {design && <section className={styles.workflowSection}>
-        <h2 ref={stepHeading} tabIndex={-1}>Thông tin loại tàu</h2>
-        <p>Mã loại: {design.modelKey}</p>
+      {design && <section className={styles.workflowSection} aria-label="Đối chiếu thông tin thiết kế">
+        <div className={styles.workflowHeading}>
+          <h2 ref={stepHeading} tabIndex={-1}>Đối chiếu thông tin loại tàu</h2>
+          <p>Mã thiết kế: <strong>{design.modelKey}</strong> · Phiên bản gói: <strong>{design.assetVersion}</strong> (thông số chỉ đọc từ tệp thiết kế).</p>
+        </div>
         {preview && <DesignPreviewContent manifest={preview.manifest} />}
-        {preview && DesignViewer && metadataIssues(preview.manifest).length === 0 &&
+        {preview && DesignViewer && manifestProblems.length === 0 &&
           <Suspense fallback={<Loading label="Đang mở mô hình thiết kế…" />}><DesignViewer design={design} /></Suspense>}
-        <div className={styles.actions}>
-          {preview ? <Button busy={Boolean(busy)} disabled={!canUpload || metadataIssues(preview.manifest).length > 0}
+        <div className={styles.designFormActions}>
+          <Button tone="secondary" disabled={Boolean(busy)} onClick={() => { setFile(null); setDesign(null); setPreview(null); setError('') }}>Chọn thiết kế khác</Button>
+          {preview ? <Button busy={Boolean(busy)} disabled={!canUpload || manifestProblems.length > 0}
             onClick={() => confirm(design, preview)}>{actionLabel}</Button>
             : <Button busy={Boolean(busy)} onClick={() => void run('Đang đọc thông tin thiết kế…', () => loadPreview(design))}>Kiểm tra lại thiết kế</Button>}
-          <Button tone="secondary" disabled={Boolean(busy)} onClick={() => { setFile(null); setDesign(null); setPreview(null); setError('') }}>Chọn thiết kế khác</Button>
         </div>
       </section>}
     </>}

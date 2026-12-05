@@ -235,25 +235,17 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
   admin: [
     {
       id: 'accounts',
-      label: 'Tài khoản và phân quyền',
+      label: 'Quản trị hệ thống',
       items: [
-        { icon: 'users', label: 'Nhân viên', to: '/admin/system', permissionMode: 'ANY', permissions: ['USER_READ'] },
+        { icon: 'users', label: 'Tài khoản và phân quyền', to: '/admin/system', permissionMode: 'ANY', permissions: ['USER_READ'] },
       ],
     },
     {
-      id: 'designs',
-      label: 'Thiết kế tàu',
+      id: 'ship-config',
+      label: 'Cấu hình tàu',
       items: [
         { icon: 'layers', label: 'Loại tàu', to: '/admin/ship-types', permissionMode: 'ALL', permissions: [], roles: ['ADMIN'] },
-        { icon: 'radar', label: 'Thiết bị định vị', to: '/admin/ship-models', permissionMode: 'ALL', permissions: ['SHIP_READ', 'SHIP_MODEL_READ'] },
-      ],
-    },
-    {
-      id: 'fleet',
-      label: 'Tra cứu tàu',
-      items: [
         { icon: 'ship', label: 'Danh sách tàu', to: '/admin/ships', permissionMode: 'ANY', permissions: ['SHIP_READ'] },
-        { icon: 'ship', label: 'Tổng quan tàu', to: '/admin/fleet-dashboard', permissionMode: 'ANY', permissions: ['SHIP_READ'] },
       ],
     },
   ],
@@ -261,25 +253,16 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
     {
       id: 'ships',
       label: 'Quản lý tàu',
-      direct: true,
       items: [
-        { icon: 'ship', label: 'Quản lý tàu', to: '/ship-management/ships', permissionMode: 'ANY', permissions: ['SHIP_READ'] },
-      ],
-    },
-    {
-      id: 'ship-models',
-      label: 'Thiết bị định vị',
-      direct: true,
-      items: [
+        { icon: 'ship', label: 'Danh sách tàu', to: '/ship-management/ships', permissionMode: 'ANY', permissions: ['SHIP_READ'] },
         { icon: 'radar', label: 'Thiết bị định vị', to: '/ship-management/ship-models', permissionMode: 'ALL', permissions: ['SHIP_READ', 'SHIP_MODEL_READ'] },
       ],
     },
     {
-      id: 'staffing-reviews',
-      label: 'Phương án vận hành',
-      direct: true,
+      id: 'voyage-prep',
+      label: 'Chuẩn bị chuyến',
       items: [
-        { icon: 'clipboardList', label: 'Phương án vận hành', to: '/ship-management/staffing-reviews', permissionMode: 'ALL', permissions: ['CRUISE_PREPARATION_READ'] },
+        { icon: 'clipboardList', label: 'Phương án phục vụ chuyến', to: '/ship-management/staffing-reviews', permissionMode: 'ALL', permissions: ['CRUISE_PREPARATION_READ'] },
       ],
     },
   ],

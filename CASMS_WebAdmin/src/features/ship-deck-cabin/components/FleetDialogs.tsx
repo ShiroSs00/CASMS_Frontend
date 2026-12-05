@@ -1,7 +1,8 @@
 import { useSessionAccess } from '@/shared/auth'
+import { activeWorkspacePrefix } from '@/shared/routing'
 import { Button, Modal } from '@/shared/ui'
 import { Notice } from '@/shared/ui'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
 import { useMutation } from '../hooks/useAdminData'
 import { FleetEditDialog, type FleetEditTarget } from './FleetEditDialog'
@@ -19,13 +20,15 @@ export type FleetDialog = { type: 'edit'; target: FleetEditTarget }
 
 export function FleetDialogs({ dialog, ship, onChange, onSaved }: { dialog: FleetDialog | null; ship: Ship; onChange: (value: FleetDialog | null) => void; onSaved: (message: string) => void }) {
   const access = useSessionAccess()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
   const mutation = useMutation()
+  const shipsListPath = `${activeWorkspacePrefix(pathname, 'ship-management')}/ships`
   if (!dialog || (ship.archivedAt && dialog.type !== 'room')) return null
   if (dialog.type === 'deleteShip') {
     if (!access.canDo('SHIP_DELETE')) return null
     return <Modal title="Xóa tàu chưa sử dụng?" description={`${ship.code} · ${ship.name}`} busy={mutation.busy} onClose={() => onChange(null)} protectChanges={false}
-      footer={<><Button tone="secondary" data-overlay-dismiss disabled={mutation.busy} onClick={() => onChange(null)}>Hủy</Button><Button tone="danger" disabled={mutation.busy} onClick={() => void mutation.run(async () => { if (!access.canDo('SHIP_DELETE')) return; await shipDeckCabinApi.deleteUnused('ships', ship.id); onChange(null); navigate('/ship-management/ships') })}>{mutation.busy ? 'Đang xóa…' : 'Xác nhận xóa'}</Button></>}>
+      footer={<><Button tone="secondary" data-overlay-dismiss disabled={mutation.busy} onClick={() => onChange(null)}>Hủy</Button><Button tone="danger" disabled={mutation.busy} onClick={() => void mutation.run(async () => { if (!access.canDo('SHIP_DELETE')) return; await shipDeckCabinApi.deleteUnused('ships', ship.id); onChange(null); navigate(shipsListPath) })}>{mutation.busy ? 'Đang xóa…' : 'Xác nhận xóa'}</Button></>}>
       {mutation.error && <Notice title="Chưa xóa được tàu" tone="error">{fleetError(mutation.error)}</Notice>}
     </Modal>
   }

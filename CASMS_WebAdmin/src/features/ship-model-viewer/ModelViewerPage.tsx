@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
+import { activeWorkspacePrefix, workspaceFromPathname } from '@/shared/routing'
 import { apiRequest, ApiError, useReadQuery } from '@/shared/api'
 import { designNumber } from '@/shared/lib/design-number'
 import { Badge, Button, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel, TechnicalDetails } from '@/shared/ui'
@@ -30,8 +31,10 @@ type AreaUsage = {
 
 function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:string}) {
   const access = useSessionAccess()
+  const { pathname } = useLocation()
+  const isAdminWorkspace = workspaceFromPathname(pathname) === 'admin'
   const canRead = access.has('SHIP_CONFIGURATION_READ') || (access.roles.includes('CRUISE_MANAGER') && access.has('CRUISE_UPDATE_DRAFT'))
-  const canUpdate = access.roles.includes('ADMIN') && access.has('SHIP_MODEL_OBJECT_UPDATE')
+  const canUpdate = isAdminWorkspace && access.roles.includes('ADMIN') && access.has('SHIP_MODEL_OBJECT_UPDATE')
   const root = '/ships/'+encodeURIComponent(ship)+'/areas'
   const query = useReadQuery('viewer-area-usage:'+access.userId+':'+ship+':'+model,
     useCallback(signal=>canRead ? apiRequest<AreaUsage[]>(root+'/usages',{signal,query:model?{shipModelId:model}:undefined}) : Promise.resolve([]),[canRead,root,model]))
@@ -40,13 +43,13 @@ function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:
   const lock = useRef(false)
   const area = query.data?.find(item=>item.id===areaId)
   const eligible = area && area.model_status==='DRAFT' && !area.cabin_id && !area.has_services
-  async function configure() {
+  async function updateUsage(nextUsage: 'ACTIVITY_SPACE' | 'OTHER') {
     if(!canUpdate||!eligible||query.loading||query.error||lock.current)return
     lock.current=true
     setBusy(true)
     setError('')
     try {
-      await apiRequest(root+'/'+encodeURIComponent(areaId)+'/usage',{method:'PUT',body:{usage:'ACTIVITY_SPACE'}})
+      await apiRequest(root+'/'+encodeURIComponent(areaId)+'/usage',{method:'PUT',body:{usage:nextUsage}})
       query.retry()
     } catch(reason) {
       setError(reason instanceof Error?reason.message:'Chưa lưu được mục đích sử dụng.')
@@ -57,14 +60,16 @@ function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:
   }
   if(!canRead)return null
   return <section className={styles.serviceContents}>
-    <h3>Mục đích sử dụng</h3>
+    <h3>Mục đích sử dụng cố định</h3>
     {query.loading&&<Loading label="Đang kiểm tra khu vực…" />}
     {query.error&&<Notice title="Chưa đọc được mục đích sử dụng" tone="error"><Button onClick={query.retry}>Thử lại</Button></Notice>}
     {area&&<>
-      <p>{area.area_usage==='ACTIVITY_SPACE' ? 'Khu vực hoạt động' : area.area_usage==='SERVICE' ? 'Khu vực phục vụ dịch vụ' : 'Chưa phân loại mục đích sử dụng'}</p>
-      {area.has_services&&area.area_usage!=='ACTIVITY_SPACE'&&<p>Khu vực đang được gán dịch vụ. Quản lý tàu cần gỡ phân công dịch vụ trước khi dùng cho hoạt động.</p>}
+      <p>{area.area_usage==='ACTIVITY_SPACE' ? 'Khu vực hoạt động (không gắn dịch vụ bán hàng)' : area.area_usage==='SERVICE' ? 'Khu vực phục vụ dịch vụ' : 'Chưa phân loại mục đích sử dụng'}</p>
+      {area.has_services&&area.area_usage!=='ACTIVITY_SPACE'&&<p>Khu vực đang được gắn dịch vụ. Cần gỡ dịch vụ trước khi chuyển sang khu vực hoạt động.</p>}
       {canUpdate&&eligible&&area.area_usage!=='ACTIVITY_SPACE'&&
-        <Button tone="secondary" busy={busy} disabled={query.loading} onClick={()=>void configure()}>Đặt làm khu vực hoạt động</Button>}
+        <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={query.loading} onClick={()=>void updateUsage('ACTIVITY_SPACE')}>Đặt làm khu vực hoạt động</Button>}
+      {canUpdate&&eligible&&area.area_usage==='ACTIVITY_SPACE'&&
+        <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={query.loading} onClick={()=>void updateUsage('OTHER')}>Gỡ khu vực hoạt động</Button>}
     </>}
     {query.data&&!query.loading&&!area&&<p>Chưa tìm thấy cấu hình sử dụng của khu vực này.</p>}
     {error&&<Notice title="Chưa cập nhật được khu vực" tone="error">{error}</Notice>}
@@ -169,6 +174,48 @@ export function ShipRecordViewer({ ship }: { ship: string }) {
       <PublicDisclosurePanel key={'disclosure:' + ship + ':' + result.data.id} shipId={ship} modelId={result.data.id} />
     </> : <Panel><Empty title="Tàu chưa có mô hình 3D" /></Panel>)}
   </div>
+}
+
+export function ShipBlePanel({ shipId }: { shipId: string; shipCode?: string; shipName?: string }) {
+  const access = useSessionAccess()
+  const [refreshToken, setRefreshToken] = useState(0)
+  const canReadBle = access.canDo('BLE_ANCHOR_READ')
+  const loadActiveModel = useCallback(async (signal: AbortSignal): Promise<AssetInfo | null> => {
+    try {
+      const active = await bleApi.activeModel(shipId, signal)
+      return active?.id ? active : null
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404) return null
+      throw failure
+    }
+  }, [shipId])
+  const activeModelQuery = useReadQuery(
+    `ship-ble-panel-model:${access.userId}:${shipId}:${refreshToken}`,
+    loadActiveModel,
+    `ship-ble-panel-model:${access.userId}:${shipId}`,
+  )
+  if (!canReadBle) {
+    return (
+      <Notice title="Chưa có quyền xem thiết bị định vị BLE" tone="warning">
+        Tài khoản cần quyền đọc thiết bị định vị để xem cấu hình BLE của tàu này.
+      </Notice>
+    )
+  }
+  if (activeModelQuery.loading && activeModelQuery.data === undefined) {
+    return <Loading label="Đang tải cấu hình thiết bị định vị BLE…" />
+  }
+  return (
+    <BleSetup
+      key={`${shipId}:${activeModelQuery.data?.id ?? 'no-model'}`}
+      ship={shipId}
+      modelId={activeModelQuery.data?.id ?? null}
+      activeModelError={activeModelQuery.error}
+      onRetryActiveModel={() => {
+        setRefreshToken(n => n + 1)
+        activeModelQuery.retry()
+      }}
+    />
+  )
 }
 
 const SHIP_PAGE_SIZES = [10, 20, 50] as const
@@ -317,7 +364,8 @@ export function ModelViewerPage() {
   }
 
   const listQuery = listParams().toString()
-  const modelRoot = window.location.pathname.startsWith('/admin/') ? '/admin/ship-models' : '/ship-management/ship-models'
+  const { pathname } = useLocation()
+  const modelRoot = `${activeWorkspacePrefix(pathname, 'ship-management')}/ship-models`
   const listPath = modelRoot + (listQuery ? '?' + listQuery : '')
 
   function selectShipParams(id: string) {
@@ -475,7 +523,7 @@ export function ModelViewerPage() {
                         <td>
                           <Link
                             className={styles.designLink}
-                            to={(window.location.pathname.startsWith('/admin/') ? '/admin/ship-models?' : '/ship-management/ship-models?') + selectShipParams(row.shipId).toString()}
+                            to={`${modelRoot}?${selectShipParams(row.shipId).toString()}`}
                             aria-label={'Quản lý thiết bị tàu ' + row.shipCode}
                           >
                             Quản lý thiết bị

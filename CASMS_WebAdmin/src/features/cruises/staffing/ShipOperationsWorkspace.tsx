@@ -10,7 +10,6 @@ import { staffingApi } from './staffing-api'
 import {
   aggregateShipOperations,
   type ServiceLocationInboxItem,
-  type ShipOperationBucket,
 } from './ship-operations-model'
 import { ShipOperationsDetail, type ShipOperationSection } from './ShipOperationsDetail'
 import styles from './Staffing.module.css'
@@ -47,7 +46,7 @@ export function ShipOperationsWorkspace() {
   const staffingPipelineQuery = useReadQuery(`ship-ops-staffing-pipeline:${access.userId}`, staffingApi.pipeline)
 
   const [search, setSearch] = useState('')
-  const [bucketFilter, setBucketFilter] = useState<'ALL' | ShipOperationBucket>('ALL')
+  const [bucketFilter, setBucketFilter] = useState<'PENDING' | 'TRACKING' | 'ALL'>('PENDING')
   const [pageSize, setPageSize] = useState<number>(10)
   const [page, setPage] = useState(0)
 
@@ -155,15 +154,15 @@ export function ShipOperationsWorkspace() {
   }
 
   const counts = {
-    ALL: rows.length,
-    ACTIONABLE: rows.filter(r => r.bucket === 'ACTIONABLE').length,
-    NEEDS_REVIEW: rows.filter(r => r.bucket === 'NEEDS_REVIEW').length,
+    PENDING: rows.filter(r => r.bucket === 'ACTIONABLE' || r.bucket === 'NEEDS_REVIEW').length,
     TRACKING: rows.filter(r => r.bucket === 'TRACKING').length,
+    ALL: rows.length,
   }
 
   const kw = search.trim().toLowerCase()
   const filtered = rows.filter(row => {
-    if (bucketFilter !== 'ALL' && row.bucket !== bucketFilter) return false
+    if (bucketFilter === 'PENDING' && row.bucket !== 'ACTIONABLE' && row.bucket !== 'NEEDS_REVIEW') return false
+    if (bucketFilter === 'TRACKING' && row.bucket !== 'TRACKING') return false
     if (!kw) return true
     const haystack = `${row.cruiseCode} ${row.cruiseName} ${row.shipName ?? ''} ${row.statusLabel}`.toLowerCase()
     return haystack.includes(kw)
@@ -172,14 +171,15 @@ export function ShipOperationsWorkspace() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const safePage = Math.min(page, totalPages - 1)
   const visibleRows = filtered.slice(safePage * pageSize, (safePage + 1) * pageSize)
-  const hasFilters = Boolean(kw || bucketFilter !== 'ALL')
+  const hasFilters = Boolean(kw || bucketFilter !== 'PENDING')
 
   return (
     <CruiseFrame>
       <div className={styles.workspace}>
         <div className={styles.stack}>
           <PageHeader
-            title="Phương án vận hành"
+            title="Phương án phục vụ chuyến"
+            description="Xác nhận khu vực hoạt động, máy POS, bố trí dịch vụ và bàn giao sẵn sàng tàu cho từng chuyến khởi hành."
             actions={
               <Button tone="secondary" size="compact" autoWidth busy={anyRefreshing} onClick={refreshAll}>
                 Làm mới
@@ -190,7 +190,7 @@ export function ShipOperationsWorkspace() {
           {sourceErrors.length > 0 && (
             <Notice
               tone={allFailed ? 'error' : 'warning'}
-              title={allFailed ? 'Chưa tải được dữ liệu phương án vận hành' : 'Một số nguồn dữ liệu chưa tải được'}
+              title={allFailed ? 'Chưa tải được dữ liệu phương án phục vụ chuyến' : 'Một số nguồn dữ liệu chưa tải được'}
             >
               <p>
                 Không thể tải: {sourceErrors.join(', ')}. Danh sách bên dưới có thể chưa đầy đủ — hãy thử tải lại trước khi kết luận không có công việc.
@@ -208,26 +208,10 @@ export function ShipOperationsWorkspace() {
                   <Button
                     size="compact"
                     autoWidth
-                    tone={bucketFilter === 'ALL' ? 'primary' : 'secondary'}
-                    onClick={() => { setBucketFilter('ALL'); setPage(0) }}
+                    tone={bucketFilter === 'PENDING' ? 'primary' : 'secondary'}
+                    onClick={() => { setBucketFilter('PENDING'); setPage(0) }}
                   >
-                    Tất cả ({counts.ALL})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={bucketFilter === 'ACTIONABLE' ? 'primary' : 'secondary'}
-                    onClick={() => { setBucketFilter('ACTIONABLE'); setPage(0) }}
-                  >
-                    Cần xử lý ({counts.ACTIONABLE})
-                  </Button>
-                  <Button
-                    size="compact"
-                    autoWidth
-                    tone={bucketFilter === 'NEEDS_REVIEW' ? 'primary' : 'secondary'}
-                    onClick={() => { setBucketFilter('NEEDS_REVIEW'); setPage(0) }}
-                  >
-                    Cần rà soát ({counts.NEEDS_REVIEW})
+                    Cần xử lý ({counts.PENDING})
                   </Button>
                   <Button
                     size="compact"
@@ -235,7 +219,15 @@ export function ShipOperationsWorkspace() {
                     tone={bucketFilter === 'TRACKING' ? 'primary' : 'secondary'}
                     onClick={() => { setBucketFilter('TRACKING'); setPage(0) }}
                   >
-                    Đang theo dõi ({counts.TRACKING})
+                    Đã xử lý ({counts.TRACKING})
+                  </Button>
+                  <Button
+                    size="compact"
+                    autoWidth
+                    tone={bucketFilter === 'ALL' ? 'primary' : 'secondary'}
+                    onClick={() => { setBucketFilter('ALL'); setPage(0) }}
+                  >
+                    Tất cả ({counts.ALL})
                   </Button>
                 </div>
 
@@ -263,7 +255,7 @@ export function ShipOperationsWorkspace() {
               {anyLoading && rows.length === 0 ? (
                 <Loading label="Đang tải danh sách chuyến thuộc tàu bạn phụ trách…" />
               ) : allFailed ? null : rows.length === 0 ? (
-                <Empty title="Chưa có phương án vận hành nào thuộc phạm vi của bạn">
+                <Empty title="Chưa có phương án phục vụ chuyến nào thuộc phạm vi của bạn">
                   <p>
                     Khi Quản lý lịch trình hoặc Quản lý dịch vụ gửi yêu cầu chuẩn bị khu vực, đề nghị boong dịch vụ hoặc xác nhận tàu cho tàu bạn phụ trách, chuyến sẽ hiển thị tại đây.
                   </p>

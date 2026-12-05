@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useContext, useRef, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { useLocation, useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { activeWorkspacePrefix, workspaceFromPathname } from '@/shared/routing'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, ListFooter, Loading, Modal, Notice, PageHeader, PermissionLink, Tabs, TechnicalDetails } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { shipTypesApi, shipError, type Page, type ShipType, type TypeStatus } from './api'
@@ -70,12 +71,13 @@ export function ShipTypeCatalogPage() {
     {result.error && <Notice title="Chưa tải được danh sách loại tàu" tone="error">{shipError(result.error)} <Button tone="text" onClick={result.retry}>Thử lại</Button></Notice>}
     {result.data && <section className={`${styles.catalogList} ${styles.catalogTable}`} aria-labelledby="type-catalog-heading">
       <div className={styles.listHeading}><span id="type-catalog-heading">Kết quả</span><span aria-live="polite">{result.data.totalElements.toLocaleString('vi-VN')} loại tàu</span></div>
-      {result.data.content.length ? <DataTable label="Danh sách loại tàu" numericColumns={[1, 2, 3]}
-        headers={['Loại tàu', 'Sức chứa (khách)', 'Boong hành khách', 'Số tàu', 'Trạng thái', 'Thao tác']}>
+      {result.data.content.length ? <DataTable label="Danh sách loại tàu" numericColumns={[2, 3]}
+        headers={['Loại tàu', 'Phiên bản thiết kế', 'Sức chứa', 'Số tàu sử dụng', 'Trạng thái', 'Thao tác']}>
         {result.data.content.map(type => <tr key={type.shipTypeId}>
           <th scope="row"><PermissionLink to={'/admin/ship-types/' + type.shipTypeId}>{type.name}</PermissionLink><small>{type.code}</small></th>
-          <td className={styles.number}>{type.totalCapacity.toLocaleString('vi-VN')}</td><td className={styles.number}>{type.totalDecks}</td>
-          <td className={styles.number}>{type.shipCount}</td>
+          <td className={styles.version}>{type.assetVersion}</td>
+          <td className={styles.number}>{type.totalCapacity.toLocaleString('vi-VN')} khách · {type.totalDecks} boong</td>
+          <td className={styles.number}>{type.shipCount.toLocaleString('vi-VN')}</td>
           <td><TypeStatusBadge status={type.status} /></td>
           <td><PermissionLink to={'/admin/ship-types/' + type.shipTypeId} aria-label={'Chi tiết loại tàu ' + type.name}>Chi tiết</PermissionLink></td>
         </tr>)}
@@ -115,6 +117,8 @@ function TechnicalStructure({ type }: { type: ShipType }) {
 
 function TypeVessels({ id }: { id: string }) {
   const access = useSessionAccess()
+  const { pathname } = useLocation()
+  const shipPrefix = `${activeWorkspacePrefix(pathname, 'admin')}/ships/`
   const [params, setParams] = useSearchParams()
   const query = new URLSearchParams({ q: params.get('vesselQ') ?? '', status: params.get('vesselStatus') ?? '', shipTypeId: id })
   const { search, status } = readShipListFilters(query)
@@ -150,7 +154,7 @@ function TypeVessels({ id }: { id: string }) {
     {result.data?.content.length ? <DataTable label="Danh sách tàu cùng loại" headers={['Mã tàu', 'Tên tàu', 'Trạng thái', 'Thao tác']}>
       {result.data.content.map(ship => <tr key={ship.id}><td>{ship.code}</td><th scope="row">{ship.name}</th>
         <td><StatusBadge status={ship.status} /></td>
-        <td><PermissionLink to={'/admin/ships/' + ship.id} aria-label={'Chi tiết tàu ' + ship.name}>Xem tàu</PermissionLink></td>
+        <td><PermissionLink to={shipPrefix + ship.id} aria-label={'Chi tiết tàu ' + ship.name}>Xem tàu</PermissionLink></td>
       </tr>)}
     </DataTable> : result.data && <Empty title={filtered ? 'Không tìm thấy tàu phù hợp' : 'Chưa có tàu cùng loại trong phạm vi xem của bạn'}>
       {filtered && 'Thử thay đổi từ khóa hoặc trạng thái.'}
@@ -161,16 +165,23 @@ function TypeVessels({ id }: { id: string }) {
 
 function TypeDetail({ id }: { id: string }) {
   const access = useSessionAccess()
-  const admin = access.roles.includes('ADMIN')
+  const { pathname } = useLocation()
+  const ws = workspaceFromPathname(pathname)
+  const admin = ws === 'admin' || (ws !== 'ship-management' && access.roles.includes('ADMIN'))
   const DesignViewer = useContext(ShipViewerContext)?.DesignViewer
   const [cabinCount, setCabinCount] = useState<{ count: number; version: string } | null>(null)
   const readCabinCount = useCallback((count: number, version: string) => setCabinCount(previous => previous?.count === count && previous.version === version ? previous : { count, version }), [])
   const [params, setParams] = useSearchParams()
-  const view = params.get('view') === 'vessels' && access.canDo('SHIP_READ') ? 'vessels' : params.get('view') === 'technical' ? 'technical' : 'overview'
+  const rawView = params.get('view')
+  const view = rawView === 'vessels' && access.canDo('SHIP_READ')
+    ? 'vessels'
+    : (rawView === 'design' || rawView === 'technical')
+      ? 'design'
+      : 'overview'
   const views = [
     { key: 'overview', label: 'Tổng quan' },
+    { key: 'design', label: 'Thiết kế và cấu trúc' },
     ...(access.canDo('SHIP_READ') ? [{ key: 'vessels', label: 'Tàu cùng loại' }] : []),
-    { key: 'technical', label: 'Thông tin kỹ thuật' },
   ]
   const changeView = (key: string) => setParams(current => {
     const next = new URLSearchParams(current)
@@ -186,9 +197,10 @@ function TypeDetail({ id }: { id: string }) {
   const result = useReadQuery('type-detail:' + id, load)
   const type = result.data
   const canExplore = admin && DesignViewer && access.canDo('SHIP_MODEL_READ')
-  const overview = type && <dl className={styles.overviewFacts} aria-label="Thông số chính">
+  const overviewMetrics = type && <dl className={styles.overviewFacts} aria-label="Thông số chính">
     <div><dt>Sức chứa thiết kế</dt><dd>{type.totalCapacity.toLocaleString('vi-VN')} khách</dd></div>
     <div><dt>Boong hành khách</dt><dd>{type.totalDecks}</dd></div>
+    <div><dt>Số tàu cùng loại</dt><dd>{type.shipCount.toLocaleString('vi-VN')}</dd></div>
     {canExplore && <div><dt>Cabin thiết kế</dt><dd>{cabinCount?.version === type.modelKey + ':' + type.assetVersion ? designNumber(cabinCount.count) : 'Chưa xác định'}</dd></div>}
   </dl>
   async function changeStatus() {
@@ -229,22 +241,25 @@ function TypeDetail({ id }: { id: string }) {
       <Tabs id="ship-type-views" label="Nội dung loại tàu" value={view} items={views} onChange={changeView} />
       {views.map(item => <section key={item.key} id={'ship-type-views-panel-' + item.key} role="tabpanel" aria-labelledby={'ship-type-views-tab-' + item.key} hidden={view !== item.key} tabIndex={0} className={styles.detailPanel}>
       {view === item.key && item.key === 'overview' && <>
-        {canExplore && DesignViewer ? <Suspense fallback={<Loading label="Đang mở mô hình…" />}><DesignViewer design={type} workspace summary={overview} onCabinCount={readCabinCount} /></Suspense> : overview}
+        {overviewMetrics}
+        <div className={styles.technicalIntro}><p>Thông số kỹ thuật chỉ đọc được thừa kế từ gói thiết kế loại tàu.</p></div>
+        <div className={styles.typeDetailSections}>
+          <section aria-labelledby="type-specs-heading"><h2 id="type-specs-heading">Thông số loại tàu</h2><DesignFacts type={type} localized /></section>
+          <section aria-labelledby="type-manufacturing-heading"><h2 id="type-manufacturing-heading">Thông tin đóng tàu</h2>
+            {manufacturingFields.some(({ key }) => type.manufacturingMetadata?.[key] != null && type.manufacturingMetadata[key] !== '')
+              ? <DesignVersionFacts design={type} showReference={false} />
+              : <p className={styles.sectionEmpty}>Tệp thiết kế chưa cung cấp thông tin đóng tàu.</p>}
+          </section>
+        </div>
+        <TechnicalDetails label="Nguồn và phiên bản thiết kế" entries={[
+          ['Mã mô hình', type.modelKey], ['Phiên bản gói thiết kế', type.assetVersion],
+        ]} />
       </>}
-      {view === item.key && item.key === 'technical' && <>
-      <div className={styles.technicalIntro}><p>Thông tin chỉ đọc từ thiết kế của loại tàu.</p></div>
-      <div className={styles.typeDetailSections}>
-        <section aria-labelledby="type-specs-heading"><h2 id="type-specs-heading">Thông số loại tàu</h2><DesignFacts type={type} localized /></section>
-        <section aria-labelledby="type-manufacturing-heading"><h2 id="type-manufacturing-heading">Thông tin đóng tàu</h2>
-          {manufacturingFields.some(({ key }) => type.manufacturingMetadata?.[key] != null && type.manufacturingMetadata[key] !== '')
-            ? <DesignVersionFacts design={type} showReference={false} />
-            : <p className={styles.sectionEmpty}>Tệp thiết kế chưa cung cấp thông tin đóng tàu.</p>}
-        </section>
+      {view === item.key && item.key === 'design' && <>
+        {canExplore && DesignViewer
+          ? <Suspense fallback={<Loading label="Đang mở mô hình thiết kế…" />}><DesignViewer design={type} workspace summary={overviewMetrics} onCabinCount={readCabinCount} /></Suspense>
+          : overviewMetrics}
         {admin && access.canDo('SHIP_MODEL_READ') && <TechnicalStructure type={type} />}
-      </div>
-      <TechnicalDetails label="Nguồn và phiên bản thiết kế" entries={[
-        ['Mã mô hình', type.modelKey], ['Phiên bản gói thiết kế', type.assetVersion],
-      ]} />
       </>}
       {view === item.key && item.key === 'vessels' && <TypeVessels id={id} />}
       </section>)}

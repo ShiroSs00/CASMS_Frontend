@@ -63,11 +63,12 @@ export function ShipListPage() {
   const access = useSessionAccess()
   const { pathname, search: locationSearch, state } = useLocation()
   const wsBase = activeWorkspacePrefix(pathname, 'ship-management')
+  const isAdminWorkspace = wsBase === '/admin'
   const [, setParams] = useSearchParams()
   const params = new URLSearchParams(locationSearch)
   const filters = readShipListFilters(params)
   const { type } = filters
-  const canViewArchive = access.roles.includes('SHIP_MANAGER') && access.canDo('SHIP_ARCHIVE')
+  const canViewArchive = !isAdminWorkspace && access.roles.includes('SHIP_MANAGER') && access.canDo('SHIP_ARCHIVE')
   const page = readShipListPage(params)
   const listQuery = shipListParams(filters, page).toString()
   const canReadTypes = access.roles.some(role => role === 'ADMIN' || role === 'SHIP_MANAGER')
@@ -95,7 +96,10 @@ export function ShipListPage() {
 
   return <AdminShell><div className={`${styles.stack} ${styles.designPage}`}>
     <PageHeader title="Danh sách tàu"
-      actions={access.roles.includes('SHIP_MANAGER') && wsBase === '/ship-management' && <ButtonLink to="/ship-management/ships/new">Tạo tàu</ButtonLink>} />
+      description={isAdminWorkspace
+        ? 'Tra cứu tàu thực tế để cấu hình khu vực 3D, phân loại không gian hoạt động và nguồn POS.'
+        : 'Quản lý tàu thuộc phạm vi phụ trách, hồ sơ vận hành, cấu trúc và thiết bị định vị.'}
+      actions={!isAdminWorkspace && access.roles.includes('SHIP_MANAGER') && <ButtonLink to="/ship-management/ships/new">Tạo tàu</ButtonLink>} />
     {state?.archivedShipName && <Notice title="Đã lưu trữ tàu" tone="success">{state.archivedShipName}</Notice>}
     {types.error && <Notice tone="warning" title="Chưa tải được toàn bộ danh mục loại tàu">
       Danh sách tàu vẫn tra cứu được. <Button tone="text" onClick={types.retry}>Tải lại danh mục</Button>
@@ -112,19 +116,32 @@ export function ShipListPage() {
           {result.data && <>
           {page > 0 && page >= totalPages ? <Empty title="Trang này không còn kết quả">
             <Button tone="text" onClick={() => setParams(shipListParams(filters, Math.max(0, totalPages - 1)))}>Về trang còn dữ liệu</Button>
-          </Empty> : result.data.content.length ? <DataTable label="Danh sách tàu" numericColumns={[2]}
-            headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Hạn đăng kiểm', 'Trạng thái', 'Thao tác']}>
+          </Empty> : result.data.content.length ? (isAdminWorkspace ? <DataTable label="Danh sách tàu tra cứu kỹ thuật"
+            headers={['Tàu', 'Loại tàu', 'Phiên bản thiết kế', 'Trạng thái', 'Thao tác']}>
             {result.data.content.map(ship => <tr key={ship.id}>
               <th scope="row"><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
-              <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : '—'}</td>
+              <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : 'Tàu thiết lập thủ công'}</td>
+              <td className={styles.version}>{ship.designReference?.assetVersion || (ship.shipTypeCode ? `Theo loại ${ship.shipTypeCode}` : 'Chưa gắn thiết kế')}</td>
+              <td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
+              <td><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}
+                aria-label={'Xem cấu hình tàu ' + ship.name}>Xem cấu hình</PermissionLink></td>
+            </tr>)}
+          </DataTable> : <DataTable label="Danh sách tàu" numericColumns={[2]}
+            headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Hồ sơ vận hành', 'Trạng thái', 'Thao tác']}>
+            {result.data.content.map(ship => <tr key={ship.id}>
+              <th scope="row"><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
+              <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : 'Tàu thiết lập thủ công'}</td>
               <td className={styles.number}>{ship.capacity.toLocaleString('vi-VN')}</td>
-              <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{ship.classificationExpiryDate ? formatDate(ship.classificationExpiryDate) : 'Chưa cung cấp'}</td><td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
+              <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                {ship.classificationExpiryDate ? `Đăng kiểm đến ${formatDate(ship.classificationExpiryDate)}` : 'Chưa cập nhật đăng kiểm'}
+              </td>
+              <td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
               <td><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}
                 aria-label={'Chi tiết tàu ' + ship.name}>Chi tiết</PermissionLink></td>
             </tr>)}
-          </DataTable> : <Empty title={filtered ? 'Không có tàu phù hợp' : 'Chưa có tàu trong phạm vi quản lý'}>
-            <p>{filtered ? 'Thử đổi điều kiện tìm kiếm hoặc xóa bộ lọc để xem lại danh sách.' : access.roles.includes('SHIP_MANAGER')
-              ? 'Chọn Thêm tàu để khởi tạo tàu từ loại tàu đang hoạt động.' : 'Danh sách chỉ hiển thị tàu trong phạm vi được phân công cho bạn.'}</p>
+          </DataTable>) : <Empty title={filtered ? 'Không có tàu phù hợp' : 'Chưa có tàu trong phạm vi quản lý'}>
+            <p>{filtered ? 'Thử đổi điều kiện tìm kiếm hoặc xóa bộ lọc để xem lại danh sách.' : !isAdminWorkspace && access.roles.includes('SHIP_MANAGER')
+              ? 'Chọn Tạo tàu để khởi tạo tàu từ loại tàu đang hoạt động.' : 'Danh sách chỉ hiển thị tàu trong phạm vi được phân công cho bạn.'}</p>
           </Empty>}
           {result.data.totalPages > 1 && page < result.data.totalPages && <PageControls page={result.data} label="tàu" onPage={value => setParams(shipListParams(filters, value))} />}
           </>}

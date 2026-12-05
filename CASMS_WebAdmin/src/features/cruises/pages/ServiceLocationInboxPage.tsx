@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Navigate, useSearchParams } from 'react-router'
+import { Navigate, useLocation, useSearchParams } from 'react-router'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { primaryStaffRole } from '@/shared/ui/admin-shell'
+import { workspaceFromPathname } from '@/shared/routing'
 import { Button, Empty, Loading, Notice, PageHeader } from '@/shared/ui'
 import { CruiseFrame } from '../components/CruiseUI'
 import { ServiceLocationRequests } from '../components/ServiceLocationRequests'
@@ -12,10 +12,10 @@ type InboxItem = { cruiseId: string; name: string; code: string; pending: number
 const loadInbox = (signal: AbortSignal) => apiRequest<InboxItem[]>('/cruise/service-locations/inbox', { signal })
 
 export function ServiceLocationInboxPage() {
-  const access = useSessionAccess()
+  const { pathname } = useLocation()
   const [params, setParams] = useSearchParams()
   const requestedId = params.get('cruiseId')
-  if (primaryStaffRole(access.roles) === 'SHIP_MANAGER') {
+  if (workspaceFromPathname(pathname) === 'ship-management') {
     const next = new URLSearchParams()
     next.set('section', 'service-locations')
     if (requestedId) next.set('cruiseId', requestedId)

@@ -42,6 +42,24 @@
 .staffCellRow { display:flex; align-items:center; gap:10px; min-width:0; }
 .staffCellCopy { display:grid; gap:2px; min-width:0; }
 .staffName { font-weight:600; color:var(--ui-ink, #0b2a4a); }
+.accountLogin { font-weight:500; color:var(--ui-ink, #0b2a4a); overflow-wrap:anywhere; }
+.roleBadges { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.roleChip {
+  display:inline-flex; align-items:center;
+  padding:2px 8px; border-radius:var(--radius-sm, 6px);
+  border:1px solid var(--border-soft, #d5e0e4);
+  background:var(--surface-subtle, #f4f7f8);
+  color:var(--fg, #0b2a4a);
+  font-size:var(--text-xs, 12px); font-weight:500; white-space:nowrap;
+}
+.roleChipMuted {
+  display:inline-flex; align-items:center;
+  padding:2px 7px; border-radius:var(--radius-sm, 6px);
+  background:var(--surface-warm, #f3ebdd);
+  color:var(--fg, #0b2a4a);
+  font-size:var(--text-xs, 12px); font-weight:600;
+  font-variant-numeric:tabular-nums;
+}
 .mutedText { color:var(--ui-muted, #506777); font-size:var(--text-sm, 13px); }
 .statusCell { display:grid; gap:4px; justify-items:start; }
 .statusNote { font-size:var(--text-xs, 12px); color:var(--ui-muted, #506777); }

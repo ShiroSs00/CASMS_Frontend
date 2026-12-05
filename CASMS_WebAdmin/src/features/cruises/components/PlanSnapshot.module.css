@@ -1,3 +1,5 @@
+.snapshotText { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .snapshot { min-width: 0; font-size: 14px; line-height: 1.6; }
 .overview { padding-block: 8px 20px; }
 .snapshot dl > div { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-block: 14px; }

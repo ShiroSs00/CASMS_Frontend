@@ -76,7 +76,7 @@ function candidateForNotification(
       return { to: routes.hr.staffing.list(), actionLabel: 'Xem phân công nhân sự' }
     }
     if (roles.includes('SHIP_MANAGER')) {
-      return { to: routes.shipManagement.staffingReviews(), actionLabel: 'Xem phương án vận hành' }
+      return { to: routes.shipManagement.staffingReviews(), actionLabel: 'Xem phương án phục vụ chuyến' }
     }
     if (roles.includes('OPERATIONS_MANAGER')) {
       return { to: routes.operations.staffingReviews(), actionLabel: 'Xem duyệt nhân sự' }
@@ -113,7 +113,7 @@ function candidateForNotification(
       return { to: routes.cruiseManagement.cruises.list(), actionLabel: 'Xem danh sách chuyến' }
     }
     if (roles.includes('SHIP_MANAGER')) {
-      return { to: routes.shipManagement.staffingReviews(), actionLabel: 'Xem phương án vận hành' }
+      return { to: routes.shipManagement.staffingReviews(), actionLabel: 'Xem phương án phục vụ chuyến' }
     }
     if (roles.includes('ACTIVITY_SERVICE_MANAGER')) {
       return { to: routes.asm.preparation.list(), actionLabel: 'Xem yêu cầu chuẩn bị' }

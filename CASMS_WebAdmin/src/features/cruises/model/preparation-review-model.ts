@@ -238,24 +238,25 @@ export function buildPreparationReviewModel(input: {
     ? (asmCompleted ? 'COMPLETED' : 'PENDING')
     : (req && req.status !== 'PENDING_ASM' ? 'COMPLETED' : 'UNKNOWN')
 
-  const serviceNeeds = req?.serviceNeeds ?? []
-  const needs = req?.needs ?? []
+  const v3 = req?.workflowVersion === 'V3'
+  const serviceNeeds = v3 ? [] : req?.serviceNeeds ?? []
+  const needs = v3 ? [] : req?.needs ?? []
   const operationalWindowTotal = serviceNeeds.reduce((sum, item) => sum + (item.operationalWindowCount ?? 0), 0)
   const uncoveredWindowTotal = serviceNeeds.reduce((sum, item) => sum + (item.uncoveredWindowCount ?? 0), 0)
 
   const shipSummary = details ? buildShipReviewSummary(details) : null
   const plannedServices = details?.plannedServices ?? []
   const placementBlockerCount = plannedServices.filter(svc => Boolean(svc.placementBlocker)).length
-  const shipStageCompleted = Boolean(req && !req.shipPlanStale && (staffingHrBeforeShip(req) ? ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : SHIP_COMPLETED_STATUSES.has(req.status)))
+  const shipStageCompleted = Boolean(req && !req.shipPlanStale && (v3 || staffingHrBeforeShip(req) ? ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : SHIP_COMPLETED_STATUSES.has(req.status)))
 
   const staffList = details?.staff ?? []
   const leadership = summarizeOperationalLeadership(staffList)
-  const totalRequired = req
+  const totalRequired = req && !v3
     ? (req.workflowVersion === 'V2'
       ? serviceNeeds.reduce((s, item) => s + item.requiredCount, 0) + needs.reduce((s, n) => s + n.requiredCount, 0)
       : req.requirements.reduce((s, item) => s + item.required, 0))
     : 0
-  const totalAssigned = req
+  const totalAssigned = req && !v3
     ? (req.workflowVersion === 'V2'
       ? serviceNeeds.reduce((s, item) => s + item.assignedUserIds.length, 0) + needs.reduce((s, n) => s + n.assignedUserIds.length, 0)
       : req.requirements.reduce((s, item) => s + item.assigned, 0))
@@ -266,7 +267,7 @@ export function buildPreparationReviewModel(input: {
     const needed = act.requiredStaffCount ?? 1
     return act.staffIds.length >= needed
   }).length
-  const hrStageCompleted = Boolean(req && (staffingHrBeforeShip(req) ? ['PENDING_SHIP_REVIEW', 'SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : HR_COMPLETED_STATUSES.has(req.status)))
+  const hrStageCompleted = Boolean(req && !v3 && (staffingHrBeforeShip(req) ? ['PENDING_SHIP_REVIEW', 'SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : HR_COMPLETED_STATUSES.has(req.status)))
 
   const blocking: ValidationItem[] = []
   const warnings: ValidationItem[] = []
@@ -284,7 +285,7 @@ export function buildPreparationReviewModel(input: {
     stale.push({
       code: 'STAFFING_SHIP_REVIEW_STALE',
       label: 'Phương án tàu đã lỗi thời so với cấu hình hiện tại',
-      detail: 'Cần trả Quản lý tàu kiểm tra lại trước khi chuyển tiếp hoặc phê duyệt.',
+      detail: v3 ? 'Đối chiếu lại phương án hiện hành với Quản lý tàu.' : 'Cần trả Quản lý tàu kiểm tra lại trước khi chuyển tiếp hoặc phê duyệt.',
     })
   }
   if (staffing?.requiresReplanning) {

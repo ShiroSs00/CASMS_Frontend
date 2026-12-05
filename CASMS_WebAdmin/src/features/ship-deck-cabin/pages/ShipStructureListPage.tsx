@@ -39,7 +39,7 @@ function StructurePage({ view: initialView }: { view: 'decks' | 'cabins' }) {
     {!ships.loading && !ships.error && ships.data?.length === 0 && <Empty title="Chưa có tàu" />}
     {!ships.loading && !ships.error && selectedId && ships.data && !selected && <Notice title="Không tìm thấy tàu đã chọn" tone="warning">Vui lòng chọn lại tàu trong danh sách.</Notice>}
     {!selected && Boolean(ships.data?.length) && <section aria-label="Chọn tàu để xem cấu trúc">
-      <DataTable label="Cấu trúc đội tàu" numericColumns={[1, 2]} headers={['Tàu', 'Số boong', 'Sức chứa', 'Trạng thái', 'Thao tác']}>
+      <DataTable label="Cấu trúc tàu" numericColumns={[1, 2]} headers={['Tàu', 'Số boong', 'Sức chứa', 'Trạng thái', 'Thao tác']}>
         {ships.data?.map(ship => <tr key={ship.id}>
           <th scope="row"><Link to={`/ship-management/decks?${new URLSearchParams({ ship: ship.id, view })}`}>{ship.name}</Link><small>{ship.code}</small></th>
           <td data-numeric>{ship.totalDecks}</td><td data-numeric>{ship.capacity.toLocaleString('vi-VN')} khách</td>

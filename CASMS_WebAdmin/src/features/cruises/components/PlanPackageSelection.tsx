@@ -8,8 +8,12 @@ import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
 import catalog from './PlanPackageCatalog.module.css'
 import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
-import { packageIntents, planPackages, type Choice } from '../api/plan-packages'
+import { packageCoverage, packageIntents, planPackages, type Choice, type Selection } from '../api/plan-packages'
 import { saleTermsApi, type CurrentSaleTerms } from '../api/sale-terms'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { formatMoney } from '../model/crm-v3-economics'
+import { CrmReadFeedback } from './CrmEconomics'
+import v3 from './CrmV3.module.css'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
 import { FarePackageDetailDrawer } from './FarePackageDetailDrawer'
 import {
@@ -44,11 +48,15 @@ function PreliminaryPackageIntentPanel({
   refreshKey?: string
 }) {
   const access = useSessionAccess()
+  const key = 'plan-package-intents:' + access.userId + ':' + access.status + ':' + cruiseId
   const intentQuery = useReadQuery(
-    'plan-package-intents:' + access.userId + ':' + access.status + ':' + cruiseId + ':' + refreshKey,
+    key + ':' + refreshKey,
     useCallback(signal => packageIntents(cruiseId, signal), [cruiseId]),
+    key,
   )
   const [draftIds, setDraftIds] = useState<string[] | null>(null)
+  const [draftRevision, setDraftRevision] = useState<number | null>(null)
+  const [needsReadback, setNeedsReadback] = useState(false)
   const [search, setSearch] = useState('')
   const [onlySelected, setOnlySelected] = useState(false)
   const [page, setPage] = useState(0)
@@ -62,6 +70,7 @@ function PreliminaryPackageIntentPanel({
     [data],
   )
   const selectedIds = draftIds ?? savedIds
+  const changedRevision = draftRevision != null && data?.revision !== draftRevision
   const hasChanges = draftIds !== null && (
     draftIds.length !== savedIds.length
     || draftIds.some(id => !savedIds.includes(id))
@@ -82,6 +91,8 @@ function PreliminaryPackageIntentPanel({
   const pageTemplates = templates.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
 
   function toggleTemplate(versionId: string) {
+    if (!data || intentQuery.stale || busy || !editable) return
+    if (draftRevision == null) setDraftRevision(data.revision)
     setDraftIds(prev => {
       const base = prev ?? savedIds
       return base.includes(versionId)
@@ -91,7 +102,7 @@ function PreliminaryPackageIntentPanel({
   }
 
   async function saveIntent() {
-    if (!editable || !data || !draftIds || lock.current || intentQuery.loading || intentQuery.refreshing || intentQuery.error) return
+    if (!editable || !data || !draftIds || !hasChanges || lock.current || intentQuery.stale || needsReadback || changedRevision) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -101,11 +112,14 @@ function PreliminaryPackageIntentPanel({
         templateVersionIds: draftIds,
       })
       setDraftIds(null)
+      setDraftRevision(null)
       intentQuery.retry()
       onSaved()
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
-        setError('Lựa chọn gói dự kiến đã thay đổi trên máy chủ. Tải lại trước khi lưu; bản nháp của bạn vẫn được giữ.')
+      if (mutationOutcomeUnknown(cause) || cause instanceof ApiError && [403, 409, 412].includes(cause.status)) {
+        setNeedsReadback(true)
+        intentQuery.retry()
+        setError('Đọc lại lựa chọn gói dự kiến trước khi lưu tiếp. Bản nháp của bạn vẫn được giữ.')
       } else {
         setError(cause instanceof Error ? cause.message : 'Chưa lưu được gói dự kiến. Bản nháp vẫn được giữ.')
       }
@@ -130,6 +144,16 @@ function PreliminaryPackageIntentPanel({
           </Button>
         </Notice>
       )}
+      {(needsReadback || changedRevision) && <Notice tone="warning" title="Đối chiếu gói dự kiến đã lưu">
+        <p>{data?.intents.length ? data.intents.map(item => item.name).join(', ') : 'Chưa xác minh được mẫu đã chọn.'}</p>
+        <Button tone="secondary" size="compact" disabled={!data || intentQuery.stale || busy} onClick={() => {
+          if (!data) return
+          setDraftRevision(hasChanges ? data.revision : null)
+          if (!hasChanges) setDraftIds(null)
+          setNeedsReadback(false)
+          setError('')
+        }}>Đã đối chiếu, tiếp tục</Button>
+      </Notice>}
       {data && !intentQuery.loading && (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3, 12px)', alignItems: 'flex-end' }}>
@@ -152,7 +176,7 @@ function PreliminaryPackageIntentPanel({
             </label>
           </div>
           {pageTemplates.length === 0 ? (
-            <Empty title="Chưa có mẫu gói PUBLISHED phù hợp với tàu này" />
+            <Empty title="Chưa có mẫu gói đã phát hành phù hợp với tàu này" />
           ) : (
             pageTemplates.map(tpl => {
               const checked = selectedIds.includes(tpl.templateVersionId)
@@ -163,7 +187,7 @@ function PreliminaryPackageIntentPanel({
                       <input
                         type="checkbox"
                         checked={checked}
-                        disabled={!editable || busy || intentQuery.refreshing}
+                        disabled={!editable || busy || intentQuery.stale}
                         onChange={() => toggleTemplate(tpl.templateVersionId)}
                       />
                       <span>
@@ -171,7 +195,7 @@ function PreliminaryPackageIntentPanel({
                         <small>{tpl.cabinTypes.map(t => cabinTypeLabel(t)).join(' · ')}</small>
                       </span>
                     </label>
-                    <Badge label={checked ? 'Đã chọn dự kiến' : 'PUBLISHED'} tone={checked ? 'success' : 'neutral'} />
+                    <Badge label={checked ? 'Đã chọn dự kiến' : 'Đã phát hành'} tone={checked ? 'success' : 'neutral'} />
                   </div>
                 </article>
               )
@@ -192,7 +216,7 @@ function PreliminaryPackageIntentPanel({
             <Button
               autoWidth
               busy={busy}
-              disabled={!editable || !hasChanges || busy || intentQuery.refreshing || Boolean(intentQuery.error)}
+              disabled={!editable || !hasChanges || busy || intentQuery.stale || changedRevision || needsReadback}
               onClick={() => void saveIntent()}
             >
               Lưu gói dự kiến
@@ -433,7 +457,7 @@ export function PlanPackageSelection({ presentation='catalog', cruiseId, onSaved
                 const matched = data?.offers.find(c => c.product.offer.id === choice.offerId)
                 const label = matched
                   ? `${matched.product.template.version.name} · ${formatCabinCategory(matched.product.offer.logicalCategory, matched.product.offer.proposedCabinType)}`
-                  : choice.offerId
+                  : 'Gói không còn trong danh mục'
                 return (
                   <span key={choice.offerId} className={catalog.selectionChip}>
                     <span>{label}</span>
@@ -829,6 +853,165 @@ function CurrentPlanTerms({ data }: { data: CurrentSaleTerms }) {
   </>
 }
 
+export function CrmCommercialPackages({ cruiseId, refreshKey, readOnly, onSaved }: {
+  cruiseId: string; refreshKey: string; readOnly: boolean; onSaved: () => void
+}) {
+  const access = useSessionAccess()
+  const editable = !readOnly && access.canDo('CRUISE_UPDATE_DRAFT')
+  const key = `crm-official-packages:${cruiseId}`
+  const query = useReadQuery(`${key}:${refreshKey}`, useCallback(signal => planPackages(cruiseId, signal), [cruiseId]), key)
+  const coverageKey = `crm-package-coverage:${cruiseId}`
+  const coverage = useReadQuery(`${coverageKey}:${refreshKey}`, useCallback(signal => packageCoverage(cruiseId, signal), [cruiseId]), coverageKey)
+  return <>
+    <PreliminaryPackageIntentPanel cruiseId={cruiseId} editable={editable} onSaved={onSaved} refreshKey={refreshKey} />
+    <section className={v3.section} aria-label="Quyền lợi cần chuẩn bị">
+      <h2>Quyền lợi cần chuẩn bị</h2>
+      <CrmReadFeedback query={coverage} label="đối chiếu quyền lợi gói" />
+      {coverage.data && <>
+        <p>{coverage.data.summary.plannedCount}/{coverage.data.summary.requiredCount} dịch vụ bắt buộc đã có trong chương trình</p>
+        {coverage.data.requiredItems.some(row => row.status !== 'PLANNED') && <ul>
+          {coverage.data.requiredItems.filter(row => row.status !== 'PLANNED').map(row =>
+            <li key={row.serviceId}>{row.serviceName} · {row.status === 'MISSING' ? 'Chưa chuẩn bị' : 'Cần rà soát'}</li>)}
+        </ul>}
+      </>}
+    </section>
+    <CrmOfficialPackageSelection cruiseId={cruiseId} query={query} editable={editable} onSaved={onSaved} />
+    <PlanTermsReference cruiseId={cruiseId} refreshKey={refreshKey} />
+  </>
+}
+
+function CrmOfficialPackageSelection({ cruiseId, query, editable, onSaved }: {
+  cruiseId: string; query: ReturnType<typeof useReadQuery<Selection>>; editable: boolean; onSaved: () => void
+}) {
+  const [draft, setDraft] = useState<{ revision: number; choices: Choice[] } | null>(null)
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [blocked, setBlocked] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const lock = useRef(false)
+  const data = query.data
+  const chosen = draft?.choices ?? data?.selections ?? []
+  const changed = Boolean(draft && data && (chosen.length !== data.selections.length || chosen.some(choice =>
+    !data.selections.some(row => row.offerId === choice.offerId && row.priceRevisionId === choice.priceRevisionId))))
+  const staleRevision = Boolean(draft && data && draft.revision !== data.selectionRevision)
+  const invalid = chosen.some(choice => !data?.offers.some(row => row.product.offer.id === choice.offerId
+    && row.planEligibility.eligible && row.eligiblePriceRevisionId === choice.priceRevisionId))
+  const writable = editable && !busy && !query.stale && Boolean(data)
+  const missingOffers = chosen.filter(choice => !data?.offers.some(row => row.product.offer.id === choice.offerId))
+  const filtered = (data?.offers ?? []).filter(row => row.product.template.version.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount - 1)
+  const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)
+  useFormChanges(Boolean(draft && (!data || changed)), busy)
+
+  function update(offerId: string, priceRevisionId?: string) {
+    if (!data || !writable) return
+    const choices = chosen.filter(row => row.offerId !== offerId)
+    if (priceRevisionId) choices.push({ offerId, priceRevisionId })
+    setDraft({ revision: draft?.revision ?? data.selectionRevision, choices })
+    setSaved(false)
+  }
+
+  async function save() {
+    if (!draft || !writable || staleRevision || invalid || blocked || !changed || lock.current) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    setSaved(false)
+    try {
+      await planPackages(cruiseId, undefined, { expectedSelectionRevision: draft.revision, selections: draft.choices })
+      setDraft(null)
+      setSaved(true)
+      onSaved()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa lưu được lựa chọn gói.')
+      if (mutationOutcomeUnknown(cause) || cause instanceof ApiError && [403, 409, 412].includes(cause.status)) {
+        setBlocked(true)
+        query.retry()
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  return <Panel title="Gói bán chính thức">
+    <div className={v3.section}>
+      <p className={v3.muted}>Chọn gói và phiên bản giá mỗi khách đủ điều kiện để trình cùng hồ sơ chuyến.</p>
+      <CrmReadFeedback query={query} label="gói bán chính thức" />
+      {saved && <p role="status">Đã lưu lựa chọn gói bán chính thức.</p>}
+      {error && <Notice title="Chưa xác nhận đã lưu lựa chọn" tone="error">{error}</Notice>}
+      {(staleRevision || blocked || invalid && data) && <Notice title="Cần đối chiếu lại gói và phiên bản giá" tone="warning">
+        <p>{invalid ? 'Có gói hoặc giá đã chọn không còn đủ điều kiện. Đọc lại danh mục và cập nhật lựa chọn trước khi lưu.'
+          : 'Đọc lại danh sách đã lưu trước khi gửi tiếp. Lựa chọn đang nhập vẫn được giữ.'}</p>
+        {(staleRevision || blocked) && data && <p>Gói đang lưu: {data.selections.length ? data.selections.map(choice => {
+          const offer = data.offers.find(row => row.product.offer.id === choice.offerId)?.product
+          const price = offer?.prices.find(row => row.id === choice.priceRevisionId)
+          return offer ? `${offer.template.version.name}${price ? `, giá phiên bản ${price.revisionNumber}` : ''}` : 'Gói không còn trong danh mục'
+        }).join(' · ') : 'Chưa chọn gói'}</p>}
+        <div className={v3.head}>
+          <Button tone="secondary" size="compact" onClick={query.retry}>Tải lại danh mục gói</Button>
+          {(staleRevision || blocked) && writable && data && draft && <Button tone="secondary" size="compact" onClick={() => {
+            setDraft(changed ? { ...draft, revision: data.selectionRevision } : null)
+            setBlocked(false)
+            setError('')
+          }}>Đã đối chiếu lựa chọn hiện hành</Button>}
+        </div>
+      </Notice>}
+      {data && (data.offers.length ? <>
+        <Field htmlFor="crm-official-package-search" label="Tìm gói bán chính thức">
+          <input id="crm-official-package-search" type="search" name="packageSearch" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} />
+        </Field>
+        {visible.length ? <DataTable label="Gói bán chính thức" headers={['Gói du thuyền', 'Hạng cabin', 'Phiên bản giá', 'Giá mỗi khách', 'Lựa chọn']} numericColumns={[3]}>
+          {visible.map(({ product, eligiblePriceRevisionId, planEligibility }) => {
+            const { offer, template, prices } = product
+            const choice = chosen.find(row => row.offerId === offer.id)
+            const price = prices.find(row => row.id === eligiblePriceRevisionId)
+            const stale = Boolean(choice && (eligiblePriceRevisionId !== choice.priceRevisionId || !planEligibility.eligible))
+            return <tr key={offer.id}>
+              <th scope="row">{template.version.name}<p className={v3.muted}>Mẫu phiên bản {template.version.versionNumber}</p>
+                {template.benefits.length > 0 && <details>
+                  <summary>{template.benefits.length} quyền lợi</summary>
+                  <ul>{template.benefits.map(benefit => <li key={benefit.id}>
+                    {template.resourceNames[benefit.serviceId ?? benefit.onboardActivityId ?? benefit.shoreExcursionId ?? ''] ?? 'Quyền lợi của gói'} · {inclusionLabels[benefit.inclusion]}
+                  </li>)}</ul>
+                </details>}
+              </th>
+              <td>{formatCabinCategory(offer.logicalCategory, offer.proposedCabinType)}</td>
+              <td>{price ? `Phiên bản ${price.revisionNumber}` : 'Chưa có giá đủ điều kiện'}
+                {stale && <p>Giá hoặc gói đã chọn cần được cập nhật.</p>}
+                {planEligibility.blockers.length > 0 && <ul>{planEligibility.blockers.map((blocker, index) => <li key={index}>{blocker.message}</li>)}</ul>}
+              </td>
+              <td>{price ? formatMoney(price.amount, price.currencyCode) : 'Chưa có dữ liệu'}</td>
+              <td>
+                {choice && <p>{stale ? 'Lựa chọn đã lỗi thời' : 'Đã chọn'}{draft ? ' · Bản nháp' : ''}</p>}
+                {writable && <div className={v3.head}>
+                  {choice && <Button tone="text" size="compact" onClick={() => update(offer.id)}>Bỏ chọn</Button>}
+                  {planEligibility.eligible && price && (!choice || stale) && <Button tone="secondary" size="compact"
+                    onClick={() => update(offer.id, price.id)}>{stale ? 'Chọn phiên bản hiện hành' : 'Chọn vào hồ sơ'}</Button>}
+                </div>}
+              </td>
+            </tr>
+          })}
+        </DataTable> : <Empty title="Không tìm thấy gói theo tên đã nhập" />}
+        {pageCount > 1 && <nav className={v3.head} aria-label="Phân trang gói chính thức">
+          <span>Trang {currentPage + 1}/{pageCount}</span>
+          <Button tone="secondary" size="compact" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Trước</Button>
+          <Button tone="secondary" size="compact" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>Sau</Button>
+        </nav>}
+      </> : <Empty title="Chưa có gói bán chính thức được chuẩn bị" />)}
+      {missingOffers.map(choice => <Notice key={choice.offerId} title="Gói đã chọn không còn trong danh mục" tone="warning">
+        {writable && <Button tone="secondary" size="compact" onClick={() => update(choice.offerId)}>Bỏ gói khỏi lựa chọn</Button>}
+      </Notice>)}
+      {editable && <div><Button busy={busy} disabled={!writable || !changed || invalid || staleRevision || blocked} onClick={() => void save()}>Lưu gói chính thức</Button></div>}
+    </div>
+  </Panel>
+}
+
+
+
 const inclusionLabels: Record<string, string> = { INCLUDED: 'Đã bao gồm', LIMITED_INCLUDED: 'Đã bao gồm · Có giới hạn', OPTIONAL: 'Mua thêm nếu lựa chọn', NOT_INCLUDED: 'Không bao gồm' }
 const show = (value: unknown) => evidenceText(value) ?? 'Chưa có thông tin trong bản đã gửi'
 export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
@@ -857,7 +1040,7 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
                 const quantity = evidenceNumber(benefit.quantity_limit)
                 return <section key={evidenceText(benefit.benefit_id) ?? bIndex}>
                   <strong>{resource.name ?? resource.kind}</strong>
-                  {!resource.name && <p>Chưa có tên trong bản đã gửi. Mã tham chiếu: {resource.id ?? 'Chưa có'}</p>}
+                  {!resource.name && <p>Chưa có tên trong bản đã gửi. </p>}
                   <p>{inclusionLabels[String(benefit.inclusion)] ?? 'Chưa xác định loại quyền lợi'}</p>
                   {benefit.inclusion === 'LIMITED_INCLUDED' && <p>Giới hạn: {quantity ?? 'Chưa có số lượng'} · {benefit.usage_unit==='PARTICIPATION'?'Lần tham gia':show(benefit.service_unit_code ?? benefit.usage_unit)}</p>}
                   {benefit.usage_policy === 'UNLIMITED' && <p>Sử dụng không giới hạn theo chính sách của bản đã gửi.</p>}
@@ -894,10 +1077,10 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
 }
 
 export function PlanTermsReference({ cruiseId, refreshKey }: { cruiseId: string; refreshKey: string }) {
-  const terms = useReadQuery(`crm-dossier-terms:${cruiseId}:${refreshKey}`, useCallback(signal => saleTermsApi.readCurrent(cruiseId, signal), [cruiseId]))
+  const key = `crm-commercial-terms:${cruiseId}`
+  const terms = useReadQuery(`${key}:${refreshKey}`, useCallback(signal => saleTermsApi.readCurrent(cruiseId, signal), [cruiseId]), key)
   return <section className={styles.selectionTerms} aria-label="Thuế và phí cảng của hồ sơ"><h3>Thuế và phí cảng</h3>
-    {(terms.loading || terms.refreshing) && <Loading label="Đang tải thuế và phí cảng…" />}
-    {terms.error && <Notice title="Chưa xác minh được thuế và phí cảng" tone="error"><Button onClick={terms.retry}>Thử lại</Button></Notice>}
-    {!terms.loading && !terms.error && terms.data && <CurrentPlanTerms data={terms.data}/>}
+    <CrmReadFeedback query={terms} label="thuế và phí cảng" />
+    {terms.data && <CurrentPlanTerms data={terms.data} />}
   </section>
 }

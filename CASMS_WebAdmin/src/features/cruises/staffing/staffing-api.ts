@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from '@/shared/api'
+import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import { getV2StaffingStatusLabel, isForbiddenV2StaffingAction } from './v2-workflow'
 
 export type Requirement = { serviceId: string; serviceName: string; required: number; assigned: number }
@@ -57,7 +58,7 @@ export type StaffingRequest = {
   status: string; revision: number; requirements: Requirement[]
   operatingBudgetVnd?: string | null
   returnReason?: string | null
-  workflowVersion?: 'LEGACY' | 'V2'
+  workflowVersion?: 'LEGACY' | 'V2' | 'V3'
   hrBeforeShip?: boolean
   shipReviewWorkflow?: boolean
   asmProgramWorkflow?: boolean
@@ -95,7 +96,7 @@ export function decodeSnapshot(value: StaffingRequest, id: string) {
   if (!value || value.id !== id
     || typeof value.cruiseId !== 'string' || !value.cruiseId
     || typeof value.status !== 'string' || !value.status
-    || (value.workflowVersion != null && value.workflowVersion !== 'V2' && value.workflowVersion !== 'LEGACY')
+    || (value.workflowVersion != null && !['LEGACY', 'V2', 'V3'].includes(value.workflowVersion))
     || !nonNegativeInteger(value.revision)
     || (value.shipPlanStale != null && typeof value.shipPlanStale !== 'boolean')
     || (value.planResetImpact && (!nonNegativeInteger(value.planResetImpact.needsToReplaceOnSave)
@@ -133,6 +134,11 @@ function decodeReview(value: ReviewDetails, id: string) {
   }
   return value
 }
+type V3Managers = { financeOfficerId: string; shipManagerId: string; operationsManagerId: string }
+type Dispatch = { workflowVersion: 'V2' }
+  | { workflowVersion: 'V3'; managers: V3Managers }
+  | { workflowVersion: 'V3'; assignedManagersConfirmed: true }
+
 export const staffingApi = {
   inbox: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/inbox', { signal }),
   pipeline: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/pipeline', { signal }),
@@ -143,18 +149,38 @@ export const staffingApi = {
   workPlan: (id: string, signal: AbortSignal) => apiRequest<WorkPlan>(`/cruise/${encodeURIComponent(id)}/staff/work-plan`, { signal }),
   candidates: (id: string, kind: WorkPlan['windows'][number]['kind'], resourceId: string, signal: AbortSignal) =>
     apiRequest<Candidate[]>(`/cruise/${encodeURIComponent(id)}/staff/candidates?${new URLSearchParams({kind,resourceId})}`, {signal}),
-  preparation: (id: string, signal?: AbortSignal) => apiRequest<Preparation>(planPath(id), { signal }),
-  async send(id: string) {
+  async preparation(id: string, signal?: AbortSignal) {
+    const value = await apiRequest<Preparation>(planPath(id), { signal })
+    if (!value || !nonNegativeInteger(value.scheduleRevision) || typeof value.hasOperatingBudget !== 'boolean'
+      || !Array.isArray(value.services) || value.request === undefined
+      || value.request && (typeof value.request.id !== 'string' || !value.request.id || value.request.cruiseId !== id)) {
+      throw new ApiError('Chưa xác minh được yêu cầu chuẩn bị của chuyến.', 502)
+    }
+    if (value.request) decodeSnapshot(value.request, value.request.id)
+    return value
+  },
+  async send(id: string, dispatch: Dispatch) {
     const current = await staffingApi.preparation(id)
     if (!current.hasOperatingBudget) throw new ApiError('', 422, 'PREPARATION_BUDGET_REQUIRED')
     if (current.request && current.request.status !== 'RETURNED' && current.request.status !== 'CANCELLED') {
       throw new ApiError('', 409, 'STAFFING_OPEN_REQUEST_EXISTS')
     }
     if (!nonNegativeInteger(current.scheduleRevision)) throw new ApiError('', 502, 'STAFFING_SOURCE_REVISION_STALE')
+    if (dispatch.workflowVersion === 'V3' && 'managers' in dispatch
+      && (Object.values(dispatch.managers).some(manager => !manager.trim()) || new Set(Object.values(dispatch.managers)).size !== 3)) {
+      throw new ApiError('Chọn ba người phụ trách khác nhau.', 422, 'STAFFING_ASSIGNED_MANAGER_REQUIRED')
+    }
+    if (current.request && (current.request.workflowVersion === 'V3') !== (dispatch.workflowVersion === 'V3')) {
+      throw new ApiError('Phiên bản yêu cầu đã thay đổi. Hãy tải lại tiến độ.', 409, 'STAFFING_WORKFLOW_VERSION_INVALID')
+    }
     return apiRequest<StaffingRequest>(planPath(id), {
-      method: 'POST', body: { scheduleRevision: current.scheduleRevision, requirements: [] },
+      method: 'POST', body: {
+        scheduleRevision: current.scheduleRevision,
+        workflowVersion: dispatch.workflowVersion,
+        ...('managers' in dispatch ? { managers: dispatch.managers } : {}),
+      },
     }).then(value => {
-      if (!value || typeof value.id !== 'string' || !value.id || value.cruiseId !== id) {
+      if (!value || typeof value.id !== 'string' || !value.id || value.cruiseId !== id || value.workflowVersion !== dispatch.workflowVersion) {
         throw new ApiError('Chưa đọc được yêu cầu nhân sự vừa khởi tạo.', 502)
       }
       return decodeSnapshot(value, value.id)
@@ -190,9 +216,9 @@ export const staffingApi = {
     if (isForbiddenV2StaffingAction(request, action)) {
       return Promise.reject(
         new ApiError(
-          'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+          request.workflowVersion === 'V3' ? 'Thao tác này không thuộc luồng chuẩn bị V3.' : 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
           409,
-          'STAFFING_REVIEW_IN_CRUISE_PLAN',
+          request.workflowVersion === 'V3' ? 'STAFFING_V3_TRANSITION_UNAVAILABLE' : 'STAFFING_REVIEW_IN_CRUISE_PLAN',
         ),
       )
     }
@@ -266,6 +292,7 @@ export const staffingStatus: Record<string,string> = {
 }
 
 export function staffingStatusLabel(request: StaffingRequest) {
+  if (request.workflowVersion === 'V3') return crmV3StatusLabel(request.status)
   const v2Label = getV2StaffingStatusLabel(request)
   if (v2Label) return v2Label
   if (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED') return 'Chờ Quản lý nhân sự duyệt'
@@ -273,6 +300,7 @@ export function staffingStatusLabel(request: StaffingRequest) {
 }
 
 export function staffingStageGuidance(request: StaffingRequest) {
+  if (request.workflowVersion === 'V3') return crmV3StatusLabel(request.status)
   switch (request.status) {
     case 'PENDING_ASM':
       return 'Bước 1/4 · Chờ Quản lý dịch vụ chốt chương trình & định biên nhân sự phục vụ.'
@@ -305,6 +333,7 @@ export function staffingStageGuidance(request: StaffingRequest) {
 }
 
 export function staffingMissing(request: StaffingRequest) {
+  if (request.workflowVersion === 'V3') return 0
   if (request.workflowVersion === 'V2') {
     const serviceGap = (request.serviceNeeds ?? []).reduce((sum, item) => sum + Math.max(0, item.requiredCount - item.assignedUserIds.length), 0)
     const areaGap = (request.needs ?? []).reduce((sum, need) => sum + Math.max(0, need.requiredCount - need.assignedUserIds.length), 0)
@@ -320,6 +349,7 @@ export function staffingUncoveredWindows(request: StaffingRequest) {
 
 export function staffingNeedsReview(request: StaffingRequest) {
   if (request.shipPlanStale) return true
+  if (request.workflowVersion === 'V3') return false
   if (request.status === 'OPS_APPROVED') {
     return staffingMissing(request) > 0 || staffingUncoveredWindows(request) > 0
   }
