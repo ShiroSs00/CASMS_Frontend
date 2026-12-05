@@ -3,12 +3,14 @@ import { ApiError, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { useSessionAccess } from '@/shared/auth'
 import { asmSupplyApi, selectionsFor, type SupplyOption, type SupplySelection, type SupplyTarget } from '../api/asm-v3-api'
+import { formatDecimal } from '../model/crm-v3-economics'
+import { componentLabel, estimatedSupplyAmount, formatSupplyAmount, optionSelectable, quantityError, supplyErrorMessages } from '../model/service-supply'
 import styles from './AsmV3.module.css'
 
-function unitCostText({ unitCost, currency, unit }: Pick<SupplyOption, 'unitCost' | 'currency' | 'unit'>) {
-  const amount = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(unitCost)
-  return [amount, currency, unit ? '/ ' + unit : null].filter(Boolean).join(' ')
+function unitCostText({ unitCost, currency, unit }: Pick<SupplySelection, 'unitCost' | 'currency' | 'unit'>) {
+  return [formatSupplyAmount(unitCost, currency), unit ? '/ ' + unit : null].filter(Boolean).join(' ')
 }
 
 function deliveryText(row: Pick<SupplyOption, 'engagementType' | 'stationId'>) {
@@ -27,19 +29,22 @@ function errorText(cause: unknown) {
     CRUISE_SUPPLY_SCOPE_FORBIDDEN: 'Bạn không còn quyền điều chỉnh nguồn cung của chuyến này.',
     SERVICE_SCHEDULE_HAS_SUPPLY: 'Lịch dịch vụ đang có nguồn cung. Đối chiếu lựa chọn hiện hành trước khi điều chỉnh.'
   }
-  return messages[cause.code ?? ''] ?? businessErrorMessage(cause.code, cause.message)
+  return supplyErrorMessages[cause.code ?? ''] ?? messages[cause.code ?? ''] ?? businessErrorMessage(cause.code, cause.message)
 }
 
-export function AsmSupplyRow({ rows, supplierNames, canEdit, onOpen }: {
+export function AsmSupplyRow({ name, rows, supplierNames, canEdit, onOpen }: {
+  name: string
   rows: SupplySelection[]
   supplierNames: ReadonlyMap<string, string>
   canEdit: boolean
   onOpen: () => void
 }) {
   const active = rows.find(row => row.status !== 'CANCELLED')
-  return <div className={styles.supply}>
+  const duplicate = rows.filter(row => row.status !== 'CANCELLED').length > 1
+  return <section className={styles.supply} aria-label={`Nguồn cung · ${name}`}>
+    {duplicate && <p role="status">Có nhiều lựa chọn hiện hành. Cần đối chiếu trước khi chỉnh sửa.</p>}
     {active
-      ? <span>Nguồn cung: {supplierNames.get(active.supplierId) ?? 'Đã chọn nhà cung cấp'} · {active.quantity.toLocaleString('vi-VN')} {active.unit} · Giá vốn {unitCostText(active)}</span>
+      ? <span>Nguồn cung: {(active.supplierId ? supplierNames.get(active.supplierId) : null) ?? 'Chưa xác minh tên nhà cung cấp'} · {formatDecimal(active.quantity)} {active.unit} · Giá vốn {unitCostText(active)} · Thành tiền dự kiến {estimatedSupplyAmount(active.quantity, active.unitCost, active.currency)}</span>
       : <span>Chưa chọn nguồn cung</span>}
     {active && deliveryText(active) && <span>{deliveryText(active)}</span>}
     {active && active.status !== 'DRAFT' && <span>Nguồn cung đã khóa</span>}
@@ -47,14 +52,14 @@ export function AsmSupplyRow({ rows, supplierNames, canEdit, onOpen }: {
     {(canEdit && (!active || active.status === 'DRAFT') || rows.length > 0) && <Button size="compact" tone="secondary" autoWidth onClick={onOpen}>
       {canEdit && !active ? 'Chọn nguồn cung' : 'Xem nguồn cung'}
     </Button>}
-  </div>
+  </section>
 }
 
 type Pending =
   | { action: 'select'; offeringId: string; quantity: number }
   | { action: 'cancel'; assignmentId: string }
 
-export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canEdit, onClose, onChanged }: {
+type SelectionProps = {
   cruiseId: string
   target: SupplyTarget
   rows: SupplySelection[] | null
@@ -62,47 +67,60 @@ export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canE
   canEdit: boolean
   onClose: () => void
   onChanged: () => void
-}) {
+}
+export function AsmSupplySelection(props: SelectionProps) {
+  const access = useSessionAccess()
+  return <AsmSupplySelectionInner key={JSON.stringify([access.userId, access.roles, access.permissions, props.cruiseId, props.target.kind, props.target.id])} {...props}/>
+}
+function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, onClose, onChanged }: SelectionProps) {
+  const access = useSessionAccess()
   const [offeringId, setOfferingId] = useState('')
   const [quantity, setQuantity] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState<Pending | null>(null)
-  const [verified, setVerified] = useState<SupplySelection[]>(rows ?? [])
+  const [forbidden, setForbidden] = useState(false)
+  const [verified, setVerified] = useState<{ source: typeof rows; rows: SupplySelection[] } | null>(null)
   const lock = useRef(false)
-  const currentRows = rows ?? verified
+  const currentRows = verified?.source === rows ? verified.rows : rows ?? []
   const active = currentRows.find(row => row.status !== 'CANCELLED')
-  const choosing = canEdit && !active && !pending
-  const options = useReadQuery('asm-supply-options:' + cruiseId + ':' + target.kind + ':' + target.id + ':' + choosing,
+  const writable = canEdit && !forbidden && rows !== null && currentRows.filter(row => row.status !== 'CANCELLED').length <= 1
+  const choosing = writable && !active && !pending
+  const options = useReadQuery('asm-supply-options:' + access.userId + ':' + cruiseId + ':' + target.kind + ':' + target.id + ':' + choosing,
     useCallback(signal => choosing ? asmSupplyApi.options(cruiseId, target, signal) : Promise.resolve(null), [choosing, cruiseId, target]))
-  const selected = options.data?.find(row => row.offeringId === offeringId && row.selectable)
+  const selected = options.data?.find(row => row.offeringId === offeringId && optionSelectable(row, target.kind))
   const normalized = quantity.trim().replace(',', '.')
   const numeric = Number(normalized)
-  const quantityValid = /^\d{1,10}(?:\.\d{1,2})?$/.test(normalized) && numeric > 0 &&
+  const quantityValid = quantityError(normalized) === null &&
     (selected?.maxQuantity == null || numeric <= selected.maxQuantity)
-  const optionsFresh = !options.error && !options.loading && !options.refreshing
+  const optionsFresh = !options.stale && !!options.data
 
-  async function reconcile(intent: Pending) {
+  async function reconcile(intent: Pending, knownRejected = false) {
     const all = selectionsFor(await asmSupplyApi.list(cruiseId), target)
     const matched = intent.action === 'select'
-      ? all.some(row => row.status !== 'CANCELLED' && row.offeringId === intent.offeringId && row.quantity === intent.quantity)
+      ? all.filter(row => row.status !== 'CANCELLED').length === 1 && all.some(row => ['DRAFT', 'CONFIRMED'].includes(row.status) && row.offeringId === intent.offeringId && Number(row.quantity) === intent.quantity)
       : all.some(row => row.assignmentId === intent.assignmentId && row.status === 'CANCELLED')
-    setVerified(all)
+    setVerified({ source: rows, rows: all })
+    if (!matched && !knownRejected) {
+      setError('Chưa xác nhận thay đổi theo dữ liệu hiện hành. Tiếp tục đối chiếu trước khi gửi yêu cầu khác.')
+      onChanged()
+      return
+    }
     setPending(null)
     setConfirmCancel(false)
     onChanged()
+    if (knownRejected) setError(supplyErrorMessages.CRUISE_SUPPLY_ALREADY_SELECTED)
     if (matched && intent.action === 'select') onClose()
     if (matched && intent.action === 'cancel') {
       setOfferingId('')
       setQuantity('')
       setError(all.some(row => row.status !== 'CANCELLED') ? 'Một lựa chọn khác đang có hiệu lực.' : '')
     }
-    if (!matched) setError('Chưa xác nhận thay đổi theo dữ liệu hiện hành. Hãy kiểm tra lại lựa chọn trước khi tiếp tục.')
   }
 
   async function run(intent: Pending, retryRead = false) {
-    if (lock.current) return
+    if (lock.current || !retryRead && (!writable || !!pending)) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -110,8 +128,8 @@ export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canE
       if (!retryRead) {
         if (intent.action === 'cancel') {
           const latest = selectionsFor(await asmSupplyApi.list(cruiseId), target)
-          if (!latest.some(row => row.assignmentId === intent.assignmentId && row.status === 'DRAFT')) {
-            setVerified(latest)
+          if (latest.filter(row => row.status !== 'CANCELLED').length !== 1 || !latest.some(row => row.assignmentId === intent.assignmentId && row.status === 'DRAFT')) {
+            setVerified({ source: rows, rows: latest })
             setConfirmCancel(false)
             setError('Nguồn cung đã thay đổi. Kiểm tra lựa chọn hiện hành.')
             onChanged()
@@ -120,17 +138,21 @@ export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canE
           await asmSupplyApi.cancel(cruiseId, target)
         } else {
           const result = await asmSupplyApi.select(cruiseId, target, intent.offeringId, normalized)
-          if (!result?.assignmentId || result.offeringId !== intent.offeringId || result.quantity !== intent.quantity ||
+          if (!result?.assignmentId || result.offeringId !== intent.offeringId || Number(result.quantity) !== intent.quantity ||
               !selectionsFor([result], target).length || result.status === 'CANCELLED') throw new Error()
         }
       }
       setPending(intent)
       await reconcile(intent)
     } catch (cause) {
-      if (retryRead || mutationOutcomeUnknown(cause) || cause instanceof ApiError && cause.status === 409) {
+      if (cause instanceof ApiError && cause.status === 409 && !retryRead) {
+        setPending(intent)
+        try { await reconcile(intent, true) } catch { setError('Nguồn cung đã thay đổi. Đọc lại dữ liệu trước khi thao tác tiếp.') }
+      } else if (retryRead || mutationOutcomeUnknown(cause)) {
         setPending(intent)
         setError('Chưa xác nhận được kết quả. Đối chiếu với máy chủ trước khi tiếp tục.')
       } else {
+        if (cause instanceof ApiError && [401, 403].includes(cause.status)) setForbidden(true)
         setError(errorText(cause))
         options.retry()
         onChanged()
@@ -146,21 +168,24 @@ export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canE
     onClose={onClose} footer={<>
       {!pending && <Button tone="secondary" onClick={confirmCancel ? () => setConfirmCancel(false) : onClose} disabled={busy}>{confirmCancel ? 'Quay lại' : 'Đóng'}</Button>}
       {pending && <Button onClick={() => void run(pending, true)} disabled={busy}>Đối chiếu lựa chọn</Button>}
-      {!pending && canEdit && active?.status === 'DRAFT' && (confirmCancel
+      {!pending && writable && active?.status === 'DRAFT' && (confirmCancel
         ? <Button tone="danger" disabled={busy} onClick={() => void run({ action: 'cancel', assignmentId: active.assignmentId })}>Xác nhận hủy</Button>
         : <Button tone="secondary" disabled={busy} onClick={() => setConfirmCancel(true)}>Hủy để thay nguồn cung</Button>)}
       {choosing && <Button type="submit" form={formId} disabled={busy || !optionsFresh || !selected || !quantityValid}>Lưu lựa chọn</Button>}
     </>}>
-    {error && <Notice title="Nguồn cung" tone="warning">{error}</Notice>}
+    {error && <Notice title="Chưa hoàn tất thao tác" tone="warning">{error}</Notice>}
     {active && <div className={styles.supply}>
-      <p>{supplierNames.get(active.supplierId) ?? 'Nhà cung cấp đã chọn'} · {active.quantity.toLocaleString('vi-VN')} {active.unit}</p>
+      <p>{(active.supplierId ? supplierNames.get(active.supplierId) : null) ?? 'Chưa xác minh tên nhà cung cấp'} · {formatDecimal(active.quantity)} {active.unit}</p>
       <p>Giá vốn {unitCostText(active)}{deliveryText(active) ? ' · ' + deliveryText(active) : ''}</p>
+      <p>Thành tiền dự kiến {estimatedSupplyAmount(active.quantity, active.unitCost, active.currency)} · {componentLabel(active.costComponent)}</p>
       {active.costComponent === 'ALL_IN' && <p>Chi phí trọn gói</p>}
       {active.costComponent === 'DIRECT_NON_LABOR' && <p>Chi phí trực tiếp ngoài nhân công</p>}
     </div>}
     {confirmCancel && <Notice title="Hủy lựa chọn hiện tại?" tone="warning">Sau khi máy chủ xác nhận hủy, bạn có thể chọn phương án khác.</Notice>}
     {currentRows.filter(row => row.status === 'CANCELLED').map(row =>
-      <p key={row.assignmentId}>Đã hủy · {supplierNames.get(row.supplierId) ?? 'Nguồn cung trước đó'} · {row.quantity.toLocaleString('vi-VN')} {row.unit}</p>)}
+      <p key={row.assignmentId}>Đã hủy · {(row.supplierId ? supplierNames.get(row.supplierId) : null) ?? 'Nguồn cung trước đó'} · {formatDecimal(row.quantity)} {row.unit} · Giá vốn {unitCostText(row)}</p>)}
+    {!writable && !pending && <p role="status">Nguồn cung chỉ đọc. Đối chiếu phân công, trạng thái và dữ liệu hiện hành trước khi chỉnh sửa.</p>}
+    {!choosing && !active && quantity && <Field label="Số lượng" htmlFor="asm-supply-quantity"><input id="asm-supply-quantity" value={quantity} disabled readOnly/></Field>}
     {choosing && (options.loading || options.refreshing) && <Loading label="Đang tải phương án cung ứng…" />}
     {choosing && options.error && <Notice title="Không tải được phương án" tone="error">
       <p>{errorText(options.error)}</p><Button tone="secondary" size="compact" onClick={options.retry}>Tải lại</Button>
@@ -173,7 +198,7 @@ export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canE
       <fieldset disabled={busy} className={styles.options}>
         <legend>Phương án cung ứng</legend>
         {options.data.map(row => <label key={row.offeringId} className={styles.option}>
-          <input type="radio" name="asm-offering" disabled={!row.selectable} checked={offeringId === row.offeringId}
+          <input type="radio" name="asm-offering" disabled={!optionSelectable(row, target.kind)} checked={offeringId === row.offeringId}
             onChange={() => setOfferingId(row.offeringId)} />
           <span><strong>{row.supplierName} · {row.code}</strong>
             <span>Giá vốn {unitCostText(row)}{row.maxQuantity == null ? '' : ' · Tối đa ' + row.maxQuantity.toLocaleString('vi-VN')}</span>
@@ -189,6 +214,7 @@ export function AsmSupplySelection({ cruiseId, target, rows, supplierNames, canE
         hint={selected?.unit ? 'Đơn vị theo phương án: ' + selected.unit : undefined}>
         <input id="asm-supply-quantity" inputMode="decimal" value={quantity} disabled={busy} onChange={event => setQuantity(event.target.value)} />
       </Field>
+      {selected && quantityValid && <p>Thành tiền dự kiến: <strong>{estimatedSupplyAmount(normalized, selected.unitCost, selected.currency)}</strong>. {componentLabel(selected.costComponent)}. Giá vốn không thay thế giá bán.</p>}
     </form>}
   </Modal>
 }

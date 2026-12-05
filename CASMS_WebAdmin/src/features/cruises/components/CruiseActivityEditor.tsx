@@ -30,6 +30,7 @@ export function CruiseActivityEditor({
   arrival,
   onSaved,
   onClose,
+  editPrice = false,
 }: {
   activity: ScopedActivity
   revision: number
@@ -38,6 +39,7 @@ export function CruiseActivityEditor({
   arrival?: string
   onSaved: () => void
   onClose: () => void
+  editPrice?: boolean
 }) {
   // Controlled draft state preserves user input on validation failure (F00-T43).
   const [name, setName] = useState(activity.name)
@@ -46,6 +48,8 @@ export function CruiseActivityEditor({
   const [endWall, setEndWall] = useState(() => shipTime(activity.endTime))
   const [capacityText, setCapacityText] = useState(activity.capacity != null ? String(activity.capacity) : '')
   const [staffText, setStaffText] = useState(String(activity.requiredStaffCount ?? 1))
+  const [priceText, setPriceText] = useState(activity.price === null ? '' : String(activity.price))
+  const [currencyText, setCurrencyText] = useState(activity.currencyCode ?? '')
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -81,6 +85,10 @@ export function CruiseActivityEditor({
       return
     }
     let start = activity.startTime
+    if (editPrice && (!priceText.trim() || !Number.isFinite(Number(priceText)) || Number(priceText) < 0 || !/^[A-Z]{3}$/.test(currencyText.trim()))) {
+      setError('Nhập giá bán từ 0 trở lên và mã tiền tệ gồm 3 chữ cái in hoa. Giá vốn nguồn cung được giữ riêng.')
+      return
+    }
     let end = activity.endTime
     if (!fixed) {
       try {
@@ -112,8 +120,8 @@ export function CruiseActivityEditor({
       cabinId: activity.cabinId,
       capacity,
       requiredStaffCount,
-      price: activity.price ?? 0,
-      currencyCode: activity.currencyCode ?? 'VND',
+      price: editPrice ? Number(priceText) : activity.price ?? 0,
+      currencyCode: editPrice ? currencyText.trim() : activity.currencyCode ?? 'VND',
     }
     lock.current = true
     setBusy(true)
@@ -245,15 +253,18 @@ export function CruiseActivityEditor({
               required
             />
           </Field>
-          <p>
+          {editPrice ? <>
+            <Field htmlFor="activity-edit-price" label="Giá bán hoạt động *" hint="Giá 0 hợp lệ khi có tiền tệ. Không dùng giá vốn offering thay giá bán."><input id="activity-edit-price" inputMode="decimal" value={priceText} onChange={event => setPriceText(event.target.value)} required/></Field>
+            <Field htmlFor="activity-edit-currency" label="Tiền tệ giá bán *"><input id="activity-edit-currency" value={currencyText} maxLength={3} onChange={event => setCurrencyText(event.target.value.toUpperCase())} required/></Field>
+          </> : <p>
             Giá danh mục:{' '}
             <strong>
-              {activity.price != null && activity.price > 0
+              {activity.price != null && activity.price >= 0
                 ? `${new Intl.NumberFormat('vi-VN').format(activity.price)} ${activity.currencyCode ?? 'VND'}`
-                : 'Chưa thiết lập giá riêng · Theo gói du thuyền'}
+                : 'Chưa thiết lập giá riêng'}
             </strong>{' '}
             (do Quản lý dịch vụ &amp; hoạt động cấu hình)
-          </p>
+          </p>}
         </fieldset>
 
         {error && <Notice title={businessCopy('program.activity.saveFailed')} tone="error">{error}</Notice>}

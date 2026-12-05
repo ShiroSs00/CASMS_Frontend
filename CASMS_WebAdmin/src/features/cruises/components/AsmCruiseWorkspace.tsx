@@ -93,6 +93,7 @@ export function AsmCruiseWorkspace({
   const inboxQuery = useReadQuery(
     `cruise-work-inbox:${access.userId}:${checkEpoch}`,
     useCallback(signal => apiRequest<CruiseWorkTask[]>('/cruise-work/inbox', { signal }), []),
+    `cruise-work-inbox:${access.userId}`,
   )
 
   const asmTask = (inboxQuery.data ?? []).find(
@@ -122,7 +123,7 @@ export function AsmCruiseWorkspace({
     const query = new URLSearchParams(params)
     query.delete('openCreate')
     query.delete('work')
-    for (const key of ['offerId', 'programKind', 'occurrenceId', 'programCheck', 'resourceId', 'resourceKind', 'locations', 'coverage'] as const) {
+    for (const key of ['offerId', 'programKind', 'programAction', 'occurrenceId', 'programCheck', 'resourceId', 'resourceKind', 'locations', 'coverage'] as const) {
       const value = extra?.[key]
       if (value) query.set(key, value)
       else query.delete(key)
@@ -279,6 +280,7 @@ export function AsmCruiseWorkspace({
 
         {activeTab === 'handoff' && asmTask && (
           <AsmCruiseHandoff
+            key={`${access.userId}:${cruise.cruiseId}`}
             cruiseId={cruise.cruiseId}
             task={asmTask}
             taskFresh={taskFresh}

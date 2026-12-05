@@ -1,6 +1,8 @@
 import { ApiError, apiRequest, type useReadQuery } from '@/shared/api'
 import { decodeActivities, type ScopedActivity } from './scoped-activity'
 import { decodeCommercialExcursions, type ExcursionCommercial } from './scoped-excursion'
+import { decodeServiceSupply } from './asm-v3-api'
+import type { ServiceSupplySelection } from '../model/service-supply'
 
 export type CrmRead<T> = ReturnType<typeof useReadQuery<T>>
 
@@ -27,11 +29,7 @@ export type SupplyCosts = {
   status: 'AVAILABLE' | 'INCOMPLETE' | 'NO_SELECTIONS'; missingPriceCount: number
   totals: { currency: string; component: string; amount: Decimal; assignments: number }[]
 }
-export type SupplySelection = {
-  assignmentId: string; serviceScheduleId: string | null; activityId: string | null; excursionId: string | null
-  supplierId: string | null; offeringId: string | null; stationId: string | null; engagementType: string | null
-  quantity: Decimal; unitCost: Decimal | null; currency: string | null; unit: string | null; costComponent: string | null; status: string
-}
+export type SupplySelection = ServiceSupplySelection
 export type CabinProposal = {
   cabinType: string; nights: number | null; nightlyAmountVnd: Decimal | null; proposedRoomAmountVnd: Decimal | null
   enteredRoomAmountVnd: Decimal | null; sourceNote: string | null; reason: string | null; revision: number
@@ -56,7 +54,8 @@ const checkCosts = (value: CostLine[]) => verified(value, Array.isArray(value) &
 const checkAssumption = (value: Assumption) => verified(value, Boolean(value) && isRevision(value.revision))
 const checkForecast = (value: Forecast) => verified(value, Boolean(value) && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status))
 const checkSupply = (value: SupplyCosts) => verified(value, Boolean(value) && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
-  && isRevision(value.missingPriceCount) && Array.isArray(value.totals) && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isRevision(row.assignments)))
+  && isRevision(value.missingPriceCount) && Array.isArray(value.totals) && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isRevision(row.assignments)
+    && (typeof row.amount === 'number' && Number.isFinite(row.amount) || typeof row.amount === 'string' && /^-?\d+(?:\.\d+)?$/.test(row.amount))))
 const checkCabins = (value: CabinProposal[]) => verified(value, Array.isArray(value)
   && value.every(row => Boolean(row?.cabinType) && isRevision(row.revision) && typeof row.stale === 'boolean'))
 const checkRegulations = (value: RegulationDocuments) => verified(value, Boolean(value) && isRevision(value.privateRevision)
@@ -73,6 +72,7 @@ export type ProgramKind = typeof programGroups[number][0]
 export type ProgramResult = {
   id: string; name: string; startsAt?: string; endsAt?: string; location?: string | null
   capacity?: number | null; price?: number | null; currency?: string | null
+  cruiseStopId?: string | null
 }
 export type ProgramResults = Record<ProgramKind, { rows: ProgramResult[] | null; error: Error | null }>
 
@@ -109,8 +109,7 @@ export const crmV3Api = {
     .then(value => verified(value, Boolean(value) && value.revision === body.expectedRevision + 1)),
   forecast: (id: string, signal: AbortSignal) => apiRequest<Forecast>(`${preparationPath(id)}/economics-forecast`, { signal }).then(checkForecast),
   supplyCosts: (id: string, signal: AbortSignal) => apiRequest<SupplyCosts>(`${preparationPath(id)}/supply-costs`, { signal }).then(checkSupply),
-  serviceSupply: (id: string, signal: AbortSignal) => apiRequest<SupplySelection[]>(`${planPath(id)}/service-supply`, { signal })
-    .then(value => verified(value, Array.isArray(value) && value.every(row => Boolean(row?.assignmentId)))),
+  serviceSupply: (id: string, signal: AbortSignal): Promise<SupplySelection[]> => apiRequest<unknown>(`${planPath(id)}/service-supply`, { signal }).then(decodeServiceSupply),
   cabinProposals: (id: string, signal: AbortSignal) => apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals`, { signal }).then(checkCabins),
   saveCabinProposal: (id: string, cabinType: string, body: { expectedRevision: number; enteredRoomAmountVnd: string; reason: string }) =>
     apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals/${encodeURIComponent(cabinType)}`, { method: 'PUT', body })

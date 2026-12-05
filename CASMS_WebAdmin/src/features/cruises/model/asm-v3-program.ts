@@ -6,6 +6,7 @@ export type AsmTaskLink = {
   offerId?: string
   programKind?: ProgramTab
   occurrenceId?: string
+  programAction?: 'supply' | 'price'
   resourceId?: string
   resourceKind?: 'ACTIVITY' | 'SERVICE' | 'SERVICE_COVERAGE' | 'SHORE'
   programCheck?: '1'
@@ -48,7 +49,7 @@ export function resolveIssueTarget(issue: CompletionIssue): { tab: AsmWorkspaceT
     return { tab: 'locations', label: 'Mở Đề nghị bố trí' }
   }
   const programKind = programTypes[issue.kind]
-  if (programKind) return { tab: 'program', label: programLabels[programKind], extra: { programKind, occurrenceId: id } }
+  if (programKind) return { tab: 'program', label: programLabels[programKind], extra: { programKind, occurrenceId: id, ...(id && (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' || issue.code === 'V3_PROGRAM_PRICE_REQUIRED') ? { programAction: issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' ? 'supply' as const : 'price' as const } : {}) } }
   return null
 }
 

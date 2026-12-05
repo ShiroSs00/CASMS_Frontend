@@ -1,5 +1,14 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  SERVICE_SALE_PRICE_VND_REQUIRED:'Giá bán lịch dịch vụ V3 dùng số nguyên VND. Đối chiếu tiền tệ của hồ sơ chuyến trước khi lưu.',
+  V3_SERVICE_SCHEDULE_NOT_FOUND:'Lịch dịch vụ V3 không còn trong phạm vi được điều chỉnh. Tải lại hồ sơ và đối chiếu đúng lịch trên tàu.',
+  CRUISE_SUPPLY_SCOPE_FORBIDDEN:'Bạn không còn quyền xử lý nguồn cung của chuyến. Đối chiếu phân công ASM và trạng thái bàn giao.',
+  CRUISE_SUPPLY_ALREADY_SELECTED:'Chương trình đã có nguồn cung hiện hành. Đọc lại lựa chọn trước khi thao tác tiếp.',
+  CRUISE_SUPPLY_OFFERING_INVALID:'Offering không còn đủ điều kiện cho chương trình. Giữ bản nhập và tải lại nguồn cung phù hợp.',
+  CRUISE_SUPPLY_STATION_REQUIRED:'Nguồn cung dịch vụ dài hạn cần station khả dụng trên tàu. Liên hệ Vận hành để bổ sung.',
+  CRUISE_SUPPLY_QUANTITY_EXCEEDED:'Số lượng vượt định mức offering trên toàn chuyến. Đối chiếu các lựa chọn cùng nguồn cung.',
+  V3_PROGRAM_SUPPLY_REQUIRED:'Chương trình chưa có căn cứ cung ứng hợp lệ. Kiểm tra nguồn cung của đúng lịch dịch vụ, hoạt động hoặc tour bờ.',
+  V3_PROGRAM_PRICE_REQUIRED:'Chương trình chưa đủ giá bán và tiền tệ. Giá 0 hợp lệ khi có tiền tệ; giá vốn offering và giá gói không thay thế giá bán chương trình.',
   ACTIVITY_AREA_MODEL_MISMATCH:'Khu vực không thuộc mô hình đang chọn cho tàu của chuyến. Tải lại danh sách và chọn khu vực trên đúng mô hình.',
   ACTIVITY_AREA_MODEL_NOT_READY:'Mô hình khu vực chưa sẵn sàng. Cần hoàn tất kiểm tra và phát hành mô hình trước khi gán hoạt động.',
   ACTIVITY_AREA_INCOMPATIBLE:'Khu vực chưa được phân loại để tổ chức hoạt động. Chọn khu vực hoạt động đã cấu hình; hệ thống không tự đổi phân loại khi gán lịch.',
