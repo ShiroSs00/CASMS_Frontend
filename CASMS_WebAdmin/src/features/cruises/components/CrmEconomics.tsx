@@ -2,12 +2,13 @@ import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
-import { crmV3Api, type Assumption, type CostInput, type CostLine } from '../api/crm-v3-api'
-import { decimalText, formatDecimal, formatMoney, readDecimalInput } from '../model/crm-v3-economics'
+import { crmV3Api, type Assumption, type CostInput, type CostLine, type CrmRead, type Forecast } from '../api/crm-v3-api'
+import { decimalText, economicsWarnings, formatDecimal, formatMoney, readDecimalInput } from '../model/crm-v3-economics'
 import styles from './CrmV3.module.css'
 
 type ReadState = { loading: boolean; refreshing: boolean; error: Error | null; retry: () => void }
 export function CrmReadFeedback({ query, label }: { query: ReadState; label: string }) {
+  if (query.error instanceof ApiError && [401, 403].includes(query.error.status)) return <p role="status" className={styles.muted}>{`Chưa có quyền đọc ${label}.`}</p>
   if (query.error) return <Notice title={`Chưa tải được ${label}`} tone="error">
     <p>{query.error.message}</p><Button tone="secondary" size="compact" onClick={query.retry}>Tải lại</Button>
   </Notice>
@@ -133,46 +134,54 @@ function assumptionValues(assumption: Assumption): Record<string, string> {
     ancillary: decimalText(assumption.forecastAncillaryNetVnd), note: assumption.assumptionNote ?? '' }
 }
 
-export function CrmEconomics({ cruiseId, refreshKey, canEdit, onChanged, anchorId }: {
-  cruiseId: string; refreshKey: string; canEdit: boolean; onChanged: () => void; anchorId?: string
+export function CrmEconomics({ cruiseId, refreshKey, forecast, budget, capacity, expectedPassengers, canEdit, onChanged, anchorId }: {
+  cruiseId: string; refreshKey: string; forecast: CrmRead<Forecast>; budget: string | null; capacity: number | null; expectedPassengers: number | null
+  canEdit: boolean; onChanged: () => void; anchorId?: string
 }) {
   const lineKey = `crm-cost-lines:${cruiseId}`
   const assumptionKey = `crm-economics-assumption:${cruiseId}`
-  const forecastKey = `crm-economics-forecast:${cruiseId}`
   const lines = useReadQuery(`${lineKey}:${refreshKey}`, useCallback(signal => crmV3Api.costLines(cruiseId, signal), [cruiseId]), lineKey)
   const assumption = useReadQuery(`${assumptionKey}:${refreshKey}`, useCallback(signal => crmV3Api.assumption(cruiseId, signal), [cruiseId]), assumptionKey)
-  const forecast = useReadQuery(`${forecastKey}:${refreshKey}`, useCallback(signal => crmV3Api.forecast(cruiseId, signal), [cruiseId]), forecastKey)
   const [costEditor, setCostEditor] = useState<{ line: CostLine | null; initial: Record<string, string> } | null>(null)
   const [assumptionEditor, setAssumptionEditor] = useState<Assumption | null>(null)
   const [saved, setSaved] = useState('')
   const currentLine = lines.data?.find(line => line.lineKey === costEditor?.line?.lineKey)
   const linesWritable = canEdit && !lines.stale && Boolean(lines.data)
   const assumptionWritable = canEdit && !assumption.stale && Boolean(assumption.data)
-  const refreshEconomics = (message: string) => { setSaved(message); onChanged() }
+  const refreshEconomics = (message: string, retry: () => void) => { setSaved(message); retry(); forecast.retry(); onChanged() }
   const f = forecast.data
   const a = assumption.data
+  const warnings = f && !forecast.stale ? economicsWarnings(f, capacity, budget) : []
 
   return <Panel title="Phương án kinh tế" id={anchorId}>
     <div className={styles.section}>
       {saved && <p role="status">{saved}</p>}
       {!canEdit && <p className={styles.muted}>Quyền cập nhật phụ thuộc người phụ trách và trạng thái hồ sơ.</p>}
       <section className={styles.section} aria-label="Dự báo hòa vốn">
-        <h3>Dự báo hòa vốn</h3>
         <CrmReadFeedback query={forecast} label="dự báo hòa vốn" />
-        {f && <>
-          <p>{forecastLabels[f.status] ?? 'Chưa xác định trạng thái dự báo'}</p>
-          <RecordFacts entries={[
-            ['Khách dự kiến', formatDecimal(f.passengers, 'khách')],
-            ['Khách tối thiểu vận hành', formatDecimal(f.minimumOperationalPassengers, 'khách')],
-            ['Khách để hòa vốn', formatDecimal(f.breakEvenPassengers, 'khách')],
-            ['Chi phí cố định', formatMoney(f.fixedVnd)],
-            ['Chi phí biến đổi mỗi khách', formatMoney(f.variablePerPassengerVnd)],
-            ['Chi phí dự toán', formatMoney(f.projectedCostVnd)],
-            ['Phần đóng góp mỗi khách', formatMoney(f.contributionVnd)],
-            ['Doanh thu thuần bình quân cần đạt', formatMoney(f.requiredAverageNetVnd, 'VND') + (f.requiredAverageNetVnd == null ? '' : ' / khách')],
-          ]} />
-          <p className={styles.muted}>Dự báo dùng các dòng chi phí. Giá vốn nguồn cung được theo dõi riêng trong Phối hợp chuyến.</p>
-        </>}
+        <dl className={styles.economicTotals}>
+          <div><dt>Ngân sách vận hành</dt><dd>{formatMoney(budget)}</dd></div>
+          <div><dt>Chi phí dự toán</dt><dd>{formatMoney(f?.projectedCostVnd)}</dd></div>
+          <div><dt>Khách dự kiến</dt><dd>{formatDecimal(expectedPassengers, 'khách')}</dd></div>
+          <div><dt>Khách cần để hòa vốn</dt><dd>{formatDecimal(f?.breakEvenPassengers, 'khách')}</dd></div>
+        </dl>
+        <h3>Khả năng khai thác</h3>
+        <RecordFacts entries={[
+          ['Sức chứa của tàu', formatDecimal(capacity, 'khách')],
+          ['Khách tối thiểu vận hành', formatDecimal(f?.minimumOperationalPassengers, 'khách')],
+          ['Tình trạng dự báo', f ? forecastLabels[f.status] : 'Chưa xác minh'],
+        ]} />
+        {warnings.length > 0 && <Notice title="Các mốc cần cân nhắc" tone="warning">
+          <ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+        </Notice>}
+        {f && <details><summary>Căn cứ dự báo hòa vốn</summary><RecordFacts entries={[
+          ['Khách dùng trong dự báo', formatDecimal(f.passengers, 'khách')],
+          ['Chi phí cố định', formatMoney(f.fixedVnd)],
+          ['Chi phí biến đổi mỗi khách', formatMoney(f.variablePerPassengerVnd)],
+          ['Phần đóng góp mỗi khách', formatMoney(f.contributionVnd)],
+          ['Doanh thu thuần bình quân cần đạt mỗi khách', formatMoney(f.requiredAverageNetVnd)],
+        ]} /></details>}
+        <p className={styles.muted}>Dự báo dùng các dòng chi phí. Giá vốn nguồn cung được theo dõi tại Phối hợp chuyến.</p>
       </section>
 
       <section className={styles.section} aria-label="Giả định kinh tế">
@@ -192,12 +201,12 @@ export function CrmEconomics({ cruiseId, refreshKey, canEdit, onChanged, anchorI
           {linesWritable && <Button tone="secondary" size="compact" onClick={() => setCostEditor({ line: null, initial: costValues(null) })}>Thêm dòng chi phí</Button>}
         </div>
         <CrmReadFeedback query={lines} label="dòng chi phí" />
-        {lines.data && (lines.data.length ? <DataTable label="Dòng chi phí chuyến" headers={['Chi phí và căn cứ', 'Cách tính', 'Số lượng', 'Đơn giá', 'Dự toán', 'Trạng thái', 'Thao tác']} numericColumns={[2, 3, 4]}>
+        {lines.data && (lines.data.length ? <DataTable label="Dòng chi phí chuyến" headers={['Chi phí và căn cứ', 'Cách tính', 'Số lượng', 'Đơn giá', 'Dự toán', 'Trạng thái và phiên bản', 'Thao tác']} numericColumns={[2, 3, 4]}>
           {lines.data.map(line => <tr key={line.lineKey}>
             <th scope="row">{line.description}<p className={styles.muted}>{line.category}</p><p className={styles.text}>{line.estimateBasis}</p></th>
             <td>{basisLabel[line.basis] ?? 'Chưa xác định'}</td><td>{formatDecimal(line.quantity, line.unit)}</td>
             <td>{formatMoney(line.unitCost)}</td><td>{formatMoney(line.estimatedVnd)}</td>
-            <td>{costStatus[line.status] ?? 'Chưa xác định'}{line.ownerRole !== 'CRUISE_MANAGER' && <p>Do bộ phận khác phụ trách</p>}</td>
+            <td>{costStatus[line.status] ?? 'Chưa xác định'}<p>Phiên bản {line.revision}</p>{line.ownerRole !== 'CRUISE_MANAGER' && <p>Do bộ phận khác phụ trách</p>}</td>
             <td>{linesWritable && line.ownerRole === 'CRUISE_MANAGER' && line.status === 'DRAFT' && <Button tone="text" size="compact"
               aria-label={`Sửa chi phí ${line.description}`} onClick={() => setCostEditor({ line, initial: costValues(line) })}>Sửa</Button>}</td>
           </tr>)}
@@ -209,7 +218,7 @@ export function CrmEconomics({ cruiseId, refreshKey, canEdit, onChanged, anchorI
       initial={costEditor.initial} revision={costEditor.line?.revision ?? 0} latestRevision={costEditor.line ? currentLine?.revision : 0}
       writable={linesWritable && (!costEditor.line || currentLine?.ownerRole === 'CRUISE_MANAGER' && currentLine.status === 'DRAFT')}
       review={currentLine ? <p>{currentLine.description} · {formatDecimal(currentLine.quantity, currentLine.unit)} × {formatMoney(currentLine.unitCost)}</p> : <details><summary>Đối chiếu các dòng chi phí đã lưu</summary>{lines.data?.length ? <ul>{lines.data.map(line=><li key={line.lineKey}>{line.description} · {formatDecimal(line.quantity, line.unit)} × {formatMoney(line.unitCost)}</li>)}</ul> : <p>Chưa thấy dòng chi phí đã lưu.</p>}</details>}
-      onClose={() => setCostEditor(null)} onSaved={() => refreshEconomics('Đã lưu dòng chi phí.')} onRead={() => { lines.retry(); forecast.retry() }}
+      onClose={() => setCostEditor(null)} onSaved={() => refreshEconomics('Đã lưu dòng chi phí.', lines.retry)} onRead={() => { lines.retry(); forecast.retry() }}
       validate={values => {
         const errors: Record<string, string> = {}
         for (const [name, label] of Object.entries(costFields)) if (!values[name].trim()) errors[name] = `Nhập ${label.toLocaleLowerCase('vi')}.`
@@ -250,7 +259,7 @@ export function CrmEconomics({ cruiseId, refreshKey, canEdit, onChanged, anchorI
         ['Doanh thu phụ trợ thuần hiện tại', formatMoney(a.forecastAncillaryNetVnd)],
         ['Căn cứ hiện tại', a.assumptionNote ?? 'Chưa nhập'],
       ]} />}
-      onClose={() => setAssumptionEditor(null)} onSaved={() => refreshEconomics('Đã lưu giả định kinh tế.')}
+      onClose={() => setAssumptionEditor(null)} onSaved={() => refreshEconomics('Đã lưu giả định kinh tế.', assumption.retry)}
       onRead={() => { assumption.retry(); forecast.retry() }}
       validate={v => {
         const errors: Record<string, string> = {}

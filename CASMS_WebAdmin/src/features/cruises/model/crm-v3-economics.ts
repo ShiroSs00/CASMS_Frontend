@@ -1,4 +1,4 @@
-import type { Decimal } from '../api/crm-v3-api'
+import type { Decimal, Forecast } from '../api/crm-v3-api'
 
 const numberFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 })
 const decimalPattern = /^-?\d+(?:\.\d+)?$/
@@ -28,6 +28,33 @@ export function readDecimalInput(raw: string, digits: number, fraction = 4) {
   const value = raw.trim().replace(',', '.')
   const pattern = fraction ? `^\\d{1,${digits}}(?:\\.\\d{1,${fraction}})?$` : `^[1-9]\\d{0,${digits - 1}}$`
   return new RegExp(pattern).test(value) ? value : null
+}
+
+function compareDecimal(left: Decimal | null, right: Decimal | null) {
+  const a = decimalText(left), b = decimalText(right)
+  if (!a || !b) return null
+  const scale = Math.max(a.split('.')[1]?.length ?? 0, b.split('.')[1]?.length ?? 0)
+  const scaled = (value: string) => {
+    const [integer, fraction = ''] = value.split('.')
+    return BigInt(integer + fraction.padEnd(scale, '0'))
+  }
+  const difference = scaled(a) - scaled(b)
+  return difference === 0n ? 0 : difference > 0n ? 1 : -1
+}
+
+export function economicsWarnings(forecast: Forecast, capacity: number | null, budget: string | null) {
+  const warnings: string[] = []
+  if (forecast.status === 'INCOMPLETE') warnings.push('Dự báo còn thiếu dữ liệu. Xem lại giả định và các dòng chi phí.')
+  if (forecast.status === 'NO_FINITE_BREAK_EVEN') warnings.push('Với giả định hiện tại, chuyến không có điểm hòa vốn hữu hạn.')
+  if (compareDecimal(forecast.passengers, forecast.minimumOperationalPassengers) === -1)
+    warnings.push('Khách dự kiến thấp hơn ngưỡng vận hành tối thiểu.')
+  if (compareDecimal(forecast.passengers, forecast.breakEvenPassengers) === -1)
+    warnings.push('Khách dự kiến thấp hơn điểm hòa vốn.')
+  if (compareDecimal(forecast.breakEvenPassengers, capacity) === 1)
+    warnings.push('Ngưỡng hòa vốn vượt sức chứa đã xác minh của tàu.')
+  if (compareDecimal(forecast.projectedCostVnd, budget) === 1)
+    warnings.push('Chi phí dự toán vượt ngân sách vận hành.')
+  return warnings
 }
 
 export const supplyComponents: Record<string, string> = {

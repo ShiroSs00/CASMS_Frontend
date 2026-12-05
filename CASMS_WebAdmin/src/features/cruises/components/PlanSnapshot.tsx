@@ -3,6 +3,7 @@ import { regulationStatusLabels, regulationTypeLabels, formatRegulationValue, ty
 import {DataTable,RecordFacts} from '@/shared/ui'
 import type {ReactNode} from 'react'
 import styles from './PlanSnapshot.module.css'
+import { saleScopeLabels, submittedSaleScope } from '../model/crm-commercial-scope'
 import { formatDecimal, formatMoney } from '../model/crm-v3-economics'
 import {cabinTypeLabel,domainStatus} from '@/shared/i18n/business-copy'
 import {journeyTime,SHIP_TIME_ZONE} from '@/shared/lib/journey-time'
@@ -25,11 +26,13 @@ function clock(instant:unknown,zone:unknown=SHIP_TIME_ZONE){
 const percentage=(v:unknown)=>{const number=numeric(v);return number==null?'Chưa thiết lập':new Intl.NumberFormat('vi-VN',{style:'percent',maximumFractionDigits:2}).format(number)}
 export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all'}:{snapshot:unknown;includePricing?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'|'cabin-rates'}){
  const s=object(snapshot),c=object(s.cruise),ports=rows(s.ports)
+ const saleScope = submittedSaleScope(snapshot) ?? (rows(s.packageEvidence).length > 0 ? 'WHOLE_CRUISE' : null)
  const portFor=(id:unknown)=>ports.find(port=>port.port_id===id)
  return <div className={styles.snapshot} data-audience={audience}>
   {(section==='all'||section==='summary')&&<section className={styles.overview} aria-label="Thông tin chuyến khởi hành đã gửi">
   <RecordFacts entries={[
    ['Ngân sách vận hành',typeof c.operating_budget_vnd==='string'&&/^[1-9][0-9]{0,17}$/.test(c.operating_budget_vnd)?formatOperatingBudget(c.operating_budget_vnd):'Chưa có ngân sách chính xác trong bản đã gửi'],
+   ...(saleScope ? [['Phương án đã trình', saleScopeLabels[saleScope]] as const] : []),
    ['Mã chuyến khởi hành',value(c.cruise_code)],['Tên chuyến khởi hành',value(c.cruise_name)],
    ['Khởi hành',clock(c.departure_datetime)],['Kết thúc',clock(c.return_datetime)],
    ['Phạm vi',domainStatus('source.scope',String(c.planned_scope))],['Cấu trúc lịch',domainStatus('cruise.itinerary',String(c.itinerary_mode))],

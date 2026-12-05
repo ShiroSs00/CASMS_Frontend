@@ -1,7 +1,6 @@
-import { useCallback, useState } from 'react'
-import { useReadQuery } from '@/shared/api'
+import { useState } from 'react'
 import { Button, Empty, Panel } from '@/shared/ui'
-import { crmV3Api, type RegulationDocuments } from '../api/crm-v3-api'
+import { crmV3Api, type RegulationDocuments, type CrmRead } from '../api/crm-v3-api'
 import { CrmReadFeedback, CrmRevisionEditor, CrmTextField } from './CrmEconomics'
 import styles from './CrmV3.module.css'
 
@@ -12,11 +11,9 @@ function effectiveDate(value: string) {
   return Number.isFinite(time) ? dateFormat.format(time) : 'Chưa xác định'
 }
 
-export function CrmRegulationDocuments({ cruiseId, refreshKey, canEdit, onChanged, anchorId }: {
-  cruiseId: string; refreshKey: string; canEdit: boolean; onChanged: () => void; anchorId?: string
+export function CrmRegulationDocuments({ cruiseId, query, canEdit, onChanged, anchorId }: {
+  cruiseId: string; query: CrmRead<RegulationDocuments>; canEdit: boolean; onChanged: () => void; anchorId?: string
 }) {
-  const key = `crm-regulation-documents:${cruiseId}`
-  const query = useReadQuery(`${key}:${refreshKey}`, useCallback(signal => crmV3Api.regulations(cruiseId, signal), [cruiseId]), key)
   const [editor, setEditor] = useState<RegulationDocuments | null>(null)
   const [saved, setSaved] = useState(false)
   const data = query.data

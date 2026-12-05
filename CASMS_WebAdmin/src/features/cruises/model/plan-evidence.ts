@@ -1,3 +1,8 @@
+import { cabinTypeLabels } from '@/shared/i18n/business-copy'
+import { decimalText } from './crm-v3-economics'
+import { submittedSaleScope } from './crm-commercial-scope'
+import { decodeSaleTermsResolution } from '../api/sale-terms'
+
 /** Read-only projection of the submitted JSON. Never mutate or hash this projection. */
 export type EvidenceRow = Record<string, unknown>
 export const evidenceRow = (value: unknown): EvidenceRow => value && typeof value === 'object' && !Array.isArray(value) ? value as EvidenceRow : {}
@@ -6,6 +11,26 @@ export const evidenceText = (value: unknown): string | null => typeof value === 
 export const evidenceNumber = (value: unknown): number | null => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value)) ? Number(value) : null
 const id = (value: unknown): string | null => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : null
 export type FrozenPackage = { offerId: string | null; templateId: string | null; name: string | null; version: number | null; category: string | null; categoryId: string | null; priceId: string | null; priceRevision: number | null; amount: number | null; currency: string | null; priceUnit: string | null; makers: string[]; benefits: EvidenceRow[]; bindings: EvidenceRow[]; valid: boolean }
+function positiveVnd(value: unknown) {
+  const text = typeof value === 'number' || typeof value === 'string' ? decimalText(value) : ''
+  const integer = text.replace(/\.0+$/, '')
+  return /^\d+$/.test(integer) && BigInt(integer) > 0n ? BigInt(integer) : null
+}
+
+function validRoomRate(row: EvidenceRow) {
+  const nights = row.nights
+  const nightly = positiveVnd(row.nightly_reference_vnd)
+  const amount = positiveVnd(row.room_amount_vnd)
+  if (typeof row.cabin_type !== 'string' || !Object.hasOwn(cabinTypeLabels, row.cabin_type)
+    || typeof nights !== 'number' || !Number.isSafeInteger(nights) || nights <= 0 || row.stale !== false
+    || nightly === null || amount === null || (row.reason !== null && typeof row.reason !== 'string')) return false
+  const reference = nightly * BigInt(nights)
+  if (row.rate_source === 'REFERENCE') return row.proposal_revision === null && amount === reference
+  return row.rate_source === 'PROPOSAL' && typeof row.proposal_revision === 'number'
+    && Number.isSafeInteger(row.proposal_revision) && row.proposal_revision >= 0
+    && (amount === reference || Boolean(evidenceText(row.reason)))
+}
+
 export function planEvidence(snapshot: unknown) {
   const source = evidenceRow(snapshot)
   const packages = evidenceRows(source.packageEvidence).map((item): FrozenPackage => {
@@ -17,7 +42,28 @@ export function planEvidence(snapshot: unknown) {
   })
   const terms = evidenceRow(source.saleTerms)
   const chargeValid = (value: unknown) => { const c = evidenceRow(value), n = evidenceNumber(c.value); return c.applicability === 'NOT_APPLICABLE' ? Boolean(evidenceText(c.reason)) : c.applicability === 'APPLICABLE' && n !== null && n >= 0 && Boolean(evidenceText(c.evidence)) }
-  return { source, packages, terms, hasPackages: Array.isArray(source.packageEvidence), mapping: evidenceText(source.cabinMappingEvidence), valid: Array.isArray(source.packageEvidence) && packages.length > 0 && packages.every(p => p.valid) && chargeValid(terms.tax) && (evidenceRow(terms.tax).applicability !== 'APPLICABLE' || Number(evidenceRow(terms.tax).value)<=1) && chargeValid(terms.portFee) }
+  const saleScope = submittedSaleScope(snapshot)
+  const hasPackages = Array.isArray(source.packageEvidence)
+  const termsValid = chargeValid(terms.tax)
+    && (evidenceRow(terms.tax).applicability !== 'APPLICABLE' || Number(evidenceRow(terms.tax).value) <= 1)
+    && chargeValid(terms.portFee)
+  const roomRates = evidenceRows(source.roomRatesV3)
+  const roomsValid = roomRates.length > 0 && roomRates.every(validRoomRate)
+    && new Set(roomRates.map(row => row.cabin_type)).size === roomRates.length
+  let catalogValid = source.saleTermsCatalog == null
+  if (!catalogValid && saleScope === 'CABIN_ONLY') {
+    try {
+      const catalog = decodeSaleTermsResolution(source.saleTermsCatalog)
+      catalogValid = catalog.currency === 'VND' && catalog.blockers.length === 0
+    } catch {
+      catalogValid = false
+    }
+  }
+  const scopeValid = !Object.hasOwn(source, 'plannedSaleScope') || saleScope !== null
+  const valid = scopeValid && termsValid && (saleScope === 'CABIN_ONLY'
+    ? hasPackages && packages.length === 0 && roomsValid && evidenceRow(source.cruise).sale_currency === 'VND' && catalogValid
+    : hasPackages && packages.length > 0 && packages.every(p => p.valid))
+  return { source, packages, terms, hasPackages, saleScope, roomsValid, mapping: evidenceText(source.cabinMappingEvidence), valid }
 }
 export function frozenResource(snapshot: unknown, reference: EvidenceRow): { id: string | null; kind: string; name: string | null; row: EvidenceRow } {
   const s = evidenceRow(snapshot)
