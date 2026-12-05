@@ -1,0 +1,73 @@
+import { ApiError } from '@/shared/api'
+import { assignmentOptionHardBlockers, placementKey } from './ship-review'
+import { staffingApi, staffingError, type AssignmentOption, type ReviewDetails, type StaffingRequest } from './staffing-api'
+
+export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE'
+export type PlanReadback = { before: StaffingRequest; label: string; match: (details: ReviewDetails) => boolean }
+
+export function verifyReviewScope(value: ReviewDetails, request: StaffingRequest) {
+  const current = value.request
+  if (current.cruiseId !== request.cruiseId || current.id !== request.id || current.workflowVersion !== 'V3' ||
+      !Array.isArray(current.activeAreaIds) || !current.activeAreaIds.every(id => typeof id === 'string' && !!id) ||
+      new Set(current.activeAreaIds).size !== current.activeAreaIds.length ||
+      !Array.isArray(value.areas) || value.areas.some(area => !area?.areaId || typeof area.name !== 'string' ||
+        !Array.isArray(area.terminals) || !Array.isArray(area.eligibleTerminals)) ||
+      !Array.isArray(value.terminalOptions) || !Array.isArray(value.activities) || current.revision < request.revision) {
+    throw new ApiError('Chưa xác minh được dữ liệu phương án của chuyến.', 502)
+  }
+  return value
+}
+
+export async function readV3Review(request: StaffingRequest, signal?: AbortSignal) {
+  return verifyReviewScope(await staffingApi.reviewDetails(request.id, signal), request)
+}
+
+export function sameAreas(details: ReviewDetails, ids: readonly string[]) {
+  const actual = details.request.activeAreaIds
+  return actual?.length === ids.length && ids.every(id => actual.includes(id))
+}
+
+export function placedPos(details: ReviewDetails, areaId: string, terminalId: string) {
+  return details.request.activeAreaIds?.includes(areaId) === true &&
+    details.areas.find(area => area.areaId === areaId)?.terminals.some(terminal => terminal.terminalId === terminalId) === true
+}
+
+export function placedService(details: ReviewDetails, serviceId: string, option: AssignmentOption) {
+  const service = details.plannedServices.find(item => item.serviceId === serviceId)
+  const pair = placementKey(option)
+  return placedPos(details, option.areaId, option.terminalId) && service?.placements.some(item => placementKey(item) === pair) === true &&
+    (service.eligiblePlacements === undefined || service.eligiblePlacements.some(item => placementKey(item) === pair))
+}
+
+export function nextPlacementOption(details: ReviewDetails, serviceId: string, key: string) {
+  return details.plannedServices.find(service => service.serviceId === serviceId)?.assignmentOptions?.find(option => placementKey(option) === key)
+}
+
+export function usablePlacement(details: ReviewDetails, option: AssignmentOption) {
+  const area = details.areas.find(row => row.areaId === option.areaId)
+  return !!area && assignmentOptionHardBlockers(option).length === 0 && option.availableActions.length === 1 &&
+    (option.availableActions.includes('OPEN_AREA')
+      || option.availableActions.includes('ASSIGN_AREA_POS') && area.eligibleTerminals.some(pos => pos.terminalId === option.terminalId)
+      || option.availableActions.includes('ASSIGN_SERVICE') && option.assignable)
+}
+
+export function matchesV3Transition(value: StaffingRequest, before: StaffingRequest, action: ShipV3Action) {
+  return value.id === before.id && value.cruiseId === before.cruiseId && value.workflowVersion === 'V3' &&
+    value.revision === before.revision + 1 && value.status === (action === 'SHIP_CHECKED' ? 'SHIP_REVIEWED' : 'PENDING_FINANCE')
+}
+
+export function shipV3Error(cause: unknown) {
+  if (cause instanceof ApiError) {
+    const messages: Record<string, string> = {
+      INSURANCE_PROGRAM_STALE: 'Chương trình đã thay đổi. Trả Tài chính để xác nhận lại bảo hiểm.',
+      STAFFING_SHIP_PLAN_INCOMPLETE: 'Máy chủ chưa xác nhận phương án sẵn sàng. Kiểm tra kỹ thuật, khu vực hoạt động và bố trí dịch vụ.',
+      STAFFING_SHIP_PLAN_NEEDS_NOT_EDITABLE: 'Phương án tàu V3 chỉ nhận danh sách khu vực phục vụ.',
+      STAFFING_READ_FORBIDDEN: 'Phương án hiện không thuộc phạm vi được đọc. Tải lại hàng chờ để kiểm tra.',
+      STAFFING_AREA_OUT_OF_SCOPE: 'Có khu vực nằm ngoài mô hình hiện hành. Tải lại danh sách khu vực đủ điều kiện.',
+      STAFFING_V3_TRANSITION_UNAVAILABLE: 'Quy trình V3 không hỗ trợ thao tác này.',
+      STAFFING_RETURN_REASON_REQUIRED: 'Nhập lý do để Tài chính biết nội dung cần rà soát.',
+    }
+    return messages[cause.code ?? ''] ?? staffingError(cause)
+  }
+  return staffingError(cause)
+}

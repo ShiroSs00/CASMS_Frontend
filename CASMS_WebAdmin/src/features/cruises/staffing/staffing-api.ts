@@ -52,7 +52,7 @@ export type ReviewDetails = {
 type Terminal = { terminalId: string; name: string }
 export type StaffingAction = 'HR_SUBMITTED' | 'SHIP_CONFIRMED' | 'PLANNER_CONFIRMED' | 'OPS_APPROVED'
   | 'RETURNED' | 'SHIP_CHECKED' | 'SEND_TO_HR' | 'HR_RETURN_SHIP' | 'HR_APPROVED'
-  | 'HR_RETURN_STAFF' | 'CRM_RETURN_HR' | 'CRM_RETURN_SHIP' | 'OPS_RETURN_CRM' | 'SHIP_RETURN_ASM'
+  | 'HR_RETURN_STAFF' | 'CRM_RETURN_HR' | 'CRM_RETURN_SHIP' | 'OPS_RETURN_CRM' | 'SHIP_RETURN_ASM' | 'SHIP_RETURN_FINANCE'
 export type StaffingRequest = {
   id: string; cruiseId: string; cruiseName: string; cruiseCode: string; departure: string; returning: string
   status: string; revision: number; requirements: Requirement[]
@@ -144,7 +144,7 @@ export const staffingApi = {
   pipeline: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/pipeline', { signal }),
   cruisesWithoutShipManager: (signal: AbortSignal) =>
     apiRequest<Pick<StaffingRequest, 'cruiseId' | 'cruiseName' | 'cruiseCode'>[]>(path+'/ship-manager-needed', { signal }),
-  detail: (id: string, signal: AbortSignal) =>
+  detail: (id: string, signal?: AbortSignal) =>
     apiRequest<StaffingRequest>(path+'/'+encodeURIComponent(id), { signal }).then(value => decodeSnapshot(value, id)),
   workPlan: (id: string, signal: AbortSignal) => apiRequest<WorkPlan>(`/cruise/${encodeURIComponent(id)}/staff/work-plan`, { signal }),
   candidates: (id: string, kind: WorkPlan['windows'][number]['kind'], resourceId: string, signal: AbortSignal) =>
@@ -186,11 +186,11 @@ export const staffingApi = {
       return decodeSnapshot(value, value.id)
     })
   },
-  reviewDetails: (id: string, signal: AbortSignal) =>
+  reviewDetails: (id: string, signal?: AbortSignal) =>
     apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(id)}/review-details`, { signal }).then(value => decodeReview(value, id)),
   saveShipPlan: (request: StaffingRequest, activeAreaIds: string[], needs: NeedInput[]) =>
     apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/ship-plan`, {
-      method: 'PUT', body: { expectedRevision: request.revision, activeAreaIds, needs },
+      method: 'PUT', body: { expectedRevision: request.revision, activeAreaIds, needs: request.workflowVersion === 'V3' ? [] : needs },
     }).then(value => decodeReview(value, request.id)),
   placePos: (request: StaffingRequest, areaId: string, terminalId: string) =>
     apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/area-pos/${encodeURIComponent(areaId)}`, {
@@ -216,11 +216,14 @@ export const staffingApi = {
     if (isForbiddenV2StaffingAction(request, action)) {
       return Promise.reject(
         new ApiError(
-          request.workflowVersion === 'V3' ? 'Thao tác này không thuộc luồng chuẩn bị V3.' : 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE' ? 'Thao tác này không khả dụng trong phiên bản quy trình hiện tại.' : 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
           409,
-          request.workflowVersion === 'V3' ? 'STAFFING_V3_TRANSITION_UNAVAILABLE' : 'STAFFING_REVIEW_IN_CRUISE_PLAN',
+          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE' ? undefined : 'STAFFING_REVIEW_IN_CRUISE_PLAN',
         ),
       )
+    }
+    if (action === 'SHIP_RETURN_FINANCE' && !comment?.trim()) {
+      return Promise.reject(new ApiError('Nhập lý do trả Tài chính trước khi xác nhận.', 422))
     }
     return apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/${action}`, {
       method: 'POST', body: { expectedRevision: request.revision, comment },

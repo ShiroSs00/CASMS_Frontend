@@ -2563,5 +2563,8 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
 
 export function StaffingV2(props: Parameters<typeof StaffingV2Editor>[0]) {
  if(props.coordinator&&props.presentation==='coordination')return <CoordinatorStaffingActions request={props.request} disabled={Boolean(props.readOnly||props.unavailable||props.requestRefreshing||props.requestError)} onChanged={props.onCompleted}/>
+ if(props.request.workflowVersion==='V3')return <Notice title="Phương án vận hành tàu V3" tone="info">
+  <ButtonLink tone="secondary" autoWidth to={`/ship-management/staffing-reviews?cruiseId=${encodeURIComponent(props.request.cruiseId)}&requestId=${encodeURIComponent(props.request.id)}`}>Mở phương án vận hành tàu</ButtonLink>
+ </Notice>
  return <StaffingV2Editor {...props}/>
 }
