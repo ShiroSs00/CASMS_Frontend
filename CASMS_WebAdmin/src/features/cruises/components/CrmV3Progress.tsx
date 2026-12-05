@@ -10,8 +10,8 @@ export function CrmV3Progress({ request, verified, asm, onResults, onDossier }: 
 }) {
   const stage = request?.status === 'OPS_APPROVED' ? crmV3Stages.length : crmV3Stages.findIndex(([status]) => status === request?.status)
   return <>
-    {request?.returnReason && <Notice tone="warning" title="Nội dung cần bổ sung">{request.returnReason}</Notice>}
-    {request?.shipPlanStale && <Notice tone="warning" title="Phương án tàu cần được xác minh lại">
+    {verified && request?.returnReason && <Notice tone="warning" title="Nội dung cần bổ sung">{request.returnReason}</Notice>}
+    {verified && request?.shipPlanStale && <Notice tone="warning" title="Phương án tàu cần được xác minh lại">
       Cấu hình hiện tại đã thay đổi. Đối chiếu tiến độ và điều kiện trình hồ sơ với Quản lý tàu.
     </Notice>}
     <ol className={styles.departmentList} aria-label="Các bước chuẩn bị chuyến V3">
@@ -35,6 +35,6 @@ export function CrmV3Progress({ request, verified, asm, onResults, onDossier }: 
         </li>
       })}
     </ol>
-    {request && stage < 0 && <p role="status">{crmV3StatusLabel(request.status)}</p>}
+    {verified && request && stage < 0 && <p role="status">{crmV3StatusLabel(request.status)}</p>}
   </>
 }

@@ -7,12 +7,14 @@ import { planEvidence, frozenResource, evidenceText, evidenceNumber, evidenceRow
 import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
 import catalog from './PlanPackageCatalog.module.css'
-import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
 import { packageCoverage, packageIntents, planPackages, type Choice, type Selection } from '../api/plan-packages'
 import { saleTermsApi, type CurrentSaleTerms } from '../api/sale-terms'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { formatMoney } from '../model/crm-v3-economics'
 import { CrmReadFeedback } from './CrmEconomics'
+import type { CrmRead } from '../api/crm-v3-api'
+import { saleScopeLabels, type SaleScope } from '../model/crm-commercial-scope'
 import v3 from './CrmV3.module.css'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
 import { FarePackageDetailDrawer } from './FarePackageDetailDrawer'
@@ -853,17 +855,21 @@ function CurrentPlanTerms({ data }: { data: CurrentSaleTerms }) {
   </>
 }
 
-export function CrmCommercialPackages({ cruiseId, refreshKey, readOnly, onSaved }: {
-  cruiseId: string; refreshKey: string; readOnly: boolean; onSaved: () => void
+export function CrmCommercialPackages({ cruiseId, scope, query, terms, refreshKey, readOnly, onSaved }: {
+  cruiseId: string; scope: SaleScope; query: CrmRead<Selection>; terms: CrmRead<CurrentSaleTerms>
+  refreshKey: string; readOnly: boolean; onSaved: () => void
 }) {
   const access = useSessionAccess()
   const editable = !readOnly && access.canDo('CRUISE_UPDATE_DRAFT')
-  const key = `crm-official-packages:${cruiseId}`
-  const query = useReadQuery(`${key}:${refreshKey}`, useCallback(signal => planPackages(cruiseId, signal), [cruiseId]), key)
+  const cabinOnly = scope === 'CABIN_ONLY'
+  const [fareEditorVersion, setFareEditorVersion] = useState(0)
   const coverageKey = `crm-package-coverage:${cruiseId}`
-  const coverage = useReadQuery(`${coverageKey}:${refreshKey}`, useCallback(signal => packageCoverage(cruiseId, signal), [cruiseId]), coverageKey)
+  const coverage = useReadQuery(`${coverageKey}:${refreshKey}:${cabinOnly}`, useCallback(signal => cabinOnly ? Promise.resolve(null) : packageCoverage(cruiseId, signal), [cruiseId, cabinOnly]), coverageKey)
   return <>
-    <PreliminaryPackageIntentPanel cruiseId={cruiseId} editable={editable} onSaved={onSaved} refreshKey={refreshKey} />
+    {cabinOnly && <CrmClearFareSelection cruiseId={cruiseId} query={query} editable={editable} onChanged={onSaved}
+      onCleared={() => setFareEditorVersion(version => version + 1)}/>}
+    <div hidden={cabinOnly} className={v3.section}>
+    <PreliminaryPackageIntentPanel cruiseId={cruiseId} editable={editable && !cabinOnly} onSaved={()=>{coverage.retry(); onSaved()}} refreshKey={refreshKey} />
     <section className={v3.section} aria-label="Quyền lợi cần chuẩn bị">
       <h2>Quyền lợi cần chuẩn bị</h2>
       <CrmReadFeedback query={coverage} label="đối chiếu quyền lợi gói" />
@@ -875,9 +881,65 @@ export function CrmCommercialPackages({ cruiseId, refreshKey, readOnly, onSaved 
         </ul>}
       </>}
     </section>
-    <CrmOfficialPackageSelection cruiseId={cruiseId} query={query} editable={editable} onSaved={onSaved} />
-    <PlanTermsReference cruiseId={cruiseId} refreshKey={refreshKey} />
+    <CrmOfficialPackageSelection key={fareEditorVersion} cruiseId={cruiseId} query={query} editable={editable && !cabinOnly} onSaved={onSaved} />
+    </div>
+    <PlanTermsReference terms={terms} />
   </>
+}
+
+function CrmClearFareSelection({ cruiseId, query, editable, onChanged, onCleared }: {
+  cruiseId: string; query: CrmRead<Selection>; editable: boolean; onChanged: () => void; onCleared: () => void
+}) {
+  const [confirmRevision, setConfirmRevision] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const lock = useRef(false)
+  const data = query.data
+  const count = data?.selections.length
+  const canClear = editable && !query.stale && count != null && count > 0 && !busy
+  const canConfirm = canClear && confirmRevision === data?.selectionRevision
+
+  async function clear() {
+    if (!canConfirm || confirmRevision == null || lock.current) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await planPackages(cruiseId, undefined, { expectedSelectionRevision: confirmRevision, selections: [] })
+      const verified = await planPackages(cruiseId)
+      if (verified.selectionRevision < saved.selectionRevision || verified.selections.length > 0) {
+        throw new ApiError('Chưa xác nhận được lựa chọn gói đã rỗng. Đối chiếu danh sách hiện hành.', 502)
+      }
+      onCleared()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa bỏ được lựa chọn gói chính thức.')
+    } finally {
+      query.retry()
+      onChanged()
+      setConfirmRevision(null)
+      setBusy(false)
+      lock.current = false
+    }
+  }
+
+  return <section className={v3.section} aria-label="Lựa chọn gói chính thức">
+    <CrmReadFeedback query={query} label="lựa chọn gói đã lưu" />
+    {error && <Notice title="Chưa xác nhận thao tác bỏ gói" tone="error">
+      <p>{error}</p><Button size="compact" tone="secondary" onClick={query.retry}>Đối chiếu danh sách</Button>
+    </Notice>}
+    {data && count === 0 && !query.stale && <p>Đã xác minh chuyến không còn lựa chọn gói chính thức.</p>}
+    {count != null && count > 0 && <Notice title="Cần bỏ lựa chọn gói chính thức" tone="warning">
+      <p>Chuyến đang chọn {count} gói. Bỏ các lựa chọn này trước khi trình phương án bán phòng độc lập.</p>
+      {editable && <Button tone="secondary" disabled={!canClear} onClick={() => setConfirmRevision(data?.selectionRevision ?? null)}>Bỏ lựa chọn gói</Button>}
+    </Notice>}
+    {confirmRevision != null && <Modal title="Bỏ lựa chọn gói chính thức?" busy={busy} onClose={() => setConfirmRevision(null)} footer={<>
+      <Button tone="secondary" disabled={busy} onClick={() => setConfirmRevision(null)}>Quay lại</Button>
+      <Button busy={busy} disabled={!canConfirm} onClick={() => void clear()}>Xác nhận bỏ gói</Button>
+    </>}>
+      <p>Thao tác bỏ toàn bộ lựa chọn gói chính thức của chuyến. Mẫu gói dự kiến, offer và chương trình tiếp tục được lưu.</p>
+      {!busy && !canConfirm && <p>Danh sách đã thay đổi. Đóng hộp thoại để đối chiếu lựa chọn hiện hành.</p>}
+    </Modal>}
+  </section>
 }
 
 function CrmOfficialPackageSelection({ cruiseId, query, editable, onSaved }: {
@@ -1016,10 +1078,13 @@ const inclusionLabels: Record<string, string> = { INCLUDED: 'Đã bao gồm', LI
 const show = (value: unknown) => evidenceText(value) ?? 'Chưa có thông tin trong bản đã gửi'
 export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
   const frozen = planEvidence(snapshot)
-  if (!frozen.hasPackages) return <Notice title="Chưa có bằng chứng gói trong hồ sơ">Cần đọc lại bản đã gửi trước khi xét duyệt.</Notice>
+  if (!frozen.hasPackages && frozen.saleScope !== 'CABIN_ONLY') return <Notice title="Chưa có bằng chứng gói trong hồ sơ">Cần đọc lại bản đã gửi trước khi xét duyệt.</Notice>
   return <section className={styles.commercial} aria-label="Gói và giá trong hồ sơ đã gửi">
-    <div className={styles.commercialGrid}>
-      <div className={styles.commercialBox}>
+    <div className={frozen.saleScope === 'CABIN_ONLY' ? v3.section : styles.commercialGrid}>
+      {frozen.saleScope === 'CABIN_ONLY' ? <div>
+        <h3>{saleScopeLabels.CABIN_ONLY}</h3>
+        {!frozen.valid && <Notice title="Bằng chứng bán phòng trong bản đã gửi chưa đầy đủ" tone="error">Đối chiếu giá phòng, thuế và phí cảng trong hồ sơ.</Notice>}
+      </div> : <div className={styles.commercialBox}>
         <h3>Gói du thuyền trong hồ sơ ({frozen.packages.length})</h3>
         {!frozen.packages.length && <p>Hồ sơ chưa chọn gói du thuyền.</p>}
         {frozen.packages.map((item, index) => <section className={styles.package} key={item.offerId ?? index}>
@@ -1057,7 +1122,7 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
             </div></details>
           )}
         </section>)}
-      </div>
+      </div>}
 
       <section className={styles.commercialBox}>
         <h3>Thuế và phí cảng trong hồ sơ</h3>
@@ -1076,9 +1141,7 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
   </section>
 }
 
-export function PlanTermsReference({ cruiseId, refreshKey }: { cruiseId: string; refreshKey: string }) {
-  const key = `crm-commercial-terms:${cruiseId}`
-  const terms = useReadQuery(`${key}:${refreshKey}`, useCallback(signal => saleTermsApi.readCurrent(cruiseId, signal), [cruiseId]), key)
+function PlanTermsReference({ terms }: { terms: CrmRead<CurrentSaleTerms> }) {
   return <section className={styles.selectionTerms} aria-label="Thuế và phí cảng của hồ sơ"><h3>Thuế và phí cảng</h3>
     <CrmReadFeedback query={terms} label="thuế và phí cảng" />
     {terms.data && <CurrentPlanTerms data={terms.data} />}

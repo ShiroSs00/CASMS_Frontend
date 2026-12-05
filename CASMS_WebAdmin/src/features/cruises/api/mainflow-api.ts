@@ -1,7 +1,8 @@
+import { isInitialPlanSubmission, submittedSaleScope, supportsCommercialScope, type SaleScope } from '../model/crm-commercial-scope'
 import {planEvidence} from '../model/plan-evidence'
 import { ApiError, apiRequest } from '@/shared/api'
 import {coordinatorDossierSections, preparationApi, type PreparationDashboard} from './preparation-api'
-export type DossierSubmission={preparationEvidence:string;preparationRevisions:Record<string,number>;pendingPreparationCodes:string[]}
+export type DossierSubmission={preparationEvidence:string;preparationRevisions:Record<string,number>;pendingPreparationCodes:string[];saleScope?:SaleScope}
 export type RevisionOptions={recallPackages?:boolean;recallSaleTerms?:boolean}
 export type MainflowAction='submit'|'withdraw'|'approve'|'reject'|'request-revision'|'ready'
 export type ProgramIssue={code:string;kind:'ACTIVITY'|'EXCURSION'|'SERVICE';itemId:string;name:string;startsAt:string|null;endsAt:string|null;earliestStart:string|null;latestEnd:string|null;timeZoneId:string|null}
@@ -17,6 +18,7 @@ export type PlanDecisionIntent={
  beforeReadyStatus:PlanView['readyStatus']
  reason:string
  submissionMode:'initial'|'supplement'|null
+ saleScope?:SaleScope
  pendingPreparationCodes:string[]
  preparationRevisions:Record<string,number>
  recallPackages:boolean
@@ -43,6 +45,10 @@ export function evaluateDecisionEvidence(actual:PlanView,intent:PlanDecisionInte
  if(atTarget){
   const reasonMatches=!['reject','request-revision'].includes(intent.action)||(atTarget.reason??'').trim()===intent.reason.trim()
   if(atTarget.action===expectedAction&&atTarget.actorId===intent.userId&&reasonMatches){
+   if (intent.action === 'submit' && intent.submissionMode === 'initial' && intent.saleScope) {
+    const scopeOutcome = submissionScopeEvidence(actual, targetRev, intent.saleScope)
+    if (scopeOutcome !== 'MATCHED') return { outcome: scopeOutcome === 'MISMATCHED' ? 'CONFLICTING_RESULT' : 'UNRESOLVED', event: atTarget }
+   }
    return {outcome:actual.revision>targetRev?'CONFIRMED_WITH_SUBSEQUENT_UPDATE':'CONFIRMED',event:atTarget}
   }
   return {outcome:'CONFLICTING_RESULT',event:atTarget}
@@ -55,6 +61,18 @@ export function evaluateDecisionEvidence(actual:PlanView,intent:PlanDecisionInte
  }
  return {outcome:'UNRESOLVED'}
 }
+function submissionScopeEvidence(view: PlanView, revision: number, expected: SaleScope) {
+ if (view.submittedRevision !== revision || view.submittedSnapshot == null) return 'UNAVAILABLE'
+ const actual = submittedSaleScope(view.submittedSnapshot)
+ if (actual === null) {
+  // The BE omits plannedSaleScope on whole-cruise snapshots.
+  if (!view.submittedSnapshot || typeof view.submittedSnapshot !== 'object' || Array.isArray(view.submittedSnapshot)
+   || 'plannedSaleScope' in view.submittedSnapshot || planEvidence(view.submittedSnapshot).packages.length === 0) return 'UNAVAILABLE'
+  return expected === 'WHOLE_CRUISE' ? 'MATCHED' : 'MISMATCHED'
+ }
+ return actual === expected ? 'MATCHED' : 'MISMATCHED'
+}
+
 const path=(id:string)=>`/cruise-plans/${encodeURIComponent(id)}`
 export function decodePlan(value:PlanView,id:string):PlanView{
  if(!value||value.cruiseId!==id||!Number.isSafeInteger(value.revision)||!['DRAFT','SUBMITTED','APPROVED','REJECTED','REVISION_REQUESTED','WITHDRAWN'].includes(value.planStatus)||!['NOT_READY','READY','INVALIDATED'].includes(value.readyStatus)||!Array.isArray(value.allowedActions)||!Array.isArray(value.planBlockers)||!Array.isArray(value.readyBlockers)||typeof value.fingerprint!=='string'||!value.windows)throw new ApiError('Không thể hoàn tất thao tác. Vui lòng tải lại và thử lại.',502)
@@ -75,7 +93,7 @@ export function decodePlan(value:PlanView,id:string):PlanView{
   const sa=value.staffingApproval
   if(typeof sa.requestId!=='string'||!sa.requestId||typeof sa.status!=='string'||!sa.status||(sa.revision!=null&&(!Number.isSafeInteger(sa.revision)||sa.revision<0)))throw new ApiError('Chưa đọc được trạng thái phê duyệt nhân sự liên kết.',502)
  }
- if(value.unifiedPackageReview&&value.submittedSnapshot!=null&&!planEvidence(value.submittedSnapshot).hasPackages)throw new ApiError('Bản hồ sơ thiếu bằng chứng gói đã chọn. Tải lại trước khi xét duyệt.',502)
+ if(value.unifiedPackageReview&&value.submittedSnapshot!=null&&submittedSaleScope(value.submittedSnapshot)!=='CABIN_ONLY'&&!planEvidence(value.submittedSnapshot).hasPackages)throw new ApiError('Bản hồ sơ thiếu bằng chứng gói đã chọn. Tải lại trước khi xét duyệt.',502)
  return value
 }
 export const mainflowApi={
@@ -84,6 +102,7 @@ export const mainflowApi={
  async action(view:PlanView,action:MainflowAction,reason:string,dossier?:DossierSubmission,revisionOptions?:RevisionOptions,actorUserId?:string){
   if(action==='submit'&&!dossier)throw new ApiError('Tải lại hồ sơ trước khi gửi.',422,'PREPARATION_REVISIONS_REQUIRED')
   const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(view.planStatus)?'supplement':'initial'):null
+  const saleScope = action === 'submit' && isInitialPlanSubmission(view.planStatus) && supportsCommercialScope(view) ? dossier?.saleScope : undefined
   const intent:PlanDecisionIntent={
    cruiseId:view.cruiseId,
    userId:actorUserId??'',
@@ -95,12 +114,15 @@ export const mainflowApi={
    beforeReadyStatus:view.readyStatus,
    reason:reason.trim(),
    submissionMode,
+   saleScope,
    pendingPreparationCodes:dossier?.pendingPreparationCodes??[],
    preparationRevisions:dossier?.preparationRevisions??{},
    recallPackages:Boolean(revisionOptions?.recallPackages),
    recallSaleTerms:Boolean(revisionOptions?.recallSaleTerms),
   }
-  const saved=decodePlan(await apiRequest<PlanView>(`${path(view.cruiseId)}/${action}`,{method:'POST',body:{expectedRevision:view.revision,reason,fingerprint:view.fingerprint,...(action==='submit'&&dossier?{preparationEvidence:dossier.preparationEvidence,preparationRevisions:dossier.preparationRevisions}:{}),...(action==='request-revision'&&revisionOptions?{recallPackages:Boolean(revisionOptions.recallPackages),recallSaleTerms:Boolean(revisionOptions.recallSaleTerms)}:{})}}),view.cruiseId)
+  const saved=decodePlan(await apiRequest<PlanView>(`${path(view.cruiseId)}/${action}`,{method:'POST',body:{expectedRevision:view.revision,reason,fingerprint:view.fingerprint,...(action==='submit'&&dossier?{preparationEvidence:dossier.preparationEvidence,preparationRevisions:dossier.preparationRevisions,...(saleScope?{saleScope}:{})}:{}),...(action==='request-revision'&&revisionOptions?{recallPackages:Boolean(revisionOptions.recallPackages),recallSaleTerms:Boolean(revisionOptions.recallSaleTerms)}:{})}}),view.cruiseId)
+  if(saleScope && submissionScopeEvidence(saved, view.revision + 1, saleScope) !== 'MATCHED')
+   throw new ApiError('Phản hồi chưa xác nhận phương án thương mại vừa trình. Hãy đối chiếu hồ sơ.',502)
   if(saved.revision<view.revision+1)throw new ApiError('Phản hồi máy chủ chưa xác nhận phiên bản quyết định mới. Vui lòng đối chiếu lại.',502)
   if(actorUserId&&saved.recentEvents){
    const immediate=evaluateDecisionEvidence(saved,intent)
@@ -108,6 +130,8 @@ export const mainflowApi={
   }
   let readback:PlanView
   try{readback=await this.get(view.cruiseId)}catch{return {...saved,readbackUnverified:true}}
+  if(saleScope && submissionScopeEvidence(readback, view.revision + 1, saleScope) !== 'MATCHED')
+   return {...readback,readbackUnverified:true}
   if(readback.revision<saved.revision)throw new ApiError('Hệ thống chưa xác nhận được kết quả. Vui lòng kiểm tra lại trạng thái trước khi gửi tiếp.',502)
   if(actorUserId&&readback.recentEvents){
    const verified=evaluateDecisionEvidence(readback,intent)

@@ -1,4 +1,8 @@
-import { ApiError, apiRequest } from '@/shared/api'
+import { ApiError, apiRequest, type useReadQuery } from '@/shared/api'
+import { decodeActivities, type ScopedActivity } from './scoped-activity'
+import { decodeCommercialExcursions, type ExcursionCommercial } from './scoped-excursion'
+
+export type CrmRead<T> = ReturnType<typeof useReadQuery<T>>
 
 export type Decimal = string | number
 export type CostInput = {
@@ -25,6 +29,7 @@ export type SupplyCosts = {
 }
 export type SupplySelection = {
   assignmentId: string; serviceScheduleId: string | null; activityId: string | null; excursionId: string | null
+  supplierId: string | null; offeringId: string | null; stationId: string | null; engagementType: string | null
   quantity: Decimal; unitCost: Decimal | null; currency: string | null; unit: string | null; costComponent: string | null; status: string
 }
 export type CabinProposal = {
@@ -50,8 +55,8 @@ function verified<T>(value: T, valid: boolean): T {
 const checkCosts = (value: CostLine[]) => verified(value, Array.isArray(value) && value.every(line => Boolean(line?.lineKey) && isRevision(line.revision)))
 const checkAssumption = (value: Assumption) => verified(value, Boolean(value) && isRevision(value.revision))
 const checkForecast = (value: Forecast) => verified(value, Boolean(value) && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status))
-const checkSupply = (value: SupplyCosts) => verified(value, Boolean(value) && isRevision(value.missingPriceCount)
-  && Array.isArray(value.totals) && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isRevision(row.assignments)))
+const checkSupply = (value: SupplyCosts) => verified(value, Boolean(value) && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
+  && isRevision(value.missingPriceCount) && Array.isArray(value.totals) && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isRevision(row.assignments)))
 const checkCabins = (value: CabinProposal[]) => verified(value, Array.isArray(value)
   && value.every(row => Boolean(row?.cabinType) && isRevision(row.revision) && typeof row.stale === 'boolean'))
 const checkRegulations = (value: RegulationDocuments) => verified(value, Boolean(value) && isRevision(value.privateRevision)
@@ -61,7 +66,38 @@ const checkRegulations = (value: RegulationDocuments) => verified(value, Boolean
 const preparationPath = (id: string) => `/cruises/${encodeURIComponent(id)}/preparation`
 const planPath = (id: string) => `/cruise-plans/${encodeURIComponent(id)}`
 
+export const programGroups = [
+  ['activities', 'Hoạt động trên tàu'], ['excursions', 'Tour trên bờ'], ['serving-windows', 'Dịch vụ'],
+] as const
+export type ProgramKind = typeof programGroups[number][0]
+export type ProgramResult = {
+  id: string; name: string; startsAt?: string; endsAt?: string; location?: string | null
+  capacity?: number | null; price?: number | null; currency?: string | null
+}
+export type ProgramResults = Record<ProgramKind, { rows: ProgramResult[] | null; error: Error | null }>
+
+async function programGroup(id: string, kind: ProgramKind, signal: AbortSignal): Promise<ProgramResult[]> {
+  const rows = await apiRequest<unknown>(`${planPath(id)}/${kind}`, { signal })
+  if (kind === 'activities') return decodeActivities(rows as ScopedActivity[], id)
+    .map(row => ({ ...row, startsAt: row.startTime, endsAt: row.endTime, currency: row.currencyCode }))
+  if (kind === 'excursions') return decodeCommercialExcursions(rows as ExcursionCommercial[])
+  const list = rows as ProgramResult[]
+  return verified(list, Array.isArray(list) && list.every(row => typeof row?.id === 'string' && typeof row.name === 'string'))
+}
+
 export const crmV3Api = {
+  async programResults(id: string, signal: AbortSignal): Promise<ProgramResults> {
+    const results = await Promise.allSettled(programGroups.map(([kind]) => programGroup(id, kind, signal)))
+    const asGroup = (result: PromiseSettledResult<ProgramResult[]>) => result.status === 'fulfilled'
+      ? { rows: result.value, error: null }
+      : { rows: null, error: result.reason instanceof Error ? result.reason : new Error('Chưa tải được kết quả chương trình.') }
+    return { activities: asGroup(results[0]), excursions: asGroup(results[1]), 'serving-windows': asGroup(results[2]) }
+  },
+  async supplierNames(signal: AbortSignal) {
+    const values = await apiRequest<{ supplierId: string; supplierName: string }[]>('/suppliers', { signal })
+    return verified(values, Array.isArray(values)
+      && values.every(row => typeof row?.supplierId === 'string' && typeof row.supplierName === 'string'))
+  },
   costLines: (id: string, signal: AbortSignal) => apiRequest<CostLine[]>(`${preparationPath(id)}/cost-lines`, { signal }).then(checkCosts),
   saveCost: (id: string, body: CostInput) => apiRequest<CostLine>(`${preparationPath(id)}/cost-lines`, { method: 'PUT', body })
     .then(value => verified(value, Boolean(value?.lineKey) && (!body.lineKey || value.lineKey === body.lineKey) && isRevision(value.revision))),

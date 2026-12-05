@@ -1,29 +1,17 @@
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { apiRequest, useReadQuery } from '@/shared/api'
+import { programGroups as groups, type CrmRead, type ProgramKind, type ProgramResults } from '../api/crm-v3-api'
 import { Button, DataTable, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { decodeActivities, type ScopedActivity } from '../api/scoped-activity'
-import { decodeCommercialExcursions, type ExcursionCommercial } from '../api/scoped-excursion'
 import styles from './CrmCruiseWorkspace.module.css'
 
-type Result={id:string;name:string;startsAt?:string;endsAt?:string;location?:string|null;capacity?:number|null;price?:number|null;currency?:string|null}
-const groups=[['activities','Hoạt động trên tàu'],['excursions','Tour trên bờ'],['serving-windows','Dịch vụ']] as const
-type Kind=typeof groups[number][0]
-export function CrmProgramResults({cruiseId,refreshKey}:{cruiseId:string;refreshKey:string}) {
+export function CrmProgramResults({query}:{query:CrmRead<ProgramResults>}) {
  const [params,setParams]=useSearchParams()
  const raw=params.get('result')
- const kind:Kind=groups.some(([key])=>key===raw)?raw as Kind:'activities'
+ const kind:ProgramKind=groups.some(([key])=>key===raw)?raw as ProgramKind:'activities'
  const [search,setSearch]=useState('')
  const [page,setPage]=useState(1)
- const key=`crm-program-results:${cruiseId}:${kind}`
- const read=useReadQuery(`${key}:${refreshKey}`,useCallback(async signal=>{
-  const data=await apiRequest<unknown>(`/cruise-plans/${encodeURIComponent(cruiseId)}/${kind}`,{signal})
-  if(kind==='activities')return decodeActivities(data as ScopedActivity[],cruiseId).map(row=>({...row,startsAt:row.startTime,endsAt:row.endTime,currency:row.currencyCode}))
-  if(kind==='excursions')return decodeCommercialExcursions(data as ExcursionCommercial[])
-  if(!Array.isArray(data))throw new Error('Chưa đọc được danh sách dịch vụ.')
-  return data as Result[]
- },[cruiseId,kind]),key)
+ const read = { ...query, data: query.data?.[kind].rows, error: query.error ?? query.data?.[kind].error }
  const filtered=(read.data??[]).filter(row=>`${row.name} ${row.location??''}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))
  const pages=Math.max(1,Math.ceil(filtered.length/12)),currentPage=Math.min(page,pages)
  return <section className={styles.resultWorkspace} aria-labelledby="crm-program-results-title" tabIndex={-1} id="crm-program-results">
