@@ -12,7 +12,6 @@ import {FrozenPlanPackages,PlanPackageSelection,PlanTermsReference} from './Plan
 import {allowedDepartureSections,type DepartureSection} from '../model/preparation'
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
-import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
 import { useCallback, useRef, useState } from 'react'
@@ -252,7 +251,6 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
        {message ? <div className={styles.conditionBody}><p>{message}</p></div>
         : <ProgramBlocker code={code} data={data} fixed={itineraryMode === 'FIXED'} />}
        {destination && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(destination[0])}>{destination[0] === 'fare-packages' ? 'Xem cấu hình gói' : `Mở ${destination[1].toLocaleLowerCase('vi-VN')}`}</Button>}
-       {crm && manager && mode !== 'dossier' && mode !== 'prepare' && code === 'SALE_TERMS_REQUIRED' && <SaleTermsSetupButton key={cruiseId} cruiseId={cruiseId} />}
       </li>
      )
     })}
@@ -460,7 +458,7 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
     </CrmDossierSection>
     <div className={crmDossier?crmStyles.dossierGrid:styles.dossierColumns}><CrmDossierSection name="terms" current={dossierNav.current} enabled={crmDossier}>
     {packageSelectionPlacement==='external' && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Xem gói và phiên bản giá đã chọn</Button>}
-    {!historical && packageSelectionPlacement==='external' && data.submittedSnapshot == null && <PlanTermsReference cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} editable={editablePlan} onChanged={refreshPlan} />}
+    {!historical && packageSelectionPlacement==='external' && data.submittedSnapshot == null && <PlanTermsReference cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} />}
       <div className={styles.dossierMainCol}>
         {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
         {historical&&!data.unifiedPackageReview&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary"/>}

@@ -2,7 +2,7 @@ import { ApiError } from '@/shared/api'
 import type { PlanView } from '../api/mainflow-api'
 import { uniqueConditionCodes } from './operations-issues'
 
-export type QueueMode = 'tour-dossiers' | 'section-groups' | 'port-fees' | 'planning-tasks'
+export type QueueMode = 'tour-dossiers' | 'section-groups' | 'planning-tasks'
 export type QueueFilter = 'pending' | 'reviewed' | 'returned'
 
 export type SubmittedBudgetStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'REVISION_REQUESTED'
@@ -53,7 +53,7 @@ export function decodeSubmittedBudgets(value: unknown): SubmittedBudget[] {
 export function queueSelection(params: URLSearchParams) {
   const mode = params.get('mode'), filter = params.get('filter')
   return {
-    mode: (['tour-dossiers', 'section-groups', 'port-fees', 'planning-tasks'].includes(mode ?? '') ? mode : 'tour-dossiers') as QueueMode,
+    mode: (['tour-dossiers', 'section-groups', 'planning-tasks'].includes(mode ?? '') ? mode : 'tour-dossiers') as QueueMode,
     filter: (['pending', 'reviewed', 'returned'].includes(filter ?? '') ? filter : 'pending') as QueueFilter,
   }
 }

@@ -7,11 +7,10 @@ import { planEvidence, frozenResource, evidenceText, evidenceNumber, evidenceRow
 import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
 import catalog from './PlanPackageCatalog.module.css'
-import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, useFormChanges } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
 import { packageIntents, planPackages, type Choice } from '../api/plan-packages'
-import { saleTermsApi } from '../api/sale-terms'
+import { saleTermsApi, type CurrentSaleTerms } from '../api/sale-terms'
 import { invalidPackageChoices, packageSelectionState } from '../model/package-selection-state'
-import { SaleTermsSetupButton } from './SaleTermsSetupButton'
 import { FarePackageDetailDrawer } from './FarePackageDetailDrawer'
 import {
   DEFAULT_PAGE_SIZE,
@@ -210,7 +209,7 @@ export function PlanPackageSelection({ presentation='catalog', cruiseId, onSaved
   const access = useSessionAccess()
   const editable = !readOnly && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_UPDATE_DRAFT')
   const query = useReadQuery('plan-package-selection:' + access.userId + ':' + access.status + ':' + cruiseId + ':' + refreshKey, useCallback(signal => planPackages(cruiseId, signal), [cruiseId]))
-  const terms = useReadQuery('plan-package-terms:' + access.userId + ':' + cruiseId + ':' + refreshKey, useCallback(signal => saleTermsApi.read(cruiseId, signal), [cruiseId]))
+  const terms = useReadQuery('plan-package-terms:' + access.userId + ':' + cruiseId + ':' + refreshKey, useCallback(signal => saleTermsApi.readCurrent(cruiseId, signal), [cruiseId]))
   const [draft, setDraft] = useState<Choice[] | null>(null)
   const [offerSearch, setOfferSearch] = useState('')
   const [scopeFilter, setScopeFilter] = useState<CatalogScopeFilter>('ALL')
@@ -762,65 +761,73 @@ export function PlanPackageSelection({ presentation='catalog', cruiseId, onSaved
       )}
 
       {/* Taxes and Port Fees — kept strictly separate from FarePackage cards */}
-      {preparation ? (
-        <section className={styles.selectionTerms} aria-label="Thuế và phí cảng">
-          <header>
-            <div>
-              <h3>Thuế và phí cảng</h3>
-              <p>Phụ trách: Quản lý vận hành · Tách biệt với cấu hình từng gói vé thương mại.</p>
-            </div>
-            {terms.data && !terms.loading && !terms.error && (
-              <Badge
-                label={termsLabels[terms.data.status]}
-                tone={terms.data.status === 'APPROVED' ? 'success' : ['MISSING', 'RETURNED'].includes(terms.data.status) ? 'warning' : 'neutral'}
-              />
-            )}
-          </header>
-          {terms.loading && <Loading label="Đang kiểm tra thuế và phí cảng…" />}
-          {terms.error && (
-            <Notice tone="error" title="Chưa xác định được cấu hình thuế và phí cảng">
-              <Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button>
-            </Notice>
-          )}
-          {!terms.loading && !terms.error && terms.data && (
-            <>
-              {terms.data.terms && (
-                <p>
-                  Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}
-                </p>
-              )}
-              {['MISSING', 'RETURNED'].includes(terms.data.status) ? (
-                <>
-                  <p>
-                    {terms.data.status === 'MISSING'
-                      ? 'Hồ sơ còn thiếu cấu hình thuế và phí cảng. Bạn có thể gửi yêu cầu để Quản lý vận hành bổ sung.'
-                      : 'Cấu hình đã bị trả lại. Quản lý vận hành cần cập nhật trước khi bạn gửi hồ sơ.'}
-                  </p>
-                  <SaleTermsSetupButton key={cruiseId} cruiseId={cruiseId} onSent={onSaved} />
-                </>
-              ) : (
-                <p>
-                  {terms.data.status === 'APPROVED'
-                    ? 'Thuế và phí cảng đã được phê duyệt.'
-                    : 'Đã có cấu hình để đưa vào hồ sơ. Việc xét duyệt thực hiện theo luồng của Quản lý vận hành.'}
-                </p>
-              )}
-            </>
-          )}
-        </section>
-      ) : (
-        <>
-          {terms.data?.terms && (
-            <p>Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}</p>
-          )}
-          {terms.error && <Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button>}
-        </>
-      )}
+      <section className={styles.selectionTerms} aria-label="Thuế và phí cảng">
+        <header><div>
+          <h3>Thuế và phí cảng</h3>
+          {preparation && <p>Dữ liệu từ danh mục dùng chung, chốt cùng hồ sơ chuyến.</p>}
+        </div></header>
+        {(terms.loading || terms.refreshing) && <Loading label="Đang kiểm tra thuế và phí cảng…" />}
+        {terms.error && <Notice tone="error" title="Chưa xác định được cấu hình thuế và phí cảng">
+          <Button tone="secondary" onClick={terms.retry}>Tải lại thuế và phí cảng</Button>
+        </Notice>}
+        {!terms.loading && !terms.error && terms.data && <CurrentPlanTerms data={terms.data}/>}
+      </section>
     </Panel>
   </>
 }
 
-const termsLabels = { MISSING: 'Chưa cấu hình', DRAFT: 'Đã lưu cấu hình', PENDING_APPROVAL: 'Chờ xét duyệt', APPROVED: 'Đã phê duyệt', RETURNED: 'Cần cập nhật' } as const
+const termsLabels = { READY: 'Đủ dữ liệu cấu hình', MISSING: 'Thiếu cấu hình', APPROVED: 'Đã được chốt theo hồ sơ' } as const
+const passageLabels = { ARRIVAL: 'Đến cảng', DEPARTURE: 'Rời cảng' } as const
+const effectiveDate = (value: string) => value.split('-').reverse().join('/')
+const catalogAmount = (value: number | null, currency: string) => value === null ? 'Chưa đủ dữ liệu'
+  : `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(value)} ${currency}`
+
+function CurrentPlanTerms({ data }: { data: CurrentSaleTerms }) {
+  const resolution = data.catalog
+  return <>
+    <Badge label={termsLabels[data.status]} tone={data.status === 'APPROVED' ? 'success' : data.status === 'MISSING' ? 'warning' : 'info'}/>
+    <p>{data.status === 'READY' ? 'Đã đủ dữ liệu cấu hình. Hồ sơ chuyến vẫn cần được phê duyệt.'
+      : data.status === 'APPROVED' ? 'Thuế và phí cảng đã được chốt theo hồ sơ được phê duyệt.'
+        : 'Thiếu cấu hình thuế hoặc phí cảng. Đối chiếu các lý do cần bổ sung bên dưới.'}</p>
+    {resolution ? <>
+      <RecordFacts entries={[
+        ['Phạm vi hành trình', resolution.trafficScope === 'DOMESTIC' ? 'Nội địa' : 'Quốc tế'],
+        ['Đối tượng hành khách', resolution.passengerScope === 'CRUISE_PASSENGER' ? 'Khách du thuyền' : 'Khách du lịch qua cảng'],
+        ['Đơn vị tiền tệ', resolution.currency],
+        ['Thuế suất', resolution.tax === null ? 'Chưa có dữ liệu thuế suất'
+          : new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 8 }).format(resolution.tax.data.rate)],
+        ['Tổng phí cảng mỗi khách', resolution.totalFeePerPassenger === null
+          ? 'Chưa đủ dữ liệu tính tổng' : catalogAmount(resolution.totalFeePerPassenger, resolution.currency)],
+        ['Số lượt cảng có biểu phí', resolution.fees.length],
+      ]}/>
+      <details>
+        <summary>Các lượt cảng có biểu phí ({resolution.fees.length})</summary>
+        {resolution.fees.length ? <ol>{resolution.fees.map((line, index) => <li key={`${line.stopId ?? 'boundary'}:${line.portId}:${line.event}:${line.effectiveOn}:${index}`}>
+          <strong>Lượt {index + 1}: {line.portName} ({line.portCode}) · {passageLabels[line.event]}</strong>
+          <p>Ngày áp dụng: {effectiveDate(line.effectiveOn)} · {line.tariff.data.nameVi}</p>
+          <p>Biểu phí: {catalogAmount(line.tariff.data.amount, line.tariff.data.currencyCode)}
+            {' · '}Thuế: {catalogAmount(line.feeTaxAmount, line.tariff.data.currencyCode)}
+            {' · '}Phải trả: {catalogAmount(line.payableAmount, line.tariff.data.currencyCode)}</p>
+        </li>)}</ol> : <p>Chưa có dòng phí cảng trong bản này.</p>}
+      </details>
+      {resolution.blockers.length > 0 && <div className={styles.selectionBlockers}>
+        <strong>Cấu hình cần bổ sung ({resolution.blockers.length})</strong>
+        <ul>{resolution.blockers.map((blocker, index) => <li key={`${blocker.code}:${index}`}>
+          <p>{blocker.reason}</p>
+          <p>{blocker.portName || blocker.portCode
+            ? `${blocker.portName ?? 'Chưa có tên cảng'}${blocker.portCode ? ` (${blocker.portCode})` : ''}`
+            : 'Phạm vi chung của hành trình'}
+            {' · '}{blocker.event ? passageLabels[blocker.event] : 'Không gắn với một lượt cảng'}
+            {' · '}Ngày hiệu lực: {effectiveDate(blocker.effectiveOn)}</p>
+        </li>)}</ul>
+      </div>}
+      {data.status === 'MISSING' && resolution.blockers.length === 0 && <p>Bản này chưa có chi tiết lý do thiếu cấu hình.</p>}
+    </> : <>
+      <p>Chưa có chi tiết catalog trong bản này.</p>
+      <p>Đơn vị tiền tệ: {data.currency}</p>
+    </>}
+  </>
+}
 
 const inclusionLabels: Record<string, string> = { INCLUDED: 'Đã bao gồm', LIMITED_INCLUDED: 'Đã bao gồm · Có giới hạn', OPTIONAL: 'Mua thêm nếu lựa chọn', NOT_INCLUDED: 'Không bao gồm' }
 const show = (value: unknown) => evidenceText(value) ?? 'Chưa có thông tin trong bản đã gửi'
@@ -886,13 +893,11 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
   </section>
 }
 
-export function PlanTermsReference({ cruiseId, refreshKey, editable, onChanged }: { cruiseId: string; refreshKey: string; editable: boolean; onChanged: () => void }) {
-  const terms = useReadQuery(`crm-dossier-terms:${cruiseId}:${refreshKey}`, useCallback(signal => saleTermsApi.read(cruiseId, signal), [cruiseId]))
+export function PlanTermsReference({ cruiseId, refreshKey }: { cruiseId: string; refreshKey: string }) {
+  const terms = useReadQuery(`crm-dossier-terms:${cruiseId}:${refreshKey}`, useCallback(signal => saleTermsApi.readCurrent(cruiseId, signal), [cruiseId]))
   return <section className={styles.selectionTerms} aria-label="Thuế và phí cảng của hồ sơ"><h3>Thuế và phí cảng</h3>
-    {terms.loading ? <Loading label="Đang tải thuế và phí cảng…" /> : terms.error ? <Notice title="Chưa xác minh được thuế và phí cảng" tone="error"><Button onClick={terms.retry}>Thử lại</Button></Notice> : terms.data && <>
-      <Badge label={termsLabels[terms.data.status]} tone={terms.data.status === 'APPROVED' ? 'success' : 'neutral'} />
-      {terms.data.terms && <p>Thuế: {chargeText(terms.data.terms.tax, true)} · Phí cảng: {chargeText(terms.data.terms.portFee, false, terms.data.currency)}</p>}
-      {editable && ['MISSING', 'RETURNED'].includes(terms.data.status) && <SaleTermsSetupButton cruiseId={cruiseId} onSent={onChanged} />}
-    </>}
+    {(terms.loading || terms.refreshing) && <Loading label="Đang tải thuế và phí cảng…" />}
+    {terms.error && <Notice title="Chưa xác minh được thuế và phí cảng" tone="error"><Button onClick={terms.retry}>Thử lại</Button></Notice>}
+    {!terms.loading && !terms.error && terms.data && <CurrentPlanTerms data={terms.data}/>}
   </section>
 }

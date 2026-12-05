@@ -5,12 +5,10 @@ import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { domainStatus } from '@/shared/i18n/business-copy'
 import { journeyTime } from '@/shared/lib/journey-time'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Icon, Loading, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, Field, Icon, Loading, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { mainflowApi, type PlanView } from '../api/mainflow-api'
-import { saleTermsApi, type SaleTermsSetup } from '../api/sale-terms'
 import { CruiseShipTag, ShipHullIcon } from '../components/CruiseShipTag'
 import { CruiseFrame } from '../components/CruiseUI'
-import { DepartureSaleTerms } from '../components/DepartureSaleTerms'
 import { SubmittedPreparationGroups, type SubmittedGroupItem } from '../components/SubmittedPreparationGroups'
 import {
   collectShipOptions,
@@ -50,7 +48,6 @@ export function CruisePlanQueuePage() {
   const access = useSessionAccess()
   const allowed = access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_READ')
   const canConfirmGroups = allowed && access.has('CRUISE_PREPARATION_CONFIRM')
-  const canSetFees = allowed && access.has('CRUISE_PRICING_APPROVE')
 
   const [searchParams, setSearchParams] = useSearchParams()
   const { mode: resolvedMode, filter } = queueSelection(searchParams)
@@ -67,20 +64,13 @@ export function CruisePlanQueuePage() {
       [shouldLoadGroups],
     ),
   )
-  const shouldLoadFees = canSetFees
-  const requests = useReadQuery(
-    `sale-terms-requests:${access.userId}:${shouldLoadFees}`,
-    useCallback(signal => (shouldLoadFees ? saleTermsApi.setupRequests(signal) : Promise.resolve(null)), [shouldLoadFees]),
-  )
   const retryPlans = query.retry
   const retryGroups = groupsQuery.retry
-  const retryFees = requests.retry
   useEffect(() => {
     if (!allowed) return
     const refreshQueues = () => {
       retryPlans()
       if (canConfirmGroups) retryGroups()
-      if (canSetFees) retryFees()
     }
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshQueues()
@@ -91,9 +81,7 @@ export function CruisePlanQueuePage() {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', refreshQueues)
     }
-  }, [allowed, canConfirmGroups, canSetFees, retryPlans, retryGroups, retryFees])
-  const [selected, setSelected] = useState<SaleTermsSetup | null>(null)
-  const [saved, setSaved] = useState('')
+  }, [allowed, canConfirmGroups, retryPlans, retryGroups])
   const selectMode = (next: QueueMode) => {
     const q = new URLSearchParams(searchParams)
     q.set('mode', next)
@@ -115,20 +103,17 @@ export function CruisePlanQueuePage() {
   const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>('ALL')
   const [timeWindow, setTimeWindow] = useState<TimeWindowFilter>('ALL')
   const [sortBy, setSortBy] = useState<SortKey>('oldest')
-  const [feeShipFilter, setFeeShipFilter] = useState('ALL')
   const [pageSize, setPageSize] = useState(20)
   const [page, setPage] = useState(1)
 
   const allPlans = useMemo(() => query.data ?? [], [query.data])
   const allGroups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
-  const feeRequests = useMemo(() => requests.data ?? [], [requests.data])
 
   const pendingPlansCount = useMemo(() => allPlans.filter(p => p.planStatus === 'SUBMITTED').length, [allPlans])
   const pendingGroupsCount = useMemo(() => allGroups.filter(g => g.status === 'SUBMITTED').length, [allGroups])
-  const pendingFeesCount = feeRequests.length
 
   const queueTabs = (() => {
-    const items: { id: QueueMode; label: string; icon: 'tour' | 'groups' | 'fees'; badge: string; pending: boolean }[] = [
+    const items: { id: QueueMode; label: string; icon: 'tour' | 'groups'; badge: string; pending: boolean }[] = [
       {
         id: 'tour-dossiers',
         label: 'Kế hoạch chuyến',
@@ -147,15 +132,6 @@ export function CruisePlanQueuePage() {
         pending: pendingGroupsCount > 0,
       })
     }
-    if (canSetFees) {
-      items.push({
-        id: 'port-fees',
-        label: 'Thuế và phí cảng',
-        icon: 'fees',
-        badge: queueCount(requests.data, shouldLoadFees && requests.loading, requests.error, pendingFeesCount, 'yêu cầu'),
-        pending: pendingFeesCount > 0,
-      })
-    }
     return items
   })()
 
@@ -166,12 +142,6 @@ export function CruisePlanQueuePage() {
 
   const tabPlans = useMemo(() => allPlans.filter(plan => matchesFilter(plan, filter)), [allPlans, filter])
   const shipOptions = useMemo(() => collectShipOptions(tabPlans), [tabPlans])
-  const feeShipOptions = useMemo(() => collectShipOptions(feeRequests), [feeRequests])
-  const filteredFeeRequests = useMemo(
-    () => (feeShipFilter === 'ALL' ? feeRequests : feeRequests.filter(item => shipGroupKey(item.shipName) === feeShipFilter)),
-    [feeRequests, feeShipFilter],
-  )
-
   const senderOptions = useMemo(() => {
     const set = new Set<string>()
     for (const plan of allPlans) {
@@ -322,7 +292,6 @@ export function CruisePlanQueuePage() {
     setNowMs(Date.now())
     query.retry()
     if (canConfirmGroups) groupsQuery.retry()
-    if (canSetFees) requests.retry()
   }
 
   return (
@@ -343,8 +312,6 @@ export function CruisePlanQueuePage() {
           <Notice title="Bạn không có quyền xem hồ sơ">{null}</Notice>
         ) : (
           <>
-            {saved && <Notice tone="success" title={`Đã lưu thuế và phí cảng cho ${saved}`}>{null}</Notice>}
-
             <Tabs id="ops-queue" label="Nhóm công việc xét duyệt" value={activeMode} onChange={selectMode}
               items={queueTabs.map(tab => ({ key: tab.id, label: <>{tab.label}{tab.badge && <span className={styles.queueCount}> ({tab.badge})</span>}</> }))} />
 
@@ -643,129 +610,10 @@ export function CruisePlanQueuePage() {
               </section>
             )}
 
-            {/* HÀNG ĐỢI 3: YÊU CẦU CẤU HÌNH THUẾ VÀ PHÍ CẢNG */}
-            {activeMode === 'port-fees' && canSetFees && (
-              <Panel
-                title="Yêu cầu cấu hình thuế và phí cảng"
-              >
-                {requests.loading && <Loading label="Đang tải yêu cầu…" />}
-                {requests.error && (
-                  <Notice title="Chưa tải được yêu cầu" tone="error">
-                    <Button tone="secondary" size="compact" onClick={requests.retry}>
-                      Thử lại
-                    </Button>
-                  </Notice>
-                )}
-                {!requests.loading && !requests.error && feeRequests.length === 0 && (
-                  <Empty title="Chưa có yêu cầu cấu hình thuế và phí cảng nào đang chờ" />
-                )}
-                {feeRequests.length > 0 && (
-                  <>
-                    {feeShipOptions.length > 1 && (
-                      <div className={styles.queueFilterGrid}>
-                        <Field htmlFor="ops-fees-ship" label="Lọc theo tàu">
-                          <select
-                            id="ops-fees-ship"
-                            value={feeShipFilter}
-                            onChange={event => setFeeShipFilter(event.target.value)}
-                          >
-                            <option value="ALL">Tất cả tàu</option>
-                            {feeShipOptions.map(ship => (
-                              <option key={ship.key} value={ship.key}>
-                                {ship.label} ({ship.count})
-                              </option>
-                            ))}
-                          </select>
-                        </Field>
-                        {feeShipFilter !== 'ALL' && (
-                          <div style={{ alignSelf: 'end' }}>
-                            <Button tone="secondary" size="compact" autoWidth onClick={() => setFeeShipFilter('ALL')}>
-                              Đặt lại bộ lọc
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {filteredFeeRequests.length === 0 ? (
-                      <Empty title="Không tìm thấy yêu cầu khớp bộ lọc tàu">
-                        <Button tone="secondary" size="compact" autoWidth onClick={() => setFeeShipFilter('ALL')}>
-                          Đặt lại bộ lọc
-                        </Button>
-                      </Empty>
-                    ) : (
-                      <DataTable
-                        label="Yêu cầu cấu hình thuế và phí cảng"
-                        headers={['Tàu', 'Chuyến khởi hành', 'Cảng đi và cảng về', 'Thao tác']}
-                      >
-                        {filteredFeeRequests.map(item => (
-                          <tr key={item.cruiseId}>
-                            <td>
-                              <CruiseShipTag shipName={item.shipName} />
-                            </td>
-                            <td>
-                              <div className={styles.queuePrimaryCell}>
-                                <strong>{item.cruiseName}</strong>
-                                <div className={styles.queueMetaRow}>
-                                  <span className={styles.queueCodeBadge}>{item.cruiseCode}</span>
-                                  {item.departureDatetime && (
-                                    <span className={styles.queueDepDate}>Khởi hành: {journeyTime(item.departureDatetime)}</span>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-                            <td>
-                              {item.departurePort} · {item.returnPort}
-                            </td>
-                            <td>
-                              <Button tone="primary" size="compact" autoWidth onClick={() => setSelected(item)}>
-                                Cấu hình thuế và phí
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                      </DataTable>
-                    )}
-                  </>
-                )}
-              </Panel>
-            )}
             </div>
           </>
         )}
 
-        {selected && canSetFees && (
-          <Modal
-            variant="drawer"
-            title="Thuế và phí cảng"
-            description={`${selected.cruiseName} · ${selected.cruiseCode}`}
-            onClose={() => setSelected(null)}
-          >
-            <div>
-              <p>
-                <strong>Cảng đi</strong> · {selected.departurePort}
-              </p>
-              <p>
-                <strong>Cảng về</strong> · {selected.returnPort}
-              </p>
-              {selected.ports.length > 0 && (
-                <p>
-                  <strong>Cảng ghé</strong> · {selected.ports.join(', ')}
-                </p>
-              )}
-            </div>
-            <DepartureSaleTerms
-              cruiseId={selected.cruiseId}
-              refreshKey={0}
-              setupOnly
-              unified
-              onChanged={() => {
-                setSaved(selected.cruiseCode)
-                setSelected(null)
-                requests.retry()
-              }}
-            />
-          </Modal>
-        )}
       </div>
     </CruiseFrame>
   )
