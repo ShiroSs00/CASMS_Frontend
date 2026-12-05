@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
@@ -65,14 +65,15 @@ type SelectionProps = {
   rows: SupplySelection[] | null
   supplierNames: ReadonlyMap<string, string>
   canEdit: boolean
+  revision: number | undefined
   onClose: () => void
   onChanged: () => void
 }
 export function AsmSupplySelection(props: SelectionProps) {
   const access = useSessionAccess()
-  return <AsmSupplySelectionInner key={JSON.stringify([access.userId, access.roles, access.permissions, props.cruiseId, props.target.kind, props.target.id])} {...props}/>
+  return <AsmSupplySelectionInner key={JSON.stringify([access.userId, props.cruiseId, props.target.kind, props.target.id])} {...props}/>
 }
-function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, onClose, onChanged }: SelectionProps) {
+function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, revision, onClose, onChanged }: SelectionProps) {
   const access = useSessionAccess()
   const [offeringId, setOfferingId] = useState('')
   const [quantity, setQuantity] = useState('')
@@ -86,9 +87,17 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
   const currentRows = verified?.source === rows ? verified.rows : rows ?? []
   const active = currentRows.find(row => row.status !== 'CANCELLED')
   const writable = canEdit && !forbidden && rows !== null && currentRows.filter(row => row.status !== 'CANCELLED').length <= 1
+  const canWriteNow = useRef(false)
+  useLayoutEffect(() => {
+    canWriteNow.current = writable
+    return () => { canWriteNow.current = false }
+  }, [writable])
   const choosing = writable && !active && !pending
-  const options = useReadQuery('asm-supply-options:' + access.userId + ':' + cruiseId + ':' + target.kind + ':' + target.id + ':' + choosing,
-    useCallback(signal => choosing ? asmSupplyApi.options(cruiseId, target, signal) : Promise.resolve(null), [choosing, cruiseId, target]))
+  const optionsScope = 'asm-supply-options:' + access.userId + ':' + cruiseId + ':' + target.kind + ':' + target.id
+  const options = useReadQuery(optionsScope + ':' + revision + ':' + choosing,
+    useCallback(signal => choosing ? asmSupplyApi.options(cruiseId, target, signal) : Promise.resolve(null), [choosing, cruiseId, target]),
+    optionsScope)
+  const draftOption = options.data?.find(row => row.offeringId === offeringId)
   const selected = options.data?.find(row => row.offeringId === offeringId && optionSelectable(row, target.kind))
   const normalized = quantity.trim().replace(',', '.')
   const numeric = Number(normalized)
@@ -135,6 +144,10 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
             onChanged()
             return
           }
+          if (!canWriteNow.current) {
+            setError('Quyền chỉnh sửa hoặc dữ liệu lịch đã thay đổi. Đối chiếu trước khi hủy.')
+            return
+          }
           await asmSupplyApi.cancel(cruiseId, target)
         } else {
           const result = await asmSupplyApi.select(cruiseId, target, intent.offeringId, normalized)
@@ -178,14 +191,15 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
       <p>{(active.supplierId ? supplierNames.get(active.supplierId) : null) ?? 'Chưa xác minh tên nhà cung cấp'} · {formatDecimal(active.quantity)} {active.unit}</p>
       <p>Giá vốn {unitCostText(active)}{deliveryText(active) ? ' · ' + deliveryText(active) : ''}</p>
       <p>Thành tiền dự kiến {estimatedSupplyAmount(active.quantity, active.unitCost, active.currency)} · {componentLabel(active.costComponent)}</p>
-      {active.costComponent === 'ALL_IN' && <p>Chi phí trọn gói</p>}
-      {active.costComponent === 'DIRECT_NON_LABOR' && <p>Chi phí trực tiếp ngoài nhân công</p>}
     </div>}
     {confirmCancel && <Notice title="Hủy lựa chọn hiện tại?" tone="warning">Sau khi máy chủ xác nhận hủy, bạn có thể chọn phương án khác.</Notice>}
     {currentRows.filter(row => row.status === 'CANCELLED').map(row =>
       <p key={row.assignmentId}>Đã hủy · {(row.supplierId ? supplierNames.get(row.supplierId) : null) ?? 'Nguồn cung trước đó'} · {formatDecimal(row.quantity)} {row.unit} · Giá vốn {unitCostText(row)}</p>)}
     {!writable && !pending && <p role="status">Nguồn cung chỉ đọc. Đối chiếu phân công, trạng thái và dữ liệu hiện hành trước khi chỉnh sửa.</p>}
-    {!choosing && !active && quantity && <Field label="Số lượng" htmlFor="asm-supply-quantity"><input id="asm-supply-quantity" value={quantity} disabled readOnly/></Field>}
+    {(!choosing || !optionsFresh || !options.data?.length) && !active && (offeringId || quantity) && <div className={styles.supply}>
+      {offeringId && <p>Phương án đã chọn · {draftOption ? `${draftOption.supplierName} · ${draftOption.code}` : 'Chờ đối chiếu lại'}</p>}
+      <Field label="Số lượng" htmlFor="asm-supply-quantity"><input id="asm-supply-quantity" value={quantity} disabled readOnly/></Field>
+    </div>}
     {choosing && (options.loading || options.refreshing) && <Loading label="Đang tải phương án cung ứng…" />}
     {choosing && options.error && <Notice title="Không tải được phương án" tone="error">
       <p>{errorText(options.error)}</p><Button tone="secondary" size="compact" onClick={options.retry}>Tải lại</Button>
@@ -202,10 +216,9 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
             onChange={() => setOfferingId(row.offeringId)} />
           <span><strong>{row.supplierName} · {row.code}</strong>
             <span>Giá vốn {unitCostText(row)}{row.maxQuantity == null ? '' : ' · Tối đa ' + row.maxQuantity.toLocaleString('vi-VN')}</span>
-            {row.costComponent === 'ALL_IN' && <span>Trọn gói</span>}
-            {row.costComponent === 'DIRECT_NON_LABOR' && <span>Chi phí trực tiếp ngoài nhân công</span>}
+            <span>{componentLabel(row.costComponent)}</span>
             {deliveryText(row) && <span>{deliveryText(row)}</span>}
-            {!row.selectable && <span>Phương án chưa đủ điều kiện chọn</span>}
+            {!optionSelectable(row, target.kind) && <span>Phương án chưa đủ điều kiện chọn</span>}
           </span>
         </label>)}
       </fieldset>
@@ -214,7 +227,7 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
         hint={selected?.unit ? 'Đơn vị theo phương án: ' + selected.unit : undefined}>
         <input id="asm-supply-quantity" inputMode="decimal" value={quantity} disabled={busy} onChange={event => setQuantity(event.target.value)} />
       </Field>
-      {selected && quantityValid && <p>Thành tiền dự kiến: <strong>{estimatedSupplyAmount(normalized, selected.unitCost, selected.currency)}</strong>. {componentLabel(selected.costComponent)}. Giá vốn không thay thế giá bán.</p>}
+      {selected && quantityValid && <p>Thành tiền dự kiến: <strong>{estimatedSupplyAmount(normalized, selected.unitCost, selected.currency)}</strong>.</p>}
     </form>}
   </Modal>
 }

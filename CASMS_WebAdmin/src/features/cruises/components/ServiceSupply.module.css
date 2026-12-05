@@ -4,6 +4,16 @@
 .actions{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
 .secondary{font-size:var(--text-sm);font-weight:400;color:var(--muted);margin-block:var(--space-1)}
 .identifier{overflow-wrap:anywhere;font-size:var(--text-sm)}
+.summary {
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+.summary span {
+  display: inline-block;
+  margin-inline-start: var(--space-3);
+  color: var(--muted);
+}
+.workspace > .form { margin-block-start: var(--space-2); }
 @media(max-width:48rem){
   .toolbar{grid-template-columns:1fr}.actions{align-items:stretch}.actions>label{width:100%}
   .workspace table{min-width:64rem}

@@ -278,15 +278,17 @@ export function AsmCruiseWorkspace({
         )}
 
 
-        {activeTab === 'handoff' && asmTask && (
+        {visited.includes('handoff') && asmTask && (
+          <div hidden={activeTab !== 'handoff'}>
           <AsmCruiseHandoff
             key={`${access.userId}:${cruise.cruiseId}`}
             cruiseId={cruise.cruiseId}
             task={asmTask}
             taskFresh={taskFresh}
+            active={activeTab === 'handoff'}
             onNavigateTab={(next, extra) => setTab(next, extra)}
             onChanged={refreshWorkspace}
-          />
+          /></div>
         )}
       </section>
     </div>
