@@ -338,6 +338,22 @@ const messages:Readonly<Record<string,string>>={
   SERVICE_ASSIGNEE_INELIGIBLE:'Nhân viên vừa chọn không còn hoạt động hoặc không thuộc danh sách nhân viên trên tàu của chuyến này. Giữ nguyên yêu cầu và chọn nhân viên khác.',
   SERVICE_START_NOT_ALLOWED:'Chưa thể bắt đầu phục vụ: chuyến phải đang khởi hành, đặt chỗ, hành khách và phân công phải còn hiệu lực. Tải lại thông tin trước khi thao tác.',
   SERVICE_START_OUTSIDE_WINDOW:'Chỉ có thể bắt đầu phục vụ trong khung giờ đã đặt của lượt này. Kiểm tra lại giờ phục vụ hiện tại.',
+  SUPPLIER_CAPABILITY_INVALID:'Năng lực phân loại không hợp lệ. Chỉ chọn các năng lực cung ứng bên ngoài đã xác định.',
+  SUPPLIER_CONTRACT_PERIOD_OVERLAP:'Khoảng thời gian hiệu lực bị trùng với phiên bản hợp đồng đang có hiệu lực cùng mã.',
+  SUPPLIER_CONTRACT_RENEWAL_INVALID:'Chỉ có thể gia hạn từ phiên bản mới nhất đã kích hoạt hoặc đã hết hiệu lực.',
+  SUPPLIER_CONTRACT_NOT_READY:'Chưa đủ điều kiện nghiệp vụ: nhà cung cấp cần đang hoạt động, đã xác minh và có phạm vi cung ứng phù hợp.',
+  SUPPLIER_CONTRACT_DATES_INVALID:'Khoảng ngày hiệu lực hoặc ngày ký hợp đồng không hợp lệ. Kiểm tra lại ngày bắt đầu, ngày kết thúc và ngày ký.',
+  SUPPLIER_CONTRACT_CODE_EXISTS:'Mã hợp đồng đã tồn tại cho nhà cung cấp này.',
+  SUPPLIER_CONTRACT_IMMUTABLE:'Hợp đồng không còn ở trạng thái bản nháp nên không thể bổ sung hoặc kích hoạt lại.',
+  SUPPLIER_OFFERING_SCOPE_INVALID:'Phạm vi cung ứng không khớp năng lực của nhà cung cấp, danh mục nguồn hoặc khu vực thuộc tàu đã chọn.',
+  SUPPLIER_OFFERING_CODE_EXISTS:'Mã offering đã tồn tại trong hợp đồng này.',
+  SUPPLIER_STATION_OFFERING_INVALID:'Station dịch vụ chỉ áp dụng cho phạm vi cung ứng dịch vụ trên tàu thuộc hợp đồng dài hạn và khớp tàu/khu vực.',
+  SUPPLIER_STATION_PLACEMENT_INVALID:'Khu vực hoặc máy POS không hợp lệ. Chọn khu vực dịch vụ thuộc mô hình tàu đã sẵn sàng và máy POS đang bật có quyền đọc dịch vụ tại đúng khu vực.',
+  SUPPLIER_MEMBER_CODE_EXISTS:'Mã nhân sự này đã tồn tại trong danh sách của nhà cung cấp. Vui lòng dùng mã khác.',
+  SUPPLIER_MEMBER_CREDENTIAL_INVALID:'Thông tin chứng từ năng lực chưa hợp lệ. Nếu nhập mã tham chiếu cần kèm ngày hết hạn; chức danh Thuyền trưởng bắt buộc có chứng từ còn hạn khi kích hoạt.',
+  SUPPLIER_WORKFORCE_CAPABILITY_REQUIRED:'Nhà cung cấp chưa có năng lực cung ứng thuyền viên hoặc nhân sự buồng phòng. Hãy cập nhật phân loại năng lực trước.',
+  SUPPLIER_MEMBER_CREATE_INVALID:'Nhân sự mới phải được tạo ở trạng thái Chờ kích hoạt với phiên bản 0.',
+  SUPPLIER_MEMBER_CODE_IMMUTABLE:'Mã nhân sự không thể thay đổi sau khi đã tạo.',
 }
 
 /** Reviewed business codes only. Free-text server messages cannot supply UI business copy. */

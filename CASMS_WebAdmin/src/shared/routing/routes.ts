@@ -285,6 +285,11 @@ export const routes = {
       buildUrl(`/operations/ships/${encodeSegment(shipId)}/regulations`, query),
     itineraryHistory: (query?: QueryRecord) => buildUrl('/operations/itinerary-history', query),
     passengerTracking: (query?: QueryRecord) => buildUrl('/operations/passenger-tracking', query),
+    suppliers: {
+      list: (query?: QueryRecord) => buildUrl('/operations/suppliers', query),
+      detail: (supplierId: string, query?: QueryRecord) =>
+        buildUrl(`/operations/suppliers/${encodeSegment(supplierId)}`, query),
+    },
   },
 
   bookingAgent: {

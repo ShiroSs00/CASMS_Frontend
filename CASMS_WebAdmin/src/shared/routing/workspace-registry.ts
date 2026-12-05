@@ -1452,6 +1452,25 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     navigationKey: '/operations/passenger-tracking',
     breadcrumbLabel: 'Hành khách trên tàu',
   }),
+  route({
+    id: 'operations.suppliers.list',
+    workspace: 'operations',
+    path: '/operations/suppliers',
+    allowedRoles: ['OPERATIONS_MANAGER'],
+    permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])],
+    navigationKey: '/operations/suppliers',
+    breadcrumbLabel: 'Nhà cung cấp',
+  }),
+  route({
+    id: 'operations.suppliers.detail',
+    workspace: 'operations',
+    path: '/operations/suppliers/:supplierId',
+    allowedRoles: ['OPERATIONS_MANAGER'],
+    permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])],
+    navigationKey: '/operations/suppliers',
+    breadcrumbLabel: 'Chi tiết nhà cung cấp',
+    parentRouteId: 'operations.suppliers.list',
+  }),
 
   // =========================================================================
   // BOOKING AGENT (/booking-agent)
