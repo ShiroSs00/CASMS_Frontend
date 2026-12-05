@@ -47,10 +47,11 @@ export type InventorySummary = {
 }
 export type PublicSellability = {
   publicDisplayEligible:boolean|null;publicSaleState:string|null;openedForSaleAt:string|null
+  saleScope?:string|null
   cruiseId:string;cruiseCode:string|null;cruiseName:string|null;departureDatetime:string|null;returnDatetime:string|null
   sellable:boolean|null;saleState:string|null;stopReason:string|null;stoppedAt:string|null;totalCapacity:number|null;remainingCapacity:number|null
   pricingPolicyVersion:string|null;currency:string|null;depositPercentage:number|null;finalPaymentCutoffDays:number|null
-  cabinTypes:{cabinType:string|null;baseFare:number|null;currency:string|null;totalSlots:number|null;availableSlots:number|null;sellable:boolean|null}[]|null
+  cabinTypes:{cabinType:string|null;baseFare:number|null;approvedRoomPriceVnd?:number|null;currency:string|null;totalSlots:number|null;availableSlots:number|null;sellable:boolean|null}[]|null
   availablePackages:{tourPackageId:string|null;packageCode:string|null;packageName:string|null;price:number|null;currency:string|null;mandatory:boolean|null;entitlementType:string|null;sellable:boolean|null}[]|null
 }
 export type PreparationSection = {sectionCode:string;sectionName:string|null;ownerRole:string|null;status:string|null;evidence:string|null;notes:string|null;submittedByUserId:string|null;submittedAt:string|null;confirmedByUserId:string|null;confirmedByUsername:string|null;confirmedAt:string|null;returnReason:string|null;returnedAt:string|null;revision:number|null;checkItems:{itemCode:string|null;itemName:string|null;ready:boolean|null;details:string|null}[]|null}
@@ -215,8 +216,8 @@ export function decodeInventory(value: unknown, id: string): InventorySummary {
 }
 export function decodePublicSellability(value:unknown,id:string):PublicSellability {
   const r=context(value,id)
-  return {cruiseId:id,publicDisplayEligible:flag(r,'publicDisplayEligible'),publicSaleState:text(r,'publicSaleState'),openedForSaleAt:instant(r,'openedForSaleAt'),cruiseCode:text(r,'cruiseCode'),cruiseName:text(r,'cruiseName'),departureDatetime:instant(r,'departureDatetime'),returnDatetime:instant(r,'returnDatetime'),sellable:flag(r,'sellable'),saleState:text(r,'saleState'),stopReason:text(r,'stopReason'),stoppedAt:instant(r,'stoppedAt'),totalCapacity:count(r,'totalCapacity'),remainingCapacity:count(r,'remainingCapacity'),pricingPolicyVersion:text(r,'pricingPolicyVersion'),currency:text(r,'currency'),depositPercentage:number(r,'depositPercentage'),finalPaymentCutoffDays:count(r,'finalPaymentCutoffDays'),
-    cabinTypes:rows(r,'cabinTypes')?.map(c=>({cabinType:text(c,'cabinType'),baseFare:number(c,'baseFare'),currency:text(c,'currency'),totalSlots:count(c,'totalSlots'),availableSlots:count(c,'availableSlots'),sellable:flag(c,'sellable')}))??null,
+  return {cruiseId:id,saleScope:text(r,'saleScope'),publicDisplayEligible:flag(r,'publicDisplayEligible'),publicSaleState:text(r,'publicSaleState'),openedForSaleAt:instant(r,'openedForSaleAt'),cruiseCode:text(r,'cruiseCode'),cruiseName:text(r,'cruiseName'),departureDatetime:instant(r,'departureDatetime'),returnDatetime:instant(r,'returnDatetime'),sellable:flag(r,'sellable'),saleState:text(r,'saleState'),stopReason:text(r,'stopReason'),stoppedAt:instant(r,'stoppedAt'),totalCapacity:count(r,'totalCapacity'),remainingCapacity:count(r,'remainingCapacity'),pricingPolicyVersion:text(r,'pricingPolicyVersion'),currency:text(r,'currency'),depositPercentage:number(r,'depositPercentage'),finalPaymentCutoffDays:count(r,'finalPaymentCutoffDays'),
+    cabinTypes:rows(r,'cabinTypes')?.map(c=>({cabinType:text(c,'cabinType'),baseFare:number(c,'baseFare'),approvedRoomPriceVnd:number(c,'approvedRoomPriceVnd'),currency:text(c,'currency'),totalSlots:count(c,'totalSlots'),availableSlots:count(c,'availableSlots'),sellable:flag(c,'sellable')}))??null,
     availablePackages:rows(r,'availablePackages')?.map(p=>({tourPackageId:text(p,'tourPackageId'),packageCode:text(p,'packageCode'),packageName:text(p,'packageName'),price:number(p,'price'),currency:text(p,'currency'),mandatory:flag(p,'mandatory'),entitlementType:text(p,'entitlementType'),sellable:flag(p,'sellable')}))??null}
 }
 export function decodeSaleReadiness(value: unknown, id: string): SaleReadiness {

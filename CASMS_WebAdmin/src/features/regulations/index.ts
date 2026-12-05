@@ -2,3 +2,6 @@ export { CruiseRegulationAssign, CruiseRegulationsPage, ShipRegulationsPage } fr
 export { RegulationDetailPage } from './pages/RegulationDetailPage'
 export { RegulationFormPage } from './pages/RegulationFormPage'
 export { RegulationListPage } from './pages/RegulationListPage'
+export { RegulationDocumentListPage } from './pages/RegulationDocumentListPage'
+export { RegulationDocumentDetailPage } from './pages/RegulationDocumentDetailPage'
+export { RegulationDocumentFormPage } from './pages/RegulationDocumentFormPage'

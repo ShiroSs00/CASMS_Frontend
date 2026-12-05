@@ -1,0 +1,23 @@
+.workspace, .form {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+.form {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block: var(--space-3);
+}
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-inline-size: 78ch;
+}
+.workspace th small { display: block; }

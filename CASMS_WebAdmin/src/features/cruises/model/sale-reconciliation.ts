@@ -64,6 +64,8 @@ export type ExecuteOpenSaleParams = {
   packageIds: string[]
   cruisePackageOfferIds: string[]
   needsFares: boolean
+  approvedCabinOnly?: boolean
+  unified?: boolean
   fingerprint: string
   eventIdentity: string
 }
@@ -77,8 +79,10 @@ export async function executeOpenSale(params: ExecuteOpenSaleParams): Promise<Op
       body: {
         expectedRevision: params.expectedRevision,
         saleScope: params.saleScope,
-        packageIds: params.saleScope === 'SELECTED_PACKAGES' ? params.packageIds : [],
-        cruisePackageOfferIds: params.needsFares ? sortedOffers : [],
+        ...(!params.approvedCabinOnly && (params.unified ? { farePackageOfferIds: sortedOffers } : {
+          packageIds: params.saleScope === 'SELECTED_PACKAGES' ? params.packageIds : [],
+          cruisePackageOfferIds: params.needsFares ? sortedOffers : [],
+        })),
         fingerprint: params.fingerprint,
         eventIdentity: params.eventIdentity,
       },
@@ -92,7 +96,7 @@ export async function executeOpenSale(params: ExecuteOpenSaleParams): Promise<Op
     saved.saleEventIdentity !== params.eventIdentity ||
     saved.saleScope !== params.saleScope ||
     !Number.isSafeInteger(saved.revision) ||
-    saved.revision < 0 ||
+    saved.revision <= params.expectedRevision ||
     !saved.openedForSaleAt ||
     !Number.isFinite(Date.parse(saved.openedForSaleAt))
   ) {
@@ -142,7 +146,7 @@ export async function executeOpenSale(params: ExecuteOpenSaleParams): Promise<Op
         502,
       )
     }
-    if (params.needsFares) {
+    if (params.needsFares || params.approvedCabinOnly) {
       let actualOffers: string[]
       try {
         actualOffers = (await cruisePackageApi.offers(params.cruiseId))
@@ -170,7 +174,7 @@ export async function executeOpenSale(params: ExecuteOpenSaleParams): Promise<Op
     throw new ApiError('Chưa đối chiếu được quyết định mở bán đã lưu.', 502)
   }
 
-  if (params.needsFares) {
+  if (params.needsFares || params.approvedCabinOnly) {
     let actualOffers: string[]
     try {
       actualOffers = (await cruisePackageApi.offers(params.cruiseId))
@@ -192,6 +196,8 @@ export async function reconcilePendingOpenSale(params: {
   cruiseId: string
   eventIdentity: string
   saleScope: SaleScope
+  expectedRevision?: number
+  offerIds?: string[]
 }): Promise<ReconcilePendingResult> {
   const actual = decodeSaleRecord(
     await apiRequest<SaleRecord>(`/cruise/${encodeURIComponent(params.cruiseId)}`),
@@ -201,7 +207,12 @@ export async function reconcilePendingOpenSale(params: {
     if (actual.stoppedAt) {
       return { outcome: 'SUBSEQUENTLY_STOPPED', record: actual }
     }
-    if (actual.status === 'PUBLISHED' && actual.saleScope === params.saleScope && actual.openedForSaleAt) {
+    if (actual.status === 'PUBLISHED' && actual.saleScope === params.saleScope && actual.openedForSaleAt &&
+        (params.expectedRevision == null || actual.revision > params.expectedRevision)) {
+      if (params.offerIds) {
+        const current = (await cruisePackageApi.offers(params.cruiseId)).filter(item => item.offer.saleEnabled).map(item => item.offer.id).sort()
+        if (JSON.stringify(current) !== JSON.stringify(params.offerIds)) throw new ApiError('Chưa xác minh được các gói đang bật bán.', 502)
+      }
       return { outcome: 'CONFIRMED', record: actual }
     }
     throw new ApiError(
@@ -209,5 +220,6 @@ export async function reconcilePendingOpenSale(params: {
       502,
     )
   }
+  if (actual.openedForSaleAt || actual.status === 'PUBLISHED') throw new ApiError('Chuyến đã có quyết định mở bán khác. Tải lại để đối chiếu.', 502)
   return { outcome: 'NOT_COMMITTED', record: actual }
 }

@@ -8,6 +8,7 @@ import { departureApi } from '../api/departure-api'
 import type { PlanView } from '../api/mainflow-api'
 import type { CruiseRecord } from '../model/cruise-record'
 import { readinessMessage } from '../model/readiness-copy'
+import { approvedUnifiedSaleScope } from '../model/sale-selection'
 import { useReadinessClock } from '../hooks/useReadinessClock'
 
 export function ResumeSale({ cruise, plan, onReady, onChanged }: {
@@ -19,8 +20,13 @@ export function ResumeSale({ cruise, plan, onReady, onChanged }: {
   const access = useSessionAccess()
   const allowed = access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_RESUME_SALE')
   const id = cruise.cruiseId
-  const gate = useReadQuery(JSON.stringify(['resume-sale', access.userId, id, cruise.revision, plan?.revision, allowed]),
-    useCallback(signal => allowed ? departureApi.saleReadiness(id, signal) : Promise.resolve(null), [id, allowed]))
+  const approvedScope = plan?.planStatus === 'APPROVED' && plan.unifiedPackageReview
+    ? approvedUnifiedSaleScope(plan.submittedSnapshot) : null
+  const cabinOnly = approvedScope === 'CABIN_ONLY'
+  const scopeVerified = !plan?.unifiedPackageReview || approvedScope !== null
+  const readGate = allowed && !!plan && scopeVerified
+  const gate = useReadQuery(JSON.stringify(['resume-sale', access.userId, id, cruise.revision, plan?.revision, readGate, cabinOnly]),
+    useCallback(signal => readGate ? departureApi.saleReadiness(id, signal, cabinOnly ? 'CABIN_ONLY' : undefined) : Promise.resolve(null), [id, readGate, cabinOnly]))
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
@@ -28,9 +34,10 @@ export function ResumeSale({ cruise, plan, onReady, onChanged }: {
   const [needsReady, setNeedsReady] = useState(false)
   const lock = useRef(false)
   const now = useReadinessClock(gate.data?.validUntil)
-  const canResume = allowed && Boolean(cruise.stoppedAt) && plan?.readyStatus === 'READY' && !needsReady &&
-    !gate.loading && !gate.error && gate.data?.ready === true && Array.isArray(gate.data.blockers) && gate.data.blockers.length === 0 &&
-    gate.data.cruiseRevision === cruise.revision && Boolean(gate.data.validUntil && Date.parse(gate.data.validUntil) > now)
+  const canResume = allowed && Boolean(cruise.stoppedAt) && plan?.readyStatus === 'READY' && !plan.readyNeedsRefresh && !needsReady && scopeVerified &&
+    (!cabinOnly || gate.data?.cabinOnlySalePermitted === true) &&
+    !gate.stale && gate.data?.ready === true && Array.isArray(gate.data.blockers) && gate.data.blockers.length === 0 &&
+    gate.data.cruiseRevision === cruise.revision && !!gate.data.fingerprint && Boolean(gate.data.validUntil && Date.parse(gate.data.validUntil) > now)
 
   async function resume() {
     if (!canResume || lock.current || uncertain || cruise.revision == null) return
@@ -40,7 +47,7 @@ export function ResumeSale({ cruise, plan, onReady, onChanged }: {
     try {
       const saved = await departureApi.resumeSale(id, { expectedRevision: cruise.revision })
       const record = await departureApi.publicSellability(id)
-      if (saved.cruiseId !== id || saved.status !== 'PUBLISHED' || saved.stoppedAt || record.cruiseId !== id || record.publicSaleState === 'STOPPED') {
+      if (saved.cruiseId !== id || saved.status !== 'PUBLISHED' || saved.stoppedAt || record.cruiseId !== id || record.publicSaleState === 'STOPPED' || approvedScope && (saved.saleScope !== approvedScope || record.saleScope !== approvedScope)) {
         throw new ApiError('Chưa đối chiếu được trạng thái bán sau thao tác.', 502)
       }
       setConfirm(false)
@@ -63,6 +70,7 @@ export function ResumeSale({ cruise, plan, onReady, onChanged }: {
   return <Notice title="Tiếp tục mở bán" tone="warning">
     {gate.loading && <Loading label="Đang kiểm tra điều kiện tiếp tục bán…"/>}
     {gate.error && <p>Chưa đọc được điều kiện tiếp tục bán.</p>}
+    {!scopeVerified && <p>Chưa xác minh được phạm vi bán của hồ sơ đã duyệt.</p>}
     {(needsReady || plan && plan.readyStatus !== 'READY') && <p>Cần xác nhận lại sẵn sàng mở bán ở Bước 2.</p>}
     {(needsReady || plan && plan.readyStatus !== 'READY') && onReady && <Button tone="secondary" onClick={onReady}>Đến bước xác nhận sẵn sàng mở bán</Button>}
     {gate.data?.blockers?.length ? <ul>{[...new Set(gate.data.blockers)].map(code => <li key={code}>{readinessMessage(code)}</li>)}</ul> : null}

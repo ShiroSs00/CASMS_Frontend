@@ -1,0 +1,30 @@
+.workspace, .form {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+.form {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-3);
+  align-items: end;
+  margin-block-end: var(--space-4);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+.workspace td, .workspace th {
+  overflow-wrap: anywhere;
+}
+.workspace td p, .workspace th p {
+  margin-block: var(--space-1);
+}

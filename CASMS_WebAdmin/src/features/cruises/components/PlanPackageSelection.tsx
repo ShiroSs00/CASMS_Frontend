@@ -1076,7 +1076,7 @@ function CrmOfficialPackageSelection({ cruiseId, query, editable, onSaved }: {
 
 const inclusionLabels: Record<string, string> = { INCLUDED: 'Đã bao gồm', LIMITED_INCLUDED: 'Đã bao gồm · Có giới hạn', OPTIONAL: 'Mua thêm nếu lựa chọn', NOT_INCLUDED: 'Không bao gồm' }
 const show = (value: unknown) => evidenceText(value) ?? 'Chưa có thông tin trong bản đã gửi'
-export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
+export function FrozenPlanPackages({ snapshot, showSaleCaps = false }: { snapshot: unknown; showSaleCaps?: boolean }) {
   const frozen = planEvidence(snapshot)
   if (!frozen.hasPackages && frozen.saleScope !== 'CABIN_ONLY') return <Notice title="Chưa có bằng chứng gói trong hồ sơ">Cần đọc lại bản đã gửi trước khi xét duyệt.</Notice>
   return <section className={styles.commercial} aria-label="Gói và giá trong hồ sơ đã gửi">
@@ -1094,6 +1094,7 @@ export function FrozenPlanPackages({ snapshot }: { snapshot: unknown }) {
           </div>
           <p className={styles.reference}>{item.category ?? 'Chưa có hạng cabin'}</p>
           <p className={styles.packagePrice}>{item.amount !== null && (item.currency === 'USD' || item.currency === 'VND') && item.priceUnit === 'PERSON' ? `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(item.amount)} ${item.currency}/người` : 'Chưa xác nhận được giá'}</p>
+          {showSaleCaps && (item.maxSaleQuantity !== null || item.maxCabins !== null) && <p>Giới hạn đã trình · {item.maxSaleQuantity != null ? `${item.maxSaleQuantity.toLocaleString('vi-VN')} khách` : 'Chưa có giới hạn khách'} · {item.maxCabins != null ? `${item.maxCabins.toLocaleString('vi-VN')} cabin` : 'Chưa có giới hạn cabin'}</p>}
           {!item.valid && <Notice title="Bằng chứng giá chưa đầy đủ" tone="error">Đọc lại hồ sơ để đối chiếu đúng gói và phiên bản giá trước khi quyết định.</Notice>}
           {item.benefits.length === 0 ? (
             <p className={styles.reference}>Không có quyền lợi bổ sung đi kèm trong gói này.</p>

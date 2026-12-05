@@ -24,10 +24,11 @@ function clock(instant:unknown,zone:unknown=SHIP_TIME_ZONE){
  catch{return `${journeyTime(instant,'UTC')} · UTC — chưa xác định múi giờ cảng`}
 }
 const percentage=(v:unknown)=>{const number=numeric(v);return number==null?'Chưa thiết lập':new Intl.NumberFormat('vi-VN',{style:'percent',maximumFractionDigits:2}).format(number)}
-export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all'}:{snapshot:unknown;includePricing?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'|'cabin-rates'}){
+export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all',showProgramPrices=true}:{snapshot:unknown;includePricing?:boolean;showProgramPrices?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'|'cabin-rates'}){
  const s=object(snapshot),c=object(s.cruise),ports=rows(s.ports)
  const saleScope = submittedSaleScope(snapshot) ?? (rows(s.packageEvidence).length > 0 ? 'WHOLE_CRUISE' : null)
  const portFor=(id:unknown)=>ports.find(port=>port.port_id===id)
+ const proposals=audience==='ops'?new Map(rows(s.roomPriceProposals).map(row=>[row.cabin_type,row])):null
  return <div className={styles.snapshot} data-audience={audience}>
   {(section==='all'||section==='summary')&&<section className={styles.overview} aria-label="Thông tin chuyến khởi hành đã gửi">
   <RecordFacts entries={[
@@ -39,11 +40,13 @@ export function PlanSnapshot({snapshot,includePricing=true,audience='ops',sectio
   ]}/>
   </section>}
   {Array.isArray(s.roomRatesV3)&&<SnapshotGroup visible={section==='all'||section==='cabin-rates'} title="Giá phòng trong hồ sơ đã gửi" count={rows(s.roomRatesV3).length} unit="loại phòng">
-    <DataTable label="Giá phòng trong bản gửi duyệt" headers={['Loại phòng','Số đêm','Tham chiếu / đêm','Phiên bản đề xuất','Giá phòng / chuyến','Căn cứ giá','Lý do','Tình trạng']} numericColumns={[1,2,3,4]}>
+    <DataTable label="Giá phòng trong bản gửi duyệt" headers={['Loại phòng','Số đêm','Tham chiếu / đêm','Phiên bản đề xuất',...(proposals?['Giá đề xuất / chuyến']:[]),'Giá phòng / chuyến','Căn cứ giá','Lý do','Tình trạng']} numericColumns={proposals?[1,2,3,4,5]:[1,2,3,4]}>
       {rows(s.roomRatesV3).map((row,index)=><tr key={String(row.cabin_type??index)}>
         <th scope="row">{typeof row.cabin_type==='string'?cabinTypeLabel(row.cabin_type):'Chưa xác định'}</th>
         <td>{formatDecimal(decimal(row.nights))}</td><td>{formatMoney(decimal(row.nightly_reference_vnd))}</td>
-        <td>{row.proposal_revision==null?'—':formatDecimal(decimal(row.proposal_revision))}</td><td>{formatMoney(decimal(row.room_amount_vnd))}</td>
+        <td>{row.proposal_revision==null?'—':formatDecimal(decimal(row.proposal_revision))}</td>
+        {proposals&&<td>{proposals.has(row.cabin_type)?formatMoney(decimal(proposals.get(row.cabin_type)?.proposed_vnd)):'—'}</td>}
+        <td>{formatMoney(decimal(row.room_amount_vnd))}</td>
         <td>{row.rate_source==='REFERENCE'?'Giá tham chiếu':row.rate_source==='PROPOSAL'?'Giá đề xuất':'Chưa xác định'}</td>
         <td className={styles.snapshotText}>{typeof row.reason==='string'&&row.reason?row.reason:'—'}</td>
         <td>{row.stale===true?'Cần rà soát':row.stale===false?'Theo căn cứ lúc nộp':'Chưa xác định'}</td>
@@ -73,14 +76,14 @@ export function PlanSnapshot({snapshot,includePricing=true,audience='ops',sectio
   </DataTable>:<p>Không có lần ghé cảng trong bản đã gửi.</p>}
   </SnapshotGroup>
   <SnapshotGroup visible={section==='all'||section==='program'} title="Hoạt động trên tàu" count={rows(s.activities).length} unit="hoạt động">
-  {rows(s.activities).length?<DataTable label="Hoạt động trong bản đã gửi" headers={['Hoạt động','Bắt đầu','Kết thúc','Sức chứa','Giá']}>
-    {rows(s.activities).map((a,index)=><tr key={String(a.onboard_activity_id??index)}><th scope="row">{value(a.activity_name)}</th><td>{clock(a.start_time)}</td><td>{clock(a.end_time)}</td><td>{value(a.capacity)}</td><td>{money(a.price,a.currency_code)}</td></tr>)}
+  {rows(s.activities).length?<DataTable label="Hoạt động trong bản đã gửi" headers={['Hoạt động','Bắt đầu','Kết thúc','Sức chứa',...(showProgramPrices?['Giá']:[])]}>
+    {rows(s.activities).map((a,index)=><tr key={String(a.onboard_activity_id??index)}><th scope="row">{value(a.activity_name)}</th><td>{clock(a.start_time)}</td><td>{clock(a.end_time)}</td><td>{value(a.capacity)}</td>{showProgramPrices&&<td>{money(a.price,a.currency_code)}</td>}</tr>)}
   </DataTable>:<p>Không có hoạt động trên tàu trong bản đã gửi.</p>}
   </SnapshotGroup>
   <SnapshotGroup visible={section==='all'||section==='program'} title="Tour trên bờ" count={rows(s.excursions).length} unit="tour">
-  {rows(s.excursions).length?<DataTable label="Tour trên bờ trong bản đã gửi" headers={['Tour trên bờ','Cảng','Bắt đầu','Dự kiến trở lại tàu','Sức chứa','Giá']}>
+  {rows(s.excursions).length?<DataTable label="Tour trên bờ trong bản đã gửi" headers={['Tour trên bờ','Cảng','Bắt đầu','Dự kiến trở lại tàu','Sức chứa',...(showProgramPrices?['Giá']:[])]}>
     {rows(s.excursions).map((e,index)=>{const stop=rows(s.stops).find(row=>row.cruise_stop_id===e.cruise_stop_id),port=portFor(stop?.port_id);return <tr key={String(e.shore_excursion_id??index)}>
-      <th scope="row">{value(e.excursion_name)}</th><td>{value(port?.port_name)}</td><td>{clock(e.start_time,port?.time_zone_id??null)}</td><td>{clock(e.planned_return_time,port?.time_zone_id??null)}</td><td>{value(e.maximum_capacity)}</td><td>{money(e.price,e.currency_code)}</td>
+      <th scope="row">{value(e.excursion_name)}</th><td>{value(port?.port_name)}</td><td>{clock(e.start_time,port?.time_zone_id??null)}</td><td>{clock(e.planned_return_time,port?.time_zone_id??null)}</td><td>{value(e.maximum_capacity)}</td>{showProgramPrices&&<td>{money(e.price,e.currency_code)}</td>}
     </tr>})}
   </DataTable>:<p>Không có tour trên bờ trong bản đã gửi.</p>}
   </SnapshotGroup>
