@@ -12,6 +12,7 @@ import { CruisePrograms } from './CruisePrograms'
 import { DeparturePackageManager } from './DeparturePackageManager'
 import { AsmCruiseOverview, type AsmWorkspaceTab } from './AsmCruiseOverview'
 import { AsmCruiseHandoff } from './AsmCruiseHandoff'
+import type { AsmTaskLink } from '../model/asm-v3-program'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import styles from './AsmCruiseWorkspace.module.css'
 
@@ -99,6 +100,7 @@ export function AsmCruiseWorkspace({
   ) ?? null
 
   const hasHandoff = Boolean(asmTask)
+  const taskFresh = !inboxQuery.stale
   const rawTab = routeTab ?? params.get('asmTab')
   const hasProgramDeepLink = Boolean(params.get('programKind') || params.get('openCreate') === '1')
   const hasOfferDeepLink = Boolean(params.get('offerId'))
@@ -116,12 +118,15 @@ export function AsmCruiseWorkspace({
     return params.get('work') === 'program' ? 'program' : 'overview'
   })()
 
-  const setTab = (next: AsmWorkspaceTab, extra?: { offerId?: string }) => {
+  const setTab = (next: AsmWorkspaceTab, extra?: AsmTaskLink) => {
     const query = new URLSearchParams(params)
     query.delete('openCreate')
     query.delete('work')
-    if (extra?.offerId) query.set('offerId', extra.offerId)
-    else query.delete('offerId')
+    for (const key of ['offerId', 'programKind', 'occurrenceId', 'programCheck', 'resourceId', 'resourceKind', 'locations', 'coverage'] as const) {
+      const value = extra?.[key]
+      if (value) query.set(key, value)
+      else query.delete(key)
+    }
 
     if (isCanonicalAsmRoute) {
       query.delete('asmTab')
@@ -229,7 +234,7 @@ export function AsmCruiseWorkspace({
           <AsmCruiseOverview
             detail={detail}
             task={asmTask}
-            taskLoading={inboxQuery.loading}
+            taskLoading={inboxQuery.loading || inboxQuery.refreshing}
             taskError={inboxQuery.error}
             onRetryTask={inboxQuery.retry}
             onChanged={refreshWorkspace}
@@ -245,6 +250,9 @@ export function AsmCruiseWorkspace({
             cruiseStatus={cruise.status}
             initialOfferId={params.get('offerId') ?? undefined}
             isAsmWorkspace
+            asmActive={activeTab === 'packages'}
+            asmCoverage={params.get('coverage') === '1'}
+            asmTourId={params.get('resourceKind') === 'SHORE' ? params.get('resourceId') ?? undefined : undefined}
             onChanged={refreshWorkspace}
             renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
           /></div>
@@ -261,6 +269,9 @@ export function AsmCruiseWorkspace({
             initialKind={initialProgramKind}
             autoOpenCreate={autoOpenProgramCreate}
             programWork
+            asmActive={activeTab === 'program'}
+            asmCanReadSupply={asmTask?.status === 'IN_PROGRESS' || asmTask?.status === 'COMPLETED'}
+            asmCanWriteSupply={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
             onChanged={refreshWorkspace}
           /></div>
         )}
@@ -270,6 +281,7 @@ export function AsmCruiseWorkspace({
           <AsmCruiseHandoff
             cruiseId={cruise.cruiseId}
             task={asmTask}
+            taskFresh={taskFresh}
             onNavigateTab={(next, extra) => setTab(next, extra)}
             onChanged={refreshWorkspace}
           />

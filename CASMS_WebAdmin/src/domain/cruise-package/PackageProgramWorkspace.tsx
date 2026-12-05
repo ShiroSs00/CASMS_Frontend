@@ -30,6 +30,7 @@ type Props = {
   departure?: string | null
   arrival?: string | null
   open: boolean
+  focusResource?: { id: string; kind: ProgramItem['resourceType'] }
   onClose: () => void
   onUpdated: (latest: ProgramCheck) => void
 }
@@ -44,9 +45,11 @@ function PackageProgramWorkspaceInner({
   cruiseId,
   departure,
   arrival,
+  focusResource,
   onClose,
   onUpdated,
 }: Props) {
+  const focusedItem = useRef<HTMLLIElement>(null)
   const [stage, setStage] = useState<'check' | 'supplement'>('check')
   const [checkLoading, setCheckLoading] = useState(true)
   const [checkError, setCheckError] = useState('')
@@ -266,6 +269,10 @@ function PackageProgramWorkspaceInner({
     }
   }
 
+  useEffect(() => {
+    if (focusResource && !checkLoading && !checkError && stage === 'check') focusedItem.current?.focus()
+  }, [focusResource, checkLoading, checkError, stage])
+  const isFocused = (item: ProgramItem) => focusResource?.kind === item.resourceType && focusResource.id === item.resourceId
   const serviceItems = (checkData?.items ?? []).filter(i => i.resourceType === 'SERVICE')
   const activityItems = (checkData?.items ?? []).filter(i => i.resourceType === 'ACTIVITY')
 
@@ -314,7 +321,8 @@ function PackageProgramWorkspaceInner({
                   <h4>Dịch vụ chưa được bổ sung ({serviceItems.length})</h4>
                   <ul className={styles.programMissingList}>
                     {serviceItems.map(item => (
-                      <li key={programItemKey(item.resourceType, item.resourceId)} className={styles.programMissingRow}>
+                      <li key={programItemKey(item.resourceType, item.resourceId)} ref={isFocused(item)?focusedItem:undefined}
+                        tabIndex={isFocused(item)?-1:undefined} className={styles.programMissingRow}>
                         <div>
                           <strong>{item.resourceName}</strong>{' '}
                           <Badge label={item.required ? 'Bắt buộc' : 'Tùy chọn'} tone={item.required ? 'warning' : 'neutral'} />{' '}
@@ -337,7 +345,8 @@ function PackageProgramWorkspaceInner({
                   <h4>Hoạt động chưa được bổ sung ({activityItems.length})</h4>
                   <ul className={styles.programMissingList}>
                     {activityItems.map(item => (
-                      <li key={programItemKey(item.resourceType, item.resourceId)} className={styles.programMissingRow}>
+                      <li key={programItemKey(item.resourceType, item.resourceId)} ref={isFocused(item)?focusedItem:undefined}
+                        tabIndex={isFocused(item)?-1:undefined} className={styles.programMissingRow}>
                         <div>
                           <strong>{item.resourceName}</strong>{' '}
                           <Badge label={item.required ? 'Bắt buộc' : 'Tùy chọn'} tone={item.required ? 'warning' : 'neutral'} />{' '}

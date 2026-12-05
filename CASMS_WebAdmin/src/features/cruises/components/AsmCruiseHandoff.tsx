@@ -3,18 +3,19 @@ import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { cruisePackageApi } from '@/domain/cruise-package'
 import { Badge, Button, Field, Loading, Notice, useUnsavedFormGuard } from '@/shared/ui'
-import { businessErrorMessage } from '@/shared/api/business-errors'
 import { parsePackageBenefitUnboundErrors } from '../staffing/v2-workflow'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { decodeCompletionIssues, readAsmHandoff, respondAsmHandoff, type AsmHandoffIntent } from '../api/asm-v3-api'
+import { resolveIssueTarget, asmIssueText, type AsmTaskLink } from '../model/asm-v3-program'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import type { AsmWorkspaceTab } from './AsmCruiseOverview'
 import styles from './AsmCruiseWorkspace.module.css'
 
-type CompletionIssue = { code: string; kind: string; id: string; message: string }
 type ProgramContextData = {
   planStatus: string
   unifiedPackageReview?: boolean
   mayConfigure?: boolean
-  completionIssues?: CompletionIssue[]
+  completionIssues?: unknown
 }
 
 function staffInitials(name: string): string {
@@ -23,30 +24,17 @@ function staffInitials(name: string): string {
   return name.slice(0, 2).toUpperCase()
 }
 
-function resolveIssueTarget(issue: CompletionIssue): { tab: AsmWorkspaceTab; label: string; offerId?: string } | null {
-  const kind = issue.kind.toUpperCase()
-  const code = issue.code.toUpperCase()
-  if (kind.includes('LOCATION') || code.includes('LOCATION') || code.includes('DECK')) {
-    return { tab: 'locations', label: 'Mở Đề nghị bố trí' }
-  }
-  if (kind.includes('OFFER') || kind.includes('PACKAGE') || code.includes('PRICE') || code.includes('PACKAGE')) {
-    return { tab: 'packages', label: 'Mở Gói và giá', offerId: issue.id || undefined }
-  }
-  if (kind.includes('ACTIVITY') || kind.includes('EXCURSION') || kind.includes('SERVICE')) {
-    return { tab: 'program', label: 'Mở Chương trình' }
-  }
-  return null
-}
-
 export function AsmCruiseHandoff({
   cruiseId,
   task,
+  taskFresh,
   onNavigateTab,
   onChanged,
 }: {
   cruiseId: string
   task: CruiseWorkTask
-  onNavigateTab: (tab: AsmWorkspaceTab, extra?: { offerId?: string }) => void
+  taskFresh: boolean
+  onNavigateTab: (tab: AsmWorkspaceTab, extra?: AsmTaskLink) => void
   onChanged: () => void
 }) {
   const access = useSessionAccess()
@@ -54,8 +42,9 @@ export function AsmCruiseHandoff({
   const [responseText, setResponseText] = useState('')
   const [busy, setBusy] = useState(false)
   const [mutationError, setMutationError] = useState<Error | null>(null)
+  const [pending, setPending] = useState<AsmHandoffIntent | null>(null)
   const lock = useRef(false)
-  const guard = useUnsavedFormGuard(Boolean(responseText.trim()), busy)
+  const guard = useUnsavedFormGuard(Boolean(responseText.trim()), busy || !!pending)
 
   const isCompleted = task.status === 'COMPLETED'
 
@@ -78,10 +67,10 @@ export function AsmCruiseHandoff({
     ),
   )
 
-  const completionIssues = useMemo(
-    () => programContext.data?.completionIssues ?? [],
-    [programContext.data?.completionIssues],
-  )
+  const contextIssues = useMemo(() => decodeCompletionIssues(programContext.data?.completionIssues), [programContext.data?.completionIssues])
+  const details = mutationError instanceof ApiError && mutationError.status === 422 ? mutationError.details : null
+  const rejectedIssues = details && typeof details === 'object' && 'issues' in details ? decodeCompletionIssues(details.issues) : null
+  const completionIssues = rejectedIssues ?? contextIssues ?? []
 
   const offerReminders = useMemo(() => {
     const offers = offersQuery.data ?? []
@@ -99,7 +88,7 @@ export function AsmCruiseHandoff({
       } else if (activePrices.every(p => p.status === 'DRAFT')) {
         items.push({
           id: `draft-price:${item.offer.id}`,
-          message: `Gói "${item.template.version.name}" (${item.offer.logicalCategory}) mới có giá nháp, chưa gửi phiên bản giá.`,
+          message: `Gói "${item.template.version.name}" (${item.offer.logicalCategory}) chỉ có phiên bản giá cũ. Kiểm tra và tạo phiên bản giá nếu cần.`,
           offerId: item.offer.id,
         })
       }
@@ -111,14 +100,16 @@ export function AsmCruiseHandoff({
 
   const contextVerified = Boolean(
     programContext.data
-    && Array.isArray(programContext.data.completionIssues)
+    && contextIssues !== null
     && !programContext.loading
     && !programContext.refreshing
     && !programContext.error,
   )
 
+  const mayRespond = taskFresh && Number.isSafeInteger(task.revision) && task.revision >= 0 &&
+    task.status === 'IN_PROGRESS' && task.canRespond === true && Boolean(task.assignee?.trim())
   const canCompleteNow = Boolean(
-    task.canRespond
+    mayRespond && !pending
     && contextVerified
     && completionIssues.length === 0
     && responseText.trim().length > 0
@@ -126,34 +117,61 @@ export function AsmCruiseHandoff({
   )
 
   const canReturnNow = Boolean(
-    task.canRespond
+    mayRespond && !pending
     && responseText.trim().length > 0
     && !busy,
   )
 
-  async function submitAction(action: 'ACCEPT' | 'COMPLETE' | 'RETURN') {
-    if (lock.current) return
+  function finishAction() {
+    setPending(null)
+    setResponseText('')
+    setMutationError(null)
+    programContext.retry()
+    offersQuery.retry()
+    onChanged()
+  }
+
+  async function reconcile() {
+    if (!pending || lock.current) return
+    lock.current = true
+    setBusy(true)
+    try {
+      const outcome = await readAsmHandoff(pending)
+      if (outcome === 'confirmed') {
+        finishAction()
+      } else if (outcome === 'unchanged') {
+        setPending(null)
+        setMutationError(new Error('Yêu cầu vẫn ở phiên bản trước. Kiểm tra điều kiện và nội dung trước khi gửi lại.'))
+        programContext.retry()
+        onChanged()
+      } else {
+        setMutationError(new Error('Chưa xác nhận được yêu cầu đã chuyển trạng thái. Kiểm tra hồ sơ chuyến trước khi tiếp tục.'))
+        onChanged()
+      }
+    } catch {
+      setMutationError(new Error('Chưa đọc được trạng thái bàn giao hiện hành.'))
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function submitAction(action: AsmHandoffIntent['action']) {
+    if (lock.current || pending || !taskFresh) return
+    if (action === 'ACCEPT' && (!task.canAccept || task.status !== 'PENDING')) return
     if (action === 'COMPLETE' && !canCompleteNow) return
     if (action === 'RETURN' && !canReturnNow) return
     lock.current = true
     setBusy(true)
     setMutationError(null)
+    const intent = { cruiseId, action, revision: task.revision, response: action === 'ACCEPT' ? '' : responseText.trim() }
     try {
-      await apiRequest(`/cruise-work/${encodeURIComponent(cruiseId)}/ASM`, {
-        method: 'PUT',
-        body: {
-          action,
-          revision: task.revision,
-          response: responseText.trim(),
-        },
-      })
-      setResponseText('')
-      programContext.retry()
-      offersQuery.retry()
-      onChanged()
+      await respondAsmHandoff(intent)
+      finishAction()
     } catch (cause) {
       setMutationError(cause instanceof Error ? cause : new Error('Chưa gửi được phản hồi bàn giao.'))
-      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
+      if (mutationOutcomeUnknown(cause)) setPending(intent)
+      if (cause instanceof ApiError && (cause.code === 'HANDOFF_CHANGED' || cause.status === 422)) {
         programContext.retry()
         onChanged()
       }
@@ -169,9 +187,10 @@ export function AsmCruiseHandoff({
         <div className={styles.dossierBox}>
           <div className={styles.dossierHeader}>
             <h2 className={styles.dossierTitle}>Hồ sơ bàn giao</h2>
-            <span className={styles.readOnlyTag}>Đã khóa chỉnh sửa</span>
+            <span className={styles.readOnlyTag}>Đã hoàn tất bàn giao</span>
           </div>
 
+          {taskFresh && task.staffingStatus === 'PENDING_FINANCE' && <p>Đang chờ Tài chính tiếp nhận.</p>}
           {task.assignee && (
             <div className={styles.avatarRow}>
               <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
@@ -191,6 +210,11 @@ export function AsmCruiseHandoff({
   return (
     <div className={styles.tabPanel}>
       {guard.prompt}
+      {pending && <Notice title="Cần đối chiếu trạng thái bàn giao" tone="warning">
+        <p>{mutationError?.message ?? 'Chưa nhận được xác nhận từ máy chủ.'}</p>
+        <Button tone="secondary" autoWidth disabled={busy} onClick={() => void reconcile()}>Đối chiếu trạng thái</Button>
+      </Notice>}
+      {!pending && mutationError && task.status === 'PENDING' && <Notice title="Chưa tiếp nhận được yêu cầu" tone="error">{mutationError.message}</Notice>}
       {task.status === 'RETURNED' && task.response && (
         <Notice tone="warning" title="Yêu cầu bổ sung">
           <p>{task.response}</p>
@@ -201,7 +225,7 @@ export function AsmCruiseHandoff({
         <div className={styles.dossierBox}>
           <div className={styles.dossierHeader}>
             <h2 className={styles.dossierTitle}>Chờ tiếp nhận yêu cầu</h2>
-            <Button busy={busy} size="compact" autoWidth onClick={() => void submitAction('ACCEPT')}>
+            <Button busy={busy} disabled={!taskFresh || !!pending} size="compact" autoWidth onClick={() => void submitAction('ACCEPT')}>
               Tiếp nhận yêu cầu
             </Button>
           </div>
@@ -212,7 +236,7 @@ export function AsmCruiseHandoff({
       <section className={styles.sectionBlock} aria-label="Điều kiện bàn giao từ máy chủ">
         <div className={styles.dossierHeader}>
           <h2 className={styles.sectionHeading}>Điều kiện bàn giao</h2>
-          <Button tone="secondary" size="compact" autoWidth disabled={programContext.loading} onClick={programContext.retry}>
+          <Button tone="secondary" size="compact" autoWidth disabled={programContext.loading || busy || !!pending} onClick={() => { setMutationError(null); programContext.retry() }}>
             Kiểm tra lại
           </Button>
         </div>
@@ -230,13 +254,15 @@ export function AsmCruiseHandoff({
           </Notice>
         )}
 
+        {programContext.data && contextIssues === null && !programContext.stale && <Notice title="Chưa xác minh được danh sách điều kiện bàn giao" tone="error">Tải lại danh sách trước khi hoàn tất.</Notice>}
+
         {contextVerified && completionIssues.length === 0 && (
           <p className={styles.mutedNote}>
             <Badge label="Đủ điều kiện bàn giao" tone="success" /> Không có điều kiện chặn từ máy chủ ở thời điểm kiểm tra.
           </p>
         )}
 
-        {programContext.data && completionIssues.length > 0 && (
+        {completionIssues.length > 0 && (
           <Notice tone="error" title={`Còn ${completionIssues.length} điều kiện bắt buộc trước khi hoàn tất`}>
             <ul className={styles.blockerList}>
               {completionIssues.map((issue, idx) => {
@@ -244,14 +270,15 @@ export function AsmCruiseHandoff({
                 return (
                   <li key={`${issue.code}:${issue.id}:${idx}`} className={styles.blockerItem}>
                     <div className={styles.blockerText}>
-                      <strong>{businessErrorMessage(issue.code, issue.message)}</strong>
+                      <strong>{asmIssueText(issue)}</strong>
+                      {target?.extra?.programKind && <p>{target.label.replace('Mở ', 'Loại chương trình · ')}</p>}
                     </div>
                     {target && (
                       <Button
                         tone="secondary"
                         size="compact"
                         autoWidth
-                        onClick={() => onNavigateTab(target.tab, target.offerId ? { offerId: target.offerId } : undefined)}
+                        onClick={() => onNavigateTab(target.tab, target.extra)}
                       >
                         {target.label} →
                       </Button>
@@ -263,7 +290,7 @@ export function AsmCruiseHandoff({
           </Notice>
         )}
 
-        {offerReminders.length > 0 && (
+        {!offersQuery.stale && offerReminders.length > 0 && (
           <Notice tone="info" title="Lưu ý về phiên bản giá">
             <ul className={styles.blockerList}>
               {offerReminders.map(reminder => (
@@ -293,14 +320,14 @@ export function AsmCruiseHandoff({
               rows={4}
               maxLength={2000}
               required
-              disabled={busy}
+              disabled={busy || !!pending}
               placeholder="VD: Đã hoàn tất gói thực tế, phiên bản giá, lịch chương trình và đề nghị bố trí dịch vụ."
               value={responseText}
               onChange={event => setResponseText(event.target.value)}
             />
           </Field>
 
-          {mutationError && (
+          {mutationError && !pending && (
             <Notice tone="error" title="Chưa thể gửi bàn giao">
               <p>{mutationError.message}</p>
               {parsedErrors.unboundGroups.length > 0 && (
@@ -325,7 +352,7 @@ export function AsmCruiseHandoff({
                   ))}
                 </ul>
               )}
-              {parsedErrors.otherIssues.length > 0 && (
+              {!rejectedIssues && parsedErrors.otherIssues.length > 0 && (
                 <ul>
                   {parsedErrors.otherIssues.map(issue => (
                     <li key={issue}>{issue}</li>
