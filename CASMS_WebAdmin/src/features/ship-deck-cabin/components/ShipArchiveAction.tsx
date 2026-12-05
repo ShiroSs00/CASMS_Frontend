@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { ApiError } from '@/shared/api'
+import { activeWorkspacePrefix } from '@/shared/routing'
 import { Button, Modal, Notice } from '@/shared/ui'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
 import { shipError } from '../ship-types/api'
@@ -24,10 +25,12 @@ const blockerLabels: Record<string, string> = {
 }
 
 export function ShipArchiveAction({ ship }: { ship: Ship }) {
+  const { pathname } = useLocation()
   const navigate = useNavigate()
   const locked = useRef(false)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ eligible: boolean; blockers: string[]; error?: string } | null>(null)
+  const shipsListPath = `${activeWorkspacePrefix(pathname, 'ship-management')}/ships`
 
   async function run(confirm: boolean) {
     if (locked.current) return
@@ -36,7 +39,7 @@ export function ShipArchiveAction({ ship }: { ship: Ship }) {
     try {
       if (confirm) {
         const archived = await shipDeckCabinApi.archiveShip(ship.id)
-        navigate('/ship-management/ships', { replace: true, state: { archivedShipName: archived.name } })
+        navigate(shipsListPath, { replace: true, state: { archivedShipName: archived.name } })
       } else {
         setResult(await shipDeckCabinApi.archiveEligibility(ship.id))
       }

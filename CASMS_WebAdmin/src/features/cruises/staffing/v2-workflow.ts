@@ -24,6 +24,10 @@ export function isForbiddenV2StaffingAction(
   request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined,
   action: StaffingAction,
 ): boolean {
+  if (request?.workflowVersion === 'V3') {
+    return ['HR_SUBMITTED', 'SEND_TO_HR', 'HR_APPROVED', 'HR_RETURN_SHIP', 'HR_RETURN_STAFF', 'CRM_RETURN_HR', 'CRM_RETURN_SHIP',
+      'PLANNER_CONFIRMED', 'OPS_APPROVED', 'OPS_RETURN_CRM', 'SHIP_CONFIRMED', 'RETURNED'].includes(action)
+  }
   return isV2Workflow(request) && FORBIDDEN_V2_STAFFING_ACTIONS.has(action)
 }
 
@@ -34,7 +38,7 @@ export function isForbiddenV2StaffingAction(
 export function isOpsActionableStaffingRequest(
   request: Pick<StaffingRequest, 'workflowVersion' | 'status'>,
 ): boolean {
-  if (isV2Workflow(request)) return false
+  if (isV2Workflow(request) || request.workflowVersion === 'V3') return false
   return request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED'
 }
 
@@ -241,6 +245,7 @@ export function staffingHrBeforeShip(request: Pick<StaffingRequest, 'workflowVer
   return request.workflowVersion === 'V2' && 'hrBeforeShip' in request && request.hrBeforeShip === true
 }
 export function staffingWorkflowTeams(request: Pick<StaffingRequest, 'workflowVersion'>): readonly string[] {
+  if (request.workflowVersion === 'V3') return ['Quản lý hoạt động và dịch vụ', 'Tài chính', 'Quản lý tàu', 'Quản lý lịch trình', 'Quản lý vận hành']
   const hr = 'Quản lý nhân sự', ship = 'Quản lý tàu'
   return ['Quản lý hoạt động và dịch vụ', ...(staffingHrBeforeShip(request) ? [hr, ship] : [ship, hr]), 'Quản lý lịch trình', 'Quản lý vận hành']
 }

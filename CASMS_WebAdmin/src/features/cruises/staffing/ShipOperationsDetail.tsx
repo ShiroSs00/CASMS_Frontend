@@ -93,19 +93,19 @@ export function ShipOperationsDetail({
 
   const tabs: { key: ShipOperationSection; label: string }[] = []
   if (hasStaffing) {
-    tabs.push({ key: 'staffing', label: 'Phương án khu vực & nhân sự' })
+    tabs.push({ key: 'staffing', label: 'Phương án phục vụ & POS' })
   }
   tabs.push({
     key: 'service-locations',
     label: cruise?.pendingServiceLocations
-      ? `Dịch vụ cần bố trí (${cruise.pendingServiceLocations})`
-      : 'Dịch vụ cần bố trí',
+      ? `Bố trí dịch vụ (${cruise.pendingServiceLocations})`
+      : 'Bố trí dịch vụ',
   })
   if (showHandoffTab) {
     tabs.push({ key: 'handoff', label: 'Xác nhận tàu độc lập' })
   }
 
-  const cruiseTitle = cruise?.cruiseName ?? request?.cruiseName ?? 'Phương án vận hành'
+  const cruiseTitle = cruise?.cruiseName ?? request?.cruiseName ?? 'Phương án phục vụ chuyến'
   const cruiseCode = cruise?.cruiseCode ?? request?.cruiseCode ?? ''
   const departure = cruise?.departureAt ?? request?.departure ?? null
   const returning = cruise?.returnAt ?? request?.returning ?? null

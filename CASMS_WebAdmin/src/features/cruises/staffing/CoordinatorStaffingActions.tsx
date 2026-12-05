@@ -13,8 +13,8 @@ export function CoordinatorStaffingActions({request,disabled,onChanged}:{request
  const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false)
  const lock=useRef(false)
  const first=staffingHrBeforeShip(request)
- const choices:('CRM_RETURN_HR'|'CRM_RETURN_SHIP')[]=first?(['SHIP_REVIEWED','PLANNER_CONFIRMED'].includes(request.status)?['CRM_RETURN_HR','CRM_RETURN_SHIP']:[]):request.shipPlanStale||request.status==='OPS_APPROVED'?['CRM_RETURN_SHIP']:['HR_SUBMITTED','SHIP_CONFIRMED'].includes(request.status)?['CRM_RETURN_HR']:request.status==='SHIP_REVIEWED'?['CRM_RETURN_SHIP']:[]
- const allowed=!disabled&&access.canDo('CRUISE_PREPARATION_SUBMIT')
+ const choices:('CRM_RETURN_HR'|'CRM_RETURN_SHIP')[]=request.workflowVersion==='V3'?[]:first?(['SHIP_REVIEWED','PLANNER_CONFIRMED'].includes(request.status)?['CRM_RETURN_HR','CRM_RETURN_SHIP']:[]):request.shipPlanStale||request.status==='OPS_APPROVED'?['CRM_RETURN_SHIP']:['HR_SUBMITTED','SHIP_CONFIRMED'].includes(request.status)?['CRM_RETURN_HR']:request.status==='SHIP_REVIEWED'?['CRM_RETURN_SHIP']:[]
+ const allowed=!disabled&&request.workflowVersion!=='V3'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
  useFormChanges(Boolean(reason.trim())||uncertain,busy)
  async function reconcile(){
   if(lock.current)return

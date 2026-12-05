@@ -1,6 +1,6 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
-import { useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { routes } from '@/shared/routing'
 import { journeyTime } from '@/shared/lib/journey-time'
@@ -16,10 +16,12 @@ import { CruiseFrame } from './CruiseUI'
 import { OperatingBudget } from './OperatingBudget'
 import { PlanSnapshot } from './PlanSnapshot'
 import { CruisePlanReview } from './CruisePlanReview'
-import { PlanPackageSelection, FrozenPlanPackages } from './PlanPackageSelection'
+import { CrmCommercialPackages, FrozenPlanPackages } from './PlanPackageSelection'
 import { DepartureScheduleRead } from './DepartureData'
 import { DepartureDelayHistory } from './DepartureDelayHistory'
-import { CruiseRegulationsPanel } from './CruiseRegulationsPanel'
+import { CrmEconomics } from './CrmEconomics'
+import { CrmCabinRateProposals } from './CrmCabinRateProposals'
+import { CrmRegulationDocuments } from './CrmRegulationDocuments'
 import { CrmCoordination } from './CrmCoordination'
 import { CrmProgramResults } from './CrmProgramResults'
 import type { OperatingBudget as Budget } from '../api/preparation-api'
@@ -36,7 +38,7 @@ function crmTab(section: string | null, review: boolean): Tab {
 const sections: Record<Tab, DepartureSection> = { overview: 'overview', schedule: 'schedule', coordination: 'staff', packages: 'fare-packages', dossier: 'preparation' }
 
 /** CRM composes planning and coordination; department editors remain in their workspaces. */
-export function CrmCruiseWorkspace({ renderRegulationAssignment }: { renderRegulationAssignment?: (id: string, onSaved: () => void) => ReactNode }) {
+export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: string, onSaved: () => void) => ReactNode }) => ReactNode = function CrmCruiseWorkspace() {
   const { cruiseId = '' } = useParams()
   const access = useSessionAccess()
   const [params, setParams] = useSearchParams()
@@ -46,24 +48,39 @@ export function CrmCruiseWorkspace({ renderRegulationAssignment }: { renderRegul
   const liveBudget=Boolean(state.data&&!['COMPLETED','CANCELLED'].includes(state.data.cruise.status))
   const budget=useReadQuery(`crm-budget:${cruiseId}:${epoch}:${liveBudget}`,useCallback(signal=>liveBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[cruiseId,liveBudget]),`crm-budget:${cruiseId}`)
   const plan = usePlanQuery(cruiseId, String(epoch), access.has('CRUISE_READ'))
-  const reload = () => { setEpoch(value => value + 1); plan.retry(); budget.retry(); void refresh() }
+  const reload = () => { setEpoch(value => value + 1); plan.retry(); void refresh() }
   usePageActivation(reload, Boolean(cruiseId), ['STAFFING_', 'CRUISE_'])
   const tab = crmTab(params.get('section'), params.get('step') === 'review')
   const [visited, setVisited] = useState<Tab[]>([tab])
   if (!visited.includes(tab)) setVisited([...visited, tab])
-  const onSection = (section: DepartureSection) => {
+  const onSection = (section: DepartureSection, focus?: string) => {
     const next = new URLSearchParams(params)
     next.set('section', section); next.delete('step'); next.delete('stage')
+    if (focus) next.set('focus', focus)
+    else next.delete('focus')
     setParams(next, { preventScrollReset: true })
   }
-  const showResults=()=>{setResultsOpen(true);onSection('program');requestAnimationFrame(()=>document.getElementById('crm-program-results')?.focus())}
-  const showBudget=()=>{onSection('overview');requestAnimationFrame(()=>{const target=document.getElementById('crm-budget');target?.scrollIntoView({block:'center'});target?.focus()})}
+  const focusId = params.get('focus')
+  const detailLoaded = Boolean(state.data)
+  useEffect(() => {
+    if (!focusId || !detailLoaded || !['crm-budget','crm-economics','crm-room-rates','crm-regulation-documents','crm-program-results','crm-coordination'].includes(focusId)) return
+    const target = document.getElementById(focusId === 'crm-coordination' ? 'crm-cruise-panel-coordination' : focusId)
+    if (target) {
+      target.tabIndex = -1
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'start' })
+    }
+  }, [focusId, tab, detailLoaded])
+  const showResults=()=>{setResultsOpen(true);onSection('program','crm-program-results')}
+  const showBudget=()=>onSection('overview','crm-budget')
   if (!state.data) return <CruiseFrame>{state.status === 'error' ? <Notice title="Chưa mở được chuyến khởi hành" tone="error"><p>{state.error}</p><Button onClick={reload}>Thử lại</Button></Notice> : <Loading label="Đang tải chuyến khởi hành…" />}</CruiseFrame>
   const detail = state.data, cruise = detail.cruise
   const historical = cruise.status === 'COMPLETED' || cruise.status === 'CANCELLED'
   const verified = state.status === 'ready' && !plan.loading && !plan.refreshing && !plan.error && Boolean(plan.data)
   const editable = verified && cruise.status === 'DRAFT' && Boolean(plan.data && ['DRAFT', 'WITHDRAWN', 'REVISION_REQUESTED'].includes(plan.data.planStatus))
   const refreshKey = `${epoch}:${cruise.revision}`
+  const canReadV3 = access.has('CRUISE_PREPARATION_SUBMIT')
+  const canEditV3 = editable && access.canDo('CRUISE_PREPARATION_SUBMIT')
   return <CruiseFrame><UnsavedForms><div className={styles.workspace}>
     <PageHeader title={cruise.cruiseName} breadcrumbItems={[{ label: 'Chuyến khởi hành', to: cruiseListReturn(params.get('returnTo')) }]} actions={<>
       <ButtonLink tone="secondary" to={cruiseListReturn(params.get('returnTo'))}>Danh sách chuyến</ButtonLink>
@@ -80,20 +97,26 @@ export function CrmCruiseWorkspace({ renderRegulationAssignment }: { renderRegul
        <div id="crm-budget" tabIndex={-1} className={styles.overviewSection}><CrmBudget query={budget} cruiseId={cruiseId} editable={editable} onChanged={reload} historical={historical} snapshot={plan.data?.submittedSnapshot}/></div>
        <section className={styles.overviewSection}><h2>Lịch trình nguồn</h2><p>{cruise.sourceTripCode??'Chưa có thông tin nguồn'}{cruise.sourceVersionNumber!=null?` · Phiên bản ${cruise.sourceVersionNumber}`:''}</p>{cruise.sourceTripId&&cruise.sourceVersionId&&<ButtonLink tone="secondary" to={`${routes.cruiseManagement.trips.list()}/${encodeURIComponent(cruise.sourceTripId)}/schedule?${new URLSearchParams({versionId:cruise.sourceVersionId,returnTo:routes.cruiseManagement.cruises.detail(cruiseId)})}`}>Xem lịch trình mẫu</ButtonLink>}</section>
       </div>
-      {access.canDo('CRUISE_REGULATION_READ') && <CruiseRegulationsPanel detail={detail} loading={detail.supplementaryLoading} error={detail.supplementaryErrors?.regulations} checkEpoch={epoch} canAssign={editable && access.canDo('CRUISE_REGULATION_ASSIGN')} canReadDetail={access.canDo('CRUISE_REGULATION_READ')} onReloadDetail={reload} renderAssignment={editable ? renderRegulationAssignment : undefined} />}
+      {!historical && canReadV3 && <CrmEconomics anchorId="crm-economics" cruiseId={cruiseId} refreshKey={refreshKey} canEdit={canEditV3 && !budget.stale && budget.data?.canEdit === true} onChanged={reload}/>}
+      {historical && plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" section="regulations" includePricing={false}/>}
     </section>}
     {visited.includes('schedule') && <section hidden={tab !== 'schedule'} role="tabpanel" id="crm-cruise-panel-schedule" aria-labelledby="crm-cruise-tab-schedule" className={styles.panel}><DepartureScheduleRead cruise={cruise} readOnly presentation="crm" toolbarAction={<Button tone="text" onClick={showResults}>Xem kết quả chương trình</Button>} /><DepartureDelayHistory id={cruiseId} userId={access.userId ?? ''} refreshKey={epoch} /></section>}
     {visited.includes('coordination') && <section hidden={tab !== 'coordination'} role="tabpanel" id="crm-cruise-panel-coordination" aria-labelledby="crm-cruise-tab-coordination" className={styles.panel}>
-      {historical ? <Panel title="Kết quả phối hợp"><p>Chỉ xem kết quả đã lưu của chuyến.</p>{plan.data?.submittedSnapshot != null ? <Button onClick={() => onSection('preparation')}>Xem hồ sơ đã gửi</Button> : <p>Chưa có dữ liệu lịch sử được xác minh.</p>}</Panel> : <CrmCoordination budget={budget} plan={plan} onBudget={showBudget} onResults={showResults} onDossier={()=>onSection('preparation')} cruiseId={cruiseId} refreshKey={refreshKey} editable={verified && cruise.status === 'DRAFT' && access.canDo('CRUISE_PREPARATION_SUBMIT')} onChanged={reload} />}
-      {historical ? plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" includePricing={false} /> : (resultsOpen||params.get('section')==='program'?<CrmProgramResults cruiseId={cruiseId}/>:null)}
+      {historical ? <Panel title="Kết quả phối hợp"><p>Chỉ xem kết quả đã lưu của chuyến.</p>{plan.data?.submittedSnapshot != null ? <Button onClick={() => onSection('preparation')}>Xem hồ sơ đã gửi</Button> : <p>Chưa có dữ liệu lịch sử được xác minh.</p>}</Panel> : <CrmCoordination budget={budget} plan={plan} onBudget={showBudget} onResults={showResults} onDossier={()=>onSection('preparation')} cruiseId={cruiseId} refreshKey={refreshKey} editable={canEditV3} onChanged={reload} />}
+      {historical ? plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" includePricing={false} /> : (resultsOpen||params.get('section')==='program'?<CrmProgramResults cruiseId={cruiseId} refreshKey={refreshKey}/>:null)}
     </section>}
     {visited.includes('packages') && <section hidden={tab !== 'packages'} role="tabpanel" id="crm-cruise-panel-packages" aria-labelledby="crm-cruise-tab-packages" className={styles.panel}>
-      {historical ? plan.data?.submittedSnapshot != null ? <FrozenPlanPackages snapshot={plan.data.submittedSnapshot} /> : <Notice title="Chưa có bằng chứng gói và giá lịch sử"><p>Chưa xác minh được gói đã áp dụng cho chuyến.</p></Notice> : <PlanPackageSelection presentation="crm" cruiseId={cruiseId} refreshKey={refreshKey} preparation readOnly={!editable} onSaved={reload} />}
+      {historical ? plan.data?.submittedSnapshot != null ? <FrozenPlanPackages snapshot={plan.data.submittedSnapshot} /> : <Notice title="Chưa có bằng chứng gói và giá lịch sử"><p>Chưa xác minh được gói đã áp dụng cho chuyến.</p></Notice> : <CrmCommercialPackages cruiseId={cruiseId} refreshKey={refreshKey} readOnly={!editable} onSaved={reload} />}
+      {!historical && canReadV3 && <>
+        <CrmCabinRateProposals anchorId="crm-room-rates" cruiseId={cruiseId} refreshKey={refreshKey} canEdit={canEditV3} onChanged={reload}/>
+        <CrmRegulationDocuments anchorId="crm-regulation-documents" cruiseId={cruiseId} refreshKey={refreshKey} canEdit={canEditV3} onChanged={reload}/>
+      </>}
     </section>}
     {visited.includes('dossier') && <section hidden={tab !== 'dossier'} role="tabpanel" id="crm-cruise-panel-dossier" aria-labelledby="crm-cruise-tab-dossier" className={styles.panel}><CruisePlanReview providedBudget={budget} cruiseId={cruiseId} itineraryMode={cruise.itineraryMode} refreshKey={refreshKey} mode="dossier" packageSelectionPlacement="external" historical={historical} readOnly={historical || !verified} onSection={onSection} onChanged={reload} /></section>}
   </div></UnsavedForms></CruiseFrame>
 }
 function CrmBudget({cruiseId,query,editable,onChanged,historical,snapshot}:{cruiseId:string;query:{data:Budget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void};editable:boolean;onChanged:()=>void;historical:boolean;snapshot:unknown}) {
  if(historical){const source=snapshot&&typeof snapshot==='object'&&'cruise' in snapshot?snapshot.cruise:null;const amount=source&&typeof source==='object'&&'operating_budget_vnd' in source?source.operating_budget_vnd:null;return <><h2>Ngân sách trong hồ sơ đã gửi</h2><p>{typeof amount==='string'&&/^[1-9][0-9]{0,17}$/.test(amount)?formatOperatingBudget(amount):'Chưa có bằng chứng ngân sách lịch sử.'}</p></>}
+ if(query.error instanceof ApiError && query.error.status===403)return <><h2>Ngân sách vận hành</h2><p>Chưa xác minh được quyền xem ngân sách của chuyến.</p></>
  return <><h2>Ngân sách vận hành</h2><OperatingBudget cruiseId={cruiseId} budget={query.data} loading={query.loading||Boolean(query.refreshing)} loadError={query.error} retry={query.retry} onSaved={onChanged} readOnly={!editable}/></>
 }

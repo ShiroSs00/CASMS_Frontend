@@ -13,6 +13,12 @@ import {allowedDepartureSections,type DepartureSection} from '../model/preparati
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {PlanSnapshot} from './PlanSnapshot'
+import { CrmCabinRateProposals } from './CrmCabinRateProposals'
+import { CrmEconomics } from './CrmEconomics'
+import { CrmRegulationDocuments } from './CrmRegulationDocuments'
+import { CrmV3Progress } from './CrmV3Progress'
+import { CrmV3SupplySummary } from './CrmV3SupplySummary'
+import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
 import { useCallback, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
@@ -32,7 +38,14 @@ import {planConditionMessage,planConditionTitle} from '../model/plan-condition-c
 import { bookingWindowsNeedAttention, packagePreparationBlockers } from '../model/package-selection-state'
 import {coordinatorDossierSections,formatOperatingBudget,preparationApi,preparationStatusLabels} from '../api/preparation-api'
 const actionKeys={submit:'cruise.plan.SUBMIT_ACTION',withdraw:'cruise.plan.WITHDRAW_ACTION',approve:'cruise.plan.APPROVE_ACTION',reject:'cruise.plan.REJECT_ACTION','request-revision':'cruise.plan.REQUEST_REVISION_ACTION',ready:'cruise.ready.SET_READY_ACTION'} as const
-const safeError=(error:unknown)=>error instanceof ApiError&&error.code==='SELF_APPROVAL_FORBIDDEN'?'Bạn đã tham gia chuẩn bị hồ sơ hoặc điều khoản. Cần người xét duyệt khác.':businessErrorMessage(error instanceof ApiError?error.code:undefined,'')
+const safeError=(error:unknown)=>{
+ if(error instanceof ApiError){
+  if(error.code==='SELF_APPROVAL_FORBIDDEN')return 'Bạn đã tham gia chuẩn bị hồ sơ hoặc điều khoản. Cần người xét duyệt khác.'
+  if(error.status===403)return 'Bạn chưa có quyền thực hiện thao tác này trên hồ sơ chuyến.'
+  return businessErrorMessage(error.code,error.message)
+ }
+ return businessErrorMessage(undefined,'')
+}
 const recoveryStorageKey=(userId:string,cruiseId:string)=>`casms:plan-recovery:${userId}:${cruiseId}`
 function loadStoredIntent(userId:string|null|undefined,cruiseId:string):PlanDecisionIntent|null{
  if(!userId||!cruiseId)return null
@@ -83,13 +96,20 @@ function conflictCopy(error:ApiError):string{
   case 'STAFFING_SHIP_REVIEW_STALE':return 'Dấu vân tay bố trí tàu/nhân sự đã lỗi thời so với cấu hình hiện tại. Toàn bộ giao dịch phê duyệt đã được hoàn tác — cần rà soát lại trước khi duyệt.'
   case 'STAFFING_SELF_APPROVAL':return 'Vi phạm quy tắc tách bạch người lập và người duyệt (maker-checker) trên hồ sơ nhân sự. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
   case 'STAFFING_CREW_SHORTAGE':return 'Phân công nhân sự chưa đủ định biên theo khung giờ vận hành. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
+  case 'CABIN_RATE_PROPOSAL_STALE':
+  case 'CABIN_RATE_BASIS_MISSING':
+  case 'INSURANCE_PROGRAM_NOT_READY':
+  case 'INSURANCE_PROGRAM_STALE':
+  case 'STAFFING_V3_SHIP_REVIEW_REQUIRED':
+  case 'STAFFING_ASSIGNMENT_REQUIRED':
+  case 'STAFFING_ASSIGNED_MANAGER_REQUIRED':return businessErrorMessage(error.code, error.message)
   case 'STAFFING_HR_SUBMISSION_REQUIRED':return 'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.'
   case 'STAFFING_REVIEW_IN_CRUISE_PLAN':return 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.'
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }
 type BudgetRead={data:import('../api/preparation-api').OperatingBudget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void}
-type CruisePlanReviewProps = {providedBudget?:BudgetRead;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
+type CruisePlanReviewProps = {providedBudget?:BudgetRead;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection,focus?:string)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
 export function CruisePlanReview(props:CruisePlanReviewProps){
  const access=useSessionAccess()
  return <CruisePlanReviewContent key={`${access.userId}:${props.cruiseId}`} {...props}/>
@@ -109,6 +129,8 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
  const dossierNav=useCrmDossierNavigation()
  const crmDossier=mode==='dossier'&&packageSelectionPlacement==='external'
+ const readV3=crmDossier&&!historical&&access.has('CRUISE_PREPARATION_SUBMIT')
+ const currentRefreshKey=`${epoch}:${refreshKey}`
  const readDossierBudget=!readOnly&&allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
  const hasProvidedBudget=Boolean(providedBudget)
  const fallbackBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget&&!hasProvidedBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId,hasProvidedBudget]))
@@ -116,7 +138,7 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
  const coordinatorSections=coordinatorDossierSections(dossier.data?.sections??[])
  const pendingSections=coordinatorSections.filter(section=>!['SUBMITTED','CONFIRMED'].includes(section.status))
  const dossierAllowed=Boolean(dossier.data&&!dossier.loading&&!dossier.error&&dossier.data.coordinatorUserId===access.userId&&access.has('CRUISE_PREPARATION_SUBMIT')&&pendingSections.every(section=>section.allowedActions.includes('SUBMIT')))
- const dossierValid=dossierAllowed&&(pendingSections.length===0||Boolean(evidence.trim()))
+ const dossierValid=!dossier.refreshing&&dossierAllowed&&(pendingSections.length===0||Boolean(evidence.trim()))
 
  const activeWorkspace = workspaceFromPathname(useLocation().pathname)
  const crm=activeWorkspace==='cruise-management'&&access.roles.includes('CRUISE_MANAGER')&&access.canDo('CRUISE_UPDATE_DRAFT'),ops=activeWorkspace==='operations'&&access.roles.includes('OPERATIONS_MANAGER')&&access.canDo('ITINERARY_APPROVE')
@@ -175,7 +197,7 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
  async function execute(){
   if(!data||!action||lock.current||uncertain||query.loading||query.refreshing||query.error||!availableActions.includes(action)||action==='approve'&&evidenceMissing)return
   if(action==='ready'?!(access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_VALIDATE')):['submit','withdraw'].includes(action)?!crm:!ops)return
-  if(action==='submit'&&!dossierValid)return
+  if(action==='submit'&&(!dossierValid||data.planBlockers.length>0))return
   const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(data.planStatus)?'supplement':'initial'):null
   const capturedIntent:PlanDecisionIntent={
    cruiseId,
@@ -235,7 +257,7 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
  const blockers = data ? uniqueConditionCodes(data.planBlockers).filter(code =>
    !(mode === 'prepare' && manager && ['ASM_HANDOFF_PENDING', 'SHIP_HANDOFF_PENDING'].includes(code))
    && (!packagePreparation || !packagePreparationBlockers.some(handled => handled === code))) : []
- const planConditions = !readOnly && data && blockers.length > 0 && (
+ const planConditions = (!readOnly || crmDossier && !historical) && data && blockers.length > 0 && (
   <div className={styles.blockerChecklist} role="region" aria-label={packagePreparation ? 'Điều kiện khác của hồ sơ' : planConditionTitle(manager,data.planStatus)}>
    <div className={styles.blockerChecklistHead}>
     <strong>{packagePreparation ? 'Điều kiện khác của hồ sơ' : planConditionTitle(manager,data.planStatus)}</strong>
@@ -246,11 +268,13 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
      const target = manager ? operationsConditionTarget(code) : null
      const destination = target && target !== 'review' && target !== 'overview' ? allowedDepartureSections(access).find(([key]) => key === target) : null
      const message = planConditionMessage(code,manager,data.planStatus)
+     const crmTarget = crmDossier ? crmDossierBlockerTarget(code) : null
      return (
       <li key={code}>
-       {message ? <div className={styles.conditionBody}><p>{message}</p></div>
+       {message && !data.programIssues?.some(issue=>issue.code===code) ? <div className={styles.conditionBody}><p>{message}</p></div>
         : <ProgramBlocker code={code} data={data} fixed={itineraryMode === 'FIXED'} />}
-       {destination && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(destination[0])}>{destination[0] === 'fare-packages' ? 'Xem cấu hình gói' : `Mở ${destination[1].toLocaleLowerCase('vi-VN')}`}</Button>}
+       {crmTarget && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(crmTarget.section, crmTarget.focus)}>{crmTarget.label}</Button>}
+       {!crmTarget && destination && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(destination[0])}>{destination[0] === 'fare-packages' ? 'Xem cấu hình gói' : `Mở ${destination[1].toLocaleLowerCase('vi-VN')}`}</Button>}
       </li>
      )
     })}
@@ -279,7 +303,7 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
  const supplement=Boolean(data&&['SUBMITTED','APPROVED'].includes(data.planStatus))
  const submitLabel=supplement?'Gửi bổ sung hồ sơ':'Gửi hồ sơ xét duyệt'
  const actionLabel=(value:MainflowAction)=>value==='ready'?'Xác nhận sẵn sàng mở bán':value==='approve'?'Phê duyệt kế hoạch':value==='reject'?'Từ chối kế hoạch':value==='request-revision'?'Yêu cầu chỉnh sửa kế hoạch':businessCopy(actionKeys[value])
- const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&evidenceMissing)||(action==='submit'&&!dossierValid)||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
+ const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&evidenceMissing)||(action==='submit'&&(!dossierValid||Boolean(data?.planBlockers.length)))||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
    {action==='submit'&&<>
     <p><strong>{data?.cruiseCode}</strong> · {supplement?'Bổ sung các nhóm hồ sơ được trả lại hoặc chưa gửi.':data?.unifiedPackageReview?'Gửi kế hoạch, các gói và phiên bản giá đã chọn cùng thuế/phí để xét duyệt chung.':'Gửi kế hoạch và hồ sơ chuẩn bị cho Quản lý vận hành.'}</p>
     {dossier.loading&&<Loading label="Đang đối chiếu hồ sơ chuẩn bị…"/>}
@@ -292,7 +316,8 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
      ] as const)}/>
      {pendingSections.length>0&&<Field htmlFor="departure-dossier-evidence" label={supplement?'Nội dung bổ sung hồ sơ *':'Nội dung và bằng chứng chuẩn bị *'} hint="Bắt buộc nhập tóm tắt chuẩn bị trước khi nộp hồ sơ cho Quản lý vận hành."><textarea id="departure-dossier-evidence" rows={5} value={evidence} onChange={event=>setEvidence(event.target.value)} required disabled={busy||uncertain}/></Field>}
     </>}
-    <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự V2 trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự V2 và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự V2 và chưa mở bán chuyến.</p>
+    {data?.staffingApproval?.workflowVersion==='V3' ? <p>Gửi hồ sơ đồng thời xác nhận phần chuẩn bị của CRM. Quản lý vận hành xét duyệt kế hoạch, giá phòng, giá gói và điều khoản thương mại trong cùng hồ sơ.</p>
+      : <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự V2 trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự V2 và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự V2 và chưa mở bán chuyến.</p>}
    </>}
    {action==='ready'&&<>
     <p>Xác nhận sẵn sàng thương mại trên bản kế hoạch, gói giá và thuế/phí đã được duyệt. Sau bước này vẫn cần quyết định mở bán riêng.</p>
@@ -303,8 +328,8 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
    {action==='approve'&&<>
     <p>{data?.unifiedPackageReview?'Phê duyệt đồng bộ trong một giao dịch duy nhất: kế hoạch chuyến khởi hành, phiên bản giá gói đã chọn, thuế/phí và hồ sơ nhân sự liên kết (nếu có).':'Phê duyệt đồng bộ kế hoạch đã gửi cùng hồ sơ nhân sự liên kết trong một giao dịch duy nhất.'}</p>
     {data?.staffingApproval&&<RecordFacts entries={[
-     ['Hồ sơ nhân sự liên kết', staffingApprovalMeta(data.staffingApproval.status).label],
-     ['Phiên bản nhân sự', data.staffingApproval.revision != null ? `Bản #${data.staffingApproval.revision}` : '—'],
+     [data.staffingApproval.workflowVersion==='V3'?'Yêu cầu chuẩn bị liên kết':'Hồ sơ nhân sự liên kết', data.staffingApproval.workflowVersion==='V3'?crmV3StatusLabel(data.staffingApproval.status):staffingApprovalMeta(data.staffingApproval.status).label],
+     ['Phiên bản yêu cầu', data.staffingApproval.revision != null ? `Bản #${data.staffingApproval.revision}` : '—'],
     ]}/>}
     <Notice title="Tách biệt phê duyệt và mở bán">
      Nếu hồ sơ kế hoạch hoặc hồ sơ nhân sự có điều kiện chưa đạt hoặc lỗi thời, toàn bộ giao dịch sẽ được hoàn tác. Thao tác phê duyệt này chưa xác nhận sẵn sàng (SET_READY) và chưa mở bán (OPEN_FOR_SALE).
@@ -430,6 +455,12 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
     {crmDossier&&<CrmDossierNavigation current={dossierNav.current} onChange={dossierNav.select}/>}
     <CrmDossierSection name="summary" current={dossierNav.current} enabled={crmDossier}>
     {planConditions}
+    {crmDossier && !historical && data.readyBlockers.length > 0 && <details>
+      <summary>Điều kiện sẵn sàng mở bán ({uniqueConditionCodes(data.readyBlockers).length})</summary>
+      <ul className={styles.conditionList}>{uniqueConditionCodes(data.readyBlockers).map(code=><li key={code}>
+        <ProgramBlocker code={code} data={data} fixed={false}/>
+      </li>)}</ul>
+    </details>}
 
     {readDossierBudget && data.submittedSnapshot == null && (
       <div className={styles.dossierHeaderBar}>
@@ -454,16 +485,19 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
       </div>
     )}
 
-    {crmDossier&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary" includePricing={false}/>}
+    {crmDossier&&data.submittedSnapshot!=null&&<section aria-label="Tóm tắt bản đã gửi"><h3>Bản hồ sơ đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary" includePricing={false}/></section>}
     </CrmDossierSection>
     <div className={crmDossier?crmStyles.dossierGrid:styles.dossierColumns}><CrmDossierSection name="terms" current={dossierNav.current} enabled={crmDossier}>
     {packageSelectionPlacement==='external' && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Xem gói và phiên bản giá đã chọn</Button>}
-    {!historical && packageSelectionPlacement==='external' && data.submittedSnapshot == null && <PlanTermsReference cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} />}
+    {!historical && crmDossier && <section aria-label="Điều khoản và giá phòng hiện tại"><h3>Dữ liệu hiện tại</h3><PlanTermsReference cruiseId={cruiseId} refreshKey={currentRefreshKey} />
+      {readV3 && <CrmCabinRateProposals cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan}/>}
+    </section>}
+    {crmDossier && data.submittedSnapshot!=null && <PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="cabin-rates" includePricing={false}/>}
       <div className={styles.dossierMainCol}>
         {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
         {historical&&!data.unifiedPackageReview&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary"/>}
         {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
-        {!data.unifiedPackageReview&&!historical&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
+        {!data.unifiedPackageReview&&!historical&&!crmDossier&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
       </div></CrmDossierSection><CrmDossierSection name="windows" current={dossierNav.current} enabled={crmDossier}>
       {historical&&<p>Các mốc nhận đặt chỗ và hướng dẫn lịch sử chưa được xác minh trong phần dữ liệu này.</p>}
       {!historical && <aside className={styles.dossierSupporting} aria-label="Khung thời gian nhận đặt chỗ và hướng dẫn">
@@ -474,12 +508,34 @@ function CruisePlanReviewContent({providedBudget,cruiseId,refreshKey=0,onChanged
       </aside>}
     </CrmDossierSection></div>
 
-    {data.submittedSnapshot != null && (
-      crmDossier ? <>{(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></CrmDossierSection>)}</> : <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>
-    )}
+    {data.submittedSnapshot != null && !crmDossier && <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>}
     {data.planStatus === 'APPROVED' && preparationContent}
     {crmDossier&&<>
-      {data.submittedSnapshot==null&&(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled><p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>{onSection&&<Button tone="secondary" onClick={()=>onSection(group==='schedule'?'schedule':group==='program'?'program':'overview')}>Xem dữ liệu hiện tại</Button>}</CrmDossierSection>)}
+      <CrmDossierSection name="economics" current={dossierNav.current} enabled>
+        <h3>Phương án kinh tế hiện tại</h3>
+        {readV3 ? <CrmEconomics cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan}/>
+          : <p>Chưa có dữ liệu kinh tế để đối chiếu tại hồ sơ này.</p>}
+        {!historical && onSection && <Button tone="secondary" onClick={()=>onSection('overview','crm-economics')}>Mở phương án kinh tế của chuyến</Button>}
+      </CrmDossierSection>
+      <CrmDossierSection name="coordination" current={dossierNav.current} enabled>
+        <h3>Tiến độ và giá vốn nguồn cung hiện tại</h3>
+        {data.staffingApproval?.workflowVersion==='V3' && !historical && <section className={crmStyles.coordination}>
+          <CrmV3Progress verified={!query.loading&&!query.refreshing&&!query.error} request={data.staffingApproval} onResults={()=>onSection?.('program','crm-program-results')} onDossier={()=>dossierNav.select('summary')}/>
+        </section>}
+        {readV3 ? <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={currentRefreshKey}/>
+          : <p>Chưa có dữ liệu giá vốn nguồn cung để đối chiếu tại hồ sơ này.</p>}
+        {!historical && onSection && <Button tone="secondary" onClick={()=>onSection('staff','crm-coordination')}>Xem phối hợp chuyến</Button>}
+      </CrmDossierSection>
+      {(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled>
+        {group==='regulations' && readV3 && <section aria-label="Quy định đang áp dụng"><h3>Quy định hiện tại</h3><CrmRegulationDocuments cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan}/></section>}
+        {group==='program' && data.programIssues && !historical && <section aria-label="Các mục chương trình cần đối chiếu"><h3>Kết quả kiểm tra chương trình hiện tại</h3>
+          {data.programIssues.length ? uniqueConditionCodes(data.programIssues.map(issue=>issue.code)).map(code=><ProgramBlocker key={code} code={code} data={data} fixed={false}/>)
+            : <p>Chưa ghi nhận mục cần xử lý trong kết quả kiểm tra.</p>}
+        </section>}
+        {data.submittedSnapshot!=null ? <><h3>Bản hồ sơ đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></>
+          : <p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>}
+        {!historical && onSection && <Button tone="secondary" onClick={()=>onSection(group==='schedule'?'schedule':group==='program'?'program':'fare-packages',group==='program'?'crm-program-results':group==='regulations'?'crm-regulation-documents':undefined)}>Mở dữ liệu hiện tại của chuyến</Button>}
+      </CrmDossierSection>)}
       <CrmDossierSection name="history" current={dossierNav.current} enabled><h3>Lịch sử xét duyệt</h3>{data.recentEvents?.length?<ol className={crmStyles.decisionHistory}>{data.recentEvents.map(event=><li key={event.eventId}><strong>{({SUBMIT:'Gửi hồ sơ',SUPPLEMENT_PREPARATION:'Gửi bổ sung hồ sơ',WITHDRAW:'Thu hồi hồ sơ',APPROVE:'Phê duyệt',REJECT:'Từ chối',REQUEST_REVISION:'Yêu cầu bổ sung',SET_READY:'Xác nhận điều kiện vận hành'} as Record<string,string>)[event.action]??'Cập nhật hồ sơ'} · Phiên bản {event.revision}</strong><span>{event.occurredAt?journeyTime(event.occurredAt):'Chưa có thời điểm'}</span>{event.reason&&<p>{event.reason}</p>}</li>)}</ol>:<p>Chưa có sự kiện xét duyệt trong dữ liệu trả về.</p>}</CrmDossierSection>
     </>}
    </> : <>
@@ -580,6 +636,14 @@ function PlanWindows({data,onSaved,editable=true,preserveDraftOnRefresh=false}:{
    {uncertain&&<Notice title={businessCopy('cruise.window.unconfirmed')}>{businessCopy('cruise.window.reloadBeforeRetry')}</Notice>}
   </Modal>}
  </>
+}
+
+function crmDossierBlockerTarget(code: string): { section: DepartureSection; focus: string; label: string } | null {
+ if (code.startsWith('CABIN_RATE_')) return { section: 'fare-packages', focus: 'crm-room-rates', label: 'Xem giá phòng' }
+ if (code.startsWith('STAFFING_') || code.startsWith('INSURANCE_')) return { section: 'staff', focus: 'crm-coordination', label: 'Xem phối hợp chuyến' }
+ if (code.startsWith('REGULATION_')) return { section: 'fare-packages', focus: 'crm-regulation-documents', label: 'Xem quy định áp dụng' }
+ if (code === 'PREPARATION_BUDGET_REQUIRED') return { section: 'overview', focus: 'crm-budget', label: 'Xem ngân sách' }
+ return null
 }
 
 function ProgramBlocker({code,data,fixed}:{code:string;data:PlanView;fixed:boolean}){

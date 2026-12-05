@@ -44,6 +44,7 @@ export function StaffingPreparation({ presentation = 'full', readOnly = false, c
     )
   }
   const current = data.request
+  if (current?.workflowVersion === 'V3') return <p>{staffingStatusLabel(current)}</p>
   const active = current && !['RETURNED', 'CANCELLED'].includes(current.status)
   const v2 = current?.workflowVersion === 'V2'
   const actionable = current?.status === 'SHIP_REVIEWED'
@@ -58,7 +59,7 @@ export function StaffingPreparation({ presentation = 'full', readOnly = false, c
     setBusy(true)
     setError('')
     try {
-      await staffingApi.send(cruiseId)
+      await staffingApi.send(cruiseId, { workflowVersion: 'V2' })
       onStarted()
       query.retry()
     } catch (cause) {

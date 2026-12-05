@@ -220,7 +220,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['ADMIN'],
     permissionRequirements: [ANY_REQ(['USER_READ'])],
     navigationKey: '/admin/system',
-    breadcrumbLabel: 'Nhân viên',
+    breadcrumbLabel: 'Tài khoản và phân quyền',
   }),
   route({
     id: 'admin.shipTypes.list',
@@ -307,8 +307,9 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     path: '/admin/ship-models',
     allowedRoles: ['ADMIN'],
     permissionRequirements: [ALL_REQ(['SHIP_READ', 'SHIP_MODEL_READ'])],
-    navigationKey: '/admin/ship-models',
-    breadcrumbLabel: 'Thiết bị định vị',
+    navigationKey: '/admin/ships',
+    breadcrumbLabel: 'Mô hình 3D và thiết bị',
+    parentRouteId: 'admin.ships.list',
   }),
   route({
     id: 'admin.fleetDashboard',
@@ -316,8 +317,9 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     path: '/admin/fleet-dashboard',
     allowedRoles: ['ADMIN'],
     permissionRequirements: [ANY_REQ(['SHIP_READ'])],
-    navigationKey: '/admin/fleet-dashboard',
+    navigationKey: '/admin/ships',
     breadcrumbLabel: 'Tổng quan tàu',
+    parentRouteId: 'admin.ships.list',
   }),
 
   // =========================================================================
@@ -339,7 +341,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['SHIP_MANAGER'],
     permissionRequirements: [ANY_REQ(['SHIP_READ'])],
     navigationKey: '/ship-management/ships',
-    breadcrumbLabel: 'Quản lý tàu',
+    breadcrumbLabel: 'Danh sách tàu',
   }),
   route({
     id: 'shipManagement.ships.new',
@@ -530,7 +532,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['SHIP_MANAGER'],
     permissionRequirements: [ALL_REQ(['CRUISE_PREPARATION_READ'])],
     navigationKey: '/ship-management/staffing-reviews',
-    breadcrumbLabel: 'Phương án vận hành',
+    breadcrumbLabel: 'Phương án phục vụ chuyến',
   }),
 
   // =========================================================================

@@ -3,10 +3,12 @@ import { regulationStatusLabels, regulationTypeLabels, formatRegulationValue, ty
 import {DataTable,RecordFacts} from '@/shared/ui'
 import type {ReactNode} from 'react'
 import styles from './PlanSnapshot.module.css'
-import {domainStatus} from '@/shared/i18n/business-copy'
+import { formatDecimal, formatMoney } from '../model/crm-v3-economics'
+import {cabinTypeLabel,domainStatus} from '@/shared/i18n/business-copy'
 import {journeyTime,SHIP_TIME_ZONE} from '@/shared/lib/journey-time'
 const object=(v:unknown):Record<string,unknown>=>v!=null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
 const rows=(v:unknown):Record<string,unknown>[]=>Array.isArray(v)?v.map(object):[]
+const decimal=(v:unknown)=>typeof v==='number'||typeof v==='string'?v:null
 const value=(v:unknown)=>typeof v==='string'||typeof v==='number'?String(v):'Chưa thiết lập'
 const numeric=(v:unknown)=>typeof v==='number'?Number.isFinite(v)?v:null:typeof v==='string'&&v.trim()&&Number.isFinite(Number(v))?Number(v):null
 function money(amount:unknown,currency:unknown){
@@ -21,7 +23,7 @@ function clock(instant:unknown,zone:unknown=SHIP_TIME_ZONE){
  catch{return `${journeyTime(instant,'UTC')} · UTC — chưa xác định múi giờ cảng`}
 }
 const percentage=(v:unknown)=>{const number=numeric(v);return number==null?'Chưa thiết lập':new Intl.NumberFormat('vi-VN',{style:'percent',maximumFractionDigits:2}).format(number)}
-export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all'}:{snapshot:unknown;includePricing?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'}){
+export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all'}:{snapshot:unknown;includePricing?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'|'cabin-rates'}){
  const s=object(snapshot),c=object(s.cruise),ports=rows(s.ports)
  const portFor=(id:unknown)=>ports.find(port=>port.port_id===id)
  return <div className={styles.snapshot} data-audience={audience}>
@@ -32,6 +34,27 @@ export function PlanSnapshot({snapshot,includePricing=true,audience='ops',sectio
    ['Khởi hành',clock(c.departure_datetime)],['Kết thúc',clock(c.return_datetime)],
    ['Phạm vi',domainStatus('source.scope',String(c.planned_scope))],['Cấu trúc lịch',domainStatus('cruise.itinerary',String(c.itinerary_mode))],
   ]}/>
+  </section>}
+  {Array.isArray(s.roomRatesV3)&&<SnapshotGroup visible={section==='all'||section==='cabin-rates'} title="Giá phòng trong hồ sơ đã gửi" count={rows(s.roomRatesV3).length} unit="loại phòng">
+    <DataTable label="Giá phòng trong bản gửi duyệt" headers={['Loại phòng','Số đêm','Tham chiếu / đêm','Phiên bản đề xuất','Giá phòng / chuyến','Căn cứ giá','Lý do','Tình trạng']} numericColumns={[1,2,3,4]}>
+      {rows(s.roomRatesV3).map((row,index)=><tr key={String(row.cabin_type??index)}>
+        <th scope="row">{typeof row.cabin_type==='string'?cabinTypeLabel(row.cabin_type):'Chưa xác định'}</th>
+        <td>{formatDecimal(decimal(row.nights))}</td><td>{formatMoney(decimal(row.nightly_reference_vnd))}</td>
+        <td>{row.proposal_revision==null?'—':formatDecimal(decimal(row.proposal_revision))}</td><td>{formatMoney(decimal(row.room_amount_vnd))}</td>
+        <td>{row.rate_source==='REFERENCE'?'Giá tham chiếu':row.rate_source==='PROPOSAL'?'Giá đề xuất':'Chưa xác định'}</td>
+        <td className={styles.snapshotText}>{typeof row.reason==='string'&&row.reason?row.reason:'—'}</td>
+        <td>{row.stale===true?'Cần rà soát':row.stale===false?'Theo căn cứ lúc nộp':'Chưa xác định'}</td>
+      </tr>)}
+    </DataTable>
+  </SnapshotGroup>}
+  {section==='cabin-rates'&&!Array.isArray(s.roomRatesV3)&&<p>Bản đã gửi chưa có dữ liệu giá phòng V3.</p>}
+  {(section==='all'||section==='regulations')&&(s.privateRegulation!=null||Array.isArray(s.regulationDocumentVersions))&&<section className={styles.overview} aria-label="Văn bản quy định trong hồ sơ đã gửi">
+    <h3>Văn bản quy định trong hồ sơ đã gửi</h3>
+    {s.privateRegulation!=null&&<RecordFacts entries={[
+      ['Phiên bản quy định riêng',value(object(s.privateRegulation).private_regulation_revision)],
+      ['Nội dung riêng',<span className={styles.snapshotText}>{typeof object(s.privateRegulation).private_regulation_content==='string'?String(object(s.privateRegulation).private_regulation_content):'Chưa có nội dung'}</span>],
+    ]}/>}
+    {Array.isArray(s.regulationDocumentVersions)&&<p>Đã ghi nhận {s.regulationDocumentVersions.length} phiên bản văn bản chung. Bản đã gửi chỉ lưu tham chiếu phiên bản.</p>}
   </section>}
   {Array.isArray(s.regulations)&&<SnapshotGroup visible={section==='all'||section==='regulations'} title="Quy định trong hồ sơ" count={rows(s.regulations).length} unit="quy định">
     <DataTable label="Quy định đã gửi" headers={['Quy định','Loại','Giá trị','Phạm vi','Trạng thái']}>

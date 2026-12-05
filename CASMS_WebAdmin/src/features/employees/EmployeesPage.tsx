@@ -6,7 +6,8 @@ import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHea
 import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
 import { HrPagination } from '@/shared/ui/HrPagination'
 import { AdminShell } from '@/shared/ui/admin-shell'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
+import { workspaceFromPathname } from '@/shared/routing'
 import { AccountAccess } from './AccountAccess'
 import { EmployeeDetailDrawer } from './EmployeeDetailDrawer'
 import { EmployeeImportModal } from './EmployeeImportModal'
@@ -48,8 +49,11 @@ function apiErrorText(reason: unknown, fallback: string) {
 
 export function EmployeesPage() {
   const access = useSessionAccess()
+  const { pathname } = useLocation()
   const [params, setParams] = useSearchParams()
-  const selectedAccount = access.roles.includes('ADMIN') ? params.get('account') : null
+  const isAdmin = workspaceFromPathname(pathname) === 'admin'
+    || (workspaceFromPathname(pathname) !== 'hr' && access.roles.includes('ADMIN'))
+  const selectedAccount = isAdmin ? params.get('account') : null
   const [accountStatusFilter, setAccountStatusFilter] = useState('')
   const allowed = access.has('USER_READ')
   const isHrOrAdmin = access.roles.includes('ADMIN') || access.roles.includes('HR_MANAGER')
@@ -158,8 +162,6 @@ export function EmployeesPage() {
   const rolesQuery = useReadQuery(`system-assignable-roles:${access.userId}:${canCreateEmployee}`, loadRoles)
 
   const normalizedQuery = searchTerm.trim().toLocaleLowerCase('vi')
-
-  const isAdmin = access.roles.includes('ADMIN')
 
   const usersById = useMemo(() => {
     const map = new Map<string, UserLookup>()
@@ -519,8 +521,8 @@ export function EmployeesPage() {
   return (
     <AdminShell>
       <PageHeader
-        title={selectedAccount ? selectedRow?.primaryName ?? 'Chi tiết tài khoản' : isAdmin ? 'Tài khoản và quyền truy cập' : 'Quản lý nhân viên'}
-        description={selectedAccount ? selectedRow?.secondaryLine : ''}
+        title={selectedAccount ? selectedRow?.primaryName ?? 'Chi tiết tài khoản' : isAdmin ? 'Tài khoản và phân quyền' : 'Quản lý nhân viên'}
+        description={selectedAccount ? selectedRow?.secondaryLine : isAdmin ? 'Quản lý tài khoản đăng nhập, vai trò hệ thống và trạng thái truy cập.' : ''}
         actions={
           selectedAccount ? <Button tone="secondary" onClick={() => setParams({})}>Về danh sách tài khoản</Button> : canCreateEmployee ? (
             <div className={styles.headerActions}>
@@ -538,7 +540,7 @@ export function EmployeesPage() {
                   setCreating(true)
                 }}
               >
-                Thêm nhân viên
+                {isAdmin ? 'Tạo tài khoản nhân viên' : 'Thêm nhân viên'}
               </Button>
             </div>
           ) : undefined
@@ -642,47 +644,73 @@ export function EmployeesPage() {
             {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
               isAdmin ? (
                 <DataTable
-                  label="Danh sách tài khoản và nhân sự"
+                  label="Danh sách tài khoản và phân quyền"
                   headers={[
-                    'Nhân sự',
+                    'Nhân viên',
+                    'Tài khoản',
                     'Vai trò',
-                    'Bộ phận / Chức vụ',
-                    'Hồ sơ nhân sự',
-                    'Tài khoản đăng nhập',
-                    'Quyền truy cập',
+                    'Trạng thái',
+                    'Thao tác',
                   ]}
                 >
                   {pagedRows.map(row => {
-                    const st = accountStatus(row.status)
                     const rowUserId = row.kind === 'employee' ? row.employee.userId : row.user.id
                     const linkedAccount = usersById.get(rowUserId)
                     const accSt = resolveAccountStatusBadge(row.kind === 'employee' ? row.employee.status : null, linkedAccount?.status)
+                    const profileSt = row.kind === 'employee' ? accountStatus(row.employee.status) : null
+                    const visibleRoles = row.roleCodes.slice(0, 2)
+                    const extraRoleCount = Math.max(0, row.roleCodes.length - visibleRoles.length)
+                    const accountLogin = linkedAccount?.username || (row.kind === 'employee' ? row.employee.email : row.user.username)
                     return (
                       <tr key={row.key}>
                         <th scope="row">
-                          <div className={styles.staffCellCopy}>
-                            <span className={styles.staffName}>{row.primaryName}</span>
-                            {row.kind === 'employee' ? (
-                              <>
-                                <small className={styles.employeeCode}>{row.employee.employeeCode}</small>
-                                <span className={styles.employeeEmail}>{row.employee.email}</span>
-                              </>
-                            ) : row.secondaryLine && <span className={styles.employeeEmail}>{row.secondaryLine}</span>}
+                          <div className={styles.staffCellRow}>
+                            <EmployeeAvatar name={row.primaryName} userId={rowUserId} size="sm" />
+                            <div className={styles.staffCellCopy}>
+                              <span className={styles.staffName}>{row.primaryName}</span>
+                              <small className={styles.employeeCode}>
+                                {row.kind === 'employee'
+                                  ? [row.employee.employeeCode, row.employee.department].filter(Boolean).join(' · ')
+                                  : 'Chưa lập hồ sơ nhân viên'}
+                              </small>
+                            </div>
                           </div>
                         </th>
-                        <td>{row.roleText}</td>
                         <td>
-                          <span className={row.kind === 'account' ? styles.mutedText : undefined}>{row.orgText}</span>
+                          <div className={styles.staffCellCopy}>
+                            <span className={styles.accountLogin}>{accountLogin}</span>
+                            {row.kind === 'employee' && row.employee.email !== accountLogin && (
+                              <span className={styles.employeeEmail}>{row.employee.email}</span>
+                            )}
+                          </div>
                         </td>
                         <td>
-                          {row.kind === 'employee' ? <Badge label={st.label} tone={st.tone} /> : <span className={styles.mutedText}>Chưa có hồ sơ</span>}
+                          {row.roleCodes.length > 0 ? (
+                            <div className={styles.roleBadges} title={row.roleText}>
+                              {visibleRoles.map(code => (
+                                <span key={code} className={styles.roleChip}>
+                                  {roleLabels[code] ?? code}
+                                </span>
+                              ))}
+                              {extraRoleCount > 0 && (
+                                <span className={styles.roleChipMuted}>+{extraRoleCount}</span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className={styles.mutedText}>Chưa phân vai trò</span>
+                          )}
                         </td>
                         <td>
-                          <Badge label={accSt.label} tone={accSt.tone} />
+                          <div className={styles.statusCell}>
+                            <Badge label={accSt.label} tone={accSt.tone} />
+                            {profileSt && profileSt.label !== accSt.label && (
+                              <span className={styles.statusNote}>Hồ sơ: {profileSt.label}</span>
+                            )}
+                          </div>
                         </td>
                         <td>
-                          <Button tone="text" size="compact" autoWidth onClick={() => setParams({ account: rowUserId })}>
-                            Xem tài khoản
+                          <Button tone="secondary" size="compact" autoWidth onClick={() => setParams({ account: rowUserId })}>
+                            Quản lý quyền
                           </Button>
                         </td>
                       </tr>

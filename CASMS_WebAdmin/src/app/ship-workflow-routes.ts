@@ -3,7 +3,8 @@ import { inspectBundle, fingerprintPreview, loadModelViewerPage } from '@/featur
 
 const RecordViewer = lazy(async () => ({ default: (await loadModelViewerPage()).ShipRecordViewer }))
 const DesignViewer = lazy(async () => ({ default: (await loadModelViewerPage()).StoredDesignViewer }))
-const viewerComponents = { RecordViewer, DesignViewer, readBundle: inspectBundle, fingerprint: fingerprintPreview }
+const BleDevicePanel = lazy(async () => ({ default: (await loadModelViewerPage()).ShipBlePanel }))
+const viewerComponents = { RecordViewer, DesignViewer, BleDevicePanel, readBundle: inspectBundle, fingerprint: fingerprintPreview }
 
 export function shipPageWithViewer(page: 'ShipDetailPage' | 'ShipTypeDetailPage' | 'ShipTypeDesignPage') {
   return async () => {

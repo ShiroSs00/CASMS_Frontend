@@ -1,7 +1,8 @@
 import {useCallback,useRef,useState} from 'react'
-import {useSearchParams} from 'react-router'
+import {useLocation,useSearchParams} from 'react-router'
 import {apiRequest,useReadQuery} from '@/shared/api'
 import {useSessionAccess} from '@/shared/auth'
+import {workspaceFromPathname} from '@/shared/routing'
 import {Button,DataTable,Empty,Field,Loading,Notice,Panel} from '@/shared/ui'
 import {readShipServiceAreas} from '../api/ship-areas-api'
 import {shipDeckCabinApi} from '../api/ship-deck-cabin-api'
@@ -81,6 +82,8 @@ function ActivityAreaSetup({shipId,deckId,currentAreaIds,query}:{shipId:string;d
 
 export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:string}) {
  const access=useSessionAccess()
+ const {pathname}=useLocation()
+ const isAdminWorkspace=workspaceFromPathname(pathname)==='admin'
  const [params,setParams]=useSearchParams()
  const requestedModel=params.get('shipModelId')??''
  const canReadModels=access.canDo('SHIP_MODEL_READ')
@@ -125,9 +128,9 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
    <div className={styles.deckPicker}><Field htmlFor="service-area-deck" label="Boong"><select id="service-area-deck" value={selected?.id??''} disabled={decks.loading||areas.loading||usages.loading||!decks.data?.length} onChange={event=>{setDeck(event.target.value);setSearch('');setKind('');setPage(1)}}>{!selected&&<option value="">{decks.loading||areas.loading||usages.loading?'Đang đối chiếu boong…':'Chưa có boong'}</option>}{decks.data?.map(value=><option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field></div>
    {usages.loading&&<Loading label="Đang đối chiếu phân loại khu vực…"/>}
    {usages.error&&<Notice title="Chưa đối chiếu được phân loại khu vực" tone="error"><Button onClick={usages.retry}>Thử lại phân loại</Button></Notice>}
-   {model.status==='READY'&&access.canDo('POS_MANAGE')&&<ShipAreaPosConfig key={modelId} shipId={shipId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]} areaUsageById={areaUsageById}/>}
+   {model.status==='READY'&&isAdminWorkspace&&access.canDo('POS_MANAGE')&&<ShipAreaPosConfig key={modelId} shipId={shipId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]} areaUsageById={areaUsageById}/>}
    {model.status==='DRAFT'&&<p>Bản nháp dùng để rà soát phân loại. Gắn dịch vụ và đăng ký POS chỉ thực hiện trên mô hình Sẵn sàng.</p>}
-   {selected&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<ActivityAreaSetup key={selected.id} shipId={shipId} deckId={selected.id} currentAreaIds={currentAreaIds} query={usages}/>}
+   {selected&&isAdminWorkspace&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<ActivityAreaSetup key={selected.id} shipId={shipId} deckId={selected.id} currentAreaIds={currentAreaIds} query={usages}/>}
    {decks.error&&<Notice title="Không tải được danh sách boong" tone="error">{decks.error}</Notice>}
    {!access.canDo('DECK_READ')&&<Empty title="Chưa có quyền xem boong"/>}
    {!decks.loading&&!decks.error&&decks.data?.length===0&&<Empty title="Tàu chưa có boong"/>}
