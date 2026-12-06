@@ -6,7 +6,7 @@ import type { BookingQuoteIntent } from '../api/booking-quote-api'
 import type { BookingPackageOption } from './LiveBookingFields'
 import { groupPassengers } from '../model/booking-party'
 import { cabinTypeName } from '../model/booking-presentation'
-import { financialMoney } from '../model/booking-financials'
+import { buildQuoteTaxFeeRows, financialMoney } from '../model/booking-financials'
 import { bookingBirthDate, bookingNationalityName, bookingWhen } from '../model/real-booking-view'
 import { bookingPlanLabels } from '../model/live-booking-navigation'
 import { UsdReference } from './UsdReference'
@@ -44,10 +44,12 @@ export function BookingReviewStep({
 }) {
   const quote = usable && intent ? intent.quote : null
   const isCabinOnly = cruise?.saleScope === 'CABIN_ONLY'
-  const currency = quote?.currency ?? draft.currency
-  const fmt = (amount: number | null | undefined) => financialMoney(amount, currency)
+  const quoteCurrency = quote ? quote.currency : draft.currency
+  const fmt = (amount: number | null | undefined) => financialMoney(amount, quoteCurrency)
+  const fmtCatalog = (amount: number | null | undefined) => financialMoney(amount, draft.currency)
   const eligiblePlans = quote?.eligiblePaymentPlans?.length ? quote.eligiblePaymentPlans : null
   const milestones = quote?.installments ?? []
+  const taxFeeRows = quote ? buildQuoteTaxFeeRows(quote, quote.currency) : []
 
   return <div className={styles.section}>
     <Panel title="Thông tin hành trình">
@@ -98,8 +100,8 @@ export function BookingReviewStep({
                     <dd>{quote.lineItems[i].itemTotal > 0 ? fmt(quote.lineItems[i].itemTotal) : 'Đã bao gồm trong giá nguyên phòng'}</dd>
                   </div>
                 )) : (quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
-                  <dt>Giá gói mỗi khách</dt>
-                  <dd>{fmt(quote?.lineItems?.[i]?.itemTotal ?? Number(fare?.amount))}</dd>
+                  <dt>{quote?.lineItems?.[i]?.itemTotal != null ? 'Giá gói theo báo giá mỗi khách' : 'Giá gói tham khảo mỗi khách'}</dt>
+                  <dd>{quote?.lineItems?.[i]?.itemTotal != null ? fmt(quote.lineItems[i].itemTotal) : fmtCatalog(Number(fare?.amount))}</dd>
                 </div>}
                 {legacyPack && <div>
                   <dt>Gói dịch vụ</dt>
@@ -171,18 +173,12 @@ export function BookingReviewStep({
               <dt>{isCabinOnly ? `Tạm tính tiền phòng (${groupPassengers(draft.passengers).length} phòng)` : `Tạm tính gói du thuyền (${draft.passengers.length} khách)`}</dt>
               <dd>{fmt(quote.subtotalAmount)}</dd>
             </div>}
-            {quote.portFeesAmount != null && <div className={styles.quoteRow}>
-              <dt>Phí cảng</dt>
-              <dd>{fmt(quote.portFeesAmount)}</dd>
-            </div>}
-            {quote.taxesAmount != null && <div className={styles.quoteRow}>
-              <dt>Thuế áp dụng</dt>
-              <dd>{fmt(quote.taxesAmount)}</dd>
-            </div>}
-            {quote.portFeesAmount == null && quote.taxesAmount == null && quote.taxesAndFeesAmount != null && <div className={styles.quoteRow}>
-              <dt>Thuế và phí cảng</dt>
-              <dd>{fmt(quote.taxesAndFeesAmount)}</dd>
-            </div>}
+            {taxFeeRows.map(row => (
+              <div key={row.key} className={styles.quoteRow}>
+                <dt>{row.label}</dt>
+                <dd>{row.value}</dd>
+              </div>
+            ))}
             <div className={styles.quoteTotalRow}>
               <dt>Tổng báo giá chính thức</dt>
               <dd><p className={styles.price}>{fmt(quote.totalAmount)}</p></dd>

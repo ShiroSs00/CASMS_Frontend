@@ -14,3 +14,79 @@
   max-inline-size: 78ch;
   margin-block: var(--space-3);
 }
+.summaryStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-subtle, var(--ui-subtle, #f4f7f9));
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.summaryStrip span {
+  color: var(--text-secondary);
+}
+.summaryStrip strong {
+  color: var(--text-primary);
+}
+.docList {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+.docCard {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-default, #ffffff);
+  min-inline-size: 0;
+}
+.docHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.docHeading {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  flex: 1 1 18rem;
+}
+.docHeading h4 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.docMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+.docCode {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.85em;
+  color: var(--text-primary);
+}
+.docActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.docBody {
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border-default);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

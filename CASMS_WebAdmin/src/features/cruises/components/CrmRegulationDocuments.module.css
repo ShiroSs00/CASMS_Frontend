@@ -1,0 +1,298 @@
+.workspace {
+  display: grid;
+  gap: var(--space-5);
+  min-inline-size: 0;
+}
+
+.contextBar {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--surface-subtle, var(--ui-subtle, #f4f7f9));
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  min-inline-size: 0;
+}
+
+.contextHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.contextHead h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.contextNote {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.sectionBlock {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.sectionHeader h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.sectionSub {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.summaryStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-subtle, var(--ui-subtle, #f4f7f9));
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryStrip span {
+  color: var(--text-secondary);
+}
+
+.summaryStrip strong {
+  color: var(--text-primary);
+}
+
+.docList {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.docCard {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-default, #ffffff);
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.docDetails {
+  padding: 0;
+  border: 0;
+}
+
+.docSummary {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  cursor: pointer;
+  list-style: none;
+}
+
+.docSummary::-webkit-details-marker {
+  display: none;
+}
+
+.docSummary:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ui-focus));
+  outline-offset: -2px;
+}
+
+.docTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.docTitle {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.docMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.docCode {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.85em;
+  color: var(--text-primary);
+}
+
+.docBody {
+  padding: var(--space-4);
+  border-block-start: 1px solid var(--border-default);
+  background: var(--surface-subtle, var(--ui-subtle, #f8fafc));
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.privateBox {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-default, #ffffff);
+  min-inline-size: 0;
+}
+
+.privateMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.editorToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.modeGroup {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface-subtle, var(--ui-subtle, #f4f7f9));
+}
+
+.modeBtn {
+  appearance: none;
+  border: 0;
+  border-radius: calc(var(--radius-control, 6px) - 2px);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.modeBtn[aria-pressed="true"] {
+  background: var(--surface-default, #ffffff);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.modeBtn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ui-focus));
+  outline-offset: 1px;
+}
+
+.charCount {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.previewFrame {
+  padding: var(--space-4);
+  min-block-size: 9rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle, var(--ui-subtle, #f8fafc));
+  overflow-wrap: anywhere;
+}
+
+.comparisonBox {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle, var(--ui-subtle, #f8fafc));
+  min-inline-size: 0;
+}
+
+.comparisonSummary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.comparisonBody {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-start: var(--space-3);
+  min-inline-size: 0;
+}
+
+.ruleCards {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.ruleCard {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-default, #ffffff);
+  min-inline-size: 0;
+}
+
+.ruleCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.ruleCardMeta {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.dossierList {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.dossierList li {
+  overflow-wrap: anywhere;
+}

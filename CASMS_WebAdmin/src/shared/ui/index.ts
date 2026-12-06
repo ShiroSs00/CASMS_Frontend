@@ -15,3 +15,4 @@ export { useUnsavedFormGuard,useFormChanges,useWorkspaceChange } from './useUnsa
 export {UnsavedForms} from './UnsavedForms'
 export { ActionGuardReason, EvidencePreview, ReadinessIndicator, SectionStatus, UnknownData } from './WorkspaceStates'
 export { Icon, type IconName } from './Icon'
+export { SafeMarkdown } from './SafeMarkdown'
