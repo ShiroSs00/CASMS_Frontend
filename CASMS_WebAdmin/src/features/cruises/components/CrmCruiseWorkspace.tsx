@@ -15,6 +15,8 @@ import { crmV3Api } from '../api/crm-v3-api'
 import { planPackages } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import { isInitialPlanSubmission, saleScopeLabels, submittedSaleScope, supportsCommercialScope, type SaleScope } from '../model/crm-commercial-scope'
+import { selectCrmCommercialSource } from '../model/commercial-terms'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { CrmCommercialScope } from './CrmCommercialScope'
 import { CrmV3SupplySummary } from './CrmV3SupplySummary'
 import { preparationApi,formatOperatingBudget } from '../api/preparation-api'
@@ -165,7 +167,19 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
     {visited.includes('packages') && <section hidden={tab !== 'packages'} role="tabpanel" id="crm-cruise-panel-packages" aria-labelledby="crm-cruise-tab-packages" className={styles.panel}>
       {(historical || submitted) ? plan.data?.submittedSnapshot != null ? <>
         <p>Phương án {plan.data.planStatus === 'APPROVED' ? 'đã duyệt' : 'đã trình'} · {saleScopeLabels[scope]}</p>
-        <FrozenPlanPackages snapshot={plan.data.submittedSnapshot}/>
+        <FrozenPlanPackages snapshot={plan.data.submittedSnapshot} showTermsSummary={false}/>
+        <Panel>
+          <CommercialChargeBreakdown
+            evidence={selectCrmCommercialSource({
+              planStatus: plan.data.planStatus,
+              historical,
+              currentTerms: terms.data,
+              submittedSnapshot: plan.data.submittedSnapshot,
+              submittedRevision: plan.data.submittedRevision,
+            }).primary}
+            allowOpsCatalogLinks={false}
+          />
+        </Panel>
         <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" section="cabin-rates"/>
       </> : <Notice title="Chưa có bản gói và giá đã gửi">Hồ sơ hiện không có dữ liệu thương mại đã trình để đối chiếu.</Notice> : <>
         {(scopeVisible || proposedScope === 'CABIN_ONLY') && <CrmCommercialScope value={scope} onChange={setProposedScope}
