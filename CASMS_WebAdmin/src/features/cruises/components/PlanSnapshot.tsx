@@ -1,6 +1,6 @@
 import { formatOperatingBudget } from '../api/preparation-api'
 import { regulationStatusLabels, regulationTypeLabels, formatRegulationValue, type SharedRegulationType, type SharedRegulationStatus } from '@/shared/i18n/regulation-labels'
-import {DataTable,RecordFacts} from '@/shared/ui'
+import {DataTable,RecordFacts,SafeMarkdown} from '@/shared/ui'
 import type {ReactNode} from 'react'
 import styles from './PlanSnapshot.module.css'
 import { saleScopeLabels, submittedSaleScope } from '../model/crm-commercial-scope'
@@ -58,12 +58,12 @@ export function PlanSnapshot({snapshot,includePricing=true,audience='ops',sectio
     <h3>Văn bản quy định trong hồ sơ đã gửi</h3>
     {s.privateRegulation!=null&&<RecordFacts entries={[
       ['Phiên bản quy định riêng',value(object(s.privateRegulation).private_regulation_revision)],
-      ['Nội dung riêng',<span className={styles.snapshotText}>{typeof object(s.privateRegulation).private_regulation_content==='string'?String(object(s.privateRegulation).private_regulation_content):'Chưa có nội dung'}</span>],
+      ['Nội dung riêng',<SafeMarkdown content={typeof object(s.privateRegulation).private_regulation_content==='string'?String(object(s.privateRegulation).private_regulation_content):null} emptyLabel="Chưa có nội dung"/>],
     ]}/>}
-    {Array.isArray(s.regulationDocumentVersions)&&<p>Đã ghi nhận {s.regulationDocumentVersions.length} phiên bản văn bản chung. Bản đã gửi chỉ lưu tham chiếu phiên bản.</p>}
+    {Array.isArray(s.regulationDocumentVersions)&&<p>Đã ghi nhận {s.regulationDocumentVersions.length} phiên bản văn bản chung. Bản đã gửi lưu tham chiếu theo đúng mã phiên bản.</p>}
   </section>}
-  {Array.isArray(s.regulations)&&<SnapshotGroup visible={section==='all'||section==='regulations'} title="Quy định trong hồ sơ" count={rows(s.regulations).length} unit="quy định">
-    <DataTable label="Quy định đã gửi" headers={['Quy định','Loại','Giá trị','Phạm vi','Trạng thái']}>
+  {Array.isArray(s.regulations)&&<SnapshotGroup visible={section==='all'||section==='regulations'} title="Quy tắc vận hành có cấu trúc trong hồ sơ" count={rows(s.regulations).length} unit="quy tắc">
+    <DataTable label="Quy tắc vận hành có cấu trúc đã gửi" headers={['Quy tắc','Loại','Giá trị','Phạm vi','Trạng thái']}>
       {rows(s.regulations).map((rule,index)=><tr key={String(rule.regulation_id??index)}><th scope="row">{value(rule.name)}</th><td>{regulationTypeLabels[rule.regulation_type as SharedRegulationType]??'Chưa xác định loại'}</td><td>{formatRegulationValue(typeof rule.value==='string'?rule.value:null,typeof rule.unit==='string'?rule.unit:null)}</td><td>{rule.owning_cruise_id?'Riêng chuyến này':rule.scope==='GLOBAL'?'Toàn hệ thống':rule.scope==='SHIP'?'Theo tàu':'Được gán cho chuyến'}</td><td>{regulationStatusLabels[rule.status as SharedRegulationStatus]??'Chưa xác định trạng thái'}</td></tr>)}
     </DataTable>
   </SnapshotGroup>}

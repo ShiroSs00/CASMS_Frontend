@@ -1,14 +1,20 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { routes } from '@/shared/routing'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, Loading, Notice, Panel, RecordFacts, Tabs } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Loading, Notice, Panel, RecordFacts, SafeMarkdown, Tabs } from '@/shared/ui'
+import type { RegulationDocument } from '../api/crm-v3-api'
 import type { PlanView } from '../api/mainflow-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { evidenceRow, evidenceText } from '../model/plan-evidence'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import { resolveCommercialFromSnapshot } from '../model/commercial-terms'
+import {
+  decodeSubmittedRegulationEvidence,
+  formatEffectivePeriod,
+  REGULATION_SCOPE_LABELS,
+} from '../model/cruise-regulation-evidence'
 import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { PlanSnapshot } from './PlanSnapshot'
 import { FrozenPlanPackages } from './PlanPackageSelection'
@@ -70,7 +76,7 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
         {details.loading && current && <Loading label="Đang đối chiếu phương án tàu…"/>}
         {onReload && <Button tone="secondary" size="compact" onClick={onReload}>Làm mới hồ sơ</Button>}
       </Panel>}
-      {tab === 'regulations' && (snapshot ? <><PlanSnapshot snapshot={snapshot} includePricing={false} section="regulations"/><SubmittedDocuments snapshot={snapshot}/></> :
+      {tab === 'regulations' && (snapshot ? <><PlanSnapshot snapshot={snapshot} includePricing={false} section="regulations"/><SubmittedDocuments cruiseId={plan.cruiseId} snapshot={snapshot}/></> :
         <p>Chưa có bản quy định đã trình.</p>)}
     </div>
     {!!plan.recentEvents?.length && <details>
@@ -102,35 +108,181 @@ function FrozenChargeCatalog({ snapshot, submittedRevision }: { snapshot: unknow
   )
 }
 
-function SubmittedDocuments({ snapshot }: { snapshot: unknown }) {
+type ResolvedDocEntry =
+  | { status: 'loading' }
+  | { status: 'ready'; doc: RegulationDocument }
+  | { status: 'error'; message: string }
+
+const opsDocCache = new Map<string, RegulationDocument>()
+const OPS_DOC_CONCURRENCY = 4
+
+async function fetchOpsRegulationVersion(id: string, signal: AbortSignal): Promise<RegulationDocument> {
+  const row = await apiRequest<RegulationDocument>('/regulation-documents/' + encodeURIComponent(id), { signal })
+  if (
+    row?.id !== id
+    || typeof row.contentVi !== 'string'
+    || typeof row.titleVi !== 'string'
+    || typeof row.documentCode !== 'string'
+    || !Number.isSafeInteger(row.version)
+    || row.version < 1
+    || typeof row.effectiveFrom !== 'string'
+    || !['ALL', 'DOMESTIC', 'INTERNATIONAL'].includes(row.scope)
+  ) {
+    throw new ApiError('Chưa xác minh được đúng phiên bản văn bản.', 502)
+  }
+  return row
+}
+
+function SubmittedDocuments({ cruiseId, snapshot }: { cruiseId: string; snapshot: unknown }) {
   const access = useSessionAccess()
-  const refs = evidenceRow(snapshot).regulationDocumentVersions
-  const ids = Array.isArray(refs) ? refs.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) : []
-  const [selected, setSelected] = useState('')
+  const decoded = decodeSubmittedRegulationEvidence(snapshot)
+  const ids = decoded.documentVersions.ids
   const authorized = access.roles.includes('OPERATIONS_MANAGER') && access.has('REGULATION_READ')
-  const target = authorized && ids.includes(selected) ? selected : ''
-  const query = useReadQuery('ops-snapshot-document:' + target, useCallback(
-    async signal => {
-      if (!target) return null
-      const row = await apiRequest<{ id: string; titleVi: string; documentCode: string; contentVi: string; version: number; effectiveFrom: string }>(
-        '/regulation-documents/' + encodeURIComponent(target), { signal })
-      if (row?.id !== target || typeof row.contentVi !== 'string' || typeof row.titleVi !== 'string' ||
-          typeof row.documentCode !== 'string' || !Number.isSafeInteger(row.version) || typeof row.effectiveFrom !== 'string') {
-        throw new ApiError('Chưa xác minh được đúng phiên bản văn bản.', 502)
+  const sessionKey = `${access.userId ?? 'anon'}:${cruiseId}`
+  const idsKey = ids.join(',')
+  const [entries, setEntries] = useState<Record<string, ResolvedDocEntry>>({})
+  const [expandedId, setExpandedId] = useState<string>('')
+  const [reloadNonce, setReloadNonce] = useState(0)
+
+  useEffect(() => {
+    if (!authorized || !ids.length) return
+    const controller = new AbortController()
+    let active = true
+
+    const toFetch = ids.filter(id => !opsDocCache.has(`${sessionKey}:${id}`))
+    if (!toFetch.length) return () => { active = false; controller.abort() }
+
+    let cursor = 0
+    const worker = async () => {
+      while (active && cursor < toFetch.length) {
+        const currentId = toFetch[cursor]
+        cursor += 1
+        try {
+          const doc = await fetchOpsRegulationVersion(currentId, controller.signal)
+          if (!active) return
+          opsDocCache.set(`${sessionKey}:${currentId}`, doc)
+          setEntries(prev => ({ ...prev, [`${sessionKey}:${currentId}`]: { status: 'ready', doc } }))
+        } catch (cause) {
+          if (!active || controller.signal.aborted) return
+          const message = cause instanceof Error && cause.message.trim()
+            ? cause.message
+            : 'Máy chủ chưa trả được nội dung của phiên bản được tham chiếu.'
+          setEntries(prev => ({ ...prev, [`${sessionKey}:${currentId}`]: { status: 'error', message } }))
+        }
       }
-      return row
-    }, [target]))
+    }
+
+    const workers = Array.from({ length: Math.min(OPS_DOC_CONCURRENCY, toFetch.length) }, () => worker())
+    void Promise.all(workers)
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authorized, sessionKey, idsKey, reloadNonce])
+
   if (!ids.length) return null
-  return <Panel title="Đối chiếu văn bản theo phiên bản">
-    {authorized ? <div className={styles.actions}>{ids.map((id,index) => <Button key={id} tone="secondary" size="compact"
-      aria-pressed={selected === id} onClick={() => setSelected(id)}>Đọc văn bản {index + 1}</Button>)}</div> :
-      <p>Chưa có quyền đọc nội dung phiên bản được tham chiếu.</p>}
-    {target && query.loading && <Loading label="Đang đọc đúng phiên bản…"/>}
-    {target && query.error && <Notice title="Chưa xác minh được văn bản đã trình" tone="warning">Máy chủ chưa trả được nội dung của phiên bản được tham chiếu.</Notice>}
-    {!query.stale && query.data && <>
-      <h3>{query.data.titleVi}</h3><p>{query.data.documentCode} · phiên bản {query.data.version} · hiệu lực từ {query.data.effectiveFrom.split('-').reverse().join('/')}</p>
-      <div className={styles.document}>{query.data.contentVi}</div>
-      <ButtonLink tone="secondary" size="compact" autoWidth to={routes.operations.regulationDocuments.detail(query.data.id)}>Xem chi tiết phiên bản</ButtonLink>
-    </>}
-  </Panel>
+
+  const entryFor = (id: string): ResolvedDocEntry => {
+    const cacheKey = `${sessionKey}:${id}`
+    const cached = opsDocCache.get(cacheKey)
+    if (cached) return { status: 'ready', doc: cached }
+    return entries[cacheKey] ?? { status: 'loading' }
+  }
+
+  const retrySingle = (id: string) => {
+    const cacheKey = `${sessionKey}:${id}`
+    opsDocCache.delete(cacheKey)
+    setEntries(prev => {
+      const next = { ...prev }
+      delete next[cacheKey]
+      return next
+    })
+    setReloadNonce(n => n + 1)
+  }
+
+  const readyCount = ids.filter(id => entryFor(id).status === 'ready').length
+  const errorCount = ids.filter(id => entryFor(id).status === 'error').length
+  const loadingCount = ids.filter(id => entryFor(id).status === 'loading').length
+
+  return (
+    <Panel title="Văn bản chính sách chung trong hồ sơ đã trình">
+      {!authorized ? (
+        <p>Chưa có quyền đọc nội dung phiên bản văn bản được tham chiếu.</p>
+      ) : (
+        <div className={styles.stack}>
+          <div className={styles.summaryStrip} role="status">
+            <span>Tổng tham chiếu: <strong>{ids.length}</strong></span>
+            <span>Đã xác minh: <strong>{readyCount}</strong></span>
+            {errorCount > 0 && <span>Chưa đọc được: <strong>{errorCount}</strong></span>}
+          </div>
+          {loadingCount > 0 && <Loading label={`Đang đối chiếu ${loadingCount} phiên bản văn bản…`} />}
+          <div className={styles.docList}>
+            {ids.map((id, index) => {
+              const entry = entryFor(id)
+              if (entry.status === 'loading') {
+                return (
+                  <article key={id} className={styles.docCard}>
+                    <p className={styles.docMeta}>Đang tải phiên bản văn bản #{index + 1}…</p>
+                  </article>
+                )
+              }
+              if (entry.status === 'error') {
+                return (
+                  <article key={id} className={styles.docCard}>
+                    <Notice title={`Chưa xác minh được văn bản tham chiếu #${index + 1}`} tone="warning">
+                      <p>{entry.message}</p>
+                      <Button tone="secondary" size="compact" onClick={() => retrySingle(id)}>Thử tải lại</Button>
+                    </Notice>
+                  </article>
+                )
+              }
+              const { doc } = entry
+              const isOpen = expandedId === id
+              return (
+                <article key={id} className={styles.docCard}>
+                  <div className={styles.docHeader}>
+                    <div className={styles.docHeading}>
+                      <h4>{doc.titleVi}</h4>
+                      <div className={styles.docMeta}>
+                        {doc.documentCode && <span className={styles.docCode}>{doc.documentCode}</span>}
+                        <span>Phiên bản {doc.version}</span>
+                        <span>{REGULATION_SCOPE_LABELS[doc.scope] ?? doc.scope}</span>
+                        <span>{formatEffectivePeriod(doc.effectiveFrom, doc.effectiveTo)}</span>
+                      </div>
+                    </div>
+                    <div className={styles.docActions}>
+                      <Badge label="Đúng phiên bản đã trình" tone="info" />
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        aria-expanded={isOpen}
+                        onClick={() => setExpandedId(current => current === id ? '' : id)}
+                      >
+                        {isOpen ? 'Thu gọn nội dung' : 'Xem nội dung'}
+                      </Button>
+                      <ButtonLink
+                        tone="text"
+                        size="compact"
+                        autoWidth
+                        to={routes.operations.regulationDocuments.detail(doc.id)}
+                      >
+                        Xem chi tiết phiên bản
+                      </ButtonLink>
+                    </div>
+                  </div>
+                  {isOpen && (
+                    <div className={styles.docBody}>
+                      <SafeMarkdown content={doc.contentVi} emptyLabel="Văn bản chưa có nội dung." />
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </Panel>
+  )
 }

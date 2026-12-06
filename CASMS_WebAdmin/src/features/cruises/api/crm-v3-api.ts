@@ -35,9 +35,21 @@ export type CabinProposal = {
   enteredRoomAmountVnd: Decimal | null; sourceNote: string | null; reason: string | null; revision: number
   adjustmentPercent: Decimal | null; stale: boolean
 }
-type RegulationDocument = {
-  id: string; titleVi: string; version: number; scope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL'
-  effectiveFrom: string; effectiveTo: string | null; contentVi: string
+export type RegulationDocument = {
+  id: string
+  documentCode?: string
+  titleVi: string
+  titleEn?: string | null
+  version: number
+  revision?: number
+  scope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL'
+  effectiveFrom: string
+  effectiveTo: string | null
+  contentVi: string
+  contentEn?: string | null
+  contentFormat?: string
+  status?: 'DRAFT' | 'PUBLISHED' | 'RETIRED'
+  publishedAt?: string | null
 }
 export type RegulationDocuments = {
   privateRevision: number; privateContent: string | null; documents: RegulationDocument[]
@@ -58,9 +70,16 @@ const checkSupply = (value: SupplyCosts) => verified(value, Boolean(value) && ['
     && (typeof row.amount === 'number' && Number.isFinite(row.amount) || typeof row.amount === 'string' && /^-?\d+(?:\.\d+)?$/.test(row.amount))))
 const checkCabins = (value: CabinProposal[]) => verified(value, Array.isArray(value)
   && value.every(row => Boolean(row?.cabinType) && isRevision(row.revision) && typeof row.stale === 'boolean'))
+const isScope = (value: unknown): value is RegulationDocument['scope'] =>
+  value === 'ALL' || value === 'DOMESTIC' || value === 'INTERNATIONAL'
 const checkRegulations = (value: RegulationDocuments) => verified(value, Boolean(value) && isRevision(value.privateRevision)
   && (value.privateContent === null || typeof value.privateContent === 'string') && Array.isArray(value.documents)
-  && value.documents.every(row => Boolean(row?.id) && typeof row.titleVi === 'string' && typeof row.contentVi === 'string'))
+  && value.documents.every(row => Boolean(row?.id) && typeof row.id === 'string'
+    && typeof row.titleVi === 'string' && typeof row.contentVi === 'string'
+    && Number.isSafeInteger(row.version) && row.version >= 1
+    && isScope(row.scope) && typeof row.effectiveFrom === 'string'
+    && (row.effectiveTo === null || typeof row.effectiveTo === 'string')
+    && (row.documentCode === undefined || typeof row.documentCode === 'string')))
 
 const preparationPath = (id: string) => `/cruises/${encodeURIComponent(id)}/preparation`
 const planPath = (id: string) => `/cruise-plans/${encodeURIComponent(id)}`
@@ -117,5 +136,6 @@ export const crmV3Api = {
   regulations: (id: string, signal: AbortSignal) => apiRequest<RegulationDocuments>(`${planPath(id)}/regulation-documents`, { signal }).then(checkRegulations),
   saveRegulations: (id: string, revision: number, content: string) =>
     apiRequest<RegulationDocuments>(`${planPath(id)}/regulation-documents`, { method: 'PUT', ifMatch: revision, body: { content } })
-      .then(value => verified(value, Boolean(value) && value.privateRevision === revision + 1 && value.privateContent === content)),
+      .then(checkRegulations)
+      .then(value => verified(value, value.privateRevision === revision + 1 && value.privateContent === content)),
 }
