@@ -7,9 +7,11 @@ import { planEvidence, frozenResource, evidenceText, evidenceNumber, evidenceRow
 import { journeyTime } from '@/shared/lib/journey-time'
 import styles from './PlanSnapshot.module.css'
 import catalog from './PlanPackageCatalog.module.css'
-import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, useFormChanges } from '@/shared/ui'
 import { packageCoverage, packageIntents, planPackages, type Choice, type Selection } from '../api/plan-packages'
 import { saleTermsApi, type CurrentSaleTerms } from '../api/sale-terms'
+import { resolveCommercialFromCurrent } from '../model/commercial-terms'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { formatMoney } from '../model/crm-v3-economics'
 import { CrmReadFeedback } from './CrmEconomics'
@@ -802,57 +804,13 @@ export function PlanPackageSelection({ presentation='catalog', cruiseId, onSaved
   </>
 }
 
-const termsLabels = { READY: 'Đủ dữ liệu cấu hình', MISSING: 'Thiếu cấu hình', APPROVED: 'Đã được chốt theo hồ sơ' } as const
-const passageLabels = { ARRIVAL: 'Đến cảng', DEPARTURE: 'Rời cảng' } as const
-const effectiveDate = (value: string) => value.split('-').reverse().join('/')
-const catalogAmount = (value: number | null, currency: string) => value === null ? 'Chưa đủ dữ liệu'
-  : `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(value)} ${currency}`
-
 function CurrentPlanTerms({ data }: { data: CurrentSaleTerms }) {
-  const resolution = data.catalog
-  return <>
-    <Badge label={termsLabels[data.status]} tone={data.status === 'APPROVED' ? 'success' : data.status === 'MISSING' ? 'warning' : 'info'}/>
-    <p>{data.status === 'READY' ? 'Đã đủ dữ liệu cấu hình. Hồ sơ chuyến vẫn cần được phê duyệt.'
-      : data.status === 'APPROVED' ? 'Thuế và phí cảng đã được chốt theo hồ sơ được phê duyệt.'
-        : 'Thiếu cấu hình thuế hoặc phí cảng. Đối chiếu các lý do cần bổ sung bên dưới.'}</p>
-    {resolution ? <>
-      <RecordFacts entries={[
-        ['Phạm vi hành trình', resolution.trafficScope === 'DOMESTIC' ? 'Nội địa' : 'Quốc tế'],
-        ['Đối tượng hành khách', resolution.passengerScope === 'CRUISE_PASSENGER' ? 'Khách du thuyền' : 'Khách du lịch qua cảng'],
-        ['Đơn vị tiền tệ', resolution.currency],
-        ['Thuế suất', resolution.tax === null ? 'Chưa có dữ liệu thuế suất'
-          : new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 8 }).format(resolution.tax.data.rate)],
-        ['Tổng phí cảng mỗi khách', resolution.totalFeePerPassenger === null
-          ? 'Chưa đủ dữ liệu tính tổng' : catalogAmount(resolution.totalFeePerPassenger, resolution.currency)],
-        ['Số lượt cảng có biểu phí', resolution.fees.length],
-      ]}/>
-      <details>
-        <summary>Các lượt cảng có biểu phí ({resolution.fees.length})</summary>
-        {resolution.fees.length ? <ol>{resolution.fees.map((line, index) => <li key={`${line.stopId ?? 'boundary'}:${line.portId}:${line.event}:${line.effectiveOn}:${index}`}>
-          <strong>Lượt {index + 1}: {line.portName} ({line.portCode}) · {passageLabels[line.event]}</strong>
-          <p>Ngày áp dụng: {effectiveDate(line.effectiveOn)} · {line.tariff.data.nameVi}</p>
-          <p>Biểu phí: {catalogAmount(line.tariff.data.amount, line.tariff.data.currencyCode)}
-            {' · '}Thuế: {catalogAmount(line.feeTaxAmount, line.tariff.data.currencyCode)}
-            {' · '}Phải trả: {catalogAmount(line.payableAmount, line.tariff.data.currencyCode)}</p>
-        </li>)}</ol> : <p>Chưa có dòng phí cảng trong bản này.</p>}
-      </details>
-      {resolution.blockers.length > 0 && <div className={styles.selectionBlockers}>
-        <strong>Cấu hình cần bổ sung ({resolution.blockers.length})</strong>
-        <ul>{resolution.blockers.map((blocker, index) => <li key={`${blocker.code}:${index}`}>
-          <p>{blocker.reason}</p>
-          <p>{blocker.portName || blocker.portCode
-            ? `${blocker.portName ?? 'Chưa có tên cảng'}${blocker.portCode ? ` (${blocker.portCode})` : ''}`
-            : 'Phạm vi chung của hành trình'}
-            {' · '}{blocker.event ? passageLabels[blocker.event] : 'Không gắn với một lượt cảng'}
-            {' · '}Ngày hiệu lực: {effectiveDate(blocker.effectiveOn)}</p>
-        </li>)}</ul>
-      </div>}
-      {data.status === 'MISSING' && resolution.blockers.length === 0 && <p>Bản này chưa có chi tiết lý do thiếu cấu hình.</p>}
-    </> : <>
-      <p>Chưa có chi tiết catalog trong bản này.</p>
-      <p>Đơn vị tiền tệ: {data.currency}</p>
-    </>}
-  </>
+  return (
+    <CommercialChargeBreakdown
+      evidence={resolveCommercialFromCurrent(data)}
+      allowOpsCatalogLinks={false}
+    />
+  )
 }
 
 export function CrmCommercialPackages({ cruiseId, scope, query, terms, refreshKey, readOnly, onSaved }: {
@@ -1076,7 +1034,7 @@ function CrmOfficialPackageSelection({ cruiseId, query, editable, onSaved }: {
 
 const inclusionLabels: Record<string, string> = { INCLUDED: 'Đã bao gồm', LIMITED_INCLUDED: 'Đã bao gồm · Có giới hạn', OPTIONAL: 'Mua thêm nếu lựa chọn', NOT_INCLUDED: 'Không bao gồm' }
 const show = (value: unknown) => evidenceText(value) ?? 'Chưa có thông tin trong bản đã gửi'
-export function FrozenPlanPackages({ snapshot, showSaleCaps = false }: { snapshot: unknown; showSaleCaps?: boolean }) {
+export function FrozenPlanPackages({ snapshot, showSaleCaps = false, showTermsSummary = true }: { snapshot: unknown; showSaleCaps?: boolean; showTermsSummary?: boolean }) {
   const frozen = planEvidence(snapshot)
   if (!frozen.hasPackages && frozen.saleScope !== 'CABIN_ONLY') return <Notice title="Chưa có bằng chứng gói trong hồ sơ">Cần đọc lại bản đã gửi trước khi xét duyệt.</Notice>
   return <section className={styles.commercial} aria-label="Gói và giá trong hồ sơ đã gửi">
@@ -1125,19 +1083,21 @@ export function FrozenPlanPackages({ snapshot, showSaleCaps = false }: { snapsho
         </section>)}
       </div>}
 
-      <section className={styles.commercialBox}>
-        <h3>Thuế và phí cảng trong hồ sơ</h3>
-        <div className={styles.termsGrid}>
-          {(['tax', 'portFee'] as const).map(key => {
-            const charge = evidenceRow(frozen.terms[key])
-            return <div key={key} className={styles.termItem}>
-              <strong>{key === 'tax' ? 'Thuế áp dụng' : 'Phí cảng'}: {chargeText(charge, key === 'tax', evidenceRow(frozen.source.cruise).sale_currency)}</strong>
-              {evidenceText(charge.reason) && <p>Lý do: {String(charge.reason)}</p>}
-              {evidenceText(charge.evidence) && <p className={styles.reference}>Căn cứ: {String(charge.evidence)}</p>}
-            </div>
-          })}
-        </div>
-      </section>
+      {showTermsSummary && (
+        <section className={styles.commercialBox}>
+          <h3>Thuế và phí cảng trong hồ sơ</h3>
+          <div className={styles.termsGrid}>
+            {(['tax', 'portFee'] as const).map(key => {
+              const charge = evidenceRow(frozen.terms[key])
+              return <div key={key} className={styles.termItem}>
+                <strong>{key === 'tax' ? 'Thuế áp dụng' : 'Phí cảng'}: {chargeText(charge, key === 'tax', evidenceRow(frozen.source.cruise).sale_currency)}</strong>
+                {evidenceText(charge.reason) && <p>Lý do: {String(charge.reason)}</p>}
+                {evidenceText(charge.evidence) && <p className={styles.reference}>Căn cứ: {String(charge.evidence)}</p>}
+              </div>
+            })}
+          </div>
+        </section>
+      )}
     </div>
   </section>
 }

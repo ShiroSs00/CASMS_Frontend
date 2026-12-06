@@ -544,8 +544,8 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
           {data.programIssues.length ? uniqueConditionCodes(data.programIssues.map(issue=>issue.code)).map(code=><ProgramBlocker key={code} code={code} data={data} fixed={false}/>)
             : <p>Chưa ghi nhận mục cần xử lý trong kết quả kiểm tra.</p>}
         </section>}
-        {data.submittedSnapshot!=null ? <><h3>Bản hồ sơ đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></>
-          : <p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>}
+        {data.submittedSnapshot!=null ? (group==='regulations' && crmReview && !historical ? null : <><h3>Bản hồ sơ đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></>)
+          : (group==='regulations' && crmReview && !historical ? null : <p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>)}
         {!historical && onSection && group==='program' && <Button tone="secondary" onClick={()=>onSection('program','crm-program-results')}>Mở kết quả chương trình</Button>}
       </CrmDossierSection>)}
       <CrmDossierSection name="history" current={dossierNav.current} enabled><h3>Lịch sử xét duyệt</h3>{data.recentEvents?.length?<ol className={crmStyles.decisionHistory}>{data.recentEvents.map(event=><li key={event.eventId}><strong>{({SUBMIT:'Gửi hồ sơ',SUPPLEMENT_PREPARATION:'Gửi bổ sung hồ sơ',WITHDRAW:'Thu hồi hồ sơ',APPROVE:'Phê duyệt',REJECT:'Từ chối',REQUEST_REVISION:'Yêu cầu bổ sung',SET_READY:'Xác nhận điều kiện vận hành'} as Record<string,string>)[event.action]??'Cập nhật hồ sơ'} · Phiên bản {event.revision}</strong><span>{event.occurredAt?journeyTime(event.occurredAt):'Chưa có thời điểm'}</span>{event.reason&&<p>{event.reason}</p>}</li>)}</ol>:<p>Chưa có sự kiện xét duyệt trong dữ liệu trả về.</p>}</CrmDossierSection>
@@ -656,7 +656,7 @@ function crmDossierBlockerTarget(code: string): { section: DepartureSection; foc
   return {section:'fare-packages',focus:'crm-commercial-scope',label:'Mở Gói và giá'}
  if (code.startsWith('CABIN_RATE_')) return { section: 'fare-packages', focus: 'crm-room-rates', label: 'Xem giá phòng' }
  if (code.startsWith('STAFFING_') || code.startsWith('INSURANCE_')) return { section: 'staff', focus: 'crm-coordination', label: 'Xem phối hợp chuyến' }
- if (code.startsWith('REGULATION_')) return { section: 'fare-packages', focus: 'crm-regulation-documents', label: 'Xem quy định áp dụng' }
+ if (code.startsWith('REGULATION_')) return { section: 'regulations', focus: 'crm-regulation-documents', label: 'Mở quy định áp dụng' }
  if (code === 'PREPARATION_BUDGET_REQUIRED') return { section: 'overview', focus: 'crm-budget', label: 'Xem ngân sách' }
  return null
 }

@@ -15,6 +15,8 @@ import { crmV3Api } from '../api/crm-v3-api'
 import { planPackages } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import { isInitialPlanSubmission, saleScopeLabels, submittedSaleScope, supportsCommercialScope, type SaleScope } from '../model/crm-commercial-scope'
+import { selectCrmCommercialSource } from '../model/commercial-terms'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { CrmCommercialScope } from './CrmCommercialScope'
 import { CrmV3SupplySummary } from './CrmV3SupplySummary'
 import { preparationApi,formatOperatingBudget } from '../api/preparation-api'
@@ -33,15 +35,16 @@ import { CrmProgramResults } from './CrmProgramResults'
 import type { OperatingBudget as Budget } from '../api/preparation-api'
 import styles from './CrmCruiseWorkspace.module.css'
 
-type Tab = 'overview' | 'schedule' | 'coordination' | 'packages' | 'dossier'
-function crmTab(section: string | null, review: boolean): Tab {
+type Tab = 'overview' | 'schedule' | 'coordination' | 'packages' | 'regulations' | 'dossier'
+function crmTab(section: string | null, review: boolean, focus: string | null): Tab {
   if (review || section === 'preparation') return 'dossier'
   if (section === 'schedule' || section === 'changes') return 'schedule'
+  if (section === 'regulations' || (section === 'fare-packages' && focus === 'crm-regulation-documents')) return 'regulations'
   if (section === 'fare-packages') return 'packages'
   if (section === 'program' || section === 'staff' || section === 'handoff') return 'coordination'
   return 'overview'
 }
-const sections: Record<Tab, DepartureSection> = { overview: 'overview', schedule: 'schedule', coordination: 'staff', packages: 'fare-packages', dossier: 'preparation' }
+const sections: Record<Tab, DepartureSection> = { overview: 'overview', schedule: 'schedule', coordination: 'staff', packages: 'fare-packages', regulations: 'regulations', dossier: 'preparation' }
 
 /** CRM composes planning and coordination; department editors remain in their workspaces. */
 export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: string, onSaved: () => void) => ReactNode }) => ReactNode = function CrmCruiseWorkspace() {
@@ -64,7 +67,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
   const [resultsOpen,setResultsOpen]=useState(params.get('section')==='program'||params.has('result'))
   const [supplyDetailsOpen, setSupplyDetailsOpen] = useState(false)
   const [proposedScope, setProposedScope] = useState<SaleScope>('WHOLE_CRUISE')
-  const tab = crmTab(params.get('section'), params.get('step') === 'review')
+  const tab = crmTab(params.get('section'), params.get('step') === 'review', params.get('focus'))
   const [visited, setVisited] = useState<Tab[]>([tab])
   if (!visited.includes(tab)) setVisited([...visited, tab])
   const plan = usePlanQuery(cruiseId, 'crm-workspace', access.has('CRUISE_READ'))
@@ -74,14 +77,16 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
   const canReadEconomics = canReadV3 || access.has('CRUISE_PREPARATION_CONFIRM')
   const dossierVisited = visited.includes('dossier')
   const packagesVisited = visited.includes('packages')
+  const regulationsVisited = visited.includes('regulations')
   const canLoadCommercial = live && (packagesVisited || dossierVisited) && access.has('CRUISE_READ')
   const canLoadCommercialV3 = canLoadCommercial && canReadV3
+  const canLoadRegulations = (regulationsVisited || dossierVisited) && access.has('CRUISE_READ') && canReadV3
   const budget = useCrmSource(cruiseId, 'budget', revision, live && canReadEconomics, preparationApi.operatingBudget)
   const forecast = useCrmSource(cruiseId, 'forecast', revision, live && canReadEconomics && (visited.includes('overview') || dossierVisited), crmV3Api.forecast)
   const fares = useCrmSource(cruiseId, 'official-fares', revision, canLoadCommercial && plan.data != null, planPackages)
   const terms = useCrmSource(cruiseId, 'sale-terms', revision, canLoadCommercial, saleTermsApi.readCurrent)
   const cabins = useCrmSource(cruiseId, 'room-rates', revision, canLoadCommercialV3, crmV3Api.cabinProposals)
-  const regulations = useCrmSource(cruiseId, 'regulation-documents', revision, canLoadCommercialV3, crmV3Api.regulations)
+  const regulations = useCrmSource(cruiseId, 'regulation-documents', revision, canLoadRegulations, crmV3Api.regulations)
   const supplyCosts = useCrmSource(cruiseId, 'supply-costs', revision, live && canReadEconomics && (visited.includes('coordination') || dossierVisited), crmV3Api.supplyCosts)
   const program = useCrmSource(cruiseId, 'program-results', revision,
     live && canReadV3 && (resultsOpen || supplyDetailsOpen || params.get('section') === 'program'), crmV3Api.programResults)
@@ -89,7 +94,8 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
   const reload = () => {
     plan.retry(); void refresh()
     if (tab === 'overview') { budget.retry(); forecast.retry() }
-    if (tab === 'packages' || tab === 'dossier') { fares.retry(); terms.retry(); cabins.retry(); regulations.retry() }
+    if (tab === 'packages' || tab === 'dossier') { fares.retry(); terms.retry(); cabins.retry() }
+    if (tab === 'regulations' || tab === 'dossier') { regulations.retry() }
     if (tab === 'coordination') { supplyCosts.retry(); program.retry(); setCoordinationEpoch(value => value + 1) }
     if (tab === 'schedule') setEpoch(value => value + 1)
   }
@@ -102,11 +108,20 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
     setParams(next, { preventScrollReset: true })
   }
   const focusId = params.get('focus')
+  const sectionParam = params.get('section')
+  useEffect(() => {
+    if (sectionParam === 'fare-packages' && focusId === 'crm-regulation-documents') {
+      const next = new URLSearchParams(params)
+      next.set('section', 'regulations')
+      setParams(next, { replace: true, preventScrollReset: true })
+    }
+  }, [sectionParam, focusId, params, setParams])
   const detailLoaded = Boolean(state.data)
   useEffect(() => {
     if (!focusId || !detailLoaded || !['crm-budget','crm-economics','crm-room-rates','crm-commercial-scope','crm-regulation-documents','crm-program-results','crm-coordination'].includes(focusId)) return
     const target = document.getElementById(focusId === 'crm-coordination' ? 'crm-cruise-panel-coordination' : focusId)
       ?? (focusId === 'crm-commercial-scope' || focusId === 'crm-room-rates' ? document.getElementById('crm-cruise-panel-packages') : null)
+      ?? (focusId === 'crm-regulation-documents' ? document.getElementById('crm-cruise-panel-regulations') : null)
     if (target) {
       target.tabIndex = -1
       target.focus({ preventScroll: true })
@@ -145,7 +160,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
     <section className={styles.cruiseIdentity} aria-label="Thông tin chuyến khởi hành"><div className={styles.identityStatus}><strong>{cruise.cruiseCode}</strong><Badge label={cruiseStatusLabels[cruise.status]} tone={historical?'neutral':'info'}/>{plan.data&&!plan.error&&<Badge label={planReviewStates[plan.data.planStatus].title} tone={planReviewStates[plan.data.planStatus].tone}/>}</div><dl className={styles.identityFacts}><div><dt>Tàu</dt><dd>{detail.ship?.shipName??(cruise.shipId?'Chưa xác minh được tàu':'Chưa chọn tàu')}</dd></div><div><dt>Khởi hành</dt><dd>{journeyTime(cruise.departureDatetime)}</dd></div><div><dt>Kết thúc</dt><dd>{journeyTime(cruise.returnDatetime)}</dd></div><div><dt>Khách dự kiến</dt><dd>{cruise.expectedPassengerCount==null?'Chưa thiết lập':`${cruise.expectedPassengerCount} khách`}</dd></div></dl></section>
     {state.status === 'error' && <Notice title="Chưa cập nhật được thông tin chuyến" tone="error"><p>{state.error}</p><Button onClick={reload}>Tải lại</Button></Notice>}
     {plan.error && <Notice title="Chưa xác minh được trạng thái hồ sơ" tone="error"><p>{plan.error.message}</p><Button onClick={plan.retry}>Thử lại</Button></Notice>}
-    <Tabs id="crm-cruise" label="Nội dung chuyến khởi hành" value={tab} onChange={next => onSection(sections[next])} items={[{ key: 'overview', label: 'Tổng quan' }, { key: 'schedule', label: 'Lịch trình' }, { key: 'coordination', label: 'Phối hợp chuyến' }, { key: 'packages', label: 'Gói và giá' }, { key: 'dossier', label: 'Hồ sơ xét duyệt' }]} />
+    <Tabs id="crm-cruise" label="Nội dung chuyến khởi hành" value={tab} onChange={next => onSection(sections[next])} items={[{ key: 'overview', label: 'Tổng quan' }, { key: 'schedule', label: 'Lịch trình' }, { key: 'coordination', label: 'Phối hợp chuyến' }, { key: 'packages', label: 'Gói và giá' }, { key: 'regulations', label: 'Quy định' }, { key: 'dossier', label: 'Hồ sơ xét duyệt' }]} />
     {visited.includes('overview') && <section hidden={tab !== 'overview'} role="tabpanel" id="crm-cruise-panel-overview" aria-labelledby="crm-cruise-tab-overview" className={styles.panel}>
       <div className={styles.overviewGrid}>
        <section className={styles.overviewSection}><h2>Thông tin chuyến</h2><RecordFacts entries={[["Khách dự kiến",cruise.expectedPassengerCount==null?'Chưa thiết lập':`${cruise.expectedPassengerCount} khách`],["Thời gian",`${journeyTime(cruise.departureDatetime)} – ${journeyTime(cruise.returnDatetime)}`]]}/></section>
@@ -154,7 +169,6 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
        <section className={styles.overviewSection}><h2>Lịch trình nguồn</h2><p>{cruise.sourceTripCode??'Chưa có thông tin nguồn'}{cruise.sourceVersionNumber!=null?` · Phiên bản ${cruise.sourceVersionNumber}`:''}</p>{cruise.sourceTripId&&cruise.sourceVersionId&&<ButtonLink tone="secondary" to={`${routes.cruiseManagement.trips.list()}/${encodeURIComponent(cruise.sourceTripId)}/schedule?${new URLSearchParams({versionId:cruise.sourceVersionId,returnTo:routes.cruiseManagement.cruises.detail(cruiseId)})}`}>Xem lịch trình mẫu</ButtonLink>}</section>
       </div>
       {!historical && canReadV3 && <CrmEconomics anchorId="crm-economics" cruiseId={cruiseId} refreshKey={String(cruise.revision)} forecast={forecast} budget={budgetAmount} capacity={capacity} expectedPassengers={cruise.expectedPassengerCount ?? null} canEdit={canEditV3 && !budget.stale && budget.data?.canEdit === true} onChanged={plan.retry}/>}
-      {historical && plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" section="regulations" includePricing={false}/>}
     </section>}
     {visited.includes('schedule') && <section hidden={tab !== 'schedule'} role="tabpanel" id="crm-cruise-panel-schedule" aria-labelledby="crm-cruise-tab-schedule" className={styles.panel}><DepartureScheduleRead cruise={cruise} readOnly presentation="crm" toolbarAction={<Button tone="text" onClick={showResults}>Xem kết quả chương trình</Button>} /><DepartureDelayHistory id={cruiseId} userId={access.userId ?? ''} refreshKey={epoch} /></section>}
     {visited.includes('coordination') && <section hidden={tab !== 'coordination'} role="tabpanel" id="crm-cruise-panel-coordination" aria-labelledby="crm-cruise-tab-coordination" className={styles.panel}>
@@ -165,7 +179,19 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
     {visited.includes('packages') && <section hidden={tab !== 'packages'} role="tabpanel" id="crm-cruise-panel-packages" aria-labelledby="crm-cruise-tab-packages" className={styles.panel}>
       {(historical || submitted) ? plan.data?.submittedSnapshot != null ? <>
         <p>Phương án {plan.data.planStatus === 'APPROVED' ? 'đã duyệt' : 'đã trình'} · {saleScopeLabels[scope]}</p>
-        <FrozenPlanPackages snapshot={plan.data.submittedSnapshot}/>
+        <FrozenPlanPackages snapshot={plan.data.submittedSnapshot} showTermsSummary={false}/>
+        <Panel>
+          <CommercialChargeBreakdown
+            evidence={selectCrmCommercialSource({
+              planStatus: plan.data.planStatus,
+              historical,
+              currentTerms: terms.data,
+              submittedSnapshot: plan.data.submittedSnapshot,
+              submittedRevision: plan.data.submittedRevision,
+            }).primary}
+            allowOpsCatalogLinks={false}
+          />
+        </Panel>
         <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" section="cabin-rates"/>
       </> : <Notice title="Chưa có bản gói và giá đã gửi">Hồ sơ hiện không có dữ liệu thương mại đã trình để đối chiếu.</Notice> : <>
         {(scopeVisible || proposedScope === 'CABIN_ONLY') && <CrmCommercialScope value={scope} onChange={setProposedScope}
@@ -176,10 +202,21 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
         {plan.data && <CrmCommercialPackages cruiseId={cruiseId} scope={scope} query={fares} terms={terms}
           refreshKey={String(cruise.revision)} readOnly={!editable} onSaved={refreshCommercial}/>}
       </>}
-      {!historical && canReadV3 && <>
-        {!submitted && <CrmCabinRateProposals anchorId="crm-room-rates" cruiseId={cruiseId} query={cabins} canEdit={canEditV3} onChanged={()=>{cabins.retry(); plan.retry()}}/>}
-        <CrmRegulationDocuments anchorId="crm-regulation-documents" cruiseId={cruiseId} query={regulations} canEdit={canEditV3} onChanged={()=>{regulations.retry(); plan.retry()}}/>
-      </>}
+      {!historical && canReadV3 && !submitted && <CrmCabinRateProposals anchorId="crm-room-rates" cruiseId={cruiseId} query={cabins} canEdit={canEditV3} onChanged={()=>{cabins.retry(); plan.retry()}}/>}
+    </section>}
+    {visited.includes('regulations') && <section hidden={tab !== 'regulations'} role="tabpanel" id="crm-cruise-panel-regulations" aria-labelledby="crm-cruise-tab-regulations" className={styles.panel}>
+      <CrmRegulationDocuments
+        anchorId="crm-regulation-documents"
+        cruiseId={cruiseId}
+        query={regulations}
+        canRead={canReadV3}
+        canEdit={canEditV3}
+        planStatus={plan.data?.planStatus}
+        submittedSnapshot={plan.data?.submittedSnapshot}
+        submittedRevision={plan.data?.submittedRevision}
+        historical={historical}
+        onChanged={() => { regulations.retry(); plan.retry() }}
+      />
     </section>}
     {visited.includes('dossier') && <section hidden={tab !== 'dossier'} role="tabpanel" id="crm-cruise-panel-dossier" aria-labelledby="crm-cruise-tab-dossier" className={styles.panel}><CruisePlanReview crmReview={reviewData} onRefreshCommercial={refreshCommercial} providedBudget={budget} cruiseId={cruiseId} itineraryMode={cruise.itineraryMode} refreshKey={refreshKey} mode="dossier" packageSelectionPlacement="external" historical={historical} readOnly={historical || !verified} onSection={onSection} onChanged={()=>{plan.retry(); void refresh()}} /></section>}
   </div></UnsavedForms></CruiseFrame>
