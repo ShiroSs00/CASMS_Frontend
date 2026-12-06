@@ -5,8 +5,8 @@ import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, Field, Notice, Panel } from '@/shared/ui'
 import { cruisePackageApi } from '@/domain/cruise-package'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
-import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, isV3CabinOnlyCruise, realBookingApi } from '../api/real-booking-api'
-import { buildRecoveryRooms, createQuotedBooking, quoteSelection, reconcileRecoveredBooking, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
+import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, bookingSaleModeLabels, realBookingApi, resolveBookingSaleMode, type BookingSaleMode } from '../api/real-booking-api'
+import { buildRecoveryRooms, createQuotedBooking, isCabinOnlyQuote, quoteSelection, reconcileRecoveredBooking, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
 import { reconcilePreviewWithQuote, requestCabinPricePreview } from '../api/cabin-price-preview-api'
 import { PassengerDetailsFields } from '../components/LiveBookingFields'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
@@ -157,8 +157,35 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const packages = useReadQuery('booking-cruise-packages:' + draft.cruiseId, useCallback(signal => realBookingApi.packagesForCruise(draft.cruiseId, signal), [draft.cruiseId]))
   const fares = useReadQuery('booking-fares:' + draft.cruiseId, useCallback(signal => draft.cruiseId ? cruisePackageApi.available(draft.cruiseId, signal) : Promise.resolve(null), [draft.cruiseId]))
   const selected = cruises.data?.find(c => c.cruiseId === draft.cruiseId)
-  const isCabinOnly = isV3CabinOnlyCruise(selected, cabins.data)
-  const usable = quoteUsable(draft, quoteIntent, clock, { cabinOnly: isCabinOnly })
+  const saleMode = resolveBookingSaleMode(selected, fares.data, cabins.data)
+  const isCabinOnly = saleMode === 'cabin-only'
+  const isUnverifiedMode = Boolean(selected) && !cruises.loading && !cabins.loading && !fares.loading && saleMode === 'unverified'
+  const usable = saleMode !== 'unverified' && quoteUsable(draft, quoteIntent, clock, { cabinOnly: isCabinOnly })
+  const prevSaleModeRef = useRef<{ cruiseId: string; mode: BookingSaleMode } | null>(null)
+  const [modeChangedNotice, setModeChangedNotice] = useState('')
+  // Mode-change safety (HF16): invalidate unused quote/preview and revalidate cabins if authoritative sale mode changes while editable.
+  useEffect(() => {
+    if (!selected || locked || cruises.loading || cabins.loading || fares.loading) return
+    const prev = prevSaleModeRef.current
+    if (prev && prev.cruiseId === selected.cruiseId && prev.mode !== saleMode) {
+      setQuoteIntent(null)
+      lastAutoQuotedRef.current = ''
+      setPriceMismatchNotice('')
+      setPriceMismatchAccepted(false)
+      setModeChangedNotice('Phương thức bán của chuyến vừa thay đổi từ máy chủ. Vui lòng kiểm tra lại phòng và báo giá trước khi tiếp tục.')
+      if (saleMode !== 'unverified') {
+        setDraft(current => {
+          const nextPassengers = current.passengers.map((p, i) => {
+            if (!p.cabinId || p.cabinSelectionMode === 'CATEGORY_HOLD') return p
+            const ok = eligibleCabins(cabins.data ?? [], current.passengers, i, saleMode === 'fare' ? fares.data : null, { cabinOnly: saleMode === 'cabin-only' }).some(c => c.cabinId === p.cabinId)
+            return ok ? p : { ...p, cabinId: '' }
+          })
+          return { ...current, passengers: nextPassengers }
+        })
+      }
+    }
+    prevSaleModeRef.current = { cruiseId: selected.cruiseId, mode: saleMode }
+  }, [selected, saleMode, locked, cruises.loading, cabins.loading, fares.loading, cabins.data, fares.data, setQuoteIntent, setDraft])
   useEffect(() => {
     const currency = selected?.saleCurrency === 'USD' ? 'USD' : 'VND'
     if (selected && !locked && draft.currency !== currency) setDraft(current => ({ ...current, currency }))
@@ -198,14 +225,16 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     let invalid: Record<string, string> = {}
     if (stage === 1) {
       if (!selected?.sellable || Date.parse(selected.departureDatetime) <= bookingNow() || !draft.passengers.length) invalid['real-booking-cruise'] = 'Chọn chuyến đang mở bán và ít nhất một hành khách.'
+      else if (isUnverifiedMode) invalid['real-booking-cruise'] = 'Chưa thể xác minh phương thức bán của chuyến khởi hành. Vui lòng tải lại dữ liệu trước khi tiếp tục.'
     } else {
       const mode = stage === 2 ? 1 : stage === 3 ? 2 : 3
-      invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, mode)
+      invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, mode, fares.data)
       if (mode !== 1 && (!access.userId || Boolean(draft.bookForOthers)) && !draft.passengers[0]?.email.trim()) invalid['person-0-email'] = 'Nhập email người đại diện để nhận hướng dẫn hợp đồng.'
       if (mode !== 2) {
         Object.assign(invalid, bookingPackageErrors(draft, packages.data), bookingCruisePackageSelectionErrors(draft, fares.data))
+        const effectiveCatalog = saleMode === 'fare' ? fares.data : null
         draft.passengers.forEach((p, i) => {
-          if (p.cabinSelectionMode !== 'CATEGORY_HOLD' && !eligibleCabins(cabins.data ?? [], draft.passengers, i, fares.data).some(c => c.cabinId === p.cabinId)) invalid[`person-${i}-cabinId`] = 'Cabin không còn phù hợp với lựa chọn của cả nhóm. Vui lòng chọn lại.'
+          if (p.cabinSelectionMode !== 'CATEGORY_HOLD' && !eligibleCabins(cabins.data ?? [], draft.passengers, i, effectiveCatalog, { cabinOnly: isCabinOnly }).some(c => c.cabinId === p.cabinId)) invalid[`person-${i}-cabinId`] = 'Cabin không còn phù hợp với lựa chọn của cả nhóm. Vui lòng chọn lại.'
         })
       }
     }
@@ -219,7 +248,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     if (target !== step) navigate(path(target))
   }
   async function submit() {
-    if (submissionLockRef.current || locked || !quoteIntent || !quoteUsable(draft, quoteIntent, bookingNow(), { cabinOnly: isCabinOnly })) return
+    if (submissionLockRef.current || locked || saleMode === 'unverified' || !quoteIntent || !quoteUsable(draft, quoteIntent, bookingNow(), { cabinOnly: isCabinOnly })) return
     if (priceMismatchNotice && !priceMismatchAccepted) {
       setError('Giá phòng đã cập nhật so với lúc xem trước. Vui lòng xác nhận đã rà soát báo giá mới trước khi tạo đặt chỗ.')
       return
@@ -292,10 +321,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const activeQuoteIntent = quoteIntent && quoteIntent.selection === currentQuoteKey ? quoteIntent : null
   // Auto-fetch authoritative quote when entering Step 4 or switching payment plan — NO manual "Kiểm tra giá" click needed!
   useEffect(() => {
-    if (step !== 4 || locked || choicesLoading || Boolean(readError) || usable || quoteLoading) return
+    if (step !== 4 || locked || choicesLoading || Boolean(readError) || saleMode === 'unverified' || usable || quoteLoading) return
     if (lastAutoQuotedRef.current === currentQuoteKey) return
     void runAutoQuote(draft, isCabinOnly)
-  }, [step, locked, choicesLoading, readError, usable, quoteLoading, currentQuoteKey, draft, isCabinOnly, runAutoQuote])
+  }, [step, locked, choicesLoading, readError, saleMode, usable, quoteLoading, currentQuoteKey, draft, isCabinOnly, runAutoQuote])
 
   function handleSelectPlanOnReview(plan: typeof draft.paymentPlan) {
     if (plan === draft.paymentPlan || locked) return
@@ -307,7 +336,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }
 
   function handleRefreshQuote() {
-    if (locked || quoteLoading) return
+    if (locked || quoteLoading || saleMode === 'unverified') return
     setQuoteIntent(null)
     lastAutoQuotedRef.current = ''
     void runAutoQuote(draft, isCabinOnly)
@@ -323,11 +352,12 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     setRecovering(true)
     setRecoveryFeedback('')
     try {
+      const originalCabinOnly = isCabinOnlyQuote(quoteIntent.quote)
       const evidence = {
         cruiseId: draft.cruiseId,
         idempotencyKey: quoteIntent.idempotencyKey,
         guestToken: quoteIntent.guestToken,
-        cabinOnly: isCabinOnly,
+        cabinOnly: originalCabinOnly,
         expectedTotalAmount: quoteIntent.quote.totalAmount,
         expectedCurrency: quoteIntent.quote.currency,
         expectedRooms: buildRecoveryRooms(quoteIntent.quote),
@@ -428,6 +458,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         </div>
       </div>
       <div className={flow.summaryPartyPill}>
+        <span>Phương thức bán</span>
+        <strong>{choicesLoading ? 'Đang tải thông tin giá và phòng…' : bookingSaleModeLabels[saleMode]}</strong>
+      </div>
+      <div className={flow.summaryPartyPill}>
         <span>Hành khách &amp; phòng</span>
         <strong>{draft.passengers.length} khách · {groupPassengers(draft.passengers).length} phòng</strong>
       </div>
@@ -465,6 +499,8 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   </>}>
     {(uncertain || quoteUnknown) && <div ref={recovery} tabIndex={-1} role="region" aria-label="Cần đối chiếu kết quả"><Notice title={uncertain ? 'Cần kiểm tra kết quả trước khi đặt lại' : 'Chưa nhận được kết quả báo giá'} tone="warning"><p>{uncertain ? 'Hệ thống có thể đã tiếp nhận yêu cầu. Đã khóa gửi lại để tránh tạo trùng. Bấm đối chiếu kết quả bằng mã giao dịch trước khi thử lại.' : 'Chưa có mã báo giá để đối chiếu. Thông tin đã nhập được giữ; vui lòng liên hệ bộ phận hỗ trợ trước khi tiếp tục.'}</p>{recoveryFeedback && <p role="alert">{recoveryFeedback}</p>}<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>{uncertain && quoteIntent && <Button tone="primary" disabled={recovering} onClick={() => void handleRecoverBooking()}>{recovering ? 'Đang đối chiếu…' : 'Đối chiếu kết quả đặt chỗ'}</Button>}<ButtonLink tone="secondary" to="/booking/lookup">Tra cứu khi đã có mã</ButtonLink></div></Notice></div>}
     {!uncertain && recoveryFeedback && <Notice title="Đã đối chiếu trạng thái" tone="info">{recoveryFeedback}</Notice>}
+    {modeChangedNotice && !uncertain && <Notice title="Phương thức bán đã cập nhật" tone="warning">{modeChangedNotice}</Notice>}
+    {isUnverifiedMode && !readError && <Notice title="Chưa thể xác minh phương thức bán" tone="warning">Dữ liệu giá hoặc danh mục gói của chuyến chưa đồng nhất để xác định phương thức bán. Vui lòng tải lại hoặc chọn hành trình khác.</Notice>}
     {error && !uncertain && !quoteUnknown && <Notice title="Chưa hoàn tất yêu cầu" tone="error">{error}</Notice>}
     <form noValidate onSubmit={next}>
       {Object.keys(errors).length > 0 && <Notice title="Vui lòng kiểm tra thông tin" tone="error"><ul>{Object.entries(errors).map(([id, message]) => <li key={id}><button type="button" className={styles.errorLink} onClick={() => { const field = document.getElementById(id); if (field) field.focus(); else showInvalid({ [id]: message }) }}>{message}</button></li>)}</ul></Notice>}
@@ -518,7 +554,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         {step === 2 && <>
           <BookingReadState {...cabins} publicResource="phòng trống" />{!isCabinOnly && <BookingReadState {...fares} publicResource="gói du thuyền" />}
           {!isCabinOnly && packages.error && <Notice title="Chưa tải được gói dịch vụ tùy chọn" tone="warning"><Button tone="secondary" onClick={packages.retry}>Tải lại gói</Button></Notice>}
-          {!choicesLoading && !readError && fares.data && cabins.data && <CruisePackageCabinSelection cabinOnly={isCabinOnly} catalog={fares.data} cabins={cabins.data} shipId={selected?.shipId} render={renderShipModel} packages={packages.data} />}
+          {!choicesLoading && !readError && !isUnverifiedMode && fares.data && cabins.data && <CruisePackageCabinSelection cabinOnly={isCabinOnly} saleMode={saleMode} catalog={fares.data} cabins={cabins.data} shipId={selected?.shipId} render={renderShipModel} packages={packages.data} />}
         </>}
         {step === 3 && <>
           <PassengerDetailsFields
@@ -639,7 +675,9 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
               ? 'Đang tải dữ liệu chuyến, phòng trống và gói du thuyền từ máy chủ…'
               : readError
                 ? 'Không tải đủ dữ liệu bắt buộc từ máy chủ. Vui lòng thử tải lại trước khi tiếp tục.'
-                : step === 4 && quoteLoading
+                : isUnverifiedMode
+                  ? 'Chưa thể xác minh phương thức bán của chuyến khởi hành từ máy chủ.'
+                  : step === 4 && quoteLoading
                   ? 'Đang lấy báo giá và lịch thanh toán chính thức từ máy chủ…'
                   : step === 4 && !usable
                     ? 'Cần báo giá còn hiệu lực từ máy chủ trước khi xác nhận đặt chỗ.'

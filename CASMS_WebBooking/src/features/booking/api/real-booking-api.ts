@@ -125,6 +125,19 @@ export type BookingCruiseOption = {
     departureDatetime: string;
     returnDatetime?: string;
 };
+export type BookingSaleMode =
+    | 'cabin-only'
+    | 'legacy-cabin-only'
+    | 'fare'
+    | 'legacy'
+    | 'unverified';
+export const bookingSaleModeLabels: Record<BookingSaleMode, string> = {
+    'cabin-only': 'Phòng độc lập — giá nguyên phòng',
+    'legacy-cabin-only': 'Chỗ trong cabin — giá theo khách',
+    fare: 'Gói du thuyền',
+    legacy: 'Chỗ trong cabin — giá theo khách',
+    unverified: 'Chưa thể xác minh phương thức bán',
+};
 export function isV3CabinOnlyCruise(
     cruise: Pick<BookingCruiseOption, 'saleScope' | 'saleCurrency' | 'pricingPolicyVersion' | 'cabinTypes'> | null | undefined,
     cabins?: readonly Pick<AvailableCabin, 'approvedRoomPriceVnd'>[] | null,
@@ -142,6 +155,46 @@ export function isV3CabinOnlyCruise(
         return cabins.some(cabin => approvedRoomPriceAmount(cabin) !== null);
     }
     return false;
+}
+export function resolveBookingSaleMode(
+    cruise: Pick<BookingCruiseOption, 'cruiseId' | 'saleScope' | 'saleCurrency' | 'pricingPolicyVersion' | 'cabinTypes'> | null | undefined,
+    catalog?: CruisePackageCatalog | null,
+    cabins?: readonly Pick<AvailableCabin, 'approvedRoomPriceVnd'>[] | null,
+): BookingSaleMode {
+    if (!cruise) return 'unverified';
+    const { saleScope, saleCurrency, pricingPolicyVersion, cabinTypes } = cruise;
+    const hasRoomEvidence = Boolean(
+        cabinTypes?.some(type => approvedRoomPriceAmount(type) !== null)
+        || cabins?.some(cabin => approvedRoomPriceAmount(cabin) !== null),
+    );
+    if (saleScope === 'CABIN_ONLY') {
+        if (isV3CabinOnlyCruise(cruise, cabins)) {
+            if (catalog && catalog.cruiseId !== cruise.cruiseId) return 'unverified';
+            return 'cabin-only';
+        }
+        if (!saleCurrency || hasRoomEvidence || !pricingPolicyVersion) return 'unverified';
+        if (catalog !== undefined) {
+            if (!catalog || catalog.cruiseId !== cruise.cruiseId || catalog.fareManaged !== false || catalog.offers.length > 0) {
+                return 'unverified';
+            }
+        }
+        if (cabinTypes?.length && !cabinTypes.some(type => type.baseFare != null)) {
+            return 'unverified';
+        }
+        return 'legacy-cabin-only';
+    }
+    if (saleScope != null && saleScope !== 'WHOLE_CRUISE' && saleScope !== 'SELECTED_PACKAGES') {
+        return 'unverified';
+    }
+    if (hasRoomEvidence) return 'unverified';
+    if (catalog !== undefined) {
+        if (!catalog || catalog.cruiseId !== cruise.cruiseId) return 'unverified';
+        if (catalog.fareManaged) return 'fare';
+        if (saleScope === 'SELECTED_PACKAGES' || catalog.offers.length > 0) return 'unverified';
+        return 'legacy';
+    }
+    if (saleScope === 'SELECTED_PACKAGES') return 'unverified';
+    return 'legacy';
 }
 export function decodeBookingDetail(value: unknown): BookingDetail {
     const context = decodeBookingContext(value), row = value as Record<string, unknown>;
@@ -285,7 +338,7 @@ export function bookingPackageErrors(draft: BookingDraft, packages: {
     });
     return errors;
 }
-export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOption | undefined, cabins: AvailableCabin[] | null, now = Date.now(), step = 3): Record<string, string> {
+export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOption | undefined, cabins: AvailableCabin[] | null, now = Date.now(), step = 3, catalog?: CruisePackageCatalog | null): Record<string, string> {
     const errors: Record<string, string> = {};
     const used = new Map<string, number>(), cabinOwners = new Map<string, string>(), documents = new Set<string>();
     if (step !== 2) {
@@ -293,12 +346,16 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
             errors['real-booking-cruise'] = 'Chọn chuyến khởi hành đang mở bán và còn chỗ theo dữ liệu máy chủ.';
         if (!cabins || !draft.passengers.length)
             errors['real-booking-cruise'] = 'Cần danh sách phòng trống và ít nhất một hành khách.';
-        const isCabinOnly = cruise?.saleScope === 'CABIN_ONLY';
+        const saleMode = resolveBookingSaleMode(cruise, catalog, cabins);
+        if (cruise && !errors['real-booking-cruise'] && saleMode === 'unverified')
+            errors['real-booking-cruise'] = 'Chưa thể xác minh phương thức bán của chuyến khởi hành. Vui lòng tải lại dữ liệu trước khi tiếp tục.';
+        const isV3CabinOnly = saleMode === 'cabin-only';
+        const isAnyCabinOnly = saleMode === 'cabin-only' || saleMode === 'legacy-cabin-only';
         draft.passengers.forEach(person => { if (person.cabinId)
             used.set(person.cabinId, (used.get(person.cabinId) ?? 0) + 1); });
         draft.passengers.forEach((person, index) => {
             const fare = Boolean(person.farePackageOfferId || person.farePackagePriceRevisionId || person.cabinSelectionMode === 'CATEGORY_HOLD');
-            if (isCabinOnly) {
+            if (isAnyCabinOnly) {
                 if (person.cabinSelectionMode === 'CATEGORY_HOLD') {
                     errors[`person-${index}-cabinId`] = 'Chuyến bán phòng độc lập không hỗ trợ giữ chỗ theo hạng; vui lòng chọn phòng cụ thể.';
                     return;
@@ -328,11 +385,11 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
                 errors[`person-${index}-cabinId`] = 'Vui lòng chọn phòng còn trống.';
             else if (existingOwner && existingOwner !== groupKey)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} đã được chọn cho nhóm khác; mỗi nhóm cần một phòng riêng.`;
-            else if (isCabinOnly && cabin.remainingCapacity !== cabin.capacity)
+            else if (isV3CabinOnly && cabin.remainingCapacity !== cabin.capacity)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} không còn trống nguyên phòng.`;
-            else if (isCabinOnly && approvedRoomPriceAmount(cabin) === null)
+            else if (isV3CabinOnly && approvedRoomPriceAmount(cabin) === null)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chưa có giá phòng được xác nhận.`;
-            else if (isCabinOnly && cabinCount > 2)
+            else if (isV3CabinOnly && cabinCount > 2)
                 errors[`person-${index}-cabinId`] = `Phòng độc lập nhận tối đa 2 khách mỗi phòng (đang chọn ${cabinCount} khách cho phòng ${cabin.cabinNumber}).`;
             else if (cabinCount > cabin.remainingCapacity)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chỉ còn ${cabin.remainingCapacity} chỗ cho nhóm của bạn.`;

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useBookingModelRenderer } from './BookingModelIntegration'
 import { Button, Field, Modal, Notice, Panel } from '@/shared/ui'
 import type { CruisePackageCatalog, CabinSelectionMode } from '@/domain/cruise-package'
-import type { AvailableCabin, BookingPersonDraft } from '../api/real-booking-api'
+import type { AvailableCabin, BookingPersonDraft, BookingSaleMode } from '../api/real-booking-api'
 import { useLiveBooking } from '../model/live-booking-context'
 import { groupPassengers, personGroup } from '../model/booking-party'
 import { eligibleCabins } from '../model/booking-cabin-selection'
@@ -36,21 +36,23 @@ function formatUnit(code?: string | null) {
 }
 
 /** Presentation only: a cabin choice is not a reservation. Both views share eligibility. */
-export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, packages, cabinOnly = false }: {
-  catalog: CruisePackageCatalog; cabins: AvailableCabin[]; shipId?: string | null; render?: BookingModelRenderer; packages?: BookingPackageOption[] | null; cabinOnly?: boolean
+export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, packages, cabinOnly = false, saleMode }: {
+  catalog: CruisePackageCatalog; cabins: AvailableCabin[]; shipId?: string | null; render?: BookingModelRenderer; packages?: BookingPackageOption[] | null; cabinOnly?: boolean; saleMode?: BookingSaleMode
 }) {
   const { draft, setDraft, errors, setErrors, personIds, setQuoteIntent } = useLiveBooking()
   const renderer = useBookingModelRenderer(), renderModel = render ?? renderer
   const [modelPerson, setModelPerson] = useState<number | null>(null)
   const [applyFrom, setApplyFrom] = useState<number | null>(null), [targets, setTargets] = useState<number[]>([])
   const groups = groupPassengers(draft.passengers)
-  const effectiveFareManaged = !cabinOnly && catalog.fareManaged
+  const isV3CabinOnly = saleMode ? saleMode === 'cabin-only' : cabinOnly
+  const isLegacyCabinOnly = saleMode === 'legacy-cabin-only'
+  const effectiveFareManaged = saleMode ? saleMode === 'fare' : (!isV3CabinOnly && catalog.fareManaged)
   function invalidateIncompatibleGroupCabin(nextPassengers: BookingPersonDraft[], groupKey: string) {
     const memberIndex = nextPassengers.findIndex(p => personGroup(p) === groupKey)
     if (memberIndex < 0) return nextPassengers
     const selectedCabinId = nextPassengers.find(p => personGroup(p) === groupKey && p.cabinId)?.cabinId ?? ''
     if (!selectedCabinId) return nextPassengers
-    const stillEligible = eligibleCabins(cabins, nextPassengers, memberIndex, effectiveFareManaged ? catalog : null, { cabinOnly }).some(c => c.cabinId === selectedCabinId)
+    const stillEligible = eligibleCabins(cabins, nextPassengers, memberIndex, effectiveFareManaged ? catalog : null, { cabinOnly: isV3CabinOnly }).some(c => c.cabinId === selectedCabinId)
     if (stillEligible) return nextPassengers
     return nextPassengers.map(p => personGroup(p) === groupKey ? { ...p, cabinId: '' } : p)
   }
@@ -72,7 +74,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
     setQuoteIntent(null)
     setErrors({})
   }
-  function choices(index: number) { return eligibleCabins(cabins, draft.passengers, index, effectiveFareManaged ? catalog : null, { cabinOnly }) }
+  function choices(index: number) { return eligibleCabins(cabins, draft.passengers, index, effectiveFareManaged ? catalog : null, { cabinOnly: isV3CabinOnly }) }
   function select(index: number, cabinId: string) {
     if (!choices(index).some(c => c.cabinId === cabinId)) return
     const key = personGroup(draft.passengers[index])
@@ -81,7 +83,8 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
     setErrors({})
   }
   return <div className={styles.section}>
-    {cabinOnly && <Notice title="Phòng độc lập · Giá cả phòng cho toàn chuyến" tone="info">Chuyến mở bán nguyên phòng bằng VND (tối đa 2 khách/phòng). Chọn phòng còn trống nguyên phòng; không yêu cầu chọn gói du thuyền.</Notice>}
+    {isV3CabinOnly && <Notice title="Phòng độc lập — giá nguyên phòng" tone="info">Chuyến mở bán nguyên phòng bằng VND (tối đa 2 khách/phòng). Chọn phòng còn trống nguyên phòng; không yêu cầu chọn gói du thuyền.</Notice>}
+    {isLegacyCabinOnly && <Notice title="Chỗ trong cabin — giá theo khách" tone="info">Chuyến mở bán chỗ trong cabin theo từng hành khách; không áp dụng gói du thuyền hoặc gói dịch vụ bán kèm.</Notice>}
     {effectiveFareManaged && !catalog.offers.length && <Notice title="Chưa có gói du thuyền khả dụng" tone="warning">Vui lòng chọn hành trình khác hoặc kiểm tra lại sau.</Notice>}
     {groups.map(group => <Panel key={group.key} title={`${group.label} · ${group.members.length} khách`}>
       <div className={styles.section}>
@@ -127,7 +130,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
               return <details className={styles.benefitDrawer}><summary>Quyền lợi bao gồm trong gói ({includedCount})</summary><ul>{fare.benefits.map(b => <li key={b.sourceBenefitId}>{b.resourceName} · {b.inclusion === 'INCLUDED' ? 'Đã bao gồm' : b.inclusion === 'LIMITED_INCLUDED' ? `Đã bao gồm, giới hạn ${b.quantityLimit} ${formatUnit(b.serviceUnitCode)}` : b.inclusion === 'OPTIONAL' ? 'Tùy chọn' : 'Không bao gồm'}{b.requiresReservation && ' · Cần đăng ký riêng'}</li>)}</ul></details>
             })()}
             {fare && group.members.length > 1 && <Button tone="text" onClick={() => { setApplyFrom(index); setTargets([]) }}>Áp dụng cùng gói này cho khách khác trong phòng</Button>}
-          </> : !cabinOnly ? <>
+          </> : !isV3CabinOnly && !isLegacyCabinOnly ? <>
             <Field htmlFor={`person-${index}-tourPackageId`} label="Gói dịch vụ (tùy chọn)" error={errors[`person-${index}-tourPackageId`]}>
               <select id={`person-${index}-tourPackageId`} value={p.tourPackageId} disabled={!packages && !p.tourPackageId} onChange={e => update(index, { tourPackageId: e.target.value })}>
                 <option value="">Không chọn gói</option>{packages?.map(pack => <option key={pack.id} value={pack.id} disabled={pack.currency !== draft.currency}>{pack.name} · {bookingMoney(pack.price, pack.currency)}</option>)}
@@ -173,7 +176,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId, render, p
         const physicalMemberIndex = group.members.find(i => !effectiveFareManaged || draft.passengers[i]?.cabinSelectionMode === 'PHYSICAL_CABIN')
         if (physicalMemberIndex !== undefined) {
           return <>
-            <BookingCabinChoices cabinOnly={cabinOnly} name={`person-${physicalMemberIndex}-cabinId`} cabins={choices(physicalMemberIndex)} selectedCabinId={draft.passengers[physicalMemberIndex].cabinId} onSelect={id => select(physicalMemberIndex, id)} error={group.members.map(i => errors[`person-${i}-cabinId`]).find(Boolean)} />
+            <BookingCabinChoices cabinOnly={isV3CabinOnly} name={`person-${physicalMemberIndex}-cabinId`} cabins={choices(physicalMemberIndex)} selectedCabinId={draft.passengers[physicalMemberIndex].cabinId} onSelect={id => select(physicalMemberIndex, id)} error={group.members.map(i => errors[`person-${i}-cabinId`]).find(Boolean)} />
             {renderModel && shipId && <div><Button tone="secondary" onClick={() => setModelPerson(physicalMemberIndex)}>Mở 3D · {group.label}</Button></div>}
           </>
         }
