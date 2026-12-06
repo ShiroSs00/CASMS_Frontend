@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { Badge, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
 import type { BookingDetail } from '../api/real-booking-api'
-import { bookingMoney } from '../model/booking-presentation'
+import { bookingRoomEvidence } from '../model/cabin-only-booking'
+import { bookingMoney, cabinTypeName } from '../model/booking-presentation'
 import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingBirthDate, bookingContractStatus, bookingNationalityName, bookingStatusName, bookingWhen } from '../model/real-booking-view'
 import { BookingInstallments } from './BookingInstallments'
@@ -36,6 +37,7 @@ export function BookingPaymentFacts({ booking }: { booking: BookingDetail }) {
 export function BookingRecord({ booking, contractAction, summaryInHeader = false }:
   { booking: BookingDetail; contractAction?: ReactNode; summaryInHeader?: boolean }) {
   const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
+  const rooms = bookingRoomEvidence(booking)
   return <div className={styles.sections}>
     <Panel title="Thông tin chuyến">
       <RecordFacts entries={[
@@ -60,13 +62,21 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
       )}
     </Panel>
     <Panel title="Hành khách và cabin" className={styles.table}>
+      {rooms.mode === 'cabin-only' && <div className={styles.registerResults}>
+        <p>Bán phòng độc lập</p>
+        <dl>{rooms.groups.map(room => <div key={room.groupKey}>
+          <dt>Phòng {room.members[0].cabinNumber ?? 'chưa rõ số'} · {cabinTypeName(room.cabinType)} · {room.members.length} khách</dt>
+          <dd>{room.members.map(person => person.fullName).join(', ')}</dd>
+        </div>)}</dl>
+      </div>}
+      {rooms.mode === 'unverified' && <Notice title="Chưa xác minh được phương án đặt chỗ">Có thể xem phân phòng hiện tại theo từng hành khách bên dưới. Hồ sơ chưa cung cấp đủ thông tin để xác định nhóm phòng.</Notice>}
       {booking.passengers.length ? <DataTable label="Hành khách đặt chỗ" headers={['Hành khách', 'Ngày sinh / Quốc tịch', 'Liên hệ', 'Cabin', 'Gói đã chọn', 'Trạng thái']}>
         {booking.passengers.map(person => <tr key={person.bookingPassengerId}>
           <th scope="row">{person.fullName}{booking.representativeBookingPassengerId === person.bookingPassengerId && <small className={styles.helper}>Người đại diện đặt chỗ</small>}</th>
           <td>{bookingBirthDate(person.dateOfBirth)}<br />{bookingNationalityName(person.nationality)}</td>
           <td>{person.email ?? 'Chưa cung cấp'}<br />{person.phoneNumber ?? 'Chưa cung cấp'}</td>
           <td>{person.cabinNumber ?? (person.cabinSelectionMode === 'CATEGORY_HOLD' ? 'Giữ chỗ theo hạng' : 'Chưa phân cabin')}</td>
-          <td>{person.selectedFare?.templateName ?? person.tourPackageName ?? 'Chưa chọn gói'}</td>
+          <td>{person.selectedFare?.templateName ?? person.tourPackageName ?? (rooms.mode === 'cabin-only' ? 'Bán phòng độc lập' : rooms.mode === 'unverified' ? 'Chưa xác minh' : 'Chưa chọn gói')}</td>
           <td><Badge label={person.participationStatus === 'Active' ? 'Tham gia' : 'Đã hủy'} tone={person.participationStatus === 'Active' ? 'success' : 'neutral'} /></td>
         </tr>)}
       </DataTable> : <Empty title="Chưa có thông tin hành khách" />}

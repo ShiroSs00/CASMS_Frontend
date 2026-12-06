@@ -6,8 +6,9 @@ import styles from './LiveBooking.module.css'
 import { CustomerPackageDetails } from './CustomerPackageDetails'
 
 export type BookingPackageOption = { id: string; name: string; price: number; currency: string }
-export function CabinPassengerFields({ cabins, packages, publicJourney = false }: { cabins: AvailableCabin[] | null; packages: BookingPackageOption[] | null; publicJourney?: boolean }) {
+export function CabinPassengerFields({ cabins, packages, saleCurrency, publicJourney = false }: { cabins: AvailableCabin[] | null; packages: BookingPackageOption[] | null; saleCurrency?: string; publicJourney?: boolean }) {
   const { draft, setDraft, errors, setErrors } = useLiveBooking()
+  const currency = saleCurrency ?? draft.currency
   function update(index: number, key: 'cabinId' | 'tourPackageId', value: string) {
     setDraft(current => ({ ...current, passengers: current.passengers.map((person, i) => i === index ? { ...person, [key]: value } : person) }))
     setErrors(current => { const next = { ...current }; delete next[`person-${index}-${key}`]; return next })
@@ -29,14 +30,14 @@ export function CabinPassengerFields({ cabins, packages, publicJourney = false }
         <select id={`person-${index}-tourPackageId`} value={person.tourPackageId} disabled={!packages && !person.tourPackageId} aria-invalid={Boolean(errors[`person-${index}-tourPackageId`])} aria-describedby={publicJourney || errors[`person-${index}-tourPackageId`] ? `person-${index}-tourPackageId-hint` : undefined} onChange={event => update(index, 'tourPackageId', event.target.value)}>
           <option value="">Không chọn gói</option>
           {person.tourPackageId && !packages?.some(item => item.id === person.tourPackageId) && <option value={person.tourPackageId}>Gói đã chọn cần kiểm tra lại</option>}
-          {packages?.map(pack => <option key={pack.id} value={pack.id} disabled={pack.currency !== draft.currency}>{pack.name} · {publicJourney ? bookingMoney(pack.price, pack.currency) : `${pack.price} ${pack.currency}`}{pack.currency !== draft.currency ? ` · Khác tiền tệ đặt chỗ (${draft.currency})` : ''}</option>)}
+          {packages?.map(pack => <option key={pack.id} value={pack.id} disabled={pack.currency !== currency}>{pack.name} · {publicJourney ? bookingMoney(pack.price, pack.currency) : `${pack.price} ${pack.currency}`}{pack.currency !== currency ? ` · Khác tiền tệ đặt chỗ (${currency})` : ''}</option>)}
         </select>
       </Field>
       {publicJourney && person.tourPackageId && <CustomerPackageDetails key={person.tourPackageId} id={person.tourPackageId} passenger={index + 1} />}
       {index > 0 && <Button tone="secondary" onClick={() => setDraft(current => ({ ...current, passengers: current.passengers.filter((_, i) => i !== index) }))}>Bỏ hành khách {index + 1}</Button>}
     </Panel>)}
     <Button tone="secondary" onClick={() => setDraft(current => ({ ...current, passengers: [...current.passengers, blankBookingPerson()] }))}>Thêm hành khách</Button>
-    <p>Đặt chỗ đang dùng {draft.currency}. Chỉ chọn gói cùng tiền tệ; hệ thống không tự quy đổi. Chọn gói không tự động giữ chỗ dịch vụ hoặc hoạt động trong gói. Phòng còn trống sẽ được kiểm tra lại khi gửi đặt chỗ.</p>
+    <p>Đặt chỗ đang dùng {currency}. Chỉ chọn gói cùng tiền tệ; hệ thống không tự quy đổi. Chọn gói không tự động giữ chỗ dịch vụ hoặc hoạt động trong gói. Phòng còn trống sẽ được kiểm tra lại khi gửi đặt chỗ.</p>
   </div>
 }
 
@@ -60,8 +61,9 @@ const NATIONALITY_OPTIONS = [
   ['HK', 'Hồng Kông (HK)'],
 ] as const
 
-export function PassengerDetailsFields({ publicJourney = false, representativeEmailRequired = false, cabinSummary, onAdd, onRemove }: {
+export function PassengerDetailsFields({ publicJourney = false, representativeEmailRequired = false, cabinSummary, passengerOrder, onAdd, onRemove }: {
   publicJourney?: boolean; representativeEmailRequired?: boolean; cabinSummary?: (person: BookingPersonDraft) => string
+  passengerOrder?: number[]
   onAdd?: () => void; onRemove?: (index: number) => void
 }) {
   const { draft, setDraft, errors, setErrors } = useLiveBooking()
@@ -74,7 +76,9 @@ export function PassengerDetailsFields({ publicJourney = false, representativeEm
     ['email', 'Email', 'email', undefined],
     ['phoneNumber', 'Số điện thoại', 'tel', 16], ['documentNumber', 'Số giấy tờ (tùy chọn)', 'text', 30],
   ] as const
-  return <div className={styles.stack}>{draft.passengers.map((person, index) => <Panel className={styles.passengerCard} key={index} title={`Hành khách ${index + 1}${index === 0 ? ' · Người đại diện' : ''}`}>
+  return <div className={styles.stack}>{(passengerOrder ?? draft.passengers.map((_, index) => index)).map(index => {
+    const person = draft.passengers[index]
+    return <Panel className={styles.passengerCard} key={index} title={`Hành khách ${index + 1}${index === 0 ? ' · Người đại diện' : ''}`}>
     {index === 0 && <p>{representativeEmailRequired ? 'Nhập email của người đại diện để nhận hướng dẫn hợp đồng.' : 'Nhập email hoặc số điện thoại liên hệ của người đại diện.'}</p>}
     {cabinSummary && <p className={styles.helper}>{cabinSummary(person)}</p>}
     {publicJourney && <p className={styles.helper}>Dấu * là thông tin bắt buộc. Nhập họ tên như trên giấy tờ; các thông tin tùy chọn có thể để trống.</p>}
@@ -93,5 +97,5 @@ export function PassengerDetailsFields({ publicJourney = false, representativeEm
     </Field>
     <Field htmlFor={`person-${index}-documentType`} label="Loại giấy tờ (tùy chọn)" error={errors[`person-${index}-documentType`]}><select id={`person-${index}-documentType`} aria-invalid={Boolean(errors[`person-${index}-documentType`])} aria-describedby={errors[`person-${index}-documentType`] ? `person-${index}-documentType-hint` : undefined} value={person.documentType} onChange={event => update(index, 'documentType', event.target.value)}><option value="">Chưa cung cấp</option><option value="NationalID">CCCD</option><option value="Passport">Hộ chiếu</option></select></Field></div>
     {index > 0 && onRemove && <Button tone="secondary" onClick={() => onRemove(index)}>Bỏ hành khách {index + 1}</Button>}
-  </Panel>)}{onAdd && <Button tone="secondary" onClick={onAdd}>Thêm hành khách và chọn cabin</Button>}</div>
+  </Panel>})}{onAdd && <Button tone="secondary" onClick={onAdd}>Thêm hành khách và chọn cabin</Button>}</div>
 }
