@@ -375,6 +375,13 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
         { icon: 'bookOpen', label: 'Danh sách đặt chỗ', to: '/finance/bookings', permissionMode: 'ANY', permissions: ['BOOKING_READ'] },
       ],
     },
+    {
+      id: 'finance-preparation',
+      label: 'Chuẩn bị chuyến',
+      items: [
+        { icon: 'shieldCheck', label: 'Bảo hiểm chuyến đi', to: '/finance/insurance', permissionMode: 'ALL', permissions: [], roles: ['FINANCE_OFFICER'] },
+      ],
+    },
   ],
   checkin: [
     {

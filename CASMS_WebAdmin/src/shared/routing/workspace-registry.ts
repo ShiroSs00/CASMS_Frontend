@@ -1615,6 +1615,25 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     breadcrumbLabel: 'Chi tiết đặt chỗ',
     parentRouteId: 'finance.bookings.list',
   }),
+  route({
+    id: 'finance.insurance.list',
+    workspace: 'finance',
+    path: '/finance/insurance',
+    allowedRoles: ['FINANCE_OFFICER'],
+    permissionRequirements: [ALL_REQ([], ['FINANCE_OFFICER'])],
+    navigationKey: '/finance/insurance',
+    breadcrumbLabel: 'Bảo hiểm chuyến đi',
+  }),
+  route({
+    id: 'finance.insurance.detail',
+    workspace: 'finance',
+    path: '/finance/insurance/:cruiseId',
+    allowedRoles: ['FINANCE_OFFICER'],
+    permissionRequirements: [ALL_REQ([], ['FINANCE_OFFICER'])],
+    navigationKey: '/finance/insurance',
+    breadcrumbLabel: 'Xác nhận bảo hiểm chuyến đi',
+    parentRouteId: 'finance.insurance.list',
+  }),
 
   // =========================================================================
   // CHECKIN STAFF (/checkin) — Legacy role compatibility
