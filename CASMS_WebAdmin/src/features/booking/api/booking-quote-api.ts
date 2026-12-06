@@ -10,7 +10,7 @@ function quoteRequest(draft: BookingDraft): QuoteRequest {
   return {
     cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan,
     ...(draft.cabinOnly ? { cabinOnly: true } : {}),
-    passengers: draft.passengers.map(person => draft.cabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person, true)),
+    passengers: draft.passengers.map(person => draft.cabinOnly || draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person, true)),
   }
 }
 
@@ -125,13 +125,14 @@ function verifyBookedRooms(booking: BookingDetail, expected: ReturnType<typeof q
   return booking
 }
 
-export async function createQuotedBooking(draft: BookingDraft, intent: BookingQuoteIntent) {
+export async function createQuotedBooking(draft: BookingDraft, intent: BookingQuoteIntent, beforeWrite: () => void) {
   if (intent.selection !== quoteSelection(draft)) throw new ApiError('', 409, 'QUOTE_SELECTION_MISMATCH')
   valid(intent.quote, draft)
   const actual = decodeQuote(await apiRequest('/booking/quotes/' + encodeURIComponent(intent.quote.quoteId)), draft.cruiseId, intent.quote.quoteId)
   valid(actual, draft)
   if (!sameQuote(actual, intent.quote, draft.cabinOnly)) throw new ApiError('', 409, 'QUOTE_INVALIDATED')
   const expected = draft.cabinOnly ? quotedRoomEvidence(actual) : null
+  beforeWrite()
   const saved = decodeBookingDetail(await apiRequest('/booking', {
     method: 'POST', idempotencyKey: intent.idempotencyKey,
     body: { ...serializeBooking(draft), quoteId: actual.quoteId },

@@ -132,7 +132,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, dataStale, onC
     {canConfirm && depositShort && <p className={styles.helper}>Khoản thu đã đối soát chưa đủ mức cọc yêu cầu.</p>}
     {uncertain && <Notice title="Cần đối chiếu kết quả" tone="warning">Tải lại trang để kiểm tra trạng thái trước khi thực hiện thêm thao tác.</Notice>}
     {cabinPermission && roomEvidence.mode === 'unverified' && <Notice title="Cần xác minh loại đặt chỗ trước khi đổi phòng" tone="warning">
-      Hồ sơ chưa cung cấp đủ thông tin để xác định nhóm khách cần chuyển.
+      Hồ sơ vẫn hiển thị phòng đã phân. Thiếu bằng chứng về loại đặt chỗ hoặc nhóm khách nên chưa thể xác minh thao tác đổi phòng.
     </Notice>}
     <div className={styles.operationButtons}>
       {(canMoveGroup || groupUncertain) && <CabinGroupRelocation booking={booking} groups={roomEvidence.groups}

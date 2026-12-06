@@ -3,7 +3,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { useReadQuery } from '@/shared/api'
 import { Badge, Button, ButtonLink, Empty, Field, PageHeader, RecordFacts } from '@/shared/ui'
 import { cruisePackageApi } from '@/domain/cruise-package'
-import { bookingSaleMode } from '../model/cabin-only-booking'
+import { bookingSaleLabels, bookingSaleMode } from '../model/cabin-only-booking'
 import { bookingMoney, cabinTypeName } from '../model/booking-presentation'
 import { realBookingApi, type BookingCruiseOption } from '../api/real-booking-api'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
@@ -16,14 +16,14 @@ const saleLabels: Record<string, string> = {
 }
 
 function CruiseSaleRow({ cruise, canCreate }: { cruise: BookingCruiseOption; canCreate: boolean }) {
-  const fareId = cruise.sellable && cruise.saleCurrency && cruise.saleScope !== 'CABIN_ONLY' ? cruise.cruiseId : ''
+  const fareId = cruise.sellable && cruise.saleCurrency && bookingSaleMode(cruise) !== 'cabin-only' ? cruise.cruiseId : ''
   const catalog = useReadQuery('booking-sale-row-fares:' + fareId, useCallback(signal =>
     fareId ? cruisePackageApi.available(fareId, signal) : Promise.resolve(null), [fareId]))
   const mode = bookingSaleMode(cruise, catalog.stale ? null : catalog.data)
-  const plans = mode === 'cabin-only' ? 'Bán phòng độc lập' : mode === 'fare' ? 'Bán theo gói du thuyền'
-    : mode === 'legacy' ? 'Đặt chỗ theo phòng và dịch vụ hiện hành' : fareId && catalog.loading
-      ? 'Đang xác minh' : 'Cần xác minh'
+  const plans = fareId && (catalog.loading || catalog.refreshing) ? 'Đang xác minh' : bookingSaleLabels[mode]
   const roomPrices = cruise.cabinTypes?.filter(type => type.sellable && type.approvedRoomPriceVnd != null && type.approvedRoomPriceVnd > 0) ?? []
+  const legacy = mode === 'legacy' || mode === 'legacy-cabin-only'
+  const basePrices = legacy ? cruise.cabinTypes?.filter(type => type.sellable && type.baseFare != null) : undefined
   const packagePrices = mode === 'fare' ? catalog.data?.offers.map(({ selection }) =>
     `${selection.templateName} · ${bookingMoney(Number(selection.amount), selection.currencyCode)} / khách`) : undefined
   const durationMs = Date.parse(cruise.returnDatetime ?? '') - Date.parse(cruise.departureDatetime)
@@ -42,7 +42,9 @@ function CruiseSaleRow({ cruise, canCreate }: { cruise: BookingCruiseOption; can
       ...(mode === 'cabin-only' && roomPrices.length ? [['Giá phòng cả chuyến', <ul>{roomPrices.map(type =>
         <li key={type.cabinType}>{cabinTypeName(type.cabinType)} · {bookingMoney(type.approvedRoomPriceVnd!, 'VND')}</li>)}</ul>]] as const : []),
       ...(packagePrices?.length ? [['Giá gói', <ul>{packagePrices.map((price, index) => <li key={catalog.data!.offers[index].selection.offerId}>{price}</li>)}</ul>]] as const : []),
-      ...(mode === 'legacy' && cruise.saleCurrency ? [['Tiền tệ báo giá', cruise.saleCurrency]] as const : []),
+      ...(basePrices?.length && cruise.saleCurrency ? [['Giá cơ bản theo khách', <ul>{basePrices.map(type =>
+        <li key={type.cabinType}>{cabinTypeName(type.cabinType)} · {bookingMoney(type.baseFare!, cruise.saleCurrency!)}</li>)}</ul>]] as const : []),
+      ...(legacy && cruise.saleCurrency ? [['Tiền tệ báo giá', cruise.saleCurrency]] as const : []),
     ]} />
     <div className={styles.saleAction}>
       <Badge tone={cruise.sellable ? 'success' : 'warning'} label={cruise.sellable ? 'Có thể đặt chỗ' : saleLabels[cruise.saleState ?? ''] ?? 'Hiện không nhận đặt chỗ'} />

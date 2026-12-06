@@ -1,4 +1,4 @@
-import { Panel, RecordFacts } from '@/shared/ui'
+import { Notice, Panel, RecordFacts } from '@/shared/ui'
 import type { AvailableCabin } from '../api/real-booking-api'
 import type { CabinPricePreview } from '../api/cabin-only-api'
 import type { Quote } from '../api/quote-contract'
@@ -30,7 +30,7 @@ export function CabinOnlyBookingSummary({ quote, paymentPlan, priceChanged }: { 
   }
   return <Panel title="Báo giá theo phòng">
     <div className={styles.groups}>
-      {priceChanged && <p role="status">Giá hoặc phiên bản phê duyệt đã thay đổi từ lần tính tạm. Kiểm tra báo giá này trước khi tạo đặt chỗ.</p>}
+      {priceChanged && <Notice tone="warning" title="Báo giá đã thay đổi">Giá hoặc phiên bản phê duyệt khác với lần tính tạm. Hãy kiểm tra giá mới theo từng phòng và tổng tiền trước khi xác nhận.</Notice>}
       <RecordFacts entries={[...rooms.values()].map(room => [
         `Phòng ${room.number} · ${cabinTypeName(room.type)} · ${room.count} khách`,
         money(room.amount),
