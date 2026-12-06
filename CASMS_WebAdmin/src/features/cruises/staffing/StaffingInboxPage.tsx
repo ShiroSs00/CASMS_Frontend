@@ -14,6 +14,7 @@ import { PreparationEvidence } from '../components/PreparationEvidence'
 import { candidateStatusCopy, positionLabels, staffingApi, staffingError, staffingMissing, staffingNeedsReview, staffingStageGuidance, staffingStatusLabel, type StaffingAction, type StaffingRequest, type WorkPlan } from './staffing-api'
 import { isOpsActionableStaffingRequest } from './v2-workflow'
 import { displayEmployeeIdentityWithSecondary } from './employee-identity'
+import { isHrActionableStatus, isHrWorkflow } from './hr-staffing-model'
 import { HrStaffingWorkspace } from './HrStaffingWorkspace'
 import { ShipOperationsWorkspace } from './ShipOperationsWorkspace'
 import { StaffingV2 } from './StaffingV2'
@@ -27,10 +28,10 @@ function date(value: string) {
 
 export function StaffingInboxPage() {
   const access = useSessionAccess()
-  if (access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')) {
-    return <HrStaffingWorkspace />
+  if (access.roles.includes('HR_MANAGER') && access.userId) {
+    return <HrStaffingWorkspace key={access.userId} />
   }
-  return <StaffingInbox review={false} />
+  return <CruiseFrame><Notice title="Không có quyền mở phân công nhân sự" tone="warning">Mở chức năng này bằng tài khoản Quản lý nhân sự.</Notice></CruiseFrame>
 }
 
 export function StaffingReviewInboxPage() {
@@ -395,8 +396,8 @@ function StaffingInbox({ review }: { review: boolean }) {
   )
 }
 
-export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, review, readOnly = false, detailExpanded = false, onToggleExpand }: {
-  requestId: string; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
+export function StaffingDetail({ requestId, hrScope, onChanged, onCompleted, onBack, review, readOnly = false, detailExpanded = false, onToggleExpand }: {
+  requestId: string; hrScope?: { cruiseId: string; workflowVersion?: StaffingRequest['workflowVersion']; editableRevision?: number }; onChanged: () => void; onCompleted: () => void; onBack?: () => void; review: boolean; readOnly?: boolean; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
@@ -425,7 +426,7 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
         <p>{staffingError(request.error)}</p>
         <div className={styles.actions}>
           {accessLost
-            ? <Button tone="secondary" size="compact" autoWidth onClick={onCompleted}>Quay lại danh sách</Button>
+            ? <Button tone="secondary" size="compact" autoWidth onClick={onBack ?? onCompleted}>Quay lại danh sách</Button>
             : <Button tone="secondary" size="compact" autoWidth onClick={triggerManual}>Thử lại</Button>}
         </div>
       </Notice>
@@ -436,11 +437,20 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
       <Notice tone="warning" title="Yêu cầu không còn thuộc phạm vi xử lý">
         <p>{staffingError(request.error)}</p>
         <div className={styles.actions}>
-          <Button tone="secondary" size="compact" autoWidth onClick={onCompleted}>Quay lại danh sách</Button>
+          <Button tone="secondary" size="compact" autoWidth onClick={onBack ?? onCompleted}>Quay lại danh sách</Button>
         </div>
       </Notice>
     )
   }
+  if (hrScope && (!isHrWorkflow(request.data) || request.data.cruiseId !== hrScope.cruiseId
+    || request.data.workflowVersion !== hrScope.workflowVersion || request.data.id !== requestId)) {
+    return <Notice title="Phương án ngoài phạm vi HR" tone="warning">
+      <p>Chọn phương án LEGACY/V2 thuộc đúng chuyến khởi hành.</p>
+      <Button tone="secondary" onClick={onBack}>Về danh sách chuyến</Button>
+    </Notice>
+  }
+  const scopedReadOnly = readOnly || Boolean(hrScope && (request.stale
+    || hrScope.editableRevision !== request.data.revision || !isHrActionableStatus(request.data)))
   if (request.data.workflowVersion === 'V2' || request.data.status === 'PENDING_SHIP_REVIEW') {
     const syncHeaderOnly = () => {
       retryRequest()
@@ -471,8 +481,9 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
         )}
         <StaffingV2
           request={request.data}
+          hrWorkspace={Boolean(hrScope)}
           refreshKey={refreshTick}
-          readOnly={readOnly || (request.data.workflowVersion === 'V2' && review && access.roles.includes('OPERATIONS_MANAGER'))}
+          readOnly={scopedReadOnly || (request.data.workflowVersion === 'V2' && review && access.roles.includes('OPERATIONS_MANAGER'))}
           detailExpanded={detailExpanded}
           onToggleExpand={onToggleExpand}
           unavailable={Boolean(request.refreshing || request.error)}
@@ -482,7 +493,7 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
           onBack={onBack}
           onChanged={syncHeaderOnly}
           onCompleted={onCompleted}
-          activitySection={!isHrV2View && !review && !readOnly && request.data.status === 'SENT_TO_HR'
+          activitySection={!isHrV2View && !review && !scopedReadOnly && request.data.status === 'SENT_TO_HR'
             ? <Assignments request={request.data} refresh={syncAll} activityOnly unavailable={Boolean(request.refreshing || request.error)} />
             : undefined}
         />
@@ -493,7 +504,7 @@ export function StaffingDetail({ requestId, onChanged, onCompleted, onBack, revi
       </div>
     )
   }
-  return <RequestView request={request.data} review={review} onBack={onBack} refresh={() => { retryRequest(); onChanged() }} />
+  return <RequestView request={request.data} review={review} hrWorkspace={Boolean(hrScope)} readOnly={Boolean(hrScope && scopedReadOnly)} onBack={onBack} refresh={() => { retryRequest(); onChanged() }} />
 }
 
 function RequestHeader({ request, tone, onBack }: { request: StaffingRequest; tone?: 'neutral' | 'success' | 'warning' | 'info' | 'error'; onBack?: () => void }) {
@@ -528,35 +539,36 @@ function RequestHeader({ request, tone, onBack }: { request: StaffingRequest; to
   )
 }
 
-function RequestView({ request, refresh, review, onBack }: { request: StaffingRequest; refresh: () => void; review: boolean; onBack?: () => void }) {
+function RequestView({ request, refresh, review, onBack, hrWorkspace, readOnly }: { request: StaffingRequest; refresh: () => void; review: boolean; onBack?: () => void; hrWorkspace: boolean; readOnly: boolean }) {
   const access = useSessionAccess()
   if (!review && access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN') &&
       ['SENT_TO_HR', 'HR_SUBMITTED'].includes(request.status)) {
-    return <Assignments request={request} refresh={refresh} onBack={onBack} />
+    return <Assignments request={request} refresh={refresh} onBack={onBack} unavailable={readOnly} readOnly={readOnly} />
   }
   if (!review && request.status !== 'SHIP_CONFIRMED') return <RequestHeader request={request} onBack={onBack} />
-  return <StaffingReview request={request} refresh={refresh} onBack={onBack} />
+  return <StaffingReview request={request} refresh={refresh} onBack={onBack} hrWorkspace={hrWorkspace} readOnly={readOnly} />
 }
 
-function StaffingReview({ request, refresh, onBack }: { request: StaffingRequest; refresh: () => void; onBack?: () => void }) {
+function StaffingReview({ request, refresh, onBack, hrWorkspace, readOnly }: { request: StaffingRequest; refresh: () => void; onBack?: () => void; hrWorkspace: boolean; readOnly: boolean }) {
   const access = useSessionAccess()
   const [reason, setReason] = useState('')
   const [returning, setReturning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
-  const ship = request.status === 'HR_SUBMITTED' && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
-  const ops = (request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED') && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
-  const hrApproval = request.status === 'SHIP_CONFIRMED' && request.shipReviewWorkflow
+  const ship = !hrWorkspace && request.status === 'HR_SUBMITTED' && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
+  const ops = !hrWorkspace && (request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED') && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
+  const hrApproval = !readOnly && request.status === 'SHIP_CONFIRMED' && request.shipReviewWorkflow
     && access.roles.includes('HR_MANAGER') && access.has('CRUISE_STAFF_ASSIGN')
 
   async function review(action: StaffingAction) {
-    if (lock.current) return
+    if (lock.current || readOnly || (hrWorkspace && (!hrApproval || !['HR_APPROVED', 'HR_RETURN_STAFF'].includes(action)))) return
     lock.current = true
     setBusy(true)
     setError('')
     try {
-      await staffingApi.transition(request, action, reason.trim() || undefined)
+      const changed = await staffingApi.transition(request, action, reason.trim() || undefined)
+      if (hrWorkspace && (changed.id !== request.id || changed.cruiseId !== request.cruiseId || changed.revision <= request.revision)) throw new ApiError('Chưa xác minh được phương án sau cập nhật.', 502)
       refresh()
     } catch (cause) {
       if (mutationOutcomeUnknown(cause)) {
@@ -612,25 +624,25 @@ function StaffingReview({ request, refresh, onBack }: { request: StaffingRequest
   )
 }
 
-function useStaffCandidates(userId: string, cruiseId: string, kind: WorkPlan['windows'][number]['kind'] | undefined, resourceId: string | undefined, revision: number) {
+function useStaffCandidates(userId: string, requestId: string, cruiseId: string, kind: WorkPlan['windows'][number]['kind'] | undefined, resourceId: string | undefined, revision: number) {
   return useReadQuery(
-    `staffing-candidates:${userId}:${cruiseId}:${revision}:${kind}:${resourceId}`,
+    `staffing-candidates:${userId}:${cruiseId}:${requestId}:${revision}:${kind}:${resourceId}`,
     useCallback(
       signal => (kind && resourceId ? staffingApi.candidates(cruiseId, kind, resourceId, signal) : Promise.resolve([])),
       [cruiseId, kind, resourceId],
     ),
-    `staffing-candidates:${userId}:${cruiseId}:${kind}:${resourceId}`,
+    `staffing-candidates:${userId}:${cruiseId}:${requestId}:${kind}:${resourceId}`,
   )
 }
 
-function Assignments({ request, refresh, activityOnly = false, unavailable = false, onBack }: { request: StaffingRequest; refresh: () => void; activityOnly?: boolean; unavailable?: boolean; onBack?: () => void }) {
+function Assignments({ request, refresh, activityOnly = false, unavailable = false, readOnly = false, onBack }: { request: StaffingRequest; refresh: () => void; activityOnly?: boolean; unavailable?: boolean; readOnly?: boolean; onBack?: () => void }) {
   const access = useSessionAccess()
   const { cruiseId } = request
-  const plan = useReadQuery(`staffing-work:${access.userId}:${cruiseId}:${request.revision}`, useCallback(signal => staffingApi.workPlan(cruiseId, signal), [cruiseId]), `staffing-work:${access.userId}:${cruiseId}`)
+  const plan = useReadQuery(`staffing-work:${access.userId}:${cruiseId}:${request.id}:${request.revision}`, useCallback(signal => staffingApi.workPlan(cruiseId, signal), [cruiseId]), `staffing-work:${access.userId}:${cruiseId}:${request.id}`)
   const optionsQuery = useReadQuery(
-    `staffing-cruise-options:${access.userId}:${cruiseId}:${request.revision}`,
+    `staffing-cruise-options:${access.userId}:${cruiseId}:${request.id}:${request.revision}`,
     useCallback(signal => cruiseStaffApi.options(cruiseId, signal), [cruiseId]),
-    `staffing-cruise-options:${access.userId}:${cruiseId}`,
+    `staffing-cruise-options:${access.userId}:${cruiseId}:${request.id}`,
   )
   const shifts = (plan.data?.windows ?? []).filter(w => w.kind === 'ONBOARD' || w.kind === 'SHORE')
   const firstOpenService = activityOnly
@@ -643,12 +655,12 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
   const [error, setError] = useState('')
   const lock = useRef(false)
 
-  const editable = request.status === 'SENT_TO_HR'
+  const editable = !readOnly && isHrActionableStatus(request) && request.status === 'SENT_TO_HR'
   const target = selectedTarget || firstOpenService
   const requirement = activityOnly ? undefined : request.requirements.find(item => item.serviceId === target)
   const shift = shifts.find(item => item.windowId === target)
-  const candidateQuery = useStaffCandidates(access.userId ?? '', cruiseId, requirement ? 'SERVICE' : shift?.kind, requirement?.serviceId ?? shift?.resourceId, request.revision)
-  const blocked = unavailable || plan.loading || plan.refreshing || Boolean(plan.error) || optionsQuery.loading || optionsQuery.refreshing || Boolean(optionsQuery.error) || candidateQuery.loading || candidateQuery.refreshing || Boolean(candidateQuery.error)
+  const candidateQuery = useStaffCandidates(access.userId ?? '', request.id, cruiseId, editable ? requirement ? 'SERVICE' : shift?.kind : undefined, requirement?.serviceId ?? shift?.resourceId, request.revision)
+  const blocked = unavailable || plan.stale || optionsQuery.stale || candidateQuery.stale
   const candidates = candidateQuery.data ?? []
   const externalOnboardStaff = (optionsQuery.data?.users ?? []).filter(
     person => person.allowedRoles.includes('ONBOARD_STAFF') && !candidates.some(c => c.userId === person.userId),
@@ -674,20 +686,25 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
   const hasStaffFilter = Boolean(staffSearch.trim() || staffStatusFilter !== 'ALL')
   const availableCount = candidates.filter(person => person.status === 'AVAILABLE').length
 
-  async function run(operation: () => Promise<unknown>) {
+  async function run(operation: () => Promise<unknown>, verifyPlan?: (value: WorkPlan) => boolean) {
     if (lock.current || blocked || !editable) return
     lock.current = true
     setBusy(true)
     setError('')
     try {
       await operation()
+      if (verifyPlan) {
+        const signal = new AbortController().signal
+        const readback = await staffingApi.workPlan(cruiseId, signal).catch(() => { throw new ApiError('Chưa đọc lại được lịch phân công.', 502) })
+        if (!verifyPlan(readback)) throw new ApiError('Chưa xác minh được thay đổi trong lịch phân công.', 502)
+      }
       candidateQuery.retry()
       optionsQuery.retry()
       plan.retry()
       refresh()
     } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) {
-        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
+      if (mutationOutcomeUnknown(cause) || cause instanceof ApiError && [401, 403, 409].includes(cause.status)) {
+        setError(mutationOutcomeUnknown(cause) ? 'Chưa xác nhận được kết quả. Hệ thống đang tải lại trước khi thao tác tiếp.' : staffingError(cause))
         candidateQuery.retry()
         optionsQuery.retry()
         plan.retry()
@@ -710,8 +727,8 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
       await staffingApi.grantQualification(userId, shift.kind, shift.definitionId)
       candidateQuery.retry()
     } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) {
-        setError('Chưa xác nhận được kết quả từ máy chủ. Hệ thống đang tải lại để đối chiếu trước khi thao tác lại.')
+      if (mutationOutcomeUnknown(cause) || cause instanceof ApiError && [401, 403, 409].includes(cause.status)) {
+        setError(mutationOutcomeUnknown(cause) ? 'Chưa xác nhận được kết quả. Hệ thống đang tải lại trước khi thao tác tiếp.' : staffingError(cause))
         candidateQuery.retry()
         optionsQuery.retry()
         plan.retry()
@@ -914,10 +931,10 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                                   autoWidth
                                   disabled={busy || blocked}
                                   onClick={() => {
-                                    if (requirement) void run(() => staffingApi.assignService(cruiseId, person.userId, requirement.serviceId))
+                                    if (requirement) void run(() => staffingApi.assignService(cruiseId, person.userId, requirement.serviceId), updated => updated.serviceAssignments.some(item => item.userId === person.userId && item.serviceId === requirement.serviceId))
                                     else if (shift && (shift.kind === 'ONBOARD' || shift.kind === 'SHORE')) {
                                       const kind = shift.kind
-                                      void run(() => staffingApi.assignShift(cruiseId, person.userId, kind, shift.resourceId))
+                                      void run(() => staffingApi.assignShift(cruiseId, person.userId, kind, shift.resourceId), updated => updated.windows.some(item => item.kind === kind && item.resourceId === shift.resourceId && item.userIds.includes(person.userId)))
                                     }
                                   }}
                                 >
@@ -929,7 +946,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                                   size="compact"
                                   autoWidth
                                   disabled={busy || blocked}
-                                  onClick={() => void run(() => staffingApi.unassignService(cruiseId, person.userId))}
+                                  onClick={() => void run(() => staffingApi.unassignService(cruiseId, person.userId), updated => !updated.serviceAssignments.some(item => item.userId === person.userId))}
                                 >
                                   Gỡ phân công
                                 </Button>
@@ -941,7 +958,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
                                   disabled={busy || blocked}
                                   onClick={() => {
                                     const kind = shift.kind as 'ONBOARD' | 'SHORE'
-                                    void run(() => staffingApi.unassignShift(cruiseId, person.userId, kind, shift.resourceId))
+                                    void run(() => staffingApi.unassignShift(cruiseId, person.userId, kind, shift.resourceId), updated => updated.windows.some(item => item.kind === kind && item.resourceId === shift.resourceId && !item.userIds.includes(person.userId)))
                                   }}
                                 >
                                   Gỡ ca
@@ -1035,7 +1052,7 @@ function Assignments({ request, refresh, activityOnly = false, unavailable = fal
             <div className={styles.actions}>
               <Button
                 busy={busy}
-                disabled={!covered}
+                disabled={blocked || !covered}
                 onClick={() => void run(() => staffingApi.transition(request, 'HR_SUBMITTED'))}
               >
                 Gửi phương án

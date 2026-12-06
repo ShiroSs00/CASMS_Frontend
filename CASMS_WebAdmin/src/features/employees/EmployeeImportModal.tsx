@@ -64,6 +64,7 @@ export function EmployeeImportModal({
   onClose: () => void
   onImported: (createdCount: number) => void
 }) {
+  const confirmLock = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [dragActive, setDragActive] = useState(false)
@@ -169,16 +170,25 @@ export function EmployeeImportModal({
   }
 
   async function handleConfirm() {
-    if (!batch || pendingCount === 0 || confirmUncertain) return
+    if (!batch || pendingCount === 0 || confirmUncertain || confirmLock.current) return
+    confirmLock.current = true
     setBusy('confirm')
     setError('')
     try {
       const confirmed = await apiRequest<ImportBatch>(`/employees/imports/${encodeURIComponent(batch.batchId)}/confirm`, {
         method: 'POST',
       })
-      setBatch(confirmed)
+      if (confirmed?.batchId !== batch.batchId || confirmed.status !== 'CONFIRMED' || !Array.isArray(confirmed.rows)) {
+        throw new ApiError('Chưa đối chiếu được kết quả nhập.', 502)
+      }
+      const latest = await apiRequest<ImportBatch>(`/employees/imports/${encodeURIComponent(batch.batchId)}`)
+        .catch(() => { throw new ApiError('Chưa đọc lại được kết quả nhập.', 502) })
+      if (latest?.batchId !== batch.batchId || latest.status !== 'CONFIRMED' || !Array.isArray(latest.rows)) {
+        throw new ApiError('Chưa xác minh được trạng thái lô nhập.', 502)
+      }
+      setBatch(latest)
       setConfirmUncertain(false)
-      const created = confirmed.rows.filter(r => r.result === 'CREATED').length
+      const created = latest.rows.filter(r => r.result === 'CREATED' && r.employeeId).length
       if (created > 0) onImported(created)
     } catch (err) {
       if (mutationOutcomeUnknown(err)) {
@@ -188,6 +198,7 @@ export function EmployeeImportModal({
         setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Chưa thể nhập danh sách nhân viên.')
       }
     } finally {
+      confirmLock.current = false
       setBusy(null)
     }
   }
@@ -198,10 +209,11 @@ export function EmployeeImportModal({
     setError('')
     try {
       const latest = await apiRequest<ImportBatch>(`/employees/imports/${encodeURIComponent(batch.batchId)}`)
+      if (latest?.batchId !== batch.batchId || !Array.isArray(latest.rows)) throw new ApiError('Lô nhập trả về không khớp.', 502)
       setBatch(latest)
-      setConfirmUncertain(false)
+      setConfirmUncertain(latest.status !== 'CONFIRMED')
       if (latest.status === 'CONFIRMED') {
-        const created = latest.rows.filter(r => r.result === 'CREATED').length
+        const created = latest.rows.filter(r => r.result === 'CREATED' && r.employeeId).length
         if (created > 0) onImported(created)
       }
     } catch (err) {

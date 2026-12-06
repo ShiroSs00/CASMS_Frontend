@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useSessionAccess } from '@/shared/auth'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
@@ -18,17 +19,20 @@ import {
   activeFilterRoles,
   CUSTOM_OPTION,
   departmentPositions,
-  hrDepartmentList,
   departmentList,
   EMPLOYEE_CODE_REGEX,
   accountStatus,
   resolveAccountStatusBadge,
-  resolveUnifiedEmployeeStatus,
   validateDateOfBirth,
   validatePhone,
   suggestEmployeeCode,
   resolveOrgSelectState,
   type UserLookup,
+  isInternalEmployee,
+  sameEmployeeFields,
+  validEmployeeOrganization,
+  type EmployeeProfileInput,
+  type EmployeeProfileOption,
   type EmployeeView,
   type UnifiedStaffRow,
   type EmployeeFieldErrors,
@@ -47,7 +51,55 @@ function apiErrorText(reason: unknown, fallback: string) {
   return fallback
 }
 
+function useEmployeeRows(employeeRecords: EmployeeView[] | null, accountRecords: UserLookup[] | null, admin: boolean) {
+  return useMemo<UnifiedStaffRow[]>(() => {
+    const employees = (employeeRecords ?? []).filter(employee => admin || isInternalEmployee(employee))
+    const employeeUserIds = new Set(employees.map(emp => emp.userId))
+    const empRows: UnifiedStaffRow[] = employees.map(emp => ({
+      kind: 'employee',
+      key: `emp:${emp.employeeId}`,
+      primaryName: emp.fullName,
+      secondaryLine: `${emp.employeeCode} · ${emp.email}`,
+      roleCodes: emp.roles,
+      roleText: emp.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò',
+      orgText: [emp.department, emp.position].filter(Boolean).join(' · ') || '—',
+      status: emp.status,
+      employee: emp,
+    }))
+    if (!admin) return empRows
+    const accountRows: UnifiedStaffRow[] = (accountRecords ?? [])
+      .filter(user => !employeeUserIds.has(user.id))
+      .map(user => {
+        const apiRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : null
+        const resolvedRoles = apiRoles ?? []
+        const roleText = resolvedRoles.length > 0
+          ? resolvedRoles.map(code => roleLabels[code] ?? code).join(', ')
+          : 'Chưa có dữ liệu vai trò'
+        const rawDisplay = user.displayName?.trim()
+        const distinctDisplay = rawDisplay && rawDisplay.toLowerCase() !== user.username.trim().toLowerCase() ? rawDisplay : null
+        return {
+          kind: 'account',
+          key: `usr:${user.id}`,
+          primaryName: distinctDisplay ?? user.username,
+          secondaryLine: distinctDisplay ? user.username : '',
+          roleCodes: resolvedRoles,
+          roleText,
+          orgText: 'Chưa lập hồ sơ nhân viên',
+          status: user.status,
+          user,
+        }
+      })
+    return [...empRows, ...accountRows]
+  }, [employeeRecords, accountRecords, admin])
+}
+
 export function EmployeesPage() {
+  const access = useSessionAccess()
+  const { pathname } = useLocation()
+  return <EmployeeWorkspace key={`${access.userId}:${workspaceFromPathname(pathname)}`} />
+}
+
+function EmployeeWorkspace() {
   const access = useSessionAccess()
   const { pathname } = useLocation()
   const [params, setParams] = useSearchParams()
@@ -56,7 +108,7 @@ export function EmployeesPage() {
   const selectedAccount = isAdmin ? params.get('account') : null
   const [accountStatusFilter, setAccountStatusFilter] = useState('')
   const allowed = access.has('USER_READ')
-  const isHrOrAdmin = access.roles.includes('ADMIN') || access.roles.includes('HR_MANAGER')
+  const isHrOrAdmin = access.roles.includes(isAdmin ? 'ADMIN' : 'HR_MANAGER')
   const canCreateEmployee = access.canDo('USER_CREATE') && isHrOrAdmin
   const canUpdateEmployee = access.canDo('USER_UPDATE') && isHrOrAdmin
   const canChangeStatus = access.canDo('USER_STATUS_CHANGE') && isHrOrAdmin
@@ -86,6 +138,14 @@ export function EmployeesPage() {
   const [fieldErrors, setFieldErrors] = useState<EmployeeFieldErrors>({})
   const [actionBanner, setActionBanner] = useState<{ tone: 'success' | 'error'; title: string; message: string } | null>(null)
   const lock = useRef(false)
+  const currentSession = useRef(false)
+  useLayoutEffect(() => {
+    currentSession.current = true
+    return () => { currentSession.current = false }
+  }, [])
+  const [pendingVerification, setPendingVerification] = useState<{ verify: () => Promise<EmployeeView>; confirm: (employee: EmployeeView) => void } | null>(null)
+  const [checkingWrite, setCheckingWrite] = useState(false)
+  const verificationError = 'Chưa xác minh được kết quả. Đối chiếu hồ sơ trước khi gửi lại.'
   const errorNoticeRef = useRef<HTMLDivElement | null>(null)
 
   // Edit modal state
@@ -147,6 +207,9 @@ export function EmployeesPage() {
     const employees: EmployeeView[] = []
     for (let page = 0; ; page++) {
       const batch = await apiRequest<EmployeeView[]>('/employees', { query: { page, size: 100 }, signal })
+      if (!Array.isArray(batch) || batch.some(item => !item?.employeeId || !item.userId || typeof item.employeeCode !== 'string'
+        || typeof item.fullName !== 'string' || typeof item.email !== 'string' || !Array.isArray(item.roles)
+        || item.roles.some(code => typeof code !== 'string'))) throw new ApiError('Không đọc được hồ sơ nhân viên.', 502)
       employees.push(...batch)
       if (batch.length < 100) return employees
     }
@@ -154,13 +217,30 @@ export function EmployeesPage() {
 
   const loadRoles = useCallback(async (signal: AbortSignal) => {
     if (!canCreateEmployee) return [] as string[]
-    return apiRequest<string[]>('/employees/assignable-roles', { signal })
+    const roles = await apiRequest<string[]>('/employees/assignable-roles', { signal })
+    if (!Array.isArray(roles) || roles.some(item => typeof item !== 'string' || !item)) throw new ApiError('Danh mục vai trò chưa hợp lệ.', 502)
+    return [...new Set(roles)].filter(item => item !== 'PASSENGER' && item !== 'POS')
   }, [canCreateEmployee])
 
   const query = useReadQuery(`system-users:${access.userId}:${allowed}`, loadUsers)
   const employeesQuery = useReadQuery(`system-employees:${access.userId}:${canListEmployees}`, loadEmployees)
   const rolesQuery = useReadQuery(`system-assignable-roles:${access.userId}:${canCreateEmployee}`, loadRoles)
 
+  const needsOrg = !isAdmin && (creating || Boolean(editingEmployee)) && (canListEmployees || canCreateEmployee)
+  const loadOrg = useCallback(async (signal: AbortSignal): Promise<EmployeeProfileOption[]> => {
+    if (!needsOrg) return []
+    const options = await apiRequest<EmployeeProfileOption[]>('/employees/profile-options', { signal })
+    if (!Array.isArray(options) || options.some(item => !item || !item.role || !item.department || !item.position
+      || [item.role, item.department, item.position].some(value => typeof value !== 'string'))) throw new ApiError('Danh mục bộ phận và chức vụ chưa hợp lệ.', 502)
+    return options
+  }, [needsOrg])
+  const profileQuery = useReadQuery(`employee-profile-options:${needsOrg}`, loadOrg)
+  const assignableRoles = rolesQuery.stale ? [] : rolesQuery.data ?? []
+  const canSubmitRole = !rolesQuery.stale && assignableRoles.includes(role)
+  const createOrg = (profileQuery.data ?? []).filter(option => option.role === role)
+  const editOrg = (profileQuery.data ?? []).filter(option => editingEmployee?.roles.includes(option.role))
+  const canManageRecord = (employee: EmployeeView) => isAdmin || (!employeesQuery.stale && isInternalEmployee(employee)
+    && employeesQuery.data?.some(item => item.employeeId === employee.employeeId && item.userId === employee.userId && isInternalEmployee(item)))
   const normalizedQuery = searchTerm.trim().toLocaleLowerCase('vi')
 
   const usersById = useMemo(() => {
@@ -169,45 +249,7 @@ export function EmployeesPage() {
     return map
   }, [query.data])
 
-  const unifiedRows = useMemo<UnifiedStaffRow[]>(() => {
-    const employees = employeesQuery.data ?? []
-    const employeeUserIds = new Set(employees.map(emp => emp.userId))
-    const empRows: UnifiedStaffRow[] = employees.map(emp => ({
-      kind: 'employee',
-      key: `emp:${emp.employeeId}`,
-      primaryName: emp.fullName,
-      secondaryLine: `${emp.employeeCode} · ${emp.email}`,
-      roleCodes: emp.roles,
-      roleText: emp.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò',
-      orgText: [emp.department, emp.position].filter(Boolean).join(' · ') || '—',
-      status: emp.status,
-      employee: emp,
-    }))
-    if (!isAdmin) return empRows
-    const accountRows: UnifiedStaffRow[] = (query.data ?? [])
-      .filter(user => !employeeUserIds.has(user.id))
-      .map(user => {
-        const apiRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : null
-        const resolvedRoles = apiRoles ?? []
-        const roleText = resolvedRoles.length > 0
-          ? resolvedRoles.map(code => roleLabels[code] ?? code).join(', ')
-          : 'Chưa có dữ liệu vai trò'
-        const rawDisplay = user.displayName?.trim()
-        const distinctDisplay = rawDisplay && rawDisplay.toLowerCase() !== user.username.trim().toLowerCase() ? rawDisplay : null
-        return {
-          kind: 'account',
-          key: `usr:${user.id}`,
-          primaryName: distinctDisplay ?? user.username,
-          secondaryLine: distinctDisplay ? user.username : '',
-          roleCodes: resolvedRoles,
-          roleText,
-          orgText: 'Chưa lập hồ sơ nhân viên',
-          status: user.status,
-          user,
-        }
-      })
-    return [...empRows, ...accountRows]
-  }, [employeesQuery.data, query.data, isAdmin])
+  const unifiedRows = useEmployeeRows(employeesQuery.data, query.data, isAdmin)
 
   const filteredRows = useMemo(() => unifiedRows.filter(row => {
     const userId = row.kind === 'employee' ? row.employee.userId : row.user.id
@@ -228,19 +270,6 @@ export function EmployeesPage() {
     return [row.primaryName, row.secondaryLine, row.roleText, row.orgText]
       .some(value => value.toLocaleLowerCase('vi').includes(normalizedQuery))
   }), [unifiedRows, usersById, accountStatusFilter, roleFilter, statusFilter, normalizedQuery])
-  const duplicateFullNames = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const emp of employeesQuery.data ?? []) {
-      const norm = emp.fullName.trim().toLocaleLowerCase('vi')
-      counts.set(norm, (counts.get(norm) ?? 0) + 1)
-    }
-    const dups = new Set<string>()
-    for (const [name, count] of counts) {
-      if (count > 1) dups.add(name)
-    }
-    return dups
-  }, [employeesQuery.data])
-
   const empTotalPages = Math.max(1, Math.ceil(filteredRows.length / empPageSize))
   const safeEmpPage = Math.min(empPage, empTotalPages)
   const pagedRows = filteredRows.slice((safeEmpPage - 1) * empPageSize, safeEmpPage * empPageSize)
@@ -271,6 +300,7 @@ export function EmployeesPage() {
 
   function handleRoleChange(nextRole: string) {
     setRole(nextRole)
+    if (!isAdmin) { setDeptSelect(''); setPosSelect('') }
     if (fieldErrors.role) setFieldErrors(prev => ({ ...prev, role: undefined }))
   }
 
@@ -282,9 +312,65 @@ export function EmployeesPage() {
     return (selectValue === CUSTOM_OPTION ? customValue : selectValue).trim() || null
   }
 
+  async function readEmployee(employeeId: string, userId?: string) {
+    const employee = await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(employeeId)}`)
+    if (employee?.employeeId !== employeeId || !employee.userId || (userId && employee.userId !== userId)
+      || typeof employee.fullName !== 'string' || typeof employee.email !== 'string'
+      || !Array.isArray(employee.roles) || (!isAdmin && !isInternalEmployee(employee))) throw new ApiError(verificationError, 502)
+    return employee
+  }
+
+  async function runProfileWrite(
+    write: () => Promise<EmployeeView>,
+    verify: (saved?: EmployeeView) => Promise<EmployeeView>,
+    confirm: (employee: EmployeeView) => void,
+  ) {
+    if (!currentSession.current) throw new ApiError('Phiên đăng nhập đã thay đổi.', 401)
+    let saved: EmployeeView | undefined
+    try {
+      saved = await write()
+    } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) setPendingVerification({ verify: () => verify(), confirm })
+      throw cause
+    }
+    try {
+      confirm(await verify(saved))
+    } catch {
+      setPendingVerification({ verify: () => verify(), confirm })
+      throw new ApiError(verificationError, 502)
+    }
+  }
+
+  async function checkProfileWrite() {
+    if (!pendingVerification || lock.current || !canListEmployees) return
+    lock.current = true
+    setCheckingWrite(true)
+    try {
+      const verified = await pendingVerification.verify()
+      pendingVerification.confirm(verified)
+      setPendingVerification(null)
+    } catch {
+      setSaveError(verificationError)
+      setEditError(verificationError)
+      setInactivateError(verificationError)
+      setActionBanner({ tone: 'error', title: 'Kết quả chưa xác minh', message: verificationError })
+    } finally {
+      lock.current = false
+      setCheckingWrite(false)
+    }
+  }
+
+  function ensureCurrentProfile(target: EmployeeView, current: EmployeeView) {
+    if (!sameEmployeeFields(current, target) || current.status !== target.status
+      || JSON.stringify([...current.roles].sort()) !== JSON.stringify([...target.roles].sort())) {
+      employeesQuery.retry()
+      throw new ApiError('Hồ sơ vừa thay đổi. Hãy mở lại bản mới trước khi lưu.', 409)
+    }
+  }
+
   async function submitEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (lock.current || !canCreateEmployee) return
+    if (lock.current || pendingVerification || !canCreateEmployee) return
     const code = employeeCode.trim()
     const name = fullName.trim()
     const mail = email.trim()
@@ -292,7 +378,6 @@ export function EmployeesPage() {
     const cleanAddress = address.trim()
     const cleanDept = resolveDepartmentValue(deptSelect, deptCustom)
     const cleanPos = resolvePositionValue(posSelect, posCustom)
-    const assignableRoles = rolesQuery.data ?? []
     const nextErrors: EmployeeFieldErrors = {}
     if (!code) nextErrors.employeeCode = 'Vui lòng nhập mã nhân viên.'
     else if (code.length > 50 || !EMPLOYEE_CODE_REGEX.test(code)) {
@@ -302,7 +387,7 @@ export function EmployeesPage() {
     else if (name.length > 180) nextErrors.fullName = 'Họ và tên tối đa 180 ký tự.'
     if (!mail) nextErrors.email = 'Vui lòng nhập email công việc.'
     else if (mail.length > 100) nextErrors.email = 'Email tối đa 100 ký tự.'
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
+    else if (!/^[^\s@]+@[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
     const phoneErr = validatePhone(phone)
     if (phoneErr) nextErrors.phone = phoneErr
     if (cleanGender.length > 50) nextErrors.gender = 'Giới tính tối đa 50 ký tự.'
@@ -312,8 +397,11 @@ export function EmployeesPage() {
     if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
     if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
     if (!role) nextErrors.role = 'Vui lòng chọn vai trò.'
-    else if (assignableRoles.length > 0 && !assignableRoles.includes(role)) {
+    else if (!canSubmitRole) {
       nextErrors.role = 'Vai trò đã chọn không thuộc danh sách vai trò được phép phân công.'
+    }
+    if (!isAdmin && (cleanDept || cleanPos) && (profileQuery.stale || !validEmployeeOrganization(createOrg, cleanDept, cleanPos))) {
+      nextErrors.position = 'Chọn cặp bộ phận và chức vụ được phép từ danh mục mới nhất.'
     }
     if (Object.keys(nextErrors).length > 0) {
       const formEl = event.currentTarget
@@ -330,36 +418,47 @@ export function EmployeesPage() {
     setSaveError('')
     setFieldErrors({})
     try {
-      const created = await apiRequest<EmployeeView>('/employees', {
-        method: 'POST',
-        body: {
-          employeeCode: code,
-          fullName: name,
-          email: mail,
-          phone: phone.trim() || null,
-          gender: cleanGender || null,
-          dateOfBirth: dateOfBirth.trim() || null,
-          address: cleanAddress || null,
-          department: cleanDept,
-          position: cleanPos,
-          role,
-        },
+      const allowedRoles = await loadRoles(new AbortController().signal)
+      if (!allowedRoles.includes(role)) throw new ApiError('', 403, 'EMPLOYEE_ROLE_FORBIDDEN')
+      const body = {
+        employeeCode: code, fullName: name, email: mail, phone: phone.trim() || null,
+        gender: cleanGender || null, dateOfBirth: dateOfBirth.trim() || null, address: cleanAddress || null,
+        department: cleanDept, position: cleanPos, role,
+      }
+      const matches = (employee: EmployeeView) => employee.employeeCode.toUpperCase() === code.toUpperCase()
+        && sameEmployeeFields(employee, body) && employee.roles.includes(role)
+      await runProfileWrite(() => apiRequest<EmployeeView>('/employees', { method: 'POST', body }), async saved => {
+        if (saved && (!saved.employeeId || !saved.userId || !Array.isArray(saved.roles) || !matches(saved))) throw new ApiError(verificationError, 502)
+        const scoped = saved ?? (await loadEmployees(new AbortController().signal)).find(item => matches(item))
+        if (!scoped) throw new ApiError(verificationError, 502)
+        const latest = await readEmployee(scoped.employeeId, scoped.userId)
+        if (!matches(latest)) throw new ApiError(verificationError, 502)
+        return latest
+      }, created => {
+        setActionBanner({
+          tone: 'success',
+          title: 'Đã bổ sung nhân sự mới',
+          message: created.status === 'PENDING_ACTIVATION'
+            ? `${created.fullName} (${created.employeeCode}) đang chờ kích hoạt. Yêu cầu gửi email đã vào hàng đợi.`
+            : `Đã xác minh hồ sơ ${created.fullName} (${created.employeeCode}).`,
+        })
+        setCreating(false)
+        resetForm()
+        employeesQuery.retry()
+        query.retry()
       })
-      setActionBanner({
-        tone: 'success',
-        title: 'Đã bổ sung nhân sự mới',
-        message: `Đã tạo nhân viên ${created.fullName} (${created.employeeCode}) với vai trò ${roleLabels[role] ?? role}. Tên đăng nhập là ${created.email}; email kích hoạt tài khoản (hiệu lực 7 ngày) đã được đưa vào hàng đợi gửi.`,
-      })
-      setCreating(false)
-      resetForm()
-      employeesQuery.retry()
-      query.retry()
     } catch (reason) {
       const text = apiErrorText(reason, 'Chưa tạo được tài khoản nhân viên.')
       if (reason instanceof ApiError) {
         if (reason.code === 'EMPLOYEE_EMAIL_EXISTS') setFieldErrors({ email: text })
         else if (reason.code === 'EMPLOYEE_CODE_EXISTS') setFieldErrors({ employeeCode: text })
-        else if (reason.code === 'EMPLOYEE_ROLE_FORBIDDEN') setFieldErrors({ role: text })
+        else if (reason.code === 'EMPLOYEE_ROLE_FORBIDDEN') {
+          setFieldErrors({ role: text })
+          rolesQuery.retry()
+        } else if (reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
+          setFieldErrors({ position: text })
+          profileQuery.retry()
+        }
       }
       setSaveError(text)
       revealFormError()
@@ -370,7 +469,10 @@ export function EmployeesPage() {
   }
 
   function openEditModal(emp: EmployeeView) {
-    const org = resolveOrgSelectState(emp.department, emp.position)
+    if (!canManageRecord(emp) || pendingVerification) return
+    const org = isAdmin ? resolveOrgSelectState(emp.department, emp.position) : {
+      deptSelect: emp.department ?? '', posSelect: emp.position ?? '', deptCustom: '', posCustom: '',
+    }
     setEditingEmployee(emp)
     setEditFullName(emp.fullName)
     setEditEmail(emp.email)
@@ -388,7 +490,7 @@ export function EmployeesPage() {
 
   async function submitEditEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editingEmployee || editBusy || !canUpdateEmployee) return
+    if (!editingEmployee || lock.current || pendingVerification || !canUpdateEmployee || !canManageRecord(editingEmployee)) return
     const name = editFullName.trim()
     const mail = editEmail.trim()
     const cleanGender = editGender.trim()
@@ -400,7 +502,7 @@ export function EmployeesPage() {
     else if (name.length > 180) nextErrors.fullName = 'Họ và tên tối đa 180 ký tự.'
     if (!mail) nextErrors.email = 'Vui lòng nhập email công việc.'
     else if (mail.length > 100) nextErrors.email = 'Email tối đa 100 ký tự.'
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
+    else if (!/^[^\s@]+@[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
     const phoneErr = validatePhone(editPhone)
     if (phoneErr) nextErrors.phone = phoneErr
     if (cleanGender.length > 50) nextErrors.gender = 'Giới tính tối đa 50 ký tự.'
@@ -409,6 +511,10 @@ export function EmployeesPage() {
     if (cleanAddress.length > 350) nextErrors.address = 'Địa chỉ tối đa 350 ký tự.'
     if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
     if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
+    const orgChanged = cleanDept !== (editingEmployee.department ?? null) || cleanPos !== (editingEmployee.position ?? null)
+    if (!isAdmin && orgChanged && (cleanDept || cleanPos) && (profileQuery.stale || !validEmployeeOrganization(editOrg, cleanDept, cleanPos))) {
+      nextErrors.position = 'Chọn cặp bộ phận và chức vụ được phép từ danh mục mới nhất.'
+    }
     if (Object.keys(nextErrors).length > 0) {
       const formEl = event.currentTarget
       setEditFieldErrors(nextErrors)
@@ -418,76 +524,86 @@ export function EmployeesPage() {
       })
       return
     }
+    lock.current = true
     setEditBusy(true)
     setEditError('')
     setEditFieldErrors({})
     try {
-      const updated = await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(editingEmployee.employeeId)}`, {
-        method: 'PUT',
-        body: {
-          fullName: name,
-          email: mail,
-          phone: editPhone.trim() || null,
-          gender: cleanGender || null,
-          dateOfBirth: editDateOfBirth.trim() || null,
-          address: cleanAddress || null,
-          department: cleanDept,
-          position: cleanPos,
-        },
+      const target = editingEmployee
+      const current = await readEmployee(target.employeeId, target.userId)
+      ensureCurrentProfile(target, current)
+      const body: EmployeeProfileInput = {
+        fullName: name, email: mail, phone: editPhone.trim() || null,
+        gender: cleanGender || null, dateOfBirth: editDateOfBirth.trim() || null,
+        address: cleanAddress || null, department: cleanDept, position: cleanPos,
+      }
+      const path = `/employees/${encodeURIComponent(target.employeeId)}`
+      await runProfileWrite(() => apiRequest<EmployeeView>(path, { method: 'PUT', body }), async saved => {
+        const matches = (record: EmployeeView) => record?.employeeId === target.employeeId && record.userId === target.userId
+          && sameEmployeeFields(record, body)
+        if (saved && !matches(saved)) throw new ApiError(verificationError, 502)
+        const latest = await readEmployee(target.employeeId, target.userId)
+        if (!matches(latest)) throw new ApiError(verificationError, 502)
+        return latest
+      }, updated => {
+        setEditingEmployee(null)
+        setActionBanner({ tone: 'success', title: 'Đã cập nhật hồ sơ nhân viên', message: `Đã đối chiếu hồ sơ ${updated.fullName} (${updated.employeeCode}).` })
+        employeesQuery.retry()
+        query.retry()
       })
-      setEditingEmployee(null)
-      setActionBanner({
-        tone: 'success',
-        title: 'Đã cập nhật hồ sơ nhân viên',
-        message: `Đã lưu thay đổi cho ${updated.fullName} (${updated.employeeCode}).`,
-      })
-      employeesQuery.retry()
-      query.retry()
     } catch (reason) {
       const text = apiErrorText(reason, 'Chưa cập nhật được hồ sơ nhân viên.')
       if (reason instanceof ApiError && reason.code === 'EMPLOYEE_EMAIL_EXISTS') {
         setEditFieldErrors({ email: text })
+      } else if (reason instanceof ApiError && reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
+        setEditFieldErrors({ position: text })
+        profileQuery.retry()
       }
       setEditError(text)
     } finally {
+      lock.current = false
       setEditBusy(false)
     }
   }
 
   async function submitInactivate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!inactivatingEmployee || inactivateBusy || !canChangeStatus) return
+    if (!inactivatingEmployee || lock.current || pendingVerification || !canChangeStatus || !canManageRecord(inactivatingEmployee) || inactivatingEmployee.userId === access.userId) return
     const reason = inactivateReason.trim()
-    if (!reason) {
-      setInactivateError('Vui lòng nhập lý do vô hiệu hóa tài khoản nhân viên.')
+    if (!reason || reason.length > 500) {
+      setInactivateError('Nhập lý do vô hiệu hóa từ 1 đến 500 ký tự.')
       return
     }
+    lock.current = true
     setInactivateBusy(true)
     setInactivateError('')
     try {
-      await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(inactivatingEmployee.employeeId)}/inactivate`, {
-        method: 'POST',
-        body: { reason },
-      })
       const target = inactivatingEmployee
-      setInactivatingEmployee(null)
-      setInactivateReason('')
-      setActionBanner({
-        tone: 'success',
-        title: 'Đã vô hiệu hóa tài khoản nhân viên',
-        message: `Tài khoản ${target.fullName} (${target.employeeCode}) đã được chuyển sang trạng thái ngừng hoạt động.`,
+      ensureCurrentProfile(target, await readEmployee(target.employeeId, target.userId))
+      const path = `/employees/${encodeURIComponent(target.employeeId)}/inactivate`
+      await runProfileWrite(() => apiRequest<EmployeeView>(path, { method: 'POST', body: { reason } }), async saved => {
+        if (saved && (saved.employeeId !== target.employeeId || saved.userId !== target.userId || saved.status !== 'INACTIVE')) throw new ApiError(verificationError, 502)
+        const latest = await readEmployee(target.employeeId, target.userId)
+        if (latest.status !== 'INACTIVE') throw new ApiError(verificationError, 502)
+        return latest
+      }, latest => {
+        setInactivatingEmployee(null)
+        setInactivateReason('')
+        setActionBanner({ tone: 'success', title: 'Đã ngừng hoạt động hồ sơ', message: `Đã đối chiếu hồ sơ ${latest.fullName} (${latest.employeeCode}).` })
+        employeesQuery.retry()
+        query.retry()
       })
-      employeesQuery.retry()
-      query.retry()
     } catch (reasonErr) {
       setInactivateError(apiErrorText(reasonErr, 'Chưa thể vô hiệu hóa tài khoản nhân viên.'))
     } finally {
+      lock.current = false
       setInactivateBusy(false)
     }
   }
 
   async function retryActivationEmail(emp: EmployeeView) {
-    if (!canUpdateEmployee || retryingEmployeeId) return
+    if (!canUpdateEmployee || lock.current || pendingVerification || retryingEmployeeId || !canManageRecord(emp) || emp.status !== 'PENDING_ACTIVATION') return
+    lock.current = true
     setRetryingEmployeeId(emp.employeeId)
     setActionBanner(null)
     try {
@@ -503,20 +619,38 @@ export function EmployeesPage() {
       setActionBanner({
         tone: 'error',
         title: 'Chưa gửi lại được email kích hoạt',
-        message: apiErrorText(reasonErr, 'Chưa gửi lại được email kích hoạt. Vui lòng thử lại sau.'),
+        message: mutationOutcomeUnknown(reasonErr) ? 'Chưa xác minh được yêu cầu gửi email. Kiểm tra trạng thái hồ sơ trước khi gửi lại.' : apiErrorText(reasonErr, 'Chưa gửi lại được email kích hoạt.'),
       })
     } finally {
+      employeesQuery.retry()
+      query.retry()
+      lock.current = false
       setRetryingEmployeeId(null)
     }
   }
 
-  const createPositions = deptSelect && deptSelect !== CUSTOM_OPTION ? (departmentPositions[deptSelect] ?? []) : []
-  const editPositions = editDeptSelect && editDeptSelect !== CUSTOM_OPTION ? (departmentPositions[editDeptSelect] ?? []) : []
+  const departments = [...new Set(createOrg.map(option => option.department))]
+  const editDepartments = [...new Set([...editOrg.map(option => option.department), editingEmployee?.department ?? ''].filter(Boolean))]
+  const createPositions = isAdmin ? (departmentPositions[deptSelect] ?? [])
+    : [...new Set(createOrg.filter(option => option.department === deptSelect).map(option => option.position))]
+  const editPositions = isAdmin ? (departmentPositions[editDeptSelect] ?? []) : [...new Set([
+    ...editOrg.filter(option => option.department === editDeptSelect).map(option => option.position),
+    editingEmployee?.department === editDeptSelect ? editingEmployee?.position ?? '' : '',
+  ].filter(Boolean))]
+  const verifyButton = pendingVerification && <Button autoWidth busy={checkingWrite} onClick={() => void checkProfileWrite()}>Đối chiếu kết quả</Button>
+  const profileNotice = !isAdmin && profileQuery.stale && <div className={styles.formMessage}>
+    {profileQuery.error ? <Notice title="Chưa tải được bộ phận và chức vụ" tone="warning">
+      <p>Có thể lưu hồ sơ mà không đổi cặp bộ phận và chức vụ.</p>
+      <Button tone="secondary" onClick={profileQuery.retry}>Tải lại danh mục</Button>
+    </Notice> : <Loading label="Đang tải bộ phận và chức vụ…" />}
+  </div>
   const selectedRow = unifiedRows.find(row => (row.kind === 'employee' ? row.employee.userId : row.user.id) === selectedAccount)
   const detailEmployee = detailEmployeeId
-    ? (employeesQuery.data ?? []).find(emp => emp.employeeId === detailEmployeeId) ?? null
+    ? (employeesQuery.data ?? []).find(emp => emp.employeeId === detailEmployeeId && (isAdmin || isInternalEmployee(emp))) ?? null
     : null
-  const hasIdentityData = !query.error && (query.data?.length ?? 0) > 0
+  const hasIdentityData = !query.stale && (query.data?.length ?? 0) > 0
+  const listLoading = employeesQuery.loading || (isAdmin || Boolean(accountStatusFilter)) && query.loading
+  const listError = employeesQuery.error ?? (isAdmin || accountStatusFilter ? query.error : null)
 
   return (
     <AdminShell>
@@ -529,12 +663,14 @@ export function EmployeesPage() {
               <Button
                 tone="secondary"
                 autoWidth
+                disabled={Boolean(pendingVerification)}
                 onClick={() => setImportingExcel(true)}
               >
                 Nhập Excel
               </Button>
               <Button
                 autoWidth
+                disabled={Boolean(pendingVerification)}
                 onClick={() => {
                   resetForm()
                   setCreating(true)
@@ -547,6 +683,8 @@ export function EmployeesPage() {
         }
       />
 
+      {pendingVerification && !creating && !editingEmployee && !inactivatingEmployee &&
+        <Notice title="Cần đối chiếu thao tác nhân sự" tone="warning"><p>{verificationError}</p>{verifyButton}</Notice>}
       {actionBanner && (
         <Notice title={actionBanner.title} tone={actionBanner.tone}>
           {actionBanner.message}
@@ -617,22 +755,22 @@ export function EmployeesPage() {
               )}
             </div>
 
-            {!(query.loading || (canListEmployees && employeesQuery.loading)) && !query.error && !employeesQuery.error && (
+            {!listLoading && !listError && (
               <div style={{ fontSize: 'var(--text-sm, 13px)', color: 'var(--ui-muted)', fontVariantNumeric: 'tabular-nums' }}>
                 Hiển thị {filteredRows.length} / {unifiedRows.length} nhân sự
               </div>
             )}
 
-            {(query.loading || (canListEmployees && employeesQuery.loading)) && <Loading label="Đang tải danh sách nhân sự…" />}
-            {(query.error || employeesQuery.error) && (
+            {listLoading && <Loading label="Đang tải danh sách nhân sự…" />}
+            {listError && (
               <Notice title="Không tải được danh sách nhân sự" tone="error">
-                {(employeesQuery.error ?? query.error)?.message}{' '}
+                {listError.message}{' '}
                 <Button tone="secondary" size="compact" autoWidth onClick={() => { query.retry(); if (canListEmployees) employeesQuery.retry() }}>
                   Thử lại
                 </Button>
               </Notice>
             )}
-            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length === 0 && (
+            {!listLoading && !listError && filteredRows.length === 0 && (
               <Empty title={hasFilters ? 'Không tìm thấy nhân sự phù hợp' : 'Chưa có nhân sự nào trong danh sách'}>
                 {hasFilters && (
                   <Button tone="secondary" size="compact" autoWidth onClick={() => { setSearchTerm(''); setRoleFilter(''); setStatusFilter(''); setAccountStatusFilter(''); setEmpPage(1) }}>
@@ -641,7 +779,7 @@ export function EmployeesPage() {
                 )}
               </Empty>
             )}
-            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
+            {!listLoading && !listError && filteredRows.length > 0 && (
               isAdmin ? (
                 <DataTable
                   label="Danh sách tài khoản và phân quyền"
@@ -720,14 +858,12 @@ export function EmployeesPage() {
               ) : (
                 <DataTable
                   label="Danh sách nhân viên"
-                  headers={['Họ và tên', 'Vai trò', 'Bộ phận', 'Tình trạng', 'Chi tiết']}
+                  headers={['Nhân viên', 'Mã nhân viên', 'Chức vụ hoặc vai trò', 'Bộ phận', 'Trạng thái hồ sơ', 'Chi tiết']}
                 >
                   {pagedRows.map(row => {
                     if (row.kind !== 'employee') return null
                     const emp = row.employee
-                    const linkedAccount = usersById.get(emp.userId)
-                    const unifiedStatus = resolveUnifiedEmployeeStatus(emp.status, linkedAccount?.status)
-                    const hasDuplicateName = duplicateFullNames.has(emp.fullName.trim().toLocaleLowerCase('vi'))
+                    const profile = accountStatus(emp.status)
                     return (
                       <tr key={row.key}>
                         <th scope="row">
@@ -735,11 +871,11 @@ export function EmployeesPage() {
                             <EmployeeAvatar name={emp.fullName} userId={emp.userId} size="sm" />
                             <div className={styles.staffCellCopy}>
                               <span className={styles.staffName}>{emp.fullName}</span>
-                              {hasDuplicateName && <small className={styles.employeeCode}>{emp.employeeCode}</small>}
                             </div>
                           </div>
                         </th>
-                        <td>{row.roleText}</td>
+                        <td>{emp.employeeCode}</td>
+                        <td>{emp.position || row.roleText}</td>
                         <td>
                           <span className={emp.department ? undefined : styles.mutedText}>
                             {emp.department || 'Chưa cập nhật'}
@@ -747,8 +883,7 @@ export function EmployeesPage() {
                         </td>
                         <td>
                           <div className={styles.statusCell}>
-                            <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
-                            {unifiedStatus.note && <span className={styles.statusNote}>{unifiedStatus.note}</span>}
+                            <Badge label={profile.label} tone={profile.tone} />
                           </div>
                         </td>
                         <td>
@@ -767,7 +902,7 @@ export function EmployeesPage() {
                 </DataTable>
               )
             )}
-            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
+            {!listLoading && !listError && filteredRows.length > 0 && (
               <HrPagination
                 page={safeEmpPage}
                 pageSize={empPageSize}
@@ -799,9 +934,9 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={saving} data-overlay-dismiss onClick={() => setCreating(false)}>
                 Hủy
               </Button>
-              <Button type="submit" form="create-employee-form" busy={saving} disabled={saving || rolesQuery.loading}>
+              {verifyButton || <Button type="submit" form="create-employee-form" busy={saving} disabled={saving || !canSubmitRole}>
                 {saving ? 'Đang tạo…' : 'Tạo nhân viên'}
-              </Button>
+              </Button>}
             </>
           }
         >
@@ -914,38 +1049,45 @@ export function EmployeesPage() {
                 id="emp-role"
                 required
                 value={role}
-                disabled={saving || rolesQuery.loading}
+                disabled={saving || rolesQuery.stale || Boolean(pendingVerification)}
                 aria-invalid={Boolean(fieldErrors.role)}
                 onChange={e => handleRoleChange(e.target.value)}
               >
-                <option value="">{rolesQuery.loading ? 'Đang tải vai trò…' : 'Chọn vai trò'}</option>
-                {(rolesQuery.data ?? []).filter(item => item !== 'PASSENGER' && item !== 'POS').map(item => (
+                <option value="">{rolesQuery.loading || rolesQuery.refreshing ? 'Đang xác minh vai trò…' : 'Chọn vai trò'}</option>
+                {role && !assignableRoles.includes(role) && <option value={role} disabled>{roleLabels[role] ?? 'Vai trò đã chọn'} · Chưa xác minh</option>}
+                {assignableRoles.map(item => (
                   <option key={item} value={item}>
                     {roleLabels[item] ?? item}
                   </option>
                 ))}
               </select>
             </Field>
+            {rolesQuery.error ? <div className={styles.formMessage}><Notice title="Chưa xác minh quyền cấp vai trò" tone="error">
+              <Button tone="secondary" onClick={rolesQuery.retry}>Tải lại vai trò</Button>
+            </Notice></div> : !rolesQuery.stale && !assignableRoles.length ? <div className={styles.formMessage}><Notice title="Không có vai trò được phép cấp" tone="warning">
+              <Button tone="secondary" onClick={rolesQuery.retry}>Tải lại vai trò</Button>
+            </Notice></div> : null}
+            {profileNotice}
             <Field htmlFor="emp-dept" label="Bộ phận" error={fieldErrors.department}>
               <select
                 id="emp-dept"
                 value={deptSelect}
-                disabled={saving}
+                disabled={saving || (!isAdmin && (!role || profileQuery.stale))}
                 onChange={e => {
                   const next = e.target.value
                   setDeptSelect(next)
                   if (next !== CUSTOM_OPTION) setDeptCustom('')
-                  const nextList = departmentPositions[next] ?? []
+                  const nextList = isAdmin ? departmentPositions[next] ?? [] : createOrg.filter(option => option.department === next).map(option => option.position)
                   if (posSelect && posSelect !== CUSTOM_OPTION && !nextList.includes(posSelect)) {
                     setPosSelect('')
                   }
                 }}
               >
                 <option value="">Chưa chọn bộ phận</option>
-                {(isAdmin ? departmentList : hrDepartmentList).map(item => (
+                {(isAdmin ? departmentList : departments).map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
               </select>
             </Field>
             {deptSelect === CUSTOM_OPTION && (
@@ -964,7 +1106,7 @@ export function EmployeesPage() {
               <select
                 id="emp-pos"
                 value={posSelect}
-                disabled={saving}
+                disabled={saving || (!isAdmin && (!deptSelect || profileQuery.stale))}
                 onChange={e => {
                   const next = e.target.value
                   setPosSelect(next)
@@ -975,7 +1117,7 @@ export function EmployeesPage() {
                 {createPositions.map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
               </select>
             </Field>
             {posSelect === CUSTOM_OPTION && (
@@ -1040,9 +1182,9 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={editBusy} data-overlay-dismiss onClick={() => setEditingEmployee(null)}>
                 Hủy
               </Button>
-              <Button type="submit" form="edit-employee-form" busy={editBusy} disabled={editBusy}>
+              {verifyButton || <Button type="submit" form="edit-employee-form" busy={editBusy} disabled={editBusy || !canManageRecord(editingEmployee)}>
                 {editBusy ? 'Đang lưu…' : 'Lưu thay đổi'}
-              </Button>
+              </Button>}
             </>
           }
         >
@@ -1110,26 +1252,27 @@ export function EmployeesPage() {
               <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
               <span>Vai trò: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
             </div>
+            {profileNotice}
             <Field htmlFor="edit-emp-dept" label="Bộ phận" error={editFieldErrors.department}>
               <select
                 id="edit-emp-dept"
                 value={editDeptSelect}
-                disabled={editBusy}
+                disabled={editBusy || (!isAdmin && profileQuery.stale)}
                 onChange={e => {
                   const next = e.target.value
                   setEditDeptSelect(next)
                   if (next !== CUSTOM_OPTION) setEditDeptCustom('')
-                  const nextList = departmentPositions[next] ?? []
+                  const nextList = isAdmin ? departmentPositions[next] ?? [] : editOrg.filter(option => option.department === next).map(option => option.position)
                   if (editPosSelect && editPosSelect !== CUSTOM_OPTION && !nextList.includes(editPosSelect)) {
                     setEditPosSelect('')
                   }
                 }}
               >
                 <option value="">Chưa chọn bộ phận</option>
-                {(isAdmin ? departmentList : hrDepartmentList).map(item => (
+                {(isAdmin ? departmentList : editDepartments).map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
               </select>
             </Field>
             {editDeptSelect === CUSTOM_OPTION && (
@@ -1148,7 +1291,7 @@ export function EmployeesPage() {
               <select
                 id="edit-emp-pos"
                 value={editPosSelect}
-                disabled={editBusy}
+                disabled={editBusy || (!isAdmin && (!editDeptSelect || profileQuery.stale))}
                 onChange={e => {
                   const next = e.target.value
                   setEditPosSelect(next)
@@ -1159,7 +1302,7 @@ export function EmployeesPage() {
                 {editPositions.map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
               </select>
             </Field>
             {editPosSelect === CUSTOM_OPTION && (
@@ -1213,9 +1356,9 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={inactivateBusy} data-overlay-dismiss onClick={() => setInactivatingEmployee(null)}>
                 Hủy
               </Button>
-              <Button type="submit" form="inactivate-employee-form" tone="danger" busy={inactivateBusy} disabled={inactivateBusy}>
+              {verifyButton || <Button type="submit" form="inactivate-employee-form" tone="danger" busy={inactivateBusy} disabled={inactivateBusy || !canManageRecord(inactivatingEmployee)}>
                 {inactivateBusy ? 'Đang xử lý…' : 'Xác nhận vô hiệu hóa'}
-              </Button>
+              </Button>}
             </>
           }
         >
@@ -1244,9 +1387,9 @@ export function EmployeesPage() {
       {detailEmployee && !isAdmin && (
         <EmployeeDetailDrawer
           employee={detailEmployee}
-          linkedAccount={usersById.get(detailEmployee.userId)}
-          canUpdate={canUpdateEmployee}
-          canChangeStatus={canChangeStatus}
+          linkedAccount={query.stale ? undefined : usersById.get(detailEmployee.userId)}
+          canUpdate={canUpdateEmployee && Boolean(canManageRecord(detailEmployee)) && !pendingVerification}
+          canChangeStatus={canChangeStatus && Boolean(canManageRecord(detailEmployee)) && !pendingVerification}
           isSelf={detailEmployee.userId === access.userId}
           retryingActivation={retryingEmployeeId === detailEmployee.employeeId}
           onClose={() => setDetailEmployeeId(null)}
@@ -1259,7 +1402,7 @@ export function EmployeesPage() {
           }}
         />
       )}
-      {importingExcel && canCreateEmployee && (
+      {importingExcel && canCreateEmployee && !pendingVerification && (
         <EmployeeImportModal
           onClose={() => setImportingExcel(false)}
           onImported={count => {

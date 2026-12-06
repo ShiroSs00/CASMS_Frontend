@@ -344,6 +344,8 @@ const messages:Readonly<Record<string,string>>={
   SEPAY_DISABLED:'Cổng thanh toán VietQR / SePay hiện đang tạm ngưng.',
   EMPLOYEE_EMAIL_EXISTS:'Email công việc này đã được sử dụng cho một tài khoản nhân sự khác.',
   EMPLOYEE_CODE_EXISTS:'Mã nhân viên đã tồn tại trong hệ thống. Vui lòng chọn mã khác.',
+  EMPLOYEE_PROFILE_OPTION_INVALID:'Bộ phận và chức vụ phải là cặp được phép cho vai trò của nhân viên.',
+  EMPLOYEE_NOT_PENDING_ACTIVATION:'Tài khoản nhân viên không còn chờ kích hoạt. Tải lại hồ sơ để kiểm tra trạng thái.',
   EMPLOYEE_ROLE_FORBIDDEN:'Tài khoản hiện tại không có quyền phân công vai trò này.',
   EMPLOYEE_SELF_INACTIVATION:'Bạn không thể tự vô hiệu hóa tài khoản của chính mình.',
   EMPLOYEE_ASSIGNMENT_CHANGED:'Phân công của nhân viên vừa thay đổi. Tải lại danh sách để đối chiếu trước khi thao tác tiếp.',

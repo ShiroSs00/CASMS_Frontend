@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { usePageActivation } from '@/shared/lib/usePageActivation'
@@ -10,6 +10,7 @@ import {
   buildHrCruiseRows,
   describeTrackingRow,
   formatHrDateTime,
+  isHrWorkflow,
   type HrCruiseFilter,
   type HrCruiseRow,
 } from './hr-staffing-model'
@@ -27,7 +28,6 @@ function initialFilterFromLegacyTab(tabParam: string | null): HrCruiseFilter {
 
 export function HrStaffingWorkspace() {
   const access = useSessionAccess()
-  const location = useLocation()
   const navigate = useNavigate()
   const { cruiseId: paramCruiseId } = useParams()
   const [searchParams] = useSearchParams()
@@ -43,9 +43,9 @@ export function HrStaffingWorkspace() {
   const [pageSize, setPageSize] = useState<number>(10)
   const [detailExpanded, setDetailExpanded] = useState(false)
   const [savedBanner, setSavedBanner] = useState('')
-  const [lastReviewedId, setLastReviewedId] = useState('')
 
-  const urlCruiseId = paramCruiseId?.trim() || searchParams.get('cruiseId') || ''
+  const queryCruiseId = searchParams.get('cruiseId')?.trim() || ''
+  const urlCruiseId = paramCruiseId?.trim() || queryCruiseId
   const urlRequestId = searchParams.get('requestId') ?? ''
 
   const retryInbox = inbox.retry
@@ -67,14 +67,15 @@ export function HrStaffingWorkspace() {
 
   usePageActivation(triggerPassive, true, 'STAFFING_')
 
+  const inboxFresh = Boolean(access.userId && access.canDo('CRUISE_STAFF_ASSIGN') && inbox.data && !inbox.stale)
   const cruiseRows = useMemo(
     () =>
       buildHrCruiseRows({
-        inbox: inbox.data ?? [],
-        pipeline: pipeline.data ?? [],
-        inboxError: Boolean(inbox.error),
+        inbox: inbox.error ? [] : inbox.data ?? [],
+        pipeline: pipeline.error ? [] : pipeline.data ?? [],
+        inboxFresh,
       }),
-    [inbox.data, pipeline.data, inbox.error],
+    [inbox.data, pipeline.data, inbox.error, pipeline.error, inboxFresh],
   )
 
   const failedSources = useMemo(() => {
@@ -107,6 +108,8 @@ export function HrStaffingWorkspace() {
   const pagedRows = filteredRows.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   // Resolve active cruise selection (URL cruiseId -> URL legacy requestId -> auto-select first filtered row on desktop)
+  const outOfWorkflow = [...(inbox.data ?? []), ...(pipeline.data ?? [])].some(request =>
+    !isHrWorkflow(request) && (urlRequestId ? request.id === urlRequestId : request.cruiseId === urlCruiseId))
   const resolvedCruiseFromUrl = urlCruiseId
     ? cruiseRows.find(row => row.cruiseId === urlCruiseId) ?? null
     : urlRequestId
@@ -120,10 +123,10 @@ export function HrStaffingWorkspace() {
   function selectCruise(row: HrCruiseRow, explicitRequestId?: string) {
     setSavedBanner('')
     const nextParams = new URLSearchParams()
-    nextParams.set('cruiseId', row.cruiseId)
+    setDetailExpanded(false)
     if (explicitRequestId) nextParams.set('requestId', explicitRequestId)
     navigate(
-      { pathname: location.pathname, search: `?${nextParams.toString()}` },
+      { pathname: '/hr/staffing/' + encodeURIComponent(row.cruiseId), search: nextParams.toString() },
       { state: { cruiseCode: row.cruiseCode } },
     )
   }
@@ -136,15 +139,22 @@ export function HrStaffingWorkspace() {
     nextParams.delete('tab')
     const nextSearch = nextParams.toString()
     navigate(
-      { pathname: location.pathname, search: nextSearch ? `?${nextSearch}` : '', hash: '' },
+      { pathname: '/hr/staffing', search: nextSearch ? `?${nextSearch}` : '', hash: '' },
       { replace: true },
     )
   }
 
   function renderDetailContent() {
+    if ((paramCruiseId && queryCruiseId && paramCruiseId !== queryCruiseId)
+      || (outOfWorkflow && (urlRequestId || !effectiveCruise))) {
+      return <Notice title="Phương án ngoài phạm vi nhân sự nội bộ" tone="info">
+        <p>HR chỉ xử lý phương án LEGACY/V2 thuộc chuyến đã chọn.</p>
+        <Button tone="secondary" onClick={clearSelectionForMobile}>Về danh sách chuyến</Button>
+      </Notice>
+    }
     if (urlCruiseId && urlRequestId) {
-      if (anyLoading) return <Loading label="Đang xác minh phương án của chuyến…" />
-      if (!effectiveCruise?.requests.some(request => request.id === urlRequestId)) return <Notice title="Phương án không khớp chuyến đang mở" tone="error"><p>Chọn lại phương án trong chuyến khởi hành.</p><Button tone="secondary" onClick={clearSelectionForMobile}>Chọn chuyến khác</Button></Notice>
+      if (!effectiveCruise && anyLoading) return <Loading label="Đang xác minh phương án của chuyến…" />
+      if (!effectiveCruise?.requests.some(request => request.id === urlRequestId)) return <Notice title="Phương án không khớp chuyến đang mở" tone="error"><p>{failedSources.length ? 'Nguồn dữ liệu chưa sẵn sàng để xác minh phương án.' : 'Chọn lại phương án LEGACY/V2 của đúng chuyến.'}</p><Button tone="secondary" onClick={clearSelectionForMobile}>Chọn chuyến khác</Button></Notice>
     }
     if (anyLoading && !effectiveCruise && !urlRequestId) {
       return <Loading label="Đang tải thông tin chuyến…" />
@@ -242,11 +252,8 @@ export function HrStaffingWorkspace() {
           effectiveCruise?.canEditStaffing &&
           effectiveCruise.activeRequest?.id === resolvedRequestId,
       )
-      const isKnownInSources =
-        lastReviewedId === resolvedRequestId ||
-        Boolean(effectiveCruise) ||
-        (inbox.data ?? []).some(r => r.id === resolvedRequestId) ||
-        (pipeline.data ?? []).some(r => r.id === resolvedRequestId)
+      const scopedRequest = effectiveCruise?.requests.find(request => request.id === resolvedRequestId)
+      const isKnownInSources = Boolean(scopedRequest && scopedRequest.cruiseId === effectiveCruiseId)
 
       if (!isKnownInSources) {
         if (anyLoading) return <Loading label="Đang tải phương án nhân sự…" />
@@ -262,7 +269,8 @@ export function HrStaffingWorkspace() {
         }
         return (
           <Notice tone="warning" title="Phương án chưa thuộc phạm vi xử lý">
-            Phương án nhân sự này không nằm trong phạm vi quản lý hiện tại của bạn.
+            <p>Phương án có thể thuộc quy trình V3 hoặc nằm ngoài phạm vi nhân sự nội bộ.</p>
+            <Button tone="secondary" onClick={clearSelectionForMobile}>Về danh sách chuyến</Button>
           </Notice>
         )
       }
@@ -271,6 +279,11 @@ export function HrStaffingWorkspace() {
         <StaffingDetail
           key={`${effectiveCruiseId}:${resolvedRequestId}`}
           requestId={resolvedRequestId}
+          hrScope={{
+            cruiseId: effectiveCruiseId,
+            workflowVersion: scopedRequest?.workflowVersion,
+            editableRevision: canEdit ? scopedRequest?.revision : undefined,
+          }}
           review={false}
           readOnly={!canEdit}
           detailExpanded={detailExpanded}
@@ -280,10 +293,7 @@ export function HrStaffingWorkspace() {
             setSavedBanner('Đã hoàn tất chuyển bước phương án nhân sự.')
             refreshAll()
           }}
-          onChanged={() => {
-            setLastReviewedId(resolvedRequestId)
-            refreshAll()
-          }}
+          onChanged={refreshAll}
         />
       )
     }
@@ -345,6 +355,10 @@ export function HrStaffingWorkspace() {
             className={`${styles.detailPane} ${!showDetailOnNarrow ? styles.hideOnNarrow : ''}`}
             aria-label="Chi tiết phân công theo chuyến"
           >
+            {hasExplicitSelection && failedSources.length > 0 && effectiveCruise && <Notice tone="warning" title="Một nguồn phương án chưa tải được">
+              <p>Chưa tải được {failedSources.join(', ')}.</p>
+              <Button tone="secondary" size="compact" onClick={refreshAll}>Tải lại</Button>
+            </Notice>}
             {renderDetailContent()}
           </section>
         </div>
