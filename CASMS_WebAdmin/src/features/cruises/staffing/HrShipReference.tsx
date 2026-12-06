@@ -126,6 +126,7 @@ export function HrShipReference({ details }: { details: ReviewDetails }) {
             {plannedServices.map(service => {
               const placementLabels = service.placements.map(pair => {
                 const areaLabel = areaNameById.get(pair.areaId) ?? 'Khu vực'
+                if (pair.terminalId === null) return `${areaLabel} · Không sử dụng máy POS`
                 const termLabel = terminalNameById.get(pair.terminalId)
                 return termLabel ? `${areaLabel} · ${termLabel}` : areaLabel
               })

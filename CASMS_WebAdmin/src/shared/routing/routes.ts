@@ -320,6 +320,11 @@ export const routes = {
       detail: (bookingId: string, query?: QueryRecord) =>
         buildUrl(`/finance/bookings/${encodeSegment(bookingId)}`, query),
     },
+    insurance: {
+      list: (query?: QueryRecord) => buildUrl('/finance/insurance', query),
+      detail: (cruiseId: string, query?: QueryRecord) =>
+        buildUrl(`/finance/insurance/${encodeSegment(cruiseId)}`, query),
+    },
   },
 
   checkin: {

@@ -8,5 +8,7 @@ export { CruisePlanQueuePage } from './pages/CruisePlanQueuePage'
 export { StaffingInboxPage, StaffingReviewInboxPage } from './staffing/StaffingInboxPage'
 export { ServiceLocationInboxPage } from './pages/ServiceLocationInboxPage'
 export { CruiseWorkInboxPage } from './components/CruiseWorkHandoff'
+export { FinanceInsuranceInboxPage } from './pages/FinanceInsuranceInboxPage'
+export { FinanceInsuranceDetailPage } from './pages/FinanceInsuranceDetailPage'
 
 export { useCruiseRegulationWriteAccess } from './hooks/useCruiseRegulationWriteAccess'

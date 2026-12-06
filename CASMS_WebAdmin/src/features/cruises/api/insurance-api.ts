@@ -7,7 +7,23 @@ import {
   type InsuranceView,
 } from '../model/insurance-contract'
 
+import {
+  decodeEligibleInsuranceSuppliers,
+  type InsuranceSupplierOption,
+} from '../model/finance-insurance-workflow'
+
 const basePath = (cruiseId: string) => `/cruise-plans/${encodeURIComponent(cruiseId)}/insurance`
+
+/**
+ * Fetches eligible insurance suppliers via GET /suppliers/classifications?capability=INSURANCE.
+ * Caller MUST verify SUPPLIER_READ permission before invoking; never call with an unauthorized role.
+ */
+export async function getEligibleInsuranceSuppliers(
+  signal?: AbortSignal,
+): Promise<InsuranceSupplierOption[]> {
+  const raw = await apiRequest<unknown>('/suppliers/classifications?capability=INSURANCE', { signal })
+  return decodeEligibleInsuranceSuppliers(raw)
+}
 
 export function decodeInsuranceView(value: unknown): InsuranceView {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {

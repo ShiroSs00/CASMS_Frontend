@@ -1,3 +1,4 @@
+import { ApiError } from '@/shared/api'
 import type {
   AssignmentOption,
   AssignmentOptionBlocker,
@@ -6,6 +7,7 @@ import type {
   ReviewDetails,
   StaffingAction,
   StaffingRequest,
+  Terminal,
 } from './staffing-api'
 
 export const placementGuidance: Record<PlacementBlocker, string> = {
@@ -40,29 +42,160 @@ export function serviceAssignmentOptions(
   return service.assignmentOptions ?? []
 }
 
+export const AREA_ONLY_TERMINAL_KEY = '__NO_POS__'
+
+export type ServicePosRequirement = 'REQUIRED' | 'OPTIONAL' | 'UNKNOWN'
+
+export type ServicePlacementStatus =
+  | 'UNPLACED'
+  | 'PLACED_AREA_ONLY'
+  | 'PLACED_AREA_AND_POS'
+  | 'NEEDS_POS'
+  | 'NEEDS_REVIEW'
+
+export const servicePlacementStatusLabel: Record<ServicePlacementStatus, string> = {
+  UNPLACED: 'Chưa bố trí',
+  PLACED_AREA_ONLY: 'Đã bố trí khu vực',
+  PLACED_AREA_AND_POS: 'Đã bố trí khu vực và POS',
+  NEEDS_POS: 'Cần bổ sung máy POS',
+  NEEDS_REVIEW: 'Cần kiểm tra lại vị trí',
+}
+
+export function resolveServicePosRequirement(
+  request: Pick<StaffingRequest, 'hrBeforeShip'>,
+  service: Pick<ReviewDetails['plannedServices'][number], 'canBuyOnboard' | 'requiresPos'>,
+): ServicePosRequirement {
+  if (!request.hrBeforeShip) return 'REQUIRED'
+  if (typeof service.requiresPos === 'boolean') return service.requiresPos ? 'REQUIRED' : 'OPTIONAL'
+  if (typeof service.canBuyOnboard === 'boolean') return service.canBuyOnboard ? 'REQUIRED' : 'OPTIONAL'
+  return 'UNKNOWN'
+}
+
+export type PosMoveRequirement =
+  | { kind: 'NO_MOVE'; terminal: Terminal }
+  | {
+    kind: 'MOVE_REQUIRED'
+    terminal: Terminal
+    sourceAreaId: string
+    sourceAreaName: string
+    sourceDeckName: string | null
+    targetAreaId: string
+    targetAreaName: string
+    targetDeckName: string | null
+    affectedServices: { serviceId: string; name: string }[]
+  }
+  | { kind: 'UNVERIFIED'; terminal: null }
+
+export function resolveAuthoritativeTerminal(details: ReviewDetails, terminalId: string): Terminal | null {
+  return details.terminalOptions.find(item => item.terminalId === terminalId) ?? null
+}
+
+export function hasAuthoritativeTerminalMetadata(terminal: Terminal | null): terminal is Terminal {
+  if (!terminal) return false
+  return terminal.placementStatus === 'ASSIGNED'
+    || terminal.placementStatus === 'UNASSIGNED'
+    || terminal.areaId !== undefined
+}
+
+export function resolveAreaDisplay(
+  details: ReviewDetails,
+  areaId: string,
+): { areaName: string; deckName: string | null } {
+  const area = details.areas.find(item => item.areaId === areaId)
+  const termMatch = details.terminalOptions.find(item => item.areaId === areaId && item.areaName)
+  let optionDeck: string | null = null
+  let optionArea: string | null = null
+  for (const svc of details.plannedServices) {
+    const opt = svc.assignmentOptions?.find(item => item.areaId === areaId)
+    if (opt) {
+      optionDeck = opt.deckName
+      optionArea = opt.areaName
+      break
+    }
+  }
+  return {
+    areaName: area?.name ?? termMatch?.areaName ?? optionArea ?? 'Khu vực phục vụ',
+    deckName: termMatch?.deckName ?? optionDeck ?? null,
+  }
+}
+
+export function affectedServicesForAreaPos(
+  details: ReviewDetails,
+  areaId: string,
+  terminalId: string,
+): { serviceId: string; name: string }[] {
+  return details.plannedServices
+    .filter(svc => svc.placements.some(pair => pair.areaId === areaId && pair.terminalId === terminalId))
+    .map(svc => ({ serviceId: svc.serviceId, name: svc.name }))
+}
+
+export function detectPosMoveRequirement(
+  details: ReviewDetails,
+  terminalId: string,
+  targetAreaId: string,
+): PosMoveRequirement {
+  const terminal = resolveAuthoritativeTerminal(details, terminalId)
+  if (!hasAuthoritativeTerminalMetadata(terminal)) {
+    return { kind: 'UNVERIFIED', terminal: null }
+  }
+  const sourceAreaId = terminal.areaId ?? null
+  if (!sourceAreaId || sourceAreaId === targetAreaId) {
+    return { kind: 'NO_MOVE', terminal }
+  }
+  const sourceDisplay = resolveAreaDisplay(details, sourceAreaId)
+  const targetDisplay = resolveAreaDisplay(details, targetAreaId)
+  return {
+    kind: 'MOVE_REQUIRED',
+    terminal,
+    sourceAreaId,
+    sourceAreaName: terminal.areaName ?? sourceDisplay.areaName,
+    sourceDeckName: terminal.deckName ?? sourceDisplay.deckName,
+    targetAreaId,
+    targetAreaName: targetDisplay.areaName,
+    targetDeckName: targetDisplay.deckName,
+    affectedServices: affectedServicesForAreaPos(details, sourceAreaId, terminalId),
+  }
+}
+
+export function extractMoveRequiredCurrentAreaId(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== 'POS_MOVE_CONFIRMATION_REQUIRED') return null
+  const details = error.details
+  if (!details || typeof details !== 'object') return null
+  const candidate = (details as { currentAreaId?: unknown }).currentAreaId
+  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null
+}
+
 export function shipReviewReady(details: ReviewDetails) {
   return details.request.workflowVersion !== 'V2' || details.shipPlanReady === true
 }
 
 export function placementKey(placement: Placement) {
-  return `${placement.areaId}:${placement.terminalId}`
+  return `${placement.areaId}:${placement.terminalId ?? AREA_ONLY_TERMINAL_KEY}`
 }
 
 export function servicePlacementChoices(details: ReviewDetails, service: ReviewDetails['plannedServices'][number]) {
-  if (details.request.workflowVersion === 'V2') {
+  const usesShipPlan = details.request.workflowVersion === 'V2' || details.request.workflowVersion === 'V3'
+  const posRequirement = resolveServicePosRequirement(details.request, service)
+  const selectedIds = details.request.activeAreaIds ?? []
+  const areaOnlyChoices: Placement[] = usesShipPlan && details.request.hrBeforeShip === true && posRequirement === 'OPTIONAL'
+    ? details.areas
+      .filter(area => selectedIds.includes(area.areaId)
+        && (service.eligibleAreaIds.length === 0 || service.eligibleAreaIds.includes(area.areaId)))
+      .map(area => ({ areaId: area.areaId, terminalId: null }))
+    : []
+
+  if (usesShipPlan) {
     const assignableFromOptions = (service.assignmentOptions ?? [])
       .filter(option => option.assignable)
       .map(option => ({ areaId: option.areaId, terminalId: option.terminalId }))
-    if (assignableFromOptions.length > 0) {
-      const seen = new Set<string>()
-      return [...(service.eligiblePlacements ?? []), ...assignableFromOptions].filter(item => {
-        const key = placementKey(item)
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-    }
-    return service.eligiblePlacements ?? []
+    const combined = [...(service.eligiblePlacements ?? []), ...assignableFromOptions, ...areaOnlyChoices]
+    const seen = new Set<string>()
+    return combined.filter(item => {
+      const key = placementKey(item)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
   }
   return details.areas.flatMap(area => service.eligibleAreaIds.includes(area.areaId)
     ? area.terminals.slice(0, 1).map(terminal => ({ areaId: area.areaId, terminalId: terminal.terminalId }))
@@ -76,24 +209,41 @@ export function findVerifiedServicePlacement(
   placement: Placement
   deckName: string | null
   areaName: string
-  terminalName: string
+  terminalName: string | null
 } | null {
-  const isV2 = details.request.workflowVersion === 'V2'
+  const usesShipPlan = details.request.workflowVersion === 'V2' || details.request.workflowVersion === 'V3'
+  const posRequirement = resolveServicePosRequirement(details.request, service)
   const candidates = servicePlacementChoices(details, service)
   const selectedIds = details.request.activeAreaIds ?? []
-  const activeAreas = isV2
+  const activeAreas = usesShipPlan
     ? details.areas.filter(area => selectedIds.includes(area.areaId))
     : details.areas
-  const matched = service.placements.find(item => (
-    isV2
+  const matched = service.placements.find(item => {
+    if (item.terminalId === null) {
+      if (!usesShipPlan || details.request.hrBeforeShip !== true || posRequirement === 'REQUIRED') return false
+      const areaIsActive = activeAreas.some(area => area.areaId === item.areaId)
+      const areaIsEligible = service.eligibleAreaIds.length === 0 || service.eligibleAreaIds.includes(item.areaId)
+      return areaIsActive && areaIsEligible
+    }
+    return usesShipPlan
       ? candidates.some(candidate => placementKey(candidate) === placementKey(item))
       : activeAreas.some(area => area.areaId === item.areaId)
-  ))
+  })
   if (!matched) return null
   const option = (service.assignmentOptions ?? []).find(
     o => o.areaId === matched.areaId && o.terminalId === matched.terminalId,
-  )
+  ) ?? (matched.terminalId === null
+    ? (service.assignmentOptions ?? []).find(o => o.areaId === matched.areaId)
+    : undefined)
   const area = details.areas.find(a => a.areaId === matched.areaId)
+  if (matched.terminalId === null) {
+    return {
+      placement: matched,
+      deckName: option?.deckName ?? null,
+      areaName: option?.areaName ?? area?.name ?? 'Khu vực phục vụ',
+      terminalName: null,
+    }
+  }
   const terminal = area?.terminals.find(t => t.terminalId === matched.terminalId)
     ?? area?.eligibleTerminals.find(t => t.terminalId === matched.terminalId)
     ?? details.terminalOptions.find(t => t.terminalId === matched.terminalId)
@@ -103,6 +253,23 @@ export function findVerifiedServicePlacement(
     areaName: option?.areaName ?? area?.name ?? 'Khu vực phục vụ',
     terminalName: option?.terminalName ?? terminal?.name ?? 'Máy POS',
   }
+}
+
+export function deriveServicePlacementStatus(
+  details: ReviewDetails,
+  service: ReviewDetails['plannedServices'][number],
+): ServicePlacementStatus {
+  if (service.placements.length === 0) return 'UNPLACED'
+  const posRequirement = resolveServicePosRequirement(details.request, service)
+  const verified = findVerifiedServicePlacement(details, service)
+  if (verified) {
+    if (verified.placement.terminalId !== null) return 'PLACED_AREA_AND_POS'
+    return posRequirement === 'REQUIRED' ? 'NEEDS_POS' : 'PLACED_AREA_ONLY'
+  }
+  if (service.placements.some(pair => pair.terminalId === null) && posRequirement === 'REQUIRED') {
+    return 'NEEDS_POS'
+  }
+  return 'NEEDS_REVIEW'
 }
 
 export function resetImpactCopy(request: StaffingRequest, action: 'save' | StaffingAction) {
@@ -118,8 +285,13 @@ export function resetImpactCopy(request: StaffingRequest, action: 'save' | Staff
 }
 
 export function requiresReviewReload(code?: string) {
-  return code === 'STAFFING_REVISION_CONFLICT' || code === 'STAFFING_SHIP_REVIEW_STALE'
-    || code === 'STAFFING_SERVICE_POS_PERMISSION_REQUIRED' || code === 'STAFFING_POS_PLACEMENT_OUT_OF_SCOPE'
+  return code === 'STAFFING_REVISION_CONFLICT'
+    || code === 'STALE_REVISION'
+    || code === 'STAFFING_SHIP_REVIEW_STALE'
+    || code === 'STAFFING_SERVICE_POS_PERMISSION_REQUIRED'
+    || code === 'STAFFING_POS_PLACEMENT_OUT_OF_SCOPE'
+    || code === 'STAFFING_SERVICE_PLACEMENT_OUT_OF_SCOPE'
+    || code === 'POS_MOVE_STALE'
 }
 
 export type ShipReviewSummary = {
@@ -138,27 +310,19 @@ export type ShipReviewSummary = {
 }
 
 export function buildShipReviewSummary(details: ReviewDetails): ShipReviewSummary {
-  const isV2 = details.request.workflowVersion === 'V2'
+  const usesShipPlan = details.request.workflowVersion === 'V2' || details.request.workflowVersion === 'V3'
   const selectedIds = details.request.activeAreaIds ?? []
-  const activeAreas = isV2
+  const activeAreas = usesShipPlan
     ? details.areas.filter(area => selectedIds.includes(area.areaId))
     : details.areas
   const posCoveredAreas = activeAreas.filter(area => area.terminals.length > 0).length
   const reusablePosAreas = activeAreas.filter(area => area.eligibleTerminals.length > 0).length
-  const missingPosAreas = Math.max(0, activeAreas.length - posCoveredAreas)
+  const missingPosAreas = details.request.hrBeforeShip === true
+    ? 0
+    : Math.max(0, activeAreas.length - posCoveredAreas)
 
   const totalServices = details.plannedServices.length
-  const placedServices = details.plannedServices.filter(service => {
-    if (isV2) {
-      const choices = servicePlacementChoices(details, service)
-      return service.placements.some(placement =>
-        choices.some(choice => placementKey(choice) === placementKey(placement)),
-      )
-    }
-    return service.placements.some(placement =>
-      activeAreas.some(area => area.areaId === placement.areaId),
-    )
-  }).length
+  const placedServices = details.plannedServices.filter(service => findVerifiedServicePlacement(details, service) !== null).length
   const missingServices = Math.max(0, totalServices - placedServices)
   const pendingProposals = details.plannedServices.filter(service => service.proposal?.status === 'PENDING').length
 
