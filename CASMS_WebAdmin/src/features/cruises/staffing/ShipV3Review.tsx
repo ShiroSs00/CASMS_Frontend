@@ -4,14 +4,65 @@ import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, Field, Loading, Modal, Notice, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { PreparationEvidence } from '../components/PreparationEvidence'
-import { assignmentOptionBlockerCopy, placementGuidance, placementKey } from './ship-review'
-import { staffingApi, staffingShipStatusLabels, staffingStatusLabel, type ReviewDetails, type StaffingRequest } from './staffing-api'
-import { matchesV3Transition, nextPlacementOption, placedPos, placedService, readV3Review, sameAreas, shipV3Error,
-  usablePlacement, verifyReviewScope, type PlanReadback, type ShipV3Action } from './ship-v3-review-model'
+import {
+  AREA_ONLY_TERMINAL_KEY,
+  affectedServicesForAreaPos,
+  assignmentOptionBlockerCopy,
+  assignmentOptionHardBlockers,
+  deriveServicePlacementStatus,
+  detectPosMoveRequirement,
+  extractMoveRequiredCurrentAreaId,
+  findVerifiedServicePlacement,
+  placementGuidance,
+  placementKey,
+  resolveAreaDisplay,
+  resolveAuthoritativeTerminal,
+  resolveServicePosRequirement,
+  servicePlacementStatusLabel,
+  type ServicePlacementStatus,
+} from './ship-review'
+import {
+  staffingApi,
+  staffingShipStatusLabels,
+  staffingStatusLabel,
+  type PosMoveConfirmation,
+  type ReviewDetails,
+  type StaffingRequest,
+} from './staffing-api'
+import {
+  classifySelectableAreaTerminals,
+  detachedPos,
+  groupPlacementAreasByDeck,
+  matchesV3Transition,
+  movedPos,
+  nextPlacementOption,
+  placedPos,
+  placedService,
+  readV3Review,
+  sameAreas,
+  shipV3Error,
+  usablePlacement,
+  verifyReviewScope,
+  type PlanReadback,
+  type ShipV3Action,
+} from './ship-v3-review-model'
+import { PosMoveConfirmDialog, type PosActionDialogModel } from './PosMoveConfirmDialog'
 import styles from './ShipV3Review.module.css'
 
 type AreaDraft = { ids: string[]; revision: number }
-type PlacementDraft = { serviceId: string; optionKey: string }
+type PlacementDraft = { serviceId: string; areaId: string; terminalId: string; revision: number }
+
+function placementStatusTone(status: ServicePlacementStatus): 'success' | 'warning' | 'error' {
+  if (status === 'PLACED_AREA_AND_POS' || status === 'PLACED_AREA_ONLY') return 'success'
+  if (status === 'NEEDS_REVIEW') return 'error'
+  return 'warning'
+}
+
+function posRequirementCopy(req: 'REQUIRED' | 'OPTIONAL' | 'UNKNOWN') {
+  if (req === 'OPTIONAL') return 'Không bắt buộc máy POS'
+  if (req === 'REQUIRED') return 'Bắt buộc máy POS'
+  return 'Chưa xác minh yêu cầu máy POS'
+}
 type Recovery = { kind: 'plan'; checkpoint: PlanReadback; finish?: () => void } |
   { kind: 'transition'; before: StaffingRequest; action: ShipV3Action; acknowledged: boolean }
 type Step = (before: StaffingRequest, label: string, match: PlanReadback['match'],
@@ -32,7 +83,11 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   const lock = useRef(false)
   const [areas, setAreas] = useState<AreaDraft | null>(null)
   const [posDraft, setPosDraft] = useState<Record<string, string>>({})
-  const [placement, setPlacement] = useState<PlacementDraft | null>(initialServiceId ? { serviceId: initialServiceId, optionKey: '' } : null)
+  const [placement, setPlacement] = useState<PlacementDraft | null>(
+    initialServiceId ? { serviceId: initialServiceId, areaId: '', terminalId: '', revision: request.revision } : null,
+  )
+  const [posDialog, setPosDialog] = useState<PosActionDialogModel | null>(null)
+  const [posDialogError, setPosDialogError] = useState('')
   const [decision, setDecision] = useState<{ action: ShipV3Action; revision: number } | null>(null)
   const action = decision?.action
   const [reason, setReason] = useState('')
@@ -55,15 +110,55 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   const mayWrite = assigned && roleAllowed && requestFresh && !scopeRejected && !review.stale &&
     status === 'PENDING_SHIP_REVIEW' && current?.status === 'PENDING_SHIP_REVIEW'
   const canWrite = mayWrite && !busy && !recovery
-  const guard = useUnsavedFormGuard(Boolean(areas || Object.values(posDraft).some(Boolean) || placement?.optionKey || reason.trim()), busy)
+  const guard = useUnsavedFormGuard(Boolean(areas || Object.values(posDraft).some(Boolean) || placement?.areaId || reason.trim()), busy)
   const activeIds = current?.activeAreaIds ?? []
   const selectedAreaIds = areas?.ids ?? activeIds
   const unavailableAreaCount = selectedAreaIds.filter(id => !details?.areas.some(area => area.areaId === id)).length
   const service = details?.plannedServices.find(item => item.serviceId === placement?.serviceId)
-  const option = service?.assignmentOptions?.find(item => placementKey(item) === placement?.optionKey)
+  const servicePosReq = details && service ? resolveServicePosRequirement(details.request, service) : 'REQUIRED'
+  const isAreaOnlyIntent = Boolean(
+    placement
+    && placement.areaId
+    && placement.terminalId === AREA_ONLY_TERMINAL_KEY
+    && servicePosReq === 'OPTIONAL'
+    && details?.request.hrBeforeShip === true,
+  )
+  const option = !isAreaOnlyIntent && placement?.areaId && placement.terminalId
+    ? service?.assignmentOptions?.find(item => item.areaId === placement.areaId && item.terminalId === placement.terminalId)
+    : undefined
+  const placementRevisionStale = Boolean(placement && details && placement.revision !== details.request.revision)
+  const canSavePlacement = Boolean(
+    canWrite
+    && details
+    && service
+    && placement
+    && !placementRevisionStale
+    && placement.areaId
+    && (
+      (isAreaOnlyIntent && details.areas.some(area => area.areaId === placement.areaId))
+      || (option && usablePlacement(details, option))
+    ),
+  )
   const ready = details?.shipPlanReady === true && !review.stale
   const canCheck = canWrite && ready && !insuranceStale
   const decisionFresh = decision?.revision === current?.revision
+
+  function openPlacementEditor(item: ReviewDetails['plannedServices'][number]) {
+    if (!details) return
+    const verified = findVerifiedServicePlacement(details, item)
+    const req = resolveServicePosRequirement(details.request, item)
+    const initialAreaId = verified?.placement.areaId ?? ''
+    const initialTerminalId = verified
+      ? (verified.placement.terminalId ?? AREA_ONLY_TERMINAL_KEY)
+      : (req === 'OPTIONAL' ? AREA_ONLY_TERMINAL_KEY : '')
+    setError('')
+    setPlacement({
+      serviceId: item.serviceId,
+      areaId: initialAreaId,
+      terminalId: initialTerminalId,
+      revision: details.request.revision,
+    })
+  }
 
   function openDecision(next: ShipV3Action) {
     if (current) setDecision({ action: next, revision: current.revision })
@@ -85,10 +180,55 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     onReload()
   }
 
-  async function runPlan(work: (start: ReviewDetails, step: Step) => Promise<ReviewDetails>, afterSaved: () => void) {
+  async function reconcileUnexpectedMoveRequired(
+    cause: unknown,
+    context: { areaId: string; terminalId: string; serviceId?: string; serviceName?: string },
+  ): Promise<boolean> {
+    const conflictAreaId = extractMoveRequiredCurrentAreaId(cause)
+    if (!conflictAreaId || !current) return false
+    try {
+      const latest = await readV3Review(current)
+      review.retry()
+      const physical = resolveAuthoritativeTerminal(latest, context.terminalId)
+      const sourceAreaId = physical?.areaId ?? conflictAreaId
+      const sourceDisplay = resolveAreaDisplay(latest, sourceAreaId)
+      const targetDisplay = resolveAreaDisplay(latest, context.areaId)
+      setPosDialogError('')
+      setPosDialog({
+        kind: 'move',
+        terminalId: context.terminalId,
+        terminalName: physical?.name ?? 'Máy POS',
+        terminalCode: physical?.code ?? null,
+        sourceAreaId,
+        sourceAreaName: physical?.areaName ?? sourceDisplay.areaName,
+        sourceDeckName: physical?.deckName ?? sourceDisplay.deckName,
+        targetAreaId: context.areaId,
+        targetAreaName: targetDisplay.areaName,
+        targetDeckName: targetDisplay.deckName,
+        affectedServices: affectedServicesForAreaPos(latest, sourceAreaId, context.terminalId),
+        serviceId: context.serviceId,
+        serviceName: context.serviceName,
+        revision: latest.request.revision,
+        fromServerConflict: true,
+      })
+      setError('Máy POS đang ở khu vực khác. Hệ thống đã tải lại vị trí hiện tại — vui lòng xác nhận di chuyển nếu bạn muốn tiếp tục.')
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function runPlan(
+    work: (start: ReviewDetails, step: Step) => Promise<ReviewDetails>,
+    afterSaved: () => void,
+    options?: {
+      moveContext?: { areaId: string; terminalId: string; serviceId?: string; serviceName?: string }
+      onError?: (cause: unknown) => void
+    },
+  ) {
     if (!canWrite || !details || lock.current) return
     lock.current = true
-    setBusy(true); setError(''); setMessage('')
+    setBusy(true); setError(''); setMessage(''); setPosDialogError('')
     const completed: string[] = []
     const progress: { last?: PlanReadback; final?: boolean } = {}
     const step: Step = async (before, label, match, write, final = true) => {
@@ -118,9 +258,20 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         setRecovery({ kind: 'plan', checkpoint: last, finish: progress.final ? afterSaved : undefined })
       }
       if (completed.length) {
-        setMessage(completed.join(' · '))
+        setMessage(`Đã hoàn tất: ${completed.join(' · ')}. Bước tiếp theo chưa thành công.`)
         onPlacementChanged?.()
       }
+      if (options?.moveContext && cause instanceof ApiError && cause.code === 'POS_MOVE_CONFIRMATION_REQUIRED') {
+        const opened = await reconcileUnexpectedMoveRequired(cause, options.moveContext)
+        if (opened) return
+      }
+      if (cause instanceof ApiError && cause.code === 'POS_MOVE_STALE') {
+        setPosDialog(null)
+      }
+      if (cause instanceof ApiError && cause.code === 'POS_MOVE_CRUISE_CONFLICT') {
+        setPosDialog(null)
+      }
+      options?.onError?.(cause)
       reportError(cause)
     } finally {
       lock.current = false
@@ -128,34 +279,223 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     }
   }
 
-  function savePlacement() {
-    if (!details || !service || !option || !usablePlacement(details, option)) return
-    const target = placementKey(option)
-    const serviceId = service.serviceId
+  function requestAreaPosAssign(area: ReviewDetails['areas'][number], terminalId: string) {
+    if (!details || !canWrite || !terminalId) return
+    const moveReq = detectPosMoveRequirement(details, terminalId, area.areaId)
+    if (moveReq.kind === 'MOVE_REQUIRED') {
+      setPosDialogError('')
+      setPosDialog({
+        kind: 'move',
+        terminalId,
+        terminalName: moveReq.terminal.name,
+        terminalCode: moveReq.terminal.code ?? null,
+        sourceAreaId: moveReq.sourceAreaId,
+        sourceAreaName: moveReq.sourceAreaName,
+        sourceDeckName: moveReq.sourceDeckName,
+        targetAreaId: area.areaId,
+        targetAreaName: moveReq.targetAreaName,
+        targetDeckName: moveReq.targetDeckName,
+        affectedServices: moveReq.affectedServices,
+        revision: details.request.revision,
+      })
+      return
+    }
+    void runPlan(
+      (start, step) => step(
+        start.request,
+        `Đã bố trí máy POS cho ${area.name}`,
+        value => placedPos(value, area.areaId, terminalId),
+        () => staffingApi.placePos(start.request, area.areaId, terminalId),
+      ),
+      () => {
+        setPosDraft(previous => ({ ...previous, [area.areaId]: '' }))
+        onPlacementChanged?.()
+      },
+      { moveContext: { areaId: area.areaId, terminalId } },
+    )
+  }
+
+  function openDetachPosDialog(area: ReviewDetails['areas'][number], terminalId: string, terminalName: string) {
+    if (!details || !canWrite) return
+    const physical = resolveAuthoritativeTerminal(details, terminalId)
+    const display = resolveAreaDisplay(details, area.areaId)
+    setPosDialogError('')
+    setPosDialog({
+      kind: 'detach',
+      terminalId,
+      terminalName: physical?.name ?? terminalName,
+      terminalCode: physical?.code ?? null,
+      areaId: area.areaId,
+      areaName: area.name,
+      deckName: physical?.deckName ?? display.deckName,
+      affectedServices: affectedServicesForAreaPos(details, area.areaId, terminalId),
+      revision: details.request.revision,
+    })
+  }
+
+  function executeServicePlacementWithPos(
+    serviceItem: ReviewDetails['plannedServices'][number],
+    targetAreaId: string,
+    targetTerminalId: string,
+    move?: PosMoveConfirmation,
+  ) {
+    if (!details) return
+    const serviceId = serviceItem.serviceId
+    const targetKey = placementKey({ areaId: targetAreaId, terminalId: targetTerminalId })
     void runPlan(async (initial, step) => {
       let working = initial
       const readOption = () => {
-        const next = nextPlacementOption(working, serviceId, target)
-        if (!next || !usablePlacement(working, next)) throw new ApiError('Vị trí này không còn đủ điều kiện. Kiểm tra lại các lựa chọn.', 409)
+        const next = nextPlacementOption(working, serviceId, targetKey)
+        if (!next || !usablePlacement(working, next) || next.terminalId === null) {
+          throw new ApiError('Vị trí này không còn đủ điều kiện. Kiểm tra lại các lựa chọn.', 409)
+        }
         return next
       }
       let next = readOption()
-      const { areaId, areaName, terminalId, terminalName } = next
+      const targetAreaName = next.areaName
+      const targetTerminalName = next.terminalName ?? 'máy POS'
       if (next.availableActions.includes('OPEN_AREA')) {
-        const ids = [...new Set([...(working.request.activeAreaIds ?? []), areaId])]
-        working = await step(working.request, `Đã mở ${areaName}`, value => sameAreas(value, ids),
+        const ids = [...new Set([...(working.request.activeAreaIds ?? []), targetAreaId])]
+        working = await step(working.request, `Đã mở ${targetAreaName}`, value => sameAreas(value, ids),
           () => staffingApi.saveShipPlan(working.request, ids, []), false)
         next = readOption()
       }
       if (next.availableActions.includes('ASSIGN_AREA_POS')) {
-        working = await step(working.request, `Đã gắn ${terminalName}`, value => placedPos(value, areaId, terminalId),
-          () => staffingApi.placePos(working.request, areaId, terminalId), false)
+        const previousAreaId = move?.expectedCurrentAreaId ?? null
+        working = await step(
+          working.request,
+          move ? `Đã di chuyển ${targetTerminalName} sang ${targetAreaName}` : `Đã gắn ${targetTerminalName}`,
+          value => move
+            ? movedPos(value, working.request, targetAreaId, targetTerminalId, previousAreaId)
+            : placedPos(value, targetAreaId, targetTerminalId),
+          () => staffingApi.placePos(working.request, targetAreaId, targetTerminalId, move),
+          false,
+        )
         next = readOption()
       }
-      if (!next.availableActions.includes('ASSIGN_SERVICE')) throw new ApiError('Máy chủ chưa cho phép bố trí dịch vụ tại vị trí đã chọn.', 409)
-      return step(working.request, `Đã bố trí ${service.name}`, value => placedService(value, serviceId, next),
-        () => staffingApi.placeService(working.request, serviceId, areaId, terminalId))
-    }, () => { setPlacement(null); onPlacementChanged?.() })
+      if (!next.availableActions.includes('ASSIGN_SERVICE')) {
+        throw new ApiError('Máy chủ chưa cho phép bố trí dịch vụ tại vị trí đã chọn.', 409)
+      }
+      return step(
+        working.request,
+        `Đã bố trí ${serviceItem.name}`,
+        value => placedService(value, serviceId, next),
+        () => staffingApi.placeService(working.request, serviceId, targetAreaId, targetTerminalId),
+      )
+    }, () => {
+      setPosDialog(null)
+      setPlacement(null)
+      onPlacementChanged?.()
+    }, {
+      moveContext: {
+        areaId: targetAreaId,
+        terminalId: targetTerminalId,
+        serviceId,
+        serviceName: serviceItem.name,
+      },
+    })
+  }
+
+  function confirmPosDialog() {
+    if (!details || !posDialog || !canWrite) return
+    if (posDialog.revision !== details.request.revision) {
+      setPosDialogError('Phiên bản phương án đã thay đổi. Đóng hộp thoại và tải lại trước khi xác nhận.')
+      return
+    }
+    if (posDialog.kind === 'detach') {
+      const { areaId, areaName, terminalId, terminalName } = posDialog
+      void runPlan(
+        (start, step) => step(
+          start.request,
+          `Đã tháo ${terminalName} khỏi ${areaName}`,
+          value => detachedPos(value, start.request, areaId, terminalId),
+          () => staffingApi.detachPos(start.request, areaId, terminalId),
+        ),
+        () => {
+          setPosDialog(null)
+          onPlacementChanged?.()
+        },
+        { onError: cause => setPosDialogError(shipV3Error(cause)) },
+      )
+      return
+    }
+    const move: PosMoveConfirmation = {
+      confirmMove: true,
+      expectedCurrentAreaId: posDialog.sourceAreaId,
+    }
+    if (posDialog.serviceId) {
+      const targetService = details.plannedServices.find(item => item.serviceId === posDialog.serviceId)
+      if (!targetService) {
+        setPosDialogError('Không tìm thấy dịch vụ cần bố trí trong phiên bản hiện hành.')
+        return
+      }
+      executeServicePlacementWithPos(targetService, posDialog.targetAreaId, posDialog.terminalId, move)
+      return
+    }
+    const { targetAreaId, targetAreaName, terminalId, terminalName, sourceAreaId } = posDialog
+    void runPlan(
+      (start, step) => step(
+        start.request,
+        `Đã di chuyển ${terminalName} sang ${targetAreaName}`,
+        value => movedPos(value, start.request, targetAreaId, terminalId, sourceAreaId),
+        () => staffingApi.placePos(start.request, targetAreaId, terminalId, move),
+      ),
+      () => {
+        setPosDialog(null)
+        setPosDraft(previous => ({ ...previous, [targetAreaId]: '' }))
+        onPlacementChanged?.()
+      },
+      { onError: cause => setPosDialogError(shipV3Error(cause)) },
+    )
+  }
+
+  function savePlacement() {
+    if (!details || !service || !placement || !canSavePlacement) return
+    const serviceId = service.serviceId
+    const areaId = placement.areaId
+    if (isAreaOnlyIntent) {
+      const areaMeta = details.areas.find(row => row.areaId === areaId)
+      const areaName = areaMeta?.name ?? 'khu vực đã chọn'
+      void runPlan(async (initial, step) => {
+        let working = initial
+        const activeNow = working.request.activeAreaIds ?? []
+        if (!activeNow.includes(areaId)) {
+          const ids = [...new Set([...activeNow, areaId])]
+          working = await step(working.request, `Đã mở ${areaName}`, value => sameAreas(value, ids),
+            () => staffingApi.saveShipPlan(working.request, ids, []), false)
+        }
+        return step(
+          working.request,
+          `Đã bố trí ${service.name} tại ${areaName} (không sử dụng máy POS)`,
+          value => placedService(value, serviceId, { areaId, terminalId: null }),
+          () => staffingApi.placeService(working.request, serviceId, areaId, null),
+        )
+      }, () => { setPlacement(null); onPlacementChanged?.() })
+      return
+    }
+    if (!option || !usablePlacement(details, option) || option.terminalId === null) return
+    const moveReq = detectPosMoveRequirement(details, option.terminalId, option.areaId)
+    if (moveReq.kind === 'MOVE_REQUIRED') {
+      setPosDialogError('')
+      setPosDialog({
+        kind: 'move',
+        terminalId: option.terminalId,
+        terminalName: moveReq.terminal.name,
+        terminalCode: moveReq.terminal.code ?? null,
+        sourceAreaId: moveReq.sourceAreaId,
+        sourceAreaName: moveReq.sourceAreaName,
+        sourceDeckName: moveReq.sourceDeckName,
+        targetAreaId: option.areaId,
+        targetAreaName: moveReq.targetAreaName,
+        targetDeckName: moveReq.targetDeckName,
+        affectedServices: moveReq.affectedServices,
+        serviceId: service.serviceId,
+        serviceName: service.name,
+        revision: details.request.revision,
+      })
+      return
+    }
+    executeServicePlacementWithPos(service, option.areaId, option.terminalId)
   }
 
   async function transition() {
@@ -291,20 +631,101 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         {details.areas.filter(area => activeIds.includes(area.areaId)).map(area => {
           const selected = posDraft[area.areaId] ?? ''
           const posId = `${id}-pos-${area.areaId}`
-          return <div className={styles.record} key={area.areaId}>
-            <strong>{area.name}</strong>
-            <span>POS hiện hành · {area.terminals.map(terminal => terminal.name).join(', ') || 'Chưa gắn POS'}</span>
+          const classified = classifySelectableAreaTerminals(details, area)
+          const unassignedOptions = classified.filter(item => item.category === 'UNASSIGNED')
+          const otherAreaOptions = classified.filter(item => item.category === 'OTHER_AREA')
+          const currentAreaOptions = classified.filter(item => item.category === 'CURRENT_AREA')
+          const disabledOptions = classified.filter(item => item.category === 'DISABLED')
+          const selectedMeta = classified.find(item => item.terminalId === selected)
+          const willMove = selectedMeta?.category === 'OTHER_AREA'
+
+          return <div className={styles.record} key={area.areaId} data-area-pos-id={area.areaId}>
+            <div className={styles.serviceHeader}>
+              <strong>{area.name}</strong>
+              <Badge
+                label={area.terminals.length > 0 ? `Đã gắn ${area.terminals.length} máy POS` : 'Chưa gắn máy POS'}
+                tone={area.terminals.length > 0 ? 'success' : 'neutral'}
+              />
+            </div>
+
+            {area.terminals.length > 0 && (
+              <ul className={styles.attachedPosList}>
+                {area.terminals.map(terminal => {
+                  const full = resolveAuthoritativeTerminal(details, terminal.terminalId)
+                  const code = full?.code ?? terminal.code ?? null
+                  const deck = full?.deckName ?? null
+                  return (
+                    <li key={terminal.terminalId} className={styles.attachedPosItem}>
+                      <span>
+                        <strong>{code ? `${terminal.name} (${code})` : terminal.name}</strong>
+                        {deck ? ` · ${deck}` : ''}
+                      </span>
+                      {mayWrite && (
+                        <Button
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={!canWrite}
+                          onClick={() => openDetachPosDialog(area, terminal.terminalId, terminal.name)}
+                        >
+                          Tháo máy POS
+                        </Button>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
             {area.eligibleTerminals.length === 0 && <p>Chưa có máy POS hợp lệ cho khu vực này.</p>}
             {mayWrite && area.eligibleTerminals.length > 0 && <div className={styles.actions}>
-              <Field label="Máy POS đủ điều kiện" htmlFor={posId}><select id={posId} value={selected} disabled={!canWrite}
-                onChange={event => setPosDraft({ ...posDraft, [area.areaId]: event.target.value })}>
-                <option value="">Chọn máy POS</option>
-                {area.eligibleTerminals.map(terminal => <option key={terminal.terminalId} value={terminal.terminalId}>{terminal.name}</option>)}
-              </select></Field>
-              <Button tone="secondary" size="compact" autoWidth disabled={!canWrite || !area.eligibleTerminals.some(terminal => terminal.terminalId === selected) || placedPos(details, area.areaId, selected)}
-                onClick={() => void runPlan((start, step) => step(start.request, `Đã gắn POS cho ${area.name}`,
-                  value => placedPos(value, area.areaId, selected), () => staffingApi.placePos(start.request, area.areaId, selected)),
-                () => setPosDraft(previous => ({ ...previous, [area.areaId]: '' })))}>Gắn POS</Button>
+              <Field label="Máy POS đủ điều kiện" htmlFor={posId}>
+                <select
+                  id={posId}
+                  value={selected}
+                  disabled={!canWrite}
+                  onChange={event => setPosDraft({ ...posDraft, [area.areaId]: event.target.value })}
+                >
+                  <option value="">Chọn máy POS</option>
+                  {unassignedOptions.length > 0 && (
+                    <optgroup label="Chưa gắn khu vực (Sẵn sàng)">
+                      {unassignedOptions.map(item => (
+                        <option key={item.terminalId} value={item.terminalId}>{item.label}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherAreaOptions.length > 0 && (
+                    <optgroup label="Đang ở khu vực khác (Cần xác nhận di chuyển)">
+                      {otherAreaOptions.map(item => (
+                        <option key={item.terminalId} value={item.terminalId}>{item.label}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {currentAreaOptions.length > 0 && (
+                    <optgroup label="Đang gắn tại khu vực này">
+                      {currentAreaOptions.map(item => (
+                        <option key={item.terminalId} value={item.terminalId}>{item.label}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {disabledOptions.length > 0 && (
+                    <optgroup label="Đang tắt / Không khả dụng">
+                      {disabledOptions.map(item => (
+                        <option key={item.terminalId} value={item.terminalId} disabled>{item.label}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </Field>
+              <Button
+                tone={willMove ? 'primary' : 'secondary'}
+                size="compact"
+                autoWidth
+                disabled={!canWrite || !selectedMeta?.selectable || placedPos(details, area.areaId, selected)}
+                onClick={() => requestAreaPosAssign(area, selected)}
+              >
+                {willMove ? 'Di chuyển máy POS' : 'Bố trí máy POS'}
+              </Button>
             </div>}
           </div>
         })}
@@ -313,38 +734,190 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       <Panel title="Bố trí dịch vụ">
         <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={onLocations}>Xem đề nghị bố trí từ ASM</Button>
         {details.plannedServices.length === 0 && <p>Chưa có dịch vụ cần bố trí trong phương án.</p>}
-        {details.plannedServices.map(item => <div className={styles.record} key={item.serviceId}>
-          <strong>{item.name}</strong>
-          {item.proposal && <p>Boong đề xuất · {item.proposal.deckName}{item.proposal.note ? ` · ${item.proposal.note}` : ''}</p>}
-          {item.placements.length === 0 ? <p>Chưa có vị trí phục vụ được ghi nhận.</p> : <ul>{item.placements.map(pair => {
-            const area = details.areas.find(row => row.areaId === pair.areaId)
-            const pos = area?.terminals.find(row => row.terminalId === pair.terminalId) ?? details.terminalOptions.find(row => row.terminalId === pair.terminalId)
-            const eligible = item.eligiblePlacements?.some(row => placementKey(row) === placementKey(pair))
-            return <li key={placementKey(pair)}>{area?.name ?? 'Khu vực chưa xác minh'} · {pos?.name ?? 'POS chưa xác minh'}{eligible === false ? ' · Cần rà soát vị trí' : ''}</li>
-          })}</ul>}
-          {item.placementBlocker && <p>{placementGuidance[item.placementBlocker] ?? 'Máy chủ chưa xác nhận điều kiện bố trí.'}</p>}
-          {placement?.serviceId === item.serviceId ? <div className={styles.fields}>
-            <Field htmlFor={`${id}-placement`} label="Khu vực và POS theo phương án máy chủ">
-              <select id={`${id}-placement`} value={placement.optionKey} disabled={!canWrite}
-                onChange={event => setPlacement({ serviceId: item.serviceId, optionKey: event.target.value })}>
-                <option value="">Chọn vị trí</option>
-                {(item.assignmentOptions ?? []).map(row => <option key={placementKey(row)} value={placementKey(row)} disabled={!usablePlacement(details, row)}>
-                  {row.deckName} · {row.areaName} · {row.terminalName}
-                </option>)}
-              </select>
-            </Field>
-            {!(item.assignmentOptions ?? []).some(row => usablePlacement(details, row)) && <p>{item.configuredPlacements?.length
-              ? 'Các vị trí đã cấu hình hiện chưa đủ điều kiện bố trí cho chuyến.'
-              : 'Chưa có vị trí có thể bố trí theo cấu hình hiện hành.'}</p>}
-            {option && option.blockers.length > 0 && <ul>{option.blockers.map(blocker =>
-              <li key={blocker}>{assignmentOptionBlockerCopy[blocker] ?? 'Cần đối chiếu vị trí với máy chủ.'}</li>)}</ul>}
-            <div className={styles.actions}>
-              <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setPlacement(null)}>Đóng lựa chọn</Button>
-              <Button size="compact" autoWidth disabled={!canWrite || !option || !usablePlacement(details, option)} onClick={savePlacement}>Lưu bố trí dịch vụ</Button>
+        {details.plannedServices.map(item => {
+          const itemStatus = deriveServicePlacementStatus(details, item)
+          const itemPosReq = resolveServicePosRequirement(details.request, item)
+          const verified = findVerifiedServicePlacement(details, item)
+          const isEditing = placement?.serviceId === item.serviceId
+          const areaGroups = isEditing ? groupPlacementAreasByDeck(details, item) : []
+          const areaPosOptions = isEditing && placement.areaId
+            ? (item.assignmentOptions ?? []).filter(row => row.areaId === placement.areaId && row.terminalId !== null)
+            : []
+          const selectedAreaName = isEditing && placement.areaId
+            ? details.areas.find(row => row.areaId === placement.areaId)?.name ?? 'Khu vực đã chọn'
+            : ''
+          const selectedAreaInactive = Boolean(isEditing && placement.areaId && !activeIds.includes(placement.areaId))
+
+          return <div className={styles.record} key={item.serviceId} data-service-id={item.serviceId}>
+            <div className={styles.serviceHeader}>
+              <strong>{item.name}</strong>
+              <div className={styles.badges}>
+                <Badge label={servicePlacementStatusLabel[itemStatus]} tone={placementStatusTone(itemStatus)} />
+                <Badge label={posRequirementCopy(itemPosReq)} tone={itemPosReq === 'OPTIONAL' ? 'info' : 'neutral'} />
+              </div>
             </div>
-          </div> : mayWrite && <Button tone="secondary" size="compact" autoWidth disabled={!canWrite || !!placement}
-            onClick={() => setPlacement({ serviceId: item.serviceId, optionKey: '' })}>Bố trí dịch vụ</Button>}
-        </div>)}
+            <dl className={styles.serviceFacts}>
+              <div>
+                <dt>Đề xuất từ ASM</dt>
+                <dd>{item.proposal ? `${item.proposal.deckName}${item.proposal.note ? ` · ${item.proposal.note}` : ''}` : 'Chưa có đề xuất boong'}</dd>
+              </div>
+              <div>
+                <dt>Vị trí thực tế</dt>
+                <dd>
+                  {item.placements.length === 0 ? 'Chưa bố trí' : (
+                    <ul className={styles.placementList}>
+                      {item.placements.map(pair => {
+                        const area = details.areas.find(row => row.areaId === pair.areaId)
+                        if (pair.terminalId === null) {
+                          const areaLabel = area?.name ?? 'Khu vực chưa xác minh'
+                          const suffix = itemPosReq === 'REQUIRED'
+                            ? ' · Cần bổ sung máy POS'
+                            : verified?.placement.areaId === pair.areaId && verified.placement.terminalId === null
+                              ? ' · Không sử dụng máy POS'
+                              : ' · Cần kiểm tra lại vị trí'
+                          return <li key={placementKey(pair)}>{areaLabel}{suffix}</li>
+                        }
+                        const pos = area?.terminals.find(row => row.terminalId === pair.terminalId)
+                          ?? details.terminalOptions.find(row => row.terminalId === pair.terminalId)
+                        const isPairVerified = verified && placementKey(verified.placement) === placementKey(pair)
+                        return <li key={placementKey(pair)}>
+                          {area?.name ?? 'Khu vực chưa xác minh'} · {pos?.name ?? 'Máy POS chưa xác minh'}
+                          {!isPairVerified ? ' · Cần kiểm tra lại vị trí' : ''}
+                        </li>
+                      })}
+                    </ul>
+                  )}
+                </dd>
+              </div>
+            </dl>
+            {item.placementBlocker && (
+              <Notice title="Điều kiện bố trí cần xử lý" tone="warning">
+                {placementGuidance[item.placementBlocker] ?? 'Máy chủ chưa xác nhận điều kiện bố trí.'}
+              </Notice>
+            )}
+            {isEditing ? <div className={styles.editor}>
+              {itemPosReq === 'UNKNOWN' && (
+                <Notice title="Chưa xác minh yêu cầu máy POS từ máy chủ" tone="warning">
+                  Máy chủ chưa trả thông tin yêu cầu máy POS cho dịch vụ này. Hệ thống không tự bỏ qua máy POS; hãy chọn máy POS đủ điều kiện hoặc báo kỹ thuật kiểm tra dữ liệu dịch vụ.
+                </Notice>
+              )}
+              <div className={styles.editorFields}>
+                <Field
+                  htmlFor={`${id}-area-${item.serviceId}`}
+                  label="Khu vực phục vụ *"
+                  hint={areaGroups.length > 0 ? 'Khu vực chưa mở sẽ được mở trong phương án tàu khi lưu.' : 'Chưa có khu vực phục vụ đủ điều kiện trên tàu.'}
+                >
+                  <select
+                    id={`${id}-area-${item.serviceId}`}
+                    value={placement.areaId}
+                    disabled={!canWrite || areaGroups.length === 0}
+                    onChange={event => {
+                      const nextAreaId = event.target.value
+                      setPlacement({
+                        ...placement,
+                        areaId: nextAreaId,
+                        terminalId: itemPosReq === 'OPTIONAL' ? AREA_ONLY_TERMINAL_KEY : '',
+                      })
+                    }}
+                  >
+                    <option value="">Chọn khu vực phục vụ</option>
+                    {areaGroups.map(group => (
+                      <optgroup key={group.deckId} label={group.deckName}>
+                        {group.areas.map(area => (
+                          <option key={area.areaId} value={area.areaId}>
+                            {area.areaName}{area.active ? ' (Đã mở)' : ' (Sẽ mở khi lưu)'}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field
+                  htmlFor={`${id}-pos-${item.serviceId}`}
+                  label={itemPosReq === 'OPTIONAL' ? 'Máy POS (không bắt buộc)' : 'Máy POS *'}
+                  hint={itemPosReq === 'OPTIONAL'
+                    ? 'Dịch vụ này không bắt buộc máy POS. Có thể chọn "Không sử dụng máy POS" hoặc gắn thêm máy POS nếu cần.'
+                    : 'Dịch vụ này yêu cầu máy POS đang bật và có quyền phục vụ tại khu vực đã chọn.'}
+                >
+                  <select
+                    id={`${id}-pos-${item.serviceId}`}
+                    value={placement.terminalId}
+                    disabled={!canWrite || !placement.areaId}
+                    onChange={event => setPlacement({ ...placement, terminalId: event.target.value })}
+                  >
+                    {itemPosReq === 'OPTIONAL'
+                      ? <option value={AREA_ONLY_TERMINAL_KEY}>Không sử dụng máy POS</option>
+                      : <option value="">Chọn máy POS</option>}
+                    {areaPosOptions.map(row => {
+                      const hardBlocked = assignmentOptionHardBlockers(row).length > 0
+                      const usable = usablePlacement(details, row)
+                      const suffix = hardBlocked
+                        ? ' (Không khả dụng)'
+                        : row.assignable
+                          ? ' (Sẵn sàng)'
+                          : usable
+                            ? ' (Sẽ gắn khi lưu)'
+                            : ' (Chưa đủ điều kiện)'
+                      return (
+                        <option key={placementKey(row)} value={row.terminalId ?? ''} disabled={!usable}>
+                          {row.terminalName}{suffix}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </Field>
+              </div>
+
+              {placement.areaId && itemPosReq !== 'OPTIONAL' && !areaPosOptions.some(row => usablePlacement(details, row)) && (
+                <p role="status">
+                  {item.configuredPlacements?.length
+                    ? 'Các máy POS đã cấu hình tại khu vực này hiện chưa đủ điều kiện bố trí cho chuyến.'
+                    : 'Chưa có máy POS đủ điều kiện tại khu vực đã chọn theo cấu hình hiện hành.'}
+                </p>
+              )}
+
+              {isAreaOnlyIntent && (
+                <Notice title="Xác nhận bố trí theo khu vực (không dùng POS)" tone="info">
+                  {selectedAreaInactive
+                    ? `Hệ thống sẽ mở khu vực “${selectedAreaName}” rồi lưu bố trí dịch vụ “${item.name}” không kèm máy POS.`
+                    : `Hệ thống sẽ lưu bố trí dịch vụ “${item.name}” tại khu vực “${selectedAreaName}” không kèm máy POS.`}
+                </Notice>
+              )}
+
+              {option && option.blockers.length > 0 && (
+                <ul>{option.blockers.map(blocker => (
+                  <li key={blocker}>{assignmentOptionBlockerCopy[blocker] ?? 'Cần đối chiếu vị trí với máy chủ.'}</li>
+                ))}</ul>
+              )}
+
+              {placementRevisionStale && (
+                <Notice title="Phiên bản phương án đã thay đổi" tone="warning">
+                  <p>Bản nháp bố trí của bạn vẫn được giữ. Đối chiếu phiên bản mới nhất trước khi lưu lại.</p>
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={!canWrite}
+                    onClick={() => setPlacement({ ...placement, revision: details.request.revision })}
+                  >
+                    Dùng phiên bản hiện hành
+                  </Button>
+                </Notice>
+              )}
+
+              <div className={styles.actions}>
+                <Button size="compact" autoWidth busy={busy} disabled={!canSavePlacement} onClick={savePlacement}>
+                  Lưu bố trí
+                </Button>
+                <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setPlacement(null)}>
+                  Hủy
+                </Button>
+              </div>
+            </div> : mayWrite && <Button tone="secondary" size="compact" autoWidth disabled={!canWrite || !!placement}
+              onClick={() => openPlacementEditor(item)}>Bố trí dịch vụ</Button>}
+          </div>
+        })}
       </Panel>
 
       <Panel title="Kiểm tra và xác nhận">
@@ -358,14 +931,27 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
             tone={ready ? 'success' : 'warning'} />
         </div>
         {mayWrite && <div className={styles.actions}>
-          <Button autoWidth disabled={!canCheck || !!areas || !!placement?.optionKey || Object.values(posDraft).some(Boolean)}
+          <Button autoWidth disabled={!canCheck || !!areas || !!placement?.areaId || Object.values(posDraft).some(Boolean)}
             onClick={() => openDecision('SHIP_CHECKED')}>Xác nhận phương án tàu</Button>
           <Button autoWidth tone="secondary" disabled={!canWrite} onClick={() => openDecision('SHIP_RETURN_FINANCE')}>Trả Tài chính</Button>
         </div>}
         {status === 'PENDING_SHIP_REVIEW' && !mayWrite && <p role="status">Cần xác minh phân công và phiên bản hiện hành trước khi chỉnh phương án.</p>}
       </Panel>
     </div>}
-    {action && <Modal title={action === 'SHIP_CHECKED' ? 'Xác nhận phương án vận hành tàu' : 'Trả Tài chính rà soát bảo hiểm'}
+      {posDialog && details && (
+        <PosMoveConfirmDialog
+          dialog={posDialog}
+          currentRevision={details.request.revision}
+          busy={busy}
+          error={posDialogError}
+          onCancel={() => {
+            setPosDialog(null)
+            setPosDialogError('')
+          }}
+          onConfirm={confirmPosDialog}
+        />
+      )}
+      {action && <Modal title={action === 'SHIP_CHECKED' ? 'Xác nhận phương án vận hành tàu' : 'Trả Tài chính rà soát bảo hiểm'}
       onClose={() => setDecision(null)} busy={busy} dirty={action === 'SHIP_RETURN_FINANCE' && !!reason.trim()} footer={<>
         <Button tone="secondary" disabled={busy} onClick={() => setDecision(null)} data-overlay-dismiss>Quay lại</Button>
         <Button busy={busy} disabled={!canWrite || !decisionFresh || (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())}
