@@ -23,7 +23,7 @@ function clock(instant:unknown,zone:unknown=SHIP_TIME_ZONE){
  try{return `${journeyTime(instant,typeof zone==='string'?zone:'UTC')} · ${typeof zone==='string'?zone===SHIP_TIME_ZONE?'Giờ tàu (Việt Nam)':'Giờ cảng':'UTC — chưa xác định múi giờ cảng'}`}
  catch{return `${journeyTime(instant,'UTC')} · UTC — chưa xác định múi giờ cảng`}
 }
-const percentage=(v:unknown)=>{const number=numeric(v);return number==null?'Chưa thiết lập':new Intl.NumberFormat('vi-VN',{style:'percent',maximumFractionDigits:2}).format(number)}
+const percentage=(v:unknown)=>{const number=numeric(v);return number==null?'Chưa thiết lập':new Intl.NumberFormat('vi-VN',{style:'percent',maximumFractionDigits:4}).format(number)}
 export function PlanSnapshot({snapshot,includePricing=true,audience='ops',section='all',showProgramPrices=true}:{snapshot:unknown;includePricing?:boolean;showProgramPrices?:boolean;audience?:'crm'|'ops';section?:'all'|'summary'|'schedule'|'program'|'regulations'|'cabin-rates'}){
  const s=object(snapshot),c=object(s.cruise),ports=rows(s.ports)
  const saleScope = submittedSaleScope(snapshot) ?? (rows(s.packageEvidence).length > 0 ? 'WHOLE_CRUISE' : null)

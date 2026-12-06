@@ -8,8 +8,9 @@ import type { CurrentSaleTerms } from '../api/sale-terms'
 import { economicsWarnings, formatDecimal, formatMoney, supplyComponents } from '../model/crm-v3-economics'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import { saleScopeLabels, type CrmCommercialEvidence } from '../model/crm-commercial-scope'
-import { chargeText } from '../model/plan-evidence'
+import { selectCrmCommercialSource } from '../model/commercial-terms'
 import type { DepartureSection } from '../model/preparation'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { CrmReadFeedback } from './CrmEconomics'
 import styles from './CrmV3.module.css'
 
@@ -59,16 +60,39 @@ export function CrmDossierSummary({ section, data, plan, planCurrent, onSection 
   }
 
   if (section === 'terms') {
-    const terms = data.terms.data
     const fares = data.fares.data
+    const commercialSource = selectCrmCommercialSource({
+      planStatus: plan.planStatus,
+      historical: data.historical,
+      currentTerms: data.terms.data,
+      submittedSnapshot: plan.submittedSnapshot,
+      submittedRevision: plan.submittedRevision,
+    })
     return <div className={styles.section}>
-      <h3>Thương mại hiện tại</h3>
-      <CrmReadFeedback query={data.terms} label="thuế và phí cảng" />
+      <h3>{commercialSource.primary.context === 'submitted'
+        ? 'Thương mại trong hồ sơ đã trình'
+        : commercialSource.primary.context === 'approved'
+          ? 'Thương mại đã chốt'
+          : 'Thương mại hiện tại'}</h3>
+      {commercialSource.primary.context === 'current' && <CrmReadFeedback query={data.terms} label="thuế và phí cảng" />}
       <RecordFacts entries={[
         ['Phương án thương mại', saleScopeLabels[data.commercial.scope]],
-        ['Thuế áp dụng', chargeText(terms?.terms?.tax, true)],
-        ['Phí cảng', chargeText(terms?.terms?.portFee, false, terms?.currency)],
       ]} />
+      <CommercialChargeBreakdown
+        evidence={commercialSource.primary}
+        density="compact"
+        allowOpsCatalogLinks={false}
+      />
+      {commercialSource.previousSubmitted && (
+        <details>
+          <summary>Bằng chứng thuế và phí cảng của lần trình trước</summary>
+          <CommercialChargeBreakdown
+            evidence={commercialSource.previousSubmitted}
+            density="compact"
+            allowOpsCatalogLinks={false}
+          />
+        </details>
+      )}
       {data.canReadV3 && <>
         <CrmReadFeedback query={data.cabins} label="giá phòng hiện tại" />
         {data.cabins.data?.length ? <ul>{data.cabins.data.map(row => <li key={row.cabinType}>

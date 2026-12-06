@@ -4,12 +4,12 @@ import { routes } from '@/shared/routing'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, ButtonLink, Loading, Notice, Panel, RecordFacts, Tabs } from '@/shared/ui'
-import { formatMoney, formatDecimal } from '../model/crm-v3-economics'
 import type { PlanView } from '../api/mainflow-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { evidenceRow, evidenceText } from '../model/plan-evidence'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
-import { snapshotChargeCatalog } from '../model/ops-v3-review'
+import { resolveCommercialFromSnapshot } from '../model/commercial-terms'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { PlanSnapshot } from './PlanSnapshot'
 import { FrozenPlanPackages } from './PlanPackageSelection'
 import { OpsV3ProgramPrices } from './OpsV3ProgramPrices'
@@ -53,8 +53,8 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
       </> : <p>Chưa có bản chương trình đã trình.</p>)}
       {tab === 'commercial' && (snapshot ? <>
         <PlanSnapshot snapshot={snapshot} includePricing={false} section="cabin-rates"/>
-        <FrozenPlanPackages snapshot={snapshot} showSaleCaps/>
-        <FrozenChargeCatalog snapshot={snapshot}/>
+        <FrozenPlanPackages snapshot={snapshot} showSaleCaps showTermsSummary={false}/>
+        <FrozenChargeCatalog snapshot={snapshot} submittedRevision={plan.submittedRevision}/>
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
         {!current && <Notice title="Chưa xác minh dữ liệu hiện hành" tone="warning">Tải lại hồ sơ để kiểm tra trạng thái chuẩn bị.</Notice>}
@@ -90,20 +90,16 @@ const decisionLabel: Record<string, string> = {
   APPROVE: 'Phê duyệt', REJECT: 'Từ chối', REQUEST_REVISION: 'Yêu cầu bổ sung', SET_READY: 'Xác nhận sẵn sàng',
 }
 
-function FrozenChargeCatalog({ snapshot }: { snapshot: unknown }) {
-  const data = evidenceRow(snapshot)
-  if (data.saleTermsCatalog == null) return null
-  const catalog = snapshotChargeCatalog(data.saleTermsCatalog)
-  if (!catalog) return <Notice title="Chưa xác minh được căn cứ danh mục trong bản đã gửi" tone="warning">Tải lại hồ sơ trước khi rà soát căn cứ.</Notice>
-  return <Panel title="Căn cứ danh mục trong bản đã trình">
-      {catalog.tax && <p>Thuế {catalog.tax.data.nameVi} · {formatDecimal(catalog.tax.data.rate * 100)}% · {catalog.tax.data.sourceRef}</p>}
-      {catalog.internalFeeTax && <p>Thuế của phí nội bộ · {catalog.internalFeeTax.data.nameVi} · {catalog.internalFeeTax.data.sourceRef}</p>}
-      {!!catalog.fees.length && <ul>{catalog.fees.map((fee,index) => <li key={fee.tariff.id + ':' + index}>
-        {fee.portName} · {fee.event === 'ARRIVAL' ? 'Đến cảng' : 'Rời cảng'} · {fee.tariff.data.nameVi} · {formatMoney(fee.tariff.data.amount, fee.tariff.data.currencyCode)} · {fee.tariff.data.sourceRef}
-      </li>)}</ul>}
-      {data.cabinMappingEvidence != null && <p>Bản đã gửi có bằng chứng ánh xạ cabin.</p>}
-      {catalog.blockers.map((blocker,index) => <p key={blocker.code + ':' + index}>{blocker.portName && blocker.portName + ' · '}{blocker.reason}</p>)}
-  </Panel>
+function FrozenChargeCatalog({ snapshot, submittedRevision }: { snapshot: unknown; submittedRevision?: number | null }) {
+  const evidence = resolveCommercialFromSnapshot(snapshot, {
+    context: 'submitted',
+    revision: submittedRevision,
+  })
+  return (
+    <Panel>
+      <CommercialChargeBreakdown evidence={evidence} allowOpsCatalogLinks />
+    </Panel>
+  )
 }
 
 function SubmittedDocuments({ snapshot }: { snapshot: unknown }) {
