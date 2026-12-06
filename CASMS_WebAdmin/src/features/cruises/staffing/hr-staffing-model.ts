@@ -122,8 +122,8 @@ export const hrCruiseFilterLabels: Record<HrCruiseFilter, string> = {
   ALL: 'Tất cả',
   NEEDS_ASSIGNMENT: 'Cần phân công',
   NEEDS_REVIEW: 'Cần rà soát',
-  WAITING_OTHERS: 'Đang chờ bộ phận khác',
-  APPROVED: 'Đã duyệt',
+  WAITING_OTHERS: 'Đang theo dõi',
+  APPROVED: 'Đã hoàn tất',
 }
 
 export type HrStaffingProgress = {
@@ -314,10 +314,14 @@ export type HrCruiseRow = {
   priorityRank: number
 }
 
-function isHrActionableStatus(request: StaffingRequest): boolean {
+export function isHrWorkflow(request: StaffingRequest): boolean {
+  return request.workflowVersion === 'LEGACY' || request.workflowVersion === 'V2'
+}
+
+export function isHrActionableStatus(request: StaffingRequest): boolean {
   return (
-    request.status === 'SENT_TO_HR' ||
-    (request.workflowVersion !== 'V2' && Boolean(request.shipReviewWorkflow) && request.status === 'SHIP_CONFIRMED')
+    isHrWorkflow(request) && (request.status === 'SENT_TO_HR' ||
+    (request.workflowVersion === 'LEGACY' && Boolean(request.shipReviewWorkflow) && request.status === 'SHIP_CONFIRMED'))
   )
 }
 
@@ -328,11 +332,11 @@ function isHrActionableStatus(request: StaffingRequest): boolean {
 export function buildHrCruiseRows({
   inbox,
   pipeline,
-  inboxError,
+  inboxFresh,
 }: {
   inbox: readonly StaffingRequest[]
   pipeline: readonly StaffingRequest[]
-  inboxError: boolean
+  inboxFresh: boolean
 }): HrCruiseRow[] {
   const byCruise = new Map<
     string,
@@ -367,7 +371,18 @@ export function buildHrCruiseRows({
     return entry
   }
 
+  const firstById = new Map<string, StaffingRequest>()
+  const conflicted = new Set<string>()
+  const disputedRevision = new Set<string>()
+  for (const request of [...inbox, ...pipeline]) {
+    const first = firstById.get(request.id)
+    if (!first) firstById.set(request.id, request)
+    else if (first.cruiseId !== request.cruiseId || first.workflowVersion !== request.workflowVersion) conflicted.add(request.id)
+    else if (first.revision !== request.revision || first.status !== request.status) disputedRevision.add(request.id)
+  }
+
   for (const req of inbox) {
+    if (!isHrWorkflow(req) || conflicted.has(req.id)) continue
     const entry = ensureCruise(req.cruiseId, req.cruiseName, req.cruiseCode)
     if (req.departure) entry.departure = req.departure
     if (req.returning) entry.returning = req.returning
@@ -376,10 +391,11 @@ export function buildHrCruiseRows({
   }
 
   for (const req of pipeline) {
+    if (!isHrWorkflow(req) || conflicted.has(req.id)) continue
     const entry = ensureCruise(req.cruiseId, req.cruiseName, req.cruiseCode)
     if (!entry.departure && req.departure) entry.departure = req.departure
     if (!entry.returning && req.returning) entry.returning = req.returning
-    if (!entry.allById.has(req.id)) {
+    if (req.revision > (entry.allById.get(req.id)?.revision ?? -1)) {
       entry.allById.set(req.id, req)
     }
   }
@@ -407,10 +423,10 @@ export function buildHrCruiseRows({
     }
 
     const canEditStaffing = Boolean(
-      !inboxError &&
+      inboxFresh &&
         !ambiguousRequests &&
         activeRequest &&
-        entry.inboxById.has(activeRequest.id) &&
+        entry.inboxById.has(activeRequest.id) && !disputedRevision.has(activeRequest.id) &&
         isHrActionableStatus(activeRequest),
     )
 
@@ -418,6 +434,7 @@ export function buildHrCruiseRows({
     const tracking = activeRequest ? describeTrackingRow(activeRequest) : null
     const hasStaleOrReview = Boolean(
       ambiguousRequests ||
+        (activeRequest && disputedRevision.has(activeRequest.id)) ||
         progress?.shipPlanStale ||
         progress?.needsReview ||
         tracking?.needsReview,

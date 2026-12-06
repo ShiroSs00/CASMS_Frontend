@@ -19,7 +19,7 @@ import {
 } from './ship-review'
 import { displayEmployeeIdentityWithSecondary, displayEmployeeName, summarizeOperationalLeadership } from './employee-identity'
 import { HrStaffingDetail } from './HrStaffingDetail'
-import { resolveHrSyncState, resolveReturnActionGuard } from './hr-staffing-model'
+import { isHrWorkflow, resolveHrSyncState, resolveReturnActionGuard } from './hr-staffing-model'
 import { resolveStaffingNeedsView } from './staffing-filter'
 import { describeReturnImpact } from '../model/preparation-review-model'
 import { staffingHrBeforeShip, getV2DossierLink, isV2HistoricalStatus, isV2Workflow, isVoyageServiceConflictError } from './v2-workflow'
@@ -173,8 +173,8 @@ type ServicePlacementDraft = {
   initialTerminalId: string
 }
 
-function StaffingV2Editor({ presentation = 'full', request, onChanged, onCompleted, onBack, coordinator = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
-  presentation?: 'full' | 'coordination'; request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; detailExpanded?: boolean; onToggleExpand?: () => void
+function StaffingV2Editor({ presentation = 'full', request, onChanged, onCompleted, onBack, coordinator = false, hrWorkspace = false, readOnly = false, unavailable = false, requestRefreshing = false, requestError, onRetryRequest, refreshKey = 0, initialServiceId, activitySection, detailExpanded = false, onToggleExpand }: {
+  presentation?: 'full' | 'coordination'; request: StaffingRequest; onChanged: () => void; onCompleted: () => void; onBack?: () => void; coordinator?: boolean; hrWorkspace?: boolean; readOnly?: boolean; unavailable?: boolean; requestRefreshing?: boolean; requestError?: unknown; onRetryRequest?: () => void; refreshKey?: number; initialServiceId?: string; activitySection?: ReactNode; detailExpanded?: boolean; onToggleExpand?: () => void
 }) {
   const access = useSessionAccess()
   const mountedRef = useRef(true)
@@ -185,7 +185,13 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     }
   }, [])
   const details = useReadQuery(`staffing-review:${access.userId}:${request.id}:${request.revision}:${refreshKey}`,
-    useCallback(signal => staffingApi.reviewDetails(request.id, signal), [request.id]), `staffing-review:${access.userId}:${request.id}`)
+    useCallback(async signal => {
+      const result = await staffingApi.reviewDetails(request.id, signal)
+      if (hrWorkspace && (result.request.cruiseId !== request.cruiseId || result.request.workflowVersion !== request.workflowVersion || !isHrWorkflow(result.request))) {
+        throw new ApiError('Phương án không còn thuộc phạm vi HR của chuyến.', 403)
+      }
+      return result
+    }, [request.id, request.cruiseId, request.workflowVersion, hrWorkspace]), `staffing-review:${access.userId}:${request.id}`)
   const [latest, setLatest] = useState<{ key: number; data: ReviewDetails }>()
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
@@ -217,37 +223,41 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     ? latest.data
     : details.data
   const activeRequest = state?.request ?? request
+  const hrDetailVerified = !hrWorkspace || Boolean(details.data && isHrWorkflow(details.data.request)
+    && details.data.request.id === request.id && details.data.request.cruiseId === request.cruiseId)
   const isV2 = isV2Workflow(activeRequest)
   const stage = activeRequest.status
-  const ship = !readOnly && !coordinator && stage === 'PENDING_SHIP_REVIEW'
+  const ship = !hrWorkspace && !readOnly && !coordinator && stage === 'PENDING_SHIP_REVIEW'
     && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
-  const shipConfirmation = !readOnly && !coordinator && !isV2 && stage === 'HR_SUBMITTED'
+  const shipConfirmation = !hrWorkspace && !readOnly && !coordinator && !isV2 && stage === 'HR_SUBMITTED'
     && access.roles.includes('SHIP_MANAGER') && access.has('CRUISE_PREPARATION_READ')
-  const hr = !readOnly && !coordinator && stage === 'SENT_TO_HR'
+  const hr = !readOnly && !coordinator && stage === 'SENT_TO_HR' && hrDetailVerified
     && access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
   const crm = !readOnly && coordinator && access.roles.includes('CRUISE_MANAGER') && access.canDo('CRUISE_PREPARATION_SUBMIT')
-  const ops = !readOnly && !coordinator && !isV2 && stage === 'PLANNER_CONFIRMED'
+  const ops = !hrWorkspace && !readOnly && !coordinator && !isV2 && stage === 'PLANNER_CONFIRMED'
     && access.roles.includes('OPERATIONS_MANAGER') && access.has('CRUISE_VALIDATE')
   const canReadCruiseStaff = access.canDo('CRUISE_STAFF_READ')
   const isHrStaffViewer = !coordinator && access.roles.includes('HR_MANAGER')
   const options = useReadQuery(
-    `staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.revision}:${hr}:${refreshKey}`,
+    `staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.id}:${request.revision}:${hr}:${refreshKey}`,
     useCallback(signal => hr ? cruiseStaffApi.options(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hr]),
-    `staffing-need-candidates:${access.userId}:${request.cruiseId}:${hr}`,
+    `staffing-need-candidates:${access.userId}:${request.cruiseId}:${request.id}:${hr}`,
   )
   const cruiseStaffQuery = useReadQuery(
-    `cruise-staff-list:${access.userId}:${request.cruiseId}:${request.revision}:${isHrStaffViewer}:${canReadCruiseStaff}:${refreshKey}`,
+    `cruise-staff-list:${access.userId}:${request.cruiseId}:${request.id}:${request.revision}:${isHrStaffViewer}:${canReadCruiseStaff}:${refreshKey}`,
     useCallback(
-      signal => (isHrStaffViewer && canReadCruiseStaff ? cruiseStaffApi.list(request.cruiseId, signal) : Promise.resolve(null)),
-      [request.cruiseId, isHrStaffViewer, canReadCruiseStaff],
+      signal => (isHrStaffViewer && canReadCruiseStaff && hrDetailVerified ? cruiseStaffApi.list(request.cruiseId, signal) : Promise.resolve(null)),
+      [request.cruiseId, isHrStaffViewer, canReadCruiseStaff, hrDetailVerified],
     ),
-    `cruise-staff-list:${access.userId}:${request.cruiseId}:${isHrStaffViewer}:${canReadCruiseStaff}`,
+    `cruise-staff-list:${access.userId}:${request.cruiseId}:${request.id}:${isHrStaffViewer}:${canReadCruiseStaff}`,
   )
   const workPlanQuery = useReadQuery(
-    `staffing-work-plan:${access.userId}:${request.cruiseId}:${request.revision}:${refreshKey}`,
-    useCallback(signal => staffingApi.workPlan(request.cruiseId, signal), [request.cruiseId]),
-    `staffing-work-plan:${access.userId}:${request.cruiseId}`,
+    `staffing-work-plan:${access.userId}:${request.cruiseId}:${request.id}:${request.revision}:${refreshKey}`,
+    useCallback(signal => hrDetailVerified ? staffingApi.workPlan(request.cruiseId, signal) : Promise.resolve(null), [request.cruiseId, hrDetailVerified]),
+    `staffing-work-plan:${access.userId}:${request.cruiseId}:${request.id}`,
   )
+  const hrRevisionMismatch = hrWorkspace && (details.stale || details.data?.request.revision !== request.revision)
+  const hrSourcesStale = hrWorkspace && (hrRevisionMismatch || options.stale || workPlanQuery.stale)
   const serviceWindows = (workPlanQuery.data?.windows ?? []).filter(w => w.kind === 'SERVICE')
   const dayFmt = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
   const timeFmt = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23' })
@@ -413,8 +423,8 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     if (lock.current) {
       return { ok: false, message: 'Đang thực hiện thao tác trước đó. Vui lòng chờ hoàn tất.' }
     }
-    if (readOnly) {
-      return { ok: false, message: 'Phương án hiện ở chế độ chỉ đọc.' }
+    if (readOnly || (hrWorkspace && (!hr || hrRevisionMismatch || (!intent?.action && hrSourcesStale)))) {
+      return { ok: false, message: 'Cần xác minh lại phiên bản phương án và giữ đúng phạm vi HR trước khi thao tác.' }
     }
     if (stale) {
       return { ok: false, message: 'Dữ liệu phương án đã thay đổi. Hãy tải lại phiên bản mới trước khi thao tác.' }
@@ -442,6 +452,13 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     }
     try {
       const result = await change()
+      if (hrWorkspace) {
+        const snapshot = 'request' in result ? result.request : result
+        if (snapshot.id !== request.id || snapshot.cruiseId !== request.cruiseId
+          || snapshot.workflowVersion !== request.workflowVersion || snapshot.revision <= beforeRevision) {
+          throw new ApiError('Chưa đối chiếu được phương án sau khi cập nhật.', 502)
+        }
+      }
       const isReturn = Boolean(intent?.action && (intent.action.includes('_RETURN_') || intent.action === 'RETURNED'))
       if ('request' in result) {
         setLatest({ key: refreshKey, data: result })
@@ -459,6 +476,12 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
         }
         details.retry()
         options.retry()
+        workPlanQuery.retry()
+      } else if (hrWorkspace) {
+        setLatest(undefined)
+        details.retry()
+        options.retry()
+        cruiseStaffQuery.retry()
         workPlanQuery.retry()
       } else if (!finish && state) {
         setLatest({ key: refreshKey, data: { ...state, request: result } })
@@ -552,10 +575,16 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
         return { ok: false, message: msg }
       }
       setError(msg)
-      if (cause instanceof ApiError && requiresReviewReload(cause.code)) {
+      if (cause instanceof ApiError && (requiresReviewReload(cause.code) || hrWorkspace && [401, 403, 409].includes(cause.status))) {
         setLatest(undefined)
         setStale(true)
         details.retry()
+        if (hrWorkspace) {
+          options.retry()
+          cruiseStaffQuery.retry()
+          workPlanQuery.retry()
+          onChanged()
+        }
       }
       if (cause instanceof ApiError && cause.code === 'HANDOFF_TOUR_LOCKED') {
         setReturning(false)
@@ -1430,7 +1459,7 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
   const hrSyncState = resolveHrSyncState({
     busy,
     stale,
-    revisionBehind: current.revision < request.revision,
+    revisionBehind: current.revision < request.revision || hrRevisionMismatch,
     requestRefreshing,
     requestError,
     detailsLoading: details.loading,
@@ -1443,7 +1472,7 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     readOnly: hrReadOnly,
     syncState: hrSyncState,
   })
-  const hrMutationDisabled = hrReadOnly || hrSyncState.kind !== 'ready'
+  const hrMutationDisabled = hrReadOnly || hrSyncState.kind !== 'ready' || hrSourcesStale
   const retryHrSync = () => {
     setLatest(undefined)
     setStale(false)
@@ -1471,7 +1500,7 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     if (mode === 'remove' && !canRemoveCruiseStaff) {
       throw new Error('Bạn không có quyền gỡ nhân sự khỏi chuyến khởi hành này.')
     }
-    if (hrSyncState.kind !== 'ready') {
+    if (hrSyncState.kind !== 'ready' || hrSourcesStale || (hrWorkspace && canReadCruiseStaff && cruiseStaffQuery.stale)) {
       throw new Error(
         'message' in hrSyncState
           ? hrSyncState.message
@@ -1509,6 +1538,21 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
     }
   }
 
+  async function verifyHrAssignment(
+    result: StaffingRequest,
+    matches: (snapshot: StaffingRequest, signal: AbortSignal) => boolean | Promise<boolean>,
+  ) {
+    if (result?.id !== request.id || result.cruiseId !== request.cruiseId || result.workflowVersion !== request.workflowVersion) {
+      throw new ApiError('Phương án trả về không khớp yêu cầu phân công.', 502)
+    }
+    const signal = new AbortController().signal
+    const snapshot = await staffingApi.detail(request.id, signal).catch(() => { throw new ApiError('Chưa đọc lại được kết quả phân công.', 502) })
+    if (snapshot.cruiseId !== request.cruiseId
+      || snapshot.workflowVersion !== request.workflowVersion || snapshot.revision < result.revision
+      || !(await matches(snapshot, signal))) throw new ApiError('Chưa xác minh được kết quả phân công.', 502)
+    return snapshot
+  }
+
   if (isHrRoleView) {
     return (
       <HrStaffingDetail
@@ -1528,8 +1572,8 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
         optionsError={options.error}
         onRetryOptions={options.retry}
         canAssignNeeds={canAssignNeeds && !hrReadOnly}
-        canAssignCruiseStaff={canAssignCruiseStaff}
-        canRemoveCruiseStaff={canRemoveCruiseStaff && !hrReadOnly}
+        canAssignCruiseStaff={canAssignCruiseStaff && (!hrWorkspace || !cruiseStaffQuery.stale)}
+        canRemoveCruiseStaff={canRemoveCruiseStaff && !hrReadOnly && (!hrWorkspace || !cruiseStaffQuery.stale)}
         disabled={hrMutationDisabled}
         returnDisabled={returnGuard.disabled}
         returnDisabledReason={returnGuard.reason}
@@ -1547,16 +1591,28 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
           onChanged()
         }}
         onAssignServiceNeed={async (serviceId, userId, assigned) => {
-          const res = await mutate(() => staffingApi.assignServiceNeed(current, serviceId, userId, assigned), false, { rowKey: `svc:${serviceId}`, rowUserId: userId })
+          const res = await mutate(async () => {
+            const result = await staffingApi.assignServiceNeed(current, serviceId, userId, assigned)
+            return hrWorkspace ? verifyHrAssignment(result, snapshot =>
+              snapshot.serviceNeeds?.find(need => need.serviceId === serviceId)?.assignedUserIds.includes(userId) === assigned) : result
+          }, false, { rowKey: `svc:${serviceId}`, rowUserId: userId })
           if (!res.ok) throw new Error(res.message)
         }}
         onAssignAreaNeed={async (needId, userId, assigned) => {
-          const res = await mutate(() => staffingApi.assignNeed(current, needId, userId, assigned))
+          const res = await mutate(async () => {
+            const result = await staffingApi.assignNeed(current, needId, userId, assigned)
+            return hrWorkspace ? verifyHrAssignment(result, snapshot =>
+              snapshot.needs?.find(need => need.needId === needId)?.assignedUserIds.includes(userId) === assigned) : result
+          })
           if (!res.ok) throw new Error(res.message)
         }}
         onAssignWindow={async (windowId, userId, assigned) => {
           const res = await mutate(async () => {
             const updated = await staffingApi.assignOperationalWindow(current, windowId, userId, assigned)
+            if (hrWorkspace) return verifyHrAssignment(updated, async (_, signal) => {
+              const plan = await staffingApi.workPlan(current.cruiseId, signal).catch(() => { throw new ApiError('Chưa đọc lại được lịch làm việc.', 502) })
+              return plan.windows.find(window => window.windowId === windowId)?.userIds.includes(userId) === assigned
+            })
             workPlanQuery.retry()
             return updated
           }, false, { rowKey: `win:${windowId}`, rowUserId: userId })

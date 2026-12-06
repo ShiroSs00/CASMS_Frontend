@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { useReadQuery } from '@/shared/api'
 import { Maximize2, Minimize2 } from 'lucide-react'
 import { Badge, Button, DataTable, Empty, Field, Modal, Notice, Tabs } from '@/shared/ui'
 import { EmployeeAvatar } from '@/shared/ui/EmployeeAvatar'
@@ -186,6 +187,7 @@ export function HrStaffingDetail({
   const [returnBusy, setReturnBusy] = useState(false)
   const [shiftRemoveBusy, setShiftRemoveBusy] = useState(false)
   const [shiftRemoveError, setShiftRemoveError] = useState('')
+  const shiftRemoveLock = useRef(false)
   const returnLock = useRef(false)
   const removeCaptainLock = useRef(false)
 
@@ -286,6 +288,13 @@ export function HrStaffingDetail({
     safeActivityPage * activityPageSize,
   )
 
+  const serviceTargetId = modalTarget?.kind === 'service' ? modalTarget.serviceId
+    : modalTarget?.kind === 'window' ? workPlan?.windows.find(window => window.windowId === modalTarget.windowId && window.kind === 'SERVICE')?.resourceId : undefined
+  const serviceTargetActive = Boolean(serviceTargetId && !readOnly && !disabled)
+  const serviceCandidates = useReadQuery(`hr-service-candidates:${current.cruiseId}:${current.id}:${current.revision}:${serviceTargetId}:${serviceTargetActive}`,
+    useCallback(signal => serviceTargetActive && serviceTargetId
+      ? staffingApi.candidates(current.cruiseId, 'SERVICE', serviceTargetId, signal)
+      : Promise.resolve(null), [current.cruiseId, serviceTargetActive, serviceTargetId]))
   const modalCandidates = useMemo<HrCandidateItem[]>(() => {
     if (!modalTarget || !options?.users) return []
     if (modalTarget.kind === 'captain') {
@@ -301,11 +310,13 @@ export function HrStaffingDetail({
         .map(u => ({ userId: u.userId, username: u.username, fullName: u.fullName }))
     }
     if (modalTarget.kind === 'service') {
+      if (serviceCandidates.stale || !serviceCandidates.data) return []
+      const available = new Set(serviceCandidates.data.filter(item => item.status === 'AVAILABLE').map(item => item.userId))
       const assignedSet = new Set(modalTarget.assignedIds)
       return options.users
         .filter(
           u =>
-            u.allowedRoles.includes('ONBOARD_STAFF') &&
+            available.has(u.userId) && u.allowedRoles.includes('ONBOARD_STAFF') &&
             !assignedSet.has(u.userId) &&
             !areaNeedStaffIds.has(u.userId) &&
             (details.staff.find(s => s.userId === u.userId)?.role ?? 'ONBOARD_STAFF') === 'ONBOARD_STAFF',
@@ -323,11 +334,13 @@ export function HrStaffingDetail({
         )
         .map(u => ({ userId: u.userId, username: u.username, fullName: u.fullName }))
     }
+    if (serviceCandidates.stale || !serviceCandidates.data) return []
+    const allowed = new Set(serviceCandidates.data.filter(item => item.status === 'AVAILABLE' || item.status === 'ALREADY_ASSIGNED').map(item => item.userId))
     const assignedSet = new Set(modalTarget.assignedIds)
     return options.users
-      .filter(u => u.allowedRoles.includes('ONBOARD_STAFF') && !assignedSet.has(u.userId))
+      .filter(u => allowed.has(u.userId) && u.allowedRoles.includes('ONBOARD_STAFF') && !assignedSet.has(u.userId))
       .map(u => ({ userId: u.userId, username: u.username, fullName: u.fullName }))
-  }, [modalTarget, options, activeCaptains, leadership.operationsManagers, areaNeedStaffIds, usedStaffAcrossPlan, details.staff])
+  }, [modalTarget, options, activeCaptains, leadership.operationsManagers, areaNeedStaffIds, usedStaffAcrossPlan, details.staff, serviceCandidates.data, serviceCandidates.stale])
 
   async function handleConfirmRemoveCaptain() {
     if (!removeCaptainTarget || !onRemoveCaptain || removeCaptainLock.current || removeCaptainBusy || disabled) return
@@ -373,15 +386,22 @@ export function HrStaffingDetail({
   }
 
   async function handleRemoveActivityShift(kind: 'ONBOARD' | 'SHORE', resourceId: string, userId: string) {
-    if (shiftRemoveBusy || disabled || !canAssignNeeds) return
+    if (shiftRemoveLock.current || disabled || !canAssignNeeds) return
+    shiftRemoveLock.current = true
     setShiftRemoveBusy(true)
     setShiftRemoveError('')
     try {
       await staffingApi.unassignShift(current.cruiseId, userId, kind, resourceId)
+      const latest = await staffingApi.workPlan(current.cruiseId, new AbortController().signal)
+      if (!latest.windows.some(window => window.kind === kind && window.resourceId === resourceId && !window.userIds.includes(userId))) {
+        setShiftRemoveError('Chưa đối chiếu được kết quả gỡ ca.')
+      }
       onChangedAll()
     } catch (cause) {
       setShiftRemoveError(staffingError(cause))
+      onChangedAll()
     } finally {
+      shiftRemoveLock.current = false
       setShiftRemoveBusy(false)
     }
   }
@@ -1398,9 +1418,11 @@ export function HrStaffingDetail({
               : undefined
           }
           candidates={modalCandidates}
-          loading={optionsLoading}
-          loadError={optionsError ? staffingError(optionsError) : undefined}
-          onRetryLoad={onRetryOptions}
+          loading={optionsLoading || Boolean(serviceTargetId && serviceTargetActive && (serviceCandidates.loading || serviceCandidates.refreshing))}
+          loadError={optionsError || serviceCandidates.error ? staffingError(optionsError ?? serviceCandidates.error)
+            : disabled ? 'Đang khóa phân công cho đến khi xác minh được phương án hiện hành.'
+            : modalTarget.kind === 'window' && !serviceTargetId ? 'Lịch làm việc chưa cung cấp dịch vụ cho khung giờ này.' : undefined}
+          onRetryLoad={() => { onRetryOptions(); if (serviceTargetId) serviceCandidates.retry() }}
           emptyTitle={
             modalTarget.kind === 'captain'
               ? 'Không có nhân sự phù hợp để phân công.'
@@ -1411,6 +1433,7 @@ export function HrStaffingDetail({
           emptyDescription={modalTarget.kind === 'captain' ? '' : undefined}
           onClose={() => setModalTarget(null)}
           onConfirm={async userId => {
+            if (disabled || readOnly || optionsLoading || optionsError) throw new Error('Cần tải lại phương án và danh sách ứng viên trước khi xác nhận.')
             if (modalTarget.kind === 'captain') {
               await onAssignCaptain(userId)
             } else if (modalTarget.kind === 'ops-manager') {
@@ -1429,6 +1452,7 @@ export function HrStaffingDetail({
       {shiftModalTarget && (
         <HrShiftCandidateModal
           cruiseId={current.cruiseId}
+          requestId={current.id}
           revision={current.revision}
           kind={shiftModalTarget.kind}
           resourceId={shiftModalTarget.resourceId}

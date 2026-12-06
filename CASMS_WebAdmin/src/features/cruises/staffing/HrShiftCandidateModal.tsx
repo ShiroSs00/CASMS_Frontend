@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
@@ -14,6 +14,7 @@ const PAGE_SIZE = 8
 
 export function HrShiftCandidateModal({
   cruiseId,
+  requestId,
   revision,
   kind,
   resourceId,
@@ -28,6 +29,7 @@ export function HrShiftCandidateModal({
   onChanged,
 }: {
   cruiseId: string
+  requestId: string
   revision: number
   kind: 'ONBOARD' | 'SHORE'
   resourceId: string
@@ -43,12 +45,12 @@ export function HrShiftCandidateModal({
 }) {
   const access = useSessionAccess()
   const candidatesQuery = useReadQuery(
-    `hr-shift-candidates:${access.userId}:${cruiseId}:${revision}:${kind}:${resourceId}`,
+    `hr-shift-candidates:${access.userId}:${cruiseId}:${requestId}:${revision}:${kind}:${resourceId}`,
     useCallback(
       signal => staffingApi.candidates(cruiseId, kind, resourceId, signal),
       [cruiseId, kind, resourceId],
     ),
-    `hr-shift-candidates:${access.userId}:${cruiseId}:${kind}:${resourceId}`,
+    `hr-shift-candidates:${access.userId}:${cruiseId}:${requestId}:${kind}:${resourceId}`,
   )
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -59,9 +61,7 @@ export function HrShiftCandidateModal({
   const canGrantQualification = access.roles.includes('HR_MANAGER') && access.canDo('CRUISE_STAFF_ASSIGN')
   const actionBlocked =
     !canMutate ||
-    candidatesQuery.loading ||
-    candidatesQuery.refreshing ||
-    Boolean(candidatesQuery.error)
+    candidatesQuery.stale
 
   const candidates = useMemo(() => candidatesQuery.data ?? [], [candidatesQuery.data])
   const candidateIds = useMemo(() => new Set(candidates.map(c => c.userId)), [candidates])
@@ -106,7 +106,7 @@ export function HrShiftCandidateModal({
       setError(mutationBlockedReason || 'Trạng thái phương án đã thay đổi. Hãy cập nhật dữ liệu trước khi tiếp tục.')
       return
     }
-    if (candidatesQuery.loading || candidatesQuery.refreshing || candidatesQuery.error) {
+    if (candidatesQuery.stale) {
       setError('Dữ liệu ứng viên chưa sẵn sàng. Vui lòng chờ hoặc tải lại danh sách.')
       return
     }
@@ -115,6 +115,13 @@ export function HrShiftCandidateModal({
     setError('')
     try {
       await operation()
+      if (closeOnSuccess) {
+        const plan = await staffingApi.workPlan(cruiseId, new AbortController().signal)
+          .catch(() => { throw new ApiError('Chưa đọc lại được lịch phân công.', 502) })
+        if (!plan.windows.some(window => window.kind === kind && window.resourceId === resourceId && window.userIds.includes(userId))) {
+          throw new ApiError('Chưa xác minh được nhân viên đã vào ca.', 502)
+        }
+      }
       candidatesQuery.retry()
       onChanged()
       if (closeOnSuccess) onClose()
@@ -125,6 +132,10 @@ export function HrShiftCandidateModal({
         onChanged()
       } else {
         setError(staffingError(cause))
+        if (cause instanceof ApiError && [401, 403, 409].includes(cause.status)) {
+          candidatesQuery.retry()
+          onChanged()
+        }
       }
     } finally {
       lock.current = false
