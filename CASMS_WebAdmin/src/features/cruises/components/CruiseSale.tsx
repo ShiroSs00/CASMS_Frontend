@@ -27,7 +27,7 @@ import {decodeSaleRecord,executeOpenSale,reconcilePendingOpenSale,type SaleRecor
 import { ResumeSale } from './ResumeSale'
 import {StopSaleModal} from './StopSaleModal'
 const scopeLabels={WHOLE_CRUISE:'Bán kèm tất cả gói tour đang hoạt động',CABIN_ONLY:'Không bán kèm gói tour',SELECTED_PACKAGES:'Chọn gói tour bán kèm'} as const
-const scopeEffects={WHOLE_CRUISE:'Bật bán tất cả gói tour đang hoạt động đã gắn với chuyến.',CABIN_ONLY:'Chuyến mở bán các gói du thuyền đã chọn ở trên.',SELECTED_PACKAGES:'Tích chọn các gói tour muốn bán kèm chuyến.'} as const
+const scopeEffects={WHOLE_CRUISE:'Bật bán tất cả gói tour đang hoạt động đã gắn với chuyến.',CABIN_ONLY:'Chuyến mở bán phòng độc lập, không bán kèm gói du thuyền.',SELECTED_PACKAGES:'Tích chọn các gói tour muốn bán kèm chuyến.'} as const
 type Scope=SaleScope
 const offerAmount=(value:string|number)=>new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4}).format(Number(value))
 const sortedCsv=(values:readonly string[])=>[...values].sort().join(',')

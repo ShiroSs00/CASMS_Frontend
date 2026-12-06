@@ -36,12 +36,27 @@ export const fixedReservationsApi = {
   async preview(cruiseId: string, windowId: string, signal?: AbortSignal) {
     return decodeFixedReservations(await apiRequest<unknown>(slots(cruiseId, windowId) + '/preview', { signal }), true)
   },
-  async generate(cruiseId: string, windowId: string, location: string) {
-    return decodeFixedReservations(await apiRequest<unknown>(slots(cruiseId, windowId), { method: 'POST', body: { location: location.trim() } }), true)
+  async generate(cruiseId: string, windowId: string, location: string, regenerate = false) {
+    const trimmed = location.trim()
+    if (!trimmed || trimmed.length > 250) {
+      throw new Error('Địa điểm phục vụ phải từ 1 đến 250 ký tự.')
+    }
+    return decodeFixedReservations(
+      await apiRequest<unknown>(slots(cruiseId, windowId), { method: 'POST', body: { location: trimmed, regenerate } }),
+      !regenerate,
+    )
   },
-  async setOpen(cruiseId: string, windowId: string, slotId: string, body: { open: boolean; poolCapacity?: number; slotCapacity?: number }) {
-    const value = await apiRequest<unknown>(`${slots(cruiseId, windowId)}/${encodeURIComponent(slotId)}/booking-status`, { method: 'PUT', body })
-    return decodeFixedReservations([value])[0]
+  async setOpen(cruiseId: string, windowId: string, slotId: string, body: { open: boolean; slotCapacity?: number }) {
+    const payload: { open: boolean; slotCapacity?: number } = body.open
+      ? { open: true, ...(body.slotCapacity != null ? { slotCapacity: body.slotCapacity } : {}) }
+      : { open: false }
+    const value = await apiRequest<unknown>(`${slots(cruiseId, windowId)}/${encodeURIComponent(slotId)}/booking-status`, { method: 'PUT', body: payload })
+    const updated = decodeFixedReservations([value])[0]
+    if (updated.id !== slotId || updated.status !== (body.open ? 'OPEN' : 'CLOSED')
+      || (body.open && body.slotCapacity != null && updated.capacity !== body.slotCapacity)) {
+      throw new Error('Chưa xác nhận được trạng thái lượt đặt vừa cập nhật. Vui lòng tải lại danh sách.')
+    }
+    return updated
   },
   async roster(cruiseId: string, scheduleId: string, page = 0, size = 20, signal?: AbortSignal): Promise<RosterPage> {
     const safePage = Math.max(0, Math.trunc(page))
