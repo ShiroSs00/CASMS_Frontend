@@ -41,6 +41,7 @@ export function decodeQuote(value:unknown,cruiseId:string,quoteId?:string):Quote
     const hasLegacy=lineItems.some(line=>line.fareSelection==null&&line.roomRateApprovalRevision==null)
     if([hasFare,hasCabinOnly,hasLegacy].filter(Boolean).length>1)throw invalid()
     if(hasCabinOnly){
+      if(r.currency!=='VND')throw invalid()
       const byCabin=new Map<string,QuoteLine[]>()
       for(const line of lineItems){
         const list=byCabin.get(line.cabinId!)??[]
@@ -56,19 +57,30 @@ export function decodeQuote(value:unknown,cruiseId:string,quoteId?:string):Quote
       }
     }
   }
+  const subtotalAmount=number(r,'subtotalAmount')
+  const portFeesAmount=number(r,'portFeesAmount')
+  const taxesAmount=number(r,'taxesAmount')
+  const taxesAndFeesAmount=number(r,'taxesAndFeesAmount')
+  const totalAmount=number(r,'totalAmount')
+  if(taxesAmount!=null&&portFeesAmount!=null&&taxesAndFeesAmount!=null&&Math.abs((taxesAmount+portFeesAmount)-taxesAndFeesAmount)>0.01)throw invalid()
+  if(subtotalAmount!=null&&taxesAndFeesAmount!=null&&totalAmount!=null&&Math.abs((subtotalAmount+taxesAndFeesAmount)-totalAmount)>0.01)throw invalid()
+  if(r.installments!=null&&!Array.isArray(r.installments))throw invalid()
   const rawInst=Array.isArray(r.installments)?r.installments:[]
   const installments:QuoteInstallmentPreview[]=rawInst.map(item=>{
     const row=object(item)
+    const seq=revision(row,'sequenceNo')
+    const amount=number(row,'amount')
+    if(seq==null||seq<1||amount==null)throw invalid()
     return {
-      sequenceNo:number(row,'sequenceNo')??1,
+      sequenceNo:seq,
       installmentType:text(row,'installmentType')??'Deposit',
       label:text(row,'label')??'Đợt thanh toán',
       percentage:number(row,'percentage'),
-      amount:number(row,'amount')??0,
+      amount,
       dueAt:instant(row,'dueAt'),
     }
   })
   const rawEligible=Array.isArray(r.eligiblePaymentPlans)?r.eligiblePaymentPlans:[]
   const eligiblePaymentPlans=rawEligible.filter((p):p is 'FULL'|'DEPOSIT'|'STAGES'=>p==='FULL'||p==='DEPOSIT'||p==='STAGES')
-  return {quoteId:id,cruiseId,quoteCode:text(r,'quoteCode'),cruiseCode:text(r,'cruiseCode'),departureDatetime:instant(r,'departureDatetime'),policyVersion:text(r,'policyVersion'),currency:text(r,'currency'),lineItems,subtotalAmount:number(r,'subtotalAmount'),portFeesAmount:number(r,'portFeesAmount'),taxesAmount:number(r,'taxesAmount'),taxesAndFeesAmount:number(r,'taxesAndFeesAmount'),totalAmount:number(r,'totalAmount'),paymentPlan:text(r,'paymentPlan'),depositAmount:number(r,'depositAmount'),remainingAmount:number(r,'remainingAmount'),finalPaymentDueAt:instant(r,'finalPaymentDueAt'),installments,eligiblePaymentPlans,fingerprint:text(r,'fingerprint'),issuedAt:instant(r,'issuedAt'),expiresAt:instant(r,'expiresAt'),status:text(r,'status')}
+  return {quoteId:id,cruiseId,quoteCode:text(r,'quoteCode'),cruiseCode:text(r,'cruiseCode'),departureDatetime:instant(r,'departureDatetime'),policyVersion:text(r,'policyVersion'),currency:text(r,'currency'),lineItems,subtotalAmount,portFeesAmount,taxesAmount,taxesAndFeesAmount,totalAmount,paymentPlan:text(r,'paymentPlan'),depositAmount:number(r,'depositAmount'),remainingAmount:number(r,'remainingAmount'),finalPaymentDueAt:instant(r,'finalPaymentDueAt'),installments,eligiblePaymentPlans,fingerprint:text(r,'fingerprint'),issuedAt:instant(r,'issuedAt'),expiresAt:instant(r,'expiresAt'),status:text(r,'status')}
 }
