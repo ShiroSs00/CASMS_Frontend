@@ -227,6 +227,8 @@ const financeRoutes: RouteObject[] = [
   { path: '/finance/transactions', lazy: staffAreaPage('finance') },
   { path: '/finance/bookings', lazy: featurePage(() => import('./pages/AdminBookingPages'), 'AdminBookingListPage') },
   { path: '/finance/bookings/:bookingId', lazy: featurePage(() => import('./pages/AdminBookingPages'), 'AdminBookingDetailPage') },
+  { path: '/finance/insurance', lazy: featurePage(() => import('@/features/cruises'), 'FinanceInsuranceInboxPage') },
+  { path: '/finance/insurance/:cruiseId', lazy: featurePage(() => import('@/features/cruises'), 'FinanceInsuranceDetailPage') },
 ]
 
 // =========================================================================
