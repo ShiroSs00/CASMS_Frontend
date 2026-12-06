@@ -1,10 +1,18 @@
-import type { ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { BookingInstallments } from './BookingInstallments'
 import { UsdReference } from './UsdReference'
-import { Badge, DataTable, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Notice, Panel } from '@/shared/ui'
+import { useSessionAccess } from '@/shared/auth'
 import type { BookingDetail } from '../api/real-booking-api'
+import {
+  getContractHtml,
+  getGuestContractHtml,
+  type GuestContractLookupProof,
+} from '../api/contract-document-api'
+import { ContractDocumentViewer } from './ContractDocumentViewer'
 import { bookingMoney } from '../model/booking-presentation'
 import { collectibleBalance, financialMoney, paymentState } from '../model/booking-financials'
+import { isVerifiedBookingOwner } from '../model/booking-ownership'
 import { BookingPaymentHistory } from './BookingPaymentHistory'
 import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingBirthDate, bookingNationalityName, bookingStatusName, bookingWhen, bookingPlanName } from '../model/real-booking-view'
@@ -14,11 +22,36 @@ export function PublicBookingRecord({
   booking,
   showPassengerDetails = false,
   paymentAction,
+  guestContractProof,
 }: {
   booking: BookingDetail
   showPassengerDetails?: boolean
   paymentAction?: ReactNode
+  guestContractProof?: GuestContractLookupProof | null
 }) {
+  const access = useSessionAccess()
+  const [viewerOpen, setViewerOpen] = useState(false)
+  const canReadAuthenticatedContract = isVerifiedBookingOwner(access, booking.bookedByUserId) && access.canDo('BOOKING_READ')
+  const hasGuestProof = Boolean(
+    guestContractProof?.reference.trim()
+    && (guestContractProof.email?.trim() || guestContractProof.phoneNumber?.trim()),
+  )
+  const canViewContract = canReadAuthenticatedContract || hasGuestProof
+  const loadContractHtml = useCallback(
+    (signal: AbortSignal) => {
+      if (canReadAuthenticatedContract) {
+        return getContractHtml(booking.bookingId, signal)
+      }
+      if (guestContractProof) {
+        return getGuestContractHtml(guestContractProof, signal)
+      }
+      return Promise.reject(new Error('Vui lòng xác thực lại thông tin tra cứu đặt chỗ để xem hợp đồng.'))
+    },
+    [booking.bookingId, canReadAuthenticatedContract, guestContractProof],
+  )
+  const viewerScopeKey = canReadAuthenticatedContract
+    ? `auth:${access.userId ?? ''}:${booking.bookingId}`
+    : `guest:${booking.bookingId}:${booking.bookingReference}:${hasGuestProof ? 'ok' : 'none'}`
   const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
   const remaining = collectibleBalance(booking)
   const isElectronicContract = Boolean(
@@ -91,6 +124,16 @@ export function PublicBookingRecord({
               {booking.contractReference ?? 'Chưa có'} · {contract}
             </dd>
           </div>
+          {canViewContract && (
+            <div>
+              <dt>Tài liệu hợp đồng</dt>
+              <dd>
+                <Button tone="secondary" size="compact" autoWidth onClick={() => setViewerOpen(true)}>
+                  Xem &amp; in hợp đồng
+                </Button>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Kế hoạch thanh toán</dt>
             <dd>{plan}</dd>
@@ -116,6 +159,15 @@ export function PublicBookingRecord({
           </Notice>
         )}
       </Panel>
+      <ContractDocumentViewer
+        open={viewerOpen}
+        scopeKey={viewerScopeKey}
+        bookingReference={booking.bookingReference}
+        contractStatus={booking.contractStatus}
+        contractDocumentReference={booking.contractDocumentReference}
+        loadHtml={loadContractHtml}
+        onClose={() => setViewerOpen(false)}
+      />
       <Panel title="Thanh toán">
         <dl className={`${styles.recordFacts} ${styles.financialFacts}`}>
           <div>
@@ -160,7 +212,7 @@ export function PublicBookingRecord({
           </div>
         )}
       </Panel>
-      <BookingPaymentHistory bookingId={booking.bookingId}/>
+      <BookingPaymentHistory bookingId={booking.bookingId} bookedByUserId={booking.bookedByUserId} />
       <Panel title="Hành khách & phòng">
         <DataTable label="Hành khách đặt chỗ" headers={['Hành khách', 'Phòng', 'Gói đã chọn', 'Trạng thái']}>
           {booking.passengers.map(person => (

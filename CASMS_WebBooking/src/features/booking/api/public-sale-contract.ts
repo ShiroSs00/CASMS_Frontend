@@ -38,6 +38,8 @@ export const publicSaleLabels: Record<string, string> = {
   SOLD_OUT: 'Đã hết chỗ', DEPARTED: 'Đã khởi hành', DRAFT: 'Bản nháp', CANCELLED: 'Đã hủy',
 }
 
+export type PublicSaleScope = 'WHOLE_CRUISE' | 'CABIN_ONLY' | 'SELECTED_PACKAGES'
+
 export function decodePublicSale(value: unknown, id: string) {
   const data = row(value)
   const state = text(data.publicSaleState)
@@ -46,7 +48,9 @@ export function decodePublicSale(value: unknown, id: string) {
     || !data.publicDisplayEligible && state === 'OPEN_FOR_SALE') throw new ApiError('Chưa xác nhận được trạng thái công khai.', 502)
   const openedForSaleAt = data.openedForSaleAt == null ? null : instant(data.openedForSaleAt)
   if (data.publicDisplayEligible && !openedForSaleAt) throw new ApiError('Chưa xác nhận được quyết định mở bán.', 502)
-  return { publicDisplayEligible: data.publicDisplayEligible, publicSaleState: state,
+  const rawScope = data.saleScope
+  const saleScope: PublicSaleScope | null = rawScope === 'WHOLE_CRUISE' || rawScope === 'CABIN_ONLY' || rawScope === 'SELECTED_PACKAGES' ? rawScope : null
+  return { publicDisplayEligible: data.publicDisplayEligible, publicSaleState: state, saleScope,
     openedForSaleAt, evaluatedAt: instant(data.evaluatedAt) }
 }
 

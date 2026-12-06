@@ -5,10 +5,19 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, ListFooter, Modal, Notice, Panel } from '@/shared/ui'
 import {
   cancellationApi,
+  classifyCancellationReadback,
+  hashCancellationReason,
+  readCancellationIntent,
+  readDecisionIntent,
+  verifyCancellationDecisionReadback,
+  writeCancellationIntent,
+  writeDecisionIntent,
   type CancellationAction,
   type CancellationCase,
   type CancellationScenario,
   type CancellationStatus,
+  type StoredCancellationIntent,
+  type StoredDecisionIntent,
 } from './api'
 import styles from './CancellationCases.module.css'
 
@@ -41,57 +50,6 @@ const actionLabels: Record<CancellationAction, string> = {
   withdraw: 'Rút yêu cầu hủy',
 }
 
-type StoredStaffIntent = {
-  key: string
-  scenario?: CancellationScenario
-  issueId?: string
-  reasonHash?: string
-  legacyKeyOnly?: boolean
-  state: 'pending' | 'unknown'
-}
-
-function hashNormalizedReason(value: string): string {
-  const normalized = value.trim()
-  let hash = 2166136261
-  for (let i = 0; i < normalized.length; i += 1) {
-    hash ^= normalized.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
-}
-
-function readStaffIntent(storageKey: string): StoredStaffIntent | null {
-  try {
-    const raw = sessionStorage.getItem(storageKey)
-    if (!raw) return null
-    if (raw.startsWith('{')) {
-      const parsed = JSON.parse(raw) as Partial<StoredStaffIntent>
-      if (typeof parsed.key === 'string' && parsed.key.trim()) {
-        return {
-          key: parsed.key,
-          scenario: parsed.scenario,
-          issueId: parsed.issueId,
-          reasonHash: parsed.reasonHash,
-          state: parsed.state === 'pending' ? 'pending' : 'unknown',
-        }
-      }
-      return null
-    }
-    return { key: raw, legacyKeyOnly: true, state: 'unknown' }
-  } catch {
-    return null
-  }
-}
-
-function writeStaffIntent(storageKey: string, intent: StoredStaffIntent | null) {
-  try {
-    if (intent) sessionStorage.setItem(storageKey, JSON.stringify(intent))
-    else sessionStorage.removeItem(storageKey)
-  } catch {
-    // sessionStorage unavailable
-  }
-}
-
 function formatTime(value?: string | null) {
   if (!value) return 'Chưa có'
   const date = new Date(value)
@@ -100,16 +58,20 @@ function formatTime(value?: string | null) {
 
 function CaseActions({ item, onChanged }: { item: CancellationCase; onChanged: () => void }) {
   const access = useSessionAccess()
+  const decisionStorageKey = `ocevie.admin.cancel.decision.v1:${access.userId ?? ''}:${item.bookingId}:${item.caseId}`
   const [action, setAction] = useState<CancellationAction | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'warning' | 'info'; message: string } | null>(null)
-  const [unknownDecision, setUnknownDecision] = useState<{
-    caseId: string
-    action: CancellationAction
-    revision: number
-  } | null>(null)
+  const [decisionState, setDecisionState] = useState<{ scope: string; value: StoredDecisionIntent | null }>(() => ({
+    scope: decisionStorageKey,
+    value: access.userId ? readDecisionIntent(decisionStorageKey, item.caseId, item.bookingId, access.userId) : null,
+  }))
+  const unknownDecision = decisionState.scope === decisionStorageKey
+    ? decisionState.value
+    : (access.userId ? readDecisionIntent(decisionStorageKey, item.caseId, item.bookingId, access.userId) : null)
+  const setUnknownDecision = (value: StoredDecisionIntent | null) => setDecisionState({ scope: decisionStorageKey, value })
   const lock = useRef(false)
 
   if (!item.allowedActions.length && !unknownDecision && !feedback) return null
@@ -117,7 +79,7 @@ function CaseActions({ item, onChanged }: { item: CancellationCase; onChanged: (
   const needsReason = action === 'approve' || action === 'reject'
 
   async function submit() {
-    if (!action || lock.current || unknownDecision) return
+    if (!action || lock.current || unknownDecision || !access.userId) return
     if (needsReason && !reason.trim()) {
       setError('Nhập lý do quyết định.')
       return
@@ -128,8 +90,20 @@ function CaseActions({ item, onChanged }: { item: CancellationCase; onChanged: (
     setFeedback(null)
     const attemptedAction = action
     const attemptedRevision = item.revision
+    const decisionIntent: StoredDecisionIntent = {
+      caseId: item.caseId,
+      bookingId: item.bookingId,
+      actorId: access.userId,
+      action: attemptedAction,
+      revision: attemptedRevision,
+      previousStatus: item.status,
+      reasonHash: reason.trim() ? hashCancellationReason(reason) : undefined,
+      state: 'pending',
+    }
+    writeDecisionIntent(decisionStorageKey, decisionIntent)
     try {
       const updated = await cancellationApi.transition(item.caseId, attemptedAction, attemptedRevision, reason, item.bookingId)
+      writeDecisionIntent(decisionStorageKey, null)
       setAction(null)
       setReason('')
       setUnknownDecision(null)
@@ -145,16 +119,20 @@ function CaseActions({ item, onChanged }: { item: CancellationCase; onChanged: (
       onChanged()
     } catch (value) {
       if (mutationOutcomeUnknown(value)) {
-        setUnknownDecision({ caseId: item.caseId, action: attemptedAction, revision: attemptedRevision })
+        const persistedUnknown: StoredDecisionIntent = { ...decisionIntent, state: 'unknown' }
+        writeDecisionIntent(decisionStorageKey, persistedUnknown)
+        setUnknownDecision(persistedUnknown)
         setAction(null)
         setError('Chưa xác minh được kết quả thao tác trước. Vui lòng kiểm tra lại hồ sơ trước khi tiếp tục.')
       } else if (value instanceof ApiError && (value.status === 409 || value.code === 'CANCELLATION_STALE_REVISION')) {
+        writeDecisionIntent(decisionStorageKey, null)
         setAction(null)
         setError(value.code === 'CANCELLATION_STALE_REVISION'
           ? 'Yêu cầu đã thay đổi phiên bản. Vui lòng xem lại trạng thái mới nhất trước khi quyết định.'
           : value.message)
         onChanged()
       } else {
+        writeDecisionIntent(decisionStorageKey, null)
         setError(value instanceof Error ? value.message : 'Chưa cập nhật được yêu cầu hủy.')
       }
     } finally {
@@ -170,21 +148,16 @@ function CaseActions({ item, onChanged }: { item: CancellationCase; onChanged: (
     setError('')
     try {
       const latest = await cancellationApi.detail(unknownDecision.caseId)
-      const actorId = access.userId
-      const decidedBySelf = Boolean(actorId && (latest.decidedBy === actorId || latest.verifiedBy === actorId))
+      const outcome = verifyCancellationDecisionReadback(unknownDecision, latest, access.userId)
+      writeDecisionIntent(decisionStorageKey, null)
       setUnknownDecision(null)
 
-      if (latest.revision === unknownDecision.revision && latest.status === item.status) {
+      if (outcome === 'unchanged') {
         setFeedback({
           tone: 'warning',
           message: 'Hệ thống chưa ghi nhận thay đổi cho yêu cầu này. Bạn có thể kiểm tra lại và thao tác nếu vẫn cần.',
         })
-      } else if (
-        (unknownDecision.action === 'approve' && latest.status === 'COMPLETED' && decidedBySelf)
-        || (unknownDecision.action === 'reject' && latest.status === 'REJECTED' && decidedBySelf)
-        || (unknownDecision.action === 'verify' && latest.status === 'PENDING_FINANCE' && decidedBySelf)
-        || (unknownDecision.action === 'withdraw' && latest.status === 'WITHDRAWN' && decidedBySelf)
-      ) {
+      } else if (outcome === 'confirmed-self') {
         setFeedback({
           tone: 'success',
           message: latest.status === 'COMPLETED'
@@ -384,13 +357,14 @@ export function StaffCancellation({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [intentState, setIntentState] = useState<{ scope: string; value: StoredStaffIntent | null }>(() => ({
+  const [intentState, setIntentState] = useState<{ scope: string; value: StoredCancellationIntent | null }>(() => ({
     scope: pendingStorageKey,
-    value: readStaffIntent(pendingStorageKey),
+    value: readCancellationIntent(pendingStorageKey, bookingId, sessionStorage, access.userId ?? undefined),
   }))
-  const storedIntent = intentState.scope === pendingStorageKey ? intentState.value : readStaffIntent(pendingStorageKey)
-  const setStoredIntent = (value: StoredStaffIntent | null) => setIntentState({ scope: pendingStorageKey, value })
-  const [readbackChecked, setReadbackChecked] = useState(false)
+  const storedIntent = intentState.scope === pendingStorageKey
+    ? intentState.value
+    : readCancellationIntent(pendingStorageKey, bookingId, sessionStorage, access.userId ?? undefined)
+  const setStoredIntent = (value: StoredCancellationIntent | null) => setIntentState({ scope: pendingStorageKey, value })
   const lock = useRef(false)
 
   // E01-10: Do NOT treat missing-booking 404 (RESOURCE_NOT_FOUND) or unauthorized errors as legacy mode.
@@ -409,9 +383,9 @@ export function StaffCancellation({
 
   const items = query.data ?? []
   const active = items.find(item => item.status === 'PENDING_OPS' || item.status === 'PENDING_FINANCE')
-  const hasUnknownRequest = storedIntent?.state === 'unknown'
-  const canRequest = canCreate && Boolean(query.data) && !query.loading && !query.error
-    && !active && bookingStatus !== 'Cancelled'
+  const hasUnknownRequest = Boolean(storedIntent)
+  const canRequest = canCreate && Boolean(query.data) && !query.loading && !query.error && !query.stale
+    && !active && bookingStatus !== 'Cancelled' && !hasUnknownRequest
 
   function validateForm(): boolean {
     if (!reason.trim()) {
@@ -434,32 +408,33 @@ export function StaffCancellation({
     setMessage('')
     const normalizedReason = reason.trim()
     const normalizedIssue = scenario === 'OPERATIONAL_DISRUPTION' ? issueId.trim() : undefined
-    const reasonHash = hashNormalizedReason(normalizedReason)
-    const canReuse = storedIntent
-      && !storedIntent.legacyKeyOnly
-      && storedIntent.scenario === scenario
-      && (storedIntent.issueId ?? undefined) === normalizedIssue
-      && storedIntent.reasonHash === reasonHash
-    const intent: StoredStaffIntent = canReuse
-      ? { ...storedIntent, state: 'pending' }
-      : {
-          key: crypto.randomUUID(),
-          scenario,
-          issueId: normalizedIssue,
-          reasonHash,
-          state: 'pending',
-        }
+    const reasonHash = hashCancellationReason(normalizedReason)
+    const intent: StoredCancellationIntent = {
+      key: crypto.randomUUID(),
+      actorId: access.userId ?? undefined,
+      bookingId,
+      scenario,
+      reason: normalizedReason,
+      issueId: normalizedIssue,
+      reasonHash,
+      state: 'pending',
+      createdAt: Date.now(),
+    }
+    if (!writeCancellationIntent(pendingStorageKey, intent)) {
+      setError('Không lưu được mã chống trùng trên trình duyệt; yêu cầu hủy chưa được gửi.')
+      lock.current = false
+      setBusy(false)
+      return
+    }
     setStoredIntent(intent)
-    writeStaffIntent(pendingStorageKey, intent)
     try {
       const saved = await cancellationApi.request(
         bookingId,
         { scenario, reason: normalizedReason, issueId: normalizedIssue },
         intent.key,
       )
-      writeStaffIntent(pendingStorageKey, null)
+      writeCancellationIntent(pendingStorageKey, null)
       setStoredIntent(null)
-      setReadbackChecked(false)
       setReason('')
       setIssueId('')
       setConfirmOpen(false)
@@ -474,20 +449,51 @@ export function StaffCancellation({
       onChanged()
     } catch (value) {
       if (mutationOutcomeUnknown(value)) {
-        const unknownIntent: StoredStaffIntent = { ...intent, state: 'unknown' }
+        const unknownIntent: StoredCancellationIntent = { ...intent, state: 'unknown' }
         setStoredIntent(unknownIntent)
-        writeStaffIntent(pendingStorageKey, unknownIntent)
-        setReadbackChecked(false)
+        writeCancellationIntent(pendingStorageKey, unknownIntent)
         setConfirmOpen(false)
         setError('Chưa xác minh được kết quả thao tác trước. Vui lòng kiểm tra lại hồ sơ trước khi tiếp tục.')
       } else {
-        writeStaffIntent(pendingStorageKey, null)
+        writeCancellationIntent(pendingStorageKey, null)
         setStoredIntent(null)
         setError(value instanceof Error ? value.message : 'Chưa tạo được yêu cầu hủy.')
         if (value instanceof ApiError && value.status === 409) {
           setConfirmOpen(false)
           query.retry()
         }
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function replayOriginalRequest() {
+    if (lock.current || !storedIntent || storedIntent.legacyKeyOnly || !storedIntent.key || !storedIntent.scenario || !storedIntent.reason) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const saved = await cancellationApi.request(
+        bookingId,
+        { scenario: storedIntent.scenario, reason: storedIntent.reason, issueId: storedIntent.issueId },
+        storedIntent.key,
+      )
+      writeCancellationIntent(pendingStorageKey, null)
+      setStoredIntent(null)
+      setMessage(`Đã đối chiếu chính thức theo mã giao dịch gốc: ${statusLabels[saved.status]}.`)
+      query.retry()
+      onChanged()
+    } catch (value) {
+      if (mutationOutcomeUnknown(value)) {
+        setError('Vẫn chưa xác minh được kết quả giao dịch gốc. Không tạo mã yêu cầu mới.')
+      } else {
+        writeCancellationIntent(pendingStorageKey, null)
+        setStoredIntent(null)
+        setError(value instanceof Error ? value.message : 'Yêu cầu gốc đã bị máy chủ từ chối.')
+        query.retry()
       }
     } finally {
       lock.current = false
@@ -503,16 +509,15 @@ export function StaffCancellation({
     try {
       const fresh = await cancellationApi.history(bookingId)
       query.retry()
-      const freshActive = fresh.find(item => item.status === 'PENDING_OPS' || item.status === 'PENDING_FINANCE')
-      if (freshActive) {
-        writeStaffIntent(pendingStorageKey, null)
-        setStoredIntent(null)
-        setReadbackChecked(false)
-        setMessage(`Đã xác minh: yêu cầu hủy đang hoạt động (${statusLabels[freshActive.status]}). Không cần tạo mới.`)
-        onChanged()
+      const outcome = classifyCancellationReadback(storedIntent, fresh, bookingId)
+      if (outcome.kind === 'active-candidate') {
+        setMessage(`Lịch sử có yêu cầu khớp nội dung (${statusLabels[outcome.item.status]}). Bấm "Đối chiếu bằng mã giao dịch gốc" để xác nhận chính thức từ máy chủ.`)
+      } else if (outcome.kind === 'active-other') {
+        setMessage(`Đặt chỗ đang có một yêu cầu hủy khác (${statusLabels[outcome.item.status]}). Yêu cầu trước chưa được xác nhận khớp; không tự mở khóa biểu mẫu.`)
+      } else if (outcome.kind === 'terminal-candidate') {
+        setMessage(`Lịch sử có yêu cầu đã kết thúc khớp nội dung (${statusLabels[outcome.item.status]}). Bấm "Đối chiếu bằng mã giao dịch gốc" để xác nhận chính thức từ máy chủ.`)
       } else {
-        setReadbackChecked(true)
-        setMessage('Chưa thấy yêu cầu hủy đang mở trên hệ thống. Xác nhận đã đối chiếu để mở khóa biểu mẫu.')
+        setMessage('Chưa thấy yêu cầu hủy khớp trong lịch sử (không chứng minh giao dịch trước chưa xảy ra). Hãy đối chiếu bằng mã giao dịch gốc thay vì tạo mã mới.')
       }
     } catch (value) {
       setError(value instanceof Error ? value.message : 'Chưa kiểm tra được lịch sử yêu cầu hủy.')
@@ -532,25 +537,16 @@ export function StaffCancellation({
       )}
       {hasUnknownRequest && (
         <Notice title="Chưa xác minh được kết quả gửi yêu cầu" tone="warning">
-          <p>Chưa xác minh được kết quả thao tác trước. Vui lòng kiểm tra lại hồ sơ trước khi tiếp tục.</p>
+          <p>
+            Chưa xác minh được kết quả thao tác trước. Chọn &quot;Kiểm tra lại lịch sử hủy&quot; để chỉ đọc trạng thái, hoặc chọn &quot;Tiếp tục yêu cầu gốc (cùng mã giao dịch)&quot; để gửi lại đúng yêu cầu ban đầu (nếu máy chủ chưa ghi nhận trước đó, yêu cầu gốc sẽ được tạo mới; không tạo mã trùng).
+          </p>
           <div className={styles.actions}>
             <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={busy} onClick={() => void verifyUnknownRequest()}>
               Kiểm tra lại lịch sử hủy
             </Button>
-            {readbackChecked && (
-              <Button
-                tone="secondary"
-                size="compact"
-                autoWidth
-                disabled={busy}
-                onClick={() => {
-                  writeStaffIntent(pendingStorageKey, null)
-                  setStoredIntent(null)
-                  setReadbackChecked(false)
-                  setError('')
-                }}
-              >
-                Đã đối chiếu, mở khóa biểu mẫu
+            {storedIntent && !storedIntent.legacyKeyOnly && storedIntent.key && storedIntent.scenario && storedIntent.reason && (
+              <Button tone="primary" size="compact" autoWidth busy={busy} disabled={busy} onClick={() => void replayOriginalRequest()}>
+                Tiếp tục yêu cầu gốc (cùng mã giao dịch)
               </Button>
             )}
           </div>

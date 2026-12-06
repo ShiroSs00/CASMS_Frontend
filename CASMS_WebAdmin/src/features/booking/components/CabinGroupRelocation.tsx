@@ -12,13 +12,24 @@ import styles from './CabinOnlyBooking.module.css'
 type MoveIntent = { booking: BookingDetail; group: BookedRoom; targetId: string }
 type MoveOutcome = 'moved' | 'moved-with-other-changes' | 'unchanged' | 'changed' | 'unverified'
 
-function financialEvidence(booking: BookingDetail) {
+function commercialTermsEvidence(booking: BookingDetail) {
   return JSON.stringify([
-    booking.currency, booking.agreedFareAmount, booking.requiredDepositAmount, booking.paymentPlan, booking.holdExpiresAt,
-    booking.finalPaymentDueAt, booking.contractStatus, booking.contractReference, booking.contractAcceptedAt,
+    booking.currency, booking.agreedFareAmount, booking.requiredDepositAmount, booking.paymentPlan,
+    booking.finalPaymentDueAt,
+    [...booking.installments]
+      .sort((a, b) => a.sequenceNo - b.sequenceNo)
+      .map(item => [item.sequenceNo, item.requiredAmount, item.currency, item.dueAt, item.installmentType]),
+  ])
+}
+
+function concurrentLifecycleEvidence(booking: BookingDetail) {
+  return JSON.stringify([
+    booking.bookingStatus, booking.holdExpiresAt, booking.contractStatus, booking.contractReference, booking.contractAcceptedAt,
     booking.contractDocumentReference, booking.totalPaidAmount, booking.grossCollectedAmount, booking.completedRefundAmount,
     booking.collectibleOutstanding, booking.outstandingBalance,
-    [...booking.installments].sort((a, b) => a.sequenceNo - b.sequenceNo),
+    [...booking.installments]
+      .sort((a, b) => a.sequenceNo - b.sequenceNo)
+      .map(item => [item.sequenceNo, item.status, item.paidAmount, item.outstandingAmount, item.paid]),
   ])
 }
 
@@ -31,18 +42,20 @@ function moveOutcome(latest: BookingDetail, intent: MoveIntent): MoveOutcome {
   if (!group || group.cabinType !== intent.group.cabinType
     || group.members.length !== intent.group.members.length
     || !intent.group.members.every(member => group.members.some(person => person.bookingPassengerId === member.bookingPassengerId))) return 'changed'
-  if (group.cabinId !== intent.targetId) return group.cabinId === intent.group.cabinId ? 'unchanged' : 'changed'
   const activeGroup = new Set(intent.group.members.map(member => member.bookingPassengerId))
   const after = new Map(latest.passengers.map(person => [person.bookingPassengerId, person]))
-  if (before.passengers.length !== latest.passengers.length || before.bookingStatus !== latest.bookingStatus
-    || financialEvidence(before) !== financialEvidence(latest)
+  if (before.passengers.length !== latest.passengers.length
+    || commercialTermsEvidence(before) !== commercialTermsEvidence(latest)
     || before.passengers.some(person => {
       if (activeGroup.has(person.bookingPassengerId)) return false
       const current = after.get(person.bookingPassengerId)
       return !current || current.participationStatus !== person.participationStatus
         || current.cabinId !== person.cabinId || current.cabinGroupKey !== person.cabinGroupKey
-    })) return 'moved-with-other-changes'
-  return 'moved'
+    })) return 'changed'
+  if (group.cabinId !== intent.targetId) return group.cabinId === intent.group.cabinId ? 'unchanged' : 'changed'
+  return concurrentLifecycleEvidence(before) === concurrentLifecycleEvidence(latest)
+    ? 'moved'
+    : 'moved-with-other-changes'
 }
 
 const recoveryCopy = {

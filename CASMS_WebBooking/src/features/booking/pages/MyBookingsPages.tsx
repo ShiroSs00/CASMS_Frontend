@@ -9,6 +9,7 @@ import { CustomerCancellation } from '../components/CustomerCancellation'
 import { OnlineCheckinPanel } from '../components/OnlineCheckinPanel'
 import { PassengerServiceRequestsPanel } from '../components/PassengerServiceRequestsPanel'
 import { PublicBookingRecord } from '../components/PublicBookingRecord'
+import { BookingInvoicesPanel } from '../components/BookingInvoicesPanel'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { bookingMoney } from '../model/booking-presentation'
 import { bookingNextAction, collectibleBalance } from '../model/booking-financials'
@@ -361,11 +362,13 @@ export function MyBookingDetailPage() {
                 <BookingPaymentActionCard booking={detailQuery.data} onBookingReload={detailQuery.retry} />
               }
             />
+            <BookingInvoicesPanel key={`inv:${detailQuery.data.bookingId}`} booking={detailQuery.data} />
             <OnlineCheckinPanel booking={detailQuery.data} onRefreshBooking={detailQuery.retry} />
             <PassengerServiceRequestsPanel key={`svc:${detailQuery.data.bookingId}`} booking={detailQuery.data} />
             <CustomerCancellation
               key={detailQuery.data.bookingId}
               bookingId={detailQuery.data.bookingId}
+              bookedByUserId={detailQuery.data.bookedByUserId}
               bookingStatus={detailQuery.data.bookingStatus}
               departureDatetime={detailQuery.data.departureDatetime}
               onBookingReload={detailQuery.retry}

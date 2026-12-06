@@ -190,3 +190,175 @@ function responseDataError(detail: string): Error {
   console.warn('Booking response validation:', detail)
   return new Error('Thông tin yêu cầu hủy chưa đầy đủ. Tải lại để kiểm tra trước khi tiếp tục.')
 }
+
+export type StoredCancellationIntent = {
+  key: string
+  actorId?: string
+  bookingId: string
+  scenario: CancellationScenario
+  reason?: string
+  reasonHash: string
+  legacyKeyOnly?: boolean
+  state: 'pending' | 'unknown'
+  createdAt?: number
+}
+
+export function hashCancellationReason(value: string): string {
+  const normalized = value.trim()
+  let hash = 2166136261
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+export function hasValidFutureDeparture(departureDatetime?: string | null, nowMs = Date.now()): boolean {
+  if (!departureDatetime || typeof departureDatetime !== 'string') return false
+  const parsed = Date.parse(departureDatetime)
+  return Number.isFinite(parsed) && parsed > nowMs
+}
+
+export function readCancellationIntent(
+  storageKey: string,
+  expectedBookingId: string,
+  storage: Pick<Storage, 'getItem'> = sessionStorage,
+  expectedActorId?: string,
+): StoredCancellationIntent | null {
+  try {
+    const raw = storage.getItem(storageKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<StoredCancellationIntent>
+    if (typeof parsed.key === 'string' && parsed.key.trim() && typeof parsed.reasonHash === 'string') {
+      if (parsed.bookingId && parsed.bookingId !== expectedBookingId) return null
+      if (expectedActorId && parsed.actorId && parsed.actorId !== expectedActorId) return null
+      // CR-03: Any intent surviving reload (even 'pending') must be treated as 'unknown', never unsent.
+      return {
+        key: parsed.key.trim(),
+        actorId: typeof parsed.actorId === 'string' && parsed.actorId.trim() ? parsed.actorId.trim() : expectedActorId,
+        bookingId: expectedBookingId,
+        scenario: 'CUSTOMER',
+        reason: typeof parsed.reason === 'string' && parsed.reason.trim() ? parsed.reason.trim() : undefined,
+        reasonHash: parsed.reasonHash,
+        legacyKeyOnly: Boolean(parsed.legacyKeyOnly),
+        state: 'unknown',
+        createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : undefined,
+      }
+    }
+    return { key: '', bookingId: expectedBookingId, scenario: 'CUSTOMER', reasonHash: '', legacyKeyOnly: true, state: 'unknown' }
+  } catch {
+    return { key: '', bookingId: expectedBookingId, scenario: 'CUSTOMER', reasonHash: '', legacyKeyOnly: true, state: 'unknown' }
+  }
+}
+
+export function writeCancellationIntent(
+  storageKey: string,
+  intent: StoredCancellationIntent | null,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> = sessionStorage,
+): boolean {
+  try {
+    if (intent) storage.setItem(storageKey, JSON.stringify(intent))
+    else storage.removeItem(storageKey)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export type StoredWithdrawIntent = {
+  caseId: string
+  bookingId: string
+  actorId: string
+  revision: number
+  state: 'pending' | 'unknown'
+}
+
+export function readWithdrawIntent(
+  storageKey: string,
+  expectedBookingId: string,
+  expectedActorId: string,
+  storage: Pick<Storage, 'getItem'> = sessionStorage,
+): StoredWithdrawIntent | null {
+  try {
+    const raw = storage.getItem(storageKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<StoredWithdrawIntent>
+    if (
+      typeof parsed.caseId === 'string'
+      && parsed.caseId.trim()
+      && parsed.bookingId === expectedBookingId
+      && parsed.actorId === expectedActorId
+      && typeof parsed.revision === 'number'
+      && Number.isSafeInteger(parsed.revision)
+      && parsed.revision >= 0
+    ) {
+      return {
+        caseId: parsed.caseId.trim(),
+        bookingId: parsed.bookingId,
+        actorId: parsed.actorId,
+        revision: parsed.revision,
+        state: 'unknown',
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function writeWithdrawIntent(
+  storageKey: string,
+  intent: StoredWithdrawIntent | null,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> = sessionStorage,
+): boolean {
+  try {
+    if (intent) storage.setItem(storageKey, JSON.stringify(intent))
+    else storage.removeItem(storageKey)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function verifyWithdrawReadback(
+  intent: StoredWithdrawIntent,
+  persisted: CancellationCase,
+  actorId?: string | null,
+): 'unchanged' | 'withdrawn-self' | 'changed-other' {
+  if (persisted.revision === intent.revision && (persisted.status === 'PENDING_OPS' || persisted.status === 'PENDING_FINANCE')) {
+    return 'unchanged'
+  }
+  const actorMatch = !persisted.decidedBy || !actorId || persisted.decidedBy === actorId
+  if (persisted.status === 'WITHDRAWN' && persisted.revision > intent.revision && Boolean(persisted.decidedAt) && actorMatch) {
+    return 'withdrawn-self'
+  }
+  return 'changed-other'
+}
+
+export type CancellationReadbackOutcome =
+  | { kind: 'active-candidate'; item: CancellationCase }
+  | { kind: 'active-other'; item: CancellationCase }
+  | { kind: 'terminal-candidate'; item: CancellationCase }
+  | { kind: 'not-found' }
+
+export function classifyCancellationReadback(
+  intent: StoredCancellationIntent,
+  freshCases: readonly CancellationCase[],
+  bookingId: string,
+): CancellationReadbackOutcome {
+  const scoped = freshCases.filter(item => item.bookingId === bookingId)
+  const matchesIntent = (item: CancellationCase) => {
+    if (intent.legacyKeyOnly || !intent.reasonHash) return false
+    if (item.scenario !== intent.scenario) return false
+    return hashCancellationReason(item.reason) === intent.reasonHash
+  }
+  const active = scoped.find(item => item.status === 'PENDING_OPS' || item.status === 'PENDING_FINANCE')
+  if (active) {
+    return matchesIntent(active) ? { kind: 'active-candidate', item: active } : { kind: 'active-other', item: active }
+  }
+  const terminal = scoped.find(item =>
+    (item.status === 'COMPLETED' || item.status === 'REJECTED' || item.status === 'WITHDRAWN') && matchesIntent(item),
+  )
+  if (terminal) return { kind: 'terminal-candidate', item: terminal }
+  return { kind: 'not-found' }
+}

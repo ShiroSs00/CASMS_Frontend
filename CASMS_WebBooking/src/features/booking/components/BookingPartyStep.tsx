@@ -11,12 +11,13 @@ const partyPresets = [
   { label: 'Gia đình', sub: '4 khách · 2 phòng', rooms: [2, 2] },
 ] as const
 
-export function BookingPartyStep({ maxCabinCapacity }: { maxCabinCapacity?: number | null }) {
+export function BookingPartyStep({ maxCabinCapacity, cabinOnly = false }: { maxCabinCapacity?: number | null; cabinOnly?: boolean }) {
   const { draft, setDraft, personIds, setPersonIds, setErrors, setPartyConfirmed } = useLiveBooking()
   const [pending, setPending] = useState<(() => void) | null>(null)
   const [showAdvancedMove, setShowAdvancedMove] = useState(false)
   const groups = groupPassengers(draft.passengers)
-  const effectiveMaxPerRoom = typeof maxCabinCapacity === 'number' && maxCabinCapacity > 0 ? maxCabinCapacity : null
+  const baseMaxPerRoom = typeof maxCabinCapacity === 'number' && maxCabinCapacity > 0 ? maxCabinCapacity : null
+  const effectiveMaxPerRoom = cabinOnly ? (baseMaxPerRoom != null ? Math.min(baseMaxPerRoom, 2) : 2) : baseMaxPerRoom
 
   function change(action: () => void, protect: boolean) {
     if (protect) setPending(() => action)

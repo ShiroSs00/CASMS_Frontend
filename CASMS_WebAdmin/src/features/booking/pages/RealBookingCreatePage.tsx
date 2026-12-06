@@ -171,8 +171,8 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
     function validate(nextStep: number) {
         const invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, nextStep);
         if (draft.cruiseId && mode === 'unverified') invalid['real-booking-cruise'] = 'Cần xác minh lại phương án thương mại và tiền tệ của chuyến.';
-        if (nextStep !== 1 && !access.userId && !draft.passengers[0]?.email.trim())
-            invalid['person-0-email'] = 'Khách chưa đăng nhập cần email người đại diện để nhận hướng dẫn hợp đồng.';
+        if (nextStep !== 1 && !draft.passengers[0]?.email.trim())
+            invalid['person-0-email'] = 'Cần nhập email của hành khách đại diện để tiếp nhận đặt chỗ và hướng dẫn hợp đồng.';
         if (nextStep !== 2) {
             if (!legacyCabinOnly) Object.assign(invalid, bookingPackageErrors(draft, packages.data));
             Object.assign(invalid, bookingCruisePackageSelectionErrors(draft, fares.data));
@@ -415,7 +415,7 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
             }}>Thêm hành khách</Button></div>
           </div>
         </Panel> : mode === 'legacy' && !fares.stale ? <CabinPassengerFields cabins={cabins.data} packages={packages.data} saleCurrency={draft.currency}/> : null}</>}
-        {step === 2 && <><PassengerDetailsFields representativeEmailRequired={!access.userId} passengerOrder={passengerOrder}
+        {step === 2 && <><PassengerDetailsFields representativeEmailRequired passengerOrder={passengerOrder}
           cabinSummary={person => {
             const cabin = person.cabinSelectionMode === 'CATEGORY_HOLD' ? 'Giữ chỗ theo hạng'
               : cabins.data?.find(item => item.cabinId === person.cabinId)?.cabinNumber ?? 'Chưa chọn cabin';

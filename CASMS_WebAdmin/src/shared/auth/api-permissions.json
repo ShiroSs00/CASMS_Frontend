@@ -1,5 +1,25 @@
 [
   {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:33"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/insurance/baseline",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:39"
+  },
+  {
     "method": "PUT",
     "path": "/cruise-plans/{cruiseId}/service-schedules/{id}/sale-price",
     "mode": "ALL", "permissions": ["TOUR_PACKAGE_MANAGE"], "roles": ["ACTIVITY_SERVICE_MANAGER"],
@@ -3043,6 +3063,46 @@
       "BOOKING_CONTRACT_MANAGE"
     ],
     "source": "com/casms/booking/controller/BookingController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/booking/{bookingId}/contract/print",
+    "mode": "ANY",
+    "permissions": [
+      "BOOKING_READ"
+    ],
+    "source": "com/casms/booking/controller/BookingController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/invoices/booking/{bookingId}",
+    "mode": "ANY",
+    "permissions": [
+      "INVOICE_GENERATE",
+      "PAYMENT_PROCESS"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/invoices/booking/{bookingId}",
+    "mode": "ANY",
+    "permissions": [
+      "PAYMENT_READ",
+      "INVOICE_GENERATE"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/invoices/{invoiceId}",
+    "mode": "ANY",
+    "permissions": [
+      "PAYMENT_READ",
+      "INVOICE_GENERATE",
+      "PAYMENT_PROCESS"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
   },
   {
     "method": "GET",
@@ -6551,6 +6611,20 @@
       "HR_MANAGER"
     ],
     "source": "com/casms/identity/controller/EmployeeAccountController.java:33"
+  },
+  {
+    "method": "GET",
+    "path": "/employees/profile-options",
+    "mode": "ANY",
+    "permissions": [
+      "USER_READ",
+      "USER_CREATE"
+    ],
+    "roles": [
+      "ADMIN",
+      "HR_MANAGER"
+    ],
+    "source": "com/casms/identity/controller/EmployeeAccountController.java:42"
   },
   {
     "method": "GET",
