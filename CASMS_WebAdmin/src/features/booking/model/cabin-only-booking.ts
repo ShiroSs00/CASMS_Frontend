@@ -13,16 +13,30 @@ export const isPricedRoom = (cabin: AvailableCabin) =>
   isEmptyRoom(cabin) && Boolean(cabin.cabinType) && isCabinUuid(cabin.cabinId)
   && isWholeVnd(cabin.approvedRoomPriceVnd) && cabin.approvedRoomPriceVnd > 0
 
-export function bookingSaleMode(cruise: BookingCruiseOption | undefined, catalog?: CruisePackageCatalog | null) {
+export const bookingSaleLabels = {
+  'cabin-only': 'Phòng độc lập V3',
+  'legacy-cabin-only': 'Chỉ bán chỗ trong phòng · theo khách',
+  fare: 'Gói du thuyền · theo khách',
+  legacy: 'Phòng và dịch vụ hiện hành · theo khách',
+  unverified: 'Cần xác minh',
+}
+
+export function bookingSaleMode(cruise: BookingCruiseOption | undefined, catalog?: CruisePackageCatalog | null): keyof typeof bookingSaleLabels {
   if (!cruise?.saleCurrency) return 'unverified'
-  if (cruise.saleScope === 'CABIN_ONLY') {
-    return cruise.saleCurrency === 'VND' && cruise.cabinTypes?.some(type => isWholeVnd(type.approvedRoomPriceVnd) && type.approvedRoomPriceVnd > 0)
-      ? 'cabin-only' : 'unverified'
+  const { saleScope, cabinTypes, pricingPolicyVersion } = cruise
+  const hasRoomEvidence = cabinTypes?.some(type => type.approvedRoomPriceVnd !== null)
+  if (saleScope === 'CABIN_ONLY') {
+    if (cruise.saleCurrency === 'VND' && !pricingPolicyVersion && cabinTypes?.length
+      && !cabinTypes.some(type => type.baseFare != null || type.approvedRoomPriceVnd === undefined)
+      && cabinTypes.some(type => isWholeVnd(type.approvedRoomPriceVnd) && type.approvedRoomPriceVnd > 0)) return 'cabin-only'
+    return catalog?.cruiseId === cruise.cruiseId && catalog.fareManaged === false && !catalog.offers.length
+      && !hasRoomEvidence && Boolean(pricingPolicyVersion) && cabinTypes?.some(type => type.baseFare != null)
+      ? 'legacy-cabin-only' : 'unverified'
   }
-  if (cruise.saleScope !== null && cruise.saleScope !== 'WHOLE_CRUISE' && cruise.saleScope !== 'SELECTED_PACKAGES') return 'unverified'
-  if (catalog?.cruiseId !== cruise.cruiseId) return 'unverified'
+  if (saleScope !== null && saleScope !== 'WHOLE_CRUISE' && saleScope !== 'SELECTED_PACKAGES') return 'unverified'
+  if (catalog?.cruiseId !== cruise.cruiseId || hasRoomEvidence) return 'unverified'
   if (catalog.fareManaged) return 'fare'
-  return cruise.saleScope === 'SELECTED_PACKAGES' ? 'unverified' : 'legacy'
+  return saleScope === 'SELECTED_PACKAGES' || catalog.offers.length ? 'unverified' : 'legacy'
 }
 
 export type RoomRequest = { cabinId: string; passengerCount: number }
@@ -53,8 +67,8 @@ export function bookingRoomEvidence(booking: BookingDetail): { mode: 'cabin-only
   const hasGroup = booking.passengers.some(person => person.roomGroupEvidence)
   if (!hasGroup) {
     if (booking.passengers.some(person => person.farePackageOfferId)) return { mode: 'fare', groups: [] }
-    // On the audited API both historical VND bookings and V3 omit non-fare group fields.
-    if (booking.currency !== 'VND' || booking.passengers.some(person => person.tourPackageId)) return { mode: 'legacy', groups: [] }
+    // An attached tour package is historical evidence: the V3 room-only contract forbids it.
+    if (booking.passengers.some(person => person.tourPackageId)) return { mode: 'legacy', groups: [] }
     return { mode: 'unverified', groups: [] }
   }
   const unknown = { mode: 'unverified' as const, groups: [] }

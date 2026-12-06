@@ -10,6 +10,7 @@ import { BookingReadState } from './RealBookingUI'
 import styles from './CabinOnlyBooking.module.css'
 
 type MoveIntent = { booking: BookingDetail; group: BookedRoom; targetId: string }
+type MoveOutcome = 'moved' | 'moved-with-other-changes' | 'unchanged' | 'changed' | 'unverified'
 
 function financialEvidence(booking: BookingDetail) {
   return JSON.stringify([
@@ -21,7 +22,7 @@ function financialEvidence(booking: BookingDetail) {
   ])
 }
 
-function moveOutcome(latest: BookingDetail, intent: MoveIntent) {
+function moveOutcome(latest: BookingDetail, intent: MoveIntent): MoveOutcome {
   const before = intent.booking
   if (latest.bookingId !== before.bookingId || latest.cruiseId !== before.cruiseId) return 'unverified'
   const roomEvidence = bookingRoomEvidence(latest)
@@ -30,6 +31,7 @@ function moveOutcome(latest: BookingDetail, intent: MoveIntent) {
   if (!group || group.cabinType !== intent.group.cabinType
     || group.members.length !== intent.group.members.length
     || !intent.group.members.every(member => group.members.some(person => person.bookingPassengerId === member.bookingPassengerId))) return 'changed'
+  if (group.cabinId !== intent.targetId) return group.cabinId === intent.group.cabinId ? 'unchanged' : 'changed'
   const activeGroup = new Set(intent.group.members.map(member => member.bookingPassengerId))
   const after = new Map(latest.passengers.map(person => [person.bookingPassengerId, person]))
   if (before.passengers.length !== latest.passengers.length || before.bookingStatus !== latest.bookingStatus
@@ -39,8 +41,8 @@ function moveOutcome(latest: BookingDetail, intent: MoveIntent) {
       const current = after.get(person.bookingPassengerId)
       return !current || current.participationStatus !== person.participationStatus
         || current.cabinId !== person.cabinId || current.cabinGroupKey !== person.cabinGroupKey
-    })) return 'changed'
-  return group.cabinId === intent.targetId ? 'moved' : group.cabinId === intent.group.cabinId ? 'unchanged' : 'changed'
+    })) return 'moved-with-other-changes'
+  return 'moved'
 }
 
 const recoveryCopy = {
@@ -65,25 +67,32 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const group = pending?.group ?? groups.find(room => room.groupKey === groupKey)
+  const sourceId = group?.cabinId
   const cabinType = group?.cabinType
   const minCapacity = group?.members.length
   const cruiseId = booking.cruiseId
   const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
   const departed = useDeadlinePassed(booking.departureDatetime)
-  const available = useReadQuery(`booking-group-relocation:${booking.bookingId}:${cabinType}:${minCapacity}:${open}`,
+  const available = useReadQuery(`booking-group-relocation:${cruiseId}:${booking.bookingId}:${groupKey}:${sourceId}:${cabinType}:${minCapacity}:${open}`,
     useCallback(signal => open && cabinType && minCapacity
       ? realBookingApi.cabins(cruiseId, signal, { cabinType, minCapacity }) : Promise.resolve(null),
     [open, cruiseId, cabinType, minCapacity]))
   const candidates = available.data?.filter(cabin => group && cabin.cabinId !== group.cabinId
     && cabin.cabinType === group.cabinType && cabin.capacity >= group.members.length && isEmptyRoom(cabin))
-  const canMove = !disabled && !holdExpired && !departed && Boolean(booking.departureDatetime)
-    && (booking.bookingStatus !== 'Draft' || Boolean(booking.holdExpiresAt))
+  const blockedReason = holdExpired ? 'Đặt chỗ nháp đã hết hạn giữ phòng.'
+    : departed ? 'Đã đến giờ khởi hành.'
+    : !booking.departureDatetime ? 'Hồ sơ chưa cung cấp giờ khởi hành.'
+    : booking.bookingStatus === 'Draft' && !booking.holdExpiresAt ? 'Hồ sơ chưa cung cấp hạn giữ phòng.'
+    : disabled ? 'Cần hoàn tất việc cập nhật hoặc đối chiếu hồ sơ trước khi đổi phòng.' : null
+  const canMove = blockedReason === null
+  const candidateReady = !available.loading && !available.refreshing && !available.stale && !available.error
+    && candidates?.some(cabin => cabin.cabinId === targetId)
 
   async function readResult(intent: MoveIntent) {
     const latest = await realBookingApi.get(intent.booking.bookingId)
     const outcome = moveOutcome(latest, intent)
     onRead(latest)
-    if (outcome !== 'moved') {
+    if (outcome !== 'moved' && outcome !== 'moved-with-other-changes') {
       setError(recoveryCopy[outcome])
       return
     }
@@ -91,7 +100,9 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
     onUncertain(false)
     setOpen(false)
     available.retry()
-    onChanged('Đã đổi phòng cho cả nhóm')
+    onChanged(outcome === 'moved-with-other-changes'
+      ? 'Đã xác minh đổi phòng cho cả nhóm. Hồ sơ có cập nhật khác, hãy đối chiếu thông tin hiện tại.'
+      : 'Đã đổi phòng cho cả nhóm')
   }
 
   async function recover() {
@@ -110,16 +121,16 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
   }
 
   async function submit() {
-    if (lock.current || pending || !canMove || !group || available.stale
-      || !candidates?.some(cabin => cabin.cabinId === targetId)) return
+    if (lock.current || pending || !canMove || !group || !candidateReady
+      || Date.parse(booking.departureDatetime ?? '') <= Date.now()
+      || (booking.bookingStatus === 'Draft' && Date.parse(booking.holdExpiresAt ?? '') <= Date.now())) return
     lock.current = true
     setBusy(true)
     setError('')
     const intent = { booking, group, targetId }
     try {
-      let committed: BookingDetail | undefined
       try {
-        committed = await realBookingApi.changeCabin(group.members[0].bookingPassengerId, targetId, reason, true)
+        await realBookingApi.changeCabin(group.members[0].bookingPassengerId, targetId, reason, true)
       } catch (value) {
         const failure = bookingMutationFailure(value)
         if (!failure.uncertain) {
@@ -131,7 +142,6 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
       }
       setPending(intent)
       onUncertain(true)
-      if (committed && moveOutcome(committed, intent) !== 'moved') setError(recoveryCopy.unverified)
       await readResult(intent)
     } catch {
       setError(recoveryCopy.unverified)
@@ -142,7 +152,8 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
   }
 
   return <>
-    <Button tone="secondary" disabled={!pending && !canMove} onClick={() => {
+    {blockedReason && !pending && <p id={id + '-blocked'}>{blockedReason}</p>}
+    <Button tone="secondary" aria-describedby={blockedReason && !pending ? id + '-blocked' : undefined} disabled={!pending && !canMove} onClick={() => {
       if (!pending) {
         setGroup(groups.length === 1 ? groups[0].groupKey : '')
         setTarget('')
@@ -154,7 +165,7 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
     {open && <Modal title="Đổi phòng cho cả nhóm" busy={busy} onClose={() => setOpen(false)} footer={<>
       <Button tone="secondary" onClick={() => setOpen(false)} disabled={busy}>Quay lại</Button>
       {pending ? <Button busy={busy} onClick={() => void recover()}>Kiểm tra kết quả</Button> :
-        <Button busy={busy} disabled={!canMove || available.stale || !candidates?.some(cabin => cabin.cabinId === targetId)}
+        <Button busy={busy} disabled={!canMove || !candidateReady}
           onClick={() => void submit()}>Xác nhận đổi phòng</Button>}
     </>}>
       <div className={styles.groups}>
@@ -168,10 +179,12 @@ export function CabinGroupRelocation({ booking, groups, disabled, onUncertain, o
         </Field>
         {group && <>
           <RecordFacts entries={[
+            ['Phòng hiện tại', group.members[0].cabinNumber ?? 'Chưa cung cấp'],
             ['Hạng phòng đã mua', cabinTypeName(group.cabinType)],
             ['Cùng chuyển phòng', group.members.map(person => person.fullName).join(', ')],
           ]} />
           {!pending && <><BookingReadState {...available} publicResource="phòng trống cùng hạng" />
+            {available.refreshing && <p role="status">Đang cập nhật phòng trống cùng hạng…</p>}
             {candidates?.length === 0 && !available.stale && <Empty title="Chưa có phòng khác trống nguyên phòng và cùng hạng" />}</>}
           <Field htmlFor={id + '-room'} label="Phòng mới cùng hạng">
             <select id={id + '-room'} value={targetId} disabled={busy || Boolean(pending) || available.stale || !candidates?.length}
