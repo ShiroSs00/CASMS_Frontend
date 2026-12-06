@@ -134,10 +134,10 @@ function decodeReview(value: ReviewDetails, id: string) {
   }
   return value
 }
-type V3Managers = { financeOfficerId: string; shipManagerId: string; operationsManagerId: string }
-type Dispatch = { workflowVersion: 'V2' }
-  | { workflowVersion: 'V3'; managers: V3Managers }
-  | { workflowVersion: 'V3'; assignedManagersConfirmed: true }
+export type V3Managers = { financeOfficerId: string; shipManagerId: string; operationsManagerId: string }
+export type Dispatch = { workflowVersion: 'V2'; expectedScheduleRevision?: number }
+  | { workflowVersion: 'V3'; managers: V3Managers; expectedScheduleRevision?: number }
+  | { workflowVersion: 'V3'; assignedManagersConfirmed: true; expectedScheduleRevision?: number }
 
 export const staffingApi = {
   inbox: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/inbox', { signal }),
@@ -166,8 +166,11 @@ export const staffingApi = {
       throw new ApiError('', 409, 'STAFFING_OPEN_REQUEST_EXISTS')
     }
     if (!nonNegativeInteger(current.scheduleRevision)) throw new ApiError('', 502, 'STAFFING_SOURCE_REVISION_STALE')
+    if (dispatch.expectedScheduleRevision !== undefined && current.scheduleRevision !== dispatch.expectedScheduleRevision) {
+      throw new ApiError('Lịch trình chuyến đã thay đổi so với bản bạn vừa xác nhận. Vui lòng tải lại và xác nhận lại trước khi gửi.', 409, 'STAFFING_SOURCE_REVISION_STALE')
+    }
     if (dispatch.workflowVersion === 'V3' && 'managers' in dispatch
-      && (Object.values(dispatch.managers).some(manager => !manager.trim()) || new Set(Object.values(dispatch.managers)).size !== 3)) {
+      && (Object.values(dispatch.managers).some(manager => !manager.trim()) || new Set(Object.values(dispatch.managers).map(manager => manager.trim())).size !== 3)) {
       throw new ApiError('Chọn ba người phụ trách khác nhau.', 422, 'STAFFING_ASSIGNED_MANAGER_REQUIRED')
     }
     if (current.request && (current.request.workflowVersion === 'V3') !== (dispatch.workflowVersion === 'V3')) {
@@ -280,6 +283,10 @@ const errors: Record<string,string> = {
   STAFFING_HR_SUBMISSION_REQUIRED:'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
   PACKAGE_BENEFIT_UNBOUND:'Còn quyền lợi trong gói du thuyền chưa được liên kết với chương trình chuyến. Mở mục Gói du thuyền và giá bán để liên kết.',
   SHIP_MANAGER_CONFIGURATION_REQUIRED:'Tàu chưa có người quản lý hợp lệ.',
+  STAFFING_ASSIGNED_MANAGER_REQUIRED:'Cần xác minh một người ở mỗi vị trí Tài chính, Quản lý tàu và Quản lý vận hành trước khi gửi yêu cầu chuẩn bị.',
+  CRUISE_MANAGER_ALREADY_ASSIGNED:'Chuyến đã có nhân sự khác giữ vai trò phụ trách này. Tải lại phân công hiện hành và không ghi đè.',
+  CRUISE_STAFFING_ALREADY_DISPATCHED:'Hồ sơ chuẩn bị chuyến đã được bàn giao. Tải lại để đối chiếu yêu cầu hiện hành.',
+  STAFFING_WORKFLOW_VERSION_INVALID:'Phiên bản yêu cầu chuẩn bị chưa hợp lệ. Tải lại tiến độ chuyến.',
 }
 export function staffingError(error: unknown) {
   return error instanceof ApiError && error.code && errors[error.code]

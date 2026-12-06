@@ -108,7 +108,11 @@ export function CustomerAuthProvider({ children }: { children: ReactNode }) {
   }, [clearSession])
 
   const login = useCallback(async (username: string, password: string) => {
+    const previousUserId = user?.userId ?? null
     const result = await loginCustomer(username, password)
+    if (previousUserId && previousUserId !== result.user.userId) {
+      window.dispatchEvent(new CustomEvent('ocevie:customer-logout'))
+    }
     setUser(result.user)
     setStatus('authenticated')
     setSessionAccess({
@@ -119,7 +123,7 @@ export function CustomerAuthProvider({ children }: { children: ReactNode }) {
       error: '',
     })
     return result.user
-  }, [])
+  }, [user?.userId])
 
   const logout = useCallback(async () => {
     await logoutCustomer()

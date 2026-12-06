@@ -85,8 +85,12 @@ export function PassengerDetailsFields({ publicJourney = false, representativeEm
     <div className={styles.fields}>{fields.map(([key, label, type, maxLength]) => {
       const id = `person-${index}-${key}`
       const autoComplete = ({ fullName: 'name', dateOfBirth: 'bday', email: 'email', phoneNumber: 'tel' } as Record<string, string>)[key]
-      const emailRequired = publicJourney && representativeEmailRequired && index === 0 && key === 'email'
-      return <Field key={key} htmlFor={id} label={label} error={errors[id]} hint={emailRequired ? 'Bắt buộc cho người đại diện chưa đăng nhập.' : undefined}><input id={id} type={type} maxLength={maxLength} required={key === 'fullName'} aria-required={emailRequired || undefined} autoComplete={publicJourney && autoComplete ? `section-traveller${index} ${autoComplete}` : undefined} value={person[key]} aria-invalid={Boolean(errors[id])} aria-describedby={errors[id] || emailRequired ? id + '-hint' : undefined} onChange={event => update(index, key, event.target.value)} /></Field>
+      const emailRequired = representativeEmailRequired && index === 0 && key === 'email'
+      const fieldLabel = emailRequired ? 'Email *' : label
+      const emailHint = emailRequired
+        ? (publicJourney ? 'Bắt buộc cho người đại diện chưa đăng nhập.' : 'Bắt buộc để tiếp nhận đặt chỗ và hướng dẫn hợp đồng.')
+        : undefined
+      return <Field key={key} htmlFor={id} label={fieldLabel} error={errors[id]} hint={emailHint}><input id={id} type={type} maxLength={maxLength} required={key === 'fullName' || emailRequired} aria-required={emailRequired || undefined} autoComplete={publicJourney && autoComplete ? `section-traveller${index} ${autoComplete}` : undefined} value={person[key]} aria-invalid={Boolean(errors[id])} aria-describedby={errors[id] || emailRequired ? id + '-hint' : undefined} onChange={event => update(index, key, event.target.value)} /></Field>
     })}
     <Field htmlFor={`person-${index}-nationality`} label="Quốc tịch (tùy chọn)" error={errors[`person-${index}-nationality`]}>
       <select id={`person-${index}-nationality`} aria-invalid={Boolean(errors[`person-${index}-nationality`])} aria-describedby={errors[`person-${index}-nationality`] ? `person-${index}-nationality-hint` : undefined} value={person.nationality} onChange={event => update(index, 'nationality', event.target.value)}>

@@ -19,7 +19,11 @@ export function readBookingRecovery(owner: string): BookingRecovery | null {
   if (value.cabinOnlyQuoteId != null && !isCabinUuid(value.cabinOnlyQuoteId)) {
     throw new Error('Tham chiếu báo giá cần được đối chiếu trước khi tạo lại đặt chỗ.')
   }
-  return { idempotencyKey: value.idempotencyKey, cruiseId: value.cruiseId, cabinOnlyQuoteId: value.cabinOnlyQuoteId }
+  return {
+    idempotencyKey: value.idempotencyKey,
+    cruiseId: value.cruiseId,
+    ...(value.cabinOnlyQuoteId != null ? { cabinOnlyQuoteId: value.cabinOnlyQuoteId } : {}),
+  }
 }
 export function writeBookingRecovery(owner: string, value: BookingRecovery | null) {
   if (value) sessionStorage.setItem(recoveryKey(owner), JSON.stringify(value))

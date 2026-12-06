@@ -43,6 +43,7 @@ export function BookingReviewStep({
   path: (stage: number) => string
 }) {
   const quote = usable && intent ? intent.quote : null
+  const isCabinOnly = cruise?.saleScope === 'CABIN_ONLY'
   const currency = quote?.currency ?? draft.currency
   const fmt = (amount: number | null | undefined) => financialMoney(amount, currency)
   const eligiblePlans = quote?.eligiblePaymentPlans?.length ? quote.eligiblePaymentPlans : null
@@ -91,7 +92,12 @@ export function BookingReviewStep({
                   <dt>Gói du thuyền</dt>
                   <dd>{fare.templateName} ({cabinTypeName(fare.cabinType)})</dd>
                 </div>}
-                {(quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
+                {isCabinOnly ? (quote?.lineItems?.[i]?.itemTotal != null && (
+                  <div>
+                    <dt>Giá phòng</dt>
+                    <dd>{quote.lineItems[i].itemTotal > 0 ? fmt(quote.lineItems[i].itemTotal) : 'Đã bao gồm trong giá nguyên phòng'}</dd>
+                  </div>
+                )) : (quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
                   <dt>Giá gói mỗi khách</dt>
                   <dd>{fmt(quote?.lineItems?.[i]?.itemTotal ?? Number(fare?.amount))}</dd>
                 </div>}
@@ -162,7 +168,7 @@ export function BookingReviewStep({
         {quote && !quoteLoading && <>
           <dl className={styles.quoteBreakdown}>
             {quote.subtotalAmount != null && <div className={styles.quoteRow}>
-              <dt>Tạm tính gói du thuyền ({draft.passengers.length} khách)</dt>
+              <dt>{isCabinOnly ? `Tạm tính tiền phòng (${groupPassengers(draft.passengers).length} phòng)` : `Tạm tính gói du thuyền (${draft.passengers.length} khách)`}</dt>
               <dd>{fmt(quote.subtotalAmount)}</dd>
             </div>}
             {quote.portFeesAmount != null && <div className={styles.quoteRow}>
@@ -200,7 +206,9 @@ export function BookingReviewStep({
                         </strong>
                         <span>
                           {idx === 0
-                            ? <>Hạn giữ phòng dự kiến: <strong>trong 30 phút sau khi xác nhận tạo đặt chỗ</strong> (mốc tham chiếu từ báo giá: {bookingWhen(m.dueAt)} · Giờ Việt Nam)</>
+                            ? (isCabinOnly
+                              ? <>Mốc tham chiếu đợt đầu từ báo giá: <strong>{bookingWhen(m.dueAt)}</strong> · Giờ Việt Nam (hạn giữ phòng chính thức do máy chủ cấp khi tạo đặt chỗ)</>
+                              : <>Hạn giữ phòng dự kiến: <strong>trong 30 phút sau khi xác nhận tạo đặt chỗ</strong> (mốc tham chiếu từ báo giá: {bookingWhen(m.dueAt)} · Giờ Việt Nam)</>)
                             : <>Hạn thanh toán: <strong>{bookingWhen(m.dueAt)}</strong> · Giờ Việt Nam</>}
                         </span>
                       </div>

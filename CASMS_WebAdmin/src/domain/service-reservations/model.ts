@@ -9,8 +9,8 @@ export type FixedReservation = {
   status: string
   available: boolean
   blocker: string | null
-  poolCapacity: number | null
-  poolAllocated: boolean
+  poolCapacity?: number | null
+  poolAllocated?: boolean
 }
 
 export function decodeFixedReservations(value: unknown, preview = false): FixedReservation[] {
@@ -30,14 +30,18 @@ export function decodeFixedReservations(value: unknown, preview = false): FixedR
       || row.remaining !== Math.max(0, row.capacity - row.reserved)
       || typeof row.status !== 'string' || typeof row.available !== 'boolean'
       || (row.blocker !== null && typeof row.blocker !== 'string')
-      || (row.poolCapacity !== null && (!Number.isSafeInteger(row.poolCapacity) || row.poolCapacity < 1))
-      || typeof row.poolAllocated !== 'boolean') throw new Error('Thông tin lượt đặt chưa đầy đủ. Tải lại trước khi thao tác.')
+      || (row.poolCapacity != null && (!Number.isSafeInteger(row.poolCapacity) || row.poolCapacity < 1))
+      || (row.poolAllocated !== undefined && typeof row.poolAllocated !== 'boolean')) throw new Error('Thông tin lượt đặt chưa đầy đủ. Tải lại trước khi thao tác.')
     try { new Intl.DateTimeFormat('vi-VN', { timeZone: row.timeZoneId }) }
     catch { throw new Error('Chưa xác định được múi giờ phục vụ. Tải lại để kiểm tra.') }
     const key = row.id ?? `${row.startsAt}/${row.endsAt}`
     if (ids.has(key)) throw new Error('Danh sách lượt đặt bị trùng. Vui lòng tải lại.')
     ids.add(key)
-    return row
+    return {
+      ...row,
+      poolCapacity: row.poolCapacity ?? null,
+      poolAllocated: row.poolAllocated ?? false,
+    }
   })
 }
 
@@ -49,7 +53,8 @@ export function reservationMessage(code: string | null | undefined): string {
     CRUISE_NOT_BOOKABLE: 'Chuyến chưa đến giai đoạn nhận đặt dịch vụ.', SERVICE_NOT_BOOKABLE: 'Dịch vụ hiện chưa nhận đặt trước.',
     FIXED_SLOT_CATALOG_INCOMPLETE: 'Cần Quản lý dịch vụ bổ sung thời lượng mỗi lượt và sức chứa trong danh mục dịch vụ.',
     FIXED_SLOT_PLACEMENT_REQUIRED: 'Cần Quản lý tàu bố trí khu vực phục vụ và POS trước khi mở nhận đặt.',
-    FIXED_SLOT_SHARED_CAPACITY: 'Các lượt cùng giờ chưa đủ công suất chung để nhận thêm khách. Kiểm tra những lượt đang mở hoặc còn khách đã đặt.',
+    FIXED_SLOT_SHARED_CAPACITY: 'Có dịch vụ khác đang sử dụng cùng khu vực hoặc máy POS trong khoảng giờ này. Kiểm tra phương án bố trí và các lượt đang phục vụ.',
+    FIXED_SLOT_ALLOCATION_REQUIRES_OPEN: 'Chỉ cấu hình công suất khi mở lượt đặt.',
     FIXED_SLOT_POOL_CAPACITY_MISMATCH: 'Giới hạn phục vụ chung đã được xác lập. Tải lại để dùng giới hạn hiện tại.',
     FIXED_SLOT_CAPACITY_HAS_HISTORY: 'Lượt này đã có lịch sử đặt. Giữ nguyên sức chứa và điều chỉnh các lượt khác.',
     FIXED_SLOT_CAPACITY_BELOW_RESERVED: 'Sức chứa không được thấp hơn số chỗ khách đã đặt.',

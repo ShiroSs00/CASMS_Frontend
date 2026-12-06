@@ -1718,6 +1718,36 @@
   },
   {
     "method": "GET",
+    "path": "/booking/{bookingId}/contract/print",
+    "mode": "ANY",
+    "permissions": [
+      "BOOKING_READ"
+    ],
+    "source": "com/casms/booking/controller/BookingController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/invoices/booking/{bookingId}",
+    "mode": "ANY",
+    "permissions": [
+      "PAYMENT_READ",
+      "INVOICE_GENERATE"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/invoices/{invoiceId}",
+    "mode": "ANY",
+    "permissions": [
+      "PAYMENT_READ",
+      "INVOICE_GENERATE",
+      "PAYMENT_PROCESS"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
     "path": "/trip-schedule-versions/eligible-sources",
     "mode": "ANY",
     "permissions": [

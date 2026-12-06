@@ -1,6 +1,9 @@
-import type { ReactNode } from 'react'
-import { Badge, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { useCallback, useState, type ReactNode } from 'react'
+import { Badge, Button, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { useSessionAccess } from '@/shared/auth'
 import type { BookingDetail } from '../api/real-booking-api'
+import { getContractHtml } from '../api/contract-document-api'
+import { ContractDocumentViewer } from './ContractDocumentViewer'
 import { bookingRoomEvidence } from '../model/cabin-only-booking'
 import { bookingMoney, cabinTypeName } from '../model/booking-presentation'
 import { useDeadlinePassed } from '@/shared/lib/use-deadline'
@@ -36,6 +39,13 @@ export function BookingPaymentFacts({ booking }: { booking: BookingDetail }) {
 
 export function BookingRecord({ booking, contractAction, summaryInHeader = false }:
   { booking: BookingDetail; contractAction?: ReactNode; summaryInHeader?: boolean }) {
+  const access = useSessionAccess()
+  const [contractViewerOpen, setContractViewerOpen] = useState(false)
+  const canReadContract = access.status === 'ready' && access.canDo('BOOKING_READ')
+  const loadContract = useCallback(
+    (signal: AbortSignal) => getContractHtml(booking.bookingId, signal),
+    [booking.bookingId],
+  )
   const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
   const rooms = bookingRoomEvidence(booking)
   return <div className={styles.sections}>
@@ -89,6 +99,22 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
         ['Ghi nhận bản ký lúc', bookingWhen(booking.contractAcceptedAt)],
       ]} />
       {booking.contractSigningInstructions && <p>{booking.contractSigningInstructions}</p>}
+      {canReadContract && (
+        <div className={styles.actions}>
+          <Button tone="secondary" size="compact" autoWidth onClick={() => setContractViewerOpen(true)}>
+            Xem &amp; in hợp đồng
+          </Button>
+        </div>
+      )}
+      <ContractDocumentViewer
+        open={contractViewerOpen}
+        scopeKey={`admin-record:${access.userId ?? ''}:${booking.bookingId}`}
+        bookingReference={booking.bookingReference}
+        contractStatus={booking.contractStatus}
+        contractDocumentReference={booking.contractDocumentReference}
+        loadHtml={loadContract}
+        onClose={() => setContractViewerOpen(false)}
+      />
       {contractAction}
     </Panel>
     <Panel id={summaryInHeader ? 'booking-payment' : undefined} title="Thanh toán">

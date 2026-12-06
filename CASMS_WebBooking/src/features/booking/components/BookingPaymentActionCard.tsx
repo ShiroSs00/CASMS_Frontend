@@ -4,6 +4,8 @@ import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Notice } from '@/shared/ui'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api'
+import { contractReviewScopeKey, getContractHtml } from '../api/contract-document-api'
+import { ContractDocumentViewer } from './ContractDocumentViewer'
 import {
   CheckoutOutcomeUncertainError,
   matchesPendingAttemptIntent,
@@ -16,6 +18,7 @@ import {
 } from '../api/sepay-payment-api'
 import { bookingMoney } from '../model/booking-presentation'
 import { collectibleBalance } from '../model/booking-financials'
+import { isVerifiedBookingOwner } from '../model/booking-ownership'
 import { HOLD_EXPIRED_CUSTOMER_COPY, isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingWhen } from '../model/real-booking-view'
 import { VietQrCheckoutModal } from './VietQrCheckoutModal'
@@ -43,12 +46,27 @@ export function BookingPaymentActionCard({
   onBookingReload: () => void
 }) {
   const access = useSessionAccess()
-  const isPassenger = access.status === 'ready' && access.roles.includes('PASSENGER')
+  const isPassenger = isVerifiedBookingOwner(access, booking.bookedByUserId)
   const userId = access.userId ?? ''
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [paidDraftContractBusy, setPaidDraftContractBusy] = useState(false)
+  const [paidDraftContractUnknown, setPaidDraftContractUnknown] = useState(false)
   const [paidDraftContractError, setPaidDraftContractError] = useState('')
   const [paidDraftContractNotice, setPaidDraftContractNotice] = useState('')
+  const [paidDraftViewerOpen, setPaidDraftViewerOpen] = useState(false)
+  const reviewScope = contractReviewScopeKey(userId, booking)
+  const [paidDraftReview, setPaidDraftReview] = useState<{ scope: string; docHash: string | null; checked: boolean }>({
+    scope: reviewScope,
+    docHash: null,
+    checked: false,
+  })
+  const currentPaidDraftReview = paidDraftReview.scope === reviewScope
+    ? paidDraftReview
+    : { scope: reviewScope, docHash: null, checked: false }
+  const loadPaidDraftContract = useCallback(
+    (signal: AbortSignal) => getContractHtml(booking.bookingId, signal),
+    [booking.bookingId],
+  )
 
   // BP-002: Schedule automatic expiry transition at holdExpiresAt without requiring manual reload.
   useEffect(() => {
@@ -77,7 +95,15 @@ export function BookingPaymentActionCard({
     booking.bookingStatus === 'Draft' && booking.contractStatus !== 'Accepted'
 
   async function acceptPaidDraftContract() {
-    if (paidDraftContractBusy) return
+    if (
+      !isPassenger
+      || !userId
+      || paidDraftContractBusy
+      || paidDraftContractUnknown
+      || !currentPaidDraftReview.checked
+      || booking.bookingStatus !== 'Draft'
+      || booking.contractStatus === 'Accepted'
+    ) return
     if (isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt, Date.now())) {
       setNowMs(Date.now())
       setPaidDraftContractError(HOLD_EXPIRED_CUSTOMER_COPY)
@@ -92,9 +118,16 @@ export function BookingPaymentActionCard({
       setPaidDraftContractNotice('Đã chấp nhận hợp đồng điện tử thành công.')
       onBookingReload()
     } catch (reason) {
-      setPaidDraftContractError(
-        reason instanceof Error ? reason.message : 'Chưa thể chấp nhận hợp đồng điện tử. Vui lòng thử lại.',
-      )
+      if (mutationOutcomeUnknown(reason)) {
+        setPaidDraftContractUnknown(true)
+        setPaidDraftContractError(
+          'Chưa xác định được kết quả chấp nhận hợp đồng. Vui lòng tải lại để đối chiếu trước khi thử lại.',
+        )
+      } else {
+        setPaidDraftContractError(
+          reason instanceof Error ? reason.message : 'Chưa thể chấp nhận hợp đồng điện tử. Vui lòng thử lại.',
+        )
+      }
     } finally {
       setPaidDraftContractBusy(false)
     }
@@ -102,6 +135,27 @@ export function BookingPaymentActionCard({
 
   // BP-001: Only short-circuit to completed state when contract is accepted and booking is Confirmed.
   if (isFullyPaid && !draftHoldExpired && !needsContractAcceptance) {
+    if (booking.bookingStatus === 'Draft') {
+      return (
+        <div className={styles.paymentActionBox} role="status">
+          <div className={styles.paymentHeaderRow}>
+            <strong>Trạng thái thanh toán</strong>
+            <Badge label="Đã thanh toán đủ" tone="success" />
+          </div>
+          <Notice title="Đang chờ hệ thống xác nhận đặt chỗ" tone="info">
+            <p>
+              Khoản thanh toán và hợp đồng đã được ghi nhận, nhưng đặt chỗ vẫn đang ở trạng thái Nháp. Vui lòng tải lại
+              để đối chiếu trạng thái xác nhận mới nhất; không thanh toán lại.
+            </p>
+            <div className={styles.actions}>
+              <Button tone="secondary" size="compact" autoWidth onClick={onBookingReload}>
+                Tải lại trạng thái đặt chỗ
+              </Button>
+            </div>
+          </Notice>
+        </div>
+      )
+    }
     return (
       <div className={styles.paymentActionBox} role="status">
         <div className={styles.paymentHeaderRow}>
@@ -123,20 +177,70 @@ export function BookingPaymentActionCard({
         </div>
         <Notice title="Xác nhận hợp đồng điện tử để hoàn tất đặt chỗ" tone="info">
           <p>
-            Đặt chỗ đã thanh toán đủ. Vui lòng chấp nhận hợp đồng điện tử để hệ thống chuyển đặt chỗ sang{' '}
+            Đặt chỗ đã thanh toán đủ. Vui lòng xem và chấp nhận hợp đồng điện tử để hệ thống chuyển đặt chỗ sang{' '}
             <strong>Đã xác nhận</strong> trước khi hết thời hạn giữ chỗ.
           </p>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', margin: '8px 0' }}>
+            <input
+              type="checkbox"
+              checked={currentPaidDraftReview.checked}
+              disabled={paidDraftContractBusy || paidDraftContractUnknown}
+              onChange={event => {
+                setPaidDraftReview({
+                  scope: reviewScope,
+                  docHash: currentPaidDraftReview.docHash,
+                  checked: event.target.checked,
+                })
+                setPaidDraftContractError('')
+              }}
+            />
+            <span>Tôi đã xem và đồng ý với nội dung hợp đồng điện tử của đặt chỗ này.</span>
+          </label>
           <div className={styles.actions}>
+            <Button
+              tone="secondary"
+              size="compact"
+              autoWidth
+              disabled={paidDraftContractBusy}
+              onClick={() => setPaidDraftViewerOpen(true)}
+            >
+              Xem hợp đồng
+            </Button>
             <Button
               autoWidth
               busy={paidDraftContractBusy}
-              disabled={paidDraftContractBusy}
+              disabled={paidDraftContractBusy || paidDraftContractUnknown || !currentPaidDraftReview.checked}
               onClick={() => void acceptPaidDraftContract()}
             >
               {paidDraftContractBusy ? 'Đang ghi nhận hợp đồng…' : 'Chấp nhận hợp đồng điện tử'}
             </Button>
+            {paidDraftContractUnknown && (
+              <Button tone="secondary" size="compact" autoWidth onClick={onBookingReload}>
+                Tải lại để đối chiếu hợp đồng
+              </Button>
+            )}
           </div>
         </Notice>
+        <ContractDocumentViewer
+          open={paidDraftViewerOpen}
+          scopeKey={`paid-draft:${reviewScope}`}
+          bookingReference={booking.bookingReference}
+          contractStatus={booking.contractStatus}
+          contractDocumentReference={booking.contractDocumentReference}
+          loadHtml={loadPaidDraftContract}
+          onClose={() => setPaidDraftViewerOpen(false)}
+          onDocumentLoaded={nextHash => {
+            setPaidDraftReview(prev => {
+              const sameScope = prev.scope === reviewScope
+              const docChanged = sameScope && prev.docHash !== null && prev.docHash !== nextHash
+              return {
+                scope: reviewScope,
+                docHash: nextHash,
+                checked: sameScope && !docChanged ? prev.checked : false,
+              }
+            })
+          }}
+        />
         {paidDraftContractNotice && (
           <Notice title="Hợp đồng điện tử" tone="success">
             {paidDraftContractNotice}
@@ -194,7 +298,22 @@ function BookingPaymentActionCardContent({
   const [activeOrder, setActiveOrder] = useState<SepayCheckoutOrder | null>(null)
   const [busy, setBusy] = useState(false)
   const [contractBusy, setContractBusy] = useState(false)
+  const [contractUnknown, setContractUnknown] = useState(false)
   const [contractNotice, setContractNotice] = useState('')
+  const [contractViewerOpen, setContractViewerOpen] = useState(false)
+  const reviewScope = contractReviewScopeKey(userId, booking)
+  const [contractReview, setContractReview] = useState<{ scope: string; docHash: string | null; checked: boolean }>({
+    scope: reviewScope,
+    docHash: null,
+    checked: false,
+  })
+  const currentContractReview = contractReview.scope === reviewScope
+    ? contractReview
+    : { scope: reviewScope, docHash: null, checked: false }
+  const loadOnlineContract = useCallback(
+    (signal: AbortSignal) => getContractHtml(booking.bookingId, signal),
+    [booking.bookingId],
+  )
   const [error, setError] = useState('')
   const [balanceChanged, setBalanceChanged] = useState(false)
   const [unresolvedIntent, setUnresolvedIntent] = useState<PendingAttemptIntent | null>(() =>
@@ -204,7 +323,15 @@ function BookingPaymentActionCardContent({
   const lock = useRef(false)
 
   async function acceptOnlineContract() {
-    if (contractBusy || lock.current) return
+    if (
+      !userId
+      || contractBusy
+      || contractUnknown
+      || lock.current
+      || !currentContractReview.checked
+      || booking.bookingStatus !== 'Draft'
+      || booking.contractStatus === 'Accepted'
+    ) return
     if (
       isBookingHoldExpired(
         optionsQuery.data?.bookingStatus ?? booking.bookingStatus,
@@ -226,7 +353,12 @@ function BookingPaymentActionCardContent({
       onBookingReload()
       optionsQuery.retry()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Chưa thể chấp nhận hợp đồng điện tử. Vui lòng thử lại.')
+      if (mutationOutcomeUnknown(reason)) {
+        setContractUnknown(true)
+        setError('Chưa xác định được kết quả chấp nhận hợp đồng. Vui lòng tải lại để đối chiếu trước khi thử lại.')
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Chưa thể chấp nhận hợp đồng điện tử. Vui lòng thử lại.')
+      }
     } finally {
       setContractBusy(false)
     }
@@ -408,15 +540,70 @@ function BookingPaymentActionCardContent({
         <Notice title="Xác nhận hợp đồng điện tử" tone="info">
           <p>
             Để đặt chỗ tự động chuyển sang <strong>Đã xác nhận</strong> ngay khi thanh toán đủ khoản yêu cầu qua
-            VietQR, vui lòng chấp nhận hợp đồng điện tử trực tuyến.
+            VietQR, vui lòng xem và chấp nhận hợp đồng điện tử trực tuyến.
           </p>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', margin: '8px 0' }}>
+            <input
+              type="checkbox"
+              checked={currentContractReview.checked}
+              disabled={contractBusy || contractUnknown || busy}
+              onChange={event => {
+                setContractReview({
+                  scope: reviewScope,
+                  docHash: currentContractReview.docHash,
+                  checked: event.target.checked,
+                })
+                setError('')
+              }}
+            />
+            <span>Tôi đã xem và đồng ý với nội dung hợp đồng điện tử của đặt chỗ này.</span>
+          </label>
           <div className={styles.actions}>
-            <Button autoWidth busy={contractBusy} disabled={contractBusy || busy} onClick={() => void acceptOnlineContract()}>
+            <Button
+              tone="secondary"
+              size="compact"
+              autoWidth
+              disabled={contractBusy || busy}
+              onClick={() => setContractViewerOpen(true)}
+            >
+              Xem hợp đồng
+            </Button>
+            <Button
+              autoWidth
+              busy={contractBusy}
+              disabled={contractBusy || contractUnknown || busy || !currentContractReview.checked}
+              onClick={() => void acceptOnlineContract()}
+            >
               {contractBusy ? 'Đang ghi nhận hợp đồng…' : 'Chấp nhận hợp đồng điện tử'}
             </Button>
+            {contractUnknown && (
+              <Button tone="secondary" size="compact" autoWidth onClick={handleReloadAll}>
+                Tải lại để đối chiếu hợp đồng
+              </Button>
+            )}
           </div>
         </Notice>
       )}
+      <ContractDocumentViewer
+        open={contractViewerOpen}
+        scopeKey={`online:${reviewScope}`}
+        bookingReference={booking.bookingReference}
+        contractStatus={booking.contractStatus}
+        contractDocumentReference={booking.contractDocumentReference}
+        loadHtml={loadOnlineContract}
+        onClose={() => setContractViewerOpen(false)}
+        onDocumentLoaded={nextHash => {
+          setContractReview(prev => {
+            const sameScope = prev.scope === reviewScope
+            const docChanged = sameScope && prev.docHash !== null && prev.docHash !== nextHash
+            return {
+              scope: reviewScope,
+              docHash: nextHash,
+              checked: sameScope && !docChanged ? prev.checked : false,
+            }
+          })
+        }}
+      />
       {contractNotice && (
         <Notice title="Hợp đồng điện tử" tone="success">
           {contractNotice}

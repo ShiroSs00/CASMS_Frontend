@@ -81,22 +81,24 @@ function WindowReservations({ window, cruiseStatus, parentStale }: { window: Ser
   const [uncertain, setUncertain] = useState(false)
   const [confirmation, setConfirmation] = useState<{ slot: FixedReservation; open: boolean } | null>(null)
   const [allocation, setAllocation] = useState('')
-  const [pool, setPool] = useState('')
+  const [regenerateOpen, setRegenerateOpen] = useState(false)
+  const [regenerateLocation, setRegenerateLocation] = useState('')
   const [date, setDate] = useState('')
   const [onlyOpen, setOnlyOpen] = useState(false)
   const [rosterSlotId, setRosterSlotId] = useState<string | null>(null)
   const [now, setNow] = useState(Date.now)
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer) }, [])
   const lock = useRef(false)
-  useFormChanges(Boolean(location.trim() || confirmation), busy)
+  useFormChanges(Boolean(location.trim() || regenerateLocation.trim() || confirmation || regenerateOpen), busy)
   const canWrite = access.has('CRUISE_VALIDATE')
+  const canRegenerate = canWrite && window.status === 'ACTIVE' && !['CANCELLED', 'COMPLETED'].includes(cruiseStatus)
   const canReadRoster = access.canDo('SERVICE_REQUEST_READ')
     && (access.roles.includes('OPERATIONS_MANAGER') || access.roles.includes('ADMIN') || access.roles.includes('ONBOARD_STAFF'))
   const stale = rows.stale || parentStale
   const disabled = busy || stale || uncertain
   const items = rows.data ?? []
   const rosterSlot = rosterSlotId ? items.find(row => row.id === rosterSlotId) ?? null : null
-  const poolCapacity = items.find(row => row.poolCapacity !== null)?.poolCapacity ?? preview?.find(row => row.poolCapacity !== null)?.poolCapacity
+  const legacyPoolCapacity = items.find(row => row.poolCapacity != null)?.poolCapacity ?? preview?.find(row => row.poolCapacity != null)?.poolCapacity ?? null
   const summary = reservationSummary(items)
   const day = (row: FixedReservation) => new Intl.DateTimeFormat('sv-SE', { timeZone: row.timeZoneId, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(row.startsAt))
   const dates = [...new Set(items.map(day))]
@@ -108,7 +110,7 @@ function WindowReservations({ window, cruiseStatus, parentStale }: { window: Ser
     lock.current = true; setBusy(true)
     try {
       await fixedReservationsApi.list(cruiseId, window.id)
-      setUncertain(false); setError(''); setPreview(null); setConfirmation(null); rows.retry()
+      setUncertain(false); setError(''); setPreview(null); setConfirmation(null); setRegenerateOpen(false); rows.retry()
       setSuccess('Đã đối chiếu danh sách hiện tại. Kiểm tra các lượt trước khi tiếp tục.')
     } catch (cause) { setError(errorCopy(cause)) }
     finally { lock.current = false; setBusy(false) }
@@ -140,7 +142,7 @@ function WindowReservations({ window, cruiseStatus, parentStale }: { window: Ser
           size="compact"
           autoWidth
           disabled={disabled || (row.status !== 'OPEN' && (!phaseAllowsOpening || Date.parse(row.startsAt) <= now))}
-          onClick={() => { setError(''); setAllocation(String(row.capacity)); setPool(''); setConfirmation({ slot: row, open: row.status !== 'OPEN' }) }}
+          onClick={() => { setError(''); setAllocation(String(row.capacity)); setConfirmation({ slot: row, open: row.status !== 'OPEN' }) }}
         >
           {row.status === 'OPEN' ? 'Tạm đóng nhận đặt' : 'Mở nhận đặt'}
         </Button>
@@ -175,7 +177,10 @@ function WindowReservations({ window, cruiseStatus, parentStale }: { window: Ser
     {success && <Notice tone="success" title="Đã cập nhật">{success}</Notice>}
     <section className={styles.prepare} aria-label="Chuẩn bị lượt đặt">
       <div><h3>Chuẩn bị giờ cho khách chọn</h3><p>Xem trước cách chia lượt theo thời lượng và sức chứa trong danh mục dịch vụ. Tạo lượt không tự mở nhận khách.</p></div>
-      {canWrite && <Button autoWidth tone="secondary" disabled={disabled} onClick={() => void act(async () => setPreview(await fixedReservationsApi.preview(cruiseId, window.id)), 'Đã tải các giờ dự kiến. Kiểm tra trước khi tạo lượt.')}>Xem trước các lượt</Button>}
+      {canWrite && <div className={styles.actions}>
+        <Button autoWidth tone="secondary" disabled={disabled} onClick={() => void act(async () => setPreview(await fixedReservationsApi.preview(cruiseId, window.id)), 'Đã tải các giờ dự kiến. Kiểm tra trước khi tạo lượt.')}>Xem trước các lượt</Button>
+        {canRegenerate && <Button autoWidth tone="secondary" disabled={disabled} onClick={() => { setError(''); setRegenerateLocation(location); setRegenerateOpen(true) }}>Tái tạo lượt dịch vụ</Button>}
+      </div>}
       {preview && <>
         <p><strong>{preview.length} lượt · {reservationSummary(preview).seats} chỗ</strong> theo cấu hình hiện tại. Khoảng cuối không đủ thời lượng sẽ không tạo lượt.</p>
         {preview.length === 0 ? <p>Khung mở cửa chưa đủ thời gian cho một lượt. Điều chỉnh thời lượng dịch vụ hoặc khung mở cửa trước khi tạo.</p> : <div className={styles.previewList} aria-label="Các giờ dự kiến">{preview.map(row => <div key={row.startsAt}><strong>{timeLabel(row)}</strong><span>{row.capacity} chỗ · {row.id ? 'Đã có lượt' : reservationMessage(row.blocker)}</span></div>)}</div>}
@@ -206,22 +211,43 @@ function WindowReservations({ window, cruiseStatus, parentStale }: { window: Ser
         {slotAction(row)}
       </article>)}</div></> : <p>{items.length ? 'Không có lượt phù hợp với bộ lọc. Chọn ngày khác hoặc bỏ lọc lượt đang mở.' : 'Chưa tạo lượt nào. Xem trước các giờ dự kiến để chuẩn bị lượt cho khách.'}</p>}
     </>}
-    <details className={styles.pool}><summary>Khả năng phục vụ chung của chuyến</summary>
-      <p>{poolCapacity != null ? `Giới hạn đã xác lập: ${poolCapacity} khách đồng thời, áp dụng chung cho các lượt tham gia nguồn lực này.` : 'Chưa xác lập giới hạn chung. Khi có các dịch vụ phục vụ trùng giờ, cần xác minh khả năng phục vụ chung trước khi mở thêm lượt.'}</p>
-      <p>Các lượt đang mở sử dụng phần sức chứa đã cấp. Lượt tạm đóng vẫn giữ phần công suất của các yêu cầu khách đã đặt.</p>
-    </details>
+    {legacyPoolCapacity != null && <details className={styles.pool}><summary>Thông tin giới hạn phục vụ chung (dữ liệu lịch sử · chỉ xem)</summary>
+      <p>Giới hạn lịch sử ghi nhận từ dữ liệu cũ: {legacyPoolCapacity} khách đồng thời. Phiên bản hiện hành kiểm soát xung đột khu vực và POS theo cấu hình bố trí.</p>
+    </details>}
+    {regenerateOpen && <Modal title="Tái tạo lượt dịch vụ" busy={busy} onClose={() => { if (!busy) setRegenerateOpen(false) }} footer={<>
+      <Button tone="secondary" disabled={busy} onClick={() => setRegenerateOpen(false)}>Quay lại</Button>
+      <Button disabled={disabled || !regenerateLocation.trim() || regenerateLocation.trim().length > 250} onClick={() => void act(async () => {
+        const canonical = await fixedReservationsApi.generate(cruiseId, window.id, regenerateLocation, true)
+        setPreview(null)
+        setRegenerateOpen(false)
+        setRegenerateLocation('')
+        if (rosterSlotId && !canonical.some(row => row.id === rosterSlotId)) setRosterSlotId(null)
+        if (date && !canonical.some(row => day(row) === date)) setDate('')
+      }, 'Đã tái tạo lượt dịch vụ theo cấu hình hiện hành. Các lượt mới chưa tự động mở nhận đặt.', true)}>Xác nhận tái tạo lượt</Button>
+    </>}>
+      <div className={styles.stack}>
+        <p><strong>{window.serviceName}</strong> · {journeyTime(window.startsAt, window.timeZoneId ?? SHIP_TIME_ZONE)} → {journeyTime(window.endsAt, window.timeZoneId ?? SHIP_TIME_ZONE)}</p>
+        <Notice title="Lưu ý trước khi tái tạo lượt" tone="warning">
+          <ul>
+            <li>Các lượt tương lai không còn phù hợp với cấu hình hiện hành và chưa từng có lịch sử yêu cầu đặt có thể được thay thế.</li>
+            <li>Hệ thống giữ nguyên các lượt đã qua, lượt đã hủy và mọi lượt đã từng có lịch sử đặt chỗ.</li>
+            <li>Các lượt mới được tạo sẽ ở trạng thái chưa mở nhận đặt.</li>
+          </ul>
+        </Notice>
+        <Field htmlFor="fixed-regenerate-location" label="Địa điểm phục vụ khách *" hint="Tối đa 250 ký tự. Ví dụ: Spa tầng 3, quầy tiếp đón.">
+          <input id="fixed-regenerate-location" required maxLength={250} value={regenerateLocation} disabled={busy} onChange={event => setRegenerateLocation(event.target.value)}/>
+        </Field>
+        {error && <Notice title="Chưa hoàn tất tái tạo lượt" tone="error"><p>{error}</p>{uncertain && <Button disabled={busy} tone="secondary" onClick={() => void recover()}>Đối chiếu kết quả</Button>}</Notice>}
+      </div>
+    </Modal>}
     {confirmation && <Modal title={confirmation.open ? 'Mở nhận đặt cho lượt này' : 'Tạm đóng nhận đặt'} busy={busy} onClose={() => setConfirmation(null)} footer={<>
       <Button tone="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Quay lại</Button>
-      <Button disabled={disabled || (confirmation.open && (!Number.isSafeInteger(Number(allocation)) || Number(allocation) < 1 || (Boolean(pool) && (!Number.isSafeInteger(Number(pool)) || Number(pool) < 1))))} onClick={() => void act(() => fixedReservationsApi.setOpen(cruiseId, window.id, confirmation.slot.id!, confirmation.open ? { open: true, slotCapacity: Number(allocation), ...(pool && poolCapacity == null ? { poolCapacity: Number(pool) } : {}) } : { open: false }), confirmation.open ? 'Lượt đã mở nhận đặt. Khách có thể chọn khi các điều kiện phục vụ còn hợp lệ.' : 'Đã dừng nhận khách mới. Các yêu cầu đã đặt được giữ nguyên.', true)}>{confirmation.open ? 'Mở nhận đặt' : 'Xác nhận tạm đóng'}</Button>
+      <Button disabled={disabled || (confirmation.open && (!Number.isSafeInteger(Number(allocation)) || Number(allocation) < 1))} onClick={() => void act(() => fixedReservationsApi.setOpen(cruiseId, window.id, confirmation.slot.id!, confirmation.open ? { open: true, slotCapacity: Number(allocation) } : { open: false }), confirmation.open ? 'Lượt đã mở nhận đặt. Khách có thể chọn khi các điều kiện phục vụ còn hợp lệ.' : 'Đã dừng nhận khách mới. Các yêu cầu đã đặt được giữ nguyên.', true)}>{confirmation.open ? 'Mở nhận đặt' : 'Xác nhận tạm đóng'}</Button>
     </>}>
       <div className={styles.stack}><p><strong>{window.serviceName}</strong> · {timeLabel(confirmation.slot)}</p>
         <p>Đã đặt {confirmation.slot.reserved}/{confirmation.slot.capacity} chỗ.</p>
         {!confirmation.open ? <p>Dừng nhận khách mới cho lượt này. Các yêu cầu đã đặt và chỗ đang giữ vẫn được giữ nguyên.</p> : <>
           <Field htmlFor="fixed-allocation" label="Số khách tối đa của lượt" hint="Không vượt sức chứa dịch vụ. Lượt đã có lịch sử đặt phải giữ nguyên sức chứa."><input id="fixed-allocation" type="number" min={Math.max(1, confirmation.slot.reserved)} step={1} value={allocation} disabled={busy} onChange={event => setAllocation(event.target.value)}/></Field>
-          {poolCapacity == null ? <details><summary>Xác lập giới hạn phục vụ chung khi cần phục vụ song song</summary>
-            <p>Chỉ nhập sau khi xác minh tổng số khách có thể phục vụ đồng thời. Giới hạn áp dụng cho cả chuyến và không đổi tại đây sau khi lưu.</p>
-            <Field htmlFor="fixed-pool" label="Tổng khách phục vụ đồng thời của nguồn lực chung"><input id="fixed-pool" type="number" min={1} step={1} value={pool} disabled={busy} onChange={event => setPool(event.target.value)}/></Field>
-          </details> : <p>Giới hạn phục vụ chung: {poolCapacity} khách đồng thời.</p>}
         </>}
         {error && <Notice title="Chưa hoàn tất thay đổi" tone="error"><p>{error}</p>{uncertain && <Button disabled={busy} tone="secondary" onClick={() => void recover()}>Đối chiếu kết quả</Button>}</Notice>}
       </div>
