@@ -1,6 +1,20 @@
 import { ApiError } from '@/shared/api'
-import { assignmentOptionHardBlockers, placementKey, resolveServicePosRequirement } from './ship-review'
-import { staffingApi, staffingError, type AssignmentOption, type Placement, type ReviewDetails, type StaffingRequest } from './staffing-api'
+import {
+  assignmentOptionHardBlockers,
+  hasAuthoritativeTerminalMetadata,
+  placementKey,
+  resolveAuthoritativeTerminal,
+  resolveServicePosRequirement,
+} from './ship-review'
+import {
+  staffingApi,
+  staffingError,
+  type AssignmentOption,
+  type Placement,
+  type ReviewDetails,
+  type StaffingRequest,
+  type Terminal,
+} from './staffing-api'
 
 export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE'
 export type PlanReadback = { before: StaffingRequest; label: string; match: (details: ReviewDetails) => boolean }
@@ -30,6 +44,130 @@ export function sameAreas(details: ReviewDetails, ids: readonly string[]) {
 export function placedPos(details: ReviewDetails, areaId: string, terminalId: string) {
   return details.request.activeAreaIds?.includes(areaId) === true &&
     details.areas.find(area => area.areaId === areaId)?.terminals.some(terminal => terminal.terminalId === terminalId) === true
+}
+
+export function movedPos(
+  details: ReviewDetails,
+  before: StaffingRequest,
+  targetAreaId: string,
+  terminalId: string,
+  previousAreaId: string | null,
+) {
+  if (details.request.id !== before.id || details.request.cruiseId !== before.cruiseId) return false
+  if (!placedPos(details, targetAreaId, terminalId)) return false
+  if (previousAreaId && previousAreaId !== targetAreaId) {
+    const oldArea = details.areas.find(area => area.areaId === previousAreaId)
+    if (oldArea?.terminals.some(terminal => terminal.terminalId === terminalId)) return false
+  }
+  const physical = resolveAuthoritativeTerminal(details, terminalId)
+  if (!hasAuthoritativeTerminalMetadata(physical)) return false
+  return physical.areaId === targetAreaId && physical.enabled !== false
+}
+
+export function detachedPos(
+  details: ReviewDetails,
+  before: StaffingRequest,
+  areaId: string,
+  terminalId: string,
+) {
+  if (details.request.id !== before.id || details.request.cruiseId !== before.cruiseId) return false
+  const area = details.areas.find(item => item.areaId === areaId)
+  if (!area) return false
+  if (area.terminals.some(terminal => terminal.terminalId === terminalId)) return false
+  const physical = resolveAuthoritativeTerminal(details, terminalId)
+  if (!hasAuthoritativeTerminalMetadata(physical)) return false
+  return (physical.areaId === null || physical.areaId === undefined) && physical.placementStatus !== 'ASSIGNED'
+}
+
+export type EnrichedTerminalOption = {
+  terminalId: string
+  name: string
+  code: string | null
+  enabled: boolean | null
+  physicalAreaId: string | null | undefined
+  physicalAreaName: string | null
+  physicalDeckName: string | null
+  placementStatus: string | null
+  category: 'CURRENT_AREA' | 'UNASSIGNED' | 'OTHER_AREA' | 'DISABLED'
+  selectable: boolean
+  label: string
+}
+
+export function classifySelectableAreaTerminals(
+  details: ReviewDetails,
+  area: ReviewDetails['areas'][number],
+): EnrichedTerminalOption[] {
+  const attachedIds = new Set(area.terminals.map(t => t.terminalId))
+  return area.eligibleTerminals.map(partial => {
+    const full: Terminal | null = resolveAuthoritativeTerminal(details, partial.terminalId)
+    const code = full?.code ?? partial.code ?? null
+    const enabled = full?.enabled ?? partial.enabled ?? null
+    const physicalAreaId = full ? (full.areaId ?? null) : undefined
+    const physicalAreaName = full?.areaName ?? null
+    const physicalDeckName = full?.deckName ?? null
+    const placementStatus = full?.placementStatus ?? null
+    const baseName = code ? `${partial.name} (${code})` : partial.name
+
+    if (enabled === false) {
+      return {
+        terminalId: partial.terminalId,
+        name: partial.name,
+        code,
+        enabled: false,
+        physicalAreaId,
+        physicalAreaName,
+        physicalDeckName,
+        placementStatus,
+        category: 'DISABLED',
+        selectable: false,
+        label: `${baseName} · Đang tắt`,
+      }
+    }
+    if (attachedIds.has(partial.terminalId) || physicalAreaId === area.areaId) {
+      return {
+        terminalId: partial.terminalId,
+        name: partial.name,
+        code,
+        enabled,
+        physicalAreaId,
+        physicalAreaName,
+        physicalDeckName,
+        placementStatus,
+        category: 'CURRENT_AREA',
+        selectable: true,
+        label: `${baseName} · Đang gắn tại khu vực này`,
+      }
+    }
+    if (physicalAreaId && physicalAreaId !== area.areaId) {
+      const loc = [physicalAreaName ?? 'khu vực khác', physicalDeckName].filter(Boolean).join(' – ')
+      return {
+        terminalId: partial.terminalId,
+        name: partial.name,
+        code,
+        enabled,
+        physicalAreaId,
+        physicalAreaName,
+        physicalDeckName,
+        placementStatus,
+        category: 'OTHER_AREA',
+        selectable: true,
+        label: `${baseName} · Đang ở ${loc} (Cần xác nhận di chuyển)`,
+      }
+    }
+    return {
+      terminalId: partial.terminalId,
+      name: partial.name,
+      code,
+      enabled,
+      physicalAreaId,
+      physicalAreaName,
+      physicalDeckName,
+      placementStatus,
+      category: 'UNASSIGNED',
+      selectable: true,
+      label: `${baseName} · Chưa gắn khu vực`,
+    }
+  })
 }
 
 export function placedService(details: ReviewDetails, serviceId: string, target: Placement) {
@@ -122,9 +260,10 @@ export function shipV3Error(cause: unknown) {
       STAFFING_AREA_POS_REQUIRED: 'Dịch vụ hoặc khu vực này bắt buộc phải gắn máy POS hợp lệ trước khi lưu bố trí.',
       STAFFING_SERVICE_PLACEMENT_OUT_OF_SCOPE: 'Dịch vụ không còn thuộc phạm vi chương trình trên tàu hoặc đã ngừng hoạt động. Tải lại phương án để kiểm tra.',
       STALE_REVISION: 'Phương án đã được cập nhật ở phiên bản mới hơn. Tải lại để đối chiếu trước khi lưu.',
-      POS_MOVE_CONFIRMATION_REQUIRED: 'Máy POS này đang gắn ở khu vực khác và cần xác nhận di chuyển (chưa hỗ trợ di chuyển trực tiếp tại đây). Hãy chọn máy POS khác hoặc kiểm tra cấu hình POS.',
-      POS_MOVE_STALE: 'Vị trí hiện tại của máy POS đã thay đổi. Tải lại phương án để kiểm tra lại.',
-      POS_MOVE_CRUISE_CONFLICT: 'Máy POS đang được sử dụng cho chuyến khởi hành khác trùng thời gian, không thể gắn vào khu vực này.',
+      POS_MOVE_CONFIRMATION_REQUIRED: 'Máy POS đang được gắn ở khu vực khác. Cần xác nhận di chuyển máy POS trước khi lưu.',
+      POS_MOVE_STALE: 'Vị trí hiện tại của máy POS đã thay đổi. Tải lại phương án và xác nhận lại trước khi di chuyển.',
+      POS_MOVE_CRUISE_CONFLICT: 'Máy POS đang được sử dụng cho chuyến khác hoặc phương án đã duyệt nên chưa thể di chuyển.',
+      POS_TERMINAL_DISABLED: 'Máy POS đang bị tắt trong hồ sơ tàu và không thể sử dụng cho khu vực này.',
     }
     return messages[cause.code ?? ''] ?? staffingError(cause)
   }

@@ -1,3 +1,4 @@
+import { ApiError } from '@/shared/api'
 import type {
   AssignmentOption,
   AssignmentOptionBlocker,
@@ -6,6 +7,7 @@ import type {
   ReviewDetails,
   StaffingAction,
   StaffingRequest,
+  Terminal,
 } from './staffing-api'
 
 export const placementGuidance: Record<PlacementBlocker, string> = {
@@ -67,6 +69,100 @@ export function resolveServicePosRequirement(
   if (typeof service.requiresPos === 'boolean') return service.requiresPos ? 'REQUIRED' : 'OPTIONAL'
   if (typeof service.canBuyOnboard === 'boolean') return service.canBuyOnboard ? 'REQUIRED' : 'OPTIONAL'
   return 'UNKNOWN'
+}
+
+export type PosMoveRequirement =
+  | { kind: 'NO_MOVE'; terminal: Terminal }
+  | {
+    kind: 'MOVE_REQUIRED'
+    terminal: Terminal
+    sourceAreaId: string
+    sourceAreaName: string
+    sourceDeckName: string | null
+    targetAreaId: string
+    targetAreaName: string
+    targetDeckName: string | null
+    affectedServices: { serviceId: string; name: string }[]
+  }
+  | { kind: 'UNVERIFIED'; terminal: null }
+
+export function resolveAuthoritativeTerminal(details: ReviewDetails, terminalId: string): Terminal | null {
+  return details.terminalOptions.find(item => item.terminalId === terminalId) ?? null
+}
+
+export function hasAuthoritativeTerminalMetadata(terminal: Terminal | null): terminal is Terminal {
+  if (!terminal) return false
+  return terminal.placementStatus === 'ASSIGNED'
+    || terminal.placementStatus === 'UNASSIGNED'
+    || terminal.areaId !== undefined
+}
+
+export function resolveAreaDisplay(
+  details: ReviewDetails,
+  areaId: string,
+): { areaName: string; deckName: string | null } {
+  const area = details.areas.find(item => item.areaId === areaId)
+  const termMatch = details.terminalOptions.find(item => item.areaId === areaId && item.areaName)
+  let optionDeck: string | null = null
+  let optionArea: string | null = null
+  for (const svc of details.plannedServices) {
+    const opt = svc.assignmentOptions?.find(item => item.areaId === areaId)
+    if (opt) {
+      optionDeck = opt.deckName
+      optionArea = opt.areaName
+      break
+    }
+  }
+  return {
+    areaName: area?.name ?? termMatch?.areaName ?? optionArea ?? 'Khu vực phục vụ',
+    deckName: termMatch?.deckName ?? optionDeck ?? null,
+  }
+}
+
+export function affectedServicesForAreaPos(
+  details: ReviewDetails,
+  areaId: string,
+  terminalId: string,
+): { serviceId: string; name: string }[] {
+  return details.plannedServices
+    .filter(svc => svc.placements.some(pair => pair.areaId === areaId && pair.terminalId === terminalId))
+    .map(svc => ({ serviceId: svc.serviceId, name: svc.name }))
+}
+
+export function detectPosMoveRequirement(
+  details: ReviewDetails,
+  terminalId: string,
+  targetAreaId: string,
+): PosMoveRequirement {
+  const terminal = resolveAuthoritativeTerminal(details, terminalId)
+  if (!hasAuthoritativeTerminalMetadata(terminal)) {
+    return { kind: 'UNVERIFIED', terminal: null }
+  }
+  const sourceAreaId = terminal.areaId ?? null
+  if (!sourceAreaId || sourceAreaId === targetAreaId) {
+    return { kind: 'NO_MOVE', terminal }
+  }
+  const sourceDisplay = resolveAreaDisplay(details, sourceAreaId)
+  const targetDisplay = resolveAreaDisplay(details, targetAreaId)
+  return {
+    kind: 'MOVE_REQUIRED',
+    terminal,
+    sourceAreaId,
+    sourceAreaName: terminal.areaName ?? sourceDisplay.areaName,
+    sourceDeckName: terminal.deckName ?? sourceDisplay.deckName,
+    targetAreaId,
+    targetAreaName: targetDisplay.areaName,
+    targetDeckName: targetDisplay.deckName,
+    affectedServices: affectedServicesForAreaPos(details, sourceAreaId, terminalId),
+  }
+}
+
+export function extractMoveRequiredCurrentAreaId(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== 'POS_MOVE_CONFIRMATION_REQUIRED') return null
+  const details = error.details
+  if (!details || typeof details !== 'object') return null
+  const candidate = (details as { currentAreaId?: unknown }).currentAreaId
+  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null
 }
 
 export function shipReviewReady(details: ReviewDetails) {
