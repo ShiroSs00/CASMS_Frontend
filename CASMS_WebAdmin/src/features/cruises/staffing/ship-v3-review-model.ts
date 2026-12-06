@@ -1,6 +1,6 @@
 import { ApiError } from '@/shared/api'
-import { assignmentOptionHardBlockers, placementKey } from './ship-review'
-import { staffingApi, staffingError, type AssignmentOption, type ReviewDetails, type StaffingRequest } from './staffing-api'
+import { assignmentOptionHardBlockers, placementKey, resolveServicePosRequirement } from './ship-review'
+import { staffingApi, staffingError, type AssignmentOption, type Placement, type ReviewDetails, type StaffingRequest } from './staffing-api'
 
 export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE'
 export type PlanReadback = { before: StaffingRequest; label: string; match: (details: ReviewDetails) => boolean }
@@ -32,11 +32,22 @@ export function placedPos(details: ReviewDetails, areaId: string, terminalId: st
     details.areas.find(area => area.areaId === areaId)?.terminals.some(terminal => terminal.terminalId === terminalId) === true
 }
 
-export function placedService(details: ReviewDetails, serviceId: string, option: AssignmentOption) {
+export function placedService(details: ReviewDetails, serviceId: string, target: Placement) {
   const service = details.plannedServices.find(item => item.serviceId === serviceId)
-  const pair = placementKey(option)
-  return placedPos(details, option.areaId, option.terminalId) && service?.placements.some(item => placementKey(item) === pair) === true &&
-    (service.eligiblePlacements === undefined || service.eligiblePlacements.some(item => placementKey(item) === pair))
+  if (!service) return false
+  const pair = placementKey(target)
+  if (target.terminalId === null) {
+    if (details.request.hrBeforeShip !== true) return false
+    if (resolveServicePosRequirement(details.request, service) === 'REQUIRED') return false
+    const areaIsActive = details.request.activeAreaIds?.includes(target.areaId) === true
+    const areaIsEligible = service.eligibleAreaIds.length === 0 || service.eligibleAreaIds.includes(target.areaId)
+    return areaIsActive
+      && areaIsEligible
+      && service.placements.some(item => placementKey(item) === pair)
+  }
+  return placedPos(details, target.areaId, target.terminalId)
+    && service.placements.some(item => placementKey(item) === pair)
+    && (service.eligiblePlacements === undefined || service.eligiblePlacements.some(item => placementKey(item) === pair))
 }
 
 export function nextPlacementOption(details: ReviewDetails, serviceId: string, key: string) {
@@ -45,10 +56,52 @@ export function nextPlacementOption(details: ReviewDetails, serviceId: string, k
 
 export function usablePlacement(details: ReviewDetails, option: AssignmentOption) {
   const area = details.areas.find(row => row.areaId === option.areaId)
-  return !!area && assignmentOptionHardBlockers(option).length === 0 && option.availableActions.length === 1 &&
+  if (!area || assignmentOptionHardBlockers(option).length > 0) return false
+  if (option.terminalId === null) {
+    return details.request.hrBeforeShip === true
+      && (option.availableActions.includes('OPEN_AREA') || (option.availableActions.includes('ASSIGN_SERVICE') && option.assignable))
+  }
+  return option.availableActions.length === 1 &&
     (option.availableActions.includes('OPEN_AREA')
       || option.availableActions.includes('ASSIGN_AREA_POS') && area.eligibleTerminals.some(pos => pos.terminalId === option.terminalId)
       || option.availableActions.includes('ASSIGN_SERVICE') && option.assignable)
+}
+
+export type DeckAreaGroup = {
+  deckId: string
+  deckName: string
+  areas: { areaId: string; areaName: string; active: boolean }[]
+}
+
+export function groupPlacementAreasByDeck(
+  details: ReviewDetails,
+  service: ReviewDetails['plannedServices'][number],
+): DeckAreaGroup[] {
+  const activeSet = new Set(details.request.activeAreaIds ?? [])
+  const deckByArea = new Map<string, { deckId: string; deckName: string; areaName: string }>()
+  for (const opt of service.assignmentOptions ?? []) {
+    if (!deckByArea.has(opt.areaId)) {
+      deckByArea.set(opt.areaId, { deckId: opt.deckId, deckName: opt.deckName, areaName: opt.areaName })
+    }
+  }
+  const groups = new Map<string, DeckAreaGroup>()
+  const addArea = (areaId: string, areaName: string) => {
+    const meta = deckByArea.get(areaId)
+    const deckId = meta?.deckId ?? '__UNGROUPED__'
+    const deckName = meta?.deckName ?? 'Khu vực phục vụ trên tàu'
+    const existing = groups.get(deckId) ?? { deckId, deckName, areas: [] }
+    if (!existing.areas.some(a => a.areaId === areaId)) {
+      existing.areas.push({ areaId, areaName: meta?.areaName ?? areaName, active: activeSet.has(areaId) })
+    }
+    groups.set(deckId, existing)
+  }
+
+  for (const area of details.areas) {
+    if (service.eligibleAreaIds.length === 0 || service.eligibleAreaIds.includes(area.areaId) || deckByArea.has(area.areaId)) {
+      addArea(area.areaId, area.name)
+    }
+  }
+  return [...groups.values()]
 }
 
 export function matchesV3Transition(value: StaffingRequest, before: StaffingRequest, action: ShipV3Action) {
@@ -66,6 +119,12 @@ export function shipV3Error(cause: unknown) {
       STAFFING_AREA_OUT_OF_SCOPE: 'Có khu vực nằm ngoài mô hình hiện hành. Tải lại danh sách khu vực đủ điều kiện.',
       STAFFING_V3_TRANSITION_UNAVAILABLE: 'Quy trình V3 không hỗ trợ thao tác này.',
       STAFFING_RETURN_REASON_REQUIRED: 'Nhập lý do để Tài chính biết nội dung cần rà soát.',
+      STAFFING_AREA_POS_REQUIRED: 'Dịch vụ hoặc khu vực này bắt buộc phải gắn máy POS hợp lệ trước khi lưu bố trí.',
+      STAFFING_SERVICE_PLACEMENT_OUT_OF_SCOPE: 'Dịch vụ không còn thuộc phạm vi chương trình trên tàu hoặc đã ngừng hoạt động. Tải lại phương án để kiểm tra.',
+      STALE_REVISION: 'Phương án đã được cập nhật ở phiên bản mới hơn. Tải lại để đối chiếu trước khi lưu.',
+      POS_MOVE_CONFIRMATION_REQUIRED: 'Máy POS này đang gắn ở khu vực khác và cần xác nhận di chuyển (chưa hỗ trợ di chuyển trực tiếp tại đây). Hãy chọn máy POS khác hoặc kiểm tra cấu hình POS.',
+      POS_MOVE_STALE: 'Vị trí hiện tại của máy POS đã thay đổi. Tải lại phương án để kiểm tra lại.',
+      POS_MOVE_CRUISE_CONFLICT: 'Máy POS đang được sử dụng cho chuyến khởi hành khác trùng thời gian, không thể gắn vào khu vực này.',
     }
     return messages[cause.code ?? ''] ?? staffingError(cause)
   }

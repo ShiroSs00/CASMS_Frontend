@@ -10,7 +10,7 @@ export type ServiceNeed = {
   terminalId: string | null; terminalName: string | null; requiredCount: number; assignedUserIds: string[]
   operationalWindowCount?: number; uncoveredWindowCount?: number
 }
-export type Placement = { areaId: string; terminalId: string }
+export type Placement = { areaId: string; terminalId: string | null }
 export type AssignmentOptionBlocker =
   | 'ACTIVITY_AREA_CONFLICT'
   | 'SERVICE_POS_PERMISSION_REQUIRED'
@@ -24,8 +24,8 @@ export type AssignmentOption = {
   deckName: string
   areaId: string
   areaName: string
-  terminalId: string
-  terminalName: string
+  terminalId: string | null
+  terminalName: string | null
   assignable: boolean
   blockers: AssignmentOptionBlocker[]
   availableActions: AssignmentOptionAction[]
@@ -41,6 +41,8 @@ export type ReviewDetails = {
   plannedServices: { serviceId: string; name: string; eligibleAreaIds: string[]; placements: Placement[];
     eligiblePlacements?: Placement[]; configuredPlacements?: Placement[]; placementBlocker?: PlacementBlocker | null;
     requiredStaffCount?: number;
+    canBuyOnboard?: boolean | null;
+    requiresPos?: boolean | null;
     assignmentOptions?: AssignmentOption[];
     proposal?: { deckName: string; note: string; status: 'PENDING' | 'CONFIRMED' | 'RETURNED' } | null }[]
   activities: { activityId: string; kind: string; name: string; staffIds: string[]; requiredStaffCount?: number }[]
@@ -105,23 +107,38 @@ export function decodeSnapshot(value: StaffingRequest, id: string) {
   }
   return value
 }
+function nonEmptyId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
 function validPlacements(value: Placement[] | undefined) {
   return value === undefined || Array.isArray(value)
-    && value.every(pair => typeof pair?.areaId === 'string' && typeof pair.terminalId === 'string')
+    && value.every(pair =>
+      pair !== null
+      && typeof pair === 'object'
+      && nonEmptyId(pair.areaId)
+      && (pair.terminalId === null || nonEmptyId(pair.terminalId)),
+    )
 }
 function validAssignmentOptions(value: AssignmentOption[] | undefined) {
   return value === undefined || Array.isArray(value)
     && value.every(option =>
-      typeof option?.deckId === 'string'
+      option !== null
+      && typeof option === 'object'
+      && nonEmptyId(option.deckId)
       && typeof option.deckName === 'string'
-      && typeof option.areaId === 'string'
+      && nonEmptyId(option.areaId)
       && typeof option.areaName === 'string'
-      && typeof option.terminalId === 'string'
-      && typeof option.terminalName === 'string'
+      && (
+        (option.terminalId === null && (option.terminalName === null || typeof option.terminalName === 'string'))
+        || (nonEmptyId(option.terminalId) && typeof option.terminalName === 'string')
+      )
       && typeof option.assignable === 'boolean'
       && Array.isArray(option.blockers)
       && Array.isArray(option.availableActions),
     )
+}
+function validOptionalBoolean(value: unknown) {
+  return value === undefined || value === null || typeof value === 'boolean'
 }
 function decodeReview(value: ReviewDetails, id: string) {
   decodeSnapshot(value?.request, id)
@@ -129,7 +146,9 @@ function decodeReview(value: ReviewDetails, id: string) {
     || !Array.isArray(value.plannedServices)
     || value.plannedServices.some(service => !Array.isArray(service.placements) || !validPlacements(service.placements)
       || !validPlacements(service.eligiblePlacements) || !validPlacements(service.configuredPlacements)
-      || !validAssignmentOptions(service.assignmentOptions))) {
+      || !validAssignmentOptions(service.assignmentOptions)
+      || !validOptionalBoolean(service.canBuyOnboard)
+      || !validOptionalBoolean(service.requiresPos))) {
     throw new ApiError('Chưa đọc được cấu hình khu vực và máy POS.', 502)
   }
   return value
@@ -195,14 +214,25 @@ export const staffingApi = {
     apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/ship-plan`, {
       method: 'PUT', body: { expectedRevision: request.revision, activeAreaIds, needs: request.workflowVersion === 'V3' ? [] : needs },
     }).then(value => decodeReview(value, request.id)),
-  placePos: (request: StaffingRequest, areaId: string, terminalId: string) =>
-    apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/area-pos/${encodeURIComponent(areaId)}`, {
+  placePos: (request: StaffingRequest, areaId: string, terminalId: string) => {
+    if (!nonEmptyId(areaId) || !nonEmptyId(terminalId)) {
+      return Promise.reject(new ApiError('Khu vực và máy POS không hợp lệ.', 422))
+    }
+    return apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/area-pos/${encodeURIComponent(areaId)}`, {
       method: 'PUT', body: { expectedRevision: request.revision, terminalId },
-    }).then(value => decodeReview(value, request.id)),
-  placeService: (request: StaffingRequest, serviceId: string, areaId: string, terminalId: string) =>
-    apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/service-placements/${encodeURIComponent(serviceId)}`, {
-      method: 'PUT', body: { expectedRevision: request.revision, areaId, terminalId },
-    }).then(value => decodeReview(value, request.id)),
+    }).then(value => decodeReview(value, request.id))
+  },
+  placeService: (request: StaffingRequest, serviceId: string, areaId: string, terminalId: string | null) => {
+    if (!nonEmptyId(areaId)) {
+      return Promise.reject(new ApiError('Vui lòng chọn khu vực phục vụ hợp lệ.', 422))
+    }
+    if (terminalId !== null && !nonEmptyId(terminalId)) {
+      return Promise.reject(new ApiError('Mã máy POS không hợp lệ.', 422))
+    }
+    return apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/service-placements/${encodeURIComponent(serviceId)}`, {
+      method: 'PUT', body: { expectedRevision: request.revision, areaId, terminalId: terminalId === null ? null : terminalId },
+    }).then(value => decodeReview(value, request.id))
+  },
   assignNeed: (request: StaffingRequest, needId: string, userId: string, assigned: boolean) =>
     apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/needs/${encodeURIComponent(needId)}/assignments/${encodeURIComponent(userId)}`, {
       method: 'PUT', body: { expectedRevision: request.revision, assigned },
@@ -251,14 +281,19 @@ const errors: Record<string,string> = {
   STAFFING_OPERATIONS_MANAGER_REQUIRED:'Chuyến khởi hành chưa có Quản lý vận hành. Hãy phân công Quản lý vận hành trước khi gửi phương án.',
   PREPARATION_BUDGET_REQUIRED:'Lưu ngân sách vận hành dự kiến trước khi gửi yêu cầu nhân sự.',
   STAFFING_REVISION_CONFLICT:'Yêu cầu đã được cập nhật. Tải lại trước khi gửi.',
+  STALE_REVISION:'Yêu cầu đã được cập nhật ở phiên bản mới hơn. Tải lại để đối chiếu trước khi lưu.',
   STAFFING_SOURCE_REVISION_STALE:'Tour đã thay đổi. Tải lại yêu cầu trước khi gửi.',
   STAFFING_OPEN_REQUEST_EXISTS:'Tour đã có yêu cầu nhân sự đang xử lý.',
   STAFFING_CREW_SHORTAGE:'Còn khu vực, dịch vụ hoặc ca hoạt động thiếu người. Kiểm tra phân công trước khi gửi.',
   STAFFING_SHIP_PLAN_INCOMPLETE:'Kiểm tra tàu, POS, vị trí phục vụ và nhu cầu của từng khu vực mở.',
   STAFFING_SHIP_REVIEW_STALE:'Cấu hình phục vụ đã thay đổi. Trả yêu cầu để quản lý tàu kiểm tra lại.',
   STAFFING_SERVICE_POS_PERMISSION_REQUIRED:'Dịch vụ chưa được phép phục vụ tại khu vực và máy POS này.',
-  STAFFING_AREA_POS_REQUIRED:'Khu vực này chưa gắn máy POS tương ứng trong phương án tàu.',
+  STAFFING_AREA_POS_REQUIRED:'Dịch vụ hoặc khu vực này bắt buộc phải gắn máy POS hợp lệ trước khi lưu bố trí.',
   STAFFING_POS_PLACEMENT_OUT_OF_SCOPE:'Máy POS không còn thuộc phạm vi hoặc không còn đủ quyền tại khu vực này. Tải lại phương án để kiểm tra.',
+  STAFFING_SERVICE_PLACEMENT_OUT_OF_SCOPE:'Dịch vụ không còn thuộc phạm vi chương trình trên tàu hoặc đã ngừng hoạt động. Tải lại phương án để kiểm tra.',
+  POS_MOVE_CONFIRMATION_REQUIRED:'Máy POS này đang gắn ở khu vực khác và cần xác nhận di chuyển (chưa hỗ trợ di chuyển tự động tại màn hình này). Hãy chọn máy POS khác hoặc kiểm tra cấu hình POS.',
+  POS_MOVE_STALE:'Vị trí hiện tại của máy POS đã thay đổi. Tải lại phương án để kiểm tra lại.',
+  POS_MOVE_CRUISE_CONFLICT:'Máy POS đang được sử dụng cho một chuyến khởi hành khác trùng thời gian, không thể gắn vào khu vực này.',
   POS_AREA_LINK_DISABLED:'Liên kết giữa máy POS và khu vực này đang bị tắt trong cấu hình tàu.',
   POS_AREA_SERVICE_DISABLED:'Dịch vụ này đang bị tắt tại khu vực đã chọn trong cấu hình tàu.',
   POS_PERMISSION_OUTSIDE_PARENT_SCOPE:'Chính sách vận hành của dịch vụ chưa bật quyền đọc/phục vụ trên máy POS.',

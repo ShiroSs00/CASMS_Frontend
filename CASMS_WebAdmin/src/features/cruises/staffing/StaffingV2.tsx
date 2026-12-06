@@ -347,10 +347,10 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
         setLatest({ key: refreshKey, data: workingState })
         completedSteps.push(`Đã mở khu vực "${option.areaName}"`)
       }
-      if (option.availableActions.includes('OPEN_AREA') || option.availableActions.includes('ASSIGN_AREA_POS')) {
+      if ((option.availableActions.includes('OPEN_AREA') || option.availableActions.includes('ASSIGN_AREA_POS')) && option.terminalId !== null) {
         workingState = await staffingApi.placePos(workingState.request, option.areaId, option.terminalId)
         setLatest({ key: refreshKey, data: workingState })
-        completedSteps.push(`Đã gắn máy POS "${option.terminalName}"`)
+        completedSteps.push(`Đã gắn máy POS "${option.terminalName ?? ''}"`)
       }
       workingState = await staffingApi.placeService(workingState.request, service.serviceId, option.areaId, option.terminalId)
       setLatest({ key: refreshKey, data: workingState })
@@ -380,7 +380,7 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
             setRecoveryNotice({
               tone: 'success',
               title: 'Máy chủ đã ghi nhận phân công vị trí',
-              detail: `Dịch vụ "${service.name}" đã được bố trí tại ${verified.deckName ? `${verified.deckName} · ` : ''}${verified.areaName} · ${verified.terminalName}.`,
+              detail: `Dịch vụ "${service.name}" đã được bố trí tại ${verified.deckName ? `${verified.deckName} · ` : ''}${verified.areaName}${verified.terminalName ? ` · ${verified.terminalName}` : ' · Không sử dụng máy POS'}.`,
             })
             details.retry()
             onChanged()
@@ -1068,7 +1068,7 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
               )
               const verifiedPlacement = findVerifiedServicePlacement(state, service)
               const actualSummary = verifiedPlacement
-                ? `${verifiedPlacement.deckName ? `${verifiedPlacement.deckName} · ` : ''}${verifiedPlacement.areaName} · ${verifiedPlacement.terminalName}`
+                ? `${verifiedPlacement.deckName ? `${verifiedPlacement.deckName} · ` : ''}${verifiedPlacement.areaName}${verifiedPlacement.terminalName ? ` · ${verifiedPlacement.terminalName}` : ' · Không sử dụng máy POS'}`
                 : null
               const differsFromProposal = Boolean(
                 verifiedPlacement?.deckName && service.proposal?.deckName
@@ -2518,8 +2518,8 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
                           ? ' (Sẵn sàng)'
                           : ' (Cần kích hoạt khi lưu)'
                       return (
-                        <option key={opt.terminalId} value={opt.terminalId}>
-                          {opt.terminalName}{suffix}
+                        <option key={placementKey(opt)} value={opt.terminalId ?? ''}>
+                          {opt.terminalName ?? 'Không sử dụng máy POS'}{suffix}
                         </option>
                       )
                     })}
@@ -2551,7 +2551,7 @@ function StaffingV2Editor({ presentation = 'full', request, onChanged, onComplet
                     </dd>
                   </div>
                   <div><dt>Khu vực</dt><dd>{placementSelectedOption.areaName}</dd></div>
-                  <div><dt>Máy POS</dt><dd>{placementSelectedOption.terminalName}</dd></div>
+                  <div><dt>Máy POS</dt><dd>{placementSelectedOption.terminalName ?? 'Không sử dụng máy POS'}</dd></div>
                 </dl>
                 {placementWillOpenArea ? (
                   <Notice tone="info" title="Lưu theo trình tự 3 bước">
