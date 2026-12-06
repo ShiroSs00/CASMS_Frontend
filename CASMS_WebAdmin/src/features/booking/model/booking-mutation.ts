@@ -3,6 +3,20 @@ import { ApiError } from '@/shared/api'
 /** Customer copy is selected from reviewed codes; never render an arbitrary server message. */
 export function bookingTransactionFailure(error:unknown) {
   if(error instanceof ApiError){
+    const cabinErrors: Record<string, string> = {
+      CABIN_ONLY_SELECTION_INVALID: 'Kiểm tra lại phòng và số khách trong từng phòng.',
+      CABIN_ROOM_DUPLICATE: 'Mỗi phòng chỉ được chọn một lần.',
+      CABIN_ROOM_UNAVAILABLE: 'Phòng vừa chọn không còn trống nguyên phòng. Chọn lại phòng, thông tin khách vẫn được giữ.',
+      CABIN_ROOM_RATE_NOT_APPROVED: 'Hạng phòng chưa có giá được duyệt. Kiểm tra lại danh sách phòng.',
+      CABIN_ROOM_RATE_STALE: 'Giá phòng đã thay đổi. Hãy kiểm tra giá và lấy báo giá mới.',
+      CABIN_GROUP_MOVE_CLOSED: 'Chỉ đổi phòng trước khởi hành khi đặt chỗ còn hiệu lực.',
+      CABIN_GROUP_MOVE_CONFIRMATION_REQUIRED: 'Cần xác nhận đổi phòng cho cả nhóm khách.',
+      CABIN_GROUP_ALREADY_BOARDED: 'Không thể đổi phòng khi khách đã lên hoặc rời tàu.',
+      CABIN_GROUP_ASSIGNMENT_INVALID: 'Chưa xác minh được nhóm khách cùng phòng. Tải lại đặt chỗ để kiểm tra.',
+      PACKAGE_NOT_ALLOWED_IN_CABIN_ONLY_SCOPE: 'Phương án bán phòng độc lập không nhận gói kèm theo.',
+      QUOTE_OWNERSHIP_MISMATCH: 'Báo giá không thuộc tài khoản đang dùng. Kiểm tra lại phiên đăng nhập.',
+    }
+    if (error.code && Object.hasOwn(cabinErrors, error.code)) return cabinErrors[error.code]
     if(error.code==='FARE_CATEGORY_CAPACITY_UNAVAILABLE')return 'Hạng cabin này không còn đủ phòng phù hợp cho các nhóm đã chọn. Vui lòng chọn lại hạng phòng hoặc cách bố trí nhóm.'
     if(error.code==='PAYMENT_SCHEDULE_UNAVAILABLE')return 'Hình thức thanh toán đã chọn không phù hợp với các hạn thanh toán của chuyến. Chọn hình thức được hệ thống cho phép và yêu cầu báo giá mới; thông tin hành khách vẫn được giữ.'
     if(error.code==='BOOKING_CONTRACT_NOT_ACCEPTED')return 'Cần ghi nhận hợp đồng đã ký trước khi xác nhận đặt chỗ.'

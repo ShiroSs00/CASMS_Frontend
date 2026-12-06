@@ -1,3 +1,5 @@
+import { isCabinUuid } from './cabin-only-booking'
+
 export function bookingLookupErrors(reference: string, email: string, phone: string) {
   const errors: Record<string, string> = {}
   if (!reference.trim()) errors.reference = 'Nhập mã đặt chỗ.'
@@ -7,14 +9,17 @@ export function bookingLookupErrors(reference: string, email: string, phone: str
   return errors
 }
 
-export type BookingRecovery = { idempotencyKey: string; cruiseId: string }
+export type BookingRecovery = { idempotencyKey: string; cruiseId: string; cabinOnlyQuoteId?: string }
 const recoveryKey = (owner: string) => 'ocevie.booking-agent.recovery.v1:' + owner
 export function readBookingRecovery(owner: string): BookingRecovery | null {
   const raw = sessionStorage.getItem(recoveryKey(owner))
   if (!raw) return null
   const value = JSON.parse(raw) as BookingRecovery
   if (!value || typeof value.idempotencyKey !== 'string' || !value.idempotencyKey || typeof value.cruiseId !== 'string' || !value.cruiseId) throw new Error('Tham chiếu phục hồi đặt chỗ không hợp lệ. Cần đối chiếu với bộ phận hỗ trợ trước khi tạo lại.')
-  return { idempotencyKey: value.idempotencyKey, cruiseId: value.cruiseId }
+  if (value.cabinOnlyQuoteId != null && !isCabinUuid(value.cabinOnlyQuoteId)) {
+    throw new Error('Tham chiếu báo giá cần được đối chiếu trước khi tạo lại đặt chỗ.')
+  }
+  return { idempotencyKey: value.idempotencyKey, cruiseId: value.cruiseId, cabinOnlyQuoteId: value.cabinOnlyQuoteId }
 }
 export function writeBookingRecovery(owner: string, value: BookingRecovery | null) {
   if (value) sessionStorage.setItem(recoveryKey(owner), JSON.stringify(value))

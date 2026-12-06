@@ -3,11 +3,13 @@ import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Empty, Field, Modal, Notice, Panel, RecordFacts } from '@/shared/ui'
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api'
-import { isBookingHoldExpired } from '../model/booking-hold-expiry'
+import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingMutationFailure } from '../model/booking-mutation'
 import { canManageBooking } from '../model/booking-permissions'
 import { bookingContractStatus } from '../model/real-booking-view'
 import { BookingPaymentFacts, BookingStatusBadge } from './BookingRecord'
+import { bookingRoomEvidence } from '../model/cabin-only-booking'
+import { CabinGroupRelocation } from './CabinGroupRelocation'
 import { BookingReadState } from './RealBookingUI'
 import styles from './BookingAgent.module.css'
 
@@ -15,8 +17,8 @@ const actionLabels = { confirm: 'Xác nhận đặt chỗ', cabin: 'Đổi cabin
 const successLabels = { confirm: 'Đã xác nhận đặt chỗ', cabin: 'Đã đổi cabin', cancel: 'Đặt chỗ đã hủy' }
 type Action = keyof typeof actionLabels
 
-export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onRead }: {
-  booking: BookingDetail; legacyCancelAllowed: boolean; onChanged: (message: string) => void; onRead: (booking: BookingDetail) => void
+export function BookingOperations({ booking, legacyCancelAllowed, dataStale, onChanged, onRead }: {
+  booking: BookingDetail; legacyCancelAllowed: boolean; dataStale: boolean; onChanged: (message: string) => void; onRead: (booking: BookingDetail) => void
 }) {
   const access = useSessionAccess()
   const lock = useRef(false)
@@ -27,18 +29,22 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [uncertain, setUncertain] = useState(false)
+  const [groupUncertain, setGroupUncertain] = useState(false)
   const [depositRejection, setDepositRejection] = useState<{ message: string; needsReadback: boolean } | null>(null)
   const [readError, setReadError] = useState('')
   const canConfirm = canManageBooking('confirm', booking.bookingStatus, access)
   const canCancel = legacyCancelAllowed && canManageBooking('cancel', booking.bookingStatus, access)
   const cabinPermission = canManageBooking('cabin', booking.bookingStatus, access)
-  const legacyPassengers = booking.passengers.filter(person => !person.farePackageOfferId && person.participationStatus === 'Active')
+  const roomEvidence = bookingRoomEvidence(booking)
+  const legacyPassengers = roomEvidence.mode === 'legacy'
+    ? booking.passengers.filter(person => !person.farePackageOfferId && person.participationStatus === 'Active') : []
   const hasFare = booking.passengers.some(person => person.farePackageOfferId)
   const person = legacyPassengers.find(item => item.bookingPassengerId === personId)
   const canChangeCabin = cabinPermission && legacyPassengers.length > 0
+  const canMoveGroup = cabinPermission && roomEvidence.mode === 'cabin-only'
   const contractMissing = booking.contractStatus !== 'Accepted'
   const depositShort = booking.totalPaidAmount != null && booking.totalPaidAmount < booking.requiredDepositAmount
-  const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
+  const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
 
   const choosingCabin = action === 'cabin'
   const cabins = useReadQuery('booking-change-cabins:' + booking.cruiseId + ':' + choosingCabin,
@@ -51,7 +57,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
   const targetCabin = candidates?.find(item => item.cabinId === cabinId)
   const canSubmit = action === 'confirm' ? canConfirm && !holdExpired && !contractMissing && !depositShort && !depositRejection?.needsReadback
     : action === 'cancel' ? canCancel && Boolean(reason.trim())
-    : action === 'cabin' && canChangeCabin && targetCabin != null
+    : action === 'cabin' && canChangeCabin && !cabins.stale && targetCabin != null
 
   function open(next: Action) {
     setError('')
@@ -79,7 +85,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
   }
 
   async function submit() {
-    if (!action || !canSubmit || lock.current || uncertain) return
+    if (!action || !canSubmit || dataStale || lock.current || uncertain || groupUncertain) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -96,6 +102,11 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
         || (action === 'cancel' && saved.bookingStatus !== 'Cancelled')
         || (action === 'cabin' && !saved.passengers.some(item => item.bookingPassengerId === personId && item.cabinId === cabinId))) {
         throw new Error('Phản hồi chưa xác nhận kết quả của thao tác.')
+      }
+      if (action === 'confirm' || action === 'cancel') {
+        const latest = await realBookingApi.get(booking.bookingId).catch(() => { throw new ApiError('', 502) })
+        if (latest.bookingStatus !== saved.bookingStatus) throw new ApiError('', 502)
+        onRead(latest)
       }
       setAction(null)
       onChanged(successLabels[action])
@@ -114,20 +125,25 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
     }
   }
 
-  if (!action && !canConfirm && !canCancel && !canChangeCabin) return null
+  if (!action && !canConfirm && !canCancel && !cabinPermission && !groupUncertain) return null
   return <Panel title="Thao tác đặt chỗ">
     {hasFare && <p className={styles.helper}>Cabin thuộc gói vé được giữ theo nhóm đã đặt. Hệ thống chưa hỗ trợ đổi cabin cho hành khách thuộc gói vé.</p>}
     {canConfirm && contractMissing && <p className={styles.helper}>Cần ghi nhận hợp đồng đã ký trước khi xác nhận đặt chỗ.</p>}
     {canConfirm && depositShort && <p className={styles.helper}>Khoản thu đã đối soát chưa đủ mức cọc yêu cầu.</p>}
     {uncertain && <Notice title="Cần đối chiếu kết quả" tone="warning">Tải lại trang để kiểm tra trạng thái trước khi thực hiện thêm thao tác.</Notice>}
+    {cabinPermission && roomEvidence.mode === 'unverified' && <Notice title="Cần xác minh loại đặt chỗ trước khi đổi phòng" tone="warning">
+      Hồ sơ chưa cung cấp đủ thông tin để xác định nhóm khách cần chuyển.
+    </Notice>}
     <div className={styles.operationButtons}>
-      {canConfirm && <Button tone="secondary" disabled={uncertain} onClick={() => open('confirm')}>Kiểm tra điều kiện xác nhận</Button>}
-      {canChangeCabin && <Button tone="secondary" disabled={uncertain} onClick={() => open('cabin')}>Đổi cabin</Button>}
-      {canCancel && <Button tone="danger" disabled={uncertain} onClick={() => open('cancel')}>Hủy đặt chỗ</Button>}
+      {(canMoveGroup || groupUncertain) && <CabinGroupRelocation booking={booking} groups={roomEvidence.groups}
+        disabled={dataStale || uncertain || Boolean(action) || !canMoveGroup} onUncertain={setGroupUncertain} onRead={onRead} onChanged={onChanged} />}
+      {canConfirm && <Button tone="secondary" disabled={dataStale || uncertain || groupUncertain} onClick={() => open('confirm')}>Kiểm tra điều kiện xác nhận</Button>}
+      {canChangeCabin && <Button tone="secondary" disabled={dataStale || uncertain || groupUncertain} onClick={() => open('cabin')}>Đổi cabin</Button>}
+      {canCancel && <Button tone="danger" disabled={dataStale || uncertain || groupUncertain} onClick={() => open('cancel')}>Hủy đặt chỗ</Button>}
     </div>
     {action && <Modal title={actionLabels[action]} busy={busy} wide={action === 'cabin'} onClose={() => setAction(null)}
       footer={<><Button tone="secondary" disabled={busy} onClick={() => setAction(null)}>Quay lại</Button>
-        <Button tone={action === 'cancel' ? 'danger' : 'primary'} busy={busy} disabled={!canSubmit || uncertain} onClick={() => void submit()}>{actionLabels[action]}</Button></>}>
+        <Button tone={action === 'cancel' ? 'danger' : 'primary'} busy={busy} disabled={!canSubmit || dataStale || uncertain || groupUncertain} onClick={() => void submit()}>{actionLabels[action]}</Button></>}>
       <div className={styles.dialogContent}>
         {action === 'confirm' && <>
           <RecordFacts entries={[
@@ -150,7 +166,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
         </>}
         {action === 'cabin' && <>
           <Field htmlFor="booking-person" label="Hành khách *">
-            <select value={personId} disabled={busy || uncertain} onChange={event => { setPersonId(event.target.value); setCabinId('') }}>
+            <select id="booking-person" value={personId} disabled={busy || uncertain} onChange={event => { setPersonId(event.target.value); setCabinId('') }}>
               <option value="">Chọn hành khách</option>
               {legacyPassengers.map(item => <option key={item.bookingPassengerId} value={item.bookingPassengerId}>{item.fullName}</option>)}
             </select>
@@ -169,7 +185,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
             <section aria-label="Cabin mới">
               <h3>Cabin mới</h3>
               <Field htmlFor="booking-new-cabin" label="Cabin còn chỗ *">
-                <select value={cabinId} disabled={busy || uncertain || !candidates?.length} onChange={event => setCabinId(event.target.value)}>
+                <select id="booking-new-cabin" value={cabinId} disabled={busy || uncertain || !candidates?.length} onChange={event => setCabinId(event.target.value)}>
                   <option value="">Chọn cabin</option>
                   {candidates?.map(item => <option key={item.cabinId} value={item.cabinId}>{item.cabinNumber} · Còn {item.remainingCapacity} chỗ</option>)}
                 </select>
@@ -183,7 +199,7 @@ export function BookingOperations({ booking, legacyCancelAllowed, onChanged, onR
         </>}
         {action === 'cancel' && <p>Hủy trực tiếp đặt chỗ {booking.bookingReference} và giải phóng cabin theo quy trình của hệ thống.</p>}
         {action !== 'confirm' && <Field htmlFor="booking-operation-reason" label={action === 'cancel' ? 'Lý do hủy *' : 'Lý do đổi cabin'}>
-          <textarea value={reason} disabled={busy || uncertain} onChange={event => setReason(event.target.value)} />
+          <textarea id="booking-operation-reason" value={reason} disabled={busy || uncertain} onChange={event => setReason(event.target.value)} />
         </Field>}
         {error && <Notice title="Chưa thực hiện được" tone="error">{error}</Notice>}
       </div>
