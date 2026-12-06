@@ -16,10 +16,6 @@ import styles from './Employees.module.css'
 import {
   roleLabels,
   activeFilterRoles,
-  CUSTOM_OPTION,
-  departmentPositions,
-  hrDepartmentList,
-  departmentList,
   EMPLOYEE_CODE_REGEX,
   accountStatus,
   resolveAccountStatusBadge,
@@ -27,12 +23,29 @@ import {
   validateDateOfBirth,
   validatePhone,
   suggestEmployeeCode,
-  resolveOrgSelectState,
   type UserLookup,
   type EmployeeView,
   type UnifiedStaffRow,
   type EmployeeFieldErrors,
 } from './employee-model'
+import {
+  canAccessEmployeeProfileOptions,
+  employeeProfileOptionsQueryKey,
+  getEmployeeProfileOptions,
+  type EmployeeProfileOption,
+} from './employee-profile-api'
+import {
+  buildEmployeeCreateBody,
+  buildEmployeeUpdateBody,
+  getDepartmentsForRoles,
+  getPositionsForDepartment,
+  isHistoricalProfileOutsideCatalog,
+  reconcileProfileOnRoleChange,
+  validateAssignableRoleSelection,
+  validateProfilePairSelection,
+  verifyEmployeeMutationResponse,
+  type EmployeeProfilePair,
+} from './employee-profile-model'
 
 const EMP_PAGE_SIZE_OPTIONS = [10, 20, 50] as const
 
@@ -61,6 +74,7 @@ export function EmployeesPage() {
   const canUpdateEmployee = access.canDo('USER_UPDATE') && isHrOrAdmin
   const canChangeStatus = access.canDo('USER_STATUS_CHANGE') && isHrOrAdmin
   const canListEmployees = allowed && isHrOrAdmin
+  const canLoadProfileOptions = canAccessEmployeeProfileOptions(access)
 
   const [creating, setCreating] = useState(false)
   const [importingExcel, setImportingExcel] = useState(false)
@@ -77,12 +91,12 @@ export function EmployeesPage() {
   const [dateOfBirth, setDateOfBirth] = useState('')
   const [address, setAddress] = useState('')
   const [deptSelect, setDeptSelect] = useState('')
-  const [deptCustom, setDeptCustom] = useState('')
   const [posSelect, setPosSelect] = useState('')
-  const [posCustom, setPosCustom] = useState('')
   const [role, setRole] = useState('')
+  const [roleChangeNotice, setRoleChangeNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [saveErrorCode, setSaveErrorCode] = useState<string | undefined>(undefined)
   const [fieldErrors, setFieldErrors] = useState<EmployeeFieldErrors>({})
   const [actionBanner, setActionBanner] = useState<{ tone: 'success' | 'error'; title: string; message: string } | null>(null)
   const lock = useRef(false)
@@ -97,12 +111,14 @@ export function EmployeesPage() {
   const [editDateOfBirth, setEditDateOfBirth] = useState('')
   const [editAddress, setEditAddress] = useState('')
   const [editDeptSelect, setEditDeptSelect] = useState('')
-  const [editDeptCustom, setEditDeptCustom] = useState('')
   const [editPosSelect, setEditPosSelect] = useState('')
-  const [editPosCustom, setEditPosCustom] = useState('')
+  const [editProfileChanged, setEditProfileChanged] = useState(false)
   const [editFieldErrors, setEditFieldErrors] = useState<EmployeeFieldErrors>({})
   const [editError, setEditError] = useState('')
+  const [editErrorCode, setEditErrorCode] = useState<string | undefined>(undefined)
   const [editBusy, setEditBusy] = useState(false)
+  const editLock = useRef(false)
+  const editErrorNoticeRef = useRef<HTMLDivElement | null>(null)
 
   // Inactivate modal state
   const [inactivatingEmployee, setInactivatingEmployee] = useState<EmployeeView | null>(null)
@@ -157,9 +173,21 @@ export function EmployeesPage() {
     return apiRequest<string[]>('/employees/assignable-roles', { signal })
   }, [canCreateEmployee])
 
+  const loadProfileOptions = useCallback(async (signal: AbortSignal) => {
+    if (!canLoadProfileOptions) return [] as EmployeeProfileOption[]
+    return getEmployeeProfileOptions(signal)
+  }, [canLoadProfileOptions])
+
   const query = useReadQuery(`system-users:${access.userId}:${allowed}`, loadUsers)
   const employeesQuery = useReadQuery(`system-employees:${access.userId}:${canListEmployees}`, loadEmployees)
   const rolesQuery = useReadQuery(`system-assignable-roles:${access.userId}:${canCreateEmployee}`, loadRoles)
+  const profileOptionsQuery = useReadQuery(
+    employeeProfileOptionsQueryKey(access.userId, canLoadProfileOptions),
+    loadProfileOptions,
+  )
+
+  const profileOptions = useMemo(() => profileOptionsQuery.data ?? [], [profileOptionsQuery.data])
+  const profileOptionsReady = !profileOptionsQuery.loading && !profileOptionsQuery.error
 
   const normalizedQuery = searchTerm.trim().toLocaleLowerCase('vi')
 
@@ -255,11 +283,11 @@ export function EmployeesPage() {
     setDateOfBirth('')
     setAddress('')
     setDeptSelect('')
-    setDeptCustom('')
     setPosSelect('')
-    setPosCustom('')
     setRole('')
+    setRoleChangeNotice('')
     setSaveError('')
+    setSaveErrorCode(undefined)
     setFieldErrors({})
   }
 
@@ -269,17 +297,49 @@ export function EmployeesPage() {
     })
   }
 
+  function revealEditError() {
+    requestAnimationFrame(() => {
+      editErrorNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  }
+
   function handleRoleChange(nextRole: string) {
+    const reconciled = reconcileProfileOnRoleChange(profileOptions, nextRole, deptSelect, posSelect)
     setRole(nextRole)
-    if (fieldErrors.role) setFieldErrors(prev => ({ ...prev, role: undefined }))
+    setDeptSelect(reconciled.department)
+    setPosSelect(reconciled.position)
+    setRoleChangeNotice(
+      reconciled.cleared
+        ? 'Đã xóa lựa chọn bộ phận hoặc chức vụ trước đó do không còn phù hợp với vai trò mới.'
+        : '',
+    )
+    if (fieldErrors.role || fieldErrors.department || fieldErrors.position) {
+      setFieldErrors(prev => ({ ...prev, role: undefined, department: undefined, position: undefined }))
+    }
   }
 
-  function resolveDepartmentValue(selectValue: string, customValue: string) {
-    return (selectValue === CUSTOM_OPTION ? customValue : selectValue).trim() || null
+  function handleCreateDepartmentChange(nextDept: string) {
+    setDeptSelect(nextDept)
+    setRoleChangeNotice('')
+    if (!nextDept) {
+      setPosSelect('')
+    } else {
+      const nextPositions = getPositionsForDepartment(profileOptions, [role], nextDept)
+      if (posSelect && !nextPositions.includes(posSelect)) {
+        setPosSelect('')
+      }
+    }
+    if (fieldErrors.department || fieldErrors.position) {
+      setFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
+    }
   }
 
-  function resolvePositionValue(selectValue: string, customValue: string) {
-    return (selectValue === CUSTOM_OPTION ? customValue : selectValue).trim() || null
+  function handleCreatePositionChange(nextPos: string) {
+    setPosSelect(nextPos)
+    setRoleChangeNotice('')
+    if (fieldErrors.position) {
+      setFieldErrors(prev => ({ ...prev, position: undefined }))
+    }
   }
 
   async function submitEmployee(event: FormEvent<HTMLFormElement>) {
@@ -290,8 +350,8 @@ export function EmployeesPage() {
     const mail = email.trim()
     const cleanGender = gender.trim()
     const cleanAddress = address.trim()
-    const cleanDept = resolveDepartmentValue(deptSelect, deptCustom)
-    const cleanPos = resolvePositionValue(posSelect, posCustom)
+    const selectedDept = deptSelect || null
+    const selectedPos = posSelect || null
     const assignableRoles = rolesQuery.data ?? []
     const nextErrors: EmployeeFieldErrors = {}
     if (!code) nextErrors.employeeCode = 'Vui lòng nhập mã nhân viên.'
@@ -309,41 +369,60 @@ export function EmployeesPage() {
     const dobErr = validateDateOfBirth(dateOfBirth)
     if (dobErr) nextErrors.dateOfBirth = dobErr
     if (cleanAddress.length > 350) nextErrors.address = 'Địa chỉ tối đa 350 ký tự.'
-    if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
-    if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
-    if (!role) nextErrors.role = 'Vui lòng chọn vai trò.'
-    else if (assignableRoles.length > 0 && !assignableRoles.includes(role)) {
-      nextErrors.role = 'Vai trò đã chọn không thuộc danh sách vai trò được phép phân công.'
+    if (rolesQuery.error) {
+      nextErrors.role = 'Chưa tải được danh sách vai trò được phép phân công. Vui lòng tải lại.'
+    } else {
+      const roleErr = validateAssignableRoleSelection(role, assignableRoles)
+      if (roleErr) nextErrors.role = roleErr
+    }
+    if (selectedDept || selectedPos) {
+      if (profileOptionsQuery.loading || profileOptionsQuery.error) {
+        nextErrors.department = 'Danh mục bộ phận và chức vụ chưa sẵn sàng. Vui lòng tải lại danh mục hoặc để trống cả hai trường.'
+      } else if (!nextErrors.role) {
+        const pairErrors = validateProfilePairSelection(profileOptions, [role], selectedDept, selectedPos)
+        if (pairErrors.department) nextErrors.department = pairErrors.department
+        if (pairErrors.position) nextErrors.position = pairErrors.position
+      }
     }
     if (Object.keys(nextErrors).length > 0) {
       const formEl = event.currentTarget
       setFieldErrors(nextErrors)
       setSaveError('Vui lòng kiểm tra các thông tin còn thiếu hoặc chưa hợp lệ bên dưới.')
+      setSaveErrorCode(undefined)
       revealFormError()
       requestAnimationFrame(() => {
         formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       })
       return
     }
+    const payload = buildEmployeeCreateBody({
+      employeeCode: code,
+      fullName: name,
+      email: mail,
+      phone,
+      gender: cleanGender,
+      dateOfBirth,
+      address: cleanAddress,
+      department: selectedDept,
+      position: selectedPos,
+      role,
+    })
     lock.current = true
     setSaving(true)
     setSaveError('')
+    setSaveErrorCode(undefined)
     setFieldErrors({})
     try {
-      const created = await apiRequest<EmployeeView>('/employees', {
+      const rawCreated = await apiRequest<EmployeeView>('/employees', {
         method: 'POST',
-        body: {
-          employeeCode: code,
-          fullName: name,
-          email: mail,
-          phone: phone.trim() || null,
-          gender: cleanGender || null,
-          dateOfBirth: dateOfBirth.trim() || null,
-          address: cleanAddress || null,
-          department: cleanDept,
-          position: cleanPos,
-          role,
-        },
+        body: payload,
+      })
+      const created = verifyEmployeeMutationResponse(rawCreated, {
+        fullName: payload.fullName,
+        email: payload.email,
+        role: payload.role,
+        department: payload.department,
+        position: payload.position,
       })
       setActionBanner({
         tone: 'success',
@@ -357,9 +436,15 @@ export function EmployeesPage() {
     } catch (reason) {
       const text = apiErrorText(reason, 'Chưa tạo được tài khoản nhân viên.')
       if (reason instanceof ApiError) {
+        setSaveErrorCode(reason.code)
         if (reason.code === 'EMPLOYEE_EMAIL_EXISTS') setFieldErrors({ email: text })
         else if (reason.code === 'EMPLOYEE_CODE_EXISTS') setFieldErrors({ employeeCode: text })
         else if (reason.code === 'EMPLOYEE_ROLE_FORBIDDEN') setFieldErrors({ role: text })
+        else if (reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
+          setFieldErrors({ department: text, position: text })
+        }
+      } else {
+        setSaveErrorCode(undefined)
       }
       setSaveError(text)
       revealFormError()
@@ -370,7 +455,6 @@ export function EmployeesPage() {
   }
 
   function openEditModal(emp: EmployeeView) {
-    const org = resolveOrgSelectState(emp.department, emp.position)
     setEditingEmployee(emp)
     setEditFullName(emp.fullName)
     setEditEmail(emp.email)
@@ -378,23 +462,56 @@ export function EmployeesPage() {
     setEditGender(emp.gender ?? '')
     setEditDateOfBirth(emp.dateOfBirth ?? '')
     setEditAddress(emp.address ?? '')
-    setEditDeptSelect(org.deptSelect)
-    setEditDeptCustom(org.deptCustom)
-    setEditPosSelect(org.posSelect)
-    setEditPosCustom(org.posCustom)
+    setEditDeptSelect('')
+    setEditPosSelect('')
+    setEditProfileChanged(false)
     setEditFieldErrors({})
     setEditError('')
+    setEditErrorCode(undefined)
+  }
+
+  function handleEditDepartmentChange(nextDept: string) {
+    if (!editingEmployee) return
+    setEditProfileChanged(true)
+    setEditDeptSelect(nextDept)
+    if (!nextDept) {
+      setEditPosSelect('')
+    } else {
+      const currentPos = editProfileChanged ? editPosSelect : (editingEmployee.position ?? '')
+      const nextPositions = getPositionsForDepartment(profileOptions, editingEmployee.roles, nextDept)
+      setEditPosSelect(currentPos && nextPositions.includes(currentPos) ? currentPos : '')
+    }
+    if (editFieldErrors.department || editFieldErrors.position) {
+      setEditFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
+    }
+  }
+
+  function handleEditPositionChange(nextPos: string) {
+    if (!editingEmployee) return
+    const currentDept = editProfileChanged ? editDeptSelect : (editingEmployee.department ?? '')
+    setEditProfileChanged(true)
+    setEditDeptSelect(currentDept)
+    setEditPosSelect(nextPos)
+    if (editFieldErrors.position) {
+      setEditFieldErrors(prev => ({ ...prev, position: undefined }))
+    }
   }
 
   async function submitEditEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editingEmployee || editBusy || !canUpdateEmployee) return
+    if (!editingEmployee || editLock.current || editBusy || !canUpdateEmployee) return
     const name = editFullName.trim()
     const mail = editEmail.trim()
     const cleanGender = editGender.trim()
     const cleanAddress = editAddress.trim()
-    const cleanDept = resolveDepartmentValue(editDeptSelect, editDeptCustom)
-    const cleanPos = resolvePositionValue(editPosSelect, editPosCustom)
+    const originalProfile: EmployeeProfilePair = {
+      department: editingEmployee.department === undefined ? null : editingEmployee.department,
+      position: editingEmployee.position === undefined ? null : editingEmployee.position,
+    }
+    const selectedProfile: EmployeeProfilePair = {
+      department: editDeptSelect || null,
+      position: editPosSelect || null,
+    }
     const nextErrors: EmployeeFieldErrors = {}
     if (!name) nextErrors.fullName = 'Vui lòng nhập họ và tên.'
     else if (name.length > 180) nextErrors.fullName = 'Họ và tên tối đa 180 ký tự.'
@@ -407,35 +524,61 @@ export function EmployeesPage() {
     const dobErr = validateDateOfBirth(editDateOfBirth)
     if (dobErr) nextErrors.dateOfBirth = dobErr
     if (cleanAddress.length > 350) nextErrors.address = 'Địa chỉ tối đa 350 ký tự.'
-    if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
-    if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
+    if (editProfileChanged) {
+      if (profileOptionsQuery.loading || profileOptionsQuery.error) {
+        nextErrors.department = 'Danh mục bộ phận và chức vụ chưa sẵn sàng. Vui lòng tải lại danh mục hoặc giữ nguyên giá trị đã lưu.'
+      } else {
+        const pairErrors = validateProfilePairSelection(
+          profileOptions,
+          editingEmployee.roles,
+          selectedProfile.department,
+          selectedProfile.position,
+        )
+        if (pairErrors.department) nextErrors.department = pairErrors.department
+        if (pairErrors.position) nextErrors.position = pairErrors.position
+      }
+    }
     if (Object.keys(nextErrors).length > 0) {
       const formEl = event.currentTarget
       setEditFieldErrors(nextErrors)
       setEditError('Vui lòng kiểm tra các thông tin còn thiếu hoặc chưa hợp lệ bên dưới.')
+      setEditErrorCode(undefined)
+      revealEditError()
       requestAnimationFrame(() => {
         formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       })
       return
     }
+    const payload = buildEmployeeUpdateBody({
+      fullName: name,
+      email: mail,
+      phone: editPhone,
+      gender: cleanGender,
+      dateOfBirth: editDateOfBirth,
+      address: cleanAddress,
+      originalProfile,
+      selectedProfile,
+      profileChanged: editProfileChanged,
+    })
+    editLock.current = true
     setEditBusy(true)
     setEditError('')
+    setEditErrorCode(undefined)
     setEditFieldErrors({})
     try {
-      const updated = await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(editingEmployee.employeeId)}`, {
+      const rawUpdated = await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(editingEmployee.employeeId)}`, {
         method: 'PUT',
-        body: {
-          fullName: name,
-          email: mail,
-          phone: editPhone.trim() || null,
-          gender: cleanGender || null,
-          dateOfBirth: editDateOfBirth.trim() || null,
-          address: cleanAddress || null,
-          department: cleanDept,
-          position: cleanPos,
-        },
+        body: payload,
+      })
+      const updated = verifyEmployeeMutationResponse(rawUpdated, {
+        employeeId: editingEmployee.employeeId,
+        fullName: payload.fullName,
+        email: payload.email,
+        department: payload.department,
+        position: payload.position,
       })
       setEditingEmployee(null)
+      setEditProfileChanged(false)
       setActionBanner({
         tone: 'success',
         title: 'Đã cập nhật hồ sơ nhân viên',
@@ -445,11 +588,20 @@ export function EmployeesPage() {
       query.retry()
     } catch (reason) {
       const text = apiErrorText(reason, 'Chưa cập nhật được hồ sơ nhân viên.')
-      if (reason instanceof ApiError && reason.code === 'EMPLOYEE_EMAIL_EXISTS') {
-        setEditFieldErrors({ email: text })
+      if (reason instanceof ApiError) {
+        setEditErrorCode(reason.code)
+        if (reason.code === 'EMPLOYEE_EMAIL_EXISTS') {
+          setEditFieldErrors({ email: text })
+        } else if (reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
+          setEditFieldErrors({ department: text, position: text })
+        }
+      } else {
+        setEditErrorCode(undefined)
       }
       setEditError(text)
+      revealEditError()
     } finally {
+      editLock.current = false
       setEditBusy(false)
     }
   }
@@ -510,8 +662,48 @@ export function EmployeesPage() {
     }
   }
 
-  const createPositions = deptSelect && deptSelect !== CUSTOM_OPTION ? (departmentPositions[deptSelect] ?? []) : []
-  const editPositions = editDeptSelect && editDeptSelect !== CUSTOM_OPTION ? (departmentPositions[editDeptSelect] ?? []) : []
+  const createDepartments = useMemo(
+    () => (role ? getDepartmentsForRoles(profileOptions, [role]) : []),
+    [profileOptions, role],
+  )
+  const createPositions = useMemo(
+    () => (role && deptSelect ? getPositionsForDepartment(profileOptions, [role], deptSelect) : []),
+    [profileOptions, role, deptSelect],
+  )
+  const editOriginalProfile = useMemo<EmployeeProfilePair | null>(
+    () => editingEmployee
+      ? {
+          department: editingEmployee.department === undefined ? null : editingEmployee.department,
+          position: editingEmployee.position === undefined ? null : editingEmployee.position,
+        }
+      : null,
+    [editingEmployee],
+  )
+  const editHistoricalOutsideCatalog = useMemo(
+    () => Boolean(
+      editingEmployee &&
+      editOriginalProfile &&
+      profileOptionsReady &&
+      isHistoricalProfileOutsideCatalog(profileOptions, editingEmployee.roles, editOriginalProfile),
+    ),
+    [editingEmployee, editOriginalProfile, profileOptionsReady, profileOptions],
+  )
+  const editActiveDept = editProfileChanged ? editDeptSelect : (editingEmployee?.department ?? '')
+  const editActivePos = editProfileChanged ? editPosSelect : (editingEmployee?.position ?? '')
+  const editDepartments = useMemo(
+    () => (editingEmployee ? getDepartmentsForRoles(profileOptions, editingEmployee.roles) : []),
+    [profileOptions, editingEmployee],
+  )
+  const editPositions = useMemo(
+    () => (editingEmployee && editActiveDept ? getPositionsForDepartment(profileOptions, editingEmployee.roles, editActiveDept) : []),
+    [profileOptions, editingEmployee, editActiveDept],
+  )
+  const editHasSavedProfile = Boolean(editOriginalProfile?.department || editOriginalProfile?.position)
+  const editShowHistoricalSummary = Boolean(
+    editingEmployee &&
+    !editProfileChanged &&
+    (editHistoricalOutsideCatalog || (Boolean(profileOptionsQuery.error) && editHasSavedProfile)),
+  )
   const selectedRow = unifiedRows.find(row => (row.kind === 'employee' ? row.employee.userId : row.user.id) === selectedAccount)
   const detailEmployee = detailEmployeeId
     ? (employeesQuery.data ?? []).find(emp => emp.employeeId === detailEmployeeId) ?? null
@@ -790,7 +982,7 @@ export function EmployeesPage() {
           variant="drawer"
           large
           busy={saving}
-          protectChanges={Boolean(employeeCode || fullName || email || phone || gender || dateOfBirth || address || deptSelect || deptCustom || posSelect || posCustom || role)}
+          protectChanges={Boolean(employeeCode || fullName || email || phone || gender || dateOfBirth || address || deptSelect || posSelect || role)}
           title="Thêm nhân viên mới"
           description="Liên kết kích hoạt có hiệu lực 7 ngày."
           onClose={() => setCreating(false)}
@@ -799,7 +991,12 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={saving} data-overlay-dismiss onClick={() => setCreating(false)}>
                 Hủy
               </Button>
-              <Button type="submit" form="create-employee-form" busy={saving} disabled={saving || rolesQuery.loading}>
+              <Button
+                type="submit"
+                form="create-employee-form"
+                busy={saving}
+                disabled={saving || rolesQuery.loading || Boolean(rolesQuery.error) || (rolesQuery.data?.length ?? 0) === 0}
+              >
                 {saving ? 'Đang tạo…' : 'Tạo nhân viên'}
               </Button>
             </>
@@ -808,7 +1005,23 @@ export function EmployeesPage() {
           <form id="create-employee-form" noValidate onSubmit={submitEmployee} className={styles.employeeForm}>
             {saveError && (
               <div ref={errorNoticeRef} className={styles.formMessage}>
-                <Notice title="Chưa tạo được nhân viên" tone="error">{saveError}</Notice>
+                <Notice title="Chưa tạo được nhân viên" tone="error">
+                  {saveError}
+                  {saveErrorCode === 'EMPLOYEE_PROFILE_OPTION_INVALID' && (
+                    <div className={styles.noticeActions}>
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={saving || profileOptionsQuery.loading}
+                        onClick={() => profileOptionsQuery.retry()}
+                      >
+                        Tải lại danh mục
+                      </Button>
+                    </div>
+                  )}
+                </Notice>
               </div>
             )}
 
@@ -878,7 +1091,7 @@ export function EmployeesPage() {
               />
             </Field>
 
-            <h3 className={styles.formHeading}>Thông tin công việc</h3>
+            <h3 className={styles.formHeading}>Thông tin tài khoản</h3>
             <Field htmlFor="emp-code" label="Mã nhân viên *" hint="Chữ không dấu, số, dấu chấm/gạch ngang/dưới (tối đa 50 ký tự)." error={fieldErrors.employeeCode}>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <input
@@ -909,106 +1122,160 @@ export function EmployeesPage() {
                 </Button>
               </div>
             </Field>
-            <Field htmlFor="emp-role" label="Vai trò *" error={fieldErrors.role}>
-              <select
-                id="emp-role"
+            <Field htmlFor="emp-email" label="Email đăng nhập *" hint="Nhân viên sẽ nhận email kích hoạt tài khoản sau khi tạo hồ sơ." error={fieldErrors.email}>
+              <input
+                id="emp-email"
+                type="email"
                 required
-                value={role}
-                disabled={saving || rolesQuery.loading}
-                aria-invalid={Boolean(fieldErrors.role)}
-                onChange={e => handleRoleChange(e.target.value)}
-              >
-                <option value="">{rolesQuery.loading ? 'Đang tải vai trò…' : 'Chọn vai trò'}</option>
-                {(rolesQuery.data ?? []).filter(item => item !== 'PASSENGER' && item !== 'POS').map(item => (
-                  <option key={item} value={item}>
-                    {roleLabels[item] ?? item}
-                  </option>
-                ))}
-              </select>
+                maxLength={100}
+                value={email}
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.email)}
+                onChange={e => {
+                  setEmail(e.target.value)
+                  if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
+                }}
+              />
             </Field>
-            <Field htmlFor="emp-dept" label="Bộ phận" error={fieldErrors.department}>
+
+            <h3 className={styles.formHeading}>Thông tin công việc</h3>
+            {rolesQuery.error && (
+              <div className={styles.formMessage}>
+                <Notice title="Chưa tải được danh sách vai trò" tone="error">
+                  {apiErrorText(rolesQuery.error, 'Không tải được danh sách vai trò được phép phân công.')}
+                  <div className={styles.noticeActions}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => rolesQuery.retry()}>
+                      Thử lại
+                    </Button>
+                  </div>
+                </Notice>
+              </div>
+            )}
+            {profileOptionsQuery.error && (
+              <div className={styles.formMessage}>
+                <Notice title="Chưa tải được danh mục bộ phận và chức vụ" tone="error">
+                  {apiErrorText(profileOptionsQuery.error, 'Không tải được danh mục bộ phận và chức vụ.')} Bạn vẫn có thể để trống cả hai trường hoặc thử tải lại danh mục.
+                  <div className={styles.noticeActions}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => profileOptionsQuery.retry()}>
+                      Tải lại danh mục
+                    </Button>
+                  </div>
+                </Notice>
+              </div>
+            )}
+            {roleChangeNotice && (
+              <div className={styles.formMessage} role="status">
+                <Notice title="Đã cập nhật lựa chọn công việc" tone="info">
+                  {roleChangeNotice}
+                </Notice>
+              </div>
+            )}
+            <div className={styles.detailSpanFull}>
+              <Field
+                htmlFor="emp-role"
+                label="Vai trò tài khoản *"
+                hint={
+                  !rolesQuery.loading && !rolesQuery.error && (rolesQuery.data?.length ?? 0) === 0
+                    ? 'Tài khoản hiện tại chưa được cấp quyền phân công vai trò nhân sự.'
+                    : 'Chọn vai trò trước để lọc bộ phận và chức vụ phù hợp.'
+                }
+                error={fieldErrors.role}
+              >
+                <select
+                  id="emp-role"
+                  required
+                  value={role}
+                  disabled={saving || rolesQuery.loading || Boolean(rolesQuery.error) || (rolesQuery.data?.length ?? 0) === 0}
+                  aria-invalid={Boolean(fieldErrors.role)}
+                  onChange={e => handleRoleChange(e.target.value)}
+                >
+                  <option value="">
+                    {rolesQuery.loading
+                      ? 'Đang tải vai trò…'
+                      : (rolesQuery.data?.length ?? 0) === 0
+                        ? 'Không có vai trò được phép phân công'
+                        : 'Chọn vai trò tài khoản'}
+                  </option>
+                  {(rolesQuery.data ?? []).filter(item => item !== 'PASSENGER' && item !== 'POS').map(item => (
+                    <option key={item} value={item}>
+                      {roleLabels[item] ?? item}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <Field
+              htmlFor="emp-dept"
+              label="Bộ phận"
+              hint={
+                !role
+                  ? 'Chọn vai trò tài khoản trước để xem bộ phận phù hợp.'
+                  : profileOptionsQuery.loading
+                    ? 'Đang tải danh mục bộ phận…'
+                    : profileOptionsQuery.error
+                      ? 'Chưa tải được danh mục bộ phận.'
+                      : createDepartments.length === 0
+                        ? 'Vai trò này chưa có bộ phận trong danh mục hiện hành; có thể để trống.'
+                        : 'Có thể để trống cả bộ phận và chức vụ.'
+              }
+              error={fieldErrors.department}
+            >
               <select
                 id="emp-dept"
                 value={deptSelect}
-                disabled={saving}
-                onChange={e => {
-                  const next = e.target.value
-                  setDeptSelect(next)
-                  if (next !== CUSTOM_OPTION) setDeptCustom('')
-                  const nextList = departmentPositions[next] ?? []
-                  if (posSelect && posSelect !== CUSTOM_OPTION && !nextList.includes(posSelect)) {
-                    setPosSelect('')
-                  }
-                }}
+                disabled={saving || !role || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || createDepartments.length === 0}
+                aria-invalid={Boolean(fieldErrors.department)}
+                onChange={e => handleCreateDepartmentChange(e.target.value)}
               >
-                <option value="">Chưa chọn bộ phận</option>
-                {(isAdmin ? departmentList : hrDepartmentList).map(item => (
+                <option value="">
+                  {!role
+                    ? 'Chọn vai trò trước'
+                    : profileOptionsQuery.loading
+                      ? 'Đang tải bộ phận…'
+                      : 'Chưa chọn bộ phận'}
+                </option>
+                {createDepartments.map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
               </select>
             </Field>
-            {deptSelect === CUSTOM_OPTION && (
-              <Field htmlFor="emp-dept-custom" label="Tên bộ phận khác" error={fieldErrors.department}>
-                <input
-                  id="emp-dept-custom"
-                  maxLength={150}
-                  value={deptCustom}
-                  disabled={saving}
-                  placeholder="Nhập tên bộ phận"
-                  onChange={e => setDeptCustom(e.target.value)}
-                />
-              </Field>
-            )}
-            <Field htmlFor="emp-pos" label="Chức vụ" error={fieldErrors.position}>
+            <Field
+              htmlFor="emp-pos"
+              label="Chức vụ"
+              hint={
+                !role
+                  ? 'Chọn vai trò tài khoản và bộ phận trước.'
+                  : !deptSelect
+                    ? 'Chọn bộ phận để lọc chức vụ phù hợp.'
+                    : profileOptionsQuery.loading
+                      ? 'Đang tải danh mục chức vụ…'
+                      : createPositions.length === 0
+                        ? 'Chưa có chức vụ phù hợp cho bộ phận đã chọn.'
+                        : 'Chọn chức vụ theo danh mục của vai trò và bộ phận.'
+              }
+              error={fieldErrors.position}
+            >
               <select
                 id="emp-pos"
                 value={posSelect}
-                disabled={saving}
-                onChange={e => {
-                  const next = e.target.value
-                  setPosSelect(next)
-                  if (next !== CUSTOM_OPTION) setPosCustom('')
-                }}
+                disabled={saving || !role || !deptSelect || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || createPositions.length === 0}
+                aria-invalid={Boolean(fieldErrors.position)}
+                onChange={e => handleCreatePositionChange(e.target.value)}
               >
-                <option value="">Chưa chọn chức vụ</option>
+                <option value="">
+                  {!role
+                    ? 'Chọn vai trò trước'
+                    : !deptSelect
+                      ? 'Chọn bộ phận trước'
+                      : profileOptionsQuery.loading
+                        ? 'Đang tải chức vụ…'
+                        : 'Chưa chọn chức vụ'}
+                </option>
                 {createPositions.map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
               </select>
             </Field>
-            {posSelect === CUSTOM_OPTION && (
-              <Field htmlFor="emp-pos-custom" label="Tên chức vụ khác" error={fieldErrors.position}>
-                <input
-                  id="emp-pos-custom"
-                  maxLength={150}
-                  value={posCustom}
-                  disabled={saving}
-                  placeholder="Nhập tên chức vụ"
-                  onChange={e => setPosCustom(e.target.value)}
-                />
-              </Field>
-            )}
-
-            <h3 className={styles.formHeading}>Tài khoản đăng nhập</h3>
-            <div className={styles.detailSpanFull}>
-              <Field htmlFor="emp-email" label="Email đăng nhập *" hint="Nhân viên sẽ nhận email kích hoạt tài khoản sau khi tạo hồ sơ." error={fieldErrors.email}>
-                <input
-                  id="emp-email"
-                  type="email"
-                  required
-                  maxLength={100}
-                  value={email}
-                  disabled={saving}
-                  aria-invalid={Boolean(fieldErrors.email)}
-                  onChange={e => {
-                    setEmail(e.target.value)
-                    if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
-                  }}
-                />
-              </Field>
-            </div>
           </form>
         </Modal>
       )}
@@ -1025,8 +1292,7 @@ export function EmployeesPage() {
             editGender !== (editingEmployee.gender ?? '') ||
             editDateOfBirth !== (editingEmployee.dateOfBirth ?? '') ||
             editAddress !== (editingEmployee.address ?? '') ||
-            resolveDepartmentValue(editDeptSelect, editDeptCustom) !== (editingEmployee.department ?? null) ||
-            resolvePositionValue(editPosSelect, editPosCustom) !== (editingEmployee.position ?? null)
+            editProfileChanged
           }
           title={`Cập nhật hồ sơ · ${editingEmployee.employeeCode}`}
           description={
@@ -1040,14 +1306,39 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={editBusy} data-overlay-dismiss onClick={() => setEditingEmployee(null)}>
                 Hủy
               </Button>
-              <Button type="submit" form="edit-employee-form" busy={editBusy} disabled={editBusy}>
+              <Button
+                type="submit"
+                form="edit-employee-form"
+                busy={editBusy}
+                disabled={editBusy || (editProfileChanged && (profileOptionsQuery.loading || Boolean(profileOptionsQuery.error)))}
+              >
                 {editBusy ? 'Đang lưu…' : 'Lưu thay đổi'}
               </Button>
             </>
           }
         >
           <form id="edit-employee-form" noValidate onSubmit={submitEditEmployee} className={styles.employeeForm}>
-            {editError && <div className={styles.formMessage}><Notice title="Chưa cập nhật được nhân viên" tone="error">{editError}</Notice></div>}
+            {editError && (
+              <div ref={editErrorNoticeRef} className={styles.formMessage}>
+                <Notice title="Chưa cập nhật được nhân viên" tone="error">
+                  {editError}
+                  {editErrorCode === 'EMPLOYEE_PROFILE_OPTION_INVALID' && (
+                    <div className={styles.noticeActions}>
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={editBusy || profileOptionsQuery.loading}
+                        onClick={() => profileOptionsQuery.retry()}
+                      >
+                        Tải lại danh mục
+                      </Button>
+                    </div>
+                  )}
+                </Notice>
+              </div>
+            )}
 
             <h3 className={styles.formHeading}>Thông tin cá nhân</h3>
             <Field htmlFor="edit-emp-name" label="Họ và tên *" error={editFieldErrors.fullName}>
@@ -1105,77 +1396,7 @@ export function EmployeesPage() {
               <input id="edit-emp-address" maxLength={350} value={editAddress} disabled={editBusy} placeholder="Số nhà, đường, quận/huyện, tỉnh/thành…" onChange={e => setEditAddress(e.target.value)} />
             </Field>
 
-            <h3 className={styles.formHeading}>Thông tin công việc</h3>
-            <div className={styles.readonlyStrip}>
-              <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
-              <span>Vai trò: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
-            </div>
-            <Field htmlFor="edit-emp-dept" label="Bộ phận" error={editFieldErrors.department}>
-              <select
-                id="edit-emp-dept"
-                value={editDeptSelect}
-                disabled={editBusy}
-                onChange={e => {
-                  const next = e.target.value
-                  setEditDeptSelect(next)
-                  if (next !== CUSTOM_OPTION) setEditDeptCustom('')
-                  const nextList = departmentPositions[next] ?? []
-                  if (editPosSelect && editPosSelect !== CUSTOM_OPTION && !nextList.includes(editPosSelect)) {
-                    setEditPosSelect('')
-                  }
-                }}
-              >
-                <option value="">Chưa chọn bộ phận</option>
-                {(isAdmin ? departmentList : hrDepartmentList).map(item => (
-                  <option key={item} value={item}>{item}</option>
-                ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
-              </select>
-            </Field>
-            {editDeptSelect === CUSTOM_OPTION && (
-              <Field htmlFor="edit-emp-dept-custom" label="Tên bộ phận khác" error={editFieldErrors.department}>
-                <input
-                  id="edit-emp-dept-custom"
-                  maxLength={150}
-                  value={editDeptCustom}
-                  disabled={editBusy}
-                  placeholder="Nhập tên bộ phận"
-                  onChange={e => setEditDeptCustom(e.target.value)}
-                />
-              </Field>
-            )}
-            <Field htmlFor="edit-emp-pos" label="Chức vụ" error={editFieldErrors.position}>
-              <select
-                id="edit-emp-pos"
-                value={editPosSelect}
-                disabled={editBusy}
-                onChange={e => {
-                  const next = e.target.value
-                  setEditPosSelect(next)
-                  if (next !== CUSTOM_OPTION) setEditPosCustom('')
-                }}
-              >
-                <option value="">Chưa chọn chức vụ</option>
-                {editPositions.map(item => (
-                  <option key={item} value={item}>{item}</option>
-                ))}
-                <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>
-              </select>
-            </Field>
-            {editPosSelect === CUSTOM_OPTION && (
-              <Field htmlFor="edit-emp-pos-custom" label="Tên chức vụ khác" error={editFieldErrors.position}>
-                <input
-                  id="edit-emp-pos-custom"
-                  maxLength={150}
-                  value={editPosCustom}
-                  disabled={editBusy}
-                  placeholder="Nhập tên chức vụ"
-                  onChange={e => setEditPosCustom(e.target.value)}
-                />
-              </Field>
-            )}
-
-            <h3 className={styles.formHeading}>Tài khoản đăng nhập</h3>
+            <h3 className={styles.formHeading}>Thông tin tài khoản</h3>
             <div className={styles.detailSpanFull}>
               <Field
                 htmlFor="edit-emp-email"
@@ -1198,6 +1419,150 @@ export function EmployeesPage() {
                 />
               </Field>
             </div>
+
+            <h3 className={styles.formHeading}>Thông tin công việc</h3>
+            <div className={styles.readonlyStrip}>
+              <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
+              <span>Vai trò tài khoản hiện tại: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
+            </div>
+            {profileOptionsQuery.error && (
+              <div className={styles.formMessage}>
+                <Notice title="Chưa tải được danh mục bộ phận và chức vụ" tone="error">
+                  {apiErrorText(profileOptionsQuery.error, 'Không tải được danh mục bộ phận và chức vụ.')} Bạn vẫn có thể lưu thông tin cá nhân nếu giữ nguyên bộ phận và chức vụ hiện tại.
+                  <div className={styles.noticeActions}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => profileOptionsQuery.retry()}>
+                      Tải lại danh mục
+                    </Button>
+                  </div>
+                </Notice>
+              </div>
+            )}
+            {editShowHistoricalSummary ? (
+              <div className={styles.profileContextCard}>
+                <div className={styles.profileContextHeader}>
+                  <strong>Giá trị bộ phận và chức vụ đang sử dụng</strong>
+                  {editHistoricalOutsideCatalog && <Badge label="Danh mục trước đây" tone="warning" />}
+                </div>
+                <div className={styles.profileContextValues}>
+                  <span>Bộ phận: <strong>{editingEmployee.department || 'Chưa cập nhật'}</strong></span>
+                  <span>Chức vụ: <strong>{editingEmployee.position || 'Chưa cập nhật'}</strong></span>
+                </div>
+                {editHistoricalOutsideCatalog && (
+                  <p className={styles.mutedText} style={{ margin: 0 }}>
+                    Thông tin bộ phận và chức vụ này được lưu từ danh mục trước đây. Bạn có thể giữ nguyên hoặc chọn lại từ danh mục hiện tại.
+                  </p>
+                )}
+                {!profileOptionsQuery.error && (
+                  <div className={styles.profileContextActions}>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={editBusy || profileOptionsQuery.loading}
+                      onClick={() => {
+                        setEditProfileChanged(true)
+                        setEditDeptSelect('')
+                        setEditPosSelect('')
+                        setEditFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
+                      }}
+                    >
+                      Chọn lại từ danh mục hiện tại
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                {editHistoricalOutsideCatalog && editProfileChanged && (
+                  <div className={styles.profileContextCard}>
+                    <div className={styles.profileContextHeader}>
+                      <span>
+                        Đang thay đổi từ giá trị trước đây:{' '}
+                        <strong>{[editingEmployee.department, editingEmployee.position].filter(Boolean).join(' · ') || 'Trống'}</strong>
+                      </span>
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={editBusy}
+                        onClick={() => {
+                          setEditProfileChanged(false)
+                          setEditDeptSelect('')
+                          setEditPosSelect('')
+                          setEditFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
+                        }}
+                      >
+                        Giữ nguyên giá trị lịch sử
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <Field
+                  htmlFor="edit-emp-dept"
+                  label="Bộ phận"
+                  hint={
+                    profileOptionsQuery.loading
+                      ? 'Đang tải danh mục bộ phận theo vai trò của nhân viên…'
+                      : profileOptionsQuery.error
+                        ? 'Chưa tải được danh mục bộ phận.'
+                        : editDepartments.length === 0
+                          ? 'Vai trò hiện tại của nhân viên chưa có bộ phận trong danh mục.'
+                          : 'Lọc theo vai trò hiện có của nhân viên. Có thể để trống cả hai trường.'
+                  }
+                  error={editFieldErrors.department}
+                >
+                  <select
+                    id="edit-emp-dept"
+                    value={editActiveDept}
+                    disabled={editBusy || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || (editDepartments.length === 0 && !editActiveDept)}
+                    aria-invalid={Boolean(editFieldErrors.department)}
+                    onChange={e => handleEditDepartmentChange(e.target.value)}
+                  >
+                    <option value="">
+                      {profileOptionsQuery.loading ? 'Đang tải bộ phận…' : 'Chưa chọn bộ phận'}
+                    </option>
+                    {editDepartments.map(item => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field
+                  htmlFor="edit-emp-pos"
+                  label="Chức vụ"
+                  hint={
+                    !editActiveDept
+                      ? 'Chọn bộ phận trước để lọc chức vụ phù hợp.'
+                      : profileOptionsQuery.loading
+                        ? 'Đang tải danh mục chức vụ…'
+                        : editPositions.length === 0
+                          ? 'Chưa có chức vụ phù hợp cho bộ phận đã chọn.'
+                          : 'Chọn chức vụ theo danh mục hiện hành.'
+                  }
+                  error={editFieldErrors.position}
+                >
+                  <select
+                    id="edit-emp-pos"
+                    value={editActivePos}
+                    disabled={editBusy || !editActiveDept || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || editPositions.length === 0}
+                    aria-invalid={Boolean(editFieldErrors.position)}
+                    onChange={e => handleEditPositionChange(e.target.value)}
+                  >
+                    <option value="">
+                      {!editActiveDept
+                        ? 'Chọn bộ phận trước'
+                        : profileOptionsQuery.loading
+                          ? 'Đang tải chức vụ…'
+                          : 'Chưa chọn chức vụ'}
+                    </option>
+                    {editPositions.map(item => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
+                </Field>
+              </>
+            )}
           </form>
         </Modal>
       )}

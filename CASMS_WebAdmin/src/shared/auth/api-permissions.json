@@ -1,5 +1,25 @@
 [
   {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:33"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/insurance/baseline",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:39"
+  },
+  {
     "method": "PUT",
     "path": "/cruise-plans/{cruiseId}/service-schedules/{id}/sale-price",
     "mode": "ALL", "permissions": ["TOUR_PACKAGE_MANAGE"], "roles": ["ACTIVITY_SERVICE_MANAGER"],
@@ -6551,6 +6571,20 @@
       "HR_MANAGER"
     ],
     "source": "com/casms/identity/controller/EmployeeAccountController.java:33"
+  },
+  {
+    "method": "GET",
+    "path": "/employees/profile-options",
+    "mode": "ANY",
+    "permissions": [
+      "USER_READ",
+      "USER_CREATE"
+    ],
+    "roles": [
+      "ADMIN",
+      "HR_MANAGER"
+    ],
+    "source": "com/casms/identity/controller/EmployeeAccountController.java:42"
   },
   {
     "method": "GET",
