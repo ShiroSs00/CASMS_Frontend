@@ -68,7 +68,20 @@
 
 .input::placeholder {
   color: var(--muted, #506777);
-  opacity: 0.78;
+  opacity: 0.62;
+  font-weight: 400;
+}
+
+.planningVariant .input {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.planningVariant .input::placeholder {
+  color: var(--muted, #506777);
+  opacity: 0.58;
+  font-weight: 400;
+  letter-spacing: 0.04em;
 }
 
 .input:disabled {

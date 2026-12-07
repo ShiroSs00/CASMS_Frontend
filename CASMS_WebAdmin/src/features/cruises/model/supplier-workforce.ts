@@ -1,0 +1,320 @@
+export type WorkforceDuty = 'CAPTAIN' | 'SHIP_CREW' | 'HOUSEKEEPING'
+
+export type PersonOption = {
+  userId: string
+  fullName: string
+}
+
+export type ManagersOptions = {
+  finance: PersonOption[]
+  ship: PersonOption[]
+  operations: PersonOption[]
+}
+
+export type CompanyStaffOption = {
+  userId: string
+  fullName: string
+  allowedRoles: string[]
+}
+
+export type MemberOption = {
+  memberId: string
+  memberCode: string | null
+  fullName: string
+  positionCode: string | null
+  credentialValidUntil: string | null
+  selectable: boolean
+  blockers: string[]
+}
+
+export type OfferingOption = {
+  offeringId: string
+  supplierId: string
+  supplierName: string
+  duty: WorkforceDuty
+  unitCost: number | string | null
+  currency: string | null
+  unit: string | null
+  maxQuantity: number | null
+  members: MemberOption[]
+}
+
+export type TeamOption = {
+  teamId: string
+  teamCode: string
+  teamName: string
+  teamType: string
+  revision: number
+  supplierId: string
+  supplierName: string
+  offeringId: string | null
+  pricingUnit: string | null
+  unitCostVnd: number | string | null
+  currency: string | null
+  costComponent: string | null
+  status: string
+  plannedHeadcount: number
+  actualRosterCount: number
+  roleCounts: Record<string, number>
+  minPassengers: number
+  maxPassengers: number
+  maxCabins: number | null
+  minTripDays: number
+  maxTripDays: number
+  trafficScope: string | null
+  billableDays: number
+  billableQuantity: number
+  estimatedTotalCostVnd: number | string | null
+  members: MemberOption[]
+  selectable: boolean
+  blockers: string[]
+}
+
+export type ResolvedRequirement = {
+  requirementId: string
+  requirementCode: string
+  revision: number
+  shipId: string | null
+  shipTypeId: string | null
+  trafficScope: string | null
+  maxServicePassengers: number
+  minCrew: number
+  minHousekeeping: number
+  minimumRoleCounts: Record<string, number>
+  credentialRequirements: Record<string, unknown>
+  evidence: string | null
+}
+
+export type WorkforceOptions = {
+  managers: ManagersOptions
+  companyStaff: CompanyStaffOption[]
+  offerings: OfferingOption[]
+  teams: TeamOption[]
+  requirement: ResolvedRequirement | null
+  requirementBlockers: string[]
+}
+
+export type AssignmentDetail = {
+  assignmentId: string
+  offeringId: string | null
+  supplierId: string | null
+  duty: WorkforceDuty | null
+  memberIds: string[]
+  status: string
+  teamId: string | null
+  teamCode: string | null
+  teamName: string | null
+  teamRevisionSnapshot: number | null
+  headcountSnapshot: number | null
+  billableDaysSnapshot: number | null
+  pricingUnit: string | null
+  quantity: number | null
+  unitCostVnd: number | string | null
+  totalCostVnd: number | string | null
+  currency: string | null
+}
+
+export type AssignedManagers = {
+  financeOfficerId: string | null
+  shipManagerId: string | null
+  operationsManagerId: string | null
+}
+
+export type AssignedCompanyStaff = {
+  userId: string
+  roleInCruise: string
+}
+
+export type WorkforceSummary = {
+  assignments: AssignmentDetail[]
+  managers: AssignedManagers
+  companyStaff: AssignedCompanyStaff[]
+  blockers: string[]
+  requirement: ResolvedRequirement | null
+}
+
+export type WorkforceAssignmentResult = {
+  assignmentId: string
+  offeringId: string | null
+  duty: WorkforceDuty | null
+  memberIds: string[]
+  teamId: string | null
+  teamRevision: number | null
+  headcount: number | null
+  billableDays: number | null
+  pricingUnit: string | null
+  billableQuantity: number | null
+  unitCostVnd: number | string | null
+  totalCostVnd: number | string | null
+  currency: string | null
+}
+
+export type TeamSelectionInput = {
+  teamId: string
+  expectedTeamRevision: number
+}
+
+export type IndividualSelectionInput = {
+  offeringId: string
+  duty: WorkforceDuty
+  memberIds: string[]
+}
+
+export type ManagersSelectionInput = {
+  financeOfficerId: string
+  shipManagerId: string
+  operationsManagerId: string
+}
+
+export type CompanyStaffSelectionInput = {
+  userId: string
+  roleInCruise: string
+}
+
+export const WORKFORCE_DUTY_LABELS: Record<WorkforceDuty, string> = {
+  CAPTAIN: 'Thuyền trưởng',
+  SHIP_CREW: 'Thuyền viên / Vận hành tàu',
+  HOUSEKEEPING: 'Buồng phòng',
+}
+
+export const WORKFORCE_ROLE_LABELS: Record<string, string> = {
+  CAPTAIN: 'Thuyền trưởng',
+  CHIEF_ENGINEER: 'Máy trưởng',
+  CHIEF_OFFICER: 'Đại phó',
+  SECOND_OFFICER: 'Phó hai',
+  DECK_OFFICER: 'Sĩ quan boong',
+  ENGINEER: 'Kỹ sư máy',
+  SHIP_CREW: 'Thuyền viên',
+  DECK_CREW: 'Thuyền viên boong',
+  ENGINE_CREW: 'Thuyền viên máy',
+  HOUSEKEEPING: 'Nhân viên buồng phòng',
+  HOUSEKEEPING_SUPERVISOR: 'Giám sát buồng phòng',
+  CABIN_STEWARD: 'Phục vụ cabin',
+  SAFETY_OFFICER: 'Nhân viên an toàn',
+  ONBOARD_STAFF: 'Nhân viên phục vụ trên tàu',
+  FINANCE_OFFICER: 'Nhân viên tài chính',
+  SHIP_MANAGER: 'Quản lý tàu',
+  OPERATIONS_MANAGER: 'Quản lý vận hành',
+  CUSTOMER_SERVICE: 'Chăm sóc khách hàng',
+  CHECKIN_STAFF: 'Nhân viên đón khách',
+}
+
+export const PRICING_UNIT_LABELS: Record<string, string> = {
+  TEAM_TRIP: 'Theo đội / chuyến',
+  TEAM_DAY: 'Theo đội / ngày',
+  PERSON_TRIP: 'Theo người / chuyến',
+  PERSON_DAY: 'Theo người / ngày',
+  TRIP: 'Theo chuyến',
+  DAY: 'Theo ngày',
+  PERSON: 'Theo người',
+}
+
+export const TRAFFIC_SCOPE_LABELS: Record<string, string> = {
+  DOMESTIC: 'Nội địa',
+  INTERNATIONAL: 'Quốc tế',
+  ALL: 'Tất cả phạm vi',
+}
+
+export function roleLabel(code: string | null | undefined): string {
+  if (!code) return 'Chưa rõ vị trí'
+  const key = code.trim().toUpperCase()
+  return WORKFORCE_ROLE_LABELS[key] ?? code
+}
+
+export function pricingUnitLabel(unit: string | null | undefined): string {
+  if (!unit) return 'Chưa có đơn vị tính'
+  const key = unit.trim().toUpperCase()
+  return PRICING_UNIT_LABELS[key] ?? unit
+}
+
+export function trafficScopeLabel(scope: string | null | undefined): string {
+  if (!scope) return 'Chưa xác định'
+  const key = scope.trim().toUpperCase()
+  return TRAFFIC_SCOPE_LABELS[key] ?? scope
+}
+
+export function parseDecimalAmount(value: number | string | null | undefined): number | null {
+  if (value == null || value === '') return null
+  const num = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(num) ? num : null
+}
+
+export function formatWorkforceMoney(value: number | string | null | undefined, currency?: string | null): string {
+  const num = parseDecimalAmount(value)
+  if (num === null) return 'Chưa có đơn giá'
+  const code = (currency || 'VND').trim().toUpperCase()
+  if (code === 'VND') return `${Math.round(num).toLocaleString('vi-VN')} ₫`
+  return `${num.toLocaleString('vi-VN')} ${code}`
+}
+
+export function isHousekeepingTeam(team: Pick<TeamOption, 'teamType' | 'costComponent'>): boolean {
+  const type = `${team.teamType ?? ''} ${team.costComponent ?? ''}`.toUpperCase()
+  return type.includes('HOUSEKEEPING') || type.includes('CABIN')
+}
+
+export function formatWorkforceBlocker(raw: string): string {
+  const code = raw.trim()
+  if (!code) return 'Điều kiện sẵn sàng chưa đáp ứng.'
+
+  const exact: Record<string, string> = {
+    V3_FINANCE_OFFICER_REQUIRED: 'Chưa chỉ định Tài chính phụ trách chuyến.',
+    V3_SHIP_MANAGER_REQUIRED: 'Chưa chỉ định Quản lý tàu phụ trách chuyến.',
+    V3_OPERATIONS_MANAGER_REQUIRED: 'Chưa chỉ định Quản lý vận hành phụ trách chuyến.',
+    V3_CAPTAIN_REQUIRED: 'Chưa có đúng 1 Thuyền trưởng hợp lệ cho chuyến.',
+    V3_SHIP_CREW_REQUIRED: 'Chưa có thuyền viên vận hành tàu hợp lệ.',
+    V3_HOUSEKEEPING_REQUIRED: 'Chưa có nhân sự buồng phòng hợp lệ.',
+    WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên nhân lực đã duyệt từ Quản lý vận hành cho tàu/phạm vi này.',
+    WORKFORCE_REQUIREMENT_AMBIGUOUS: 'Có nhiều định biên nhân lực trùng khớp — cần Quản lý vận hành rà soát lại.',
+    CRUISE_NOT_FOUND: 'Không tìm thấy chuyến khởi hành.',
+    TEAM_NOT_ACTIVE: 'Đội nhân lực không ở trạng thái hoạt động.',
+    TEAM_ALREADY_ASSIGNED: 'Đội này đã được gán cho chuyến.',
+    TEAM_ROSTER_INCOMPLETE: 'Danh sách thành viên của đội chưa đủ theo kế hoạch.',
+    TEAM_ROSTER_EMPTY: 'Đội chưa có thành viên trong danh sách.',
+    MEMBER_SCHEDULE_CONFLICT: 'Có thành viên trùng lịch với chuyến khác.',
+    MEMBER_CREDENTIAL_EXPIRED: 'Có thành viên hết hạn chứng chỉ hành nghề trước khi kết thúc chuyến.',
+    MEMBER_CREDENTIAL_MISSING: 'Có thành viên thiếu thông tin chứng chỉ bắt buộc.',
+    OFFERING_CONTRACT_INACTIVE: 'Hợp đồng cung ứng của đội/gói không còn hiệu lực trong thời gian chuyến.',
+    OFFERING_QUOTA_EXCEEDED: 'Vượt hạn mức số lượng trong hợp đồng cung ứng.',
+    SHIP_MISMATCH: 'Đội không áp dụng cho tàu của chuyến này.',
+    SHIP_TYPE_MISMATCH: 'Đội không áp dụng cho loại tàu của chuyến này.',
+    SCOPE_MISMATCH: 'Đội không áp dụng cho phạm vi hành trình của chuyến.',
+    PASSENGER_CAPACITY_EXCEEDED: 'Số khách tối đa của chuyến vượt ngưỡng phục vụ của đội.',
+    CABIN_CAPACITY_EXCEEDED: 'Số cabin của tàu vượt ngưỡng phục vụ của đội.',
+    DAYS_OUT_OF_RANGE: 'Số ngày chuyến nằm ngoài phạm vi ngày áp dụng của đội.',
+  }
+  if (exact[code]) return exact[code]
+
+  const crewMatch = /^WORKFORCE_CREW_BELOW_REQUIREMENT:required=(\d+),actual=(\d+)$/.exec(code)
+  if (crewMatch) {
+    return `Thiếu thuyền viên so với định biên đã duyệt: cần tối thiểu ${crewMatch[1]}, hiện có ${crewMatch[2]}.`
+  }
+  const hkMatch = /^WORKFORCE_HOUSEKEEPING_BELOW_REQUIREMENT:required=(\d+),actual=(\d+)$/.exec(code)
+  if (hkMatch) {
+    return `Thiếu nhân sự buồng phòng so với định biên đã duyệt: cần tối thiểu ${hkMatch[1]}, hiện có ${hkMatch[2]}.`
+  }
+  const roleMatch = /^WORKFORCE_ROLE_SHORTAGE:([^:]+):required=(\d+),actual=(\d+)$/.exec(code)
+  if (roleMatch) {
+    return `Thiếu vị trí ${roleLabel(roleMatch[1])}: cần tối thiểu ${roleMatch[2]}, hiện có ${roleMatch[3]}.`
+  }
+  const credMatch = /^WORKFORCE_CREDENTIAL_SHORTAGE:([^:]+):required=(\d+),actual=(\d+)$/.exec(code)
+  if (credMatch) {
+    return `Thiếu chứng chỉ hợp lệ cho vị trí ${roleLabel(credMatch[1])}: cần ${credMatch[2]}, hiện đạt ${credMatch[3]}.`
+  }
+
+  const teamPrefix: Array<[string, string]> = [
+    ['WORKFORCE_TEAM_NOT_ACTIVE:', 'Đội không còn hoạt động'],
+    ['WORKFORCE_TEAM_SHIP_MISMATCH:', 'Đội không áp dụng cho tàu hiện tại'],
+    ['WORKFORCE_TEAM_SHIP_TYPE_MISMATCH:', 'Đội không áp dụng cho loại tàu hiện tại'],
+    ['WORKFORCE_TEAM_SCOPE_MISMATCH:', 'Đội không khớp phạm vi hành trình'],
+    ['WORKFORCE_TEAM_PASSENGER_CAPACITY_EXCEEDED:', 'Đội vượt ngưỡng sức chứa hành khách'],
+    ['WORKFORCE_TEAM_CABIN_CAPACITY_EXCEEDED:', 'Đội vượt ngưỡng số cabin'],
+    ['WORKFORCE_TEAM_DAYS_OUT_OF_RANGE:', 'Đội không khớp số ngày hành trình'],
+  ]
+  for (const [prefix, label] of teamPrefix) {
+    if (code.startsWith(prefix)) {
+      return `${label} (${code.slice(prefix.length)}).`
+    }
+  }
+
+  return `Điều kiện chưa đáp ứng (${code}).`
+}

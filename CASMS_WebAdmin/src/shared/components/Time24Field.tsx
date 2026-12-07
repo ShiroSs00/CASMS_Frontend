@@ -19,6 +19,7 @@ export type Time24FieldProps = {
   hint?: string
   error?: string
   placeholder?: string
+  variant?: 'default' | 'planning'
 }
 
 const HOURS = Array.from({ length: 24 }, (_, idx) => String(idx).padStart(2, '0'))
@@ -62,8 +63,10 @@ export function Time24Field({
   required = false,
   hint,
   error,
-  placeholder = '08:00',
+  placeholder,
+  variant = 'default',
 }: Time24FieldProps) {
+  const effectivePlaceholder = placeholder ?? (variant === 'planning' ? 'HH:mm' : '08:00')
   const [uncontrolled, setUncontrolled] = useState(defaultValue)
   const [touched, setTouched] = useState(false)
   const [open, setOpen] = useState(false)
@@ -90,7 +93,7 @@ export function Time24Field({
     }
   }
   const resolvedError = error || internalError
-  const effectiveHint = hint !== undefined ? hint : (label ? 'Nhập giờ theo định dạng 24 giờ' : undefined)
+  const effectiveHint = hint !== undefined ? hint : (variant === 'planning' ? '' : (label ? 'Nhập giờ theo định dạng 24 giờ' : undefined))
 
   // Keep the picker in the same DOM/focus scope as its form, but render it in
   // the browser top layer so scrolling cards and modal bodies cannot clip it.
@@ -190,6 +193,7 @@ export function Time24Field({
 
   const controlClass = [
     styles.timeControl,
+    variant === 'planning' ? styles.planningVariant : '',
     resolvedError ? styles.isInvalid : '',
     disabled ? styles.isDisabled : '',
     readOnly ? styles.isReadOnly : '',
@@ -207,7 +211,7 @@ export function Time24Field({
           type="text"
           inputMode="numeric"
           autoComplete="off"
-          placeholder={placeholder}
+          placeholder={effectivePlaceholder}
           maxLength={8}
           required={required}
           disabled={disabled}
@@ -225,9 +229,10 @@ export function Time24Field({
             emitValue(next)
           }}
           onBlur={event => {
-            // Do not prematurely blur-validate while user clicks the clock picker button
+            // Do not prematurely blur-validate while user moves focus inside the composite field or top-layer popover
             const nextFocus = event.relatedTarget as Node | null
-            if (nextFocus && wrapperRef.current?.contains(nextFocus)) return
+            if (nextFocus && (wrapperRef.current?.contains(nextFocus) || popoverRef.current?.contains(nextFocus))) return
+            if (open) return
             setTouched(true)
             const parsed = parseDirectTime24Input(event.target.value)
             if (parsed.valid && parsed.normalized !== current) {

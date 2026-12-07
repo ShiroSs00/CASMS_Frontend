@@ -17,8 +17,8 @@ const v2WaitingCopy: Record<string, string> = {
   PLANNER_CONFIRMED: 'Hồ sơ chuyến và phương án nhân sự đã gửi đồng bộ cho Quản lý vận hành xét duyệt.',
 }
 
-export function StaffingPreparation({ presentation = 'full', readOnly = false, canStart = true, cruiseId, refreshKey, onStarted, onBudgetRequired, onRefresh, providedQuery }: {
-  presentation?: 'full' | 'coordination' | 'actions'; readOnly?: boolean; canStart?:boolean; cruiseId: string; refreshKey: string; onStarted: () => void; onBudgetRequired: () => void; onRefresh?: () => void
+export function StaffingPreparation({ presentation = 'full', readOnly = false, cruiseId, refreshKey, onRefresh, providedQuery }: {
+  presentation?: 'full' | 'coordination' | 'actions'; readOnly?: boolean; canStart?:boolean; cruiseId: string; refreshKey: string; onStarted?: () => void; onBudgetRequired?: () => void; onRefresh?: () => void
   providedQuery?: { data: Preparation | null; loading: boolean; refreshing?: boolean; error: Error | null; retry: () => void }
 }) {
   const access = useSessionAccess()
@@ -53,29 +53,6 @@ export function StaffingPreparation({ presentation = 'full', readOnly = false, c
     || (current && staffingHrBeforeShip(current) && current.status === 'PLANNER_CONFIRMED')
     || current?.status === 'OPS_APPROVED' || (current?.shipPlanStale && current.status === 'PLANNER_CONFIRMED')
 
-  async function start() {
-    if (!canStart || readOnly || !access.canDo('CRUISE_PREPARATION_SUBMIT') || lock.current || query.refreshing || query.error || !data?.hasOperatingBudget) return
-    lock.current = true
-    setBusy(true)
-    setError('')
-    try {
-      await staffingApi.send(cruiseId, { workflowVersion: 'V2' })
-      onStarted()
-      query.retry()
-    } catch (cause) {
-      setError(staffingError(cause))
-      if (cause instanceof ApiError && cause.code === 'PREPARATION_BUDGET_REQUIRED') {
-        onBudgetRequired()
-        query.retry()
-      } else if (cause instanceof ApiError && cause.status === 409) {
-        query.retry()
-      }
-    } finally {
-      lock.current = false
-      setBusy(false)
-    }
-  }
-
   const legacyConfirmation = current && !v2 && !readOnly && current.status === 'SHIP_CONFIRMED' && !current.shipReviewWorkflow && <Button busy={busy} disabled={query.refreshing || Boolean(query.error)} autoWidth
           onClick={async () => {
             if (lock.current || readOnly || query.refreshing || query.error || !access.canDo('CRUISE_PREPARATION_SUBMIT')) return
@@ -96,7 +73,6 @@ export function StaffingPreparation({ presentation = 'full', readOnly = false, c
   if (presentation === 'actions') return <>
     {v2&&(actionable||reviewOpen)&&<><Button disabled={readOnly||Boolean(query.refreshing||query.error)} tone="secondary" size="compact" aria-expanded={reviewOpen} onClick={()=>setReviewOpen(value=>!value)}>Rà soát phương án</Button>{reviewOpen&&<StaffingV2 readOnly={readOnly} request={current!} coordinator presentation="coordination" unavailable={Boolean(query.refreshing||query.error)} onChanged={()=>{}} onCompleted={()=>{query.retry();onRefresh?.()}}/>}</>}
     {legacyConfirmation}
-    {!active&&!readOnly&&access.canDo('CRUISE_PREPARATION_SUBMIT')&&<Button busy={busy} disabled={!canStart||Boolean(query.refreshing||query.error)||!data.hasOperatingBudget} onClick={()=>void start()}>{data.requiresReplanning?'Gửi lại yêu cầu phối hợp':'Gửi yêu cầu phối hợp'}</Button>}
     {error&&<Notice title="Chưa hoàn tất thao tác" tone="error">{error}</Notice>}
   </>
   if (presentation === 'coordination') return <section aria-label="Tổng hợp phối hợp chuyến" className={workspaceStyles.deptUnitBox}>
@@ -110,7 +86,7 @@ export function StaffingPreparation({ presentation = 'full', readOnly = false, c
       {!readOnly && actionable && <StaffingV2 request={current} coordinator presentation="coordination" unavailable={Boolean(query.refreshing || query.error)} onChanged={() => {}} onCompleted={() => { query.retry(); onRefresh?.() }} />}
       {legacyConfirmation}
     </> : <p>Chưa có yêu cầu phối hợp đã được ghi nhận.</p>}
-    {!active && !readOnly && access.canDo('CRUISE_PREPARATION_SUBMIT') && <><Button busy={busy} disabled={Boolean(query.refreshing || query.error) || !data.hasOperatingBudget} onClick={() => void start()}>Gửi yêu cầu phối hợp</Button>{!data.hasOperatingBudget && <p>Lưu ngân sách vận hành trước khi gửi yêu cầu.</p>}</>}
+    {!active && <Notice title="Khởi tạo mới theo luồng V3" tone="neutral"><p>Luồng khởi tạo yêu cầu chuẩn bị V2 đã ngừng hỗ trợ. Tạo yêu cầu chuẩn bị mới tại khu vực nhân lực V3.</p></Notice>}
     {error && <Notice title="Chưa hoàn tất thao tác" tone="error">{error}</Notice>}
   </section>
 
@@ -206,13 +182,9 @@ export function StaffingPreparation({ presentation = 'full', readOnly = false, c
         {legacyConfirmation}
       </>}
       {!active && <div className={workspaceStyles.coordinationStart}>
-        {data.requiresReplanning && <Notice title="Phương án trước không còn hiệu lực" tone="warning">
-          Khởi tạo lại phương án tàu và nhân sự theo chương trình hiện tại.
-        </Notice>}
-        <Button busy={busy} disabled={query.refreshing || Boolean(query.error) || !data.hasOperatingBudget} autoWidth onClick={() => void start()}>
-            {data.requiresReplanning ? 'Lập lại phương án tàu và nhân sự' : 'Bắt đầu chuẩn bị chuyến'}
-        </Button>
-        {!data.hasOperatingBudget && <p className={workspaceStyles.sectionMeta}>Lưu ngân sách dự kiến trước khi giao việc.</p>}
+        <Notice title="Khởi tạo mới theo luồng chuẩn bị V3" tone={data.requiresReplanning ? 'warning' : 'neutral'}>
+          <p>Luồng khởi tạo yêu cầu chuẩn bị V2 đã ngừng hỗ trợ. Hãy sử dụng khu vực chuẩn bị nhân lực V3 của chuyến để lập yêu cầu mới.</p>
+        </Notice>
       </div>}
       {error && <Notice tone="error" title="Chưa hoàn tất thao tác">{error}</Notice>}
       {current && <Button tone="text" size="compact" autoWidth busy={Boolean(query.refreshing)} disabled={busy} onClick={() => {

@@ -11,6 +11,17 @@ import styles from '../components/Itineraries.module.css'
 import { historyDifferences, historyFieldLabel, historyValue } from '../model/history-diff'
 
 const types = { TIME_CHANGE: 'Đổi thời gian', PORT_OMITTED: 'Bỏ cảng', PORT_SUBSTITUTED: 'Thay cảng', STOP_REORDERED: 'Đổi thứ tự', EXCURSION_IMPACT: 'Ảnh hưởng tham quan', OTHER: 'Khác' } as const
+
+function formatItineraryDate(raw?: string | null): string {
+  if (!raw) return 'Chưa có ngày'
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim())
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed)
+    ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(parsed))
+    : raw
+}
+
 export function ItineraryHistoryPage() {
   const access = useSessionAccess()
   const crm=useLocation().pathname.startsWith('/cruise-management/')
@@ -25,6 +36,7 @@ export function ItineraryHistoryPage() {
   const [stopId, setStopId] = useState('')
   const [summary, setSummary] = useState(''), [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [success, setSuccess] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [confirmed, setConfirmed] = useState(false)
   const lock = useRef(false)
   const plans = useReadQuery('history-itinerary-options', itineraryApi.allItineraries)
@@ -42,12 +54,26 @@ export function ItineraryHistoryPage() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (lock.current || !access.canDo('ITINERARY_CHANGE_RECORD')) return
-    if (!recordPlan || stops.loading || stops.error || !recordChangeType || !(recordChangeType in types) || (stopId && !stops.data?.some(stop => stop.cruiseStopId === stopId)) || !summary.trim() || !reason.trim() || summary.trim().length > 1000 || reason.trim().length > 1000) { setError('Chọn lịch trình, loại thay đổi, mô tả và lý do hợp lệ (tối đa 1000 ký tự).'); return }
+    const nextErrors: Record<string, string> = {}
+    if (!recordPlan) nextErrors.itinerary = 'Chọn lịch trình cần ghi nhận.'
+    if (!recordChangeType || !(recordChangeType in types)) nextErrors.type = 'Chọn loại điều chỉnh.'
+    if (stopId && !stops.data?.some(stop => stop.cruiseStopId === stopId)) nextErrors.stop = 'Điểm dừng đã chọn không hợp lệ.'
+    if (!summary.trim()) nextErrors.summary = 'Nhập nội dung điều chỉnh.'
+    else if (summary.trim().length > 1000) nextErrors.summary = 'Nội dung điều chỉnh tối đa 1000 ký tự.'
+    if (!reason.trim()) nextErrors.reason = 'Nhập lý do điều chỉnh.'
+    else if (reason.trim().length > 1000) nextErrors.reason = 'Lý do điều chỉnh tối đa 1000 ký tự.'
+    if (stops.loading || stops.error || Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      setError(stops.loading || stops.error ? 'Chờ tải xong danh sách điểm dừng trước khi ghi nhận.' : 'Kiểm tra lại các mục đang thiếu hoặc vượt giới hạn ký tự.')
+      return
+    }
+    setFieldErrors({})
+    setError('')
     if (!confirmed) { setConfirmed(true); return }
     lock.current = true; setBusy(true); setError(''); setSuccess('')
     try {
-      await itineraryHistoryApi.append({ itineraryId: recordItineraryId, cruiseStopId: stopId || undefined, changedEntityType: stopId ? 'CruiseStop' : 'Itinerary', changedEntityId: stopId || recordItineraryId, changeType: recordChangeType as keyof typeof types, changeSummary: summary, reason })
-      setRecording(false); setConfirmed(false); setRecordChangeType(''); setStopId(''); setSummary(''); setReason(''); setSuccess('Đã ghi nhận điều chỉnh vào nhật ký.'); history.retry()
+      await itineraryHistoryApi.append({ itineraryId: recordItineraryId, cruiseStopId: stopId || undefined, changedEntityType: stopId ? 'CruiseStop' : 'Itinerary', changedEntityId: stopId || recordItineraryId, changeType: recordChangeType as keyof typeof types, changeSummary: summary.trim(), reason: reason.trim() })
+      setRecording(false); setConfirmed(false); setRecordChangeType(''); setStopId(''); setSummary(''); setReason(''); setFieldErrors({}); setSuccess('Đã ghi nhận điều chỉnh vào nhật ký.'); history.retry()
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không ghi được nhật ký.'); setConfirmed(false) }
     finally { lock.current = false; setBusy(false) }
   }
@@ -77,7 +103,7 @@ export function ItineraryHistoryPage() {
     {success && <Notice title="Đã ghi nhật ký" tone="success">{success}</Notice>}
     <section className={`${styles.historyContent} ${crm?styles.crmHistory:''}`} aria-label="Tra cứu nhật ký lịch trình">
         <div className={styles.historyFilters}>
-          <Field htmlFor="history-itinerary" label="Lịch trình"><select id="history-itinerary" value={itineraryId} disabled={busy || plans.loading || Boolean(plans.error)} onChange={event => { setItineraryId(event.target.value); setPage(1); setStopId(''); setSelected(null); setConfirmed(false) }}><option value="">Tất cả lịch trình</option>{plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {item.startDate}</option>)}</select></Field>
+          <Field htmlFor="history-itinerary" label="Lịch trình"><select id="history-itinerary" value={itineraryId} disabled={busy || plans.loading || Boolean(plans.error)} onChange={event => { setItineraryId(event.target.value); setPage(1); setStopId(''); setSelected(null); setConfirmed(false) }}><option value="">Tất cả lịch trình</option>{plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {crm ? formatItineraryDate(item.startDate) : item.startDate}</option>)}</select></Field>
           <Field htmlFor="history-type" label="Loại thay đổi"><select id="history-type" value={changeType} disabled={busy} onChange={event => { setChangeType(event.target.value); setPage(1); setConfirmed(false) }}><option value="">Tất cả loại thay đổi</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
           {hasFilters && <Button tone="secondary" autoWidth disabled={busy} onClick={() => { setItineraryId(''); setChangeType(''); setStopId(''); setSelected(null); setConfirmed(false) }}>Xóa lọc</Button>}
         </div>
@@ -136,17 +162,22 @@ export function ItineraryHistoryPage() {
         }
       >
         <form id="itinerary-history-record-form" noValidate className={styles.stopForm} onSubmit={submit}>
-          <Field htmlFor="history-record-itinerary" label="Lịch trình *">
-            <select id="history-record-itinerary" required value={recordItineraryId} disabled={busy} onChange={event => { setRecordItineraryId(event.target.value); setStopId(''); setConfirmed(false) }}>
+          {crm && (
+            <Notice title="Chỉ ghi nhận nhật ký đối chiếu" tone="neutral">
+              <p>Biểu mẫu này lưu bản ghi điều chỉnh vào nhật ký lịch trình, không tự động sửa đổi thời gian hay điểm dừng của chuyến.</p>
+            </Notice>
+          )}
+          <Field htmlFor="history-record-itinerary" label="Lịch trình *" error={fieldErrors.itinerary}>
+            <select id="history-record-itinerary" required value={recordItineraryId} disabled={busy} onChange={event => { setRecordItineraryId(event.target.value); setStopId(''); setConfirmed(false); setFieldErrors(prev => ({ ...prev, itinerary: '' })) }}>
               <option value="">Chọn lịch trình</option>
-              {plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {item.startDate}</option>)}
+              {plans.data?.map(item => <option key={item.itineraryId} value={item.itineraryId}>{item.itineraryName} · {crm ? formatItineraryDate(item.startDate) : item.startDate}</option>)}
             </select>
           </Field>
           {stops.error && <Notice tone="error" title="Không tải được điểm dừng">{stops.error.message}<Button type="button" onClick={stops.retry}>Thử lại</Button></Notice>}
-          <Field htmlFor="history-stop" label="Phạm vi thay đổi"><select id="history-stop" value={stopId} disabled={busy || stops.loading || Boolean(stops.error)} onChange={event => { setStopId(event.target.value); setConfirmed(false) }}><option value="">Toàn lịch trình</option>{stops.data?.map(stop => <option key={stop.cruiseStopId} value={stop.cruiseStopId}>Điểm {stop.stopOrder} · {stop.portName || 'Cảng ghé'}</option>)}</select></Field>
-          <Field htmlFor="history-record-type" label="Loại điều chỉnh *"><select id="history-record-type" required value={recordChangeType} disabled={busy} onChange={event => { setRecordChangeType(event.target.value); setConfirmed(false) }}><option value="">Chọn loại điều chỉnh</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
-          <Field htmlFor="history-summary" label="Nội dung thay đổi *"><textarea id="history-summary" required maxLength={1000} disabled={busy} value={summary} onChange={event => { setSummary(event.target.value); setConfirmed(false) }} /></Field>
-          <Field htmlFor="history-reason" label="Lý do *"><textarea id="history-reason" required maxLength={1000} disabled={busy} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false) }} /></Field>
+          <Field htmlFor="history-stop" label="Phạm vi thay đổi" error={fieldErrors.stop}><select id="history-stop" value={stopId} disabled={busy || stops.loading || Boolean(stops.error)} onChange={event => { setStopId(event.target.value); setConfirmed(false); setFieldErrors(prev => ({ ...prev, stop: '' })) }}><option value="">Toàn lịch trình</option>{stops.data?.map(stop => <option key={stop.cruiseStopId} value={stop.cruiseStopId}>Điểm {stop.stopOrder} · {stop.portName || 'Cảng ghé'}</option>)}</select></Field>
+          <Field htmlFor="history-record-type" label="Loại điều chỉnh *" error={fieldErrors.type}><select id="history-record-type" required value={recordChangeType} disabled={busy} onChange={event => { setRecordChangeType(event.target.value); setConfirmed(false); setFieldErrors(prev => ({ ...prev, type: '' })) }}><option value="">Chọn loại điều chỉnh</option>{Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
+          <Field htmlFor="history-summary" label="Nội dung thay đổi *" hint={`${summary.length}/1000 ký tự`} error={fieldErrors.summary}><textarea id="history-summary" rows={3} required maxLength={1000} disabled={busy} value={summary} onChange={event => { setSummary(event.target.value); setConfirmed(false); setFieldErrors(prev => ({ ...prev, summary: '' })) }} /></Field>
+          <Field htmlFor="history-reason" label="Lý do *" hint={`${reason.length}/1000 ký tự`} error={fieldErrors.reason}><textarea id="history-reason" rows={3} required maxLength={1000} disabled={busy} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); setFieldErrors(prev => ({ ...prev, reason: '' })) }} /></Field>
           {error && <Notice title="Không ghi được nhật ký" tone="error">{error}</Notice>}
           {confirmed && <Notice tone="warning" title="Xác nhận ghi nhật ký">{summary} · {reason}</Notice>}
         </form>

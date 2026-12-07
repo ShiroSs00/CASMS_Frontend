@@ -1032,3 +1032,25 @@
 .crmForm .crmEditGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-5); align-items:start; }
 @media (max-width:1150px) { .crmList .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:900px) { .crmForm .departureCreateLayout,.crmForm .crmEditGrid { grid-template-columns:1fr; } .crmForm .departureCreateSource { position:static; } }
+
+.skeletonBar {
+  display: block;
+  height: 13px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-subtle, #eef3f5);
+}
+
+.skeletonBar + .skeletonBar {
+  margin-top: 6px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeletonBar {
+    animation: cruise-skeleton-pulse 1.4s ease-in-out infinite;
+  }
+
+  @keyframes cruise-skeleton-pulse {
+    0%, 100% { opacity: 0.95; }
+    50% { opacity: 0.45; }
+  }
+}

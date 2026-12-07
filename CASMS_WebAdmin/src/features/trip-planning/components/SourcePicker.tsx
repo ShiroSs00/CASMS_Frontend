@@ -9,11 +9,14 @@ const searchable=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g
 /** Uses server keyword filtering when supplied; otherwise searches the loaded array. */
 export function SourcePicker({id,label,placeholder,emptyMessage,value,selectedLabel,selectedSource,options,loading,loadError,error,readOnly,retry,onBlur,onChange,searchValue,onSearch,filtered=false,portLayout=false}:Props){
   const [search,setSearch]=useState('')
-  const query=searchable(searchValue??search),matches=onSearch?options:options.filter(option=>searchable(`${option.label} ${option.name??''} ${option.id}`).includes(query))
+  const rawSearch=searchValue??search
+  const query=searchable(rawSearch),matches=onSearch?options:options.filter(option=>searchable(`${option.label} ${option.name??''} ${option.code??''} ${option.id}`).includes(query))
   const selected=options.find(option=>option.id===value)??(selectedSource?.id===value?selectedSource:undefined),keepSelection=Boolean(value&&!matches.some(option=>option.id===value))
-  const localPort = portLayout && !onSearch
-  const searchField = !readOnly&&(onSearch||options.length>0)&&<Field htmlFor={`${id}-search`} label={portLayout?'Tìm cảng theo tên, quốc gia, địa phương':onSearch?'Tìm theo tên hoặc mã':'Tìm trong danh mục'}><input id={`${id}-search`} type="search" value={searchValue??search} placeholder="Nhập từ khóa…" onKeyDown={event=>{if(event.key==='Enter')event.preventDefault()}} onChange={event=>onSearch?onSearch(event.target.value):setSearch(event.target.value)}/></Field>
-  return <div className={portLayout&&!localPort ? `${styles.sourcePicker} ${styles.portPicker}` : styles.sourcePicker}>
+  const searchLabel=portLayout
+    ? (query && !onSearch ? `Lọc cảng (${matches.length}/${options.length})` : 'Tìm cảng theo tên, mã, quốc gia')
+    : onSearch ? 'Tìm theo tên hoặc mã' : 'Tìm trong danh mục'
+  const searchField = !readOnly&&(onSearch||options.length>0)&&<Field htmlFor={`${id}-search`} label={searchLabel}><input id={`${id}-search`} type="search" value={rawSearch} placeholder="Nhập tên hoặc mã…" onKeyDown={event=>{if(event.key==='Enter')event.preventDefault()}} onChange={event=>onSearch?onSearch(event.target.value):setSearch(event.target.value)}/></Field>
+  return <div className={portLayout ? `${styles.sourcePicker} ${styles.portPicker}` : styles.sourcePicker}>
     {searchField}
     <Field htmlFor={id} label={label} error={error}><select id={id} value={value} disabled={readOnly||loading||Boolean(loadError)||!options.length} aria-invalid={Boolean(error)} aria-describedby={`${id}-status`} onBlur={onBlur} onChange={event=>onChange(event.target.value)}>
       <option value="">{placeholder}</option>
