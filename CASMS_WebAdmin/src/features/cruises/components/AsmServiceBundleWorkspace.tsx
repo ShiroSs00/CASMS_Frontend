@@ -33,23 +33,34 @@ type ServingWindowDto = {
   startsAt?: string | null
 }
 
+type IntendedComponent = {
+  kind: BundleComponentKind
+  resourceId: string
+  occurrenceId: string | null
+  quantityLimit: number
+  unitCode: string | null
+}
+
+type IntendedBundleFields = {
+  packageCode: string
+  packageName: string
+  description: string | null
+  maxSaleQuantity: number
+  startDate: string | null
+  endDate: string | null
+  status: BundleStatus
+  voucherType: BundleVoucherType
+  voucherValue: number | null
+  voucherCode: string | null
+  voucherMaxDiscount: number | null
+  voucherValidFromMs: number | null
+  voucherValidToMs: number | null
+  components: IntendedComponent[]
+}
+
 type PendingBundleIntent =
-  | {
-      kind: 'create'
-      packageCode: string
-      packageName: string
-      maxSaleQuantity: number
-      componentCount: number
-    }
-  | {
-      kind: 'update'
-      packageId: string
-      packageCode: string
-      packageName: string
-      maxSaleQuantity: number
-      componentCount: number
-      expectedRevision: number | null
-    }
+  | ({ kind: 'create' } & IntendedBundleFields)
+  | ({ kind: 'update'; packageId: string; expectedRevision: number | null } & IntendedBundleFields)
   | {
       kind: 'activate' | 'archive'
       packageId: string
@@ -59,27 +70,74 @@ type PendingBundleIntent =
       expectedRevision: number
     }
 
+function normOptText(v: string | null | undefined): string | null {
+  const t = v?.trim() ?? ''
+  return t ? t : null
+}
+
+function normOptNum(v: string | number | null | undefined): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function normIsoMs(v: string | null | undefined): number | null {
+  if (!v) return null
+  const ms = Date.parse(v)
+  return Number.isFinite(ms) ? ms : null
+}
+
+function componentSignature(c: {
+  kind: BundleComponentKind
+  resourceId: string
+  occurrenceId: string | null
+  quantityLimit: number
+  unitCode: string | null
+}): string {
+  return [
+    c.kind,
+    c.resourceId,
+    c.occurrenceId ?? '',
+    String(c.quantityLimit),
+    normOptText(c.unitCode) ?? '',
+  ].join('|')
+}
+
+function matchesIntendedBundleFields(b: ServiceBundle, intent: IntendedBundleFields): boolean {
+  if (b.packageCode.toUpperCase() !== intent.packageCode.toUpperCase()) return false
+  if (b.packageName.trim() !== intent.packageName.trim()) return false
+  if (normOptText(b.description) !== normOptText(intent.description)) return false
+  if (b.maxSaleQuantity !== intent.maxSaleQuantity) return false
+  if ((b.startDate ?? null) !== intent.startDate) return false
+  if ((b.endDate ?? null) !== intent.endDate) return false
+  if (b.status !== intent.status) return false
+  if (b.voucherType !== intent.voucherType) return false
+  if (intent.voucherType !== 'NONE') {
+    if (normOptNum(b.voucherValue) !== intent.voucherValue) return false
+    if ((normOptText(b.voucherCode)?.toUpperCase() ?? null) !== (intent.voucherCode?.toUpperCase() ?? null)) return false
+    if (normOptNum(b.voucherMaxDiscount) !== intent.voucherMaxDiscount) return false
+    if (normIsoMs(b.voucherValidFrom) !== intent.voucherValidFromMs) return false
+    if (normIsoMs(b.voucherValidTo) !== intent.voucherValidToMs) return false
+  }
+  if (b.components.length !== intent.components.length) return false
+  const actualSigs = b.components.map(componentSignature).sort()
+  const intendedSigs = intent.components.map(componentSignature).sort()
+  return actualSigs.every((sig, idx) => sig === intendedSigs[idx])
+}
+
 function findMatchingPendingBundle(
   bundles: readonly ServiceBundle[],
   intent: PendingBundleIntent,
 ): ServiceBundle | undefined {
   if (intent.kind === 'create') {
-    return bundles.find(
-      b =>
-        b.packageCode.toUpperCase() === intent.packageCode.toUpperCase()
-        && b.packageName === intent.packageName
-        && b.maxSaleQuantity === intent.maxSaleQuantity
-        && b.components.length === intent.componentCount,
-    )
+    return bundles.find(b => matchesIntendedBundleFields(b, intent))
   }
   if (intent.kind === 'update') {
     return bundles.find(
       b =>
         b.packageId === intent.packageId
         && (intent.expectedRevision == null || b.commercialRevision > intent.expectedRevision)
-        && b.packageName === intent.packageName
-        && b.maxSaleQuantity === intent.maxSaleQuantity
-        && b.components.length === intent.componentCount,
+        && matchesIntendedBundleFields(b, intent),
     )
   }
   return bundles.find(
@@ -90,16 +148,20 @@ function findMatchingPendingBundle(
   )
 }
 
-function isServerUnchangedForIntent(
+function hasDivergedOnServer(
   bundles: readonly ServiceBundle[],
   intent: PendingBundleIntent,
 ): boolean {
   if (intent.kind === 'create') {
-    return !bundles.some(b => b.packageCode.toUpperCase() === intent.packageCode.toUpperCase())
+    const sameCode = bundles.find(b => b.packageCode.toUpperCase() === intent.packageCode.toUpperCase())
+    return Boolean(sameCode) && !matchesIntendedBundleFields(sameCode!, intent)
   }
   const existing = bundles.find(b => b.packageId === intent.packageId)
-  if (!existing) return false
-  return intent.expectedRevision != null && existing.commercialRevision === intent.expectedRevision
+  if (!existing) return true
+  if (intent.expectedRevision != null && existing.commercialRevision > intent.expectedRevision) {
+    return true
+  }
+  return false
 }
 
 type ComponentRow = {
@@ -185,13 +247,11 @@ export function AsmServiceBundleWorkspace({
   cruiseId,
   active = true,
   editable,
-  canActivate = false,
   onChanged,
 }: {
   cruiseId: string
   active?: boolean
   editable: boolean
-  canActivate?: boolean
   onChanged: () => void
 }) {
   const [epoch, setEpoch] = useState(0)
@@ -377,23 +437,32 @@ export function AsmServiceBundleWorkspace({
       components,
     }
 
+    const intendedFields: IntendedBundleFields = {
+      packageCode: code,
+      packageName: name,
+      description: body.description ?? null,
+      maxSaleQuantity: maxQty,
+      startDate: body.startDate ?? null,
+      endDate: body.endDate ?? null,
+      status: body.status,
+      voucherType: body.voucherType,
+      voucherValue: body.voucherType !== 'NONE' ? normOptNum(body.voucherValue) : null,
+      voucherCode: body.voucherType !== 'NONE' ? normOptText(body.voucherCode)?.toUpperCase() ?? null : null,
+      voucherMaxDiscount: body.voucherType !== 'NONE' ? normOptNum(body.voucherMaxDiscount) : null,
+      voucherValidFromMs: normIsoMs(body.voucherValidFrom),
+      voucherValidToMs: normIsoMs(body.voucherValidTo),
+      components: components.map(c => ({
+        kind: c.kind,
+        resourceId: c.resourceId,
+        occurrenceId: c.occurrenceId ?? null,
+        quantityLimit: c.quantityLimit,
+        unitCode: c.unitCode ?? null,
+      })),
+    }
+
     const intent: PendingBundleIntent = draft.packageId
-      ? {
-          kind: 'update',
-          packageId: draft.packageId,
-          packageCode: code,
-          packageName: name,
-          maxSaleQuantity: maxQty,
-          componentCount: components.length,
-          expectedRevision: draft.expectedRevision,
-        }
-      : {
-          kind: 'create',
-          packageCode: code,
-          packageName: name,
-          maxSaleQuantity: maxQty,
-          componentCount: components.length,
-        }
+      ? { kind: 'update', packageId: draft.packageId, expectedRevision: draft.expectedRevision, ...intendedFields }
+      : { kind: 'create', ...intendedFields }
 
     setSaving(true)
     setFormError('')
@@ -447,15 +516,17 @@ export function AsmServiceBundleWorkspace({
         setFeedback(`Đã đối chiếu từ máy chủ: thao tác với gói dịch vụ ${matched.packageName} đã được ghi nhận.`)
         setEpoch(e => e + 1)
         onChanged()
-      } else if (isServerUnchangedForIntent(latest, pendingIntent)) {
-        setPendingIntent(null)
-        setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận thay đổi này. Bạn có thể kiểm tra và thực hiện lại.')
-      } else {
+      } else if (hasDivergedOnServer(latest, pendingIntent)) {
         setPendingIntent(null)
         setDraft(null)
         setEpoch(e => e + 1)
         onChanged()
-        setFormError('Đối chiếu phát hiện gói dịch vụ đã thay đổi bởi cập nhật khác. Đã tải lại dữ liệu mới nhất; vui lòng kiểm tra trước khi thao tác tiếp.')
+        setFormError('Đối chiếu phát hiện gói dịch vụ đã thay đổi bởi cập nhật khác với giá trị khác biệt. Đã tải lại dữ liệu mới nhất; vui lòng kiểm tra trước khi thao tác tiếp.')
+      } else {
+        setEpoch(e => e + 1)
+        setFormError(
+          'Máy chủ hiện chưa hiển thị thay đổi vừa gửi. Yêu cầu bị gián đoạn trước đó có thể vẫn đang xử lý hoặc chưa tới máy chủ; trạng thái chờ đối chiếu vẫn được giữ để tránh gửi trùng. Hãy đối chiếu lại sau giây lát.',
+        )
       }
     } catch (cause) {
       setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ. Trạng thái chờ xác nhận vẫn được giữ nguyên.'))
@@ -581,12 +652,12 @@ export function AsmServiceBundleWorkspace({
                   <td><Badge label={BUNDLE_STATUS_LABELS[b.status]} tone={statusTone(b.status)} /></td>
                   <td>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      {editable && (
+                      {(editable && b.canEdit) && (
                         <Button size="compact" tone="secondary" disabled={hasUnresolved} onClick={() => openEdit(b)}>
                           Chỉnh sửa
                         </Button>
                       )}
-                      {canActivate && b.status === 'INACTIVE' && (
+                      {b.canActivate && b.status === 'INACTIVE' && (
                         <Button
                           size="compact"
                           busy={lifecycleBusyId === `activate:${b.packageId}`}
@@ -596,7 +667,7 @@ export function AsmServiceBundleWorkspace({
                           Kích hoạt mở bán
                         </Button>
                       )}
-                      {canActivate && b.status === 'ACTIVE' && (
+                      {b.canArchive && b.status !== 'ARCHIVED' && (
                         <Button
                           size="compact"
                           tone="text"
@@ -607,7 +678,7 @@ export function AsmServiceBundleWorkspace({
                           Lưu trữ
                         </Button>
                       )}
-                      {!editable && !canActivate && '—'}
+                      {!(editable && b.canEdit) && !b.canActivate && !b.canArchive && '—'}
                     </div>
                   </td>
                 </tr>

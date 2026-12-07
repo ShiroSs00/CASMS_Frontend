@@ -36,19 +36,31 @@ type PendingAddonIntent = {
   planCode: string
   premiumPerPersonDayVnd: string
   sumInsuredVnd: string
+  validFromMs: number
+  validToMs: number
   policyReference: string
+  coverageTerms: string
+  exclusions: string
 }
 
 function matchesPendingAddon(
   addon: OptionalInsuranceAddon,
   intent: PendingAddonIntent,
 ): boolean {
+  const addonFromMs = Date.parse(addon.validFrom)
+  const addonToMs = Date.parse(addon.validTo)
   return (
     addon.planCode.toUpperCase() === intent.planCode.toUpperCase()
     && addon.supplierId === intent.supplierId
     && Number(addon.premiumPerPersonDayVnd) === Number(intent.premiumPerPersonDayVnd)
     && Number(addon.sumInsuredVnd) === Number(intent.sumInsuredVnd)
+    && Number.isFinite(addonFromMs)
+    && Number.isFinite(addonToMs)
+    && addonFromMs === intent.validFromMs
+    && addonToMs === intent.validToMs
     && addon.policyReference.trim() === intent.policyReference.trim()
+    && addon.coverageTerms.trim() === intent.coverageTerms.trim()
+    && addon.exclusions.trim() === intent.exclusions.trim()
   )
 }
 
@@ -149,7 +161,11 @@ export function FinanceOptionalInsuranceAddons({
       planCode: normalizedCode,
       premiumPerPersonDayVnd: premiumPerPersonDayVnd.trim(),
       sumInsuredVnd: sumInsuredVnd.trim(),
+      validFromMs: Date.parse(validFrom),
+      validToMs: Date.parse(validTo),
       policyReference: policyReference.trim(),
+      coverageTerms: coverageTerms.trim(),
+      exclusions: exclusions.trim(),
     }
 
     lock.current = true
@@ -220,8 +236,10 @@ export function FinanceOptionalInsuranceAddons({
             `Mã gói ${pendingIntent.planCode} đã tồn tại trên máy chủ với thông số khác. Đã tải lại danh sách để bạn kiểm tra trước khi thao tác tiếp.`,
           )
         } else {
-          setPendingIntent(null)
-          setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận gói này. Bạn có thể kiểm tra và tạo lại.')
+          onReload()
+          setFormError(
+            `Máy chủ hiện chưa hiển thị mã gói ${pendingIntent.planCode}. Yêu cầu bị gián đoạn trước đó có thể vẫn đang xử lý hoặc chưa tới máy chủ; trạng thái chờ đối chiếu vẫn được giữ nguyên để tránh tạo trùng. Hãy đối chiếu lại sau giây lát.`,
+          )
         }
       }
     } catch (cause) {

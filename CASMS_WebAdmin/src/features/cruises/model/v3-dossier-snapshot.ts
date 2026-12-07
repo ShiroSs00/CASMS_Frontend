@@ -39,6 +39,7 @@ export type SnapshotWorkforceTeam = {
 
 export type SnapshotWorkforceRequirement = {
   requirementCode: string | null
+  revision: number | null
   minCrew: number | null
   minHousekeeping: number | null
   maxServicePassengers: number | null
@@ -128,6 +129,7 @@ export function decodeV3DossierSnapshot(snapshot: unknown): DecodedV3DossierSnap
   const workforceRequirementV3: SnapshotWorkforceRequirement | null = hasReq
     ? {
         requirementCode: asText(rawReq.requirementCode ?? rawReq.requirement_code),
+        revision: asNumber(rawReq.revision),
         minCrew: asNumber(rawReq.minCrew ?? rawReq.min_crew),
         minHousekeeping: asNumber(rawReq.minHousekeeping ?? rawReq.min_housekeeping),
         maxServicePassengers: asNumber(rawReq.maxServicePassengers ?? rawReq.max_service_passengers),

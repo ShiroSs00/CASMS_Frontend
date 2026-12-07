@@ -13,7 +13,6 @@ import { cruiseListReturn, type DepartureSection } from '../model/preparation'
 import { planReviewStates } from '../model/plan-review'
 import { preparationApi, formatOperatingBudget, type OperatingBudget as Budget } from '../api/preparation-api'
 import { crmV3Api } from '../api/crm-v3-api'
-import { planPackages } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import {
   saleScopeLabels,
@@ -25,7 +24,7 @@ import { CruiseFrame } from './CruiseUI'
 import { OperatingBudget } from './OperatingBudget'
 import { PlanSnapshot } from './PlanSnapshot'
 import { CruisePlanReview } from './CruisePlanReview'
-import { CrmCommercialPackages, FrozenPlanPackages } from './PlanPackageSelection'
+import { FrozenPlanPackages } from './PlanPackageSelection'
 import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { DepartureScheduleRead } from './DepartureData'
 import { DepartureDelayHistory } from './DepartureDelayHistory'
@@ -100,11 +99,6 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
     useCallback(signal => (needsCommercial ? saleTermsApi.readCurrent(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsCommercial]),
     `crm-sale-terms:${cruiseId}`,
   )
-  const fares = useReadQuery(
-    `crm-fares:${cruiseId}:${epoch}:${needsCommercial}`,
-    useCallback(signal => (needsCommercial ? planPackages(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsCommercial]),
-    `crm-fares:${cruiseId}`,
-  )
   const regulations = useReadQuery(
     `crm-regulations:${cruiseId}:${epoch}:${needsRegulations}`,
     useCallback(signal => (needsRegulations ? crmV3Api.regulations(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsRegulations]),
@@ -116,12 +110,6 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
     setEpoch(value => value + 1)
     plan.retry()
     void refresh()
-  }
-  const refreshCommercial = () => {
-    fares.retry()
-    terms.retry()
-    cabinProposals.retry()
-    plan.retry()
   }
   usePageActivation(reload, Boolean(cruiseId), ['STAFFING_', 'CRUISE_'])
 
@@ -177,7 +165,6 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
   const submitted = Boolean(plan.data && ['SUBMITTED', 'APPROVED'].includes(plan.data.planStatus))
   const savedScope = submittedSaleScope(plan.data?.submittedSnapshot)
   const scope: SaleScope = savedScope ?? 'CABIN_ONLY'
-  const hasLegacyFareSelections = (fares.data?.selections.length ?? 0) > 0
 
   return <CruiseFrame><UnsavedForms><div className={styles.workspace}>
     <PageHeader title={cruise.cruiseName} breadcrumbItems={[{ label: 'Chuyến khởi hành', to: cruiseListReturn(params.get('returnTo')) }]} actions={<>
@@ -341,17 +328,6 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
               />
             )}
           </Panel>
-          {hasLegacyFareSelections && plan.data && (
-            <CrmCommercialPackages
-              cruiseId={cruiseId}
-              scope="CABIN_ONLY"
-              query={fares}
-              terms={terms}
-              refreshKey={String(cruise.revision)}
-              readOnly={!editable}
-              onSaved={refreshCommercial}
-            />
-          )}
         </>
       )}
     </section>}
