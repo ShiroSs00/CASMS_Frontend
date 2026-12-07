@@ -86,6 +86,18 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
   const terms = useCrmSource(cruiseId, 'sale-terms', revision, canLoadCommercial, saleTermsApi.readCurrent)
   const canLoadCabins = live && canReadV3 && (visited.includes('overview') || packagesVisited || dossierVisited)
   const cabins = useCrmSource(cruiseId, 'room-rates', revision, canLoadCabins, crmV3Api.cabinProposals)
+  const shipId = state.data?.cruise.shipId ?? null
+  const canReadCabins = access.has('CABIN_READ')
+  const canLoadShipCabins = live && canReadEconomics && canReadCabins && Boolean(shipId) && (visited.includes('overview') || dossierVisited)
+  const shipCabinsKey = `crm:${cruiseId}:ship-cabins:${shipId ?? 'none'}`
+  const shipCabins = useReadQuery(
+    `${shipCabinsKey}:${revision}:${canLoadShipCabins}`,
+    useCallback(
+      signal => (canLoadShipCabins && shipId ? crmV3Api.listShipCabins(shipId, signal) : Promise.resolve(null)),
+      [canLoadShipCabins, shipId],
+    ),
+    shipCabinsKey,
+  )
   const regulations = useCrmSource(cruiseId, 'regulation-documents', revision, canLoadRegulations, crmV3Api.regulations)
   const supplyCosts = useCrmSource(cruiseId, 'supply-costs', revision, live && canReadEconomics && (visited.includes('overview') || visited.includes('coordination') || dossierVisited), crmV3Api.supplyCosts)
   const program = useCrmSource(cruiseId, 'program-results', revision,
@@ -93,7 +105,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
   const refreshCommercial = () => { fares.retry(); terms.retry(); plan.retry() }
   const reload = () => {
     plan.retry(); void refresh()
-    if (tab === 'overview') { budget.retry(); forecast.retry() }
+    if (tab === 'overview') { budget.retry(); forecast.retry(); cabins.retry(); supplyCosts.retry(); if (canLoadShipCabins) shipCabins.retry() }
     if (tab === 'packages' || tab === 'dossier') { fares.retry(); terms.retry(); cabins.retry() }
     if (tab === 'regulations' || tab === 'dossier') { regulations.retry() }
     if (tab === 'coordination') { supplyCosts.retry(); program.retry(); setCoordinationEpoch(value => value + 1) }
@@ -168,7 +180,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
        <div id="crm-budget" tabIndex={-1} className={styles.overviewSection}><CrmBudget query={budget} cruiseId={cruiseId} editable={editable} onChanged={()=>{budget.retry(); forecast.retry(); plan.retry()}} historical={historical} snapshot={plan.data?.submittedSnapshot}/></div>
        <section className={styles.overviewSection}><h2>Lịch trình nguồn</h2><p>{cruise.sourceTripCode??'Chưa có thông tin nguồn'}{cruise.sourceVersionNumber!=null?` · Phiên bản ${cruise.sourceVersionNumber}`:''}</p>{cruise.sourceTripId&&cruise.sourceVersionId&&<ButtonLink tone="secondary" to={`${routes.cruiseManagement.trips.list()}/${encodeURIComponent(cruise.sourceTripId)}/schedule?${new URLSearchParams({versionId:cruise.sourceVersionId,returnTo:routes.cruiseManagement.cruises.detail(cruiseId)})}`}>Xem lịch trình mẫu</ButtonLink>}</section>
       </div>
-      {!historical && canReadEconomics && <CrmEconomics anchorId="crm-economics" cruiseId={cruiseId} refreshKey={String(cruise.revision)} forecast={forecast} budget={budgetAmount} capacity={capacity} expectedPassengers={cruise.expectedPassengerCount ?? null} canEdit={canEditV3 && !budget.stale && budget.data?.canEdit === true} onChanged={()=>{forecast.retry(); plan.retry()}} plan={plan} cabins={cabins} supplyCosts={supplyCosts} currency={terms.data?.currency ?? null} plannedScope={cruise.plannedScope ?? null}/>}
+      {!historical && canReadEconomics && <CrmEconomics anchorId="crm-economics" cruiseId={cruiseId} refreshKey={String(cruise.revision)} forecast={forecast} budget={budgetAmount} capacity={capacity} expectedPassengers={cruise.expectedPassengerCount ?? null} canEdit={canEditV3 && !budget.stale && budget.data?.canEdit === true} onChanged={()=>{forecast.retry(); plan.retry()}} plan={plan} cabins={cabins} shipCabins={shipCabins} shipId={cruise.shipId ?? null} canReadCabins={canReadCabins} supplyCosts={supplyCosts} currency={terms.data?.currency ?? null} plannedScope={cruise.plannedScope ?? null}/>}
     </section>}
     {visited.includes('schedule') && <section hidden={tab !== 'schedule'} role="tabpanel" id="crm-cruise-panel-schedule" aria-labelledby="crm-cruise-tab-schedule" className={styles.panel}><DepartureScheduleRead cruise={cruise} readOnly presentation="crm" toolbarAction={<Button tone="text" onClick={showResults}>Xem kết quả chương trình</Button>} /><DepartureDelayHistory id={cruiseId} userId={access.userId ?? ''} refreshKey={epoch} /></section>}
     {visited.includes('coordination') && <section hidden={tab !== 'coordination'} role="tabpanel" id="crm-cruise-panel-coordination" aria-labelledby="crm-cruise-tab-coordination" className={styles.panel}>

@@ -93,13 +93,40 @@ export function readOccupancyInput(raw: string): string | null | 'INVALID' {
   return trimmed
 }
 
+export type ShipCabinInventory = {
+  roomInventoryByType: Record<string, number>
+  maxPhysicalCapacityByType: Record<string, number>
+  totalCabins: number
+}
+
+export function summarizeShipCabinInventory(
+  cabins: readonly { type: string; capacity: number }[] | null | undefined,
+): ShipCabinInventory | null {
+  if (cabins == null) return null
+  const roomInventoryByType: Record<string, number> = {}
+  const maxPhysicalCapacityByType: Record<string, number> = {}
+  for (const cabin of cabins) {
+    const type = cabin.type?.trim().toUpperCase()
+    if (!type) continue
+    roomInventoryByType[type] = (roomInventoryByType[type] ?? 0) + 1
+    if (Number.isSafeInteger(cabin.capacity) && cabin.capacity > 0) {
+      maxPhysicalCapacityByType[type] = Math.max(maxPhysicalCapacityByType[type] ?? 0, cabin.capacity)
+    }
+  }
+  return { roomInventoryByType, maxPhysicalCapacityByType, totalCabins: cabins.length }
+}
+
 export function canonicalCabinTypes(
   proposals: readonly CabinProposal[] | null | undefined,
   existingRooms: Record<string, number> | null | undefined,
+  roomInventoryByType?: Record<string, number> | null,
 ): string[] {
   const keys = new Set<string>()
   for (const row of proposals ?? []) {
     if (row.cabinType?.trim()) keys.add(row.cabinType.trim().toUpperCase())
+  }
+  for (const key of Object.keys(roomInventoryByType ?? {})) {
+    if (key.trim()) keys.add(key.trim().toUpperCase())
   }
   for (const key of Object.keys(existingRooms ?? {})) {
     if (key.trim()) keys.add(key.trim().toUpperCase())
@@ -184,8 +211,8 @@ export function validateAssumptionDraft(params: {
       const parsed = readNonNegativeIntegerInput(values[key] ?? '')
       if (parsed === 'INVALID') {
         errors[key] = 'Nhập số phòng nguyên không âm.'
-      } else if (parsed != null && roomInventoryByType && roomInventoryByType[type] != null && parsed > roomInventoryByType[type]) {
-        errors[key] = `Không được vượt số phòng hiện có (${roomInventoryByType[type]} phòng).`
+      } else if (parsed != null && roomInventoryByType && parsed > (roomInventoryByType[type] ?? 0)) {
+        errors[key] = `Không được vượt số phòng hiện có (${roomInventoryByType[type] ?? 0} phòng).`
       }
     }
   }
@@ -207,16 +234,36 @@ export function buildSaveAssumptionPayload(params: {
   useRoomMix: boolean
 }): SaveEconomicsAssumption {
   const { values, expectedRevision, previous, cabinTypes, useRoomMix } = params
-  const minimumRaw = (values.minimum ?? '').trim()
-  const pkgCountParsed = readNonNegativeIntegerInput(values.packageCount ?? '')
-  const pkgNetParsed = (values.packageNet ?? '').trim() ? readDecimalInput(values.packageNet ?? '', 15) : null
-  const occParsed = readOccupancyInput(values.avgOccupancy ?? '')
+  const hasField = (name: string) => Object.prototype.hasOwnProperty.call(values, name)
+  const minimumRaw = hasField('minimum') ? (values.minimum ?? '').trim() : null
+  const pkgCountParsed = hasField('packageCount') ? readNonNegativeIntegerInput(values.packageCount ?? '') : undefined
+  const pkgNetParsed = hasField('packageNet')
+    ? ((values.packageNet ?? '').trim() ? readDecimalInput(values.packageNet ?? '', 15) : null)
+    : undefined
+  const occParsed = hasField('avgOccupancy') ? readOccupancyInput(values.avgOccupancy ?? '') : undefined
+  const ancillaryParsed = hasField('ancillary')
+    ? ((values.ancillary ?? '').trim() ? readDecimalInput(values.ancillary ?? '', 15) : null)
+    : undefined
 
   let forecastRoomsByType: Record<string, number> | null = previous.forecastRoomsByType
+    ? { ...previous.forecastRoomsByType }
+    : null
   if (useRoomMix) {
     const map: Record<string, number> = {}
+    for (const [prevType, prevCount] of Object.entries(previous.forecastRoomsByType ?? {})) {
+      const normalized = prevType.trim().toUpperCase()
+      if (!hasField(roomFieldKey(normalized))) {
+        map[normalized] = prevCount
+      }
+    }
     for (const type of cabinTypes) {
-      const parsed = readNonNegativeIntegerInput(values[roomFieldKey(type)] ?? '')
+      const fieldKey = roomFieldKey(type)
+      if (!hasField(fieldKey)) {
+        const prevCount = previous.forecastRoomsByType?.[type]
+        if (prevCount != null) map[type] = prevCount
+        continue
+      }
+      const parsed = readNonNegativeIntegerInput(values[fieldKey] ?? '')
       if (typeof parsed === 'number') map[type] = parsed
     }
     forecastRoomsByType = Object.keys(map).length > 0 ? map : null
@@ -224,22 +271,36 @@ export function buildSaveAssumptionPayload(params: {
 
   return {
     expectedRevision,
-    minimumOperationalPassengers: minimumRaw ? Number(minimumRaw) : null,
+    minimumOperationalPassengers: minimumRaw === null
+      ? previous.minimumOperationalPassengers
+      : (minimumRaw ? Number(minimumRaw) : null),
     forecastNetFareVnd: useRoomMix
       ? (decimalText(previous.forecastNetFareVnd) || null)
-      : ((values.fare ?? '').trim() ? readDecimalInput(values.fare ?? '', 15) : null),
-    forecastAncillaryNetVnd: (values.ancillary ?? '').trim() ? readDecimalInput(values.ancillary ?? '', 15) : null,
-    assumptionNote: (values.note ?? '').trim(),
+      : hasField('fare')
+        ? ((values.fare ?? '').trim() ? readDecimalInput(values.fare ?? '', 15) : null)
+        : (decimalText(previous.forecastNetFareVnd) || null),
+    forecastAncillaryNetVnd: ancillaryParsed === undefined
+      ? (decimalText(previous.forecastAncillaryNetVnd) || null)
+      : ancillaryParsed,
+    assumptionNote: hasField('note') ? (values.note ?? '').trim() : (previous.assumptionNote ?? ''),
     forecastRoomsByType,
-    forecastPackageCount: typeof pkgCountParsed === 'number' ? pkgCountParsed : null,
-    forecastPackageNetVnd: pkgNetParsed,
-    forecastAvgOccupancy: occParsed && occParsed !== 'INVALID' ? occParsed : null,
+    forecastPackageCount: pkgCountParsed === undefined
+      ? previous.forecastPackageCount
+      : (typeof pkgCountParsed === 'number' ? pkgCountParsed : null),
+    forecastPackageNetVnd: pkgNetParsed === undefined
+      ? (decimalText(previous.forecastPackageNetVnd) || null)
+      : pkgNetParsed,
+    forecastAvgOccupancy: occParsed === undefined
+      ? (decimalText(previous.forecastAvgOccupancy) || null)
+      : (occParsed && occParsed !== 'INVALID' ? occParsed : null),
   }
 }
 
 export type RoomMixEstimate = {
   totalRooms: number
   missingPriceTypes: string[]
+  stalePriceTypes: string[]
+  proposalsFresh: boolean
   estimatedRoomRevenueVnd: string | null
   capacityVerified: boolean
   maxForecastCapacity: number | null
@@ -249,16 +310,18 @@ export type RoomMixEstimate = {
 export function evaluateRoomMixEstimate(params: {
   roomsByType: Record<string, number> | null | undefined
   proposals: readonly CabinProposal[] | null | undefined
+  proposalsFresh?: boolean
   expectedPassengers: number | null
   maxPhysicalCapacityByType?: Record<string, number> | null
 }): RoomMixEstimate {
-  const { roomsByType, proposals, expectedPassengers, maxPhysicalCapacityByType } = params
+  const { roomsByType, proposals, proposalsFresh = true, expectedPassengers, maxPhysicalCapacityByType } = params
   const entries = Object.entries(roomsByType ?? {}).filter(([, count]) => count > 0)
   const proposalByType = new Map((proposals ?? []).map(row => [row.cabinType.trim().toUpperCase(), row]))
 
   let totalRooms = 0
   const missingPriceTypes: string[] = []
-  let revenueAcc: string | null = entries.length > 0 ? '0' : null
+  const stalePriceTypes: string[] = []
+  let revenueAcc: string | null = entries.length > 0 && proposalsFresh ? '0' : null
   let capacityVerified = entries.length > 0 && Boolean(maxPhysicalCapacityByType)
   let maxForecastCapacity = 0
 
@@ -267,7 +330,12 @@ export function evaluateRoomMixEstimate(params: {
     totalRooms += count
     const prop = proposalByType.get(type)
     const rate = prop?.enteredRoomAmountVnd ?? prop?.proposedRoomAmountVnd ?? null
-    if (rate == null || compareDecimal(rate, '0') !== 1) {
+    if (!proposalsFresh) {
+      revenueAcc = null
+    } else if (prop?.stale) {
+      stalePriceTypes.push(type)
+      revenueAcc = null
+    } else if (rate == null || compareDecimal(rate, '0') !== 1) {
       missingPriceTypes.push(type)
       revenueAcc = null
     } else if (revenueAcc != null) {
@@ -291,6 +359,8 @@ export function evaluateRoomMixEstimate(params: {
   return {
     totalRooms,
     missingPriceTypes,
+    stalePriceTypes,
+    proposalsFresh,
     estimatedRoomRevenueVnd: revenueAcc,
     capacityVerified,
     maxForecastCapacity: capacityVerified ? maxForecastCapacity : null,

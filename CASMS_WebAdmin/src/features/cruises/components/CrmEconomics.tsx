@@ -11,6 +11,7 @@ import {
   type CostLine,
   type CrmRead,
   type Forecast,
+  type ShipCabin,
   type SupplyCosts,
 } from '../api/crm-v3-api'
 import type { PlanView } from '../api/mainflow-api'
@@ -25,6 +26,7 @@ import {
   formatMoney,
   readDecimalInput,
   roomFieldKey,
+  summarizeShipCabinInventory,
   supplyComponents,
   validateAssumptionDraft,
 } from '../model/crm-v3-economics'
@@ -167,6 +169,9 @@ export function CrmEconomics({
   anchorId,
   plan,
   cabins,
+  shipCabins,
+  shipId,
+  canReadCabins,
   supplyCosts,
   currency,
   plannedScope,
@@ -182,6 +187,9 @@ export function CrmEconomics({
   anchorId?: string
   plan?: { data: PlanView | null; loading: boolean; refreshing?: boolean; error: Error | null }
   cabins?: CrmRead<CabinProposal[]>
+  shipCabins?: CrmRead<ShipCabin[]>
+  shipId?: string | null
+  canReadCabins?: boolean
   supplyCosts?: CrmRead<SupplyCosts>
   currency?: string | null
   plannedScope?: string | null
@@ -216,17 +224,47 @@ export function CrmEconomics({
   const linesWritable = canEdit && !lines.stale && Boolean(lines.data)
   const assumptionWritable = canEdit && !assumption.stale && Boolean(assumption.data) && !modeUnknown
   const refreshEconomics = (message: string, retry: () => void) => { setSaved(message); retry(); forecast.retry(); onChanged() }
-  const f = forecast.data
+  const forecastFresh = Boolean(forecast.data) && !forecast.loading && !forecast.refreshing && !forecast.stale && !forecast.error
+  const f = forecastFresh ? forecast.data : null
   const a = assumption.data
-  const cabinTypes = canonicalCabinTypes(cabins?.data, a?.forecastRoomsByType)
+  const cabinsFresh = Boolean(cabins?.data) && !cabins?.loading && !cabins?.refreshing && !cabins?.stale && !cabins?.error
+  const shipCabinsFresh = Boolean(shipCabins?.data) && !shipCabins?.loading && !shipCabins?.refreshing && !shipCabins?.stale && !shipCabins?.error
+  const verifiedInventory = shipCabinsFresh ? summarizeShipCabinInventory(shipCabins?.data) : null
+  const cabinTypes = canonicalCabinTypes(cabins?.data, a?.forecastRoomsByType, verifiedInventory?.roomInventoryByType)
   const proposalByType = new Map((cabins?.data ?? []).map(row => [row.cabinType.trim().toUpperCase(), row]))
   const roomMixEstimate = evaluateRoomMixEstimate({
     roomsByType: a?.forecastRoomsByType,
     proposals: cabins?.data,
+    proposalsFresh: cabinsFresh,
     expectedPassengers,
+    maxPhysicalCapacityByType: verifiedInventory?.maxPhysicalCapacityByType,
   })
 
-  const warnings = f && !forecast.stale ? economicsWarnings(f, capacity, budget) : []
+  const forecastBadge = forecast.error
+    ? { label: 'Chưa xác minh dự báo', tone: 'warning' as const }
+    : (forecast.loading || forecast.refreshing || forecast.stale)
+      ? { label: 'Đang đối chiếu dự báo', tone: 'neutral' as const }
+      : f
+        ? {
+            label: forecastLabels[f.status],
+            tone: f.status === 'COMPLETE' ? 'success' as const : f.status === 'NO_FINITE_BREAK_EVEN' ? 'warning' as const : 'neutral' as const,
+          }
+        : { label: 'Chưa xác minh', tone: 'neutral' as const }
+
+  const inventoryCellText = (type: string) => {
+    if (verifiedInventory) {
+      return formatDecimal(verifiedInventory.roomInventoryByType[type] ?? 0, 'phòng')
+    }
+    if (!shipId) return 'Chưa chọn tàu'
+    if (canReadCabins === false || (shipCabins?.error instanceof ApiError && [401, 403].includes(shipCabins.error.status))) {
+      return 'Cần quyền xem cabin'
+    }
+    if (shipCabins?.error) return 'Chưa tải được tồn phòng'
+    if (shipCabins?.loading || shipCabins?.refreshing || shipCabins?.stale) return 'Đang tải tồn phòng…'
+    return 'Chưa có dữ liệu tồn phòng'
+  }
+
+  const warnings = f ? economicsWarnings(f, capacity, budget) : []
   if (supplyCosts?.data?.status === 'INCOMPLETE') {
     warnings.push(`Còn ${supplyCosts.data.missingPriceCount} lựa chọn nguồn cung thiếu giá vốn; máy chủ sẽ trả dự báo thiếu dữ liệu cho đến khi bổ sung đủ.`)
   }
@@ -251,12 +289,12 @@ export function CrmEconomics({
       <section className={styles.section} aria-label="Tổng quan dự báo">
         <div className={styles.head}>
           <h3>Tổng quan dự báo</h3>
-          <Badge
-            label={f ? forecastLabels[f.status] : 'Chưa xác minh'}
-            tone={f?.status === 'COMPLETE' ? 'success' : f?.status === 'NO_FINITE_BREAK_EVEN' ? 'warning' : 'neutral'}
-          />
+          <Badge label={forecastBadge.label} tone={forecastBadge.tone} />
         </div>
         <CrmReadFeedback query={forecast} label="dự báo hiệu quả kinh doanh" />
+        {!forecastFresh && forecast.data && !forecast.error && (
+          <p role="status" className={styles.muted}>Kết quả dự báo đang được đối chiếu lại từ máy chủ; số liệu cũ không được coi là kết quả hiện hành.</p>
+        )}
         <dl className={styles.economicTotals}>
           <div><dt>Khách dự kiến</dt><dd>{formatDecimal(expectedPassengers, 'khách')}</dd></div>
           <div><dt>Tổng chi phí dự toán</dt><dd>{formatMoney(f?.projectedCostVnd)}</dd></div>
@@ -289,6 +327,7 @@ export function CrmEconomics({
         </div>
         <CrmReadFeedback query={assumption} label="giả định kinh tế" />
         {cabins && <CrmReadFeedback query={cabins} label="đề xuất giá phòng" />}
+        {shipCabins && canReadCabins && shipId && <CrmReadFeedback query={shipCabins} label="tồn phòng vật lý của tàu" />}
 
         {a && useRoomMix && (
           <>
@@ -308,7 +347,7 @@ export function CrmEconomics({
                         {cabinTypeLabel(type)}
                         {prop?.stale && <p className={styles.muted}>Đề xuất giá cần đối chiếu lại</p>}
                       </th>
-                      <td>Chưa có dữ liệu tồn phòng</td>
+                      <td>{inventoryCellText(type)}</td>
                       <td>{rate != null ? formatMoney(rate) : 'Chưa có giá phòng'}</td>
                       <td>{forecastCount != null ? formatDecimal(forecastCount, 'phòng') : 'Chưa nhập'}</td>
                     </tr>
@@ -319,9 +358,21 @@ export function CrmEconomics({
               <p className={styles.muted}>Chưa có danh mục đề xuất giá phòng để lập cơ cấu phòng dự kiến bán.</p>
             )}
 
+            {roomMixEstimate.stalePriceTypes.length > 0 && (
+              <Notice title="Giá phòng đang chờ đối chiếu lại" tone="warning">
+                <p>Các hạng phòng có đề xuất giá đã cũ: {roomMixEstimate.stalePriceTypes.map(cabinTypeLabel).join(', ')}. Hệ thống không ước tính doanh thu phòng từ giá chưa đối chiếu lại.</p>
+              </Notice>
+            )}
+
             {roomMixEstimate.missingPriceTypes.length > 0 && (
               <Notice title="Thiếu giá phòng cho hạng đã chọn" tone="warning">
                 <p>Các hạng phòng chưa có giá hợp lệ: {roomMixEstimate.missingPriceTypes.map(cabinTypeLabel).join(', ')}. Máy chủ sẽ đánh dấu dự báo thiếu dữ liệu.</p>
+              </Notice>
+            )}
+
+            {roomMixEstimate.capacityInsufficient && roomMixEstimate.maxForecastCapacity != null && (
+              <Notice title="Sức chứa cơ cấu phòng thấp hơn khách dự kiến" tone="warning">
+                <p>Tổng sức chứa dự kiến theo cơ cấu phòng ({formatDecimal(roomMixEstimate.maxForecastCapacity, 'khách')}, tối đa 2 khách/phòng) nhỏ hơn số khách dự kiến ({formatDecimal(expectedPassengers, 'khách')}). Máy chủ sẽ đánh dấu dự báo thiếu dữ liệu.</p>
               </Notice>
             )}
 
@@ -330,7 +381,11 @@ export function CrmEconomics({
               {roomMixEstimate.estimatedRoomRevenueVnd != null && (
                 <> · Ước tính doanh thu phòng theo giả định (chưa gồm thuế/phí): <strong>{formatMoney(roomMixEstimate.estimatedRoomRevenueVnd)}</strong></>
               )}
-              {' · '}Sức chứa chi tiết từng hạng phòng do máy chủ kiểm tra theo công thức giới hạn tối đa 2 khách/phòng.
+              {roomMixEstimate.capacityVerified && roomMixEstimate.maxForecastCapacity != null ? (
+                <> · Sức chứa tối đa theo cơ cấu phòng (tối đa 2 khách/phòng): <strong>{formatDecimal(roomMixEstimate.maxForecastCapacity, 'khách')}</strong></>
+              ) : (
+                <>{' · '}Sức chứa chi tiết từng hạng phòng do máy chủ kiểm tra theo công thức giới hạn tối đa 2 khách/phòng.</>
+              )}
             </p>
           </>
         )}
@@ -457,15 +512,24 @@ export function CrmEconomics({
       writable={assumptionWritable}
       review={a && <RecordFacts entries={[
         ['Phiên bản hiện hành trên máy chủ', String(a.revision)],
+        ['Cơ cấu phòng hiện tại', a.forecastRoomsByType ? Object.entries(a.forecastRoomsByType).map(([k, v]) => `${cabinTypeLabel(k)}: ${v}`).join(' · ') : 'Chưa thiết lập'],
         ['Khách tối thiểu hiện tại', formatDecimal(a.minimumOperationalPassengers, 'khách')],
         ['Số gói dự kiến hiện tại', a.forecastPackageCount == null ? 'Chưa nhập' : formatDecimal(a.forecastPackageCount, 'gói')],
+        ['Doanh thu thuần mỗi gói hiện tại', formatMoney(a.forecastPackageNetVnd)],
         ['Doanh thu phụ trợ thuần hiện tại', formatMoney(a.forecastAncillaryNetVnd)],
+        ['Số khách TB/phòng hiện tại', a.forecastAvgOccupancy == null ? 'Chưa nhập' : formatDecimal(a.forecastAvgOccupancy, 'khách/phòng')],
         ['Căn cứ hiện tại', a.assumptionNote ?? 'Chưa nhập'],
       ]} />}
       onClose={() => setAssumptionEditor(null)}
       onSaved={() => refreshEconomics('Đã lưu giả định kinh tế. Hệ thống đang đối chiếu lại dự báo từ máy chủ.', assumption.retry)}
       onRead={() => { assumption.retry(); forecast.retry() }}
-      validate={v => validateAssumptionDraft({ values: v, cabinTypes, useRoomMix, expectedPassengers })}
+      validate={v => validateAssumptionDraft({
+        values: v,
+        cabinTypes,
+        useRoomMix,
+        expectedPassengers,
+        roomInventoryByType: verifiedInventory?.roomInventoryByType ?? null,
+      })}
       save={(v, expectedRevision) => crmV3Api.saveAssumption(cruiseId, buildSaveAssumptionPayload({
         values: v,
         expectedRevision,
@@ -484,15 +548,26 @@ export function CrmEconomics({
         {useRoomMix && cabinTypes.map(type => {
           const prop = proposalByType.get(type)
           const rate = prop?.enteredRoomAmountVnd ?? prop?.proposedRoomAmountVnd ?? null
+          const invCount = verifiedInventory ? (verifiedInventory.roomInventoryByType[type] ?? 0) : null
+          const fieldKey = roomFieldKey(type)
+          const serverUnloadedCount = !Object.prototype.hasOwnProperty.call(fields.values, fieldKey)
+            ? a?.forecastRoomsByType?.[type]
+            : undefined
+          const hintParts: string[] = []
+          if (invCount != null) hintParts.push(`Tồn vật lý: ${formatDecimal(invCount, 'phòng')}`)
+          if (prop?.stale) hintParts.push('Giá phòng đang chờ đối chiếu lại')
+          else if (rate != null) hintParts.push(`Giá dự kiến: ${formatMoney(rate)}/phòng`)
+          else hintParts.push('Chưa có giá phòng hợp lệ')
+          if (serverUnloadedCount != null) hintParts.push(`Máy chủ đang giữ: ${serverUnloadedCount} phòng`)
           return (
             <CrmTextField
               key={type}
               fields={fields}
-              name={roomFieldKey(type)}
+              name={fieldKey}
               label={`Số phòng ${cabinTypeLabel(type)}`}
               inputMode="numeric"
               maxLength={9}
-              hint={rate != null ? `Giá dự kiến: ${formatMoney(rate)}/phòng` : 'Chưa có giá phòng hợp lệ'}
+              hint={hintParts.join(' · ')}
             />
           )
         })}

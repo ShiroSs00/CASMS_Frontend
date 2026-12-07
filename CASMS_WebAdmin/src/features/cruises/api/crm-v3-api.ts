@@ -53,6 +53,26 @@ export type CabinProposal = {
   enteredRoomAmountVnd: Decimal | null; sourceNote: string | null; reason: string | null; revision: number
   adjustmentPercent: Decimal | null; stale: boolean
 }
+export type ShipCabin = {
+  id: string
+  shipId: string
+  type: string
+  capacity: number
+  status: string
+}
+type ShipCabinDto = {
+  cabinId: string
+  shipId: string
+  cabinType: string
+  capacity: number
+  status: string
+}
+type PageDto<T> = {
+  content: T[]
+  number: number
+  totalPages: number
+  totalElements: number
+}
 export type RegulationDocument = {
   id: string
   documentCode?: string
@@ -80,18 +100,42 @@ function verified<T>(value: T, valid: boolean): T {
   return value
 }
 
+const CANONICAL_ASSUMPTION_FIELDS = [
+  'revision',
+  'minimumOperationalPassengers',
+  'forecastNetFareVnd',
+  'forecastAncillaryNetVnd',
+  'assumptionNote',
+  'forecastRoomsByType',
+  'forecastPackageCount',
+  'forecastPackageNetVnd',
+  'forecastAvgOccupancy',
+] as const
+
 const isNullableNonNegativeDecimal = (value: unknown): value is Decimal | null => {
-  if (value === null || value === undefined) return true
+  if (value === null) return true
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0
   if (typeof value === 'string') return /^\d+(?:\.\d+)?$/.test(value.trim())
   return false
 }
-const isNullableRoomsMap = (value: unknown): value is Record<string, number> | null => {
-  if (value === null || value === undefined) return true
-  if (typeof value !== 'object' || Array.isArray(value)) return false
-  return Object.entries(value as Record<string, unknown>).every(
-    ([key, count]) => key.trim().length > 0 && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0,
-  )
+
+function decodeRoomsMap(value: unknown): Record<string, number> | null {
+  if (value === null) return null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError('Dữ liệu cơ cấu phòng từ máy chủ không đúng định dạng.', 502)
+  }
+  const normalized: Record<string, number> = {}
+  for (const [rawKey, count] of Object.entries(value as Record<string, unknown>)) {
+    const key = rawKey.trim().toUpperCase()
+    if (!key || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+      throw new ApiError('Dữ liệu cơ cấu phòng từ máy chủ không đúng định dạng.', 502)
+    }
+    if (Object.prototype.hasOwnProperty.call(normalized, key)) {
+      throw new ApiError(`Dữ liệu cơ cấu phòng bị trùng khóa hạng phòng (${key}).`, 502)
+    }
+    normalized[key] = count
+  }
+  return normalized
 }
 
 export function decodeEconomicsAssumption(value: unknown): Assumption {
@@ -99,34 +143,34 @@ export function decodeEconomicsAssumption(value: unknown): Assumption {
     throw new ApiError('Chưa xác minh được dữ liệu giả định kinh tế của chuyến.', 502)
   }
   const row = value as Record<string, unknown>
+  for (const field of CANONICAL_ASSUMPTION_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(row, field) || row[field] === undefined) {
+      throw new ApiError(`Dữ liệu giả định kinh tế từ máy chủ bị thiếu trường ${field}.`, 502)
+    }
+  }
   if (
     typeof row.revision !== 'number' || !isRevision(row.revision)
-    || (row.minimumOperationalPassengers != null && (typeof row.minimumOperationalPassengers !== 'number' || !Number.isSafeInteger(row.minimumOperationalPassengers) || row.minimumOperationalPassengers <= 0))
+    || (row.minimumOperationalPassengers !== null && (typeof row.minimumOperationalPassengers !== 'number' || !Number.isSafeInteger(row.minimumOperationalPassengers) || row.minimumOperationalPassengers <= 0))
     || !isNullableNonNegativeDecimal(row.forecastNetFareVnd)
     || !isNullableNonNegativeDecimal(row.forecastAncillaryNetVnd)
-    || (row.assumptionNote != null && typeof row.assumptionNote !== 'string')
-    || !isNullableRoomsMap(row.forecastRoomsByType)
-    || (row.forecastPackageCount != null && (typeof row.forecastPackageCount !== 'number' || !Number.isSafeInteger(row.forecastPackageCount) || row.forecastPackageCount < 0))
+    || (row.assumptionNote !== null && typeof row.assumptionNote !== 'string')
+    || (row.forecastPackageCount !== null && (typeof row.forecastPackageCount !== 'number' || !Number.isSafeInteger(row.forecastPackageCount) || row.forecastPackageCount < 0))
     || !isNullableNonNegativeDecimal(row.forecastPackageNetVnd)
     || !isNullableNonNegativeDecimal(row.forecastAvgOccupancy)
   ) {
     throw new ApiError('Dữ liệu giả định kinh tế từ máy chủ không đúng định dạng.', 502)
   }
-  const rooms = row.forecastRoomsByType == null
-    ? null
-    : Object.fromEntries(
-        Object.entries(row.forecastRoomsByType as Record<string, number>).map(([k, v]) => [k.trim().toUpperCase(), v]),
-      )
+  const rooms = decodeRoomsMap(row.forecastRoomsByType)
   return {
     revision: row.revision,
-    minimumOperationalPassengers: (row.minimumOperationalPassengers as number | null | undefined) ?? null,
-    forecastNetFareVnd: (row.forecastNetFareVnd as Decimal | null | undefined) ?? null,
-    forecastAncillaryNetVnd: (row.forecastAncillaryNetVnd as Decimal | null | undefined) ?? null,
-    assumptionNote: (row.assumptionNote as string | null | undefined) ?? null,
+    minimumOperationalPassengers: row.minimumOperationalPassengers as number | null,
+    forecastNetFareVnd: row.forecastNetFareVnd as Decimal | null,
+    forecastAncillaryNetVnd: row.forecastAncillaryNetVnd as Decimal | null,
+    assumptionNote: row.assumptionNote as string | null,
     forecastRoomsByType: rooms,
-    forecastPackageCount: (row.forecastPackageCount as number | null | undefined) ?? null,
-    forecastPackageNetVnd: (row.forecastPackageNetVnd as Decimal | null | undefined) ?? null,
-    forecastAvgOccupancy: (row.forecastAvgOccupancy as Decimal | null | undefined) ?? null,
+    forecastPackageCount: row.forecastPackageCount as number | null,
+    forecastPackageNetVnd: row.forecastPackageNetVnd as Decimal | null,
+    forecastAvgOccupancy: row.forecastAvgOccupancy as Decimal | null,
   }
 }
 
@@ -197,6 +241,34 @@ export const crmV3Api = {
   supplyCosts: (id: string, signal: AbortSignal) => apiRequest<SupplyCosts>(`${preparationPath(id)}/supply-costs`, { signal }).then(checkSupply),
   serviceSupply: (id: string, signal: AbortSignal): Promise<SupplySelection[]> => apiRequest<unknown>(`${planPath(id)}/service-supply`, { signal }).then(decodeServiceSupply),
   cabinProposals: (id: string, signal: AbortSignal) => apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals`, { signal }).then(checkCabins),
+  async listShipCabins(shipId: string, signal: AbortSignal): Promise<ShipCabin[]> {
+    const path = `/cabins/by-ship/${encodeURIComponent(shipId)}`
+    const first = await apiRequest<PageDto<ShipCabinDto>>(path, { query: { page: 0, size: 100 }, signal })
+    if (!first || !Array.isArray(first.content) || !Number.isInteger(first.totalPages) || first.totalPages < 0) {
+      throw new ApiError('Backend trả danh sách phòng phân trang không hợp lệ.', 502)
+    }
+    const rows = [...first.content]
+    for (let page = 1; page < first.totalPages; page += 1) {
+      const next = await apiRequest<PageDto<ShipCabinDto>>(path, { query: { page, size: 100 }, signal })
+      if (!next || !Array.isArray(next.content) || next.number !== page) {
+        throw new ApiError('Không tải đủ các trang dữ liệu phòng của tàu. Hãy thử lại.', 502)
+      }
+      rows.push(...next.content)
+    }
+    if (rows.length !== first.totalElements) {
+      throw new ApiError('Danh sách phòng của tàu đã thay đổi trong lúc tải. Hãy thử lại.', 502)
+    }
+    if (rows.some(row => !row || row.shipId !== shipId || typeof row.cabinId !== 'string' || typeof row.cabinType !== 'string' || !Number.isSafeInteger(row.capacity) || row.capacity <= 0)) {
+      throw new ApiError('Danh sách phòng không khớp với tàu đang xem.', 502)
+    }
+    return rows.map(row => ({
+      id: row.cabinId,
+      shipId: row.shipId,
+      type: row.cabinType,
+      capacity: row.capacity,
+      status: row.status,
+    }))
+  },
   saveCabinProposal: (id: string, cabinType: string, body: { expectedRevision: number; enteredRoomAmountVnd: string; reason: string }) =>
     apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals/${encodeURIComponent(cabinType)}`, { method: 'PUT', body })
       .then(checkCabins).then(value => verified(value, value.some(row => row.cabinType === cabinType && row.enteredRoomAmountVnd != null && !row.stale))),
