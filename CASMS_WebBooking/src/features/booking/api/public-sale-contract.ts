@@ -209,3 +209,64 @@ export async function fetchAvailableServiceBundles(cruiseId: string, signal?: Ab
     cruiseId,
   )
 }
+
+export type PublicOptionalInsuranceAddon = {
+  selectionId: string
+  cruiseId: string
+  supplierId: string
+  planCode: string
+  premiumPerPersonDayVnd: string | number
+  sumInsuredVnd: string | number
+  validFrom: string
+  validTo: string
+  policyReference: string
+  coverageTerms: string
+  exclusions: string
+  status: 'ACTIVE' | 'CONFIRMED'
+}
+
+const isPositiveDecimal = (v: unknown): v is string | number =>
+  (typeof v === 'number' && Number.isFinite(v) && v > 0)
+  || (typeof v === 'string' && /^\d{1,15}(?:\.\d{1,4})?$/.test(v.trim()) && Number(v.trim()) > 0)
+
+export function decodePublicOptionalInsuranceAddons(value: unknown, cruiseId: string): PublicOptionalInsuranceAddon[] {
+  return list(value).map(item => {
+    const data = row(item)
+    const validFrom = instant(data.validFrom)
+    const validTo = instant(data.validTo)
+    if (
+      data.cruiseId !== cruiseId
+      || !isPositiveDecimal(data.premiumPerPersonDayVnd)
+      || !isPositiveDecimal(data.sumInsuredVnd)
+      || Date.parse(validTo) <= Date.parse(validFrom)
+      || typeof data.exclusions !== 'string'
+      || (data.status !== 'ACTIVE' && data.status !== 'CONFIRMED')
+    ) {
+      throw new ApiError('Thông tin gói bảo hiểm bổ sung công khai chưa hợp lệ.', 502)
+    }
+    return {
+      selectionId: text(data.selectionId),
+      cruiseId,
+      supplierId: text(data.supplierId),
+      planCode: text(data.planCode),
+      premiumPerPersonDayVnd: data.premiumPerPersonDayVnd,
+      sumInsuredVnd: data.sumInsuredVnd,
+      validFrom,
+      validTo,
+      policyReference: text(data.policyReference),
+      coverageTerms: text(data.coverageTerms),
+      exclusions: data.exclusions,
+      status: data.status,
+    }
+  })
+}
+
+export async function fetchPublicOptionalInsuranceAddons(
+  cruiseId: string,
+  signal?: AbortSignal,
+): Promise<PublicOptionalInsuranceAddon[]> {
+  return decodePublicOptionalInsuranceAddons(
+    await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/insurance/optional-addons`, { signal }),
+    cruiseId,
+  )
+}
