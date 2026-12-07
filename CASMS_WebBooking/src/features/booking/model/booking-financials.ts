@@ -49,8 +49,8 @@ export function buildQuoteTaxFeeRows(
 
   if (hasTax && hasPortFee) {
     return [
-      { key: 'port-fees', label: 'Phí cảng', value: financialMoney(quote.portFeesAmount, currency) },
-      { key: 'taxes', label: 'Thuế áp dụng', value: financialMoney(quote.taxesAmount, currency) },
+      { key: 'taxes', label: '+ Thuế', value: financialMoney(quote.taxesAmount, currency) },
+      { key: 'port-fees', label: '+ Phí cảng', value: financialMoney(quote.portFeesAmount, currency) },
     ]
   }
   if (!hasTax && !hasPortFee) {

@@ -52,7 +52,7 @@ export type BookingInstallment = {
   paid: boolean | null
 }
 export type BookingDetail = { holdExpiresAt?: string | null; representativeBookingPassengerId?: string | null } & Omit<BookingContext, 'passengers'> & { passengers: BookingProfile[]; shipName?: string | null; cruiseCode?: string | null; contractDocumentReference?: string | null; contractAcceptedAt?: string | null; grossCollectedAmount?: number | null; completedRefundAmount?: number | null; totalPaidAmount?: number | null; outstandingBalance?: number | null; collectibleOutstanding?: number | null; agreedFareAmount: number; currency: string; requiredDepositAmount: number; finalPaymentDueAt: string | null; contractReference: string | null; contractStatus: string | null; paymentPlan: string | null; contractSigningInstructions: string | null; departureDatetime: string | null; returnDatetime: string | null; cancellationReason: string | null; installments: BookingInstallment[] }
-export type BookingPersonDraft = { fullName: string; dateOfBirth: string; nationality: string; documentType: '' | 'NationalID' | 'Passport'; documentNumber: string; email: string; phoneNumber: string; cabinId: string; tourPackageId: string; cabinSelectionMode?:CabinSelectionMode; cabinGroupKey?:string; farePackageOfferId?:string; farePackagePriceRevisionId?:string }
+export type BookingPersonDraft = { fullName: string; dateOfBirth: string; nationality: string; documentType: '' | 'NationalID' | 'Passport'; documentNumber: string; email: string; phoneNumber: string; cabinId: string; tourPackageId: string; cabinSelectionMode?:CabinSelectionMode; cabinGroupKey?:string; farePackageOfferId?:string; farePackagePriceRevisionId?:string; servicePackageId?:string; servicePackageRevision?:number; packageVoucherCode?:string; optionalInsuranceSelectionId?:string }
 export type BookingDraft = { cabinOnly?: boolean; legacyCabinOnly?: boolean; cruiseId: string; currency: string; paymentPlan: 'FULL' | 'DEPOSIT' | 'STAGES'; notes: string; passengers: BookingPersonDraft[] }
 export type BookingCruiseOption = { saleScope?: string | null; pricingPolicyVersion?: string; cabinTypes?: { cabinType: string; approvedRoomPriceVnd?: number | null; baseFare: number | null; sellable: boolean }[]; saleCurrency?: 'VND' | 'USD'; sellable?: boolean; saleState?: string; stopReason?: string | null; remainingCapacity?: number; evaluatedAt?: string; cruiseId: string; cruiseCode: string; cruiseName: string; status: string; shipId: string | null; shipName?: string | null; departureDatetime: string; returnDatetime?: string }
 export function decodeBookingDetail(value: unknown): BookingDetail {
@@ -132,8 +132,22 @@ export function serializeCabinSelection(person:BookingPersonDraft,quote=false) {
     cabinSelectionMode:person.cabinSelectionMode,cabinGroupKey:person.cabinGroupKey?.trim()||undefined,
     farePackageOfferId:person.farePackageOfferId,farePackagePriceRevisionId:person.farePackagePriceRevisionId}
 }
+export function serializeV3CabinSelection(person: BookingPersonDraft) {
+  const servicePackageId = person.servicePackageId?.trim() || undefined
+  const packageVoucherCode = servicePackageId ? (person.packageVoucherCode?.trim().toUpperCase() || undefined) : undefined
+  const optionalInsuranceSelectionId = person.optionalInsuranceSelectionId?.trim() || undefined
+  return {
+    cabinId: person.cabinId,
+    ...(servicePackageId ? {
+      servicePackageId,
+      ...(person.servicePackageRevision != null ? { servicePackageRevision: person.servicePackageRevision } : {}),
+      ...(packageVoucherCode ? { packageVoucherCode } : {}),
+    } : {}),
+    ...(optionalInsuranceSelectionId ? { optionalInsuranceSelectionId } : {}),
+  }
+}
 export function serializeBooking(draft: BookingDraft) {
-  return { ...(draft.cabinOnly ? { cabinOnly: true } : {}), cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan, notes: draft.notes.trim() || undefined, passengers: draft.passengers.map(person => ({ fullName: person.fullName.trim(), ...(draft.cabinOnly || draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person)), dateOfBirth: person.dateOfBirth || undefined, nationality: person.nationality.trim() || undefined, documentType: person.documentType || undefined, documentNumber: person.documentNumber.trim() || undefined, email: person.email.trim() || undefined, phoneNumber: person.phoneNumber.trim() || undefined })) }
+  return { ...(draft.cabinOnly ? { cabinOnly: true } : {}), cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan, notes: draft.notes.trim() || undefined, passengers: draft.passengers.map(person => ({ fullName: person.fullName.trim(), ...(draft.cabinOnly ? serializeV3CabinSelection(person) : draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person)), dateOfBirth: person.dateOfBirth || undefined, nationality: person.nationality.trim() || undefined, documentType: person.documentType || undefined, documentNumber: person.documentNumber.trim() || undefined, email: person.email.trim() || undefined, phoneNumber: person.phoneNumber.trim() || undefined })) }
 }
 export function bookingCruisePackageSelectionErrors(draft:BookingDraft,catalog:CruisePackageCatalog|null|undefined):Record<string,string> {
   const errors:Record<string,string>={}

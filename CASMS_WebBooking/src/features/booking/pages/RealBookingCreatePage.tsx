@@ -15,6 +15,7 @@ import { BookingPartyStep } from '../components/BookingPartyStep'
 import { BookingFlowLayout } from '../components/BookingFlowLayout'
 import { BookingReviewStep } from '../components/BookingReviewStep'
 import { BookingReceipt } from '../components/BookingReceipt'
+import { V3OptionalAddonsSection } from '../components/V3OptionalAddonsSection'
 import { bookingMutationFailure, bookingTransactionFailure } from '../model/booking-mutation'
 import { initialLiveBooking, useLiveBooking } from '../model/live-booking-context'
 import { availableBookingStage } from '../model/booking-progress'
@@ -128,7 +129,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }, [quoteIntent])
   useEffect(() => {
     if (requestedCruise && requestedCruise !== draft.cruiseId && !locked) {
-      setDraft(d => ({ ...d, cruiseId: requestedCruise, currency: 'VND', passengers: d.passengers.map(p => ({ ...p, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }))
+      setDraft(d => ({ ...d, cruiseId: requestedCruise, currency: 'VND', passengers: d.passengers.map(p => ({ ...p, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined, servicePackageId: undefined, servicePackageRevision: undefined, packageVoucherCode: undefined, optionalInsuranceSelectionId: undefined })) }))
       setPartyConfirmed(false); setErrors({})
     }
   }, [requestedCruise, draft.cruiseId, locked, setDraft, setErrors, setPartyConfirmed])
@@ -537,7 +538,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
                     navigate(path(1, e.target.value))
                     setChangingCruise(false)
                     if (!e.target.value) {
-                      setDraft(d => ({ ...d, cruiseId: '', passengers: d.passengers.map(p => ({ ...p, cabinId: '', tourPackageId: '', farePackageOfferId: undefined, farePackagePriceRevisionId: undefined, cabinSelectionMode: undefined })) }))
+                      setDraft(d => ({ ...d, cruiseId: '', passengers: d.passengers.map(p => ({ ...p, cabinId: '', tourPackageId: '', farePackageOfferId: undefined, farePackagePriceRevisionId: undefined, cabinSelectionMode: undefined, servicePackageId: undefined, servicePackageRevision: undefined, packageVoucherCode: undefined, optionalInsuranceSelectionId: undefined })) }))
                       setPartyConfirmed(false); setErrors({})
                     }
                   }}>
@@ -584,6 +585,31 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
               })
             }}
           />
+          {isCabinOnly && draft.cruiseId && (
+            <V3OptionalAddonsSection
+              cruiseId={draft.cruiseId}
+              passengers={draft.passengers}
+              disabled={locked}
+              onChangePassenger={(index, patch) => {
+                if (locked) return
+                setDraft(current => ({
+                  ...current,
+                  passengers: current.passengers.map((person, i) => (i === index ? { ...person, ...patch } : person)),
+                }))
+              }}
+              onApplyBundleToAll={bundle => {
+                if (locked) return
+                setDraft(current => ({
+                  ...current,
+                  passengers: current.passengers.map(person => ({
+                    ...person,
+                    servicePackageId: bundle.packageId,
+                    servicePackageRevision: bundle.commercialRevision,
+                  })),
+                }))
+              }}
+            />
+          )}
           <Panel title="Kế hoạch thanh toán"><div className={flow.section}>
             <div>
               <p className={flow.choiceGroupLabel}>Chọn hình thức thanh toán *</p>
