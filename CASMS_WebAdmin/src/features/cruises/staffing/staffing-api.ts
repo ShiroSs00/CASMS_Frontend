@@ -1,6 +1,12 @@
 import { ApiError, apiRequest } from '@/shared/api'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
-import { getV2StaffingStatusLabel, isForbiddenV2StaffingAction } from './v2-workflow'
+import {
+  canPerformV3StaffingTransition,
+  getV2StaffingStatusLabel,
+  isAllowedV3StaffingAction,
+  isForbiddenV2StaffingAction,
+  requiresV3TransitionComment,
+} from './v2-workflow'
 
 export type Requirement = { serviceId: string; serviceName: string; required: number; assigned: number }
 export type NeedInput = { areaId: string; positionCode: string; requiredCount: number }
@@ -196,7 +202,7 @@ function decodeReview(value: ReviewDetails, id: string) {
   return value
 }
 export type V3Managers = { financeOfficerId: string; shipManagerId: string; operationsManagerId: string }
-export type Dispatch = { workflowVersion: 'V2'; expectedScheduleRevision?: number }
+export type Dispatch =
   | { workflowVersion: 'V3'; managers: V3Managers; expectedScheduleRevision?: number }
   | { workflowVersion: 'V3'; assignedManagersConfirmed: true; expectedScheduleRevision?: number }
 
@@ -221,6 +227,9 @@ export const staffingApi = {
     return value
   },
   async send(id: string, dispatch: Dispatch) {
+    if (dispatch.workflowVersion !== 'V3') {
+      throw new ApiError('Quy trình chuẩn bị cũ đã ngừng áp dụng cho yêu cầu mới. Sử dụng luồng chuẩn bị nhân lực hiện hành.', 410, 'STAFFING_V2_CREATION_RETIRED')
+    }
     const current = await staffingApi.preparation(id)
     if (!current.hasOperatingBudget) throw new ApiError('', 422, 'PREPARATION_BUDGET_REQUIRED')
     if (current.request && current.request.status !== 'RETURNED' && current.request.status !== 'CANCELLED') {
@@ -230,22 +239,19 @@ export const staffingApi = {
     if (dispatch.expectedScheduleRevision !== undefined && current.scheduleRevision !== dispatch.expectedScheduleRevision) {
       throw new ApiError('Lịch trình chuyến đã thay đổi so với bản bạn vừa xác nhận. Vui lòng tải lại và xác nhận lại trước khi gửi.', 409, 'STAFFING_SOURCE_REVISION_STALE')
     }
-    if (dispatch.workflowVersion === 'V3' && 'managers' in dispatch
+    if ('managers' in dispatch
       && (Object.values(dispatch.managers).some(manager => !manager.trim()) || new Set(Object.values(dispatch.managers).map(manager => manager.trim())).size !== 3)) {
       throw new ApiError('Chọn ba người phụ trách khác nhau.', 422, 'STAFFING_ASSIGNED_MANAGER_REQUIRED')
-    }
-    if (current.request && (current.request.workflowVersion === 'V3') !== (dispatch.workflowVersion === 'V3')) {
-      throw new ApiError('Phiên bản yêu cầu đã thay đổi. Hãy tải lại tiến độ.', 409, 'STAFFING_WORKFLOW_VERSION_INVALID')
     }
     return apiRequest<StaffingRequest>(planPath(id), {
       method: 'POST', body: {
         scheduleRevision: current.scheduleRevision,
-        workflowVersion: dispatch.workflowVersion,
+        workflowVersion: 'V3',
         ...('managers' in dispatch ? { managers: dispatch.managers } : {}),
       },
     }).then(value => {
-      if (!value || typeof value.id !== 'string' || !value.id || value.cruiseId !== id || value.workflowVersion !== dispatch.workflowVersion) {
-        throw new ApiError('Chưa đọc được yêu cầu nhân sự vừa khởi tạo.', 502)
+      if (!value || typeof value.id !== 'string' || !value.id || value.cruiseId !== id || value.workflowVersion !== 'V3') {
+        throw new ApiError('Chưa đọc được yêu cầu chuẩn bị vừa khởi tạo.', 502)
       }
       return decodeSnapshot(value, value.id)
     })
@@ -317,17 +323,26 @@ export const staffingApi = {
     if (isForbiddenV2StaffingAction(request, action)) {
       return Promise.reject(
         new ApiError(
-          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE' ? 'Thao tác này không khả dụng trong phiên bản quy trình hiện tại.' : 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE'
+            ? 'Thao tác này không khả dụng trong quy trình hiện tại.'
+            : 'Trình duyệt và phê duyệt phương án nhân sự được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
           409,
-          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE' ? undefined : 'STAFFING_REVIEW_IN_CRUISE_PLAN',
+          request.workflowVersion === 'V3'
+            ? 'STAFFING_V3_TRANSITION_UNAVAILABLE'
+            : action === 'SHIP_RETURN_FINANCE' ? undefined : 'STAFFING_REVIEW_IN_CRUISE_PLAN',
         ),
       )
     }
-    if (action === 'SHIP_RETURN_FINANCE' && !comment?.trim()) {
-      return Promise.reject(new ApiError('Nhập lý do trả Tài chính trước khi xác nhận.', 422))
+    if (request.workflowVersion === 'V3') {
+      if (!canPerformV3StaffingTransition(request, action)) {
+        return Promise.reject(new ApiError('Trạng thái yêu cầu hiện tại không cho phép thực hiện thao tác này. Tải lại để đối chiếu.', 409, 'STAFFING_INVALID_TRANSITION'))
+      }
+      if (isAllowedV3StaffingAction(action) && requiresV3TransitionComment(action) && !comment?.trim()) {
+        return Promise.reject(new ApiError('Vui lòng nhập lý do rõ ràng trước khi trả yêu cầu về bước trước.', 422, 'STAFFING_RETURN_REASON_REQUIRED'))
+      }
     }
     return apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/${action}`, {
-      method: 'POST', body: { expectedRevision: request.revision, comment },
+      method: 'POST', body: { expectedRevision: request.revision, comment: comment?.trim() || undefined },
     }).then(value => decodeSnapshot(value, request.id))
   },
   assignService: (cruise: string, user: string, serviceId: string) =>
@@ -391,6 +406,8 @@ const errors: Record<string,string> = {
   CRUISE_MANAGER_ALREADY_ASSIGNED:'Chuyến đã có nhân sự khác giữ vai trò phụ trách này. Tải lại phân công hiện hành và không ghi đè.',
   CRUISE_STAFFING_ALREADY_DISPATCHED:'Hồ sơ chuẩn bị chuyến đã được bàn giao. Tải lại để đối chiếu yêu cầu hiện hành.',
   STAFFING_WORKFLOW_VERSION_INVALID:'Phiên bản yêu cầu chuẩn bị chưa hợp lệ. Tải lại tiến độ chuyến.',
+  STAFFING_V2_CREATION_RETIRED:'Quy trình chuẩn bị cũ đã ngừng áp dụng cho yêu cầu mới. Sử dụng luồng chuẩn bị nhân lực hiện hành.',
+  STAFFING_V3_TRANSITION_UNAVAILABLE:'Thao tác chuyển bước này không được hỗ trợ cho yêu cầu chuẩn bị hiện hành.',
 }
 export function staffingError(error: unknown) {
   return error instanceof ApiError && error.code && errors[error.code]

@@ -57,8 +57,8 @@ function StaffingInbox({ review }: { review: boolean }) {
   const [lastReviewedId, setLastReviewedId] = useState('')
   const selectedId = searchParams.get('requestId') ?? ''
   const items = (inbox.data ?? []).filter(request => hr ? (
-    request.status === 'SENT_TO_HR' || (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED')
-  ) : (ship && (request.status === 'PENDING_SHIP_REVIEW' || (request.workflowVersion !== 'V2' && request.status === 'HR_SUBMITTED')))
+    request.workflowVersion !== 'V3' && (request.status === 'SENT_TO_HR' || (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED'))
+  ) : (ship && (request.status === 'PENDING_SHIP_REVIEW' || (request.workflowVersion !== 'V2' && request.workflowVersion !== 'V3' && request.status === 'HR_SUBMITTED')))
     || (operations && isOpsActionableStaffingRequest(request)))
   const actionableIds = new Set(items.map(item => item.id))
   const trackingItems = (pipeline.data ?? []).filter(request => {

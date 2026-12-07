@@ -427,6 +427,8 @@ export function groupWorkforceAssignments(summary: WorkforceSummary | null | und
 export type WorkforceReadiness = {
   summaryVerified: boolean
   workforceReady: boolean
+  inconsistent: boolean
+  consistencyIssues: string[]
   managersAssignedCount: number
   externalGroupsSatisfiedCount: number
   externalHeadcount: number
@@ -464,18 +466,29 @@ export function resolveWorkforceReadiness(params: {
 }): WorkforceReadiness {
   const { summary, loading, refreshing, error, stale, mutationPending, mutationUncertain } = params
   const summaryVerified = Boolean(summary) && !loading && !refreshing && !error && !stale
-  const managersAssignedCount = summary
-    ? [summary.managers.financeOfficerId, summary.managers.shipManagerId, summary.managers.operationsManagerId].filter(Boolean).length
-    : 0
+  const managerIds = summary
+    ? [summary.managers.financeOfficerId, summary.managers.shipManagerId, summary.managers.operationsManagerId].filter((id): id is string => Boolean(id))
+    : []
+  const distinctManagerCount = new Set(managerIds).size
   const grouped = groupWorkforceAssignments(summary)
+
+  const activeCaptainIds = new Set(grouped.activeByDuty.CAPTAIN.flatMap(a => a.memberIds))
+  const activeCrewIds = new Set(grouped.activeByDuty.SHIP_CREW.flatMap(a => a.memberIds))
+  const activeHousekeepingIds = new Set(grouped.activeByDuty.HOUSEKEEPING.flatMap(a => a.memberIds))
+
   const externalGroupsSatisfiedCount = summary
     ? (['CAPTAIN', 'SHIP_CREW', 'HOUSEKEEPING'] as const).filter(duty => {
         const blockerCode = duty === 'CAPTAIN' ? 'V3_CAPTAIN_REQUIRED'
           : duty === 'SHIP_CREW' ? 'V3_SHIP_CREW_REQUIRED' : 'V3_HOUSEKEEPING_REQUIRED'
-        const hasActive = grouped.activeByDuty[duty].some(a => a.memberIds.length > 0)
-        return hasActive && !summary.blockers.includes(blockerCode)
+        const satisfied = duty === 'CAPTAIN'
+          ? activeCaptainIds.size === 1
+          : duty === 'SHIP_CREW'
+            ? activeCrewIds.size >= 1
+            : activeHousekeepingIds.size >= 1
+        return satisfied && !summary.blockers.includes(blockerCode)
       }).length
     : 0
+
   const activeExternalMemberIds = new Set<string>()
   for (const duty of WORKFORCE_DUTIES) {
     for (const assignment of grouped.activeByDuty[duty]) {
@@ -485,16 +498,36 @@ export function resolveWorkforceReadiness(params: {
   for (const assignment of grouped.activeUnclassified) {
     for (const id of assignment.memberIds) activeExternalMemberIds.add(id)
   }
+
   const blockers = summary?.blockers ?? []
+  const consistencyIssues: string[] = []
+  if (summaryVerified && blockers.length === 0) {
+    if (managerIds.length !== 3 || distinctManagerCount !== 3) {
+      consistencyIssues.push('MANAGERS_INCONSISTENT')
+    }
+    if (activeCaptainIds.size !== 1) {
+      consistencyIssues.push('CAPTAIN_COUNT_INCONSISTENT')
+    }
+    if (activeCrewIds.size < 1) {
+      consistencyIssues.push('SHIP_CREW_MISSING')
+    }
+    if (activeHousekeepingIds.size < 1) {
+      consistencyIssues.push('HOUSEKEEPING_MISSING')
+    }
+  }
+  const inconsistent = consistencyIssues.length > 0
   const workforceReady = summaryVerified
     && blockers.length === 0
+    && !inconsistent
     && !mutationPending
     && !mutationUncertain
 
   return {
     summaryVerified,
     workforceReady,
-    managersAssignedCount,
+    inconsistent,
+    consistencyIssues,
+    managersAssignedCount: distinctManagerCount,
     externalGroupsSatisfiedCount,
     externalHeadcount: activeExternalMemberIds.size,
     companyStaffCount: summary?.companyStaff.length ?? 0,

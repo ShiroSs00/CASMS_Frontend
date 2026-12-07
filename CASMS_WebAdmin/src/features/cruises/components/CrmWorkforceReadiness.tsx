@@ -38,11 +38,12 @@ export function CrmWorkforceReadiness({
               loading ? 'Đang tải…'
                 : error ? 'Chưa xác minh'
                   : mutationUncertain ? 'Cần đối chiếu kết quả'
-                    : stale || refreshing ? 'Đang cập nhật'
-                      : readiness.workforceReady ? 'Đủ điều kiện bàn giao' : 'Cần hoàn thiện'
+                    : readiness.inconsistent ? 'Dữ liệu chưa nhất quán'
+                      : stale || refreshing ? 'Đang cập nhật'
+                        : readiness.workforceReady ? 'Đủ điều kiện bàn giao' : 'Cần hoàn thiện'
             }
             tone={
-              error || mutationUncertain ? 'warning'
+              error || mutationUncertain || readiness.inconsistent ? 'warning'
                 : readiness.workforceReady ? 'success' : 'neutral'
             }
           />
@@ -63,6 +64,13 @@ export function CrmWorkforceReadiness({
         <Notice tone="warning" title="Chưa xác định được kết quả lưu trước đó">
           <p>Hệ thống đã tạm khóa thao tác gửi mới và bàn giao để tránh tạo trùng phân công. Vui lòng đối chiếu lại trạng thái từ máy chủ.</p>
           <Button tone="secondary" size="compact" onClick={onClearUncertain}>Đối chiếu trạng thái từ máy chủ</Button>
+        </Notice>
+      )}
+
+      {readiness.inconsistent && !loading && !error && (
+        <Notice tone="warning" title="Dữ liệu nhân lực chưa nhất quán">
+          <p>Dữ liệu nhân lực chưa nhất quán. Vui lòng tải lại để đối chiếu.</p>
+          <Button tone="secondary" size="compact" onClick={onReload}>Tải lại để đối chiếu</Button>
         </Notice>
       )}
 

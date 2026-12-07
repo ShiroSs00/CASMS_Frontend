@@ -2,10 +2,11 @@ import { useRef, useState } from 'react'
 import { ApiError } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Modal, Notice } from '@/shared/ui'
-import { staffingApi, type Preparation } from '../staffing/staffing-api'
+import { staffingApi, staffingError, type Preparation } from '../staffing/staffing-api'
+import { CoordinatorStaffingActions } from '../staffing/CoordinatorStaffingActions'
 import type { Work } from './CruiseWorkHandoff'
 import type { SourceLoadState } from '../model/preparation-review-model'
-import { evaluateV3DispatchEligibility } from '../model/crm-v3-workflow'
+import { crmV3StatusLabel, evaluateV3DispatchEligibility } from '../model/crm-v3-workflow'
 import { describeWorkforceMutationError } from '../model/supplier-workforce'
 import { useSupplierWorkforce } from '../hooks/useSupplierWorkforce'
 import { CrmV3Progress } from './CrmV3Progress'
@@ -90,6 +91,7 @@ export function CrmV3Preparation({
     workforceSummaryVerified: workforce.readiness.summaryVerified,
     workforceSummaryStale: workforce.summaryQuery.stale,
     workforceBlockers: workforce.readiness.blockers,
+    workforceInconsistent: workforce.readiness.inconsistent,
     workforceMutationPending: workforce.mutationPending,
     workforceMutationUncertain: workforce.mutationUncertain,
   })
@@ -112,11 +114,15 @@ export function CrmV3Preparation({
         managers,
       })
       setDispatchOpen(false)
-      setDispatchSuccess('Đã bàn giao yêu cầu chuẩn bị chuyến cho bộ phận Quản lý hoạt động và dịch vụ (ASM).')
+      setDispatchSuccess('Đã bàn giao yêu cầu chuẩn bị chuyến cho bộ phận Quản lý hoạt động và dịch vụ.')
       workforce.reloadAll()
     } catch (cause) {
       setDispatchOpen(false)
-      setDispatchError(describeWorkforceMutationError(cause))
+      setDispatchError(
+        cause instanceof ApiError && cause.code === 'STAFFING_V2_CREATION_RETIRED'
+          ? staffingError(cause)
+          : describeWorkforceMutationError(cause),
+      )
       workforce.reloadAll()
       if (cause instanceof ApiError && cause.code === 'CRUISE_WORKFORCE_INCOMPLETE') {
         const el = document.getElementById('crm-workforce-workspace')
@@ -138,7 +144,7 @@ export function CrmV3Preparation({
     ready: finished
       ? 'Đã tiếp nhận kết quả chuẩn bị của các bộ phận.'
       : received
-        ? 'Yêu cầu đã được bàn giao cho bộ phận Quản lý hoạt động và dịch vụ (ASM).'
+        ? crmV3StatusLabel(request.status)
         : 'Yêu cầu cần được chuẩn bị lại.',
     empty: 'Chưa có yêu cầu chuẩn bị đang hiệu lực.',
   }[source]
@@ -149,7 +155,7 @@ export function CrmV3Preparation({
         <strong>Bàn giao chuẩn bị chuyến</strong>
         <p className={wfStyles.muted}>
           {dispatchGate.eligible
-            ? 'Đủ điều kiện bàn giao: đã hoàn tất ngân sách, 3 người phụ trách và 3 nhóm nhân lực thuê ngoài. Sẵn sàng chuyển cho Quản lý hoạt động và dịch vụ (ASM).'
+            ? 'Đủ điều kiện bàn giao: đã hoàn tất ngân sách, 3 người phụ trách và 3 nhóm nhân lực thuê ngoài. Sẵn sàng chuyển cho Quản lý hoạt động và dịch vụ.'
             : dispatchGate.reason}
         </p>
         {preparation?.requiresReplanning && <p className={wfStyles.muted}>Cần đối chiếu yêu cầu trước đó đã bị hủy.</p>}
@@ -185,6 +191,13 @@ export function CrmV3Preparation({
       {dispatchError && <Notice tone="error" title="Chưa thể bàn giao yêu cầu chuẩn bị"><p>{dispatchError}</p></Notice>}
       <div className={styles.coordinationFooter}>
         {!canReadWorkforce && dispatchBar}
+        {request && verified && ['SHIP_REVIEWED', 'PLANNER_CONFIRMED'].includes(request.status) && (
+          <CoordinatorStaffingActions
+            request={request}
+            disabled={!canDispatch || !verified || dispatchBusy}
+            onChanged={() => { onReload(); workforce.reloadAll() }}
+          />
+        )}
         {waiting && <Button tone="text" size="compact" onClick={onResults}>Xem chương trình hiện có</Button>}
         {workSource === 'error' && <p>Chưa đọc được kết quả bàn giao của các bộ phận.</p>}
       </div>
@@ -209,7 +222,7 @@ export function CrmV3Preparation({
         }
       >
         <p>
-          Gửi yêu cầu chuẩn bị chuyến với 3 người phụ trách và danh sách nhân lực đã lưu. Sau khi bàn giao thành công, hồ sơ sẽ chuyển sang bộ phận Quản lý hoạt động và dịch vụ (ASM) chuẩn bị chương trình và khóa chỉnh sửa nhân lực.
+          Gửi yêu cầu chuẩn bị chuyến với 3 người phụ trách và danh sách nhân lực đã lưu. Sau khi bàn giao thành công, hồ sơ sẽ chuyển sang bộ phận Quản lý hoạt động và dịch vụ chuẩn bị chương trình và khóa chỉnh sửa nhân lực.
         </p>
       </Modal>
     )}
