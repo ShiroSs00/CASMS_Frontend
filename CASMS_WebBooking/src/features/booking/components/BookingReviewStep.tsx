@@ -94,11 +94,30 @@ export function BookingReviewStep({
                   <dt>Gói du thuyền</dt>
                   <dd>{fare.templateName} ({cabinTypeName(fare.cabinType)})</dd>
                 </div>}
-                {isCabinOnly ? (quote?.lineItems?.[i]?.itemTotal != null && (
-                  <div>
-                    <dt>Giá phòng</dt>
-                    <dd>{quote.lineItems[i].itemTotal > 0 ? fmt(quote.lineItems[i].itemTotal) : 'Đã bao gồm trong giá nguyên phòng'}</dd>
-                  </div>
+                {isCabinOnly ? (quote?.lineItems?.[i] && (
+                  <>
+                    <div>
+                      <dt>Giá phòng</dt>
+                      <dd>{(quote.lineItems[i].cabinPrice ?? 0) > 0 ? fmt(quote.lineItems[i].cabinPrice) : 'Đã bao gồm trong giá nguyên phòng'}</dd>
+                    </div>
+                    {quote.lineItems[i].servicePackageId && (
+                      <div>
+                        <dt>Gói dịch vụ bổ sung</dt>
+                        <dd>
+                          {quote.lineItems[i].packageName ?? 'Gói dịch vụ'} — {fmt(quote.lineItems[i].packagePrice)}
+                          {(quote.lineItems[i].servicePackageDiscountAmount ?? 0) > 0
+                            ? ` (đã giảm ${fmt(quote.lineItems[i].servicePackageDiscountAmount)})`
+                            : ''}
+                        </dd>
+                      </div>
+                    )}
+                    {quote.lineItems[i].optionalInsuranceSelectionId && (
+                      <div>
+                        <dt>Bảo hiểm bổ sung</dt>
+                        <dd>{fmt(quote.lineItems[i].optionalInsuranceAmount)}</dd>
+                      </div>
+                    )}
+                  </>
                 )) : (quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
                   <dt>{quote?.lineItems?.[i]?.itemTotal != null ? 'Giá gói theo báo giá mỗi khách' : 'Giá gói tham khảo mỗi khách'}</dt>
                   <dd>{quote?.lineItems?.[i]?.itemTotal != null ? fmt(quote.lineItems[i].itemTotal) : fmtCatalog(Number(fare?.amount))}</dd>
@@ -169,7 +188,32 @@ export function BookingReviewStep({
 
         {quote && !quoteLoading && <>
           <dl className={styles.quoteBreakdown}>
-            {quote.subtotalAmount != null && <div className={styles.quoteRow}>
+            {isCabinOnly && quote.subtotalCabinAmount != null ? (
+              <>
+                <div className={styles.quoteRow}>
+                  <dt>Tiền phòng ({groupPassengers(draft.passengers).length} phòng)</dt>
+                  <dd>{fmt(quote.subtotalCabinAmount)}</dd>
+                </div>
+                {(quote.subtotalPackageGrossAmount ?? 0) > 0 && (
+                  <div className={styles.quoteRow}>
+                    <dt>+ Giá gốc gói dịch vụ</dt>
+                    <dd>{fmt(quote.subtotalPackageGrossAmount)}</dd>
+                  </div>
+                )}
+                {(quote.packageDiscountAmount ?? 0) > 0 && (
+                  <div className={styles.quoteRow}>
+                    <dt>− Ưu đãi gói dịch vụ</dt>
+                    <dd>−{fmt(quote.packageDiscountAmount)}</dd>
+                  </div>
+                )}
+                {(quote.subtotalInsuranceAmount ?? 0) > 0 && (
+                  <div className={styles.quoteRow}>
+                    <dt>+ Bảo hiểm bổ sung</dt>
+                    <dd>{fmt(quote.subtotalInsuranceAmount)}</dd>
+                  </div>
+                )}
+              </>
+            ) : quote.subtotalAmount != null && <div className={styles.quoteRow}>
               <dt>{isCabinOnly ? `Tạm tính tiền phòng (${groupPassengers(draft.passengers).length} phòng)` : `Tạm tính gói du thuyền (${draft.passengers.length} khách)`}</dt>
               <dd>{fmt(quote.subtotalAmount)}</dd>
             </div>}
