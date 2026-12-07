@@ -1,4 +1,4 @@
-import { ApiError } from '@/shared/api'
+import { ApiError, apiRequest } from '@/shared/api'
 
 function row(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError('Thông tin công khai chưa đầy đủ.', 502)
@@ -86,4 +86,126 @@ export function decodePublicItinerary(value: unknown, id: string) {
         }) }
     }),
   }
+}
+
+export type PublicServiceBundleComponent = {
+  componentKey: string
+  kind: 'SERVICE' | 'ACTIVITY'
+  resourceId: string
+  occurrenceId: string | null
+  resourceName: string
+  quantityLimit: number
+  unitCode: string
+  unitPrice: string | number
+  currency: string
+  lineGrossAmount: string | number
+}
+
+export type PublicServiceBundle = {
+  packageId: string
+  cruiseId: string
+  packageCode: string
+  packageName: string
+  description: string | null
+  status: 'ACTIVE'
+  commercialRevision: number
+  currency: string
+  grossPrice: string | number
+  voucherType: 'NONE' | 'PERCENT' | 'FIXED'
+  voucherValue: string | number
+  requiresVoucherCode: boolean
+  voucherCode: string | null
+  voucherMaxDiscount: string | number | null
+  voucherValidFrom: string | null
+  voucherValidTo: string | null
+  discountAmount: string | number
+  netPrice: string | number
+  maxSaleQuantity: number
+  soldOrHeldCount: number
+  quotaRemaining: number
+  startDate: string | null
+  endDate: string | null
+  components: PublicServiceBundleComponent[]
+}
+
+const isNonNegativeDecimal = (v: unknown): v is string | number =>
+  (typeof v === 'number' && Number.isFinite(v) && v >= 0)
+  || (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v.trim()))
+
+export function decodePublicServiceBundles(value: unknown, cruiseId: string): PublicServiceBundle[] {
+  return list(value).map(item => {
+    const data = row(item)
+    if (
+      data.cruiseId !== cruiseId
+      || data.status !== 'ACTIVE'
+      || typeof data.commercialRevision !== 'number' || !Number.isSafeInteger(data.commercialRevision) || data.commercialRevision < 1
+      || !isNonNegativeDecimal(data.grossPrice)
+      || !isNonNegativeDecimal(data.discountAmount)
+      || !isNonNegativeDecimal(data.netPrice)
+      || !isNonNegativeDecimal(data.voucherValue)
+      || (data.voucherType !== 'NONE' && data.voucherType !== 'PERCENT' && data.voucherType !== 'FIXED')
+      || typeof data.maxSaleQuantity !== 'number' || !Number.isSafeInteger(data.maxSaleQuantity) || data.maxSaleQuantity < 1
+      || typeof data.soldOrHeldCount !== 'number' || !Number.isSafeInteger(data.soldOrHeldCount) || data.soldOrHeldCount < 0
+      || typeof data.quotaRemaining !== 'number' || !Number.isSafeInteger(data.quotaRemaining) || data.quotaRemaining < 0
+    ) {
+      throw new ApiError('Thông tin gói dịch vụ công khai chưa hợp lệ.', 502)
+    }
+    const voucherCode = typeof data.voucherCode === 'string' && data.voucherCode.trim() ? data.voucherCode.trim() : null
+    const components: PublicServiceBundleComponent[] = list(data.components).map(rawComp => {
+      const comp = row(rawComp)
+      if (
+        (comp.kind !== 'SERVICE' && comp.kind !== 'ACTIVITY')
+        || !isNonNegativeDecimal(comp.unitPrice)
+        || !isNonNegativeDecimal(comp.lineGrossAmount)
+        || typeof comp.quantityLimit !== 'number' || !Number.isSafeInteger(comp.quantityLimit) || comp.quantityLimit < 1
+      ) {
+        throw new ApiError('Thành phần gói dịch vụ công khai chưa hợp lệ.', 502)
+      }
+      return {
+        componentKey: text(comp.componentKey),
+        kind: comp.kind,
+        resourceId: text(comp.resourceId),
+        occurrenceId: typeof comp.occurrenceId === 'string' ? comp.occurrenceId : null,
+        resourceName: text(comp.resourceName),
+        quantityLimit: comp.quantityLimit,
+        unitCode: text(comp.unitCode),
+        unitPrice: comp.unitPrice,
+        currency: text(comp.currency),
+        lineGrossAmount: comp.lineGrossAmount,
+      }
+    })
+    return {
+      packageId: text(data.packageId),
+      cruiseId,
+      packageCode: text(data.packageCode),
+      packageName: text(data.packageName),
+      description: typeof data.description === 'string' ? data.description : null,
+      status: 'ACTIVE',
+      commercialRevision: data.commercialRevision,
+      currency: text(data.currency),
+      grossPrice: data.grossPrice,
+      voucherType: data.voucherType,
+      voucherValue: data.voucherValue,
+      requiresVoucherCode: data.voucherType !== 'NONE' && voucherCode !== null,
+      voucherCode,
+      voucherMaxDiscount: data.voucherMaxDiscount == null ? null : isNonNegativeDecimal(data.voucherMaxDiscount) ? data.voucherMaxDiscount : null,
+      voucherValidFrom: typeof data.voucherValidFrom === 'string' ? data.voucherValidFrom : null,
+      voucherValidTo: typeof data.voucherValidTo === 'string' ? data.voucherValidTo : null,
+      discountAmount: data.discountAmount,
+      netPrice: data.netPrice,
+      maxSaleQuantity: data.maxSaleQuantity,
+      soldOrHeldCount: data.soldOrHeldCount,
+      quotaRemaining: data.quotaRemaining,
+      startDate: typeof data.startDate === 'string' ? data.startDate : null,
+      endDate: typeof data.endDate === 'string' ? data.endDate : null,
+      components,
+    }
+  })
+}
+
+export async function fetchAvailableServiceBundles(cruiseId: string, signal?: AbortSignal): Promise<PublicServiceBundle[]> {
+  return decodePublicServiceBundles(
+    await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/service-packages/available`, { signal }),
+    cruiseId,
+  )
 }

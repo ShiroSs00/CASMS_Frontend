@@ -29,6 +29,7 @@ import { DepartureScheduleRead } from './DepartureData'
 import { DepartureDelayHistory } from './DepartureDelayHistory'
 import { CrmEconomics } from './CrmEconomics'
 import { CrmCabinRateProposals } from './CrmCabinRateProposals'
+import { AsmServiceBundles } from './AsmServiceBundles'
 import { CrmRegulationDocuments } from './CrmRegulationDocuments'
 import { CrmCoordination } from './CrmCoordination'
 import { CrmProgramResults } from './CrmProgramResults'
@@ -215,6 +216,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
           refreshKey={String(cruise.revision)} readOnly={!editable} onSaved={refreshCommercial}/>}
       </>}
       {!historical && canReadV3 && !submitted && <CrmCabinRateProposals anchorId="crm-room-rates" cruiseId={cruiseId} query={cabins} canEdit={canEditV3} onChanged={()=>{cabins.retry(); forecast.retry(); plan.retry()}}/>}
+      {canReadV3 && <AsmServiceBundles cruiseId={cruiseId} readOnly />}
     </section>}
     {visited.includes('regulations') && <section hidden={tab !== 'regulations'} role="tabpanel" id="crm-cruise-panel-regulations" aria-labelledby="crm-cruise-tab-regulations" className={styles.panel}>
       <CrmRegulationDocuments
