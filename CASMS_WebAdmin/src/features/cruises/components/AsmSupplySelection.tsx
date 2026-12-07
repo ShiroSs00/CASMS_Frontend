@@ -5,6 +5,8 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, Field, Loading, Modal, Notice } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { asmSupplyApi, selectionsFor, type SupplyOption, type SupplySelection, type SupplyTarget } from '../api/asm-v3-api'
+import { cruiseMenuApi } from '../api/cruise-menu-api'
+import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { formatDecimal } from '../model/crm-v3-economics'
 import { componentLabel, estimatedSupplyAmount, formatSupplyAmount, optionSelectable, quantityError, supplyErrorMessages } from '../model/service-supply'
 import styles from './AsmV3.module.css'
@@ -77,6 +79,8 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
   const access = useSessionAccess()
   const [offeringId, setOfferingId] = useState('')
   const [quantity, setQuantity] = useState('')
+  const [guidanceUserId, setGuidanceUserId] = useState('')
+  const [guidanceMessage, setGuidanceMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [error, setError] = useState('')
@@ -176,6 +180,36 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     }
   }
 
+  const canLoadInternalStaff = target.kind === 'ACTIVITY' && writable
+  const internalStaffQuery = useReadQuery(
+    `asm-internal-guidance-staff:${cruiseId}:${canLoadInternalStaff}`,
+    useCallback(
+      signal => (canLoadInternalStaff ? cruiseStaffApi.list(cruiseId, signal) : Promise.resolve(null)),
+      [cruiseId, canLoadInternalStaff],
+    ),
+  )
+  const eligibleInternalStaff = (internalStaffQuery.data ?? []).filter(
+    row => row.status === 'ACTIVE' && row.roleInCruise !== 'ADMIN',
+  )
+
+  async function saveInternalGuidance() {
+    if (!guidanceUserId || busy || lock.current) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    setGuidanceMessage('')
+    try {
+      await cruiseMenuApi.configureInternalGuidance(cruiseId, target.id, guidanceUserId)
+      setGuidanceMessage('Đã cấu hình hướng dẫn nội bộ bằng nhân sự công ty cho hoạt động này.')
+      onChanged()
+    } catch (cause) {
+      setError(errorText(cause))
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
   const formId = 'asm-supply-quantity-form'
   return <Modal title="Nguồn cung" description={target.name} busy={busy || !!pending} dirty={!!(offeringId || quantity) && !pending}
     onClose={onClose} footer={<>
@@ -205,6 +239,50 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
       <p>{errorText(options.error)}</p><Button tone="secondary" size="compact" onClick={options.retry}>Tải lại</Button>
     </Notice>}
     {choosing && optionsFresh && options.data?.length === 0 && <Notice title="Chưa có phương án cung ứng phù hợp" tone="warning">Liên hệ Điều phối vận hành để kiểm tra hợp đồng hoặc điểm phục vụ.</Notice>}
+    {canLoadInternalStaff && (
+      <div className={styles.supply}>
+        <strong>Hoặc cấu hình hướng dẫn nội bộ (nhân sự công ty)</strong>
+        {guidanceMessage && <Notice title="Đã cấu hình hướng dẫn nội bộ" tone="success">{guidanceMessage}</Notice>}
+        {internalStaffQuery.loading && <Loading label="Đang tải danh sách nhân sự công ty được phân công trên chuyến…" />}
+        {internalStaffQuery.error && (
+          <Notice title="Chưa tải được danh sách nhân sự nội bộ" tone="warning">
+            {errorText(internalStaffQuery.error)}
+          </Notice>
+        )}
+        {!internalStaffQuery.loading && !internalStaffQuery.error && (
+          <>
+            <Field
+              htmlFor="asm-internal-guidance-user"
+              label="Nhân sự công ty phụ trách hướng dẫn"
+              hint="Chỉ áp dụng khi hoạt động danh mục cho phép hướng dẫn nội bộ và nhân sự đang được phân công hoạt động trên chuyến."
+            >
+              <select
+                id="asm-internal-guidance-user"
+                value={guidanceUserId}
+                disabled={busy || eligibleInternalStaff.length === 0}
+                onChange={e => setGuidanceUserId(e.target.value)}
+              >
+                <option value="">Chọn nhân sự phụ trách…</option>
+                {eligibleInternalStaff.map(member => (
+                  <option key={member.userId} value={member.userId}>
+                    {member.fullName ? `${member.fullName} (${member.username})` : member.username}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Button
+              size="compact"
+              tone="secondary"
+              autoWidth
+              disabled={busy || !guidanceUserId}
+              onClick={() => void saveInternalGuidance()}
+            >
+              Áp dụng hướng dẫn nội bộ
+            </Button>
+          </>
+        )}
+      </div>
+    )}
     {choosing && optionsFresh && !!options.data?.length && <form id={formId} className={styles.supplyForm} onSubmit={event => {
       event.preventDefault()
       if (!busy && optionsFresh && selected && quantityValid) void run({ action: 'select', offeringId, quantity: numeric })

@@ -346,4 +346,71 @@ export const supplierV3Api = {
       secondary: row.destinationName ?? undefined,
     }))
   },
+
+  async listShipTypeOptions(signal?: AbortSignal): Promise<ReferenceOption[]> {
+    const data = await apiRequest<PageDto<{ shipTypeId?: string; id?: string; code?: string; name?: string; status?: string }>>(
+      '/ship-types',
+      { query: { page: 0, size: 100 }, signal },
+    )
+    const rows = Array.isArray(data?.content) ? data.content : []
+    return rows
+      .filter(row => row && (typeof row.shipTypeId === 'string' || typeof row.id === 'string'))
+      .map(row => {
+        const id = row.shipTypeId ?? row.id ?? ''
+        const name = row.name ?? row.code ?? id
+        return {
+          id,
+          label: row.code && row.name ? `${row.name} (${row.code})` : name,
+          secondary: row.status,
+        }
+      })
+  },
+
+  async listProductOptions(signal?: AbortSignal): Promise<ReferenceOption[]> {
+    const rows = await apiRequest<Array<{ id?: string; productId?: string; code?: string; productCode?: string; name?: string; productName?: string; status?: string }>>(
+      '/servicepackage/products',
+      { signal },
+    )
+    return (Array.isArray(rows) ? rows : [])
+      .filter(row => row && (typeof row.id === 'string' || typeof row.productId === 'string'))
+      .map(row => {
+        const id = row.id ?? row.productId ?? ''
+        const name = row.name ?? row.productName ?? id
+        const code = row.code ?? row.productCode
+        return {
+          id,
+          label: code ? `${name} (${code})` : name,
+          secondary: row.status,
+        }
+      })
+  },
+
+  async listTaxRateOptions(signal?: AbortSignal): Promise<Array<{ taxCode: string; label: string; active: boolean }>> {
+    const rows = await apiRequest<Array<{ taxCode?: string; code?: string; name?: string; ratePercent?: number | string; active?: boolean }>>(
+      '/tax-rates',
+      { signal },
+    )
+    return (Array.isArray(rows) ? rows : [])
+      .filter(row => row && (typeof row.taxCode === 'string' || typeof row.code === 'string'))
+      .map(row => {
+        const taxCode = row.taxCode ?? row.code ?? ''
+        const pct = row.ratePercent != null ? ` (${row.ratePercent}%)` : ''
+        return {
+          taxCode,
+          label: row.name ? `${taxCode} — ${row.name}${pct}` : `${taxCode}${pct}`,
+          active: row.active !== false,
+        }
+      })
+  },
+
+  async listAllOfferings(supplierId: string, signal?: AbortSignal): Promise<Array<SupplierOfferingDto & { contractNumber?: string }>> {
+    const contracts = await supplierV3Api.listContracts(supplierId, signal)
+    const nested = await Promise.all(
+      contracts.map(async contract => {
+        const offerings = await supplierV3Api.listOfferings(supplierId, contract.contractId, signal)
+        return offerings.map(o => ({ ...o, contractNumber: contract.code }))
+      }),
+    )
+    return nested.flat()
+  },
 }

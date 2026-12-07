@@ -25,6 +25,18 @@ const fmtVnd = (v: string | number | null | undefined) => {
   return Number.isFinite(n) ? `${n.toLocaleString('vi-VN')} ₫` : String(v)
 }
 
+const fulfillmentModeLabels: Record<string, string> = {
+  SERVICE_ONLY: 'Dịch vụ thuần',
+  MENU_ONLY: 'Thực đơn',
+  HYBRID: 'Kết hợp dịch vụ & thực đơn',
+}
+
+const menuSelectionStatusLabels: Record<string, string> = {
+  DRAFT: 'Bản nháp',
+  CONFIRMED: 'Đã xác nhận',
+  CANCELLED: 'Đã hủy',
+}
+
 const formatError = (cause: unknown, fallback: string) =>
   cause instanceof ApiError
     ? (cause.code ? businessErrorMessage(cause.code, cause.message || fallback) : cause.message || fallback)
@@ -34,11 +46,13 @@ const formatError = (cause: unknown, fallback: string) =>
 
 export function AsmMenuWorkspace({
   cruiseId,
+  active = true,
   canRead,
   editable,
   onChanged,
 }: {
   cruiseId: string
+  active?: boolean
   canRead: boolean
   editable: boolean
   onChanged: () => void
@@ -54,18 +68,19 @@ export function AsmMenuWorkspace({
   const [saveError, setSaveError] = useState('')
   const [feedback, setFeedback] = useState('')
 
+  const shouldLoad = canRead && active
   const dataQuery = useReadQuery(
-    `asm-cruise-menus:${cruiseId}:${canRead}:${epoch}`,
+    `asm-cruise-menus:${cruiseId}:${shouldLoad}:${epoch}`,
     useCallback(
       async signal => {
-        if (!canRead) return null
+        if (!shouldLoad) return null
         const [supply, menus] = await Promise.all([
           asmSupplyApi.list(cruiseId, signal),
           cruiseMenuApi.listMenus(cruiseId, signal),
         ])
         return { supply, menus }
       },
-      [cruiseId, canRead],
+      [cruiseId, shouldLoad],
     ),
   )
 
@@ -191,7 +206,7 @@ export function AsmMenuWorkspace({
 
   return (
     <Panel
-      title="Thực đơn & giá bán đề xuất (V3)"
+      title="Thực đơn & giá bán đề xuất"
       subtitle="Chọn thực đơn nhà cung cấp đã duyệt cho các dịch vụ đã gán nguồn cung. Giá bán đề xuất sẽ được CRM rà soát trong hồ sơ."
     >
       {feedback && (
@@ -264,7 +279,7 @@ export function AsmMenuWorkspace({
                   <td data-numeric="true">{fmtVnd(r.unitCostSnapshotVnd)}</td>
                   <td data-numeric="true">{fmtVnd(r.proposedSaleAmountVnd)}</td>
                   <td>{`${r.plannedQuantity ?? '—'} / ${r.stockLimit ?? '—'}`}</td>
-                  <td><Badge label={r.status} tone="info" /></td>
+                  <td><Badge label={menuSelectionStatusLabels[r.status] ?? r.status} tone="info" /></td>
                 </tr>
               ))}
             </DataTable>
@@ -303,7 +318,7 @@ export function AsmMenuWorkspace({
                 </div>
                 <div className={styles.factGroup}>
                   <span className={styles.summaryLabel}>Hình thức cung ứng</span>
-                  <span className={styles.summaryValue}>{optionsView.fulfillmentMode}</span>
+                  <span className={styles.summaryValue}>{fulfillmentModeLabels[optionsView.fulfillmentMode] ?? optionsView.fulfillmentMode}</span>
                 </div>
               </div>
 

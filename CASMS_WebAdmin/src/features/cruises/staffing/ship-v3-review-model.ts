@@ -170,9 +170,21 @@ export function classifySelectableAreaTerminals(
   })
 }
 
-export function placedService(details: ReviewDetails, serviceId: string, target: Placement) {
+export function placedService(
+  details: ReviewDetails,
+  serviceId: string,
+  target: Placement,
+  supplyAssignmentId?: string | null,
+) {
   const service = details.plannedServices.find(item => item.serviceId === serviceId)
   if (!service) return false
+  if (supplyAssignmentId) {
+    const assignment = service.supplyAssignments?.find(a => a.supplyAssignmentId === supplyAssignmentId)
+    if (!assignment) return false
+    return assignment.effectiveAreaId === target.areaId
+      && assignment.effectiveTerminalId === target.terminalId
+      && assignment.placementValid
+  }
   const pair = placementKey(target)
   if (target.terminalId === null) {
     if (details.request.hrBeforeShip !== true) return false
