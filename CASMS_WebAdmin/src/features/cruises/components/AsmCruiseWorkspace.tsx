@@ -12,6 +12,7 @@ import { CruisePrograms } from './CruisePrograms'
 import { DeparturePackageManager } from './DeparturePackageManager'
 import { AsmCruiseOverview, type AsmWorkspaceTab } from './AsmCruiseOverview'
 import { AsmCruiseHandoff } from './AsmCruiseHandoff'
+import { AsmServiceBundles } from './AsmServiceBundles'
 import type { AsmTaskLink } from '../model/asm-v3-program'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import styles from './AsmCruiseWorkspace.module.css'
@@ -256,6 +257,11 @@ export function AsmCruiseWorkspace({
             asmTourId={params.get('resourceKind') === 'SHORE' ? params.get('resourceId') ?? undefined : undefined}
             onChanged={refreshWorkspace}
             renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
+          />
+          <AsmServiceBundles
+            cruiseId={cruise.cruiseId}
+            readOnly={!(taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true)}
+            onChanged={refreshWorkspace}
           /></div>
         )}
 

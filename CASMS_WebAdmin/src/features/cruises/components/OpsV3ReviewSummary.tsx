@@ -19,6 +19,7 @@ import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { PlanSnapshot } from './PlanSnapshot'
 import { FrozenPlanPackages } from './PlanPackageSelection'
 import { OpsV3ProgramPrices } from './OpsV3ProgramPrices'
+import { AsmServiceBundles } from './AsmServiceBundles'
 import styles from './OpsV3.module.css'
 
 export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView; current: boolean; onReload?: () => void }) {
@@ -61,6 +62,7 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
         <PlanSnapshot snapshot={snapshot} includePricing={false} section="cabin-rates"/>
         <FrozenPlanPackages snapshot={snapshot} showSaleCaps showTermsSummary={false}/>
         <FrozenChargeCatalog snapshot={snapshot} submittedRevision={plan.submittedRevision}/>
+        <AsmServiceBundles cruiseId={plan.cruiseId} readOnly />
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
         {!current && <Notice title="Chưa xác minh dữ liệu hiện hành" tone="warning">Tải lại hồ sơ để kiểm tra trạng thái chuẩn bị.</Notice>}
