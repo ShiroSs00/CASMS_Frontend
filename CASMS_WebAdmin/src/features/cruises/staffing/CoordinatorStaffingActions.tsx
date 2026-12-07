@@ -113,10 +113,20 @@ export function CoordinatorStaffingActions({ request, disabled, onChanged }: { r
         footer={<>
           <Button tone="secondary" disabled={busy} onClick={() => setTarget(null)}>Hủy</Button>
           <Button disabled={!allowed || uncertain || !choices.includes(target) || !reason.trim()} busy={busy} onClick={() => void send()}>
-            Xác nhận trả bổ sung
+            {busy ? 'Đang gửi yêu cầu…' : 'Xác nhận trả bổ sung'}
           </Button>
         </>}
       >
+        {!allowed && (
+          <Notice title="Chưa thể gửi yêu cầu trả bổ sung" tone="warning">
+            Cần xác minh quyền phụ trách chuyến và trạng thái dữ liệu mới nhất trước khi xác nhận.
+          </Notice>
+        )}
+        {uncertain && (
+          <Notice title="Cần đối chiếu kết quả trước đó" tone="warning">
+            Hệ thống đang tạm khóa gửi lại để tránh trùng thao tác. Đối chiếu trạng thái hiện hành trước khi tiếp tục.
+          </Notice>
+        )}
         <p>
           <strong>Bộ phận tiếp nhận:</strong>{' '}
           {target === 'CRM_RETURN_HR' ? 'Quản lý nhân sự' : 'Quản lý tàu'}

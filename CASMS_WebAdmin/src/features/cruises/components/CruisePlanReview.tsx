@@ -15,7 +15,9 @@ import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {PlanSnapshot} from './PlanSnapshot'
 import { CrmDossierSummary, type CrmDossierData } from './CrmDossierSummary'
 import { commercialSubmission, isInitialPlanSubmission, saleScopeLabels } from '../model/crm-commercial-scope'
+import { crmV3Api } from '../api/crm-v3-api'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
+import { allowLegacyCommercialWrite, classifyV3CommercialMode } from '../model/v3-commercial-classification'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
 import {opsChargeCatalogTarget} from '../model/ops-v3-review'
 import {OpsV3ReviewSummary} from './OpsV3ReviewSummary'
@@ -141,6 +143,15 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
  const activeWorkspace = workspaceFromPathname(useLocation().pathname)
  const crm=activeWorkspace==='cruise-management'&&access.roles.includes('CRUISE_MANAGER')&&access.canDo('CRUISE_UPDATE_DRAFT'),ops=activeWorkspace==='operations'&&access.roles.includes('OPERATIONS_MANAGER')&&access.canDo('ITINERARY_APPROVE')
  const data=query.data
+ const shouldCheckRoomProposals=Boolean(allowed&&!readOnly&&data?.cruisePackagePricing&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus)&&data.staffingApproval?.workflowVersion!=='V3')
+ const roomProposals=useReadQuery(
+  `plan-v3-proposals:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${shouldCheckRoomProposals}`,
+  useCallback(signal=>shouldCheckRoomProposals?crmV3Api.cabinProposals(cruiseId,signal):Promise.resolve(null),[shouldCheckRoomProposals,cruiseId]),
+ )
+ const legacyCommercialWriteAllowed=allowLegacyCommercialWrite(classifyV3CommercialMode({
+  plan:data,planLoading:query.loading,planError:query.error,planStale:Boolean(query.refreshing),
+  roomProposals:roomProposals.data,roomProposalsLoading:roomProposals.loading,roomProposalsError:roomProposals.error,roomProposalsStale:roomProposals.stale,
+ }))
  const makerReason=data?planMakerReason(data,access.userId):null
  const evidenceMissing=Boolean(data?.unifiedPackageReview&&data.planStatus==='SUBMITTED'&&!planEvidence(data.submittedSnapshot).valid)
  const manager=activeWorkspace==='cruise-management'
@@ -304,7 +315,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
   </>
   return <>
   {manager&&planConditions}
-  {manager&&editablePlan&&data?.cruisePackagePricing&&<PlanPackageSelection readOnly={data.staffingApproval?.workflowVersion==='V3'} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+  {manager&&editablePlan&&data?.cruisePackagePricing&&<PlanPackageSelection readOnly={!legacyCommercialWriteAllowed} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
   {embedded?<section className={styles.bookingSchedule} aria-label="Lịch nhận đặt chỗ và hướng dẫn">
    <h4>Lịch nhận đặt chỗ và hướng dẫn{data && bookingWindowsNeedAttention(data.planBlockers) ? ' · Cần kiểm tra' : ''}</h4>
    <div className={styles.workspaceBody}>{timeFields}</div>
@@ -515,7 +526,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     {crmDossier && crmReview && <CrmDossierSummary section="terms" data={crmReview} plan={data} planCurrent={planCurrent} onSection={onSection}/>}
     {crmDossier && data.submittedSnapshot!=null && <PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="cabin-rates" includePricing={false}/>}
       <div className={styles.dossierMainCol}>
-        {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection readOnly={data.staffingApproval?.workflowVersion==='V3'} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+        {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection readOnly={!legacyCommercialWriteAllowed} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
         {historical&&!data.unifiedPackageReview&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary"/>}
         {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
         {!data.unifiedPackageReview&&!historical&&!crmDossier&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
@@ -555,7 +566,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
    {opsV3Review&&<OpsV3ReviewSummary plan={data} current={planCurrent} onReload={refreshPlan}/>}
    {mode==='review'&&!opsV3Review&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}
    {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
-   {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection readOnly={data.staffingApproval?.workflowVersion==='V3'} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
+   {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection readOnly={!legacyCommercialWriteAllowed} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
    {!opsV3Review&&data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
    {!opsV3Review&&data.submittedSnapshot!=null&&(mode==='review'
      ? <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>

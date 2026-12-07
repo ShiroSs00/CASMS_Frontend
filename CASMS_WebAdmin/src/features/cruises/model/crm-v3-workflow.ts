@@ -1,9 +1,9 @@
 export const crmV3Stages = [
-  ['PENDING_ASM', 'ASM chuẩn bị chương trình', 'Chờ Quản lý hoạt động và dịch vụ chuẩn bị'],
-  ['PENDING_FINANCE', 'Finance xác nhận bảo hiểm', 'Chờ Tài chính xác nhận bảo hiểm'],
+  ['PENDING_ASM', 'Quản lý hoạt động và dịch vụ chuẩn bị chương trình', 'Chờ Quản lý hoạt động và dịch vụ chuẩn bị'],
+  ['PENDING_FINANCE', 'Tài chính xác nhận bảo hiểm', 'Chờ Tài chính xác nhận bảo hiểm'],
   ['PENDING_SHIP_REVIEW', 'Quản lý tàu kiểm tra phương án tàu', 'Chờ Quản lý tàu kiểm tra phương án'],
-  ['SHIP_REVIEWED', 'CRM hoàn thiện hồ sơ', 'Đã rà soát phương án tàu · Chờ hoàn thiện hồ sơ'],
-  ['PLANNER_CONFIRMED', 'OPS xét duyệt', 'Đã trình hồ sơ · Chờ Quản lý vận hành xét duyệt'],
+  ['SHIP_REVIEWED', 'Quản lý lịch trình hoàn thiện hồ sơ', 'Đã rà soát phương án tàu · Chờ Quản lý lịch trình hoàn thiện hồ sơ'],
+  ['PLANNER_CONFIRMED', 'Quản lý vận hành xét duyệt', 'Đã trình hồ sơ · Chờ Quản lý vận hành xét duyệt'],
 ] as const
 
 export function crmV3StatusLabel(status: string) {
@@ -65,6 +65,7 @@ export type V3DispatchEligibilityInput = {
   workforceSummaryVerified?: boolean
   workforceSummaryStale?: boolean
   workforceBlockers?: readonly string[]
+  workforceInconsistent?: boolean
   workforceMutationPending?: boolean
   workforceMutationUncertain?: boolean
 }
@@ -89,6 +90,9 @@ export function evaluateV3DispatchEligibility(input: V3DispatchEligibilityInput)
   }
   if (input.workforceSummaryStale === true) {
     return { eligible: false, reason: 'Dữ liệu nhân lực đã cũ; vui lòng tải lại trước khi bàn giao.' }
+  }
+  if (input.workforceInconsistent === true) {
+    return { eligible: false, reason: 'Dữ liệu nhân lực chưa nhất quán. Vui lòng tải lại để đối chiếu.' }
   }
   if (input.workforceBlockers && input.workforceBlockers.length > 0) {
     return { eligible: false, reason: 'Chưa đáp ứng đủ điều kiện nhân lực và người phụ trách trước khi bàn giao.' }

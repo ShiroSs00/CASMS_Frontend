@@ -959,8 +959,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       onClose={() => setDecision(null)} busy={busy} dirty={action !== 'SHIP_CHECKED' && !!reason.trim()} footer={<>
         <Button tone="secondary" disabled={busy} onClick={() => setDecision(null)} data-overlay-dismiss>Quay lại</Button>
         <Button busy={busy} disabled={!canWrite || !decisionFresh || (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())}
-          onClick={() => void transition()}>Xác nhận</Button>
+          onClick={() => void transition()}>{busy ? 'Đang gửi yêu cầu…' : 'Xác nhận'}</Button>
       </>}>
+      {!canWrite && !busy && <Notice title="Chưa thể gửi thao tác" tone="warning">Cần xác minh quyền thao tác và trạng thái đồng bộ hiện hành trước khi xác nhận.</Notice>}
       {action === 'SHIP_CHECKED' ? <p>Máy chủ sẽ kiểm tra lại phương án và bảo hiểm. Sau khi xác nhận, Quản lý lịch trình tiếp tục hoàn thiện hồ sơ.</p> : <>
         <fieldset disabled={busy} className={styles.stack} style={{ border: 0, margin: 0, padding: 0 }}>
           <legend style={{ fontWeight: 600, marginBottom: '8px' }}>Chọn bộ phận tiếp nhận yêu cầu bổ sung</legend>

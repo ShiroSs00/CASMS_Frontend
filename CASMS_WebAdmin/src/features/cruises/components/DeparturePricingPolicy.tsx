@@ -5,7 +5,9 @@ import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { domainStatus } from '@/shared/i18n/business-copy'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Empty, Loading, Notice, Panel,TechnicalDetails,RecordFacts } from '@/shared/ui'
+import { crmV3Api } from '../api/crm-v3-api'
 import { decodePricingPolicy } from '../model/pricing-policy'
+import { allowLegacyCommercialWrite, classifyV3CommercialMode } from '../model/v3-commercial-classification'
 import {PricingReview} from './PricingReview'
 import {readPricingHistory} from '../api/pricing-review'
 import {journeyTime} from '@/shared/lib/journey-time'
@@ -20,8 +22,15 @@ export function DeparturePricingPolicy({ cruiseId,onChanged,readOnly=false,refre
   const capabilities=pricingCapabilities(access)
   const policyOwner=!readOnly&&capabilities.draft
   const plan=usePlanQuery(cruiseId,`${refreshKey}:${query.data?.revision}`,policyOwner)
-  const isV3Plan=plan.data?.staffingApproval?.workflowVersion==='V3'
-  const editable=Boolean(policyOwner&&!isV3Plan&&plan.data&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(plan.data.planStatus)&&!plan.loading&&!plan.error)
+  const roomProposals=useReadQuery(
+    `pricing-v3-proposals:${access.userId}:${cruiseId}:${refreshKey}:${policyOwner}`,
+    useCallback(signal=>policyOwner?crmV3Api.cabinProposals(cruiseId,signal):Promise.resolve(null),[policyOwner,cruiseId]),
+  )
+  const commercialClass=classifyV3CommercialMode({
+    plan:plan.data,planLoading:plan.loading,planError:plan.error,planStale:Boolean(plan.refreshing),
+    roomProposals:roomProposals.data,roomProposalsLoading:roomProposals.loading,roomProposalsError:roomProposals.error,roomProposalsStale:roomProposals.stale,
+  })
+  const editable=Boolean(policyOwner&&allowLegacyCommercialWrite(commercialClass)&&plan.data&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(plan.data.planStatus))
   const [success,setSuccess]=useState(''),[historyOpen,setHistoryOpen]=useState(false)
   const historyAllowed=(historyOpen||(capabilities.review&&query.data?.status==='PENDING_APPROVAL'))&&access.has('CRUISE_READ')
   const history=useReadQuery(`policy-history:${access.userId}:${access.status}:${cruiseId}:${refreshKey}:${query.data?.revision}:${historyAllowed}`,useCallback(signal=>historyAllowed?readPricingHistory(cruiseId,signal):Promise.resolve(null),[cruiseId,historyAllowed]))

@@ -91,6 +91,7 @@ export function CrmV3Preparation({
     workforceSummaryVerified: workforce.readiness.summaryVerified,
     workforceSummaryStale: workforce.summaryQuery.stale,
     workforceBlockers: workforce.readiness.blockers,
+    workforceInconsistent: workforce.readiness.inconsistent,
     workforceMutationPending: workforce.mutationPending,
     workforceMutationUncertain: workforce.mutationUncertain,
   })
@@ -113,7 +114,7 @@ export function CrmV3Preparation({
         managers,
       })
       setDispatchOpen(false)
-      setDispatchSuccess('Đã bàn giao yêu cầu chuẩn bị chuyến cho bộ phận Quản lý hoạt động và dịch vụ (ASM).')
+      setDispatchSuccess('Đã bàn giao yêu cầu chuẩn bị chuyến cho bộ phận Quản lý hoạt động và dịch vụ.')
       workforce.reloadAll()
     } catch (cause) {
       setDispatchOpen(false)
@@ -154,7 +155,7 @@ export function CrmV3Preparation({
         <strong>Bàn giao chuẩn bị chuyến</strong>
         <p className={wfStyles.muted}>
           {dispatchGate.eligible
-            ? 'Đủ điều kiện bàn giao: đã hoàn tất ngân sách, 3 người phụ trách và 3 nhóm nhân lực thuê ngoài. Sẵn sàng chuyển cho Quản lý hoạt động và dịch vụ (ASM).'
+            ? 'Đủ điều kiện bàn giao: đã hoàn tất ngân sách, 3 người phụ trách và 3 nhóm nhân lực thuê ngoài. Sẵn sàng chuyển cho Quản lý hoạt động và dịch vụ.'
             : dispatchGate.reason}
         </p>
         {preparation?.requiresReplanning && <p className={wfStyles.muted}>Cần đối chiếu yêu cầu trước đó đã bị hủy.</p>}
@@ -221,7 +222,7 @@ export function CrmV3Preparation({
         }
       >
         <p>
-          Gửi yêu cầu chuẩn bị chuyến với 3 người phụ trách và danh sách nhân lực đã lưu. Sau khi bàn giao thành công, hồ sơ sẽ chuyển sang bộ phận Quản lý hoạt động và dịch vụ (ASM) chuẩn bị chương trình và khóa chỉnh sửa nhân lực.
+          Gửi yêu cầu chuẩn bị chuyến với 3 người phụ trách và danh sách nhân lực đã lưu. Sau khi bàn giao thành công, hồ sơ sẽ chuyển sang bộ phận Quản lý hoạt động và dịch vụ chuẩn bị chương trình và khóa chỉnh sửa nhân lực.
         </p>
       </Modal>
     )}
