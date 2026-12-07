@@ -108,7 +108,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
     if (tab === 'overview') { budget.retry(); forecast.retry(); cabins.retry(); supplyCosts.retry(); if (canLoadShipCabins) shipCabins.retry() }
     if (tab === 'packages' || tab === 'dossier') { fares.retry(); terms.retry(); cabins.retry() }
     if (tab === 'regulations' || tab === 'dossier') { regulations.retry() }
-    if (tab === 'coordination') { supplyCosts.retry(); program.retry(); setCoordinationEpoch(value => value + 1) }
+    if (tab === 'coordination') { supplyCosts.retry(); forecast.retry(); program.retry(); setCoordinationEpoch(value => value + 1) }
     if (tab === 'schedule') setEpoch(value => value + 1)
   }
   usePageActivation(reload, Boolean(cruiseId), ['STAFFING_', 'CRUISE_'])
@@ -186,7 +186,7 @@ function CrmTripWorkspace({ cruiseId }: { cruiseId: string }) {
     {visited.includes('coordination') && <section hidden={tab !== 'coordination'} role="tabpanel" id="crm-cruise-panel-coordination" aria-labelledby="crm-cruise-tab-coordination" className={styles.panel}>
       {historical ? <Panel title="Kết quả phối hợp"><p>Chỉ xem kết quả đã lưu của chuyến.</p>{plan.data?.submittedSnapshot != null ? <Button onClick={() => onSection('preparation')}>Xem hồ sơ đã gửi</Button> : <p>Chưa có dữ liệu lịch sử được xác minh.</p>}</Panel> : <CrmCoordination budget={budget} plan={plan} onBudget={showBudget} onResults={showResults} onDossier={()=>onSection('preparation')} cruiseId={cruiseId} refreshKey={refreshKey} editable={canEditV3} onChanged={()=>{plan.retry(); supplyCosts.retry(); forecast.retry(); program.retry()}} />}
       {historical ? plan.data?.submittedSnapshot != null && <PlanSnapshot snapshot={plan.data.submittedSnapshot} audience="crm" includePricing={false} /> : (resultsOpen||params.get('section')==='program'?<CrmProgramResults query={program}/>:null)}
-      {!historical && canReadEconomics && <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={refreshKey} costs={supplyCosts} program={program} detailsOpen={supplyDetailsOpen} onDetailsChange={setSupplyDetailsOpen}/>}
+      {!historical && canReadEconomics && <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={refreshKey} costs={supplyCosts} program={program} detailsOpen={supplyDetailsOpen} onDetailsChange={setSupplyDetailsOpen} onSupplyRefreshed={() => forecast.retry()}/>}
     </section>}
     {visited.includes('packages') && <section hidden={tab !== 'packages'} role="tabpanel" id="crm-cruise-panel-packages" aria-labelledby="crm-cruise-tab-packages" className={styles.panel}>
       {(historical || submitted) ? plan.data?.submittedSnapshot != null ? <>

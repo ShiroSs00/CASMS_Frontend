@@ -79,4 +79,55 @@ export const supplyErrorMessages: Readonly<Record<string, string>> = {
   CRUISE_SUPPLY_OFFERING_INVALID: 'Nguồn cung không còn đủ điều kiện cho lịch này. Giữ số lượng và tải lại danh sách nguồn cung.',
   CRUISE_SUPPLY_STATION_REQUIRED: 'Nguồn cung dài hạn chưa có station khả dụng trên tàu. Liên hệ Vận hành để bổ sung.',
   CRUISE_SUPPLY_QUANTITY_EXCEEDED: 'Số lượng vượt định mức của offering trên toàn chuyến. Đối chiếu các lựa chọn đang dùng cùng nguồn cung.',
+  V3_INTERNAL_GUIDANCE_NOT_ALLOWED: 'Hoạt động danh mục chưa được bật cho phép hướng dẫn nội bộ (internal_guidance_allowed).',
+  V3_INTERNAL_GUIDANCE_STAFF_REQUIRED: 'Nhân viên hướng dẫn nội bộ phải là nhân viên công ty đang hoạt động đã được CRM phân công vào chuyến.',
+  V3_INTERNAL_GUIDANCE_INVALID: 'Cấu hình hướng dẫn nội bộ chưa hợp lệ (kiểm tra danh mục, giá 0 VND và nhân viên công ty phụ trách).',
+}
+
+export type ActivitySupplySourceStatus =
+  | 'EXTERNAL'
+  | 'INTERNAL_CONFIRMED'
+  | 'INTERNAL_UNVERIFIED_READBACK'
+  | 'UNCONFIGURED'
+
+export function classifyActivitySupplySource(params: {
+  hasActiveExternalSupply: boolean
+  internalGuidanceSource?: boolean | null
+  confirmedInternalGuidance?: boolean
+  responsibleUserId?: string | null
+  price?: number | null
+  currencyCode?: string | null
+}): ActivitySupplySourceStatus {
+  if (params.hasActiveExternalSupply) return 'EXTERNAL'
+  if (params.internalGuidanceSource === true || params.confirmedInternalGuidance === true) {
+    return 'INTERNAL_CONFIRMED'
+  }
+  if (
+    params.internalGuidanceSource == null
+    && Boolean(params.responsibleUserId)
+    && params.price === 0
+    && params.currencyCode?.trim().toUpperCase() === 'VND'
+  ) {
+    return 'INTERNAL_UNVERIFIED_READBACK'
+  }
+  return 'UNCONFIGURED'
+}
+
+export function formatOfficialSalePrice(price: number | null | undefined, currency: string | null | undefined): string {
+  const code = currency?.trim().toUpperCase()
+  if (price == null || !Number.isFinite(price) || price < 0 || !code) {
+    return 'Chưa có giá bán hợp lệ'
+  }
+  if (price === 0) return `0 ${code} (Miễn phí)`
+  return `${new Intl.NumberFormat('vi-VN').format(price)} ${code}`
+}
+
+export function longTermStationSummary(engagementType: string | null, stationId: string | null): string | null {
+  if (engagementType === 'LONG_TERM') {
+    return stationId
+      ? 'Dài hạn · Đã gắn điểm phục vụ (tự động kế thừa khu vực & POS khi chuyển Duyệt tàu)'
+      : 'Dài hạn · Thiếu điểm phục vụ khả dụng trên tàu (không thể chọn)'
+  }
+  if (engagementType === 'SHORT_TERM') return 'Ngắn hạn'
+  return stationId ? 'Đã gắn điểm phục vụ' : null
 }

@@ -3,7 +3,7 @@ import { Badge, Button, DataTable, Empty, Field, ListFooter, Loading, Notice, Pa
 import { journeyTime } from '@/shared/lib/journey-time'
 import { formatDecimal } from '../model/crm-v3-economics'
 import type { CompletionIssue } from '../api/asm-v3-api'
-import { componentLabel, engagementLabel, estimatedSupplyAmount, formatSupplyAmount, selectionKind, selectionOccurrenceId,
+import { componentLabel, estimatedSupplyAmount, formatSupplyAmount, longTermStationSummary, selectionKind, selectionOccurrenceId,
   supplyKindLabels, supplyStatusLabels, type ServiceSupplySelection, type SupplyOccurrence } from '../model/service-supply'
 import styles from './ServiceSupply.module.css'
 
@@ -26,11 +26,15 @@ export function ProgramSupplyWorkspace({ rows, occurrences, suppliers = [], issu
   const pages = Math.max(1, Math.ceil(filtered.length / 10)), currentPage = Math.min(page, pages)
   const missing = new Map<string, CompletionIssue>()
   for (const issue of issues ?? []) {
-    if (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' && issue.id) missing.set(`${issue.kind}:${issue.id}`, issue)
+    if ((issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' || issue.code === 'V3_INTERNAL_GUIDANCE_INVALID') && issue.id) {
+      missing.set(`${issue.kind}:${issue.id}:${issue.code}`, issue)
+    }
   }
   const summary = issues === null ? 'Đang đối chiếu điều kiện nguồn cung' : missing.size
-    ? `${missing.size} chương trình cần nguồn cung` : 'Không có yêu cầu bổ sung nguồn cung khi bàn giao'
-  const visibleIssues = compact ? Array.from(missing.values()) : (issues ?? []).filter(item => item.code === 'V3_PROGRAM_SUPPLY_REQUIRED')
+    ? `${missing.size} chương trình cần nguồn cung hoặc hướng dẫn nội bộ` : 'Không có yêu cầu bổ sung nguồn cung khi bàn giao'
+  const visibleIssues = compact
+    ? Array.from(missing.values())
+    : (issues ?? []).filter(item => item.code === 'V3_PROGRAM_SUPPLY_REQUIRED' || item.code === 'V3_INTERNAL_GUIDANCE_INVALID')
   const table = (!compact || expanded) && <>
     {visibleIssues.length > 0 && <Notice title={compact ? 'Chương trình cần nguồn cung' : `Còn ${visibleIssues.length} điều kiện nguồn cung từ hệ thống`} tone="warning"><ul>{visibleIssues.map((issue, index) => {
       const target = occurrences.find(item => item.kind === issue.kind && item.id === issue.id)
@@ -52,7 +56,7 @@ export function ProgramSupplyWorkspace({ rows, occurrences, suppliers = [], issu
           return <tr key={row.assignmentId}>
             <th scope="row"><span>{occurrence?.name ?? 'Chương trình không còn trong nguồn đọc hiện tại'}</span><p className={styles.secondary}>{type ? supplyKindLabels[type] : 'Chưa xác minh loại chương trình'}</p>
               {occurrence?.startsAt && <p>{journeyTime(occurrence.startsAt, occurrence.timeZoneId ?? undefined)}{occurrence.endsAt ? ` – ${journeyTime(occurrence.endsAt, occurrence.timeZoneId ?? undefined)}` : ''}</p>}</th>
-            <td>{supplierFor(row) ?? (compact ? 'Chưa xác minh tên nhà cung cấp' : 'Chưa có tên đối tác trong nguồn đọc hiện tại')}<p className={styles.secondary}>{engagementLabel(row.engagementType)}{row.stationId ? ' · Đã gắn điểm phục vụ' : ''}</p>
+            <td>{supplierFor(row) ?? (compact ? 'Chưa xác minh tên nhà cung cấp' : 'Chưa có tên đối tác trong nguồn đọc hiện tại')}<p className={styles.secondary}>{longTermStationSummary(row.engagementType, row.stationId) ?? 'Chưa có dữ liệu'}</p>
               {!compact && <details><summary>Tham chiếu offering và lựa chọn</summary><p className={styles.identifier}>Offering: {row.offeringId ?? 'Chưa có tham chiếu'}<br/>Đối tác: {row.supplierId ?? 'Chưa có tham chiếu'}<br/>Lựa chọn: {row.assignmentId}{row.stationId ? <><br/>Điểm phục vụ: {row.stationId}</> : null}<br/>Trạng thái đã nhận: {row.status}</p></details>}
             </td>
             <td>{formatDecimal(row.quantity, row.unit ?? '')}</td><td>{formatSupplyAmount(row.unitCost, row.currency)}</td><td>{estimatedSupplyAmount(row.quantity, row.unitCost, row.currency)}</td>

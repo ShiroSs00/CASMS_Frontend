@@ -36,6 +36,77 @@ export function decodeServiceSupplyOptions(value: unknown): ServiceSupplyOption[
   return value
 }
 export type ServiceSalePriceView = { scheduleId: string; amount: string | number; currency: string; reason: string; cruiseRevision: number }
+export type InternalGuidanceResult = {
+  activityId: string
+  internalGuidanceSource: boolean
+  responsibleUserId: string
+  price: string | number
+  currencyCode: string
+}
+export type AssignedCompanyStaffCandidate = {
+  userId: string
+  username: string | null
+  fullName: string
+  roleInCruise: string | null
+  status: string
+}
+
+export function decodeInternalGuidanceResult(
+  value: unknown,
+  expectedActivityId: string,
+  expectedUserId: string,
+): InternalGuidanceResult {
+  if (
+    !row(value)
+    || value.activityId !== expectedActivityId
+    || value.internalGuidanceSource !== true
+    || value.responsibleUserId !== expectedUserId
+    || !decimal(value.price)
+    || Number(value.price) !== 0
+    || value.currencyCode !== 'VND'
+  ) {
+    throw new ApiError('Chưa xác minh được kết quả cấu hình hướng dẫn nội bộ từ máy chủ.', 502)
+  }
+  return {
+    activityId: expectedActivityId,
+    internalGuidanceSource: true,
+    responsibleUserId: expectedUserId,
+    price: value.price,
+    currencyCode: 'VND',
+  }
+}
+
+export function decodeAssignedStaffCandidates(value: unknown): AssignedCompanyStaffCandidate[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError('Chưa xác minh được danh sách nhân viên công ty đã phân công cho chuyến.', 502)
+  }
+  const candidates: AssignedCompanyStaffCandidate[] = []
+  for (const item of value) {
+    if (!row(item) || !text(item.userId) || !item.userId.trim()) {
+      throw new ApiError('Dữ liệu nhân viên phân công chuyến không hợp lệ.', 502)
+    }
+    const status = text(item.status) ? item.status.trim().toUpperCase() : ''
+    if (status !== 'ACTIVE') continue
+    const role = text(item.role) ? item.role.trim().toUpperCase() : ''
+    const roles = Array.isArray(item.roles) ? item.roles.map(r => (text(r) ? r.trim().toUpperCase() : '')) : []
+    if (role === 'ADMIN' || roles.includes('ADMIN')) continue
+    const fullName = text(item.fullName) && item.fullName.trim()
+      ? item.fullName.trim()
+      : text(item.staffName) && item.staffName.trim()
+        ? item.staffName.trim()
+        : text(item.username) && item.username.trim()
+          ? item.username.trim()
+          : item.userId
+    candidates.push({
+      userId: item.userId,
+      username: text(item.username) ? item.username : null,
+      fullName,
+      roleInCruise: text(item.roleInCruise) ? item.roleInCruise : null,
+      status,
+    })
+  }
+  return candidates
+}
 const selectionPath = (cruiseId: string) => '/cruise-plans/' + encodeURIComponent(cruiseId) + '/service-supply'
 
 function targetPath(cruiseId: string, target: SupplyTarget) {
@@ -78,6 +149,19 @@ export const asmSupplyApi = {
   },
   cancel(cruiseId: string, target: SupplyTarget) {
     return apiRequest<void>(targetPath(cruiseId, target), { method: 'DELETE' })
+  },
+  async configureInternalGuidance(cruiseId: string, activityId: string, responsibleUserId: string): Promise<InternalGuidanceResult> {
+    if (!responsibleUserId.trim()) {
+      throw new ApiError('Chọn nhân viên công ty đã được CRM phân công vào chuyến.', 422)
+    }
+    const value = await apiRequest<unknown>(
+      `${selectionPath(cruiseId)}/programs/ACTIVITY/${encodeURIComponent(activityId)}/internal-guidance`,
+      { method: 'PUT', body: { responsibleUserId: responsibleUserId.trim() } },
+    )
+    return decodeInternalGuidanceResult(value, activityId, responsibleUserId.trim())
+  },
+  async assignedStaffCandidates(cruiseId: string, signal?: AbortSignal): Promise<AssignedCompanyStaffCandidate[]> {
+    return decodeAssignedStaffCandidates(await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/staff`, { signal }))
   },
 }
 

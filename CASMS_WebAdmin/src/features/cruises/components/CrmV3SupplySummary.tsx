@@ -12,9 +12,9 @@ import styles from './CrmV3.module.css'
 type SupplyReferences = { suppliers: { id: string; name: string }[]; stops: { id: string; timeZoneId?: string | null }[] }
 
 /** Costs/programs stay owned by the commercial parent; only selection details load here. */
-export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detailsOpen, onDetailsChange }: {
+export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detailsOpen, onDetailsChange, onSupplyRefreshed }: {
   cruiseId: string; refreshKey: string; costs: CrmRead<SupplyCosts>; program: CrmRead<ProgramResults>
-  detailsOpen: boolean; onDetailsChange: (value: boolean) => void
+  detailsOpen: boolean; onDetailsChange: (value: boolean) => void; onSupplyRefreshed?: () => void
 }) {
   const access = useSessionAccess()
   const canReadSuppliers = detailsOpen && access.has('SUPPLIER_READ')
@@ -70,7 +70,7 @@ export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detai
           </Notice>)}
           <ProgramSupplyWorkspace rows={selections.data ?? []} occurrences={occurrences} suppliers={Array.from(names, ([id, name]) => ({ id, name }))}
             loading={selections.loading || selections.refreshing} error={selections.error} stale={selections.stale || program.stale || references.stale}
-            onRefresh={() => { selections.retry(); suppliers.retry(); references.retry(); costs.retry(); program.retry() }}/>
+            onRefresh={() => { selections.retry(); suppliers.retry(); references.retry(); costs.retry(); program.retry(); onSupplyRefreshed?.() }}/>
         </>}
       </details>
     </div>
