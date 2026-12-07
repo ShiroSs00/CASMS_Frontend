@@ -62,6 +62,11 @@ export type V3DispatchEligibilityInput = {
   assignedManagersVerifiedByServer: boolean
   managers?: Partial<V3ManagerDraft> | null
   mutationPending: boolean
+  workforceSummaryVerified?: boolean
+  workforceSummaryStale?: boolean
+  workforceBlockers?: readonly string[]
+  workforceMutationPending?: boolean
+  workforceMutationUncertain?: boolean
 }
 
 export function evaluateV3DispatchEligibility(input: V3DispatchEligibilityInput): {
@@ -69,11 +74,25 @@ export function evaluateV3DispatchEligibility(input: V3DispatchEligibilityInput)
   reason?: string
 } {
   if (!input.canDispatch) return { eligible: false, reason: 'Bạn không có quyền gửi yêu cầu chuẩn bị cho chuyến này.' }
-  if (input.mutationPending) return { eligible: false, reason: 'Đang xử lý yêu cầu trước đó; cần đối chiếu trạng thái trước khi gửi lại.' }
+  if (input.mutationPending || input.workforceMutationPending) {
+    return { eligible: false, reason: 'Đang xử lý yêu cầu trước đó; cần đối chiếu trạng thái trước khi gửi lại.' }
+  }
+  if (input.workforceMutationUncertain) {
+    return { eligible: false, reason: 'Chưa xác định được kết quả cập nhật nhân lực trước đó. Vui lòng tải lại để đối chiếu.' }
+  }
   if (!input.sourceReady) return { eligible: false, reason: 'Chưa xác minh được dữ liệu chuẩn bị hiện hành của chuyến.' }
-  if (!input.cruiseStatusValid) return { eligible: false, reason: 'Trạng thái chuyến hiện tại không cho phép khởi tạo yêu cầu chuẩn bị V3.' }
+  if (!input.cruiseStatusValid) return { eligible: false, reason: 'Trạng thái chuyến hiện tại không cho phép khởi tạo yêu cầu chuẩn bị.' }
   if (!input.hasOperatingBudget) return { eligible: false, reason: 'Cần lưu ngân sách vận hành dự kiến trước khi gửi yêu cầu chuẩn bị.' }
   if (input.hasOpenRequest) return { eligible: false, reason: 'Chuyến đã có yêu cầu chuẩn bị đang hiệu lực.' }
+  if (input.workforceSummaryVerified === false) {
+    return { eligible: false, reason: 'Chưa xác minh được trạng thái nhân lực của chuyến từ máy chủ.' }
+  }
+  if (input.workforceSummaryStale === true) {
+    return { eligible: false, reason: 'Dữ liệu nhân lực đã cũ; vui lòng tải lại trước khi bàn giao.' }
+  }
+  if (input.workforceBlockers && input.workforceBlockers.length > 0) {
+    return { eligible: false, reason: 'Chưa đáp ứng đủ điều kiện nhân lực và người phụ trách trước khi bàn giao.' }
+  }
   if (input.assignedManagersVerifiedByServer) return { eligible: true }
   if (!input.candidateSourceAvailable) {
     return { eligible: false, reason: 'Chưa có nguồn ứng viên hợp quyền từ máy chủ để chọn ba người phụ trách.' }

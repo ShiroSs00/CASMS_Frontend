@@ -38,7 +38,7 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
  </Notice>
  if (!current || current.workflowVersion === 'V3') return <>
   {oldLink}
-  <CrmV3Preparation preparation={staffing.data} source={staffSource} work={work.data} workSource={workSource}
+  <CrmV3Preparation cruiseId={cruiseId} refreshKey={refreshKey} preparation={staffing.data} source={staffSource} work={work.data} workSource={workSource}
     canDispatch={write} onReload={reload} onBudget={onBudget} onResults={onResults} onDossier={onDossier}/>
  </>
  const facts=buildPreparationReviewModel({staffing:staffing.data,work:work.data,plan:plan.data,sources:{staffing:staffSource,work:workSource,plan:planSource}})
