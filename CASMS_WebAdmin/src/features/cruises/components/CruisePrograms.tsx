@@ -28,11 +28,11 @@ import {CruisePackageEditor} from './CruisePackageEditor'
 import {decodeCommercialExcursions,type ExcursionCommercial} from '../api/scoped-excursion'
 import {CruiseExcursionCommercialEditor} from './CruiseExcursionCommercialEditor'
 import {ScopedProgramEditor,type EditableProgram} from './ScopedProgramEditor'
-import { asmSupplyApi, decodeCompletionIssues, selectionsFor, type SupplyTarget } from '../api/asm-v3-api'
-import { AsmSupplyRow, AsmSupplySelection } from './AsmSupplySelection'
+import { asmSupplyApi, decodeCompletionIssues, selectionsFor, type InternalGuidanceResult, type SupplyTarget } from '../api/asm-v3-api'
+import { AsmSupplyRow, AsmSupplySelection, type PendingInternalGuidanceIntent } from './AsmSupplySelection'
 import { ProgramSupplyWorkspace } from './ProgramSupplyWorkspace'
 import { ServiceSalePriceEditor, type ServicePriceWriteStatus } from './ServiceSalePriceEditor'
-import { scheduleSupplyBlocker, type SupplyOccurrence } from '../model/service-supply'
+import { classifyActivitySupplySource, formatOfficialSalePrice, scheduleSupplyBlocker, type SupplyOccurrence } from '../model/service-supply'
 import styles from './ManagerWorkspace.module.css'
 type Kind='schedule'|'activities'|'excursions'|'packages'|'serving-windows'
 type Choice=ExcursionStop&{name:string;sequence?:number;scheduled?:boolean;timeZoneId?:string|null;defaultRequiredStaff?:number}
@@ -69,6 +69,8 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const [servicePriceWrites, setServicePriceWrites] = useState<Record<string, ServicePriceWriteStatus>>({})
  const [handledFocus, setHandledFocus] = useState('')
  const [supplyTarget, setSupplyTarget] = useState<SupplyTarget | null>(null)
+ const [confirmedInternalGuidance, setConfirmedInternalGuidance] = useState<Record<string, InternalGuidanceResult>>({})
+ const [pendingInternalGuidanceByKey, setPendingInternalGuidanceByKey] = useState<Record<string, PendingInternalGuidanceIntent>>({})
  const [programCheckOpen, setProgramCheckOpen] = useState(routeParams.get('programCheck') === '1')
  const [locationsOpen, setLocationsOpen] = useState(routeParams.get('locations') === '1')
  const [locationService, setLocationService] = useState<{ id: string; name: string } | null>(null)
@@ -193,8 +195,11 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   const occurrence = currentOccurrence(target)
   return target.kind === 'SERVICE' && occurrence ? scheduleSupplyBlocker(occurrence, departure, arrival) : null
  }
- const salePriceText = (item: Program) => programWork && (item.price == null || !item.currency?.trim())
-  ? 'Chưa có giá bán hợp lệ' : (programWork ? 'Giá bán ' : '') + formatSessionPrice(item.price, item.currency)
+ const salePriceText = (item: Program) => {
+  if (!programWork) return formatSessionPrice(item.price, item.currency)
+  const formatted = formatOfficialSalePrice(item.price, item.currency)
+  return formatted === 'Chưa có giá bán hợp lệ' ? formatted : `Giá bán ${formatted}`
+ }
  const canEditSupply = (target: SupplyTarget) => planEditable && asmCanWriteSupply && readSupply &&
   !busy && !uncertain && !supplyQuery.stale && !!supplyQuery.data && !!currentOccurrence(target) && !supplyBlocked(target)
  const servicePriceBlocker = (target: SupplyTarget): string | null => {
@@ -214,13 +219,40 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    : null
  }
  const supplyKind = kind === 'serving-windows' ? 'SERVICE' : kind === 'activities' ? 'ACTIVITY' : kind === 'excursions' ? 'SHORE' : null
+ const activityClassificationFor = (activityId: string, targetSelections: ReturnType<typeof selectionsFor>) => {
+  const activity = activities.find(a => a.id === activityId)
+  const confirmed = confirmedInternalGuidance[activityId] ?? null
+  const hasInternalGuidanceIssue = Boolean(
+    planQuery.data?.completionIssues?.some(issue => issue.kind === 'ACTIVITY' && issue.id === activityId && issue.code === 'V3_INTERNAL_GUIDANCE_INVALID'),
+  )
+  return classifyActivitySupplySource({
+    hasActiveExternalSupply: targetSelections.some(row => row.status !== 'CANCELLED'),
+    internalGuidanceSource: activity?.internalGuidanceSource,
+    confirmedInternalGuidance: confirmed,
+    hasInternalGuidanceIssue,
+    responsibleUserId: activity?.responsibleUserId,
+    price: activity?.price,
+    currencyCode: activity?.currencyCode,
+  })
+ }
+ const pendingInternalKey = (activityId: string) => `${access.userId ?? 'anon'}:${cruiseId}:${activityId}`
  const renderSupply = (item: Program, itemKind: SupplyTarget['kind'] | null = supplyKind) => {
   if (!readSupply || !itemKind || !supplyQuery.data || supplyQuery.error || supplyQuery.stale) return null
   const target: SupplyTarget = { kind: itemKind, id: item.id, name: item.name }
   const blocked = supplyBlocked(target)
+  const targetSelections = selectionsFor(supplyQuery.data, target)
+  const activity = itemKind === 'ACTIVITY' ? activities.find(a => a.id === item.id) : undefined
+  const confirmed = itemKind === 'ACTIVITY' ? confirmedInternalGuidance[item.id] : undefined
+  const pendingInternal = itemKind === 'ACTIVITY' ? pendingInternalGuidanceByKey[pendingInternalKey(item.id)] : undefined
+  const activityClassification = itemKind === 'ACTIVITY'
+    ? activityClassificationFor(item.id, targetSelections)
+    : undefined
+  const internalStaffId = activity?.responsibleUserId ?? confirmed?.responsibleUserId ?? null
   return <>
-   <AsmSupplyRow name={target.name} rows={selectionsFor(supplyQuery.data, target)} supplierNames={supplierNames}
-    canEdit={canEditSupply(target)} onOpen={() => setSupplyTarget(target)} />
+   <AsmSupplyRow name={target.name} rows={targetSelections} supplierNames={supplierNames}
+    canEdit={canEditSupply(target)} onOpen={() => setSupplyTarget(target)}
+    activityClassification={activityClassification} internalGuidanceStaffLabel={internalStaffId} />
+   {pendingInternal && <p className={styles.agendaSubline} role="status">Đang chờ đối chiếu kết quả hướng dẫn nội bộ (chỉ đọc).</p>}
    {blocked && <p className={styles.agendaSubline}>{blocked}</p>}
   </>
  }
@@ -990,9 +1022,36 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    )}
   </>}
    {programWork && asmActive && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} /></div>}
-   {supplyTarget && asmActive && <AsmSupplySelection cruiseId={cruiseId} target={supplyTarget}
-    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
-    onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();planQuery.retry();onChanged()}} />}
+   {supplyTarget && asmActive && (() => {
+     const targetActivity = supplyTarget.kind === 'ACTIVITY' ? activities.find(a => a.id === supplyTarget.id) : undefined
+     const confirmed = supplyTarget.kind === 'ACTIVITY' ? confirmedInternalGuidance[supplyTarget.id] : undefined
+     const pKey = supplyTarget.kind === 'ACTIVITY' ? pendingInternalKey(supplyTarget.id) : ''
+     const pendingInternal = pKey ? (pendingInternalGuidanceByKey[pKey] ?? null) : null
+     const targetRows = supplyQuery.data && !supplyQuery.stale ? selectionsFor(supplyQuery.data, supplyTarget) : null
+     return <AsmSupplySelection cruiseId={cruiseId} target={supplyTarget}
+      rows={targetRows} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
+      pendingInternalGuidance={pendingInternal}
+      onPendingInternalGuidanceChange={next => {
+        if (!pKey) return
+        setPendingInternalGuidanceByKey(prev => {
+          if (!next) {
+            const copy = { ...prev }
+            delete copy[pKey]
+            return copy
+          }
+          return { ...prev, [pKey]: next }
+        })
+      }}
+      activityContext={targetActivity ? {
+        sourceActivityId: targetActivity.sourceActivityId,
+        responsibleUserId: targetActivity.responsibleUserId ?? confirmed?.responsibleUserId,
+        internalGuidanceSource: targetActivity.internalGuidanceSource,
+        internalGuidanceAllowed: targetActivity.internalGuidanceAllowed,
+        classification: activityClassificationFor(targetActivity.id, targetRows ?? []),
+      } : undefined}
+      onInternalGuidanceSaved={result => setConfirmedInternalGuidance(prev => ({ ...prev, [result.activityId]: result }))}
+      onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();activitiesQuery.retry();planQuery.retry();onChanged()}} />
+   })()}
    {servicePriceTarget && asmActive && <ServiceSalePriceEditor key={`${cruiseId}:${servicePriceTarget.occurrence.id}`} cruiseId={cruiseId} occurrence={servicePriceTarget.occurrence}
     revision={servicePriceTarget.revision}
     blockedReason={servicePriceBlocker(servicePriceTarget.occurrence)}

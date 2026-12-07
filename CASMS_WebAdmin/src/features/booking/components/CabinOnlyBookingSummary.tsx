@@ -39,7 +39,14 @@ export function CabinOnlyBookingSummary({ quote, paymentPlan, priceChanged }: { 
         fmt(room.amount),
       ])} />
       <RecordFacts entries={[
-        ['Tổng giá phòng cả chuyến', fmt(quote.subtotalAmount)],
+        ...(quote.subtotalCabinAmount != null
+          ? [
+              ['Tiền phòng', fmt(quote.subtotalCabinAmount)] as const,
+              ...((quote.subtotalPackageGrossAmount ?? 0) > 0 ? [['+ Giá gốc gói dịch vụ', fmt(quote.subtotalPackageGrossAmount)] as const] : []),
+              ...((quote.packageDiscountAmount ?? 0) > 0 ? [['− Ưu đãi gói dịch vụ', `−${fmt(quote.packageDiscountAmount)}`] as const] : []),
+              ...((quote.subtotalInsuranceAmount ?? 0) > 0 ? [['+ Bảo hiểm bổ sung', fmt(quote.subtotalInsuranceAmount)] as const] : []),
+            ]
+          : [['Tổng giá phòng cả chuyến', fmt(quote.subtotalAmount)] as const]),
         ...taxFeeRows,
         ['Tổng tiền báo giá', <strong className={styles.amount}>{fmt(quote.totalAmount)}</strong>],
         ['Hình thức thanh toán', quotePaymentPlanLabel(paymentPlan || quote.paymentPlan)],

@@ -19,6 +19,9 @@ import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { PlanSnapshot } from './PlanSnapshot'
 import { FrozenPlanPackages } from './PlanPackageSelection'
 import { OpsV3ProgramPrices } from './OpsV3ProgramPrices'
+import { AsmServiceBundles } from './AsmServiceBundles'
+import { listOptionalInsuranceAddons, type OptionalAddonView } from '../api/insurance-api'
+import { formatMoney } from '../model/crm-v3-economics'
 import styles from './OpsV3.module.css'
 
 export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView; current: boolean; onReload?: () => void }) {
@@ -61,6 +64,8 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
         <PlanSnapshot snapshot={snapshot} includePricing={false} section="cabin-rates"/>
         <FrozenPlanPackages snapshot={snapshot} showSaleCaps showTermsSummary={false}/>
         <FrozenChargeCatalog snapshot={snapshot} submittedRevision={plan.submittedRevision}/>
+        <AsmServiceBundles cruiseId={plan.cruiseId} readOnly />
+        <OpsOptionalInsuranceSummary cruiseId={plan.cruiseId} />
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
         {!current && <Notice title="Chưa xác minh dữ liệu hiện hành" tone="warning">Tải lại hồ sơ để kiểm tra trạng thái chuẩn bị.</Notice>}
@@ -104,6 +109,38 @@ function FrozenChargeCatalog({ snapshot, submittedRevision }: { snapshot: unknow
   return (
     <Panel>
       <CommercialChargeBreakdown evidence={evidence} allowOpsCatalogLinks />
+    </Panel>
+  )
+}
+
+function OpsOptionalInsuranceSummary({ cruiseId }: { cruiseId: string }) {
+  const addonsQuery = useReadQuery<OptionalAddonView[]>(
+    `ops-v3-optional-insurance:${cruiseId}`,
+    useCallback(signal => listOptionalInsuranceAddons(cruiseId, signal), [cruiseId]),
+  )
+  const items = addonsQuery.data ?? []
+  return (
+    <Panel
+      title="Gói bảo hiểm bổ sung (Chỉ đọc — Tùy chọn cho hành khách)"
+      subtitle="Hiển thị các gói bảo hiểm bổ sung Tài chính đã cấu hình; không thay thế bảo hiểm cơ sở và không phải điều kiện mở bán."
+    >
+      {addonsQuery.loading && <Loading label="Đang tải gói bảo hiểm bổ sung…" />}
+      {addonsQuery.error && (
+        <Notice title="Chưa tải được danh sách gói bảo hiểm bổ sung" tone="warning">
+          <p>{addonsQuery.error.message}</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={addonsQuery.retry}>Tải lại</Button>
+        </Notice>
+      )}
+      {!addonsQuery.loading && !addonsQuery.error && (items.length === 0 ? (
+        <p>Chưa có gói bảo hiểm bổ sung nào được cấu hình cho chuyến này.</p>
+      ) : (
+        <RecordFacts
+          entries={items.map(item => [
+            `${item.planCode} (${item.policyReference})`,
+            `${formatMoney(item.premiumPerPersonDayVnd)}/khách/ngày · Mức BH ${formatMoney(item.sumInsuredVnd)} · ${journeyTime(item.validFrom)} → ${journeyTime(item.validTo)}`,
+          ])}
+        />
+      ))}
     </Panel>
   )
 }

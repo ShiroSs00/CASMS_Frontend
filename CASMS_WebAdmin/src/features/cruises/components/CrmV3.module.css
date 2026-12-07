@@ -7,6 +7,7 @@
 .economicTotals dd { margin: var(--space-1) 0 0; font-size: var(--text-lg); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .section { display: grid; gap: var(--space-4); min-width: 0; scroll-margin-block: var(--space-5); }
+.section > * { min-width: 0; }
 .section :where(h2, h3, p) { margin: 0; }
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .muted { color: var(--text-secondary); }

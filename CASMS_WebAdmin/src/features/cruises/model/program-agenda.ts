@@ -17,6 +17,7 @@ const ISSUE_LABELS: Record<string, string> = {
   SERVING_WINDOW_INVALID: 'Lịch phục vụ chưa hợp lệ',
   V3_PROGRAM_SUPPLY_REQUIRED: 'Thiếu nguồn cung hợp lệ',
   V3_PROGRAM_PRICE_REQUIRED: 'Thiếu giá bán hợp lệ',
+  V3_INTERNAL_GUIDANCE_INVALID: 'Hướng dẫn nội bộ chưa hợp lệ',
   PROGRAM_DETAILS_REQUIRED: 'Thiếu thông tin cấu hình',
   ACTIVITY_CAPACITY_REQUIRED: 'Thiếu thông tin cấu hình',
   EXCURSION_CAPACITY_REQUIRED: 'Thiếu thông tin cấu hình',
@@ -218,5 +219,7 @@ export function formatSessionStaff(requiredStaffCount: number | null | undefined
 
 export function formatSessionPrice(price: number | null | undefined, currency: string | null | undefined): string {
   if (price == null) return 'Chưa có giá riêng'
-  return `${new Intl.NumberFormat('vi-VN').format(price)} ${currency ?? 'VND'}`
+  const code = currency?.trim().toUpperCase()
+  if (!Number.isFinite(price) || price < 0 || !code) return 'Chưa có giá bán hợp lệ'
+  return `${new Intl.NumberFormat('vi-VN').format(price)} ${code}`
 }

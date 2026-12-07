@@ -99,6 +99,10 @@ export type BookingPersonDraft = {
     cabinGroupKey?: string;
     farePackageOfferId?: string;
     farePackagePriceRevisionId?: string;
+    servicePackageId?: string;
+    servicePackageRevision?: number;
+    packageVoucherCode?: string;
+    optionalInsuranceSelectionId?: string;
 };
 export type BookingDraft = {
     cruiseId: string;
@@ -251,10 +255,19 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
 }
 export function serializeCabinSelection(person: BookingPersonDraft, quote = false, options?: { cabinOnly?: boolean }) {
     if (options?.cabinOnly) {
+        const servicePackageId = person.servicePackageId?.trim() || undefined;
+        const packageVoucherCode = servicePackageId ? (person.packageVoucherCode?.trim().toUpperCase() || undefined) : undefined;
+        const optionalInsuranceSelectionId = person.optionalInsuranceSelectionId?.trim() || undefined;
         return {
             cabinId: person.cabinId,
             cabinSelectionMode: 'PHYSICAL_CABIN' as const,
             cabinGroupKey: person.cabinId ? `CABIN:${person.cabinId}` : undefined,
+            ...(servicePackageId ? {
+                servicePackageId,
+                ...(person.servicePackageRevision != null ? { servicePackageRevision: person.servicePackageRevision } : {}),
+                ...(packageVoucherCode ? { packageVoucherCode } : {}),
+            } : {}),
+            ...(optionalInsuranceSelectionId ? { optionalInsuranceSelectionId } : {}),
         };
     }
     const fare = Boolean(person.farePackageOfferId || person.farePackagePriceRevisionId || person.cabinSelectionMode === 'CATEGORY_HOLD');
@@ -363,7 +376,9 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
                 if (person.farePackageOfferId || person.farePackagePriceRevisionId)
                     errors[`person-${index}-farePackageOfferId`] = 'Chuyến bán phòng độc lập không áp dụng gói du thuyền.';
                 if (person.tourPackageId)
-                    errors[`person-${index}-tourPackageId`] = 'Chuyến bán phòng độc lập không áp dụng gói dịch vụ bán kèm.';
+                    errors[`person-${index}-tourPackageId`] = 'Chuyến bán phòng độc lập không áp dụng gói dịch vụ cũ (tourPackageId).';
+                if (!person.servicePackageId && (person.servicePackageRevision != null || person.packageVoucherCode?.trim()))
+                    errors[`person-${index}-servicePackageId`] = 'Cần chọn gói dịch vụ trước khi nhập mã ưu đãi hoặc phiên bản gói.';
             } else {
                 if (fare && (!person.farePackageOfferId || !person.farePackagePriceRevisionId))
                     errors[`person-${index}-farePackageOfferId`] = 'Chọn đúng gói vé và phiên bản giá cho hành khách.';

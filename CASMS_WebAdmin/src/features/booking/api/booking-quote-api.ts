@@ -1,6 +1,6 @@
 import { ApiError, apiRequest } from '@/shared/api'
 import { decodeQuote, type Quote, type QuoteLine, type QuoteRequest } from './quote-contract'
-import { decodeBookingDetail, realBookingApi, serializeBooking, serializeCabinSelection, type BookingDetail, type BookingDraft } from './real-booking-api'
+import { decodeBookingDetail, realBookingApi, serializeBooking, serializeCabinSelection, serializeV3CabinSelection, type BookingDetail, type BookingDraft } from './real-booking-api'
 import { bookingRoomEvidence, cabinKey, isCabinUuid, isWholeVnd } from '../model/cabin-only-booking'
 import type { BookingRecovery } from '../model/booking-agent'
 
@@ -10,11 +10,60 @@ function quoteRequest(draft: BookingDraft): QuoteRequest {
   return {
     cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan,
     ...(draft.cabinOnly ? { cabinOnly: true } : {}),
-    passengers: draft.passengers.map(person => draft.cabinOnly || draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person, true)),
+    passengers: draft.passengers.map(person => draft.cabinOnly
+      ? serializeV3CabinSelection(person)
+      : draft.legacyCabinOnly
+        ? { cabinId: person.cabinId }
+        : serializeCabinSelection(person, true)),
   }
 }
 
 export const quoteSelection = (draft: BookingDraft) => JSON.stringify(quoteRequest(draft))
+
+function normalizeVoucher(code: string | null | undefined) {
+  const trimmed = code?.trim()
+  return trimmed ? trimmed.toUpperCase() : null
+}
+
+function v3TupleKey(item: {
+  cabinId: string | null | undefined
+  servicePackageId?: string | null
+  servicePackageRevision?: number | null
+  packageVoucherCode?: string | null
+  optionalInsuranceSelectionId?: string | null
+}, includeVoucher: boolean) {
+  return JSON.stringify([
+    item.cabinId ?? '',
+    item.servicePackageId?.trim() || null,
+    item.servicePackageId?.trim() ? (item.servicePackageRevision ?? null) : null,
+    includeVoucher ? normalizeVoucher(item.packageVoucherCode) : null,
+    item.optionalInsuranceSelectionId?.trim() || null,
+  ])
+}
+
+function matchesCabinOnlyQuoteLines(lines: QuoteLine[], passengers: BookingDraft['passengers']) {
+  if (lines.length !== passengers.length) return false
+  for (const line of lines) {
+    if (line.roomRateApprovalRevision == null || line.fareSelection != null
+      || line.cabinSelectionMode !== 'PHYSICAL_CABIN' || !line.cabinId
+      || (line.tourPackageId ?? '') !== '' || line.cabinGroupKey !== cabinKey(line.cabinId)) return false
+  }
+  const remaining = [...lines]
+  for (const person of passengers) {
+    const hasExplicitVoucher = Boolean(person.packageVoucherCode?.trim())
+    const expectedKey = v3TupleKey(person, hasExplicitVoucher)
+    const idx = remaining.findIndex(line => v3TupleKey({
+      cabinId: line.cabinId,
+      servicePackageId: line.servicePackageId,
+      servicePackageRevision: person.servicePackageRevision != null ? line.servicePackageRevision : null,
+      packageVoucherCode: line.servicePackageVoucherCode,
+      optionalInsuranceSelectionId: line.optionalInsuranceSelectionId,
+    }, hasExplicitVoucher) === expectedKey)
+    if (idx < 0) return false
+    remaining.splice(idx, 1)
+  }
+  return remaining.length === 0
+}
 
 function valid(quote: Quote, draft: BookingDraft) {
   if (quote.currency !== draft.currency || quote.status !== 'ACTIVE' || !quote.expiresAt || Date.parse(quote.expiresAt) <= Date.now()
@@ -26,11 +75,14 @@ function valid(quote: Quote, draft: BookingDraft) {
     }
     throw new ApiError('', 409, 'QUOTE_INVALIDATED')
   }
+  if (draft.cabinOnly) {
+    if (!matchesCabinOnlyQuoteLines(quote.lineItems, draft.passengers)) throw new ApiError('', 409, 'QUOTE_INVALIDATED')
+    return
+  }
   if (quote.lineItems.some((line, index) => {
     const person = draft.passengers[index], fare = Boolean(person.farePackageOfferId)
     if ((line.cabinId ?? '') !== person.cabinId || (line.tourPackageId ?? '') !== person.tourPackageId
-      || Boolean(line.fareSelection) !== fare || (line.roomRateApprovalRevision != null) !== Boolean(draft.cabinOnly)) return true
-    if (draft.cabinOnly) return line.cabinGroupKey !== cabinKey(person.cabinId)
+      || Boolean(line.fareSelection) !== fare || line.roomRateApprovalRevision != null) return true
     if (!fare) return false
     const captured = line.fareSelection
     const mode = person.cabinSelectionMode ?? 'PHYSICAL_CABIN'
@@ -46,7 +98,8 @@ function sameQuote(first: Quote, second: Quote, cabinOnly?: boolean) {
     return JSON.stringify(first.lineItems?.map(line => line.fareSelection)) === JSON.stringify(second.lineItems?.map(line => line.fareSelection))
   }
   const evidence = (quote: Quote) => JSON.stringify([
-    quote.lineItems, quote.subtotalAmount, quote.taxesAndFeesAmount,
+    quote.lineItems, quote.subtotalCabinAmount, quote.subtotalPackageGrossAmount, quote.packageDiscountAmount,
+    quote.subtotalPackageAmount, quote.subtotalInsuranceAmount, quote.subtotalAmount, quote.taxesAndFeesAmount,
     quote.depositAmount, quote.remainingAmount, quote.finalPaymentDueAt, quote.expiresAt,
   ])
   return evidence(first) === evidence(second)

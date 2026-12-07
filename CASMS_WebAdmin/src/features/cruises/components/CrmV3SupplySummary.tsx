@@ -12,9 +12,9 @@ import styles from './CrmV3.module.css'
 type SupplyReferences = { suppliers: { id: string; name: string }[]; stops: { id: string; timeZoneId?: string | null }[] }
 
 /** Costs/programs stay owned by the commercial parent; only selection details load here. */
-export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detailsOpen, onDetailsChange }: {
+export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detailsOpen, onDetailsChange, onSupplyRefreshed }: {
   cruiseId: string; refreshKey: string; costs: CrmRead<SupplyCosts>; program: CrmRead<ProgramResults>
-  detailsOpen: boolean; onDetailsChange: (value: boolean) => void
+  detailsOpen: boolean; onDetailsChange: (value: boolean) => void; onSupplyRefreshed?: () => void
 }) {
   const access = useSessionAccess()
   const canReadSuppliers = detailsOpen && access.has('SUPPLIER_READ')
@@ -50,7 +50,7 @@ export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detai
         <p>{data.status === 'NO_SELECTIONS' ? 'Chưa có lựa chọn nguồn cung'
           : data.status === 'INCOMPLETE' ? `${data.missingPriceCount} lựa chọn còn thiếu giá vốn` : 'Đã có giá vốn cho các lựa chọn hiện hành'}</p>
         {data.status === 'INCOMPLETE' && <p>Tổng hiện có chỉ gồm các lựa chọn đủ dữ liệu giá vốn. Đây là dữ liệu một phần, chưa phải toàn bộ chi phí nguồn cung.</p>}
-        <p>Giữ riêng từng tiền tệ và cấu phần; ALL_IN đã gồm nhân công. Giá vốn này chưa được cộng vào dự báo kinh tế.</p>
+        <p>Giữ riêng từng tiền tệ và cấu phần; chi phí trọn gói đã bao gồm nhân công. Máy chủ tổng hợp giá vốn nguồn cung VND vào dự báo kinh tế chuyến (trả thiếu dữ liệu nếu thiếu giá hoặc khác tiền tệ); chi phí nhân lực thuê ngoài được theo dõi riêng ở mục Nhân lực thuê ngoài.</p>
         {data.totals.length > 0 && <DataTable label="Giá vốn theo cấu phần và tiền tệ" headers={['Cấu phần chi phí', 'Tiền tệ', 'Giá vốn', 'Số lựa chọn']} numericColumns={[2, 3]}>
           {data.totals.map(row => <tr key={`${row.component}:${row.currency}`}>
             <th scope="row">{supplyComponents[row.component] ?? 'Chưa xác định cấu phần'}</th><td>{row.currency}</td>
@@ -70,7 +70,7 @@ export function CrmV3SupplySummary({ cruiseId, refreshKey, costs, program, detai
           </Notice>)}
           <ProgramSupplyWorkspace rows={selections.data ?? []} occurrences={occurrences} suppliers={Array.from(names, ([id, name]) => ({ id, name }))}
             loading={selections.loading || selections.refreshing} error={selections.error} stale={selections.stale || program.stale || references.stale}
-            onRefresh={() => { selections.retry(); suppliers.retry(); references.retry(); costs.retry(); program.retry() }}/>
+            onRefresh={() => { selections.retry(); suppliers.retry(); references.retry(); costs.retry(); program.retry(); onSupplyRefreshed?.() }}/>
         </>}
       </details>
     </div>

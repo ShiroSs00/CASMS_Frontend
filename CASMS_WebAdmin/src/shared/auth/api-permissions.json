@@ -1,6 +1,62 @@
 [
   {
     "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce/options",
+    "mode": "ALL",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:33"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce",
+    "mode": "ANY",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER", "OPERATIONS_MANAGER", "SHIP_MANAGER", "FINANCE_OFFICER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:40"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce/managers",
+    "mode": "ALL",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:47"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce",
+    "mode": "ALL",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:74"
+  },
+  {
+    "method": "DELETE",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce/{assignmentId}",
+    "mode": "ALL",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:82"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce/company-staff",
+    "mode": "ALL",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:56"
+  },
+  {
+    "method": "DELETE",
+    "path": "/cruise-plans/{cruiseId}/supplier-workforce/company-staff/{userId}",
+    "mode": "ALL",
+    "permissions": ["CRUISE_PREPARATION_SUBMIT"],
+    "roles": ["CRUISE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseSupplierWorkforceController.java:65"
+  },
+  {
+    "method": "GET",
     "path": "/cruise-plans/{cruiseId}/insurance",
     "mode": "ALL",
     "permissions": [],

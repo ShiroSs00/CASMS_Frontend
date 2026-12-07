@@ -505,7 +505,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     lock.current = true
     setBusy(true); setError(''); setMessage('')
     try {
-      const result = await staffingApi.transition(current, action, action === 'SHIP_RETURN_FINANCE' ? reason.trim() : undefined)
+      const result = await staffingApi.transition(current, action, action !== 'SHIP_CHECKED' ? reason.trim() : undefined)
       if (!matchesV3Transition(result, current, action)) throw new ApiError('Phản hồi chuyển bước chưa khớp yêu cầu.', 502)
       intent.acknowledged = true
       const actual = await staffingApi.detail(current.id)
@@ -514,7 +514,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       setDecision(null); setReason(''); setInsuranceStale(false)
       setMessage(action === 'SHIP_CHECKED'
         ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình hoàn thiện hồ sơ.'
-        : 'Đã trả phương án để Tài chính rà soát bảo hiểm.')
+        : action === 'SHIP_RETURN_ASM'
+          ? 'Đã trả yêu cầu để Quản lý hoạt động và dịch vụ bổ sung chương trình.'
+          : 'Đã trả yêu cầu để Tài chính rà soát bảo hiểm.')
       onReload()
     } catch (cause) {
       if (intent.acknowledged || mutationOutcomeUnknown(cause)) {
@@ -553,7 +555,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         if (recovery.acknowledged && matchesV3Transition(latest, recovery.before, recovery.action)) {
           setMessage(recovery.action === 'SHIP_CHECKED'
             ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình hoàn thiện hồ sơ.'
-            : 'Đã trả phương án để Tài chính rà soát bảo hiểm.')
+            : recovery.action === 'SHIP_RETURN_ASM'
+              ? 'Đã trả yêu cầu để Quản lý hoạt động và dịch vụ bổ sung chương trình.'
+              : 'Đã trả yêu cầu để Tài chính rà soát bảo hiểm.')
           setReason('')
         } else setMessage(`Trạng thái hiện hành theo máy chủ: ${staffingStatusLabel(latest)}.`)
         onReload()
@@ -570,7 +574,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     }
   }
 
-  return <section aria-label="Phương án vận hành tàu V3" className={styles.stack}>
+  return <section aria-label="Phương án vận hành tàu" className={styles.stack}>
     {guard.prompt}
     {message && <Notice title="Kết quả đối chiếu" tone="success" role="status">{message}</Notice>}
     {error && <Notice title="Cần kiểm tra phương án" tone="warning" role="alert">{error}</Notice>}
@@ -933,7 +937,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         {mayWrite && <div className={styles.actions}>
           <Button autoWidth disabled={!canCheck || !!areas || !!placement?.areaId || Object.values(posDraft).some(Boolean)}
             onClick={() => openDecision('SHIP_CHECKED')}>Xác nhận phương án tàu</Button>
-          <Button autoWidth tone="secondary" disabled={!canWrite} onClick={() => openDecision('SHIP_RETURN_FINANCE')}>Trả Tài chính</Button>
+          <Button autoWidth tone="secondary" disabled={!canWrite} onClick={() => openDecision('SHIP_RETURN_ASM')}>Yêu cầu bổ sung</Button>
         </div>}
         {status === 'PENDING_SHIP_REVIEW' && !mayWrite && <p role="status">Cần xác minh phân công và phiên bản hiện hành trước khi chỉnh phương án.</p>}
       </Panel>
@@ -951,17 +955,49 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           onConfirm={confirmPosDialog}
         />
       )}
-      {action && <Modal title={action === 'SHIP_CHECKED' ? 'Xác nhận phương án vận hành tàu' : 'Trả Tài chính rà soát bảo hiểm'}
-      onClose={() => setDecision(null)} busy={busy} dirty={action === 'SHIP_RETURN_FINANCE' && !!reason.trim()} footer={<>
+      {action && <Modal title={action === 'SHIP_CHECKED' ? 'Xác nhận phương án vận hành tàu' : 'Yêu cầu bổ sung hồ sơ chuẩn bị'}
+      onClose={() => setDecision(null)} busy={busy} dirty={action !== 'SHIP_CHECKED' && !!reason.trim()} footer={<>
         <Button tone="secondary" disabled={busy} onClick={() => setDecision(null)} data-overlay-dismiss>Quay lại</Button>
         <Button busy={busy} disabled={!canWrite || !decisionFresh || (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())}
-          onClick={() => void transition()}>Xác nhận</Button>
+          onClick={() => void transition()}>{busy ? 'Đang gửi yêu cầu…' : 'Xác nhận'}</Button>
       </>}>
+      {!canWrite && !busy && <Notice title="Chưa thể gửi thao tác" tone="warning">Cần xác minh quyền thao tác và trạng thái đồng bộ hiện hành trước khi xác nhận.</Notice>}
       {action === 'SHIP_CHECKED' ? <p>Máy chủ sẽ kiểm tra lại phương án và bảo hiểm. Sau khi xác nhận, Quản lý lịch trình tiếp tục hoàn thiện hồ sơ.</p> : <>
-        <p><strong>Bộ phận tiếp nhận</strong> Tài chính</p>
-        <p>Yêu cầu quay lại bước rà soát bảo hiểm. Các khu vực, POS và vị trí dịch vụ đã lưu vẫn được giữ.</p>
-        <Field label="Lý do trả Tài chính" htmlFor={`${id}-return-reason`}>
-          <textarea id={`${id}-return-reason`} value={reason} disabled={busy} required onChange={event => setReason(event.target.value)} />
+        <fieldset disabled={busy} className={styles.stack} style={{ border: 0, margin: 0, padding: 0 }}>
+          <legend style={{ fontWeight: 600, marginBottom: '8px' }}>Chọn bộ phận tiếp nhận yêu cầu bổ sung</legend>
+          <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input
+              type="radio"
+              name={`${id}-return-target`}
+              value="SHIP_RETURN_ASM"
+              checked={action === 'SHIP_RETURN_ASM'}
+              onChange={() => { if (decision) setDecision({ action: 'SHIP_RETURN_ASM', revision: decision.revision }); setError('') }}
+            />
+            <span>
+              <strong>Quản lý hoạt động và dịch vụ</strong><br />
+              <span>Trả về bước chuẩn bị chương trình, lịch dịch vụ, hoạt động hoặc tour bờ để điều chỉnh trước khi kiểm tra lại.</span>
+            </span>
+          </label>
+          <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input
+              type="radio"
+              name={`${id}-return-target`}
+              value="SHIP_RETURN_FINANCE"
+              checked={action === 'SHIP_RETURN_FINANCE'}
+              onChange={() => { if (decision) setDecision({ action: 'SHIP_RETURN_FINANCE', revision: decision.revision }); setError('') }}
+            />
+            <span>
+              <strong>Tài chính</strong><br />
+              <span>Trả về bước xác nhận bảo hiểm chuyến để Tài chính rà soát và cập nhật chứng từ bảo hiểm.</span>
+            </span>
+          </label>
+        </fieldset>
+        <p>
+          <strong>Bộ phận tiếp nhận:</strong>{' '}
+          {action === 'SHIP_RETURN_ASM' ? 'Quản lý hoạt động và dịch vụ' : 'Tài chính'}
+        </p>
+        <Field label={action === 'SHIP_RETURN_ASM' ? 'Lý do trả Quản lý hoạt động và dịch vụ *' : 'Lý do trả Tài chính *'} htmlFor={`${id}-return-reason`}>
+          <textarea id={`${id}-return-reason`} value={reason} disabled={busy} required maxLength={2000} onChange={event => setReason(event.target.value)} />
         </Field>
       </>}
       {!decisionFresh && <Notice title="Phiên bản phương án đã thay đổi" tone="warning">Quay lại kiểm tra phương án mới trước khi xác nhận.</Notice>}

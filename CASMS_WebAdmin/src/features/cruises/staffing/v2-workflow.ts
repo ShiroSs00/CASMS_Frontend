@@ -16,15 +16,91 @@ export const FORBIDDEN_V2_STAFFING_ACTIONS: ReadonlySet<StaffingAction> = new Se
   'SEND_TO_HR',
 ])
 
+export type V3StaffingAction =
+  | 'SHIP_CHECKED'
+  | 'SHIP_RETURN_FINANCE'
+  | 'SHIP_RETURN_ASM'
+  | 'CRM_RETURN_SHIP'
+
+export type V3StaffingActorRole = 'SHIP_MANAGER' | 'CRUISE_MANAGER'
+
+export type V3TransitionRule = {
+  role: V3StaffingActorRole
+  from: readonly string[]
+  to: 'SHIP_REVIEWED' | 'PENDING_FINANCE' | 'PENDING_ASM' | 'PENDING_SHIP_REVIEW'
+  requiresComment: boolean
+}
+
+export const V3_TRANSITION_RULES: Readonly<Record<V3StaffingAction, V3TransitionRule>> = {
+  SHIP_CHECKED: {
+    role: 'SHIP_MANAGER',
+    from: ['PENDING_SHIP_REVIEW'],
+    to: 'SHIP_REVIEWED',
+    requiresComment: false,
+  },
+  SHIP_RETURN_FINANCE: {
+    role: 'SHIP_MANAGER',
+    from: ['PENDING_SHIP_REVIEW'],
+    to: 'PENDING_FINANCE',
+    requiresComment: true,
+  },
+  SHIP_RETURN_ASM: {
+    role: 'SHIP_MANAGER',
+    from: ['PENDING_SHIP_REVIEW'],
+    to: 'PENDING_ASM',
+    requiresComment: true,
+  },
+  CRM_RETURN_SHIP: {
+    role: 'CRUISE_MANAGER',
+    from: ['SHIP_REVIEWED', 'PLANNER_CONFIRMED'],
+    to: 'PENDING_SHIP_REVIEW',
+    requiresComment: true,
+  },
+}
+
+export const V3_ALLOWED_STAFFING_ACTIONS: ReadonlySet<StaffingAction> = new Set<StaffingAction>([
+  'SHIP_CHECKED',
+  'SHIP_RETURN_FINANCE',
+  'SHIP_RETURN_ASM',
+  'CRM_RETURN_SHIP',
+])
+
 export function isV2Workflow(request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined): boolean {
   return request?.workflowVersion === 'V2'
+}
+
+export function isV3Workflow(request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined): boolean {
+  return request?.workflowVersion === 'V3'
+}
+
+export function isAllowedV3StaffingAction(action: StaffingAction): action is V3StaffingAction {
+  return V3_ALLOWED_STAFFING_ACTIONS.has(action)
+}
+
+export function v3TransitionDestination(action: V3StaffingAction): V3TransitionRule['to'] {
+  return V3_TRANSITION_RULES[action].to
+}
+
+export function requiresV3TransitionComment(action: V3StaffingAction): boolean {
+  return V3_TRANSITION_RULES[action].requiresComment
+}
+
+export function canPerformV3StaffingTransition(
+  request: Pick<StaffingRequest, 'workflowVersion' | 'status'> | null | undefined,
+  action: StaffingAction,
+  role?: V3StaffingActorRole,
+): boolean {
+  if (!request || request.workflowVersion !== 'V3' || !isAllowedV3StaffingAction(action)) return false
+  const rule = V3_TRANSITION_RULES[action]
+  if (role && rule.role !== role) return false
+  return rule.from.includes(request.status)
 }
 
 export function isForbiddenV2StaffingAction(
   request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined,
   action: StaffingAction,
 ): boolean {
-  if (request?.workflowVersion === 'V3') return action !== 'SHIP_CHECKED' && action !== 'SHIP_RETURN_FINANCE'
+  if (request?.workflowVersion === 'V3') return !V3_ALLOWED_STAFFING_ACTIONS.has(action)
   if (action === 'SHIP_RETURN_FINANCE') return true
   return isV2Workflow(request) && FORBIDDEN_V2_STAFFING_ACTIONS.has(action)
 }

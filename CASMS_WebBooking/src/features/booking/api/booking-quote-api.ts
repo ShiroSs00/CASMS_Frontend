@@ -22,6 +22,7 @@ function hasInvalidCabinOnlyDraft(draft:BookingDraft){
  for(let i=0;i<draft.passengers.length;i++){
   const p=draft.passengers[i]
   if(!p.cabinId||p.tourPackageId||p.farePackageOfferId||p.farePackagePriceRevisionId||p.cabinSelectionMode==='CATEGORY_HOLD')return true
+  if(!p.servicePackageId&&(p.servicePackageRevision!=null||Boolean(p.packageVoucherCode?.trim())))return true
   const count=(counts.get(p.cabinId)??0)+1
   if(count>2)return true
   counts.set(p.cabinId,count)
@@ -46,15 +47,61 @@ export const quoteSelection=(draft:BookingDraft,options?:QuoteRequestOptions)=>{
  }
  return JSON.stringify({cruiseId:draft.cruiseId,currency:draft.currency,paymentPlan:draft.paymentPlan,passengers:draft.passengers.map(p=>serializeCabinSelection(p,true))})
 }
+function normalizeVoucher(code:string|null|undefined){
+ const trimmed=code?.trim()
+ return trimmed?trimmed.toUpperCase():null
+}
+function v3SelectionTupleKey(item:{
+ cabinId:string|null|undefined
+ servicePackageId?:string|null
+ servicePackageRevision?:number|null
+ packageVoucherCode?:string|null
+ optionalInsuranceSelectionId?:string|null
+},includeVoucher:boolean){
+ return JSON.stringify([
+  item.cabinId??'',
+  item.servicePackageId?.trim()||null,
+  item.servicePackageId?.trim()?(item.servicePackageRevision??null):null,
+  includeVoucher?normalizeVoucher(item.packageVoucherCode):null,
+  item.optionalInsuranceSelectionId?.trim()||null,
+ ])
+}
+function matchesCabinOnlyQuoteLines(lines:QuoteLine[],passengers:BookingDraft['passengers']){
+ if(lines.length!==passengers.length)return false
+ // Check base structural invariants on every line first
+ for(const line of lines){
+  if(line.roomRateApprovalRevision==null||line.fareSelection!=null||line.cabinSelectionMode!=='PHYSICAL_CABIN'||!line.cabinId||(line.tourPackageId??'')!==''||line.cabinGroupKey!==`CABIN:${line.cabinId}`)return false
+ }
+ // Match full passenger selection tuples as order-independent multiset
+ const remaining=[...lines]
+ for(const p of passengers){
+  const hasExplicitVoucher=Boolean(p.packageVoucherCode?.trim())
+  const expectedKey=v3SelectionTupleKey(p,hasExplicitVoucher)
+  const matchIdx=remaining.findIndex(line=>{
+   const lineKey=v3SelectionTupleKey({
+    cabinId:line.cabinId,
+    servicePackageId:line.servicePackageId,
+    servicePackageRevision:p.servicePackageRevision!=null?line.servicePackageRevision:null,
+    packageVoucherCode:line.servicePackageVoucherCode,
+    optionalInsuranceSelectionId:line.optionalInsuranceSelectionId,
+   },hasExplicitVoucher)
+   return lineKey===expectedKey
+  })
+  if(matchIdx<0)return false
+  remaining.splice(matchIdx,1)
+ }
+ return remaining.length===0
+}
 function valid(quote:Quote,draft:BookingDraft,options?:QuoteRequestOptions){
  if(options?.cabinOnly&&hasInvalidCabinOnlyDraft(draft))throw new ApiError('',400,'CABIN_ONLY_SELECTION_INVALID')
  const expectedCurrency=options?.cabinOnly?'VND':draft.currency
- if(quote.currency!==expectedCurrency||quote.status!=='ACTIVE'||!quote.expiresAt||Date.parse(quote.expiresAt)<=Date.now()||quote.totalAmount===null||!quote.policyVersion||!quote.fingerprint||quote.paymentPlan!==draft.paymentPlan||!quote.lineItems||quote.lineItems.length!==draft.passengers.length||quote.lineItems.some((line,i)=>{
+ if(quote.currency!==expectedCurrency||quote.status!=='ACTIVE'||!quote.expiresAt||Date.parse(quote.expiresAt)<=Date.now()||quote.totalAmount===null||!quote.policyVersion||!quote.fingerprint||quote.paymentPlan!==draft.paymentPlan||!quote.lineItems||quote.lineItems.length!==draft.passengers.length)throw new ApiError('',409,'QUOTE_INVALIDATED')
+ if(options?.cabinOnly){
+  if(!matchesCabinOnlyQuoteLines(quote.lineItems,draft.passengers))throw new ApiError('',409,'QUOTE_INVALIDATED')
+  return
+ }
+ if(quote.lineItems.some((line,i)=>{
   const p=draft.passengers[i]
-  if(options?.cabinOnly){
-   const expectedGroup='CABIN:'+p.cabinId
-   return line.roomRateApprovalRevision==null||line.fareSelection!=null||line.cabinSelectionMode!=='PHYSICAL_CABIN'||(line.cabinId??'')!==p.cabinId||(line.tourPackageId??'')!==''||line.cabinGroupKey!==expectedGroup
-  }
   const fare=Boolean(p.farePackageOfferId)
   if(line.roomRateApprovalRevision!=null||(line.cabinId??'')!==p.cabinId||(line.tourPackageId??'')!==p.tourPackageId||Boolean(line.fareSelection)!==fare)return true
   if(!fare)return false
@@ -65,10 +112,21 @@ function valid(quote:Quote,draft:BookingDraft,options?:QuoteRequestOptions){
 }
 const quoteEvidence=(quote:Quote)=>JSON.stringify({
  paymentPlan:quote.paymentPlan,
+ subtotalCabinAmount:quote.subtotalCabinAmount,
+ subtotalPackageGrossAmount:quote.subtotalPackageGrossAmount,
+ packageDiscountAmount:quote.packageDiscountAmount,
+ subtotalPackageAmount:quote.subtotalPackageAmount,
+ subtotalInsuranceAmount:quote.subtotalInsuranceAmount,
  subtotalAmount:quote.subtotalAmount,
+ taxesAmount:quote.taxesAmount,
+ portFeesAmount:quote.portFeesAmount,
  taxesAndFeesAmount:quote.taxesAndFeesAmount,
  totalAmount:quote.totalAmount,
- lines:quote.lineItems?.map(line=>[line.cabinId,line.cabinType,line.cabinSelectionMode,line.cabinGroupKey,line.roomRateApprovalRevision,line.cabinPrice,line.itemTotal,line.fareSelection]),
+ lines:quote.lineItems?.map(line=>[
+  line.cabinId,line.cabinType,line.cabinSelectionMode,line.cabinGroupKey,line.roomRateApprovalRevision,
+  line.cabinPrice,line.servicePackageId,line.servicePackageRevision,line.packagePrice,line.servicePackageVoucherCode,
+  line.optionalInsuranceSelectionId,line.optionalInsuranceAmount,line.itemTotal,line.fareSelection,
+ ]),
 })
 function fareLineKey(line:Pick<QuoteLine,'cabinId'|'cabinSelectionMode'|'cabinGroupKey'|'fareSelection'>){
  return JSON.stringify([line.cabinId??null,line.cabinSelectionMode,line.cabinGroupKey,line.fareSelection])
