@@ -119,12 +119,13 @@ function decodeComponent(value: unknown): BundleComponentView {
   }
 }
 
-export function decodeBundleView(value: unknown, expectedCruiseId?: string): BundleView {
+export function decodeBundleView(value: unknown, expectedCruiseId?: string, expectedPackageId?: string): BundleView {
   if (!isRecord(value)) {
     throw new ApiError('Dữ liệu gói dịch vụ từ máy chủ không đúng định dạng.', 502)
   }
   if (
     !isNonEmptyString(value.packageId)
+    || (expectedPackageId && value.packageId !== expectedPackageId)
     || !isNonEmptyString(value.cruiseId)
     || (expectedCruiseId && value.cruiseId !== expectedCruiseId)
     || !isNonEmptyString(value.packageCode)
@@ -195,6 +196,7 @@ export const serviceBundleApi = {
     return decodeBundleView(
       await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}`, { signal }),
       cruiseId,
+      packageId,
     )
   },
   async create(cruiseId: string, input: BundleInput): Promise<BundleView> {
@@ -211,8 +213,9 @@ export const serviceBundleApi = {
     const saved = decodeBundleView(
       await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}`, { method: 'PUT', body: input }),
       cruiseId,
+      packageId,
     )
-    if (saved.packageId !== packageId || (input.expectedRevision != null && saved.commercialRevision !== input.expectedRevision + 1)) {
+    if (input.expectedRevision != null && saved.commercialRevision !== input.expectedRevision + 1) {
       throw new ApiError('Chưa xác minh được phiên bản thương mại mới sau khi cập nhật gói.', 502)
     }
     return saved

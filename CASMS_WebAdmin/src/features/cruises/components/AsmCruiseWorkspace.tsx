@@ -13,6 +13,7 @@ import { DeparturePackageManager } from './DeparturePackageManager'
 import { AsmCruiseOverview, type AsmWorkspaceTab } from './AsmCruiseOverview'
 import { AsmCruiseHandoff } from './AsmCruiseHandoff'
 import { AsmServiceBundles } from './AsmServiceBundles'
+import { resolveBundleWriteEligibility } from '../model/service-bundle'
 import type { AsmTaskLink } from '../model/asm-v3-program'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import styles from './AsmCruiseWorkspace.module.css'
@@ -185,6 +186,14 @@ export function AsmCruiseWorkspace({
     onReload()
   }
 
+  const bundleWrite = resolveBundleWriteEligibility({
+    roles: access.roles,
+    cruiseStatus: cruise.status,
+    asmTaskStatus: asmTask?.status ?? null,
+    asmTaskCanRespond: asmTask?.canRespond === true,
+    taskFresh,
+  })
+
   return (
     <div className={styles.workspace}>
       <PageHeader
@@ -260,7 +269,8 @@ export function AsmCruiseWorkspace({
           />
           <AsmServiceBundles
             cruiseId={cruise.cruiseId}
-            readOnly={!(taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true)}
+            readOnly={!bundleWrite.canWrite}
+            writeMode={bundleWrite.mode}
             onChanged={refreshWorkspace}
           /></div>
         )}
