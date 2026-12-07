@@ -31,6 +31,27 @@ const addonStatusLabels: Record<string, { label: string; tone: 'success' | 'info
   DRAFT: { label: 'Bản nháp', tone: 'neutral' },
 }
 
+type PendingAddonIntent = {
+  supplierId: string
+  planCode: string
+  premiumPerPersonDayVnd: string
+  sumInsuredVnd: string
+  policyReference: string
+}
+
+function matchesPendingAddon(
+  addon: OptionalInsuranceAddon,
+  intent: PendingAddonIntent,
+): boolean {
+  return (
+    addon.planCode.toUpperCase() === intent.planCode.toUpperCase()
+    && addon.supplierId === intent.supplierId
+    && Number(addon.premiumPerPersonDayVnd) === Number(intent.premiumPerPersonDayVnd)
+    && Number(addon.sumInsuredVnd) === Number(intent.sumInsuredVnd)
+    && addon.policyReference.trim() === intent.policyReference.trim()
+  )
+}
+
 export function FinanceOptionalInsuranceAddons({
   cruiseId,
   addons,
@@ -55,8 +76,9 @@ export function FinanceOptionalInsuranceAddons({
   const [coverageTerms, setCoverageTerms] = useState('')
   const [exclusions, setExclusions] = useState('')
   const [saving, setSaving] = useState(false)
+  const [reconciling, setReconciling] = useState(false)
   const [formError, setFormError] = useState('')
-  const [uncertainNotice, setUncertainNotice] = useState('')
+  const [pendingIntent, setPendingIntent] = useState<PendingAddonIntent | null>(null)
   const [feedback, setFeedback] = useState('')
   const lock = useRef(false)
 
@@ -66,8 +88,8 @@ export function FinanceOptionalInsuranceAddons({
   )
 
   function openModal() {
+    if (pendingIntent) return
     setFormError('')
-    setUncertainNotice('')
     setSupplierId(suppliers[0]?.supplierId ?? '')
     setPlanCode('')
     setPremiumPerPersonDayVnd('')
@@ -82,7 +104,7 @@ export function FinanceOptionalInsuranceAddons({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (lock.current || saving) return
+    if (lock.current || saving || pendingIntent) return
     const normalizedCode = planCode.trim()
     if (!supplierId) {
       setFormError('Vui lòng chọn nhà cung cấp bảo hiểm.')
@@ -122,10 +144,17 @@ export function FinanceOptionalInsuranceAddons({
       return
     }
 
+    const intent: PendingAddonIntent = {
+      supplierId,
+      planCode: normalizedCode,
+      premiumPerPersonDayVnd: premiumPerPersonDayVnd.trim(),
+      sumInsuredVnd: sumInsuredVnd.trim(),
+      policyReference: policyReference.trim(),
+    }
+
     lock.current = true
     setSaving(true)
     setFormError('')
-    setUncertainNotice('')
     try {
       const created = await createOptionalInsuranceAddon(cruiseId, {
         supplierId,
@@ -145,9 +174,7 @@ export function FinanceOptionalInsuranceAddons({
       if (mutationOutcomeUnknown(cause)) {
         try {
           const latest = await getInsurance(cruiseId)
-          const matched = (latest.optionalAddons ?? []).find(
-            a => a.planCode.toUpperCase() === normalizedCode.toUpperCase(),
-          )
+          const matched = (latest.optionalAddons ?? []).find(a => matchesPendingAddon(a, intent))
           if (matched) {
             setModalOpen(false)
             setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${matched.planCode} đã được ghi nhận.`)
@@ -155,11 +182,9 @@ export function FinanceOptionalInsuranceAddons({
             return
           }
         } catch {
-          // Preserve form values and ask Finance officer to reconcile.
+          // Preserve form values and persist unresolved state across modal close/reopen.
         }
-        setUncertainNotice(
-          'Kết nối bị gián đoạn trước khi nhận phản hồi. Tải lại dữ liệu bảo hiểm để đối chiếu trước khi gửi lại nhằm tránh tạo trùng.',
-        )
+        setPendingIntent(intent)
         return
       }
       setFormError(formatError(cause, 'Không tạo được gói bảo hiểm tùy chọn.'))
@@ -170,29 +195,40 @@ export function FinanceOptionalInsuranceAddons({
   }
 
   async function reconcileUncertain() {
-    if (lock.current || saving) return
+    if (!pendingIntent || lock.current || saving || reconciling) return
     lock.current = true
-    setSaving(true)
+    setReconciling(true)
     setFormError('')
     try {
       const latest = await getInsurance(cruiseId)
-      const matched = (latest.optionalAddons ?? []).find(
-        a => a.planCode.toUpperCase() === planCode.trim().toUpperCase(),
-      )
-      if (matched) {
+      const list = latest.optionalAddons ?? []
+      const exactMatch = list.find(a => matchesPendingAddon(a, pendingIntent))
+      if (exactMatch) {
+        setPendingIntent(null)
         setModalOpen(false)
-        setUncertainNotice('')
-        setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${matched.planCode} đã được ghi nhận.`)
+        setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${exactMatch.planCode} đã được ghi nhận.`)
         onReload()
       } else {
-        setUncertainNotice('')
-        setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận gói này. Bạn có thể kiểm tra và tạo lại.')
+        const sameCodeDifferent = list.find(
+          a => a.planCode.toUpperCase() === pendingIntent.planCode.toUpperCase(),
+        )
+        if (sameCodeDifferent) {
+          setPendingIntent(null)
+          setModalOpen(false)
+          onReload()
+          setFormError(
+            `Mã gói ${pendingIntent.planCode} đã tồn tại trên máy chủ với thông số khác. Đã tải lại danh sách để bạn kiểm tra trước khi thao tác tiếp.`,
+          )
+        } else {
+          setPendingIntent(null)
+          setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận gói này. Bạn có thể kiểm tra và tạo lại.')
+        }
       }
     } catch (cause) {
-      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ.'))
+      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ. Trạng thái chờ xác nhận vẫn được giữ nguyên.'))
     } finally {
       lock.current = false
-      setSaving(false)
+      setReconciling(false)
     }
   }
 
@@ -204,11 +240,28 @@ export function FinanceOptionalInsuranceAddons({
       <div className={styles.page}>
         <div className={styles.headerTop}>
           <span className={styles.subtitle}>Tổng số gói tùy chọn đã đăng ký: {addons.length}</span>
-          <Button size="compact" autoWidth disabled={disabled || suppliers.length === 0} onClick={openModal}>
+          <Button
+            size="compact"
+            autoWidth
+            disabled={disabled || suppliers.length === 0 || Boolean(pendingIntent)}
+            onClick={openModal}
+          >
             Thêm gói bảo hiểm tùy chọn
           </Button>
         </div>
 
+        {pendingIntent && (
+          <Notice title="Cần đối chiếu trạng thái tạo gói bảo hiểm" tone="warning">
+            <p>
+              Kết nối bị gián đoạn trước khi nhận phản hồi cho mã gói <strong>{pendingIntent.planCode}</strong>.
+              Đối chiếu từ máy chủ trước khi tạo mới nhằm tránh trùng dữ liệu.
+            </p>
+            <Button size="compact" onClick={() => void reconcileUncertain()} busy={reconciling}>
+              Đối chiếu từ máy chủ
+            </Button>
+          </Notice>
+        )}
+        {!modalOpen && formError && <Notice title="Thông tin đối chiếu bảo hiểm" tone="error">{formError}</Notice>}
         {feedback && <Notice title="Đã thêm gói bảo hiểm tùy chọn" tone="success">{feedback}</Notice>}
 
         {addons.length === 0 ? (
@@ -246,11 +299,11 @@ export function FinanceOptionalInsuranceAddons({
           onClose={() => !saving && setModalOpen(false)}
           footer={
             <>
-              <Button tone="secondary" onClick={() => setModalOpen(false)} disabled={saving}>
+              <Button tone="secondary" onClick={() => setModalOpen(false)} disabled={saving || reconciling}>
                 Hủy
               </Button>
-              {uncertainNotice ? (
-                <Button onClick={() => void reconcileUncertain()} busy={saving}>
+              {pendingIntent ? (
+                <Button onClick={() => void reconcileUncertain()} busy={reconciling}>
                   Đối chiếu từ máy chủ
                 </Button>
               ) : (
@@ -263,7 +316,11 @@ export function FinanceOptionalInsuranceAddons({
         >
           <form id="optional-addon-form" onSubmit={e => void handleSubmit(e)} className={styles.page}>
             {formError && <Notice title="Kiểm tra thông tin gói bảo hiểm" tone="error">{formError}</Notice>}
-            {uncertainNotice && <Notice title="Cần đối chiếu trạng thái tạo gói" tone="warning">{uncertainNotice}</Notice>}
+            {pendingIntent && (
+              <Notice title="Cần đối chiếu trạng thái tạo gói" tone="warning">
+                Kết nối bị gián đoạn trước khi nhận phản hồi cho mã gói <strong>{pendingIntent.planCode}</strong>. Đối chiếu dữ liệu bảo hiểm trước khi gửi lại nhằm tránh tạo trùng.
+              </Notice>
+            )}
 
             <Field htmlFor="addon-supplier" label="Nhà cung cấp bảo hiểm *">
               <select

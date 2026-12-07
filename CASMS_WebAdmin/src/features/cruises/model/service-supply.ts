@@ -6,6 +6,7 @@ export type ServiceSupplySelection = {
   stationId: string | null; quantity: Decimal; unitCost: Decimal | null; currency: string | null
   unit: string | null; costComponent: string | null; engagementType: string | null
   status: string; activityId: string | null; excursionId: string | null
+  fulfillmentMode?: string | null
 }
 export type ServiceSupplyOption = {
   offeringId: string; code: string; supplierId: string; supplierName: string; stationId: string | null

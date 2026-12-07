@@ -15,6 +15,7 @@ import {
   type ServiceBundleInput,
 } from '../api/cruise-service-bundle-api'
 import { decodeActivities, type ScopedActivity } from '../api/scoped-activity'
+import { asmSupplyApi } from '../api/asm-v3-api'
 import styles from './AsmCruiseWorkspace.module.css'
 
 type ServiceChoice = {
@@ -25,15 +26,80 @@ type ServiceChoice = {
   startsAt?: string | null
 }
 
-type ProgramOptionsDto = {
-  services?: { id: string; name: string; scheduled?: boolean }[]
-}
-
 type ServingWindowDto = {
   id: string
   serviceId?: string | null
   name: string
   startsAt?: string | null
+}
+
+type PendingBundleIntent =
+  | {
+      kind: 'create'
+      packageCode: string
+      packageName: string
+      maxSaleQuantity: number
+      componentCount: number
+    }
+  | {
+      kind: 'update'
+      packageId: string
+      packageCode: string
+      packageName: string
+      maxSaleQuantity: number
+      componentCount: number
+      expectedRevision: number | null
+    }
+  | {
+      kind: 'activate' | 'archive'
+      packageId: string
+      packageCode: string
+      packageName: string
+      targetStatus: BundleStatus
+      expectedRevision: number
+    }
+
+function findMatchingPendingBundle(
+  bundles: readonly ServiceBundle[],
+  intent: PendingBundleIntent,
+): ServiceBundle | undefined {
+  if (intent.kind === 'create') {
+    return bundles.find(
+      b =>
+        b.packageCode.toUpperCase() === intent.packageCode.toUpperCase()
+        && b.packageName === intent.packageName
+        && b.maxSaleQuantity === intent.maxSaleQuantity
+        && b.components.length === intent.componentCount,
+    )
+  }
+  if (intent.kind === 'update') {
+    return bundles.find(
+      b =>
+        b.packageId === intent.packageId
+        && (intent.expectedRevision == null || b.commercialRevision > intent.expectedRevision)
+        && b.packageName === intent.packageName
+        && b.maxSaleQuantity === intent.maxSaleQuantity
+        && b.components.length === intent.componentCount,
+    )
+  }
+  return bundles.find(
+    b =>
+      b.packageId === intent.packageId
+      && b.commercialRevision > intent.expectedRevision
+      && b.status === intent.targetStatus,
+  )
+}
+
+function isServerUnchangedForIntent(
+  bundles: readonly ServiceBundle[],
+  intent: PendingBundleIntent,
+): boolean {
+  if (intent.kind === 'create') {
+    return !bundles.some(b => b.packageCode.toUpperCase() === intent.packageCode.toUpperCase())
+  }
+  const existing = bundles.find(b => b.packageId === intent.packageId)
+  if (!existing) return false
+  return intent.expectedRevision != null && existing.commercialRevision === intent.expectedRevision
 }
 
 type ComponentRow = {
@@ -132,11 +198,13 @@ export function AsmServiceBundleWorkspace({
   const [draft, setDraft] = useState<BundleDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [lifecycleBusyId, setLifecycleBusyId] = useState('')
+  const [reconciling, setReconciling] = useState(false)
   const [formError, setFormError] = useState('')
-  const [uncertainMessage, setUncertainMessage] = useState('')
+  const [pendingIntent, setPendingIntent] = useState<PendingBundleIntent | null>(null)
   const [feedback, setFeedback] = useState('')
 
   const editorOpen = draft !== null
+  const hasUnresolved = pendingIntent !== null
 
   const bundlesQuery = useReadQuery(
     `asm-service-bundles:${cruiseId}:${active}:${epoch}`,
@@ -151,30 +219,32 @@ export function AsmServiceBundleWorkspace({
     useCallback(
       async signal => {
         if (!editorOpen) return null
-        const [opts, windows, acts] = await Promise.all([
-          apiRequest<ProgramOptionsDto>(`/cruise-plans/${encodeURIComponent(cruiseId)}/program-options`, { signal }),
+        const [windows, supplyRows, acts] = await Promise.all([
           apiRequest<ServingWindowDto[]>(`/cruise-plans/${encodeURIComponent(cruiseId)}/serving-windows`, { signal }),
+          asmSupplyApi.list(cruiseId, signal),
           apiRequest<ScopedActivity[]>(`/cruise-plans/${encodeURIComponent(cruiseId)}/activities`, { signal })
             .then(rows => decodeActivities(rows, cruiseId)),
         ])
-        const scheduledServices = (opts.services ?? []).filter(s => s.scheduled !== false)
-        const serviceChoices: ServiceChoice[] = []
-        for (const win of windows) {
-          const matchedSvc = scheduledServices.find(s => s.id === win.serviceId || s.name === win.name)
-          const svcId = win.serviceId ?? matchedSvc?.id
-          if (svcId) {
-            serviceChoices.push({
-              id: svcId,
-              occurrenceId: win.id,
-              name: win.startsAt ? `${win.name} (${win.startsAt.slice(0, 16).replace('T', ' ')})` : win.name,
-              startsAt: win.startsAt,
-            })
+        const menuOnlyScheduleIds = new Set<string>()
+        for (const row of supplyRows) {
+          if (
+            row.status !== 'CANCELLED'
+            && row.serviceScheduleId
+            && row.fulfillmentMode === 'MENU_ONLY'
+          ) {
+            menuOnlyScheduleIds.add(row.serviceScheduleId)
           }
         }
-        if (serviceChoices.length === 0) {
-          for (const svc of scheduledServices) {
-            serviceChoices.push({ id: svc.id, occurrenceId: null, name: svc.name })
-          }
+        const serviceChoices: ServiceChoice[] = []
+        for (const win of windows) {
+          if (!win.serviceId) continue
+          if (menuOnlyScheduleIds.has(win.id)) continue
+          serviceChoices.push({
+            id: win.serviceId,
+            occurrenceId: win.id,
+            name: win.startsAt ? `${win.name} (${win.startsAt.slice(0, 16).replace('T', ' ')})` : win.name,
+            startsAt: win.startsAt,
+          })
         }
         return {
           services: serviceChoices,
@@ -186,14 +256,14 @@ export function AsmServiceBundleWorkspace({
   )
 
   function openCreate() {
+    if (pendingIntent) return
     setFormError('')
-    setUncertainMessage('')
     setDraft(emptyDraft())
   }
 
   function openEdit(bundle: ServiceBundle) {
+    if (pendingIntent) return
     setFormError('')
-    setUncertainMessage('')
     setDraft({
       packageId: bundle.packageId,
       expectedRevision: bundle.commercialRevision,
@@ -224,7 +294,7 @@ export function AsmServiceBundleWorkspace({
   }
 
   async function handleSave() {
-    if (!draft) return
+    if (!draft || saving || pendingIntent) return
     const code = draft.packageCode.trim()
     const name = draft.packageName.trim()
     if (!draft.packageId && !code) {
@@ -307,9 +377,26 @@ export function AsmServiceBundleWorkspace({
       components,
     }
 
+    const intent: PendingBundleIntent = draft.packageId
+      ? {
+          kind: 'update',
+          packageId: draft.packageId,
+          packageCode: code,
+          packageName: name,
+          maxSaleQuantity: maxQty,
+          componentCount: components.length,
+          expectedRevision: draft.expectedRevision,
+        }
+      : {
+          kind: 'create',
+          packageCode: code,
+          packageName: name,
+          maxSaleQuantity: maxQty,
+          componentCount: components.length,
+        }
+
     setSaving(true)
     setFormError('')
-    setUncertainMessage('')
     try {
       if (draft.packageId) {
         await cruiseServiceBundleApi.update(cruiseId, draft.packageId, body)
@@ -325,14 +412,7 @@ export function AsmServiceBundleWorkspace({
       if (mutationOutcomeUnknown(cause)) {
         try {
           const latest = await cruiseServiceBundleApi.list(cruiseId)
-          const matched = draft.packageId
-            ? latest.find(
-                b =>
-                  b.packageId === draft.packageId
-                  && draft.expectedRevision != null
-                  && b.commercialRevision > draft.expectedRevision,
-              )
-            : latest.find(b => b.packageCode.toUpperCase() === code.toUpperCase())
+          const matched = findMatchingPendingBundle(latest, intent)
           if (matched) {
             setDraft(null)
             setFeedback(`Đã đối chiếu từ máy chủ: gói dịch vụ ${matched.packageName} đã được lưu.`)
@@ -341,11 +421,9 @@ export function AsmServiceBundleWorkspace({
             return
           }
         } catch {
-          // Fall through to uncertain guidance while preserving user draft.
+          // Fall through to persistent uncertain state while preserving draft.
         }
-        setUncertainMessage(
-          'Chưa xác nhận được kết quả lưu do gián đoạn kết nối. Tải lại danh sách để đối chiếu trước khi gửi lại.',
-        )
+        setPendingIntent(intent)
         return
       }
       setFormError(formatError(cause, 'Không lưu được gói dịch vụ độc lập.'))
@@ -355,38 +433,47 @@ export function AsmServiceBundleWorkspace({
   }
 
   async function reconcileUncertain() {
-    if (!draft || saving) return
-    setSaving(true)
+    if (!pendingIntent || saving || reconciling) return
+    setReconciling(true)
     setFormError('')
     try {
       const latest = await cruiseServiceBundleApi.list(cruiseId)
-      const matched = draft.packageId
-        ? latest.find(
-            b =>
-              b.packageId === draft.packageId
-              && draft.expectedRevision != null
-              && b.commercialRevision > draft.expectedRevision,
-          )
-        : latest.find(b => b.packageCode.toUpperCase() === draft.packageCode.trim().toUpperCase())
+      const matched = findMatchingPendingBundle(latest, pendingIntent)
       if (matched) {
-        setDraft(null)
-        setUncertainMessage('')
-        setFeedback(`Đã đối chiếu từ máy chủ: gói dịch vụ ${matched.packageName} đã được lưu.`)
+        setPendingIntent(null)
+        if (pendingIntent.kind === 'create' || pendingIntent.kind === 'update') {
+          setDraft(null)
+        }
+        setFeedback(`Đã đối chiếu từ máy chủ: thao tác với gói dịch vụ ${matched.packageName} đã được ghi nhận.`)
         setEpoch(e => e + 1)
         onChanged()
+      } else if (isServerUnchangedForIntent(latest, pendingIntent)) {
+        setPendingIntent(null)
+        setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận thay đổi này. Bạn có thể kiểm tra và thực hiện lại.')
       } else {
-        setUncertainMessage('')
-        setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận thay đổi này. Bạn có thể kiểm tra và lưu lại.')
+        setPendingIntent(null)
+        setDraft(null)
+        setEpoch(e => e + 1)
+        onChanged()
+        setFormError('Đối chiếu phát hiện gói dịch vụ đã thay đổi bởi cập nhật khác. Đã tải lại dữ liệu mới nhất; vui lòng kiểm tra trước khi thao tác tiếp.')
       }
     } catch (cause) {
-      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ.'))
+      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ. Trạng thái chờ xác nhận vẫn được giữ nguyên.'))
     } finally {
-      setSaving(false)
+      setReconciling(false)
     }
   }
 
   async function handleLifecycle(bundle: ServiceBundle, action: 'activate' | 'archive') {
-    if (lifecycleBusyId) return
+    if (lifecycleBusyId || pendingIntent) return
+    const intent: PendingBundleIntent = {
+      kind: action,
+      packageId: bundle.packageId,
+      packageCode: bundle.packageCode,
+      packageName: bundle.packageName,
+      targetStatus: action === 'activate' ? 'ACTIVE' : 'ARCHIVED',
+      expectedRevision: bundle.commercialRevision,
+    }
     setLifecycleBusyId(`${action}:${bundle.packageId}`)
     setFormError('')
     setFeedback('')
@@ -401,6 +488,22 @@ export function AsmServiceBundleWorkspace({
       setEpoch(e => e + 1)
       onChanged()
     } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) {
+        try {
+          const latest = await cruiseServiceBundleApi.list(cruiseId)
+          const matched = findMatchingPendingBundle(latest, intent)
+          if (matched) {
+            setFeedback(`Đã đối chiếu từ máy chủ: trạng thái gói dịch vụ ${matched.packageName} đã được cập nhật.`)
+            setEpoch(e => e + 1)
+            onChanged()
+            return
+          }
+        } catch {
+          // Fall through to persistent uncertain state.
+        }
+        setPendingIntent(intent)
+        return
+      }
       setFormError(formatError(cause, action === 'activate'
         ? 'Không thể kích hoạt gói dịch vụ. Kiểm tra giá dịch vụ/hoạt động đã được phê duyệt.'
         : 'Không thể lưu trữ gói dịch vụ.'))
@@ -422,12 +525,24 @@ export function AsmServiceBundleWorkspace({
         {editable && (
           <div className={styles.dossierHeader}>
             <span className={styles.summaryLabel}>Tổng số gói độc lập: {bundles.length}</span>
-            <Button size="compact" onClick={openCreate}>
+            <Button size="compact" onClick={openCreate} disabled={hasUnresolved}>
               Tạo gói dịch vụ
             </Button>
           </div>
         )}
 
+        {pendingIntent && (
+          <Notice title="Cần đối chiếu thao tác chưa xác nhận" tone="warning">
+            <p>
+              Kết nối bị gián đoạn trước khi máy chủ xác nhận thao tác cho gói <strong>{pendingIntent.packageCode}</strong>.
+              Đối chiếu lại từ máy chủ trước khi thực hiện thêm thay đổi.
+            </p>
+            <Button size="compact" onClick={() => void reconcileUncertain()} busy={reconciling}>
+              Đối chiếu lại từ máy chủ
+            </Button>
+          </Notice>
+        )}
+        {!draft && formError && <Notice title="Không hoàn tất thao tác gói dịch vụ" tone="error">{formError}</Notice>}
         {feedback && <Notice title="Đã lưu gói dịch vụ" tone="success">{feedback}</Notice>}
         {bundlesQuery.loading && <Loading label="Đang tải gói dịch vụ của chuyến…" />}
         {bundlesQuery.error && (
@@ -467,7 +582,7 @@ export function AsmServiceBundleWorkspace({
                   <td>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       {editable && (
-                        <Button size="compact" tone="secondary" onClick={() => openEdit(b)}>
+                        <Button size="compact" tone="secondary" disabled={hasUnresolved} onClick={() => openEdit(b)}>
                           Chỉnh sửa
                         </Button>
                       )}
@@ -475,7 +590,7 @@ export function AsmServiceBundleWorkspace({
                         <Button
                           size="compact"
                           busy={lifecycleBusyId === `activate:${b.packageId}`}
-                          disabled={Boolean(lifecycleBusyId)}
+                          disabled={Boolean(lifecycleBusyId) || hasUnresolved}
                           onClick={() => void handleLifecycle(b, 'activate')}
                         >
                           Kích hoạt mở bán
@@ -486,7 +601,7 @@ export function AsmServiceBundleWorkspace({
                           size="compact"
                           tone="text"
                           busy={lifecycleBusyId === `archive:${b.packageId}`}
-                          disabled={Boolean(lifecycleBusyId)}
+                          disabled={Boolean(lifecycleBusyId) || hasUnresolved}
                           onClick={() => void handleLifecycle(b, 'archive')}
                         >
                           Lưu trữ
@@ -510,11 +625,11 @@ export function AsmServiceBundleWorkspace({
           onClose={() => !saving && setDraft(null)}
           footer={
             <>
-              <Button tone="secondary" onClick={() => setDraft(null)} disabled={saving}>
+              <Button tone="secondary" onClick={() => setDraft(null)} disabled={saving || reconciling}>
                 Hủy
               </Button>
-              {uncertainMessage ? (
-                <Button onClick={() => void reconcileUncertain()} busy={saving}>
+              {pendingIntent ? (
+                <Button onClick={() => void reconcileUncertain()} busy={reconciling}>
                   Đối chiếu lại từ máy chủ
                 </Button>
               ) : (
@@ -527,7 +642,11 @@ export function AsmServiceBundleWorkspace({
         >
           <div className={styles.workspace}>
             {formError && <Notice title="Kiểm tra thông tin gói dịch vụ" tone="error">{formError}</Notice>}
-            {uncertainMessage && <Notice title="Cần đối chiếu trạng thái lưu" tone="warning">{uncertainMessage}</Notice>}
+            {pendingIntent && (
+              <Notice title="Cần đối chiếu trạng thái lưu" tone="warning">
+                Chưa xác nhận được kết quả lưu cho gói <strong>{pendingIntent.packageCode}</strong> do gián đoạn kết nối. Đối chiếu lại từ máy chủ trước khi gửi lại.
+              </Notice>
+            )}
             {resourcesQuery.loading && <Loading label="Đang tải danh sách lịch dịch vụ và hoạt động của chuyến…" />}
             {resourcesQuery.error && (
               <Notice title="Không tải được danh sách chương trình chuyến" tone="error">

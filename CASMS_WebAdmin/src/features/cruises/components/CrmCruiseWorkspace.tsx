@@ -16,10 +16,8 @@ import { crmV3Api } from '../api/crm-v3-api'
 import { planPackages } from '../api/plan-packages'
 import { saleTermsApi } from '../api/sale-terms'
 import {
-  isInitialPlanSubmission,
   saleScopeLabels,
   submittedSaleScope,
-  supportsCommercialScope,
   type SaleScope,
 } from '../model/crm-commercial-scope'
 import { selectCrmCommercialSource } from '../model/commercial-terms'
@@ -29,7 +27,6 @@ import { PlanSnapshot } from './PlanSnapshot'
 import { CruisePlanReview } from './CruisePlanReview'
 import { CrmCommercialPackages, FrozenPlanPackages } from './PlanPackageSelection'
 import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
-import { CrmCommercialScope } from './CrmCommercialScope'
 import { DepartureScheduleRead } from './DepartureData'
 import { DepartureDelayHistory } from './DepartureDelayHistory'
 import { CrmEconomics, CrmReadFeedback } from './CrmEconomics'
@@ -65,7 +62,6 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
   const { state, refresh } = useCruiseDetail(cruiseId, 'crm')
   const [epoch, setEpoch] = useState(0)
   const [resultsOpen, setResultsOpen] = useState(params.get('section') === 'program' || params.has('result'))
-  const [proposedScope, setProposedScope] = useState<SaleScope>('WHOLE_CRUISE')
   const tab = crmTab(params.get('section'), params.get('step') === 'review', params.get('focus'))
   const [visited, setVisited] = useState<Tab[]>([tab])
   if (!visited.includes(tab)) setVisited([...visited, tab])
@@ -179,11 +175,8 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
   const refreshKey = `${epoch}:${cruise.revision}`
   const canEditV3 = editable && access.canDo('CRUISE_PREPARATION_SUBMIT')
   const submitted = Boolean(plan.data && ['SUBMITTED', 'APPROVED'].includes(plan.data.planStatus))
-  const preparing = Boolean(plan.data && isInitialPlanSubmission(plan.data.planStatus))
-  const commercialSupported = supportsCommercialScope(plan.data)
   const savedScope = submittedSaleScope(plan.data?.submittedSnapshot)
-  const scope: SaleScope = savedScope ?? (commercialSupported ? proposedScope : 'WHOLE_CRUISE')
-  const isV3Commercial = commercialSupported || plan.data?.staffingApproval?.workflowVersion === 'V3'
+  const scope: SaleScope = savedScope ?? 'CABIN_ONLY'
   const hasLegacyFareSelections = (fares.data?.selections.length ?? 0) > 0
 
   return <CruiseFrame><UnsavedForms><div className={styles.workspace}>
@@ -263,7 +256,7 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
           budgetQuery={budget}
           supplyCostsQuery={supplyCosts}
           cabinProposalsQuery={cabinProposals}
-          isV3Workflow={isV3Commercial}
+          isV3Workflow={true}
           onBudget={showBudget}
         />
       )}
@@ -321,7 +314,7 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
         ) : (
           <Notice title="Chưa có bản gói và giá đã gửi">Hồ sơ hiện không có dữ liệu thương mại đã trình để đối chiếu.</Notice>
         )
-      ) : isV3Commercial ? (
+      ) : (
         <>
           {canReadV3 && (
             <CrmCabinRateProposals
@@ -357,47 +350,6 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
               refreshKey={String(cruise.revision)}
               readOnly={!editable}
               onSaved={refreshCommercial}
-            />
-          )}
-        </>
-      ) : (
-        <>
-          {preparing && (
-            <CrmCommercialScope
-              value={scope}
-              onChange={setProposedScope}
-              locked={!editable || !preparing}
-              cabinAvailable={commercialSupported && !terms.stale && terms.data?.currency === 'VND'}
-              reason={
-                !commercialSupported
-                  ? 'Bán phòng độc lập áp dụng cho chuyến dùng quy trình chuẩn bị mới.'
-                  : terms.stale || !terms.data
-                    ? 'Chưa xác minh được tiền tệ dùng cho phương án bán.'
-                    : terms.data.currency !== 'VND'
-                      ? 'Bán phòng độc lập áp dụng cho chuyến dùng VND.'
-                      : undefined
-              }
-            />
-          )}
-          {plan.data && (
-            <CrmCommercialPackages
-              cruiseId={cruiseId}
-              scope={scope}
-              query={fares}
-              terms={terms}
-              refreshKey={String(cruise.revision)}
-              readOnly={!editable}
-              onSaved={refreshCommercial}
-            />
-          )}
-          {canReadV3 && (
-            <CrmCabinRateProposals
-              anchorId="crm-room-rates"
-              cruiseId={cruiseId}
-              refreshKey={refreshKey}
-              canEdit={canEditV3}
-              onChanged={() => { cabinProposals.retry(); plan.retry() }}
-              providedQuery={cabinProposals}
             />
           )}
         </>

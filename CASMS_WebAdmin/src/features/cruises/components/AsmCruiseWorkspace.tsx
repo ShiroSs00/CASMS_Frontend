@@ -249,7 +249,13 @@ export function AsmCruiseWorkspace({
               cruiseId={cruise.cruiseId}
               active={activeTab === 'packages'}
               editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
-              canActivate={access.roles.includes('ACTIVITY_SERVICE_MANAGER') || access.roles.includes('OPERATIONS_MANAGER')}
+              canActivate={
+                taskFresh
+                && cruise.status !== 'CANCELLED'
+                && cruise.status !== 'COMPLETED'
+                && ((asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true)
+                  || (access.roles.includes('OPERATIONS_MANAGER') && access.canDo('CRUISE_VALIDATE')))
+              }
               onChanged={refreshWorkspace}
             />
           </div>

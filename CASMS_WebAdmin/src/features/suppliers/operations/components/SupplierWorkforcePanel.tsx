@@ -324,9 +324,14 @@ export function SupplierWorkforcePanel({
                   </td>
                   <td>{member.positionCode}</td>
                   <td>
-                    {member.credentialReference ? (
+                    {member.credentialReference || member.credentialType ? (
                       <div className={styles.nameCell}>
-                        <span className={styles.mono}>{member.credentialReference}</span>
+                        {member.credentialType && (
+                          <span className={styles.subtext}>{member.credentialType}</span>
+                        )}
+                        {member.credentialReference && (
+                          <span className={styles.mono}>{member.credentialReference}</span>
+                        )}
                         <span className={styles.subtext}>
                           Hiệu lực đến: {formatIsoDate(member.credentialValidUntil)}
                         </span>
