@@ -218,6 +218,22 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    : null
  }
  const supplyKind = kind === 'serving-windows' ? 'SERVICE' : kind === 'activities' ? 'ACTIVITY' : kind === 'excursions' ? 'SHORE' : null
+ const activityClassificationFor = (activityId: string, targetSelections: ReturnType<typeof selectionsFor>) => {
+  const activity = activities.find(a => a.id === activityId)
+  const confirmed = confirmedInternalGuidance[activityId] ?? null
+  const hasInternalGuidanceIssue = Boolean(
+    planQuery.data?.completionIssues?.some(issue => issue.kind === 'ACTIVITY' && issue.id === activityId && issue.code === 'V3_INTERNAL_GUIDANCE_INVALID'),
+  )
+  return classifyActivitySupplySource({
+    hasActiveExternalSupply: targetSelections.some(row => row.status !== 'CANCELLED'),
+    internalGuidanceSource: activity?.internalGuidanceSource,
+    confirmedInternalGuidance: confirmed,
+    hasInternalGuidanceIssue,
+    responsibleUserId: activity?.responsibleUserId,
+    price: activity?.price,
+    currencyCode: activity?.currencyCode,
+  })
+ }
  const renderSupply = (item: Program, itemKind: SupplyTarget['kind'] | null = supplyKind) => {
   if (!readSupply || !itemKind || !supplyQuery.data || supplyQuery.error || supplyQuery.stale) return null
   const target: SupplyTarget = { kind: itemKind, id: item.id, name: item.name }
@@ -225,21 +241,14 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   const targetSelections = selectionsFor(supplyQuery.data, target)
   const activity = itemKind === 'ACTIVITY' ? activities.find(a => a.id === item.id) : undefined
   const confirmed = itemKind === 'ACTIVITY' ? confirmedInternalGuidance[item.id] : undefined
-  const activitySourceStatus = itemKind === 'ACTIVITY'
-    ? classifyActivitySupplySource({
-        hasActiveExternalSupply: targetSelections.some(row => row.status !== 'CANCELLED'),
-        internalGuidanceSource: activity?.internalGuidanceSource,
-        confirmedInternalGuidance: Boolean(confirmed?.internalGuidanceSource),
-        responsibleUserId: confirmed?.responsibleUserId ?? activity?.responsibleUserId,
-        price: confirmed ? Number(confirmed.price) : activity?.price,
-        currencyCode: confirmed?.currencyCode ?? activity?.currencyCode,
-      })
+  const activityClassification = itemKind === 'ACTIVITY'
+    ? activityClassificationFor(item.id, targetSelections)
     : undefined
-  const internalStaffId = confirmed?.responsibleUserId ?? activity?.responsibleUserId ?? null
+  const internalStaffId = activity?.responsibleUserId ?? confirmed?.responsibleUserId ?? null
   return <>
    <AsmSupplyRow name={target.name} rows={targetSelections} supplierNames={supplierNames}
     canEdit={canEditSupply(target)} onOpen={() => setSupplyTarget(target)}
-    activitySourceStatus={activitySourceStatus} internalGuidanceStaffLabel={internalStaffId} />
+    activityClassification={activityClassification} internalGuidanceStaffLabel={internalStaffId} />
    {blocked && <p className={styles.agendaSubline}>{blocked}</p>}
   </>
  }
@@ -1012,14 +1021,15 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
    {supplyTarget && asmActive && (() => {
      const targetActivity = supplyTarget.kind === 'ACTIVITY' ? activities.find(a => a.id === supplyTarget.id) : undefined
      const confirmed = supplyTarget.kind === 'ACTIVITY' ? confirmedInternalGuidance[supplyTarget.id] : undefined
+     const targetRows = supplyQuery.data && !supplyQuery.stale ? selectionsFor(supplyQuery.data, supplyTarget) : null
      return <AsmSupplySelection cruiseId={cruiseId} target={supplyTarget}
-      rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
+      rows={targetRows} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
       activityContext={targetActivity ? {
         sourceActivityId: targetActivity.sourceActivityId,
-        responsibleUserId: confirmed?.responsibleUserId ?? targetActivity.responsibleUserId,
+        responsibleUserId: targetActivity.responsibleUserId ?? confirmed?.responsibleUserId,
         internalGuidanceSource: targetActivity.internalGuidanceSource,
         internalGuidanceAllowed: targetActivity.internalGuidanceAllowed,
-        confirmedInternalGuidance: Boolean(confirmed?.internalGuidanceSource),
+        classification: activityClassificationFor(targetActivity.id, targetRows ?? []),
       } : undefined}
       onInternalGuidanceSaved={result => setConfirmedInternalGuidance(prev => ({ ...prev, [result.activityId]: result }))}
       onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();activitiesQuery.retry();planQuery.retry();onChanged()}} />

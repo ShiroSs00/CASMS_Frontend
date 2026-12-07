@@ -88,29 +88,113 @@ export type ActivitySupplySourceStatus =
   | 'EXTERNAL'
   | 'INTERNAL_CONFIRMED'
   | 'INTERNAL_UNVERIFIED_READBACK'
+  | 'CONFLICTING_EVIDENCE'
   | 'UNCONFIGURED'
+
+export type ActivitySourceClassification = {
+  status: ActivitySupplySourceStatus
+  contradictsCachedPut: boolean
+  blocksExternalSelection: boolean
+  externalBlockReason: string | null
+}
 
 export function classifyActivitySupplySource(params: {
   hasActiveExternalSupply: boolean
   internalGuidanceSource?: boolean | null
-  confirmedInternalGuidance?: boolean
+  confirmedInternalGuidance?: { responsibleUserId: string; price: number | string; currencyCode: string } | null
+  hasInternalGuidanceIssue?: boolean
   responsibleUserId?: string | null
   price?: number | null
   currencyCode?: string | null
-}): ActivitySupplySourceStatus {
-  if (params.hasActiveExternalSupply) return 'EXTERNAL'
-  if (params.internalGuidanceSource === true || params.confirmedInternalGuidance === true) {
-    return 'INTERNAL_CONFIRMED'
+}): ActivitySourceClassification {
+  const {
+    hasActiveExternalSupply,
+    internalGuidanceSource,
+    confirmedInternalGuidance,
+    hasInternalGuidanceIssue = false,
+    responsibleUserId,
+    price,
+    currencyCode,
+  } = params
+
+  // 1. Canonical GET explicitly declares internalGuidanceSource === false -> overrides stale local PUT cache.
+  if (internalGuidanceSource === false) {
+    return {
+      status: hasActiveExternalSupply ? 'EXTERNAL' : 'UNCONFIGURED',
+      contradictsCachedPut: Boolean(confirmedInternalGuidance),
+      blocksExternalSelection: false,
+      externalBlockReason: null,
+    }
   }
-  if (
-    params.internalGuidanceSource == null
-    && Boolean(params.responsibleUserId)
-    && params.price === 0
-    && params.currencyCode?.trim().toUpperCase() === 'VND'
-  ) {
-    return 'INTERNAL_UNVERIFIED_READBACK'
+
+  // 2. Canonical GET or server completion issue explicitly proves internal_guidance_source === true.
+  if (internalGuidanceSource === true || hasInternalGuidanceIssue) {
+    if (hasActiveExternalSupply) {
+      return {
+        status: 'CONFLICTING_EVIDENCE',
+        contradictsCachedPut: false,
+        blocksExternalSelection: true,
+        externalBlockReason: 'Hoạt động đang đồng thời có nguồn cung ngoài và hướng dẫn nội bộ trên máy chủ. Không thể tạo thêm nguồn cung ngoài.',
+      }
+    }
+    return {
+      status: 'INTERNAL_CONFIRMED',
+      contradictsCachedPut: false,
+      blocksExternalSelection: true,
+      externalBlockReason: 'Máy chủ chưa hỗ trợ chuyển ngược từ hướng dẫn nội bộ sang nguồn cung ngoài (BE_CONTRACT_GAP).',
+    }
   }
-  return 'UNCONFIGURED'
+
+  // 3. Canonical GET omits internalGuidanceSource (BE_CONTRACT_GAP).
+  if (confirmedInternalGuidance) {
+    const getContradictsPut = hasActiveExternalSupply
+      || (responsibleUserId !== undefined && responsibleUserId !== confirmedInternalGuidance.responsibleUserId)
+      || (price !== undefined && price !== 0)
+      || (currencyCode !== undefined && currencyCode?.trim().toUpperCase() !== 'VND')
+    if (getContradictsPut) {
+      return {
+        status: hasActiveExternalSupply ? 'EXTERNAL' : 'CONFLICTING_EVIDENCE',
+        contradictsCachedPut: true,
+        blocksExternalSelection: !hasActiveExternalSupply,
+        externalBlockReason: hasActiveExternalSupply
+          ? null
+          : 'Dữ liệu GET hiện hành không khớp kết quả lưu hướng dẫn nội bộ trước đó. Tải lại và đối chiếu trước khi chọn nguồn cung ngoài.',
+      }
+    }
+    return {
+      status: 'INTERNAL_CONFIRMED',
+      contradictsCachedPut: false,
+      blocksExternalSelection: true,
+      externalBlockReason: 'Máy chủ chưa hỗ trợ chuyển ngược từ hướng dẫn nội bộ sang nguồn cung ngoài (BE_CONTRACT_GAP).',
+    }
+  }
+
+  if (hasActiveExternalSupply) {
+    return {
+      status: 'EXTERNAL',
+      contradictsCachedPut: false,
+      blocksExternalSelection: false,
+      externalBlockReason: null,
+    }
+  }
+
+  // Conservative guard: never infer internal guidance solely from price === 0.
+  // Only when an explicit responsibleUserId is present without external supply do we treat readback as unverified internal.
+  if (responsibleUserId) {
+    return {
+      status: 'INTERNAL_UNVERIFIED_READBACK',
+      contradictsCachedPut: false,
+      blocksExternalSelection: true,
+      externalBlockReason: 'Hoạt động đã có nhân sự phụ trách nhưng GET /activities không trả cờ internalGuidanceSource (BE_CONTRACT_GAP). Tạm khóa chọn nguồn cung ngoài để tránh xung đột nguồn.',
+    }
+  }
+
+  return {
+    status: 'UNCONFIGURED',
+    contradictsCachedPut: false,
+    blocksExternalSelection: false,
+    externalBlockReason: null,
+  }
 }
 
 export function formatOfficialSalePrice(price: number | null | undefined, currency: string | null | undefined): string {

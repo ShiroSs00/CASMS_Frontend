@@ -45,6 +45,7 @@ export type InternalGuidanceResult = {
 }
 export type AssignedCompanyStaffCandidate = {
   userId: string
+  cruiseId: string | null
   username: string | null
   fullName: string
   roleInCruise: string | null
@@ -76,7 +77,10 @@ export function decodeInternalGuidanceResult(
   }
 }
 
-export function decodeAssignedStaffCandidates(value: unknown): AssignedCompanyStaffCandidate[] {
+export function decodeAssignedStaffCandidates(
+  value: unknown,
+  expectedCruiseId?: string,
+): AssignedCompanyStaffCandidate[] {
   if (!Array.isArray(value)) {
     throw new ApiError('Chưa xác minh được danh sách nhân viên công ty đã phân công cho chuyến.', 502)
   }
@@ -85,11 +89,15 @@ export function decodeAssignedStaffCandidates(value: unknown): AssignedCompanySt
     if (!row(item) || !text(item.userId) || !item.userId.trim()) {
       throw new ApiError('Dữ liệu nhân viên phân công chuyến không hợp lệ.', 502)
     }
+    const candidateCruiseId = item.cruiseId == null ? null : text(item.cruiseId) ? item.cruiseId.trim() : undefined
+    if (candidateCruiseId === undefined) {
+      throw new ApiError('Dữ liệu mã chuyến của nhân viên phân công không hợp lệ.', 502)
+    }
+    if (expectedCruiseId && candidateCruiseId && candidateCruiseId !== expectedCruiseId) {
+      throw new ApiError('Danh sách nhân viên phân công không khớp với chuyến đang xem.', 502)
+    }
     const status = text(item.status) ? item.status.trim().toUpperCase() : ''
     if (status !== 'ACTIVE') continue
-    const role = text(item.role) ? item.role.trim().toUpperCase() : ''
-    const roles = Array.isArray(item.roles) ? item.roles.map(r => (text(r) ? r.trim().toUpperCase() : '')) : []
-    if (role === 'ADMIN' || roles.includes('ADMIN')) continue
     const fullName = text(item.fullName) && item.fullName.trim()
       ? item.fullName.trim()
       : text(item.staffName) && item.staffName.trim()
@@ -99,6 +107,7 @@ export function decodeAssignedStaffCandidates(value: unknown): AssignedCompanySt
           : item.userId
     candidates.push({
       userId: item.userId,
+      cruiseId: candidateCruiseId,
       username: text(item.username) ? item.username : null,
       fullName,
       roleInCruise: text(item.roleInCruise) ? item.roleInCruise : null,
@@ -161,7 +170,7 @@ export const asmSupplyApi = {
     return decodeInternalGuidanceResult(value, activityId, responsibleUserId.trim())
   },
   async assignedStaffCandidates(cruiseId: string, signal?: AbortSignal): Promise<AssignedCompanyStaffCandidate[]> {
-    return decodeAssignedStaffCandidates(await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/staff`, { signal }))
+    return decodeAssignedStaffCandidates(await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/staff`, { signal }), cruiseId)
   },
 }
 

@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { ApiError, useReadQuery } from '@/shared/api'
+import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Button, Field, Loading, Modal, Notice } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { asmSupplyApi, selectionsFor, type InternalGuidanceResult, type SupplyOption, type SupplySelection, type SupplyTarget } from '../api/asm-v3-api'
+import { decodeActivities, type ScopedActivity } from '../api/scoped-activity'
 import { formatDecimal } from '../model/crm-v3-economics'
 import {
   componentLabel,
@@ -14,7 +15,7 @@ import {
   optionSelectable,
   quantityError,
   supplyErrorMessages,
-  type ActivitySupplySourceStatus,
+  type ActivitySourceClassification,
 } from '../model/service-supply'
 import styles from './AsmV3.module.css'
 
@@ -39,33 +40,40 @@ function errorText(cause: unknown) {
   return supplyErrorMessages[cause.code ?? ''] ?? messages[cause.code ?? ''] ?? businessErrorMessage(cause.code, cause.message)
 }
 
-export function AsmSupplyRow({ name, rows, supplierNames, canEdit, onOpen, activitySourceStatus, internalGuidanceStaffLabel }: {
+export function AsmSupplyRow({ name, rows, supplierNames, canEdit, onOpen, activityClassification, internalGuidanceStaffLabel }: {
   name: string
   rows: SupplySelection[]
   supplierNames: ReadonlyMap<string, string>
   canEdit: boolean
   onOpen: () => void
-  activitySourceStatus?: ActivitySupplySourceStatus
+  activityClassification?: ActivitySourceClassification
   internalGuidanceStaffLabel?: string | null
 }) {
   const active = rows.find(row => row.status !== 'CANCELLED')
   const duplicate = rows.filter(row => row.status !== 'CANCELLED').length > 1
-  const isInternalConfirmed = !active && activitySourceStatus === 'INTERNAL_CONFIRMED'
-  const isInternalUnverified = !active && activitySourceStatus === 'INTERNAL_UNVERIFIED_READBACK'
+  const status = activityClassification?.status
+  const isInternalConfirmed = !active && status === 'INTERNAL_CONFIRMED'
+  const isInternalUnverified = !active && status === 'INTERNAL_UNVERIFIED_READBACK'
+  const isConflicting = status === 'CONFLICTING_EVIDENCE'
   return <section className={styles.supply} aria-label={`Nguồn cung · ${name}`}>
     {duplicate && <p role="status">Có nhiều lựa chọn hiện hành. Cần đối chiếu trước khi chỉnh sửa.</p>}
-    {active
-      ? <span>Nguồn cung ngoài: {(active.supplierId ? supplierNames.get(active.supplierId) : null) ?? 'Chưa xác minh tên nhà cung cấp'} · {formatDecimal(active.quantity)} {active.unit} · Giá vốn {unitCostText(active)} · Thành tiền dự kiến {estimatedSupplyAmount(active.quantity, active.unitCost, active.currency)}</span>
-      : isInternalConfirmed
-        ? <span>Hướng dẫn nội bộ (nhân viên công ty · 0 VND){internalGuidanceStaffLabel ? ` · Phụ trách: ${internalGuidanceStaffLabel}` : ''}</span>
-        : isInternalUnverified
-          ? <span>Đã gán phụ trách · 0 VND (chưa xác minh cờ nguồn nội bộ từ GET /activities){internalGuidanceStaffLabel ? ` · ${internalGuidanceStaffLabel}` : ''}</span>
-          : <span>Chưa chọn nguồn cung</span>}
+    {activityClassification?.contradictsCachedPut && (
+      <p role="status">Dữ liệu máy chủ hiện hành khác với lần lưu hướng dẫn nội bộ trước đó; ưu tiên dữ liệu máy chủ.</p>
+    )}
+    {isConflicting
+      ? <span>Xung đột nguồn tổ chức · Cần đối chiếu lại dữ liệu máy chủ trước khi thao tác</span>
+      : active
+        ? <span>Nguồn cung ngoài: {(active.supplierId ? supplierNames.get(active.supplierId) : null) ?? 'Chưa xác minh tên nhà cung cấp'} · {formatDecimal(active.quantity)} {active.unit} · Giá vốn {unitCostText(active)} · Thành tiền dự kiến {estimatedSupplyAmount(active.quantity, active.unitCost, active.currency)}</span>
+        : isInternalConfirmed
+          ? <span>Hướng dẫn nội bộ (nhân viên công ty · 0 VND){internalGuidanceStaffLabel ? ` · Phụ trách: ${internalGuidanceStaffLabel}` : ''}</span>
+          : isInternalUnverified
+            ? <span>Đã gán phụ trách · Chưa xác minh cờ nguồn nội bộ từ GET /activities{internalGuidanceStaffLabel ? ` · ${internalGuidanceStaffLabel}` : ''}</span>
+            : <span>Chưa chọn nguồn cung</span>}
     {active && deliveryText(active) && <span>{deliveryText(active)}</span>}
     {active && active.status !== 'DRAFT' && <span>Nguồn cung đã khóa</span>}
     {rows.some(row => row.status === 'CANCELLED') && <span>Có lựa chọn đã hủy</span>}
-    {(canEdit && (!active || active.status === 'DRAFT') || rows.length > 0 || isInternalConfirmed || isInternalUnverified) && <Button size="compact" tone="secondary" autoWidth onClick={onOpen}>
-      {canEdit && !active && !isInternalConfirmed ? 'Chọn nguồn cung' : 'Xem nguồn cung'}
+    {(canEdit && (!active || active.status === 'DRAFT') || rows.length > 0 || isInternalConfirmed || isInternalUnverified || isConflicting) && <Button size="compact" tone="secondary" autoWidth onClick={onOpen}>
+      {canEdit && !active && !isInternalConfirmed && !isInternalUnverified && !isConflicting ? 'Chọn nguồn cung' : 'Xem nguồn cung'}
     </Button>}
   </section>
 }
@@ -73,13 +81,14 @@ export function AsmSupplyRow({ name, rows, supplierNames, canEdit, onOpen, activ
 type Pending =
   | { action: 'select'; offeringId: string; quantity: number }
   | { action: 'cancel'; assignmentId: string }
+  | { action: 'internal_guidance'; activityId: string; responsibleUserId: string; unresolvedReadback?: boolean }
 
 export type ActivityInternalGuidanceContext = {
   sourceActivityId?: string | null
   responsibleUserId?: string | null
   internalGuidanceSource?: boolean | null
   internalGuidanceAllowed?: boolean | null
-  confirmedInternalGuidance?: boolean
+  classification: ActivitySourceClassification
 }
 
 type SelectionProps = {
@@ -101,11 +110,12 @@ export function AsmSupplySelection(props: SelectionProps) {
 function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, revision, activityContext, onInternalGuidanceSaved, onClose, onChanged }: SelectionProps) {
   const access = useSessionAccess()
   const isActivity = target.kind === 'ACTIVITY'
+  const classification = activityContext?.classification
+  const externalBlocked = Boolean(isActivity && classification?.blocksExternalSelection)
   const [sourceMode, setSourceMode] = useState<'EXTERNAL' | 'INTERNAL'>(
-    isActivity && (activityContext?.internalGuidanceSource === true || activityContext?.confirmedInternalGuidance === true)
-      ? 'INTERNAL'
-      : 'EXTERNAL',
+    externalBlocked ? 'INTERNAL' : 'EXTERNAL',
   )
+  const effectiveSourceMode: 'EXTERNAL' | 'INTERNAL' = externalBlocked ? 'INTERNAL' : sourceMode
   const [selectedStaffId, setSelectedStaffId] = useState(activityContext?.responsibleUserId ?? '')
   const [offeringId, setOfferingId] = useState('')
   const [quantity, setQuantity] = useState('')
@@ -125,8 +135,8 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     return () => { canWriteNow.current = false }
   }, [writable])
   const canSwitchInternal = isActivity && writable && !pending && (!active || active.status === 'DRAFT')
-  const choosingExternal = sourceMode === 'EXTERNAL' && writable && !active && !pending
-  const choosingInternal = isActivity && sourceMode === 'INTERNAL' && canSwitchInternal
+  const choosingExternal = effectiveSourceMode === 'EXTERNAL' && !externalBlocked && writable && !active && !pending
+  const choosingInternal = isActivity && effectiveSourceMode === 'INTERNAL' && canSwitchInternal
   const canReadStaff = access.has('CRUISE_STAFF_READ')
   const staffScope = 'asm-internal-guidance-staff:' + access.userId + ':' + cruiseId
   const staffCandidates = useReadQuery(
@@ -143,6 +153,7 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
   const canSubmitInternal = Boolean(
     choosingInternal
     && !busy
+    && !pending
     && !catalogDisallowed
     && staffCandidatesFresh
     && selectedStaffId
@@ -160,17 +171,86 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     (selected?.maxQuantity == null || numeric <= selected.maxQuantity)
   const optionsFresh = !options.stale && !!options.data
 
-  async function saveInternalGuidance() {
-    if (lock.current || !canSubmitInternal) return
+  async function reconcileInternalGuidance(intent: Extract<Pending, { action: 'internal_guidance' }>) {
+    if (lock.current) return
     lock.current = true
     setBusy(true)
     setError('')
+    try {
+      const [allSupply, allActivities] = await Promise.all([
+        asmSupplyApi.list(cruiseId),
+        apiRequest<ScopedActivity[]>(`/cruise-plans/${encodeURIComponent(cruiseId)}/activities`).then(list => decodeActivities(list, cruiseId)),
+      ])
+      const targetRows = selectionsFor(allSupply, target)
+      setVerified({ source: rows, rows: targetRows })
+      onChanged()
+      const act = allActivities.find(item => item.id === intent.activityId)
+      const hasActiveExternal = targetRows.some(r => r.status !== 'CANCELLED')
+      const matchesFields = Boolean(
+        act
+        && !hasActiveExternal
+        && act.responsibleUserId === intent.responsibleUserId
+        && act.price === 0
+        && act.currencyCode?.trim().toUpperCase() === 'VND',
+      )
+      if (act?.internalGuidanceSource === true && matchesFields) {
+        onInternalGuidanceSaved?.({
+          activityId: intent.activityId,
+          internalGuidanceSource: true,
+          responsibleUserId: intent.responsibleUserId,
+          price: 0,
+          currencyCode: 'VND',
+        })
+        setPending(null)
+        onClose()
+        return
+      }
+      if (act?.internalGuidanceSource === false) {
+        setPending(null)
+        setError('Máy chủ xác nhận hướng dẫn nội bộ chưa được áp dụng. Kiểm tra lại trước khi thao tác.')
+        return
+      }
+      // GET /activities omits internalGuidanceSource (BE_CONTRACT_GAP) or state does not match:
+      // Never claim complete persistence verification and never auto-replay PUT.
+      setPending({ ...intent, unresolvedReadback: true })
+      setError(
+        matchesFields
+          ? 'Dữ liệu đọc lại có nhân viên phụ trách và giá 0 VND nhưng GET /activities không trả cờ internalGuidanceSource (BE_CONTRACT_GAP), chưa thể xác minh hoàn tất lưu trữ. Hệ thống không tự gửi lại yêu cầu lưu.'
+          : 'Chưa xác nhận được trạng thái hướng dẫn nội bộ sau lỗi không rõ kết quả. Hệ thống không tự gửi lại PUT; dùng nút làm mới chỉ đọc để đối chiếu.',
+      )
+    } catch {
+      setPending({ ...intent, unresolvedReadback: true })
+      setError('Chưa đọc được dữ liệu đối chiếu từ máy chủ. Hệ thống không tự gửi lại PUT; hãy thử làm mới chỉ đọc.')
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function saveInternalGuidance() {
+    if (lock.current || !canSubmitInternal || !!pending) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    const intent: Extract<Pending, { action: 'internal_guidance' }> = {
+      action: 'internal_guidance',
+      activityId: target.id,
+      responsibleUserId: selectedStaffId,
+    }
     try {
       const result = await asmSupplyApi.configureInternalGuidance(cruiseId, target.id, selectedStaffId)
       onInternalGuidanceSaved?.(result)
       onChanged()
       onClose()
     } catch (cause) {
+      const uncertain = mutationOutcomeUnknown(cause) || (cause instanceof ApiError && cause.status >= 500)
+      if (uncertain) {
+        setPending(intent)
+        lock.current = false
+        setBusy(false)
+        await reconcileInternalGuidance(intent)
+        return
+      }
       if (cause instanceof ApiError && [401, 403].includes(cause.status)) setForbidden(true)
       setError(errorText(cause))
       onChanged()
@@ -180,7 +260,7 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     }
   }
 
-  async function reconcile(intent: Pending, knownRejected = false) {
+  async function reconcile(intent: Exclude<Pending, { action: 'internal_guidance' }>, knownRejected = false) {
     const all = selectionsFor(await asmSupplyApi.list(cruiseId), target)
     const matched = intent.action === 'select'
       ? all.filter(row => row.status !== 'CANCELLED').length === 1 && all.some(row => ['DRAFT', 'CONFIRMED'].includes(row.status) && row.offeringId === intent.offeringId && Number(row.quantity) === intent.quantity)
@@ -203,7 +283,7 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     }
   }
 
-  async function run(intent: Pending, retryRead = false) {
+  async function run(intent: Exclude<Pending, { action: 'internal_guidance' }>, retryRead = false) {
     if (lock.current || !retryRead && (!writable || !!pending)) return
     lock.current = true
     setBusy(true)
@@ -253,26 +333,39 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
 
   const formId = 'asm-supply-quantity-form'
   const internalFormId = 'asm-internal-guidance-form'
-  return <Modal title="Nguồn cung" description={target.name} busy={busy || !!pending} dirty={!!(offeringId || quantity || (choosingInternal && selectedStaffId && selectedStaffId !== (activityContext?.responsibleUserId ?? ''))) && !pending}
+  const isInternalPending = pending?.action === 'internal_guidance'
+  const allowCloseWhilePending = Boolean(isInternalPending && pending.unresolvedReadback && !busy)
+  return <Modal title="Nguồn cung" description={target.name} busy={busy || (!!pending && !allowCloseWhilePending)} dirty={!!(offeringId || quantity || (choosingInternal && selectedStaffId && selectedStaffId !== (activityContext?.responsibleUserId ?? ''))) && !pending}
     onClose={onClose} footer={<>
-      {!pending && <Button tone="secondary" onClick={confirmCancel ? () => setConfirmCancel(false) : onClose} disabled={busy}>{confirmCancel ? 'Quay lại' : 'Đóng'}</Button>}
-      {pending && <Button onClick={() => void run(pending, true)} disabled={busy}>Đối chiếu lựa chọn</Button>}
-      {!pending && sourceMode === 'EXTERNAL' && writable && active?.status === 'DRAFT' && (confirmCancel
+      {(!pending || allowCloseWhilePending) && <Button tone="secondary" onClick={confirmCancel ? () => setConfirmCancel(false) : onClose} disabled={busy}>{confirmCancel ? 'Quay lại' : 'Đóng'}</Button>}
+      {pending && pending.action !== 'internal_guidance' && <Button onClick={() => void run(pending, true)} disabled={busy}>Đối chiếu lựa chọn</Button>}
+      {isInternalPending && <Button tone="secondary" onClick={() => void reconcileInternalGuidance(pending)} disabled={busy}>Làm mới đối chiếu (chỉ đọc)</Button>}
+      {!pending && effectiveSourceMode === 'EXTERNAL' && !externalBlocked && writable && active?.status === 'DRAFT' && (confirmCancel
         ? <Button tone="danger" disabled={busy} onClick={() => void run({ action: 'cancel', assignmentId: active.assignmentId })}>Xác nhận hủy</Button>
         : <Button tone="secondary" disabled={busy} onClick={() => setConfirmCancel(true)}>Hủy để thay nguồn cung</Button>)}
       {choosingExternal && <Button type="submit" form={formId} disabled={busy || !optionsFresh || !selected || !quantityValid}>Lưu lựa chọn</Button>}
       {choosingInternal && <Button type="submit" form={internalFormId} disabled={!canSubmitInternal}>Lưu hướng dẫn nội bộ</Button>}
     </>}>
     {error && <Notice title="Chưa hoàn tất thao tác" tone="warning">{error}</Notice>}
+    {classification?.contradictsCachedPut && (
+      <Notice title="Dữ liệu máy chủ khác với kết quả lưu trước đó" tone="warning">
+        <p>Dữ liệu hiện hành từ máy chủ đã thay đổi so với lần lưu hướng dẫn nội bộ trước đó. Hệ thống ưu tiên dữ liệu máy chủ.</p>
+      </Notice>
+    )}
+    {externalBlocked && classification?.externalBlockReason && (
+      <Notice title="Tạm khóa chọn nguồn cung ngoài" tone="info">
+        <p>{classification.externalBlockReason}</p>
+      </Notice>
+    )}
     {canSwitchInternal && (
-      <fieldset disabled={busy} className={styles.options}>
+      <fieldset disabled={busy || !!pending} className={styles.options}>
         <legend>Hình thức tổ chức hoạt động</legend>
         <label className={styles.option}>
-          <input type="radio" name="asm-activity-source-mode" checked={sourceMode === 'EXTERNAL'} onChange={() => { setSourceMode('EXTERNAL'); setError('') }} />
-          <span><strong>Nguồn cung ngoài (nhà cung cấp)</strong><span>Chọn gói cung ứng từ nhà cung cấp đã xác minh.</span></span>
+          <input type="radio" name="asm-activity-source-mode" disabled={externalBlocked} checked={effectiveSourceMode === 'EXTERNAL'} onChange={() => { if (!externalBlocked) { setSourceMode('EXTERNAL'); setError('') } }} />
+          <span><strong>Nguồn cung ngoài (nhà cung cấp)</strong><span>{externalBlocked ? 'Không khả dụng khi hoạt động đang ở trạng thái hướng dẫn nội bộ hoặc chưa xác minh nguồn.' : 'Chọn gói cung ứng từ nhà cung cấp đã xác minh.'}</span></span>
         </label>
         <label className={styles.option}>
-          <input type="radio" name="asm-activity-source-mode" checked={sourceMode === 'INTERNAL'} onChange={() => { setSourceMode('INTERNAL'); setError('') }} />
+          <input type="radio" name="asm-activity-source-mode" checked={effectiveSourceMode === 'INTERNAL'} onChange={() => { setSourceMode('INTERNAL'); setError('') }} />
           <span><strong>Hướng dẫn nội bộ (nhân viên công ty · 0 VND)</strong><span>Sử dụng nhân viên công ty đã được CRM phân công vào chuyến.</span></span>
         </label>
       </fieldset>
@@ -308,11 +401,11 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
             )}
             {staffCandidatesFresh && staffCandidates.data && staffCandidates.data.length === 0 && (
               <Notice title="Chưa có nhân viên công ty hợp lệ được phân công vào chuyến" tone="warning">
-                <p>Yêu cầu Quản lý lịch trình (CRM) phân công nhân viên công ty (đang hoạt động, không phải ADMIN) vào chuyến trước khi chọn hướng dẫn nội bộ.</p>
+                <p>Yêu cầu Quản lý lịch trình (CRM) phân công nhân viên công ty đang hoạt động vào chuyến trước khi chọn hướng dẫn nội bộ.</p>
               </Notice>
             )}
             {staffCandidatesFresh && staffCandidates.data && staffCandidates.data.length > 0 && (
-              <Field htmlFor="asm-internal-guidance-staff" label="Nhân viên công ty phụ trách hướng dẫn *" hint="Chỉ hiển thị nhân viên công ty đang hoạt động đã được CRM phân công vào chuyến.">
+              <Field htmlFor="asm-internal-guidance-staff" label="Nhân viên công ty phụ trách hướng dẫn *" hint="Hiển thị nhân viên đang hoạt động trong danh sách phân công chuyến. DTO không trả vai trò tài khoản (ADMIN); máy chủ xác minh điều kiện cuối cùng khi lưu.">
                 <select
                   id="asm-internal-guidance-staff"
                   value={selectedStaffId}
@@ -332,16 +425,16 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
         )}
       </form>
     )}
-    {active && sourceMode === 'EXTERNAL' && <div className={styles.supply}>
+    {active && effectiveSourceMode === 'EXTERNAL' && <div className={styles.supply}>
       <p>{(active.supplierId ? supplierNames.get(active.supplierId) : null) ?? 'Chưa xác minh tên nhà cung cấp'} · {formatDecimal(active.quantity)} {active.unit}</p>
       <p>Giá vốn {unitCostText(active)}{deliveryText(active) ? ' · ' + deliveryText(active) : ''}</p>
       <p>Thành tiền dự kiến {estimatedSupplyAmount(active.quantity, active.unitCost, active.currency)} · {componentLabel(active.costComponent)}</p>
     </div>}
-    {confirmCancel && sourceMode === 'EXTERNAL' && <Notice title="Hủy lựa chọn hiện tại?" tone="warning">Sau khi máy chủ xác nhận hủy, bạn có thể chọn phương án khác.</Notice>}
+    {confirmCancel && effectiveSourceMode === 'EXTERNAL' && <Notice title="Hủy lựa chọn hiện tại?" tone="warning">Sau khi máy chủ xác nhận hủy, bạn có thể chọn phương án khác.</Notice>}
     {currentRows.filter(row => row.status === 'CANCELLED').map(row =>
       <p key={row.assignmentId}>Đã hủy · {(row.supplierId ? supplierNames.get(row.supplierId) : null) ?? 'Nguồn cung trước đó'} · {formatDecimal(row.quantity)} {row.unit} · Giá vốn {unitCostText(row)}</p>)}
     {!writable && !pending && <p role="status">Nguồn cung chỉ đọc. Đối chiếu phân công, trạng thái và dữ liệu hiện hành trước khi chỉnh sửa.</p>}
-    {sourceMode === 'EXTERNAL' && (!choosingExternal || !optionsFresh || !options.data?.length) && !active && (offeringId || quantity) && <div className={styles.supply}>
+    {effectiveSourceMode === 'EXTERNAL' && !externalBlocked && (!choosingExternal || !optionsFresh || !options.data?.length) && !active && (offeringId || quantity) && <div className={styles.supply}>
       {offeringId && <p>Phương án đã chọn · {draftOption ? `${draftOption.supplierName} · ${draftOption.code}` : 'Chờ đối chiếu lại'}</p>}
       <Field label="Số lượng" htmlFor="asm-supply-quantity"><input id="asm-supply-quantity" value={quantity} disabled readOnly/></Field>
     </div>}
