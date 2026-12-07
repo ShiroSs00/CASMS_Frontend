@@ -16,8 +16,26 @@ export type CostLine = Omit<CostInput, 'lineKey' | 'expectedRevision' | 'quantit
   estimatedVnd: Decimal | null; status: string
 }
 export type Assumption = {
-  revision: number; minimumOperationalPassengers: number | null; forecastNetFareVnd: Decimal | null
-  forecastAncillaryNetVnd: Decimal | null; assumptionNote: string | null
+  revision: number
+  minimumOperationalPassengers: number | null
+  forecastNetFareVnd: Decimal | null
+  forecastAncillaryNetVnd: Decimal | null
+  assumptionNote: string | null
+  forecastRoomsByType: Record<string, number> | null
+  forecastPackageCount: number | null
+  forecastPackageNetVnd: Decimal | null
+  forecastAvgOccupancy: Decimal | null
+}
+export type SaveEconomicsAssumption = {
+  expectedRevision: number
+  minimumOperationalPassengers: number | null
+  forecastNetFareVnd: string | null
+  forecastAncillaryNetVnd: string | null
+  assumptionNote: string
+  forecastRoomsByType: Record<string, number> | null
+  forecastPackageCount: number | null
+  forecastPackageNetVnd: string | null
+  forecastAvgOccupancy: string | null
 }
 export type Forecast = {
   status: 'COMPLETE' | 'INCOMPLETE' | 'NO_FINITE_BREAK_EVEN'
@@ -62,8 +80,58 @@ function verified<T>(value: T, valid: boolean): T {
   return value
 }
 
+const isNullableNonNegativeDecimal = (value: unknown): value is Decimal | null => {
+  if (value === null || value === undefined) return true
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0
+  if (typeof value === 'string') return /^\d+(?:\.\d+)?$/.test(value.trim())
+  return false
+}
+const isNullableRoomsMap = (value: unknown): value is Record<string, number> | null => {
+  if (value === null || value === undefined) return true
+  if (typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.entries(value as Record<string, unknown>).every(
+    ([key, count]) => key.trim().length > 0 && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0,
+  )
+}
+
+export function decodeEconomicsAssumption(value: unknown): Assumption {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError('Chưa xác minh được dữ liệu giả định kinh tế của chuyến.', 502)
+  }
+  const row = value as Record<string, unknown>
+  if (
+    typeof row.revision !== 'number' || !isRevision(row.revision)
+    || (row.minimumOperationalPassengers != null && (typeof row.minimumOperationalPassengers !== 'number' || !Number.isSafeInteger(row.minimumOperationalPassengers) || row.minimumOperationalPassengers <= 0))
+    || !isNullableNonNegativeDecimal(row.forecastNetFareVnd)
+    || !isNullableNonNegativeDecimal(row.forecastAncillaryNetVnd)
+    || (row.assumptionNote != null && typeof row.assumptionNote !== 'string')
+    || !isNullableRoomsMap(row.forecastRoomsByType)
+    || (row.forecastPackageCount != null && (typeof row.forecastPackageCount !== 'number' || !Number.isSafeInteger(row.forecastPackageCount) || row.forecastPackageCount < 0))
+    || !isNullableNonNegativeDecimal(row.forecastPackageNetVnd)
+    || !isNullableNonNegativeDecimal(row.forecastAvgOccupancy)
+  ) {
+    throw new ApiError('Dữ liệu giả định kinh tế từ máy chủ không đúng định dạng.', 502)
+  }
+  const rooms = row.forecastRoomsByType == null
+    ? null
+    : Object.fromEntries(
+        Object.entries(row.forecastRoomsByType as Record<string, number>).map(([k, v]) => [k.trim().toUpperCase(), v]),
+      )
+  return {
+    revision: row.revision,
+    minimumOperationalPassengers: (row.minimumOperationalPassengers as number | null | undefined) ?? null,
+    forecastNetFareVnd: (row.forecastNetFareVnd as Decimal | null | undefined) ?? null,
+    forecastAncillaryNetVnd: (row.forecastAncillaryNetVnd as Decimal | null | undefined) ?? null,
+    assumptionNote: (row.assumptionNote as string | null | undefined) ?? null,
+    forecastRoomsByType: rooms,
+    forecastPackageCount: (row.forecastPackageCount as number | null | undefined) ?? null,
+    forecastPackageNetVnd: (row.forecastPackageNetVnd as Decimal | null | undefined) ?? null,
+    forecastAvgOccupancy: (row.forecastAvgOccupancy as Decimal | null | undefined) ?? null,
+  }
+}
+
 const checkCosts = (value: CostLine[]) => verified(value, Array.isArray(value) && value.every(line => Boolean(line?.lineKey) && isRevision(line.revision)))
-const checkAssumption = (value: Assumption) => verified(value, Boolean(value) && isRevision(value.revision))
+const checkAssumption = (value: unknown) => decodeEconomicsAssumption(value)
 const checkForecast = (value: Forecast) => verified(value, Boolean(value) && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status))
 const checkSupply = (value: SupplyCosts) => verified(value, Boolean(value) && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
   && isRevision(value.missingPriceCount) && Array.isArray(value.totals) && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isRevision(row.assignments)
@@ -120,12 +188,11 @@ export const crmV3Api = {
   costLines: (id: string, signal: AbortSignal) => apiRequest<CostLine[]>(`${preparationPath(id)}/cost-lines`, { signal }).then(checkCosts),
   saveCost: (id: string, body: CostInput) => apiRequest<CostLine>(`${preparationPath(id)}/cost-lines`, { method: 'PUT', body })
     .then(value => verified(value, Boolean(value?.lineKey) && (!body.lineKey || value.lineKey === body.lineKey) && isRevision(value.revision))),
-  assumption: (id: string, signal: AbortSignal) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { signal }).then(checkAssumption),
-  saveAssumption: (id: string, body: {
-    expectedRevision: number; minimumOperationalPassengers: number | null
-    forecastNetFareVnd: string | null; forecastAncillaryNetVnd: string | null; assumptionNote: string
-  }) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { method: 'PUT', body })
-    .then(value => verified(value, Boolean(value) && value.revision === body.expectedRevision + 1)),
+  assumption: (id: string, signal: AbortSignal) => apiRequest<unknown>(`${preparationPath(id)}/economics-assumption`, { signal }).then(checkAssumption),
+  saveAssumption: (id: string, body: SaveEconomicsAssumption) =>
+    apiRequest<unknown>(`${preparationPath(id)}/economics-assumption`, { method: 'PUT', body })
+      .then(checkAssumption)
+      .then(value => verified(value, value.revision === body.expectedRevision + 1)),
   forecast: (id: string, signal: AbortSignal) => apiRequest<Forecast>(`${preparationPath(id)}/economics-forecast`, { signal }).then(checkForecast),
   supplyCosts: (id: string, signal: AbortSignal) => apiRequest<SupplyCosts>(`${preparationPath(id)}/supply-costs`, { signal }).then(checkSupply),
   serviceSupply: (id: string, signal: AbortSignal): Promise<SupplySelection[]> => apiRequest<unknown>(`${planPath(id)}/service-supply`, { signal }).then(decodeServiceSupply),

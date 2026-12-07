@@ -1,12 +1,37 @@
 import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
+import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
-import { Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
-import { crmV3Api, type Assumption, type CostInput, type CostLine, type CrmRead, type Forecast } from '../api/crm-v3-api'
-import { decimalText, economicsWarnings, formatDecimal, formatMoney, readDecimalInput } from '../model/crm-v3-economics'
+import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
+import {
+  crmV3Api,
+  type Assumption,
+  type CabinProposal,
+  type CostInput,
+  type CostLine,
+  type CrmRead,
+  type Forecast,
+  type SupplyCosts,
+} from '../api/crm-v3-api'
+import type { PlanView } from '../api/mainflow-api'
+import {
+  assumptionToFormValues,
+  buildSaveAssumptionPayload,
+  canonicalCabinTypes,
+  decimalText,
+  economicsWarnings,
+  evaluateRoomMixEstimate,
+  formatDecimal,
+  formatMoney,
+  readDecimalInput,
+  roomFieldKey,
+  supplyComponents,
+  validateAssumptionDraft,
+} from '../model/crm-v3-economics'
+import { classifyV3CommercialMode } from '../model/v3-commercial-classification'
 import styles from './CrmV3.module.css'
 
-type ReadState = { loading: boolean; refreshing: boolean; error: Error | null; retry: () => void }
+type ReadState = { loading: boolean; refreshing?: boolean; error: Error | null; retry: () => void }
 export function CrmReadFeedback({ query, label }: { query: ReadState; label: string }) {
   if (query.error instanceof ApiError && [401, 403].includes(query.error.status)) return <p role="status" className={styles.muted}>{`Chưa có quyền đọc ${label}.`}</p>
   if (query.error) return <Notice title={`Chưa tải được ${label}`} tone="error">
@@ -117,8 +142,9 @@ export function CrmTextField({ fields, name, label, maxLength, hint, inputMode, 
 const basisLabel = { FIXED: 'Cố định', VARIABLE: 'Biến đổi' }
 const costStatus: Record<string, string> = { DRAFT: 'Dự toán', APPROVED: 'Đã duyệt' }
 const forecastLabels = {
-  COMPLETE: 'Đủ dữ liệu dự báo', INCOMPLETE: 'Thiếu dữ liệu dự báo',
-  NO_FINITE_BREAK_EVEN: 'Không có điểm hòa vốn hữu hạn',
+  COMPLETE: 'Đủ dữ liệu dự báo',
+  INCOMPLETE: 'Thiếu dữ liệu dự báo',
+  NO_FINITE_BREAK_EVEN: 'Không xác định được điểm hòa vốn hữu hạn',
 }
 const costFields = { category: 'Nhóm chi phí', unit: 'Đơn vị', description: 'Diễn giải', estimateBasis: 'Căn cứ dự toán' }
 
@@ -129,14 +155,36 @@ function costValues(line: CostLine | null): Record<string, string> {
   }
 }
 
-function assumptionValues(assumption: Assumption): Record<string, string> {
-  return { minimum: decimalText(assumption.minimumOperationalPassengers), fare: decimalText(assumption.forecastNetFareVnd),
-    ancillary: decimalText(assumption.forecastAncillaryNetVnd), note: assumption.assumptionNote ?? '' }
-}
-
-export function CrmEconomics({ cruiseId, refreshKey, forecast, budget, capacity, expectedPassengers, canEdit, onChanged, anchorId }: {
-  cruiseId: string; refreshKey: string; forecast: CrmRead<Forecast>; budget: string | null; capacity: number | null; expectedPassengers: number | null
-  canEdit: boolean; onChanged: () => void; anchorId?: string
+export function CrmEconomics({
+  cruiseId,
+  refreshKey,
+  forecast,
+  budget,
+  capacity,
+  expectedPassengers,
+  canEdit,
+  onChanged,
+  anchorId,
+  plan,
+  cabins,
+  supplyCosts,
+  currency,
+  plannedScope,
+}: {
+  cruiseId: string
+  refreshKey: string
+  forecast: CrmRead<Forecast>
+  budget: string | null
+  capacity: number | null
+  expectedPassengers: number | null
+  canEdit: boolean
+  onChanged: () => void
+  anchorId?: string
+  plan?: { data: PlanView | null; loading: boolean; refreshing?: boolean; error: Error | null }
+  cabins?: CrmRead<CabinProposal[]>
+  supplyCosts?: CrmRead<SupplyCosts>
+  currency?: string | null
+  plannedScope?: string | null
 }) {
   const lineKey = `crm-cost-lines:${cruiseId}`
   const assumptionKey = `crm-economics-assumption:${cruiseId}`
@@ -146,71 +194,221 @@ export function CrmEconomics({ cruiseId, refreshKey, forecast, budget, capacity,
   const [assumptionEditor, setAssumptionEditor] = useState<Assumption | null>(null)
   const [saved, setSaved] = useState('')
   const currentLine = lines.data?.find(line => line.lineKey === costEditor?.line?.lineKey)
+
+  const commercialMode = classifyV3CommercialMode({
+    plan: plan?.data,
+    planLoading: plan?.loading,
+    planError: plan?.error,
+    planStale: Boolean(plan?.refreshing),
+    roomProposals: cabins?.data,
+    roomProposalsLoading: cabins?.loading,
+    roomProposalsError: cabins?.error,
+    roomProposalsStale: cabins?.stale,
+  })
+  // V3 confirmed OR new preparation (no staffing dispatched yet) uses room-mix editor.
+  // Historical legacy cruises (V2/LEGACY staffing without room proposals) keep fare-based editor.
+  const isHistoricalLegacy = commercialMode === 'LEGACY_CONFIRMED'
+    && Boolean(plan?.data?.staffingApproval && plan.data.staffingApproval.workflowVersion !== 'V3')
+    && !assumption.data?.forecastRoomsByType
+  const useRoomMix = !isHistoricalLegacy
+  const modeUnknown = commercialMode === 'UNKNOWN' && Boolean(plan)
+
   const linesWritable = canEdit && !lines.stale && Boolean(lines.data)
-  const assumptionWritable = canEdit && !assumption.stale && Boolean(assumption.data)
+  const assumptionWritable = canEdit && !assumption.stale && Boolean(assumption.data) && !modeUnknown
   const refreshEconomics = (message: string, retry: () => void) => { setSaved(message); retry(); forecast.retry(); onChanged() }
   const f = forecast.data
   const a = assumption.data
-  const warnings = f && !forecast.stale ? economicsWarnings(f, capacity, budget) : []
+  const cabinTypes = canonicalCabinTypes(cabins?.data, a?.forecastRoomsByType)
+  const proposalByType = new Map((cabins?.data ?? []).map(row => [row.cabinType.trim().toUpperCase(), row]))
+  const roomMixEstimate = evaluateRoomMixEstimate({
+    roomsByType: a?.forecastRoomsByType,
+    proposals: cabins?.data,
+    expectedPassengers,
+  })
 
-  return <Panel title="Phương án kinh tế" id={anchorId}>
+  const warnings = f && !forecast.stale ? economicsWarnings(f, capacity, budget) : []
+  if (supplyCosts?.data?.status === 'INCOMPLETE') {
+    warnings.push(`Còn ${supplyCosts.data.missingPriceCount} lựa chọn nguồn cung thiếu giá vốn; máy chủ sẽ trả dự báo thiếu dữ liệu cho đến khi bổ sung đủ.`)
+  }
+  if (currency && currency !== 'VND') {
+    warnings.push(`Chuyến đang dùng tiền tệ ${currency}; dự báo hòa vốn hiện chỉ hỗ trợ chuyến nội địa dùng VND.`)
+  }
+  if (plannedScope && plannedScope !== 'DOMESTIC') {
+    warnings.push('Dự báo hòa vốn tự động hiện chỉ áp dụng cho phạm vi chuyến nội địa (VND).')
+  }
+
+  return <Panel title="Hiệu quả kinh doanh chuyến" id={anchorId}>
     <div className={styles.section}>
-      {saved && <p role="status">{saved}</p>}
+      {saved && <Notice title="Đã lưu giả định" tone="success"><p>{saved}</p></Notice>}
       {!canEdit && <p className={styles.muted}>Quyền cập nhật phụ thuộc người phụ trách và trạng thái hồ sơ.</p>}
-      <section className={styles.section} aria-label="Dự báo hòa vốn">
-        <CrmReadFeedback query={forecast} label="dự báo hòa vốn" />
+      {modeUnknown && (
+        <Notice title="Đang xác minh nguồn giá thương mại" tone="info">
+          <p>Chưa xác minh đầy đủ hồ sơ chuyến và đề xuất giá phòng từ máy chủ. Tạm khóa ghi đè giả định cho đến khi dữ liệu đồng bộ.</p>
+        </Notice>
+      )}
+
+      {/* 1. Tổng quan dự báo */}
+      <section className={styles.section} aria-label="Tổng quan dự báo">
+        <div className={styles.head}>
+          <h3>Tổng quan dự báo</h3>
+          <Badge
+            label={f ? forecastLabels[f.status] : 'Chưa xác minh'}
+            tone={f?.status === 'COMPLETE' ? 'success' : f?.status === 'NO_FINITE_BREAK_EVEN' ? 'warning' : 'neutral'}
+          />
+        </div>
+        <CrmReadFeedback query={forecast} label="dự báo hiệu quả kinh doanh" />
         <dl className={styles.economicTotals}>
-          <div><dt>Ngân sách vận hành</dt><dd>{formatMoney(budget)}</dd></div>
-          <div><dt>Chi phí dự toán</dt><dd>{formatMoney(f?.projectedCostVnd)}</dd></div>
           <div><dt>Khách dự kiến</dt><dd>{formatDecimal(expectedPassengers, 'khách')}</dd></div>
-          <div><dt>Khách cần để hòa vốn</dt><dd>{formatDecimal(f?.breakEvenPassengers, 'khách')}</dd></div>
+          <div><dt>Tổng chi phí dự toán</dt><dd>{formatMoney(f?.projectedCostVnd)}</dd></div>
+          <div><dt>Khách tối thiểu vận hành</dt><dd>{formatDecimal(f?.minimumOperationalPassengers, 'khách')}</dd></div>
+          <div>
+            <dt>Khách cần để hòa vốn</dt>
+            <dd>
+              {f?.status === 'NO_FINITE_BREAK_EVEN'
+                ? 'Không xác định hữu hạn'
+                : formatDecimal(f?.breakEvenPassengers, 'khách')}
+            </dd>
+          </div>
+          <div><dt>Doanh thu thuần cần đạt/khách</dt><dd>{formatMoney(f?.requiredAverageNetVnd)}</dd></div>
+          <div><dt>Đóng góp bình quân/khách</dt><dd>{formatMoney(f?.contributionVnd)}</dd></div>
         </dl>
-        <h3>Khả năng khai thác</h3>
-        <RecordFacts entries={[
-          ['Sức chứa của tàu', formatDecimal(capacity, 'khách')],
-          ['Khách tối thiểu vận hành', formatDecimal(f?.minimumOperationalPassengers, 'khách')],
-          ['Tình trạng dự báo', f ? forecastLabels[f.status] : 'Chưa xác minh'],
-        ]} />
         {warnings.length > 0 && <Notice title="Các mốc cần cân nhắc" tone="warning">
           <ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
         </Notice>}
-        {f && <details><summary>Căn cứ dự báo hòa vốn</summary><RecordFacts entries={[
-          ['Khách dùng trong dự báo', formatDecimal(f.passengers, 'khách')],
-          ['Chi phí cố định', formatMoney(f.fixedVnd)],
-          ['Chi phí biến đổi mỗi khách', formatMoney(f.variablePerPassengerVnd)],
-          ['Phần đóng góp mỗi khách', formatMoney(f.contributionVnd)],
-          ['Doanh thu thuần bình quân cần đạt mỗi khách', formatMoney(f.requiredAverageNetVnd)],
-        ]} /></details>}
-        <p className={styles.muted}>Dự báo dùng các dòng chi phí. Giá vốn nguồn cung được theo dõi tại Phối hợp chuyến.</p>
       </section>
 
-      <section className={styles.section} aria-label="Giả định kinh tế">
-        <div className={styles.head}><h3>Giả định kinh tế</h3>
-          {assumptionWritable && a && <Button tone="secondary" size="compact" onClick={() => setAssumptionEditor(a)}>Cập nhật giả định</Button>}
+      {/* 2. Cơ cấu phòng dự kiến bán (V3) & 3. Doanh thu gói dịch vụ và phụ trợ */}
+      <section className={styles.section} aria-label="Giả định doanh thu và cơ cấu phòng">
+        <div className={styles.head}>
+          <h3>{useRoomMix ? 'Cơ cấu phòng dự kiến bán' : 'Giả định doanh thu (chuyến lịch sử)'}</h3>
+          {assumptionWritable && a && (
+            <Button tone="secondary" size="compact" onClick={() => setAssumptionEditor(a)}>
+              Cập nhật giả định kinh tế
+            </Button>
+          )}
         </div>
         <CrmReadFeedback query={assumption} label="giả định kinh tế" />
-        {a && <><RecordFacts entries={[
-          ['Khách tối thiểu vận hành', formatDecimal(a.minimumOperationalPassengers, 'khách')],
-          ['Doanh thu vé thuần mỗi khách', formatMoney(a.forecastNetFareVnd)],
-          ['Doanh thu phụ trợ thuần mỗi khách', formatMoney(a.forecastAncillaryNetVnd)],
-        ]} /><p className={styles.text}>{a.assumptionNote ?? 'Chưa nhập căn cứ dự báo.'}</p></>}
+        {cabins && <CrmReadFeedback query={cabins} label="đề xuất giá phòng" />}
+
+        {a && useRoomMix && (
+          <>
+            {cabinTypes.length > 0 ? (
+              <DataTable
+                label="Cơ cấu phòng dự kiến bán theo hạng"
+                headers={['Hạng phòng', 'Số phòng hiện có', 'Giá/phòng dự kiến', 'Số phòng dự kiến bán']}
+                numericColumns={[2, 3]}
+              >
+                {cabinTypes.map(type => {
+                  const prop = proposalByType.get(type)
+                  const rate = prop?.enteredRoomAmountVnd ?? prop?.proposedRoomAmountVnd ?? null
+                  const forecastCount = a.forecastRoomsByType?.[type]
+                  return (
+                    <tr key={type}>
+                      <th scope="row">
+                        {cabinTypeLabel(type)}
+                        {prop?.stale && <p className={styles.muted}>Đề xuất giá cần đối chiếu lại</p>}
+                      </th>
+                      <td>Chưa có dữ liệu tồn phòng</td>
+                      <td>{rate != null ? formatMoney(rate) : 'Chưa có giá phòng'}</td>
+                      <td>{forecastCount != null ? formatDecimal(forecastCount, 'phòng') : 'Chưa nhập'}</td>
+                    </tr>
+                  )
+                })}
+              </DataTable>
+            ) : (
+              <p className={styles.muted}>Chưa có danh mục đề xuất giá phòng để lập cơ cấu phòng dự kiến bán.</p>
+            )}
+
+            {roomMixEstimate.missingPriceTypes.length > 0 && (
+              <Notice title="Thiếu giá phòng cho hạng đã chọn" tone="warning">
+                <p>Các hạng phòng chưa có giá hợp lệ: {roomMixEstimate.missingPriceTypes.map(cabinTypeLabel).join(', ')}. Máy chủ sẽ đánh dấu dự báo thiếu dữ liệu.</p>
+              </Notice>
+            )}
+
+            <p className={styles.muted}>
+              Tổng phòng dự kiến: <strong>{formatDecimal(roomMixEstimate.totalRooms, 'phòng')}</strong>
+              {roomMixEstimate.estimatedRoomRevenueVnd != null && (
+                <> · Ước tính doanh thu phòng theo giả định (chưa gồm thuế/phí): <strong>{formatMoney(roomMixEstimate.estimatedRoomRevenueVnd)}</strong></>
+              )}
+              {' · '}Sức chứa chi tiết từng hạng phòng do máy chủ kiểm tra theo công thức giới hạn tối đa 2 khách/phòng.
+            </p>
+          </>
+        )}
+
+        {a && (
+          <>
+            <h3>Doanh thu gói dịch vụ và phụ trợ</h3>
+            <RecordFacts entries={[
+              ...(!useRoomMix ? [['Doanh thu vé thuần mỗi khách', formatMoney(a.forecastNetFareVnd)] as [string, string]] : []),
+              ['Số gói dịch vụ dự kiến bán', a.forecastPackageCount == null ? 'Chưa nhập' : formatDecimal(a.forecastPackageCount, 'gói')],
+              ['Doanh thu thuần dự kiến mỗi gói', formatMoney(a.forecastPackageNetVnd)],
+              ['Doanh thu phụ trợ thuần mỗi khách', formatMoney(a.forecastAncillaryNetVnd)],
+              ['Số khách trung bình dự kiến mỗi phòng', a.forecastAvgOccupancy == null ? 'Chưa nhập' : formatDecimal(a.forecastAvgOccupancy, 'khách/phòng')],
+            ]} />
+            <p className={styles.muted}>
+              Chỉ tiêu số khách trung bình mỗi phòng được lưu cùng giả định để tham khảo; công thức điểm hòa vốn hiện hành trên máy chủ chưa tự động điều chỉnh theo chỉ tiêu này.
+            </p>
+          </>
+        )}
       </section>
 
-      <section className={styles.section} aria-label="Dòng chi phí">
-        <div className={styles.head}><h3>Dòng chi phí</h3>
+      {/* 4. Chi phí và ngân sách */}
+      <section className={styles.section} aria-label="Chi phí và ngân sách">
+        <div className={styles.head}>
+          <h3>Chi phí và ngân sách</h3>
           {linesWritable && <Button tone="secondary" size="compact" onClick={() => setCostEditor({ line: null, initial: costValues(null) })}>Thêm dòng chi phí</Button>}
         </div>
+        <RecordFacts entries={[
+          ['Ngân sách vận hành dự kiến', formatMoney(budget)],
+          ['Tổng chi phí dự toán (máy chủ đã đối soát)', formatMoney(f?.projectedCostVnd)],
+          ['Chi phí cố định (máy chủ)', formatMoney(f?.fixedVnd)],
+          ['Chi phí biến đổi mỗi khách (máy chủ)', formatMoney(f?.variablePerPassengerVnd)],
+          [
+            'Tình trạng giá vốn nguồn cung',
+            !supplyCosts?.data
+              ? 'Chưa xác minh'
+              : supplyCosts.data.status === 'NO_SELECTIONS'
+                ? 'Chưa có lựa chọn nguồn cung (không mặc định bằng 0)'
+                : supplyCosts.data.status === 'INCOMPLETE'
+                  ? `Thiếu giá vốn cho ${supplyCosts.data.missingPriceCount} lựa chọn`
+                  : supplyCosts.data.totals.map(t => `${supplyComponents[t.component] ?? t.component}: ${formatMoney(t.amount, t.currency)}`).join(' · '),
+          ],
+        ]} />
+        <p className={styles.muted}>
+          Ngân sách vận hành là hạn mức chi dự kiến, không cộng vào tổng chi phí. Máy chủ tự tổng hợp dòng chi phí nhập riêng với giá vốn nguồn cung VND và khử trùng lặp chi phí nhân công trọn gói.
+        </p>
+
         <CrmReadFeedback query={lines} label="dòng chi phí" />
-        {lines.data && (lines.data.length ? <DataTable label="Dòng chi phí chuyến" headers={['Chi phí và căn cứ', 'Cách tính', 'Số lượng', 'Đơn giá', 'Dự toán', 'Trạng thái và phiên bản', 'Thao tác']} numericColumns={[2, 3, 4]}>
-          {lines.data.map(line => <tr key={line.lineKey}>
-            <th scope="row">{line.description}<p className={styles.muted}>{line.category}</p><p className={styles.text}>{line.estimateBasis}</p></th>
-            <td>{basisLabel[line.basis] ?? 'Chưa xác định'}</td><td>{formatDecimal(line.quantity, line.unit)}</td>
-            <td>{formatMoney(line.unitCost)}</td><td>{formatMoney(line.estimatedVnd)}</td>
-            <td>{costStatus[line.status] ?? 'Chưa xác định'}<p>Phiên bản {line.revision}</p>{line.ownerRole !== 'CRUISE_MANAGER' && <p>Do bộ phận khác phụ trách</p>}</td>
-            <td>{linesWritable && line.ownerRole === 'CRUISE_MANAGER' && line.status === 'DRAFT' && <Button tone="text" size="compact"
-              aria-label={`Sửa chi phí ${line.description}`} onClick={() => setCostEditor({ line, initial: costValues(line) })}>Sửa</Button>}</td>
-          </tr>)}
-        </DataTable> : <Empty title="Chưa có dòng chi phí" />)}
+        {lines.data && (lines.data.length ? (
+          <details open>
+            <summary>Dòng chi phí dự toán nhập riêng ({lines.data.length})</summary>
+            <DataTable label="Dòng chi phí chuyến" headers={['Chi phí và căn cứ', 'Cách tính', 'Số lượng', 'Đơn giá', 'Dự toán', 'Trạng thái và phiên bản', 'Thao tác']} numericColumns={[2, 3, 4]}>
+              {lines.data.map(line => <tr key={line.lineKey}>
+                <th scope="row">{line.description}<p className={styles.muted}>{line.category}</p><p className={styles.text}>{line.estimateBasis}</p></th>
+                <td>{basisLabel[line.basis] ?? 'Chưa xác định'}</td><td>{formatDecimal(line.quantity, line.unit)}</td>
+                <td>{formatMoney(line.unitCost)}</td><td>{formatMoney(line.estimatedVnd)}</td>
+                <td>{costStatus[line.status] ?? 'Chưa xác định'}<p>Phiên bản {line.revision}</p>{line.ownerRole !== 'CRUISE_MANAGER' && <p>Do bộ phận khác phụ trách</p>}</td>
+                <td>{linesWritable && line.ownerRole === 'CRUISE_MANAGER' && line.status === 'DRAFT' && <Button tone="text" size="compact"
+                  aria-label={`Sửa chi phí ${line.description}`} onClick={() => setCostEditor({ line, initial: costValues(line) })}>Sửa</Button>}</td>
+              </tr>)}
+            </DataTable>
+          </details>
+        ) : <Empty title="Chưa có dòng chi phí nhập riêng" />)}
+      </section>
+
+      {/* 5. Điểm hòa vốn & 6. Căn cứ dự báo */}
+      <section className={styles.section} aria-label="Điểm hòa vốn và căn cứ dự báo">
+        <h3>Điểm hòa vốn và căn cứ dự báo</h3>
+        <RecordFacts entries={[
+          ['Sức chứa vật lý đã xác minh của tàu', formatDecimal(capacity, 'khách')],
+          ['Số khách dùng trong dự báo máy chủ', formatDecimal(f?.passengers, 'khách')],
+          ['Ngưỡng vận hành tối thiểu', formatDecimal(f?.minimumOperationalPassengers, 'khách')],
+          ['Điểm hòa vốn dự báo', f?.status === 'NO_FINITE_BREAK_EVEN' ? 'Không xác định hữu hạn' : formatDecimal(f?.breakEvenPassengers, 'khách')],
+        ]} />
+        <p className={styles.muted}>
+          Điểm hòa vốn được tính theo cơ cấu phòng, giá phòng và giả định hiện hành; kết quả không phải cam kết lợi nhuận nếu cơ cấu bán thực tế thay đổi.
+        </p>
+        {a && <p className={styles.text}><strong>Căn cứ dự báo:</strong> {a.assumptionNote ?? 'Chưa nhập căn cứ dự báo.'}</p>}
       </section>
     </div>
 
@@ -251,33 +449,61 @@ export function CrmEconomics({ cruiseId, refreshKey, forecast, budget, capacity,
       </>}
     </CrmRevisionEditor>}
 
-    {assumptionEditor && <CrmRevisionEditor title="Cập nhật giả định kinh tế"
-      initial={assumptionValues(assumptionEditor)} revision={assumptionEditor.revision} latestRevision={a?.revision}
-      writable={assumptionWritable} review={a && <RecordFacts entries={[
+    {assumptionEditor && <CrmRevisionEditor
+      title="Cập nhật giả định kinh tế"
+      initial={assumptionToFormValues(assumptionEditor, cabinTypes)}
+      revision={assumptionEditor.revision}
+      latestRevision={a?.revision}
+      writable={assumptionWritable}
+      review={a && <RecordFacts entries={[
+        ['Phiên bản hiện hành trên máy chủ', String(a.revision)],
         ['Khách tối thiểu hiện tại', formatDecimal(a.minimumOperationalPassengers, 'khách')],
-        ['Doanh thu vé thuần hiện tại', formatMoney(a.forecastNetFareVnd)],
+        ['Số gói dự kiến hiện tại', a.forecastPackageCount == null ? 'Chưa nhập' : formatDecimal(a.forecastPackageCount, 'gói')],
         ['Doanh thu phụ trợ thuần hiện tại', formatMoney(a.forecastAncillaryNetVnd)],
         ['Căn cứ hiện tại', a.assumptionNote ?? 'Chưa nhập'],
       ]} />}
-      onClose={() => setAssumptionEditor(null)} onSaved={() => refreshEconomics('Đã lưu giả định kinh tế.', assumption.retry)}
+      onClose={() => setAssumptionEditor(null)}
+      onSaved={() => refreshEconomics('Đã lưu giả định kinh tế. Hệ thống đang đối chiếu lại dự báo từ máy chủ.', assumption.retry)}
       onRead={() => { assumption.retry(); forecast.retry() }}
-      validate={v => {
-        const errors: Record<string, string> = {}
-        const minimum = v.minimum.trim()
-        if (minimum && (readDecimalInput(minimum, 10, 0) == null || Number(minimum) > 2147483647)) errors.minimum = 'Nhập số nguyên dương tối đa 2.147.483.647.'
-        for (const name of ['fare', 'ancillary']) {
-          if (v[name].trim() && readDecimalInput(v[name], 15) == null) errors[name] = 'Nhập từ 0, tối đa 15 chữ số nguyên và 4 chữ số thập phân.'
-        }
-        if (!v.note.trim()) errors.note = 'Nhập căn cứ dự báo.'
-        return errors
-      }}
-      save={(v, expectedRevision) => crmV3Api.saveAssumption(cruiseId, { expectedRevision,
-        minimumOperationalPassengers: v.minimum.trim() ? Number(v.minimum) : null, forecastNetFareVnd: readDecimalInput(v.fare, 15),
-        forecastAncillaryNetVnd: readDecimalInput(v.ancillary, 15), assumptionNote: v.note.trim() })}>
+      validate={v => validateAssumptionDraft({ values: v, cabinTypes, useRoomMix, expectedPassengers })}
+      save={(v, expectedRevision) => crmV3Api.saveAssumption(cruiseId, buildSaveAssumptionPayload({
+        values: v,
+        expectedRevision,
+        previous: a ?? assumptionEditor,
+        cabinTypes,
+        useRoomMix,
+      }))}
+    >
       {fields => <>
+        {useRoomMix && cabinTypes.length > 0 && (
+          <div className={styles.block}>
+            <h4>Cơ cấu phòng dự kiến bán</h4>
+            <p className={styles.muted}>Nhập số phòng nguyên không âm theo từng hạng phòng. Các trường còn lại luôn được giữ nguyên khi lưu.</p>
+          </div>
+        )}
+        {useRoomMix && cabinTypes.map(type => {
+          const prop = proposalByType.get(type)
+          const rate = prop?.enteredRoomAmountVnd ?? prop?.proposedRoomAmountVnd ?? null
+          return (
+            <CrmTextField
+              key={type}
+              fields={fields}
+              name={roomFieldKey(type)}
+              label={`Số phòng ${cabinTypeLabel(type)}`}
+              inputMode="numeric"
+              maxLength={9}
+              hint={rate != null ? `Giá dự kiến: ${formatMoney(rate)}/phòng` : 'Chưa có giá phòng hợp lệ'}
+            />
+          )
+        })}
+        {!useRoomMix && (
+          <CrmTextField fields={fields} name="fare" label="Doanh thu vé thuần mỗi khách (VND)" inputMode="decimal" maxLength={20} hint="Giá trị sau khi loại các khoản thu hộ." />
+        )}
         <CrmTextField fields={fields} name="minimum" label="Khách tối thiểu vận hành" inputMode="numeric" maxLength={10} />
-        <CrmTextField fields={fields} name="fare" label="Doanh thu vé thuần mỗi khách (VND)" inputMode="decimal" maxLength={20} hint="Giá trị sau khi loại các khoản thu hộ." />
+        <CrmTextField fields={fields} name="packageCount" label="Số gói dịch vụ dự kiến bán" inputMode="numeric" maxLength={9} hint={expectedPassengers != null ? `Tối đa ${expectedPassengers} gói theo số khách dự kiến.` : undefined} />
+        <CrmTextField fields={fields} name="packageNet" label="Doanh thu thuần mỗi gói (VND)" inputMode="decimal" maxLength={20} hint="Bắt buộc > 0 khi số gói dự kiến lớn hơn 0." />
         <CrmTextField fields={fields} name="ancillary" label="Doanh thu phụ trợ thuần mỗi khách (VND)" inputMode="decimal" maxLength={20} />
+        <CrmTextField fields={fields} name="avgOccupancy" label="Số khách trung bình mỗi phòng (0,01–2,00)" inputMode="decimal" maxLength={6} hint="Lưu tham khảo; máy chủ chưa dùng trực tiếp trong công thức hòa vốn." />
         <div className={styles.block}><CrmTextField fields={fields} name="note" label="Căn cứ dự báo (bắt buộc)" maxLength={2000} multiline /></div>
       </>}
     </CrmRevisionEditor>}
