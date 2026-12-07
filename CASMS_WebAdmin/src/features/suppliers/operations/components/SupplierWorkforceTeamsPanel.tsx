@@ -1,12 +1,26 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
-import { formatMoney, formatSupplierV3Error, type SupplierWorkforceMemberDto } from '../model/supplier-v3'
+import {
+  formatMoney,
+  formatSupplierV3Error,
+  type SupplierOfferingDto,
+  type SupplierWorkforceMemberDto,
+} from '../model/supplier-v3'
+import { supplierV3Api, type ReferenceOption, type ShipReference } from '../api/supplier-v3-api'
 import {
   workforceTeamApi,
   type TeamPricingUnit,
   type WorkforceTeam,
   type WorkforceTeamInput,
 } from '../api/workforce-team-api'
+import {
+  entriesToRoleCounts,
+  formatRoleCountsSummary,
+  positionCodeLabel,
+  roleCountsToEntries,
+  type RoleCountEntry,
+} from '../model/role-counts'
+import { RoleCountsEditor } from './RoleCountsEditor'
 import styles from './SupplierOperations.module.css'
 
 const statusMeta: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' | 'error' }> = {
@@ -28,26 +42,10 @@ const teamTypeLabels: Record<string, string> = {
   HOUSEKEEPING: 'Đội buồng phòng',
 }
 
-function parseRoleCounts(raw: string): Record<string, number> | null {
-  const result: Record<string, number> = {}
-  const entries = raw
-    .split(',')
-    .map(part => part.trim())
-    .filter(Boolean)
-  if (entries.length === 0) return null
-  for (const entry of entries) {
-    const [role, countStr] = entry.split(':').map(s => s.trim())
-    const count = Number(countStr)
-    if (!role || !Number.isSafeInteger(count) || count <= 0) return null
-    result[role.toUpperCase()] = count
-  }
-  return result
-}
-
-function formatRoleCountsInput(map: Record<string, number>): string {
-  return Object.entries(map)
-    .map(([k, v]) => `${k}:${v}`)
-    .join(', ')
+const trafficScopeLabels: Record<string, string> = {
+  DOMESTIC: 'Nội địa',
+  INTERNATIONAL: 'Quốc tế',
+  ALL: 'Tất cả tuyến',
 }
 
 export function SupplierWorkforceTeamsPanel({
@@ -60,6 +58,9 @@ export function SupplierWorkforceTeamsPanel({
   canUpdate: boolean
 }) {
   const [teams, setTeams] = useState<WorkforceTeam[]>([])
+  const [offerings, setOfferings] = useState<Array<SupplierOfferingDto & { contractNumber?: string }>>([])
+  const [ships, setShips] = useState<ShipReference[]>([])
+  const [shipTypes, setShipTypes] = useState<ReferenceOption[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState('')
@@ -77,6 +78,8 @@ export function SupplierWorkforceTeamsPanel({
     teamName: '',
     teamType: 'SHIP_CREW',
     offeringId: '',
+    shipId: '',
+    shipTypeId: '',
     trafficScope: 'DOMESTIC',
     minPassengers: '1',
     maxPassengers: '100',
@@ -84,12 +87,12 @@ export function SupplierWorkforceTeamsPanel({
     minTripDays: '1',
     maxTripDays: '7',
     plannedHeadcount: '1',
-    roleCounts: 'CAPTAIN:1',
     pricingUnit: 'TEAM_TRIP' as TeamPricingUnit,
     referenceUnitCostVnd: '',
     costComponent: 'ALL_IN',
     evidence: '',
   })
+  const [roleEntries, setRoleEntries] = useState<RoleCountEntry[]>([{ positionCode: 'CAPTAIN', count: '1' }])
 
   const reload = useCallback(() => {
     setLoading(true)
@@ -99,11 +102,18 @@ export function SupplierWorkforceTeamsPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    void workforceTeamApi
-      .list(supplierId, controller.signal)
-      .then(rows => {
+    void Promise.all([
+      workforceTeamApi.list(supplierId, controller.signal),
+      supplierV3Api.listAllOfferings(supplierId, controller.signal).catch(() => []),
+      supplierV3Api.listShips(controller.signal).catch(() => [] as ShipReference[]),
+      supplierV3Api.listShipTypeOptions(controller.signal).catch(() => [] as ReferenceOption[]),
+    ])
+      .then(([rows, offList, shipList, typeList]) => {
         if (controller.signal.aborted) return
         setTeams(rows)
+        setOfferings(offList)
+        setShips(shipList)
+        setShipTypes(typeList)
         setError(null)
         setLoading(false)
       })
@@ -123,6 +133,8 @@ export function SupplierWorkforceTeamsPanel({
       teamName: '',
       teamType: 'SHIP_CREW',
       offeringId: '',
+      shipId: '',
+      shipTypeId: '',
       trafficScope: 'DOMESTIC',
       minPassengers: '1',
       maxPassengers: '100',
@@ -130,12 +142,12 @@ export function SupplierWorkforceTeamsPanel({
       minTripDays: '1',
       maxTripDays: '7',
       plannedHeadcount: '1',
-      roleCounts: 'CAPTAIN:1',
       pricingUnit: 'TEAM_TRIP',
       referenceUnitCostVnd: '',
       costComponent: 'ALL_IN',
       evidence: '',
     })
+    setRoleEntries([{ positionCode: 'CAPTAIN', count: '1' }])
     setEditorTarget('new')
   }
 
@@ -147,6 +159,8 @@ export function SupplierWorkforceTeamsPanel({
       teamName: team.teamName,
       teamType: team.teamType,
       offeringId: team.offeringId ?? '',
+      shipId: team.shipId ?? '',
+      shipTypeId: team.shipTypeId ?? '',
       trafficScope: team.trafficScope,
       minPassengers: String(team.minPassengers),
       maxPassengers: String(team.maxPassengers),
@@ -154,25 +168,25 @@ export function SupplierWorkforceTeamsPanel({
       minTripDays: String(team.minTripDays),
       maxTripDays: String(team.maxTripDays),
       plannedHeadcount: String(team.plannedHeadcount),
-      roleCounts: formatRoleCountsInput(team.roleCounts),
       pricingUnit: (team.pricingUnit in pricingUnitLabels ? team.pricingUnit : 'TEAM_TRIP') as TeamPricingUnit,
       referenceUnitCostVnd: String(team.referenceUnitCostVnd),
       costComponent: team.costComponent ?? 'ALL_IN',
       evidence: team.evidence ?? '',
     })
+    setRoleEntries(roleCountsToEntries(team.roleCounts))
     setEditorTarget(team)
   }
 
   async function saveTeam(event: FormEvent) {
     event.preventDefault()
     if (!canUpdate || lock.current) return
-    const parsedRoles = parseRoleCounts(form.roleCounts)
+    const parsedRoles = entriesToRoleCounts(roleEntries)
     if (!parsedRoles) {
-      setActionError('Định biên chức danh cần theo dạng CHUC_DANH:SO_LUONG (ví dụ CAPTAIN:1, DECK_HAND:4).')
+      setActionError('Định biên chức danh cần có ít nhất một chức danh với số lượng nguyên dương.')
       return
     }
     if (form.teamType === 'SHIP_CREW' && parsedRoles.CAPTAIN !== 1) {
-      setActionError('Đội vận hành tàu bắt buộc có đúng 1 thuyền trưởng (CAPTAIN:1).')
+      setActionError('Đội vận hành tàu bắt buộc có đúng 1 thuyền trưởng.')
       return
     }
     if (!form.teamName.trim() || !form.evidence.trim() || !form.referenceUnitCostVnd.trim()) {
@@ -184,7 +198,9 @@ export function SupplierWorkforceTeamsPanel({
       teamCode: form.teamCode.trim() || null,
       teamName: form.teamName.trim(),
       teamType: form.teamType,
-      offeringId: form.offeringId.trim() || null,
+      offeringId: form.offeringId || null,
+      shipId: form.shipId || null,
+      shipTypeId: form.shipTypeId || null,
       trafficScope: form.trafficScope,
       minPassengers: Number(form.minPassengers),
       maxPassengers: Number(form.maxPassengers),
@@ -306,12 +322,12 @@ export function SupplierWorkforceTeamsPanel({
                   <td>
                     <div>{teamTypeLabels[team.teamType] ?? team.teamType}</div>
                     <div className={styles.muted}>
-                      {team.trafficScope} · {team.minPassengers}–{team.maxPassengers} khách · {team.minTripDays}–{team.maxTripDays} ngày
+                      {trafficScopeLabels[team.trafficScope] ?? team.trafficScope} · {team.minPassengers}–{team.maxPassengers} khách · {team.minTripDays}–{team.maxTripDays} ngày
                     </div>
                   </td>
                   <td>
                     <div>{team.actualRosterCount}/{team.plannedHeadcount} người</div>
-                    <div className={styles.muted}>{formatRoleCountsInput(team.roleCounts)}</div>
+                    <div className={styles.muted}>{formatRoleCountsSummary(team.roleCounts)}</div>
                   </td>
                   <td>
                     <div>{formatMoney(team.offeringUnitCostVnd ?? team.referenceUnitCostVnd, 'VND')}</div>
@@ -378,57 +394,89 @@ export function SupplierWorkforceTeamsPanel({
             </>
           }
         >
-          <form id="workforce-team-form" className={styles.formGrid} onSubmit={e => void saveTeam(e)}>
-            <Field htmlFor="wt-code" label="Mã đội">
-              <input id="wt-code" value={form.teamCode} onChange={e => setForm(f => ({ ...f, teamCode: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-name" label="Tên đội *">
-              <input id="wt-name" required value={form.teamName} onChange={e => setForm(f => ({ ...f, teamName: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-type" label="Loại đội *">
-              <select id="wt-type" value={form.teamType} onChange={e => setForm(f => ({ ...f, teamType: e.target.value }))}>
-                <option value="SHIP_CREW">Đội vận hành tàu</option>
-                <option value="HOUSEKEEPING">Đội buồng phòng</option>
-              </select>
-            </Field>
-            <Field htmlFor="wt-scope" label="Phạm vi tuyến *">
-              <select id="wt-scope" value={form.trafficScope} onChange={e => setForm(f => ({ ...f, trafficScope: e.target.value }))}>
-                <option value="DOMESTIC">Nội địa</option>
-                <option value="INTERNATIONAL">Quốc tế</option>
-                <option value="ALL">Tất cả</option>
-              </select>
-            </Field>
-            <Field htmlFor="wt-unit" label="Đơn vị tính giá *">
-              <select id="wt-unit" value={form.pricingUnit} onChange={e => setForm(f => ({ ...f, pricingUnit: e.target.value as TeamPricingUnit }))}>
-                {Object.entries(pricingUnitLabels).map(([k, label]) => (
-                  <option key={k} value={k}>{label}</option>
-                ))}
-              </select>
-            </Field>
-            <Field htmlFor="wt-cost" label="Đơn giá tham chiếu (VND) *">
-              <input id="wt-cost" inputMode="decimal" required value={form.referenceUnitCostVnd} onChange={e => setForm(f => ({ ...f, referenceUnitCostVnd: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-headcount" label="Quân số dự kiến *">
-              <input id="wt-headcount" type="number" min={1} required value={form.plannedHeadcount} onChange={e => setForm(f => ({ ...f, plannedHeadcount: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-roles" label="Định biên chức danh *" hint="Ví dụ: CAPTAIN:1, DECK_HAND:4">
-              <input id="wt-roles" required value={form.roleCounts} onChange={e => setForm(f => ({ ...f, roleCounts: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-min-pax" label="Khách tối thiểu *">
-              <input id="wt-min-pax" type="number" min={0} required value={form.minPassengers} onChange={e => setForm(f => ({ ...f, minPassengers: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-max-pax" label="Khách tối đa *">
-              <input id="wt-max-pax" type="number" min={1} required value={form.maxPassengers} onChange={e => setForm(f => ({ ...f, maxPassengers: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-min-days" label="Số ngày tối thiểu *">
-              <input id="wt-min-days" type="number" min={1} required value={form.minTripDays} onChange={e => setForm(f => ({ ...f, minTripDays: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-max-days" label="Số ngày tối đa *">
-              <input id="wt-max-days" type="number" min={1} required value={form.maxTripDays} onChange={e => setForm(f => ({ ...f, maxTripDays: e.target.value }))} />
-            </Field>
-            <Field htmlFor="wt-offering" label="Mã phạm vi hợp đồng (offeringId)">
-              <input id="wt-offering" value={form.offeringId} onChange={e => setForm(f => ({ ...f, offeringId: e.target.value }))} />
-            </Field>
+          <form id="workforce-team-form" className={styles.stack} onSubmit={e => void saveTeam(e)}>
+            <div className={styles.formGrid}>
+              <Field htmlFor="wt-code" label="Mã đội">
+                <input id="wt-code" value={form.teamCode} onChange={e => setForm(f => ({ ...f, teamCode: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-name" label="Tên đội *">
+                <input id="wt-name" required value={form.teamName} onChange={e => setForm(f => ({ ...f, teamName: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-type" label="Loại đội *">
+                <select id="wt-type" value={form.teamType} onChange={e => setForm(f => ({ ...f, teamType: e.target.value }))}>
+                  <option value="SHIP_CREW">Đội vận hành tàu</option>
+                  <option value="HOUSEKEEPING">Đội buồng phòng</option>
+                </select>
+              </Field>
+              <Field htmlFor="wt-scope" label="Phạm vi tuyến *">
+                <select id="wt-scope" value={form.trafficScope} onChange={e => setForm(f => ({ ...f, trafficScope: e.target.value }))}>
+                  <option value="DOMESTIC">Nội địa</option>
+                  <option value="INTERNATIONAL">Quốc tế</option>
+                  <option value="ALL">Tất cả tuyến</option>
+                </select>
+              </Field>
+              <Field htmlFor="wt-offering" label="Phạm vi hợp đồng cung ứng">
+                <select id="wt-offering" value={form.offeringId} onChange={e => setForm(f => ({ ...f, offeringId: e.target.value }))}>
+                  <option value="">Không gắn phạm vi hợp đồng</option>
+                  {offerings.map(off => (
+                    <option key={off.offeringId} value={off.offeringId}>
+                      {off.code} {off.contractNumber ? `(${off.contractNumber})` : ''} · {formatMoney(off.unitCost, off.currency)}
+                    </option>
+                  ))}
+                  {form.offeringId && !offerings.some(o => o.offeringId === form.offeringId) && (
+                    <option value={form.offeringId}>Phạm vi hợp đồng đã chọn</option>
+                  )}
+                </select>
+              </Field>
+              <Field htmlFor="wt-ship" label="Áp dụng riêng cho tàu (tùy chọn)">
+                <select id="wt-ship" value={form.shipId} onChange={e => setForm(f => ({ ...f, shipId: e.target.value }))}>
+                  <option value="">Không giới hạn tàu cụ thể</option>
+                  {ships.map(ship => (
+                    <option key={ship.id} value={ship.id}>{ship.name} ({ship.code})</option>
+                  ))}
+                </select>
+              </Field>
+              <Field htmlFor="wt-shiptype" label="Áp dụng theo loại tàu (tùy chọn)">
+                <select id="wt-shiptype" value={form.shipTypeId} onChange={e => setForm(f => ({ ...f, shipTypeId: e.target.value }))}>
+                  <option value="">Không giới hạn loại tàu</option>
+                  {shipTypes.map(type => (
+                    <option key={type.id} value={type.id}>{type.label}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field htmlFor="wt-unit" label="Đơn vị tính giá *">
+                <select id="wt-unit" value={form.pricingUnit} onChange={e => setForm(f => ({ ...f, pricingUnit: e.target.value as TeamPricingUnit }))}>
+                  {Object.entries(pricingUnitLabels).map(([k, label]) => (
+                    <option key={k} value={k}>{label}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field htmlFor="wt-cost" label="Đơn giá tham chiếu (VND) *">
+                <input id="wt-cost" inputMode="decimal" required value={form.referenceUnitCostVnd} onChange={e => setForm(f => ({ ...f, referenceUnitCostVnd: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-headcount" label="Quân số dự kiến *">
+                <input id="wt-headcount" type="number" min={1} required value={form.plannedHeadcount} onChange={e => setForm(f => ({ ...f, plannedHeadcount: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-min-pax" label="Khách tối thiểu *">
+                <input id="wt-min-pax" type="number" min={0} required value={form.minPassengers} onChange={e => setForm(f => ({ ...f, minPassengers: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-max-pax" label="Khách tối đa *">
+                <input id="wt-max-pax" type="number" min={1} required value={form.maxPassengers} onChange={e => setForm(f => ({ ...f, maxPassengers: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-min-days" label="Số ngày tối thiểu *">
+                <input id="wt-min-days" type="number" min={1} required value={form.minTripDays} onChange={e => setForm(f => ({ ...f, minTripDays: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-max-days" label="Số ngày tối đa *">
+                <input id="wt-max-days" type="number" min={1} required value={form.maxTripDays} onChange={e => setForm(f => ({ ...f, maxTripDays: e.target.value }))} />
+              </Field>
+            </div>
+
+            <RoleCountsEditor
+              label="Định biên chức danh trong đội *"
+              entries={roleEntries}
+              onChange={setRoleEntries}
+            />
+
             <Field htmlFor="wt-evidence" label="Căn cứ xác minh *">
               <textarea id="wt-evidence" rows={3} required value={form.evidence} onChange={e => setForm(f => ({ ...f, evidence: e.target.value }))} />
             </Field>
@@ -472,7 +520,7 @@ export function SupplierWorkforceTeamsPanel({
                         />
                       </td>
                       <th scope="row">{member.fullName} ({member.memberCode})</th>
-                      <td>{member.positionCode}</td>
+                      <td>{positionCodeLabel(member.positionCode)}</td>
                       <td>{member.credentialValidUntil ?? 'Chưa có'}</td>
                       <td>{member.status}</td>
                     </tr>

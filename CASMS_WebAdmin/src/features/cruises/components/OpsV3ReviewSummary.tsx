@@ -5,10 +5,11 @@ import { journeyTime } from '@/shared/lib/journey-time'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, DataTable, Loading, Notice, Panel, RecordFacts, SafeMarkdown, Tabs } from '@/shared/ui'
 import type { RegulationDocument } from '../api/crm-v3-api'
-import { cruiseServiceBundleApi } from '../api/cruise-service-bundle-api'
+import { BUNDLE_STATUS_LABELS, cruiseServiceBundleApi } from '../api/cruise-service-bundle-api'
 import type { PlanView } from '../api/mainflow-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { evidenceRow, evidenceText } from '../model/plan-evidence'
+import { decodeV3DossierSnapshot } from '../model/v3-dossier-snapshot'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import { resolveCommercialFromSnapshot } from '../model/commercial-terms'
 import {
@@ -36,14 +37,13 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
   const serviceBundles = useReadQuery(
     `ops-v3-service-bundles:${plan.cruiseId}:${plan.revision}:${bundlesActive}`,
     useCallback(
-      signal => (bundlesActive ? cruiseServiceBundleApi.list(plan.cruiseId, signal).catch(() => []) : Promise.resolve([])),
+      signal => (bundlesActive ? cruiseServiceBundleApi.list(plan.cruiseId, signal) : Promise.resolve(null)),
       [bundlesActive, plan.cruiseId],
     ),
   )
-  const snapshotObj = evidenceRow(snapshot)
-  const workforceReqV3 = evidenceRow(snapshotObj.workforceRequirementV3)
-  const workforceTeamsV3 = Array.isArray(snapshotObj.workforceTeamsV3) ? snapshotObj.workforceTeamsV3 as Record<string, unknown>[] : []
-  const menuPricesV3 = Array.isArray(snapshotObj.menuPricesV3) ? snapshotObj.menuPricesV3 as Record<string, unknown>[] : []
+  const decodedSnapshot = decodeV3DossierSnapshot(snapshot)
+  const { workforceRequirementV3, workforceTeamsV3, menuPricesV3 } = decodedSnapshot
+  const isApprovedPlan = plan.planStatus === 'APPROVED'
   const shipPlan = !details.stale && details.data?.request.cruiseId === plan.cruiseId && details.data.request.workflowVersion === 'V3'
     && details.data.request.revision === approval?.revision ? details.data : null
   const phase = approval?.status ?? ''
@@ -75,41 +75,60 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
         <FrozenPlanPackages snapshot={snapshot} showSaleCaps showTermsSummary={false}/>
         <FrozenChargeCatalog snapshot={snapshot} submittedRevision={plan.submittedRevision}/>
         {menuPricesV3.length > 0 && (
-          <Panel title="Giá thực đơn đã trình (V3)">
+          <Panel
+            title="Giá thực đơn trong bản hồ sơ đã trình"
+            subtitle={isApprovedPlan
+              ? `Bản chụp đã phê duyệt (Phiên bản trình ${plan.submittedRevision ?? '—'}).`
+              : `Bản chụp đề xuất (Phiên bản trình ${plan.submittedRevision ?? '—'}) — chưa phải giá bán đã phê duyệt.`}
+          >
             <DataTable
               label="Danh sách giá thực đơn đã trình"
-              headers={['Món', 'Nhà cung cấp', 'Giá vốn', 'Giá bán duyệt']}
+              headers={['Món', 'Nhà cung cấp', 'Giá vốn', isApprovedPlan ? 'Giá bán đã phê duyệt' : 'Giá bán đề xuất']}
               numericColumns={[2, 3]}
             >
-              {menuPricesV3.map((row, idx) => (
-                <tr key={String(row.selectionId ?? idx)}>
-                  <td>{evidenceText(row.displayName) || evidenceText(row.itemCode) || '—'}</td>
-                  <td>{evidenceText(row.supplierName) || '—'}</td>
-                  <td data-numeric="true">{row.unitCostSnapshotVnd != null ? `${Number(row.unitCostSnapshotVnd).toLocaleString('vi-VN')} ₫` : '—'}</td>
-                  <td data-numeric="true">{row.approvedSaleAmountVnd != null ? `${Number(row.approvedSaleAmountVnd).toLocaleString('vi-VN')} ₫` : row.proposedSaleAmountVnd != null ? `${Number(row.proposedSaleAmountVnd).toLocaleString('vi-VN')} ₫` : '—'}</td>
+              {menuPricesV3.map(row => (
+                <tr key={row.selectionId}>
+                  <td>{row.displayName ?? row.itemCode ?? '—'}</td>
+                  <td>{row.supplierName ?? '—'}</td>
+                  <td data-numeric="true">{row.unitCostVnd != null ? `${Number(row.unitCostVnd).toLocaleString('vi-VN')} ₫` : '—'}</td>
+                  <td data-numeric="true">{row.saleAmountVnd != null ? `${Number(row.saleAmountVnd).toLocaleString('vi-VN')} ₫` : '—'}</td>
                 </tr>
               ))}
             </DataTable>
           </Panel>
         )}
-        {(serviceBundles.data?.length ?? 0) > 0 && (
-          <Panel title="Gói dịch vụ độc lập trên tàu (V3)">
+        <Panel
+          title="Gói dịch vụ độc lập hiện hành (dữ liệu trực tiếp)"
+          subtitle="Dữ liệu trực tiếp ngoài bản chụp trình duyệt; gói chỉ được mở bán sau khi giá dịch vụ/hoạt động được phê duyệt."
+        >
+          {serviceBundles.loading && <Loading label="Đang tải gói dịch vụ độc lập…" />}
+          {serviceBundles.error && (
+            <Notice title="Không tải được gói dịch vụ độc lập hiện hành" tone="error">
+              <p>{serviceBundles.error.message}</p>
+              <Button size="compact" tone="secondary" onClick={serviceBundles.retry}>Thử lại</Button>
+            </Notice>
+          )}
+          {!serviceBundles.loading && !serviceBundles.error && (serviceBundles.data?.length ?? 0) === 0 && (
+            <p>Chưa có gói dịch vụ độc lập nào cho chuyến này.</p>
+          )}
+          {(serviceBundles.data?.length ?? 0) > 0 && (
             <DataTable
-              label="Danh sách gói dịch vụ độc lập"
-              headers={['Gói dịch vụ', 'Thành phần', 'Giá bán thuần', 'Trạng thái']}
-              numericColumns={[1, 2]}
+              label="Danh sách gói dịch vụ độc lập hiện hành"
+              headers={['Gói dịch vụ', 'Thành phần', 'Giá bán thuần', 'Hạn mức (Còn / Tổng)', 'Trạng thái']}
+              numericColumns={[1, 2, 3]}
             >
               {(serviceBundles.data ?? []).map(b => (
                 <tr key={b.packageId}>
                   <td><strong>{b.packageName}</strong> ({b.packageCode})</td>
                   <td data-numeric="true">{b.components.length}</td>
                   <td data-numeric="true">{b.netPrice != null ? `${Number(b.netPrice).toLocaleString('vi-VN')} ₫` : '—'}</td>
-                  <td><Badge label={b.status} tone={b.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
+                  <td data-numeric="true">{b.quotaRemaining} / {b.maxSaleQuantity}</td>
+                  <td><Badge label={BUNDLE_STATUS_LABELS[b.status]} tone={b.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
                 </tr>
               ))}
             </DataTable>
-          </Panel>
-        )}
+          )}
+        </Panel>
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
         {!current && <Notice title="Chưa xác minh dữ liệu hiện hành" tone="warning">Tải lại hồ sơ để kiểm tra trạng thái chuẩn bị.</Notice>}
@@ -121,23 +140,54 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
           ['Điều kiện phương án tàu', shipPlan?.request.shipPlanStale === true ? 'Phương án cần rà soát lại' :
             shipPlan?.shipPlanReady === true ? 'Máy chủ ghi nhận phương án sẵn sàng' : shipPlan?.shipPlanReady === false ? 'Máy chủ ghi nhận chưa sẵn sàng' : 'Chưa xác minh'],
           ['Đội vận hành thuê ngoài', workforceTeamsV3.length > 0
-            ? `${workforceTeamsV3.length} đội nhân lực đã ghi nhận trong bản trình${workforceReqV3.minimumHeadcount != null ? ` (định biên tối thiểu ${workforceReqV3.minimumHeadcount})` : ''}`
+            ? `${workforceTeamsV3.length} đội nhân lực trong bản trình${workforceRequirementV3?.minCrew != null ? ` (định biên tối thiểu ${workforceRequirementV3.minCrew} thuyền viên, ${workforceRequirementV3.minHousekeeping ?? '—'} buồng phòng)` : ''}`
             : 'Kiểm tra điều kiện READY do máy chủ trả về.'],
         ]}/>
         {workforceTeamsV3.length > 0 && (
           <DataTable
             label="Đội nhân lực thuê ngoài trong bản trình"
-            headers={['Đội nhân lực', 'Nhà cung cấp', 'Quân số', 'Trạng thái']}
-            numericColumns={[2]}
+            headers={['Đội nhân lực', 'Phiên bản đội', 'Quân số / Số ngày', 'Đơn giá', 'Căn cứ định biên']}
+            numericColumns={[1, 3]}
           >
-            {workforceTeamsV3.map((row, idx) => (
-              <tr key={String(row.assignmentId ?? row.teamId ?? idx)}>
-                <td>{evidenceText(row.teamName) || evidenceText(row.teamCode) || '—'}</td>
-                <td>{evidenceText(row.supplierName) || '—'}</td>
-                <td data-numeric="true">{row.headcount != null ? String(row.headcount) : '—'}</td>
-                <td><Badge label={evidenceText(row.status) || 'ASSIGNED'} tone="info" /></td>
+            {workforceTeamsV3.map(row => (
+              <tr key={row.assignmentId}>
+                <td>{row.teamName ?? row.teamCode ?? '—'}</td>
+                <td data-numeric="true">{row.teamRevision != null ? `v${row.teamRevision}` : '—'}</td>
+                <td>{`${row.headcount ?? '—'} người · ${row.billableDays ?? '—'} ngày`}</td>
+                <td data-numeric="true">{row.unitCost != null ? `${Number(row.unitCost).toLocaleString('vi-VN')} ₫` : '—'}</td>
+                <td>{row.requirementEvidence ?? '—'}</td>
               </tr>
             ))}
+          </DataTable>
+        )}
+        {shipPlan && shipPlan.plannedServices.some(svc => (svc.supplyAssignments?.length ?? 0) > 0) && (
+          <DataTable
+            label="Bố trí vị trí và POS theo phân công nhà cung cấp"
+            headers={['Dịch vụ', 'Nhà cung cấp', 'Khu vực / POS', 'Trạng thái vị trí']}
+          >
+            {shipPlan.plannedServices.flatMap(svc =>
+              (svc.supplyAssignments ?? []).map(sa => {
+                const area = shipPlan.areas.find(a => a.areaId === sa.effectiveAreaId)
+                const pos = area?.terminals.find(t => t.terminalId === sa.effectiveTerminalId)
+                  ?? shipPlan.terminalOptions.find(t => t.terminalId === sa.effectiveTerminalId)
+                return (
+                  <tr key={sa.supplyAssignmentId}>
+                    <td>{svc.name}</td>
+                    <td>{sa.supplierName}</td>
+                    <td>
+                      {area?.name ?? 'Chưa bố trí khu vực'}
+                      {pos ? ` · ${pos.name}` : sa.effectiveTerminalId ? ' · POS đã gắn' : ''}
+                    </td>
+                    <td>
+                      <Badge
+                        label={sa.placementValid ? 'Hợp lệ' : 'Chưa hoàn tất'}
+                        tone={sa.placementValid ? 'success' : 'warning'}
+                      />
+                    </td>
+                  </tr>
+                )
+              }),
+            )}
           </DataTable>
         )}
         {details.loading && current && <Loading label="Đang đối chiếu phương án tàu…"/>}

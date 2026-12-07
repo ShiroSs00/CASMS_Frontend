@@ -33,6 +33,28 @@ export type AssignmentOption = {
 export type PlacementBlocker = 'SERVICE_INACTIVE' | 'SHIP_MODEL_REQUIRED' | 'DECK_SERVICE_REQUIRED'
   | 'AREA_SERVICE_REQUIRED' | 'SERVICE_AREA_POS_REQUIRED' | 'SERVICE_POS_PERMISSION_REQUIRED'
   | 'ACTIVE_AREA_POS_SELECTION_REQUIRED'
+export type SupplyFulfillmentMode = 'SERVICE_ONLY' | 'MENU_ONLY' | 'HYBRID'
+export type SupplyAssignmentPlacement = {
+  supplyAssignmentId: string
+  scheduleId: string
+  serviceId: string
+  supplierId: string
+  supplierName: string
+  offeringId: string
+  fulfillmentMode: SupplyFulfillmentMode
+  assignmentRevision: number
+  status: string
+  areaId: string | null
+  terminalId: string | null
+  inheritedStationId: string | null
+  inheritedAreaId: string | null
+  inheritedTerminalId: string | null
+  effectiveAreaId: string | null
+  effectiveTerminalId: string | null
+  placementValid: boolean
+  blockers: string[]
+  eligibleOptions: AssignmentOption[]
+}
 export type ReviewDetails = {
   request: StaffingRequest
   ship: { shipId: string; modelId: string | null; name: string; status: string; cabins: { cabinId: string; number: string; status: string }[] } | null
@@ -44,6 +66,7 @@ export type ReviewDetails = {
     canBuyOnboard?: boolean | null;
     requiresPos?: boolean | null;
     assignmentOptions?: AssignmentOption[];
+    supplyAssignments?: SupplyAssignmentPlacement[];
     proposal?: { deckName: string; note: string; status: 'PENDING' | 'CONFIRMED' | 'RETURNED' } | null }[]
   activities: { activityId: string; kind: string; name: string; staffIds: string[]; requiredStaffCount?: number }[]
   staff: { userId: string; fullName?: string | null; username?: string | null; role: string }[]
@@ -179,6 +202,31 @@ function validTerminal(value: Terminal | undefined): boolean {
 function validTerminals(value: Terminal[] | undefined): boolean {
   return value === undefined || (Array.isArray(value) && value.every(validTerminal))
 }
+function validSupplyAssignments(value: SupplyAssignmentPlacement[] | undefined): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(item =>
+    item !== null
+    && typeof item === 'object'
+    && nonEmptyId(item.supplyAssignmentId)
+    && nonEmptyId(item.scheduleId)
+    && nonEmptyId(item.serviceId)
+    && nonEmptyId(item.supplierId)
+    && typeof item.supplierName === 'string'
+    && nonEmptyId(item.offeringId)
+    && (item.fulfillmentMode === 'SERVICE_ONLY' || item.fulfillmentMode === 'MENU_ONLY' || item.fulfillmentMode === 'HYBRID')
+    && nonNegativeInteger(item.assignmentRevision)
+    && typeof item.status === 'string'
+    && validOptionalNonEmptyId(item.areaId)
+    && validOptionalNonEmptyId(item.terminalId)
+    && validOptionalNonEmptyId(item.inheritedStationId)
+    && validOptionalNonEmptyId(item.inheritedAreaId)
+    && validOptionalNonEmptyId(item.inheritedTerminalId)
+    && validOptionalNonEmptyId(item.effectiveAreaId)
+    && validOptionalNonEmptyId(item.effectiveTerminalId)
+    && typeof item.placementValid === 'boolean'
+    && Array.isArray(item.blockers)
+    && validAssignmentOptions(item.eligibleOptions),
+  ))
+}
 function decodeReview(value: ReviewDetails, id: string) {
   decodeSnapshot(value?.request, id)
   if ((value.shipPlanReady != null && typeof value.shipPlanReady !== 'boolean')
@@ -189,6 +237,7 @@ function decodeReview(value: ReviewDetails, id: string) {
     || value.plannedServices.some(service => !Array.isArray(service.placements) || !validPlacements(service.placements)
       || !validPlacements(service.eligiblePlacements) || !validPlacements(service.configuredPlacements)
       || !validAssignmentOptions(service.assignmentOptions)
+      || !validSupplyAssignments(service.supplyAssignments)
       || !validOptionalBoolean(service.canBuyOnboard)
       || !validOptionalBoolean(service.requiresPos))) {
     throw new ApiError('Chưa đọc được cấu hình khu vực và máy POS.', 502)
@@ -398,6 +447,8 @@ const errors: Record<string,string> = {
   STAFFING_WORKFLOW_VERSION_INVALID:'Phiên bản yêu cầu chuẩn bị chưa hợp lệ. Tải lại tiến độ chuyến.',
   STAFFING_V2_CREATION_RETIRED:'Luồng khởi tạo yêu cầu chuẩn bị V2 đã ngừng hỗ trợ. Hãy sử dụng luồng chuẩn bị V3 mới.',
   CRUISE_WORKFORCE_INCOMPLETE:'Phân công đội nhân lực thuê ngoài chưa đáp ứng định biên đã duyệt của chuyến. Hãy kiểm tra lại mục phân công nhân lực.',
+  STAFFING_SUPPLY_ASSIGNMENT_REQUIRED:'Dịch vụ có nhiều phân công nhà cung cấp. Vui lòng chọn đích danh từng phân công nguồn cung để bố trí khu vực và máy POS.',
+  STAFFING_SUPPLY_ASSIGNMENT_OUT_OF_SCOPE:'Phân công nguồn cung không thuộc chuyến/dịch vụ hiện tại hoặc đã bị hủy. Tải lại phương án để kiểm tra.',
 }
 export function staffingError(error: unknown) {
   return error instanceof ApiError && error.code && errors[error.code]

@@ -424,8 +424,10 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
 
       <FinanceOptionalInsuranceAddons
         cruiseId={cruiseId}
+        addons={view?.optionalAddons ?? []}
         suppliers={suppliers}
         disabled={isForbidden || !supplierSourceAvailable}
+        onReload={reloadAll}
       />
 
       <FinanceInsuranceConfirmDialog

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
-import { formatIsoDate, formatMoney, formatSupplierV3Error } from '../model/supplier-v3'
+import { formatIsoDate, formatMoney, formatSupplierV3Error, type SupplierOfferingDto } from '../model/supplier-v3'
+import { supplierV3Api, type ReferenceOption } from '../api/supplier-v3-api'
 import {
   supplierMenuApi,
   type SupplierMenu,
@@ -23,6 +24,10 @@ export function SupplierMenusPanel({
   canUpdate: boolean
 }) {
   const [menus, setMenus] = useState<SupplierMenu[]>([])
+  const [offerings, setOfferings] = useState<Array<SupplierOfferingDto & { contractNumber?: string }>>([])
+  const [services, setServices] = useState<ReferenceOption[]>([])
+  const [products, setProducts] = useState<ReferenceOption[]>([])
+  const [taxRates, setTaxRates] = useState<Array<{ taxCode: string; label: string; active: boolean }>>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState('')
@@ -53,11 +58,20 @@ export function SupplierMenusPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    void supplierMenuApi
-      .list(supplierId, undefined, controller.signal)
-      .then(rows => {
+    void Promise.all([
+      supplierMenuApi.list(supplierId, undefined, controller.signal),
+      supplierV3Api.listAllOfferings(supplierId, controller.signal).catch(() => []),
+      supplierV3Api.listServiceOptions(controller.signal).catch(() => [] as ReferenceOption[]),
+      supplierV3Api.listProductOptions(controller.signal).catch(() => [] as ReferenceOption[]),
+      supplierV3Api.listTaxRateOptions(controller.signal).catch(() => []),
+    ])
+      .then(([rows, offList, svcList, prodList, taxList]) => {
         if (controller.signal.aborted) return
         setMenus(rows)
+        setOfferings(offList)
+        setServices(svcList)
+        setProducts(prodList)
+        setTaxRates(taxList)
         setError(null)
         setLoading(false)
       })
@@ -311,11 +325,41 @@ export function SupplierMenusPanel({
             <Field htmlFor="sm-name" label="Tên thực đơn *">
               <input id="sm-name" required value={form.menuName} onChange={e => setForm(f => ({ ...f, menuName: e.target.value }))} />
             </Field>
-            <Field htmlFor="sm-offering" label="Mã phạm vi hợp đồng (offeringId)">
-              <input id="sm-offering" value={form.offeringId} onChange={e => setForm(f => ({ ...f, offeringId: e.target.value }))} />
+            <Field htmlFor="sm-offering" label="Phạm vi hợp đồng cung ứng">
+              <select
+                id="sm-offering"
+                value={form.offeringId}
+                onChange={e => {
+                  const nextId = e.target.value
+                  const matched = offerings.find(o => o.offeringId === nextId)
+                  setForm(f => ({
+                    ...f,
+                    offeringId: nextId,
+                    serviceId: matched?.serviceId ?? f.serviceId,
+                  }))
+                }}
+              >
+                <option value="">Chọn phạm vi hợp đồng…</option>
+                {offerings.map(off => (
+                  <option key={off.offeringId} value={off.offeringId}>
+                    {off.code} {off.contractNumber ? `(${off.contractNumber})` : ''}
+                  </option>
+                ))}
+                {form.offeringId && !offerings.some(o => o.offeringId === form.offeringId) && (
+                  <option value={form.offeringId}>Phạm vi hợp đồng đã chọn</option>
+                )}
+              </select>
             </Field>
-            <Field htmlFor="sm-service" label="Mã dịch vụ (serviceId)">
-              <input id="sm-service" value={form.serviceId} onChange={e => setForm(f => ({ ...f, serviceId: e.target.value }))} />
+            <Field htmlFor="sm-service" label="Dịch vụ áp dụng">
+              <select id="sm-service" value={form.serviceId} onChange={e => setForm(f => ({ ...f, serviceId: e.target.value }))}>
+                <option value="">Chọn dịch vụ…</option>
+                {services.map(svc => (
+                  <option key={svc.id} value={svc.id}>{svc.label}</option>
+                ))}
+                {form.serviceId && !services.some(s => s.id === form.serviceId) && (
+                  <option value={form.serviceId}>Dịch vụ đã chọn</option>
+                )}
+              </select>
             </Field>
             <Field htmlFor="sm-from" label="Hiệu lực từ *">
               <input id="sm-from" type="date" required value={form.effectiveFrom} onChange={e => setForm(f => ({ ...f, effectiveFrom: e.target.value }))} />
@@ -393,12 +437,19 @@ export function SupplierMenusPanel({
                       />
                     </td>
                     <td>
-                      <input
-                        aria-label="Product ID"
-                        placeholder="Product UUID"
+                      <select
+                        aria-label="Sản phẩm danh mục"
                         value={item.productId}
                         onChange={e => setItemsDraft(prev => prev.map((r, i) => (i === idx ? { ...r, productId: e.target.value } : r)))}
-                      />
+                      >
+                        <option value="">Chọn sản phẩm…</option>
+                        {products.map(prod => (
+                          <option key={prod.id} value={prod.id}>{prod.label}</option>
+                        ))}
+                        {item.productId && !products.some(p => p.id === item.productId) && (
+                          <option value={item.productId}>Sản phẩm đã chọn</option>
+                        )}
+                      </select>
                     </td>
                     <td>
                       <input
@@ -418,12 +469,19 @@ export function SupplierMenusPanel({
                       <div className={styles.muted}>{formatMoney(item.referenceSalePriceVnd, 'VND')}</div>
                     </td>
                     <td>
-                      <input
-                        aria-label="Mã thuế"
-                        placeholder="Mã thuế"
+                      <select
+                        aria-label="Mã thuế áp dụng"
                         value={item.taxCode ?? ''}
-                        onChange={e => setItemsDraft(prev => prev.map((r, i) => (i === idx ? { ...r, taxCode: e.target.value.trim() || null } : r)))}
-                      />
+                        onChange={e => setItemsDraft(prev => prev.map((r, i) => (i === idx ? { ...r, taxCode: e.target.value || null } : r)))}
+                      >
+                        <option value="">Không áp dụng thuế</option>
+                        {taxRates.map(tax => (
+                          <option key={tax.taxCode} value={tax.taxCode}>{tax.label}</option>
+                        ))}
+                        {item.taxCode && !taxRates.some(t => t.taxCode === item.taxCode) && (
+                          <option value={item.taxCode}>{item.taxCode}</option>
+                        )}
+                      </select>
                     </td>
                     <td>
                       <Button

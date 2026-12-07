@@ -1,10 +1,12 @@
-import { useCallback, useState, type FormEvent } from 'react'
-import { ApiError, useReadQuery } from '@/shared/api'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { ApiError } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
-import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { Badge, Button, DataTable, Empty, Field, Modal, Notice, Panel } from '@/shared/ui'
 import {
   createOptionalInsuranceAddon,
-  listOptionalInsuranceAddons,
+  getInsurance,
+  type OptionalInsuranceAddon,
 } from '../api/insurance-api'
 import { validateCoveragePeriod, validateMoneyDecimal } from '../model/insurance-contract'
 import type { InsuranceSupplierOption } from '../model/finance-insurance-workflow'
@@ -23,16 +25,25 @@ const formatError = (cause: unknown, fallback: string) =>
       ? cause.message || fallback
       : fallback
 
+const addonStatusLabels: Record<string, { label: string; tone: 'success' | 'info' | 'neutral' }> = {
+  ACTIVE: { label: 'Đang hiệu lực', tone: 'success' },
+  CONFIRMED: { label: 'Đã xác nhận', tone: 'success' },
+  DRAFT: { label: 'Bản nháp', tone: 'neutral' },
+}
+
 export function FinanceOptionalInsuranceAddons({
   cruiseId,
+  addons,
   suppliers,
   disabled,
+  onReload,
 }: {
   cruiseId: string
+  addons: readonly OptionalInsuranceAddon[]
   suppliers: InsuranceSupplierOption[]
   disabled: boolean
+  onReload: () => void
 }) {
-  const [epoch, setEpoch] = useState(0)
   const [modalOpen, setModalOpen] = useState(false)
   const [supplierId, setSupplierId] = useState('')
   const [planCode, setPlanCode] = useState('')
@@ -45,15 +56,18 @@ export function FinanceOptionalInsuranceAddons({
   const [exclusions, setExclusions] = useState('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
+  const [uncertainNotice, setUncertainNotice] = useState('')
   const [feedback, setFeedback] = useState('')
+  const lock = useRef(false)
 
-  const addonsQuery = useReadQuery(
-    `finance-optional-insurance:${cruiseId}:${epoch}`,
-    useCallback(signal => listOptionalInsuranceAddons(cruiseId, signal), [cruiseId]),
+  const supplierNameById = useMemo(
+    () => new Map(suppliers.map(s => [s.supplierId, s.name])),
+    [suppliers],
   )
 
   function openModal() {
     setFormError('')
+    setUncertainNotice('')
     setSupplierId(suppliers[0]?.supplierId ?? '')
     setPlanCode('')
     setPremiumPerPersonDayVnd('')
@@ -68,12 +82,18 @@ export function FinanceOptionalInsuranceAddons({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
+    if (lock.current || saving) return
+    const normalizedCode = planCode.trim()
     if (!supplierId) {
       setFormError('Vui lòng chọn nhà cung cấp bảo hiểm.')
       return
     }
-    if (!planCode.trim()) {
+    if (!normalizedCode) {
       setFormError('Vui lòng nhập mã gói bảo hiểm tùy chọn.')
+      return
+    }
+    if (addons.some(a => a.planCode.toUpperCase() === normalizedCode.toUpperCase())) {
+      setFormError(`Mã gói ${normalizedCode} đã tồn tại trên chuyến này.`)
       return
     }
     const premErr = validateMoneyDecimal(premiumPerPersonDayVnd, {
@@ -102,12 +122,14 @@ export function FinanceOptionalInsuranceAddons({
       return
     }
 
+    lock.current = true
     setSaving(true)
     setFormError('')
+    setUncertainNotice('')
     try {
       const created = await createOptionalInsuranceAddon(cruiseId, {
         supplierId,
-        planCode,
+        planCode: normalizedCode,
         premiumPerPersonDayVnd,
         sumInsuredVnd,
         validFrom,
@@ -118,20 +140,39 @@ export function FinanceOptionalInsuranceAddons({
       })
       setModalOpen(false)
       setFeedback(`Đã tạo gói bảo hiểm tùy chọn ${created.planCode}.`)
-      setEpoch(e => e + 1)
+      onReload()
     } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) {
+        try {
+          const latest = await getInsurance(cruiseId)
+          const matched = (latest.optionalAddons ?? []).find(
+            a => a.planCode.toUpperCase() === normalizedCode.toUpperCase(),
+          )
+          if (matched) {
+            setModalOpen(false)
+            setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${matched.planCode} đã được ghi nhận.`)
+            onReload()
+            return
+          }
+        } catch {
+          // Preserve form values and ask Finance officer to reconcile.
+        }
+        setUncertainNotice(
+          'Kết nối bị gián đoạn trước khi nhận phản hồi. Tải lại dữ liệu bảo hiểm để đối chiếu trước khi gửi lại nhằm tránh tạo trùng.',
+        )
+        return
+      }
       setFormError(formatError(cause, 'Không tạo được gói bảo hiểm tùy chọn.'))
     } finally {
+      lock.current = false
       setSaving(false)
     }
   }
 
-  const addons = addonsQuery.data ?? []
-
   return (
     <Panel
-      title="Gói bảo hiểm tùy chọn bổ sung (Add-on)"
-      subtitle="Các gói bảo hiểm tùy chọn để hành khách mua thêm ngoài bảo hiểm cơ sở. Máy chủ hiện hỗ trợ tạo mới và xem danh sách (chưa hỗ trợ sửa/xóa trực tiếp)."
+      title="Gói bảo hiểm tùy chọn bổ sung"
+      subtitle="Các gói bảo hiểm tùy chọn để hành khách mua thêm ngoài bảo hiểm cơ sở."
     >
       <div className={styles.page}>
         <div className={styles.headerTop}>
@@ -142,36 +183,31 @@ export function FinanceOptionalInsuranceAddons({
         </div>
 
         {feedback && <Notice title="Đã thêm gói bảo hiểm tùy chọn" tone="success">{feedback}</Notice>}
-        {addonsQuery.loading && <Loading label="Đang tải danh sách gói bảo hiểm tùy chọn…" />}
-        {addonsQuery.error && (
-          <Notice title="Không tải được gói bảo hiểm tùy chọn" tone="error">
-            {formatError(addonsQuery.error, 'Không tải được danh sách gói bảo hiểm tùy chọn.')}{' '}
-            <Button size="compact" tone="secondary" onClick={() => addonsQuery.retry()}>Thử lại</Button>
-          </Notice>
-        )}
 
-        {!addonsQuery.loading && !addonsQuery.error && (
-          addons.length === 0 ? (
-            <Empty title="Chưa có gói bảo hiểm tùy chọn">
-              <p>Thêm gói bảo hiểm tùy chọn nếu chuyến cần cung cấp phương án bảo vệ nâng cao cho khách.</p>
-            </Empty>
-          ) : (
-            <DataTable
-              label="Danh sách gói bảo hiểm tùy chọn"
-              headers={['Mã gói', 'Phí / khách / ngày', 'Số tiền bảo hiểm', 'Chứng từ', 'Trạng thái']}
-              numericColumns={[1, 2]}
-            >
-              {addons.map(addon => (
+        {addons.length === 0 ? (
+          <Empty title="Chưa có gói bảo hiểm tùy chọn">
+            <p>Thêm gói bảo hiểm tùy chọn nếu chuyến cần cung cấp phương án bảo vệ nâng cao cho hành khách.</p>
+          </Empty>
+        ) : (
+          <DataTable
+            label="Danh sách gói bảo hiểm tùy chọn"
+            headers={['Mã gói', 'Nhà cung cấp', 'Phí / khách / ngày', 'Số tiền bảo hiểm', 'Chứng từ', 'Trạng thái']}
+            numericColumns={[2, 3]}
+          >
+            {addons.map(addon => {
+              const statusMeta = addonStatusLabels[addon.status] ?? { label: addon.status, tone: 'info' as const }
+              return (
                 <tr key={addon.selectionId}>
                   <td><strong>{addon.planCode}</strong></td>
+                  <td>{supplierNameById.get(addon.supplierId) ?? 'Nhà bảo hiểm đã chọn'}</td>
                   <td data-numeric="true">{fmtVnd(addon.premiumPerPersonDayVnd)}</td>
                   <td data-numeric="true">{fmtVnd(addon.sumInsuredVnd)}</td>
                   <td>{addon.policyReference}</td>
-                  <td><Badge label={addon.status} tone="info" /></td>
+                  <td><Badge label={statusMeta.label} tone={statusMeta.tone} /></td>
                 </tr>
-              ))}
-            </DataTable>
-          )
+              )
+            })}
+          </DataTable>
         )}
       </div>
 
@@ -194,6 +230,7 @@ export function FinanceOptionalInsuranceAddons({
         >
           <form id="optional-addon-form" onSubmit={e => void handleSubmit(e)} className={styles.page}>
             {formError && <Notice title="Kiểm tra thông tin gói bảo hiểm" tone="error">{formError}</Notice>}
+            {uncertainNotice && <Notice title="Cần đối chiếu trạng thái tạo gói" tone="warning">{uncertainNotice}</Notice>}
 
             <Field htmlFor="addon-supplier" label="Nhà cung cấp bảo hiểm *">
               <select

@@ -6,11 +6,27 @@ export const INSURANCE_RISK_LABELS: Readonly<Record<InsuranceRiskLevel, string>>
   HIGH: 'Cao',
 }
 
+export type OptionalInsuranceAddonView = {
+  readonly selectionId: string
+  readonly cruiseId: string
+  readonly supplierId: string
+  readonly planCode: string
+  readonly premiumPerPersonDayVnd: string | number
+  readonly sumInsuredVnd: string | number
+  readonly validFrom: string
+  readonly validTo: string
+  readonly policyReference: string
+  readonly coverageTerms: string
+  readonly exclusions: string
+  readonly status: string
+}
+
 export type InsuranceView = {
   readonly programFingerprint: string
   readonly selectionId: string | null
   readonly current: boolean
   readonly revision: number
+  readonly optionalAddons?: readonly OptionalInsuranceAddonView[]
 }
 
 export type InsuranceConfirmInput = {

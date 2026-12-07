@@ -15,6 +15,7 @@ export type PosMoveDialogModel = {
   affectedServices: { serviceId: string; name: string }[]
   serviceId?: string
   serviceName?: string
+  supplyAssignmentId?: string
   revision: number
   fromServerConflict?: boolean
 }
