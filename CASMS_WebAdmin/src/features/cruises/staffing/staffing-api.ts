@@ -1,6 +1,5 @@
 import { ApiError, apiRequest } from '@/shared/api'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
-import { getV2StaffingStatusLabel, isForbiddenV2StaffingAction } from './v2-workflow'
 
 export type Requirement = { serviceId: string; serviceName: string; required: number; assigned: number }
 export type NeedInput = { areaId: string; positionCode: string; requiredCount: number }
@@ -90,9 +89,7 @@ export type PosMoveConfirmation = {
   confirmMove: true
   expectedCurrentAreaId: string
 }
-export type StaffingAction = 'HR_SUBMITTED' | 'SHIP_CONFIRMED' | 'PLANNER_CONFIRMED' | 'OPS_APPROVED'
-  | 'RETURNED' | 'SHIP_CHECKED' | 'SEND_TO_HR' | 'HR_RETURN_SHIP' | 'HR_APPROVED'
-  | 'HR_RETURN_STAFF' | 'CRM_RETURN_HR' | 'CRM_RETURN_SHIP' | 'OPS_RETURN_CRM' | 'SHIP_RETURN_ASM' | 'SHIP_RETURN_FINANCE'
+export type StaffingAction = 'SHIP_CHECKED' | 'CRM_RETURN_SHIP' | 'SHIP_RETURN_ASM' | 'SHIP_RETURN_FINANCE'
 export type StaffingRequest = {
   id: string; cruiseId: string; cruiseName: string; cruiseCode: string; departure: string; returning: string
   status: string; revision: number; requirements: Requirement[]
@@ -252,8 +249,6 @@ export type Dispatch =
 export const staffingApi = {
   inbox: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/inbox', { signal }),
   pipeline: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/pipeline', { signal }),
-  cruisesWithoutShipManager: (signal: AbortSignal) =>
-    apiRequest<Pick<StaffingRequest, 'cruiseId' | 'cruiseName' | 'cruiseCode'>[]>(path+'/ship-manager-needed', { signal }),
   detail: (id: string, signal?: AbortSignal) =>
     apiRequest<StaffingRequest>(path+'/'+encodeURIComponent(id), { signal }).then(value => decodeSnapshot(value, id)),
   workPlan: (id: string, signal: AbortSignal) => apiRequest<WorkPlan>(`/cruise/${encodeURIComponent(id)}/staff/work-plan`, { signal }),
@@ -355,27 +350,10 @@ export const staffingApi = {
       },
     }).then(value => decodeReview(value, request.id))
   },
-  assignNeed: (request: StaffingRequest, needId: string, userId: string, assigned: boolean) =>
-    apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/needs/${encodeURIComponent(needId)}/assignments/${encodeURIComponent(userId)}`, {
-      method: 'PUT', body: { expectedRevision: request.revision, assigned },
-    }).then(value => decodeSnapshot(value, request.id)),
-  assignServiceNeed: (request: StaffingRequest, serviceId: string, userId: string, assigned: boolean) =>
-    apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/service-assignments/${encodeURIComponent(serviceId)}/${encodeURIComponent(userId)}`, {
-      method: 'PUT', body: { expectedRevision: request.revision, assigned },
-    }).then(value => decodeSnapshot(value, request.id)),
-  assignOperationalWindow: (request: StaffingRequest, operationalWindowId: string, userId: string, assigned: boolean) =>
-    apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/window-assignments`, {
-      method: 'PUT', body: { expectedRevision: request.revision, operationalWindowId, userId, assigned },
-    }).then(value => decodeSnapshot(value, request.id)),
   transition: (request: StaffingRequest, action: StaffingAction, comment?: string) => {
-    if (isForbiddenV2StaffingAction(request, action)) {
-      return Promise.reject(
-        new ApiError(
-          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE' ? 'Thao tác này không khả dụng trong phiên bản quy trình hiện tại.' : 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
-          409,
-          request.workflowVersion === 'V3' || action === 'SHIP_RETURN_FINANCE' ? undefined : 'STAFFING_REVIEW_IN_CRUISE_PLAN',
-        ),
-      )
+    const allowed: readonly StaffingAction[] = ['SHIP_CHECKED', 'SHIP_RETURN_ASM', 'SHIP_RETURN_FINANCE', 'CRM_RETURN_SHIP']
+    if (!allowed.includes(action)) {
+      return Promise.reject(new ApiError('Thao tác này không khả dụng trong quy trình chuẩn bị hiện hành.', 409))
     }
     if (action === 'SHIP_RETURN_FINANCE' && !comment?.trim()) {
       return Promise.reject(new ApiError('Nhập lý do trả Tài chính trước khi xác nhận.', 422))
@@ -436,16 +414,16 @@ const errors: Record<string,string> = {
   STAFFING_RETURN_REASON_REQUIRED:'Vui lòng nhập lý do rõ ràng trước khi trả yêu cầu về bước trước.',
   STAFFING_SHIP_CONFIRMATION_REQUIRED:'Phương án cần được Quản lý tàu hiện tại xác nhận sau phân công trước khi chuyển tiếp.',
   STAFFING_REQUEST_NOT_FOUND:'Không tìm thấy yêu cầu nhân sự này.',
-  STAFFING_REVIEW_IN_CRUISE_PLAN:'Trình duyệt và phê duyệt nhân sự của luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
+  STAFFING_REVIEW_IN_CRUISE_PLAN:'Trình duyệt và phê duyệt phương án chuẩn bị được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.',
   STAFF_VOYAGE_SERVICE_CONFLICT:'Nhân viên đã được phân công cho dịch vụ khác trên chuyến này. Mỗi nhân viên phục vụ trên tàu chỉ phụ trách một dịch vụ trong cùng chuyến, kể cả các ca không trùng giờ.',
-  STAFFING_HR_SUBMISSION_REQUIRED:'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
+  STAFFING_HR_SUBMISSION_REQUIRED:'Cần hoàn tất bước chuẩn bị trước khi Quản lý lịch trình nộp hồ sơ chuyến.',
   PACKAGE_BENEFIT_UNBOUND:'Còn quyền lợi trong gói du thuyền chưa được liên kết với chương trình chuyến. Mở mục Gói du thuyền và giá bán để liên kết.',
   SHIP_MANAGER_CONFIGURATION_REQUIRED:'Tàu chưa có người quản lý hợp lệ.',
   STAFFING_ASSIGNED_MANAGER_REQUIRED:'Cần xác minh một người ở mỗi vị trí Tài chính, Quản lý tàu và Quản lý vận hành trước khi gửi yêu cầu chuẩn bị.',
   CRUISE_MANAGER_ALREADY_ASSIGNED:'Chuyến đã có nhân sự khác giữ vai trò phụ trách này. Tải lại phân công hiện hành và không ghi đè.',
   CRUISE_STAFFING_ALREADY_DISPATCHED:'Hồ sơ chuẩn bị chuyến đã được bàn giao. Tải lại để đối chiếu yêu cầu hiện hành.',
   STAFFING_WORKFLOW_VERSION_INVALID:'Phiên bản yêu cầu chuẩn bị chưa hợp lệ. Tải lại tiến độ chuyến.',
-  STAFFING_V2_CREATION_RETIRED:'Luồng khởi tạo yêu cầu chuẩn bị V2 đã ngừng hỗ trợ. Hãy sử dụng luồng chuẩn bị V3 mới.',
+  STAFFING_V2_CREATION_RETIRED:'Quy trình chuẩn bị cũ đã ngừng hỗ trợ. Hãy sử dụng quy trình chuẩn bị sản xuất hiện hành.',
   CRUISE_WORKFORCE_INCOMPLETE:'Phân công đội nhân lực thuê ngoài chưa đáp ứng định biên đã duyệt của chuyến. Hãy kiểm tra lại mục phân công nhân lực.',
   STAFFING_SUPPLY_ASSIGNMENT_REQUIRED:'Dịch vụ có nhiều phân công nhà cung cấp. Vui lòng chọn đích danh từng phân công nguồn cung để bố trí khu vực và máy POS.',
   STAFFING_SUPPLY_ASSIGNMENT_OUT_OF_SCOPE:'Phân công nguồn cung không thuộc chuyến/dịch vụ hiện tại hoặc đã bị hủy. Tải lại phương án để kiểm tra.',
@@ -464,68 +442,25 @@ export const staffingStatus: Record<string,string> = {
 }
 
 export function staffingStatusLabel(request: StaffingRequest) {
-  if (request.workflowVersion === 'V3') return crmV3StatusLabel(request.status)
-  const v2Label = getV2StaffingStatusLabel(request)
-  if (v2Label) return v2Label
-  if (request.workflowVersion !== 'V2' && request.shipReviewWorkflow && request.status === 'SHIP_CONFIRMED') return 'Chờ Quản lý nhân sự duyệt'
-  return staffingStatus[request.status] ?? 'Trạng thái chưa xác định'
+  return crmV3StatusLabel(request.status)
 }
 
 export function staffingStageGuidance(request: StaffingRequest) {
-  if (request.workflowVersion === 'V3') return crmV3StatusLabel(request.status)
-  switch (request.status) {
-    case 'PENDING_ASM':
-      return 'Bước 1/4 · Chờ Quản lý dịch vụ chốt chương trình & định biên nhân sự phục vụ.'
-    case 'PENDING_SHIP_REVIEW':
-      return 'Bước 2/4 · Chờ Quản lý tàu mở khu vực, bố trí quầy bán hàng và dịch vụ, rồi chuyển Quản lý nhân sự.'
-    case 'SHIP_REVIEWED':
-      return 'Bước 2/4 · Quản lý tàu đã xác nhận phương án, chờ chuyển sang Quản lý nhân sự phân công.'
-    case 'SENT_TO_HR':
-      return 'Bước 3/4 · Đang chờ Quản lý nhân sự phân công đủ nhân viên cho dịch vụ, khung giờ vận hành và ca hoạt động.'
-    case 'HR_SUBMITTED':
-      return request.workflowVersion === 'V2'
-        ? 'Quản lý nhân sự đã gửi phương án, chờ Quản lý lịch trình rà soát trước khi trình Quản lý vận hành.'
-        : 'Quản lý nhân sự đã gửi phương án, chờ Quản lý tàu xác nhận sau phân công.'
-    case 'SHIP_CONFIRMED':
-      return request.workflowVersion !== 'V2' && request.shipReviewWorkflow
-        ? 'Quản lý tàu đã xác nhận phương án, chờ Quản lý nhân sự xét duyệt.'
-        : 'Quản lý tàu đã xác nhận sau phân công, chờ Quản lý lịch trình rà soát và trình duyệt.'
-    case 'PLANNER_CONFIRMED':
-    case 'HR_APPROVED':
-      return 'Bước 4/4 · Đã trình Quản lý vận hành phê duyệt phương án nhân sự.'
-    case 'OPS_APPROVED':
-      return staffingNeedsReview(request)
-        ? 'Phương án đã phê duyệt nhưng phát hiện cấu hình lỗi thời hoặc thiếu nhân sự / khung giờ — cần rà soát lại.'
-        : 'Hoàn tất · Phương án tàu và nhân sự đã được Quản lý vận hành phê duyệt.'
-    case 'RETURNED':
-      return 'Đã trả bổ sung · Chờ bộ phận liên quan cập nhật lại.'
-    default:
-      return 'Đang xử lý trong quy trình chuẩn bị chuyến.'
-  }
+  return crmV3StatusLabel(request.status)
 }
 
 export function staffingMissing(request: StaffingRequest) {
-  if (request.workflowVersion === 'V3') return 0
-  if (request.workflowVersion === 'V2') {
-    const serviceGap = (request.serviceNeeds ?? []).reduce((sum, item) => sum + Math.max(0, item.requiredCount - item.assignedUserIds.length), 0)
-    const areaGap = (request.needs ?? []).reduce((sum, need) => sum + Math.max(0, need.requiredCount - need.assignedUserIds.length), 0)
-    return serviceGap + areaGap
-  }
-  return request.requirements.reduce((sum, item) => sum + Math.max(0, item.required - item.assigned), 0)
+  void request
+  return 0
 }
 
 export function staffingUncoveredWindows(request: StaffingRequest) {
-  if (request.workflowVersion !== 'V2') return 0
-  return (request.serviceNeeds ?? []).reduce((sum, item) => sum + Math.max(0, item.uncoveredWindowCount ?? 0), 0)
+  void request
+  return 0
 }
 
 export function staffingNeedsReview(request: StaffingRequest) {
-  if (request.shipPlanStale) return true
-  if (request.workflowVersion === 'V3') return false
-  if (request.status === 'OPS_APPROVED') {
-    return staffingMissing(request) > 0 || staffingUncoveredWindows(request) > 0
-  }
-  return false
+  return Boolean(request.shipPlanStale)
 }
 
 export const positionLabels: Record<string, string> = {

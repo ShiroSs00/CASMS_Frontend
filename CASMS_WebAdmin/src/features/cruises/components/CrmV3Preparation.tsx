@@ -39,7 +39,7 @@ export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, wo
     />
     <section id="crm-v3-preparation" className={styles.coordination} aria-labelledby="crm-v3-progress-title">
       <header className={styles.sectionHead}>
-        <div><h2 id="crm-v3-progress-title">6. Tiến độ phối hợp các bộ phận (V3)</h2><p role="status">{status}</p></div>
+        <div><h2 id="crm-v3-progress-title">6. Tiến độ phối hợp các bộ phận</h2><p role="status">{status}</p></div>
         <Button tone="text" size="compact" onClick={onReload}>Cập nhật tiến độ</Button>
       </header>
       <CrmV3Progress request={request} verified={verified} asm={workSource === 'ready' ? work?.tasks.find(task => task.group === 'ASM') : undefined}
@@ -47,7 +47,7 @@ export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, wo
         onResults={onResults} onDossier={onDossier} />
       <div className={styles.coordinationFooter}>
         {waiting && verified && (
-          <p>{canDispatch ? 'Hoàn thiện định biên, đội nhân lực thuê ngoài và 3 người phụ trách ở trên để gửi yêu cầu chuẩn bị V3.' : 'Yêu cầu chuẩn bị chỉ được gửi khi hồ sơ cho phép chỉnh sửa.'}</p>
+          <p>{canDispatch ? 'Hoàn thiện định biên, đội nhân lực thuê ngoài và 3 người phụ trách ở trên để gửi yêu cầu chuẩn bị chuyến.' : 'Yêu cầu chuẩn bị chỉ được gửi khi hồ sơ cho phép chỉnh sửa.'}</p>
         )}
         {!waiting && <p>Kết quả chuẩn bị được cập nhật theo trạng thái yêu cầu do hệ thống trả về.</p>}
         {workSource === 'error' && <p>Chưa đọc được kết quả bàn giao của các bộ phận.</p>}

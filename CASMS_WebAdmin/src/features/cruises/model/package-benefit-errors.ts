@@ -1,99 +1,5 @@
 import { ApiError } from '@/shared/api'
 import type { CruisePackageOffer } from '@/domain/cruise-package'
-import type { StaffingAction, StaffingRequest } from './staffing-api'
-
-/**
- * Actions forbidden on V2 staffing requests in BE 4278f9bf.
- * Direct calls return 409 STAFFING_REVIEW_IN_CRUISE_PLAN because
- * CRM submission and OPS approval/revision happen atomically on the Cruise Plan dossier.
- */
-export const FORBIDDEN_V2_STAFFING_ACTIONS: ReadonlySet<StaffingAction> = new Set<StaffingAction>([
-  'PLANNER_CONFIRMED',
-  'OPS_APPROVED',
-  'OPS_RETURN_CRM',
-  'SHIP_CONFIRMED',
-  'RETURNED',
-  'SEND_TO_HR',
-])
-
-export function isV2Workflow(request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined): boolean {
-  return request?.workflowVersion === 'V2'
-}
-
-export function isForbiddenV2StaffingAction(
-  request: Pick<StaffingRequest, 'workflowVersion'> | null | undefined,
-  action: StaffingAction,
-): boolean {
-  if (request?.workflowVersion === 'V3') return action !== 'SHIP_CHECKED' && action !== 'SHIP_RETURN_FINANCE'
-  if (action === 'SHIP_RETURN_FINANCE') return true
-  return isV2Workflow(request) && FORBIDDEN_V2_STAFFING_ACTIONS.has(action)
-}
-
-/**
- * In V2, Operations Manager reviews and approves staffing atomically inside the Cruise Plan dossier
- * (/admin/cruise-plan-reviews), never via standalone staffing approval actions.
- */
-export function isOpsActionableStaffingRequest(
-  request: Pick<StaffingRequest, 'workflowVersion' | 'status'>,
-): boolean {
-  if (isV2Workflow(request) || request.workflowVersion === 'V3') return false
-  return request.status === 'PLANNER_CONFIRMED' || request.status === 'HR_APPROVED'
-}
-
-export function isV2HistoricalStatus(status: string | null | undefined): boolean {
-  return status === 'SHIP_REVIEWED' || status === 'SHIP_CONFIRMED'
-}
-
-export function getV2StaffingStatusLabel(
-  request: Pick<StaffingRequest, 'workflowVersion' | 'status'>,
-): string | null {
-  if (!isV2Workflow(request)) return null
-  switch (request.status) {
-    case 'HR_SUBMITTED':
-      return 'Chờ Quản lý lịch trình rà soát hồ sơ'
-    case 'PLANNER_CONFIRMED':
-      return 'Đã gửi hồ sơ chuyến · Chờ Quản lý vận hành duyệt'
-    case 'SHIP_REVIEWED':
-      if (staffingHrBeforeShip(request)) return 'Chờ Quản lý lịch trình rà soát hồ sơ'
-      return 'Phương án tàu (trạng thái cũ) · Cần rà soát lại'
-    case 'SHIP_CONFIRMED':
-      return 'Đã xác nhận phương án tàu (trạng thái cũ) · Chờ hồ sơ chuyến'
-    default:
-      return null
-  }
-}
-
-export type V2DossierLink = {
-  to: string
-  label: string
-  description: string
-}
-
-export function getV2DossierLink(
-  request: Pick<StaffingRequest, 'workflowVersion' | 'status' | 'cruiseId'>,
-  role: 'CRM' | 'OPS' | 'SHIP',
-): V2DossierLink | null {
-  if (!isV2Workflow(request)) return null
-  if (role === 'CRM' && (staffingHrBeforeShip(request) ? request.status === 'SHIP_REVIEWED' : request.status === 'HR_SUBMITTED' || request.status === 'SHIP_CONFIRMED')) {
-    return {
-      to: `/cruise-management/cruises/${encodeURIComponent(request.cruiseId)}?section=preparation`,
-      label: 'Mở hồ sơ chuyến',
-      description: 'Quản lý lịch trình rà soát tổng thể và bấm Gửi duyệt trong Hồ sơ chuyến để đồng bộ xác nhận nhân sự và trình Quản lý vận hành.',
-    }
-  }
-  if (role === 'OPS' && request.status === 'PLANNER_CONFIRMED') {
-    return {
-      to: '/operations/reviews?mode=tour-dossiers&filter=pending',
-      label: 'Mở danh sách duyệt hồ sơ chuyến',
-      description: 'Phê duyệt hoặc yêu cầu chỉnh sửa phương án nhân sự luồng V2 được thực hiện đồng bộ trực tiếp trong Hồ sơ chuyến khởi hành.',
-    }
-  }
-  return null
-}
-
-export function isVoyageServiceConflictError(cause: unknown): boolean {
-  return cause instanceof ApiError && cause.code === 'STAFF_VOYAGE_SERVICE_CONFLICT'
-}
 
 export type UnboundBenefitIssue = {
   benefitId: string | null
@@ -142,7 +48,7 @@ function resolveOfferForBenefit(
 
 /**
  * Parses PACKAGE_BENEFIT_UNBOUND errors whether returned as a top-level ApiError
- * or nested inside ITINERARY_PROGRAMS_INCOMPLETE's `details.issues` array (BE 4278f9bf).
+ * or nested inside ITINERARY_PROGRAMS_INCOMPLETE's `details.issues` array.
  */
 export function parsePackageBenefitUnboundErrors(
   error: unknown,
@@ -236,14 +142,5 @@ export function parsePackageBenefitUnboundErrors(
 
 export function buildAsmPackageLink(cruiseId: string, offerId?: string | null): string {
   const base = `/asm/preparation/${encodeURIComponent(cruiseId)}/packages`
-  return offerId ? `${base}&offerId=${encodeURIComponent(offerId)}` : base
-}
-
-export function staffingHrBeforeShip(request: Pick<StaffingRequest, 'workflowVersion'>): boolean {
-  return request.workflowVersion === 'V2' && 'hrBeforeShip' in request && request.hrBeforeShip === true
-}
-export function staffingWorkflowTeams(request: Pick<StaffingRequest, 'workflowVersion'>): readonly string[] {
-  if (request.workflowVersion === 'V3') return ['Quản lý hoạt động và dịch vụ', 'Tài chính', 'Quản lý tàu', 'Quản lý lịch trình', 'Quản lý vận hành']
-  const hr = 'Quản lý nhân sự', ship = 'Quản lý tàu'
-  return ['Quản lý hoạt động và dịch vụ', ...(staffingHrBeforeShip(request) ? [hr, ship] : [ship, hr]), 'Quản lý lịch trình', 'Quản lý vận hành']
+  return offerId ? `${base}?offerId=${encodeURIComponent(offerId)}` : base
 }

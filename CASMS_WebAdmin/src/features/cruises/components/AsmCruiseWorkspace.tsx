@@ -5,11 +5,9 @@ import { useSessionAccess } from '@/shared/auth'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { routes } from '@/shared/routing'
 import { Badge, ButtonLink, PageHeader, Tabs } from '@/shared/ui'
-import { DepartureCruisePackages } from '@/domain/cruise-package'
 import type { CruiseDetailView } from '../model/cruise-view'
 import { cruiseStatusLabels } from '../model/cruise-view'
 import { CruisePrograms } from './CruisePrograms'
-import { DeparturePackageManager } from './DeparturePackageManager'
 import { AsmCruiseOverview, type AsmWorkspaceTab } from './AsmCruiseOverview'
 import { AsmCruiseHandoff } from './AsmCruiseHandoff'
 import { AsmMenuWorkspace } from './AsmMenuWorkspace'
@@ -98,19 +96,10 @@ export function AsmCruiseWorkspace({
     useCallback(signal => apiRequest<CruiseWorkTask[]>('/cruise-work/inbox', { signal }), []),
     `cruise-work-inbox:${access.userId}`,
   )
-  const programContextQuery = useReadQuery(
-    `asm-program-context:${access.userId}:${cruise.cruiseId}:${checkEpoch}`,
-    useCallback(
-      signal => apiRequest<{ workflowVersion?: string | null; unifiedPackageReview?: boolean }>(`/cruise-work/${encodeURIComponent(cruise.cruiseId)}/program-context`, { signal }),
-      [cruise.cruiseId],
-    ),
-  )
 
   const asmTask = (inboxQuery.data ?? []).find(
     item => item.cruiseId === cruise.cruiseId && item.group === 'ASM',
   ) ?? null
-  const isV3Cruise = programContextQuery.data?.workflowVersion === 'V3'
-    || (programContextQuery.data?.workflowVersion == null && programContextQuery.data?.unifiedPackageReview !== true && Boolean(asmTask))
 
   const hasHandoff = Boolean(asmTask)
   const taskFresh = !inboxQuery.stale
@@ -256,28 +245,12 @@ export function AsmCruiseWorkspace({
 
         {visited.includes('packages') && (
           <div hidden={activeTab !== 'packages'} className={styles.tabPanel}>
-            {isV3Cruise ? (
-              <AsmServiceBundleWorkspace
-                cruiseId={cruise.cruiseId}
-                active={activeTab === 'packages'}
-                editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
-                onChanged={refreshWorkspace}
-              />
-            ) : (
-              <DepartureCruisePackages
-                key={cruise.cruiseId}
-                shipName={detail.ship?.shipName}
-                cruiseId={cruise.cruiseId}
-                cruiseStatus={cruise.status}
-                initialOfferId={params.get('offerId') ?? undefined}
-                isAsmWorkspace
-                asmActive={activeTab === 'packages'}
-                asmCoverage={params.get('coverage') === '1'}
-                asmTourId={params.get('resourceKind') === 'SHORE' ? params.get('resourceId') ?? undefined : undefined}
-                onChanged={refreshWorkspace}
-                renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
-              />
-            )}
+            <AsmServiceBundleWorkspace
+              cruiseId={cruise.cruiseId}
+              active={activeTab === 'packages'}
+              editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
+              onChanged={refreshWorkspace}
+            />
           </div>
         )}
 

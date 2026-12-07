@@ -1,4 +1,3 @@
-import { staffingHrBeforeShip } from '../staffing/v2-workflow'
 import type { PlanView } from '../api/mainflow-api'
 import type { PackageCoverageView } from '../api/plan-packages'
 import { displayEmployeeIdentityWithSecondary, summarizeOperationalLeadership, type EmployeeIdentityRef } from '../staffing/employee-identity'
@@ -168,10 +167,6 @@ export type ReturnImpactDescription = {
   impactSummary: string
 }
 
-const SHIP_COMPLETED_STATUSES = new Set([
-  'SHIP_REVIEWED', 'SENT_TO_HR', 'HR_SUBMITTED', 'SHIP_CONFIRMED', 'PLANNER_CONFIRMED', 'OPS_APPROVED',
-])
-
 const HR_COMPLETED_STATUSES = new Set([
   'HR_SUBMITTED', 'SHIP_CONFIRMED', 'PLANNER_CONFIRMED', 'OPS_APPROVED',
 ])
@@ -247,7 +242,7 @@ export function buildPreparationReviewModel(input: {
   const shipSummary = details ? buildShipReviewSummary(details) : null
   const plannedServices = details?.plannedServices ?? []
   const placementBlockerCount = plannedServices.filter(svc => Boolean(svc.placementBlocker)).length
-  const shipStageCompleted = Boolean(req && !req.shipPlanStale && (v3 || staffingHrBeforeShip(req) ? ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : SHIP_COMPLETED_STATUSES.has(req.status)))
+  const shipStageCompleted = Boolean(req && !req.shipPlanStale && ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status))
 
   const staffList = details?.staff ?? []
   const leadership = summarizeOperationalLeadership(staffList)
@@ -267,7 +262,7 @@ export function buildPreparationReviewModel(input: {
     const needed = act.requiredStaffCount ?? 1
     return act.staffIds.length >= needed
   }).length
-  const hrStageCompleted = Boolean(req && !v3 && (staffingHrBeforeShip(req) ? ['PENDING_SHIP_REVIEW', 'SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status) : HR_COMPLETED_STATUSES.has(req.status)))
+  const hrStageCompleted = Boolean(req && !v3 && HR_COMPLETED_STATUSES.has(req.status))
 
   const blocking: ValidationItem[] = []
   const warnings: ValidationItem[] = []
@@ -599,15 +594,15 @@ export function describeReturnImpact(request: StaffingRequest, action: StaffingA
         receivingRole: 'Quản lý dịch vụ và hoạt động',
         targetStatus: 'PENDING_ASM',
         clearsAssignments: true,
-        impactSummary: resetCopy || 'Yêu cầu sẽ quay về Quản lý dịch vụ và hoạt động để điều chỉnh chương trình và định biên; toàn bộ phân công nhân sự đã đồng bộ theo nhu cầu sẽ bị xóa để lập lại.',
+        impactSummary: resetCopy || 'Yêu cầu sẽ quay về Quản lý dịch vụ và hoạt động để điều chỉnh chương trình và nguồn cung.',
       }
-    case 'HR_RETURN_SHIP':
+    case 'SHIP_RETURN_FINANCE':
       return {
         action,
-        receivingRole: 'Quản lý tàu',
-        targetStatus: 'PENDING_SHIP_REVIEW',
-        clearsAssignments: true,
-        impactSummary: resetCopy || 'Yêu cầu sẽ quay về Quản lý tàu kiểm tra lại khu vực mở, máy POS và định biên; các phân công nhân sự theo nhu cầu sẽ bị xóa và cần phân bổ lại sau khi Quản lý tàu xác nhận.',
+        receivingRole: 'Tài chính',
+        targetStatus: 'PENDING_FINANCE',
+        clearsAssignments: false,
+        impactSummary: 'Yêu cầu sẽ quay về bộ phận Tài chính để cập nhật bảo hiểm và chi phí liên quan.',
       }
     case 'CRM_RETURN_SHIP':
       return {
@@ -615,31 +610,7 @@ export function describeReturnImpact(request: StaffingRequest, action: StaffingA
         receivingRole: 'Quản lý tàu',
         targetStatus: 'PENDING_SHIP_REVIEW',
         clearsAssignments: true,
-        impactSummary: resetCopy || 'Yêu cầu sẽ quay về Quản lý tàu rà soát lại phương án tàu/POS; các phân công nhân sự đã đồng bộ theo nhu cầu hiện tại sẽ bị xóa để đồng bộ lại.',
-      }
-    case 'CRM_RETURN_HR':
-      return {
-        action,
-        receivingRole: 'Quản lý nhân sự',
-        targetStatus: 'SENT_TO_HR',
-        clearsAssignments: false,
-        impactSummary: 'Yêu cầu sẽ quay về Quản lý nhân sự để bổ sung hoặc điều chỉnh phân công nhân viên, sau đó gửi lại theo đúng quy trình xác nhận.',
-      }
-    case 'RETURNED':
-      return {
-        action,
-        receivingRole: 'Quản lý nhân sự',
-        targetStatus: 'SENT_TO_HR',
-        clearsAssignments: false,
-        impactSummary: 'Quản lý tàu trả phương án về Quản lý nhân sự bổ sung phân công trước khi xác nhận lại.',
-      }
-    case 'OPS_RETURN_CRM':
-      return {
-        action,
-        receivingRole: 'Quản lý lịch trình',
-        targetStatus: 'SHIP_CONFIRMED',
-        clearsAssignments: false,
-        impactSummary: 'Quản lý vận hành trả phương án nhân sự về Quản lý lịch trình rà soát lại trước khi trình phê duyệt.',
+        impactSummary: resetCopy || 'Yêu cầu sẽ quay về Quản lý tàu rà soát lại phương án khu vực và máy POS.',
       }
     default:
       return {

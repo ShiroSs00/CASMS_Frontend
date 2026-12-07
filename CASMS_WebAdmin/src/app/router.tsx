@@ -159,8 +159,6 @@ const asmRoutes: RouteObject[] = [
 const hrRoutes: RouteObject[] = [
   { path: '/hr', lazy: workspaceRoot('hr') },
   { path: '/hr/employees', lazy: featurePage(() => import('@/features/employees'), 'EmployeesPage') },
-  { path: '/hr/staffing', lazy: featurePage(() => import('@/features/cruises'), 'StaffingInboxPage') },
-  { path: '/hr/staffing/:cruiseId', lazy: featurePage(() => import('@/features/cruises'), 'StaffingInboxPage') },
 ]
 
 // =========================================================================

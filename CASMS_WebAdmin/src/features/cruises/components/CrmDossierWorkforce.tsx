@@ -5,43 +5,8 @@ import { Badge, Button, DataTable, Empty, Loading, Notice, RecordFacts } from '@
 import { crmDossierApi } from '../api/crm-dossier-api'
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
 import { formatWorkforceBlocker, formatWorkforceMoney, pricingUnitLabel, roleLabel, WORKFORCE_DUTY_LABELS } from '../model/supplier-workforce'
+import { decodeV3DossierSnapshot } from '../model/v3-dossier-snapshot'
 import styles from './CrmV3.module.css'
-
-type SnapshotWorkforceTeam = {
-  assignment_id?: string
-  team_code?: string
-  team_name?: string
-  team_revision?: number
-  headcount?: number
-  billable_days?: number
-  pricing_unit?: string
-  quantity?: number
-  unit_cost?: string | number
-  currency?: string
-  requirement_evidence?: string
-}
-
-type SnapshotWorkforceRequirement = {
-  requirementCode?: string
-  revision?: number
-  trafficScope?: string | null
-  maxServicePassengers?: number
-  minCrew?: number
-  minHousekeeping?: number
-  evidence?: string | null
-}
-
-function readSnapshotTeams(snapshot: unknown): SnapshotWorkforceTeam[] {
-  if (!snapshot || typeof snapshot !== 'object' || !('workforceTeamsV3' in snapshot)) return []
-  const raw = (snapshot as { workforceTeamsV3?: unknown }).workforceTeamsV3
-  return Array.isArray(raw) ? (raw as SnapshotWorkforceTeam[]) : []
-}
-
-function readSnapshotRequirement(snapshot: unknown): SnapshotWorkforceRequirement | null {
-  if (!snapshot || typeof snapshot !== 'object' || !('workforceRequirementV3' in snapshot)) return null
-  const raw = (snapshot as { workforceRequirementV3?: unknown }).workforceRequirementV3
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as SnapshotWorkforceRequirement) : null
-}
 
 export function CrmDossierWorkforce({
   cruiseId,
@@ -86,8 +51,9 @@ export function CrmDossierWorkforce({
     healthKey,
   )
 
-  const snapshotTeams = readSnapshotTeams(snapshot)
-  const snapshotRequirement = readSnapshotRequirement(snapshot)
+  const decodedSnapshot = decodeV3DossierSnapshot(snapshot)
+  const snapshotTeams = decodedSnapshot.workforceTeamsV3
+  const snapshotRequirement = decodedSnapshot.workforceRequirementV3
 
   if (historical) {
     return (
@@ -107,19 +73,19 @@ export function CrmDossierWorkforce({
             headers={['Đội nhân lực', 'Phiên bản', 'Quân số', 'Đơn vị tính', 'Số lượng / Ngày', 'Đơn giá']}
             numericColumns={[1, 2, 4, 5]}
           >
-            {snapshotTeams.map((team, idx) => (
-              <tr key={team.assignment_id ?? `${team.team_code ?? 'team'}-${idx}`}>
+            {snapshotTeams.map(team => (
+              <tr key={team.assignmentId}>
                 <th scope="row">
-                  {team.team_name ?? 'Đội nhân lực'}
-                  {team.team_code && <div className={styles.code}>{team.team_code}</div>}
+                  {team.teamName ?? 'Đội nhân lực'}
+                  {team.teamCode && <div className={styles.code}>{team.teamCode}</div>}
                 </th>
-                <td className={styles.number}>{team.team_revision ?? '—'}</td>
+                <td className={styles.number}>{team.teamRevision ?? '—'}</td>
                 <td className={styles.number}>{team.headcount ?? '—'}</td>
-                <td>{pricingUnitLabel(team.pricing_unit ?? null)}</td>
+                <td>{pricingUnitLabel(team.pricingUnit ?? null)}</td>
                 <td className={styles.number}>
-                  SL {team.quantity ?? '—'}{team.billable_days != null ? ` · ${team.billable_days} ngày` : ''}
+                  SL {team.quantity ?? '—'}{team.billableDays != null ? ` · ${team.billableDays} ngày` : ''}
                 </td>
-                <td className={styles.number}>{formatWorkforceMoney(team.unit_cost ?? null, team.currency ?? 'VND')}</td>
+                <td className={styles.number}>{formatWorkforceMoney(team.unitCost ?? null, team.currency ?? 'VND')}</td>
               </tr>
             ))}
           </DataTable>
@@ -253,13 +219,13 @@ export function CrmDossierWorkforce({
               headers={['Đội nhân lực', 'Phiên bản', 'Quân số', 'Đơn vị tính', 'Đơn giá']}
               numericColumns={[1, 2, 4]}
             >
-              {snapshotTeams.map((team, idx) => (
-                <tr key={team.assignment_id ?? `${team.team_code ?? 'snap'}-${idx}`}>
-                  <th scope="row">{team.team_name ?? team.team_code ?? 'Đội nhân lực'}</th>
-                  <td className={styles.number}>{team.team_revision ?? '—'}</td>
+              {snapshotTeams.map(team => (
+                <tr key={team.assignmentId}>
+                  <th scope="row">{team.teamName ?? team.teamCode ?? 'Đội nhân lực'}</th>
+                  <td className={styles.number}>{team.teamRevision ?? '—'}</td>
                   <td className={styles.number}>{team.headcount ?? '—'}</td>
-                  <td>{pricingUnitLabel(team.pricing_unit ?? null)}</td>
-                  <td className={styles.number}>{formatWorkforceMoney(team.unit_cost ?? null, team.currency ?? 'VND')}</td>
+                  <td>{pricingUnitLabel(team.pricingUnit ?? null)}</td>
+                  <td className={styles.number}>{formatWorkforceMoney(team.unitCost ?? null, team.currency ?? 'VND')}</td>
                 </tr>
               ))}
             </DataTable>

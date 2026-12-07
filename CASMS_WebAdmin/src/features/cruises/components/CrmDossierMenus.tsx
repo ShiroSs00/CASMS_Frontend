@@ -3,39 +3,13 @@ import { ApiError, useReadQuery } from '@/shared/api'
 import { Badge, Button, DataTable, Empty, Loading, Notice } from '@/shared/ui'
 import { crmDossierApi } from '../api/crm-dossier-api'
 import { formatDecimal, formatMoney } from '../model/crm-v3-economics'
+import { decodeV3DossierSnapshot } from '../model/v3-dossier-snapshot'
 import styles from './CrmV3.module.css'
-
-type SnapshotMenuItem = {
-  selection_id?: string
-  menu_code?: string
-  menu_version?: number
-  item_code?: string
-  display_name?: string
-  portion_description?: string
-  unit_code?: string
-  supplier_name?: string
-  unit_cost_vnd?: string | number
-  sale_amount_vnd?: string | number
-  currency?: string
-  planned_quantity?: number
-  stock_limit?: number
-  tax_code?: string
-  tax_included?: boolean
-  area_id?: string | null
-  terminal_id?: string | null
-  menu_goods_included_in_contract?: boolean | null
-}
 
 const statusLabels: Record<string, string> = {
   DRAFT: 'Dự kiến',
   CONFIRMED: 'Đã xác nhận',
   CANCELLED: 'Đã hủy',
-}
-
-function readSnapshotMenus(snapshot: unknown): SnapshotMenuItem[] {
-  if (!snapshot || typeof snapshot !== 'object' || !('menuPricesV3' in snapshot)) return []
-  const raw = (snapshot as { menuPricesV3?: unknown }).menuPricesV3
-  return Array.isArray(raw) ? (raw as SnapshotMenuItem[]) : []
 }
 
 export function CrmDossierMenus({
@@ -56,36 +30,36 @@ export function CrmDossierMenus({
     key,
   )
 
-  const snapshotMenus = readSnapshotMenus(snapshot)
+  const snapshotMenus = decodeV3DossierSnapshot(snapshot).menuPricesV3
 
   if (historical) {
     return (
       <div className={styles.section}>
-        <p className={styles.muted}>Bản chụp thực đơn và giá bán V3 đã lưu trong hồ sơ nộp duyệt (chỉ xem).</p>
+        <p className={styles.muted}>Bản chụp thực đơn và giá bán đã lưu trong hồ sơ nộp duyệt (chỉ xem).</p>
         {snapshotMenus.length > 0 ? (
           <DataTable
-            label="Bản chụp thực đơn và giá bán V3"
+            label="Bản chụp thực đơn và giá bán"
             headers={['Món / Thực đơn', 'Nhà cung cấp', 'Giá vốn', 'Giá bán duyệt', 'SL dự kiến / Giới hạn']}
             numericColumns={[2, 3, 4]}
           >
-            {snapshotMenus.map((item, idx) => (
-              <tr key={item.selection_id ?? `${item.item_code ?? 'menu'}-${idx}`}>
+            {snapshotMenus.map(item => (
+              <tr key={item.selectionId}>
                 <th scope="row">
-                  <div>{item.display_name ?? item.item_code ?? 'Món thực đơn'}</div>
+                  <div>{item.displayName ?? item.itemCode ?? 'Món thực đơn'}</div>
                   <div className={styles.code}>
-                    {item.menu_code ?? '—'}{item.menu_version != null ? ` v${item.menu_version}` : ''}
-                    {item.portion_description ? ` · ${item.portion_description}` : ''}
+                    {item.menuCode ?? '—'}{item.menuVersion != null ? ` v${item.menuVersion}` : ''}
+                    {item.portionDescription ? ` · ${item.portionDescription}` : ''}
                   </div>
                 </th>
-                <td>{item.supplier_name ?? '—'}</td>
-                <td className={styles.number}>{formatMoney(item.unit_cost_vnd ?? null, item.currency ?? 'VND')}</td>
+                <td>{item.supplierName ?? '—'}</td>
+                <td className={styles.number}>{formatMoney(item.unitCostVnd ?? null, item.currency ?? 'VND')}</td>
                 <td className={styles.number}>
-                  {formatMoney(item.sale_amount_vnd ?? null, item.currency ?? 'VND')}
-                  {item.tax_code && <div className={styles.muted}>{item.tax_included ? 'Đã gồm thuế' : 'Chưa gồm thuế'} ({item.tax_code})</div>}
+                  {formatMoney(item.saleAmountVnd ?? null, item.currency ?? 'VND')}
+                  {item.taxCode && <div className={styles.muted}>{item.taxIncluded ? 'Đã gồm thuế' : 'Chưa gồm thuế'} ({item.taxCode})</div>}
                 </td>
                 <td className={styles.number}>
-                  {item.planned_quantity != null ? formatDecimal(item.planned_quantity) : '—'}
-                  {item.stock_limit != null ? ` / ${formatDecimal(item.stock_limit)}` : ''}
+                  {item.plannedQuantity != null ? formatDecimal(item.plannedQuantity) : '—'}
+                  {item.stockLimit != null ? ` / ${formatDecimal(item.stockLimit)}` : ''}
                 </td>
               </tr>
             ))}
@@ -97,11 +71,11 @@ export function CrmDossierMenus({
     )
   }
 
-  if (query.loading && !query.data) return <Loading label="Đang tải thực đơn và giá bán V3…" />
+  if (query.loading && !query.data) return <Loading label="Đang tải thực đơn và giá bán…" />
   if (query.error && !query.data) {
     const isForbidden = query.error instanceof ApiError && query.error.status === 403
     return (
-      <Notice title={isForbidden ? 'Không có quyền xem thực đơn chuyến' : 'Chưa tải được thực đơn và giá bán V3'} tone={isForbidden ? 'warning' : 'error'}>
+      <Notice title={isForbidden ? 'Không có quyền xem thực đơn chuyến' : 'Chưa tải được thực đơn và giá bán'} tone={isForbidden ? 'warning' : 'error'}>
         <p>{query.error.message}</p>
         {!isForbidden && <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Thử lại</Button>}
       </Notice>
@@ -165,16 +139,16 @@ export function CrmDossierMenus({
           <h4>Bản chụp giá thực đơn đã gửi ({snapshotMenus.length} món)</h4>
           <p className={styles.muted}>Dữ liệu đóng băng tại thời điểm nộp hồ sơ gần nhất (chỉ xem).</p>
           <DataTable
-            label="Bản chụp giá thực đơn V3"
+            label="Bản chụp giá thực đơn"
             headers={['Món / Thực đơn', 'Nhà cung cấp', 'Giá vốn', 'Giá bán đã gửi']}
             numericColumns={[2, 3]}
           >
-            {snapshotMenus.map((item, idx) => (
-              <tr key={item.selection_id ?? `${item.item_code ?? 'snap'}-${idx}`}>
-                <th scope="row">{item.display_name ?? item.item_code ?? 'Món'} ({item.menu_code ?? '—'})</th>
-                <td>{item.supplier_name ?? '—'}</td>
-                <td className={styles.number}>{formatMoney(item.unit_cost_vnd ?? null, item.currency ?? 'VND')}</td>
-                <td className={styles.number}>{formatMoney(item.sale_amount_vnd ?? null, item.currency ?? 'VND')}</td>
+            {snapshotMenus.map(item => (
+              <tr key={item.selectionId}>
+                <th scope="row">{item.displayName ?? item.itemCode ?? 'Món'} ({item.menuCode ?? '—'})</th>
+                <td>{item.supplierName ?? '—'}</td>
+                <td className={styles.number}>{formatMoney(item.unitCostVnd ?? null, item.currency ?? 'VND')}</td>
+                <td className={styles.number}>{formatMoney(item.saleAmountVnd ?? null, item.currency ?? 'VND')}</td>
               </tr>
             ))}
           </DataTable>

@@ -59,6 +59,9 @@ export type ServiceBundle = {
   startDate: string | null
   endDate: string | null
   components: BundleComponent[]
+  canEdit: boolean
+  canActivate: boolean
+  canArchive: boolean
 }
 
 export type ServiceBundleComponentInput = {
@@ -162,6 +165,9 @@ function decodeBundle(raw: unknown): ServiceBundle {
     startDate: typeof raw.startDate === 'string' ? raw.startDate : null,
     endDate: typeof raw.endDate === 'string' ? raw.endDate : null,
     components: raw.components.map(decodeComponent),
+    canEdit: raw.canEdit === true,
+    canActivate: raw.canActivate === true,
+    canArchive: raw.canArchive === true,
   }
 }
 
@@ -185,6 +191,24 @@ export const cruiseServiceBundleApi = {
       await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}`, {
         method: 'PUT',
         body,
+      }),
+    )
+  },
+
+  async activate(cruiseId: string, packageId: string, expectedRevision: number): Promise<ServiceBundle> {
+    return decodeBundle(
+      await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}/activate`, {
+        method: 'POST',
+        body: { expectedRevision },
+      }),
+    )
+  },
+
+  async archive(cruiseId: string, packageId: string, expectedRevision: number): Promise<ServiceBundle> {
+    return decodeBundle(
+      await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}/archive`, {
+        method: 'POST',
+        body: { expectedRevision },
       }),
     )
   },

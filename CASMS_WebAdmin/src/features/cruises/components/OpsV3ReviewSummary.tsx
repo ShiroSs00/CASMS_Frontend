@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
+import { businessErrorMessage } from '@/shared/api/business-errors'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { routes } from '@/shared/routing'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, DataTable, Loading, Notice, Panel, RecordFacts, SafeMarkdown, Tabs } from '@/shared/ui'
 import type { RegulationDocument } from '../api/crm-v3-api'
-import { BUNDLE_STATUS_LABELS, cruiseServiceBundleApi } from '../api/cruise-service-bundle-api'
+import {
+  BUNDLE_STATUS_LABELS,
+  cruiseServiceBundleApi,
+  type BundleStatus,
+  type ServiceBundle,
+} from '../api/cruise-service-bundle-api'
 import type { PlanView } from '../api/mainflow-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { evidenceRow, evidenceText } from '../model/plan-evidence'
@@ -33,6 +40,18 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
   const active = tab === 'preparation' && current && !!requestId
   const details = useReadQuery(`ops-v3-ship-plan:${plan.cruiseId}:${requestId}:${approval?.revision}:${plan.revision}:${active}`, useCallback(
     signal => active && requestId ? staffingApi.reviewDetails(requestId, signal) : Promise.resolve(null), [requestId, active]))
+  const [bundleLifecycleBusyId, setBundleLifecycleBusyId] = useState('')
+  const [bundleReconciling, setBundleReconciling] = useState(false)
+  const [bundleFeedback, setBundleFeedback] = useState('')
+  const [bundleError, setBundleError] = useState('')
+  const [pendingBundleLifecycle, setPendingBundleLifecycle] = useState<{
+    action: 'activate' | 'archive'
+    packageId: string
+    packageCode: string
+    packageName: string
+    targetStatus: BundleStatus
+    expectedRevision: number
+  } | null>(null)
   const bundlesActive = tab === 'commercial' && current
   const serviceBundles = useReadQuery(
     `ops-v3-service-bundles:${plan.cruiseId}:${plan.revision}:${bundlesActive}`,
@@ -41,6 +60,94 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
       [bundlesActive, plan.cruiseId],
     ),
   )
+
+  async function handleOpsBundleLifecycle(bundle: ServiceBundle, action: 'activate' | 'archive') {
+    if (bundleLifecycleBusyId || pendingBundleLifecycle) return
+    const intent = {
+      action,
+      packageId: bundle.packageId,
+      packageCode: bundle.packageCode,
+      packageName: bundle.packageName,
+      targetStatus: (action === 'activate' ? 'ACTIVE' : 'ARCHIVED') as BundleStatus,
+      expectedRevision: bundle.commercialRevision,
+    }
+    setBundleLifecycleBusyId(`${action}:${bundle.packageId}`)
+    setBundleError('')
+    setBundleFeedback('')
+    try {
+      if (action === 'activate') {
+        await cruiseServiceBundleApi.activate(plan.cruiseId, bundle.packageId, bundle.commercialRevision)
+        setBundleFeedback(`Đã kích hoạt mở bán gói dịch vụ ${bundle.packageName}.`)
+      } else {
+        await cruiseServiceBundleApi.archive(plan.cruiseId, bundle.packageId, bundle.commercialRevision)
+        setBundleFeedback(`Đã lưu trữ gói dịch vụ ${bundle.packageName}.`)
+      }
+      serviceBundles.retry()
+      onReload?.()
+    } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) {
+        try {
+          const latest = await cruiseServiceBundleApi.list(plan.cruiseId)
+          const matched = latest.find(
+            b =>
+              b.packageId === intent.packageId
+              && b.commercialRevision > intent.expectedRevision
+              && b.status === intent.targetStatus,
+          )
+          if (matched) {
+            setBundleFeedback(`Đã đối chiếu từ máy chủ: trạng thái gói ${matched.packageName} đã được cập nhật.`)
+            serviceBundles.retry()
+            onReload?.()
+            return
+          }
+        } catch {
+          // Keep unresolved state for explicit operator reconciliation.
+        }
+        setPendingBundleLifecycle(intent)
+        return
+      }
+      const msg = cause instanceof ApiError
+        ? (cause.code ? businessErrorMessage(cause.code, cause.message) : cause.message)
+        : cause instanceof Error ? cause.message : 'Không thể cập nhật trạng thái gói dịch vụ.'
+      setBundleError(msg)
+    } finally {
+      setBundleLifecycleBusyId('')
+    }
+  }
+
+  async function reconcileOpsBundleLifecycle() {
+    if (!pendingBundleLifecycle || bundleReconciling) return
+    setBundleReconciling(true)
+    setBundleError('')
+    try {
+      const latest = await cruiseServiceBundleApi.list(plan.cruiseId)
+      const currentRow = latest.find(b => b.packageId === pendingBundleLifecycle.packageId)
+      if (
+        currentRow
+        && currentRow.commercialRevision > pendingBundleLifecycle.expectedRevision
+        && currentRow.status === pendingBundleLifecycle.targetStatus
+      ) {
+        setPendingBundleLifecycle(null)
+        setBundleFeedback(`Đã đối chiếu từ máy chủ: trạng thái gói ${currentRow.packageName} đã được cập nhật.`)
+        serviceBundles.retry()
+        onReload?.()
+      } else if (!currentRow || currentRow.commercialRevision > pendingBundleLifecycle.expectedRevision) {
+        setPendingBundleLifecycle(null)
+        serviceBundles.retry()
+        onReload?.()
+        setBundleError('Gói dịch vụ đã thay đổi bởi cập nhật khác trên máy chủ. Đã tải lại trạng thái mới nhất.')
+      } else {
+        serviceBundles.retry()
+        setBundleError(
+          'Máy chủ chưa ghi nhận thay đổi trạng thái vừa gửi. Yêu cầu trước đó có thể vẫn đang xử lý; trạng thái chờ đối chiếu vẫn được giữ để tránh gửi trùng.',
+        )
+      }
+    } catch (cause) {
+      setBundleError(cause instanceof Error ? cause.message : 'Chưa thể đối chiếu lại từ máy chủ.')
+    } finally {
+      setBundleReconciling(false)
+    }
+  }
   const decodedSnapshot = decodeV3DossierSnapshot(snapshot)
   const { workforceRequirementV3, workforceTeamsV3, menuPricesV3 } = decodedSnapshot
   const isApprovedPlan = plan.planStatus === 'APPROVED'
@@ -101,6 +208,19 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
           title="Gói dịch vụ độc lập hiện hành (dữ liệu trực tiếp)"
           subtitle="Dữ liệu trực tiếp ngoài bản chụp trình duyệt; gói chỉ được mở bán sau khi giá dịch vụ/hoạt động được phê duyệt."
         >
+          {pendingBundleLifecycle && (
+            <Notice title="Cần đối chiếu trạng thái gói dịch vụ" tone="warning">
+              <p>
+                Kết nối bị gián đoạn trước khi máy chủ xác nhận thao tác cho gói <strong>{pendingBundleLifecycle.packageCode}</strong>.
+                Đối chiếu từ máy chủ trước khi thực hiện thao tác khác.
+              </p>
+              <Button size="compact" onClick={() => void reconcileOpsBundleLifecycle()} busy={bundleReconciling}>
+                Đối chiếu lại từ máy chủ
+              </Button>
+            </Notice>
+          )}
+          {bundleError && <Notice title="Không hoàn tất thao tác gói dịch vụ" tone="error">{bundleError}</Notice>}
+          {bundleFeedback && <Notice title="Đã cập nhật gói dịch vụ" tone="success">{bundleFeedback}</Notice>}
           {serviceBundles.loading && <Loading label="Đang tải gói dịch vụ độc lập…" />}
           {serviceBundles.error && (
             <Notice title="Không tải được gói dịch vụ độc lập hiện hành" tone="error">
@@ -111,23 +231,59 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
           {!serviceBundles.loading && !serviceBundles.error && (serviceBundles.data?.length ?? 0) === 0 && (
             <p>Chưa có gói dịch vụ độc lập nào cho chuyến này.</p>
           )}
-          {(serviceBundles.data?.length ?? 0) > 0 && (
-            <DataTable
-              label="Danh sách gói dịch vụ độc lập hiện hành"
-              headers={['Gói dịch vụ', 'Thành phần', 'Giá bán thuần', 'Hạn mức (Còn / Tổng)', 'Trạng thái']}
-              numericColumns={[1, 2, 3]}
-            >
-              {(serviceBundles.data ?? []).map(b => (
-                <tr key={b.packageId}>
-                  <td><strong>{b.packageName}</strong> ({b.packageCode})</td>
-                  <td data-numeric="true">{b.components.length}</td>
-                  <td data-numeric="true">{b.netPrice != null ? `${Number(b.netPrice).toLocaleString('vi-VN')} ₫` : '—'}</td>
-                  <td data-numeric="true">{b.quotaRemaining} / {b.maxSaleQuantity}</td>
-                  <td><Badge label={BUNDLE_STATUS_LABELS[b.status]} tone={b.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
-                </tr>
-              ))}
-            </DataTable>
-          )}
+          {(serviceBundles.data?.length ?? 0) > 0 && (() => {
+            const rows = serviceBundles.data ?? []
+            const hasActions = rows.some(b => b.canActivate || b.canArchive)
+            return (
+              <DataTable
+                label="Danh sách gói dịch vụ độc lập hiện hành"
+                headers={
+                  hasActions
+                    ? ['Gói dịch vụ', 'Thành phần', 'Giá bán thuần', 'Hạn mức (Còn / Tổng)', 'Trạng thái', 'Thao tác']
+                    : ['Gói dịch vụ', 'Thành phần', 'Giá bán thuần', 'Hạn mức (Còn / Tổng)', 'Trạng thái']
+                }
+                numericColumns={[1, 2, 3]}
+              >
+                {rows.map(b => (
+                  <tr key={b.packageId}>
+                    <td><strong>{b.packageName}</strong> ({b.packageCode})</td>
+                    <td data-numeric="true">{b.components.length}</td>
+                    <td data-numeric="true">{b.netPrice != null ? `${Number(b.netPrice).toLocaleString('vi-VN')} ₫` : '—'}</td>
+                    <td data-numeric="true">{b.quotaRemaining} / {b.maxSaleQuantity}</td>
+                    <td><Badge label={BUNDLE_STATUS_LABELS[b.status]} tone={b.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
+                    {hasActions && (
+                      <td>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          {b.canActivate && b.status === 'INACTIVE' && (
+                            <Button
+                              size="compact"
+                              busy={bundleLifecycleBusyId === `activate:${b.packageId}`}
+                              disabled={Boolean(bundleLifecycleBusyId) || Boolean(pendingBundleLifecycle)}
+                              onClick={() => void handleOpsBundleLifecycle(b, 'activate')}
+                            >
+                              Kích hoạt mở bán
+                            </Button>
+                          )}
+                          {b.canArchive && b.status !== 'ARCHIVED' && (
+                            <Button
+                              size="compact"
+                              tone="text"
+                              busy={bundleLifecycleBusyId === `archive:${b.packageId}`}
+                              disabled={Boolean(bundleLifecycleBusyId) || Boolean(pendingBundleLifecycle)}
+                              onClick={() => void handleOpsBundleLifecycle(b, 'archive')}
+                            >
+                              Lưu trữ
+                            </Button>
+                          )}
+                          {!b.canActivate && !b.canArchive && '—'}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </DataTable>
+            )
+          })()}
         </Panel>
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
