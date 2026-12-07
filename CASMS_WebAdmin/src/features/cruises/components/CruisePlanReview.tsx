@@ -304,7 +304,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
   </>
   return <>
   {manager&&planConditions}
-  {manager&&editablePlan&&data?.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+  {manager&&editablePlan&&data?.cruisePackagePricing&&<PlanPackageSelection readOnly={data.staffingApproval?.workflowVersion==='V3'} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
   {embedded?<section className={styles.bookingSchedule} aria-label="Lịch nhận đặt chỗ và hướng dẫn">
    <h4>Lịch nhận đặt chỗ và hướng dẫn{data && bookingWindowsNeedAttention(data.planBlockers) ? ' · Cần kiểm tra' : ''}</h4>
    <div className={styles.workspaceBody}>{timeFields}</div>
@@ -515,7 +515,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     {crmDossier && crmReview && <CrmDossierSummary section="terms" data={crmReview} plan={data} planCurrent={planCurrent} onSection={onSection}/>}
     {crmDossier && data.submittedSnapshot!=null && <PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="cabin-rates" includePricing={false}/>}
       <div className={styles.dossierMainCol}>
-        {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
+        {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection readOnly={data.staffingApproval?.workflowVersion==='V3'} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
         {historical&&!data.unifiedPackageReview&&data.submittedSnapshot!=null&&<PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary"/>}
         {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
         {!data.unifiedPackageReview&&!historical&&!crmDossier&&<DeparturePricingPolicy cruiseId={cruiseId} refreshKey={refreshKey} onChanged={onChanged}/>}
@@ -555,7 +555,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
    {opsV3Review&&<OpsV3ReviewSummary plan={data} current={planCurrent} onReload={refreshPlan}/>}
    {mode==='review'&&!opsV3Review&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}
    {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
-   {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
+   {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection readOnly={data.staffingApproval?.workflowVersion==='V3'} cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
    {!opsV3Review&&data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
    {!opsV3Review&&data.submittedSnapshot!=null&&(mode==='review'
      ? <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>

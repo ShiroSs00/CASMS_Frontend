@@ -16,8 +16,14 @@ import {
   type Terminal,
 } from './staffing-api'
 
-export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE'
+import { v3TransitionDestination } from './v2-workflow'
+
+export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE' | 'SHIP_RETURN_ASM'
 export type PlanReadback = { before: StaffingRequest; label: string; match: (details: ReviewDetails) => boolean }
+
+export function shipV3Destination(action: ShipV3Action) {
+  return v3TransitionDestination(action)
+}
 
 export function verifyReviewScope(value: ReviewDetails, request: StaffingRequest) {
   const current = value.request
@@ -244,7 +250,7 @@ export function groupPlacementAreasByDeck(
 
 export function matchesV3Transition(value: StaffingRequest, before: StaffingRequest, action: ShipV3Action) {
   return value.id === before.id && value.cruiseId === before.cruiseId && value.workflowVersion === 'V3' &&
-    value.revision === before.revision + 1 && value.status === (action === 'SHIP_CHECKED' ? 'SHIP_REVIEWED' : 'PENDING_FINANCE')
+    value.revision === before.revision + 1 && value.status === shipV3Destination(action)
 }
 
 export function shipV3Error(cause: unknown) {
@@ -252,11 +258,11 @@ export function shipV3Error(cause: unknown) {
     const messages: Record<string, string> = {
       INSURANCE_PROGRAM_STALE: 'Chương trình đã thay đổi. Trả Tài chính để xác nhận lại bảo hiểm.',
       STAFFING_SHIP_PLAN_INCOMPLETE: 'Máy chủ chưa xác nhận phương án sẵn sàng. Kiểm tra kỹ thuật, khu vực hoạt động và bố trí dịch vụ.',
-      STAFFING_SHIP_PLAN_NEEDS_NOT_EDITABLE: 'Phương án tàu V3 chỉ nhận danh sách khu vực phục vụ.',
+      STAFFING_SHIP_PLAN_NEEDS_NOT_EDITABLE: 'Phương án tàu chỉ nhận danh sách khu vực phục vụ.',
       STAFFING_READ_FORBIDDEN: 'Phương án hiện không thuộc phạm vi được đọc. Tải lại hàng chờ để kiểm tra.',
       STAFFING_AREA_OUT_OF_SCOPE: 'Có khu vực nằm ngoài mô hình hiện hành. Tải lại danh sách khu vực đủ điều kiện.',
-      STAFFING_V3_TRANSITION_UNAVAILABLE: 'Quy trình V3 không hỗ trợ thao tác này.',
-      STAFFING_RETURN_REASON_REQUIRED: 'Nhập lý do để Tài chính biết nội dung cần rà soát.',
+      STAFFING_V3_TRANSITION_UNAVAILABLE: 'Quy trình hiện hành không hỗ trợ thao tác này.',
+      STAFFING_RETURN_REASON_REQUIRED: 'Nhập lý do cụ thể để bộ phận tiếp nhận biết nội dung cần rà soát bổ sung.',
       STAFFING_AREA_POS_REQUIRED: 'Dịch vụ hoặc khu vực này bắt buộc phải gắn máy POS hợp lệ trước khi lưu bố trí.',
       STAFFING_SERVICE_PLACEMENT_OUT_OF_SCOPE: 'Dịch vụ không còn thuộc phạm vi chương trình trên tàu hoặc đã ngừng hoạt động. Tải lại phương án để kiểm tra.',
       STALE_REVISION: 'Phương án đã được cập nhật ở phiên bản mới hơn. Tải lại để đối chiếu trước khi lưu.',

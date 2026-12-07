@@ -20,7 +20,8 @@ export function DeparturePricingPolicy({ cruiseId,onChanged,readOnly=false,refre
   const capabilities=pricingCapabilities(access)
   const policyOwner=!readOnly&&capabilities.draft
   const plan=usePlanQuery(cruiseId,`${refreshKey}:${query.data?.revision}`,policyOwner)
-  const editable=Boolean(policyOwner&&plan.data&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(plan.data.planStatus)&&!plan.loading&&!plan.error)
+  const isV3Plan=plan.data?.staffingApproval?.workflowVersion==='V3'
+  const editable=Boolean(policyOwner&&!isV3Plan&&plan.data&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(plan.data.planStatus)&&!plan.loading&&!plan.error)
   const [success,setSuccess]=useState(''),[historyOpen,setHistoryOpen]=useState(false)
   const historyAllowed=(historyOpen||(capabilities.review&&query.data?.status==='PENDING_APPROVAL'))&&access.has('CRUISE_READ')
   const history=useReadQuery(`policy-history:${access.userId}:${access.status}:${cruiseId}:${refreshKey}:${query.data?.revision}:${historyAllowed}`,useCallback(signal=>historyAllowed?readPricingHistory(cruiseId,signal):Promise.resolve(null),[cruiseId,historyAllowed]))

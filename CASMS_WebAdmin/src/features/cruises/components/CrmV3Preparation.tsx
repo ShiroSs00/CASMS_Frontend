@@ -2,10 +2,11 @@ import { useRef, useState } from 'react'
 import { ApiError } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Modal, Notice } from '@/shared/ui'
-import { staffingApi, type Preparation } from '../staffing/staffing-api'
+import { staffingApi, staffingError, type Preparation } from '../staffing/staffing-api'
+import { CoordinatorStaffingActions } from '../staffing/CoordinatorStaffingActions'
 import type { Work } from './CruiseWorkHandoff'
 import type { SourceLoadState } from '../model/preparation-review-model'
-import { evaluateV3DispatchEligibility } from '../model/crm-v3-workflow'
+import { crmV3StatusLabel, evaluateV3DispatchEligibility } from '../model/crm-v3-workflow'
 import { describeWorkforceMutationError } from '../model/supplier-workforce'
 import { useSupplierWorkforce } from '../hooks/useSupplierWorkforce'
 import { CrmV3Progress } from './CrmV3Progress'
@@ -116,7 +117,11 @@ export function CrmV3Preparation({
       workforce.reloadAll()
     } catch (cause) {
       setDispatchOpen(false)
-      setDispatchError(describeWorkforceMutationError(cause))
+      setDispatchError(
+        cause instanceof ApiError && cause.code === 'STAFFING_V2_CREATION_RETIRED'
+          ? staffingError(cause)
+          : describeWorkforceMutationError(cause),
+      )
       workforce.reloadAll()
       if (cause instanceof ApiError && cause.code === 'CRUISE_WORKFORCE_INCOMPLETE') {
         const el = document.getElementById('crm-workforce-workspace')
@@ -138,7 +143,7 @@ export function CrmV3Preparation({
     ready: finished
       ? 'Đã tiếp nhận kết quả chuẩn bị của các bộ phận.'
       : received
-        ? 'Yêu cầu đã được bàn giao cho bộ phận Quản lý hoạt động và dịch vụ (ASM).'
+        ? crmV3StatusLabel(request.status)
         : 'Yêu cầu cần được chuẩn bị lại.',
     empty: 'Chưa có yêu cầu chuẩn bị đang hiệu lực.',
   }[source]
@@ -185,6 +190,13 @@ export function CrmV3Preparation({
       {dispatchError && <Notice tone="error" title="Chưa thể bàn giao yêu cầu chuẩn bị"><p>{dispatchError}</p></Notice>}
       <div className={styles.coordinationFooter}>
         {!canReadWorkforce && dispatchBar}
+        {request && verified && ['SHIP_REVIEWED', 'PLANNER_CONFIRMED'].includes(request.status) && (
+          <CoordinatorStaffingActions
+            request={request}
+            disabled={!canDispatch || !verified || dispatchBusy}
+            onChanged={() => { onReload(); workforce.reloadAll() }}
+          />
+        )}
         {waiting && <Button tone="text" size="compact" onClick={onResults}>Xem chương trình hiện có</Button>}
         {workSource === 'error' && <p>Chưa đọc được kết quả bàn giao của các bộ phận.</p>}
       </div>
