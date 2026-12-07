@@ -78,10 +78,17 @@ export function AsmSupplyRow({ name, rows, supplierNames, canEdit, onOpen, activ
   </section>
 }
 
+export type PendingInternalGuidanceIntent = {
+  action: 'internal_guidance'
+  activityId: string
+  responsibleUserId: string
+  unresolvedReadback?: boolean
+}
+
 type Pending =
   | { action: 'select'; offeringId: string; quantity: number }
   | { action: 'cancel'; assignmentId: string }
-  | { action: 'internal_guidance'; activityId: string; responsibleUserId: string; unresolvedReadback?: boolean }
+  | PendingInternalGuidanceIntent
 
 export type ActivityInternalGuidanceContext = {
   sourceActivityId?: string | null
@@ -99,6 +106,8 @@ type SelectionProps = {
   canEdit: boolean
   revision: number | undefined
   activityContext?: ActivityInternalGuidanceContext
+  pendingInternalGuidance?: PendingInternalGuidanceIntent | null
+  onPendingInternalGuidanceChange?: (intent: PendingInternalGuidanceIntent | null) => void
   onInternalGuidanceSaved?: (result: InternalGuidanceResult) => void
   onClose: () => void
   onChanged: () => void
@@ -107,22 +116,43 @@ export function AsmSupplySelection(props: SelectionProps) {
   const access = useSessionAccess()
   return <AsmSupplySelectionInner key={JSON.stringify([access.userId, props.cruiseId, props.target.kind, props.target.id])} {...props}/>
 }
-function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, revision, activityContext, onInternalGuidanceSaved, onClose, onChanged }: SelectionProps) {
+function AsmSupplySelectionInner({
+  cruiseId, target, rows, supplierNames, canEdit, revision, activityContext,
+  pendingInternalGuidance, onPendingInternalGuidanceChange, onInternalGuidanceSaved, onClose, onChanged,
+}: SelectionProps) {
   const access = useSessionAccess()
   const isActivity = target.kind === 'ACTIVITY'
   const classification = activityContext?.classification
-  const externalBlocked = Boolean(isActivity && classification?.blocksExternalSelection)
+  const externalBlocked = Boolean(isActivity && (classification?.blocksExternalSelection || pendingInternalGuidance))
   const [sourceMode, setSourceMode] = useState<'EXTERNAL' | 'INTERNAL'>(
     externalBlocked ? 'INTERNAL' : 'EXTERNAL',
   )
   const effectiveSourceMode: 'EXTERNAL' | 'INTERNAL' = externalBlocked ? 'INTERNAL' : sourceMode
-  const [selectedStaffId, setSelectedStaffId] = useState(activityContext?.responsibleUserId ?? '')
+  const [selectedStaffId, setSelectedStaffId] = useState(
+    pendingInternalGuidance?.responsibleUserId ?? activityContext?.responsibleUserId ?? '',
+  )
   const [offeringId, setOfferingId] = useState('')
   const [quantity, setQuantity] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const [error, setError] = useState('')
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [error, setError] = useState(
+    pendingInternalGuidance?.unresolvedReadback
+      ? 'Đang có yêu cầu lưu hướng dẫn nội bộ chưa xác minh được kết quả trong phiên này. Không tự gửi lại PUT; dùng nút làm mới chỉ đọc để đối chiếu.'
+      : '',
+  )
+  const [localPending, setLocalPending] = useState<Pending | null>(null)
+  const pending: Pending | null = localPending ?? (isActivity ? (pendingInternalGuidance ?? null) : null)
+  const setPendingState = (next: Pending | null) => {
+    if (next?.action === 'internal_guidance') {
+      setLocalPending(null)
+      onPendingInternalGuidanceChange?.(next)
+    } else if (next === null) {
+      setLocalPending(null)
+      if (isActivity) onPendingInternalGuidanceChange?.(null)
+    } else {
+      setLocalPending(next)
+    }
+  }
   const [forbidden, setForbidden] = useState(false)
   const [verified, setVerified] = useState<{ source: typeof rows; rows: SupplySelection[] } | null>(null)
   const lock = useRef(false)
@@ -201,25 +231,25 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
           price: 0,
           currencyCode: 'VND',
         })
-        setPending(null)
+        setPendingState(null)
         onClose()
         return
       }
       if (act?.internalGuidanceSource === false) {
-        setPending(null)
+        setPendingState(null)
         setError('Máy chủ xác nhận hướng dẫn nội bộ chưa được áp dụng. Kiểm tra lại trước khi thao tác.')
         return
       }
       // GET /activities omits internalGuidanceSource (BE_CONTRACT_GAP) or state does not match:
       // Never claim complete persistence verification and never auto-replay PUT.
-      setPending({ ...intent, unresolvedReadback: true })
+      setPendingState({ ...intent, unresolvedReadback: true })
       setError(
         matchesFields
           ? 'Dữ liệu đọc lại có nhân viên phụ trách và giá 0 VND nhưng GET /activities không trả cờ internalGuidanceSource (BE_CONTRACT_GAP), chưa thể xác minh hoàn tất lưu trữ. Hệ thống không tự gửi lại yêu cầu lưu.'
           : 'Chưa xác nhận được trạng thái hướng dẫn nội bộ sau lỗi không rõ kết quả. Hệ thống không tự gửi lại PUT; dùng nút làm mới chỉ đọc để đối chiếu.',
       )
     } catch {
-      setPending({ ...intent, unresolvedReadback: true })
+      setPendingState({ ...intent, unresolvedReadback: true })
       setError('Chưa đọc được dữ liệu đối chiếu từ máy chủ. Hệ thống không tự gửi lại PUT; hãy thử làm mới chỉ đọc.')
     } finally {
       lock.current = false
@@ -239,13 +269,14 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     }
     try {
       const result = await asmSupplyApi.configureInternalGuidance(cruiseId, target.id, selectedStaffId)
+      setPendingState(null)
       onInternalGuidanceSaved?.(result)
       onChanged()
       onClose()
     } catch (cause) {
       const uncertain = mutationOutcomeUnknown(cause) || (cause instanceof ApiError && cause.status >= 500)
       if (uncertain) {
-        setPending(intent)
+        setPendingState(intent)
         lock.current = false
         setBusy(false)
         await reconcileInternalGuidance(intent)
@@ -271,7 +302,7 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
       onChanged()
       return
     }
-    setPending(null)
+    setPendingState(null)
     setConfirmCancel(false)
     onChanged()
     if (knownRejected) setError(supplyErrorMessages.CRUISE_SUPPLY_ALREADY_SELECTED)
@@ -310,14 +341,14 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
               !selectionsFor([result], target).length || result.status === 'CANCELLED') throw new Error()
         }
       }
-      setPending(intent)
+      setPendingState(intent)
       await reconcile(intent)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409 && !retryRead) {
-        setPending(intent)
+        setPendingState(intent)
         try { await reconcile(intent, true) } catch { setError('Nguồn cung đã thay đổi. Đọc lại dữ liệu trước khi thao tác tiếp.') }
       } else if (retryRead || mutationOutcomeUnknown(cause)) {
-        setPending(intent)
+        setPendingState(intent)
         setError('Chưa xác nhận được kết quả. Đối chiếu với máy chủ trước khi tiếp tục.')
       } else {
         if (cause instanceof ApiError && [401, 403].includes(cause.status)) setForbidden(true)
@@ -347,6 +378,11 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
       {choosingInternal && <Button type="submit" form={internalFormId} disabled={!canSubmitInternal}>Lưu hướng dẫn nội bộ</Button>}
     </>}>
     {error && <Notice title="Chưa hoàn tất thao tác" tone="warning">{error}</Notice>}
+    {isInternalPending && (
+      <Notice title="Đang chờ đối chiếu kết quả hướng dẫn nội bộ (chỉ đọc)" tone="warning">
+        <p>Hệ thống giữ trạng thái chưa xác minh trong phiên hiện tại và khóa các thao tác ghi trùng hoặc xung đột. Không tự gửi lại PUT; trạng thái này không tự khôi phục sau khi tải lại toàn bộ trình duyệt.</p>
+      </Notice>
+    )}
     {classification?.contradictsCachedPut && (
       <Notice title="Dữ liệu máy chủ khác với kết quả lưu trước đó" tone="warning">
         <p>Dữ liệu hiện hành từ máy chủ đã thay đổi so với lần lưu hướng dẫn nội bộ trước đó. Hệ thống ưu tiên dữ liệu máy chủ.</p>
