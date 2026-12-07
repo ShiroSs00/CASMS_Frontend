@@ -49,12 +49,22 @@ export function resolveIssueTarget(issue: CompletionIssue): { tab: AsmWorkspaceT
     return { tab: 'locations', label: 'Mở Đề nghị bố trí' }
   }
   const programKind = programTypes[issue.kind]
-  if (programKind) return { tab: 'program', label: programLabels[programKind], extra: { programKind, occurrenceId: id, ...(id && (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' || issue.code === 'V3_PROGRAM_PRICE_REQUIRED') ? { programAction: issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' ? 'supply' as const : 'price' as const } : {}) } }
+  if (programKind) {
+    const programAction = !id
+      ? undefined
+      : (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED' || issue.code === 'V3_INTERNAL_GUIDANCE_INVALID')
+        ? ('supply' as const)
+        : issue.code === 'V3_PROGRAM_PRICE_REQUIRED'
+          ? ('price' as const)
+          : undefined
+    return { tab: 'program', label: programLabels[programKind], extra: { programKind, occurrenceId: id, ...(programAction ? { programAction } : {}) } }
+  }
   return null
 }
 
 export function asmIssueText(issue: CompletionIssue) {
   if (issue.code === 'V3_PROGRAM_PRICE_REQUIRED') return 'Chương trình chưa có giá bán hợp lệ.'
   if (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED') return 'Chương trình chưa có nguồn cung phù hợp.'
+  if (issue.code === 'V3_INTERNAL_GUIDANCE_INVALID') return 'Hoạt động hướng dẫn nội bộ chưa đủ điều kiện danh mục, giá 0 VND hoặc nhân viên công ty phụ trách.'
   return issue.message
 }
