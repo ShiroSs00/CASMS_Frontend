@@ -153,11 +153,7 @@ export function resolveLegacyAdminPath(
 
   // 10. /admin/staffing
   if (cleanPath === '/admin/staffing') {
-    const nextParams = new URLSearchParams(search)
-    if (nextParams.get('tab') === 'ship-manager') nextParams.delete('tab')
-    const safeHash = cleanHash === '#ship-manager-assign' ? '' : cleanHash
-    const qs = nextParams.toString()
-    return firstAuthorized([`/hr/staffing${qs ? `?${qs}` : ''}${safeHash}`], currentRoles, access)
+    return firstAuthorized(['/hr/employees'], currentRoles, access)
   }
 
   // 11. /admin/staffing-reviews

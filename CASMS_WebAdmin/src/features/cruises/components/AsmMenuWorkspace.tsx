@@ -169,6 +169,10 @@ export function AsmMenuWorkspace({
         setSaveError(`Giới hạn tồn kho cho "${item.displayName}" phải là số nguyên không âm.`)
         return
       }
+      if (qtyText && stockText && Number(qtyText) > Number(stockText)) {
+        setSaveError(`Số lượng dự kiến của "${item.displayName}" không được vượt quá giới hạn tồn kho (${stockText}).`)
+        return
+      }
       selectedItems.push({
         menuItemId: item.menuItemId,
         proposedSaleAmountVnd: priceText || null,

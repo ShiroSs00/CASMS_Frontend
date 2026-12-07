@@ -30,6 +30,7 @@ export function SupplierMenusPanel({
   const [taxRates, setTaxRates] = useState<Array<{ taxCode: string; label: string; active: boolean }>>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [catalogWarning, setCatalogWarning] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -58,28 +59,37 @@ export function SupplierMenusPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    void Promise.all([
+    void Promise.allSettled([
       supplierMenuApi.list(supplierId, undefined, controller.signal),
-      supplierV3Api.listAllOfferings(supplierId, controller.signal).catch(() => []),
-      supplierV3Api.listServiceOptions(controller.signal).catch(() => [] as ReferenceOption[]),
-      supplierV3Api.listProductOptions(controller.signal).catch(() => [] as ReferenceOption[]),
-      supplierV3Api.listTaxRateOptions(controller.signal).catch(() => []),
-    ])
-      .then(([rows, offList, svcList, prodList, taxList]) => {
-        if (controller.signal.aborted) return
-        setMenus(rows)
-        setOfferings(offList)
-        setServices(svcList)
-        setProducts(prodList)
-        setTaxRates(taxList)
-        setError(null)
+      supplierV3Api.listAllOfferings(supplierId, controller.signal),
+      supplierV3Api.listServiceOptions(controller.signal),
+      supplierV3Api.listProductOptions(controller.signal),
+      supplierV3Api.listTaxRateOptions(controller.signal),
+    ]).then(([menusRes, offRes, svcRes, prodRes, taxRes]) => {
+      if (controller.signal.aborted) return
+      if (menusRes.status === 'rejected') {
+        setError(formatSupplierV3Error(menusRes.reason, 'Không thể tải danh sách thực đơn nhà cung cấp.'))
         setLoading(false)
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setError(formatSupplierV3Error(err, 'Không thể tải danh sách thực đơn nhà cung cấp.'))
-        setLoading(false)
-      })
+        return
+      }
+      setMenus(menusRes.value)
+      const failedCatalogs: string[] = []
+      if (offRes.status === 'fulfilled') setOfferings(offRes.value)
+      else failedCatalogs.push('phạm vi hợp đồng')
+      if (svcRes.status === 'fulfilled') setServices(svcRes.value)
+      else failedCatalogs.push('dịch vụ')
+      if (prodRes.status === 'fulfilled') setProducts(prodRes.value)
+      else failedCatalogs.push('sản phẩm')
+      if (taxRes.status === 'fulfilled') setTaxRates(taxRes.value)
+      else failedCatalogs.push('biểu thuế')
+      setCatalogWarning(
+        failedCatalogs.length > 0
+          ? `Chưa tải được danh mục tham chiếu (${failedCatalogs.join(', ')}). Tải lại trước khi chỉnh sửa thực đơn.`
+          : null,
+      )
+      setError(null)
+      setLoading(false)
+    })
     return () => controller.abort()
   }, [supplierId, tick])
 
@@ -228,6 +238,7 @@ export function SupplierMenusPanel({
 
         {actionSuccess && <Notice title="Đã cập nhật" tone="success">{actionSuccess}</Notice>}
         {actionError && <Notice title="Chưa hoàn tất thao tác" tone="error">{actionError}</Notice>}
+        {catalogWarning && <Notice title="Thiếu danh mục tham chiếu" tone="warning">{catalogWarning}</Notice>}
 
         {loading ? (
           <Loading label="Đang tải danh sách thực đơn…" />

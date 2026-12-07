@@ -352,6 +352,7 @@ export function CrmEconomics({
               ['Chi phí cố định', formatMoney(f.fixedVnd)],
               ['Chi phí biến đổi bình quân', f.variablePerPassengerVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.variablePerPassengerVnd)} / khách`],
               ['Tổng chi phí dự toán', formatMoney(f.projectedCostVnd)],
+              ...(f.projectedMenuRevenueVnd != null ? [['Doanh thu thực đơn dự kiến', formatMoney(f.projectedMenuRevenueVnd)] as [string, string]] : []),
               ['Phần đóng góp mỗi khách', f.contributionVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.contributionVnd)} / khách`],
               ['Doanh thu thuần bình quân cần đạt', f.requiredAverageNetVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.requiredAverageNetVnd)} / khách`],
             ]} />

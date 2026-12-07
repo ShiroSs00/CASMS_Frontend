@@ -44,6 +44,7 @@ export function SupplierWorkforcePanel({
     memberCode: '',
     fullName: '',
     positionCode: 'HOUSEKEEPER',
+    credentialType: '',
     credentialReference: '',
     credentialValidUntil: '',
     status: 'PENDING' as SupplierMemberStatus,
@@ -88,6 +89,7 @@ export function SupplierWorkforcePanel({
       memberCode: '',
       fullName: '',
       positionCode: 'HOUSEKEEPER',
+      credentialType: '',
       credentialReference: '',
       credentialValidUntil: '',
       status: 'PENDING',
@@ -102,6 +104,7 @@ export function SupplierWorkforcePanel({
       memberCode: member.memberCode,
       fullName: member.fullName,
       positionCode: member.positionCode,
+      credentialType: member.credentialType ?? '',
       credentialReference: member.credentialReference ?? '',
       credentialValidUntil: member.credentialValidUntil ?? '',
       status: member.status,
@@ -144,6 +147,7 @@ export function SupplierWorkforcePanel({
         memberCode: draft.memberCode.trim(),
         fullName: draft.fullName.trim(),
         positionCode: draft.positionCode.trim(),
+        credentialType: draft.credentialType.trim() || null,
         credentialReference: draft.credentialReference.trim() || null,
         credentialValidUntil: draft.credentialValidUntil.trim() || null,
         status: 'PENDING',
@@ -184,6 +188,7 @@ export function SupplierWorkforcePanel({
         memberCode: editTarget.memberCode,
         fullName: draft.fullName.trim(),
         positionCode: draft.positionCode.trim(),
+        credentialType: draft.credentialType.trim() || null,
         credentialReference: draft.credentialReference.trim() || null,
         credentialValidUntil: draft.credentialValidUntil.trim() || null,
         status: draft.status,
@@ -413,6 +418,15 @@ export function SupplierWorkforcePanel({
                 ))}
               </datalist>
             </Field>
+            <Field htmlFor="wf-create-cred-type" label="Loại chứng chỉ" hint="Mã loại chứng chỉ theo định biên (nếu có)">
+              <input
+                id="wf-create-cred-type"
+                className={controls.input}
+                maxLength={80}
+                value={draft.credentialType}
+                onChange={(e) => setDraft((d) => ({ ...d, credentialType: e.target.value }))}
+              />
+            </Field>
             <div />
             <Field htmlFor="wf-create-cred-ref" label="Số / tham chiếu chứng từ (tùy chọn)">
               <input
@@ -511,7 +525,15 @@ export function SupplierWorkforcePanel({
                 <option value="INACTIVE">{MEMBER_STATUS_LABELS.INACTIVE}</option>
               </select>
             </Field>
-            <div />
+            <Field htmlFor="wf-edit-cred-type" label="Loại chứng chỉ">
+              <input
+                id="wf-edit-cred-type"
+                className={controls.input}
+                maxLength={80}
+                value={draft.credentialType}
+                onChange={(e) => setDraft((d) => ({ ...d, credentialType: e.target.value }))}
+              />
+            </Field>
             <Field htmlFor="wf-edit-cred-ref" label="Số / tham chiếu chứng từ">
               <input
                 id="wf-edit-cred-ref"

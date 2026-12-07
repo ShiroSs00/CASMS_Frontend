@@ -169,6 +169,33 @@ export function FinanceOptionalInsuranceAddons({
     }
   }
 
+  async function reconcileUncertain() {
+    if (lock.current || saving) return
+    lock.current = true
+    setSaving(true)
+    setFormError('')
+    try {
+      const latest = await getInsurance(cruiseId)
+      const matched = (latest.optionalAddons ?? []).find(
+        a => a.planCode.toUpperCase() === planCode.trim().toUpperCase(),
+      )
+      if (matched) {
+        setModalOpen(false)
+        setUncertainNotice('')
+        setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${matched.planCode} đã được ghi nhận.`)
+        onReload()
+      } else {
+        setUncertainNotice('')
+        setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận gói này. Bạn có thể kiểm tra và tạo lại.')
+      }
+    } catch (cause) {
+      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ.'))
+    } finally {
+      lock.current = false
+      setSaving(false)
+    }
+  }
+
   return (
     <Panel
       title="Gói bảo hiểm tùy chọn bổ sung"
@@ -222,9 +249,15 @@ export function FinanceOptionalInsuranceAddons({
               <Button tone="secondary" onClick={() => setModalOpen(false)} disabled={saving}>
                 Hủy
               </Button>
-              <Button type="submit" form="optional-addon-form" busy={saving}>
-                {saving ? 'Đang tạo…' : 'Tạo gói tùy chọn'}
-              </Button>
+              {uncertainNotice ? (
+                <Button onClick={() => void reconcileUncertain()} busy={saving}>
+                  Đối chiếu từ máy chủ
+                </Button>
+              ) : (
+                <Button type="submit" form="optional-addon-form" busy={saving} disabled={saving}>
+                  {saving ? 'Đang tạo…' : 'Tạo gói tùy chọn'}
+                </Button>
+              )}
             </>
           }
         >

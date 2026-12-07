@@ -307,14 +307,6 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
   ],
   hr: [
     {
-      id: 'staffing',
-      label: 'Phân công nhân sự',
-      direct: true,
-      items: [
-        { icon: 'clipboardList', label: 'Phân công nhân sự', to: '/hr/staffing', permissionMode: 'ALL', permissions: ['CRUISE_STAFF_ASSIGN'] },
-      ],
-    },
-    {
       id: 'employees',
       label: 'Quản lý nhân viên',
       direct: true,

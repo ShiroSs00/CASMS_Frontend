@@ -63,6 +63,7 @@ export function SupplierWorkforceTeamsPanel({
   const [shipTypes, setShipTypes] = useState<ReferenceOption[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [catalogWarning, setCatalogWarning] = useState<string | null>(null)
   const [busyId, setBusyId] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -102,26 +103,34 @@ export function SupplierWorkforceTeamsPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    void Promise.all([
+    void Promise.allSettled([
       workforceTeamApi.list(supplierId, controller.signal),
-      supplierV3Api.listAllOfferings(supplierId, controller.signal).catch(() => []),
-      supplierV3Api.listShips(controller.signal).catch(() => [] as ShipReference[]),
-      supplierV3Api.listShipTypeOptions(controller.signal).catch(() => [] as ReferenceOption[]),
-    ])
-      .then(([rows, offList, shipList, typeList]) => {
-        if (controller.signal.aborted) return
-        setTeams(rows)
-        setOfferings(offList)
-        setShips(shipList)
-        setShipTypes(typeList)
-        setError(null)
+      supplierV3Api.listAllOfferings(supplierId, controller.signal),
+      supplierV3Api.listShips(controller.signal),
+      supplierV3Api.listShipTypeOptions(controller.signal),
+    ]).then(([teamsRes, offRes, shipRes, typeRes]) => {
+      if (controller.signal.aborted) return
+      if (teamsRes.status === 'rejected') {
+        setError(formatSupplierV3Error(teamsRes.reason, 'Không thể tải danh sách đội nhân lực.'))
         setLoading(false)
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setError(formatSupplierV3Error(err, 'Không thể tải danh sách đội nhân lực.'))
-        setLoading(false)
-      })
+        return
+      }
+      setTeams(teamsRes.value)
+      const failedCatalogs: string[] = []
+      if (offRes.status === 'fulfilled') setOfferings(offRes.value)
+      else failedCatalogs.push('phạm vi hợp đồng')
+      if (shipRes.status === 'fulfilled') setShips(shipRes.value)
+      else failedCatalogs.push('tàu')
+      if (typeRes.status === 'fulfilled') setShipTypes(typeRes.value)
+      else failedCatalogs.push('loại tàu')
+      setCatalogWarning(
+        failedCatalogs.length > 0
+          ? `Chưa tải được danh mục tham chiếu (${failedCatalogs.join(', ')}). Tải lại trước khi chọn phạm vi áp dụng.`
+          : null,
+      )
+      setError(null)
+      setLoading(false)
+    })
     return () => controller.abort()
   }, [supplierId, tick])
 
@@ -294,6 +303,7 @@ export function SupplierWorkforceTeamsPanel({
 
         {actionSuccess && <Notice title="Đã cập nhật" tone="success">{actionSuccess}</Notice>}
         {actionError && <Notice title="Chưa hoàn tất thao tác" tone="error">{actionError}</Notice>}
+        {catalogWarning && <Notice title="Thiếu danh mục tham chiếu" tone="warning">{catalogWarning}</Notice>}
 
         {loading ? (
           <Loading label="Đang tải danh sách đội nhân lực…" />

@@ -119,16 +119,19 @@ export function AsmServiceBundleWorkspace({
   cruiseId,
   active = true,
   editable,
+  canActivate = false,
   onChanged,
 }: {
   cruiseId: string
   active?: boolean
   editable: boolean
+  canActivate?: boolean
   onChanged: () => void
 }) {
   const [epoch, setEpoch] = useState(0)
   const [draft, setDraft] = useState<BundleDraft | null>(null)
   const [saving, setSaving] = useState(false)
+  const [lifecycleBusyId, setLifecycleBusyId] = useState('')
   const [formError, setFormError] = useState('')
   const [uncertainMessage, setUncertainMessage] = useState('')
   const [feedback, setFeedback] = useState('')
@@ -351,6 +354,61 @@ export function AsmServiceBundleWorkspace({
     }
   }
 
+  async function reconcileUncertain() {
+    if (!draft || saving) return
+    setSaving(true)
+    setFormError('')
+    try {
+      const latest = await cruiseServiceBundleApi.list(cruiseId)
+      const matched = draft.packageId
+        ? latest.find(
+            b =>
+              b.packageId === draft.packageId
+              && draft.expectedRevision != null
+              && b.commercialRevision > draft.expectedRevision,
+          )
+        : latest.find(b => b.packageCode.toUpperCase() === draft.packageCode.trim().toUpperCase())
+      if (matched) {
+        setDraft(null)
+        setUncertainMessage('')
+        setFeedback(`Đã đối chiếu từ máy chủ: gói dịch vụ ${matched.packageName} đã được lưu.`)
+        setEpoch(e => e + 1)
+        onChanged()
+      } else {
+        setUncertainMessage('')
+        setFormError('Đối chiếu hoàn tất: máy chủ chưa ghi nhận thay đổi này. Bạn có thể kiểm tra và lưu lại.')
+      }
+    } catch (cause) {
+      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleLifecycle(bundle: ServiceBundle, action: 'activate' | 'archive') {
+    if (lifecycleBusyId) return
+    setLifecycleBusyId(`${action}:${bundle.packageId}`)
+    setFormError('')
+    setFeedback('')
+    try {
+      if (action === 'activate') {
+        await cruiseServiceBundleApi.activate(cruiseId, bundle.packageId, bundle.commercialRevision)
+        setFeedback(`Đã kích hoạt mở bán gói dịch vụ ${bundle.packageName}.`)
+      } else {
+        await cruiseServiceBundleApi.archive(cruiseId, bundle.packageId, bundle.commercialRevision)
+        setFeedback(`Đã lưu trữ gói dịch vụ ${bundle.packageName}.`)
+      }
+      setEpoch(e => e + 1)
+      onChanged()
+    } catch (cause) {
+      setFormError(formatError(cause, action === 'activate'
+        ? 'Không thể kích hoạt gói dịch vụ. Kiểm tra giá dịch vụ/hoạt động đã được phê duyệt.'
+        : 'Không thể lưu trữ gói dịch vụ.'))
+    } finally {
+      setLifecycleBusyId('')
+    }
+  }
+
   const bundles = bundlesQuery.data ?? []
   const services = resourcesQuery.data?.services ?? []
   const activities = resourcesQuery.data?.activities ?? []
@@ -407,11 +465,35 @@ export function AsmServiceBundleWorkspace({
                   </td>
                   <td><Badge label={BUNDLE_STATUS_LABELS[b.status]} tone={statusTone(b.status)} /></td>
                   <td>
-                    {editable ? (
-                      <Button size="compact" tone="secondary" onClick={() => openEdit(b)}>
-                        Chỉnh sửa
-                      </Button>
-                    ) : '—'}
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      {editable && (
+                        <Button size="compact" tone="secondary" onClick={() => openEdit(b)}>
+                          Chỉnh sửa
+                        </Button>
+                      )}
+                      {canActivate && b.status === 'INACTIVE' && (
+                        <Button
+                          size="compact"
+                          busy={lifecycleBusyId === `activate:${b.packageId}`}
+                          disabled={Boolean(lifecycleBusyId)}
+                          onClick={() => void handleLifecycle(b, 'activate')}
+                        >
+                          Kích hoạt mở bán
+                        </Button>
+                      )}
+                      {canActivate && b.status === 'ACTIVE' && (
+                        <Button
+                          size="compact"
+                          tone="text"
+                          busy={lifecycleBusyId === `archive:${b.packageId}`}
+                          disabled={Boolean(lifecycleBusyId)}
+                          onClick={() => void handleLifecycle(b, 'archive')}
+                        >
+                          Lưu trữ
+                        </Button>
+                      )}
+                      {!editable && !canActivate && '—'}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -431,9 +513,15 @@ export function AsmServiceBundleWorkspace({
               <Button tone="secondary" onClick={() => setDraft(null)} disabled={saving}>
                 Hủy
               </Button>
-              <Button onClick={() => void handleSave()} busy={saving}>
-                {saving ? 'Đang lưu…' : 'Lưu gói dịch vụ'}
-              </Button>
+              {uncertainMessage ? (
+                <Button onClick={() => void reconcileUncertain()} busy={saving}>
+                  Đối chiếu lại từ máy chủ
+                </Button>
+              ) : (
+                <Button onClick={() => void handleSave()} busy={saving} disabled={saving}>
+                  {saving ? 'Đang lưu…' : 'Lưu gói dịch vụ'}
+                </Button>
+              )}
             </>
           }
         >

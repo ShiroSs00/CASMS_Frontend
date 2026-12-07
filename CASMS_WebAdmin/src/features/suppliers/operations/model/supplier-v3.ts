@@ -136,6 +136,7 @@ export type SupplierWorkforceMemberDto = {
   memberCode: string
   fullName: string
   positionCode: string
+  credentialType?: string | null
   credentialReference: string | null
   credentialValidUntil: string | null
   status: SupplierMemberStatus
@@ -146,6 +147,7 @@ export type SupplierWorkforceRequest = {
   memberCode: string
   fullName: string
   positionCode: string
+  credentialType?: string | null
   credentialReference: string | null
   credentialValidUntil: string | null
   status: SupplierMemberStatus

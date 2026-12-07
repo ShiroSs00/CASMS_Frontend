@@ -188,4 +188,22 @@ export const cruiseServiceBundleApi = {
       }),
     )
   },
+
+  async activate(cruiseId: string, packageId: string, expectedRevision: number): Promise<ServiceBundle> {
+    return decodeBundle(
+      await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}/activate`, {
+        method: 'POST',
+        body: { expectedRevision },
+      }),
+    )
+  },
+
+  async archive(cruiseId: string, packageId: string, expectedRevision: number): Promise<ServiceBundle> {
+    return decodeBundle(
+      await apiRequest<unknown>(`${basePath(cruiseId)}/${encodeURIComponent(packageId)}/archive`, {
+        method: 'POST',
+        body: { expectedRevision },
+      }),
+    )
+  },
 }

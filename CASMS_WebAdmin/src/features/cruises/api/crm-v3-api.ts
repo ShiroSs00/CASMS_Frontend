@@ -41,6 +41,7 @@ export type Forecast = {
   status: 'COMPLETE' | 'INCOMPLETE' | 'NO_FINITE_BREAK_EVEN'
   passengers: number | null; minimumOperationalPassengers: number | null; fixedVnd: Decimal | null
   variablePerPassengerVnd: Decimal | null; projectedCostVnd: Decimal | null; contributionVnd: Decimal | null
+  projectedMenuRevenueVnd?: Decimal | null
   breakEvenPassengers: Decimal | null; requiredAverageNetVnd: Decimal | null
   costGroups?: SupplyCostGroup[]
 }
@@ -302,6 +303,7 @@ const checkForecast = (value: Forecast): Forecast => {
     && isNullableDecimal(value.fixedVnd)
     && isNullableDecimal(value.variablePerPassengerVnd)
     && isNullableDecimal(value.projectedCostVnd)
+    && (value.projectedMenuRevenueVnd === undefined || isNullableDecimal(value.projectedMenuRevenueVnd))
     && isNullableDecimal(value.contributionVnd)
     && isNullableDecimal(value.breakEvenPassengers)
     && isNullableDecimal(value.requiredAverageNetVnd)
