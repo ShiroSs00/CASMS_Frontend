@@ -29,7 +29,7 @@ export function CrmV3SupplySummary({
   const selections = useReadQuery(`${selectionKey}:${refreshKey}`, useCallback(signal => crmV3Api.serviceSupply(cruiseId, signal), [cruiseId]), selectionKey)
   const data = costs.data
 
-  return <Panel title="Kết quả và giá vốn nguồn cung (V55)">
+  return <Panel title="Kết quả và giá vốn nguồn cung">
     <div className={styles.section}>
       <CrmReadFeedback query={costs} label="giá vốn nguồn cung" />
       {data && <CrmEconomicsCostBreakdown data={data} />}

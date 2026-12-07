@@ -150,6 +150,7 @@ export function CrmEconomics({
   budgetQuery,
   supplyCostsQuery,
   cabinProposalsQuery,
+  isV3Workflow,
   onBudget,
 }: {
   cruiseId: string
@@ -163,6 +164,7 @@ export function CrmEconomics({
   budgetQuery?: SharedQuery<OperatingBudget>
   supplyCostsQuery?: SharedQuery<SupplyCosts>
   cabinProposalsQuery?: SharedQuery<CabinProposal[]>
+  isV3Workflow?: boolean
   onBudget?: () => void
 }) {
   const access = useSessionAccess()
@@ -217,11 +219,13 @@ export function CrmEconomics({
   )
 
   // Distinguish V3 room-mix workflow from historical legacy fare assumptions using verified workflow evidence, never dates.
-  const isV3Mode = Boolean(
-    (cabinProposals.data && cabinProposals.data.length > 0)
-    || a?.forecastRoomsByType != null
-    || a?.forecastNetFareVnd == null,
-  )
+  const isV3Mode = isV3Workflow !== undefined
+    ? isV3Workflow
+    : Boolean(
+      (cabinProposals.data && cabinProposals.data.length > 0)
+      || a?.forecastRoomsByType != null
+      || a?.forecastNetFareVnd == null,
+    )
 
   const inventoryAvailable = Boolean(canReadCabins && inventoryQuery.data && !inventoryQuery.error)
   const inventoryUnavailableReason = !shipId
@@ -306,7 +310,7 @@ export function CrmEconomics({
 
   const statusMeta = f ? forecastStatusMeta[f.status] : null
 
-  return <Panel title="Phương án kinh tế (V55)" id={anchorId}>
+  return <Panel title="Phương án kinh tế" id={anchorId}>
     <div className={styles.section}>
       {saved && <p role="status">{saved}</p>}
       {!canEdit && <p className={styles.muted}>Quyền cập nhật phụ thuộc người phụ trách và trạng thái hồ sơ.</p>}
@@ -489,8 +493,8 @@ export function CrmEconomics({
 
       {/* 6. Backend supply-cost breakdown */}
       <section className={styles.econBlock} aria-label="Phân tích chi phí nguồn cung từ hệ thống">
-        <h3>6. Phân tích chi phí nguồn cung từ hệ thống (V55)</h3>
-        <CrmReadFeedback query={supplyCosts} label="chi phí nguồn cung V55" />
+        <h3>6. Phân tích chi phí nguồn cung từ hệ thống</h3>
+        <CrmReadFeedback query={supplyCosts} label="chi phí nguồn cung" />
         {supplyCosts.data && <CrmEconomicsCostBreakdown data={supplyCosts.data} />}
       </section>
 

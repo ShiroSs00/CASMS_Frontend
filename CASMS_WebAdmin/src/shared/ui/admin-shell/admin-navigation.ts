@@ -349,6 +349,7 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
         { icon: 'mapPin', label: 'Điểm đến', to: '/operations/destinations', permissionMode: 'ANY', permissions: ['DESTINATION_READ'] },
         { icon: 'anchor', label: 'Cảng ghé', to: '/operations/ports', permissionMode: 'ANY', permissions: ['PORT_READ'] },
         { icon: 'building2', label: 'Nhà cung cấp', to: '/operations/suppliers', permissionMode: 'ALL', permissions: ['SUPPLIER_READ'], roles: ['OPERATIONS_MANAGER'] },
+        { icon: 'users', label: 'Định biên nhân lực', to: '/operations/workforce-requirements', permissionMode: 'ALL', permissions: ['SUPPLIER_READ'], roles: ['OPERATIONS_MANAGER'] },
         { icon: 'anchor', label: 'Thuế và phí cảng', to: '/operations/tax-rates', permissionMode: 'ANY', permissions: ['PORT_READ'] },
         { icon: 'shieldCheck', label: 'Quy định', to: '/operations/regulation-documents', permissionMode: 'ANY', permissions: ['REGULATION_READ'] },
       ],

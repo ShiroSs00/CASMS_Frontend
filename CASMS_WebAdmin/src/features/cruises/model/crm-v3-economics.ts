@@ -1,4 +1,4 @@
-import type { CabinProposal, Decimal, ShipCabinInventoryByType } from '../api/crm-v3-api'
+import type { CabinProposal, Decimal, Forecast, ShipCabinInventoryByType } from '../api/crm-v3-api'
 
 const numberFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 })
 const decimalPattern = /^-?\d+(?:\.\d+)?$/
@@ -22,6 +22,33 @@ export function formatDecimal(value: Decimal | null | undefined, unit = '') {
 
 export function formatMoney(value: Decimal | null | undefined, currency = 'VND') {
   return formatDecimal(value, currency === 'VND' ? '₫' : currency)
+}
+
+/** Multiply decimal coefficients without converting money to binary floating point. */
+export function multiplyDecimals(left: Decimal | null, right: Decimal | null): string | null {
+  const a = decimalText(left), b = decimalText(right)
+  if (!a || !b) return null
+  const scale = (a.split('.')[1]?.length ?? 0) + (b.split('.')[1]?.length ?? 0)
+  const product = BigInt(a.replace('.', '')) * BigInt(b.replace('.', ''))
+  const negative = product < 0n
+  const digits = (negative ? -product : product).toString().padStart(scale + 1, '0')
+  const text = scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits
+  return `${negative ? '-' : ''}${text}`
+}
+
+export function economicsWarnings(forecast: Forecast, capacity: number | null, budget: string | null) {
+  const warnings: string[] = []
+  if (forecast.status === 'INCOMPLETE') warnings.push('Dự báo còn thiếu dữ liệu. Xem lại giả định và các dòng chi phí.')
+  if (forecast.status === 'NO_FINITE_BREAK_EVEN') warnings.push('Với giả định hiện tại, chuyến không có điểm hòa vốn hữu hạn.')
+  if (compareDecimals(forecast.passengers, forecast.minimumOperationalPassengers) === -1)
+    warnings.push('Khách dự kiến thấp hơn ngưỡng vận hành tối thiểu.')
+  if (compareDecimals(forecast.passengers, forecast.breakEvenPassengers) === -1)
+    warnings.push('Khách dự kiến thấp hơn điểm hòa vốn.')
+  if (compareDecimals(forecast.breakEvenPassengers, capacity) === 1)
+    warnings.push('Ngưỡng hòa vốn vượt sức chứa đã xác minh của tàu.')
+  if (compareDecimals(forecast.projectedCostVnd, budget) === 1)
+    warnings.push('Chi phí dự toán vượt ngân sách vận hành.')
+  return warnings
 }
 
 export function readDecimalInput(raw: string, digits: number, fraction = 4) {

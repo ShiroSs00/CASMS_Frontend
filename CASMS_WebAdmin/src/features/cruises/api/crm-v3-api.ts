@@ -1,7 +1,13 @@
-import { ApiError, apiRequest } from '@/shared/api'
+import { ApiError, apiRequest, type useReadQuery } from '@/shared/api'
 import { decodeCruisePackageOffer, type CruisePackageOffer, type CruisePackagePrice } from '@/domain/cruise-package'
 import type { Choice } from './plan-packages'
 import type { Charge, Terms } from './sale-terms'
+import { decodeActivities, type ScopedActivity } from './scoped-activity'
+import { decodeCommercialExcursions, type ExcursionCommercial } from './scoped-excursion'
+import { decodeServiceSupply } from './asm-v3-api'
+import type { ServiceSupplySelection } from '../model/service-supply'
+
+export type CrmRead<T> = ReturnType<typeof useReadQuery<T>>
 
 export type Decimal = string | number
 export type CostInput = {
@@ -36,14 +42,21 @@ export type Forecast = {
   passengers: number | null; minimumOperationalPassengers: number | null; fixedVnd: Decimal | null
   variablePerPassengerVnd: Decimal | null; projectedCostVnd: Decimal | null; contributionVnd: Decimal | null
   breakEvenPassengers: Decimal | null; requiredAverageNetVnd: Decimal | null
+  costGroups?: SupplyCostGroup[]
 }
 export type SupplyCostGroup = {
-  group: string; amountVnd: Decimal; items: number
+  group: string
+  amountVnd: Decimal
+  items: number
+  fixedVnd: Decimal | null
+  variableVnd: Decimal | null
 }
 export type SupplyCosts = {
-  status: 'AVAILABLE' | 'INCOMPLETE' | 'NO_SELECTIONS'; missingPriceCount: number
+  status: 'AVAILABLE' | 'INCOMPLETE' | 'NO_SELECTIONS'
+  missingPriceCount: number
   totals: { currency: string; component: string; amount: Decimal; assignments: number }[]
   costGroups: SupplyCostGroup[]
+  totalCostVnd: Decimal | null
 }
 export type ShipCabinInventoryByType = {
   cabinType: string
@@ -52,18 +65,23 @@ export type ShipCabinInventoryByType = {
   maxCapacityPerRoom: number
   totalPhysicalCapacity: number
 }
-export type SupplySelection = {
-  assignmentId: string; serviceScheduleId: string | null; activityId: string | null; excursionId: string | null
-  quantity: Decimal; unitCost: Decimal | null; currency: string | null; unit: string | null; costComponent: string | null; status: string
-}
+export type SupplySelection = ServiceSupplySelection
 export type CabinProposal = {
   cabinType: string; nights: number | null; nightlyAmountVnd: Decimal | null; proposedRoomAmountVnd: Decimal | null
   enteredRoomAmountVnd: Decimal | null; sourceNote: string | null; reason: string | null; revision: number
   adjustmentPercent: Decimal | null; stale: boolean
 }
-type RegulationDocument = {
-  id: string; titleVi: string; version: number; scope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL'
-  effectiveFrom: string; effectiveTo: string | null; contentVi: string
+export type RegulationDocument = {
+  id: string
+  documentCode?: string
+  titleVi: string
+  titleEn?: string | null
+  version: number
+  revision?: number
+  scope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL'
+  effectiveFrom: string
+  effectiveTo: string | null
+  contentVi: string
 }
 export type RegulationDocuments = {
   privateRevision: number; privateContent: string | null; documents: RegulationDocument[]
@@ -258,27 +276,54 @@ const checkAssumption = (value: Assumption): Assumption => {
     forecastAvgOccupancy: value.forecastAvgOccupancy ?? null,
   }
 }
-const checkForecast = (value: Forecast) => verified(value, isRow(value)
-  && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status)
-  && isNullableNonNegativeInt(value.passengers)
-  && isNullablePositiveInt(value.minimumOperationalPassengers)
-  && isNullableDecimal(value.fixedVnd)
-  && isNullableDecimal(value.variablePerPassengerVnd)
-  && isNullableDecimal(value.projectedCostVnd)
-  && isNullableDecimal(value.contributionVnd)
-  && isNullableDecimal(value.breakEvenPassengers)
-  && isNullableDecimal(value.requiredAverageNetVnd))
+const checkCostGroup = (row: unknown): row is SupplyCostGroup =>
+  isRow(row)
+  && isText(row.group)
+  && row.group.trim().length > 0
+  && isDecimalValue(row.amountVnd)
+  && isRevision(row.items)
+  && (row.fixedVnd === undefined || isNullableDecimal(row.fixedVnd))
+  && (row.variableVnd === undefined || isNullableDecimal(row.variableVnd))
+
+const normalizeCostGroup = (row: SupplyCostGroup): SupplyCostGroup => ({
+  group: row.group,
+  amountVnd: row.amountVnd,
+  items: row.items,
+  fixedVnd: row.fixedVnd ?? null,
+  variableVnd: row.variableVnd ?? null,
+})
+
+const checkForecast = (value: Forecast): Forecast => {
+  const groups = value?.costGroups
+  const valid = isRow(value)
+    && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status)
+    && isNullableNonNegativeInt(value.passengers)
+    && isNullablePositiveInt(value.minimumOperationalPassengers)
+    && isNullableDecimal(value.fixedVnd)
+    && isNullableDecimal(value.variablePerPassengerVnd)
+    && isNullableDecimal(value.projectedCostVnd)
+    && isNullableDecimal(value.contributionVnd)
+    && isNullableDecimal(value.breakEvenPassengers)
+    && isNullableDecimal(value.requiredAverageNetVnd)
+    && (groups === undefined || (Array.isArray(groups) && groups.every(checkCostGroup)))
+  verified(value, valid)
+  return groups === undefined ? value : { ...value, costGroups: groups.map(normalizeCostGroup) }
+}
 const checkSupply = (value: SupplyCosts): SupplyCosts => {
-  const groups = value?.costGroups ?? []
+  const rawGroups = value?.costGroups
   const valid = isRow(value)
     && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
     && isRevision(value.missingPriceCount)
     && Array.isArray(value.totals)
     && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isDecimalValue(row.amount) && isRevision(row.assignments))
-    && Array.isArray(groups)
-    && groups.every(row => isRow(row) && isText(row.group) && row.group.trim().length > 0 && isDecimalValue(row.amountVnd) && isRevision(row.items))
+    && (rawGroups === undefined || (Array.isArray(rawGroups) && rawGroups.every(checkCostGroup)))
+    && (value.totalCostVnd === undefined || isNullableDecimal(value.totalCostVnd))
   verified(value, valid)
-  return { ...value, costGroups: groups }
+  return {
+    ...value,
+    costGroups: Array.isArray(rawGroups) ? rawGroups.map(normalizeCostGroup) : [],
+    totalCostVnd: value.totalCostVnd ?? null,
+  }
 }
 const checkCabins = (value: CabinProposal[]) => verified(value, Array.isArray(value)
   && value.every(row => Boolean(row?.cabinType) && isRevision(row.revision) && typeof row.stale === 'boolean'))
@@ -333,7 +378,41 @@ async function fetchShipCabinInventory(shipId: string, signal?: AbortSignal): Pr
 const preparationPath = (id: string) => `/cruises/${encodeURIComponent(id)}/preparation`
 const planPath = (id: string) => `/cruise-plans/${encodeURIComponent(id)}`
 
+export const programGroups = [
+  ['activities', 'Hoạt động trên tàu'],
+  ['excursions', 'Tour trên bờ'],
+  ['serving-windows', 'Dịch vụ'],
+] as const
+export type ProgramKind = typeof programGroups[number][0]
+export type ProgramResult = {
+  id: string; name: string; startsAt?: string; endsAt?: string; location?: string | null
+  capacity?: number | null; price?: number | null; currency?: string | null
+  cruiseStopId?: string | null
+}
+export type ProgramResults = Record<ProgramKind, { rows: ProgramResult[] | null; error: Error | null }>
+
+async function programGroup(id: string, kind: ProgramKind, signal: AbortSignal): Promise<ProgramResult[]> {
+  const rows = await apiRequest<unknown>(`${planPath(id)}/${kind}`, { signal })
+  if (kind === 'activities') return decodeActivities(rows as ScopedActivity[], id)
+    .map(row => ({ ...row, startsAt: row.startTime, endsAt: row.endTime, currency: row.currencyCode }))
+  if (kind === 'excursions') return decodeCommercialExcursions(rows as ExcursionCommercial[])
+  const list = rows as ProgramResult[]
+  return verified(list, Array.isArray(list) && list.every(row => typeof row?.id === 'string' && typeof row.name === 'string'))
+}
+
 export const crmV3Api = {
+  async programResults(id: string, signal: AbortSignal): Promise<ProgramResults> {
+    const results = await Promise.allSettled(programGroups.map(([kind]) => programGroup(id, kind, signal)))
+    const asGroup = (result: PromiseSettledResult<ProgramResult[]>) => result.status === 'fulfilled'
+      ? { rows: result.value, error: null }
+      : { rows: null, error: result.reason instanceof Error ? result.reason : new Error('Chưa tải được kết quả chương trình.') }
+    return { activities: asGroup(results[0]), excursions: asGroup(results[1]), 'serving-windows': asGroup(results[2]) }
+  },
+  async supplierNames(signal: AbortSignal) {
+    const values = await apiRequest<{ supplierId: string; supplierName: string }[]>('/suppliers', { signal })
+    return verified(values, Array.isArray(values)
+      && values.every(row => typeof row?.supplierId === 'string' && typeof row.supplierName === 'string'))
+  },
   costLines: (id: string, signal: AbortSignal) => apiRequest<CostLine[]>(`${preparationPath(id)}/cost-lines`, { signal }).then(checkCosts),
   saveCost: (id: string, body: CostInput) => apiRequest<CostLine>(`${preparationPath(id)}/cost-lines`, { method: 'PUT', body })
     .then(value => verified(value, Boolean(value?.lineKey) && (!body.lineKey || value.lineKey === body.lineKey) && isRevision(value.revision))),
@@ -344,8 +423,8 @@ export const crmV3Api = {
   shipCabinInventory: fetchShipCabinInventory,
   forecast: (id: string, signal: AbortSignal) => apiRequest<Forecast>(`${preparationPath(id)}/economics-forecast`, { signal }).then(checkForecast),
   supplyCosts: (id: string, signal: AbortSignal) => apiRequest<SupplyCosts>(`${preparationPath(id)}/supply-costs`, { signal }).then(checkSupply),
-  serviceSupply: (id: string, signal: AbortSignal) => apiRequest<SupplySelection[]>(`${planPath(id)}/service-supply`, { signal })
-    .then(value => verified(value, Array.isArray(value) && value.every(row => Boolean(row?.assignmentId)))),
+  serviceSupply: (id: string, signal: AbortSignal): Promise<SupplySelection[]> =>
+    apiRequest<unknown>(`${planPath(id)}/service-supply`, { signal }).then(decodeServiceSupply),
   cabinProposals: (id: string, signal: AbortSignal) => apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals`, { signal }).then(checkCabins),
   saveCabinProposal: (id: string, cabinType: string, body: { expectedRevision: number; enteredRoomAmountVnd: string; reason: string }) =>
     apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals/${encodeURIComponent(cabinType)}`, { method: 'PUT', body })

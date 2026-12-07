@@ -21,6 +21,9 @@ type SnapshotMenuItem = {
   stock_limit?: number
   tax_code?: string
   tax_included?: boolean
+  area_id?: string | null
+  terminal_id?: string | null
+  menu_goods_included_in_contract?: boolean | null
 }
 
 const statusLabels: Record<string, string> = {
@@ -88,7 +91,7 @@ export function CrmDossierMenus({
             ))}
           </DataTable>
         ) : (
-          <Empty title="Không có bản chụp thực đơn V3 trong hồ sơ lịch sử" />
+          <p className={styles.muted}>Hồ sơ lịch sử này không ghi nhận bản chụp thực đơn nhà cung cấp.</p>
         )}
       </div>
     )
@@ -111,7 +114,7 @@ export function CrmDossierMenus({
     <div className={styles.section}>
       <div className={styles.econHead}>
         <div className={styles.econTitleGroup}>
-          <h4>Thực đơn nhà cung cấp và giá bán đề xuất (V3)</h4>
+          <h4>Thực đơn nhà cung cấp và giá bán đề xuất</h4>
           <Badge label={`${items.length} món`} tone={items.length > 0 ? 'info' : 'neutral'} />
         </div>
         <Button tone="text" size="compact" autoWidth busy={query.refreshing} onClick={query.retry}>
@@ -159,7 +162,7 @@ export function CrmDossierMenus({
 
       {snapshotMenus.length > 0 && (
         <div className={styles.econBlock}>
-          <h4>Bản chụp giá thực đơn V3 đã gửi ({snapshotMenus.length} món)</h4>
+          <h4>Bản chụp giá thực đơn đã gửi ({snapshotMenus.length} món)</h4>
           <p className={styles.muted}>Dữ liệu đóng băng tại thời điểm nộp hồ sơ gần nhất (chỉ xem).</p>
           <DataTable
             label="Bản chụp giá thực đơn V3"

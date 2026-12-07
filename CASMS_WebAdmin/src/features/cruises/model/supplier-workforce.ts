@@ -298,11 +298,18 @@ export function formatWorkforceBlocker(raw: string): string {
   }
   const credMatch = /^WORKFORCE_CREDENTIAL_SHORTAGE:([^:]+):required=(\d+),actual=(\d+)$/.exec(code)
   if (credMatch) {
-    return `Thiếu chứng chỉ hợp lệ cho vị trí ${roleLabel(credMatch[1])}: cần ${credMatch[2]}, hiện đạt ${credMatch[3]}.`
+    return `Thiếu chứng chỉ hợp lệ trong suốt hành trình cho vị trí ${roleLabel(credMatch[1])}: cần ${credMatch[2]}, hiện đạt ${credMatch[3]}.`
+  }
+  const credTypeMatch = /^WORKFORCE_CREDENTIAL_TYPE_MISMATCH:([^:]+):requiredType=([^,]+),required=(\d+),actual=(\d+)$/.exec(code)
+  if (credTypeMatch) {
+    return `Chứng chỉ vị trí ${roleLabel(credTypeMatch[1])} chưa khớp loại yêu cầu (${credTypeMatch[2]}): cần ${credTypeMatch[3]}, hiện đạt ${credTypeMatch[4]}.`
   }
 
   const teamPrefix: Array<[string, string]> = [
     ['WORKFORCE_TEAM_NOT_ACTIVE:', 'Đội không còn hoạt động'],
+    ['WORKFORCE_TEAM_REVISION_DRIFT:', 'Phiên bản đội đã thay đổi sau khi phân công; cần chọn lại'],
+    ['WORKFORCE_TEAM_ROSTER_DRIFT:', 'Danh sách thành viên đội không còn khớp bản chụp phân công'],
+    ['WORKFORCE_TEAM_SCHEDULE_MISMATCH:', 'Thời gian phân công của đội không còn khớp lịch chuyến'],
     ['WORKFORCE_TEAM_SHIP_MISMATCH:', 'Đội không áp dụng cho tàu hiện tại'],
     ['WORKFORCE_TEAM_SHIP_TYPE_MISMATCH:', 'Đội không áp dụng cho loại tàu hiện tại'],
     ['WORKFORCE_TEAM_SCOPE_MISMATCH:', 'Đội không khớp phạm vi hành trình'],

@@ -28,6 +28,8 @@ import { SupplierContractsPanel } from '../components/SupplierContractsPanel'
 import { SupplierOfferingsPanel } from '../components/SupplierOfferingsPanel'
 import { SupplierStationsPanel } from '../components/SupplierStationsPanel'
 import { SupplierWorkforcePanel } from '../components/SupplierWorkforcePanel'
+import { SupplierWorkforceTeamsPanel } from '../components/SupplierWorkforceTeamsPanel'
+import { SupplierMenusPanel } from '../components/SupplierMenusPanel'
 import styles from '../components/SupplierOperations.module.css'
 
 function isValidTab(value: string | null): value is SupplierOpsTab {
@@ -499,6 +501,21 @@ export function SupplierOperationsDetailPage() {
                   classification={classification}
                   canUpdate={canUpdate}
                   onChanged={reloadWorkspace}
+                />
+              )}
+
+              {activeTab === 'workforce-teams' && (
+                <SupplierWorkforceTeamsPanel
+                  supplierId={supplierId}
+                  workforceMembers={workforce}
+                  canUpdate={canUpdate}
+                />
+              )}
+
+              {activeTab === 'menus' && (
+                <SupplierMenusPanel
+                  supplierId={supplierId}
+                  canUpdate={canUpdate}
                 />
               )}
             </div>

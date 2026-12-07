@@ -9,6 +9,7 @@ import {
 import { resolveFinanceInsuranceBadge } from '../model/finance-insurance-workflow'
 import { useFinanceInsurance } from '../hooks/useFinanceInsurance'
 import { FinanceInsuranceConfirmDialog } from './FinanceInsuranceConfirmDialog'
+import { FinanceOptionalInsuranceAddons } from './FinanceOptionalInsuranceAddons'
 import styles from './FinanceInsurance.module.css'
 
 export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
@@ -420,6 +421,12 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
           </div>
         </footer>
       </form>
+
+      <FinanceOptionalInsuranceAddons
+        cruiseId={cruiseId}
+        suppliers={suppliers}
+        disabled={isForbidden || !supplierSourceAvailable}
+      />
 
       <FinanceInsuranceConfirmDialog
         open={confirmOpen}

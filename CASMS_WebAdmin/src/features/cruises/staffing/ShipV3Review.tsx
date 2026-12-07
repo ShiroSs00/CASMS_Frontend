@@ -1,8 +1,9 @@
-import { useCallback, useId, useRef, useState } from 'react'
+import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, Field, Loading, Modal, Notice, Panel, useUnsavedFormGuard } from '@/shared/ui'
+import { cruiseMenuApi } from '../api/cruise-menu-api'
 import { PreparationEvidence } from '../components/PreparationEvidence'
 import {
   AREA_ONLY_TERMINAL_KEY,
@@ -50,7 +51,7 @@ import { PosMoveConfirmDialog, type PosActionDialogModel } from './PosMoveConfir
 import styles from './ShipV3Review.module.css'
 
 type AreaDraft = { ids: string[]; revision: number }
-type PlacementDraft = { serviceId: string; areaId: string; terminalId: string; revision: number }
+type PlacementDraft = { serviceId: string; areaId: string; terminalId: string; supplyAssignmentId?: string; revision: number }
 
 function placementStatusTone(status: ServicePlacementStatus): 'success' | 'warning' | 'error' {
   if (status === 'PLACED_AREA_AND_POS' || status === 'PLACED_AREA_ONLY') return 'success'
@@ -103,6 +104,29 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   const queryKey = `ship-v3:${request.cruiseId}:${request.id}`
   const review = useReadQuery(`${queryKey}:${refreshKey}:${readDetails}`, useCallback(signal =>
     readDetails ? readV3Review(request, signal) : Promise.resolve(null), [readDetails, request]), queryKey)
+  const menuAssignmentsQuery = useReadQuery(
+    `ship-v3-menus:${request.cruiseId}:${refreshKey}:${readDetails}`,
+    useCallback(
+      signal => (readDetails ? cruiseMenuApi.listMenus(request.cruiseId, signal).catch(() => []) : Promise.resolve([])),
+      [readDetails, request.cruiseId],
+    ),
+  )
+  const menuAssignmentsByService = useMemo(() => {
+    const map = new Map<string, { supplyAssignmentId: string; supplierName: string; areaId: string | null; terminalId: string | null }[]>()
+    for (const item of menuAssignmentsQuery.data ?? []) {
+      const list = map.get(item.serviceId) ?? []
+      if (!list.some(row => row.supplyAssignmentId === item.supplyAssignmentId)) {
+        list.push({
+          supplyAssignmentId: item.supplyAssignmentId,
+          supplierName: item.supplierName,
+          areaId: item.areaId,
+          terminalId: item.terminalId,
+        })
+      }
+      map.set(item.serviceId, list)
+    }
+    return map
+  }, [menuAssignmentsQuery.data])
   const details = review.data
   const current = details?.request
   const status = observed && observed.revision >= (current?.revision ?? request.revision)
@@ -338,6 +362,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     targetAreaId: string,
     targetTerminalId: string,
     move?: PosMoveConfirmation,
+    supplyAssignmentId?: string,
   ) {
     if (!details) return
     const serviceId = serviceItem.serviceId
@@ -380,7 +405,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         working.request,
         `Đã bố trí ${serviceItem.name}`,
         value => placedService(value, serviceId, next),
-        () => staffingApi.placeService(working.request, serviceId, targetAreaId, targetTerminalId),
+        () => staffingApi.placeService(working.request, serviceId, targetAreaId, targetTerminalId, undefined, supplyAssignmentId),
       )
     }, () => {
       setPosDialog(null)
@@ -429,7 +454,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         setPosDialogError('Không tìm thấy dịch vụ cần bố trí trong phiên bản hiện hành.')
         return
       }
-      executeServicePlacementWithPos(targetService, posDialog.targetAreaId, posDialog.terminalId, move)
+      executeServicePlacementWithPos(targetService, posDialog.targetAreaId, posDialog.terminalId, move, placement?.supplyAssignmentId)
       return
     }
     const { targetAreaId, targetAreaName, terminalId, terminalName, sourceAreaId } = posDialog
@@ -468,7 +493,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           working.request,
           `Đã bố trí ${service.name} tại ${areaName} (không sử dụng máy POS)`,
           value => placedService(value, serviceId, { areaId, terminalId: null }),
-          () => staffingApi.placeService(working.request, serviceId, areaId, null),
+          () => staffingApi.placeService(working.request, serviceId, areaId, null, undefined, placement.supplyAssignmentId),
         )
       }, () => { setPlacement(null); onPlacementChanged?.() })
       return
@@ -495,7 +520,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       })
       return
     }
-    executeServicePlacementWithPos(service, option.areaId, option.terminalId)
+    executeServicePlacementWithPos(service, option.areaId, option.terminalId, undefined, placement.supplyAssignmentId)
   }
 
   async function transition() {
@@ -802,6 +827,27 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
                 </Notice>
               )}
               <div className={styles.editorFields}>
+                {(menuAssignmentsByService.get(item.serviceId)?.length ?? 0) > 0 && (
+                  <Field
+                    htmlFor={`${id}-supply-${item.serviceId}`}
+                    label="Phân công nguồn cung có thực đơn (tùy chọn)"
+                    hint="Chọn đích danh phân công nguồn cung khi dịch vụ có nhiều nhà cung cấp thực đơn để gắn khu vực và máy POS theo từng phân công."
+                  >
+                    <select
+                      id={`${id}-supply-${item.serviceId}`}
+                      value={placement.supplyAssignmentId ?? ''}
+                      disabled={!canWrite}
+                      onChange={event => setPlacement({ ...placement, supplyAssignmentId: event.target.value || undefined })}
+                    >
+                      <option value="">Áp dụng chung theo dịch vụ</option>
+                      {(menuAssignmentsByService.get(item.serviceId) ?? []).map(row => (
+                        <option key={row.supplyAssignmentId} value={row.supplyAssignmentId}>
+                          {row.supplierName} ({row.supplyAssignmentId.slice(0, 8)})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
                 <Field
                   htmlFor={`${id}-area-${item.serviceId}`}
                   label="Khu vực phục vụ *"

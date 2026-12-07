@@ -21,10 +21,26 @@ type SnapshotWorkforceTeam = {
   requirement_evidence?: string
 }
 
+type SnapshotWorkforceRequirement = {
+  requirementCode?: string
+  revision?: number
+  trafficScope?: string | null
+  maxServicePassengers?: number
+  minCrew?: number
+  minHousekeeping?: number
+  evidence?: string | null
+}
+
 function readSnapshotTeams(snapshot: unknown): SnapshotWorkforceTeam[] {
   if (!snapshot || typeof snapshot !== 'object' || !('workforceTeamsV3' in snapshot)) return []
   const raw = (snapshot as { workforceTeamsV3?: unknown }).workforceTeamsV3
   return Array.isArray(raw) ? (raw as SnapshotWorkforceTeam[]) : []
+}
+
+function readSnapshotRequirement(snapshot: unknown): SnapshotWorkforceRequirement | null {
+  if (!snapshot || typeof snapshot !== 'object' || !('workforceRequirementV3' in snapshot)) return null
+  const raw = (snapshot as { workforceRequirementV3?: unknown }).workforceRequirementV3
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as SnapshotWorkforceRequirement) : null
 }
 
 export function CrmDossierWorkforce({
@@ -71,14 +87,23 @@ export function CrmDossierWorkforce({
   )
 
   const snapshotTeams = readSnapshotTeams(snapshot)
+  const snapshotRequirement = readSnapshotRequirement(snapshot)
 
   if (historical) {
     return (
       <div className={styles.section}>
-        <p className={styles.muted}>Bản chụp đội nhân lực V3 đã lưu trong hồ sơ nộp duyệt.</p>
+        <p className={styles.muted}>Bản chụp định biên và đội nhân lực đã lưu trong hồ sơ nộp duyệt (chỉ xem).</p>
+        {snapshotRequirement && (
+          <RecordFacts entries={[
+            ['Mã định biên trong hồ sơ', `${snapshotRequirement.requirementCode ?? '—'}${snapshotRequirement.revision != null ? ` · Phiên bản ${snapshotRequirement.revision}` : ''}`],
+            ['Thuyền viên tối thiểu', snapshotRequirement.minCrew != null ? `${snapshotRequirement.minCrew} người` : '—'],
+            ['Buồng phòng tối thiểu', snapshotRequirement.minHousekeeping != null ? `${snapshotRequirement.minHousekeeping} người` : '—'],
+            ['Hành khách phục vụ tối đa', snapshotRequirement.maxServicePassengers != null ? `${snapshotRequirement.maxServicePassengers} khách` : '—'],
+          ]} />
+        )}
         {snapshotTeams.length > 0 ? (
           <DataTable
-            label="Đội nhân lực V3 trong bản chụp hồ sơ"
+            label="Đội nhân lực trong bản chụp hồ sơ"
             headers={['Đội nhân lực', 'Phiên bản', 'Quân số', 'Đơn vị tính', 'Số lượng / Ngày', 'Đơn giá']}
             numericColumns={[1, 2, 4, 5]}
           >
@@ -98,9 +123,9 @@ export function CrmDossierWorkforce({
               </tr>
             ))}
           </DataTable>
-        ) : (
-          <Empty title="Không có bản chụp đội nhân lực V3 trong hồ sơ lịch sử" />
-        )}
+        ) : !snapshotRequirement ? (
+          <p className={styles.muted}>Hồ sơ lịch sử này được lập trước khi lưu bản chụp đội nhân lực chi tiết.</p>
+        ) : null}
       </div>
     )
   }
@@ -211,25 +236,34 @@ export function CrmDossierWorkforce({
         </div>
       )}
 
-      {snapshotTeams.length > 0 && (
+      {(snapshotTeams.length > 0 || snapshotRequirement) && (
         <div className={styles.econBlock}>
-          <h4>Bản chụp đội nhân lực V3 đã gửi ({snapshotTeams.length})</h4>
+          <h4>Bản chụp nhân lực đã gửi</h4>
           <p className={styles.muted}>Dữ liệu đóng băng tại thời điểm nộp hồ sơ gần nhất (chỉ xem).</p>
-          <DataTable
-            label="Bản chụp đội nhân lực V3"
-            headers={['Đội nhân lực', 'Phiên bản', 'Quân số', 'Đơn vị tính', 'Đơn giá']}
-            numericColumns={[1, 2, 4]}
-          >
-            {snapshotTeams.map((team, idx) => (
-              <tr key={team.assignment_id ?? `${team.team_code ?? 'snap'}-${idx}`}>
-                <th scope="row">{team.team_name ?? team.team_code ?? 'Đội nhân lực'}</th>
-                <td className={styles.number}>{team.team_revision ?? '—'}</td>
-                <td className={styles.number}>{team.headcount ?? '—'}</td>
-                <td>{pricingUnitLabel(team.pricing_unit ?? null)}</td>
-                <td className={styles.number}>{formatWorkforceMoney(team.unit_cost ?? null, team.currency ?? 'VND')}</td>
-              </tr>
-            ))}
-          </DataTable>
+          {snapshotRequirement && (
+            <RecordFacts entries={[
+              ['Mã định biên đã gửi', `${snapshotRequirement.requirementCode ?? '—'}${snapshotRequirement.revision != null ? ` · Phiên bản ${snapshotRequirement.revision}` : ''}`],
+              ['Thuyền viên tối thiểu', snapshotRequirement.minCrew != null ? `${snapshotRequirement.minCrew} người` : '—'],
+              ['Buồng phòng tối thiểu', snapshotRequirement.minHousekeeping != null ? `${snapshotRequirement.minHousekeeping} người` : '—'],
+            ]} />
+          )}
+          {snapshotTeams.length > 0 && (
+            <DataTable
+              label="Bản chụp đội nhân lực"
+              headers={['Đội nhân lực', 'Phiên bản', 'Quân số', 'Đơn vị tính', 'Đơn giá']}
+              numericColumns={[1, 2, 4]}
+            >
+              {snapshotTeams.map((team, idx) => (
+                <tr key={team.assignment_id ?? `${team.team_code ?? 'snap'}-${idx}`}>
+                  <th scope="row">{team.team_name ?? team.team_code ?? 'Đội nhân lực'}</th>
+                  <td className={styles.number}>{team.team_revision ?? '—'}</td>
+                  <td className={styles.number}>{team.headcount ?? '—'}</td>
+                  <td>{pricingUnitLabel(team.pricing_unit ?? null)}</td>
+                  <td className={styles.number}>{formatWorkforceMoney(team.unit_cost ?? null, team.currency ?? 'VND')}</td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
         </div>
       )}
     </div>

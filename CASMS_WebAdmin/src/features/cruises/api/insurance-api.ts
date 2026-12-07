@@ -110,3 +110,71 @@ export async function confirmBaselineInsurance(
   }
   return view
 }
+
+export type OptionalInsuranceAddon = {
+  selectionId: string
+  cruiseId: string
+  supplierId: string
+  planCode: string
+  premiumPerPersonDayVnd: string | number
+  sumInsuredVnd: string | number
+  validFrom: string
+  validTo: string
+  policyReference: string
+  coverageTerms: string
+  exclusions: string
+  status: string
+}
+
+export type OptionalInsuranceAddonInput = {
+  supplierId: string
+  planCode: string
+  premiumPerPersonDayVnd: string
+  sumInsuredVnd: string
+  validFrom: string
+  validTo: string
+  policyReference: string
+  coverageTerms: string
+  exclusions: string
+}
+
+export async function listOptionalInsuranceAddons(
+  cruiseId: string,
+  signal?: AbortSignal,
+): Promise<OptionalInsuranceAddon[]> {
+  if (!isValidUuid(cruiseId)) {
+    throw new ApiError('Mã chuyến khởi hành không hợp lệ.', 400, 'INVALID_CRUISE_ID')
+  }
+  const raw = await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/insurance/optional-addons`, { signal })
+  if (!Array.isArray(raw)) {
+    throw new ApiError('Danh sách gói bảo hiểm tùy chọn không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return raw as OptionalInsuranceAddon[]
+}
+
+export async function createOptionalInsuranceAddon(
+  cruiseId: string,
+  input: OptionalInsuranceAddonInput,
+): Promise<OptionalInsuranceAddon> {
+  if (!isValidUuid(cruiseId)) {
+    throw new ApiError('Mã chuyến khởi hành không hợp lệ.', 400, 'INVALID_CRUISE_ID')
+  }
+  const raw = await apiRequest<unknown>(`${basePath(cruiseId)}/optional-addons`, {
+    method: 'POST',
+    body: {
+      supplierId: input.supplierId,
+      planCode: input.planCode.trim(),
+      premiumPerPersonDayVnd: input.premiumPerPersonDayVnd.trim(),
+      sumInsuredVnd: input.sumInsuredVnd.trim(),
+      validFrom: input.validFrom,
+      validTo: input.validTo,
+      policyReference: input.policyReference.trim(),
+      coverageTerms: input.coverageTerms.trim(),
+      exclusions: input.exclusions,
+    },
+  })
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof (raw as Record<string, unknown>).selectionId !== 'string') {
+    throw new ApiError('Chưa xác nhận được gói bảo hiểm tùy chọn mới.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return raw as OptionalInsuranceAddon
+}
