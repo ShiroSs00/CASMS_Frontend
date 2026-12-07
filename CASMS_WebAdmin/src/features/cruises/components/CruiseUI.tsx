@@ -115,7 +115,28 @@ export function CruiseListContent({ state, query, onPage, onRetry, bookingOnly=f
   onPage: (page: number) => void
   onRetry: () => void
 }) {
-  if (state.status === 'loading') return <Loading label="Đang tải danh sách chuyến…" />
+  const crm = workspaceFromPathname(useLocation().pathname) === 'cruise-management'
+  if (state.status === 'loading') {
+    if (crm) {
+      return (
+        <div role="status" aria-label="Đang tải danh sách chuyến khởi hành" className={styles.cruiseResults}>
+          <DataTable label="Đang tải danh sách chuyến khởi hành" headers={['Chuyến khởi hành', 'Tuyến đi', 'Ngày khởi hành', 'Tàu', 'Hồ sơ và trạng thái', 'Thao tác']}>
+            {[1, 2, 3, 4, 5].map(row => (
+              <tr key={row}>
+                <td><span className={styles.skeletonBar} style={{ width: '78%' }} /><span className={styles.skeletonBar} style={{ width: '44%' }} /></td>
+                <td><span className={styles.skeletonBar} style={{ width: '68%' }} /></td>
+                <td><span className={styles.skeletonBar} style={{ width: '62%' }} /></td>
+                <td><span className={styles.skeletonBar} style={{ width: '58%' }} /></td>
+                <td><span className={styles.skeletonBar} style={{ width: '72%' }} /></td>
+                <td><span className={styles.skeletonBar} style={{ width: '4.5rem' }} /></td>
+              </tr>
+            ))}
+          </DataTable>
+        </div>
+      )
+    }
+    return <Loading label="Đang tải danh sách chuyến…" />
+  }
   if (state.status === 'error') return <Notice title="Không tải được dữ liệu" tone="error"><p>{state.error}</p><Button onClick={onRetry}>Thử lại</Button></Notice>
   if (!state.data.total) return query.search || query.status || query.cruiseType || query.departureDate || query.shipId
     ? <Empty title="Không có chuyến khởi hành phù hợp với bộ lọc" />

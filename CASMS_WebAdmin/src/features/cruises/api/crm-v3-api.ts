@@ -1,10 +1,7 @@
-import { ApiError, apiRequest, type useReadQuery } from '@/shared/api'
-import { decodeActivities, type ScopedActivity } from './scoped-activity'
-import { decodeCommercialExcursions, type ExcursionCommercial } from './scoped-excursion'
-import { decodeServiceSupply } from './asm-v3-api'
-import type { ServiceSupplySelection } from '../model/service-supply'
-
-export type CrmRead<T> = ReturnType<typeof useReadQuery<T>>
+import { ApiError, apiRequest } from '@/shared/api'
+import { decodeCruisePackageOffer, type CruisePackageOffer, type CruisePackagePrice } from '@/domain/cruise-package'
+import type { Choice } from './plan-packages'
+import type { Charge, Terms } from './sale-terms'
 
 export type Decimal = string | number
 export type CostInput = {
@@ -18,6 +15,21 @@ export type CostLine = Omit<CostInput, 'lineKey' | 'expectedRevision' | 'quantit
 export type Assumption = {
   revision: number; minimumOperationalPassengers: number | null; forecastNetFareVnd: Decimal | null
   forecastAncillaryNetVnd: Decimal | null; assumptionNote: string | null
+  forecastRoomsByType: Record<string, number> | null
+  forecastPackageCount: number | null
+  forecastPackageNetVnd: Decimal | null
+  forecastAvgOccupancy: Decimal | null
+}
+export type AssumptionInput = {
+  expectedRevision: number
+  minimumOperationalPassengers: number | null
+  forecastNetFareVnd: string | null
+  forecastAncillaryNetVnd: string | null
+  assumptionNote: string
+  forecastRoomsByType: Record<string, number> | null
+  forecastPackageCount: number | null
+  forecastPackageNetVnd: string | null
+  forecastAvgOccupancy: string | null
 }
 export type Forecast = {
   status: 'COMPLETE' | 'INCOMPLETE' | 'NO_FINITE_BREAK_EVEN'
@@ -25,110 +37,315 @@ export type Forecast = {
   variablePerPassengerVnd: Decimal | null; projectedCostVnd: Decimal | null; contributionVnd: Decimal | null
   breakEvenPassengers: Decimal | null; requiredAverageNetVnd: Decimal | null
 }
+export type SupplyCostGroup = {
+  group: string; amountVnd: Decimal; items: number
+}
 export type SupplyCosts = {
   status: 'AVAILABLE' | 'INCOMPLETE' | 'NO_SELECTIONS'; missingPriceCount: number
   totals: { currency: string; component: string; amount: Decimal; assignments: number }[]
+  costGroups: SupplyCostGroup[]
 }
-export type SupplySelection = ServiceSupplySelection
+export type ShipCabinInventoryByType = {
+  cabinType: string
+  physicalCount: number
+  sellableCount: number
+  maxCapacityPerRoom: number
+  totalPhysicalCapacity: number
+}
+export type SupplySelection = {
+  assignmentId: string; serviceScheduleId: string | null; activityId: string | null; excursionId: string | null
+  quantity: Decimal; unitCost: Decimal | null; currency: string | null; unit: string | null; costComponent: string | null; status: string
+}
 export type CabinProposal = {
   cabinType: string; nights: number | null; nightlyAmountVnd: Decimal | null; proposedRoomAmountVnd: Decimal | null
   enteredRoomAmountVnd: Decimal | null; sourceNote: string | null; reason: string | null; revision: number
   adjustmentPercent: Decimal | null; stale: boolean
 }
-export type RegulationDocument = {
-  id: string
-  documentCode?: string
-  titleVi: string
-  titleEn?: string | null
-  version: number
-  revision?: number
-  scope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL'
-  effectiveFrom: string
-  effectiveTo: string | null
-  contentVi: string
-  contentEn?: string | null
-  contentFormat?: string
-  status?: 'DRAFT' | 'PUBLISHED' | 'RETIRED'
-  publishedAt?: string | null
+type RegulationDocument = {
+  id: string; titleVi: string; version: number; scope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL'
+  effectiveFrom: string; effectiveTo: string | null; contentVi: string
 }
 export type RegulationDocuments = {
   privateRevision: number; privateContent: string | null; documents: RegulationDocument[]
 }
 
-const isRevision = (value: number) => Number.isSafeInteger(value) && value >= 0
+const invalid = () => new ApiError('Phản hồi điều kiện mở bán chưa đầy đủ.', 502)
+
+type TrafficScope = 'DOMESTIC' | 'INTERNATIONAL'
+type PassengerScope = 'CRUISE_PASSENGER' | 'LOCAL_TOURIST_PASSAGE'
+type ChargeEvent = 'ARRIVAL' | 'DEPARTURE'
+type SourceKind = 'PUBLISHED' | 'CONTRACT' | 'INTERNAL_POLICY'
+type CatalogSource = {
+  nameVi: string; nameEn: string; effectiveFrom: string; effectiveTo: string | null
+  active: boolean; sourceRef: string; applicabilityNote: string
+}
+type TaxInput = CatalogSource & { taxCode: string; countryCode: string; rate: number; sourceUrl: string }
+type FeeInput = CatalogSource & {
+  portId: string; feeCode: string; trafficScope: TrafficScope; passengerScope: PassengerScope
+  chargeEvent: ChargeEvent; amount: number; currencyCode: 'VND' | 'USD'; vatIncluded: boolean
+  sourceUrl: string | null; sourceKind: SourceKind
+}
+type Tax = { id: string; data: TaxInput; updatedAt: string }
+type Fee = { id: string; data: FeeInput; updatedAt: string }
+type FeeLine = {
+  stopId: string | null; portId: string; portCode: string; portName: string; event: ChargeEvent
+  effectiveOn: string; tariff: Fee; feeTaxAmount: number | null; payableAmount: number | null
+}
+type Blocker = {
+  code: string; portId: string | null; portCode: string | null; portName: string | null
+  event: ChargeEvent | null; effectiveOn: string; reason: string
+}
+type Resolution = {
+  trafficScope: TrafficScope; passengerScope: PassengerScope; currency: string
+  tax: Tax | null; internalFeeTax: Tax | null; fees: FeeLine[]
+  totalFeePerPassenger: number | null; blockers: Blocker[]
+}
+type CurrentTerms = { tax: Charge | null; portFee: Charge | null }
+type CurrentView = {
+  revision: number; submittedHash: string | null; submittedBy: string | null; submittedAt: string | null
+  reviewedBy: string | null; reviewedAt: string | null; planStatus: string; currency: string
+  catalog: Resolution | null
+}
+export type CurrentSaleTerms = CurrentView & (
+  { status: 'MISSING'; terms: CurrentTerms | null }
+  | { status: 'READY' | 'APPROVED'; terms: Terms }
+)
+type Row = Record<string, unknown>
+const isRow = (value: unknown): value is Row => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isText = (value: unknown): value is string => typeof value === 'string'
+const isNullableText = (value: unknown): value is string | null => value === null || isText(value)
+const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+const isNullableAmount = (value: unknown): value is number | null => value === null || isAmount(value)
+const isRevision = (value: unknown): value is number => isAmount(value) && Number.isSafeInteger(value)
+const isInstant = (value: unknown): value is string => isText(value) && Number.isFinite(Date.parse(value))
+const isNullableInstant = (value: unknown): value is string | null => value === null || isInstant(value)
+const isDate = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  && isInstant(value) && new Date(value).toISOString().slice(0, 10) === value
+const isTraffic = (value: unknown): value is TrafficScope => value === 'DOMESTIC' || value === 'INTERNATIONAL'
+const isPassenger = (value: unknown): value is PassengerScope => value === 'CRUISE_PASSENGER' || value === 'LOCAL_TOURIST_PASSAGE'
+const isEvent = (value: unknown): value is ChargeEvent => value === 'ARRIVAL' || value === 'DEPARTURE'
+const isCurrency = (value: unknown): value is 'VND' | 'USD' => value === 'VND' || value === 'USD'
+function isCharge(value: unknown, tax: boolean): value is Charge {
+  return isRow(value) && isNullableText(value.reason) && isNullableText(value.evidence) && (
+    value.applicability === 'APPLICABLE' && isAmount(value.value) && (!tax || value.value <= 1)
+    || value.applicability === 'NOT_APPLICABLE' && value.value === null && isText(value.reason) && Boolean(value.reason.trim())
+  )
+}
+function isTerms(value: unknown): value is Terms {
+  return isRow(value) && isCharge(value.tax, true) && isCharge(value.portFee, false)
+}
+function isPartialTerms(value: unknown): value is CurrentTerms {
+  return isRow(value) && (value.tax === null || isCharge(value.tax, true))
+    && (value.portFee === null || isCharge(value.portFee, false))
+}
+function isSource(value: unknown): value is Row & CatalogSource {
+  return isRow(value) && isText(value.nameVi) && isText(value.nameEn) && isDate(value.effectiveFrom)
+    && (value.effectiveTo === null || isDate(value.effectiveTo)) && typeof value.active === 'boolean'
+    && isText(value.sourceRef) && isText(value.applicabilityNote)
+}
+function isTax(value: unknown): value is Tax {
+  if (!isRow(value) || !isText(value.id) || !isInstant(value.updatedAt) || !isRow(value.data)) return false
+  const data = value.data
+  return isSource(data) && isText(data.taxCode) && isText(data.countryCode)
+    && isAmount(data.rate) && data.rate <= 1 && isText(data.sourceUrl)
+}
+function isFee(value: unknown): value is Fee {
+  if (!isRow(value) || !isText(value.id) || !isInstant(value.updatedAt) || !isRow(value.data)) return false
+  const data = value.data
+  return isSource(data) && isText(data.portId) && isText(data.feeCode) && isTraffic(data.trafficScope)
+    && isPassenger(data.passengerScope) && isEvent(data.chargeEvent) && isAmount(data.amount)
+    && isCurrency(data.currencyCode) && typeof data.vatIncluded === 'boolean' && isNullableText(data.sourceUrl)
+    && (data.sourceKind === 'PUBLISHED' || data.sourceKind === 'CONTRACT' || data.sourceKind === 'INTERNAL_POLICY')
+}
+function isFeeLine(value: unknown): value is FeeLine {
+  return isRow(value) && isNullableText(value.stopId) && isText(value.portId) && isText(value.portCode)
+    && isText(value.portName) && isEvent(value.event) && isDate(value.effectiveOn) && isFee(value.tariff)
+    && isNullableAmount(value.feeTaxAmount) && isNullableAmount(value.payableAmount)
+}
+function isBlocker(value: unknown): value is Blocker {
+  return isRow(value) && isText(value.code) && isNullableText(value.portId) && isNullableText(value.portCode)
+    && isNullableText(value.portName) && (value.event === null || isEvent(value.event))
+    && isDate(value.effectiveOn) && isText(value.reason)
+}
+function isResolution(value: unknown): value is Resolution {
+  return isRow(value) && isTraffic(value.trafficScope) && isPassenger(value.passengerScope) && isText(value.currency)
+    && (value.tax === null || isTax(value.tax)) && (value.internalFeeTax === null || isTax(value.internalFeeTax))
+    && Array.isArray(value.fees) && value.fees.every(isFeeLine) && isNullableAmount(value.totalFeePerPassenger)
+    && Array.isArray(value.blockers) && value.blockers.every(isBlocker)
+}
+function isCurrentSaleTerms(value: unknown): value is CurrentSaleTerms {
+  return isRow(value) && isRevision(value.revision) && isNullableText(value.submittedHash)
+    && isNullableText(value.submittedBy) && isNullableInstant(value.submittedAt) && isNullableText(value.reviewedBy)
+    && isNullableInstant(value.reviewedAt) && isText(value.planStatus) && isText(value.currency)
+    && (value.catalog === null || isResolution(value.catalog)) && (
+      value.status === 'MISSING' && (value.terms === null || isPartialTerms(value.terms))
+      || (value.status === 'READY' || value.status === 'APPROVED') && isTerms(value.terms)
+    )
+}
+/** Validate without normalizing, deriving status, or changing the signed snapshot JSON. */
+function decodeCurrentSaleTerms(value: unknown): CurrentSaleTerms {
+  if (!isCurrentSaleTerms(value)) throw invalid()
+  return value
+}
+
+type CommercialPrice = Omit<CruisePackagePrice, 'status'> & { status: CruisePackagePrice['status'] | 'READY' }
+type CommercialOffer = Omit<CruisePackageOffer, 'prices'> & { prices: CommercialPrice[] }
+export type CommercialSelection = {
+  cruiseId: string; selectionRevision: number; selections: Choice[]
+  offers: { product: CommercialOffer; eligiblePriceRevisionId: string | null; planEligibility: CruisePackageOffer['eligibility'] }[]
+}
+
+function decodeCommercialSelection(value: CommercialSelection, id: string): CommercialSelection {
+  if (!value || value.cruiseId !== id || !isRevision(value.selectionRevision)
+    || !Array.isArray(value.offers) || !Array.isArray(value.selections)
+    || value.selections.some(item => !item?.offerId || !item.priceRevisionId)) {
+    throw new ApiError('Chưa xác minh được lựa chọn gói của chuyến.', 502)
+  }
+  const offers = value.offers.map(candidate => {
+    const raw = candidate.product
+    // Reuse the checkout's offer decoder for all shared fields, then restore the V3 wire status.
+    const readyPrices = new Set(raw.prices.filter(price => price.status === 'READY').map(price => price.id))
+    const decoded = decodeCruisePackageOffer({ ...raw, prices: raw.prices.map(price => price.status === 'READY' ? { ...price, status: 'DRAFT' } : price) })
+    const prices = decoded.prices.map((price): CommercialPrice => readyPrices.has(price.id) ? { ...price, status: 'READY' } : price)
+    if (decoded.offer.cruiseId !== id || typeof candidate.planEligibility?.eligible !== 'boolean'
+      || !Array.isArray(candidate.planEligibility.blockers) || candidate.eligiblePriceRevisionId != null
+      && !prices.some(price => price.id === candidate.eligiblePriceRevisionId)) {
+      throw new ApiError('Gói hoặc phiên bản giá không khớp chuyến.', 502)
+    }
+    return { ...candidate, product: { ...decoded, prices } }
+  })
+  return { ...value, offers }
+}
 
 function verified<T>(value: T, valid: boolean): T {
   if (!valid) throw new ApiError('Chưa xác minh được dữ liệu chuẩn bị của chuyến.', 502)
   return value
 }
 
+const isDecimalValue = (value: unknown): value is Decimal =>
+  (typeof value === 'number' && Number.isFinite(value))
+  || (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim()))
+const isNullableDecimal = (value: unknown): value is Decimal | null => value === null || isDecimalValue(value)
+const isNullableNonNegativeInt = (value: unknown): value is number | null =>
+  value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+const isNullablePositiveInt = (value: unknown): value is number | null =>
+  value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+const isNullableRoomsMap = (value: unknown): value is Record<string, number> | null => {
+  if (value === null || value === undefined) return true
+  if (!isRow(value)) return false
+  return Object.entries(value).every(([key, count]) =>
+    key.trim().length > 0 && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
+}
+
 const checkCosts = (value: CostLine[]) => verified(value, Array.isArray(value) && value.every(line => Boolean(line?.lineKey) && isRevision(line.revision)))
-const checkAssumption = (value: Assumption) => verified(value, Boolean(value) && isRevision(value.revision))
-const checkForecast = (value: Forecast) => verified(value, Boolean(value) && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status))
-const checkSupply = (value: SupplyCosts) => verified(value, Boolean(value) && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
-  && isRevision(value.missingPriceCount) && Array.isArray(value.totals) && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isRevision(row.assignments)
-    && (typeof row.amount === 'number' && Number.isFinite(row.amount) || typeof row.amount === 'string' && /^-?\d+(?:\.\d+)?$/.test(row.amount))))
+const checkAssumption = (value: Assumption): Assumption => {
+  const valid = isRow(value)
+    && isRevision(value.revision)
+    && isNullablePositiveInt(value.minimumOperationalPassengers)
+    && isNullableDecimal(value.forecastNetFareVnd)
+    && isNullableDecimal(value.forecastAncillaryNetVnd)
+    && isNullableText(value.assumptionNote)
+    && isNullableRoomsMap(value.forecastRoomsByType)
+    && isNullableNonNegativeInt(value.forecastPackageCount ?? null)
+    && isNullableDecimal(value.forecastPackageNetVnd ?? null)
+    && isNullableDecimal(value.forecastAvgOccupancy ?? null)
+  verified(value, valid)
+  return {
+    ...value,
+    forecastRoomsByType: value.forecastRoomsByType ?? null,
+    forecastPackageCount: value.forecastPackageCount ?? null,
+    forecastPackageNetVnd: value.forecastPackageNetVnd ?? null,
+    forecastAvgOccupancy: value.forecastAvgOccupancy ?? null,
+  }
+}
+const checkForecast = (value: Forecast) => verified(value, isRow(value)
+  && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status)
+  && isNullableNonNegativeInt(value.passengers)
+  && isNullablePositiveInt(value.minimumOperationalPassengers)
+  && isNullableDecimal(value.fixedVnd)
+  && isNullableDecimal(value.variablePerPassengerVnd)
+  && isNullableDecimal(value.projectedCostVnd)
+  && isNullableDecimal(value.contributionVnd)
+  && isNullableDecimal(value.breakEvenPassengers)
+  && isNullableDecimal(value.requiredAverageNetVnd))
+const checkSupply = (value: SupplyCosts): SupplyCosts => {
+  const groups = value?.costGroups ?? []
+  const valid = isRow(value)
+    && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
+    && isRevision(value.missingPriceCount)
+    && Array.isArray(value.totals)
+    && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isDecimalValue(row.amount) && isRevision(row.assignments))
+    && Array.isArray(groups)
+    && groups.every(row => isRow(row) && isText(row.group) && row.group.trim().length > 0 && isDecimalValue(row.amountVnd) && isRevision(row.items))
+  verified(value, valid)
+  return { ...value, costGroups: groups }
+}
 const checkCabins = (value: CabinProposal[]) => verified(value, Array.isArray(value)
   && value.every(row => Boolean(row?.cabinType) && isRevision(row.revision) && typeof row.stale === 'boolean'))
-const isScope = (value: unknown): value is RegulationDocument['scope'] =>
-  value === 'ALL' || value === 'DOMESTIC' || value === 'INTERNATIONAL'
 const checkRegulations = (value: RegulationDocuments) => verified(value, Boolean(value) && isRevision(value.privateRevision)
-  && (value.privateContent === null || typeof value.privateContent === 'string') && Array.isArray(value.documents)
-  && value.documents.every(row => Boolean(row?.id) && typeof row.id === 'string'
-    && typeof row.titleVi === 'string' && typeof row.contentVi === 'string'
-    && Number.isSafeInteger(row.version) && row.version >= 1
-    && isScope(row.scope) && typeof row.effectiveFrom === 'string'
-    && (row.effectiveTo === null || typeof row.effectiveTo === 'string')
-    && (row.documentCode === undefined || typeof row.documentCode === 'string')))
+  && isNullableText(value.privateContent) && Array.isArray(value.documents)
+  && value.documents.every(row => Boolean(row?.id) && typeof row.titleVi === 'string' && typeof row.contentVi === 'string'))
+
+type RawCabinSummary = { cabinType?: unknown; capacity?: unknown; status?: unknown }
+type RawCabinPage = { content?: unknown; totalPages?: unknown }
+
+async function fetchShipCabinInventory(shipId: string, signal?: AbortSignal): Promise<ShipCabinInventoryByType[]> {
+  const rows: RawCabinSummary[] = []
+  let page = 0
+  let totalPages = 1
+  while (page < totalPages && page < 50) {
+    const res = await apiRequest<RawCabinPage>(`/cabins/by-ship/${encodeURIComponent(shipId)}`, {
+      query: { page, size: 100 },
+      signal,
+    })
+    if (!res || !Array.isArray(res.content)) {
+      throw new ApiError('Chưa xác minh được danh sách phòng vật lý của tàu.', 502)
+    }
+    rows.push(...(res.content as RawCabinSummary[]))
+    totalPages = typeof res.totalPages === 'number' && Number.isSafeInteger(res.totalPages) && res.totalPages >= 0 ? res.totalPages : 1
+    page += 1
+  }
+  const byType = new Map<string, ShipCabinInventoryByType>()
+  for (const row of rows) {
+    if (typeof row?.cabinType !== 'string' || !row.cabinType.trim()) continue
+    const code = row.cabinType.trim().toUpperCase()
+    const cap = typeof row.capacity === 'number' && Number.isSafeInteger(row.capacity) && row.capacity > 0 ? row.capacity : 2
+    const sellable = row.status === 'AVAILABLE' ? 1 : 0
+    const existing = byType.get(code)
+    if (existing) {
+      existing.physicalCount += 1
+      existing.sellableCount += sellable
+      existing.maxCapacityPerRoom = Math.max(existing.maxCapacityPerRoom, cap)
+      existing.totalPhysicalCapacity += cap
+    } else {
+      byType.set(code, {
+        cabinType: code,
+        physicalCount: 1,
+        sellableCount: sellable,
+        maxCapacityPerRoom: cap,
+        totalPhysicalCapacity: cap,
+      })
+    }
+  }
+  return Array.from(byType.values()).sort((a, b) => a.cabinType.localeCompare(b.cabinType))
+}
 
 const preparationPath = (id: string) => `/cruises/${encodeURIComponent(id)}/preparation`
 const planPath = (id: string) => `/cruise-plans/${encodeURIComponent(id)}`
 
-export const programGroups = [
-  ['activities', 'Hoạt động trên tàu'], ['excursions', 'Tour trên bờ'], ['serving-windows', 'Dịch vụ'],
-] as const
-export type ProgramKind = typeof programGroups[number][0]
-export type ProgramResult = {
-  id: string; name: string; startsAt?: string; endsAt?: string; location?: string | null
-  capacity?: number | null; price?: number | null; currency?: string | null
-  cruiseStopId?: string | null
-}
-export type ProgramResults = Record<ProgramKind, { rows: ProgramResult[] | null; error: Error | null }>
-
-async function programGroup(id: string, kind: ProgramKind, signal: AbortSignal): Promise<ProgramResult[]> {
-  const rows = await apiRequest<unknown>(`${planPath(id)}/${kind}`, { signal })
-  if (kind === 'activities') return decodeActivities(rows as ScopedActivity[], id)
-    .map(row => ({ ...row, startsAt: row.startTime, endsAt: row.endTime, currency: row.currencyCode }))
-  if (kind === 'excursions') return decodeCommercialExcursions(rows as ExcursionCommercial[])
-  const list = rows as ProgramResult[]
-  return verified(list, Array.isArray(list) && list.every(row => typeof row?.id === 'string' && typeof row.name === 'string'))
-}
-
 export const crmV3Api = {
-  async programResults(id: string, signal: AbortSignal): Promise<ProgramResults> {
-    const results = await Promise.allSettled(programGroups.map(([kind]) => programGroup(id, kind, signal)))
-    const asGroup = (result: PromiseSettledResult<ProgramResult[]>) => result.status === 'fulfilled'
-      ? { rows: result.value, error: null }
-      : { rows: null, error: result.reason instanceof Error ? result.reason : new Error('Chưa tải được kết quả chương trình.') }
-    return { activities: asGroup(results[0]), excursions: asGroup(results[1]), 'serving-windows': asGroup(results[2]) }
-  },
-  async supplierNames(signal: AbortSignal) {
-    const values = await apiRequest<{ supplierId: string; supplierName: string }[]>('/suppliers', { signal })
-    return verified(values, Array.isArray(values)
-      && values.every(row => typeof row?.supplierId === 'string' && typeof row.supplierName === 'string'))
-  },
   costLines: (id: string, signal: AbortSignal) => apiRequest<CostLine[]>(`${preparationPath(id)}/cost-lines`, { signal }).then(checkCosts),
   saveCost: (id: string, body: CostInput) => apiRequest<CostLine>(`${preparationPath(id)}/cost-lines`, { method: 'PUT', body })
     .then(value => verified(value, Boolean(value?.lineKey) && (!body.lineKey || value.lineKey === body.lineKey) && isRevision(value.revision))),
   assumption: (id: string, signal: AbortSignal) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { signal }).then(checkAssumption),
-  saveAssumption: (id: string, body: {
-    expectedRevision: number; minimumOperationalPassengers: number | null
-    forecastNetFareVnd: string | null; forecastAncillaryNetVnd: string | null; assumptionNote: string
-  }) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { method: 'PUT', body })
-    .then(value => verified(value, Boolean(value) && value.revision === body.expectedRevision + 1)),
+  saveAssumption: (id: string, body: AssumptionInput) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { method: 'PUT', body })
+    .then(checkAssumption)
+    .then(value => verified(value, value.revision === body.expectedRevision + 1)),
+  shipCabinInventory: fetchShipCabinInventory,
   forecast: (id: string, signal: AbortSignal) => apiRequest<Forecast>(`${preparationPath(id)}/economics-forecast`, { signal }).then(checkForecast),
   supplyCosts: (id: string, signal: AbortSignal) => apiRequest<SupplyCosts>(`${preparationPath(id)}/supply-costs`, { signal }).then(checkSupply),
-  serviceSupply: (id: string, signal: AbortSignal): Promise<SupplySelection[]> => apiRequest<unknown>(`${planPath(id)}/service-supply`, { signal }).then(decodeServiceSupply),
+  serviceSupply: (id: string, signal: AbortSignal) => apiRequest<SupplySelection[]>(`${planPath(id)}/service-supply`, { signal })
+    .then(value => verified(value, Array.isArray(value) && value.every(row => Boolean(row?.assignmentId)))),
   cabinProposals: (id: string, signal: AbortSignal) => apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals`, { signal }).then(checkCabins),
   saveCabinProposal: (id: string, cabinType: string, body: { expectedRevision: number; enteredRoomAmountVnd: string; reason: string }) =>
     apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals/${encodeURIComponent(cabinType)}`, { method: 'PUT', body })
@@ -136,6 +353,16 @@ export const crmV3Api = {
   regulations: (id: string, signal: AbortSignal) => apiRequest<RegulationDocuments>(`${planPath(id)}/regulation-documents`, { signal }).then(checkRegulations),
   saveRegulations: (id: string, revision: number, content: string) =>
     apiRequest<RegulationDocuments>(`${planPath(id)}/regulation-documents`, { method: 'PUT', ifMatch: revision, body: { content } })
-      .then(checkRegulations)
-      .then(value => verified(value, value.privateRevision === revision + 1 && value.privateContent === content)),
+      .then(value => verified(value, Boolean(value) && value.privateRevision === revision + 1 && value.privateContent === content)),
+  async packages(id: string, signal?: AbortSignal, write?: { expectedSelectionRevision: number; selections: Choice[] }) {
+    const value = decodeCommercialSelection(await apiRequest<CommercialSelection>(`${planPath(id)}/cruise-packages`,
+      write ? { method: 'PUT', body: write } : { signal }), id)
+    if (write && (value.selectionRevision !== write.expectedSelectionRevision + 1 || value.selections.length !== write.selections.length
+      || write.selections.some(choice => !value.selections.some(row => row.offerId === choice.offerId && row.priceRevisionId === choice.priceRevisionId)))) {
+      throw new ApiError('Chưa đối chiếu được lựa chọn gói đã lưu.', 502)
+    }
+    return value
+  },
+  saleTerms: (id: string, signal: AbortSignal) =>
+    apiRequest<unknown>(`${planPath(id)}/commercial-terms/sale`, { signal }).then(decodeCurrentSaleTerms),
 }

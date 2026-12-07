@@ -11,15 +11,19 @@ import { staffingApi } from '../staffing/staffing-api'
 import { staffingHrBeforeShip } from '../staffing/v2-workflow'
 import { StaffingPreparation } from '../staffing/StaffingPreparation'
 import { CrmV3Preparation } from './CrmV3Preparation'
+import { CrmV3SupplySummary } from './CrmV3SupplySummary'
+import type { SharedQuery } from './CrmEconomics'
+import type { SupplyCosts } from '../api/crm-v3-api'
 import { CrmWorkActions, type Work } from './CruiseWorkHandoff'
 import styles from './CrmCruiseWorkspace.module.css'
 
 type Read<T>={data:T|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void}
 const sourceLabels:Record<SourceLoadState,string>={loading:'Đang tải…',ready:'Đã xác minh',empty:'Chưa có yêu cầu',error:'Chưa tải được',denied:'Không có quyền xem',stale:'Cần cập nhật để xác minh'}
-export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChanged,onBudget,onResults,onDossier}:{cruiseId:string;refreshKey:string;editable:boolean;budget:Read<OperatingBudget>;plan:Read<PlanView>;onChanged:()=>void;onBudget:()=>void;onResults:()=>void;onDossier:()=>void}) {
+export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,providedSupplyCosts,onChanged,onBudget,onResults,onDossier}:{cruiseId:string;refreshKey:string;editable:boolean;budget:Read<OperatingBudget>;plan:Read<PlanView>;providedSupplyCosts?:SharedQuery<SupplyCosts>;onChanged:()=>void;onBudget:()=>void;onResults:()=>void;onDossier:()=>void}) {
  const access=useSessionAccess()
  const [params,setParams]=useSearchParams()
  const allowed=access.has('CRUISE_PREPARATION_READ')||access.has('CRUISE_PREPARATION_SUBMIT')
+ const canReadSupply=access.has('CRUISE_PREPARATION_SUBMIT')
  const staffing=useReadQuery(`crm-staffing:${cruiseId}:${refreshKey}:${allowed}`,useCallback(signal=>allowed?staffingApi.preparation(cruiseId,signal):Promise.resolve(null),[cruiseId,allowed]),`crm-staffing:${cruiseId}`)
  const work=useReadQuery(`crm-handoffs:${cruiseId}:${refreshKey}:${allowed}`,useCallback(signal=>allowed?apiRequest<Work>(`/cruise-work/${encodeURIComponent(cruiseId)}`,{signal}):Promise.resolve(null),[cruiseId,allowed]),`crm-handoffs:${cruiseId}`)
  const staffSource=allowed?resolveSourceState({...staffing,hasData:Boolean(staffing.data),isEmpty:!staffing.data?.request}):'denied'
@@ -36,10 +40,11 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
  const oldLink=linkedRequest&&!requestMatches&&(staffSource==='ready'||staffSource==='empty')&&<Notice title="Yêu cầu trong liên kết không còn là yêu cầu hiện hành" tone="warning">
   <Button tone="secondary" onClick={()=>{const next=new URLSearchParams(params);next.delete('requestId');setParams(next,{preventScrollReset:true})}}>Xem yêu cầu hiện hành</Button>
  </Notice>
- if (!current || current.workflowVersion === 'V3') return <>
+ if (!current || current.workflowVersion === 'V3' || ['CANCELLED', 'RETURNED'].includes(current.status)) return <>
   {oldLink}
-  <CrmV3Preparation preparation={staffing.data} source={staffSource} work={work.data} workSource={workSource}
+  <CrmV3Preparation cruiseId={cruiseId} refreshKey={refreshKey} preparation={staffing.data} source={staffSource} work={work.data} workSource={workSource}
     canDispatch={write} onReload={reload} onBudget={onBudget} onResults={onResults} onDossier={onDossier}/>
+  {canReadSupply && <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={refreshKey} providedCosts={providedSupplyCosts}/>}
  </>
  const facts=buildPreparationReviewModel({staffing:staffing.data,work:work.data,plan:plan.data,sources:{staffing:staffSource,work:workSource,plan:planSource}})
  const budgetReady=budgetSource==='ready'&&Boolean(budget.data?.amountVnd)
@@ -81,5 +86,5 @@ export function CrmCoordination({cruiseId,refreshKey,editable,budget,plan,onChan
    <div>{budgetSource==='loading'||budgetSource==='stale'?<p role="status">Đang xác minh ngân sách…</p>:budgetSource==='error'||budgetSource==='denied'?<><p>Chưa xác minh được ngân sách.</p><Button tone="text" onClick={budget.retry}>Tải lại ngân sách</Button></>:!budget.data?.amountVnd?<><p>Chưa thiết lập ngân sách vận hành.</p>{write&&<Button tone="secondary" onClick={onBudget}>Nhập ngân sách</Button>}</>:<p>Ngân sách đã thiết lập{!write?' · Chỉ xem':''}.</p>}</div>
    <div className={styles.inlineActions}>{allowed&&staffing.data&&<StaffingPreparation cruiseId={cruiseId} refreshKey={refreshKey} providedQuery={staffing} presentation="actions" readOnly={!write||!['ready','empty'].includes(staffSource)} canStart={budgetReady&&Boolean(plan.data&&['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(plan.data.planStatus))} onStarted={onChanged} onBudgetRequired={onBudget} onRefresh={onChanged}/>}<Button onClick={onDossier}>Rà soát hồ sơ xét duyệt</Button></div>
   </div>
- </section></>
+ </section>{canReadSupply && <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={refreshKey} providedCosts={providedSupplyCosts}/>}</>
 }

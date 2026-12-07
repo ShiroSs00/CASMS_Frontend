@@ -244,7 +244,7 @@ export function DayPane({
                 />
               {!(departureWindow?.earliest && departureWindow?.latest) && (
                 <div className={styles.timeGrid}>
-                  <Time24Field placeholder="HH:mm" hint=""
+                  <Time24Field variant="planning"
                     id="planning-departure-time"
                     label="Giờ khởi hành *"
                     error={fieldError('planning-departure-time')}
@@ -298,7 +298,7 @@ export function DayPane({
               </div>}
               {!disembarkationStop?.portId&&<p className={styles.muted}>Chọn cảng cuối để nhập các mốc cập cảng và kết thúc.</p>}
               <div className={styles.timeGrid}>
-                <Time24Field placeholder="HH:mm" hint=""
+                <Time24Field variant="planning"
                   id="planning-disembarkation-arrival"
                   label="Giờ tàu cập cảng cuối *"
                   error={fieldError('planning-disembarkation-arrival')}
@@ -309,7 +309,7 @@ export function DayPane({
                     onDisembarkation?.(disembarkationStop?.portId ?? null, { plannedArrivalTime: val || null })
                   }
                 />
-                <Time24Field placeholder="HH:mm" hint=""
+                <Time24Field variant="planning"
                   id="planning-disembarkation-time"
                   label="Giờ kết thúc chuyến dự kiến *"
                   error={fieldError('planning-disembarkation-time')}
@@ -332,7 +332,7 @@ export function DayPane({
                       {disembarkationDays.map(d => <option key={d.key} value={d.dayNumber}>Ngày {d.dayNumber}</option>)}
                     </select>}
                   </Field>
-                  <Time24Field placeholder="HH:mm" hint=""
+                  <Time24Field variant="planning"
                     id="planning-disembarkation-start"
                     label="Bắt đầu trả khách *"
                     error={disembarkationError('disembarkationStartTime')}
@@ -348,8 +348,8 @@ export function DayPane({
                       onBlur={touch('disembarkationMinutes')}
                       onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationMinutes: e.target.value ? Number(e.target.value) : null })} />
                   </Field>
-                </> : <div><small>Bắt đầu trả khách</small><p>{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber} ` : ''}{shortTime(disembarkationStop.disembarkationStartTime)}</p></div>}
-                <div><small>Kết thúc trả khách (tính từ thời lượng)</small><p>{disembarkationEndLabel(disembarkationStop)}</p></div>
+                </> : <div className={styles.derivedMetric}><small>Bắt đầu trả khách</small><output>{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber} · ` : ''}{shortTime(disembarkationStop.disembarkationStartTime)}</output></div>}
+                <div className={styles.derivedMetric}><small>Kết thúc trả khách (tự tính)</small><output>{disembarkationEndLabel(disembarkationStop)}</output></div>
               </div>}
               {Boolean(disembarkationStop?.visits?.length) && (
                 <p className={styles.muted}>

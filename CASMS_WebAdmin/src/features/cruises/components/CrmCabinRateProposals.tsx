@@ -1,14 +1,23 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { useReadQuery } from '@/shared/api'
 import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { Button, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
-import { crmV3Api, type CabinProposal, type CrmRead } from '../api/crm-v3-api'
+import { crmV3Api, type CabinProposal } from '../api/crm-v3-api'
 import { decimalText, formatDecimal, formatMoney, readDecimalInput } from '../model/crm-v3-economics'
-import { CrmReadFeedback, CrmRevisionEditor, CrmTextField } from './CrmEconomics'
+import { CrmReadFeedback, CrmRevisionEditor, CrmTextField, type SharedQuery } from './CrmEconomics'
 import styles from './CrmV3.module.css'
 
-export function CrmCabinRateProposals({ cruiseId, query, canEdit, onChanged, anchorId }: {
-  cruiseId: string; query: CrmRead<CabinProposal[]>; canEdit: boolean; onChanged: () => void; anchorId?: string
+export function CrmCabinRateProposals({ cruiseId, refreshKey, canEdit, onChanged, anchorId, providedQuery }: {
+  cruiseId: string; refreshKey: string; canEdit: boolean; onChanged: () => void; anchorId?: string
+  providedQuery?: SharedQuery<CabinProposal[]>
 }) {
+  const key = `crm-cabin-rates:${cruiseId}`
+  const fallback = useReadQuery(
+    `${key}:${refreshKey}:${Boolean(providedQuery)}`,
+    useCallback(signal => (providedQuery ? Promise.resolve(null) : crmV3Api.cabinProposals(cruiseId, signal)), [cruiseId, providedQuery]),
+    key,
+  )
+  const query = providedQuery ?? fallback
   const [editor, setEditor] = useState<CabinProposal | null>(null)
   const [saved, setSaved] = useState(false)
   const current = query.data?.find(row => row.cabinType === editor?.cabinType)

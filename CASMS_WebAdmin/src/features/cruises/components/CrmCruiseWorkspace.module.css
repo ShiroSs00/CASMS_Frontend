@@ -29,14 +29,22 @@
 .coordinationFooter p { margin:0; color:var(--text-secondary); }
 .resultWorkspace { padding:var(--space-5); display:grid; gap:var(--space-4); background:var(--surface-default); border:1px solid var(--border-default); border-radius:var(--radius-panel); scroll-margin-block:var(--space-5); }
 .resultToolbar { display:grid; grid-template-columns:minmax(12rem,1fr) minmax(12rem,2fr) auto; gap:var(--space-3); align-items:end; }
-.dossierNavigation { display:flex; flex-wrap:wrap; gap:var(--space-1); padding-block:var(--space-3); border-block:1px solid var(--border-default); }
-.dossierNavigation>button { border-radius:var(--radius-control); justify-content:flex-start; }
-.dossierNavigation>button[aria-current='page'] { background:var(--surface-tinted); color:var(--text-primary); box-shadow:inset 0 -2px 0 var(--brand-teal); }
-.dossierSection { display:grid; gap:var(--space-4); min-width:0; padding-block:var(--space-3); }
+.dossierShell { display:grid; grid-template-columns:14.5rem minmax(0,1fr); gap:var(--space-5); align-items:start; min-width:0; }
+.dossierNavWrap { position:sticky; top:var(--space-4); min-width:0; }
+.dossierNavMobile { display:none; gap:var(--space-1); }
+.dossierNavLabel { font-size:var(--text-xs,12px); color:var(--text-secondary); font-weight:500; }
+.dossierNavSelect { width:100%; min-height:var(--control-height-compact,36px); padding:0 var(--space-3); border:1px solid var(--border-default); border-radius:var(--radius-control); background:var(--surface-default); color:var(--text-primary); font:inherit; }
+.dossierNavigation { display:grid; gap:2px; padding:var(--space-2); background:var(--surface-default); border:1px solid var(--border-default); border-radius:var(--radius-panel); }
+.dossierNavigation>button { width:100%; border-radius:var(--radius-control); justify-content:flex-start; text-align:left; font-weight:500; }
+.dossierNavigation>button[aria-current='page'] { background:var(--surface-tinted); color:var(--text-primary); box-shadow:inset 3px 0 0 var(--brand-teal); font-weight:600; }
+.dossierContent { display:grid; gap:var(--space-4); min-width:0; }
+.dossierContextBar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-2); padding:var(--space-3) var(--space-4); background:var(--surface-subtle); border:1px solid var(--border-default); border-radius:var(--radius-control); font-size:var(--text-sm); }
+.dossierSection { display:grid; gap:var(--space-4); min-width:0; }
 .decisionHistory { padding:0; margin:0; list-style:none; display:grid; }
 .decisionHistory li { display:grid; gap:var(--space-2); padding:var(--space-4) 0; border-bottom:1px solid var(--border-default); }
 .decisionHistory span { color:var(--text-secondary); font-variant-numeric:tabular-nums; }
 @media (max-width:1050px) { .identityFacts { grid-template-columns:repeat(2,minmax(0,1fr)); } .resultToolbar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:960px) { .dossierShell { grid-template-columns:minmax(0,1fr); } .dossierNavWrap { position:static; } .dossierNavigation { display:none; } .dossierNavMobile { display:grid; } }
 @media (max-width:720px) { .overviewGrid,.identityFacts,.resultToolbar { grid-template-columns:1fr; } .overviewSection:nth-child(odd) { border-inline-end:0; } .overviewSection:nth-last-child(2) { border-bottom:1px solid var(--border-default); } .departmentRow { padding:var(--space-4); gap:var(--space-3); } }
 @media (prefers-reduced-motion:no-preference) { .dossierNavigation>button { transition:background-color var(--motion-feedback) var(--ease-feedback),color var(--motion-feedback) var(--ease-feedback); } .panel:not([hidden]) { animation:crm-panel var(--motion-fade) var(--ease-out); } @keyframes crm-panel { from { opacity:.8; } to { opacity:1; } } }
 
