@@ -33,6 +33,13 @@ export const tripLabels = { DRAFT: businessCopy('trip.DRAFT'), READY: businessCo
 export const kindLabels = { ONBOARD_ACTIVITY: 'Hoạt động trên tàu', SHORE_EXCURSION: 'Tour tham quan trên bờ', SERVING_WINDOW: 'Khung phục vụ' }
 export const emptyInfo = (): TripInfo => ({ name: '', durationBand: 'SHORT', scope: '', regionIds: [], countryCodes: [], description: '', earliestDeparture: '', latestDeparture: '' })
 export const contentOf = (v: Version): Content => structuredClone({ days: v.days, stops: v.stops, entries: v.entries })
+export const entrySourceTitle = (entry: Entry): string | null =>
+  entry.kind === 'SHORE_EXCURSION'
+    ? entry.sourceExcursionTitle ?? null
+    : entry.kind === 'ONBOARD_ACTIVITY'
+      ? entry.sourceActivityTitle ?? null
+      : entry.serviceName ?? null
+export const stopPortCode = (stop: Stop): string | null => stop.portCode ?? null
 export const newKey = () => crypto.randomUUID()
 export const shortTime = (time: string | null | undefined) => time?.slice(0, 5) ?? 'Chưa có giờ'
 export const timeNumber = (day: number, time: string | null) => (day - 1) * 86400 + (time ? time.split(':').reduce((sum, part, index) => sum + Number(part) * [3600,60,1][index], 0) : 0)
