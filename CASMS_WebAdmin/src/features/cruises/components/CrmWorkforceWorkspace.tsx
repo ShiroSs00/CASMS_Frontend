@@ -169,6 +169,7 @@ export function CrmWorkforceWorkspace({
   const access = useSessionAccess()
   const [localTick, setLocalTick] = useState(0)
   const [dispatching, setDispatching] = useState(false)
+  const [reconciling, setReconciling] = useState(false)
   const [dispatchError, setDispatchError] = useState('')
   const [dispatchSuccess, setDispatchSuccess] = useState('')
   const [dispatchUncertain, setDispatchUncertain] = useState(false)
@@ -279,10 +280,33 @@ export function CrmWorkforceWorkspace({
     && !dispatchUncertain
 
   const refreshAll = useCallback(() => {
-    setDispatchUncertain(false)
     setLocalTick(tick => tick + 1)
     onReload()
   }, [onReload])
+
+  async function reconcileDispatch() {
+    if (reconciling || dispatchLock.current) return
+    setReconciling(true)
+    setDispatchError('')
+    try {
+      const latest = await staffingApi.preparation(cruiseId)
+      const latestReq = latest.request?.workflowVersion === 'V3' ? latest.request : null
+      if (latestReq && !['RETURNED', 'CANCELLED'].includes(latestReq.status)) {
+        setDispatchUncertain(false)
+        setDispatchSuccess(`Đã xác minh yêu cầu chuẩn bị đã được tạo. Trạng thái hiện tại: ${crmV3StatusLabel(latestReq.status)}.`)
+      } else {
+        setDispatchUncertain(false)
+        setDispatchSuccess('Hệ thống xác nhận yêu cầu chuẩn bị chưa được tạo. Bạn có thể kiểm tra lại điều kiện và gửi lại.')
+      }
+      setLocalTick(tick => tick + 1)
+      onReload()
+    } catch (cause) {
+      setDispatchError(staffingError(cause))
+      // Keep dispatchUncertain = true when canonical readback fails; never allow blind POST retry.
+    } finally {
+      setReconciling(false)
+    }
+  }
 
   async function handleDispatchV3() {
     if (!canSubmitV3 || !preparation || dispatchLock.current) return
@@ -491,9 +515,11 @@ export function CrmWorkforceWorkspace({
           )}
 
           {dispatchUncertain && (
-            <Notice title="Chưa xác minh kết quả gửi yêu cầu V3" tone="warning">
-              <p>Kết nối bị gián đoạn khi gửi yêu cầu chuẩn bị V3. Hãy tải lại để kiểm tra xem yêu cầu đã được tạo chưa trước khi thao tác tiếp.</p>
-              <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Tải lại để kiểm tra</Button>
+            <Notice title="Chưa xác minh kết quả gửi yêu cầu chuẩn bị" tone="warning">
+              <p>Kết nối bị gián đoạn khi gửi yêu cầu chuẩn bị. Cần đối chiếu trạng thái thực tế từ máy chủ trước khi cho phép gửi lại.</p>
+              <Button tone="secondary" size="compact" autoWidth busy={reconciling} onClick={() => void reconcileDispatch()}>
+                Đối chiếu kết quả từ máy chủ
+              </Button>
             </Notice>
           )}
 

@@ -25,6 +25,7 @@ export const ASSIGNABLE_EXTERNAL_CAPABILITIES = [
 export type AssignableExternalCapability = (typeof ASSIGNABLE_EXTERNAL_CAPABILITIES)[number]
 
 export type SupplierCostComponent = 'ALL_IN' | 'DIRECT_NON_LABOR'
+export type FulfillmentMode = 'SERVICE_ONLY' | 'MENU_ONLY' | 'HYBRID'
 export type SupplierCurrency = 'VND' | 'USD'
 export type SupplierContractStatus = 'DRAFT' | 'ACTIVE' | 'EXPIRED' | string
 export type SupplierMemberStatus = 'PENDING' | 'ACTIVE' | 'INACTIVE'
@@ -93,6 +94,8 @@ export type SupplierOfferingDto = {
   maxQuantity: number | null
   terms: string | null
   costComponent: SupplierCostComponent | null
+  fulfillmentMode?: FulfillmentMode | null
+  menuGoodsIncludedInContract?: boolean | null
 }
 
 export type SupplierOfferingCreateRequest = {
@@ -109,6 +112,8 @@ export type SupplierOfferingCreateRequest = {
   maxQuantity?: number | null
   terms?: string | null
   costComponent: SupplierCostComponent
+  fulfillmentMode?: FulfillmentMode | null
+  menuGoodsIncludedInContract?: boolean | null
 }
 
 export type SupplierStationDto = {
@@ -154,15 +159,25 @@ export type SupplierOpsTab =
   | 'offerings'
   | 'stations'
   | 'workforce'
+  | 'workforce-teams'
+  | 'menus'
 
 export const SUPPLIER_OPS_TABS: ReadonlyArray<{ id: SupplierOpsTab; label: string }> = [
-  { id: 'overview', label: 'Tổng quan nhà cung cấp' },
+  { id: 'overview', label: 'Tổng quan' },
   { id: 'classification', label: 'Phân loại năng lực' },
-  { id: 'contracts', label: 'Hợp đồng cung ứng' },
-  { id: 'offerings', label: 'Offering và phạm vi cung ứng' },
+  { id: 'contracts', label: 'Hợp đồng' },
+  { id: 'offerings', label: 'Phạm vi cung ứng' },
   { id: 'stations', label: 'Station dịch vụ' },
-  { id: 'workforce', label: 'Nhân sự nhà cung cấp' },
+  { id: 'workforce', label: 'Nhân sự cá nhân' },
+  { id: 'workforce-teams', label: 'Đội nhân lực' },
+  { id: 'menus', label: 'Thực đơn' },
 ]
+
+export const FULFILLMENT_MODE_LABELS: Readonly<Record<FulfillmentMode, string>> = {
+  SERVICE_ONLY: 'Chỉ cung ứng dịch vụ',
+  MENU_ONLY: 'Chỉ cung ứng thực đơn',
+  HYBRID: 'Kết hợp dịch vụ và thực đơn',
+}
 
 export const ENGAGEMENT_LABELS: Readonly<Record<SupplierEngagement, string>> = {
   LONG_TERM: 'Hợp tác dài hạn',

@@ -1,4 +1,4 @@
-import { Badge, DataTable, Empty, Notice } from '@/shared/ui'
+import { Badge, DataTable, Empty, Notice, RecordFacts } from '@/shared/ui'
 import type { SupplyCosts } from '../api/crm-v3-api'
 import { formatDecimal, formatMoney, supplyComponents, supplyCostGroupLabel } from '../model/crm-v3-economics'
 import styles from './CrmV3.module.css'
@@ -25,8 +25,14 @@ export function CrmEconomicsCostBreakdown({ data }: { data: SupplyCosts }) {
         </div>
       </div>
 
+      {data.totalCostVnd != null && (
+        <RecordFacts entries={[
+          ['Tổng chi phí hợp nhất từ hệ thống (VND)', formatMoney(data.totalCostVnd, 'VND')],
+        ]} />
+      )}
+
       <p className={styles.muted}>
-        Hệ thống tự động đưa chi phí đội nhân lực thuê ngoài, nguyên vật liệu thực đơn (ngoài gói trọn gói), bảo hiểm và nguồn cung hợp lệ vào dự báo kinh tế, đồng thời chống trùng lặp với dòng chi phí nhân công và bảo hiểm thủ công.
+        Hệ thống tự động tổng hợp chi phí đội nhân lực thuê ngoài, nguyên vật liệu thực đơn (khi chưa nằm trong gói trọn gói), bảo hiểm và nguồn cung hợp lệ vào dự báo kinh tế, đồng thời chống trùng lặp với dòng chi phí nhân công và bảo hiểm thủ công.
       </p>
 
       {data.status === 'INCOMPLETE' && data.missingPriceCount > 0 && (
@@ -36,26 +42,27 @@ export function CrmEconomicsCostBreakdown({ data }: { data: SupplyCosts }) {
       )}
 
       {!hasGroups && !hasTotals ? (
-        <Empty title="Chưa ghi nhận chi phí nguồn cung hoặc phân nhóm chi phí V55" />
+        <Empty title="Chưa ghi nhận chi phí nguồn cung hoặc phân nhóm chi phí" />
       ) : (
         <>
           {hasGroups && (
             <div className={styles.section}>
-              <h4 className={styles.groupTitle}>Phân nhóm chi phí V55 (VND)</h4>
+              <h4 className={styles.groupTitle}>Phân nhóm chi phí hợp nhất (VND)</h4>
               <p className={styles.muted}>
-                Tổng hợp theo nhóm nghiệp vụ bằng VND từ nguồn cung, thực đơn và các dòng chi phí thủ công hợp lệ. Không cộng dồn bảng này với bảng tổng hợp theo cấu phần bên dưới.
+                Góc nhìn theo nhóm nghiệp vụ tách riêng cố định và biến đổi bằng VND. Không cộng dồn bảng này với bảng tổng hợp theo cấu phần bên dưới.
               </p>
               <DataTable
-                label="Phân nhóm chi phí V55 bằng VND"
-                headers={['Nhóm chi phí', 'Mã nhóm', 'Số mục', 'Tổng chi phí (VND)']}
-                numericColumns={[2, 3]}
+                label="Phân nhóm chi phí hợp nhất bằng VND"
+                headers={['Nhóm chi phí', 'Số mục', 'Cố định (VND)', 'Biến đổi (VND)', 'Tổng nhóm (VND)']}
+                numericColumns={[1, 2, 3, 4]}
               >
                 {data.costGroups.map(row => (
                   <tr key={row.group}>
                     <th scope="row">{supplyCostGroupLabel(row.group)}</th>
-                    <td><span className={styles.code}>{row.group}</span></td>
                     <td className={styles.number}>{formatDecimal(row.items)}</td>
-                    <td className={styles.number}>{formatMoney(row.amountVnd, 'VND')}</td>
+                    <td className={styles.number}>{row.fixedVnd == null ? '—' : formatMoney(row.fixedVnd, 'VND')}</td>
+                    <td className={styles.number}>{row.variableVnd == null ? '—' : formatMoney(row.variableVnd, 'VND')}</td>
+                    <td className={styles.number}><strong>{formatMoney(row.amountVnd, 'VND')}</strong></td>
                   </tr>
                 ))}
               </DataTable>

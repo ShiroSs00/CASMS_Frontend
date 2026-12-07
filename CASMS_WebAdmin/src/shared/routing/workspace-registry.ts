@@ -1501,6 +1501,15 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     breadcrumbLabel: 'Chi tiết nhà cung cấp',
     parentRouteId: 'operations.suppliers.list',
   }),
+  route({
+    id: 'operations.workforceRequirements',
+    workspace: 'operations',
+    path: '/operations/workforce-requirements',
+    allowedRoles: ['OPERATIONS_MANAGER'],
+    permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])],
+    navigationKey: '/operations/workforce-requirements',
+    breadcrumbLabel: 'Định biên nhân lực tàu',
+  }),
 
   // =========================================================================
   // BOOKING AGENT (/booking-agent)

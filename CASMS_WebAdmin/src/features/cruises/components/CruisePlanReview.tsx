@@ -8,14 +8,15 @@ import {useLocation,useNavigate} from 'react-router'
 import {usePlanQuery} from '../hooks/usePlanQuery'
 import {planEvidence} from '../model/plan-evidence'
 import {uniqueConditionCodes} from '../model/operations-issues'
-import {FrozenPlanPackages,PlanPackageSelection,PlanTermsReference} from './PlanPackageSelection'
+import {FrozenPlanPackages,PlanPackageSelection} from './PlanPackageSelection'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
+import { selectCrmCommercialSource } from '../model/commercial-terms'
 import {allowedDepartureSections,type DepartureSection} from '../model/preparation'
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
-import {SaleTermsSetupButton} from './SaleTermsSetupButton'
 import {PlanSnapshot} from './PlanSnapshot'
 import { CrmCabinRateProposals } from './CrmCabinRateProposals'
-import { CrmEconomics, type SharedQuery } from './CrmEconomics'
+import { CrmEconomics, CrmReadFeedback, type SharedQuery } from './CrmEconomics'
 import { CrmRegulationDocuments } from './CrmRegulationDocuments'
 import { CrmV3Progress } from './CrmV3Progress'
 import { CrmV3SupplySummary } from './CrmV3SupplySummary'
@@ -23,7 +24,8 @@ import { CrmDossierInsurance } from './CrmDossierInsurance'
 import { CrmDossierWorkforce } from './CrmDossierWorkforce'
 import { CrmDossierPlacement } from './CrmDossierPlacement'
 import { CrmDossierMenus } from './CrmDossierMenus'
-import type { CabinProposal, SupplyCosts } from '../api/crm-v3-api'
+import { crmV3Api, type CabinProposal, type CrmRead, type CurrentSaleTerms, type RegulationDocuments, type SupplyCosts } from '../api/crm-v3-api'
+import { saleTermsApi } from '../api/sale-terms'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
 import { useCallback, useRef, useState } from 'react'
@@ -115,12 +117,12 @@ function conflictCopy(error:ApiError):string{
  }
 }
 type BudgetRead={data:import('../api/preparation-api').OperatingBudget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void}
-type CruisePlanReviewProps = {providedBudget?:BudgetRead;providedSupplyCosts?:SharedQuery<SupplyCosts>;providedCabinProposals?:SharedQuery<CabinProposal[]>;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection,focus?:string)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
+type CruisePlanReviewProps = {providedBudget?:BudgetRead;providedSupplyCosts?:SharedQuery<SupplyCosts>;providedCabinProposals?:SharedQuery<CabinProposal[]>;providedTerms?:CrmRead<CurrentSaleTerms>;providedRegulations?:CrmRead<RegulationDocuments>;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection,focus?:string)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
 export function CruisePlanReview(props:CruisePlanReviewProps){
  const access=useSessionAccess()
  return <CruisePlanReviewContent key={`${access.userId}:${props.cruiseId}`} {...props}/>
 }
-function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCabinProposals,cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
+function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCabinProposals,providedTerms,providedRegulations,cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -133,6 +135,20 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
 
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
+ const needsFallbackTerms = mode === 'dossier' && !historical && !providedTerms && allowed
+ const fallbackTerms = useReadQuery(
+   `dossier-terms:${cruiseId}:${epoch}:${refreshKey}:${needsFallbackTerms}`,
+   useCallback(signal => (needsFallbackTerms ? saleTermsApi.readCurrent(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsFallbackTerms]),
+   `dossier-terms:${cruiseId}`,
+ )
+ const termsQuery = providedTerms ?? fallbackTerms
+ const needsFallbackRegulations = mode === 'dossier' && !historical && !providedRegulations && access.has('CRUISE_PREPARATION_SUBMIT')
+ const fallbackRegulations = useReadQuery(
+   `dossier-regs:${cruiseId}:${epoch}:${refreshKey}:${needsFallbackRegulations}`,
+   useCallback(signal => (needsFallbackRegulations ? crmV3Api.regulations(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsFallbackRegulations]),
+   `dossier-regs:${cruiseId}`,
+ )
+ const regulationsQuery = providedRegulations ?? fallbackRegulations
  const dossierNav=useCrmDossierNavigation()
  const crmDossier=mode==='dossier'&&packageSelectionPlacement==='external'
  const readV3=crmDossier&&!historical&&access.has('CRUISE_PREPARATION_SUBMIT')
@@ -281,7 +297,6 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
         : <ProgramBlocker code={code} data={data} fixed={itineraryMode === 'FIXED'} />}
        {crmTarget && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(crmTarget.section, crmTarget.focus)}>{crmTarget.label}</Button>}
        {!crmTarget && destination && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(destination[0])}>{destination[0] === 'fare-packages' ? 'Xem cấu hình gói' : `Mở ${destination[1].toLocaleLowerCase('vi-VN')}`}</Button>}
-       {crm && manager && mode !== 'dossier' && mode !== 'prepare' && code === 'SALE_TERMS_REQUIRED' && <SaleTermsSetupButton key={cruiseId} cruiseId={cruiseId} />}
       </li>
      )
     })}
@@ -520,8 +535,10 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     </CrmDossierSection>
     <div className={crmDossier?crmStyles.dossierGrid:styles.dossierColumns}><CrmDossierSection name="terms" current={dossierNav.current} enabled={crmDossier}>
     {packageSelectionPlacement==='external' && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Xem gói và phiên bản giá đã chọn</Button>}
-    {!historical && crmDossier && <section aria-label="Điều khoản và giá phòng hiện tại"><h3>Dữ liệu hiện tại</h3><PlanTermsReference cruiseId={cruiseId} refreshKey={currentRefreshKey} />
-      {readV3 && <CrmCabinRateProposals cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan}/>}
+    {!historical && crmDossier && <section aria-label="Điều khoản và giá phòng hiện tại"><h3>Dữ liệu hiện tại</h3>
+      <CrmReadFeedback query={termsQuery} label="thuế và phí cảng" />
+      {termsQuery.data && <CommercialChargeBreakdown evidence={selectCrmCommercialSource({ planStatus: data.planStatus, historical, currentTerms: termsQuery.data, submittedSnapshot: data.submittedSnapshot, submittedRevision: data.submittedRevision }).primary} allowOpsCatalogLinks={false} />}
+      {readV3 && <CrmCabinRateProposals cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan} providedQuery={providedCabinProposals}/>}
     </section>}
     {crmDossier && data.submittedSnapshot!=null && <PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="cabin-rates" includePricing={false}/>}
       <div className={styles.dossierMainCol}>
@@ -575,7 +592,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
         <CrmDossierMenus cruiseId={cruiseId} refreshKey={currentRefreshKey} snapshot={data.submittedSnapshot} historical={historical}/>
       </CrmDossierSection>
       {(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled>
-        {group==='regulations' && readV3 && <section aria-label="Quy định đang áp dụng"><h3>Quy định hiện tại</h3><CrmRegulationDocuments cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan}/></section>}
+        {group==='regulations' && readV3 && <section aria-label="Quy định đang áp dụng"><h3>Quy định hiện tại</h3><CrmRegulationDocuments cruiseId={cruiseId} query={regulationsQuery} canRead={readV3} canEdit={false} planStatus={data.planStatus} submittedSnapshot={data.submittedSnapshot} submittedRevision={data.submittedRevision} historical={historical} onChanged={refreshPlan}/></section>}
         {group==='program' && data.programIssues && !historical && <section aria-label="Các mục chương trình cần đối chiếu"><h3>Kết quả kiểm tra chương trình hiện tại</h3>
           {data.programIssues.length ? uniqueConditionCodes(data.programIssues.map(issue=>issue.code)).map(code=><ProgramBlocker key={code} code={code} data={data} fixed={false}/>)
             : <p>Chưa ghi nhận mục cần xử lý trong kết quả kiểm tra.</p>}

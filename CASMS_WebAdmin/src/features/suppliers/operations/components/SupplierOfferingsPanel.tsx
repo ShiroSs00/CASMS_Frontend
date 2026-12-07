@@ -16,10 +16,12 @@ import {
   formatIsoDate,
   formatMoney,
   formatSupplierV3Error,
+  FULFILLMENT_MODE_LABELS,
   hasWorkforceCapability,
   OFFERING_SOURCE_LABELS,
   offeringSourceKind,
   WORKFORCE_POSITION_SUGGESTIONS,
+  type FulfillmentMode,
   type OfferingSourceKind,
   type SupplierClassificationDto,
   type SupplierContractDto,
@@ -101,6 +103,8 @@ export function SupplierOfferingsPanel({
     shipId: '',
     areaId: '',
     terms: '',
+    fulfillmentMode: 'SERVICE_ONLY' as FulfillmentMode,
+    menuGoodsIncludedInContract: false,
   })
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -265,6 +269,10 @@ export function SupplierOfferingsPanel({
         return
       }
       body.serviceId = draft.serviceId.trim()
+      body.fulfillmentMode = draft.fulfillmentMode
+      if (draft.fulfillmentMode === 'MENU_ONLY' || draft.fulfillmentMode === 'HYBRID') {
+        body.menuGoodsIncludedInContract = draft.menuGoodsIncludedInContract
+      }
     } else if (sourceKind === 'ACTIVITY') {
       if (!draft.activityId.trim()) {
         setSubmitError('Chọn hoạt động trên tàu từ danh mục.')
@@ -307,6 +315,8 @@ export function SupplierOfferingsPanel({
         shipId: '',
         areaId: '',
         terms: '',
+        fulfillmentMode: 'SERVICE_ONLY',
+        menuGoodsIncludedInContract: false,
       })
       setSubmitSuccess(`Đã thêm phạm vi cung ứng ${created.code} vào hợp đồng ${selectedContract.code}.`)
     } catch (err: unknown) {
@@ -655,6 +665,36 @@ export function SupplierOfferingsPanel({
                     ))}
                   </datalist>
                 </Field>
+              )}
+
+              {sourceKind === 'SERVICE' && (
+                <>
+                  <Field htmlFor="offering-fulfillment-mode" label="Hình thức cung ứng dịch vụ">
+                    <select
+                      id="offering-fulfillment-mode"
+                      className={controls.select}
+                      value={draft.fulfillmentMode}
+                      onChange={(e) => setDraft((d) => ({ ...d, fulfillmentMode: e.target.value as FulfillmentMode }))}
+                    >
+                      {(Object.entries(FULFILLMENT_MODE_LABELS) as [FulfillmentMode, string][]).map(([mode, label]) => (
+                        <option key={mode} value={mode}>{label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  {(draft.fulfillmentMode === 'MENU_ONLY' || draft.fulfillmentMode === 'HYBRID') && (
+                    <Field htmlFor="offering-menu-goods-included" label="Nguyên vật liệu thực đơn trong hợp đồng">
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                        <input
+                          id="offering-menu-goods-included"
+                          type="checkbox"
+                          checked={draft.menuGoodsIncludedInContract}
+                          onChange={(e) => setDraft((d) => ({ ...d, menuGoodsIncludedInContract: e.target.checked }))}
+                        />
+                        <span>Chi phí nguyên vật liệu thực đơn đã bao gồm trong hợp đồng</span>
+                      </label>
+                    </Field>
+                  )}
+                </>
               )}
 
               <Field htmlFor="offering-unit" label="Đơn vị tính *" hint="Ví dụ: SESSION, DAY, TRIP, GUEST">

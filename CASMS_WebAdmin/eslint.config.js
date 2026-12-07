@@ -188,7 +188,7 @@ const architecturePlugin = {
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
+    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'artifacts/**', 'playwright-report/**', 'test-results/**'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -215,7 +215,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['eslint.config.js', 'vite.config.ts', '**/*.test.{js,mjs}', 'tests/helpers/**/*.mjs'],
+    files: ['eslint.config.js', 'vite.config.ts', 'playwright.config.ts', 'playwright/**/*.{ts,mjs,js}', '**/*.test.{js,mjs}', 'tests/helpers/**/*.mjs'],
     languageOptions: {
       globals: {
         ...globals.node,
