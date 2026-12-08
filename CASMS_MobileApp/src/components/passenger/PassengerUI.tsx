@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { brand, contentLayout, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
 import { usePassengerLayout } from '@/hooks/use-passenger-layout';
+import { hapticSelection } from '@/lib/haptics';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { PassengerButton } from './PassengerButton';
 
@@ -51,7 +52,10 @@ export function FilterChips<T extends string>({ items, selected, onSelect }: { i
             key={item.key}
             accessibilityRole="button"
             accessibilityState={{ selected: item.key === selected }}
-            onPress={() => onSelect(item.key)}
+            onPress={() => {
+              if (item.key !== selected) hapticSelection();
+              onSelect(item.key);
+            }}
             style={[ui.chip, ui.chipFlex, item.key === selected && ui.chipSelected]}>
             <Text style={[ui.chipText, item.key === selected && ui.chipTextSelected]} numberOfLines={2}>
               {item.label}
@@ -63,7 +67,10 @@ export function FilterChips<T extends string>({ items, selected, onSelect }: { i
   }
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ui.chips}>
     {items.map(item => <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: item.key === selected }}
-      onPress={() => onSelect(item.key)} style={[ui.chip, item.key === selected && ui.chipSelected]}>
+      onPress={() => {
+        if (item.key !== selected) hapticSelection();
+        onSelect(item.key);
+      }} style={[ui.chip, item.key === selected && ui.chipSelected]}>
       <Text style={[ui.chipText, item.key === selected && ui.chipTextSelected]}>{item.label}</Text>
     </Pressable>)}
   </ScrollView>;
@@ -71,7 +78,7 @@ export function FilterChips<T extends string>({ items, selected, onSelect }: { i
 export { PassengerSheet } from './PassengerSheet';
 export const ui = StyleSheet.create({
   content: { flexGrow: 1, width: '100%', maxWidth: contentLayout.passenger, alignSelf: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.xl },
-  card: { backgroundColor: lightTheme.surface, borderRadius: controls.cardRadius, borderWidth: 1, borderColor: lightTheme.divider, padding: spacing.lg, gap: spacing.md },
+  card: { backgroundColor: lightTheme.surface, borderRadius: controls.cardRadius, borderCurve: 'continuous', borderWidth: 1, borderColor: lightTheme.divider, padding: spacing.lg, gap: spacing.md },
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   sectionTitle: { ...typeScale.section, color: brand.navy, flexShrink: 1 },
   title: { ...typeScale.title, color: brand.navy },
@@ -82,7 +89,7 @@ export const ui = StyleSheet.create({
   amountRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
   disclosure: { minHeight: controls.touch, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   actionRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', padding: spacing.lg, gap: spacing.md, borderBottomWidth: 1, borderBottomColor: lightTheme.divider },
-  actionList: { backgroundColor: lightTheme.surface, borderRadius: controls.cardRadius, borderWidth: 1, borderColor: lightTheme.divider, overflow: 'hidden' },
+  actionList: { backgroundColor: lightTheme.surface, borderRadius: controls.cardRadius, borderCurve: 'continuous', borderWidth: 1, borderColor: lightTheme.divider, overflow: 'hidden' },
   eyebrow: { fontSize: 12, lineHeight: 18, fontWeight: '600', letterSpacing: 1.5, color: brand.teal },
   textAction: { minHeight: controls.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   link: { fontSize: 13, lineHeight: 20, color: brand.teal, fontWeight: '600' },
@@ -95,7 +102,7 @@ export const ui = StyleSheet.create({
   clear: { minHeight: controls.touch, minWidth: controls.touch, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', gap: 8 },
   chipsDistributed: { flexDirection: 'row', gap: 8, width: '100%' },
-  chip: { minHeight: controls.touch, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: lightTheme.surface, borderWidth: 1, borderColor: lightTheme.divider, alignItems: 'center', justifyContent: 'center' },
+  chip: { minHeight: controls.touch, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderCurve: 'continuous', backgroundColor: lightTheme.surface, borderWidth: 1, borderColor: lightTheme.divider, alignItems: 'center', justifyContent: 'center' },
   chipFlex: { flex: 1, paddingHorizontal: 10 },
   chipSelected: { backgroundColor: brand.tealSoft, borderColor: brand.teal },
   chipText: { fontSize: 13, lineHeight: 19, color: lightTheme.textSecondary, textAlign: 'center' },

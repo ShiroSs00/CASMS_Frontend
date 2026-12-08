@@ -10,6 +10,7 @@ import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { ConfirmAction } from '@/features/passenger-actions/PassengerActionUI';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { ApiError } from '@/lib/api';
+import { hapticRecognition, hapticSuccess } from '@/lib/haptics';
 
 import { usePos } from './PosLayout';
 import { cardReader, cardReadMessage, readNfcHardwareStatus, type NfcHardwareStatus } from './nfc-reader';
@@ -170,6 +171,7 @@ export function PosCardAction({
       const uid = await cardReader.read(owner);
       if (!mountedRef.current || version !== generation.current) return;
       pos.assertReady();
+      hapticRecognition();
       setNfcStatus('ready');
       if (preview) {
         setIdentifier(uid);
@@ -248,6 +250,7 @@ export function PosCardAction({
       await clearPendingCardIssue(recoveryScope, operationId);
       cleared = true;
       pos.assertReady();
+      hapticSuccess();
       uncertain.current = false;
       onJournalUpdated?.();
       if (mountedRef.current) {

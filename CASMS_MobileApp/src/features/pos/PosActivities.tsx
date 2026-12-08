@@ -5,13 +5,14 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { spacing } from '@/constants/ocevie';
+import { controls, spacing } from '@/constants/ocevie';
 import { resolveActivityMedia } from '@/constants/passenger-media';
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { Choice } from '@/features/passenger-actions/PassengerActionUI';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError } from '@/lib/api';
+import { hapticSelection } from '@/lib/haptics';
 
 import { usePos, usePosActivities, usePosRequests } from './PosLayout';
 import { passengerReference, passengersFromRequests } from './pos-access';
@@ -268,14 +269,17 @@ export function PosActivities() {
       <View style={styles.filterRow}>
         {ACTIVITY_FILTERS.map(item => {
           const count = counts[item.key] ?? 0;
-          if (item.key !== 'ALL' && count === 0) return null;
           const active = filter === item.key;
+          if (item.key !== 'ALL' && count === 0 && !active) return null;
           return (
             <Pressable
               key={item.key}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              onPress={() => setFilter(item.key)}
+              onPress={() => {
+                if (!active) hapticSelection();
+                setFilter(item.key);
+              }}
               style={({ pressed }) => [
                 styles.chip,
                 active && styles.chipActive,
@@ -1309,9 +1313,9 @@ const styles = StyleSheet.create({
   backRow: { alignItems: 'flex-start' },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   chip: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: controls.touch,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: posTheme.surface.border,
@@ -1382,7 +1386,7 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
-    minHeight: 42,
+    minHeight: controls.touch,
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',

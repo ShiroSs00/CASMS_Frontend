@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { spacing } from '@/constants/ocevie';
@@ -141,9 +141,7 @@ export function PosProductMenuPanel({
                 </View>
 
                 {canSellProducts && (
-                  <Pressable
-                    accessibilityRole="none"
-                    style={styles.actionWrap}>
+                  <View style={styles.actionWrap}>
                     <PassengerButton
                       compact
                       label={outOfStock ? 'Tạm hết hàng' : 'Ghi nhận sản phẩm'}
@@ -151,7 +149,7 @@ export function PosProductMenuPanel({
                       disabled={outOfStock || !verified}
                       onPress={() => onStartProductSale(item.selectionId)}
                     />
-                  </Pressable>
+                  </View>
                 )}
               </View>
             );
