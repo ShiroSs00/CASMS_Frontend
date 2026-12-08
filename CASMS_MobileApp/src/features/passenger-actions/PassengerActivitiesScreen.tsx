@@ -18,6 +18,7 @@ import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
 
 import { useOnboardEntitlements, useOnboardGuard, useOnboardKey, useOnboardSelection } from './onboard-context';
+import { entitlementStateInfo, matchingEntitlements } from './onboard-contracts';
 import { onboardError } from './onboard-errors';
 import { ConfirmAction, ErrorNotice, Input, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
@@ -216,7 +217,23 @@ function ActivitiesWorkspace() {
     if (!operation || lock.current || uncertain || !selection.ready) return;
     let amount = 1;
     try {
-      if (operation.kind === 'register' || operation.kind === 'edit') amount = positiveQuantity(quantity);
+      if (operation.kind === 'register' || operation.kind === 'edit') {
+        amount = positiveQuantity(quantity);
+        const resourceType =
+          operation.kind === 'register'
+            ? (operation.target.kind === 'activity' ? 'ACTIVITY' : 'EXCURSION')
+            : (operation.registration.activityId ? 'ACTIVITY' : 'EXCURSION');
+        const resourceId =
+          operation.kind === 'register'
+            ? operation.target.id
+            : (operation.registration.activityId ?? operation.registration.excursionId ?? '');
+        const matchedGrants = resourceId
+          ? matchingEntitlements(entitlements.data ?? [], selection.bookingPassengerId, resourceType, resourceId)
+          : [];
+        if (matchedGrants.some(g => entitlementStateInfo(g).usable) && amount !== 1) {
+          throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+        }
+      }
     } catch (error) {
       setValidation(error);
       return;

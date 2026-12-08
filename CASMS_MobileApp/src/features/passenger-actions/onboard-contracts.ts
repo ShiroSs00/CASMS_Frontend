@@ -56,6 +56,73 @@ export const entitlementSchema = z.object({
   blockers: z.array(z.object({ code: z.string(), message: z.string(), dependencyId: uuid.nullish() })), canRegister: z.boolean(),
 });
 export type Entitlement = z.infer<typeof entitlementSchema>;
+
+export const KNOWN_ENTITLEMENT_INCLUSIONS = new Set([
+  'INCLUDED',
+  'UNLIMITED_INCLUDED',
+  'LIMITED_INCLUDED',
+  'OPTIONAL',
+  'NOT_INCLUDED',
+]);
+
+export const KNOWN_ENTITLEMENT_STATUSES = new Set(['ACTIVE', 'INACTIVE']);
+
+export type EntitlementStateKind =
+  | 'inactive'
+  | 'expired'
+  | 'not-started'
+  | 'excluded'
+  | 'unknown'
+  | 'blocked'
+  | 'exhausted'
+  | 'unlimited'
+  | 'limited'
+  | 'unverified-quota';
+
+const ACTIVE_PENDING_OP_STATUSES = new Set(['PENDING', 'REQUESTED', 'ACCEPTED', 'IN_PROGRESS']);
+
+export function activePendingReservations(row: Entitlement) {
+  return row.registrations.filter(op => ACTIVE_PENDING_OP_STATUSES.has(op.status.toUpperCase()));
+}
+
+export function entitlementStateInfo(row: Entitlement, now = Date.now()): {
+  kind: EntitlementStateKind;
+  usable: boolean;
+  label: string;
+} {
+  if (!KNOWN_ENTITLEMENT_STATUSES.has(row.status) || !KNOWN_ENTITLEMENT_INCLUSIONS.has(row.inclusion)) {
+    return { kind: 'unknown', usable: false, label: 'Cần xác minh tại quầy' };
+  }
+  if (row.status !== 'ACTIVE') {
+    return { kind: 'inactive', usable: false, label: 'Không còn hiệu lực' };
+  }
+  if (row.inclusion === 'OPTIONAL' || row.inclusion === 'NOT_INCLUDED') {
+    return {
+      kind: 'excluded',
+      usable: false,
+      label: row.inclusion === 'OPTIONAL' ? 'Cần mua thêm' : 'Không bao gồm',
+    };
+  }
+  if (row.usageEndsAt && Number.isFinite(Date.parse(row.usageEndsAt)) && Date.parse(row.usageEndsAt) <= now) {
+    return { kind: 'expired', usable: false, label: 'Đã hết thời hạn sử dụng' };
+  }
+  if (row.usageStartsAt && Number.isFinite(Date.parse(row.usageStartsAt)) && Date.parse(row.usageStartsAt) > now) {
+    return { kind: 'not-started', usable: false, label: 'Chưa đến thời hạn sử dụng' };
+  }
+  if (row.blockers.length > 0 || !row.canRegister) {
+    return { kind: 'blocked', usable: false, label: 'Tạm bị chặn sử dụng' };
+  }
+  if (row.inclusion === 'UNLIMITED_INCLUDED') {
+    return { kind: 'unlimited', usable: true, label: 'Không giới hạn theo gói' };
+  }
+  if (row.remainingQuantity === null) {
+    return { kind: 'unverified-quota', usable: false, label: 'Chưa xác minh định mức còn lại' };
+  }
+  if (row.remainingQuantity <= 0) {
+    return { kind: 'exhausted', usable: false, label: 'Đã dùng hết định mức' };
+  }
+  return { kind: 'limited', usable: true, label: 'Đang hiệu lực' };
+}
 export function decodeOnboard<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error('Dữ liệu tiện ích chưa hợp lệ. Vui lòng tải lại để kiểm tra.');

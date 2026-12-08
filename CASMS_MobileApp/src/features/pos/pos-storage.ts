@@ -5,6 +5,10 @@ import {
   servicePendingSale,
   type PendingSale,
 } from './sale-journal-contract';
+import {
+  pendingReversalSchema,
+  type PendingReversal,
+} from './reversal-journal-contract';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { z } from 'zod';
@@ -12,6 +16,7 @@ import { registerSessionCleanup, useAuth } from '@/features/auth/session-store';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { posSession, uuid, type PosSession } from './pos-api';
 export type { PendingSale } from './sale-journal-contract';
+export type { PendingReversal } from './reversal-journal-contract';
 
 const sessionKey = 'ocevie.pos.session.v1';
 const accessibility = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -255,4 +260,78 @@ export function releaseActiveSaleLock(key: string): void {
 
 export function hasActiveSaleLock(): boolean {
   return activeSaleKeys.size > 0;
+}
+
+export type PendingReversalRecord =
+  | { kind: 'own'; reversal: PendingReversal; previousSession?: boolean }
+  | { kind: 'blocked' }
+  | { kind: 'corrupted' };
+
+const reversalTerminalKey = (terminalId: string) => `ocevie.pos.pending-reversal.${terminalId}`;
+
+function samePendingReversal(a: PendingReversal, b: PendingReversal) {
+  return (
+    a.originalSale.saleId === b.originalSale.saleId
+    && a.reversalKind === b.reversalKind
+    && a.reason === b.reason
+    && a.returnedQuantity === b.returnedQuantity
+  );
+}
+
+export async function readPendingReversal(scope: SaleScope, backend = getApiUrl()): Promise<PendingReversalRecord | null> {
+  if (Platform.OS === 'web') return null;
+  const raw = await SecureStore.getItemAsync(reversalTerminalKey(scope.terminalId));
+  if (!raw) return null;
+  const saved = safeParseJson(raw, pendingReversalSchema);
+  if (!saved) return { kind: 'corrupted' };
+  if (
+    saved.backend !== backend
+    || saved.owner !== scope.owner
+    || saved.terminalId !== scope.terminalId
+    || saved.areaId !== scope.areaId
+    || saved.cruiseId !== scope.cruiseId
+  ) {
+    return { kind: 'blocked' };
+  }
+  return {
+    kind: 'own',
+    reversal: {
+      version: saved.version,
+      state: saved.state,
+      originalSale: saved.originalSale,
+      reversalKind: saved.reversalKind,
+      reason: saved.reason,
+      ...(saved.returnedQuantity !== undefined ? { returnedQuantity: saved.returnedQuantity } : {}),
+    },
+    ...(scope.signedInAt !== undefined && saved.signedInAt !== scope.signedInAt ? { previousSession: true } : {}),
+  };
+}
+
+export function savePendingReversal(scope: SaleScope, reversal: PendingReversal) {
+  const backend = getApiUrl();
+  return serializeJournal(async () => {
+    if (Platform.OS === 'web') return;
+    const current = await readPendingReversal(scope, backend);
+    if (current && (current.kind !== 'own' || !samePendingReversal(current.reversal, reversal))) {
+      throw new ApiError('Còn yêu cầu hoàn trả khác đang chờ đối soát trên thiết bị.', 409, 'POS_SALE_BUSY');
+    }
+    const payload = pendingReversalSchema.parse({ ...reversal, ...scope, backend });
+    await SecureStore.setItemAsync(reversalTerminalKey(scope.terminalId), JSON.stringify(payload), accessibility);
+  });
+}
+
+export function clearPendingReversal(scope: SaleScope, expectedSaleId?: string) {
+  const backend = getApiUrl();
+  return serializeJournal(async () => {
+    if (Platform.OS === 'web') return;
+    const current = await readPendingReversal(scope, backend);
+    if (!current) return;
+    if (
+      current.kind !== 'own'
+      || (expectedSaleId && current.reversal.originalSale.saleId.toLowerCase() !== expectedSaleId.toLowerCase())
+    ) {
+      throw new ApiError('Hồ sơ hoàn trả chờ đối soát đã thay đổi.', 409, 'POS_SALE_BUSY');
+    }
+    await SecureStore.deleteItemAsync(reversalTerminalKey(scope.terminalId));
+  });
 }

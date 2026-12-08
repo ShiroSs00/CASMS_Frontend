@@ -27,6 +27,7 @@ import { samePosScope, usePosScopeGuard } from './pos-scope';
 import {
   acquireActiveSaleLock,
   clearPendingSale,
+  readPendingReversal,
   readPendingSale,
   releaseActiveSaleLock,
   savePendingSale,
@@ -121,17 +122,27 @@ export function PosUsage() {
   const [receipt, setReceipt] = useState<Sale>();
   const [selectedSale, setSelectedSale] = useState('');
   const [reversingSale, setReversingSale] = useState<Sale | null>(null);
+  const [resumePendingReversal, setResumePendingReversal] = useState(false);
   const [issue, setIssue] = useState<string>();
 
   const service = sellable.find(item => item.serviceId === serviceId);
   const { terminalId, areaId } = pos.scope.terminal;
   const saleScope = { owner: pos.owner, terminalId, areaId, cruiseId: pos.scope.cruiseId, signedInAt: pos.signedInAt };
   const pendingKey = [...pos.key, 'pending-sale'];
+  const pendingReversalKey = [...pos.key, 'pending-reversal'];
 
   const pending = useQuery({
     queryKey: pendingKey,
     queryFn: () => readPendingSale(saleScope),
     enabled: canSellAny,
+    retry: false,
+    staleTime: 0,
+  });
+
+  const pendingReversal = useQuery({
+    queryKey: pendingReversalKey,
+    queryFn: () => readPendingReversal(saleScope),
+    enabled: canSellProducts,
     retry: false,
     staleTime: 0,
   });
@@ -196,7 +207,7 @@ export function PosUsage() {
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
     const tasks: Promise<unknown>[] = [pos.refreshSession(), pending.refetch()];
-    if (canSellProducts) tasks.push(menuQuery.refetch());
+    if (canSellProducts) tasks.push(menuQuery.refetch(), pendingReversal.refetch());
     if (canReadRequests) tasks.push(requests.refetch());
     if (lookup && canReadStatements) tasks.push(statement.refetch());
     if (selectedSale) tasks.push(detail.refetch());
@@ -690,6 +701,35 @@ export function PosUsage() {
         onReconcile={reconcile}
       />
 
+      {pendingReversal.data?.kind === 'blocked' && (
+        <Notice tone="warning">
+          Thiết bị còn một hồ sơ hoàn trả sản phẩm đang chờ đối soát thuộc phiên hoặc nhân viên khác. Cần người thực hiện hoặc quản lý đối soát trước.
+        </Notice>
+      )}
+      {pendingReversal.data?.kind === 'corrupted' && (
+        <Notice tone="error">
+          Hồ sơ hoàn trả sản phẩm lưu trên thiết bị không đọc được. Liên hệ quản lý để đối soát trước khi hoàn trả mới.
+        </Notice>
+      )}
+      {pendingReversal.data?.kind === 'own' && (
+        <Notice tone="warning">
+          {`Còn hồ sơ hoàn trả sản phẩm "${pendingReversal.data.reversal.originalSale.displayName ?? 'Sản phẩm thực đơn'}" đang chờ xác minh kết quả.`}
+          {' '}
+        </Notice>
+      )}
+      {pendingReversal.data?.kind === 'own' && (
+        <PassengerButton
+          compact
+          label="Mở đối soát hồ sơ hoàn trả đang chờ"
+          variant="secondary"
+          disabled={!pos.verified}
+          onPress={() => {
+            setReversingSale(null);
+            setResumePendingReversal(true);
+          }}
+        />
+      )}
+
       {!!issue && <Notice tone="warning">{issue}</Notice>}
 
       {receipt && (
@@ -1170,10 +1210,20 @@ export function PosUsage() {
 
       <PosProductReversalSheet
         sale={reversingSale}
-        onClose={() => setReversingSale(null)}
-        onReversed={updated => {
+        pendingReversal={resumePendingReversal || reversingSale ? pendingReversal.data : null}
+        onClose={() => {
+          setReversingSale(null);
+          setResumePendingReversal(false);
+        }}
+        onPendingReversalChanged={() => {
+          void pendingReversal.refetch();
+        }}
+        onReversed={(updated, alreadyReversed) => {
           if (receipt && receipt.saleId === updated.saleId) {
             setReceipt(updated);
+          }
+          if (alreadyReversed) {
+            setIssue('Giao dịch này đã được đảo ghi nhận trước đó trên hệ thống. Dữ liệu đã được cập nhật theo bản ghi gốc.');
           }
           cache.setQueryData([...pos.key, 'sale', updated.saleId], updated);
           void cache.invalidateQueries({ queryKey: pos.key });

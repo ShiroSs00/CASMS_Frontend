@@ -126,6 +126,13 @@ export function verifyProductSalePreflight(
   ) {
     throw new ApiError('Món hàng không khớp thiết bị hoặc khu vực hiện tại.', 409, 'POS_MENU_TERMINAL_MISMATCH');
   }
+  if (item.stockLimit !== null) {
+    if (item.remainingStock === null || item.remainingStock !== Math.max(0, item.stockLimit - item.soldQuantity)) {
+      throw new ApiError('Dữ liệu tồn kho của sản phẩm không nhất quán. Vui lòng tải lại thực đơn.', 502, 'POS_INVALID_RESPONSE');
+    }
+  } else if (item.remainingStock !== null) {
+    throw new ApiError('Dữ liệu tồn kho của sản phẩm không nhất quán. Vui lòng tải lại thực đơn.', 502, 'POS_INVALID_RESPONSE');
+  }
   if (!item.available || (item.remainingStock !== null && item.remainingStock <= 0)) {
     throw new ApiError('Sản phẩm hiện đã hết hàng hoặc tạm ngừng phục vụ.', 409, 'POS_STOCK_EXHAUSTED');
   }

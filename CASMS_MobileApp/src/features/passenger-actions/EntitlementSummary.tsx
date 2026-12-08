@@ -12,7 +12,7 @@ import {
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 
-import type { Entitlement } from './onboard-contracts';
+import { activePendingReservations, entitlementStateInfo, type Entitlement } from './onboard-contracts';
 
 function resolveEntitlementMedia(row: Entitlement) {
   const first = row.occurrences[0];
@@ -55,7 +55,11 @@ const operationStates: Record<string, string> = {
   REJECTED: 'Đã từ chối',
 };
 
-export function entitlementTone(status: string) {
+export function entitlementTone(status: string, stateKind?: ReturnType<typeof entitlementStateInfo>['kind']) {
+  if (stateKind === 'expired' || stateKind === 'exhausted' || stateKind === 'excluded') return statusColors.neutral;
+  if (stateKind === 'blocked' || stateKind === 'not-started' || stateKind === 'unknown' || stateKind === 'unverified-quota') {
+    return statusColors.warning;
+  }
   return status === 'ACTIVE' ? statusColors.success : statusColors.neutral;
 }
 
@@ -71,9 +75,12 @@ export function EntitlementSummary({
   return (
     <>
       {rows.map(row => {
+        const stateInfo = entitlementStateInfo(row);
         const isUnlimited = row.inclusion === 'UNLIMITED_INCLUDED';
-        const tone = entitlementTone(row.status);
+        const tone = entitlementTone(row.status, stateInfo.kind);
         const unit = row.serviceUnitCode ?? row.usageUnit ?? '';
+        const pendingOps = activePendingReservations(row);
+        const completedOps = row.registrations.filter(op => !pendingOps.includes(op));
         const hasQuotaNumbers =
           !isUnlimited &&
           row.grantedQuantity != null &&
@@ -102,7 +109,7 @@ export function EntitlementSummary({
               <View style={styles.header}>
                 <View style={[styles.badge, { backgroundColor: tone.background }]}>
                   <Text style={[styles.badgeText, { color: tone.foreground }]}>
-                    {entitlementStates[row.status] ?? 'Cần kiểm tra tại quầy'}
+                    {stateInfo.label}
                   </Text>
                 </View>
                 <Text style={styles.title}>{row.benefitName}</Text>
@@ -112,9 +119,15 @@ export function EntitlementSummary({
 
             <View style={styles.quotaBox}>
               <Text style={styles.inclusionText}>
-                {entitlementInclusions[row.inclusion] ?? 'Quyền lợi cần được kiểm tra tại quầy'}
+                {entitlementInclusions[row.inclusion] ?? 'Quyền lợi cần được xác minh tại quầy'}
               </Text>
-              {isUnlimited ? (
+              {stateInfo.kind === 'excluded' ? (
+                <Text style={ui.caption}>
+                  {row.inclusion === 'OPTIONAL'
+                    ? 'Mục tùy chọn không tự động miễn phí; cần xác nhận mua thêm nếu muốn sử dụng.'
+                    : 'Mục này không bao gồm trong gói hiện tại.'}
+                </Text>
+              ) : isUnlimited ? (
                 <Text style={ui.caption}>Không giới hạn số lượt theo điều kiện gói đã áp dụng.</Text>
               ) : (
                 <>
@@ -130,7 +143,7 @@ export function EntitlementSummary({
                     )}
                     {row.usedQuantity != null && (
                       <View style={styles.metric}>
-                        <Text style={ui.caption}>Đã dùng</Text>
+                        <Text style={ui.caption}>Đã sử dụng</Text>
                         <Text style={styles.metricValue}>
                           {row.usedQuantity}
                           {unit ? ` ${unit}` : ''}
@@ -140,15 +153,22 @@ export function EntitlementSummary({
                     {row.remainingQuantity != null && (
                       <View style={styles.metric}>
                         <Text style={ui.caption}>Còn lại</Text>
-                        <Text style={[styles.metricValue, { color: brand.teal }]}>
+                        <Text style={[styles.metricValue, { color: row.remainingQuantity > 0 ? brand.teal : statusColors.error.foreground }]}>
                           {row.remainingQuantity}
                           {unit ? ` ${unit}` : ''}
                         </Text>
                       </View>
                     )}
                   </View>
-                  {row.grantedQuantity == null && row.usedQuantity == null && row.remainingQuantity == null && (
-                    <Text style={ui.caption}>Chưa có số liệu định mức cụ thể từ hệ thống.</Text>
+                  {row.remainingQuantity == null && (
+                    <Text style={ui.caption}>
+                      Chưa có số liệu định mức còn lại từ hệ thống (không tự suy diễn là không giới hạn).
+                    </Text>
+                  )}
+                  {pendingOps.length > 0 && (
+                    <Text style={ui.caption}>
+                      Đang có {pendingOps.length} lượt giữ chỗ / yêu cầu chờ xử lý (riêng với số lượt đã hoàn tất).
+                    </Text>
                   )}
                   {usedRatio !== null && (
                     <View
@@ -181,10 +201,23 @@ export function EntitlementSummary({
               </View>
             )}
 
-            {variant === 'detail' && row.registrations.length > 0 && (
+            {variant === 'detail' && pendingOps.length > 0 && (
               <View style={styles.subSection}>
-                <Text style={styles.subHeading}>Lượt đăng ký & yêu cầu liên quan</Text>
-                {row.registrations.map(operation => (
+                <Text style={styles.subHeading}>Đang chờ xử lý / giữ chỗ</Text>
+                {pendingOps.map(operation => (
+                  <Text key={operation.operation_type + operation.operation_id} style={ui.body}>
+                    • {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
+                    {' · '}{operationStates[operation.status] ?? 'Đang xử lý'}
+                    {' · '}Số lượng {operation.quantity}
+                  </Text>
+                ))}
+              </View>
+            )}
+
+            {variant === 'detail' && completedOps.length > 0 && (
+              <View style={styles.subSection}>
+                <Text style={styles.subHeading}>Lịch sử lượt đã ghi nhận</Text>
+                {completedOps.map(operation => (
                   <Text key={operation.operation_type + operation.operation_id} style={ui.body}>
                     • {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
                     {' · '}{operationStates[operation.status] ?? 'Cần kiểm tra tại quầy'}
@@ -195,9 +228,13 @@ export function EntitlementSummary({
             )}
 
             <Text style={ui.caption}>
-              {row.canRegister
+              {stateInfo.usable
                 ? 'Đủ điều kiện sử dụng theo xác nhận của hệ thống.'
-                : 'Cần kiểm tra thêm điều kiện sử dụng.'}
+                : stateInfo.kind === 'expired'
+                  ? 'Quyền lợi đã hết thời hạn sử dụng.'
+                  : stateInfo.kind === 'exhausted'
+                    ? 'Quyền lợi đã sử dụng hết định mức được cấp.'
+                    : 'Cần kiểm tra thêm điều kiện sử dụng trước khi áp dụng.'}
             </Text>
 
             {row.blockers.length > 0 && (

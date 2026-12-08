@@ -46,10 +46,19 @@ export function useOnboardSelection(requestedBookingId = '') {
 
 export function useOnboardEntitlements(selection: ReturnType<typeof useOnboardSelection>) {
   return usePassengerQuery(
-    ['entitlements', selection.bookingId, selection.bookingPassengerId, selection.cruiseId],
+    ['entitlements', selection.bookingId, selection.bookingPassengerId, selection.cruiseId, selection.activationSeq],
     signal => passengerApi.entitlements(selection.bookingId, signal),
     'BOOKING_READ',
     !!selection.bookingId && !!selection.bookingPassengerId && !selection.routeMismatch,
+  );
+}
+
+export function useAvailableCruiseBundles(selection: ReturnType<typeof useOnboardSelection>) {
+  return usePassengerQuery(
+    ['cruise-bundles', selection.cruiseId, selection.activationSeq],
+    signal => passengerApi.availableBundles(selection.cruiseId, signal),
+    'BOOKING_READ',
+    !!selection.cruiseId && !selection.routeMismatch,
   );
 }
 

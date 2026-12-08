@@ -1,4 +1,5 @@
 import { verifySaleIntent } from './pos-lifecycle';
+import { verifyReversalSaleIdentity, type OriginalProductSaleSnapshot } from './reversal-journal-contract';
 import { terminalChoices } from '../passenger-actions/synced-contracts';
 import { terminalChoiceKey } from './terminal-choice';
 import { z } from 'zod';
@@ -146,7 +147,11 @@ export function createScopedPosApi(client: Transport, sessionToken: string) {
         { productId, approvalRevision: expected.approvalRevision },
       );
     },
-    reverseProductSale: async (saleId: string, input: ReverseSaleInput) => {
+    reverseProductSale: async (
+      saleId: string,
+      input: ReverseSaleInput,
+      original?: OriginalProductSaleSnapshot,
+    ) => {
       const parsedId = uuid.parse(saleId);
       const parsed = reverseSaleInput.parse(input);
       const body: Record<string, unknown> = {
@@ -155,6 +160,9 @@ export function createScopedPosApi(client: Transport, sessionToken: string) {
         ...(parsed.reversalKind === 'PHYSICAL_RETURN' ? { returnedQuantity: parsed.returnedQuantity } : {}),
       };
       const result = decode(sale, await call(`/sales/${parsedId}/reverse`, { method: 'POST', body }));
+      if (original) {
+        return verifyReversalSaleIdentity(original, result, true);
+      }
       if (result.saleId.toLowerCase() !== parsedId.toLowerCase() || result.saleKind !== 'PRODUCT') {
         throw new ApiError('Bản ghi hoàn trả không khớp giao dịch sản phẩm.', 502, 'POS_INVALID_RESPONSE');
       }
