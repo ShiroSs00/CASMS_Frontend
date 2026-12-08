@@ -56,7 +56,7 @@ const operationStates: Record<string, string> = {
   REQUESTED: 'Đang chờ tiếp nhận',
   ACCEPTED: 'Đã tiếp nhận',
   IN_PROGRESS: 'Đang thực hiện',
-  COMPLETED: 'Đã hoàn tất',
+  COMPLETED: 'Hồ sơ đã kết thúc',
   CANCELLED: 'Đã hủy',
   REJECTED: 'Đã từ chối',
 };
@@ -223,14 +223,17 @@ export function EntitlementSummary({
 
             {variant === 'detail' && completedOps.length > 0 && (
               <View style={styles.subSection}>
-                <Text style={styles.subHeading}>Lượt đã hoàn tất sử dụng</Text>
+                <Text style={styles.subHeading}>Hồ sơ đăng ký / yêu cầu đã kết thúc</Text>
                 {completedOps.map(operation => (
                   <Text key={operation.operation_type + operation.operation_id} style={ui.body}>
                     • {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
-                    {' · '}{operationStates[operation.status] ?? 'Đã hoàn tất'}
+                    {' · '}{operation.operation_type === 'REGISTRATION' ? 'Hồ sơ đã kết thúc' : 'Đã hoàn tất'}
                     {' · '}Số lượng {operation.quantity}
                   </Text>
                 ))}
+                <Text style={ui.caption}>
+                  Mức tiêu thụ quyền lợi thực tế được tính theo số liệu &ldquo;Đã sử dụng&rdquo; do hệ thống ghi nhận ở trên.
+                </Text>
               </View>
             )}
 

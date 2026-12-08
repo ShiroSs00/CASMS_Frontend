@@ -203,12 +203,13 @@ function PosProductReversalForm({
         try {
           await clearPendingReversal(saleScope, originalSnapshot.saleId);
         } catch {
-          // Journal remains if storage delete fails; still refresh authoritative state.
+          // Journal remains if storage delete fails; still refresh authoritative state if scope holds.
         }
+        assertScope();
         onPendingReversalChanged();
         cache.setQueryData([...pos.key, 'sale', latest.saleId], latest);
         void cache.invalidateQueries({ queryKey: pos.key });
-        onReversed(latest, false);
+        onReversed(latest, true);
         onClose();
         return;
       }
@@ -311,6 +312,7 @@ function PosProductReversalForm({
             assertScope();
             verifyReversalSaleIdentity(originalSnapshot, historical, true);
             await clearPendingReversal(saleScope, originalSnapshot.saleId).catch(() => {});
+            assertScope();
             onPendingReversalChanged();
             cache.setQueryData([...pos.key, 'sale', historical.saleId], historical);
             void cache.invalidateQueries({ queryKey: pos.key });
@@ -346,6 +348,7 @@ function PosProductReversalForm({
       } catch {
         // Reversal confirmed on server even if local cleanup failed.
       }
+      assertScope();
       onPendingReversalChanged();
       cache.setQueryData([...pos.key, 'sale', updated.saleId], updated);
       void cache.invalidateQueries({ queryKey: pos.key });

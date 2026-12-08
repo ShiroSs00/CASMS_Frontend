@@ -21,8 +21,8 @@ import { usePassengerCatalogue } from './catalogue-hooks';
 import { EntitlementSummary } from './EntitlementSummary';
 import { useOnboardEntitlements, useOnboardGuard, useOnboardKey, useOnboardSelection } from './onboard-context';
 import {
-  activePendingReservations,
   entitlementStateInfo,
+  evaluateServiceReservationQuota,
   filterServices,
   matchesRequestIntent,
   matchingEntitlements,
@@ -272,13 +272,9 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
           if (grantState.kind === 'inactive' || grantState.kind === 'expired' || grantState.kind === 'excluded' || grantState.kind === 'unknown') {
             throw new Error('Quyền lợi gắn với yêu cầu này không còn khả dụng để chỉnh sửa.');
           }
-          if (matchedGrant.inclusion === 'LIMITED_INCLUDED' && matchedGrant.remainingQuantity !== null) {
-            const otherPendingQty = activePendingReservations(matchedGrant)
-              .filter(op => op.operation_type === 'SERVICE_REQUEST' && op.operation_id !== latest.id)
-              .reduce((sum, op) => sum + op.quantity, 0);
-            if (amount > matchedGrant.remainingQuantity || amount + otherPendingQty > (matchedGrant.grantedQuantity ?? Infinity)) {
-              throw new Error('Số lượng chỉnh sửa vượt quá định mức quyền lợi còn lại.');
-            }
+          const quotaCheck = evaluateServiceReservationQuota(matchedGrant, amount, latest.id);
+          if (!quotaCheck.eligible) {
+            throw new Error(quotaCheck.reason ?? 'Số lượng chỉnh sửa vượt quá định mức quyền lợi còn lại.');
           }
         }
         const result = captured.kind === 'cancel'
@@ -341,9 +337,10 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
           && fresh.canSellIndependently === false) {
           throw new Error('Quyền lợi cho dịch vụ này hiện không khả dụng hoặc đã hết định mức.');
         }
-        if (grant.inclusion === 'LIMITED_INCLUDED' && grant.remainingQuantity !== null && state.canReserve) {
-          if (amount > grant.remainingQuantity) {
-            throw new Error(`Số lượng yêu cầu vượt quá định mức quyền lợi còn lại (${grant.remainingQuantity}).`);
+        if (state.canReserve) {
+          const quotaCheck = evaluateServiceReservationQuota(grant, amount);
+          if (!quotaCheck.eligible) {
+            throw new Error(quotaCheck.reason ?? 'Số lượng yêu cầu vượt quá định mức quyền lợi còn lại.');
           }
         }
       } else if (serviceGrants.length === 0 && fresh.canSellIndependently === false) {

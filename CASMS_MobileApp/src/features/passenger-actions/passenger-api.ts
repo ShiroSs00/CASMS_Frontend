@@ -268,6 +268,19 @@ export function createPassengerApi(client: Transport) {
     },
     async registrations(signal?: AbortSignal) { return decodeOnboard(z.array(registrationSchema), await client.request('/activities/registrations', { signal })); },
     registration: (registrationId: string) => client.request(`/activities/registrations/${id(registrationId)}`).then(value => decodeOnboard(registrationSchema, value)),
+    async registrationFareEntitlement(registrationId: string, bookingPassengerId: string, signal?: AbortSignal) {
+      const value = decodeOnboard(
+        z.object({ operationId: uuid, entitlement: entitlementSchema.nullable().default(null) }),
+        await client.request(`/activities/registrations/${id(registrationId)}/fare-entitlement`, { signal }),
+      );
+      if (
+        value.operationId.toLowerCase() !== registrationId.toLowerCase()
+        || (value.entitlement && value.entitlement.bookingPassengerId.toLowerCase() !== bookingPassengerId.toLowerCase())
+      ) {
+        throw new Error('Thông tin quyền lợi không khớp hồ sơ đăng ký.');
+      }
+      return value;
+    },
     registrationByOperationKey: (key: string, signal?: AbortSignal) => client.request('/activities/registrations/by-operation-key', { query: { key }, signal }).then(value => decodeOnboard(registrationSchema, value)),
     register: (kind: 'activity' | 'excursion', targetId: string, bookingPassengerId: string, quantity: number, operationKey?: string) => client.request<Registration>(kind === 'activity' ? `/activities/${id(targetId)}/registrations` : `/activities/excursions/${id(targetId)}/registrations`, { method: 'POST', idempotencyKey: operationKey, body: { bookingPassengerId: id(bookingPassengerId), quantity } }).then(value => decodeOnboard(registrationSchema, value)),
     confirmRegistration: (registrationId: string) => client.request<Registration>(`/activities/registrations/${id(registrationId)}/confirm`, { method: 'POST' }).then(value => decodeOnboard(registrationSchema, value)),

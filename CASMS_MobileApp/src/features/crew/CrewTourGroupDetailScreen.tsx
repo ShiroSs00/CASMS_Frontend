@@ -55,6 +55,7 @@ import {
 import {
   clearPendingTourAttendance,
   setPendingTourAttendance,
+  useCrewPendingCorrupted,
   usePendingTourAttendanceMap,
 } from './crew-pending-store';
 
@@ -116,8 +117,10 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   const mountedRef = useRef(true);
   const revokedHandledRef = useRef(false);
 
+  const pendingCorrupted = useCrewPendingCorrupted();
   const pendingByAssignmentId = usePendingTourAttendanceMap(
-    crew.scopeKey,
+    crew.backend,
+    crew.owner,
     validGroupId ?? 'invalid',
   );
 
@@ -272,12 +275,20 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
     async (snapshotGroup: TourGroup, snapshotPassenger: TourGroupPassenger, kind: AttendanceActionKind) => {
       const id = snapshotPassenger.tourGroupPassengerId;
       if (busyRef.current.has(id)) return;
+      if (pendingCorrupted) {
+        throw new ApiError(
+          'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng. Vui lòng liên hệ quản lý trước khi thao tác tiếp.',
+          409,
+          'CREW_JOURNAL_CORRUPTED',
+        );
+      }
       if (pendingByAssignmentId[id]) {
         throw new ApiError('Hồ sơ hành khách này đang chờ đối soát kết quả trước đó.', 409);
       }
 
       markBusy(id, true);
       setBanner(null);
+      let persisted = false;
       let mutationSent = false;
       try {
         // 1-2. Fresh employee identity & effective permission verification
@@ -326,7 +337,20 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
           );
         }
 
-        // 9. Send exactly one mutation
+        // 9. Persist durable recovery journal BEFORE sending the single mutation
+        await setPendingTourAttendance({
+          backend: crew.backend,
+          owner: crew.owner,
+          tourGroupId: snapshotGroup.tourGroupId,
+          shoreExcursionId: snapshotGroup.shoreExcursionId,
+          tourGroupPassengerId: id,
+          passengerId: snapshotPassenger.passengerId,
+          action: kind,
+          expectedStatus: kind === 'departure' ? 'CHECKED_IN' : 'COMPLETED',
+          createdAt: Date.now(),
+        });
+        persisted = true;
+
         mutationSent = true;
         const raw =
           kind === 'departure'
@@ -338,7 +362,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
             : verifyReturnOutcome(freshPassenger, raw);
 
         updatePassengerRowInCache(verified);
-        clearPendingTourAttendance(crew.scopeKey, id);
+        await clearPendingTourAttendance(crew.backend, crew.owner, id);
         if (mountedRef.current) {
           setBanner({
             tone: 'completed',
@@ -353,27 +377,25 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         void queryClient.invalidateQueries({ queryKey: [...crew.key, 'tour-groups'] });
       } catch (error) {
         if (error instanceof ApiError && error.code === 'CREW_PERMISSION_REVOKED') {
+          if (persisted) {
+            await clearPendingTourAttendance(crew.backend, crew.owner, id).catch(() => {});
+          }
           void crew.refreshEmployee();
           throw error;
         }
         if (isGuideRevokedError(error)) {
+          if (persisted) {
+            await clearPendingTourAttendance(crew.backend, crew.owner, id).catch(() => {});
+          }
           handleGuideRevoked();
           return;
         }
         if (mutationSent && isUncertainMutationError(error)) {
-          setPendingTourAttendance({
-            scopeKey: crew.scopeKey,
-            backend: crew.backend,
-            owner: crew.owner,
-            tourGroupId: snapshotGroup.tourGroupId,
-            shoreExcursionId: snapshotGroup.shoreExcursionId,
-            tourGroupPassengerId: id,
-            passengerId: snapshotPassenger.passengerId,
-            action: kind,
-            expectedStatus: kind === 'departure' ? 'CHECKED_IN' : 'COMPLETED',
-            createdAt: Date.now(),
-          });
+          // Durable journal was already persisted prior to mutation; keep it for GET reconciliation.
           return;
+        }
+        if (persisted) {
+          await clearPendingTourAttendance(crew.backend, crew.owner, id).catch(() => {});
         }
         throw error;
       } finally {
@@ -388,6 +410,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
       markBusy,
       passengersQuery,
       pendingByAssignmentId,
+      pendingCorrupted,
       queryClient,
       updatePassengerRowInCache,
     ],
@@ -420,24 +443,25 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         }
 
         updatePassengerRowInCache(fresh);
-        const reachedExpected =
-          pending.action === 'departure'
+        const resolved =
+          fresh.assignmentStatus === 'CANCELLED' ||
+          (pending.action === 'departure'
             ? (fresh.assignmentStatus === 'CHECKED_IN' && Boolean(fresh.checkedInAt)) ||
               fresh.assignmentStatus === 'COMPLETED'
-            : fresh.assignmentStatus === 'COMPLETED' && Boolean(fresh.returnedAt);
+            : fresh.assignmentStatus === 'COMPLETED' && Boolean(fresh.returnedAt));
 
-        if (reachedExpected) {
-          clearPendingTourAttendance(crew.scopeKey, id);
+        if (resolved) {
+          await clearPendingTourAttendance(crew.backend, crew.owner, id);
         }
 
         if (mountedRef.current) {
           setBanner({
-            tone: reachedExpected ? 'completed' : 'waiting',
-            title: reachedExpected
-              ? 'Trạng thái hệ thống đã khớp'
+            tone: resolved ? 'completed' : 'waiting',
+            title: resolved
+              ? 'Đã đối soát trạng thái hệ thống'
               : 'Hệ thống đang hiển thị trạng thái chưa thay đổi',
-            body: reachedExpected
-              ? `${crewPassengerDisplayName(fresh)} hiện ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}".`
+            body: resolved
+              ? `${crewPassengerDisplayName(fresh)} hiện ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}" trên máy chủ.`
               : `${crewPassengerDisplayName(fresh)} hiện vẫn ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}". Chưa thể kết luận chắc chắn yêu cầu trước đã bị hủy; kiểm tra lại hoặc liên hệ quản lý trước khi thao tác tiếp.`,
           });
         }

@@ -32,7 +32,7 @@ import {
   readCrewEmployee,
   type CrewEmployee,
 } from './crew-api';
-import { clearCrewPendingForScope } from './crew-pending-store';
+import { clearCrewPendingMemory, hydrateCrewPendingStore } from './crew-pending-store';
 
 type CrewWorkspace = {
   owner: string;
@@ -172,14 +172,14 @@ function CrewGate({ owner, signedInAt, backend }: { owner: string; signedInAt: n
   });
 
   const crewKey = useMemo(() => ['crew', backend, owner, signedInAt] as const, [backend, owner, signedInAt]);
-  const scopeKey = `${backend}:${owner}:${signedInAt}:crew`;
   useEffect(() => {
+    void hydrateCrewPendingStore(backend, owner);
     return () => {
       void queryClient.cancelQueries({ queryKey: crewKey });
       queryClient.removeQueries({ queryKey: crewKey });
-      clearCrewPendingForScope(scopeKey);
+      clearCrewPendingMemory();
     };
-  }, [crewKey, queryClient, scopeKey]);
+  }, [backend, crewKey, owner, queryClient]);
 
   // Silent foreground revalidation of /auth/me without triggering full-screen loading.
   const refetchMe = me.refetch;
