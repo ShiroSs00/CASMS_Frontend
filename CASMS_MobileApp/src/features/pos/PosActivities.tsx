@@ -543,7 +543,7 @@ function ActivityDetail({
         assertScope();
         sent = true;
         const result = await mutate();
-        await clearPendingPosActivity(posScope, entry.activityId);
+        await clearPendingPosActivity(posScope, entry);
         assertScope();
         if (mountedRef.current) {
           setPendingRecord(null);
@@ -568,7 +568,7 @@ function ActivityDetail({
           );
         }
         if (persisted) {
-          await clearPendingPosActivity(posScope, entry.activityId).catch(() => {});
+          await clearPendingPosActivity(posScope, entry).catch(() => {});
           void refreshPendingRecord();
         }
         throw error;
@@ -608,20 +608,29 @@ function ActivityDetail({
         const rows = await pos.client.registrations(entry.activityId);
         assertScope();
         cache.setQueryData([...pos.key, 'registrations', entry.activityId], rows);
-        const matched = rows.find(
+        const activeMatches = rows.filter(
           r =>
+            uuid.safeParse(r.id).success &&
             r.activityId.toLowerCase() === entry.activityId.toLowerCase() &&
             !r.excursionId &&
             r.bookingPassengerId.toLowerCase() === entry.bookingPassengerId.toLowerCase() &&
             ['PENDING', 'CONFIRMED'].includes(r.status),
         );
-        if (matched) {
+        if (activeMatches.length === 1 && activeMatches[0].quantity === entry.quantity) {
+          const matched = activeMatches[0];
           resolved = true;
           const label = registrationStatusMeta[matched.status]?.label ?? matched.status;
-          summary = `Đã đối soát từ máy chủ: hồ sơ đăng ký hiện tồn tại ở trạng thái "${label}" (${matched.quantity} chỗ).`;
+          summary = `Đã đối soát từ máy chủ: hồ sơ đăng ký hiện tồn tại ở trạng thái "${label}" với ${matched.quantity} chỗ.`;
+        } else if (activeMatches.length > 1) {
+          summary =
+            'Máy chủ hiển thị nhiều hồ sơ đăng ký đang hoạt động cho hành khách này. Không thể tự đối soát; hồ sơ chờ vẫn được giữ nguyên để quản lý kiểm tra.';
+        } else if (activeMatches.length === 1) {
+          const matched = activeMatches[0];
+          const label = registrationStatusMeta[matched.status]?.label ?? matched.status;
+          summary = `Máy chủ hiện hiển thị đăng ký ở trạng thái "${label}" với ${matched.quantity} chỗ, không khớp với ${entry.quantity} chỗ đã gửi. Hồ sơ chờ vẫn được giữ nguyên; không gửi lại yêu cầu và hãy liên hệ quản lý đối soát.`;
         } else {
           summary =
-            'Máy chủ chưa hiển thị đăng ký mới cho hành khách này. Chưa đủ cơ sở kết luận yêu cầu trước đã bị hủy; hãy đối soát lại hoặc liên hệ quản lý.';
+            'Máy chủ chưa hiển thị đăng ký phù hợp cho hành khách này. Chưa đủ cơ sở kết luận yêu cầu trước đã bị hủy; hãy đối soát lại hoặc liên hệ quản lý.';
         }
       } else if (entry.kind === 'registration-action') {
         const rows = await pos.client.registrations(entry.activityId);
@@ -660,7 +669,7 @@ function ActivityDetail({
       }
 
       if (resolved) {
-        await clearPendingPosActivity(posScope, entry.activityId);
+        await clearPendingPosActivity(posScope, entry);
         assertScope();
         await cache.invalidateQueries({ queryKey: pos.key });
         if (mountedRef.current) {

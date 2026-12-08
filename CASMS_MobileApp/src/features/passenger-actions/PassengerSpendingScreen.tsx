@@ -9,6 +9,7 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { AmountRow, EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { useAuth } from '@/features/auth/session-store';
+import { isPassengerWorkspace } from '@/features/auth/workspace-navigation';
 import { dateAt, formatDay, formatDeviceDateTime, formatDeviceTime } from '@/features/itinerary/api-format';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
@@ -19,8 +20,9 @@ import { ApiError, getApiUrl } from '@/lib/api';
 import { financialMoney } from './booking-financials';
 import { useOnboardKey } from './onboard-context';
 import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
-import { passengerApi, passengerKey, usePassengerQuery } from './passenger-hooks';
-import { useVoyageSelection } from './voyage-selection';
+import { passengerApi, usePassengerQuery } from './passenger-hooks';
+import { personalPermissions } from './passenger-model';
+import { scopedSelection, useVoyageSelection } from './voyage-selection';
 
 const money = (amount: number, currency: string) => financialMoney(amount, currency, { signed: true });
 
@@ -149,35 +151,101 @@ function SpendingWorkspace() {
     const expectedAuth = useAuth.getState();
     const expectedOwner = expectedAuth.session?.user.id;
     const expectedSignedInAt = expectedAuth.session?.signedInAt;
+    const expectedBookingId = bookingId;
+    const expectedBookingPassengerId = voyage?.bookingPassengerId;
+    const expectedCruiseId = cruiseId;
+    const expectedPassengerId = passengerId;
+    const expectedActivationSeq = activationSeq;
     const previousAccountId = onboardAccount?.onboardAccountId;
-
-    const baseTasks: Promise<unknown>[] = [trip.refetch()];
-    if (bookingId) baseTasks.push(trip.booking.refetch());
-    await Promise.allSettled(baseTasks);
+    const expectedScope = [
+      expectedBookingId,
+      expectedBookingPassengerId,
+      expectedCruiseId,
+      expectedPassengerId,
+      expectedActivationSeq,
+    ] as const;
 
     function scopeStillMatches() {
+      if (
+        !expectedOwner
+        || expectedSignedInAt === undefined
+        || !expectedBookingId
+        || !expectedBookingPassengerId
+        || !expectedCruiseId
+        || !expectedPassengerId
+        || expectedActivationSeq === undefined
+      ) {
+        return false;
+      }
       const liveAuth = useAuth.getState();
-      const liveSel = useVoyageSelection.getState().selection;
+      if (
+        liveAuth.status !== 'authenticated'
+        || liveAuth.mode !== 'live'
+        || !liveAuth.session
+        || liveAuth.session.expiresAt <= Date.now()
+        || !isPassengerWorkspace(liveAuth.session.user)
+        || liveAuth.session.user.id !== expectedOwner
+        || liveAuth.session.signedInAt !== expectedSignedInAt
+        || getApiUrl() !== expectedBackend
+      ) {
+        return false;
+      }
+      const voyageState = useVoyageSelection.getState();
+      if (voyageState.switching) return false;
+      const liveSel = scopedSelection(
+        { owner: expectedOwner, apiUrl: expectedBackend, signedInAt: expectedSignedInAt },
+        voyageState.selection,
+      );
+      if (!liveSel) return false;
       return (
-        liveAuth.status === 'authenticated'
-        && !!liveAuth.session
-        && liveAuth.session.user.id === expectedOwner
-        && liveAuth.session.signedInAt === expectedSignedInAt
-        && getApiUrl() === expectedBackend
-        && (!liveSel || liveSel.activationSeq === activationSeq)
+        liveSel.activationSeq === expectedActivationSeq
+        && liveSel.bookingId.toLowerCase() === expectedBookingId.toLowerCase()
+        && liveSel.bookingPassengerId.toLowerCase() === expectedBookingPassengerId.toLowerCase()
+        && (!liveSel.cruiseId || liveSel.cruiseId.toLowerCase() === expectedCruiseId.toLowerCase())
       );
     }
 
-    if (!ready || !bookingId || !cruiseId || !passengerId || !expectedOwner || expectedSignedInAt === undefined || !scopeStillMatches()) {
+    const baseTasks: Promise<unknown>[] = [trip.refetch()];
+    if (expectedBookingId) baseTasks.push(trip.booking.refetch());
+    await Promise.allSettled(baseTasks);
+
+    if (!ready || !scopeStillMatches() || !expectedOwner || expectedSignedInAt === undefined || !expectedBookingId || !expectedCruiseId || !expectedPassengerId) {
       return;
     }
 
-    const accountQueryKey = passengerKey(expectedOwner, expectedSignedInAt, 'folio-account', ...scope);
+    const meKey = ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'me'] as const;
+    const accountQueryKey = ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'folio-account', ...expectedScope] as const;
+    const statementKeyFor = (acctId: string) =>
+      ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'passenger-folio', ...expectedScope, acctId] as const;
+
+    // Revalidate live BOOKING_READ authority before refreshing folio account and statement.
+    try {
+      const freshMe = await client.fetchQuery({
+        queryKey: meKey,
+        queryFn: ({ signal }) => passengerApi.me(signal),
+        staleTime: 0,
+      });
+      if (!scopeStillMatches()) return;
+      const freshPermissions = personalPermissions(expectedOwner, freshMe);
+      if (!freshPermissions || !freshPermissions.includes('BOOKING_READ')) {
+        await client.cancelQueries({ queryKey: accountQueryKey, exact: true });
+        client.removeQueries({ queryKey: accountQueryKey, exact: true });
+        if (previousAccountId) {
+          const staleKey = statementKeyFor(previousAccountId);
+          await client.cancelQueries({ queryKey: staleKey, exact: true });
+          client.removeQueries({ queryKey: staleKey, exact: true });
+        }
+        return;
+      }
+    } catch {
+      return;
+    }
+
     let freshAccount: Awaited<ReturnType<typeof passengerApi.folioAccount>>;
     try {
       freshAccount = await client.fetchQuery({
         queryKey: accountQueryKey,
-        queryFn: ({ signal }) => passengerApi.folioAccount(bookingId, cruiseId, signal),
+        queryFn: ({ signal }) => passengerApi.folioAccount(expectedBookingId, expectedCruiseId, signal),
         staleTime: 0,
       });
     } catch {
@@ -189,22 +257,20 @@ function SpendingWorkspace() {
     if (previousAccountId && previousAccountId !== freshAccount.onboardAccountId) {
       // Account identity changed: clear stale tx selection and cancel/remove obsolete statement query.
       setSelectedTxId(null);
-      const staleStatementKey = passengerKey(expectedOwner, expectedSignedInAt, 'passenger-folio', ...scope, previousAccountId);
+      const staleStatementKey = statementKeyFor(previousAccountId);
       await client.cancelQueries({ queryKey: staleStatementKey, exact: true });
       client.removeQueries({ queryKey: staleStatementKey, exact: true });
+      // Recheck scope after awaiting cancellation before fetching the replacement account statement.
+      if (!scopeStillMatches()) return;
     }
 
-    const freshStatementKey = passengerKey(
-      expectedOwner,
-      expectedSignedInAt,
-      'passenger-folio',
-      ...scope,
-      freshAccount.onboardAccountId,
-    );
+    if (!scopeStillMatches()) return;
+
+    const freshStatementKey = statementKeyFor(freshAccount.onboardAccountId);
     try {
       await client.fetchQuery({
         queryKey: freshStatementKey,
-        queryFn: ({ signal }) => passengerApi.passengerFolio(freshAccount, passengerId, signal),
+        queryFn: ({ signal }) => passengerApi.passengerFolio(freshAccount, expectedPassengerId, signal),
         staleTime: 0,
       });
     } catch {
