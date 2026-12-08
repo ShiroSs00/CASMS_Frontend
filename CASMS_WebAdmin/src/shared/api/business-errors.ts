@@ -1,5 +1,7 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  SUPPLIER_CAPABILITY_GROUP_CONFLICT:'Chỉ chọn năng lực trong cùng một nhóm dịch vụ và hoạt động, nhân sự hoặc bảo hiểm.',
+  SUPPLIER_CAPABILITY_IN_USE:'Chưa thể gỡ năng lực vì còn dữ liệu đang liên kết. Đối chiếu các đối tượng cần xử lý trước khi lưu lại.',
   MENU_OFFERING_RETIRED:'Mục cung ứng đã ngừng áp dụng. Tải lại nguồn cung và thực đơn trước khi chọn mới.',
   CRUISE_WORKFORCE_OFFERING_INVALID:'Phạm vi nhân lực không còn phù hợp năng lực, thời hạn hoặc trạng thái hiện hành. Tải lại lựa chọn; không thay đổi phân công đã xác nhận.',
   WORKFORCE_MEMBER_POSITION_MISMATCH:'Thành viên không thuộc nhóm chức danh của đội.',

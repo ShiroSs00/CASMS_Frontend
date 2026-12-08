@@ -1,9 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { Badge, Button, Field, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Field, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
 import { supplierV3Api } from '../api/supplier-v3-api'
 import {
   CAPABILITY_LABELS,
+  supplierCapabilityBlockers, capabilityBlockerAction, CAPABILITY_BLOCKER_ENTITY_LABELS, CAPABILITY_BLOCKER_CATEGORY_LABELS, type SupplierCapabilityBlocker,
   ENGAGEMENT_LABELS,
   formatCapability,
   formatEngagement,
@@ -69,6 +70,7 @@ export function SupplierClassificationPanel({
   }
 
   const [busy, setBusy] = useState(false)
+  const [blockers,setBlockers]=useState<SupplierCapabilityBlocker[]>([])
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<{ engagementType?: string; capabilities?: string }>({})
   const [success, setSuccess] = useState<string | null>(null)
@@ -76,8 +78,8 @@ export function SupplierClassificationPanel({
 
   const roleCapabilities = capabilitiesForExclusiveRole(selectedRole)
 
-  const handleSelectRole = (nextRole: ExclusiveSupplierRole) => {
-    if (nextRole === selectedRole) return
+  const handleSelectRole = (nextRole: ExclusiveSupplierRole, explicit = false) => {
+    if (nextRole === selectedRole && !explicit) return
     const nextAllowed = capabilitiesForExclusiveRole(nextRole)
     const kept = selectedCapabilities.filter((cap) => nextAllowed.includes(cap))
     if (kept.length !== selectedCapabilities.length) {
@@ -111,6 +113,9 @@ export function SupplierClassificationPanel({
     if (!engagementType) {
       nextErrors.engagementType = 'Chọn hình thức hợp tác (dài hạn hoặc ngắn hạn).'
     }
+    if (validCaps.length !== selectedCapabilities.length) {
+      nextErrors.capabilities = 'Hồ sơ có năng lực ngoài nhóm đang chọn. Xác nhận rõ nhóm vai trò trước khi gỡ năng lực; đổi hình thức hợp tác không tự gỡ năng lực.'
+    }
     if (validCaps.length === 0) {
       nextErrors.capabilities = `Chọn ít nhất một năng lực thuộc nhóm ${ROLE_LABELS[selectedRole]}.`
     }
@@ -121,6 +126,7 @@ export function SupplierClassificationPanel({
 
     setFieldErrors({})
     setError(null)
+    setBlockers([])
     setSuccess(null)
     setBusy(true)
     inFlight.current = true
@@ -133,6 +139,7 @@ export function SupplierClassificationPanel({
       setRoleSwitchNotice(null)
       setSuccess('Đã lưu phân loại vai trò và năng lực, đồng bộ lại dữ liệu mới nhất từ hệ thống.')
     } catch (err: unknown) {
+      setBlockers(supplierCapabilityBlockers(err))
       setError(formatSupplierV3Error(err, 'Không thể lưu phân loại nhà cung cấp. Vui lòng thử lại.'))
     } finally {
       setBusy(false)
@@ -148,6 +155,7 @@ export function SupplierClassificationPanel({
     setRoleSwitchNotice(null)
     setFieldErrors({})
     setError(null)
+    setBlockers([])
     setSuccess(null)
   }
 
@@ -181,6 +189,7 @@ export function SupplierClassificationPanel({
             <Notice tone="warning" title="Hồ sơ dữ liệu cũ có nhiều nhóm vai trò">
               Nhà cung ứng này đang mang các năng lực thuộc hơn một nhóm vai trò từ dữ liệu trước đây. Dữ liệu lịch sử
               vẫn được bảo toàn để tra cứu; khi cập nhật mới, hãy chọn một nhóm vai trò duy nhất phù hợp.
+              <div className={styles.actionRow}><Button tone="secondary" onClick={()=>handleSelectRole(selectedRole,true)} disabled={!canUpdate||busy}>Xác nhận nhóm {ROLE_LABELS[selectedRole]}</Button></div>
             </Notice>
           </div>
         )}
@@ -205,6 +214,9 @@ export function SupplierClassificationPanel({
           <div style={{ marginBottom: 'var(--space-3)' }}>
             <Notice tone="error" title="Không thể cập nhật phân loại">
               {error}
+              {blockers.length>0&&<div className={styles.tableScroll}><DataTable label="Dữ liệu cản trở gỡ năng lực" headers={['Năng lực','Đối tượng','Mã','Tình trạng liên kết','Cách xử lý']}>
+                {blockers.map((blocker,index)=><tr key={`${blocker.entityType}:${blocker.entityId}:${index}`}><td>{formatCapability(blocker.capability as AssignableExternalCapability)}</td><td>{CAPABILITY_BLOCKER_ENTITY_LABELS[blocker.entityType]??'Dữ liệu liên kết'}</td><td>{blocker.code}<details><summary>Thông tin kỹ thuật</summary>{blocker.entityId}</details></td><td>{CAPABILITY_BLOCKER_CATEGORY_LABELS[blocker.category]??'Cần rà soát'}<div>{{DRAFT:'Bản nháp',ACTIVE:'Đang hiệu lực',ESTIMATE:'Ước tính',PENDING:'Chờ kích hoạt',CONFIRMED:'Đã xác nhận'}[blocker.status]??'Chưa xác định trạng thái'}</div></td><td>{capabilityBlockerAction(blocker)}</td></tr>)}
+              </DataTable></div>}
             </Notice>
           </div>
         )}
