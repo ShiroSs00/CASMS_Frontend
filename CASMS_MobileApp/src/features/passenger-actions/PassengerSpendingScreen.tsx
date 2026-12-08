@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
@@ -7,17 +8,19 @@ import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSu
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { AmountRow, EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
+import { useAuth } from '@/features/auth/session-store';
 import { dateAt, formatDay, formatDeviceDateTime, formatDeviceTime } from '@/features/itinerary/api-format';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
-import { ApiError } from '@/lib/api';
+import { ApiError, getApiUrl } from '@/lib/api';
 
 import { financialMoney } from './booking-financials';
 import { useOnboardKey } from './onboard-context';
 import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
-import { passengerApi, usePassengerQuery } from './passenger-hooks';
+import { passengerApi, passengerKey, usePassengerQuery } from './passenger-hooks';
+import { useVoyageSelection } from './voyage-selection';
 
 const money = (amount: number, currency: string) => financialMoney(amount, currency, { signed: true });
 
@@ -82,6 +85,7 @@ export function PassengerSpendingScreen() {
 }
 
 function SpendingWorkspace() {
+  const client = useQueryClient();
   const nav = usePassengerNavigation();
   const deviceTz = useDeviceTimeZone();
   const trip = useSelectedItinerary();
@@ -141,14 +145,74 @@ function SpendingWorkspace() {
         : new Error('Chưa xác minh được sao kê của bạn. Vui lòng tải lại hoặc liên hệ quầy.');
 
   const { refreshing: manualRefreshing, onRefresh: refresh } = usePassengerRefresh(async () => {
+    const expectedBackend = getApiUrl();
+    const expectedAuth = useAuth.getState();
+    const expectedOwner = expectedAuth.session?.user.id;
+    const expectedSignedInAt = expectedAuth.session?.signedInAt;
+    const previousAccountId = onboardAccount?.onboardAccountId;
+
     const baseTasks: Promise<unknown>[] = [trip.refetch()];
     if (bookingId) baseTasks.push(trip.booking.refetch());
     await Promise.allSettled(baseTasks);
-    if (!ready) return;
-    // Refresh account discovery BEFORE refreshing statement so a changed accountId is never queried stale.
-    const accountResult = await account.refetch();
-    if (!accountResult.error && accountResult.data) {
-      await statement.refetch();
+
+    function scopeStillMatches() {
+      const liveAuth = useAuth.getState();
+      const liveSel = useVoyageSelection.getState().selection;
+      return (
+        liveAuth.status === 'authenticated'
+        && !!liveAuth.session
+        && liveAuth.session.user.id === expectedOwner
+        && liveAuth.session.signedInAt === expectedSignedInAt
+        && getApiUrl() === expectedBackend
+        && (!liveSel || liveSel.activationSeq === activationSeq)
+      );
+    }
+
+    if (!ready || !bookingId || !cruiseId || !passengerId || !expectedOwner || expectedSignedInAt === undefined || !scopeStillMatches()) {
+      return;
+    }
+
+    const accountQueryKey = passengerKey(expectedOwner, expectedSignedInAt, 'folio-account', ...scope);
+    let freshAccount: Awaited<ReturnType<typeof passengerApi.folioAccount>>;
+    try {
+      freshAccount = await client.fetchQuery({
+        queryKey: accountQueryKey,
+        queryFn: ({ signal }) => passengerApi.folioAccount(bookingId, cruiseId, signal),
+        staleTime: 0,
+      });
+    } catch {
+      return;
+    }
+
+    if (!scopeStillMatches()) return;
+
+    if (previousAccountId && previousAccountId !== freshAccount.onboardAccountId) {
+      // Account identity changed: clear stale tx selection and cancel/remove obsolete statement query.
+      setSelectedTxId(null);
+      const staleStatementKey = passengerKey(expectedOwner, expectedSignedInAt, 'passenger-folio', ...scope, previousAccountId);
+      await client.cancelQueries({ queryKey: staleStatementKey, exact: true });
+      client.removeQueries({ queryKey: staleStatementKey, exact: true });
+    }
+
+    const freshStatementKey = passengerKey(
+      expectedOwner,
+      expectedSignedInAt,
+      'passenger-folio',
+      ...scope,
+      freshAccount.onboardAccountId,
+    );
+    try {
+      await client.fetchQuery({
+        queryKey: freshStatementKey,
+        queryFn: ({ signal }) => passengerApi.passengerFolio(freshAccount, passengerId, signal),
+        staleTime: 0,
+      });
+    } catch {
+      return;
+    }
+
+    if (!scopeStillMatches()) {
+      client.removeQueries({ queryKey: freshStatementKey, exact: true });
     }
   });
 

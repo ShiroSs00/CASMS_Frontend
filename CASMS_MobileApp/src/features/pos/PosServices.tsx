@@ -78,6 +78,19 @@ function normalizeSearch(value: string) {
     .trim();
 }
 
+function isOutsideUsageWindow(
+  usageStartsAt?: string | null,
+  usageEndsAt?: string | null,
+): boolean {
+  const nowMs = Date.now();
+  const startsAt = usageStartsAt ? Date.parse(usageStartsAt) : NaN;
+  const endsAt = usageEndsAt ? Date.parse(usageEndsAt) : NaN;
+  return (
+    (Number.isFinite(startsAt) && startsAt > nowMs) ||
+    (Number.isFinite(endsAt) && endsAt <= nowMs)
+  );
+}
+
 export function PosServices() {
   const pos = usePos();
   const nav = usePosNavigation(pos.scopeKey);
@@ -442,6 +455,37 @@ export function PosRequests() {
           'Quyền lợi gắn với yêu cầu này không còn ở trạng thái hiệu lực.',
           409,
           'POS_REVERIFY',
+        );
+      }
+      if (!['INCLUDED', 'UNLIMITED_INCLUDED', 'LIMITED_INCLUDED'].includes(entCheck.entitlement.inclusion)) {
+        throw new ApiError(
+          'Loại quyền lợi không hỗ trợ hoàn tất theo gói đã mua.',
+          409,
+          'POS_REVERIFY',
+        );
+      }
+      if (isOutsideUsageWindow(entCheck.entitlement.usageStartsAt, entCheck.entitlement.usageEndsAt)) {
+        throw new ApiError(
+          'Thời điểm hiện tại nằm ngoài thời hạn áp dụng của quyền lợi.',
+          409,
+          'BENEFIT_USAGE_WINDOW_INVALID',
+        );
+      }
+      const fulfillmentBlocker = entCheck.entitlement.blockers.find(b =>
+        ['ENTITLEMENT_EXHAUSTED', 'BENEFIT_USAGE_WINDOW_INVALID', 'ENTITLEMENT_NOT_ACTIVE', 'BENEFIT_USAGE_UNIT_UNSUPPORTED'].includes(b.code),
+      );
+      if (fulfillmentBlocker) {
+        throw new ApiError(fulfillmentBlocker.message || 'Quyền lợi đang bị chặn hoàn tất phục vụ.', 409, fulfillmentBlocker.code);
+      }
+      if (
+        entCheck.entitlement.inclusion === 'LIMITED_INCLUDED'
+        && entCheck.entitlement.remainingQuantity !== null
+        && entCheck.entitlement.remainingQuantity < current.quantity
+      ) {
+        throw new ApiError(
+          'Định mức quyền lợi còn lại không đủ để hoàn tất số lượng của yêu cầu này.',
+          409,
+          'ENTITLEMENT_EXHAUSTED',
         );
       }
       if (!entCheck.entitlement.serviceUnitCode?.trim() || !current.fulfillmentUnitCode?.trim()

@@ -240,6 +240,21 @@ export function PassengerLiveHomeScreen() {
           </View>
         )}
 
+        {voyage && catalog.voyageStatus === 'ready' && lifecycle === 'checkin-closed' && (
+          <View style={[homeStyles.lifecycleCard, homeStyles.lifecycleCardMuted]}>
+            <Text style={homeStyles.lifecycleEyebrow}>THỦ TỤC TRỰC TUYẾN ĐÃ ĐÓNG</Text>
+            <Text style={ui.sectionTitle}>Đã qua giờ làm thủ tục trực tuyến</Text>
+            <Text style={ui.body}>
+              Đã qua giờ làm thủ tục trực tuyến. Vui lòng theo dõi thông tin khởi hành hoặc liên hệ quầy dịch vụ hành khách.
+            </Text>
+            <PassengerButton
+              label="Liên hệ hỗ trợ"
+              variant="secondary"
+              onPress={() => { nav.openDetail('/support'); }}
+            />
+          </View>
+        )}
+
         {voyage && catalog.voyageStatus === 'ready' && lifecycle === 'pre-departure' && context.can('CHECKIN_READ') && (
           <View style={[homeStyles.lifecycleCard, homeStyles.lifecycleCardMuted]}>
             <Text style={homeStyles.lifecycleEyebrow}>CHUẨN BỊ CHUYẾN ĐI</Text>

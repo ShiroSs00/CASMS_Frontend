@@ -205,6 +205,7 @@ export function PosCardAction({
     setPhase('confirming');
     setMessage(undefined);
     let sent = false;
+    let cleared = false;
     let persisted: PendingCardIssue | null = null;
     try {
       pos.assertReady();
@@ -245,6 +246,8 @@ export function PosCardAction({
         );
       }
       await clearPendingCardIssue(recoveryScope, operationId);
+      cleared = true;
+      pos.assertReady();
       uncertain.current = false;
       onJournalUpdated?.();
       if (mountedRef.current) {
@@ -256,6 +259,7 @@ export function PosCardAction({
       }
       onCompleted?.();
     } catch (error) {
+      if (cleared) return;
       if (mountedRef.current) {
         setPhase(sent ? 'uncertain' : 'idle');
         setConfirmOpen(false);
@@ -283,6 +287,7 @@ export function PosCardAction({
     localBusy.current = true;
     mutating.current = true;
     setPhase('looking');
+    let cleared = false;
     try {
       pos.assertReady();
       const result = await pos.client.lookupCard(targetCardId);
@@ -298,6 +303,8 @@ export function PosCardAction({
         );
       }
       await clearPendingCardIssue(recoveryScope, activePending.operationId);
+      cleared = true;
+      pos.assertReady();
       uncertain.current = false;
       onJournalUpdated?.();
       if (mountedRef.current) {
@@ -309,6 +316,7 @@ export function PosCardAction({
       }
       onCompleted?.();
     } catch {
+      if (cleared) return;
       if (mountedRef.current) {
         setPhase('uncertain');
         setMessage(

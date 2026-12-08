@@ -100,6 +100,50 @@ export function closedEntitlementOperations(row: Entitlement) {
   return row.registrations.filter(op => CLOSED_OP_STATUSES.has(op.status.toUpperCase()));
 }
 
+/**
+ * Shared Backend-aligned service reservation quota check (CruisePackageEntitlementService.requirePendingServiceQuantity):
+ * availableToReserve = max(0, remainingQuantity - otherPendingQuantity)
+ * where remainingQuantity = grantedQuantity - consumedQuantity and otherPendingQuantity excludes the edited request.
+ */
+export function evaluateServiceReservationQuota(
+  grant: Entitlement,
+  requestedQuantity: number,
+  excludeOperationId?: string,
+): { eligible: boolean; availableToReserve: number | null; reason?: string } {
+  if (grant.inclusion === 'UNLIMITED_INCLUDED') {
+    return { eligible: true, availableToReserve: null };
+  }
+  if (grant.inclusion !== 'LIMITED_INCLUDED') {
+    return { eligible: true, availableToReserve: grant.remainingQuantity };
+  }
+  if (grant.remainingQuantity === null) {
+    return {
+      eligible: false,
+      availableToReserve: null,
+      reason: 'Chưa xác minh được định mức còn lại từ hệ thống. Không thể tự coi là không giới hạn.',
+    };
+  }
+  const otherPendingQuantity = activePendingReservations(grant)
+    .filter(
+      op =>
+        op.operation_type === 'SERVICE_REQUEST'
+        && (!excludeOperationId || op.operation_id.toLowerCase() !== excludeOperationId.toLowerCase()),
+    )
+    .reduce((sum, op) => sum + op.quantity, 0);
+  const availableToReserve = Math.max(0, grant.remainingQuantity - otherPendingQuantity);
+  if (requestedQuantity > availableToReserve) {
+    return {
+      eligible: false,
+      availableToReserve,
+      reason:
+        availableToReserve === 0
+          ? 'Định mức quyền lợi khả dụng đã được giữ chỗ hết bởi các yêu cầu đang chờ xử lý.'
+          : `Số lượng yêu cầu vượt quá định mức có thể đặt thêm (${availableToReserve}).`,
+    };
+  }
+  return { eligible: true, availableToReserve };
+}
+
 export function entitlementStateInfo(row: Entitlement, now = Date.now()): {
   kind: EntitlementStateKind;
   canReserve: boolean;

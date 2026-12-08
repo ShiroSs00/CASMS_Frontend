@@ -55,6 +55,7 @@ import {
 import {
   clearPendingActivityAttendance,
   setPendingActivityAttendance,
+  useCrewPendingCorrupted,
   usePendingActivityAttendanceMap,
 } from './crew-pending-store';
 
@@ -94,6 +95,14 @@ function expectedStatusForAction(action: CrewAttendanceAction): CrewParticipatio
   if (action === 'checkout') return 'IN_PROGRESS';
   if (action === 'complete') return 'COMPLETED';
   return 'NO_SHOW';
+}
+
+function isResolvedActivityStatus(action: CrewAttendanceAction, status: CrewParticipationStatus): boolean {
+  if (status === 'CANCELLED') return true;
+  if (action === 'check-in') return status === 'CHECKED_IN' || status === 'IN_PROGRESS' || status === 'COMPLETED';
+  if (action === 'checkout') return status === 'IN_PROGRESS' || status === 'COMPLETED';
+  if (action === 'complete') return status === 'COMPLETED';
+  return status === 'NO_SHOW';
 }
 
 function useOperationalClock(): number {
@@ -139,8 +148,10 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
   const mountedRef = useRef(true);
   const revokedHandledRef = useRef(false);
 
+  const pendingCorrupted = useCrewPendingCorrupted();
   const pendingByParticipationId = usePendingActivityAttendanceMap(
-    crew.scopeKey,
+    crew.backend,
+    crew.owner,
     validActivityId ?? 'invalid',
   );
 
@@ -345,12 +356,20 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
     ) => {
       const id = snapshotParticipation.id;
       if (busyRef.current.has(id)) return;
+      if (pendingCorrupted) {
+        throw new ApiError(
+          'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng. Vui lòng liên hệ quản lý trước khi thao tác tiếp.',
+          409,
+          'CREW_JOURNAL_CORRUPTED',
+        );
+      }
       if (pendingByParticipationId[id]) {
         throw new ApiError('Lượt tham gia này đang chờ đối soát kết quả trước đó.', 409);
       }
 
       markBusy(id, true);
       setBanner(null);
+      let persisted = false;
       let mutationSent = false;
       try {
         // 1-2. Fresh employee identity & effective permission verification
@@ -393,13 +412,26 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
           throw new ApiError('Thao tác điểm danh không còn hợp lệ theo trạng thái hoặc khung giờ hiện tại.', 409);
         }
 
-        // 8. Send exactly one mutation
+        // 8. Persist durable recovery journal BEFORE sending the single mutation
+        await setPendingActivityAttendance({
+          backend: crew.backend,
+          owner: crew.owner,
+          activityId: snapshotActivity.id,
+          registrationId: snapshotRegistration.id,
+          participationId: id,
+          bookingPassengerId: snapshotRegistration.bookingPassengerId,
+          action,
+          expectedStatus: expectedStatusForAction(action),
+          createdAt: Date.now(),
+        });
+        persisted = true;
+
         mutationSent = true;
         const raw = await recordActivityAttendance(crew.owner, crew.signedInAt, id, action);
         const verified = verifyCrewActivityAttendanceOutcome(freshParticipation, raw, action);
 
         updateParticipationInCache(verified);
-        clearPendingActivityAttendance(crew.scopeKey, id);
+        await clearPendingActivityAttendance(crew.backend, crew.owner, id);
         if (mountedRef.current) {
           setBanner({
             tone: 'completed',
@@ -411,6 +443,9 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
         void queryClient.invalidateQueries({ queryKey: [...crew.key, 'activities'] });
       } catch (error) {
         if (isAccessRevokedError(error)) {
+          if (persisted) {
+            await clearPendingActivityAttendance(crew.backend, crew.owner, id).catch(() => {});
+          }
           if (error instanceof ApiError && error.code === 'CREW_PERMISSION_REVOKED') {
             void crew.refreshEmployee();
             throw error;
@@ -419,19 +454,11 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
           return;
         }
         if (mutationSent && isUncertainMutationError(error)) {
-          setPendingActivityAttendance({
-            scopeKey: crew.scopeKey,
-            backend: crew.backend,
-            owner: crew.owner,
-            activityId: snapshotActivity.id,
-            registrationId: snapshotRegistration.id,
-            participationId: id,
-            bookingPassengerId: snapshotRegistration.bookingPassengerId,
-            action,
-            expectedStatus: expectedStatusForAction(action),
-            createdAt: Date.now(),
-          });
+          // Durable journal was already persisted prior to mutation; keep it for GET reconciliation.
           return;
+        }
+        if (persisted) {
+          await clearPendingActivityAttendance(crew.backend, crew.owner, id).catch(() => {});
         }
         throw error;
       } finally {
@@ -445,6 +472,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
       markBusy,
       participationsQuery,
       pendingByParticipationId,
+      pendingCorrupted,
       queryClient,
       registrationsKey,
       registrationsQuery,
@@ -479,18 +507,18 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
         }
 
         updateParticipationInCache(freshParticipation);
-        const reachedExpected = freshParticipation.status === pending.expectedStatus;
-        if (reachedExpected) {
-          clearPendingActivityAttendance(crew.scopeKey, id);
+        const resolved = isResolvedActivityStatus(pending.action, freshParticipation.status);
+        if (resolved) {
+          await clearPendingActivityAttendance(crew.backend, crew.owner, id);
         }
         if (mountedRef.current) {
           setBanner({
-            tone: reachedExpected ? 'completed' : 'waiting',
-            title: reachedExpected
-              ? 'Trạng thái hệ thống đã khớp'
+            tone: resolved ? 'completed' : 'waiting',
+            title: resolved
+              ? 'Đã đối soát trạng thái hệ thống'
               : 'Hệ thống đang hiển thị trạng thái chưa thay đổi',
-            body: reachedExpected
-              ? `${shortBookingPassengerReference(pending.bookingPassengerId)} hiện ở trạng thái "${crewParticipationStatusMeta[freshParticipation.status].label}".`
+            body: resolved
+              ? `${shortBookingPassengerReference(pending.bookingPassengerId)} hiện ở trạng thái "${crewParticipationStatusMeta[freshParticipation.status].label}" trên máy chủ.`
               : `${shortBookingPassengerReference(pending.bookingPassengerId)} hiện vẫn ở trạng thái "${crewParticipationStatusMeta[freshParticipation.status].label}". Chưa thể kết luận chắc chắn yêu cầu trước đã bị hủy; kiểm tra lại hoặc liên hệ quản lý trước khi thao tác tiếp.`,
           });
         }
@@ -512,8 +540,8 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
       }
     },
     [
+      crew.backend,
       crew.owner,
-      crew.scopeKey,
       crew.signedInAt,
       handleAssignmentRevoked,
       markBusy,

@@ -16,8 +16,16 @@ import { ApiError } from '@/lib/api';
 import { usePos, usePosActivities, usePosRequests } from './PosLayout';
 import { passengerReference, passengersFromRequests } from './pos-access';
 import { uuid, type ActivityAction, type AttendanceAction, type PosActivity } from './pos-api';
+import {
+  clearPendingPosActivity,
+  readPendingPosActivity,
+  savePendingPosActivity,
+  type PendingPosActivityMutation,
+  type PendingPosActivityRecord,
+} from './pos-activity-storage';
 import { activityActions, attendanceActions, verifyAttendanceOutcome, verifyRegistrationOutcome } from './pos-lifecycle';
 import { samePosScope, usePosScopeGuard } from './pos-scope';
+import { acquireActiveSaleLock, releaseActiveSaleLock, type SaleScope } from './pos-storage';
 import { posTheme, type PosStatusTone } from './pos-theme';
 import {
   Field,
@@ -92,6 +100,60 @@ function activitySortPriority(status: string): number {
   if (status === 'SCHEDULED') return 3;
   if (status === 'COMPLETED') return 4;
   return 5;
+}
+
+function isAmbiguousPosMutationError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+}
+
+function expectedActivityStatus(action: ActivityAction): 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' {
+  if (action === 'open') return 'OPEN';
+  if (action === 'start') return 'IN_PROGRESS';
+  if (action === 'complete') return 'COMPLETED';
+  return 'CANCELLED';
+}
+
+function expectedAttendanceStatus(action: AttendanceAction): 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW' {
+  if (action === 'check-in') return 'CHECKED_IN';
+  if (action === 'checkout') return 'IN_PROGRESS';
+  if (action === 'complete') return 'COMPLETED';
+  return 'NO_SHOW';
+}
+
+function isResolvedActivityAction(action: ActivityAction, status: string): boolean {
+  if (status === 'CANCELLED') return true;
+  if (action === 'open') return ['OPEN', 'FULL', 'IN_PROGRESS', 'COMPLETED'].includes(status);
+  if (action === 'start') return ['IN_PROGRESS', 'COMPLETED'].includes(status);
+  if (action === 'complete') return status === 'COMPLETED';
+  return false;
+}
+
+function isResolvedAttendanceAction(action: AttendanceAction, status: string): boolean {
+  if (status === 'CANCELLED') return true;
+  if (action === 'check-in') return ['CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'].includes(status);
+  if (action === 'checkout') return ['IN_PROGRESS', 'COMPLETED'].includes(status);
+  if (action === 'complete') return status === 'COMPLETED';
+  return status === 'NO_SHOW';
+}
+
+function describePendingPosActivity(entry: PendingPosActivityMutation): string {
+  if (entry.kind === 'register') {
+    return `Đăng ký mới (${entry.quantity} chỗ) đang chờ đối soát kết quả từ máy chủ.`;
+  }
+  if (entry.kind === 'registration-action') {
+    const label =
+      entry.action === 'update'
+        ? `Cập nhật số chỗ (${entry.expectedQuantity} chỗ)`
+        : entry.action === 'confirm'
+          ? 'Duyệt đăng ký'
+          : 'Hủy đăng ký';
+    return `${label} đang chờ đối soát kết quả từ máy chủ.`;
+  }
+  if (entry.kind === 'activity-action') {
+    return `Thao tác "${activityLabels[entry.action]}" đang chờ đối soát kết quả từ máy chủ.`;
+  }
+  return `Thao tác "${attendanceLabels[entry.action]}" đang chờ đối soát kết quả từ máy chủ.`;
 }
 
 /** 30-second clock for time-window gates without 1-second rerender churn. */
@@ -387,6 +449,52 @@ function ActivityDetail({
   const confirm = usePosConfirmation(reload, verified);
   const assertScope = usePosScopeGuard();
   const changedSeats = useRef('');
+  const mountedRef = useRef(true);
+
+  const posScope = useMemo<SaleScope>(
+    () => ({
+      owner: pos.owner,
+      terminalId: pos.scope.terminal.terminalId,
+      areaId: pos.scope.terminal.areaId,
+      cruiseId: pos.scope.cruiseId,
+      signedInAt: pos.signedInAt,
+    }),
+    [
+      pos.owner,
+      pos.scope.terminal.terminalId,
+      pos.scope.terminal.areaId,
+      pos.scope.cruiseId,
+      pos.signedInAt,
+    ],
+  );
+
+  const [pendingRecord, setPendingRecord] = useState<PendingPosActivityRecord | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<{
+    tone: 'completed' | 'waiting' | 'error';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshPendingRecord = useCallback(async () => {
+    const next = await readPendingPosActivity(posScope);
+    if (mountedRef.current) {
+      setPendingRecord(next);
+    }
+    return next;
+  }, [posScope]);
+
+  useEffect(() => {
+    void refreshPendingRecord();
+  }, [refreshPendingRecord]);
+
+  const hasPendingBlocker = Boolean(pendingRecord) || reconciling;
 
   const currentActivity = useCallback(
     async (permission: string) => {
@@ -421,6 +529,159 @@ function ActivityDetail({
     return rows;
   }, [pos.client, pos.key, cache, activity.id, assertScope]);
 
+  const runGuardedMutation = useCallback(
+    async <T,>(entry: PendingPosActivityMutation, mutate: () => Promise<T>): Promise<T> => {
+      const lockKey = `pos-activity:${posScope.terminalId}:${entry.activityId}`;
+      if (!acquireActiveSaleLock(lockKey)) {
+        throw new ApiError('Đang xử lý một thao tác hoạt động khác. Vui lòng chờ hoàn tất.', 409, 'POS_ACTIVITY_BUSY');
+      }
+      let persisted = false;
+      let sent = false;
+      try {
+        await savePendingPosActivity(posScope, entry);
+        persisted = true;
+        assertScope();
+        sent = true;
+        const result = await mutate();
+        await clearPendingPosActivity(posScope, entry.activityId);
+        assertScope();
+        if (mountedRef.current) {
+          setPendingRecord(null);
+          setRecoveryNotice(null);
+        }
+        await cache.invalidateQueries({ queryKey: pos.key });
+        return result;
+      } catch (error) {
+        if (sent && isAmbiguousPosMutationError(error)) {
+          if (mountedRef.current) {
+            setPendingRecord({ kind: 'own', entry });
+            setRecoveryNotice({
+              tone: 'waiting',
+              message:
+                'Chưa xác nhận được kết quả từ máy chủ. Không gửi lại thao tác; hãy dùng nút đối soát trạng thái bên trên.',
+            });
+          }
+          throw new ApiError(
+            'Chưa xác nhận được kết quả từ máy chủ. Không gửi lại thao tác; hãy đối soát trạng thái từ máy chủ.',
+            503,
+            'POS_ACTIVITY_UNCERTAIN',
+          );
+        }
+        if (persisted) {
+          await clearPendingPosActivity(posScope, entry.activityId).catch(() => {});
+          void refreshPendingRecord();
+        }
+        throw error;
+      } finally {
+        releaseActiveSaleLock(lockKey);
+      }
+    },
+    [assertScope, cache, pos.key, posScope, refreshPendingRecord],
+  );
+
+  const reconcilePending = useCallback(async () => {
+    if (reconciling || !pendingRecord || pendingRecord.kind !== 'own') return;
+    const entry = pendingRecord.entry;
+    const lockKey = `pos-activity-reconcile:${posScope.terminalId}:${entry.activityId}`;
+    if (!acquireActiveSaleLock(lockKey)) return;
+    setReconciling(true);
+    setRecoveryNotice(null);
+    try {
+      assertScope();
+      let resolved = false;
+      let summary = '';
+
+      if (entry.kind === 'activity-action') {
+        const rows = await pos.client.activities();
+        assertScope();
+        cache.setQueryData([...pos.key, 'activities'], rows);
+        const found = rows.find(r => r.activity.id.toLowerCase() === entry.activityId.toLowerCase());
+        if (found && isResolvedActivityAction(entry.action, found.activity.status)) {
+          resolved = true;
+          const label = activityStatusMeta[found.activity.status]?.label ?? found.activity.status;
+          summary = `Đã đối soát từ máy chủ: hoạt động hiện ở trạng thái "${label}".`;
+        } else {
+          const label = found ? (activityStatusMeta[found.activity.status]?.label ?? found.activity.status) : 'không rõ';
+          summary = `Máy chủ hiện hiển thị trạng thái "${label}". Chưa đủ cơ sở kết luận thao tác trước đã bị hủy; hãy đối soát lại hoặc liên hệ quản lý.`;
+        }
+      } else if (entry.kind === 'register') {
+        const rows = await pos.client.registrations(entry.activityId);
+        assertScope();
+        cache.setQueryData([...pos.key, 'registrations', entry.activityId], rows);
+        const matched = rows.find(
+          r =>
+            r.activityId.toLowerCase() === entry.activityId.toLowerCase() &&
+            !r.excursionId &&
+            r.bookingPassengerId.toLowerCase() === entry.bookingPassengerId.toLowerCase() &&
+            ['PENDING', 'CONFIRMED'].includes(r.status),
+        );
+        if (matched) {
+          resolved = true;
+          const label = registrationStatusMeta[matched.status]?.label ?? matched.status;
+          summary = `Đã đối soát từ máy chủ: hồ sơ đăng ký hiện tồn tại ở trạng thái "${label}" (${matched.quantity} chỗ).`;
+        } else {
+          summary =
+            'Máy chủ chưa hiển thị đăng ký mới cho hành khách này. Chưa đủ cơ sở kết luận yêu cầu trước đã bị hủy; hãy đối soát lại hoặc liên hệ quản lý.';
+        }
+      } else if (entry.kind === 'registration-action') {
+        const rows = await pos.client.registrations(entry.activityId);
+        assertScope();
+        cache.setQueryData([...pos.key, 'registrations', entry.activityId], rows);
+        const matched = rows.find(r => r.id.toLowerCase() === entry.registrationId.toLowerCase());
+        if (matched) {
+          if (entry.action === 'update') {
+            resolved = matched.quantity === entry.expectedQuantity || matched.status !== 'PENDING';
+          } else if (entry.action === 'confirm') {
+            resolved = matched.status === 'CONFIRMED' || matched.status === 'CANCELLED';
+          } else {
+            resolved = matched.status === 'CANCELLED';
+          }
+          const label = registrationStatusMeta[matched.status]?.label ?? matched.status;
+          summary = resolved
+            ? `Đã đối soát từ máy chủ: đăng ký hiện ở trạng thái "${label}" (${matched.quantity} chỗ).`
+            : `Máy chủ hiện hiển thị đăng ký ở trạng thái "${label}" (${matched.quantity} chỗ). Chưa đủ cơ sở kết luận thao tác trước đã bị hủy; hãy đối soát lại hoặc liên hệ quản lý.`;
+        } else {
+          summary =
+            'Không tìm thấy đăng ký này trên máy chủ. Hãy kiểm tra lại danh sách hoặc liên hệ quản lý.';
+        }
+      } else {
+        const rows = await pos.client.participations(entry.activityId);
+        assertScope();
+        cache.setQueryData([...pos.key, 'participations', entry.activityId], rows);
+        const matched = rows.find(r => r.id.toLowerCase() === entry.participationId.toLowerCase());
+        if (matched && isResolvedAttendanceAction(entry.action, matched.status)) {
+          resolved = true;
+          const label = attendanceStatusMeta[matched.status]?.label ?? matched.status;
+          summary = `Đã đối soát từ máy chủ: lượt tham gia hiện ở trạng thái "${label}".`;
+        } else {
+          const label = matched ? (attendanceStatusMeta[matched.status]?.label ?? matched.status) : 'không rõ';
+          summary = `Máy chủ hiện hiển thị trạng thái "${label}". Chưa đủ cơ sở kết luận thao tác trước đã bị hủy; hãy đối soát lại hoặc liên hệ quản lý.`;
+        }
+      }
+
+      if (resolved) {
+        await clearPendingPosActivity(posScope, entry.activityId);
+        assertScope();
+        await cache.invalidateQueries({ queryKey: pos.key });
+        if (mountedRef.current) {
+          setPendingRecord(null);
+          setRecoveryNotice({ tone: 'completed', message: summary });
+        }
+      } else if (mountedRef.current) {
+        setRecoveryNotice({ tone: 'waiting', message: summary });
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        setRecoveryNotice({ tone: 'error', message: posError(error) });
+      }
+    } finally {
+      releaseActiveSaleLock(lockKey);
+      if (mountedRef.current) {
+        setReconciling(false);
+      }
+    }
+  }, [assertScope, cache, pendingRecord, pos.client, pos.key, posScope, reconciling]);
+
   const changeRegistration = useCallback(
     async (id: string, action: 'confirm' | 'cancel' | 'update') => {
       const current = await currentActivity('ACTIVITY_REGISTRATION');
@@ -452,15 +713,28 @@ function ActivityDetail({
       ) {
         throw new ApiError('Số chỗ không hợp lệ.', 422, 'POS_QUANTITY_INVALID');
       }
-      const result =
-        action === 'update'
-          ? await pos.client.updateRegistration(id, nextQuantity, row.notes)
-          : await pos.client.registrationAction(id, action);
-      verifyRegistrationOutcome(row, result, action, nextQuantity);
-      await cache.invalidateQueries({ queryKey: pos.key });
-      return result;
+      return runGuardedMutation(
+        {
+          kind: 'registration-action',
+          activityId: activity.id,
+          registrationId: id,
+          bookingPassengerId: row.bookingPassengerId,
+          action,
+          expectedQuantity: nextQuantity,
+          expectedStatus: action === 'confirm' ? 'CONFIRMED' : action === 'cancel' ? 'CANCELLED' : 'PENDING',
+          createdAt: Date.now(),
+        },
+        async () => {
+          const result =
+            action === 'update'
+              ? await pos.client.updateRegistration(id, nextQuantity, row.notes)
+              : await pos.client.registrationAction(id, action);
+          verifyRegistrationOutcome(row, result, action, nextQuantity);
+          return result;
+        },
+      );
     },
-    [currentActivity, currentRegistrations, registrations.data, pos.client, pos.key, cache],
+    [activity.id, currentActivity, currentRegistrations, pos.client, registrations.data, runGuardedMutation],
   );
 
   const changeActivity = useCallback(
@@ -469,11 +743,18 @@ function ActivityDetail({
       if (!activityActions(current, Date.now()).includes(action)) {
         throw new ApiError('Trạng thái hoạt động đã thay đổi.', 409, 'POS_REVERIFY');
       }
-      const result = await pos.client.activityAction(activity.id, action);
-      await cache.invalidateQueries({ queryKey: pos.key });
-      return result;
+      return runGuardedMutation(
+        {
+          kind: 'activity-action',
+          activityId: activity.id,
+          action,
+          expectedStatus: expectedActivityStatus(action),
+          createdAt: Date.now(),
+        },
+        () => pos.client.activityAction(activity.id, action),
+      );
     },
-    [currentActivity, activity.id, pos.client, pos.key, cache],
+    [currentActivity, activity.id, pos.client, runGuardedMutation],
   );
 
   const changeAttendance = useCallback(
@@ -496,12 +777,24 @@ function ActivityDetail({
       ) {
         throw new ApiError('Điểm danh hoặc đăng ký đã thay đổi.', 409, 'POS_REVERIFY');
       }
-      const result = await pos.client.attendance(id, action);
-      verifyAttendanceOutcome(row, result, action);
-      await cache.invalidateQueries({ queryKey: pos.key });
-      return result;
+      return runGuardedMutation(
+        {
+          kind: 'attendance',
+          activityId: activity.id,
+          participationId: id,
+          registrationId: row.registrationId,
+          action,
+          expectedStatus: expectedAttendanceStatus(action),
+          createdAt: Date.now(),
+        },
+        async () => {
+          const result = await pos.client.attendance(id, action);
+          verifyAttendanceOutcome(row, result, action);
+          return result;
+        },
+      );
     },
-    [currentActivity, currentRegistrations, activity.id, pos.client, pos.key, cache, assertScope, participation.data],
+    [currentActivity, currentRegistrations, activity.id, pos.client, pos.key, cache, assertScope, participation.data, runGuardedMutation],
   );
 
   const duplicate = registrations.data?.some(
@@ -604,6 +897,46 @@ function ActivityDetail({
         </Notice>
       )}
 
+      {pendingRecord?.kind === 'corrupted' && (
+        <Notice tone="error">
+          Hồ sơ thao tác hoạt động chờ đối soát trên thiết bị bị lỗi định dạng. Các thao tác mới tạm khóa; vui lòng liên hệ quản lý.
+        </Notice>
+      )}
+
+      {pendingRecord?.kind === 'blocked' && (
+        <Notice tone="warning">
+          Thiết bị đang có thao tác hoạt động chưa đối soát thuộc phiên POS hoặc nhân viên khác. Các thao tác mới tạm khóa cho đến khi được xử lý.
+        </Notice>
+      )}
+
+      {pendingRecord?.kind === 'own' && (
+        <View style={styles.card}>
+          <PosSectionHeader title="Thao tác hoạt động đang chờ đối soát" />
+          <Notice tone="warning">{describePendingPosActivity(pendingRecord.entry)}</Notice>
+          <PassengerButton
+            compact
+            label={reconciling ? 'Đang đối soát…' : 'Đối soát trạng thái từ máy chủ'}
+            disabled={!pos.verified || reconciling}
+            onPress={() => {
+              void reconcilePending();
+            }}
+          />
+        </View>
+      )}
+
+      {!!recoveryNotice && (
+        <Notice
+          tone={
+            recoveryNotice.tone === 'error'
+              ? 'error'
+              : recoveryNotice.tone === 'waiting'
+                ? 'warning'
+                : 'info'
+          }>
+          {recoveryNotice.message}
+        </Notice>
+      )}
+
       {lifecycleActions.length > 0 && (
         <View style={styles.card}>
           <PosSectionHeader title="Điều hành trạng thái hoạt động" />
@@ -614,7 +947,7 @@ function ActivityDetail({
                 key={action}
                 label={activityLabels[action]}
                 variant={action === 'cancel' ? 'text' : 'secondary'}
-                disabled={!verified || confirm.pending}
+                disabled={!verified || confirm.pending || hasPendingBlocker}
                 onPress={() =>
                   confirm.open({
                     title: activityLabels[action],
@@ -697,26 +1030,35 @@ function ActivityDetail({
               {duplicate && <Notice tone="warning">Hành khách đã có đăng ký cho hoạt động này.</Notice>}
               <PassengerButton
                 label="Xem lại đăng ký"
-                disabled={!valid || !registrationReady || confirm.pending}
+                disabled={!valid || !registrationReady || confirm.pending || hasPendingBlocker}
                 onPress={() =>
                   confirm.open({
                     title: 'Đăng ký hoạt động',
                     description: `${activity.name} · ${quantity} chỗ · ${passengerReference(passenger.trim(), passengerOptions)}`,
                     run: async () => {
+                      const trimmedPassenger = passenger.trim();
                       const current = await currentActivity('ACTIVITY_REGISTRATION');
                       if (
                         current.status !== 'OPEN' ||
                         Date.parse(current.endTime) <= Date.now() ||
                         (await currentRegistrations()).some(
                           row =>
-                            row.bookingPassengerId.toLowerCase() === passenger.trim().toLowerCase() &&
+                            row.bookingPassengerId.toLowerCase() === trimmedPassenger.toLowerCase() &&
                             ['PENDING', 'CONFIRMED'].includes(row.status),
                         )
                       ) {
                         throw new ApiError('Điều kiện đăng ký đã thay đổi.', 409, 'POS_REVERIFY');
                       }
-                      await pos.client.register(activity.id, passenger.trim(), quantity);
-                      await cache.invalidateQueries({ queryKey: pos.key });
+                      await runGuardedMutation(
+                        {
+                          kind: 'register',
+                          activityId: activity.id,
+                          bookingPassengerId: trimmedPassenger,
+                          quantity,
+                          createdAt: Date.now(),
+                        },
+                        () => pos.client.register(activity.id, trimmedPassenger, quantity),
+                      );
                       assertScope();
                       setPassenger('');
                       setSeats('1');
@@ -763,7 +1105,7 @@ function ActivityDetail({
                               compact
                               label="Sửa số chỗ"
                               variant="secondary"
-                              disabled={!registrationReady || confirm.pending}
+                              disabled={!registrationReady || confirm.pending || hasPendingBlocker}
                               onPress={() => {
                                 changedSeats.current = String(row.quantity);
                                 confirm.open({
@@ -790,7 +1132,7 @@ function ActivityDetail({
                               <PassengerButton
                                 compact
                                 label="Duyệt đăng ký"
-                                disabled={!registrationReady || confirm.pending}
+                                disabled={!registrationReady || confirm.pending || hasPendingBlocker}
                                 onPress={() =>
                                   confirm.open({
                                     title: 'Duyệt đăng ký',
@@ -804,7 +1146,7 @@ function ActivityDetail({
                             compact
                             label="Hủy đăng ký"
                             variant="text"
-                            disabled={!registrationReady || confirm.pending || Date.parse(activity.startTime) <= now}
+                            disabled={!registrationReady || confirm.pending || hasPendingBlocker || Date.parse(activity.startTime) <= now}
                             onPress={() =>
                               confirm.open({
                                 title: 'Hủy đăng ký',
@@ -897,7 +1239,7 @@ function ActivityDetail({
                             key={action}
                             label={attendanceLabels[action]}
                             variant={action === 'check-in' || action === 'complete' ? 'filled' : 'secondary'}
-                            disabled={!attendanceReady || confirm.pending}
+                            disabled={!attendanceReady || confirm.pending || hasPendingBlocker}
                             onPress={() =>
                               confirm.open({
                                 title: attendanceLabels[action],
