@@ -16,12 +16,13 @@ import { ApiError } from '@/lib/api';
 import { PosCardAction } from './PosCardAction';
 import { usePos, usePosRequests } from './PosLayout';
 import { PosPendingTransaction } from './PosPendingTransaction';
+import { PosProductReversalSheet } from './PosProductReversalSheet';
 import { PosSaleReceipt } from './PosSaleReceipt';
 import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
 import { PosStatementPanel } from './PosStatementPanel';
 import { passengerReference, passengersFromRequests } from './pos-access';
-import { salePrice, uuid, type Sale } from './pos-api';
-import { verifySaleIntent, verifySalePreflight } from './pos-lifecycle';
+import { productReviewPrice, salePrice, uuid, type Sale, type SaleKind } from './pos-api';
+import { parseProductQuantity, verifyProductSalePreflight, verifySaleIntent, verifySalePreflight } from './pos-lifecycle';
 import { samePosScope, usePosScopeGuard } from './pos-scope';
 import {
   acquireActiveSaleLock,
@@ -40,6 +41,7 @@ import {
   PosEmptyState,
   PosHeader,
   PosPage,
+  PosSearchField,
   PosSectionHeader,
   PosStatusBadge,
   QueryState,
@@ -48,17 +50,31 @@ import {
   uncertainWrite,
   usePosConfirmation,
 } from './pos-ui';
-import { recoverPendingSale } from './sale-journal-contract';
+import { isProductPendingSale, recoverPendingSale } from './sale-journal-contract';
 
 function formatMoney(value: number, currency: string) {
   return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 4 })} ${currency}`;
+}
+
+function normalizeSearch(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .toLowerCase()
+    .trim();
 }
 
 export function PosUsage() {
   const pos = usePos();
   const cache = useQueryClient();
   const assertScope = usePosScopeGuard();
-  const params = useLocalSearchParams<{ serviceId?: string }>();
+  const params = useLocalSearchParams<{ serviceId?: string; saleKind?: string; selectionId?: string }>();
+
+  const canSellServices = pos.capabilities.canSellServices;
+  const canSellProducts = pos.capabilities.canSellProducts;
+  const canReadStatements = pos.capabilities.canReadStatements;
+  const canSellAny = pos.capabilities.canSellAny;
 
   const sellable = useMemo(
     () => pos.scope.services.filter(service => service.permissions.includes('SERVICE_SALE')),
@@ -70,6 +86,20 @@ export function PosUsage() {
   );
 
   const paramServiceId = typeof params.serviceId === 'string' ? params.serviceId : '';
+  const paramSelectionId = typeof params.selectionId === 'string' ? params.selectionId : '';
+  const paramMode: SaleKind | null =
+    params.saleKind === 'PRODUCT' && canSellProducts
+      ? 'PRODUCT'
+      : paramServiceId && canSellServices
+        ? 'SERVICE'
+        : null;
+
+  const [selectedMode, setSelectedMode] = useState<SaleKind | null>(null);
+  const saleMode: SaleKind =
+    selectedMode && ((selectedMode === 'PRODUCT' && canSellProducts) || (selectedMode === 'SERVICE' && canSellServices))
+      ? selectedMode
+      : paramMode ?? (canSellServices ? 'SERVICE' : 'PRODUCT');
+
   const [selectedServiceId, setServiceId] = useState<string | null>(null);
   const serviceId =
     selectedServiceId !== null
@@ -78,6 +108,11 @@ export function PosUsage() {
         ? paramServiceId
         : '';
 
+  const [selectedMenuSelectionId, setSelectedMenuSelectionId] = useState<string | null>(null);
+  const [menuSearch, setMenuSearch] = useState('');
+  const [productQtyText, setProductQtyText] = useState('1');
+  const [menuOnlyHint, setMenuOnlyHint] = useState(false);
+
   const [account, setAccount] = useState('');
   const [passenger, setPassenger] = useState('');
   const [identified, setIdentified] = useState<{ bookingPassengerId: string; passengerName: string }>();
@@ -85,6 +120,7 @@ export function PosUsage() {
   const [lookup, setLookup] = useState<{ account: string; passenger: string }>();
   const [receipt, setReceipt] = useState<Sale>();
   const [selectedSale, setSelectedSale] = useState('');
+  const [reversingSale, setReversingSale] = useState<Sale | null>(null);
   const [issue, setIssue] = useState<string>();
 
   const service = sellable.find(item => item.serviceId === serviceId);
@@ -95,13 +131,49 @@ export function PosUsage() {
   const pending = useQuery({
     queryKey: pendingKey,
     queryFn: () => readPendingSale(saleScope),
-    enabled: sellable.length > 0,
+    enabled: canSellAny,
     retry: false,
     staleTime: 0,
   });
 
+  const menuQuery = useQuery({
+    queryKey: [...pos.key, 'menu-items'],
+    queryFn: ({ signal }) => pos.client.menuItems(signal),
+    enabled: canSellProducts,
+    retry: false,
+  });
+
+  const scopedMenuItems = useMemo(() => {
+    if (menuQuery.error || !menuQuery.data) return [];
+    const targetTerminal = terminalId.toLowerCase();
+    const targetArea = areaId.toLowerCase();
+    return menuQuery.data.filter(
+      item =>
+        item.terminalId.toLowerCase() === targetTerminal
+        && item.areaId.toLowerCase() === targetArea,
+    );
+  }, [areaId, menuQuery.data, menuQuery.error, terminalId]);
+
+  const filteredMenuItems = useMemo(() => {
+    const q = normalizeSearch(menuSearch);
+    if (!q) return scopedMenuItems;
+    return scopedMenuItems.filter(item =>
+      normalizeSearch(
+        `${item.displayName} ${item.itemCode ?? ''} ${item.productCode ?? ''} ${item.menuCode} ${item.portionDescription ?? ''}`,
+      ).includes(q),
+    );
+  }, [menuSearch, scopedMenuItems]);
+
+  const activeSelectionId =
+    selectedMenuSelectionId !== null
+      ? selectedMenuSelectionId
+      : scopedMenuItems.some(item => item.selectionId === paramSelectionId)
+        ? paramSelectionId
+        : '';
+  const selectedMenuItem = scopedMenuItems.find(item => item.selectionId === activeSelectionId);
+
   const canReadRequests = pos.capabilities.canReadRequests;
-  const requests = usePosRequests(pos, sellable.length > 0);
+  const requests = usePosRequests(pos, canSellAny);
   const passengerOptions = useMemo(
     () => (requests.error ? [] : passengersFromRequests(pos.scope.services, requests.data ?? [])),
     [pos.scope.services, requests.data, requests.error],
@@ -110,7 +182,7 @@ export function PosUsage() {
   const statement = useQuery({
     queryKey: [...pos.key, 'statement', lookup?.account, lookup?.passenger],
     queryFn: ({ signal }) => pos.client.statement(lookup!.account, lookup!.passenger, signal),
-    enabled: !!lookup && sellable.length > 0,
+    enabled: !!lookup && canReadStatements,
     retry: false,
     staleTime: 0,
   });
@@ -118,14 +190,15 @@ export function PosUsage() {
   const detail = useQuery({
     queryKey: [...pos.key, 'sale', selectedSale],
     queryFn: ({ signal }) => pos.client.sale(selectedSale, signal),
-    enabled: !!selectedSale && sellable.length > 0,
+    enabled: !!selectedSale && canSellAny,
     retry: false,
   });
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
     const tasks: Promise<unknown>[] = [pos.refreshSession(), pending.refetch()];
+    if (canSellProducts) tasks.push(menuQuery.refetch());
     if (canReadRequests) tasks.push(requests.refetch());
-    if (lookup) tasks.push(statement.refetch());
+    if (lookup && canReadStatements) tasks.push(statement.refetch());
     if (selectedSale) tasks.push(detail.refetch());
     await Promise.allSettled(tasks);
   });
@@ -139,45 +212,92 @@ export function PosUsage() {
 
   const recovery = pending.data?.kind === 'own' ? pending.data.sale : undefined;
   const hasBlockingPending = pending.data !== null && pending.data !== undefined;
-  const canReplay = !!recovery && sellable.some(item => item.serviceId === recovery.input.serviceId);
+  const canReplay = !!recovery && (
+    isProductPendingSale(recovery)
+      ? canSellProducts
+      : sellable.some(item => item.serviceId === recovery.input.serviceId)
+  );
 
-  const budget = matched && !statement.error ? statement.data?.budget : undefined;
+  const budget = matched && canReadStatements && !statement.error ? statement.data?.budget : undefined;
   const price = service?.unitPrice;
   const selectedPrice = salePrice.safeParse({ amount: price, currency: service?.currency });
+
+  const productQtyCheck = parseProductQuantity(productQtyText, selectedMenuItem?.remainingStock ?? null);
+  const selectedProductPrice = selectedMenuItem
+    ? productReviewPrice.safeParse({
+      amount: selectedMenuItem.approvedUnitPrice,
+      currency: selectedMenuItem.currency,
+      approvalRevision: selectedMenuItem.approvalRevision,
+    })
+    : null;
+  const productOutOfStock = !!selectedMenuItem
+    && (!selectedMenuItem.available || (selectedMenuItem.remainingStock !== null && selectedMenuItem.remainingStock <= 0));
+  const productBaseSubtotal =
+    selectedProductPrice?.success && productQtyCheck.quantity
+      ? selectedProductPrice.data.amount * productQtyCheck.quantity
+      : null;
+
   const existingRequest =
-    !requests.error &&
-    requests.data?.some(
+    saleMode === 'SERVICE'
+    && !requests.error
+    && requests.data?.some(
       row =>
-        row.serviceId === serviceId &&
-        row.bookingPassengerId === bookingPassengerId &&
-        ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(row.status),
+        row.serviceId === serviceId
+        && row.bookingPassengerId === bookingPassengerId
+        && ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(row.status),
     );
 
-  const fundsIssue =
-    budget &&
-    service &&
-    price != null &&
-    price > 0 &&
-    (service.currency !== budget.currency
-      ? 'Đơn giá và hạn mức dùng khác loại tiền. Không tự quy đổi tiền tệ.'
-      : price > budget.accountRemaining || price > budget.remainingAmount
-        ? 'Hạn mức còn khả dụng không đủ cho một lượt sử dụng.'
-        : undefined);
+  const fundsIssue = saleMode === 'SERVICE'
+    ? (budget && service && price != null && price > 0
+      ? (service.currency !== budget.currency
+        ? 'Đơn giá và hạn mức dùng khác loại tiền. Không tự quy đổi tiền tệ.'
+        : price > budget.accountRemaining || price > budget.remainingAmount
+          ? 'Hạn mức còn khả dụng không đủ cho một lượt sử dụng.'
+          : undefined)
+      : undefined)
+    : (budget && selectedMenuItem && selectedProductPrice?.success && productBaseSubtotal !== null
+      ? (selectedProductPrice.data.currency !== budget.currency
+        ? 'Đơn giá sản phẩm và hạn mức dùng khác loại tiền. Không tự quy đổi tiền tệ.'
+        : productBaseSubtotal > budget.accountRemaining || productBaseSubtotal > budget.remainingAmount
+          ? 'Hạn mức còn khả dụng không đủ cho tạm tính số lượng đã chọn.'
+          : undefined)
+      : undefined);
 
   const scheduleTrimmed = schedule.trim();
   const scheduleValid = !scheduleTrimmed || uuid.safeParse(scheduleTrimmed).success;
 
-  const canReview =
-    !!service &&
-    selectedPrice.success &&
-    validIds &&
-    !!budget &&
-    !fundsIssue &&
-    !statement.isFetching &&
-    pending.data === null &&
-    !pending.error &&
-    !pending.isFetching &&
-    scheduleValid;
+  const canReviewService =
+    saleMode === 'SERVICE'
+    && canSellServices
+    && !!service
+    && selectedPrice.success
+    && validIds
+    && !!budget
+    && !fundsIssue
+    && !statement.isFetching
+    && pending.data === null
+    && !pending.error
+    && !pending.isFetching
+    && scheduleValid;
+
+  const canReviewProduct =
+    saleMode === 'PRODUCT'
+    && canSellProducts
+    && canReadStatements
+    && !!selectedMenuItem
+    && !productOutOfStock
+    && !!selectedProductPrice?.success
+    && !!productQtyCheck.quantity
+    && validIds
+    && !!budget
+    && !fundsIssue
+    && !statement.isFetching
+    && !menuQuery.isFetching
+    && pending.data === null
+    && !pending.error
+    && !pending.isFetching;
+
+  const canReview = saleMode === 'SERVICE' ? canReviewService : canReviewProduct;
 
   const confirm = usePosConfirmation(
     () => { void pos.refreshSession(); },
@@ -212,6 +332,7 @@ export function PosUsage() {
   async function submit(work: PendingSale) {
     if (!acquireActiveSaleLock(terminalId)) throw new ApiError('Giao dịch đang được xử lý.', 409, 'POS_SALE_BUSY');
     setIssue(undefined);
+    setMenuOnlyHint(false);
     setReceipt(undefined);
     setSelectedSale('');
     try {
@@ -239,17 +360,48 @@ export function PosUsage() {
       if (!samePosScope(context, pos.scope)) throw new ApiError('Ngữ cảnh đã thay đổi.', 409, 'POS_REVERIFY');
       cache.setQueryData([...pos.key, 'context'], context);
 
-      const current = context.services.find(item => item.serviceId === work.input.serviceId);
-      if (!current?.permissions.includes('SERVICE_SALE')) {
-        throw new ApiError('Quyền sử dụng dịch vụ đã thay đổi.', 403);
+      if (isProductPendingSale(work)) {
+        if (!context.terminal.permissions.includes('SERVICE_SALE')) {
+          throw new ApiError('Thiết bị POS không còn quyền bán sản phẩm.', 403);
+        }
+        const freshMenu = await pos.client.menuItems();
+        assertScope();
+        cache.setQueryData([...pos.key, 'menu-items'], freshMenu);
+        const currentItem = freshMenu.find(item => item.selectionId === work.input.menuItemSelectionId);
+        const latestStatement = canReadStatements
+          ? await pos.client.statement(work.input.onboardAccountId, work.input.bookingPassengerId)
+          : undefined;
+        assertScope();
+        if (latestStatement) {
+          cache.setQueryData(
+            [...pos.key, 'statement', work.input.onboardAccountId, work.input.bookingPassengerId],
+            latestStatement,
+          );
+        }
+        verifyProductSalePreflight(
+          currentItem,
+          { terminalId, areaId },
+          {
+            selectionId: work.input.menuItemSelectionId,
+            productId: work.productId,
+            quantity: work.input.quantity,
+            reviewed: work.reviewPrice,
+          },
+          latestStatement?.budget,
+          false,
+        );
+      } else {
+        const current = context.services.find(item => item.serviceId === work.input.serviceId);
+        if (!current?.permissions.includes('SERVICE_SALE')) {
+          throw new ApiError('Quyền sử dụng dịch vụ đã thay đổi.', 403);
+        }
+        const latest = await pos.client.statement(work.input.onboardAccountId, work.input.bookingPassengerId);
+        assertScope();
+        cache.setQueryData([...pos.key, 'statement', work.input.onboardAccountId, work.input.bookingPassengerId], latest);
+        verifySalePreflight(current, latest.budget, work.reviewPrice, false);
       }
 
-      const latest = await pos.client.statement(work.input.onboardAccountId, work.input.bookingPassengerId);
-      assertScope();
-      cache.setQueryData([...pos.key, 'statement', work.input.onboardAccountId, work.input.bookingPassengerId], latest);
-      verifySalePreflight(current, latest.budget, work.reviewPrice, false);
-
-      // Persist the exact reviewed request before its first and only POST.
+      // Persist the exact immutable reviewed request before its first and only POST.
       try {
         await savePendingSale(saleScope, work);
       } catch {
@@ -261,12 +413,25 @@ export function PosUsage() {
       let result: Sale;
       try {
         assertScope();
-        result = await pos.client.recordSale(work.input, work.reviewPrice);
-        verifySaleIntent(result, work.input, { terminalId, areaId, owner: pos.owner }, work.reviewPrice);
+        if (isProductPendingSale(work)) {
+          result = await pos.client.recordProductSale(work.input, work.reviewPrice, work.productId);
+          verifySaleIntent(result, work.input, { terminalId, areaId, owner: pos.owner }, work.reviewPrice, {
+            productId: work.productId,
+            approvalRevision: work.reviewPrice.approvalRevision,
+          });
+        } else {
+          result = await pos.client.recordSale(work.input, work.reviewPrice);
+          verifySaleIntent(result, work.input, { terminalId, areaId, owner: pos.owner }, work.reviewPrice);
+        }
         assertScope();
       } catch (error) {
-        if (error instanceof ApiError && error.code === 'POS_PRICE_CHANGED') {
-          void cache.invalidateQueries({ queryKey: pos.key });
+        if (error instanceof ApiError) {
+          if (error.code === 'POS_PRICE_CHANGED' || error.code === 'POS_STOCK_EXHAUSTED') {
+            void cache.invalidateQueries({ queryKey: pos.key });
+          }
+          if (error.code === 'SERVICE_MENU_ONLY_USE_PRODUCT_SALE' && canSellProducts) {
+            setMenuOnlyHint(true);
+          }
         }
         if (
           uncertainWrite(error) ||
@@ -285,11 +450,18 @@ export function PosUsage() {
       }
 
       setReceipt(result);
-      setServiceId('');
-      setSchedule('');
+      if (isProductPendingSale(work)) {
+        setSelectedMenuSelectionId('');
+        setProductQtyText('1');
+      } else {
+        setServiceId('');
+        setSchedule('');
+      }
       setAccount(result.onboardAccountId);
       setPassenger(result.bookingPassengerId);
-      setLookup({ account: result.onboardAccountId, passenger: result.bookingPassengerId });
+      if (canReadStatements) {
+        setLookup({ account: result.onboardAccountId, passenger: result.bookingPassengerId });
+      }
       try {
         await clearPendingSale(saleScope, work.input.idempotencyKey);
         updatePending(null);
@@ -303,18 +475,69 @@ export function PosUsage() {
   }
 
   function openReviewConfirmation() {
-    if (!canReview || !service || !selectedPrice.success) return;
-    const passengerDisplay =
+    if (!canReview) return;
+    const passengerDisplayName =
       identified?.bookingPassengerId === bookingPassengerId
         ? identified.passengerName
         : passengerReference(bookingPassengerId, passengerOptions);
+
+    if (saleMode === 'PRODUCT') {
+      if (!selectedMenuItem || !selectedProductPrice?.success || !productQtyCheck.quantity || productBaseSubtotal === null) return;
+      const quantity = productQtyCheck.quantity;
+      const key = nativeUuid.v4();
+      const input = {
+        saleKind: 'PRODUCT' as const,
+        menuItemSelectionId: selectedMenuItem.selectionId,
+        bookingPassengerId,
+        onboardAccountId: accountId,
+        quantity,
+        idempotencyKey: key,
+      };
+      const work: PendingSale = {
+        version: 3,
+        endpoint: 'reviewed',
+        state: 'PENDING_VERIFICATION',
+        saleKind: 'PRODUCT',
+        productId: selectedMenuItem.productId,
+        serviceName: selectedMenuItem.displayName,
+        unitCode: selectedMenuItem.unitCode,
+        taxIncluded: selectedMenuItem.taxIncluded,
+        reviewPrice: selectedProductPrice.data,
+        input,
+        originalRequest: {
+          ...input,
+          reviewedUnitPrice: selectedProductPrice.data.amount,
+          expectedCurrency: selectedProductPrice.data.currency,
+          expectedApprovalRevision: selectedProductPrice.data.approvalRevision,
+        },
+      };
+      const unitSuffix = selectedMenuItem.unitCode ? ` ${selectedMenuItem.unitCode}` : '';
+      confirm.open({
+        title: 'Xác nhận bán sản phẩm',
+        description: [
+          `${selectedMenuItem.displayName} · ${quantity}${unitSuffix}`,
+          `Đơn giá duyệt: ${formatMoney(selectedProductPrice.data.amount, selectedProductPrice.data.currency)} (phiên bản #${selectedProductPrice.data.approvalRevision})`,
+          selectedMenuItem.taxIncluded
+            ? `Tạm tính (đã gồm thuế): ${formatMoney(productBaseSubtotal, selectedProductPrice.data.currency)}`
+            : `Tạm tính trước thuế: ${formatMoney(productBaseSubtotal, selectedProductPrice.data.currency)} (tổng cuối cùng sẽ bao gồm thuế do hệ thống tính)`,
+          `Hành khách: ${passengerDisplayName}`,
+          `Điểm phục vụ: ${pos.scope.terminal.name}`,
+        ].join('\n'),
+        run: () => submit(work),
+      });
+      return;
+    }
+
+    if (!service || !selectedPrice.success) return;
     const work: PendingSale = {
       version: 2,
       endpoint: 'reviewed',
       state: 'PENDING_VERIFICATION',
+      saleKind: 'SERVICE',
       serviceName: service.name,
       reviewPrice: selectedPrice.data,
       input: {
+        saleKind: 'SERVICE',
         serviceId,
         onboardAccountId: accountId,
         bookingPassengerId,
@@ -330,11 +553,11 @@ export function PosUsage() {
     };
 
     confirm.open({
-      title: 'Xác nhận giao dịch',
+      title: 'Xác nhận giao dịch dịch vụ',
       description: [
         `${work.serviceName} · 1 lượt`,
-        `Tổng ghi nhận: ${formatMoney(selectedPrice.data.amount, selectedPrice.data.currency)}`,
-        `Hành khách: ${passengerDisplay}`,
+        `Đơn giá duyệt: ${formatMoney(selectedPrice.data.amount, selectedPrice.data.currency)} (tổng cuối cùng có thể bao gồm thuế áp dụng)`,
+        `Hành khách: ${passengerDisplayName}`,
         `Điểm phục vụ: ${pos.scope.terminal.name}`,
       ].join('\n'),
       run: () => submit(work),
@@ -387,13 +610,13 @@ export function PosUsage() {
     expiresAt: pos.expiresAt,
   });
 
-  if (!sellable.length) {
+  if (!canSellAny) {
     return (
-      <PosPage title="Ghi nhận dịch vụ" wide>
+      <PosPage title="Ghi nhận sử dụng & bán hàng" wide>
         <PosEmptyState
           icon="lock"
-          title="Chưa có quyền ghi nhận dịch vụ mới"
-          description="Điểm phục vụ hoặc tài khoản hiện tại chưa được cấp quyền ghi nhận sử dụng dịch vụ và tra cứu hạn mức."
+          title="Chưa có quyền ghi nhận sử dụng hoặc bán hàng"
+          description="Điểm phục vụ hoặc tài khoản hiện tại chưa được cấp quyền ghi nhận dịch vụ hoặc bán sản phẩm."
         />
       </PosPage>
     );
@@ -406,20 +629,54 @@ export function PosUsage() {
         ? passengerReference(bookingPassengerId, passengerOptions)
         : null;
 
-  const activeStep = !validPassenger ? 1 : !budget ? 2 : !service ? 3 : 4;
+  const hasChosenItem = saleMode === 'SERVICE' ? !!service : !!selectedMenuItem;
+  const activeStep = !validPassenger ? 1 : !budget ? 2 : !hasChosenItem ? 3 : 4;
 
   return (
-    <PosPage title="Ghi nhận dịch vụ" wide refresh={onRefresh} refreshing={refreshing}>
+    <PosPage title="Ghi nhận sử dụng & bán hàng" wide refresh={onRefresh} refreshing={refreshing}>
       <PosHeader
         eyebrow="GIAO DỊCH HẠN MỨC"
-        title="Ghi nhận dịch vụ"
-        subtitle={`${pos.scope.terminal.name} · Ghi nhận theo hạn mức nội bộ (1 lượt / giao dịch)`}
+        title="Ghi nhận sử dụng & bán hàng"
+        subtitle={`${pos.scope.terminal.name} · Ghi nhận vào hạn mức nội bộ trên tàu`}
         right={<PosSessionStatus health={health} compact onDark />}
       />
 
       {!!pos.sessionError && (
         <Notice tone="error" retry={onRefresh}>
           {posError(pos.sessionError)}
+        </Notice>
+      )}
+
+      {canSellServices && canSellProducts && (
+        <View style={styles.modeRow}>
+          {(
+            [
+              ['SERVICE', 'Dịch vụ (1 lượt)'],
+              ['PRODUCT', 'Sản phẩm thực đơn'],
+            ] as const
+          ).map(([mode, label]) => {
+            const active = saleMode === mode;
+            return (
+              <Pressable
+                key={mode}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                disabled={confirm.pending || confirm.isOpen}
+                onPress={() => {
+                  setSelectedMode(mode);
+                  setMenuOnlyHint(false);
+                }}
+                style={[styles.modeChip, active && styles.modeChipActive]}>
+                <Text style={[styles.modeChipText, active && styles.modeChipTextActive]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
+      {menuOnlyHint && canSellProducts && saleMode === 'SERVICE' && (
+        <Notice tone="warning">
+          Dịch vụ vừa chọn chỉ bán qua thực đơn sản phẩm đã duyệt. Bạn có thể chuyển sang tab Sản phẩm thực đơn để chọn món phù hợp.
         </Notice>
       )}
 
@@ -438,13 +695,16 @@ export function PosUsage() {
       {receipt && (
         <PosSaleReceipt
           sale={receipt}
-          serviceName={serviceNameById.get(receipt.serviceId)}
+          serviceName={receipt.serviceId ? serviceNameById.get(receipt.serviceId) : undefined}
           passengerLabel={
             identified?.bookingPassengerId === receipt.bookingPassengerId
               ? identified.passengerName
               : passengerReference(receipt.bookingPassengerId, passengerOptions)
           }
           confirmed
+          canReverse={canSellProducts}
+          verified={pos.verified}
+          onReverse={setReversingSale}
         />
       )}
 
@@ -544,50 +804,58 @@ export function PosUsage() {
                 {budget && <PosStatusBadge label="Đã xác minh" tone="completed" />}
               </View>
 
-              <Field
-                label="Mã tài khoản trên tàu"
-                value={account}
-                onChangeText={updateAccount}
-                maxLength={36}
-                editable={!hasBlockingPending && !confirm.pending && !confirm.isOpen}
-                placeholder="Nhập mã tài khoản trên tàu để kiểm tra hạn mức"
-                error={account.trim() && !validAccount ? 'Mã tài khoản trên tàu chưa đúng định dạng.' : undefined}
-              />
+              {!canReadStatements ? (
+                <Notice tone="warning">
+                  Thiết bị POS hiện chỉ có quyền bán sản phẩm nhưng chưa có dịch vụ được cấp quyền SERVICE_SALE để tra cứu sao kê hạn mức hành khách theo hợp đồng máy chủ hiện tại. Không thể bỏ qua bước xác minh hạn mức; liên hệ quản lý để cấu hình quyền tra cứu sao kê.
+                </Notice>
+              ) : (
+                <>
+                  <Field
+                    label="Mã tài khoản trên tàu"
+                    value={account}
+                    onChangeText={updateAccount}
+                    maxLength={36}
+                    editable={!hasBlockingPending && !confirm.pending && !confirm.isOpen}
+                    placeholder="Nhập mã tài khoản trên tàu để kiểm tra hạn mức"
+                    error={account.trim() && !validAccount ? 'Mã tài khoản trên tàu chưa đúng định dạng.' : undefined}
+                  />
 
-              <PassengerButton
-                label={budget ? 'Kiểm tra lại hạn mức' : 'Kiểm tra hạn mức hành khách'}
-                variant={budget ? 'secondary' : 'filled'}
-                disabled={!validIds || !pos.verified || confirm.pending || confirm.isOpen}
-                loading={statement.isFetching}
-                onPress={() => {
-                  if (matched) void statement.refetch();
-                  else {
-                    setSelectedSale('');
-                    setLookup({ account: accountId, passenger: bookingPassengerId });
-                  }
-                }}
-              />
+                  <PassengerButton
+                    label={budget ? 'Kiểm tra lại hạn mức' : 'Kiểm tra hạn mức hành khách'}
+                    variant={budget ? 'secondary' : 'filled'}
+                    disabled={!validIds || !pos.verified || confirm.pending || confirm.isOpen}
+                    loading={statement.isFetching}
+                    onPress={() => {
+                      if (matched) void statement.refetch();
+                      else {
+                        setSelectedSale('');
+                        setLookup({ account: accountId, passenger: bookingPassengerId });
+                      }
+                    }}
+                  />
 
-              {lookup && <QueryState query={statement} />}
+                  {lookup && <QueryState query={statement} />}
 
-              {budget && (
-                <View style={styles.allowanceHighlight}>
-                  <Text style={styles.allowanceLabel}>Hạn mức còn khả dụng của hành khách</Text>
-                  <Text style={styles.allowanceValue}>
-                    {formatMoney(budget.remainingAmount, budget.currency)}
-                  </Text>
-                  <Text style={styles.allowanceSub}>
-                    Tài khoản còn khả dụng: {formatMoney(budget.accountRemaining, budget.currency)}
-                  </Text>
-                </View>
+                  {budget && (
+                    <View style={styles.allowanceHighlight}>
+                      <Text style={styles.allowanceLabel}>Hạn mức còn khả dụng của hành khách</Text>
+                      <Text style={styles.allowanceValue}>
+                        {formatMoney(budget.remainingAmount, budget.currency)}
+                      </Text>
+                      <Text style={styles.allowanceSub}>
+                        Tài khoản còn khả dụng: {formatMoney(budget.accountRemaining, budget.currency)}
+                      </Text>
+                    </View>
+                  )}
+                </>
               )}
             </View>
           )}
         </View>
 
         <View style={posPane}>
-          {/* STEP 3: Service Selection */}
-          {budget && (
+          {/* STEP 3: Service or Product Selection */}
+          {budget && saleMode === 'SERVICE' && canSellServices && (
             <View style={styles.stepCard}>
               <View style={styles.stepHeader}>
                 <PosSectionHeader title="Bước 3: Chọn dịch vụ (1 lượt)" />
@@ -607,6 +875,7 @@ export function PosUsage() {
                       onPress={() => {
                         setServiceId(item.serviceId);
                         setSchedule('');
+                        setMenuOnlyHint(false);
                       }}
                       android_ripple={{ color: posTheme.brand.tealSoft }}
                       style={({ pressed }) => [
@@ -656,47 +925,224 @@ export function PosUsage() {
             </View>
           )}
 
-          {/* STEP 4 & 5: Sale Review & Confirm */}
-          {budget && service && (
+          {budget && saleMode === 'PRODUCT' && canSellProducts && (
+            <View style={styles.stepCard}>
+              <View style={styles.stepHeader}>
+                <PosSectionHeader title="Bước 3: Chọn sản phẩm & số lượng" />
+                {selectedMenuItem && (
+                  <PosStatusBadge
+                    label={selectedMenuItem.remainingStock !== null ? `Còn ${selectedMenuItem.remainingStock}` : 'Còn hàng'}
+                    tone={productOutOfStock ? 'error' : 'active'}
+                  />
+                )}
+              </View>
+
+              <PosSearchField
+                label="Tìm sản phẩm thực đơn"
+                value={menuSearch}
+                onChangeText={setMenuSearch}
+                placeholder="Tên sản phẩm, mã món…"
+              />
+
+              <QueryState query={menuQuery} />
+
+              {!menuQuery.isPending && !menuQuery.error && filteredMenuItems.length === 0 && (
+                <Notice tone="neutral">
+                  {menuSearch
+                    ? 'Không tìm thấy sản phẩm khớp từ khóa tìm kiếm.'
+                    : 'Điểm phục vụ này hiện chưa có sản phẩm nào trong thực đơn được phê duyệt.'}
+                </Notice>
+              )}
+
+              {filteredMenuItems.length > 0 && (
+                <View style={styles.serviceList}>
+                  {filteredMenuItems.map(item => {
+                    const selected = item.selectionId === activeSelectionId;
+                    const outOfStock = !item.available || (item.remainingStock !== null && item.remainingStock <= 0);
+                    return (
+                      <Pressable
+                        key={item.selectionId}
+                        disabled={outOfStock || hasBlockingPending || confirm.pending || confirm.isOpen}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected, checked: selected, disabled: outOfStock }}
+                        onPress={() => {
+                          setSelectedMenuSelectionId(item.selectionId);
+                          setProductQtyText('1');
+                        }}
+                        android_ripple={{ color: posTheme.brand.tealSoft }}
+                        style={({ pressed }) => [
+                          styles.serviceOption,
+                          selected && styles.serviceOptionSelected,
+                          outOfStock && { opacity: 0.55 },
+                          pressed && { opacity: 0.85 },
+                        ]}>
+                        <View style={styles.serviceOptionCopy}>
+                          <Text style={styles.serviceOptionName} numberOfLines={2}>{item.displayName}</Text>
+                          {!!item.portionDescription && (
+                            <Text style={styles.productSub} numberOfLines={1}>{item.portionDescription}</Text>
+                          )}
+                          <Text style={styles.serviceOptionPrice}>
+                            {formatMoney(item.approvedUnitPrice, item.currency)}
+                            {item.unitCode ? ` / ${item.unitCode}` : ''}
+                            {' · '}
+                            {item.taxIncluded ? 'Đã gồm thuế' : 'Chưa gồm thuế'}
+                          </Text>
+                        </View>
+                        <PosStatusBadge
+                          label={
+                            outOfStock
+                              ? 'Hết hàng'
+                              : item.remainingStock !== null
+                                ? `Còn ${item.remainingStock}`
+                                : 'Còn hàng'
+                          }
+                          tone={outOfStock ? 'error' : 'completed'}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+
+              {selectedMenuItem && !productOutOfStock && (
+                <View style={styles.qtyRow}>
+                  <View style={styles.qtyFieldWrap}>
+                    <Field
+                      label={`Số lượng${selectedMenuItem.unitCode ? ` (${selectedMenuItem.unitCode})` : ''}`}
+                      value={productQtyText}
+                      keyboardType="number-pad"
+                      maxLength={3}
+                      editable={!hasBlockingPending && !confirm.pending && !confirm.isOpen}
+                      onChangeText={setProductQtyText}
+                      error={productQtyCheck.error}
+                    />
+                  </View>
+                  <View style={styles.qtyButtons}>
+                    <PassengerButton
+                      compact
+                      label="−"
+                      variant="secondary"
+                      disabled={
+                        hasBlockingPending || confirm.pending || confirm.isOpen
+                        || !productQtyCheck.quantity || productQtyCheck.quantity <= 1
+                      }
+                      onPress={() => {
+                        const next = Math.max(1, (productQtyCheck.quantity ?? 1) - 1);
+                        setProductQtyText(String(next));
+                      }}
+                    />
+                    <PassengerButton
+                      compact
+                      label="+"
+                      variant="secondary"
+                      disabled={
+                        hasBlockingPending || confirm.pending || confirm.isOpen
+                        || (productQtyCheck.quantity ?? 0) >= Math.min(500, selectedMenuItem.remainingStock ?? 500)
+                      }
+                      onPress={() => {
+                        const maxQty = Math.min(500, selectedMenuItem.remainingStock ?? 500);
+                        const next = Math.min(maxQty, (productQtyCheck.quantity ?? 0) + 1);
+                        setProductQtyText(String(next));
+                      }}
+                    />
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* STEP 4: Sale Review & Confirm */}
+          {budget && ((saleMode === 'SERVICE' && service) || (saleMode === 'PRODUCT' && selectedMenuItem)) && (
             <View style={styles.stepCard}>
               <PosSectionHeader title="Bước 4: Xem lại & xác nhận giao dịch" />
 
-              <View style={styles.reviewBox}>
-                <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Hành khách</Text>
-                  <Text style={styles.reviewValue}>{passengerDisplay}</Text>
+              {saleMode === 'SERVICE' && service ? (
+                <View style={styles.reviewBox}>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Hành khách</Text>
+                    <Text style={styles.reviewValue}>{passengerDisplay}</Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Dịch vụ</Text>
+                    <Text style={styles.reviewValue}>{service.name}</Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Số lượng</Text>
+                    <Text style={styles.reviewValue}>1 lượt</Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Đơn giá duyệt</Text>
+                    <Text style={styles.reviewTotal}>
+                      {selectedPrice.success
+                        ? formatMoney(selectedPrice.data.amount, selectedPrice.data.currency)
+                        : 'Chưa có giá hợp lệ'}
+                    </Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Điểm phục vụ</Text>
+                    <Text style={styles.reviewValue}>{pos.scope.terminal.name}</Text>
+                  </View>
                 </View>
-                <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Dịch vụ</Text>
-                  <Text style={styles.reviewValue}>{service.name}</Text>
+              ) : selectedMenuItem ? (
+                <View style={styles.reviewBox}>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Hành khách</Text>
+                    <Text style={styles.reviewValue}>{passengerDisplay}</Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Sản phẩm</Text>
+                    <Text style={styles.reviewValue}>{selectedMenuItem.displayName}</Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Số lượng</Text>
+                    <Text style={styles.reviewValue}>
+                      {productQtyCheck.quantity ?? '—'}
+                      {selectedMenuItem.unitCode ? ` ${selectedMenuItem.unitCode}` : ''}
+                    </Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Đơn giá duyệt</Text>
+                    <Text style={styles.reviewValue}>
+                      {formatMoney(selectedMenuItem.approvedUnitPrice, selectedMenuItem.currency)}
+                    </Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>
+                      {selectedMenuItem.taxIncluded ? 'Tạm tính (đã gồm thuế)' : 'Tạm tính trước thuế'}
+                    </Text>
+                    <Text style={styles.reviewTotal}>
+                      {productBaseSubtotal !== null
+                        ? formatMoney(productBaseSubtotal, selectedMenuItem.currency)
+                        : '—'}
+                    </Text>
+                  </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Điểm phục vụ</Text>
+                    <Text style={styles.reviewValue}>{pos.scope.terminal.name}</Text>
+                  </View>
                 </View>
-                <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Số lượng</Text>
-                  <Text style={styles.reviewValue}>1 lượt</Text>
-                </View>
-                <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Tổng ghi nhận</Text>
-                  <Text style={styles.reviewTotal}>
-                    {selectedPrice.success
-                      ? formatMoney(selectedPrice.data.amount, selectedPrice.data.currency)
-                      : 'Chưa có giá hợp lệ'}
-                  </Text>
-                </View>
-                <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Điểm phục vụ</Text>
-                  <Text style={styles.reviewValue}>{pos.scope.terminal.name}</Text>
-                </View>
-              </View>
+              ) : null}
+
+              {saleMode === 'PRODUCT' && selectedMenuItem && !selectedMenuItem.taxIncluded && (
+                <Notice tone="info">
+                  Giá thực đơn chưa bao gồm thuế. Số tiền ghi nhận cuối cùng sẽ do máy chủ tính kèm thuế áp dụng.
+                </Notice>
+              )}
 
               {!!fundsIssue && <Notice tone="warning">{fundsIssue}</Notice>}
-              {!selectedPrice.success && (
+              {saleMode === 'SERVICE' && !selectedPrice.success && (
                 <Notice tone="warning">
                   Đơn giá hoặc loại tiền chưa hợp lệ để ghi nhận giao dịch. Không tự quy đổi tiền tệ.
                 </Notice>
               )}
+              {saleMode === 'PRODUCT' && selectedMenuItem && !selectedProductPrice?.success && (
+                <Notice tone="warning">
+                  Đơn giá hoặc loại tiền của sản phẩm chưa được hỗ trợ để ghi nhận giao dịch.
+                </Notice>
+              )}
 
               <PassengerButton
-                label="Xác nhận giao dịch"
+                label={saleMode === 'PRODUCT' ? 'Xác nhận bán sản phẩm' : 'Xác nhận giao dịch'}
                 icon="arrow_forward"
                 disabled={!canReview || !pos.verified || confirm.pending}
                 onPress={openReviewConfirmation}
@@ -711,14 +1157,28 @@ export function PosUsage() {
               selectedSaleId={selectedSale}
               saleDetailQuery={detail}
               verified={pos.verified}
+              canReverse={canSellProducts}
               serviceNameById={serviceNameById}
               onToggleSale={saleId =>
                 setSelectedSale(current => (current === saleId ? '' : saleId))
               }
+              onReverseSale={setReversingSale}
             />
           )}
         </View>
       </PosColumns>
+
+      <PosProductReversalSheet
+        sale={reversingSale}
+        onClose={() => setReversingSale(null)}
+        onReversed={updated => {
+          if (receipt && receipt.saleId === updated.saleId) {
+            setReceipt(updated);
+          }
+          cache.setQueryData([...pos.key, 'sale', updated.saleId], updated);
+          void cache.invalidateQueries({ queryKey: pos.key });
+        }}
+      />
 
       {confirm.ui}
     </PosPage>
@@ -731,6 +1191,35 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
+  modeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  modeChip: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: posTheme.surface.border,
+    backgroundColor: posTheme.surface.card,
+    justifyContent: 'center',
+  },
+  modeChipActive: {
+    backgroundColor: posTheme.brand.tealSoft,
+    borderColor: posTheme.brand.teal,
+  },
+  modeChipText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: posTheme.text.secondary },
+  modeChipTextActive: { color: posTheme.brand.tealDark, fontWeight: '700' },
+  productSub: { fontSize: 12, lineHeight: 16, color: posTheme.text.muted },
+  qtyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+  },
+  qtyFieldWrap: { flex: 1 },
+  qtyButtons: { flexDirection: 'row', gap: spacing.xs, paddingBottom: 2 },
   stepChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,

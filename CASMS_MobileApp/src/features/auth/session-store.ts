@@ -33,10 +33,15 @@ export const useAuth = create<AuthState>(() => ({
 const KEY = 'aurora.auth.v1';
 let generation = 0;
 let lastSignedInAt = 0;
-let restoring: { runId: number; promise: Promise<void> } | undefined;
+type PendingRestoreCredential = { generation: number; backend: string; accessToken: string };
+let pendingRestoreCredential: PendingRestoreCredential | null = null;
+let restoring: { runId: number; generation: number; promise: Promise<void> } | undefined;
 let restoreRun = 0;
 function clearRestoring(runId: number) {
   if (restoring?.runId === runId) restoring = undefined;
+}
+function revokeAbandonedToken(backend: string, accessToken: string) {
+  void outgoingRevocation(backend, accessToken)().catch(() => {});
 }
 let refreshing: { generation: number; promise: Promise<void> } | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +92,7 @@ function save(session: Session | null, expectedVersion?: number) {
 function stopTimers() { clearTimeout(expiryTimer); clearTimeout(refreshTimer); }
 function clear(status: 'anonymous' | 'expired' | 'signed-out') {
   const cleanup = startSessionCleanup();
-  generation++; stopTimers(); api.setToken(null); queryClient.clear();
+  generation++; pendingRestoreCredential = null; stopTimers(); api.setToken(null); queryClient.clear();
   useAuth.setState({ status, mode: 'live', session: null, restoreError: null });
   useVoyageSelection.setState({ selection: null, handledRoutes: {}, switching: false });
   const persistence = save(null);
@@ -95,6 +100,7 @@ function clear(status: 'anonymous' | 'expired' | 'signed-out') {
   return { cleanup, persistence };
 }
 function publish(session: Session) {
+  pendingRestoreCredential = null;
   api.setToken(session.accessToken);
   useAuth.setState({ status: 'authenticated', mode: 'live', session, restoreError: null });
   stopTimers();
@@ -126,25 +132,47 @@ useVoyageSelection.subscribe((next, previous) => {
 });
 export const authActions = {
   restore() {
-    if (restoring) return restoring.promise;
+    if (restoring && restoring.generation === generation) return restoring.promise;
     const version = generation;
     const runId = ++restoreRun;
     const backend = getApiUrl();
     // Keep protected business authority unavailable throughout restoration.
     stopTimers();
     api.setToken(null);
+    pendingRestoreCredential = null;
     useAuth.setState({ status: 'restoring', mode: 'live', session: null, restoreError: null });
+    let settled = false;
     const promise = (async () => {
+      let raw: string | null = null;
+      try {
+        raw = Platform.OS === 'web' ? null : await SecureStore.getItemAsync(KEY);
+      } catch {
+        if (version !== generation) return;
+        // Recoverable SecureStore read failure: never grant stale authority, allow retry/logout.
+        useAuth.setState({
+          status: 'restore-unavailable',
+          mode: 'live',
+          session: null,
+          restoreError: 'Không thể truy cập bộ nhớ bảo mật trên thiết bị. Vui lòng thử lại hoặc đăng xuất.',
+        });
+        return;
+      }
+      if (version !== generation) return;
+      if (!raw) {
+        clear('anonymous');
+        return;
+      }
+
       let storedSession: Session | null = null;
       let storedVoyage: unknown = null;
       try {
-        const raw = Platform.OS === 'web' ? null : await SecureStore.getItemAsync(KEY);
-        if (version !== generation) return;
-        const stored = raw ? JSON.parse(raw) : null;
-        if (stored && typeof stored === 'object' && stored.backend === backend && stored.session) {
-          storedSession = readSession(JSON.stringify(stored.session), true);
-          storedVoyage = stored.voyage;
+        const stored = JSON.parse(raw);
+        if (!stored || typeof stored !== 'object' || stored.backend !== backend || !stored.session) {
+          clear('anonymous');
+          return;
         }
+        storedSession = readSession(JSON.stringify(stored.session), true);
+        storedVoyage = stored.voyage;
       } catch {
         if (version === generation) clear('anonymous');
         return;
@@ -160,22 +188,34 @@ export const authActions = {
         return;
       }
 
+      // Keep unverified credential private and generation-scoped for logout revocation only.
+      pendingRestoreCredential = {
+        generation: version,
+        backend,
+        accessToken: storedSession.accessToken,
+      };
+
       try {
         const requestedAt = Date.now();
         // Verify stored token with the server on an isolated client before publishing authority.
         const verifyClient = createApiClient({ baseUrl: () => backend });
         verifyClient.setToken(storedSession.accessToken);
         const dto = await verifyClient.request<LoginDto>('/auth/refresh', { method: 'POST' });
-        if (version !== generation || getApiUrl() !== backend) return;
 
         let verified: Session;
         try {
           verified = toSession(dto, requestedAt, storedSession.signedInAt);
         } catch {
-          clear('expired');
+          if (version === generation) clear('expired');
+          return;
+        }
+        if (version !== generation || getApiUrl() !== backend) {
+          // Concurrent logout or account switch superseded this restoration; revoke newly issued token.
+          revokeAbandonedToken(backend, verified.accessToken);
           return;
         }
         if (verified.user.id !== storedSession.user.id) {
+          revokeAbandonedToken(backend, verified.accessToken);
           clear('expired');
           return;
         }
@@ -198,7 +238,10 @@ export const authActions = {
         }
 
         await save(verified, version);
-        if (version !== generation || getApiUrl() !== backend) return;
+        if (version !== generation || getApiUrl() !== backend) {
+          revokeAbandonedToken(backend, verified.accessToken);
+          return;
+        }
         publish(verified);
       } catch (error) {
         if (version !== generation) return;
@@ -206,7 +249,7 @@ export const authActions = {
           clear('expired');
           return;
         }
-        // Transient network/server failure: keep recoverable stored credentials, deny stale authority.
+        // Transient network/server failure: keep private pending credential for logout revocation, deny stale authority.
         api.setToken(null);
         useVoyageSelection.setState({ selection: null, handledRoutes: {}, switching: false });
         useAuth.setState({
@@ -218,16 +261,20 @@ export const authActions = {
               ? error.message
               : 'Chưa thể kết nối máy chủ để xác minh phiên đăng nhập. Vui lòng kiểm tra mạng và thử lại.',
         });
-      } finally {
-        clearRestoring(runId);
       }
-    })();
-    restoring = { runId, promise };
+    })().finally(() => {
+      settled = true;
+      clearRestoring(runId);
+    });
+    if (!settled) {
+      restoring = { runId, generation: version, promise };
+    }
     return promise;
   },
   async login(username: string, password: string) {
     void startSessionCleanup();
     const version = ++generation;
+    pendingRestoreCredential = null;
     stopTimers();
     api.setToken(null); queryClient.clear();
     useAuth.setState({ status: 'anonymous', mode: 'live', session: null, restoreError: null });
@@ -290,7 +337,14 @@ export const authActions = {
   },
   async logout() {
     const session = useAuth.getState().session;
-    const revoke = session ? outgoingRevocation(getApiUrl(), session.accessToken) : null;
+    const pending = pendingRestoreCredential;
+    pendingRestoreCredential = null;
+    const revokeTarget = session
+      ? { backend: getApiUrl(), accessToken: session.accessToken }
+      : pending && pending.generation === generation
+        ? { backend: pending.backend, accessToken: pending.accessToken }
+        : null;
+    const revoke = revokeTarget ? outgoingRevocation(revokeTarget.backend, revokeTarget.accessToken) : null;
     // POS cleanup captures the outgoing bearer before clear withdraws local authority.
     const { cleanup, persistence } = clear('signed-out');
     const storage = logoutDeadline(persistence).then(() => true, () => false);

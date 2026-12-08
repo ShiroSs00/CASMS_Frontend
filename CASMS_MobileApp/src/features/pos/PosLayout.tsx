@@ -695,9 +695,9 @@ function ActiveSession({
     if (capabilities.canReadRequests) {
       items.push({ href: '/staff-pos/requests', label: 'Yêu cầu', icon: 'assignment_ind' });
     }
-    if (capabilities.canReadServices) {
-      items.push({ href: '/staff-pos/services', label: 'Dịch vụ', icon: 'room_service' });
-    } else if (capabilities.canSellServices) {
+    if (capabilities.canReadServices || capabilities.canReadMenu) {
+      items.push({ href: '/staff-pos/services', label: capabilities.canReadMenu && !capabilities.canReadServices ? 'Thực đơn' : 'Dịch vụ', icon: 'room_service' });
+    } else if (capabilities.canSellAny) {
       items.push({ href: '/staff-pos/usage', label: 'Hạn mức', icon: 'account_balance_wallet' });
     } else if (capabilities.canIssuePassengerCard || capabilities.canLookupPassengerCard) {
       items.push({ href: '/staff-pos/scanner', label: 'Quét thẻ', icon: 'qr_code_2' });

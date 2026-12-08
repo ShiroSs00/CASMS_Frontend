@@ -51,20 +51,134 @@ export const participation = z.object({
   id: uuid, registrationId: uuid, status: z.enum(['REGISTERED','CHECKED_IN','IN_PROGRESS','COMPLETED','NO_SHOW','CANCELLED']),
   checkInTime: optionalInstant, checkOutTime: optionalInstant,
 });
-export const saleInput = z.object({
-  serviceId: uuid, bookingPassengerId: uuid, onboardAccountId: uuid,
-  scheduleId: uuid.optional(), quantity: z.literal(1),
-  idempotencyKey: text.min(1).max(100).refine(value => value.trim() === value),
+export const saleKind = z.enum(['SERVICE', 'PRODUCT']);
+export const reversalKind = z.enum(['REFUND_ONLY', 'PHYSICAL_RETURN']);
+export const availableMenuItem = z.object({
+  selectionId: uuid,
+  menuId: uuid,
+  menuCode: text,
+  menuVersion: z.number().int().nonnegative(),
+  menuItemId: uuid,
+  productId: uuid,
+  productCode: optionalText,
+  itemCode: optionalText,
+  displayName: text.min(1),
+  portionDescription: optionalText,
+  unitCode: optionalText,
+  supplierId: optionalId,
+  supplierName: optionalText,
+  serviceId: optionalId,
+  areaId: uuid,
+  terminalId: uuid,
+  approvedUnitPrice: amount.positive(),
+  currency: text.regex(/^[A-Z]{3}$/),
+  taxCode: optionalText,
+  taxIncluded: z.boolean().default(false),
+  stockLimit: z.number().int().nonnegative().nullable().default(null),
+  soldQuantity: z.number().int().nonnegative().default(0),
+  remainingStock: z.number().int().nonnegative().nullable().default(null),
+  available: z.boolean(),
+  approvalRevision: z.number().int().nonnegative(),
 });
-// A local confirmation snapshot, never a new field in the Backend sale request.
+/**
+ * Allow-listed public receipt snapshot fields only.
+ * Confidential supplier cost/margin fields (e.g. unitCostVnd, costComponent) are stripped on decode.
+ */
+export const publicMenuItemSnapshot = z.object({
+  selectionId: optionalId,
+  menuId: optionalId,
+  menuCode: optionalText,
+  menuVersion: z.number().int().nonnegative().nullable().default(null),
+  menuItemId: optionalId,
+  productId: optionalId,
+  productCode: optionalText,
+  itemCode: optionalText,
+  displayName: optionalText,
+  portionDescription: optionalText,
+  unitCode: optionalText,
+  saleUnitPriceVnd: amount.nonnegative().nullable().default(null),
+  quantity: z.number().int().positive().max(500).nullable().default(null),
+  baseAmountVnd: amount.nonnegative().nullable().default(null),
+  taxCode: optionalText,
+  taxRate: z.number().finite().nonnegative().nullable().default(null),
+  taxIncluded: z.boolean().nullable().default(null),
+  taxBasis: optionalText,
+  taxAmountVnd: amount.nonnegative().nullable().default(null),
+  payableTotalVnd: amount.nonnegative().nullable().default(null),
+  currency: optionalText,
+  approvalRevision: z.number().int().nonnegative().nullable().default(null),
+  areaId: optionalId,
+  terminalId: optionalId,
+});
+export const idempotencyKeySchema = text.min(1).max(100).refine(value => value.trim() === value);
+export const serviceSaleInput = z.object({
+  saleKind: z.literal('SERVICE').optional(),
+  serviceId: uuid,
+  bookingPassengerId: uuid,
+  onboardAccountId: uuid,
+  scheduleId: uuid.optional(),
+  quantity: z.literal(1),
+  idempotencyKey: idempotencyKeySchema,
+});
+export const productSaleInput = z.object({
+  saleKind: z.literal('PRODUCT'),
+  menuItemSelectionId: uuid,
+  bookingPassengerId: uuid,
+  onboardAccountId: uuid,
+  quantity: z.number().int().min(1).max(500),
+  idempotencyKey: idempotencyKeySchema,
+});
+export const saleInput = serviceSaleInput;
+// Local confirmation snapshots, never unapproved Backend fields.
 export const salePrice = z.object({
   amount: amount.positive().refine(value => Number(value.toFixed(4)) === value),
   currency: z.enum(['USD', 'VND']),
 });
+export const productReviewPrice = salePrice.extend({
+  approvalRevision: z.number().int().nonnegative(),
+});
+export const reverseSaleInput = z.object({
+  reversalKind,
+  reason: text.trim().min(1).max(500),
+  returnedQuantity: z.number().int().min(1).max(500).optional(),
+}).superRefine((value, ctx) => {
+  if (value.reversalKind === 'PHYSICAL_RETURN' && value.returnedQuantity === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'Cần nhập số lượng hàng trả thực tế.' });
+  }
+  if (value.reversalKind === 'REFUND_ONLY' && value.returnedQuantity !== undefined) {
+    ctx.addIssue({ code: 'custom', message: 'Hoàn tiền không hoàn kho không kèm số lượng trả hàng.' });
+  }
+});
 export const sale = z.object({
-  saleId: uuid, terminalId: uuid, areaId: uuid, serviceId: uuid, onboardAccountId: uuid, bookingPassengerId: uuid, employeeId: uuid,
-  serviceRequestId: uuid, chargeId: uuid, unitPrice: amount.positive(),
-  quantity: z.literal(1), amount: amount.positive(), currency: z.enum(['USD', 'VND']), createdAt: instant, reversedAt: optionalInstant,
+  saleId: uuid,
+  terminalId: uuid,
+  areaId: uuid,
+  serviceId: optionalId,
+  serviceRequestId: optionalId,
+  onboardAccountId: uuid,
+  bookingPassengerId: uuid,
+  employeeId: uuid,
+  chargeId: uuid,
+  unitPrice: amount.positive(),
+  quantity: z.number().int().min(1).max(500),
+  amount: amount.positive(),
+  currency: z.enum(['USD', 'VND']),
+  createdAt: instant,
+  reversedAt: optionalInstant,
+  saleKind: saleKind.default('SERVICE'),
+  productId: optionalId,
+  menuItemSelectionId: optionalId,
+  menuItemSnapshot: publicMenuItemSnapshot.nullable().default(null),
+}).superRefine((value, ctx) => {
+  if (value.saleKind === 'SERVICE') {
+    if (!value.serviceId || !value.serviceRequestId || value.quantity !== 1) {
+      ctx.addIssue({ code: 'custom', message: 'Bản ghi dịch vụ thiếu thông tin bắt buộc.' });
+    }
+  } else {
+    if (!value.productId || !value.menuItemSelectionId) {
+      ctx.addIssue({ code: 'custom', message: 'Bản ghi sản phẩm thiếu mã sản phẩm hoặc mã thực đơn.' });
+    }
+  }
 });
 export const statement = z.object({
   budget: z.object({
@@ -83,9 +197,17 @@ export type PosRequest = z.infer<typeof request>;
 export type PosActivity = z.infer<typeof activityEntry>;
 export type PosParticipation = z.infer<typeof participation>;
 export type PosRegistration = z.infer<typeof registration>;
-export type SaleInput = z.infer<typeof saleInput>;
+export type SaleKind = z.infer<typeof saleKind>;
+export type ReversalKind = z.infer<typeof reversalKind>;
+export type AvailableMenuItem = z.infer<typeof availableMenuItem>;
+export type PublicMenuItemSnapshot = z.infer<typeof publicMenuItemSnapshot>;
+export type ServiceSaleInput = z.infer<typeof serviceSaleInput>;
+export type ProductSaleInput = z.infer<typeof productSaleInput>;
+export type SaleInput = ServiceSaleInput;
 export type Sale = z.infer<typeof sale>;
 export type SalePrice = z.infer<typeof salePrice>;
+export type ProductReviewPrice = z.infer<typeof productReviewPrice>;
+export type ReverseSaleInput = z.infer<typeof reverseSaleInput>;
 export type PosStatement = z.infer<typeof statement>;
 export type RequestAction = 'assign' | 'accept' | 'reject' | 'start' | 'complete' | 'cancel';
 export type AttendanceAction = 'check-in' | 'checkout' | 'complete' | 'no-show';
