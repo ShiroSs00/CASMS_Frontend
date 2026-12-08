@@ -1,5 +1,13 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  SUPPLIER_CAPABILITY_GROUP_CONFLICT:'Chỉ chọn năng lực trong cùng một nhóm dịch vụ và hoạt động, nhân sự hoặc bảo hiểm.',
+  SUPPLIER_CAPABILITY_IN_USE:'Chưa thể gỡ năng lực vì còn dữ liệu đang liên kết. Đối chiếu các đối tượng cần xử lý trước khi lưu lại.',
+  MENU_OFFERING_RETIRED:'Mục cung ứng đã ngừng áp dụng. Tải lại nguồn cung và thực đơn trước khi chọn mới.',
+  CRUISE_WORKFORCE_OFFERING_INVALID:'Phạm vi nhân lực không còn phù hợp năng lực, thời hạn hoặc trạng thái hiện hành. Tải lại lựa chọn; không thay đổi phân công đã xác nhận.',
+  WORKFORCE_MEMBER_POSITION_MISMATCH:'Thành viên không thuộc nhóm chức danh của đội.',
+  WORKFORCE_TEAM_POSITION_GROUP_MISMATCH:'Có chức danh không thuộc nhóm của đội nhân lực. Kiểm tra lại định biên.',
+  WORKFORCE_OFFERING_GROUP_MISMATCH:'Chọn phạm vi hợp đồng đúng nhóm thuyền viên hoặc buồng phòng của đội.',
+  WORKFORCE_OFFERING_RETIRED:'Phạm vi hợp đồng đã ngừng áp dụng và không còn được chọn cho phân công mới. Lịch sử đã xác nhận được giữ nguyên.',
   SUPPLIER_IN_USE:'Nhà cung ứng đang có hợp đồng, thực đơn, nhân sự, bảo hiểm hoặc phân công liên kết nên chưa thể xóa.',
   STAFFING_V2_CREATION_RETIRED:'Quy trình chuẩn bị cũ đã ngừng áp dụng cho yêu cầu mới. Sử dụng luồng chuẩn bị nhân lực hiện hành.',
   SALE_TERMS_SETUP_RETIRED:'Thao tác thiết lập điều kiện mở bán cũ đã ngừng áp dụng. Sử dụng danh mục thuế, phí cảng và hồ sơ chuyến hiện hành.',
@@ -394,6 +402,11 @@ const messages:Readonly<Record<string,string>>={
 
 /** Reviewed business codes only. Free-text server messages cannot supply UI business copy. */
 export function businessErrorMessage(code:string|undefined,_message:string):string {
-  void _message
+  if(code==='SUPPLIER_IN_USE') {
+    const categories:Record<string,string>={SHORE_EXCURSIONS:'tour trên bờ',CONTRACTS:'hợp đồng',MENUS:'thực đơn',WORKFORCE_TEAMS:'đội nhân lực',WORKFORCE_ROSTER:'danh mục nhân sự',INSURANCE_PLANS:'gói bảo hiểm',CRUISE_INSURANCE:'bảo hiểm chuyến',CRUISE_ASSIGNMENTS:'phân công chuyến',SERVICE_SCHEDULES:'lịch dịch vụ',SERVICE_STATIONS:'điểm phục vụ',CATALOG_SUPPLY:'danh mục nguồn cung',OPERATIONAL_SEED_TOURS:'tour tham chiếu vận hành',INTERNAL_SHIP:'nguồn nội bộ tàu'}
+    const tokens=new Set(_message.match(/[A-Z][A-Z_]+/g)??[])
+    const labels=Object.entries(categories).filter(([key])=>tokens.has(key)).map(([,label])=>label)
+    if(labels.length)return `Nhà cung ứng đang liên kết với ${labels.join(', ')} nên chưa thể xóa. Kiểm tra các dữ liệu này trước khi tiếp tục.`
+  }
   return code&&messages[code]?messages[code]:'Không thể hoàn tất thao tác. Vui lòng tải lại và thử lại.'
 }

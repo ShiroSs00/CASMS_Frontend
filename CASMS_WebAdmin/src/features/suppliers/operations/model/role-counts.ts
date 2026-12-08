@@ -1,3 +1,4 @@
+import { WORKFORCE_POSITION_LABELS } from './supplier-v3'
 export type RoleCountEntry = {
   positionCode: string
   count: string
@@ -16,7 +17,7 @@ export const WORKFORCE_POSITION_OPTIONS: ReadonlyArray<{ code: string; label: st
 ]
 
 export function positionCodeLabel(code: string): string {
-  return WORKFORCE_POSITION_OPTIONS.find(opt => opt.code === code)?.label ?? code
+  return WORKFORCE_POSITION_LABELS[code] ?? WORKFORCE_POSITION_OPTIONS.find(opt => opt.code === code)?.label ?? code
 }
 
 export function roleCountsToEntries(map: Record<string, number> | undefined | null): RoleCountEntry[] {

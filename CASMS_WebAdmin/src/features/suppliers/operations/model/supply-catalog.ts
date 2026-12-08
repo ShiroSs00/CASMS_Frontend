@@ -67,3 +67,11 @@ export const CATALOG_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   IDEMPOTENCY_CONFLICT: 'Mã yêu cầu đã được dùng với nội dung khác. Giữ yêu cầu đang chờ và liên hệ hỗ trợ để đối chiếu.',
   IDEMPOTENCY_IN_PROGRESS: 'Máy chủ đang xử lý yêu cầu. Chờ rồi kiểm tra lại bằng cùng yêu cầu.',
 }
+
+export function formatCatalogMoney(value: string | number, currency: string): string {
+  const amount=Number(value)
+  if(String(value).trim()===''||!Number.isFinite(amount))return 'Chưa xác định giá'
+  return new Intl.NumberFormat('vi-VN',{style:'currency',currency,currencyDisplay:'narrowSymbol',maximumFractionDigits:currency==='VND'?0:2}).format(amount)
+}
+/** Menu product units are free text in the canonical DTO; localize known business codes without restricting input. */
+export function formatProductUnit(value:string):string { return ({GLASS:'Ly',BOTTLE:'Chai',CAN:'Lon',CUP:'Cốc',PORTION:'Phần',ITEM:'Sản phẩm',MEAL:'Bữa ăn'} as Record<string,string>)[value.toUpperCase()]??value }

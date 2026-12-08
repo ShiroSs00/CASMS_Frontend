@@ -327,7 +327,7 @@ export function SupplierWorkforcePanel({
                   <td>
                     <strong>{member.fullName}</strong>
                   </td>
-                  <td>{member.positionCode}</td>
+                  <td>{WORKFORCE_POSITION_LABELS[member.positionCode]??'Chức danh chưa xác định'}</td>
                   <td>
                     {member.credentialReference || member.credentialType ? (
                       <div className={styles.nameCell}>

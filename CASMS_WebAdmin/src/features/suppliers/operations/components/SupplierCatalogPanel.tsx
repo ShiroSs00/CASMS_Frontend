@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { ActionOverflowMenu, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
 import { supplierV3Api, type ReferenceOption } from '../api/supplier-v3-api'
 import { supplierMenuApi, type SupplierMenu } from '../api/supplier-menu-api'
-import { formatContractStatus, formatCostComponent, formatIsoDate, formatMoney, formatOfferingUnit, formatSupplierV3Error, supplierBlockerLabel, type SupplierClassificationDto, type SupplierContractDto, type SupplierOfferingDto } from '../model/supplier-v3'
-import { CATALOG_ERROR_MESSAGES, type SupplyCatalogView } from '../model/supply-catalog'
+import { formatContractStatus, formatCostComponent, formatIsoDate, formatOfferingUnit, formatSupplierV3Error, supplierBlockerLabel, type SupplierClassificationDto, type SupplierContractDto, type SupplierOfferingDto } from '../model/supplier-v3'
+import { CATALOG_ERROR_MESSAGES, formatCatalogMoney as formatMoney, formatProductUnit, type SupplyCatalogView } from '../model/supply-catalog'
 import { supportsSupplierMenus } from '../model/supplier-role-policy'
 import { SupplierOfferingsPanel } from './SupplierOfferingsPanel'
 import { SupplierAggregateEditor } from './SupplierAggregateEditor'
@@ -21,13 +22,15 @@ export function SupplierCatalogPanel(props: Props) {
   return <ContractCatalog key={`${props.supplierId}:${contract.contractId}`} {...props} contract={contract} />
 }
 function ContractCatalog({supplierId,classification,contracts,contract,onSelectContract,canUpdate,onOpenStations,onChanged}: Props & {contract:SupplierContractDto}) {
+  const navigate=useNavigate()
+  const catalogRoute=(menuId?:string,edit=false)=>`/operations/suppliers/${encodeURIComponent(supplierId)}/catalog/${encodeURIComponent(contract.contractId)}/${menuId?encodeURIComponent(menuId)+(edit?'/edit':''):'new'}`
   const showMenus = supportsSupplierMenus(classification)
   const [tick,setTick]=useState(0)
   const [state,setState]=useState<{key:number;catalog:SupplyCatalogView|null;offerings:SupplierOfferingDto[];menus:SupplierMenu[];excursions:ReferenceOption[];error:string}>({key:-1,catalog:null,offerings:[],menus:[],excursions:[],error:''})
   const [search,setSearch]=useState('')
   const [type,setType]=useState('ALL')
   const [availability,setAvailability]=useState('ALL')
-  const [manageOpen,setManageOpen]=useState(false)
+  const [manageOpen,setManageOpen]=useState(new URLSearchParams(window.location.search).get('manage')==='offerings')
   const [editor,setEditor]=useState<{menu?:SupplierMenu;retire?:boolean}|null>(null)
   const mutationLock=useRef(false)
   const [activateTarget,setActivateTarget]=useState<SupplierMenu|null>(null)
@@ -63,7 +66,7 @@ function ContractCatalog({supplierId,classification,contracts,contract,onSelectC
     if(!newVersion||busy||unknown||!canUpdate||mutationLock.current)return
     mutationLock.current=true
     setBusy(true);setMutationError('')
-    try { const created=await supplierMenuApi.createNewVersion(supplierId,newVersion.menuId);const latest=await supplierMenuApi.get(supplierId,created.menuId);setNewVersion(null);refresh();setEditor({menu:latest}) }
+    try { const created=await supplierMenuApi.createNewVersion(supplierId,newVersion.menuId);const latest=await supplierMenuApi.get(supplierId,created.menuId);setNewVersion(null);refresh();navigate(catalogRoute(latest.menuId,true)) }
     catch(error){if(mutationOutcomeUnknown(error))setUnknown(true);setMutationError(catalogueError(error,'Không thể tạo phiên bản danh mục.'))}
     finally{mutationLock.current=false;setBusy(false)}
   }
@@ -75,10 +78,13 @@ function ContractCatalog({supplierId,classification,contracts,contract,onSelectC
     finally{mutationLock.current=false;setBusy(false)}
   }
   return <div className={styles.tabPanel}>
-    <Panel title="Danh mục cung ứng" subtitle={`${classification.supplierName} · ${contract.code} · Phiên bản hợp đồng ${contract.version} · ${formatIsoDate(contract.validFrom)} – ${formatIsoDate(contract.validTo)} · ${formatContractStatus(contract.status)}`} actions={<div className={styles.actionRow}>
-      {canUpdate&&showMenus&&<Button disabled={loading||Boolean(state.error)||unknown||contract.status!=='DRAFT'&&eligible.length===0} onClick={()=>setEditor({})}>Thiết lập danh mục</Button>}
+    <Panel className={styles.catalogDirectory} title="Danh mục cung ứng" subtitle={`${contract.code} · v${contract.version} · ${formatIsoDate(contract.validFrom)} – ${formatIsoDate(contract.validTo)} · ${formatContractStatus(contract.status)}`} actions={<div className={styles.actionRow}>
+      {canUpdate&&!showMenus&&classification.capabilities.includes('SHORE_TOUR')&&contract.status==='DRAFT'&&<Button onClick={()=>setManageOpen(true)}>Thêm mục cung ứng</Button>}
+      {canUpdate&&showMenus&&<Button disabled={loading||Boolean(state.error)||unknown||contract.status!=='DRAFT'&&eligible.length===0} onClick={()=>navigate(catalogRoute())}>Tạo danh mục</Button>}
       <ActionOverflowMenu label="Thao tác danh mục cung ứng" disabled={loading||busy} items={[{id:'refresh',label:'Làm mới dữ liệu',onSelect:refresh},...(canUpdate?[{id:'manage',label:showMenus?'Quản lý mục hợp đồng':'Thiết lập mục hợp đồng',onSelect:()=>setManageOpen(true)}]:[])]}/>
     </div>}>
+      {!showMenus&&<p className={styles.subtext}>Tour trên bờ được thiết lập trực tiếp theo mục hợp đồng, không dùng danh mục sản phẩm.</p>}
+      {showMenus&&contract.status!=='DRAFT'&&eligible.length===0&&<p className={styles.subtext}>Cần mục dịch vụ hoặc hoạt động hợp lệ trong hợp đồng để tạo danh mục.</p>}
       <div className={styles.catalogToolbar}>
         <Field label="Hợp đồng" htmlFor="unified-contract"><select id="unified-contract" className={controls.select} value={contract.contractId} onChange={e=>onSelectContract(e.target.value)}>{contracts.map(c=><option key={c.contractId} value={c.contractId}>{c.code} · v{c.version} · {formatContractStatus(c.status)}</option>)}</select></Field>
         <Field label="Tìm tên hoặc mã" htmlFor="unified-search"><input id="unified-search" type="search" className={controls.input} value={search} onChange={e=>setSearch(e.target.value)}/></Field>
@@ -86,14 +92,14 @@ function ContractCatalog({supplierId,classification,contracts,contract,onSelectC
         <Field label="Điều kiện sử dụng" htmlFor="unified-status"><select id="unified-status" className={controls.select} value={availability} onChange={e=>setAvailability(e.target.value)}><option value="ALL">Tất cả</option><option value="AVAILABLE">Không có vướng mắc được báo</option><option value="BLOCKED">Cần hoàn thiện</option></select></Field>
       </div>
       {loading?<Loading label="Đang tải danh mục cung ứng…"/>:state.error?<Notice tone="error" title="Chưa xác định danh mục"><p>{state.error}</p><Button tone="secondary" onClick={refresh}>Thử lại</Button></Notice>:<>
-        <p className={styles.subtext}>{filtered.length} mục · Giá và hạn mức được quản lý độc lập theo từng mục.</p>
-        {filtered.length===0?<Empty title="Chưa có mục cung ứng phù hợp">Thử bộ lọc khác hoặc thiết lập danh mục cho hợp đồng.</Empty>:<div className={`${styles.tableScroll} ${styles.catalogTable}`}><DataTable label="Danh mục cung ứng thống nhất" headers={['Tên cung ứng','Mã','Loại','Đơn vị','Đơn giá vốn','Hạn mức','Thành phần chi phí','Điều kiện sử dụng','Thao tác']} numericColumns={[4,5]}>
-          {filtered.map(p=><tr key={p.key}><th scope="row"><button type="button" className={styles.catalogName} onClick={()=>setDetail({name:p.name,values:p.technical})}>{p.name}</button></th><td>{p.code}</td><td>{{SERVICE:'Dịch vụ',ACTIVITY:'Hoạt động',PRODUCT:'Sản phẩm',EXCURSION:'Tour trên bờ'}[p.type]}</td><td>{formatOfferingUnit(p.unit)}</td><td>{p.cost}</td><td>{p.max}</td><td>{p.component}</td><td><div className={styles.statusStack}><span>{p.life}</span>{p.blockers?.length?p.blockers.map(b=><span key={b} className={styles.subtext}>{supplierBlockerLabel(b)}</span>):<span className={styles.subtext}>{p.blockers===null?'Chưa có đánh giá theo mục':'Không có vướng mắc được báo'}</span>}</div></td><td><ActionOverflowMenu label={`Thao tác ${p.name}`} items={[{id:'detail',label:'Chi tiết',onSelect:()=>setDetail({name:p.name,values:p.technical})},...(canUpdate&&p.type!=='PRODUCT'?[{id:'manage',label:'Quản lý mục hợp đồng',onSelect:()=>setManageOpen(true)}]:[]),...(canUpdate&&p.menuId&&state.menus.some(m=>m.menuId===p.menuId&&m.status==='DRAFT')?[{id:'edit-menu',label:'Chỉnh sửa danh mục',onSelect:()=>setEditor({menu:state.menus.find(m=>m.menuId===p.menuId)})}]:[])]}/></td></tr>)}
+        <p className={styles.subtext}>{filtered.length} mục · Giá và hạn mức riêng theo từng mục.<span className={styles.catalogScrollHint}> Vuốt ngang bảng để xem thêm; thao tác ở cột cuối.</span></p>
+        {filtered.length===0?<Empty title="Chưa có mục cung ứng phù hợp">Thử bộ lọc khác hoặc thiết lập danh mục cho hợp đồng.</Empty>:<div className={`${styles.tableScroll} ${styles.catalogTable}`}><DataTable label="Danh mục cung ứng thống nhất" headers={['Tên cung ứng','Loại','Đơn vị','Giá theo mục','Hạn mức','Trạng thái','Thao tác']} numericColumns={[3,4]}>
+          {filtered.map(p=><tr key={p.key}><th scope="row"><button type="button" className={styles.catalogName} onClick={()=>setDetail({name:p.name,values:[['Thành phần chi phí',p.component],...(p.blockers??[]).map(b=>['Điều kiện',supplierBlockerLabel(b)] as [string,string]),...p.technical]})}>{p.name}</button><div className={styles.subtext}>{p.code}</div></th><td>{{SERVICE:'Dịch vụ',ACTIVITY:'Hoạt động',PRODUCT:'Sản phẩm',EXCURSION:'Tour trên bờ'}[p.type]}</td><td>{p.type==='PRODUCT'?formatProductUnit(p.unit):formatOfferingUnit(p.unit)}</td><td data-numeric="true"><span className={styles.subtext}>Giá vốn</span><div>{p.cost}</div>{p.type==='PRODUCT'&&<><span className={styles.subtext}>Tham khảo</span><div>{p.technical.find(([label])=>label==='Giá bán tham khảo')?.[1]}</div></>}</td><td data-numeric="true">{p.max}</td><td><div className={styles.statusStack}><span>{p.life}</span><span className={styles.subtext}>{p.blockers?.length?'Cần hoàn thiện':p.blockers===null?'Chưa đánh giá':'Đủ điều kiện theo mục'}</span></div></td><td><ActionOverflowMenu label={`Thao tác ${p.name}`} items={[{id:'detail',label:'Chi tiết',onSelect:()=>setDetail({name:p.name,values:[['Thành phần chi phí',p.component],...(p.blockers??[]).map(b=>['Điều kiện',supplierBlockerLabel(b)] as [string,string]),...p.technical]})},...(canUpdate&&p.type!=='PRODUCT'?[{id:'manage',label:'Quản lý mục hợp đồng',onSelect:()=>setManageOpen(true)}]:[]),...(canUpdate&&p.menuId&&state.menus.some(m=>m.menuId===p.menuId&&m.status==='DRAFT')?[{id:'edit-menu',label:'Chỉnh sửa danh mục',onSelect:()=>navigate(catalogRoute(p.menuId,true))}]:[])]}/></td></tr>)}
         </DataTable></div>}
         {showMenus&&state.menus.length>0&&<section aria-label="Phiên bản danh mục"><h3>Phiên bản danh mục</h3><div className={styles.tableScroll}><DataTable label="Phiên bản danh mục" headers={['Danh mục','Phiên bản','Hiệu lực','Vòng đời','Thao tác']}>
-          {state.menus.map(m=><tr key={m.menuId}><th scope="row">{m.menuName}<div className={styles.subtext}>{m.menuCode}</div></th><td>v{m.version}</td><td>{formatIsoDate(m.effectiveFrom)} – {formatIsoDate(m.effectiveTo)}</td><td>{menuStatusLabel(m.status)}</td><td><ActionOverflowMenu label={`Thao tác danh mục ${m.menuName} v${m.version}`} disabled={busy||unknown} items={[
-            {id:'detail',label:'Xem chi tiết',onSelect:()=>setDetail({name:m.menuName,values:[['Mã danh mục',m.menuCode],['Phiên bản',String(m.version)],['Căn cứ',m.evidence],['Đủ điều kiện vận hành',m.operationalReady?'Có':'Chưa đủ điều kiện']]})},
-            ...(canUpdate&&m.status==='DRAFT'?[{id:'edit',label:'Chỉnh sửa bản nháp',onSelect:()=>setEditor({menu:m})}]:[]),
+          {state.menus.map(m=><tr key={m.menuId}><th scope="row"><button className={styles.catalogName} onClick={()=>navigate(catalogRoute(m.menuId))}>{m.menuName}</button><div className={styles.subtext}>{m.menuCode}</div></th><td>v{m.version}</td><td>{formatIsoDate(m.effectiveFrom)} – {formatIsoDate(m.effectiveTo)}</td><td>{menuStatusLabel(m.status)}</td><td><ActionOverflowMenu label={`Thao tác danh mục ${m.menuName} v${m.version}`} disabled={busy||unknown} items={[
+            {id:'detail',label:'Xem chi tiết',onSelect:()=>navigate(catalogRoute(m.menuId))},
+            ...(canUpdate&&m.status==='DRAFT'?[{id:'edit',label:'Chỉnh sửa bản nháp',onSelect:()=>navigate(catalogRoute(m.menuId,true))}]:[]),
             ...(canUpdate&&m.status==='DRAFT'?[{id:'activate',label:'Kích hoạt danh mục',onSelect:()=>{setMutationError('');setActivateTarget(m)}}]:[]),
             ...(canUpdate&&m.status!=='DRAFT'?[{id:'version',label:'Tạo phiên bản mới',onSelect:()=>{setMutationError('');setNewVersion(m)}}]:[]),
             ...(canUpdate&&m.status!=='RETIRED'?[{id:'retire',label:'Ngừng danh mục',danger:true,onSelect:()=>setEditor({menu:m,retire:true})}]:[]),
@@ -101,7 +107,7 @@ function ContractCatalog({supplierId,classification,contracts,contract,onSelectC
         </DataTable></div></section>}
       </>}
     </Panel>
-    {detail&&<Modal title={detail.name} onClose={()=>setDetail(null)}><dl className={styles.defList}>{detail.values.map(([label,value])=><div key={label} className={`${styles.defItem} ${styles.fullSpan}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></Modal>}
+    {detail&&<Modal title={detail.name} onClose={()=>setDetail(null)}><dl className={styles.defList}>{detail.values.map(([label,value])=><div key={`${label}:${value}`} className={`${styles.defItem} ${styles.fullSpan}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></Modal>}
     {manageOpen&&<Modal large title="Quản lý mục hợp đồng" onClose={()=>{setManageOpen(false);refresh()}}><SupplierOfferingsPanel supplierId={supplierId} classification={classification} contracts={[contract]} selectedContractId={contract.contractId} onSelectContract={()=>undefined} canUpdate={canUpdate} onOpenStations={onOpenStations} onChanged={refresh}/></Modal>}
     {editor&&<SupplierAggregateEditor supplierId={supplierId} classification={classification} contract={contract} offerings={eligible} menu={editor.menu} retire={editor.retire} canUpdate={canUpdate} onClose={()=>setEditor(null)} onSaved={refresh}/>}
     {activateTarget&&<Modal title={`Kích hoạt ${activateTarget.menuName}?`} busy={busy} onClose={()=>setActivateTarget(null)}><p>Chỉ kích hoạt khi hợp đồng, thời hạn, mục cung ứng và sản phẩm đáp ứng điều kiện máy chủ.</p>{mutationError&&<Notice tone="error" title={unknown?'Chưa xác định kết quả':'Chưa thể kích hoạt'}>{mutationError}</Notice>}<div className={styles.actionRowEnd}><Button tone="secondary" disabled={busy} onClick={()=>setActivateTarget(null)}>Hủy</Button><Button busy={busy} disabled={unknown} onClick={()=>void activate()}>Kích hoạt danh mục</Button></div></Modal>}

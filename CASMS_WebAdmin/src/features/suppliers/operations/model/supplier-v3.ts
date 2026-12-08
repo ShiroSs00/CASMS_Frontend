@@ -241,6 +241,8 @@ export const WORKFORCE_POSITION_SUGGESTIONS: ReadonlyArray<{ code: string; label
 ]
 
 export const SUPPLIER_V3_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SUPPLIER_CAPABILITY_GROUP_CONFLICT: 'Mỗi nhà cung ứng chỉ được chọn năng lực trong một nhóm: dịch vụ và hoạt động, nhân sự hoặc bảo hiểm.',
+  SUPPLIER_CAPABILITY_IN_USE: 'Chưa thể gỡ năng lực vì còn dữ liệu đang liên kết. Đối chiếu các mục cần xử lý bên dưới; bản nhập được giữ lại.',
   SUPPLIER_CONTRACT_INVALID: 'Kiểm tra mã, thời hạn và điều khoản của hợp đồng nháp.',
   SUPPLIER_OFFERING_UNIT_INVALID: 'Chọn đơn vị tính được máy chủ hỗ trợ.',
   SUPPLIER_STATION_IN_USE: 'Station đang được phân công cho chuyến chưa hủy. Kiểm tra phân công trước khi gỡ.',
@@ -408,7 +410,7 @@ export function formatOfferingUnit(unit: string | null | undefined): string {
   if (!trimmed) return '—'
   const canonical = trimmed.toUpperCase()
   const known = OFFERING_UNIT_LABELS[canonical]
-  return known ? `${known} (${canonical})` : trimmed
+  return known ?? trimmed
 }
 
 /** Short Vietnamese unit suffix for unitCost / maxQuantity labels. */
@@ -515,65 +517,6 @@ export function isStationEligibleOffering(
   offering: SupplierOfferingDto | null | undefined,
 ): boolean {
   return Boolean(contract && offering && contract.engagementType === 'LONG_TERM' && offering.serviceId)
-}
-
-export type SupplierReadinessSummary = {
-  classified: boolean
-  verified: boolean
-  active: boolean
-  readyForSupplySelection: boolean
-  blockers: string[]
-  nextStep: string
-}
-
-export function evaluateSupplierReadiness(
-  classification: Pick<SupplierClassificationDto, 'status' | 'verificationStatus' | 'engagementType' | 'capabilities'>,
-  contracts?: readonly SupplierContractDto[],
-): SupplierReadinessSummary {
-  const validCapabilities = classification.capabilities.filter(isAssignableExternalCapability)
-  const classified = Boolean(classification.engagementType && validCapabilities.length > 0)
-  const verified = classification.verificationStatus === 'VERIFIED'
-  const active = classification.status === 'ACTIVE'
-  const blockers: string[] = []
-
-  if (!classified) {
-    blockers.push('Chưa phân loại hình thức hợp tác hoặc chưa gắn năng lực cung ứng bên ngoài.')
-  }
-  if (!verified) {
-    blockers.push(
-      classification.verificationStatus === 'REJECTED'
-        ? 'Hồ sơ nhà cung cấp đã bị từ chối xác minh.'
-        : 'Hồ sơ nhà cung cấp chưa được xác minh.',
-    )
-  }
-  if (!active) {
-    blockers.push('Nhà cung cấp đang tạm ngưng hoạt động.')
-  }
-
-  const hasActiveContract = Boolean(contracts?.some((c) => c.status === 'ACTIVE'))
-  if (contracts && !hasActiveContract) {
-    blockers.push('Chưa có hợp đồng cung ứng ở trạng thái Đang hiệu lực.')
-  }
-
-  let nextStep = 'Đối tác đã sẵn sàng cho vận hành hợp đồng, station và danh mục nhân sự.'
-  if (!classified) {
-    nextStep = 'Thực hiện phân loại hình thức hợp tác và năng lực cung ứng ở tab Phân loại năng lực.'
-  } else if (!verified || !active) {
-    nextStep = 'Hoàn tất xác minh và kích hoạt hồ sơ nhà cung cấp trước khi kích hoạt hợp đồng hoặc nhân sự.'
-  } else if (contracts && contracts.length === 0) {
-    nextStep = 'Tạo hợp đồng bản nháp đầu tiên và bổ sung phạm vi cung ứng (offering).'
-  } else if (contracts && !hasActiveContract) {
-    nextStep = 'Bổ sung đầy đủ offering cho hợp đồng nháp và kích hoạt bằng chứng từ đã ký.'
-  }
-
-  return {
-    classified,
-    verified,
-    active,
-    readyForSupplySelection: classified && verified && active && (contracts ? hasActiveContract : true),
-    blockers,
-    nextStep,
-  }
 }
 
 /** Group contracts by code, sorted by version descending within each group. */
@@ -696,3 +639,16 @@ export const SUPPLIER_BLOCKER_LABELS: Readonly<Record<string, string>> = {
   MENU_OUT_OF_WINDOW: 'Ngoài thời hạn thực đơn.', PRODUCT_NOT_ACTIVE: 'Sản phẩm chưa được áp dụng.', MENU_ITEM_DISABLED: 'Sản phẩm đã tắt trong thực đơn.',
 }
 export const supplierBlockerLabel = (code: string) => SUPPLIER_BLOCKER_LABELS[code] ?? 'Cần rà soát điều kiện cung ứng với bộ phận vận hành.'
+
+export type SupplierCapabilityBlocker = { capability: string; entityType: string; entityId: string; code: string; status: string; category: string; recommendedAction: string }
+export function supplierCapabilityBlockers(error: unknown): SupplierCapabilityBlocker[] {
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'SUPPLIER_CAPABILITY_IN_USE' || !('details' in error) || !error.details || typeof error.details !== 'object' || !('blockers' in error.details) || !Array.isArray(error.details.blockers)) return []
+  return error.details.blockers.filter((value): value is SupplierCapabilityBlocker => Boolean(value) && typeof value === 'object' && ['capability','entityType','entityId','code','status','category','recommendedAction'].every(key => typeof value[key] === 'string'))
+}
+export const CAPABILITY_BLOCKER_ENTITY_LABELS: Readonly<Record<string,string>> = { CONTRACT_OFFERING:'Mục hợp đồng', SUPPLIER_MENU:'Danh mục cung ứng', MENU_PROGRAM_ITEM:'Mục chương trình trong danh mục', SHORE_EXCURSION:'Tour trên bờ', WORKFORCE_TEAM:'Đội nhân lực', WORKFORCE_ROSTER:'Nhân sự', INSURANCE_PLAN:'Gói bảo hiểm tham chiếu', CRUISE_ASSIGNMENT:'Phân công chuyến' }
+export const CAPABILITY_BLOCKER_CATEGORY_LABELS: Readonly<Record<string,string>> = { DRAFT_UNUSED:'Bản nháp cần xử lý', ACTIVE_EFFECTIVE:'Đang có hiệu lực', ACTIVE_ASSIGNMENT:'Đang được phân công' }
+export function capabilityBlockerAction(blocker: SupplierCapabilityBlocker): string {
+  let text = blocker.recommendedAction
+  for (const code of ['ONBOARD_SERVICE','ONBOARD_ACTIVITY','SHORE_TOUR','CREW_SUPPLY','HOUSEKEEPING_CREW','INSURANCE'] as const) text=text.replaceAll(code,CAPABILITY_LABELS[code])
+  return text.replaceAll('INACTIVE','Tạm ngưng').replaceAll('retire','ngừng áp dụng').replaceAll('offering','mục cung ứng').replaceAll('roster','danh mục nhân sự').replaceAll('menu','danh mục')
+}

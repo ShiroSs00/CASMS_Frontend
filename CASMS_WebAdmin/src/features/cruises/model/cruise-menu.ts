@@ -1,5 +1,6 @@
 import type { Decimal } from '../api/crm-v3-api'
 import type {
+  CruiseMenuContext,
   CruiseMenuOption,
   CruiseMenuOptionItem,
   CruiseMenuOptionsView,
@@ -36,7 +37,7 @@ export type MenuValidationResult = {
 
 export type MenuSaveIntent = {
   cruiseId: string
-  scheduleId: string
+  context: CruiseMenuContext
   assignmentId: string
   expectedAssignmentRevision: number
   menuId: string
@@ -46,6 +47,8 @@ export type MenuSaveIntent = {
 }
 
 export const menuErrorMessages: Readonly<Record<string, string>> = {
+  CRUISE_MENU_FORBIDDEN: 'Bạn không có quyền xử lý thực đơn trong phạm vi chuyến này.',
+  MENU_OFFERING_RETIRED: 'Mục cung ứng đã ngừng áp dụng. Đối chiếu nguồn cung trước khi chọn thực đơn mới.',
   CRUISE_MENU_SCOPE_FORBIDDEN: 'Bạn không có quyền xem hoặc chỉnh sửa thực đơn của chuyến này.',
   MENU_ASSIGNMENT_NOT_DRAFT: 'Phân công nguồn cung không còn ở trạng thái nháp nên không thể chỉnh sửa thực đơn.',
   MENU_ASSIGNMENT_REVISION_STALE: 'Phiên bản phân công nguồn cung đã thay đổi. Đã tải lại dữ liệu mới nhất — vui lòng rà soát trước khi lưu.',
@@ -290,7 +293,7 @@ export function matchesSavedMenuItems(
     const found = byItemId.get(expected.menuItemId)
     if (!found) return false
     if (found.supplyAssignmentId !== intent.assignmentId) return false
-    if (found.scheduleId !== intent.scheduleId) return false
+    if (found.scheduleId !== intent.context.occurrenceId) return false
     if (found.menuId !== intent.menuId) return false
     if (found.menuVersionSnapshot !== intent.expectedMenuVersion) return false
     if (!decimalsEqual(found.proposedSaleAmountVnd, expected.proposedSaleAmountVnd)) return false
@@ -307,7 +310,8 @@ export function reconcileMenuOptionsView(
 ): 'confirmed' | 'unchanged' | 'changed' {
   if (
     view.cruiseId !== intent.cruiseId
-    || view.scheduleId !== intent.scheduleId
+    || view.scheduleId !== intent.context.occurrenceId
+    || view.context.kind !== intent.context.kind
     || view.assignmentId !== intent.assignmentId
   ) {
     return 'changed'

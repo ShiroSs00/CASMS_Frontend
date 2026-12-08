@@ -1,3 +1,4 @@
+import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
@@ -75,6 +76,7 @@ function rowsToCredentialMap(rows: CredentialRow[]): Record<string, unknown> {
 }
 
 export function WorkforceRequirementsPage() {
+  const references=useSupplierReferenceOptions()
   const access = useSessionAccess()
   const isOps = access.roles.includes('OPERATIONS_MANAGER')
   const [rows, setRows] = useState<WorkforceRequirement[]>([])
@@ -188,6 +190,8 @@ export function WorkforceRequirementsPage() {
   async function save(e: FormEvent) {
     e.preventDefault()
     if (!isOps || lock.current) return
+    const supported=[...(references.data?.crewPositions??[]),...(references.data?.housekeepingPositions??[])]
+    if (!references.data || roleEntries.some(row=>!supported.includes(row.positionCode))) { setActionError('Chọn chức danh được máy chủ hỗ trợ. Các giá trị cũ được giữ để đối chiếu.'); return }
     const parsedRoles = entriesToRoleCounts(roleEntries)
     if (!parsedRoles) {
       setActionError('Định biên chức danh tối thiểu phải có ít nhất một chức danh với số lượng nguyên dương.')

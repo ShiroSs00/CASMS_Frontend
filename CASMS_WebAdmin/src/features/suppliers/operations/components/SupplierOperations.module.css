@@ -860,3 +860,50 @@
 .catalogName:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: var(--space-1); }
 .catalogTable table { min-width: 1100px; }
 .catalogTable th[scope="row"] { min-width: 180px; }
+
+/* Full-page catalogue workspace uses the shell scroll container. */
+.catalogBuilder { min-width:0; }
+.catalogBuilderForm { display:grid; gap:var(--space-6); padding-bottom:24px; }
+.catalogMetadata { border:0; padding:0; margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; }
+.catalogMetadata > :last-child { grid-column:1/-1; }
+.catalogMetadata textarea { min-height:72px; }
+.aggregateColumns { display:grid; grid-template-columns:minmax(0,.38fr) minmax(0,.62fr); gap:24px; align-items:start; }
+.aggregateColumns > section { min-width:0; scroll-margin-top:24px; }
+.catalogSectionNav { display:flex; flex-wrap:wrap; gap:20px; padding-block:8px; border-bottom:1px solid var(--border-default); }
+.catalogSectionNav a { color:var(--brand-teal); padding:8px 0; }
+.catalogSelectionList { list-style:none; padding:0; margin:0; }
+.catalogSelectionList > li { padding:16px 0; border-bottom:1px solid var(--border-default); display:flex; gap:12px; justify-content:space-between; align-items:start; }
+.catalogSelectionList > li > div:first-child { min-width:0; overflow-wrap:break-word; }
+.catalogSelectionList p { margin:6px 0 0; line-height:1.6; }
+.catalogSelectionList .actionRow { flex-shrink:0; flex-wrap:wrap; }
+.catalogFacts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.catalogFacts dt { font-size:13px; color:var(--text-secondary); }
+.catalogFacts dd { margin:4px 0 0; }
+.catalogActionBar { position:sticky; bottom:0; z-index:10; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 0 max(16px,env(safe-area-inset-bottom)); background:var(--surface-default); border-top:1px solid var(--border-default); box-shadow:var(--shadow-panel); }
+.catalogLibrary > li { min-width:0; }
+.catalogLibrary > li > div { min-width:0; overflow-wrap:break-word; }
+.catalogTable table { min-width:920px; table-layout:fixed; }
+.catalogTable th:first-child { width:24%; }
+.catalogTable th:nth-child(2) { width:11%; }
+.catalogTable th:nth-child(3) { width:12%; }
+.catalogTable th:nth-child(4) { width:16%; }
+.catalogTable th:nth-child(5) { width:10%; }
+.catalogTable th:nth-child(6) { width:17%; }
+.catalogTable th:last-child { width:84px; }
+.catalogTable td,.catalogTable th { overflow-wrap:normal; word-break:normal; }
+.catalogTable th:last-child,.catalogTable td:last-child { position:sticky; right:0; background:var(--surface-default); box-shadow:var(--shadow-panel); }
+@media(max-width:1024px) { .aggregateColumns { grid-template-columns:minmax(0,.4fr) minmax(0,.6fr); gap:16px; } .catalogSelectionList > li { flex-direction:column; } }
+@media(max-width:768px) { .aggregateColumns { grid-template-columns:1fr; } .catalogMetadata { grid-template-columns:1fr; } .catalogActionBar { flex-wrap:wrap; gap:8px; } .catalogActionBar > div { width:100%; } .catalogActionBar .actionRowEnd { justify-content:flex-end; } .catalogFacts { grid-template-columns:1fr; } }
+
+.catalogMetadata { min-width:0; } .catalogMetadata > * { min-width:0; }
+
+.catalogMetadata,.aggregateColumns > section { background:var(--surface-default); border:1px solid var(--border-default); border-radius:var(--radius-md); padding:var(--space-5); }
+.readinessLine { margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
+.catalogScrollHint { display:none; }
+.statusStack { display:grid; gap:4px; }
+@media(min-width:1025px) { .aggregateColumns > section:first-child { position:sticky; top:88px; } }
+@media(max-width:768px) { .catalogScrollHint { display:inline; } .catalogMetadata,.aggregateColumns > section { padding:var(--space-4); } }
+
+.catalogTable td[data-numeric] { white-space:normal; }
+@media(max-width:1100px) and (min-width:641px) { .catalogToolbar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:640px) { .catalogDirectory > div:first-child { flex-direction:column; align-items:stretch; gap:var(--space-3); } .catalogDirectory > div:first-child > div { width:100%; } }

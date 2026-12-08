@@ -1,16 +1,23 @@
+import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
+import { WORKFORCE_POSITION_LABELS } from '../model/supplier-v3'
 import { Button } from '@/shared/ui'
-import { WORKFORCE_POSITION_OPTIONS, type RoleCountEntry } from '../model/role-counts'
+import { type RoleCountEntry } from '../model/role-counts'
 import styles from './SupplierOperations.module.css'
 
 export function RoleCountsEditor({
   label,
   entries,
   onChange,
+  positions,
 }: {
   label: string
   entries: RoleCountEntry[]
+  positions?: readonly string[]
   onChange: (next: RoleCountEntry[]) => void
 }) {
+  const references = useSupplierReferenceOptions()
+  const codes = positions ?? [...new Set([...(references.data?.crewPositions ?? []), ...(references.data?.housekeepingPositions ?? [])])]
+  const options = codes.map(code => ({ code, label: WORKFORCE_POSITION_LABELS[code] ?? code }))
   return (
     <div className={styles.stack}>
       <div className={styles.rowBetween}>
@@ -19,13 +26,15 @@ export function RoleCountsEditor({
           size="compact"
           tone="secondary"
           autoWidth
-          onClick={() => onChange([...entries, { positionCode: 'DECK_HAND', count: '1' }])}
+          disabled={options.length===0}
+          onClick={() => onChange([...entries, { positionCode: '', count: '1' }])}
         >
           Thêm chức danh
         </Button>
       </div>
+      {references.error && <p role="alert">{references.error}</p>}
       {entries.map((row, idx) => {
-        const known = WORKFORCE_POSITION_OPTIONS.some(opt => opt.code === row.positionCode)
+        const known = options.some(opt => opt.code === row.positionCode)
         return (
           <div key={idx} className={styles.actions}>
             <select
@@ -35,13 +44,14 @@ export function RoleCountsEditor({
                 onChange(entries.map((item, i) => (i === idx ? { ...item, positionCode: e.target.value } : item)))
               }
             >
-              {WORKFORCE_POSITION_OPTIONS.map(opt => (
+              <option value="">Chọn chức danh</option>
+              {options.map(opt => (
                 <option key={opt.code} value={opt.code}>
                   {opt.label}
                 </option>
               ))}
               {!known && row.positionCode && (
-                <option value={row.positionCode}>{row.positionCode}</option>
+                <option value={row.positionCode}>{row.positionCode} — giá trị cũ chưa được hỗ trợ</option>
               )}
             </select>
             <input

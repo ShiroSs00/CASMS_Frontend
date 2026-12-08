@@ -1,6 +1,8 @@
 import { ApiError, apiRequest } from '@/shared/api'
 import type { Decimal } from './crm-v3-api'
 
+export type CruiseMenuContext = { kind: 'SERVICE' | 'ACTIVITY'; occurrenceId: string; definitionId?: string }
+
 export type CruiseMenuDataOrigin = 'OPERATIONAL' | 'ESTIMATE'
 
 export type CruiseMenuOptionItem = {
@@ -66,6 +68,9 @@ export type SelectedCruiseMenuItem = {
 }
 
 export type CruiseMenuOptionsView = {
+  context: CruiseMenuContext
+  // Backend compatibility names: activity endpoint returns activity occurrence/source IDs here.
+
   cruiseId: string
   scheduleId: string
   serviceId: string
@@ -230,7 +235,7 @@ export function decodeSelectedMenuItems(value: unknown): SelectedCruiseMenuItem[
 
 export function decodeMenuOptionsView(
   value: unknown,
-  expected?: { cruiseId: string; scheduleId: string },
+  expected?: { cruiseId: string; scheduleId: string; kind?: CruiseMenuContext['kind'] },
 ): CruiseMenuOptionsView {
   if (
     !isRecord(value)
@@ -245,15 +250,16 @@ export function decodeMenuOptionsView(
     || !nonEmptyText(value.fulfillmentMode)
     || !Array.isArray(value.menus)
     || !value.menus.every(isMenuOption)
-    || !Array.isArray(value.currentSelections)
-    || !value.currentSelections.every(isSelectedMenuItem)
+    || !Array.isArray(value.selectedItems)
+    || !value.selectedItems.every(isSelectedMenuItem)
   ) {
     throw invalidOptions()
   }
   if (expected && (value.cruiseId !== expected.cruiseId || value.scheduleId !== expected.scheduleId)) {
     throw invalidOptions()
   }
-  return value as CruiseMenuOptionsView
+  if (value.selectedItems.some(item => item.supplyAssignmentId !== value.assignmentId || item.scheduleId !== value.scheduleId)) throw invalidOptions()
+  return { ...value, context: { kind: expected?.kind ?? 'SERVICE', occurrenceId: value.scheduleId, definitionId: value.serviceId }, currentSelections: value.selectedItems } as CruiseMenuOptionsView
 }
 
 const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -333,6 +339,22 @@ export function decodeInternalGuidanceResult(
 }
 
 export const cruiseMenuApi = {
+  async occurrenceNames(cruiseId: string, signal?: AbortSignal) {
+    const root = `/cruise-plans/${encodeURIComponent(cruiseId)}`
+    const sources = await Promise.allSettled(['serving-windows', 'activities'].map(kind => apiRequest<Array<{ id: string; name: string }>>(`${root}/${kind}`, { signal })))
+    const read = (result: PromiseSettledResult<Array<{ id: string; name: string }>>) => result.status === 'fulfilled' && Array.isArray(result.value) && result.value.every(r => r && nonEmptyText(r.id) && nonEmptyText(r.name)) ? result.value : null
+    return { services: read(sources[0]), activities: read(sources[1]) }
+  },
+  async activityMenuOptions(cruiseId: string, activityId: string, signal?: AbortSignal, includePlanning = false): Promise<CruiseMenuOptionsView> {
+    const raw = await apiRequest<unknown>(`${basePath(cruiseId)}/programs/ACTIVITY/${encodeURIComponent(activityId)}/menu-options`, { query: includePlanning ? { includePlanning: true } : undefined, signal })
+    return decodeMenuOptionsView(raw, { cruiseId, scheduleId: activityId, kind: 'ACTIVITY' })
+  },
+  async saveActivityMenu(cruiseId: string, activityId: string, body: SelectCruiseMenuInput): Promise<SelectedCruiseMenuItem[]> {
+    const raw = await apiRequest<unknown>(`${basePath(cruiseId)}/programs/ACTIVITY/${encodeURIComponent(activityId)}/menu`, { method: 'PUT', body })
+    const rows = decodeSelectedMenuItems(raw)
+    if (rows.some(row => row.supplyAssignmentId !== body.assignmentId || row.scheduleId !== activityId)) throw invalidSelections()
+    return rows
+  },
   async listMenus(cruiseId: string, signal?: AbortSignal): Promise<SelectedCruiseMenuItem[]> {
     const raw = await apiRequest<unknown>(`${basePath(cruiseId)}/menus`, { signal })
     return decodeSelectedMenuItems(raw)

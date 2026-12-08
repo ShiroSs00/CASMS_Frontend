@@ -41,7 +41,7 @@ export function aggregateDraftPayload(header: CatalogHeaderDraft, programs: Cata
     ...(primary.kind === 'SERVICE' ? { serviceId: primary.contextId } : { activityId: primary.contextId }),
     ...(!primary.offeringId && primary.fulfillmentMode === 'MENU_ONLY' ? { createDraftOffering: { ...primaryCommercial, contractId } } : {}),
     menuCode: header.menuCode.trim() || undefined, menuName: header.menuName.trim(), effectiveFrom: header.effectiveFrom,
-    effectiveTo: header.effectiveTo || null, evidence: header.evidence.trim(), programItems, items: products.map(p => ({ ...p })), activate: false as const,
+    effectiveTo: header.effectiveTo || null, evidence: header.evidence.trim(), programItems, items: products.map(({productId,itemCode,displayName,portionDescription,unitCode,unitCostVnd,referenceSalePriceVnd,taxCode,taxIncluded,enabled,evidence}) => ({productId,itemCode,displayName,portionDescription,unitCode,unitCostVnd,referenceSalePriceVnd,taxCode,taxIncluded,enabled,evidence})), activate: false as const,
   }
   return existing ? { ...payload, menuId: existing.menuId, expectedVersion: existing.version } : payload
 }
