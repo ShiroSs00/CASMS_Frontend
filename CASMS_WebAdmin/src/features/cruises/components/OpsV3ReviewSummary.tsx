@@ -13,6 +13,8 @@ import {
   type BundleStatus,
   type ServiceBundle,
 } from '../api/cruise-service-bundle-api'
+import { listOptionalInsuranceAddons, type OptionalInsuranceAddon } from '../api/insurance-api'
+import { formatMoney } from '../model/crm-v3-economics'
 import type { PlanView } from '../api/mainflow-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { evidenceRow, evidenceText } from '../model/plan-evidence'
@@ -285,6 +287,7 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
             )
           })()}
         </Panel>
+        <OpsOptionalInsuranceSummary cruiseId={plan.cruiseId} />
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
         {!current && <Notice title="Chưa xác minh dữ liệu hiện hành" tone="warning">Tải lại hồ sơ để kiểm tra trạng thái chuẩn bị.</Notice>}
@@ -555,6 +558,52 @@ function SubmittedDocuments({ cruiseId, snapshot }: { cruiseId: string; snapshot
             })}
           </div>
         </div>
+      )}
+    </Panel>
+  )
+}
+
+function OpsOptionalInsuranceSummary({ cruiseId }: { cruiseId: string }) {
+  const addonsQuery = useReadQuery<OptionalInsuranceAddon[]>(
+    `ops-v3-optional-insurance:${cruiseId}`,
+    useCallback(signal => listOptionalInsuranceAddons(cruiseId, signal), [cruiseId]),
+  )
+  const items = addonsQuery.data ?? []
+  return (
+    <Panel
+      title="Gói bảo hiểm bổ sung (Chỉ đọc — Tùy chọn cho hành khách)"
+      subtitle="Hiển thị các gói bảo hiểm bổ sung Tài chính đã cấu hình; không thay thế bảo hiểm cơ sở và không phải điều kiện mở bán."
+    >
+      {addonsQuery.loading && <Loading label="Đang tải gói bảo hiểm bổ sung…" />}
+      {addonsQuery.error && (
+        <Notice title="Chưa tải được danh sách gói bảo hiểm bổ sung" tone="warning">
+          <p>{addonsQuery.error.message}</p>
+          <Button size="compact" tone="secondary" onClick={addonsQuery.retry}>Thử lại</Button>
+        </Notice>
+      )}
+      {!addonsQuery.loading && !addonsQuery.error && items.length === 0 && (
+        <p>Chưa có gói bảo hiểm bổ sung nào được cấu hình cho chuyến này.</p>
+      )}
+      {!addonsQuery.loading && !addonsQuery.error && items.length > 0 && (
+        <DataTable
+          label="Danh sách gói bảo hiểm bổ sung"
+          headers={['Mã gói', 'Phí/người/ngày', 'Mức bồi thường tối đa', 'Trạng thái']}
+          numericColumns={[1, 2]}
+        >
+          {items.map(addon => (
+            <tr key={addon.selectionId}>
+              <th scope="row">{addon.planCode}</th>
+              <td data-numeric="true">{formatMoney(Number(addon.premiumPerPersonDayVnd || 0), 'VND')}</td>
+              <td data-numeric="true">{formatMoney(Number(addon.sumInsuredVnd || 0), 'VND')}</td>
+              <td>
+                <Badge
+                  label={addon.status === 'ACTIVE' ? 'Đang mở' : addon.status}
+                  tone={addon.status === 'ACTIVE' ? 'success' : 'neutral'}
+                />
+              </td>
+            </tr>
+          ))}
+        </DataTable>
       )}
     </Panel>
   )
