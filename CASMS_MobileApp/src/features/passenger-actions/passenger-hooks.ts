@@ -94,6 +94,57 @@ export function usePassengerAction<T = unknown>() {
   });
 }
 
+/**
+ * Permission-aware retry sequence:
+ * 1) Revalidate /auth/me first.
+ * 2) Validate userId, ACTIVE status, PASSENGER role, and unchanged auth scope.
+ * 3) Fetch /itineraries/mine only when fresh effectivePermissions include BOOKING_READ.
+ */
+export function usePermissionAwareVoyageRetry(
+  context: ReturnType<typeof usePassengerContext>,
+  voyages: { refetch: () => Promise<unknown> },
+) {
+  const client = useQueryClient();
+  return useCallback(async () => {
+    const before = useAuth.getState();
+    const expectedOwner = before.session?.user.id;
+    const expectedSignedInAt = before.session?.signedInAt;
+    const expectedBackend = getApiUrl();
+    if (before.status !== 'authenticated' || !expectedOwner || expectedSignedInAt === undefined) {
+      return;
+    }
+
+    const meResult = await context.me.refetch();
+
+    const after = useAuth.getState();
+    if (
+      after.status !== 'authenticated'
+      || after.session?.user.id !== expectedOwner
+      || after.session?.signedInAt !== expectedSignedInAt
+      || getApiUrl() !== expectedBackend
+    ) {
+      return;
+    }
+
+    if (meResult.error || !meResult.data) {
+      return;
+    }
+
+    const freshPermissions = personalPermissions(expectedOwner, meResult.data);
+    const voyagesKey = passengerKey(expectedOwner, expectedSignedInAt, 'voyages');
+    if (!freshPermissions || !freshPermissions.includes('BOOKING_READ')) {
+      client.removeQueries({ queryKey: voyagesKey, exact: true });
+      return;
+    }
+
+    // Avoid a duplicate request if automatic query enablement already started fetching voyages.
+    if (client.isFetching({ queryKey: voyagesKey, exact: true }) > 0) {
+      return;
+    }
+    await voyages.refetch();
+  }, [client, context.me, voyages]);
+}
+
 /** Shared Active Voyage Context backed by the verified /itineraries/mine query cache. */
 export function useSingleVoyage() {
   const client = useQueryClient();
@@ -167,20 +218,46 @@ export function useSingleVoyage() {
     !!cruiseId && !switching,
   );
   const cruise = context.can('CRUISE_READ') ? cruiseQuery.data : undefined;
+  const cruiseVerified = context.can('CRUISE_READ')
+    && cruiseQuery.isSuccess
+    && !cruiseQuery.error
+    && !cruiseQuery.isFetching
+    && !!cruise
+    && !!voyage
+    && cruise.cruiseId.toLowerCase() === voyage.cruiseId.toLowerCase();
   const lifecycle = cruise?.status ?? voyage?.cruiseStatus;
   const allowsActions = voyageAllowsActions(lifecycle);
   const ready = status === 'ready'
     && !!voyage
     && !!person
+    && !context.error
+    && !context.me.isFetching
     && !voyagesQuery.error
     && !voyagesQuery.isFetching
+    && booking.isSuccess
     && !booking.error
     && !booking.isFetching
-    && allowsActions;
+    && cruiseVerified
+    && voyageAllowsActions(cruise.status);
 
-  const selectVoyage = useCallback((targetBookingId: string, targetBookingPassengerId: string): { ok: boolean; reason?: 'busy' | 'invalid' } => {
-    if (!scope || !context.ready || voyagesQuery.error) return { ok: false, reason: 'invalid' };
+  const retryVoyages = usePermissionAwareVoyageRetry(context, voyagesQuery);
+
+  const selectVoyage = useCallback((targetBookingId: string, targetBookingPassengerId: string): { ok: boolean; reason?: 'busy' | 'updating' | 'invalid' } => {
+    if (!scope || !context.ready || !context.can('BOOKING_READ')) return { ok: false, reason: 'invalid' };
+    if (context.me.isFetching || voyagesQuery.isFetching || switching) return { ok: false, reason: 'updating' };
+    if (!voyagesQuery.isSuccess || voyagesQuery.error) return { ok: false, reason: 'invalid' };
     if (client.isMutating() > 0) return { ok: false, reason: 'busy' };
+    const currentAuth = useAuth.getState();
+    if (
+      currentAuth.status !== 'authenticated'
+      || !currentAuth.session
+      || currentAuth.session.expiresAt <= Date.now()
+      || currentAuth.session.user.id !== scope.owner
+      || currentAuth.session.signedInAt !== scope.signedInAt
+      || getApiUrl() !== scope.apiUrl
+    ) {
+      return { ok: false, reason: 'invalid' };
+    }
     const applied = selectActiveVoyage(scope, rows, targetBookingId, targetBookingPassengerId);
     if (!applied) return { ok: false, reason: 'invalid' };
     // Cancel in-flight reads from the previous voyage without clearing the voyages catalogue itself.
@@ -195,11 +272,12 @@ export function useSingleVoyage() {
         && query.queryKey[4] !== 'notifications',
     });
     return { ok: true };
-  }, [scope, context.ready, voyagesQuery.error, client, rows, apiUrl, owner, signedInAt]);
+  }, [scope, context, voyagesQuery.isFetching, voyagesQuery.isSuccess, voyagesQuery.error, switching, client, rows, apiUrl, owner, signedInAt]);
 
   return {
     context,
     source: voyagesQuery,
+    retryVoyages,
     status,
     voyage,
     voyageCount: eligibleVoyages.length,

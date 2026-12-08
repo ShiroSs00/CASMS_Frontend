@@ -10,6 +10,7 @@ import { useMotionPreference } from '@/components/passenger/useMotionPreference'
 import { brand, lightTheme, spacing } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace, loginLink } from '@/features/auth/workspace-navigation';
+import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 import { Loading } from '@/features/passenger-actions/PassengerActionUI';
 import { useCrewNavigation, useCrewNavigationLifecycle, type CrewRouteHref } from '@/hooks/use-crew-navigation';
 import { ApiError, getApiUrl } from '@/lib/api';
@@ -94,6 +95,9 @@ export default function CrewLayout() {
         <Loading text="Đang khôi phục phiên đăng nhập…" />
       </PosPage>
     );
+  }
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="light" />;
   }
   if (!login || !employee) return <Redirect href={loginLink(status, pathname)} />;
   if (isPassengerWorkspace(employee)) return <Redirect href="/home" />;

@@ -15,7 +15,7 @@ export function voyagePassenger(voyage: PersonalVoyage | undefined, booking: Boo
 }
 
 export function voyageAllowsActions(status?: PersonalVoyage['cruiseStatus']) {
-  return !!status && status !== 'COMPLETED' && status !== 'CANCELLED';
+  return status === 'PUBLISHED' || status === 'IN_PROGRESS';
 }
 export function positiveQuantity(value: string): number {
   if (!/^\d+$/.test(value.trim())) throw new Error('Số lượng phải là số nguyên dương.');
