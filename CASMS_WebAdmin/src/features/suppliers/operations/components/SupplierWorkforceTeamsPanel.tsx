@@ -52,10 +52,12 @@ export function SupplierWorkforceTeamsPanel({
   supplierId,
   workforceMembers,
   canUpdate,
+  onChanged,
 }: {
   supplierId: string
   workforceMembers: SupplierWorkforceMemberDto[]
   canUpdate: boolean
+  onChanged?: () => void
 }) {
   const [teams, setTeams] = useState<WorkforceTeam[]>([])
   const [offerings, setOfferings] = useState<Array<SupplierOfferingDto & { contractNumber?: string }>>([])
@@ -238,6 +240,7 @@ export function SupplierWorkforceTeamsPanel({
       }
       setEditorTarget(null)
       reload()
+      onChanged?.()
     } catch (err) {
       setActionError(formatSupplierV3Error(err, 'Không thể lưu đội nhân lực.'))
     } finally {
@@ -256,6 +259,7 @@ export function SupplierWorkforceTeamsPanel({
       setActionSuccess('Đã cập nhật danh sách thành viên đội.')
       setRosterTarget(null)
       reload()
+      onChanged?.()
     } catch (err) {
       setActionError(formatSupplierV3Error(err, 'Không thể cập nhật thành viên đội.'))
     } finally {
@@ -279,6 +283,7 @@ export function SupplierWorkforceTeamsPanel({
         setActionSuccess(`Đã ngừng áp dụng đội ${team.teamCode}.`)
       }
       reload()
+      onChanged?.()
     } catch (err) {
       setActionError(formatSupplierV3Error(err, 'Không thể cập nhật trạng thái đội nhân lực.'))
     } finally {

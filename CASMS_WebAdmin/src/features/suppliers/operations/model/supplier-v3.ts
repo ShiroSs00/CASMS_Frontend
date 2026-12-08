@@ -241,6 +241,25 @@ export const WORKFORCE_POSITION_SUGGESTIONS: ReadonlyArray<{ code: string; label
 ]
 
 export const SUPPLIER_V3_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SUPPLIER_CONTRACT_INVALID: 'Kiểm tra mã, thời hạn và điều khoản của hợp đồng nháp.',
+  SUPPLIER_OFFERING_UNIT_INVALID: 'Chọn đơn vị tính được máy chủ hỗ trợ.',
+  SUPPLIER_STATION_IN_USE: 'Station đang được phân công cho chuyến chưa hủy. Kiểm tra phân công trước khi gỡ.',
+  SUPPLIER_OFFERING_AREA_INVALID: 'Khu vực phải thuộc tàu đã chọn và phù hợp với loại cung ứng.',
+  SUPPLIER_OFFERING_WORKFORCE_POSITION_INVALID: 'Chọn chức danh phù hợp với năng lực nhân sự từ danh sách máy chủ.',
+  SUPPLIER_OFFERING_RETIRED: 'Mục cung ứng đã ngừng áp dụng. Tải lại danh mục trước khi chọn.',
+  SUPPLIER_OFFERING_IN_USE: 'Mục cung ứng đang được sử dụng. Có thể ngừng cung ứng để giữ lịch sử.',
+  SUPPLIER_OFFERING_MODE_CONFLICT_WITH_PROGRAM_MENU: 'Hình thức mới không tương thích với chương trình trong thực đơn.',
+  SUPPLIER_OFFERING_MODE_CONFLICT_WITH_ASSIGNMENTS: 'Hình thức mới không tương thích với phân công chuyến.',
+  SUPPLIER_OFFERING_MODE_CONFLICT_WITH_MENU_ITEMS: 'Hình thức mới không tương thích với sản phẩm trong thực đơn.',
+  SUPPLIER_OFFERING_REFERENCED_BY_ASSIGNMENTS: 'Mục cung ứng đang có phân công chuyến liên kết.',
+  SUPPLIER_OFFERING_REFERENCED_BY_STATIONS: 'Mục cung ứng đang có station liên kết.',
+  SUPPLIER_OFFERING_REFERENCED_BY_WORKFORCE: 'Mục cung ứng đang được dùng trong phân công nhân sự.',
+  SUPPLIER_OFFERING_TARGET_IMMUTABLE_WHEN_REFERENCED: 'Mục cung ứng đã được tham chiếu. Không thể đổi dịch vụ, hoạt động, tour hoặc chức danh.',
+  SUPPLIER_CONTRACT_DATES_CONFLICT_WITH_ASSIGNMENTS: 'Thời hạn mới không bao phủ phân công chuyến đã liên kết.',
+  SUPPLIER_CONTRACT_DATES_CONFLICT_WITH_MENUS: 'Thời hạn mới không bao phủ thực đơn đã liên kết. Kiểm tra thời hạn thực đơn.',
+  SUPPLIER_CONTRACT_STATIONS_CONFLICT: 'Hợp đồng có station dài hạn. Không thể chuyển sang hợp tác ngắn hạn.',
+  SUPPLIER_CONTRACT_IN_USE: 'Hợp đồng đang có thực đơn, station hoặc phân công liên kết nên chưa thể xóa.',
+  SUPPLIER_IN_USE: 'Nhà cung ứng đang có dữ liệu liên kết. Kiểm tra hợp đồng, nhân sự, thực đơn, bảo hiểm và phân công trước khi xóa.',
   SUPPLIER_CAPABILITY_INVALID:
     'Năng lực phân loại không hợp lệ. Chỉ chọn các năng lực cung ứng bên ngoài đã xác định.',
   SUPPLIER_CONTRACT_PERIOD_OVERLAP:
@@ -323,8 +342,8 @@ export function transitionOfferingDraftKind(
     workforcePosition: nextKind === 'WORKFORCE' ? draft.workforcePosition : '',
     unit: keepUnit ? draft.unit : '',
     customUnit: keepUnit ? draft.customUnit : '',
-    fulfillmentMode: nextKind === 'SERVICE' ? draft.fulfillmentMode : 'SERVICE_ONLY',
-    menuGoodsIncludedInContract: nextKind === 'SERVICE' ? draft.menuGoodsIncludedInContract : false,
+    fulfillmentMode: (nextKind === 'SERVICE' || nextKind === 'ACTIVITY') ? draft.fulfillmentMode : 'SERVICE_ONLY',
+    menuGoodsIncludedInContract: (nextKind === 'SERVICE' || nextKind === 'ACTIVITY') ? draft.menuGoodsIncludedInContract : false,
     areaId: supportsOnboardAreaRestriction(nextKind) ? draft.areaId : '',
   }
 }
@@ -336,6 +355,7 @@ export type OfferingUnitOption = {
 }
 
 export const OFFERING_UNIT_LABELS: Readonly<Record<string, string>> = {
+  HOUR: 'Giờ', GUEST: 'Khách', PORTION: 'Phần', PACKAGE: 'Gói', CABIN_NIGHT: 'Cabin / đêm', TOUR: 'Tour', MEAL: 'Bữa ăn',
   SESSION: 'Buổi / phiên',
   USE: 'Lượt sử dụng',
   ITEM: 'Sản phẩm',
@@ -639,3 +659,40 @@ export function formatSupplierV3Error(error: unknown, fallback: string): string 
   }
   return fallback
 }
+
+// Canonical GET /suppliers/{id}/readiness; counts are never inferred from partial reads.
+export type SupplierReadinessDto = {
+  supplierId: string; supplierName: string; supplierType: string
+  classified: boolean; active: boolean; verified: boolean
+  engagementType: SupplierEngagement | null; capabilities: SupplierCapability[]
+  applicableActions: string[]; planningReady: boolean; operationalReady: boolean; blockers: string[]
+  activeContractCount: number; activeOfferingCount: number; activeMenuCount: number
+  activeTeamCount: number; activeRosterCount: number; insurancePlanCount: number
+  usableOfferingCount: number; missingMenuOfferingCount: number
+}
+export type SupplierReferenceOptions = { units: string[]; crewPositions: string[]; housekeepingPositions: string[] }
+export function supplierPositionOptions(options: SupplierReferenceOptions | null, capabilities: readonly SupplierCapability[]): string[] {
+  return [...new Set([
+    ...(capabilities.includes('CREW_SUPPLY') ? options?.crewPositions ?? [] : []),
+    ...(capabilities.includes('HOUSEKEEPING_CREW') ? options?.housekeepingPositions ?? [] : []),
+  ])]
+}
+export const WORKFORCE_POSITION_LABELS: Readonly<Record<string, string>> = {
+  CAPTAIN: 'Thuyền trưởng', CHIEF_OFFICER: 'Đại phó', CHIEF_ENGINEER: 'Máy trưởng',
+  SECOND_OFFICER: 'Phó hai', ENGINEER: 'Kỹ sư máy', DECK_OFFICER: 'Sĩ quan boong',
+  DECK_CREW: 'Thủy thủ boong', BOSUN: 'Thủy thủ trưởng', SAFETY_OFFICER: 'Sĩ quan an toàn',
+  NAVIGATION_OFFICER: 'Sĩ quan hàng hải', CREW: 'Thuyền viên', HOUSEKEEPING: 'Nhân sự buồng phòng',
+  HOUSEKEEPING_SUPERVISOR: 'Giám sát buồng phòng', LAUNDRY: 'Nhân sự giặt là',
+}
+
+export const SUPPLIER_BLOCKER_LABELS: Readonly<Record<string, string>> = {
+  SUPPLIER_INACTIVE: 'Nhà cung ứng đang tạm ngưng.', SUPPLIER_NOT_VERIFIED: 'Hồ sơ nhà cung ứng chưa được xác minh.',
+  SUPPLIER_UNCLASSIFIED: 'Chưa phân loại năng lực nhà cung ứng.', ACTIVE_CONTRACT_REQUIRED: 'Chưa có hợp đồng hiệu lực.',
+  ACTIVE_OFFERING_REQUIRED: 'Chưa có mục cung ứng hiệu lực.', ACTIVE_WORKFORCE_TEAM_REQUIRED: 'Chưa có đội nhân lực đang sử dụng.',
+  ACTIVE_WORKFORCE_ROSTER_REQUIRED: 'Chưa có nhân sự đang sử dụng.', INSURANCE_REFERENCE_PLAN_REQUIRED: 'Chưa có gói bảo hiểm tham chiếu.',
+  ACTIVE_MENU_REQUIRED: 'Cần thực đơn hiệu lực có sản phẩm hợp lệ.', OFFERING_MISSING_ACTIVE_MENU: 'Có mục cung ứng thiếu thực đơn hiệu lực có sản phẩm hợp lệ.',
+  CONTRACT_NOT_ACTIVE: 'Hợp đồng chưa hiệu lực.', CONTRACT_OUT_OF_WINDOW: 'Ngoài thời hạn hợp đồng.',
+  MENU_REQUIRED_FOR_FULFILLMENT_MODE: 'Hình thức cung ứng cần thực đơn hợp lệ.', MENU_NOT_ACTIVE: 'Thực đơn chưa hiệu lực.',
+  MENU_OUT_OF_WINDOW: 'Ngoài thời hạn thực đơn.', PRODUCT_NOT_ACTIVE: 'Sản phẩm chưa được áp dụng.', MENU_ITEM_DISABLED: 'Sản phẩm đã tắt trong thực đơn.',
+}
+export const supplierBlockerLabel = (code: string) => SUPPLIER_BLOCKER_LABELS[code] ?? 'Cần rà soát điều kiện cung ứng với bộ phận vận hành.'

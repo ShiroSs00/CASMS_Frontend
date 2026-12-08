@@ -1,5 +1,7 @@
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { ActionOverflowMenu, Modal, useUnsavedFormGuard, Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
 import {
   supplierV3Api,
@@ -10,7 +12,6 @@ import {
 import {
   contractStatusTone,
   COST_COMPONENT_LABELS,
-  CUSTOM_OFFERING_UNIT_SENTINEL,
   eligibleOfferingKinds,
   formatContractStatus,
   formatCostComponent,
@@ -21,15 +22,13 @@ import {
   formatSupplierV3Error,
   FULFILLMENT_MODE_LABELS,
   OFFERING_SOURCE_LABELS,
-  OFFERING_UNIT_OPTIONS_BY_KIND,
   offeringSourceKind,
   shortOfferingUnitLabel,
   suggestCompatibleOfferingUnit,
   SUPPLIER_V3_ERROR_MESSAGES,
   supportsOnboardAreaRestriction,
   transitionOfferingDraftKind,
-  validateCustomOfferingUnit,
-  WORKFORCE_POSITION_SUGGESTIONS,
+  supplierPositionOptions, WORKFORCE_POSITION_LABELS,
   type FulfillmentMode,
   type OfferingDraftState,
   type OfferingSourceKind,
@@ -58,6 +57,7 @@ export function SupplierOfferingsPanel({
   onSelectContract,
   canUpdate,
   onOpenStations,
+  onChanged,
 }: {
   supplierId: string
   classification: SupplierClassificationDto
@@ -65,6 +65,7 @@ export function SupplierOfferingsPanel({
   selectedContractId: string
   onSelectContract: (contractId: string) => void
   canUpdate: boolean
+  onChanged?: () => void
   onOpenStations: (contractId: string, offeringId: string) => void
 }) {
   const effectiveContractId = useMemo(() => {
@@ -80,6 +81,11 @@ export function SupplierOfferingsPanel({
     [contracts, effectiveContractId],
   )
 
+  const references = useSupplierReferenceOptions()
+  const positionOptions = supplierPositionOptions(references.data, classification.capabilities)
+  const [editTarget, setEditTarget] = useState<SupplierOfferingDto | null>(null)
+  const [removeTarget, setRemoveTarget] = useState<{ offering: SupplierOfferingDto; retire: boolean } | null>(null)
+  const [retireReason, setRetireReason] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [searchTerm, setSearchTerm] = useState('')
   const [kindFilter, setKindFilter] = useState<OfferingSourceKind | 'ALL'>('ALL')
@@ -129,6 +135,7 @@ export function SupplierOfferingsPanel({
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null)
+  const [unknownOutcome, setUnknownOutcome] = useState(false)
   const inFlight = useRef(false)
 
   useEffect(() => {
@@ -246,34 +253,30 @@ export function SupplierOfferingsPanel({
       const name = excursionNameMap.get(offering.excursionId)
       return name ? { primary: name } : { primary: 'Chưa xác định tên nguồn cung', referenceId: offering.excursionId }
     }
-    return { primary: offering.workforcePosition ?? '—' }
+    return { primary: WORKFORCE_POSITION_LABELS[offering.workforcePosition ?? ''] ?? 'Chức danh chưa xác định' }
   }
 
   const isDraftContract = selectedContract?.status === 'DRAFT'
   const showAreaRestriction = sourceKind ? supportsOnboardAreaRestriction(sourceKind) : false
-  const unitOptions = sourceKind ? OFFERING_UNIT_OPTIONS_BY_KIND[sourceKind] : []
-  const effectiveUnit = draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL ? draft.customUnit.trim() : draft.unit.trim()
+  const unitOptions = (references.data?.units ?? []).map(code => ({ code, label: shortOfferingUnitLabel(code) ?? code, hint: undefined as string | undefined }))
+  const effectiveUnit = draft.unit.trim()
   const activeUnitShort = shortOfferingUnitLabel(effectiveUnit)
 
   const handleCreateOffering = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canUpdate || !selectedContract || !isDraftContract || !sourceKind || inFlight.current) return
+    if (!canUpdate || !selectedContract || !isDraftContract || !sourceKind || inFlight.current || unknownOutcome) return
 
     if (!eligibleKinds.includes(sourceKind)) {
       setSubmitError(SUPPLIER_V3_ERROR_MESSAGES.SUPPLIER_OFFERING_SCOPE_INVALID)
       return
     }
 
-    if (draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL) {
-      const customErr = validateCustomOfferingUnit(draft.customUnit)
-      if (customErr) {
-        setSubmitError(customErr)
-        return
-      }
+    if (!references.data?.units.includes(draft.unit) || (sourceKind === 'WORKFORCE' && !positionOptions.includes(draft.workforcePosition))) {
+      setSubmitError('Chọn đơn vị và chức danh được máy chủ hỗ trợ. Giá trị cũ không được tự động thay thế.')
+      return
     }
-
     const unitCostNum = Number(draft.unitCost)
-    if (!draft.code.trim() || !effectiveUnit || !Number.isFinite(unitCostNum) || unitCostNum < 0) {
+    if (!draft.code.trim() || !effectiveUnit || !draft.unitCost.trim() || !Number.isFinite(unitCostNum) || unitCostNum < 0) {
       setSubmitError('Nhập mã phạm vi cung ứng, đơn vị tính và đơn giá không âm hợp lệ.')
       return
     }
@@ -317,6 +320,8 @@ export function SupplierOfferingsPanel({
         return
       }
       body.activityId = draft.activityId.trim()
+      body.fulfillmentMode = draft.fulfillmentMode
+      body.menuGoodsIncludedInContract = draft.fulfillmentMode !== 'SERVICE_ONLY' && draft.menuGoodsIncludedInContract
     } else if (sourceKind === 'EXCURSION') {
       if (!draft.excursionId.trim()) {
         setSubmitError('Chọn tour trên bờ từ danh mục.')
@@ -336,7 +341,9 @@ export function SupplierOfferingsPanel({
     setBusy(true)
     inFlight.current = true
     try {
-      const created = await supplierV3Api.createOffering(supplierId, selectedContract.contractId, body)
+      const created = await (editTarget ? supplierV3Api.updateOffering(supplierId, selectedContract.contractId, editTarget.offeringId, body) : supplierV3Api.createOffering(supplierId, selectedContract.contractId, body))
+      setEditTarget(null)
+      onChanged?.()
       const latest = await supplierV3Api.listOfferings(supplierId, selectedContract.contractId)
       setOfferingsState({ key: offeringsKey, items: latest, error: null })
       setDraft({
@@ -357,8 +364,9 @@ export function SupplierOfferingsPanel({
         fulfillmentMode: 'SERVICE_ONLY',
         menuGoodsIncludedInContract: false,
       })
-      setSubmitSuccess(`Đã thêm phạm vi cung ứng ${created.code} vào hợp đồng ${selectedContract.code}.`)
+      setSubmitSuccess(`Đã ${editTarget ? 'cập nhật' : 'thêm'} phạm vi cung ứng ${created.code} vào hợp đồng ${selectedContract.code}.`)
     } catch (err: unknown) {
+      if (mutationOutcomeUnknown(err)) setUnknownOutcome(true)
       setSubmitError(formatSupplierV3Error(err, 'Không thể thêm phạm vi cung ứng vào hợp đồng.'))
     } finally {
       setBusy(false)
@@ -366,9 +374,24 @@ export function SupplierOfferingsPanel({
     }
   }
 
+  const handleRemove = async () => {
+    if (!canUpdate || !removeTarget || !selectedContract || inFlight.current || unknownOutcome) return
+    inFlight.current = true; setBusy(true); setSubmitError(null)
+    try {
+      const target = removeTarget.offering
+      if (removeTarget.retire) await supplierV3Api.retireOffering(supplierId, selectedContract.contractId, target.offeringId, retireReason)
+      else await supplierV3Api.deleteOffering(supplierId, selectedContract.contractId, target.offeringId)
+      setRemoveTarget(null); setDetailOffering(null); setReloadKey(k => k + 1); onChanged?.()
+    } catch (error: unknown) { if (mutationOutcomeUnknown(error)) setUnknownOutcome(true); setSubmitError(formatSupplierV3Error(error, 'Không thể cập nhật mục cung ứng.')) }
+    finally { inFlight.current = false; setBusy(false) }
+  }
+
+  const guard = useUnsavedFormGuard(Boolean(draft.code || draft.unitCost || editTarget), busy)
+
   if (contracts.length === 0) {
     return (
       <div className={styles.tabPanel}>
+      {unknownOutcome && <Notice tone="warning" title="Chưa xác định kết quả lưu">Yêu cầu có thể đã được máy chủ xử lý. Không gửi lại thao tác này. Tải lại dữ liệu và đối chiếu trước khi tiếp tục.</Notice>}
         <Panel title="Danh mục cung ứng">
           <Empty title="Chưa có hợp đồng để khai báo mục cung ứng">
             <p className={styles.subtext}>
@@ -395,6 +418,13 @@ export function SupplierOfferingsPanel({
 
   return (
     <div className={styles.tabPanel}>
+      {guard.prompt}
+      {removeTarget && <Modal title={`${removeTarget.retire ? 'Ngừng cung ứng' : 'Xóa'} ${removeTarget.offering.code}?`} busy={busy} onClose={() => setRemoveTarget(null)}>
+        <p>{removeTarget.retire ? 'Mục này sẽ không còn xuất hiện trong lựa chọn mới. Lịch sử phân công được giữ lại.' : 'Chỉ xóa mục thuộc hợp đồng nháp chưa được sử dụng. Thao tác này không thể hoàn tác.'}</p>
+        {removeTarget.retire && <Field label="Lý do ngừng cung ứng" htmlFor="retire-reason"><textarea id="retire-reason" className={controls.textarea} value={retireReason} onChange={e => setRetireReason(e.target.value)} /></Field>}
+        {submitError && <Notice tone="error" title="Chưa thể cập nhật">{submitError}</Notice>}
+        <div className={styles.actionRowEnd}><Button tone="secondary" disabled={busy} onClick={() => setRemoveTarget(null)}>Hủy</Button><Button tone="danger" busy={busy} onClick={() => void handleRemove()}>{removeTarget.retire ? 'Ngừng cung ứng' : 'Xóa mục cung ứng'}</Button></div>
+      </Modal>}
       <Panel
         title="Danh mục cung ứng"
         subtitle={`Các mục cung ứng thuộc hợp đồng của ${classification.supplierName}.`}
@@ -402,10 +432,13 @@ export function SupplierOfferingsPanel({
         <div className={styles.catalogToolbar}>
           <Field htmlFor="offerings-contract-select" label="Hợp đồng đang xem">
             <select
+              disabled={busy || unknownOutcome}
               id="offerings-contract-select"
               className={controls.select}
               value={effectiveContractId}
               onChange={(e) => {
+                if ((draft.code || draft.unitCost || editTarget) && !window.confirm('Bỏ các thay đổi chưa lưu?')) return
+                setEditTarget(null)
                 setSubmitError(null)
                 setSubmitSuccess(null)
                 setDetailOffering(null)
@@ -548,14 +581,18 @@ export function SupplierOfferingsPanel({
                     />
                   </td>
                   <td>
-                    <Button
-                      tone="text"
-                      size="compact"
-                      autoWidth
-                      onClick={() => setDetailOffering(offering)}
-                    >
-                      Chi tiết
-                    </Button>
+                    <ActionOverflowMenu label={`Thao tác ${offering.code}`} disabled={busy} items={[
+                      { id: 'detail', label: 'Chi tiết', onSelect: () => setDetailOffering(offering) },
+                      ...(canUpdate && isDraftContract ? [{ id: 'edit', label: 'Chỉnh sửa', onSelect: () => {
+                        if ((draft.code || draft.unitCost || editTarget) && !window.confirm('Bỏ các thay đổi chưa lưu?')) return
+                        setEditTarget(offering); setSelectedKind(kind); setSubmitError(null)
+                        setDraft({ code: offering.code, serviceId: offering.serviceId ?? '', activityId: offering.activityId ?? '', excursionId: offering.excursionId ?? '', workforcePosition: offering.workforcePosition ?? '', unit: offering.unit, customUnit: '', unitCost: String(offering.unitCost), currency: offering.currency as SupplierCurrency, costComponent: offering.costComponent ?? 'ALL_IN', maxQuantity: offering.maxQuantity == null ? '' : String(offering.maxQuantity), shipId: offering.shipId ?? '', areaId: offering.areaId ?? '', terms: offering.terms ?? '', fulfillmentMode: offering.fulfillmentMode ?? 'SERVICE_ONLY', menuGoodsIncludedInContract: offering.menuGoodsIncludedInContract === true })
+                        document.getElementById('offering-code')?.scrollIntoView({ block: 'center' })
+                        document.getElementById('offering-code')?.focus()
+                      } }] : []),
+                      ...(canUpdate ? [{ id: 'retire', label: 'Ngừng cung ứng', danger: true, onSelect: () => { setSubmitError(null); setRetireReason(''); setRemoveTarget({ offering, retire: true }) } }] : []),
+                      ...(canUpdate && isDraftContract ? [{ id: 'delete', label: 'Xóa mục cung ứng', danger: true, onSelect: () => { setSubmitError(null); setRemoveTarget({ offering, retire: false }) } }] : []),
+                    ]} />
                   </td>
                 </tr>
               )
@@ -695,7 +732,10 @@ export function SupplierOfferingsPanel({
               khi bổ sung.
             </Empty>
           ) : (
-            <form onSubmit={handleCreateOffering} style={{ display: 'grid', gap: 'var(--space-4)' }}>
+          <>
+            {references.error && <Notice tone="error" title="Không tải được dữ liệu tham chiếu">{references.error}</Notice>}
+          {editTarget && <Notice tone="info" title={`Đang chỉnh sửa ${editTarget.code}`}>Các tham chiếu đã sử dụng sẽ được máy chủ kiểm tra trước khi lưu.</Notice>}
+          <form onSubmit={handleCreateOffering} style={{ display: 'grid', gap: 'var(--space-4)' }}>
               {eligibleKinds.length === 1 ? (
                 <div
                   data-testid="single-eligible-offering-kind"
@@ -784,7 +824,7 @@ export function SupplierOfferingsPanel({
                         setDraft((d) => ({
                           ...d,
                           serviceId: nextServiceId,
-                          unit: !d.unit && suggested ? suggested : d.unit,
+                          unit: !d.unit && suggested && references.data?.units.includes(suggested) ? suggested : d.unit,
                         }))
                       }}
                       required
@@ -809,7 +849,7 @@ export function SupplierOfferingsPanel({
                         setDraft((d) => ({
                           ...d,
                           serviceId: nextServiceId,
-                          unit: !d.unit && suggested ? suggested : d.unit,
+                          unit: !d.unit && suggested && references.data?.units.includes(suggested) ? suggested : d.unit,
                         }))
                       }}
                       required
@@ -890,35 +930,24 @@ export function SupplierOfferingsPanel({
                 <Field
                   htmlFor="offering-workforce-position"
                   label="Chức danh nhân sự *"
-                  hint="Chọn hoặc nhập mã chức danh (ví dụ: CAPTAIN, HOUSEKEEPER, SHIP_CREW)"
+                  hint="Chọn chức danh phù hợp với năng lực nhà cung ứng."
                 >
-                  <input
-                    id="offering-workforce-position"
-                    list="ops-workforce-position-options"
-                    className={controls.input}
-                    maxLength={150}
-                    value={draft.workforcePosition}
-                    onChange={(e) => setDraft((d) => ({ ...d, workforcePosition: e.target.value }))}
-                    required
-                  />
-                  <datalist id="ops-workforce-position-options">
-                    {WORKFORCE_POSITION_SUGGESTIONS.map((item) => (
-                      <option key={item.code} value={item.code}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </datalist>
+                  <select id="offering-workforce-position" className={controls.select} value={draft.workforcePosition} onChange={e => setDraft(d => ({ ...d, workforcePosition: e.target.value }))} required>
+                    <option value="">Chọn chức danh</option>
+                    {positionOptions.map(code => <option key={code} value={code}>{WORKFORCE_POSITION_LABELS[code] ?? code}</option>)}
+                    {draft.workforcePosition && !positionOptions.includes(draft.workforcePosition) && <option value={draft.workforcePosition}>{draft.workforcePosition} — giá trị cũ chưa được hỗ trợ</option>}
+                  </select>
                 </Field>
               )}
 
-              {sourceKind === 'SERVICE' && (
+              {(sourceKind === 'SERVICE' || sourceKind === 'ACTIVITY') && (
                 <>
                   <Field htmlFor="offering-fulfillment-mode" label="Hình thức cung ứng dịch vụ">
                     <select
                       id="offering-fulfillment-mode"
                       className={controls.select}
                       value={draft.fulfillmentMode}
-                      onChange={(e) => setDraft((d) => ({ ...d, fulfillmentMode: e.target.value as FulfillmentMode }))}
+                      onChange={(e) => setDraft((d) => ({ ...d, fulfillmentMode: e.target.value as FulfillmentMode, menuGoodsIncludedInContract: e.target.value === 'SERVICE_ONLY' ? false : d.menuGoodsIncludedInContract }))}
                     >
                       {(Object.entries(FULFILLMENT_MODE_LABELS) as [FulfillmentMode, string][]).map(([mode, label]) => (
                         <option key={mode} value={mode}>{label}</option>
@@ -964,26 +993,9 @@ export function SupplierOfferingsPanel({
                       {opt.label}
                     </option>
                   ))}
-                  <option value={CUSTOM_OFFERING_UNIT_SENTINEL}>Đơn vị khác (nhập thủ công — nâng cao)</option>
+                  {draft.unit && !references.data?.units.includes(draft.unit) && <option value={draft.unit}>{draft.unit} — giá trị cũ chưa được hỗ trợ</option>}
                 </select>
               </Field>
-
-              {draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL && (
-                <Field
-                  htmlFor="offering-unit-custom"
-                  label="Mã đơn vị tùy chỉnh (nâng cao) *"
-                  hint="Tối đa 30 ký tự, không dấu/khoảng trắng (VD: PACKAGE_30M). Đơn vị tùy chỉnh có thể áp dụng quy tắc tính mặc định của hệ thống."
-                >
-                  <input
-                    id="offering-unit-custom"
-                    className={controls.input}
-                    maxLength={30}
-                    value={draft.customUnit}
-                    onChange={(e) => setDraft((d) => ({ ...d, customUnit: e.target.value }))}
-                    required
-                  />
-                </Field>
-              )}
 
               <Field
                 htmlFor="offering-cost"
@@ -1096,11 +1108,12 @@ export function SupplierOfferingsPanel({
             </div>
 
             <div className={styles.actionRow}>
-              <Button type="submit" busy={busy}>
-                Thêm phạm vi cung ứng
+              <Button type="submit" busy={busy} disabled={!references.data}>
+                {editTarget ? 'Lưu thay đổi' : 'Thêm phạm vi cung ứng'}
               </Button>
             </div>
           </form>
+          </>
           )}
         </Panel>
       ) : null}
