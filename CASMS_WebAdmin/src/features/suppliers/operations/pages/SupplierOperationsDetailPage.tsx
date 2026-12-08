@@ -8,7 +8,7 @@ import { mapSupplier, supplierApi, type SupplierDto } from '../../api/supplier-a
 import { formatSupplierTypeLabel, type SupplierListItem } from '../../model/supplier-list'
 import { supplierV3Api } from '../api/supplier-v3-api'
 import {
-  evaluateSupplierReadiness,
+  supplierBlockerLabel,
   formatCapability,
   formatEngagement,
   formatIsoDate,
@@ -17,6 +17,7 @@ import {
   SUPPLIER_VERIFICATION_LABELS,
   supplierStatusTone,
   verificationStatusTone,
+  type SupplierReadinessDto,
   type SupplierClassificationDto,
   type SupplierContractDto,
   type SupplierWorkforceMemberDto,
@@ -218,23 +219,18 @@ export function SupplierOperationsDetailPage() {
     [requestedTab, visibleTabs],
   )
 
-  const readiness = useMemo(
-    () => (classification ? evaluateSupplierReadiness(classification, contracts) : null),
-    [classification, contracts],
-  )
-
-  const activeContractsCount = useMemo(
-    () => contracts.filter((c) => c.status === 'ACTIVE').length,
-    [contracts],
-  )
-  const draftContractsCount = useMemo(
-    () => contracts.filter((c) => c.status === 'DRAFT').length,
-    [contracts],
-  )
-  const activeWorkforceCount = useMemo(
-    () => workforce.filter((m) => m.status === 'ACTIVE').length,
-    [workforce],
-  )
+  const [readinessState, setReadinessState] = useState<{ key: string; data: SupplierReadinessDto | null; error: string | null }>({ key: '', data: null, error: null })
+  useEffect(() => {
+    const controller = new AbortController()
+    void supplierV3Api.readiness(supplierId, controller.signal).then(data => {
+      if (!controller.signal.aborted) setReadinessState({ key: workspaceKey, data, error: null })
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setReadinessState({ key: workspaceKey, data: null, error: formatSupplierV3Error(error, 'Không tải được điều kiện sẵn sàng.') })
+    })
+    return () => controller.abort()
+  }, [supplierId, workspaceKey])
+  const readinessLoading = readinessState.key !== workspaceKey
+  const readiness = readinessLoading ? null : readinessState.data
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const total = visibleTabs.length
@@ -341,17 +337,19 @@ export function SupplierOperationsDetailPage() {
         ) : (
           <>
 
-            {readiness && !readiness.readyForSupplySelection && (
+            {readinessLoading && <Loading label="Đang kiểm tra điều kiện sẵn sàng…" />}
+            {!readinessLoading && readinessState.error && <Notice tone="error" title="Chưa xác định điều kiện sẵn sàng"><p>{readinessState.error}</p><Button tone="secondary" onClick={reloadWorkspace}>Thử lại</Button></Notice>}
+            {readiness && !readiness.operationalReady && (
               <Notice tone="warning" title="Chưa đủ điều kiện chọn làm nguồn cung ứng">
                 {readiness.blockers.length > 0 && (
                   <ul style={{ margin: '0 0 var(--space-2) 18px', padding: 0 }}>
                     {readiness.blockers.map((blocker) => (
-                      <li key={blocker}>{blocker}</li>
+                      <li key={blocker}>{supplierBlockerLabel(blocker)}</li>
                     ))}
                   </ul>
                 )}
                 <div>
-                  <strong>Hành động tiếp theo:</strong> {readiness.nextStep}
+                  <strong>Hành động tiếp theo:</strong> Kiểm tra các điều kiện còn thiếu bên trên và tải lại dữ liệu sau khi cập nhật.
                 </div>
               </Notice>
             )}
@@ -438,48 +436,23 @@ export function SupplierOperationsDetailPage() {
                     </Panel>
 
                     <Panel title="Điều kiện sẵn sàng vận hành">
-                      <ul className={styles.checklist}>
-                        <li>
-                          <span>Phân loại vai trò &amp; năng lực</span>
-                          <Badge
-                            label={readiness?.classified ? 'Đạt' : 'Chưa phân loại'}
-                            tone={readiness?.classified ? 'success' : 'warning'}
-                          />
-                        </li>
-                        <li>
-                          <span>Xác minh hồ sơ đối tác</span>
-                          <Badge
-                            label={
-                              SUPPLIER_VERIFICATION_LABELS[classification.verificationStatus] ??
-                              classification.verificationStatus
-                            }
-                            tone={verificationStatusTone(classification.verificationStatus)}
-                          />
-                        </li>
-                        <li>
-                          <span>Trạng thái hoạt động</span>
-                          <Badge
-                            label={SUPPLIER_STATUS_LABELS[classification.status] ?? classification.status}
-                            tone={supplierStatusTone(classification.status)}
-                          />
-                        </li>
-                        <li>
-                          <span>Hợp đồng đang hiệu lực / Bản nháp</span>
-                          <span className={styles.numeric}>
-                            <strong>{activeContractsCount}</strong> hiệu lực · <strong>{draftContractsCount}</strong>{' '}
-                            nháp
-                          </span>
-                        </li>
-                        {isStaffingCapable && (
-                          <li>
-                            <span>Nhân sự ngoài đang sử dụng</span>
-                            <span className={styles.numeric}>
-                              <strong>{activeWorkforceCount}</strong> / {workforce.length} nhân sự
-                            </span>
-                          </li>
-                        )}
-                      </ul>
-
+                      {readiness && <>
+                        <ul className={styles.checklist}>
+                          <li><span>Điều kiện lập kế hoạch</span><Badge label={readiness.planningReady ? 'Đủ điều kiện lập kế hoạch' : 'Chưa đủ điều kiện'} tone={readiness.planningReady ? 'success' : 'warning'} /></li>
+                          <li><span>Điều kiện vận hành</span><Badge label={readiness.operationalReady ? 'Đủ điều kiện vận hành' : 'Chưa đủ điều kiện vận hành'} tone={readiness.operationalReady ? 'success' : 'warning'} /></li>
+                          <li><span>Hợp đồng hiệu lực</span><strong>{readiness.activeContractCount}</strong></li>
+                          {isStaffingCapable && <>
+                            <li><span>Phạm vi nhân lực hiệu lực</span><strong>{readiness.activeOfferingCount}</strong></li>
+                            <li><span>Nhân sự đang sử dụng</span><strong>{readiness.activeRosterCount}</strong></li>
+                            <li><span>Đội đang sử dụng</span><strong>{readiness.activeTeamCount}</strong></li>
+                          </>}
+                          {classification.capabilities.some(c => ['ONBOARD_SERVICE', 'ONBOARD_ACTIVITY', 'SHORE_TOUR'].includes(c)) && <>
+                            <li><span>Mục cung ứng hiệu lực / có thể sử dụng</span><strong>{readiness.activeOfferingCount} / {readiness.usableOfferingCount}</strong></li>
+                            <li><span>Mục thiếu thực đơn hợp lệ</span><strong>{readiness.missingMenuOfferingCount}</strong></li>
+                          </>}
+                          {classification.capabilities.includes('INSURANCE') && <li><span>Gói bảo hiểm tham chiếu</span><strong>{readiness.insurancePlanCount}</strong></li>}
+                        </ul>
+                      </>}
                       <div className={styles.actionRow} style={{ marginTop: 'var(--space-4)' }}>
                         <Button size="compact" autoWidth onClick={() => setActiveTab(readiness?.classified ? 'contracts' : 'classification')}>
                           {readiness?.classified ? 'Mở quản lý hợp đồng' : 'Phân loại năng lực ngay'}
@@ -527,6 +500,7 @@ export function SupplierOperationsDetailPage() {
                   </Notice>
                 ) : (
                   <SupplierContractsPanel
+                  key={supplierId}
                     supplierId={supplierId}
                     classification={classification}
                     contracts={contracts}
@@ -539,6 +513,7 @@ export function SupplierOperationsDetailPage() {
 
               {activeTab === 'catalog' && (
                 <SupplierCatalogPanel
+                  key={supplierId}
                   supplierId={supplierId}
                   classification={classification}
                   contracts={contracts}
@@ -546,12 +521,14 @@ export function SupplierOperationsDetailPage() {
                   onSelectContract={setSelectedContractId}
                   canUpdate={canUpdate}
                   onOpenStations={handleOpenStationsForOffering}
+                  onChanged={reloadWorkspace}
                   initialView={requestedTab === 'menus' ? 'menus' : 'offerings'}
                 />
               )}
 
               {activeTab === 'offerings' && (
                 <SupplierOfferingsPanel
+                  key={supplierId}
                   supplierId={supplierId}
                   classification={classification}
                   contracts={contracts}
@@ -559,6 +536,7 @@ export function SupplierOperationsDetailPage() {
                   onSelectContract={setSelectedContractId}
                   canUpdate={canUpdate}
                   onOpenStations={handleOpenStationsForOffering}
+                  onChanged={reloadWorkspace}
                 />
               )}
 
@@ -570,12 +548,14 @@ export function SupplierOperationsDetailPage() {
                   contracts={contracts}
                   initialContractId={stationSelection.contractId}
                   initialOfferingId={stationSelection.offeringId}
+                  onChanged={reloadWorkspace}
                   canUpdate={canUpdate}
                 />
               )}
 
               {activeTab === 'workforce' && isStaffingCapable && (
                 <SupplierWorkforcePanel
+                  key={supplierId}
                   supplierId={supplierId}
                   classification={classification}
                   canUpdate={canUpdate}
@@ -585,8 +565,10 @@ export function SupplierOperationsDetailPage() {
 
               {activeTab === 'workforce-teams' && isStaffingCapable && (
                 <SupplierWorkforceTeamsPanel
+                  key={supplierId}
                   supplierId={supplierId}
                   workforceMembers={workforce}
+                  onChanged={reloadWorkspace}
                   canUpdate={canUpdate}
                 />
               )}

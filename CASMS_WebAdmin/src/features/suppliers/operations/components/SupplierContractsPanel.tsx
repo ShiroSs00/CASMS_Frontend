@@ -1,5 +1,6 @@
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ActionOverflowMenu, Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, type OverflowMenuItem } from '@/shared/ui'
+import { ActionOverflowMenu, useUnsavedFormGuard, Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, type OverflowMenuItem } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
 import { supplierV3Api } from '../api/supplier-v3-api'
 import {
@@ -39,6 +40,8 @@ export function SupplierContractsPanel({
   onReload: () => Promise<void> | void
   onOpenOfferings: (contractId: string) => void
 }) {
+  const [editTarget, setEditTarget] = useState<SupplierContractDto | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<SupplierContractDto | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [detailTarget, setDetailTarget] = useState<SupplierContractDto | null>(null)
   const [detailOfferings, setDetailOfferings] = useState<{ contractId: string; items: SupplierOfferingDto[]; error: string | null }>({
@@ -101,6 +104,7 @@ export function SupplierContractsPanel({
   const [panelError, setPanelError] = useState<string | null>(null)
   const [panelSuccess, setPanelSuccess] = useState<string | null>(null)
   const [modalError, setModalError] = useState<string | null>(null)
+  const [unknownOutcome, setUnknownOutcome] = useState(false)
   const inFlight = useRef(false)
 
   const grouped = groupContractsByCode(contracts)
@@ -108,6 +112,7 @@ export function SupplierContractsPanel({
     classification.status === 'ACTIVE' && classification.verificationStatus === 'VERIFIED'
 
   const openCreateModal = () => {
+    setEditTarget(null)
     setModalError(null)
     setCreateDraft({
       code: '',
@@ -117,6 +122,24 @@ export function SupplierContractsPanel({
       terms: '',
     })
     setCreateOpen(true)
+  }
+
+  const openEditModal = (contract: SupplierContractDto) => {
+    setModalError(null)
+    setEditTarget(contract)
+    setCreateDraft({ code: contract.code, engagementType: contract.engagementType ?? 'LONG_TERM', validFrom: contract.validFrom, validTo: contract.validTo, terms: contract.terms })
+    setCreateOpen(true)
+  }
+  const handleDelete = async () => {
+    if (!canUpdate || !deleteTarget || inFlight.current || unknownOutcome) return
+    inFlight.current = true; setBusy(true); setModalError(null)
+    try {
+      await supplierV3Api.deleteContract(supplierId, deleteTarget.contractId)
+      if (detailTarget?.contractId === deleteTarget.contractId) setDetailTarget(null)
+      setDeleteTarget(null)
+      await onReload()
+    } catch (error: unknown) { if (mutationOutcomeUnknown(error)) setUnknownOutcome(true); setModalError(formatSupplierV3Error(error, 'Không thể xóa hợp đồng.')) }
+    finally { inFlight.current = false; setBusy(false) }
   }
 
   const openActivateModal = (contract: SupplierContractDto) => {
@@ -141,7 +164,7 @@ export function SupplierContractsPanel({
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canUpdate || inFlight.current) return
+    if (!canUpdate || inFlight.current || unknownOutcome) return
     if (!createDraft.code.trim() || !createDraft.validFrom || !createDraft.validTo || !createDraft.terms.trim()) {
       setModalError('Vui lòng nhập đầy đủ mã hợp đồng, ngày hiệu lực và điều khoản.')
       return
@@ -157,19 +180,17 @@ export function SupplierContractsPanel({
     setBusy(true)
     inFlight.current = true
     try {
-      const created = await supplierV3Api.createContract(supplierId, {
-        code: createDraft.code.trim(),
-        engagementType: createDraft.engagementType,
-        validFrom: createDraft.validFrom,
-        validTo: createDraft.validTo,
-        terms: createDraft.terms.trim(),
-      })
+      const body = { code: createDraft.code.trim(), engagementType: createDraft.engagementType, validFrom: createDraft.validFrom, validTo: createDraft.validTo, terms: createDraft.terms.trim() }
+      const created = editTarget
+        ? await supplierV3Api.updateContract(supplierId, editTarget.contractId, body)
+        : await supplierV3Api.createContract(supplierId, body)
       await onReload()
       setCreateOpen(false)
       setPanelSuccess(
-        `Đã tạo hợp đồng nháp ${created.code} (phiên bản v${created.version}). Tiếp tục bổ sung offering trước khi kích hoạt.`,
+        `Đã ${editTarget ? 'cập nhật' : 'tạo'} hợp đồng nháp ${created.code} (phiên bản v${created.version}). Tiếp tục bổ sung offering trước khi kích hoạt.`,
       )
     } catch (err: unknown) {
+      if (mutationOutcomeUnknown(err)) setUnknownOutcome(true)
       setModalError(formatSupplierV3Error(err, 'Không thể tạo hợp đồng bản nháp.'))
     } finally {
       setBusy(false)
@@ -179,7 +200,7 @@ export function SupplierContractsPanel({
 
   const handleActivate = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canUpdate || !activateTarget || inFlight.current) return
+    if (!canUpdate || !activateTarget || inFlight.current || unknownOutcome) return
     if (!activateDraft.signedOn || !activateDraft.documentRef.trim()) {
       setModalError('Nhập ngày ký thực tế và số/tham chiếu chứng từ hợp đồng đã ký.')
       return
@@ -201,6 +222,7 @@ export function SupplierContractsPanel({
         `Đã kích hoạt hợp đồng ${activated.code} (v${activated.version}) theo chứng từ ${activated.documentRef ?? activateDraft.documentRef}.`,
       )
     } catch (err: unknown) {
+      if (mutationOutcomeUnknown(err)) setUnknownOutcome(true)
       setModalError(formatSupplierV3Error(err, 'Không thể kích hoạt hợp đồng.'))
     } finally {
       setBusy(false)
@@ -210,7 +232,7 @@ export function SupplierContractsPanel({
 
   const handleRenew = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canUpdate || !renewTarget || inFlight.current) return
+    if (!canUpdate || !renewTarget || inFlight.current || unknownOutcome) return
     if (!renewDraft.validFrom || !renewDraft.validTo || !renewDraft.terms.trim()) {
       setModalError('Nhập đầy đủ thời hạn gia hạn và điều khoản hợp đồng mới.')
       return
@@ -244,6 +266,7 @@ export function SupplierContractsPanel({
         `Đã tạo phiên bản gia hạn ${renewed.code} (v${renewed.version}) ở trạng thái Bản nháp. Hãy bổ sung offering cho phiên bản mới trước khi kích hoạt.`,
       )
     } catch (err: unknown) {
+      if (mutationOutcomeUnknown(err)) setUnknownOutcome(true)
       setModalError(formatSupplierV3Error(err, 'Không thể tạo phiên bản gia hạn hợp đồng.'))
     } finally {
       setBusy(false)
@@ -251,8 +274,11 @@ export function SupplierContractsPanel({
     }
   }
 
+  const guard = useUnsavedFormGuard(Boolean(createOpen && (createDraft.code || createDraft.terms) || activateTarget && activateDraft.documentRef || renewTarget), busy)
   return (
     <div className={styles.tabPanel}>
+      {guard.prompt}
+      {unknownOutcome && <Notice tone="warning" title="Chưa xác định kết quả lưu">Yêu cầu có thể đã được máy chủ xử lý. Không gửi lại thao tác này. Tải lại dữ liệu và đối chiếu trước khi tiếp tục.</Notice>}
       <Panel
         title="Hợp đồng cung ứng và lịch sử phiên bản"
         subtitle="Quản lý vòng đời hợp đồng nháp, kích hoạt theo chứng từ đã ký và gia hạn phiên bản kế tiếp."
@@ -373,6 +399,7 @@ export function SupplierContractsPanel({
                               label: 'Xem danh mục cung ứng',
                               onSelect: () => onOpenOfferings(contract.contractId),
                             },
+                            ...(canUpdate && isDraft ? [{ id: 'edit', label: 'Chỉnh sửa bản nháp', onSelect: () => openEditModal(contract) }] : []),
                             ...(canUpdate && isDraft ? [{
                               id: 'activate',
                               label: 'Kích hoạt hợp đồng',
@@ -384,6 +411,7 @@ export function SupplierContractsPanel({
                               label: 'Gia hạn phiên bản mới',
                               onSelect: () => openRenewModal(contract),
                             }] : []),
+                            ...(canUpdate && isDraft ? [{ id: 'delete', label: 'Xóa hợp đồng nháp', danger: true, onSelect: () => { setModalError(null); setDeleteTarget(contract) } }] : []),
                           ] as OverflowMenuItem[]}
                         />
                       </td>
@@ -586,10 +614,15 @@ export function SupplierContractsPanel({
         })()}
       </Panel>
 
+      {deleteTarget && <Modal title={`Xóa hợp đồng ${deleteTarget.code}?`} busy={busy} onClose={() => setDeleteTarget(null)}>
+        <p>Chỉ xóa bản nháp chưa có dữ liệu liên kết. Các mục cung ứng chưa sử dụng thuộc bản nháp cũng sẽ bị xóa.</p>
+        {modalError && <Notice tone="error" title="Chưa thể xóa hợp đồng">{modalError}</Notice>}
+        <div className={styles.actionRowEnd}><Button tone="secondary" onClick={() => setDeleteTarget(null)} disabled={busy}>Hủy</Button><Button tone="danger" busy={busy} onClick={() => void handleDelete()}>Xóa hợp đồng nháp</Button></div>
+      </Modal>}
       {/* Modal: Tạo hợp đồng bản nháp */}
       {createOpen && (
       <Modal
-        title="Tạo hợp đồng bản nháp"
+        title={editTarget ? `Chỉnh sửa hợp đồng ${editTarget.code}` : "Tạo hợp đồng bản nháp"}
         busy={busy}
         onClose={() => !busy && setCreateOpen(false)}
       >
@@ -661,7 +694,7 @@ export function SupplierContractsPanel({
               Hủy
             </Button>
             <Button type="submit" busy={busy}>
-              Tạo bản nháp
+              {editTarget ? 'Lưu thay đổi' : 'Tạo bản nháp'}
             </Button>
           </div>
         </form>

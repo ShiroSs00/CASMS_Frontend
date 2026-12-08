@@ -1,3 +1,4 @@
+import type { SupplierReadinessDto, SupplierReferenceOptions } from '../model/supplier-v3'
 import { apiRequest } from '@/shared/api/client'
 import type {
   SupplierCapability,
@@ -94,6 +95,30 @@ type ExcursionDefinitionDto = {
 const encode = (value: string) => encodeURIComponent(value)
 
 export const supplierV3Api = {
+  readiness(supplierId: string, signal?: AbortSignal) {
+    return apiRequest<SupplierReadinessDto>(`/suppliers/${encode(supplierId)}/readiness`, { signal })
+  },
+  referenceOptions(signal?: AbortSignal) {
+    return apiRequest<SupplierReferenceOptions>('/suppliers/reference-options', { signal })
+  },
+  updateContract(supplierId: string, contractId: string, body: SupplierContractCreateRequest) {
+    return apiRequest<SupplierContractDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}`, { method: 'PUT', body })
+  },
+  deleteContract(supplierId: string, contractId: string) {
+    return apiRequest<void>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}`, { method: 'DELETE' })
+  },
+  updateOffering(supplierId: string, contractId: string, offeringId: string, body: SupplierOfferingCreateRequest) {
+    return apiRequest<SupplierOfferingDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}`, { method: 'PUT', body })
+  },
+  deleteOffering(supplierId: string, contractId: string, offeringId: string) {
+    return apiRequest<void>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}`, { method: 'DELETE' })
+  },
+  retireOffering(supplierId: string, contractId: string, offeringId: string, reason: string) {
+    return apiRequest<SupplierOfferingDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}/retire`, { method: 'POST', body: { reason } })
+  },
+  removeStation(supplierId: string, contractId: string, offeringId: string, shipId: string) {
+    return apiRequest<void>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}/stations/${encode(shipId)}`, { method: 'DELETE' })
+  },
   async listClassifications(
     filters?: { capability?: SupplierCapability | ''; engagementType?: SupplierEngagement | '' },
     signal?: AbortSignal,

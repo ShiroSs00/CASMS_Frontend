@@ -1,5 +1,6 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  SUPPLIER_IN_USE:'Nhà cung ứng đang có hợp đồng, thực đơn, nhân sự, bảo hiểm hoặc phân công liên kết nên chưa thể xóa.',
   STAFFING_V2_CREATION_RETIRED:'Quy trình chuẩn bị cũ đã ngừng áp dụng cho yêu cầu mới. Sử dụng luồng chuẩn bị nhân lực hiện hành.',
   SALE_TERMS_SETUP_RETIRED:'Thao tác thiết lập điều kiện mở bán cũ đã ngừng áp dụng. Sử dụng danh mục thuế, phí cảng và hồ sơ chuyến hiện hành.',
   LEGACY_FARE_PACKAGE_RETIRED_FOR_V3:'Chuyến khởi hành theo quy trình mới không hỗ trợ ghi gói du thuyền theo biểu mẫu cũ.',

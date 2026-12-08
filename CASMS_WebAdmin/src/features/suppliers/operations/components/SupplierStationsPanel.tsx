@@ -1,5 +1,6 @@
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { ActionOverflowMenu, Modal, Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
 import { ApiError } from '@/shared/api/client'
 import {
@@ -28,6 +29,7 @@ export function SupplierStationsPanel({
   initialContractId,
   initialOfferingId,
   canUpdate,
+  onChanged,
 }: {
   supplierId: string
   classification: SupplierClassificationDto
@@ -35,6 +37,7 @@ export function SupplierStationsPanel({
   initialContractId?: string
   initialOfferingId?: string
   canUpdate: boolean
+  onChanged?: () => void
 }) {
   const longTermContracts = useMemo(
     () => contracts.filter((c) => c.engagementType === 'LONG_TERM'),
@@ -125,8 +128,10 @@ export function SupplierStationsPanel({
   const [terminalId, setTerminalId] = useState('')
   const [expectedRevision, setExpectedRevision] = useState<number>(0)
   const [busy, setBusy] = useState(false)
+  const [removeTarget, setRemoveTarget] = useState<SupplierStationDto | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
+  const [unknownOutcome, setUnknownOutcome] = useState(false)
   const inFlight = useRef(false)
 
   useEffect(() => {
@@ -245,9 +250,19 @@ export function SupplierStationsPanel({
     classification.status === 'ACTIVE' &&
     classification.verificationStatus === 'VERIFIED'
 
+  const handleRemove = async () => {
+    if (!canUpdate || !removeTarget || !selectedContract || !selectedOffering || inFlight.current || unknownOutcome) return
+    inFlight.current = true; setBusy(true); setSaveError(null)
+    try {
+      await supplierV3Api.removeStation(supplierId, selectedContract.contractId, selectedOffering.offeringId, removeTarget.shipId)
+      setRemoveTarget(null); setStationsReloadKey(k => k + 1); onChanged?.()
+    } catch (error: unknown) { if (mutationOutcomeUnknown(error)) setUnknownOutcome(true); setSaveError(formatSupplierV3Error(error, 'Không thể gỡ station.')) }
+    finally { inFlight.current = false; setBusy(false) }
+  }
+
   const handleSaveStation = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canSaveStation || !selectedContract || !selectedOffering || inFlight.current) return
+    if (!canSaveStation || !selectedContract || !selectedOffering || inFlight.current || unknownOutcome) return
     if (!selectedShipId || !areaId || !terminalId) {
       setSaveError('Chọn đầy đủ tàu, khu vực dịch vụ và máy POS hoạt động tại khu vực đó.')
       return
@@ -276,10 +291,12 @@ export function SupplierStationsPanel({
       )
       setStationsState({ key: stationsKey, items: latest, error: null })
       setExpectedRevision(saved.revision)
+      onChanged?.()
       setSaveSuccess(
         `Đã lưu cấu hình station cho tàu ${shipMap.get(selectedShipId)?.name ?? selectedShipId} (phiên bản rev.${saved.revision}).`,
       )
     } catch (err: unknown) {
+      if (mutationOutcomeUnknown(err)) setUnknownOutcome(true)
       const isStale = err instanceof ApiError && (err.code === 'STALE_REVISION' || err.status === 409)
       if (isStale) {
         try {
@@ -305,6 +322,7 @@ export function SupplierStationsPanel({
   if (longTermContracts.length === 0) {
     return (
       <div className={styles.tabPanel}>
+      {unknownOutcome && <Notice tone="warning" title="Chưa xác định kết quả lưu">Yêu cầu có thể đã được máy chủ xử lý. Không gửi lại thao tác này. Tải lại dữ liệu và đối chiếu trước khi tiếp tục.</Notice>}
         <Panel title="Station dịch vụ cho hợp đồng dài hạn">
           <Empty title="Chưa có hợp đồng dài hạn (LONG_TERM)">
             <p className={styles.subtext}>
@@ -318,6 +336,12 @@ export function SupplierStationsPanel({
 
   return (
     <div className={styles.tabPanel}>
+      {unknownOutcome && <Notice tone="warning" title="Chưa xác định kết quả lưu">Không gửi lại yêu cầu. Tải lại và đối chiếu cấu hình đã lưu trước khi tiếp tục.</Notice>}
+      {removeTarget && <Modal title="Gỡ station khỏi mục cung ứng?" busy={busy} onClose={() => setRemoveTarget(null)}>
+        <p>Station không còn dùng cho phân công mới. Máy chủ sẽ giữ lại dữ liệu cần thiết cho lịch sử.</p>
+        {saveError && <Notice tone="error" title="Chưa thể gỡ station">{saveError}</Notice>}
+        <div className={styles.actionRowEnd}><Button tone="secondary" disabled={busy} onClick={() => setRemoveTarget(null)}>Hủy</Button><Button tone="danger" busy={busy} onClick={() => void handleRemove()}>Gỡ station</Button></div>
+      </Modal>}
       <Panel
         title="Station dịch vụ trên tàu"
         subtitle="Gắn khu vực dịch vụ thuộc mô hình tàu READY và máy POS hoạt động có quyền SERVICE_READ cho offering dịch vụ dài hạn."
@@ -446,13 +470,10 @@ export function SupplierStationsPanel({
                   </td>
                   <td>
                     {canUpdate && (
-                      <Button
-                        tone="secondary"
-                        size="compact"
-                        onClick={() => handleSelectShipForEdit(station.shipId)}
-                      >
-                        Cập nhật station
-                      </Button>
+                      <ActionOverflowMenu label="Thao tác station" disabled={busy} items={[
+                        { id: 'edit', label: 'Cập nhật station', onSelect: () => handleSelectShipForEdit(station.shipId) },
+                        { id: 'remove', label: 'Gỡ station', danger: true, onSelect: () => { setSaveError(null); setRemoveTarget(station) } },
+                      ]} />
                     )}
                   </td>
                 </tr>

@@ -19,6 +19,7 @@ export function SupplierCatalogPanel({
   onSelectContract,
   canUpdate,
   onOpenStations,
+  onChanged,
   initialView = 'offerings',
 }: {
   supplierId: string
@@ -28,6 +29,7 @@ export function SupplierCatalogPanel({
   onSelectContract: (contractId: string) => void
   canUpdate: boolean
   onOpenStations: (contractId: string, offeringId: string) => void
+  onChanged?: () => void
   initialView?: 'offerings' | 'menus'
 }) {
   const showMenus = supportsSupplierMenus(classification)
@@ -77,6 +79,7 @@ export function SupplierCatalogPanel({
           onSelectContract={onSelectContract}
           canUpdate={canUpdate}
           onOpenStations={onOpenStations}
+          onChanged={onChanged}
         />
       ) : (
         <SupplierMenusPanel supplierId={supplierId} canUpdate={canUpdate} />
