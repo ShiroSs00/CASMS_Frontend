@@ -1,3 +1,4 @@
+import type { AggregateMenuRequest } from '../model/supply-catalog'
 import { ApiError, apiRequest } from '@/shared/api/client'
 
 export type SupplierMenuItem = {
@@ -24,6 +25,14 @@ export type SupplierMenu = {
   supplierName: string
   offeringId: string | null
   serviceId: string | null
+  activityId: string | null
+  activityCode: string | null
+  activityName: string | null
+  programItems: Array<{ offeringId: string; offeringCode: string; serviceId: string | null; activityId: string | null; fulfillmentMode: string; unitCost: string | number; currency: string; unit: string; sortOrder: number }>
+  planningReady: boolean
+  operationalReady: boolean
+  dataOrigin: string
+  operationalBlockers: string[]
   serviceCode: string | null
   serviceName: string | null
   menuCode: string
@@ -40,6 +49,7 @@ export type SupplierMenu = {
 export type SupplierMenuInput = {
   offeringId?: string | null
   serviceId?: string | null
+  activityId?: string | null
   menuCode?: string | null
   menuName: string
   effectiveFrom: string
@@ -80,12 +90,16 @@ const menuPath = (supplierId: string) =>
   `/suppliers/${encodeURIComponent(supplierId)}/menus`
 
 export const supplierMenuApi = {
+  async saveAggregate(supplierId: string, body: AggregateMenuRequest, idempotencyKey: string): Promise<SupplierMenu> {
+    return decodeMenu(await apiRequest<unknown>(`${menuPath(supplierId)}/aggregate`, { method: 'POST', body, idempotencyKey }))
+  },
   async list(
     supplierId: string,
-    filters?: { serviceId?: string; menuCode?: string; status?: string },
+    filters?: { activityId?: string; serviceId?: string; menuCode?: string; status?: string },
     signal?: AbortSignal,
   ): Promise<SupplierMenu[]> {
     const query: Record<string, string | undefined> = {}
+    if (filters?.activityId) query.activityId = filters.activityId
     if (filters?.serviceId) query.serviceId = filters.serviceId
     if (filters?.menuCode) query.menuCode = filters.menuCode
     if (filters?.status) query.status = filters.status

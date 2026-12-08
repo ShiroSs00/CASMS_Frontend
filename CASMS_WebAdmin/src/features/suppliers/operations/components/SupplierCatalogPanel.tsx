@@ -1,89 +1,110 @@
-import { useState } from 'react'
-import { Button } from '@/shared/ui'
-import type { SupplierClassificationDto, SupplierContractDto } from '../model/supplier-v3'
+import { useEffect, useRef, useState } from 'react'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { ActionOverflowMenu, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
+import controls from '@/shared/ui/Controls.module.css'
+import { supplierV3Api, type ReferenceOption } from '../api/supplier-v3-api'
+import { supplierMenuApi, type SupplierMenu } from '../api/supplier-menu-api'
+import { formatContractStatus, formatCostComponent, formatIsoDate, formatMoney, formatOfferingUnit, formatSupplierV3Error, supplierBlockerLabel, type SupplierClassificationDto, type SupplierContractDto, type SupplierOfferingDto } from '../model/supplier-v3'
+import { CATALOG_ERROR_MESSAGES, type SupplyCatalogView } from '../model/supply-catalog'
 import { supportsSupplierMenus } from '../model/supplier-role-policy'
 import { SupplierOfferingsPanel } from './SupplierOfferingsPanel'
-import { SupplierMenusPanel } from './SupplierMenusPanel'
+import { SupplierAggregateEditor } from './SupplierAggregateEditor'
 import styles from './SupplierOperations.module.css'
 
-/**
- * SUP-R04 Unified Supply Catalogue workspace ("Danh mục cung ứng").
- * Consolidates contract supply offerings (Service / Activity / Shore Tour) and SupplierMenu management
- * under one workspace while hiding menu management for tour-only / activity-only suppliers.
- */
-export function SupplierCatalogPanel({
-  supplierId,
-  classification,
-  contracts,
-  selectedContractId,
-  onSelectContract,
-  canUpdate,
-  onOpenStations,
-  onChanged,
-  initialView = 'offerings',
-}: {
-  supplierId: string
-  classification: SupplierClassificationDto
-  contracts: SupplierContractDto[]
-  selectedContractId: string
-  onSelectContract: (contractId: string) => void
-  canUpdate: boolean
-  onOpenStations: (contractId: string, offeringId: string) => void
-  onChanged?: () => void
-  initialView?: 'offerings' | 'menus'
-}) {
+type Props = { supplierId: string; classification: SupplierClassificationDto; contracts: SupplierContractDto[]; selectedContractId: string; onSelectContract: (contractId: string) => void; canUpdate: boolean; onOpenStations: (contractId: string, offeringId: string) => void; onChanged?: () => void; initialView?: 'offerings' | 'menus' }
+type CatalogRow = {key:string;name:string;code:string;type:'SERVICE'|'ACTIVITY'|'PRODUCT'|'EXCURSION';unit:string;cost:string;max:string;component:string;blockers:string[]|null;life:string;offeringId:string;menuId?:string;technical:Array<[string,string]>}
+const catalogueError = (error: unknown, fallback: string) => { const code=error&&typeof error==='object'&&'code'in error?String(error.code):''; return CATALOG_ERROR_MESSAGES[code]??formatSupplierV3Error(error,fallback) }
+const menuStatusLabel = (value: string) => ({DRAFT:'Bản nháp',ESTIMATE:'Ước tính',ACTIVE:'Đang áp dụng',RETIRED:'Ngừng áp dụng'}[value] ?? 'Chưa xác định')
+export function SupplierCatalogPanel(props: Props) {
+  const contract = props.contracts.find(c=>c.contractId===props.selectedContractId) ?? props.contracts.find(c=>c.status==='DRAFT') ?? props.contracts[0]
+  if (!contract) return <Panel title="Danh mục cung ứng"><Empty title="Chưa có hợp đồng cung ứng">Tạo hợp đồng bản nháp trước khi thiết lập danh mục.</Empty></Panel>
+  return <ContractCatalog key={`${props.supplierId}:${contract.contractId}`} {...props} contract={contract} />
+}
+function ContractCatalog({supplierId,classification,contracts,contract,onSelectContract,canUpdate,onOpenStations,onChanged}: Props & {contract:SupplierContractDto}) {
   const showMenus = supportsSupplierMenus(classification)
-  const [section, setSection] = useState<'offerings' | 'menus'>(
-    initialView === 'menus' && showMenus ? 'menus' : 'offerings',
-  )
-  const effectiveSection = section === 'menus' && !showMenus ? 'offerings' : section
-
-  return (
-    <div className={styles.tabPanel}>
-      {showMenus && (
-        <div
-          className={styles.actionRow}
-          role="group"
-          aria-label="Phân mục danh mục cung ứng"
-          style={{ marginBottom: 'var(--space-2)' }}
-        >
-          <Button
-            type="button"
-            size="compact"
-            autoWidth
-            tone={effectiveSection === 'offerings' ? 'primary' : 'secondary'}
-            aria-pressed={effectiveSection === 'offerings'}
-            onClick={() => setSection('offerings')}
-          >
-            Mục cung ứng theo hợp đồng
-          </Button>
-          <Button
-            type="button"
-            size="compact"
-            autoWidth
-            tone={effectiveSection === 'menus' ? 'primary' : 'secondary'}
-            aria-pressed={effectiveSection === 'menus'}
-            onClick={() => setSection('menus')}
-          >
-            Thực đơn &amp; sản phẩm cung ứng
-          </Button>
-        </div>
-      )}
-
-      {effectiveSection === 'offerings' ? (
-        <SupplierOfferingsPanel
-          supplierId={supplierId}
-          classification={classification}
-          contracts={contracts}
-          selectedContractId={selectedContractId}
-          onSelectContract={onSelectContract}
-          canUpdate={canUpdate}
-          onOpenStations={onOpenStations}
-          onChanged={onChanged}
-        />
-      ) : (
-        <SupplierMenusPanel supplierId={supplierId} canUpdate={canUpdate} />
-      )}
-    </div>
-  )
+  const [tick,setTick]=useState(0)
+  const [state,setState]=useState<{key:number;catalog:SupplyCatalogView|null;offerings:SupplierOfferingDto[];menus:SupplierMenu[];excursions:ReferenceOption[];error:string}>({key:-1,catalog:null,offerings:[],menus:[],excursions:[],error:''})
+  const [search,setSearch]=useState('')
+  const [type,setType]=useState('ALL')
+  const [availability,setAvailability]=useState('ALL')
+  const [manageOpen,setManageOpen]=useState(false)
+  const [editor,setEditor]=useState<{menu?:SupplierMenu;retire?:boolean}|null>(null)
+  const mutationLock=useRef(false)
+  const [activateTarget,setActivateTarget]=useState<SupplierMenu|null>(null)
+  const [newVersion,setNewVersion]=useState<SupplierMenu|null>(null)
+  const [detail,setDetail]=useState<{name:string;values:Array<[string,string]>}|null>(null)
+  const [mutationError,setMutationError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [unknown,setUnknown]=useState(false)
+  const refresh=()=>{setTick(t=>t+1);onChanged?.()}
+  useEffect(()=>{
+    const controller=new AbortController()
+    void Promise.all([
+      supplierV3Api.supplyCatalog(supplierId,contract.contractId,controller.signal),
+      supplierV3Api.listOfferings(supplierId,contract.contractId,controller.signal),
+      showMenus?supplierMenuApi.list(supplierId,undefined,controller.signal):Promise.resolve([]),
+      classification.capabilities.includes('SHORE_TOUR')?supplierV3Api.listExcursionDefinitionOptions(supplierId,controller.signal):Promise.resolve([]),
+    ]).then(([catalog,offerings,menus,excursions])=>{
+      if(controller.signal.aborted)return
+      const related=new Set(offerings.map(o=>o.offeringId))
+      setState({key:tick,catalog,offerings,menus:menus.filter(m=>related.has(m.offeringId??'') || (m.programItems??[]).some(p=>related.has(p.offeringId))),excursions,error:''})
+    }).catch((error:unknown)=>{if(!controller.signal.aborted)setState({key:tick,catalog:null,offerings:[],menus:[],excursions:[],error:formatSupplierV3Error(error,'Không tải được danh mục cung ứng. Dữ liệu chưa được xác định.')})})
+    return()=>controller.abort()
+  },[supplierId,contract.contractId,tick,showMenus,classification.capabilities])
+  const loading=state.key!==tick
+  const catalog=state.catalog
+  const programRows=[...(classification.capabilities.includes('ONBOARD_SERVICE')?catalog?.services??[]:[]),...(classification.capabilities.includes('ONBOARD_ACTIVITY')?catalog?.activities??[]:[])]
+  const rows: CatalogRow[]=programRows.map(p=>({key:`offering:${p.offeringId}`,name:p.contextName,code:p.offeringCode,type:p.contextType==='ACTIVITY'?'ACTIVITY':'SERVICE',unit:p.unit,cost:formatMoney(p.unitCost,p.currency),max:p.maxQuantity==null?'Không giới hạn':String(p.maxQuantity),component:formatCostComponent(p.costComponent==='ALL_IN'||p.costComponent==='DIRECT_NON_LABOR'?p.costComponent:null),blockers:p.blockers,life:formatContractStatus(p.contractStatus),offeringId:p.offeringId,menuId:p.menuIds[0],technical:[['Mục cung ứng',p.offeringId],['Hợp đồng',p.contractId],['Ngữ cảnh',p.contextId]] as Array<[string,string]>}))
+  for(const p of showMenus?catalog?.products??[]:[])rows.push({key:`product:${p.menuItemId}`,name:p.displayName,code:p.itemCode,type:'PRODUCT',unit:p.unitCode,cost:formatMoney(p.unitCostVnd,'VND'),max:'Theo phân công chuyến',component:'Sản phẩm thực đơn',blockers:p.blockers,life:menuStatusLabel(p.menuStatus),offeringId:p.offeringId??'',menuId:p.menuId,technical:[['Sản phẩm',p.productId],['Mục thực đơn',p.menuItemId],['Thực đơn',p.menuId],['Phiên bản',String(p.menuVersion)],['Ngữ cảnh',p.contextId],['Giá bán tham khảo',formatMoney(p.referenceSalePriceVnd,'VND')],['Thuế',p.taxCode??'Chưa khai báo'],['Giá gồm thuế',p.taxIncluded?'Có':'Không'],['Cho phép sử dụng',p.enabled?'Có':'Không']]})
+  for(const p of state.offerings.filter(o=>o.excursionId && classification.capabilities.includes('SHORE_TOUR')))rows.push({key:`tour:${p.offeringId}`,name:state.excursions.find(e=>e.id===p.excursionId)?.label??'Chưa xác định tên tour trên bờ',code:p.code,type:'EXCURSION',unit:p.unit,cost:formatMoney(p.unitCost,p.currency),max:p.maxQuantity==null?'Không giới hạn':String(p.maxQuantity),component:formatCostComponent(p.costComponent),blockers:null,life:formatContractStatus(contract.status),offeringId:p.offeringId,menuId:undefined,technical:[['Mục cung ứng',p.offeringId],['Tour trên bờ',p.excursionId??'']]})
+  const filtered=rows.filter(p=>(type==='ALL'||p.type===type)&&(availability==='ALL'||(availability==='BLOCKED'?Boolean(p.blockers?.length):p.blockers!==null&&p.blockers.length===0))&&`${p.name} ${p.code}`.toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi')))
+  const eligible=state.offerings.filter(o=>Boolean(o.serviceId||o.activityId))
+  const createNewVersion=async()=>{
+    if(!newVersion||busy||unknown||!canUpdate||mutationLock.current)return
+    mutationLock.current=true
+    setBusy(true);setMutationError('')
+    try { const created=await supplierMenuApi.createNewVersion(supplierId,newVersion.menuId);const latest=await supplierMenuApi.get(supplierId,created.menuId);setNewVersion(null);refresh();setEditor({menu:latest}) }
+    catch(error){if(mutationOutcomeUnknown(error))setUnknown(true);setMutationError(catalogueError(error,'Không thể tạo phiên bản danh mục.'))}
+    finally{mutationLock.current=false;setBusy(false)}
+  }
+  const activate=async()=>{
+    if(!activateTarget||!canUpdate||unknown||mutationLock.current)return
+    mutationLock.current=true;setBusy(true);setMutationError('')
+    try { await supplierMenuApi.activate(supplierId,activateTarget.menuId,activateTarget.version);await Promise.all([supplierMenuApi.get(supplierId,activateTarget.menuId),supplierV3Api.readiness(supplierId)]);setActivateTarget(null);refresh() }
+    catch(error){if(mutationOutcomeUnknown(error))setUnknown(true);setMutationError(catalogueError(error,'Không thể kích hoạt danh mục.'))}
+    finally{mutationLock.current=false;setBusy(false)}
+  }
+  return <div className={styles.tabPanel}>
+    <Panel title="Danh mục cung ứng" subtitle={`${classification.supplierName} · ${contract.code} · Phiên bản hợp đồng ${contract.version} · ${formatIsoDate(contract.validFrom)} – ${formatIsoDate(contract.validTo)} · ${formatContractStatus(contract.status)}`} actions={<div className={styles.actionRow}>
+      {canUpdate&&showMenus&&<Button disabled={loading||Boolean(state.error)||unknown||contract.status!=='DRAFT'&&eligible.length===0} onClick={()=>setEditor({})}>Thiết lập danh mục</Button>}
+      <ActionOverflowMenu label="Thao tác danh mục cung ứng" disabled={loading||busy} items={[{id:'refresh',label:'Làm mới dữ liệu',onSelect:refresh},...(canUpdate?[{id:'manage',label:showMenus?'Quản lý mục hợp đồng':'Thiết lập mục hợp đồng',onSelect:()=>setManageOpen(true)}]:[])]}/>
+    </div>}>
+      <div className={styles.catalogToolbar}>
+        <Field label="Hợp đồng" htmlFor="unified-contract"><select id="unified-contract" className={controls.select} value={contract.contractId} onChange={e=>onSelectContract(e.target.value)}>{contracts.map(c=><option key={c.contractId} value={c.contractId}>{c.code} · v{c.version} · {formatContractStatus(c.status)}</option>)}</select></Field>
+        <Field label="Tìm tên hoặc mã" htmlFor="unified-search"><input id="unified-search" type="search" className={controls.input} value={search} onChange={e=>setSearch(e.target.value)}/></Field>
+        <Field label="Loại cung ứng" htmlFor="unified-type"><select id="unified-type" className={controls.select} value={type} onChange={e=>setType(e.target.value)}><option value="ALL">Tất cả loại phù hợp</option>{classification.capabilities.includes('ONBOARD_SERVICE')&&<option value="SERVICE">Dịch vụ</option>}{classification.capabilities.includes('ONBOARD_ACTIVITY')&&<option value="ACTIVITY">Hoạt động</option>}{showMenus&&<option value="PRODUCT">Sản phẩm</option>}{classification.capabilities.includes('SHORE_TOUR')&&<option value="EXCURSION">Tour trên bờ</option>}</select></Field>
+        <Field label="Điều kiện sử dụng" htmlFor="unified-status"><select id="unified-status" className={controls.select} value={availability} onChange={e=>setAvailability(e.target.value)}><option value="ALL">Tất cả</option><option value="AVAILABLE">Không có vướng mắc được báo</option><option value="BLOCKED">Cần hoàn thiện</option></select></Field>
+      </div>
+      {loading?<Loading label="Đang tải danh mục cung ứng…"/>:state.error?<Notice tone="error" title="Chưa xác định danh mục"><p>{state.error}</p><Button tone="secondary" onClick={refresh}>Thử lại</Button></Notice>:<>
+        <p className={styles.subtext}>{filtered.length} mục · Giá và hạn mức được quản lý độc lập theo từng mục.</p>
+        {filtered.length===0?<Empty title="Chưa có mục cung ứng phù hợp">Thử bộ lọc khác hoặc thiết lập danh mục cho hợp đồng.</Empty>:<div className={`${styles.tableScroll} ${styles.catalogTable}`}><DataTable label="Danh mục cung ứng thống nhất" headers={['Tên cung ứng','Mã','Loại','Đơn vị','Đơn giá vốn','Hạn mức','Thành phần chi phí','Điều kiện sử dụng','Thao tác']} numericColumns={[4,5]}>
+          {filtered.map(p=><tr key={p.key}><th scope="row"><button type="button" className={styles.catalogName} onClick={()=>setDetail({name:p.name,values:p.technical})}>{p.name}</button></th><td>{p.code}</td><td>{{SERVICE:'Dịch vụ',ACTIVITY:'Hoạt động',PRODUCT:'Sản phẩm',EXCURSION:'Tour trên bờ'}[p.type]}</td><td>{formatOfferingUnit(p.unit)}</td><td>{p.cost}</td><td>{p.max}</td><td>{p.component}</td><td><div className={styles.statusStack}><span>{p.life}</span>{p.blockers?.length?p.blockers.map(b=><span key={b} className={styles.subtext}>{supplierBlockerLabel(b)}</span>):<span className={styles.subtext}>{p.blockers===null?'Chưa có đánh giá theo mục':'Không có vướng mắc được báo'}</span>}</div></td><td><ActionOverflowMenu label={`Thao tác ${p.name}`} items={[{id:'detail',label:'Chi tiết',onSelect:()=>setDetail({name:p.name,values:p.technical})},...(canUpdate&&p.type!=='PRODUCT'?[{id:'manage',label:'Quản lý mục hợp đồng',onSelect:()=>setManageOpen(true)}]:[]),...(canUpdate&&p.menuId&&state.menus.some(m=>m.menuId===p.menuId&&m.status==='DRAFT')?[{id:'edit-menu',label:'Chỉnh sửa danh mục',onSelect:()=>setEditor({menu:state.menus.find(m=>m.menuId===p.menuId)})}]:[])]}/></td></tr>)}
+        </DataTable></div>}
+        {showMenus&&state.menus.length>0&&<section aria-label="Phiên bản danh mục"><h3>Phiên bản danh mục</h3><div className={styles.tableScroll}><DataTable label="Phiên bản danh mục" headers={['Danh mục','Phiên bản','Hiệu lực','Vòng đời','Thao tác']}>
+          {state.menus.map(m=><tr key={m.menuId}><th scope="row">{m.menuName}<div className={styles.subtext}>{m.menuCode}</div></th><td>v{m.version}</td><td>{formatIsoDate(m.effectiveFrom)} – {formatIsoDate(m.effectiveTo)}</td><td>{menuStatusLabel(m.status)}</td><td><ActionOverflowMenu label={`Thao tác danh mục ${m.menuName} v${m.version}`} disabled={busy||unknown} items={[
+            {id:'detail',label:'Xem chi tiết',onSelect:()=>setDetail({name:m.menuName,values:[['Mã danh mục',m.menuCode],['Phiên bản',String(m.version)],['Căn cứ',m.evidence],['Đủ điều kiện vận hành',m.operationalReady?'Có':'Chưa đủ điều kiện']]})},
+            ...(canUpdate&&m.status==='DRAFT'?[{id:'edit',label:'Chỉnh sửa bản nháp',onSelect:()=>setEditor({menu:m})}]:[]),
+            ...(canUpdate&&m.status==='DRAFT'?[{id:'activate',label:'Kích hoạt danh mục',onSelect:()=>{setMutationError('');setActivateTarget(m)}}]:[]),
+            ...(canUpdate&&m.status!=='DRAFT'?[{id:'version',label:'Tạo phiên bản mới',onSelect:()=>{setMutationError('');setNewVersion(m)}}]:[]),
+            ...(canUpdate&&m.status!=='RETIRED'?[{id:'retire',label:'Ngừng danh mục',danger:true,onSelect:()=>setEditor({menu:m,retire:true})}]:[]),
+          ]}/></td></tr>)}
+        </DataTable></div></section>}
+      </>}
+    </Panel>
+    {detail&&<Modal title={detail.name} onClose={()=>setDetail(null)}><dl className={styles.defList}>{detail.values.map(([label,value])=><div key={label} className={`${styles.defItem} ${styles.fullSpan}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></Modal>}
+    {manageOpen&&<Modal large title="Quản lý mục hợp đồng" onClose={()=>{setManageOpen(false);refresh()}}><SupplierOfferingsPanel supplierId={supplierId} classification={classification} contracts={[contract]} selectedContractId={contract.contractId} onSelectContract={()=>undefined} canUpdate={canUpdate} onOpenStations={onOpenStations} onChanged={refresh}/></Modal>}
+    {editor&&<SupplierAggregateEditor supplierId={supplierId} classification={classification} contract={contract} offerings={eligible} menu={editor.menu} retire={editor.retire} canUpdate={canUpdate} onClose={()=>setEditor(null)} onSaved={refresh}/>}
+    {activateTarget&&<Modal title={`Kích hoạt ${activateTarget.menuName}?`} busy={busy} onClose={()=>setActivateTarget(null)}><p>Chỉ kích hoạt khi hợp đồng, thời hạn, mục cung ứng và sản phẩm đáp ứng điều kiện máy chủ.</p>{mutationError&&<Notice tone="error" title={unknown?'Chưa xác định kết quả':'Chưa thể kích hoạt'}>{mutationError}</Notice>}<div className={styles.actionRowEnd}><Button tone="secondary" disabled={busy} onClick={()=>setActivateTarget(null)}>Hủy</Button><Button busy={busy} disabled={unknown} onClick={()=>void activate()}>Kích hoạt danh mục</Button></div></Modal>}
+    {newVersion&&<Modal title={`Tạo phiên bản mới của ${newVersion.menuName}?`} busy={busy} onClose={()=>setNewVersion(null)}><p>Phiên bản mới ở trạng thái nháp. Lịch sử và phiên bản đã ban hành được giữ nguyên.</p>{mutationError&&<Notice tone="error" title={unknown?'Chưa xác định kết quả tạo':'Không thể tạo phiên bản'}>{mutationError}</Notice>}<div className={styles.actionRowEnd}><Button tone="secondary" disabled={busy} onClick={()=>setNewVersion(null)}>Hủy</Button><Button busy={busy} disabled={unknown} onClick={()=>void createNewVersion()}>Tạo phiên bản nháp</Button></div></Modal>}
+  </div>
 }

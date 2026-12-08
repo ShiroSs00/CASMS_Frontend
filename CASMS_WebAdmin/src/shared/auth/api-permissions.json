@@ -1,6 +1,17 @@
 [
   {
     "method": "GET",
+    "path": "/tax-rates",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "PORT_READ"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/suppliers/reference-options",
     "mode": "ANY",
     "roles": [
@@ -948,12 +959,13 @@
   {
     "method": "GET",
     "path": "/ship-types",
-    "mode": "ALL",
+    "mode": "ANY",
     "permissions": [],
     "source": "com/casms/ship/controller/ShipTypeController.java",
     "roles": [
       "ADMIN",
-      "SHIP_MANAGER"
+      "SHIP_MANAGER",
+      "OPERATIONS_MANAGER"
     ]
   },
   {
@@ -5157,10 +5169,23 @@
     "method": "GET",
     "path": "/servicepackage/products/{id}",
     "mode": "ANY",
-    "permissions": [
-      "PRODUCT_MANAGE"
-    ],
-    "source": "com/casms/servicepackage/controller/ServicepackageController.java:57"
+    "permissions": [],
+    "source": "com/casms/servicepackage/controller/ServicepackageController.java:57",
+    "anyOf": [
+      {
+        "mode": "ANY",
+        "permissions": [
+          "PRODUCT_MANAGE"
+        ]
+      },
+      {
+        "mode": "ANY",
+        "roles": [
+          "OPERATIONS_MANAGER"
+        ],
+        "permissions": []
+      }
+    ]
   },
   {
     "method": "GET",
@@ -5584,10 +5609,23 @@
     "method": "GET",
     "path": "/servicepackage/products",
     "mode": "ANY",
-    "permissions": [
-      "PRODUCT_MANAGE"
-    ],
-    "source": "com/casms/servicepackage/controller/ServicepackageController.java:56"
+    "permissions": [],
+    "source": "com/casms/servicepackage/controller/ServicepackageController.java:56",
+    "anyOf": [
+      {
+        "mode": "ANY",
+        "permissions": [
+          "PRODUCT_MANAGE"
+        ]
+      },
+      {
+        "mode": "ANY",
+        "roles": [
+          "OPERATIONS_MANAGER"
+        ],
+        "permissions": []
+      }
+    ]
   },
   {
     "method": "GET",

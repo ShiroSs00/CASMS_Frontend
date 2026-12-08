@@ -1,5 +1,6 @@
+import type { SupplyCatalogView } from '../model/supply-catalog'
 import type { SupplierReadinessDto, SupplierReferenceOptions } from '../model/supplier-v3'
-import { apiRequest } from '@/shared/api/client'
+import { ApiError, apiRequest } from '@/shared/api/client'
 import type {
   SupplierCapability,
   SupplierClassificationDto,
@@ -17,6 +18,8 @@ import type {
   SupplierWorkforceMemberDto,
   SupplierWorkforceRequest,
 } from '../model/supplier-v3'
+
+export type ProductReference = { id: string; code: string; name: string; description: string | null; type: string; price: number | string; currency: string; status: string }
 
 export type ReferenceOption = {
   id: string
@@ -95,11 +98,26 @@ type ExcursionDefinitionDto = {
 const encode = (value: string) => encodeURIComponent(value)
 
 export const supplierV3Api = {
-  readiness(supplierId: string, signal?: AbortSignal) {
-    return apiRequest<SupplierReadinessDto>(`/suppliers/${encode(supplierId)}/readiness`, { signal })
+  products(signal?: AbortSignal) { return apiRequest<ProductReference[]>('/servicepackage/products', { signal }) },
+  product(productId: string, signal?: AbortSignal) { return apiRequest<ProductReference>(`/servicepackage/products/${encode(productId)}`, { signal }) },
+  async supplyCatalog(supplierId: string, contractId?: string, signal?: AbortSignal) {
+    const data = await apiRequest<SupplyCatalogView>(`/suppliers/${encode(supplierId)}/supply-catalog`, { query: { contractId }, signal })
+    if (!data || data.supplierId !== supplierId || contractId && data.contractId !== contractId || !Array.isArray(data.services) || !Array.isArray(data.activities) || !Array.isArray(data.products)
+      || [...data.services, ...data.activities].some(p => !p || typeof p.offeringId !== 'string' || typeof p.contextName !== 'string' || !Array.isArray(p.blockers) || !Array.isArray(p.menuIds))
+      || data.products.some(p => !p || typeof p.menuItemId !== 'string' || typeof p.displayName !== 'string' || !Array.isArray(p.blockers))) throw new ApiError('Dữ liệu danh mục cung ứng chưa đầy đủ hoặc không đúng hợp đồng.', 502)
+    return data
   },
-  referenceOptions(signal?: AbortSignal) {
-    return apiRequest<SupplierReferenceOptions>('/suppliers/reference-options', { signal })
+  async readiness(supplierId: string, signal?: AbortSignal) {
+    const data = await apiRequest<SupplierReadinessDto>(`/suppliers/${encode(supplierId)}/readiness`, { signal })
+    const booleans: Array<keyof SupplierReadinessDto> = ['classified', 'active', 'verified', 'planningReady', 'operationalReady']
+    const counts: Array<keyof SupplierReadinessDto> = ['activeContractCount', 'activeOfferingCount', 'activeMenuCount', 'activeTeamCount', 'activeRosterCount', 'insurancePlanCount', 'usableOfferingCount', 'missingMenuOfferingCount']
+    if (!data || data.supplierId !== supplierId || booleans.some(k => typeof data[k] !== 'boolean') || counts.some(k => typeof data[k] !== 'number' || !Number.isSafeInteger(data[k]) || Number(data[k]) < 0) || !Array.isArray(data.capabilities) || !Array.isArray(data.applicableActions) || !Array.isArray(data.blockers)) throw new ApiError('Chưa xác minh được điều kiện sẵn sàng từ máy chủ.', 502)
+    return data
+  },
+  async referenceOptions(signal?: AbortSignal) {
+    const data = await apiRequest<SupplierReferenceOptions>('/suppliers/reference-options', { signal })
+    if (!data || [data.units, data.crewPositions, data.housekeepingPositions].some(rows => !Array.isArray(rows) || rows.some(code => typeof code !== 'string' || !code))) throw new ApiError('Dữ liệu đơn vị và chức danh chưa hợp lệ.', 502)
+    return data
   },
   updateContract(supplierId: string, contractId: string, body: SupplierContractCreateRequest) {
     return apiRequest<SupplierContractDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}`, { method: 'PUT', body })
@@ -421,21 +439,8 @@ export const supplierV3Api = {
   },
 
   async listTaxRateOptions(signal?: AbortSignal): Promise<Array<{ taxCode: string; label: string; active: boolean }>> {
-    const rows = await apiRequest<Array<{ taxCode?: string; code?: string; name?: string; ratePercent?: number | string; active?: boolean }>>(
-      '/tax-rates',
-      { signal },
-    )
-    return (Array.isArray(rows) ? rows : [])
-      .filter(row => row && (typeof row.taxCode === 'string' || typeof row.code === 'string'))
-      .map(row => {
-        const taxCode = row.taxCode ?? row.code ?? ''
-        const pct = row.ratePercent != null ? ` (${row.ratePercent}%)` : ''
-        return {
-          taxCode,
-          label: row.name ? `${taxCode} — ${row.name}${pct}` : `${taxCode}${pct}`,
-          active: row.active !== false,
-        }
-      })
+    const rows = await apiRequest<Array<{ id: string; data: { taxCode: string; nameVi: string; nameEn: string; rate: string | number; active: boolean } }>>('/tax-rates', { signal })
+    return rows.map(({ data }) => ({ taxCode: data.taxCode, label: `${data.nameVi} (${Number(data.rate) * 100}%)`, active: data.active }))
   },
 
   async listAllOfferings(supplierId: string, signal?: AbortSignal): Promise<Array<SupplierOfferingDto & { contractNumber?: string }>> {

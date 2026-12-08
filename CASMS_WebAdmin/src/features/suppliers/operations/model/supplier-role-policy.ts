@@ -66,7 +66,7 @@ export function shouldFetchWorkforce(classification: Pick<SupplierClassification
 
 export function supportsSupplierMenus(classification: Pick<SupplierClassificationDto, 'capabilities'> | null): boolean {
   if (!classification) return false
-  return classification.capabilities.includes('ONBOARD_SERVICE')
+  return classification.capabilities.some(c => c === 'ONBOARD_SERVICE' || c === 'ONBOARD_ACTIVITY')
 }
 
 export function supportsSupplierStations(
