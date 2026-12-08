@@ -3,8 +3,9 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace } from '@/features/auth/workspace-navigation';
-import { createPassengerApi } from './passenger-api';
+import { createPassengerApi, type PersonalVoyage } from './passenger-api';
 import { personalPermissions, voyageAllowsActions, voyagePassenger } from './passenger-model';
+import type { UserMe } from './passenger-types';
 import {
   availableVoyages,
   bindVerifiedVoyage,
@@ -95,54 +96,85 @@ export function usePassengerAction<T = unknown>() {
 }
 
 /**
- * Permission-aware retry sequence:
- * 1) Revalidate /auth/me first.
- * 2) Validate userId, ACTIVE status, PASSENGER role, and unchanged auth scope.
- * 3) Fetch /itineraries/mine only when fresh effectivePermissions include BOOKING_READ.
+ * Scope-safe permission-aware retry sequence:
+ * 1) Bind to immutable initiating scope (backend, owner, signedInAt, exact query keys).
+ * 2) Revalidate /auth/me via QueryClient (deduplicating in-flight requests).
+ * 3) Recheck scope and validate userId, ACTIVE status, PASSENGER roles, and fresh permissions.
+ * 4) If BOOKING_READ is missing, cancel and remove stale voyage queries/cache for that scope.
+ * 5) Fetch /itineraries/mine only with freshly confirmed BOOKING_READ, then recheck scope.
  */
 export function usePermissionAwareVoyageRetry(
-  context: ReturnType<typeof usePassengerContext>,
-  voyages: { refetch: () => Promise<unknown> },
+  _context?: ReturnType<typeof usePassengerContext>,
+  _voyages?: { refetch: () => Promise<unknown> },
 ) {
   const client = useQueryClient();
+  const owner = useAuth(state => state.session?.user.id);
+  const signedInAt = useAuth(state => state.session?.signedInAt);
+
   return useCallback(async () => {
-    const before = useAuth.getState();
-    const expectedOwner = before.session?.user.id;
-    const expectedSignedInAt = before.session?.signedInAt;
     const expectedBackend = getApiUrl();
-    if (before.status !== 'authenticated' || !expectedOwner || expectedSignedInAt === undefined) {
+    const expectedOwner = owner;
+    const expectedSignedInAt = signedInAt;
+    if (!expectedOwner || expectedSignedInAt === undefined) {
       return;
     }
 
-    const meResult = await context.me.refetch();
+    function scopeMatches() {
+      const current = useAuth.getState();
+      return (
+        current.status === 'authenticated'
+        && !!current.session
+        && current.session.expiresAt > Date.now()
+        && current.session.user.id === expectedOwner
+        && current.session.signedInAt === expectedSignedInAt
+        && isPassengerWorkspace(current.session.user)
+        && getApiUrl() === expectedBackend
+      );
+    }
 
-    const after = useAuth.getState();
-    if (
-      after.status !== 'authenticated'
-      || after.session?.user.id !== expectedOwner
-      || after.session?.signedInAt !== expectedSignedInAt
-      || getApiUrl() !== expectedBackend
-    ) {
+    if (!scopeMatches()) {
       return;
     }
 
-    if (meResult.error || !meResult.data) {
+    const meKey = ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'me'] as const;
+    const voyagesKey = ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'voyages'] as const;
+
+    let freshMe: UserMe;
+    try {
+      freshMe = await client.fetchQuery({
+        queryKey: meKey,
+        queryFn: ({ signal }) => passengerApi.me(signal),
+        staleTime: 0,
+      });
+    } catch {
       return;
     }
 
-    const freshPermissions = personalPermissions(expectedOwner, meResult.data);
-    const voyagesKey = passengerKey(expectedOwner, expectedSignedInAt, 'voyages');
+    if (!scopeMatches()) {
+      return;
+    }
+
+    const freshPermissions = personalPermissions(expectedOwner, freshMe);
     if (!freshPermissions || !freshPermissions.includes('BOOKING_READ')) {
+      await client.cancelQueries({ queryKey: voyagesKey, exact: true });
       client.removeQueries({ queryKey: voyagesKey, exact: true });
       return;
     }
 
-    // Avoid a duplicate request if automatic query enablement already started fetching voyages.
-    if (client.isFetching({ queryKey: voyagesKey, exact: true }) > 0) {
+    try {
+      await client.fetchQuery({
+        queryKey: voyagesKey,
+        queryFn: ({ signal }) => passengerApi.voyages(signal),
+        staleTime: 0,
+      });
+    } catch {
       return;
     }
-    await voyages.refetch();
-  }, [client, context.me, voyages]);
+
+    if (!scopeMatches()) {
+      client.removeQueries({ queryKey: voyagesKey, exact: true });
+    }
+  }, [client, owner, signedInAt]);
 }
 
 /** Shared Active Voyage Context backed by the verified /itineraries/mine query cache. */
@@ -243,36 +275,70 @@ export function useSingleVoyage() {
   const retryVoyages = usePermissionAwareVoyageRetry(context, voyagesQuery);
 
   const selectVoyage = useCallback((targetBookingId: string, targetBookingPassengerId: string): { ok: boolean; reason?: 'busy' | 'updating' | 'invalid' } => {
-    if (!scope || !context.ready || !context.can('BOOKING_READ')) return { ok: false, reason: 'invalid' };
-    if (context.me.isFetching || voyagesQuery.isFetching || switching) return { ok: false, reason: 'updating' };
-    if (!voyagesQuery.isSuccess || voyagesQuery.error) return { ok: false, reason: 'invalid' };
-    if (client.isMutating() > 0) return { ok: false, reason: 'busy' };
+    // Atomic synchronous checks against live stores and QueryClient (no React render closures).
     const currentAuth = useAuth.getState();
+    const currentSession = currentAuth.session;
+    const currentBackend = getApiUrl();
     if (
       currentAuth.status !== 'authenticated'
-      || !currentAuth.session
-      || currentAuth.session.expiresAt <= Date.now()
-      || currentAuth.session.user.id !== scope.owner
-      || currentAuth.session.signedInAt !== scope.signedInAt
-      || getApiUrl() !== scope.apiUrl
+      || !currentSession
+      || currentSession.expiresAt <= Date.now()
+      || !isPassengerWorkspace(currentSession.user)
     ) {
       return { ok: false, reason: 'invalid' };
     }
-    const applied = selectActiveVoyage(scope, rows, targetBookingId, targetBookingPassengerId);
+    if (useVoyageSelection.getState().switching) {
+      return { ok: false, reason: 'updating' };
+    }
+
+    const liveOwner = currentSession.user.id;
+    const liveSignedInAt = currentSession.signedInAt;
+    const liveScope = { owner: liveOwner, apiUrl: currentBackend, signedInAt: liveSignedInAt };
+
+    const meKey = ['passenger', currentBackend, liveOwner, liveSignedInAt, 'me'] as const;
+    const voyagesKey = ['passenger', currentBackend, liveOwner, liveSignedInAt, 'voyages'] as const;
+    const meState = client.getQueryState<UserMe>(meKey);
+    const voyagesState = client.getQueryState<PersonalVoyage[]>(voyagesKey);
+
+    if (!meState || !voyagesState) return { ok: false, reason: 'invalid' };
+    if (
+      meState.fetchStatus === 'fetching'
+      || meState.fetchStatus === 'paused'
+      || voyagesState.fetchStatus === 'fetching'
+      || voyagesState.fetchStatus === 'paused'
+    ) {
+      return { ok: false, reason: 'updating' };
+    }
+    if (meState.status !== 'success' || meState.error || !meState.data) {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (voyagesState.status !== 'success' || voyagesState.error || !Array.isArray(voyagesState.data)) {
+      return { ok: false, reason: 'invalid' };
+    }
+
+    const latestPermissions = personalPermissions(liveOwner, meState.data);
+    if (!latestPermissions || !latestPermissions.includes('BOOKING_READ')) {
+      return { ok: false, reason: 'invalid' };
+    }
+
+    if (client.isMutating() > 0) return { ok: false, reason: 'busy' };
+
+    const applied = selectActiveVoyage(liveScope, voyagesState.data, targetBookingId, targetBookingPassengerId);
     if (!applied) return { ok: false, reason: 'invalid' };
+
     // Cancel in-flight reads from the previous voyage without clearing the voyages catalogue itself.
     void client.cancelQueries({
       predicate: query =>
         query.queryKey[0] === 'passenger'
-        && query.queryKey[1] === apiUrl
-        && query.queryKey[2] === owner
-        && query.queryKey[3] === signedInAt
+        && query.queryKey[1] === currentBackend
+        && query.queryKey[2] === liveOwner
+        && query.queryKey[3] === liveSignedInAt
         && query.queryKey[4] !== 'me'
         && query.queryKey[4] !== 'voyages'
         && query.queryKey[4] !== 'notifications',
     });
     return { ok: true };
-  }, [scope, context, voyagesQuery.isFetching, voyagesQuery.isSuccess, voyagesQuery.error, switching, client, rows, apiUrl, owner, signedInAt]);
+  }, [client]);
 
   return {
     context,
