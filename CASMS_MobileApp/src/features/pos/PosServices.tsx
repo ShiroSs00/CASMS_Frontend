@@ -406,6 +406,43 @@ export function PosRequests() {
       throw new ApiError('Yêu cầu hoặc phân công đã thay đổi. Kiểm tra lại danh sách.', 409, 'POS_REVERIFY');
     }
 
+    if (action === 'complete' && current.fareBenefitSnapshotId) {
+      const canVerifyEntitlement = ['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE', 'SERVICE_REQUEST_EXECUTE'].some(
+        permission => pos.employeePermissions.includes(permission),
+      );
+      if (!canVerifyEntitlement || !current.bookingPassengerId) {
+        throw new ApiError(
+          'Tài khoản chưa đủ quyền hoặc thiếu hồ sơ hành khách để xác minh quyền lợi trước khi hoàn tất phục vụ.',
+          403,
+        );
+      }
+      const entCheck = await readRequestEntitlement(
+        pos.owner,
+        pos.signedInAt,
+        current.id,
+        current.bookingPassengerId,
+      );
+      assertScope();
+      if (!entCheck.entitlement || entCheck.entitlement.status !== 'ACTIVE') {
+        throw new ApiError(
+          'Không xác minh được quyền lợi đang hiệu lực cho yêu cầu này. Không thể hoàn tất theo chế độ không quyền lợi.',
+          409,
+          'POS_REVERIFY',
+        );
+      }
+      if (
+        entCheck.entitlement.serviceUnitCode
+        && current.fulfillmentUnitCode
+        && entCheck.entitlement.serviceUnitCode !== current.fulfillmentUnitCode
+      ) {
+        throw new ApiError(
+          'Đơn vị phục vụ không khớp với quyền lợi đã duyệt. Liên hệ quản lý để kiểm tra.',
+          409,
+          'POS_FULFILLMENT_REQUIRED',
+        );
+      }
+    }
+
     const result = await pos.client.requestAction(
       row.id,
       action,

@@ -41,7 +41,7 @@ export function catalogueServices(catalogue: Catalogue): Service[] {
   return catalogue.services.map(row => ({ id: row.serviceId, code: '', name: row.serviceName, description: row.description,
     type: null, price: row.unitPrice, currency: row.currency, capacity: row.remainingCapacity, status: 'ACTIVE',
     unitCode: row.unitCode, requiresSchedule: row.requiresSchedule, canBuyPreCruise: row.canBuyPreCruise,
-    canBuyOnboard: row.canBuyOnboard, placements: row.placements,
+    canBuyOnboard: row.canBuyOnboard, canSellIndependently: row.canSellIndependently, placements: row.placements,
   }));
 }
 export function catalogueSchedules(catalogue: Catalogue, serviceId: string): ServiceSchedule[] {

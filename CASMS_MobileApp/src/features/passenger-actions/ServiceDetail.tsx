@@ -11,7 +11,7 @@ import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { useNow } from '@/hooks/use-now';
 
 import { usePassengerServiceDetail } from './catalogue-hooks';
-import { matchingEntitlements, type Entitlement } from './onboard-contracts';
+import { entitlementStateInfo, matchingEntitlements, type Entitlement } from './onboard-contracts';
 import { onboardError } from './onboard-errors';
 import { ErrorNotice } from './PassengerActionUI';
 import { priceLabel } from './passenger-model';
@@ -58,6 +58,9 @@ export function ServiceDetail({
   );
   const scheduleBlocked = !!needsSchedule && (detail.isFetching || !!detail.error || !availableSlot);
   const grants = matchingEntitlements(entitlements, personId, 'SERVICE', serviceId);
+  const usableGrants = grants.filter(g => entitlementStateInfo(g, now).usable);
+  const blockedIndependentSale =
+    item?.canSellIndependently === false && usableGrants.length === 0;
 
   const disabledReason = !item
     ? null
@@ -65,17 +68,19 @@ export function ServiceDetail({
       ? 'Cần hồ sơ hợp lệ trong chuyến đang chọn và quyền gửi yêu cầu.'
       : item.status !== 'ACTIVE'
         ? 'Dịch vụ hiện tạm ngừng tiếp nhận yêu cầu.'
-        : beforeDeparture && item.canBuyPreCruise === false
-          ? 'Dịch vụ này không nhận yêu cầu trước chuyến.'
-          : !beforeDeparture && item.canBuyOnboard === false
-            ? 'Dịch vụ này không nhận yêu cầu trên tàu.'
-            : scheduleBlocked
-              ? detail.isFetching
-                ? 'Đang kiểm tra lịch phục vụ trước khi gửi yêu cầu…'
-                : 'Chưa xác minh được khung giờ còn chỗ và còn thời gian phục vụ.'
-              : item.capacity === 0 && !needsSchedule
-                ? 'Dịch vụ đã hết khả năng tiếp nhận.'
-                : null;
+        : blockedIndependentSale
+          ? 'Dịch vụ này không bán độc lập và hiện chưa có quyền lợi gói khả dụng để áp dụng.'
+          : beforeDeparture && item.canBuyPreCruise === false
+            ? 'Dịch vụ này không nhận yêu cầu trước chuyến.'
+            : !beforeDeparture && item.canBuyOnboard === false
+              ? 'Dịch vụ này không nhận yêu cầu trên tàu.'
+              : scheduleBlocked
+                ? detail.isFetching
+                  ? 'Đang kiểm tra lịch phục vụ trước khi gửi yêu cầu…'
+                  : 'Chưa xác minh được khung giờ còn chỗ và còn thời gian phục vụ.'
+                : item.capacity === 0 && !needsSchedule
+                  ? 'Dịch vụ đã hết khả năng tiếp nhận.'
+                  : null;
 
   const requestDisabled =
     !item ||
@@ -83,6 +88,7 @@ export function ServiceDetail({
     !!detail.error ||
     detail.isFetching ||
     item.status !== 'ACTIVE' ||
+    blockedIndependentSale ||
     scheduleBlocked ||
     (!needsSchedule && item.capacity === 0) ||
     (beforeDeparture && item.canBuyPreCruise === false) ||

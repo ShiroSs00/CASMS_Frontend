@@ -33,12 +33,22 @@ export const useAuth = create<AuthState>(() => ({
 const KEY = 'aurora.auth.v1';
 let generation = 0;
 let lastSignedInAt = 0;
-type PendingRestoreCredential = { generation: number; backend: string; accessToken: string };
-let pendingRestoreCredential: PendingRestoreCredential | null = null;
+type PrivateCredentialBucket = { generation: number; backend: string; tokens: string[] };
+let privateRestoreCredentials: PrivateCredentialBucket | null = null;
 let restoring: { runId: number; generation: number; promise: Promise<void> } | undefined;
 let restoreRun = 0;
 function clearRestoring(runId: number) {
   if (restoring?.runId === runId) restoring = undefined;
+}
+function trackPrivateCredential(gen: number, backend: string, token: string) {
+  if (!token) return;
+  if (!privateRestoreCredentials || privateRestoreCredentials.generation !== gen || privateRestoreCredentials.backend !== backend) {
+    privateRestoreCredentials = { generation: gen, backend, tokens: [token] };
+    return;
+  }
+  if (!privateRestoreCredentials.tokens.includes(token)) {
+    privateRestoreCredentials.tokens.push(token);
+  }
 }
 function revokeAbandonedToken(backend: string, accessToken: string) {
   void outgoingRevocation(backend, accessToken)().catch(() => {});
@@ -92,7 +102,7 @@ function save(session: Session | null, expectedVersion?: number) {
 function stopTimers() { clearTimeout(expiryTimer); clearTimeout(refreshTimer); }
 function clear(status: 'anonymous' | 'expired' | 'signed-out') {
   const cleanup = startSessionCleanup();
-  generation++; pendingRestoreCredential = null; stopTimers(); api.setToken(null); queryClient.clear();
+  generation++; privateRestoreCredentials = null; stopTimers(); api.setToken(null); queryClient.clear();
   useAuth.setState({ status, mode: 'live', session: null, restoreError: null });
   useVoyageSelection.setState({ selection: null, handledRoutes: {}, switching: false });
   const persistence = save(null);
@@ -100,7 +110,7 @@ function clear(status: 'anonymous' | 'expired' | 'signed-out') {
   return { cleanup, persistence };
 }
 function publish(session: Session) {
-  pendingRestoreCredential = null;
+  privateRestoreCredentials = null;
   api.setToken(session.accessToken);
   useAuth.setState({ status: 'authenticated', mode: 'live', session, restoreError: null });
   stopTimers();
@@ -139,7 +149,7 @@ export const authActions = {
     // Keep protected business authority unavailable throughout restoration.
     stopTimers();
     api.setToken(null);
-    pendingRestoreCredential = null;
+    privateRestoreCredentials = null;
     useAuth.setState({ status: 'restoring', mode: 'live', session: null, restoreError: null });
     let settled = false;
     const promise = (async () => {
@@ -189,11 +199,7 @@ export const authActions = {
       }
 
       // Keep unverified credential private and generation-scoped for logout revocation only.
-      pendingRestoreCredential = {
-        generation: version,
-        backend,
-        accessToken: storedSession.accessToken,
-      };
+      trackPrivateCredential(version, backend, storedSession.accessToken);
 
       try {
         const requestedAt = Date.now();
@@ -220,6 +226,9 @@ export const authActions = {
           return;
         }
 
+        // Track newly issued token privately before persistence so logout can revoke it if SecureStore fails.
+        trackPrivateCredential(version, backend, verified.accessToken);
+
         const grantsChanged = grantsKey(verified) !== grantsKey(storedSession);
         if (grantsChanged) {
           void startSessionCleanup();
@@ -237,7 +246,24 @@ export const authActions = {
           });
         }
 
-        await save(verified, version);
+        try {
+          await save(verified, version);
+        } catch {
+          if (version !== generation || getApiUrl() !== backend) {
+            revokeAbandonedToken(backend, verified.accessToken);
+            return;
+          }
+          // Storage persistence failed after refresh: never publish authority; keep refreshed token tracked for logout.
+          api.setToken(null);
+          useVoyageSelection.setState({ selection: null, handledRoutes: {}, switching: false });
+          useAuth.setState({
+            status: 'restore-unavailable',
+            mode: 'live',
+            session: null,
+            restoreError: 'Không thể lưu phiên đã xác minh trên thiết bị. Vui lòng thử lại hoặc đăng xuất.',
+          });
+          return;
+        }
         if (version !== generation || getApiUrl() !== backend) {
           revokeAbandonedToken(backend, verified.accessToken);
           return;
@@ -274,7 +300,7 @@ export const authActions = {
   async login(username: string, password: string) {
     void startSessionCleanup();
     const version = ++generation;
-    pendingRestoreCredential = null;
+    privateRestoreCredentials = null;
     stopTimers();
     api.setToken(null); queryClient.clear();
     useAuth.setState({ status: 'anonymous', mode: 'live', session: null, restoreError: null });
@@ -296,14 +322,24 @@ export const authActions = {
     if (!session) return Promise.resolve();
     clearTimeout(refreshTimer);
     const promise = (async () => {
+      const backend = getApiUrl();
       let revalidatingGrants = false;
+      let issuedToken: string | null = null;
       try {
         const requestedAt = Date.now();
         const dto = await api.request<LoginDto>('/auth/refresh', { method: 'POST' });
-        if (version !== generation) return;
         const next = toSession(dto, requestedAt, session.signedInAt);
+        issuedToken = next.accessToken;
+        if (version !== generation || getApiUrl() !== backend) {
+          revokeAbandonedToken(backend, next.accessToken);
+          return;
+        }
         // A refresh may update grants, but must never switch the signed-in owner.
-        if (next.user.id !== session.user.id) { clear('expired'); return; }
+        if (next.user.id !== session.user.id) {
+          revokeAbandonedToken(backend, next.accessToken);
+          clear('expired');
+          return;
+        }
         if (grantsKey(next) !== grantsKey(session)) {
           revalidatingGrants = true;
           // Revalidate POS and Passenger context when the server changes grants.
@@ -318,8 +354,17 @@ export const authActions = {
           useAuth.setState({ status: 'restoring', mode: 'live', session: next, restoreError: null });
         }
         await save(next, version);
-        if (version === generation) publish(next);
+        if (version !== generation || getApiUrl() !== backend) {
+          revokeAbandonedToken(backend, next.accessToken);
+          return;
+        }
+        issuedToken = null;
+        publish(next);
       } catch (error) {
+        if (issuedToken && issuedToken !== session.accessToken) {
+          // Persistence failed after refresh succeeded; revoke the abandoned newly issued token.
+          revokeAbandonedToken(backend, issuedToken);
+        }
         if (version !== generation) return;
         if (revalidatingGrants || Date.now() >= session.expiresAt || isDefinitiveAuthRejection(error)) clear('expired');
         else refreshTimer = setTimeout(() => { void authActions.refresh(); }, 15000);
@@ -337,20 +382,27 @@ export const authActions = {
   },
   async logout() {
     const session = useAuth.getState().session;
-    const pending = pendingRestoreCredential;
-    pendingRestoreCredential = null;
-    const revokeTarget = session
-      ? { backend: getApiUrl(), accessToken: session.accessToken }
-      : pending && pending.generation === generation
-        ? { backend: pending.backend, accessToken: pending.accessToken }
-        : null;
-    const revoke = revokeTarget ? outgoingRevocation(revokeTarget.backend, revokeTarget.accessToken) : null;
+    const pending = privateRestoreCredentials;
+    privateRestoreCredentials = null;
+    const revokers: (() => Promise<'confirmed' | 'unconfirmed'>)[] = [];
+    if (session) {
+      revokers.push(outgoingRevocation(getApiUrl(), session.accessToken));
+    } else if (pending && pending.generation === generation) {
+      // Revoke the newest token first, then any earlier stored token from the same restoration generation.
+      for (const token of [...pending.tokens].reverse()) {
+        revokers.push(outgoingRevocation(pending.backend, token));
+      }
+    }
     // POS cleanup captures the outgoing bearer before clear withdraws local authority.
     const { cleanup, persistence } = clear('signed-out');
     const storage = logoutDeadline(persistence).then(() => true, () => false);
     await logoutDeadline(cleanup).catch(() => {});
     // Close POS first; revoking the employee JWT first would deny its close request.
-    const serverRevocation = revoke ? await revoke() : 'not-requested' as const;
+    let serverRevocation: 'confirmed' | 'unconfirmed' | 'not-requested' = 'not-requested';
+    if (revokers.length > 0) {
+      const results = await Promise.all(revokers.map(fn => fn()));
+      serverRevocation = results.every(r => r === 'confirmed') ? 'confirmed' : 'unconfirmed';
+    }
     return { serverRevocation, localStorageCleared: await storage };
   },
 };

@@ -75,10 +75,27 @@ export const availableMenuItem = z.object({
   taxCode: optionalText,
   taxIncluded: z.boolean().default(false),
   stockLimit: z.number().int().nonnegative().nullable().default(null),
-  soldQuantity: z.number().int().nonnegative().default(0),
+  soldQuantity: z.number().int().nonnegative(),
   remainingStock: z.number().int().nonnegative().nullable().default(null),
   available: z.boolean(),
   approvalRevision: z.number().int().nonnegative(),
+}).superRefine((value, ctx) => {
+  if (value.stockLimit !== null) {
+    if (value.remainingStock === null) {
+      ctx.addIssue({ code: 'custom', message: 'Thiếu tồn kho còn lại cho giới hạn tồn hữu hạn.' });
+      return;
+    }
+    const expectedRemaining = Math.max(0, value.stockLimit - value.soldQuantity);
+    if (value.remainingStock !== expectedRemaining) {
+      ctx.addIssue({ code: 'custom', message: 'Tồn kho còn lại không khớp với giới hạn và số lượng đã bán.' });
+      return;
+    }
+    if (expectedRemaining === 0 && value.available) {
+      ctx.addIssue({ code: 'custom', message: 'Sản phẩm đã hết tồn kho nhưng vẫn đánh dấu khả dụng.' });
+    }
+  } else if (value.remainingStock !== null) {
+    ctx.addIssue({ code: 'custom', message: 'Sản phẩm không giới hạn tồn không được có tồn kho hữu hạn.' });
+  }
 });
 /**
  * Allow-listed public receipt snapshot fields only.
