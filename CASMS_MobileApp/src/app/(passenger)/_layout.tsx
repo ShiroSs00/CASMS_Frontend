@@ -7,6 +7,7 @@ import { PassengerTabBar } from '@/components/passenger/PassengerNavigation';
 import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
 import { useAuth } from '@/features/auth/session-store';
 import { loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
+import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 import { useActiveVoyage } from '@/features/passenger-actions/passenger-hooks';
 
 export const unstable_settings = { anchor: 'home' };
@@ -24,6 +25,9 @@ export default function PassengerTabsLayout() {
         <ActivityIndicator accessibilityLabel="Đang khôi phục phiên" />
       </View>
     );
+  }
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="light" />;
   }
   if (status !== 'authenticated' || !session) return <Redirect href={loginLink(status, path)} />;
   const workspace = workspaceDestination(session.user);

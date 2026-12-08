@@ -5,6 +5,7 @@ import { passengerLightColors as colors } from '@/constants/passenger-light-them
 import { useAuth } from '@/features/auth/session-store';
 import { loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
 import { PassengerVoyagePickerScreen } from '@/features/home/PassengerVoyagePickerScreen';
+import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 
 export default function SelectVoyageRoute() {
   const status = useAuth(state => state.status);
@@ -16,6 +17,9 @@ export default function SelectVoyageRoute() {
         <ActivityIndicator accessibilityLabel="Đang khôi phục phiên" />
       </View>
     );
+  }
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="light" />;
   }
   if (status !== 'authenticated' || !session) {
     return <Redirect href={loginLink(status, '/select-voyage')} />;

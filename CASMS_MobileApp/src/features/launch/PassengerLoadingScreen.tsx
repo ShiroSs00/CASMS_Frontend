@@ -8,12 +8,13 @@ import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
-import { landingLink, loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
-import { passengerApi, usePassengerContext, usePassengerQuery } from '@/features/passenger-actions/passenger-hooks';
+import { isPassengerWorkspace, landingLink, loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
+import { passengerApi, usePassengerContext, usePassengerQuery, usePermissionAwareVoyageRetry } from '@/features/passenger-actions/passenger-hooks';
 import { resolveSingleVoyage, useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
 import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { SessionRestoreUnavailableView } from './SessionRestoreUnavailableView';
 
 function loadingErrorCopy(error: unknown) {
   if (error instanceof ApiError) {
@@ -57,16 +58,13 @@ export function PassengerLoadingScreen() {
   const session = useAuth(state => state.session);
   const savedSelection = useVoyageSelection(state => state.selection);
   const { returnTo, bookingId } = useLocalSearchParams<{ returnTo?: string; bookingId?: string }>();
+  const isPassenger = isPassengerWorkspace(session?.user);
   const context = usePassengerContext();
-  const voyages = usePassengerQuery(['voyages'], passengerApi.voyages, 'BOOKING_READ');
+  const voyages = usePassengerQuery(['voyages'], passengerApi.voyages, 'BOOKING_READ', isPassenger);
+  const retryPermissionAware = usePermissionAwareVoyageRetry(context, voyages);
   const logoutLockRef = useRef(false);
 
-  const { refreshing: retrying, onRefresh: retryAll } = usePassengerRefresh(async () => {
-    const tasks: Promise<unknown>[] = [];
-    if (context.error || context.me.fetchStatus === 'paused') tasks.push(context.me.refetch());
-    if (voyages.error || voyages.fetchStatus === 'paused' || context.can('BOOKING_READ')) tasks.push(voyages.refetch());
-    await Promise.allSettled(tasks);
-  });
+  const { refreshing: retrying, onRefresh: retryAll } = usePassengerRefresh(retryPermissionAware);
 
   function handleLogout() {
     if (logoutLockRef.current) return;
@@ -79,12 +77,16 @@ export function PassengerLoadingScreen() {
   if (status === 'restoring') {
     return <PassengerEntryLoading caption="Đang mở ứng dụng…" />;
   }
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="dark" />;
+  }
   if (status !== 'authenticated') {
     return <Redirect href={loginLink(status, returnTo ?? '', bookingId)} />;
   }
 
+  const workspace = workspaceDestination(session?.user);
   const landing = landingLink(session?.user, returnTo, bookingId);
-  if (workspaceDestination(session?.user) === '/staff-pos' && landing) {
+  if ((workspace === '/crew' || workspace === '/staff-pos') && landing) {
     return <Redirect href={landing} />;
   }
 
@@ -154,8 +156,25 @@ export function PassengerLoadingScreen() {
     );
   }
 
-  if (context.ready && (!context.can('BOOKING_READ') || voyages.isSuccess)) {
-    if (context.can('BOOKING_READ') && session) {
+  if (context.ready && !context.can('BOOKING_READ')) {
+    return (
+      <PassengerEntryLoading>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle} accessibilityRole="header">Chưa được cấp quyền xem chuyến đi</Text>
+          <Text style={styles.cardBody}>
+            Tài khoản của bạn chưa được cấp quyền truy cập thông tin chuyến đi. Vui lòng liên hệ bộ phận hỗ trợ.
+          </Text>
+          <View style={styles.actions}>
+            <PassengerButton label="Liên hệ hỗ trợ" onPress={() => { nav.openDetail('/support'); }} />
+            <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
+          </View>
+        </View>
+      </PassengerEntryLoading>
+    );
+  }
+
+  if (context.ready && voyages.isSuccess) {
+    if (session) {
       const resolution = resolveSingleVoyage(
         { owner: session.user.id, apiUrl: getApiUrl(), signedInAt: session.signedInAt },
         savedSelection,
