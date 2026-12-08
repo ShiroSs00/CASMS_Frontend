@@ -337,6 +337,11 @@ function PosProductReversalForm({
 
         // Definitive business rejection (e.g. account closed, invalid quantity, missing reason, forbidden).
         await clearPendingReversal(saleScope, originalSnapshot.saleId).catch(() => {});
+        try {
+          assertScope();
+        } catch {
+          return;
+        }
         onPendingReversalChanged();
         setErrorMsg(posError(error));
         setStep('form');

@@ -6,12 +6,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { spacing } from '@/constants/ocevie';
 import { resolveActivityMedia } from '@/constants/passenger-media';
+import { useAuth } from '@/features/auth/session-store';
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
 import { Loading } from '@/features/passenger-actions/PassengerActionUI';
 import { useCrewNavigation } from '@/hooks/use-crew-navigation';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
-import { ApiError } from '@/lib/api';
+import { ApiError, getApiUrl } from '@/lib/api';
 
 import { posTheme } from '../pos/pos-theme';
 import {
@@ -55,8 +56,9 @@ import {
 import {
   clearPendingActivityAttendance,
   setPendingActivityAttendance,
-  useCrewPendingCorrupted,
+  useCrewPendingHydration,
   usePendingActivityAttendanceMap,
+  type PendingActivityAttendance,
 } from './crew-pending-store';
 
 type DetailTab = 'attendance' | 'registrations';
@@ -88,6 +90,20 @@ function isAccessRevokedError(error: unknown): boolean {
 function isUncertainMutationError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
   return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+}
+
+function assertCrewScopeActive(backend: string, owner: string, signedInAt: number): void {
+  const live = useAuth.getState();
+  if (
+    live.status !== 'authenticated' ||
+    !live.session ||
+    live.session.expiresAt <= Date.now() ||
+    live.session.user.id !== owner ||
+    live.session.signedInAt !== signedInAt ||
+    getApiUrl() !== backend
+  ) {
+    throw new ApiError('Phiên làm việc nhân viên đã thay đổi. Chưa gửi thao tác.', 409, 'CREW_SCOPE_CHANGED');
+  }
 }
 
 function expectedStatusForAction(action: CrewAttendanceAction): CrewParticipationStatus {
@@ -148,7 +164,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
   const mountedRef = useRef(true);
   const revokedHandledRef = useRef(false);
 
-  const pendingCorrupted = useCrewPendingCorrupted();
+  const journalHydration = useCrewPendingHydration(crew.backend, crew.owner);
   const pendingByParticipationId = usePendingActivityAttendanceMap(
     crew.backend,
     crew.owner,
@@ -356,12 +372,17 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
     ) => {
       const id = snapshotParticipation.id;
       if (busyRef.current.has(id)) return;
-      if (pendingCorrupted) {
+      if (journalHydration.blocked) {
         throw new ApiError(
-          'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng. Vui lòng liên hệ quản lý trước khi thao tác tiếp.',
+          journalHydration.status === 'failed'
+            ? 'Không thể đọc hồ sơ chờ đối soát trên thiết bị. Vui lòng thử lại hoặc liên hệ quản lý.'
+            : 'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng. Vui lòng liên hệ quản lý trước khi thao tác tiếp.',
           409,
-          'CREW_JOURNAL_CORRUPTED',
+          'CREW_JOURNAL_BLOCKED',
         );
+      }
+      if (!journalHydration.ready) {
+        throw new ApiError('Đang khôi phục trạng thái hồ sơ chờ đối soát. Vui lòng thử lại sau giây lát.', 409);
       }
       if (pendingByParticipationId[id]) {
         throw new ApiError('Lượt tham gia này đang chờ đối soát kết quả trước đó.', 409);
@@ -369,7 +390,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
 
       markBusy(id, true);
       setBanner(null);
-      let persisted = false;
+      let persistedEntry: PendingActivityAttendance | null = null;
       let mutationSent = false;
       try {
         // 1-2. Fresh employee identity & effective permission verification
@@ -413,7 +434,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
         }
 
         // 8. Persist durable recovery journal BEFORE sending the single mutation
-        await setPendingActivityAttendance({
+        const candidateEntry: PendingActivityAttendance = {
           backend: crew.backend,
           owner: crew.owner,
           activityId: snapshotActivity.id,
@@ -423,15 +444,19 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
           action,
           expectedStatus: expectedStatusForAction(action),
           createdAt: Date.now(),
-        });
-        persisted = true;
+        };
+        await setPendingActivityAttendance(candidateEntry);
+        persistedEntry = candidateEntry;
+
+        // Revalidate live employee scope after journal persistence and before POST.
+        assertCrewScopeActive(crew.backend, crew.owner, crew.signedInAt);
 
         mutationSent = true;
         const raw = await recordActivityAttendance(crew.owner, crew.signedInAt, id, action);
         const verified = verifyCrewActivityAttendanceOutcome(freshParticipation, raw, action);
 
         updateParticipationInCache(verified);
-        await clearPendingActivityAttendance(crew.backend, crew.owner, id);
+        await clearPendingActivityAttendance(candidateEntry);
         if (mountedRef.current) {
           setBanner({
             tone: 'completed',
@@ -443,8 +468,8 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
         void queryClient.invalidateQueries({ queryKey: [...crew.key, 'activities'] });
       } catch (error) {
         if (isAccessRevokedError(error)) {
-          if (persisted) {
-            await clearPendingActivityAttendance(crew.backend, crew.owner, id).catch(() => {});
+          if (persistedEntry) {
+            await clearPendingActivityAttendance(persistedEntry).catch(() => {});
           }
           if (error instanceof ApiError && error.code === 'CREW_PERMISSION_REVOKED') {
             void crew.refreshEmployee();
@@ -457,8 +482,8 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
           // Durable journal was already persisted prior to mutation; keep it for GET reconciliation.
           return;
         }
-        if (persisted) {
-          await clearPendingActivityAttendance(crew.backend, crew.owner, id).catch(() => {});
+        if (persistedEntry) {
+          await clearPendingActivityAttendance(persistedEntry).catch(() => {});
         }
         throw error;
       } finally {
@@ -469,10 +494,12 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
       activityQuery,
       crew,
       handleAssignmentRevoked,
+      journalHydration.blocked,
+      journalHydration.ready,
+      journalHydration.status,
       markBusy,
       participationsQuery,
       pendingByParticipationId,
-      pendingCorrupted,
       queryClient,
       registrationsKey,
       registrationsQuery,
@@ -509,7 +536,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
         updateParticipationInCache(freshParticipation);
         const resolved = isResolvedActivityStatus(pending.action, freshParticipation.status);
         if (resolved) {
-          await clearPendingActivityAttendance(crew.backend, crew.owner, id);
+          await clearPendingActivityAttendance(pending);
         }
         if (mountedRef.current) {
           setBanner({
@@ -540,7 +567,6 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
       }
     },
     [
-      crew.backend,
       crew.owner,
       crew.signedInAt,
       handleAssignmentRevoked,
@@ -655,6 +681,19 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
           {activity.description ? <Text style={styles.heroDesc}>{activity.description}</Text> : null}
         </View>
       </View>
+
+      {journalHydration.blocked ? (
+        <View accessibilityRole="alert" style={[styles.banner, styles.bannerError]}>
+          <Text style={styles.bannerTitle}>
+            {journalHydration.status === 'failed'
+              ? 'Không thể đọc hồ sơ chờ đối soát trên thiết bị'
+              : 'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng'}
+          </Text>
+          <Text style={styles.bannerBody}>
+            Các thao tác điểm danh đang tạm khóa để tránh ghi trùng. Vui lòng khởi động lại ứng dụng hoặc liên hệ quản lý.
+          </Text>
+        </View>
+      ) : null}
 
       {banner ? (
         <View
@@ -871,7 +910,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
                                 label={crewAttendanceActionLabels[action]}
                                 variant={action === 'check-in' || action === 'complete' ? 'filled' : 'secondary'}
                                 loading={isBusy}
-                                disabled={isBusy || confirm.pending}
+                                disabled={isBusy || confirm.pending || !journalHydration.ready || journalHydration.blocked}
                                 onPress={() => promptAttendance(activity, registration, participation, action)}
                               />
                             ))}

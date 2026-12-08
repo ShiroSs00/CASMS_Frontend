@@ -245,19 +245,52 @@ export function savePendingPosActivity(
   });
 }
 
+function samePendingPosActivity(
+  a: PendingPosActivityMutation,
+  b: PendingPosActivityMutation,
+): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.activityId.toLowerCase() !== b.activityId.toLowerCase() || a.createdAt !== b.createdAt) {
+    return false;
+  }
+  if (a.kind === 'register' && b.kind === 'register') {
+    return (
+      a.bookingPassengerId.toLowerCase() === b.bookingPassengerId.toLowerCase() &&
+      a.quantity === b.quantity
+    );
+  }
+  if (a.kind === 'registration-action' && b.kind === 'registration-action') {
+    return (
+      a.registrationId.toLowerCase() === b.registrationId.toLowerCase() &&
+      a.bookingPassengerId.toLowerCase() === b.bookingPassengerId.toLowerCase() &&
+      a.action === b.action &&
+      a.expectedQuantity === b.expectedQuantity &&
+      a.expectedStatus === b.expectedStatus
+    );
+  }
+  if (a.kind === 'activity-action' && b.kind === 'activity-action') {
+    return a.action === b.action && a.expectedStatus === b.expectedStatus;
+  }
+  if (a.kind === 'attendance' && b.kind === 'attendance') {
+    return (
+      a.participationId.toLowerCase() === b.participationId.toLowerCase() &&
+      a.registrationId.toLowerCase() === b.registrationId.toLowerCase() &&
+      a.action === b.action &&
+      a.expectedStatus === b.expectedStatus
+    );
+  }
+  return false;
+}
+
 export function clearPendingPosActivity(
   scope: SaleScope,
-  expectedActivityId?: string,
+  expectedEntry: PendingPosActivityMutation,
 ): Promise<void> {
   const backend = getApiUrl();
   return serializeActivityJournal(async () => {
     const current = await readPendingPosActivity(scope, backend);
     if (!current) return;
-    if (
-      current.kind !== 'own' ||
-      (expectedActivityId &&
-        current.entry.activityId.toLowerCase() !== expectedActivityId.toLowerCase())
-    ) {
+    if (current.kind !== 'own' || !samePendingPosActivity(current.entry, expectedEntry)) {
       throw new ApiError('Hồ sơ hoạt động chờ đối soát đã thay đổi.', 409, 'POS_ACTIVITY_BUSY');
     }
     await deleteRaw(scope.terminalId);
