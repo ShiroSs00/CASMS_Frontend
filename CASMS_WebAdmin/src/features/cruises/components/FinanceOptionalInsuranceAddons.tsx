@@ -1,351 +1,545 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react'
-import { ApiError } from '@/shared/api'
-import { businessErrorMessage } from '@/shared/api/business-errors'
-import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
-import { Badge, Button, DataTable, Empty, Field, Modal, Notice, Panel } from '@/shared/ui'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useSessionAccess } from '@/shared/auth'
+import { Badge, Button, Empty, Field, Modal, Notice, Panel } from '@/shared/ui'
 import {
   createOptionalInsuranceAddon,
-  getInsurance,
+  listOptionalInsuranceAddons,
+  retireOptionalInsuranceAddon,
+  updateOptionalInsuranceAddon,
   type OptionalInsuranceAddon,
 } from '../api/insurance-api'
-import { validateCoveragePeriod, validateMoneyDecimal } from '../model/insurance-contract'
-import type { InsuranceSupplierOption } from '../model/finance-insurance-workflow'
+import {
+  canEditOrRetireOptionalAddon,
+  reconcileOptionalAddonIntent,
+  validateOptionalAddonDraft,
+  type OptionalAddonDraftInput,
+  type OptionalAddonMutationIntent,
+  type OptionalAddonValidationErrors,
+} from '../model/insurance-contract'
+import {
+  classifyInsuranceError,
+  formatInsuranceDateTime24h,
+  formatVndDecimalDisplay,
+  isoOffsetDateTimeToVnLocal,
+  localDateTimeToVnOffset,
+  releaseCruiseInsuranceMutationLock,
+  tryAcquireCruiseInsuranceMutationLock,
+  type InsuranceSupplierOption,
+} from '../model/finance-insurance-workflow'
+import { VietnameseDateTimeField } from './VietnameseDateTimeField'
 import styles from './FinanceInsurance.module.css'
 
-const fmtVnd = (v: string | number | null | undefined) => {
-  if (v === null || v === undefined || v === '') return '—'
-  const n = Number(v)
-  return Number.isFinite(n) ? `${n.toLocaleString('vi-VN')} ₫` : String(v)
+const ADDON_ERROR_FIELD_IDS: readonly [keyof OptionalAddonValidationErrors, string][] = [
+  ['supplierId', 'addon-supplier'],
+  ['planCode', 'addon-plan-code'],
+  ['premiumPerPersonDayVnd', 'addon-premium'],
+  ['sumInsuredVnd', 'addon-sum'],
+  ['validFrom', 'addon-valid-from-date'],
+  ['validTo', 'addon-valid-to-date'],
+  ['policyReference', 'addon-policy-ref'],
+  ['coverageTerms', 'addon-terms'],
+  ['exclusions', 'addon-exclusions'],
+]
+
+function focusFirstInvalidAddonField(errors: OptionalAddonValidationErrors) {
+  for (const [key, domId] of ADDON_ERROR_FIELD_IDS) {
+    if (errors[key]) {
+      const el = document.getElementById(domId)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus()
+      }
+      return
+    }
+  }
 }
 
-const formatError = (cause: unknown, fallback: string) =>
-  cause instanceof ApiError
-    ? (cause.code ? businessErrorMessage(cause.code, cause.message || fallback) : cause.message || fallback)
-    : cause instanceof Error
-      ? cause.message || fallback
-      : fallback
-
-const addonStatusLabels: Record<string, { label: string; tone: 'success' | 'info' | 'neutral' }> = {
-  ACTIVE: { label: 'Đang hiệu lực', tone: 'success' },
-  CONFIRMED: { label: 'Đã xác nhận', tone: 'success' },
-  DRAFT: { label: 'Bản nháp', tone: 'neutral' },
+const addonStatusLabels: Record<string, { label: string; tone: 'success' | 'neutral' | 'info' }> = {
+  CONFIRMED: { label: 'Đang áp dụng', tone: 'success' },
+  SUPERSEDED: { label: 'Đã thay thế / Ngừng bán', tone: 'neutral' },
+  ACTIVE: { label: 'Đang áp dụng', tone: 'success' },
 }
 
-type PendingAddonIntent = {
-  supplierId: string
-  planCode: string
-  premiumPerPersonDayVnd: string
-  sumInsuredVnd: string
-  validFromMs: number
-  validToMs: number
-  policyReference: string
-  coverageTerms: string
-  exclusions: string
-}
-
-function matchesPendingAddon(
-  addon: OptionalInsuranceAddon,
-  intent: PendingAddonIntent,
-): boolean {
-  const addonFromMs = Date.parse(addon.validFrom)
-  const addonToMs = Date.parse(addon.validTo)
-  return (
-    addon.planCode.toUpperCase() === intent.planCode.toUpperCase()
-    && addon.supplierId === intent.supplierId
-    && Number(addon.premiumPerPersonDayVnd) === Number(intent.premiumPerPersonDayVnd)
-    && Number(addon.sumInsuredVnd) === Number(intent.sumInsuredVnd)
-    && Number.isFinite(addonFromMs)
-    && Number.isFinite(addonToMs)
-    && addonFromMs === intent.validFromMs
-    && addonToMs === intent.validToMs
-    && addon.policyReference.trim() === intent.policyReference.trim()
-    && addon.coverageTerms.trim() === intent.coverageTerms.trim()
-    && addon.exclusions.trim() === intent.exclusions.trim()
-  )
-}
+type ModalMode =
+  | { readonly kind: 'closed' }
+  | { readonly kind: 'create' }
+  | { readonly kind: 'edit'; readonly target: OptionalInsuranceAddon }
+  | { readonly kind: 'retire'; readonly target: OptionalInsuranceAddon }
 
 export function FinanceOptionalInsuranceAddons({
   cruiseId,
   addons,
   suppliers,
   disabled,
+  disabledReason,
   onReload,
+  onMutationLockChange,
 }: {
   cruiseId: string
   addons: readonly OptionalInsuranceAddon[]
   suppliers: InsuranceSupplierOption[]
   disabled: boolean
+  disabledReason?: string
   onReload: () => void
+  onMutationLockChange?: (locked: boolean) => void
 }) {
-  const [modalOpen, setModalOpen] = useState(false)
+  const access = useSessionAccess()
+  const [modalMode, setModalMode] = useState<ModalMode>({ kind: 'closed' })
   const [supplierId, setSupplierId] = useState('')
   const [planCode, setPlanCode] = useState('')
   const [premiumPerPersonDayVnd, setPremiumPerPersonDayVnd] = useState('')
   const [sumInsuredVnd, setSumInsuredVnd] = useState('')
-  const [validFrom, setValidFrom] = useState('')
-  const [validTo, setValidTo] = useState('')
+  const [validFromLocal, setValidFromLocal] = useState('')
+  const [validToLocal, setValidToLocal] = useState('')
   const [policyReference, setPolicyReference] = useState('')
   const [coverageTerms, setCoverageTerms] = useState('')
   const [exclusions, setExclusions] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<OptionalAddonValidationErrors>({})
   const [saving, setSaving] = useState(false)
   const [reconciling, setReconciling] = useState(false)
   const [formError, setFormError] = useState('')
-  const [pendingIntent, setPendingIntent] = useState<PendingAddonIntent | null>(null)
+  const [pendingIntent, setPendingIntent] = useState<OptionalAddonMutationIntent | null>(null)
+  const [pendingMessage, setPendingMessage] = useState('')
   const [feedback, setFeedback] = useState('')
-  const lock = useRef(false)
+  const activeScope = `${access.userId ?? ''}:${cruiseId}`
+  const activeScopeRef = useRef(activeScope)
+  useLayoutEffect(() => {
+    activeScopeRef.current = activeScope
+  }, [activeScope])
+
+  useEffect(() => {
+    onMutationLockChange?.(saving || Boolean(pendingIntent))
+    return () => {
+      onMutationLockChange?.(false)
+    }
+  }, [onMutationLockChange, pendingIntent, saving])
 
   const supplierNameById = useMemo(
     () => new Map(suppliers.map(s => [s.supplierId, s.name])),
     [suppliers],
   )
+  const eligibleSupplierIds = useMemo(
+    () => new Set(suppliers.map(s => s.supplierId)),
+    [suppliers],
+  )
 
-  function openModal() {
-    if (pendingIntent) return
+  const activeAddons = useMemo(() => addons.filter(a => a.status === 'CONFIRMED'), [addons])
+  const historicalAddons = useMemo(() => addons.filter(a => a.status !== 'CONFIRMED'), [addons])
+  const actionsLocked = disabled || saving || Boolean(pendingIntent)
+
+  function openCreateModal() {
+    if (actionsLocked || suppliers.length === 0) return
     setFormError('')
+    setFieldErrors({})
+    setFeedback('')
     setSupplierId(suppliers[0]?.supplierId ?? '')
     setPlanCode('')
     setPremiumPerPersonDayVnd('')
     setSumInsuredVnd('')
-    setValidFrom('')
-    setValidTo('')
+    setValidFromLocal('')
+    setValidToLocal('')
     setPolicyReference('')
     setCoverageTerms('')
     setExclusions('')
-    setModalOpen(true)
+    setModalMode({ kind: 'create' })
   }
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault()
-    if (lock.current || saving || pendingIntent) return
-    const normalizedCode = planCode.trim()
-    if (!supplierId) {
-      setFormError('Vui lòng chọn nhà cung cấp bảo hiểm.')
-      return
-    }
-    if (!normalizedCode) {
-      setFormError('Vui lòng nhập mã gói bảo hiểm tùy chọn.')
-      return
-    }
-    if (addons.some(a => a.planCode.toUpperCase() === normalizedCode.toUpperCase())) {
-      setFormError(`Mã gói ${normalizedCode} đã tồn tại trên chuyến này.`)
-      return
-    }
-    const premErr = validateMoneyDecimal(premiumPerPersonDayVnd, {
-      allowZero: false,
-      label: 'phí bảo hiểm mỗi khách/ngày',
-    })
-    if (premErr) {
-      setFormError(premErr)
-      return
-    }
-    const sumErr = validateMoneyDecimal(sumInsuredVnd, {
-      allowZero: false,
-      label: 'số tiền bảo hiểm',
-    })
-    if (sumErr) {
-      setFormError(sumErr)
-      return
-    }
-    const periodErrs = validateCoveragePeriod(validFrom, validTo)
-    if (periodErrs.validFrom || periodErrs.validTo) {
-      setFormError(periodErrs.validFrom ?? periodErrs.validTo ?? 'Thời hạn hiệu lực không hợp lệ.')
-      return
-    }
-    if (!policyReference.trim() || !coverageTerms.trim()) {
-      setFormError('Vui lòng nhập số hợp đồng và quyền lợi bảo hiểm.')
-      return
-    }
+  function openEditModal(addon: OptionalInsuranceAddon) {
+    if (actionsLocked || !canEditOrRetireOptionalAddon(addon)) return
+    setFormError('')
+    setFieldErrors({})
+    setFeedback('')
+    setSupplierId(eligibleSupplierIds.has(addon.supplierId) ? addon.supplierId : (suppliers[0]?.supplierId ?? ''))
+    setPlanCode(addon.planCode)
+    setPremiumPerPersonDayVnd(addon.premiumPerPersonDayVnd)
+    setSumInsuredVnd(addon.sumInsuredVnd)
+    setValidFromLocal(isoOffsetDateTimeToVnLocal(addon.validFrom))
+    setValidToLocal(isoOffsetDateTimeToVnLocal(addon.validTo))
+    setPolicyReference(addon.policyReference)
+    setCoverageTerms(addon.coverageTerms)
+    setExclusions(addon.exclusions)
+    setModalMode({ kind: 'edit', target: addon })
+  }
 
-    const intent: PendingAddonIntent = {
-      supplierId,
-      planCode: normalizedCode,
+  function openRetireModal(addon: OptionalInsuranceAddon) {
+    if (actionsLocked || !canEditOrRetireOptionalAddon(addon)) return
+    setFormError('')
+    setFeedback('')
+    setModalMode({ kind: 'retire', target: addon })
+  }
+
+  function closeModal() {
+    if (saving || reconciling) return
+    setModalMode({ kind: 'closed' })
+  }
+
+  async function handleFormSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (actionsLocked || (modalMode.kind !== 'create' && modalMode.kind !== 'edit')) return
+
+    const draftInput: OptionalAddonDraftInput = {
+      supplierId: supplierId.trim(),
+      planCode: planCode.trim(),
       premiumPerPersonDayVnd: premiumPerPersonDayVnd.trim(),
       sumInsuredVnd: sumInsuredVnd.trim(),
-      validFromMs: Date.parse(validFrom),
-      validToMs: Date.parse(validTo),
+      validFrom: localDateTimeToVnOffset(validFromLocal),
+      validTo: localDateTimeToVnOffset(validToLocal),
       policyReference: policyReference.trim(),
       coverageTerms: coverageTerms.trim(),
       exclusions: exclusions.trim(),
     }
 
-    lock.current = true
+    const errors = validateOptionalAddonDraft(draftInput, eligibleSupplierIds)
+    if (
+      modalMode.kind === 'create'
+      && !errors.planCode
+      && activeAddons.some(a => a.planCode.toUpperCase() === draftInput.planCode.toUpperCase())
+    ) {
+      errors.planCode = `Mã gói ${draftInput.planCode} đang áp dụng trên chuyến này.`
+    }
+    setFieldErrors(errors)
+    if (Object.keys(errors).length > 0) {
+      focusFirstInvalidAddonField(errors)
+      return
+    }
+
+    const supplierName = supplierNameById.get(draftInput.supplierId) ?? 'Nhà bảo hiểm'
+    const intent: OptionalAddonMutationIntent = modalMode.kind === 'create'
+      ? {
+          kind: 'create',
+          actorId: access.userId ?? '',
+          cruiseId,
+          beforeSelectionIds: addons.map(a => a.selectionId),
+          input: draftInput,
+          supplierName,
+        }
+      : {
+          kind: 'update',
+          actorId: access.userId ?? '',
+          cruiseId,
+          targetSelectionId: modalMode.target.selectionId,
+          expectedRevision: modalMode.target.revision,
+          input: draftInput,
+          supplierName,
+        }
+
+    const scopeAtStart = activeScopeRef.current
+    if (!tryAcquireCruiseInsuranceMutationLock(scopeAtStart)) return
     setSaving(true)
     setFormError('')
+    setFeedback('')
     try {
-      const created = await createOptionalInsuranceAddon(cruiseId, {
-        supplierId,
-        planCode: normalizedCode,
-        premiumPerPersonDayVnd,
-        sumInsuredVnd,
-        validFrom,
-        validTo,
-        policyReference,
-        coverageTerms,
-        exclusions,
-      })
-      setModalOpen(false)
-      setFeedback(`Đã tạo gói bảo hiểm tùy chọn ${created.planCode}.`)
-      onReload()
-    } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) {
-        try {
-          const latest = await getInsurance(cruiseId)
-          const matched = (latest.optionalAddons ?? []).find(a => matchesPendingAddon(a, intent))
-          if (matched) {
-            setModalOpen(false)
-            setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${matched.planCode} đã được ghi nhận.`)
-            onReload()
-            return
-          }
-        } catch {
-          // Preserve form values and persist unresolved state across modal close/reopen.
-        }
+      if (intent.kind === 'create') {
+        await createOptionalInsuranceAddon(cruiseId, intent.input)
+      } else {
+        await updateOptionalInsuranceAddon(cruiseId, intent.targetSelectionId, intent.expectedRevision, intent.input)
+      }
+      const canonicalList = await listOptionalInsuranceAddons(cruiseId)
+      if (activeScopeRef.current !== scopeAtStart) return
+
+      const reconciled = reconcileOptionalAddonIntent(intent, canonicalList)
+      if (reconciled.outcome !== 'APPLIED') {
+        setModalMode({ kind: 'closed' })
         setPendingIntent(intent)
+        setPendingMessage('Phản hồi lưu gói bảo hiểm tùy chọn chưa xác minh khớp đầy đủ với dữ liệu máy chủ. Hãy đối chiếu dữ liệu từ máy chủ trước khi thao tác tiếp.')
+        onReload()
         return
       }
-      setFormError(formatError(cause, 'Không tạo được gói bảo hiểm tùy chọn.'))
+
+      setModalMode({ kind: 'closed' })
+      setFeedback(
+        intent.kind === 'create'
+          ? `Đã tạo và đối chiếu gói bảo hiểm tùy chọn ${reconciled.matched?.planCode ?? intent.input.planCode}.`
+          : `Đã cập nhật gói bảo hiểm tùy chọn ${reconciled.matched?.planCode ?? intent.input.planCode} (phiên bản cũ được lưu lịch sử).`,
+      )
+      onReload()
+    } catch (cause) {
+      if (activeScopeRef.current !== scopeAtStart) return
+      const classified = classifyInsuranceError(cause, 'insurance')
+      if (classified.kind === 'unknown_outcome') {
+        setModalMode({ kind: 'closed' })
+        setPendingIntent(intent)
+        setPendingMessage('Yêu cầu trước có thể vẫn đang được xử lý. Hãy đối chiếu dữ liệu từ máy chủ trước khi thực hiện thay đổi tiếp theo.')
+      } else {
+        if (classified.kind === 'program_stale') onReload()
+        setFormError(classified.message)
+      }
     } finally {
-      lock.current = false
+      releaseCruiseInsuranceMutationLock(scopeAtStart)
+      setSaving(false)
+    }
+  }
+
+  async function handleConfirmRetire() {
+    if (actionsLocked || modalMode.kind !== 'retire') return
+    const target = modalMode.target
+    const intent: OptionalAddonMutationIntent = {
+      kind: 'retire',
+      actorId: access.userId ?? '',
+      cruiseId,
+      targetSelectionId: target.selectionId,
+      expectedRevision: target.revision,
+      planCode: target.planCode,
+      supplierName: supplierNameById.get(target.supplierId) ?? 'Nhà bảo hiểm trước đó',
+    }
+
+    const scopeAtStart = activeScopeRef.current
+    if (!tryAcquireCruiseInsuranceMutationLock(scopeAtStart)) return
+    setSaving(true)
+    setFormError('')
+    setFeedback('')
+    try {
+      await retireOptionalInsuranceAddon(cruiseId, intent.targetSelectionId, intent.expectedRevision)
+      const canonicalList = await listOptionalInsuranceAddons(cruiseId)
+      if (activeScopeRef.current !== scopeAtStart) return
+
+      const reconciled = reconcileOptionalAddonIntent(intent, canonicalList)
+      if (reconciled.outcome !== 'APPLIED') {
+        setModalMode({ kind: 'closed' })
+        setPendingIntent(intent)
+        setPendingMessage('Chưa xác minh được trạng thái ngừng bán trên máy chủ. Hãy đối chiếu dữ liệu từ máy chủ trước khi thao tác tiếp.')
+        onReload()
+        return
+      }
+
+      setModalMode({ kind: 'closed' })
+      setFeedback(`Đã ngừng bán gói bảo hiểm tùy chọn ${intent.planCode}. Thông tin lịch sử vẫn được giữ nguyên để đối chiếu.`)
+      onReload()
+    } catch (cause) {
+      if (activeScopeRef.current !== scopeAtStart) return
+      const classified = classifyInsuranceError(cause, 'insurance')
+      if (classified.kind === 'unknown_outcome') {
+        setModalMode({ kind: 'closed' })
+        setPendingIntent(intent)
+        setPendingMessage('Yêu cầu ngừng bán gói bảo hiểm tùy chọn có thể vẫn đang được xử lý. Hãy đối chiếu dữ liệu từ máy chủ trước khi thao tác tiếp.')
+      } else {
+        if (classified.kind === 'program_stale') onReload()
+        setFormError(classified.message)
+      }
+    } finally {
+      releaseCruiseInsuranceMutationLock(scopeAtStart)
       setSaving(false)
     }
   }
 
   async function reconcileUncertain() {
-    if (!pendingIntent || lock.current || saving || reconciling) return
-    lock.current = true
+    if (!pendingIntent || saving || reconciling) return
+    const scopeAtStart = activeScopeRef.current
+    if (!tryAcquireCruiseInsuranceMutationLock(scopeAtStart)) return
     setReconciling(true)
     setFormError('')
     try {
-      const latest = await getInsurance(cruiseId)
-      const list = latest.optionalAddons ?? []
-      const exactMatch = list.find(a => matchesPendingAddon(a, pendingIntent))
-      if (exactMatch) {
+      const canonicalList = await listOptionalInsuranceAddons(cruiseId)
+      if (activeScopeRef.current !== scopeAtStart) return
+
+      const reconciled = reconcileOptionalAddonIntent(pendingIntent, canonicalList)
+      if (reconciled.outcome === 'APPLIED') {
+        const label = pendingIntent.kind === 'retire' ? pendingIntent.planCode : pendingIntent.input.planCode
         setPendingIntent(null)
-        setModalOpen(false)
-        setFeedback(`Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${exactMatch.planCode} đã được ghi nhận.`)
-        onReload()
-      } else {
-        const sameCodeDifferent = list.find(
-          a => a.planCode.toUpperCase() === pendingIntent.planCode.toUpperCase(),
+        setPendingMessage('')
+        setFeedback(
+          pendingIntent.kind === 'retire'
+            ? `Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${label} đã ngừng bán.`
+            : pendingIntent.kind === 'update'
+              ? `Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${label} đã được cập nhật.`
+              : `Đã đối chiếu từ máy chủ: gói bảo hiểm tùy chọn ${label} đã được tạo thành công.`,
         )
-        if (sameCodeDifferent) {
-          setPendingIntent(null)
-          setModalOpen(false)
-          onReload()
-          setFormError(
-            `Mã gói ${pendingIntent.planCode} đã tồn tại trên máy chủ với thông số khác. Đã tải lại danh sách để bạn kiểm tra trước khi thao tác tiếp.`,
-          )
-        } else {
-          onReload()
-          setFormError(
-            `Máy chủ hiện chưa hiển thị mã gói ${pendingIntent.planCode}. Yêu cầu bị gián đoạn trước đó có thể vẫn đang xử lý hoặc chưa tới máy chủ; trạng thái chờ đối chiếu vẫn được giữ nguyên để tránh tạo trùng. Hãy đối chiếu lại sau giây lát.`,
-          )
-        }
+        onReload()
+      } else if (reconciled.outcome === 'STILL_ORIGINAL') {
+        onReload()
+        setPendingMessage('Dữ liệu máy chủ hiện vẫn giữ trạng thái cũ, nhưng chưa có bằng chứng yêu cầu trước đã kết thúc hoàn toàn. Hệ thống tiếp tục giữ khóa thao tác gói bảo hiểm tùy chọn để tránh trùng dữ liệu — hãy đối chiếu lại sau vài giây.')
+      } else if (reconciled.outcome === 'CONFLICT') {
+        onReload()
+        setPendingMessage('Dữ liệu gói bảo hiểm tùy chọn trên máy chủ đã thay đổi khác với yêu cầu đã gửi. Hệ thống giữ khóa thao tác — hãy kiểm tra danh sách hiện hành và đối chiếu lại hoặc liên hệ hỗ trợ kỹ thuật.')
+      } else {
+        setPendingMessage('Chưa xác minh được danh sách gói bảo hiểm tùy chọn từ máy chủ. Hệ thống tiếp tục giữ khóa thao tác để tránh trùng dữ liệu.')
       }
-    } catch (cause) {
-      setFormError(formatError(cause, 'Chưa thể đối chiếu lại từ máy chủ. Trạng thái chờ xác nhận vẫn được giữ nguyên.'))
+    } catch {
+      if (activeScopeRef.current !== scopeAtStart) return
+      setPendingMessage('Chưa thể đối chiếu từ máy chủ lúc này. Không tự gửi lại — vui lòng thử đối chiếu lại.')
     } finally {
-      lock.current = false
+      releaseCruiseInsuranceMutationLock(scopeAtStart)
       setReconciling(false)
     }
+  }
+
+  function renderAddonCard(addon: OptionalInsuranceAddon, isHistorical: boolean) {
+    const statusMeta = addonStatusLabels[addon.status] ?? { label: addon.status, tone: 'info' as const }
+    const supplierName = supplierNameById.get(addon.supplierId)
+    const supplierHistorical = !supplierName
+    const canMutate = !actionsLocked && !isHistorical && canEditOrRetireOptionalAddon(addon)
+
+    return (
+      <article
+        key={addon.selectionId}
+        className={`${styles.addonCard} ${isHistorical ? styles.addonCardHistorical : ''}`}
+        aria-label={`Gói bảo hiểm tùy chọn ${addon.planCode}`}
+      >
+        <div className={styles.addonCardHeader}>
+          <div className={styles.titleGroup}>
+            <strong>{addon.planCode}</strong>
+            <span className={styles.subtitle}>
+              {supplierName ?? 'Nhà bảo hiểm trước đó (không còn trong danh mục đủ điều kiện)'}
+            </span>
+          </div>
+          <Badge label={statusMeta.label} tone={statusMeta.tone} />
+        </div>
+
+        <dl className={styles.addonMetrics}>
+          <div className={styles.persistedMetric}>
+            <dt>Phí mỗi khách/ngày</dt>
+            <dd>{formatVndDecimalDisplay(addon.premiumPerPersonDayVnd)}</dd>
+          </div>
+          <div className={styles.persistedMetric}>
+            <dt>Mức bảo hiểm</dt>
+            <dd>{formatVndDecimalDisplay(addon.sumInsuredVnd)}</dd>
+          </div>
+          <div className={styles.persistedMetric}>
+            <dt>Số chứng từ</dt>
+            <dd>{addon.policyReference || '—'}</dd>
+          </div>
+          <div className={styles.persistedMetric}>
+            <dt>Thời hạn hiệu lực</dt>
+            <dd>
+              {formatInsuranceDateTime24h(addon.validFrom)} – {formatInsuranceDateTime24h(addon.validTo)}
+            </dd>
+          </div>
+        </dl>
+
+        {supplierHistorical && !isHistorical && (
+          <p className={styles.supplierMeta}>
+            Nhà bảo hiểm gắn với gói này hiện không còn trong danh mục đủ điều kiện. Nếu chỉnh sửa gói, cần chọn nhà bảo hiểm đủ điều kiện mới.
+          </p>
+        )}
+
+        <details className={styles.persistedDetails}>
+          <summary>Điều khoản và trường hợp loại trừ</summary>
+          <div className={styles.persistedDetailsBody}>
+            <div>
+              <strong>Quyền lợi và điều khoản bảo hiểm</strong>
+              <p>{addon.coverageTerms || '—'}</p>
+            </div>
+            <div>
+              <strong>Các trường hợp loại trừ</strong>
+              <p>{addon.exclusions?.trim() ? addon.exclusions : 'Không có điều khoản loại trừ riêng.'}</p>
+            </div>
+          </div>
+        </details>
+
+        {!isHistorical && canEditOrRetireOptionalAddon(addon) && (
+          <div className={styles.footerActions}>
+            <Button size="compact" tone="secondary" autoWidth disabled={!canMutate} onClick={() => openEditModal(addon)}>
+              Chỉnh sửa gói
+            </Button>
+            <Button size="compact" tone="danger" autoWidth disabled={!canMutate} onClick={() => openRetireModal(addon)}>
+              Ngừng bán
+            </Button>
+          </div>
+        )}
+      </article>
+    )
   }
 
   return (
     <Panel
       title="Gói bảo hiểm tùy chọn bổ sung"
-      subtitle="Các gói bảo hiểm tùy chọn để hành khách mua thêm ngoài bảo hiểm cơ sở."
+      subtitle="Các gói bảo hiểm nâng cao để cấu hình cho chuyến. Trạng thái Đang áp dụng là trạng thái cấu hình và không tự động khẳng định chuyến đã mở bán cho hành khách."
     >
       <div className={styles.page}>
         <div className={styles.headerTop}>
-          <span className={styles.subtitle}>Tổng số gói tùy chọn đã đăng ký: {addons.length}</span>
+          <span className={styles.subtitle}>
+            Đang áp dụng: <strong>{activeAddons.length}</strong> · Lịch sử đã thay thế / ngừng bán: <strong>{historicalAddons.length}</strong>
+          </span>
           <Button
             size="compact"
             autoWidth
-            disabled={disabled || suppliers.length === 0 || Boolean(pendingIntent)}
-            onClick={openModal}
+            disabled={actionsLocked || suppliers.length === 0}
+            onClick={openCreateModal}
           >
             Thêm gói bảo hiểm tùy chọn
           </Button>
         </div>
 
+        {disabledReason && !pendingIntent && (
+          <p className={styles.subtitle} role="status">{disabledReason}</p>
+        )}
+
         {pendingIntent && (
-          <Notice title="Cần đối chiếu trạng thái tạo gói bảo hiểm" tone="warning">
-            <p>
-              Kết nối bị gián đoạn trước khi nhận phản hồi cho mã gói <strong>{pendingIntent.planCode}</strong>.
-              Đối chiếu từ máy chủ trước khi tạo mới nhằm tránh trùng dữ liệu.
-            </p>
-            <Button size="compact" onClick={() => void reconcileUncertain()} busy={reconciling}>
-              Đối chiếu từ máy chủ
-            </Button>
+          <Notice title="Chưa xác nhận được kết quả cập nhật gói bảo hiểm tùy chọn" tone="warning">
+            <p>{pendingMessage}</p>
+            <div className={styles.footerActions}>
+              <Button size="compact" autoWidth onClick={() => void reconcileUncertain()} busy={reconciling} disabled={reconciling}>
+                {reconciling ? 'Đang đối chiếu…' : 'Đối chiếu dữ liệu từ máy chủ'}
+              </Button>
+            </div>
           </Notice>
         )}
-        {!modalOpen && formError && <Notice title="Thông tin đối chiếu bảo hiểm" tone="error">{formError}</Notice>}
-        {feedback && <Notice title="Đã thêm gói bảo hiểm tùy chọn" tone="success">{feedback}</Notice>}
+
+        {modalMode.kind === 'closed' && formError && !pendingIntent && (
+          <Notice title="Chưa hoàn tất thao tác gói bảo hiểm tùy chọn" tone="error">{formError}</Notice>
+        )}
+        {feedback && <Notice title="Đã cập nhật gói bảo hiểm tùy chọn" tone="success">{feedback}</Notice>}
 
         {addons.length === 0 ? (
           <Empty title="Chưa có gói bảo hiểm tùy chọn">
             <p>Thêm gói bảo hiểm tùy chọn nếu chuyến cần cung cấp phương án bảo vệ nâng cao cho hành khách.</p>
           </Empty>
         ) : (
-          <DataTable
-            label="Danh sách gói bảo hiểm tùy chọn"
-            headers={['Mã gói', 'Nhà cung cấp', 'Phí / khách / ngày', 'Số tiền bảo hiểm', 'Chứng từ', 'Trạng thái']}
-            numericColumns={[2, 3]}
-          >
-            {addons.map(addon => {
-              const statusMeta = addonStatusLabels[addon.status] ?? { label: addon.status, tone: 'info' as const }
-              return (
-                <tr key={addon.selectionId}>
-                  <td><strong>{addon.planCode}</strong></td>
-                  <td>{supplierNameById.get(addon.supplierId) ?? 'Nhà bảo hiểm đã chọn'}</td>
-                  <td data-numeric="true">{fmtVnd(addon.premiumPerPersonDayVnd)}</td>
-                  <td data-numeric="true">{fmtVnd(addon.sumInsuredVnd)}</td>
-                  <td>{addon.policyReference}</td>
-                  <td><Badge label={statusMeta.label} tone={statusMeta.tone} /></td>
-                </tr>
-              )
-            })}
-          </DataTable>
+          <>
+            {activeAddons.length > 0 && (
+              <div className={styles.addonList}>
+                {activeAddons.map(addon => renderAddonCard(addon, false))}
+              </div>
+            )}
+            {historicalAddons.length > 0 && (
+              <details className={styles.persistedDetails}>
+                <summary>Lịch sử gói đã thay thế hoặc ngừng bán ({historicalAddons.length})</summary>
+                <div className={styles.addonList}>
+                  {historicalAddons.map(addon => renderAddonCard(addon, true))}
+                </div>
+              </details>
+            )}
+          </>
         )}
       </div>
 
-      {modalOpen && (
+      {(modalMode.kind === 'create' || modalMode.kind === 'edit') && (
         <Modal
-          title="Thêm gói bảo hiểm tùy chọn"
+          title={modalMode.kind === 'create' ? 'Thêm gói bảo hiểm tùy chọn' : `Chỉnh sửa gói ${modalMode.target.planCode}`}
           wide
           busy={saving}
-          onClose={() => !saving && setModalOpen(false)}
+          onClose={closeModal}
           footer={
             <>
-              <Button tone="secondary" onClick={() => setModalOpen(false)} disabled={saving || reconciling}>
+              <Button tone="secondary" onClick={closeModal} disabled={saving}>
                 Hủy
               </Button>
-              {pendingIntent ? (
-                <Button onClick={() => void reconcileUncertain()} busy={reconciling}>
-                  Đối chiếu từ máy chủ
-                </Button>
-              ) : (
-                <Button type="submit" form="optional-addon-form" busy={saving} disabled={saving}>
-                  {saving ? 'Đang tạo…' : 'Tạo gói tùy chọn'}
-                </Button>
-              )}
+              <Button type="submit" form="optional-addon-form" busy={saving} disabled={saving}>
+                {saving
+                  ? 'Đang lưu…'
+                  : modalMode.kind === 'create'
+                    ? 'Tạo gói tùy chọn'
+                    : 'Lưu phiên bản mới'}
+              </Button>
             </>
           }
         >
-          <form id="optional-addon-form" onSubmit={e => void handleSubmit(e)} className={styles.page}>
+          <form id="optional-addon-form" noValidate onSubmit={e => void handleFormSubmit(e)} className={styles.page}>
             {formError && <Notice title="Kiểm tra thông tin gói bảo hiểm" tone="error">{formError}</Notice>}
-            {pendingIntent && (
-              <Notice title="Cần đối chiếu trạng thái tạo gói" tone="warning">
-                Kết nối bị gián đoạn trước khi nhận phản hồi cho mã gói <strong>{pendingIntent.planCode}</strong>. Đối chiếu dữ liệu bảo hiểm trước khi gửi lại nhằm tránh tạo trùng.
+            {modalMode.kind === 'edit' && (
+              <Notice title="Tạo phiên bản thay thế" tone="info">
+                Khi lưu chỉnh sửa, máy chủ sẽ chuyển phiên bản hiện tại sang trạng thái đã thay thế để giữ nguyên lịch sử và áp dụng phiên bản mới.
               </Notice>
             )}
 
-            <Field htmlFor="addon-supplier" label="Nhà cung cấp bảo hiểm *">
+            <Field htmlFor="addon-supplier" label="Nhà cung cấp bảo hiểm *" error={fieldErrors.supplierId}>
               <select
                 id="addon-supplier"
                 required
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.supplierId)}
                 value={supplierId}
-                onChange={e => setSupplierId(e.target.value)}
+                onChange={e => { setSupplierId(e.target.value); setFieldErrors(prev => ({ ...prev, supplierId: undefined })) }}
               >
                 <option value="">Chọn nhà cung cấp…</option>
                 {suppliers.map(s => (
@@ -354,90 +548,156 @@ export function FinanceOptionalInsuranceAddons({
               </select>
             </Field>
 
-            <Field htmlFor="addon-plan-code" label="Mã gói tùy chọn *">
+            <Field htmlFor="addon-plan-code" label="Mã gói tùy chọn *" error={fieldErrors.planCode}>
               <input
                 id="addon-plan-code"
                 required
                 maxLength={100}
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.planCode)}
                 placeholder="VD: ADDON-MEDICAL-PLUS"
                 value={planCode}
-                onChange={e => setPlanCode(e.target.value)}
+                onChange={e => { setPlanCode(e.target.value); setFieldErrors(prev => ({ ...prev, planCode: undefined })) }}
               />
             </Field>
 
-            <Field htmlFor="addon-premium" label="Phí mỗi khách/ngày (VND) *">
-              <input
-                id="addon-premium"
-                required
-                inputMode="decimal"
-                placeholder="VD: 50000"
-                value={premiumPerPersonDayVnd}
-                onChange={e => setPremiumPerPersonDayVnd(e.target.value)}
-              />
-            </Field>
+            <div className={styles.twoCol}>
+              <Field
+                htmlFor="addon-premium"
+                label="Phí mỗi khách/ngày (VND) *"
+                hint="Phải lớn hơn 0 (tối đa 4 chữ số thập phân)."
+                error={fieldErrors.premiumPerPersonDayVnd}
+              >
+                <input
+                  id="addon-premium"
+                  required
+                  inputMode="decimal"
+                  disabled={saving}
+                  aria-invalid={Boolean(fieldErrors.premiumPerPersonDayVnd)}
+                  placeholder="VD: 50000"
+                  value={premiumPerPersonDayVnd}
+                  onChange={e => { setPremiumPerPersonDayVnd(e.target.value); setFieldErrors(prev => ({ ...prev, premiumPerPersonDayVnd: undefined })) }}
+                />
+              </Field>
 
-            <Field htmlFor="addon-sum" label="Số tiền bảo hiểm (VND) *">
-              <input
-                id="addon-sum"
-                required
-                inputMode="decimal"
-                placeholder="VD: 500000000"
-                value={sumInsuredVnd}
-                onChange={e => setSumInsuredVnd(e.target.value)}
-              />
-            </Field>
+              <Field
+                htmlFor="addon-sum"
+                label="Số tiền bảo hiểm (VND) *"
+                hint="Phải lớn hơn 0."
+                error={fieldErrors.sumInsuredVnd}
+              >
+                <input
+                  id="addon-sum"
+                  required
+                  inputMode="decimal"
+                  disabled={saving}
+                  aria-invalid={Boolean(fieldErrors.sumInsuredVnd)}
+                  placeholder="VD: 500000000"
+                  value={sumInsuredVnd}
+                  onChange={e => { setSumInsuredVnd(e.target.value); setFieldErrors(prev => ({ ...prev, sumInsuredVnd: undefined })) }}
+                />
+              </Field>
+            </div>
 
-            <Field htmlFor="addon-valid-from" label="Hiệu lực từ (ISO-8601 có múi giờ) *" hint="VD: 2026-12-20T00:00:00+07:00">
-              <input
+            <div className={styles.twoCol}>
+              <VietnameseDateTimeField
                 id="addon-valid-from"
+                label="Bắt đầu hiệu lực *"
                 required
-                placeholder="2026-12-20T00:00:00+07:00"
-                value={validFrom}
-                onChange={e => setValidFrom(e.target.value)}
+                disabled={saving}
+                value={validFromLocal}
+                error={fieldErrors.validFrom}
+                onChange={next => { setValidFromLocal(next); setFieldErrors(prev => ({ ...prev, validFrom: undefined })) }}
               />
-            </Field>
-
-            <Field htmlFor="addon-valid-to" label="Hiệu lực đến (ISO-8601 có múi giờ) *" hint="VD: 2026-12-25T23:59:59+07:00">
-              <input
+              <VietnameseDateTimeField
                 id="addon-valid-to"
+                label="Kết thúc hiệu lực *"
                 required
-                placeholder="2026-12-25T23:59:59+07:00"
-                value={validTo}
-                onChange={e => setValidTo(e.target.value)}
+                disabled={saving}
+                value={validToLocal}
+                error={fieldErrors.validTo}
+                onChange={next => { setValidToLocal(next); setFieldErrors(prev => ({ ...prev, validTo: undefined })) }}
               />
-            </Field>
+            </div>
 
-            <Field htmlFor="addon-policy-ref" label="Số hợp đồng / chứng từ *">
+            <Field htmlFor="addon-policy-ref" label="Số hợp đồng / chứng từ bảo hiểm *" error={fieldErrors.policyReference}>
               <input
                 id="addon-policy-ref"
                 required
                 maxLength={2000}
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.policyReference)}
                 value={policyReference}
-                onChange={e => setPolicyReference(e.target.value)}
+                onChange={e => { setPolicyReference(e.target.value); setFieldErrors(prev => ({ ...prev, policyReference: undefined })) }}
               />
             </Field>
 
-            <Field htmlFor="addon-terms" label="Quyền lợi và điều khoản bảo hiểm *">
+            <Field htmlFor="addon-terms" label="Quyền lợi và điều khoản bảo hiểm *" error={fieldErrors.coverageTerms}>
               <textarea
                 id="addon-terms"
                 rows={3}
                 required
                 maxLength={20000}
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.coverageTerms)}
                 value={coverageTerms}
-                onChange={e => setCoverageTerms(e.target.value)}
+                onChange={e => { setCoverageTerms(e.target.value); setFieldErrors(prev => ({ ...prev, coverageTerms: undefined })) }}
               />
             </Field>
 
-            <Field htmlFor="addon-exclusions" label="Điều khoản loại trừ">
+            <Field htmlFor="addon-exclusions" label="Điều khoản loại trừ" error={fieldErrors.exclusions}>
               <textarea
                 id="addon-exclusions"
                 rows={2}
                 maxLength={20000}
+                disabled={saving}
+                aria-invalid={Boolean(fieldErrors.exclusions)}
                 value={exclusions}
-                onChange={e => setExclusions(e.target.value)}
+                onChange={e => { setExclusions(e.target.value); setFieldErrors(prev => ({ ...prev, exclusions: undefined })) }}
               />
             </Field>
           </form>
+        </Modal>
+      )}
+
+      {modalMode.kind === 'retire' && (
+        <Modal
+          title="Ngừng bán gói bảo hiểm tùy chọn?"
+          busy={saving}
+          onClose={closeModal}
+          footer={
+            <>
+              <Button tone="secondary" autoWidth disabled={saving} onClick={closeModal}>
+                Quay lại
+              </Button>
+              <Button tone="danger" autoWidth busy={saving} disabled={saving} onClick={() => void handleConfirmRetire()}>
+                {saving ? 'Đang xử lý…' : 'Xác nhận ngừng bán'}
+              </Button>
+            </>
+          }
+        >
+          {formError && <Notice title="Chưa hoàn tất ngừng bán" tone="error">{formError}</Notice>}
+          <dl className={styles.summaryList}>
+            <div className={styles.summaryRow}>
+              <dt>Mã gói</dt>
+              <dd>{modalMode.target.planCode}</dd>
+            </div>
+            <div className={styles.summaryRow}>
+              <dt>Nhà bảo hiểm</dt>
+              <dd>{supplierNameById.get(modalMode.target.supplierId) ?? 'Nhà bảo hiểm trước đó'}</dd>
+            </div>
+            <div className={styles.summaryRow}>
+              <dt>Phí mỗi khách/ngày</dt>
+              <dd>{formatVndDecimalDisplay(modalMode.target.premiumPerPersonDayVnd)}</dd>
+            </div>
+            <div className={styles.summaryRow}>
+              <dt>Mức bảo hiểm</dt>
+              <dd>{formatVndDecimalDisplay(modalMode.target.sumInsuredVnd)}</dd>
+            </div>
+          </dl>
+          <Notice title="Lưu ý lịch sử" tone="warning">
+            Sau khi ngừng bán, gói bảo hiểm này sẽ không còn hiển thị cho khách đặt mới nhưng vẫn được lưu trong lịch sử đối chiếu của chuyến.
+          </Notice>
         </Modal>
       )}
     </Panel>

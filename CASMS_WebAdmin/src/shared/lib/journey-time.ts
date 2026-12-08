@@ -1,5 +1,72 @@
 export const SHIP_TIME_ZONE = 'Asia/Ho_Chi_Minh'
 
+const TIME_ZONE_CITY_LABELS: Record<string, string> = {
+  'Asia/Ho_Chi_Minh': 'Việt Nam',
+  'Asia/Saigon': 'Việt Nam',
+  'Asia/Bangkok': 'Bangkok',
+  'Asia/Phnom_Penh': 'Phnom Penh',
+  'Asia/Vientiane': 'Viêng Chăn',
+  'Asia/Singapore': 'Singapore',
+  'Asia/Kuala_Lumpur': 'Kuala Lumpur',
+  'Asia/Kuching': 'Kuching',
+  'Asia/Jakarta': 'Jakarta',
+  'Asia/Makassar': 'Makassar',
+  'Asia/Jayapura': 'Jayapura',
+  'Asia/Pontianak': 'Pontianak',
+  'Asia/Manila': 'Manila',
+  'Asia/Brunei': 'Brunei',
+  'Asia/Yangon': 'Yangon',
+  'Asia/Hong_Kong': 'Hồng Kông',
+  'Asia/Macau': 'Ma Cao',
+  'Asia/Taipei': 'Đài Bắc',
+  'Asia/Shanghai': 'Thượng Hải',
+  'Asia/Tokyo': 'Tokyo',
+  'Asia/Seoul': 'Seoul',
+  'Australia/Sydney': 'Sydney',
+  'Australia/Melbourne': 'Melbourne',
+  'Australia/Perth': 'Perth',
+  'Pacific/Auckland': 'Auckland',
+  'Europe/London': 'London',
+  'UTC': 'UTC',
+}
+
+function formatUtcOffsetLabel(zone: string, referenceInstant: number): string | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      timeZoneName: 'shortOffset',
+    }).formatToParts(new Date(referenceInstant))
+    const raw = parts.find(part => part.type === 'timeZoneName')?.value ?? ''
+    if (!raw) return null
+    if (raw === 'GMT' || raw === 'UTC') return 'UTC+0'
+    return raw.replace(/^GMT/, 'UTC')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Normalize a canonical IANA timezone ID into a consistent Vietnamese display label
+ * (e.g. Asia/Makassar -> "Giờ Makassar (UTC+8)"). Display-only; never mutates stored IANA IDs.
+ */
+export function formatTimeZoneLabel(
+  timeZoneId: string | null | undefined,
+  emptyLabel = 'Chưa có thông tin',
+  referenceInstant: number = Date.now(),
+): string {
+  const trimmed = timeZoneId?.trim()
+  if (!trimmed) return emptyLabel
+  if (!validTimeZone(trimmed)) return trimmed
+  if (trimmed === 'UTC' || trimmed === 'Etc/UTC') return 'Giờ quốc tế (UTC+0)'
+  const offset = formatUtcOffsetLabel(trimmed, referenceInstant)
+  const knownCity = TIME_ZONE_CITY_LABELS[trimmed]
+  const fallbackCity = trimmed.includes('/')
+    ? trimmed.split('/').slice(-1)[0].replaceAll('_', ' ')
+    : trimmed
+  const city = knownCity ?? fallbackCity
+  return offset ? `Giờ ${city} (${offset})` : `Giờ ${city}`
+}
+
 export function validTimeZone(zone: string | null | undefined): zone is string {
   if (!zone) return false
   try { new Intl.DateTimeFormat('en', { timeZone: zone }).format(0); return true } catch { return false }
@@ -129,18 +196,92 @@ export function parseDirectTime24Input(raw: string): {
   return { valid: false, normalized: trimmed, empty: false }
 }
 
-export function parseWallDateTime(value: string): { date: string; time: string } {
+export function formatVietnameseDate(isoDate: string | null | undefined): string {
+  const clean = (isoDate ?? '').trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean)
+  if (!match) return ''
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const check = new Date(Date.UTC(year, month - 1, day))
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() + 1 !== month
+    || check.getUTCDate() !== day
+  ) {
+    return ''
+  }
+  return `${match[3]}/${match[2]}/${match[1]}`
+}
+
+/**
+ * Locale-independent Vietnamese date input parser.
+ * Accepts dd/MM/yyyy, d/M/yyyy, dd-MM-yyyy, or YYYY-MM-DD and normalizes to YYYY-MM-DD.
+ * Rejects impossible calendar dates (e.g. 31/02/2026).
+ */
+export function parseVietnameseDateInput(raw: string): {
+  valid: boolean
+  iso: string
+  empty: boolean
+} {
+  const trimmed = raw.trim()
+  if (!trimmed) return { valid: true, iso: '', empty: true }
+
+  let year: number
+  let month: number
+  let day: number
+
+  const vnMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed)
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (vnMatch) {
+    day = Number(vnMatch[1])
+    month = Number(vnMatch[2])
+    year = Number(vnMatch[3])
+  } else if (isoMatch) {
+    year = Number(isoMatch[1])
+    month = Number(isoMatch[2])
+    day = Number(isoMatch[3])
+  } else {
+    return { valid: false, iso: '', empty: false }
+  }
+
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return { valid: false, iso: '', empty: false }
+  }
+  const check = new Date(Date.UTC(year, month - 1, day))
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() + 1 !== month
+    || check.getUTCDate() !== day
+  ) {
+    return { valid: false, iso: '', empty: false }
+  }
+  const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  return { valid: true, iso, empty: false }
+}
+
+export function parseWallDateTime(value: string): { date: string; time: string; seconds?: string } {
   if (!value) return { date: '', time: '' }
   const [date = '', rawTime = ''] = value.split('T')
+  const secMatch = /^([01]\d|2[0-3]:[0-5]\d):([0-5]\d(?:\.\d+)?)$/.exec(rawTime.trim())
+  const fullSecMatch = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d(?:\.\d+)?)$/.exec(rawTime.trim())
+  if (fullSecMatch) {
+    const [, hh, mm, ss] = fullSecMatch
+    return { date, time: `${hh}:${mm}`, seconds: ss === '00' ? undefined : ss }
+  }
+  void secMatch
   return { date, time: normalizeTime24Input(rawTime) }
 }
 
-export function combineWallDateTime(date: string, time: string): string {
+export function combineWallDateTime(date: string, time: string, preservedSeconds?: string): string {
   const cleanDate = date.trim()
   const cleanTime = normalizeTime24Input(time)
   if (!cleanDate && !cleanTime) return ''
   if (!cleanDate) return ''
   if (!cleanTime) return `${cleanDate}T`
+  if (preservedSeconds && /^([01]\d|2[0-3]):[0-5]\d$/.test(cleanTime)) {
+    return `${cleanDate}T${cleanTime}:${preservedSeconds}`
+  }
   return `${cleanDate}T${cleanTime}`
 }
 

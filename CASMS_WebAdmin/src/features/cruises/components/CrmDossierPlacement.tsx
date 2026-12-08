@@ -74,8 +74,12 @@ export function CrmDossierPlacement({
           headers={['Dịch vụ', 'Đề xuất ban đầu', 'Vị trí xác nhận thực tế', 'Máy POS', 'Trạng thái rà soát']}
         >
           {data.requests.map(item => {
-            const meta = statusLabels[item.status] ?? { label: item.status, tone: 'neutral' as const }
+            const meta = statusLabels[item.status] ?? { label: 'Chưa xác định', tone: 'neutral' as const }
             const actual = item.actualPlacement
+            const posDisplay = actual?.terminalName
+              ?? (actual && actual.valid && actual.areaId && !actual.terminalId
+                ? 'Không sử dụng máy POS (chỉ khu vực)'
+                : 'Chưa gắn POS')
             return (
               <tr key={item.serviceId}>
                 <th scope="row">
@@ -94,7 +98,7 @@ export function CrmDossierPlacement({
                     <span className={styles.muted}>Chưa có bố trí thực tế</span>
                   )}
                 </td>
-                <td>{actual?.terminalName ?? 'Chưa gắn POS'}</td>
+                <td>{posDisplay}</td>
                 <td>
                   <Badge label={meta.label} tone={meta.tone} />
                   {item.reviewNote && <div className={styles.muted}>{item.reviewNote}</div>}

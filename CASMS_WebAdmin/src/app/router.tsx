@@ -198,7 +198,9 @@ const operationsRoutes: RouteObject[] = [
   { path: '/operations/itinerary-history', lazy: featurePage(() => import('@/features/itineraries'), 'ItineraryHistoryPage') },
   { path: '/operations/passenger-tracking', lazy: featurePage(() => import('./pages/PassengerManifestPage'), 'PassengerManifestPage') },
   { path: '/operations/suppliers', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierOperationsPage') },
+  { path: '/operations/suppliers/new', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierFormPage') },
   { path: '/operations/suppliers/:supplierId', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierOperationsDetailPage') },
+  { path: '/operations/suppliers/:supplierId/edit', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierFormPage') },
   { path: '/operations/workforce-requirements', lazy: featurePage(() => import('@/features/suppliers'), 'WorkforceRequirementsPage') },
 ]
 

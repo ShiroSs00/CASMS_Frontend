@@ -272,6 +272,154 @@ export const SUPPLIER_V3_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   SUPPLIER_MEMBER_CODE_IMMUTABLE: 'Mã nhân sự không thể thay đổi sau khi đã tạo.',
 }
 
+export const CUSTOM_OFFERING_UNIT_SENTINEL = '__CUSTOM__'
+
+/** Derive strictly eligible offering source kinds from verified supplier capabilities. */
+export function eligibleOfferingKinds(capabilities: readonly string[] | null | undefined): OfferingSourceKind[] {
+  if (!Array.isArray(capabilities) || capabilities.length === 0) return []
+  const result: OfferingSourceKind[] = []
+  if (capabilities.includes('ONBOARD_SERVICE')) result.push('SERVICE')
+  if (capabilities.includes('ONBOARD_ACTIVITY')) result.push('ACTIVITY')
+  if (capabilities.includes('SHORE_TOUR')) result.push('EXCURSION')
+  if (hasWorkforceCapability(capabilities as SupplierCapability[])) result.push('WORKFORCE')
+  return result
+}
+
+export function supportsOnboardAreaRestriction(kind: OfferingSourceKind): boolean {
+  return kind === 'SERVICE' || kind === 'ACTIVITY'
+}
+
+export type OfferingDraftState = {
+  code: string
+  serviceId: string
+  activityId: string
+  excursionId: string
+  workforcePosition: string
+  unit: string
+  customUnit: string
+  unitCost: string
+  currency: SupplierCurrency
+  costComponent: SupplierCostComponent
+  maxQuantity: string
+  shipId: string
+  areaId: string
+  terms: string
+  fulfillmentMode: FulfillmentMode
+  menuGoodsIncludedInContract: boolean
+}
+
+/** Clear incompatible target/dependent fields when switching offering type while preserving common draft fields. */
+export function transitionOfferingDraftKind(
+  draft: OfferingDraftState,
+  nextKind: OfferingSourceKind,
+): OfferingDraftState {
+  const nextUnits = OFFERING_UNIT_OPTIONS_BY_KIND[nextKind]
+  const keepUnit = draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL || nextUnits.some(opt => opt.code === draft.unit)
+  return {
+    ...draft,
+    serviceId: nextKind === 'SERVICE' ? draft.serviceId : '',
+    activityId: nextKind === 'ACTIVITY' ? draft.activityId : '',
+    excursionId: nextKind === 'EXCURSION' ? draft.excursionId : '',
+    workforcePosition: nextKind === 'WORKFORCE' ? draft.workforcePosition : '',
+    unit: keepUnit ? draft.unit : '',
+    customUnit: keepUnit ? draft.customUnit : '',
+    fulfillmentMode: nextKind === 'SERVICE' ? draft.fulfillmentMode : 'SERVICE_ONLY',
+    menuGoodsIncludedInContract: nextKind === 'SERVICE' ? draft.menuGoodsIncludedInContract : false,
+    areaId: supportsOnboardAreaRestriction(nextKind) ? draft.areaId : '',
+  }
+}
+
+export type OfferingUnitOption = {
+  code: string
+  label: string
+  hint?: string
+}
+
+export const OFFERING_UNIT_LABELS: Readonly<Record<string, string>> = {
+  SESSION: 'Buổi / phiên',
+  USE: 'Lượt sử dụng',
+  ITEM: 'Sản phẩm',
+  DAY: 'Ngày',
+  TRIP: 'Chuyến',
+  PERSON: 'Người',
+  PERSON_DAY: 'Người / ngày',
+  PERSON_TRIP: 'Người / chuyến',
+  TEAM_DAY: 'Đội / ngày',
+  TEAM_TRIP: 'Đội / chuyến',
+}
+
+export const OFFERING_UNIT_OPTIONS_BY_KIND: Readonly<Record<OfferingSourceKind, readonly OfferingUnitOption[]>> = {
+  SERVICE: [
+    { code: 'USE', label: 'Lượt sử dụng (USE)' },
+    { code: 'SESSION', label: 'Buổi / phiên (SESSION)' },
+    { code: 'ITEM', label: 'Sản phẩm (ITEM)' },
+    { code: 'DAY', label: 'Ngày (DAY)' },
+    { code: 'TRIP', label: 'Chuyến (TRIP)' },
+    { code: 'PERSON_DAY', label: 'Người / ngày (PERSON_DAY)' },
+    { code: 'PERSON_TRIP', label: 'Người / chuyến (PERSON_TRIP)' },
+  ],
+  ACTIVITY: [
+    { code: 'SESSION', label: 'Buổi / phiên (SESSION)' },
+    { code: 'DAY', label: 'Ngày (DAY)' },
+    { code: 'TRIP', label: 'Chuyến (TRIP)' },
+    { code: 'PERSON_TRIP', label: 'Người / chuyến (PERSON_TRIP)' },
+    { code: 'PERSON_DAY', label: 'Người / ngày (PERSON_DAY)' },
+  ],
+  EXCURSION: [
+    { code: 'TRIP', label: 'Chuyến (TRIP)' },
+    { code: 'PERSON_TRIP', label: 'Người / chuyến (PERSON_TRIP)' },
+    { code: 'SESSION', label: 'Buổi / phiên (SESSION)' },
+    { code: 'DAY', label: 'Ngày (DAY)' },
+  ],
+  WORKFORCE: [
+    { code: 'TEAM_TRIP', label: 'Đội / chuyến (TEAM_TRIP)', hint: 'Tính 1 đơn vị cho mỗi chuyến.' },
+    { code: 'TEAM_DAY', label: 'Đội / ngày (TEAM_DAY)', hint: 'Tính theo số ngày hiệu lực của chuyến.' },
+    { code: 'PERSON_TRIP', label: 'Người / chuyến (PERSON_TRIP)', hint: 'Tính theo quân số mỗi chuyến.' },
+    { code: 'PERSON_DAY', label: 'Người / ngày (PERSON_DAY)', hint: 'Tính theo quân số × số ngày.' },
+    { code: 'TRIP', label: 'Chuyến (TRIP)', hint: 'Tính 1 đơn vị cho mỗi chuyến.' },
+    { code: 'DAY', label: 'Ngày (DAY)', hint: 'Tính theo số ngày hiệu lực.' },
+    { code: 'PERSON', label: 'Người (PERSON)', hint: 'Tính theo quân số.' },
+  ],
+}
+
+/** Display Vietnamese label for canonical unit codes while preserving unknown/historical custom values honestly. */
+export function formatOfferingUnit(unit: string | null | undefined): string {
+  const trimmed = unit?.trim()
+  if (!trimmed) return '—'
+  const canonical = trimmed.toUpperCase()
+  const known = OFFERING_UNIT_LABELS[canonical]
+  return known ? `${known} (${canonical})` : trimmed
+}
+
+/** Short Vietnamese unit suffix for unitCost / maxQuantity labels. */
+export function shortOfferingUnitLabel(unit: string | null | undefined): string | null {
+  const trimmed = unit?.trim()
+  if (!trimmed) return null
+  return OFFERING_UNIT_LABELS[trimmed.toUpperCase()] ?? trimmed
+}
+
+/** Suggest a compatible offering unit from a service catalog unitCode without assuming retail == contract unit. */
+export function suggestCompatibleOfferingUnit(
+  sourceKind: OfferingSourceKind,
+  catalogUnitCode: string | null | undefined,
+): string | null {
+  const normalized = catalogUnitCode?.trim().toUpperCase()
+  if (!normalized) return null
+  const allowed = OFFERING_UNIT_OPTIONS_BY_KIND[sourceKind]
+  return allowed.some(opt => opt.code === normalized) ? normalized : null
+}
+
+/** Validate an explicit custom unit (advanced opt-in). Returns Vietnamese error or null when valid. */
+export function validateCustomOfferingUnit(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return 'Nhập mã đơn vị tính tùy chỉnh.'
+  if (trimmed.length > 30) return 'Mã đơn vị tính tối đa 30 ký tự.'
+  if (!/^[A-Za-z0-9_/-]{1,30}$/.test(trimmed)) {
+    return 'Mã đơn vị tùy chỉnh chỉ gồm chữ không dấu, số và ký tự _ / - (không chứa khoảng trắng).'
+  }
+  return null
+}
+
 export function formatEngagement(value: SupplierEngagement | null | undefined): string {
   return value ? ENGAGEMENT_LABELS[value] : 'Chưa phân loại'
 }

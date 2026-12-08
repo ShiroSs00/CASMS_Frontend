@@ -1,37 +1,80 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Badge, Button, ButtonLink, Field, Loading, Notice } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Field, Loading, Notice, Tabs } from '@/shared/ui'
 import { routes } from '@/shared/routing'
 import {
   INSURANCE_RISK_LABELS,
   resolveInsuranceReadState,
   type InsuranceRiskLevel,
+  type InsuranceValidationErrors,
 } from '../model/insurance-contract'
-import { resolveFinanceInsuranceBadge } from '../model/finance-insurance-workflow'
+import {
+  formatInsuranceDateTime24h,
+  formatVndDecimalDisplay,
+  resolveFinanceInsuranceBadge,
+} from '../model/finance-insurance-workflow'
 import { useFinanceInsurance } from '../hooks/useFinanceInsurance'
 import { FinanceInsuranceConfirmDialog } from './FinanceInsuranceConfirmDialog'
 import { FinanceOptionalInsuranceAddons } from './FinanceOptionalInsuranceAddons'
+import { VietnameseDateTimeField } from './VietnameseDateTimeField'
 import styles from './FinanceInsurance.module.css'
+
+const BASELINE_ERROR_FIELD_IDS: readonly [keyof InsuranceValidationErrors, string][] = [
+  ['supplierId', 'insurance-supplier-id'],
+  ['riskLevel', 'insurance-risk-level'],
+  ['premiumPerPersonDayVnd', 'insurance-premium'],
+  ['sumInsuredVnd', 'insurance-sum-insured'],
+  ['validFrom', 'insurance-valid-from-date'],
+  ['validTo', 'insurance-valid-to-date'],
+  ['policyReference', 'insurance-policy-ref'],
+  ['assessmentNote', 'insurance-assessment-note'],
+  ['coverageTerms', 'insurance-coverage-terms'],
+  ['exclusions', 'insurance-exclusions'],
+]
+
+function focusFirstInvalidBaselineField(errors: InsuranceValidationErrors) {
+  for (const [key, domId] of BASELINE_ERROR_FIELD_IDS) {
+    if (errors[key]) {
+      const el = document.getElementById(domId)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus()
+      }
+      return
+    }
+  }
+}
+
+type FinanceInsuranceTab = 'baseline' | 'optional'
 
 export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
   const {
     insuranceQuery,
     supplierQuery,
     readError,
+    supplierStateKind,
+    supplierSourceFresh,
     supplierSourceAvailable,
     supplierBlockedReason,
     draft,
+    isDirty,
+    hasNewerServerBaseline,
     fieldErrors,
+    pendingConfirmIntent,
+    confirmIntentStaleReason,
     submitState,
     reconciling,
     updateField,
-    validateBeforeConfirm,
+    reloadPersistedDraft,
+    requestConfirmDialog,
+    cancelConfirmDialog,
     submitConfirmation,
     reconcileUnknownOutcome,
     reloadAll,
   } = useFinanceInsurance(cruiseId)
 
+  const [activeTab, setActiveTab] = useState<FinanceInsuranceTab>('baseline')
   const [supplierFilter, setSupplierFilter] = useState('')
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [optionalMutationLocked, setOptionalMutationLocked] = useState(false)
 
   const view = insuranceQuery.data ?? null
   const readState = view ? resolveInsuranceReadState(view) : null
@@ -39,6 +82,10 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
   const badge = resolveFinanceInsuranceBadge(view, activeErrorKind)
 
   const suppliers = useMemo(() => supplierQuery.data ?? [], [supplierQuery.data])
+  const eligibleSupplierIds = useMemo(
+    () => new Set(suppliers.map(s => s.supplierId)),
+    [suppliers],
+  )
   const filteredSuppliers = useMemo(() => {
     const q = supplierFilter.trim().toLocaleLowerCase('vi')
     if (!q) return suppliers
@@ -50,27 +97,30 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
     [draft.supplierId, suppliers],
   )
 
+  const historicalSupplierNoLongerEligible = Boolean(
+    view?.selectionId
+    && view.supplierId
+    && supplierSourceFresh
+    && !eligibleSupplierIds.has(view.supplierId),
+  )
+
   const isSubmitting = submitState.kind === 'submitting'
   const isUnknownOutcome = submitState.kind === 'unknown'
   const isProgramNotReady = activeErrorKind === 'program_not_ready'
   const isForbidden = activeErrorKind === 'forbidden'
-  const isFormLocked = isSubmitting || isUnknownOutcome || isProgramNotReady || isForbidden || !supplierSourceAvailable || !view
+  const isFormLocked = isSubmitting || isUnknownOutcome || optionalMutationLocked || isProgramNotReady || isForbidden || !supplierSourceAvailable || !view
 
   function handleRequestConfirm(event: FormEvent) {
     event.preventDefault()
     if (isFormLocked) return
-    if (validateBeforeConfirm()) {
-      setConfirmOpen(true)
+    const result = requestConfirmDialog()
+    if (!result.ok) {
+      focusFirstInvalidBaselineField(result.errors)
     }
   }
 
   async function handleConfirmSubmit() {
-    const ok = await submitConfirmation()
-    if (ok) {
-      setConfirmOpen(false)
-    } else {
-      setConfirmOpen(false)
-    }
+    await submitConfirmation()
   }
 
   if (insuranceQuery.loading && !view) {
@@ -109,54 +159,35 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
   }
 
   const cruiseLabel = 'Chuyến khởi hành được phân công'
-  const isConfirmedCurrent = Boolean(view?.selectionId && view.current)
+  const hasPersistedDetails = Boolean(view?.selectionId && view.detailComplete)
+  const activeOptionalCount = (view?.optionalAddons ?? []).filter(a => a.status === 'CONFIRMED').length
 
   return (
     <div className={styles.page}>
-      <section className={styles.headerCard} aria-label="Tổng quan xác nhận bảo hiểm">
+      <section className={styles.headerCard} aria-label="Tổng quan chuyến">
         <div className={styles.headerTop}>
           <div className={styles.titleGroup}>
-            <h2>{cruiseLabel}</h2>
+            <h2>Bảo hiểm chuyến đi</h2>
             <p className={styles.subtitle}>
-              Kiểm tra và xác nhận phương án bảo hiểm cơ sở cho toàn bộ hành trình trước khi bàn giao sang Quản lý tàu.
+              {cruiseLabel} · Rà soát phương án bảo hiểm cơ sở và cấu hình gói bảo hiểm bổ sung.
             </p>
           </div>
           <Badge label={badge.label} tone={badge.tone} />
         </div>
 
-        <ol className={styles.stepper} aria-label="Tiến trình chuẩn bị chuyến">
-          <li className={`${styles.stepItem} ${styles.stepDone}`}>
-            <span aria-hidden="true">✓</span>
-            <span>Chương trình</span>
-          </li>
-          <li className={styles.stepSeparator} aria-hidden="true">›</li>
-          <li className={`${styles.stepItem} ${isConfirmedCurrent ? styles.stepDone : styles.stepActive}`} aria-current={isConfirmedCurrent ? undefined : 'step'}>
-            <span aria-hidden="true">{isConfirmedCurrent ? '✓' : '●'}</span>
-            <span>Bảo hiểm</span>
-          </li>
-          <li className={styles.stepSeparator} aria-hidden="true">›</li>
-          <li className={`${styles.stepItem} ${isConfirmedCurrent ? styles.stepActive : ''}`} aria-current={isConfirmedCurrent ? 'step' : undefined}>
-            <span aria-hidden="true">○</span>
-            <span>Kiểm tra tàu</span>
-          </li>
-        </ol>
+        <div className={styles.statusGrid}>
+          <div className={styles.statusCell}>
+            <span className={styles.statusLabel}>Trạng thái phương án bảo hiểm</span>
+            <p className={styles.statusValue}>{readState?.label ?? 'Đang đối chiếu trạng thái bảo hiểm…'}</p>
+          </div>
+          <div className={styles.statusCell}>
+            <span className={styles.statusLabel}>Tiến trình bàn giao Quản lý tàu</span>
+            <p className={styles.statusValue}>
+              Hệ thống bàn giao hồ sơ sang Quản lý tàu tự động khi xác nhận hợp lệ ở bước chờ Tài chính. Trạng thái xử lý bước tiếp theo chưa hiển thị độc lập trên màn hình này.
+            </p>
+          </div>
+        </div>
       </section>
-
-      {readState && readState.status === 'CONFIRMED_METADATA_CURRENT' && (
-        <Notice title="Đã có xác nhận bảo hiểm khớp chương trình hiện hành" tone="success">
-          <p>
-            Hệ thống đã ghi nhận xác nhận bảo hiểm hiệu lực cho phiên bản chương trình hiện tại. Máy chủ hiện chỉ trả về
-            trạng thái xác nhận mà chưa trả lại chi tiết biểu mẫu đã lưu trước đó; nếu cần cập nhật phương án mới khi
-            chuyến quay lại bước Tài chính, hãy nhập đầy đủ thông tin bên dưới.
-          </p>
-        </Notice>
-      )}
-
-      {readState && readState.status === 'CONFIRMED_METADATA_STALE' && (
-        <Notice title="Cần xác nhận lại bảo hiểm" tone="warning">
-          <p>{readState.label}</p>
-        </Notice>
-      )}
 
       {submitState.kind === 'confirmed' && (
         <Notice title="Đã xác nhận bảo hiểm thành công" tone="success">
@@ -164,18 +195,12 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
         </Notice>
       )}
 
-      {submitState.kind === 'reconciled_unchanged' && (
-        <Notice title="Đã đối chiếu trạng thái từ máy chủ" tone="info">
-          <p>{submitState.message}</p>
-        </Notice>
-      )}
-
       {submitState.kind === 'unknown' && (
-        <Notice title="Chưa xác định được kết quả xác nhận" tone="warning">
+        <Notice title="Chưa xác nhận được kết quả lưu bảo hiểm" tone="warning">
           <p>{submitState.message}</p>
           <div className={styles.footerActions}>
-            <Button tone="secondary" autoWidth busy={reconciling} disabled={reconciling} onClick={() => void reconcileUnknownOutcome()}>
-              {reconciling ? 'Đang đối chiếu…' : 'Đối chiếu trạng thái từ máy chủ'}
+            <Button autoWidth busy={reconciling} disabled={reconciling} onClick={() => void reconcileUnknownOutcome()}>
+              {reconciling ? 'Đang đối chiếu…' : 'Đối chiếu dữ liệu từ máy chủ'}
             </Button>
           </div>
         </Notice>
@@ -185,19 +210,154 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
         <Notice title="Chưa thể xác nhận bảo hiểm" tone="error">
           <p>{submitState.message}</p>
           {submitState.errorKind === 'program_stale' && (
-            <Button tone="secondary" autoWidth onClick={reloadAll}>
-              Tải lại thông tin mới nhất
-            </Button>
+            <div className={styles.footerActions}>
+              <Button tone="secondary" autoWidth onClick={reloadAll}>
+                Tải lại thông tin mới nhất
+              </Button>
+            </div>
           )}
         </Notice>
       )}
 
+      <Tabs
+        id="finance-insurance"
+        label="Khu vực xử lý bảo hiểm"
+        value={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { key: 'baseline', label: 'Bảo hiểm cơ sở' },
+          { key: 'optional', label: `Bảo hiểm bổ sung (${activeOptionalCount})` },
+        ]}
+      />
+
+      <div
+        id="finance-insurance-panel-baseline"
+        role="tabpanel"
+        aria-labelledby="finance-insurance-tab-baseline"
+        className={styles.tabPanel}
+        hidden={activeTab !== 'baseline'}
+      >
+      {hasNewerServerBaseline && (
+        <Notice title="Đã có phiên bản bảo hiểm mới hơn trên máy chủ" tone="warning">
+          <p>
+            Dữ liệu bạn đang chỉnh sửa vẫn được giữ nguyên. Hãy kiểm tra phương án bảo hiểm đã lưu mới nhất trước khi tiếp tục.
+          </p>
+          <div className={styles.footerActions}>
+            <Button tone="secondary" size="compact" autoWidth onClick={reloadPersistedDraft}>
+              Tải lại phương án đã lưu
+            </Button>
+          </div>
+        </Notice>
+      )}
+
+      {readState?.status === 'NOT_CONFIRMED' ? (
+        <div className={styles.compactEmptyCard} aria-label="Phương án bảo hiểm đã lưu">
+          <span className={styles.subtitle}>
+            <strong>Phương án bảo hiểm đã lưu:</strong> Chưa có phương án bảo hiểm cơ sở nào được lưu cho chuyến này. Nhập thông tin bên dưới để xác nhận.
+          </span>
+        </div>
+      ) : (
+      <section className={styles.sectionCard} aria-labelledby="insurance-persisted-heading">
+        <div className={styles.sectionHeaderRow}>
+          <h3 id="insurance-persisted-heading" className={styles.sectionHeading}>Phương án bảo hiểm đã lưu</h3>
+          {hasPersistedDetails && isDirty && !isUnknownOutcome && (
+            <Button tone="secondary" size="compact" autoWidth disabled={isSubmitting} onClick={reloadPersistedDraft}>
+              Tải lại phương án đã lưu
+            </Button>
+          )}
+        </div>
+
+        {readState?.status === 'DETAIL_UNVERIFIED' && (
+          <Notice title="Chưa xác minh đủ chi tiết phương án bảo hiểm" tone="warning">
+            <p>{readState.label}</p>
+          </Notice>
+        )}
+
+        {hasPersistedDetails && view && (
+          <>
+            <dl className={styles.persistedCard}>
+              <div className={styles.persistedMetric}>
+                <dt>Nhà bảo hiểm</dt>
+                <dd>{view.supplierName ?? 'Nhà bảo hiểm đã lưu'}</dd>
+              </div>
+              <div className={styles.twoCol}>
+                <div className={styles.persistedMetric}>
+                  <dt>Phí mỗi khách/ngày</dt>
+                  <dd>{formatVndDecimalDisplay(view.premiumPerPersonDayVnd)}</dd>
+                </div>
+                <div className={styles.persistedMetric}>
+                  <dt>Mức bảo hiểm</dt>
+                  <dd>{formatVndDecimalDisplay(view.sumInsuredVnd)}</dd>
+                </div>
+                <div className={styles.persistedMetric}>
+                  <dt>Mức độ rủi ro</dt>
+                  <dd>{view.riskLevel ? INSURANCE_RISK_LABELS[view.riskLevel] : '—'}</dd>
+                </div>
+                <div className={styles.persistedMetric}>
+                  <dt>Số chứng từ</dt>
+                  <dd>{view.policyReference ?? '—'}</dd>
+                </div>
+              </div>
+              <div className={styles.persistedMetric}>
+                <dt>Thời hạn hiệu lực</dt>
+                <dd>
+                  {formatInsuranceDateTime24h(view.validFrom)} – {formatInsuranceDateTime24h(view.validTo)}
+                </dd>
+              </div>
+              <details className={styles.persistedDetails}>
+                <summary>Phạm vi bảo hiểm và điều khoản</summary>
+                <div className={styles.persistedDetailsBody}>
+                  <div>
+                    <strong>Ghi chú đánh giá rủi ro</strong>
+                    <p>{view.assessmentNote || '—'}</p>
+                  </div>
+                  <div>
+                    <strong>Điều khoản bảo hiểm</strong>
+                    <p>{view.coverageTerms || '—'}</p>
+                  </div>
+                  <div>
+                    <strong>Các trường hợp loại trừ</strong>
+                    <p>{view.exclusions?.trim() ? view.exclusions : 'Không có điều khoản loại trừ riêng.'}</p>
+                  </div>
+                </div>
+              </details>
+            </dl>
+
+            {historicalSupplierNoLongerEligible && (
+              <Notice title="Nhà bảo hiểm trước đó không còn trong danh mục đủ điều kiện" tone="info">
+                <p>
+                  Tên nhà bảo hiểm đã lưu ({view.supplierName ?? 'đối tác trước đó'}) vẫn được giữ để đối chiếu lịch sử. Khi xác nhận phương án mới, vui lòng chọn nhà bảo hiểm đủ điều kiện trong danh mục bên dưới.
+                </p>
+              </Notice>
+            )}
+
+            {readState?.status === 'CONFIRMED_STALE' && (
+              <Notice title="Chương trình chuyến đã thay đổi" tone="warning">
+                <p>Cần kiểm tra lại phương án bảo hiểm đã lưu và xác nhận lại trước khi bàn giao cho Quản lý tàu.</p>
+              </Notice>
+            )}
+          </>
+        )}
+      </section>
+      )}
+
       <form className={styles.formStack} noValidate onSubmit={handleRequestConfirm}>
         <section className={styles.sectionCard} aria-labelledby="insurance-sec-1">
-          <h3 id="insurance-sec-1" className={styles.sectionHeading}>1. Nhà cung cấp bảo hiểm</h3>
-          {supplierBlockedReason ? (
-            <Notice title="Chưa có danh sách nhà bảo hiểm hợp quyền" tone="warning">
+          <h3 id="insurance-sec-1" className={styles.sectionHeading}>1. Điều chỉnh nhà cung cấp bảo hiểm</h3>
+          {supplierStateKind === 'permissions_loading' ? (
+            <Loading label="Đang kiểm tra quyền đọc danh mục nhà bảo hiểm…" />
+          ) : supplierStateKind === 'loading' ? (
+            <Loading label="Đang tải danh mục nhà cung cấp bảo hiểm…" />
+          ) : supplierBlockedReason ? (
+            <Notice title="Chưa thể chọn nhà cung cấp bảo hiểm" tone="warning">
               <p>{supplierBlockedReason}</p>
+              {supplierStateKind === 'failed' && (
+                <div className={styles.footerActions}>
+                  <Button tone="secondary" size="compact" autoWidth onClick={() => supplierQuery.retry()}>
+                    Tải lại danh mục nhà bảo hiểm
+                  </Button>
+                </div>
+              )}
             </Notice>
           ) : (
             <div className={styles.supplierSearchRow}>
@@ -260,7 +420,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
             <Field
               htmlFor="insurance-premium"
               label="Phí mỗi khách/ngày (VND) *"
-              hint="Số tiền VND không âm (ví dụ: 150000)."
+              hint="Số tiền VND không âm (cho phép 0, tối đa 4 chữ số thập phân)."
               error={fieldErrors.premiumPerPersonDayVnd}
             >
               <input
@@ -298,41 +458,32 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
 
         <section className={styles.sectionCard} aria-labelledby="insurance-sec-3">
           <h3 id="insurance-sec-3" className={styles.sectionHeading}>3. Thời hạn và chứng từ</h3>
+          <p className={styles.subtitle}>
+            Thời hạn hiệu lực cần bao phủ toàn bộ thời gian khởi hành – kết thúc của chuyến (được máy chủ kiểm tra khi xác nhận).
+          </p>
           <div className={styles.twoCol}>
-            <Field
-              htmlFor="insurance-valid-from"
-              label="Bắt đầu hiệu lực (giờ VN, 24h) *"
+            <VietnameseDateTimeField
+              id="insurance-valid-from"
+              label="Bắt đầu hiệu lực *"
+              required
+              disabled={isSubmitting || isUnknownOutcome}
+              value={draft.validFromLocal}
               error={fieldErrors.validFrom}
-            >
-              <input
-                id="insurance-valid-from"
-                type="datetime-local"
-                required
-                disabled={isSubmitting || isUnknownOutcome}
-                aria-invalid={Boolean(fieldErrors.validFrom)}
-                value={draft.validFromLocal}
-                onChange={event => updateField('validFromLocal', event.target.value)}
-              />
-            </Field>
-            <Field
-              htmlFor="insurance-valid-to"
-              label="Kết thúc hiệu lực (giờ VN, 24h) *"
+              onChange={next => updateField('validFromLocal', next)}
+            />
+            <VietnameseDateTimeField
+              id="insurance-valid-to"
+              label="Kết thúc hiệu lực *"
+              required
+              disabled={isSubmitting || isUnknownOutcome}
+              value={draft.validToLocal}
               error={fieldErrors.validTo}
-            >
-              <input
-                id="insurance-valid-to"
-                type="datetime-local"
-                required
-                disabled={isSubmitting || isUnknownOutcome}
-                aria-invalid={Boolean(fieldErrors.validTo)}
-                value={draft.validToLocal}
-                onChange={event => updateField('validToLocal', event.target.value)}
-              />
-            </Field>
+              onChange={next => updateField('validToLocal', next)}
+            />
           </div>
           <Field
             htmlFor="insurance-policy-ref"
-            label="Số hợp đồng bảo hiểm *"
+            label="Số hợp đồng / chứng từ bảo hiểm *"
             hint="Tối đa 2.000 ký tự."
             error={fieldErrors.policyReference}
           >
@@ -409,7 +560,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
 
         <footer className={styles.footerBar}>
           <p className={styles.handoffHint}>
-            Sau khi xác nhận, hồ sơ sẽ được bàn giao cho Quản lý tàu tiếp tục kiểm tra phương án vận hành.
+            Xác nhận sẽ lưu phương án bảo hiểm cơ sở theo phiên bản chương trình hiện hành và bàn giao sang Quản lý tàu khi chuyến ở bước chờ Tài chính.
           </p>
           <div className={styles.footerActions}>
             <ButtonLink tone="secondary" autoWidth to={routes.finance.insurance.list()}>
@@ -421,22 +572,38 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
           </div>
         </footer>
       </form>
+      </div>
 
-      <FinanceOptionalInsuranceAddons
-        cruiseId={cruiseId}
-        addons={view?.optionalAddons ?? []}
-        suppliers={suppliers}
-        disabled={isForbidden || !supplierSourceAvailable}
-        onReload={reloadAll}
-      />
+      <div
+        id="finance-insurance-panel-optional"
+        role="tabpanel"
+        aria-labelledby="finance-insurance-tab-optional"
+        className={styles.tabPanel}
+        hidden={activeTab !== 'optional'}
+      >
+        <FinanceOptionalInsuranceAddons
+          cruiseId={cruiseId}
+          addons={view?.optionalAddons ?? []}
+          suppliers={suppliers}
+          disabled={isForbidden || isUnknownOutcome || isSubmitting || !supplierSourceAvailable}
+          disabledReason={
+            isUnknownOutcome
+              ? 'Tạm khóa chỉnh sửa gói bảo hiểm tùy chọn cho đến khi đối chiếu xong kết quả lưu bảo hiểm cơ sở.'
+              : isSubmitting
+                ? 'Đang xác nhận bảo hiểm cơ sở…'
+                : undefined
+          }
+          onReload={reloadAll}
+          onMutationLockChange={setOptionalMutationLocked}
+        />
+      </div>
 
       <FinanceInsuranceConfirmDialog
-        open={confirmOpen}
+        intent={pendingConfirmIntent}
         cruiseLabel={cruiseLabel}
-        supplier={selectedSupplier}
-        draft={draft}
+        staleReason={confirmIntentStaleReason}
         busy={isSubmitting}
-        onCancel={() => setConfirmOpen(false)}
+        onCancel={cancelConfirmDialog}
         onConfirm={() => void handleConfirmSubmit()}
       />
     </div>

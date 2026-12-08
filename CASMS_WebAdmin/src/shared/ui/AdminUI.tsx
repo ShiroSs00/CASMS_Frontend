@@ -1,5 +1,5 @@
 import { Icon } from './Icon'
-import { Children, Fragment, cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { PermissionLink } from './PermissionLink'
 import { AdminShell } from './admin-shell'
@@ -39,21 +39,185 @@ export function ButtonLink({ to, children, tone = 'primary', size = 'regular', a
   const widthClass = fullWidth ? styles.fullWidth : autoWidth ? styles.autoWidth : ''
   return <PermissionLink hideWhenDenied to={to} aria-label={ariaLabel} className={`${styles.button} ${styles[tone]} ${styles.buttonLink} ${sizeClass} ${widthClass} ${className}`.trim()}>{children}</PermissionLink>
 }
-export function PageHeader({ title, description, breadcrumbItems = [], actions }:
-  { title: string; description?: string; breadcrumbItems?: ReadonlyArray<{ label: string; to: string }>; actions?: ReactNode }) {
+export function PageHeader({ title, description, meta, breadcrumbItems = [], actions, variant = 'default' }:
+  {
+    title: string
+    description?: string
+    meta?: ReactNode
+    breadcrumbItems?: ReadonlyArray<{ label: string; to: string }>
+    actions?: ReactNode
+    variant?: 'default' | 'detail'
+  }) {
   const ancestors = breadcrumbItems.filter(item => item.label.toLocaleLowerCase('vi-VN') !== title.toLocaleLowerCase('vi-VN'))
+  const isDetail = variant === 'detail'
   return <header className={styles.header}>
     {ancestors.length > 0 && <nav className={styles.breadcrumb} aria-label="Đường dẫn trang"><ol>{ancestors.map((item, index) => {
       return <li key={`${item.label}-${index}`}><Link to={item.to}>{item.label}</Link></li>
     })}</ol></nav>}
-    <div className={styles.headerBody}><div className={styles.headerCopy}><h1>{title}</h1>{description && <p>{description}</p>}</div>
-      {actions && <div className={styles.actions}>{actions}</div>}
+    <div className={`${styles.headerBody} ${isDetail ? styles.headerBodyDetail : ''}`.trim()}>
+      <div className={styles.headerCopy}>
+        <h1>{title}</h1>
+        {description && <p>{description}</p>}
+        {meta && <div className={styles.headerMeta}>{meta}</div>}
+      </div>
+      {actions && <div className={`${styles.actions} ${isDetail ? styles.actionsDetail : ''}`.trim()}>{actions}</div>}
     </div>
   </header>
 }
-export function Panel({ title, subtitle, children, className = '', id }: { title?: string; subtitle?: string; children: ReactNode; className?: string; id?: string }) {
+export function Panel({ title, subtitle, actions, children, className = '', id }: { title?: string; subtitle?: string; actions?: ReactNode; children: ReactNode; className?: string; id?: string }) {
   const titleId = useId()
-  return <section id={id} className={`${styles.panel} ${className}`.trim()} aria-labelledby={title ? titleId : undefined}>{(title || subtitle) && <div className={styles.panelHeading}>{title && <h2 id={titleId}>{title}</h2>}{subtitle && <p className={styles.muted}>{subtitle}</p>}</div>}{children}</section>
+  return <section id={id} className={`${styles.panel} ${className}`.trim()} aria-labelledby={title ? titleId : undefined}>
+    {(title || subtitle || actions) && (
+      <div className={`${styles.panelHeading} ${actions ? styles.panelHeadingRow : ''}`.trim()}>
+        <div className={styles.panelHeadingCopy}>
+          {title && <h2 id={titleId}>{title}</h2>}
+          {subtitle && <p className={styles.muted}>{subtitle}</p>}
+        </div>
+        {actions && <div className={styles.panelHeadingActions}>{actions}</div>}
+      </div>
+    )}
+    {children}
+  </section>
+}
+
+export type OverflowMenuItem = {
+  id: string
+  label: string
+  onSelect: () => void
+  disabled?: boolean
+  danger?: boolean
+  dividerBefore?: boolean
+}
+
+export function ActionOverflowMenu({
+  items,
+  label = 'Thao tác khác',
+  disabled = false,
+  busy = false,
+  align = 'end',
+}: {
+  items: readonly OverflowMenuItem[]
+  label?: string
+  disabled?: boolean
+  busy?: boolean
+  align?: 'end' | 'start'
+}) {
+  const [open, setOpen] = useState(false)
+  const menuId = useId()
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  if (items.length === 0) return null
+
+  const focusEnabled = (startIndex: number, step: 1 | -1) => {
+    const total = items.length
+    for (let offset = 0; offset < total; offset += 1) {
+      const idx = (startIndex + offset * step + total) % total
+      if (!items[idx]?.disabled) {
+        itemRefs.current[idx]?.focus()
+        return
+      }
+    }
+  }
+
+  const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const activeIndex = itemRefs.current.findIndex(el => el === document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      focusEnabled(activeIndex < 0 ? 0 : activeIndex + 1, 1)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      focusEnabled(activeIndex < 0 ? items.length - 1 : activeIndex - 1, -1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      focusEnabled(0, 1)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      focusEnabled(items.length - 1, -1)
+    } else if (event.key === 'Tab') {
+      setOpen(false)
+    }
+  }
+
+  return (
+    <div ref={wrapRef} className={styles.overflowWrap}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`${styles.button} ${styles.secondary} ${styles.compact} ${styles.autoWidth}`.trim()}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={label}
+        disabled={disabled || busy}
+        aria-busy={busy || undefined}
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) {
+            requestAnimationFrame(() => focusEnabled(0, 1))
+          }
+        }}
+      >
+        {busy ? <span className={styles.btnSpinner} aria-hidden="true" /> : <span aria-hidden="true">⋯</span>}
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          className={`${styles.overflowMenu} ${align === 'start' ? styles.overflowMenuStart : ''}`.trim()}
+          onKeyDown={handleMenuKeyDown}
+        >
+          {items.map((item, idx) => {
+            const showDivider = Boolean(item.dividerBefore) || (Boolean(item.danger) && idx > 0 && !items[idx - 1]?.danger)
+            return (
+              <Fragment key={item.id}>
+                {showDivider && <hr role="separator" className={styles.overflowDivider} />}
+                <button
+                  ref={el => { itemRefs.current[idx] = el }}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  className={`${styles.overflowItem} ${item.danger ? styles.overflowItemDanger : ''}`.trim()}
+                  onClick={() => {
+                    setOpen(false)
+                    triggerRef.current?.focus()
+                    item.onSelect()
+                  }}
+                >
+                  {item.label}
+                </button>
+              </Fragment>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 }
 export function Notice({ title, children, tone = 'neutral', role }:
   { title: string; children: ReactNode; tone?: 'info' | 'success' | 'warning' | 'error' | 'neutral'; role?: 'alert' | 'status' }) {
@@ -114,6 +278,40 @@ export function DataTable({ headers, children, label, numericColumns = [] }: { h
   return <div className={styles.tableScroll} tabIndex={0} role="region" aria-label={label}>
     <table className={styles.table}><caption className={styles.srOnly}>{label}</caption><thead><tr>{headers.map((header, index) => <th scope="col" data-numeric={numericColumns.includes(index) || undefined} key={`${header}-${index}`}>{header || <span className={styles.srOnly}>Thao tác</span>}</th>)}</tr></thead><tbody>{children}</tbody></table>
   </div>
+}
+export function EntityIdentity({
+  name,
+  code,
+  meta,
+  emptyLabel = '—',
+}: {
+  name?: ReactNode
+  code?: string | null
+  meta?: string | null
+  emptyLabel?: string
+}) {
+  const normalizedName = typeof name === 'string' ? name.trim() : name
+  const hasName = typeof normalizedName === 'string' ? normalizedName.length > 0 : normalizedName !== null && normalizedName !== undefined && normalizedName !== false
+  const normalizedCode = code?.trim() || null
+  const normalizedMeta = meta?.trim() || null
+  if (!hasName && !normalizedCode) {
+    return <span className={styles.entityIdentity}><span className={styles.entityCode}>{emptyLabel}</span></span>
+  }
+  return (
+    <span className={styles.entityIdentity} data-entity-identity="">
+      {hasName ? (
+        <span className={styles.entityName} data-entity-name="">{normalizedName}</span>
+      ) : (
+        <span className={styles.entityName} data-entity-code="">{normalizedCode}</span>
+      )}
+      {hasName && normalizedCode && (
+        <span className={styles.entityCode} data-entity-code="">{normalizedCode}</span>
+      )}
+      {normalizedMeta && (
+        <span className={styles.entityCode} data-entity-meta="">{normalizedMeta}</span>
+      )}
+    </span>
+  )
 }
 export function Loading({ label = 'Đang tải dữ liệu…' }: { label?: string }) {
   return <div className={`${styles.empty} ${styles.loadingState}`} role="status"><span className={styles.spinner} aria-hidden="true" /><strong>{label}</strong></div>

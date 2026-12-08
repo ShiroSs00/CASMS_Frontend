@@ -2,7 +2,7 @@ import { EditorLayout } from '@/shared/ui'
 import { PermissionLink as Link } from '@/shared/ui'
 import { useEffect, useState } from 'react'
 import { useSessionAccess } from '@/shared/auth'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {readinessContextReturn} from '@/shared/lib/cruise-context'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { ApiError } from '@/shared/api/client'
@@ -21,7 +21,9 @@ import styles from '../components/SupplierForm.module.css'
 export function SupplierFormPage() {
   const access = useSessionAccess()
   const { supplierId } = useParams<{ supplierId: string }>()
+  const location = useLocation()
   const navigate = useNavigate()
+  const basePath = location.pathname.startsWith('/operations/suppliers') ? '/operations/suppliers' : '/asm/suppliers'
   const [params]=useSearchParams(),returnTo=readinessContextReturn(params,'SUPPLIER',supplierId)
   const mode: SupplierFormMode = supplierId === undefined ? 'create' : 'edit'
 
@@ -77,11 +79,11 @@ export function SupplierFormPage() {
       if (mode === 'create') {
         const created = await supplierApi.create(payload)
         allowLeave?.()
-        navigate(`/asm/suppliers/${created.id}`)
+        navigate(`${basePath}/${created.id}`)
       } else if (supplierId) {
         const updated = await supplierApi.update(supplierId, payload)
         allowLeave?.()
-        navigate(returnTo??`/asm/suppliers/${updated.id}`)
+        navigate(returnTo??`${basePath}/${updated.id}`)
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -112,7 +114,7 @@ export function SupplierFormPage() {
             <h1>{error.isNotFound ? 'Không tìm thấy nhà cung cấp' : 'Lỗi tải dữ liệu'}</h1>
             <p>{error.message}</p>
             <div className={styles.actions}>
-              <Link className={styles.returnLink} to="/asm/suppliers">
+              <Link className={styles.returnLink} to={basePath}>
                 Quay lại danh sách
               </Link>
               {!error.isNotFound && (
@@ -142,8 +144,8 @@ export function SupplierFormPage() {
               onCancel={() =>
                 navigate(
                   returnTo ?? (mode === 'edit' && supplierId
-                    ? `/asm/suppliers/${supplierId}`
-                    : '/asm/suppliers'),
+                    ? `${basePath}/${supplierId}`
+                    : basePath),
                 )
               }
             /></EditorLayout>

@@ -14,6 +14,7 @@ import {
   documentStatusTones,
   documentUrl,
   effectiveApplicability,
+  reconcileDocumentAction,
   regulationDocumentErrorMessage,
 } from '../model/regulation-document'
 import styles from '../components/RegulationDocument.module.css'
@@ -138,25 +139,25 @@ function Detail({ id }: { id: string }) {
     setBusy(true)
     try {
       const current = await regulationDocumentApi.get(id)
-      if (pending.type === 'versions') {
-        siblingQuery.retry()
-        setError('Kết quả tạo phiên bản mới chưa được xác minh tự động. Hãy kiểm tra Lịch sử phiên bản bên dưới trước khi thực hiện lại.')
-      } else if (
-        pending.type !== 'delete'
-        && current.revision >= pending.revision
-        && (current.revision === pending.revision || current.status === (pending.type === 'publish' ? 'PUBLISHED' : 'RETIRED'))
-      ) {
+      const outcome = reconcileDocumentAction(pending, current, false)
+      if (outcome.verdict === 'APPLIED') {
         setPending(null)
         setError('')
         siblingQuery.retry()
+      } else {
+        setError(outcome.message)
+        if (pending.type === 'versions') siblingQuery.retry()
       }
       query.retry()
     } catch (cause) {
       if (pending.type === 'delete' && cause instanceof ApiError && cause.status === 404) {
-        navigate(documentRoot)
-      } else {
-        setError(regulationDocumentErrorMessage(cause, 'Chưa đọc được trạng thái hiện hành.'))
+        const outcome = reconcileDocumentAction(pending, null, true)
+        if (outcome.verdict === 'APPLIED') {
+          navigate(documentRoot)
+          return
+        }
       }
+      setError(regulationDocumentErrorMessage(cause, 'Chưa đọc được trạng thái hiện hành.'))
     } finally {
       lock.current = false
       setBusy(false)

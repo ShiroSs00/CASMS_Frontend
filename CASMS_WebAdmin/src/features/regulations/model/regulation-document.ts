@@ -93,6 +93,85 @@ export function sameDocumentInput(record: RegulationDocument, input: DocumentInp
     record.contentEn === input.contentEn && record.effectiveFrom === input.effectiveFrom && record.effectiveTo === input.effectiveTo
 }
 
+export type DocumentReconcileVerdict = 'APPLIED' | 'STILL_ORIGINAL' | 'CONFLICT' | 'UNVERIFIED'
+export type DocumentLifecycleAction = 'publish' | 'retire' | 'delete' | 'versions'
+
+/**
+ * Safe canonical reconciliation for uncertain policy-document lifecycle mutations.
+ * Unchanged revision (STILL_ORIGINAL) NEVER unlocks an uncertain mutation because the in-flight request may still commit.
+ */
+export function reconcileDocumentAction(
+  pending: { type: DocumentLifecycleAction; revision: number },
+  current: RegulationDocument | null,
+  notFound = false,
+): { verdict: DocumentReconcileVerdict; message: string } {
+  if (pending.type === 'versions') {
+    return {
+      verdict: 'UNVERIFIED',
+      message: 'Kết quả tạo phiên bản mới chưa được xác minh tự động. Hãy kiểm tra Lịch sử phiên bản bên dưới trước khi thực hiện lại.',
+    }
+  }
+  if (pending.type === 'delete') {
+    if (notFound) {
+      return { verdict: 'APPLIED', message: 'Bản nháp đã được xóa trên máy chủ.' }
+    }
+    if (current && current.revision === pending.revision) {
+      return {
+        verdict: 'STILL_ORIGINAL',
+        message: 'Bản nháp vẫn ở phiên bản dữ liệu ban đầu trên máy chủ. Chưa thể xác nhận yêu cầu xóa trước đó đã dừng hoàn toàn — giữ khóa thao tác để tránh gửi trùng.',
+      }
+    }
+    return {
+      verdict: 'CONFLICT',
+      message: 'Bản nháp đã thay đổi trên máy chủ bởi thao tác khác. Hãy kiểm tra dữ liệu mới nhất trước khi tiếp tục.',
+    }
+  }
+  if (!current) {
+    return {
+      verdict: 'CONFLICT',
+      message: 'Không còn tìm thấy phiên bản văn bản trên máy chủ. Hãy kiểm tra lại danh sách văn bản.',
+    }
+  }
+  const expectedStatus: DocumentStatus = pending.type === 'publish' ? 'PUBLISHED' : 'RETIRED'
+  if (current.revision > pending.revision && current.status === expectedStatus) {
+    return { verdict: 'APPLIED', message: 'Đã xác minh trạng thái mới từ máy chủ.' }
+  }
+  if (current.revision === pending.revision) {
+    return {
+      verdict: 'STILL_ORIGINAL',
+      message: 'Văn bản vẫn ở phiên bản dữ liệu ban đầu trên máy chủ. Chưa thể xác nhận yêu cầu trước đó đã dừng hoàn toàn — tiếp tục giữ khóa và đọc lại sau giây lát.',
+    }
+  }
+  return {
+    verdict: 'CONFLICT',
+    message: `Văn bản đã chuyển sang phiên bản dữ liệu ${current.revision} (${documentStatus[current.status]}), không khớp với thao tác đang chờ. Không tự động gửi lại.`,
+  }
+}
+
+/**
+ * Safe canonical reconciliation for uncertain draft-save mutations.
+ * Unchanged revision (STILL_ORIGINAL) retains the pending lock.
+ */
+export function reconcileDocumentDraftSave(
+  pendingInput: DocumentInput,
+  baseRevision: number,
+  current: RegulationDocument,
+): { verdict: DocumentReconcileVerdict; message: string } {
+  if (current.revision > baseRevision && sameDocumentInput(current, pendingInput)) {
+    return { verdict: 'APPLIED', message: 'Đã xác minh bản nháp đã được lưu trên máy chủ.' }
+  }
+  if (current.revision === baseRevision) {
+    return {
+      verdict: 'STILL_ORIGINAL',
+      message: 'Bản nháp vẫn ở phiên bản dữ liệu ban đầu trên máy chủ. Chưa thể xác nhận lần lưu trước đã kết thúc — tiếp tục giữ khóa để tránh ghi đè trùng.',
+    }
+  }
+  return {
+    verdict: 'CONFLICT',
+    message: 'Bản nháp trên máy chủ đã chuyển sang phiên bản dữ liệu mới với nội dung khác. Hãy đối chiếu dữ liệu mới nhất trước khi thao tác tiếp.',
+  }
+}
+
 const REGULATION_ERROR_COPY: Record<string, string> = {
   STALE_REVISION: 'Phiên bản văn bản vừa được cập nhật ở nơi khác. Hệ thống đã tải lại dữ liệu mới nhất — hãy đối chiếu trước khi thao tác tiếp.',
   REGULATION_DOCUMENT_CODE_IMMUTABLE: 'Không thể thay đổi mã văn bản của bản nháp đã lưu.',

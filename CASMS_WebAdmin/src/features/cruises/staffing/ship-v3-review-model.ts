@@ -16,8 +16,9 @@ import {
   type Terminal,
 } from './staffing-api'
 
-export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE'
+export type ShipV3Action = 'SHIP_CHECKED' | 'SHIP_RETURN_FINANCE' | 'SHIP_RETURN_ASM'
 export type PlanReadback = { before: StaffingRequest; label: string; match: (details: ReviewDetails) => boolean }
+export type ShipV3ReconcileOutcome = 'APPLIED' | 'STILL_ORIGINAL' | 'CONFLICT' | 'STAGE_CHANGED' | 'UNVERIFIED'
 
 export function verifyReviewScope(value: ReviewDetails, request: StaffingRequest) {
   const current = value.request
@@ -254,9 +255,50 @@ export function groupPlacementAreasByDeck(
   return [...groups.values()]
 }
 
+export function expectedStatusForShipV3Action(action: ShipV3Action): string {
+  if (action === 'SHIP_CHECKED') return 'SHIP_REVIEWED'
+  if (action === 'SHIP_RETURN_ASM') return 'PENDING_ASM'
+  return 'PENDING_FINANCE'
+}
+
 export function matchesV3Transition(value: StaffingRequest, before: StaffingRequest, action: ShipV3Action) {
   return value.id === before.id && value.cruiseId === before.cruiseId && value.workflowVersion === 'V3' &&
-    value.revision === before.revision + 1 && value.status === (action === 'SHIP_CHECKED' ? 'SHIP_REVIEWED' : 'PENDING_FINANCE')
+    value.revision === before.revision + 1 && value.status === expectedStatusForShipV3Action(action)
+}
+
+/**
+ * Reconciles an uncertain V3 Ship Manager transition (SHIP_CHECKED / SHIP_RETURN_FINANCE / SHIP_RETURN_ASM).
+ * Never releases write lock on STILL_ORIGINAL or UNVERIFIED.
+ */
+export function reconcileV3TransitionOutcome(
+  before: StaffingRequest,
+  latest: StaffingRequest | null | undefined,
+  action: ShipV3Action,
+): ShipV3ReconcileOutcome {
+  if (!latest || latest.workflowVersion !== 'V3' || latest.cruiseId !== before.cruiseId || latest.id !== before.id || latest.revision < before.revision) {
+    return 'UNVERIFIED'
+  }
+  if (matchesV3Transition(latest, before, action)) return 'APPLIED'
+  if (latest.revision === before.revision && latest.status === before.status) return 'STILL_ORIGINAL'
+  if (latest.status !== 'PENDING_SHIP_REVIEW') return 'STAGE_CHANGED'
+  return 'CONFLICT'
+}
+
+/**
+ * Reconciles an uncertain V3 Ship Manager plan/area/POS/placement mutation.
+ * Never releases write lock on STILL_ORIGINAL or CONFLICT while still in PENDING_SHIP_REVIEW.
+ */
+export function reconcileV3PlanOutcome(
+  checkpoint: PlanReadback,
+  latest: ReviewDetails | null | undefined,
+): ShipV3ReconcileOutcome {
+  if (!latest || latest.request.id !== checkpoint.before.id || latest.request.cruiseId !== checkpoint.before.cruiseId) {
+    return 'UNVERIFIED'
+  }
+  if (latest.request.revision > checkpoint.before.revision && checkpoint.match(latest)) return 'APPLIED'
+  if (latest.request.status !== 'PENDING_SHIP_REVIEW') return 'STAGE_CHANGED'
+  if (latest.request.revision === checkpoint.before.revision) return 'STILL_ORIGINAL'
+  return 'CONFLICT'
 }
 
 export function shipV3Error(cause: unknown) {
@@ -266,9 +308,10 @@ export function shipV3Error(cause: unknown) {
       STAFFING_SHIP_PLAN_INCOMPLETE: 'Máy chủ chưa xác nhận phương án sẵn sàng. Kiểm tra kỹ thuật, khu vực hoạt động và bố trí dịch vụ.',
       STAFFING_SHIP_PLAN_NEEDS_NOT_EDITABLE: 'Phương án tàu V3 chỉ nhận danh sách khu vực phục vụ.',
       STAFFING_READ_FORBIDDEN: 'Phương án hiện không thuộc phạm vi được đọc. Tải lại hàng chờ để kiểm tra.',
+      STAFFING_SHIP_SCOPE_FORBIDDEN: 'Bạn không được phân công làm Quản lý tàu cho chuyến này.',
       STAFFING_AREA_OUT_OF_SCOPE: 'Có khu vực nằm ngoài mô hình hiện hành. Tải lại danh sách khu vực đủ điều kiện.',
       STAFFING_V3_TRANSITION_UNAVAILABLE: 'Quy trình V3 không hỗ trợ thao tác này.',
-      STAFFING_RETURN_REASON_REQUIRED: 'Nhập lý do để Tài chính biết nội dung cần rà soát.',
+      STAFFING_RETURN_REASON_REQUIRED: 'Vui lòng nhập lý do trả hồ sơ để bộ phận liên quan biết nội dung cần rà soát.',
       STAFFING_AREA_POS_REQUIRED: 'Dịch vụ hoặc khu vực này bắt buộc phải gắn máy POS hợp lệ trước khi lưu bố trí.',
       STAFFING_SERVICE_PLACEMENT_OUT_OF_SCOPE: 'Dịch vụ không còn thuộc phạm vi chương trình trên tàu hoặc đã ngừng hoạt động. Tải lại phương án để kiểm tra.',
       STALE_REVISION: 'Phương án đã được cập nhật ở phiên bản mới hơn. Tải lại để đối chiếu trước khi lưu.',

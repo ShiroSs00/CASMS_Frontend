@@ -26,7 +26,7 @@ import { CrmDossierPlacement } from './CrmDossierPlacement'
 import { CrmDossierMenus } from './CrmDossierMenus'
 import { crmV3Api, type CabinProposal, type CrmRead, type CurrentSaleTerms, type RegulationDocuments, type SupplyCosts } from '../api/crm-v3-api'
 import { saleTermsApi } from '../api/sale-terms'
-import { crmV3StatusLabel } from '../model/crm-v3-workflow'
+import { acquireCrmMutationLock, crmV3StatusLabel } from '../model/crm-v3-workflow'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
 import { useCallback, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
@@ -178,6 +178,8 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
  const readyToSubmit=Boolean(data&&availableActions.includes('submit')&&data.planBlockers.length===0)
  async function reconcile(){
   if(lock.current)return
+  const release=acquireCrmMutationLock(access.userId,cruiseId)
+  if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất rồi đối chiếu lại.');return}
   lock.current=true;setBusy(true);setError('');setSuccess('');setRecoveryNotice(null)
   try{
    const actual=await mainflowApi.get(cruiseId)
@@ -206,20 +208,20 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     setEpoch(n=>n+1);query.retry();onChanged?.()
     setRecoveryNotice({tone:'error',title:'Phát hiện thay đổi mâu thuẫn',detail:'Hồ sơ đã được người khác xử lý. Thao tác của bạn chưa được xác nhận.'})
    }else if(result.outcome==='NOT_APPLIED'){
-    saveStoredIntent(access.userId,cruiseId,null)
-    setPendingIntent(null);setUncertain(false)
     setEpoch(n=>n+1);query.retry();onChanged?.()
-    setRecoveryNotice({tone:'warning',title:'Thao tác chưa được ghi nhận',detail:'Hệ thống xác nhận thao tác trước đó chưa được ghi nhận. Hãy kiểm tra lại hồ sơ trước khi gửi lại.'})
+    setRecoveryNotice({tone:'warning',title:'Dữ liệu máy chủ vẫn ở phiên bản cũ',detail:'Máy chủ hiện vẫn giữ phiên bản cũ nhưng chưa chứng minh yêu cầu trước đã kết thúc hoàn toàn. Hệ thống tiếp tục giữ khóa để tránh gửi trùng — bấm "Đối chiếu kết quả" lại sau vài giây.'})
    }else{
     setEpoch(n=>n+1);query.retry();onChanged?.()
     setRecoveryNotice({tone:'warning',title:'Chưa đủ bằng chứng đối chiếu',detail:'Chưa đủ dữ liệu để xác định kết quả. Vui lòng đối chiếu lại trước khi gửi tiếp.'})
    }
-  }catch(e){setError(safeError(e))}finally{lock.current=false;setBusy(false)}
+  }catch(e){setError(safeError(e))}finally{release();lock.current=false;setBusy(false)}
  }
  async function execute(){
   if(!data||!action||lock.current||uncertain||query.loading||query.refreshing||query.error||!availableActions.includes(action)||action==='approve'&&evidenceMissing)return
   if(action==='ready'?!(access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_VALIDATE')):['submit','withdraw'].includes(action)?!crm:!ops)return
   if(action==='submit'&&(!dossierValid||data.planBlockers.length>0))return
+  const release=acquireCrmMutationLock(access.userId,cruiseId)
+  if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất trước khi gửi.');return}
   const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(data.planStatus)?'supplement':'initial'):null
   const capturedIntent:PlanDecisionIntent={
    cruiseId,
@@ -273,7 +275,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     setPendingIntent(capturedIntent)
     setUncertain(true)
    }
-  }finally{lock.current=false;setBusy(false)}
+  }finally{release();lock.current=false;setBusy(false)}
  }
  const packagePreparation = Boolean(mode === 'prepare' && manager && data?.cruisePackagePricing && ['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus))
  const blockers = data ? uniqueConditionCodes(data.planBlockers).filter(code =>
@@ -490,8 +492,10 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
         </span>
         <span>
           {data.submittedSnapshot != null
-            ? 'Bản chụp đã nộp được giữ tách biệt với dữ liệu đang chỉnh sửa.'
-            : 'Dữ liệu bên dưới phản ánh trạng thái hiện tại trước khi nộp.'}
+            ? 'Bản chụp đã nộp được giữ tách biệt với dữ liệu nháp hiện tại; các mục hỗ trợ trực tiếp được gắn nhãn riêng.'
+            : ['SUBMITTED', 'APPROVED'].includes(data.planStatus)
+              ? 'Chưa đọc được bản chụp đã nộp — không tự thay thế bằng dữ liệu nháp hiện tại.'
+              : 'Dữ liệu bên dưới phản ánh trạng thái nháp hiện tại trước khi nộp.'}
         </span>
       </div>
     )}

@@ -36,11 +36,25 @@ export const supplierTypeLabels: Record<string, string> = {
   TOUR_OPERATOR: 'Đơn vị tổ chức tour',
   TRANSPORT: 'Vận chuyển',
   FOOD_BEVERAGE: 'Ẩm thực & đồ uống',
+  FNB_PARTNER: 'Đối tác ẩm thực',
   ENTERTAINMENT: 'Giải trí & sự kiện',
   PORT_AGENT: 'Đại lý cảng',
   LOGISTICS: 'Hậu cần & cung ứng',
   ACTIVITY_PROVIDER: 'Đơn vị hoạt động',
+  SERVICE_PROVIDER: 'Đơn vị cung cấp dịch vụ',
+  CREW_AGENCY: 'Đơn vị cung ứng thuyền viên',
+  INSURANCE_PROVIDER: 'Đơn vị bảo hiểm',
   OTHER: 'Khác',
+}
+
+/** Format supplierType for display: maps known enum codes, preserves human descriptive strings, hides unknown ALL_CAPS enum tokens. */
+export function formatSupplierTypeLabel(rawType: string | null | undefined): string | null {
+  const trimmed = rawType?.trim()
+  if (!trimmed) return null
+  const upper = trimmed.toUpperCase()
+  if (supplierTypeLabels[upper]) return supplierTypeLabels[upper]
+  if (/^[A-Z0-9_]+$/.test(trimmed)) return 'Đối tác bên ngoài'
+  return trimmed
 }
 
 // UI-SUP-001 & UI-SUP-003 fixtures stay local to the feature; no Supplier HTTP adapter.

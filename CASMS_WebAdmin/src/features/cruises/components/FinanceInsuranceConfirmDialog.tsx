@@ -1,31 +1,27 @@
 import { Button, Modal, Notice } from '@/shared/ui'
-import { INSURANCE_RISK_LABELS } from '../model/insurance-contract'
+import { INSURANCE_RISK_LABELS, type BaselineInsuranceIntent } from '../model/insurance-contract'
 import {
   formatInsuranceDateTime24h,
   formatVndDecimalDisplay,
-  type FinanceInsuranceDraft,
-  type InsuranceSupplierOption,
 } from '../model/finance-insurance-workflow'
 import styles from './FinanceInsurance.module.css'
 
 export function FinanceInsuranceConfirmDialog({
-  open,
+  intent,
   cruiseLabel,
-  supplier,
-  draft,
+  staleReason,
   busy,
   onCancel,
   onConfirm,
 }: {
-  open: boolean
+  intent: BaselineInsuranceIntent | null
   cruiseLabel: string
-  supplier: InsuranceSupplierOption | null
-  draft: FinanceInsuranceDraft
+  staleReason: string | null
   busy: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
-  if (!open) return null
+  if (!intent) return null
   return (
     <Modal
       title="Xác nhận bảo hiểm chuyến đi"
@@ -36,12 +32,17 @@ export function FinanceInsuranceConfirmDialog({
           <Button tone="secondary" autoWidth disabled={busy} onClick={onCancel}>
             Quay lại kiểm tra
           </Button>
-          <Button autoWidth busy={busy} disabled={busy} onClick={onConfirm}>
+          <Button autoWidth busy={busy} disabled={busy || Boolean(staleReason)} onClick={onConfirm}>
             {busy ? 'Đang xác nhận…' : 'Xác nhận bảo hiểm'}
           </Button>
         </>
       }
     >
+      {staleReason && (
+        <Notice title="Dữ liệu nền đã thay đổi" tone="warning">
+          {staleReason}
+        </Notice>
+      )}
       <dl className={styles.summaryList}>
         <div className={styles.summaryRow}>
           <dt>Chuyến khởi hành</dt>
@@ -49,33 +50,33 @@ export function FinanceInsuranceConfirmDialog({
         </div>
         <div className={styles.summaryRow}>
           <dt>Nhà bảo hiểm</dt>
-          <dd>{supplier?.name ?? 'Chưa chọn'}</dd>
+          <dd>{intent.supplierName}</dd>
         </div>
         <div className={styles.summaryRow}>
           <dt>Mức độ rủi ro</dt>
-          <dd>{draft.riskLevel ? INSURANCE_RISK_LABELS[draft.riskLevel] : '—'}</dd>
+          <dd>{INSURANCE_RISK_LABELS[intent.riskLevel]}</dd>
         </div>
         <div className={styles.summaryRow}>
           <dt>Phí bảo hiểm mỗi khách/ngày</dt>
-          <dd>{formatVndDecimalDisplay(draft.premiumPerPersonDayVnd)}</dd>
+          <dd>{formatVndDecimalDisplay(intent.premiumPerPersonDayVnd)}</dd>
         </div>
         <div className={styles.summaryRow}>
           <dt>Mức bảo hiểm</dt>
-          <dd>{formatVndDecimalDisplay(draft.sumInsuredVnd)}</dd>
+          <dd>{formatVndDecimalDisplay(intent.sumInsuredVnd)}</dd>
         </div>
         <div className={styles.summaryRow}>
           <dt>Thời hạn bảo hiểm</dt>
           <dd>
-            {formatInsuranceDateTime24h(draft.validFromLocal)} → {formatInsuranceDateTime24h(draft.validToLocal)}
+            {formatInsuranceDateTime24h(intent.validFrom)} – {formatInsuranceDateTime24h(intent.validTo)}
           </dd>
         </div>
         <div className={styles.summaryRow}>
           <dt>Số chứng từ</dt>
-          <dd>{draft.policyReference.trim() || '—'}</dd>
+          <dd>{intent.policyReference || '—'}</dd>
         </div>
       </dl>
       <Notice title="Bàn giao bước tiếp theo" tone="info">
-        Sau khi xác nhận thành công, hệ thống sẽ chuyển hồ sơ sang Quản lý tàu để tiếp tục kiểm tra phương án vận hành.
+        Khi xác nhận hợp lệ ở bước chờ Tài chính, máy chủ sẽ lưu phương án bảo hiểm cơ sở và tự động chuyển hồ sơ sang Quản lý tàu để rà soát phương án vận hành.
       </Notice>
     </Modal>
   )

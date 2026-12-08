@@ -2,6 +2,7 @@ import {
   useId,
   type ReactNode,
 } from 'react'
+import { Link } from 'react-router'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { Badge, Button, Loading, Notice, Panel, PageHeader as SharedPageHeader, Field as SharedField, Modal as SharedModal } from '@/shared/ui'
 export { Button, Notice, Panel }
@@ -15,9 +16,39 @@ import {
   effectiveLabels,
   statusLabels,
 } from '../model/regulation'
+import { documentRoot } from '../model/regulation-document'
 import styles from './Regulations.module.css'
 export function AdminFrame({ children }: { children: ReactNode }) {
   return <AdminShell>{children}</AdminShell>
+}
+
+export function RegulationWorkspaceTabs({
+  active,
+}: {
+  active: 'documents' | 'rules' | 'reports'
+}) {
+  const tabs: Array<{ id: 'documents' | 'rules' | 'reports'; label: string; to: string }> = [
+    { id: 'documents', label: 'Văn bản chính sách', to: documentRoot },
+    { id: 'rules', label: 'Quy tắc vận hành', to: '/operations/regulations' },
+    { id: 'reports', label: 'Báo cáo', to: '/operations/regulations?view=reports' },
+  ]
+  return (
+    <nav className={styles.workspaceTabs} aria-label="Không gian quản lý quy định">
+      {tabs.map((tab) => {
+        const isActive = tab.id === active
+        return (
+          <Link
+            key={tab.id}
+            to={tab.to}
+            aria-current={isActive ? 'page' : undefined}
+            className={`${styles.workspaceTab} ${isActive ? styles.workspaceTabActive : ''}`}
+          >
+            {tab.label}
+          </Link>
+        )
+      })}
+    </nav>
+  )
 }
 export function PageHeader({
   title,

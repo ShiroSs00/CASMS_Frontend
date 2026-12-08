@@ -162,6 +162,48 @@ export function regulationInstant(value:string){
  return /(?:Z|[+-]\d{2}:\d{2})$/.test(value)?new Date(value).toISOString():wallTimeToInstant(value,SHIP_TIME_ZONE)
 }
 export const unitLabels: Record<RegulationUnit, string> = regulationUnitLabels
+
+/** Verified contextual unit compatibility matrix per RegulationType (aligned with Backend RegulationUnit enum). */
+export const REGULATION_UNIT_OPTIONS_BY_TYPE: Record<RegulationType, readonly RegulationUnit[]> = {
+  SPEED: ['KNOT', 'KM', 'METER'],
+  CAPACITY: ['PERSON', 'PERCENT', 'NONE'],
+  SAFETY: ['NONE', 'PERSON', 'PERCENT', 'METER', 'KNOT'],
+  WEATHER: ['KNOT', 'CELSIUS', 'METER', 'KM', 'PERCENT', 'NONE'],
+  ENVIRONMENT: ['PERCENT', 'METER', 'KM', 'CELSIUS', 'NONE'],
+  HEALTH: ['CELSIUS', 'PERSON', 'PERCENT', 'NONE'],
+}
+
+export function defaultUnitForRegulationType(type: RegulationType): RegulationUnit {
+  if (type === 'SPEED' || type === 'WEATHER') return 'KNOT'
+  if (type === 'CAPACITY') return 'PERSON'
+  return 'NONE'
+}
+
+/** Return contextual units for the selected rule type while preserving any legitimate historical unit on existing records. */
+export function unitOptionsForRegulationType(
+  type: RegulationType,
+  historicalUnit?: RegulationUnit | null,
+): RegulationUnit[] {
+  const allowed = [...REGULATION_UNIT_OPTIONS_BY_TYPE[type]]
+  if (historicalUnit && !allowed.includes(historicalUnit)) {
+    allowed.push(historicalUnit)
+  }
+  return allowed
+}
+
+/** Transition regulation draft type cleanly: preserve common fields and re-evaluate incompatible unit. */
+export function transitionRegulationDraftType(
+  draft: RegulationDraft,
+  nextType: RegulationType,
+): RegulationDraft {
+  const compatible = draft.unit ? REGULATION_UNIT_OPTIONS_BY_TYPE[nextType].includes(draft.unit) : false
+  return {
+    ...draft,
+    type: nextType,
+    unit: compatible ? draft.unit : defaultUnitForRegulationType(nextType),
+  }
+}
+
 export function regulationValue(regulation: Pick<Regulation, 'value' | 'unit'>) {
   return formatRegulationValue(regulation.value, regulation.unit)
 }

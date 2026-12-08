@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
 import { activeWorkspacePrefix } from '@/shared/routing'
-import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, PermissionLink } from '@/shared/ui'
+import { Badge, Button, ButtonLink, DataTable, Empty, EntityIdentity, Field, Loading, Notice, PageHeader, PermissionLink } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { PageControls } from '../ship-types/Catalog'
 import { shipError, shipTypesApi } from '../ship-types/api'
@@ -119,7 +119,7 @@ export function ShipListPage() {
           </Empty> : result.data.content.length ? (isAdminWorkspace ? <DataTable label="Danh sách tàu tra cứu kỹ thuật"
             headers={['Tàu', 'Loại tàu', 'Phiên bản thiết kế', 'Trạng thái', 'Thao tác']}>
             {result.data.content.map(ship => <tr key={ship.id}>
-              <th scope="row"><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
+              <th scope="row"><EntityIdentity name={ship.name?.trim() ? <PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink> : null} code={ship.code} /></th>
               <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : 'Tàu thiết lập thủ công'}</td>
               <td className={styles.version}>{ship.designReference?.assetVersion || (ship.shipTypeCode ? `Theo loại ${ship.shipTypeCode}` : 'Chưa gắn thiết kế')}</td>
               <td>{ship.archivedAt ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</td>
@@ -129,7 +129,7 @@ export function ShipListPage() {
           </DataTable> : <DataTable label="Danh sách tàu" numericColumns={[2]}
             headers={['Tàu', 'Loại tàu', 'Sức chứa (khách)', 'Hồ sơ vận hành', 'Trạng thái', 'Thao tác']}>
             {result.data.content.map(ship => <tr key={ship.id}>
-              <th scope="row"><PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink><small>{ship.code}</small></th>
+              <th scope="row"><EntityIdentity name={ship.name?.trim() ? <PermissionLink to={`${wsBase}/ships/${ship.id}`} state={{ listQuery }}>{ship.name}</PermissionLink> : null} code={ship.code} /></th>
               <td>{ship.shipTypeId ? ship.shipTypeName || ship.shipTypeCode || '—' : 'Tàu thiết lập thủ công'}</td>
               <td className={styles.number}>{ship.capacity.toLocaleString('vi-VN')}</td>
               <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>

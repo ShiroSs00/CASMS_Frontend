@@ -10,18 +10,28 @@ import {
 import {
   contractStatusTone,
   COST_COMPONENT_LABELS,
+  CUSTOM_OFFERING_UNIT_SENTINEL,
+  eligibleOfferingKinds,
   formatContractStatus,
   formatCostComponent,
   formatEngagement,
   formatIsoDate,
   formatMoney,
+  formatOfferingUnit,
   formatSupplierV3Error,
   FULFILLMENT_MODE_LABELS,
-  hasWorkforceCapability,
   OFFERING_SOURCE_LABELS,
+  OFFERING_UNIT_OPTIONS_BY_KIND,
   offeringSourceKind,
+  shortOfferingUnitLabel,
+  suggestCompatibleOfferingUnit,
+  SUPPLIER_V3_ERROR_MESSAGES,
+  supportsOnboardAreaRestriction,
+  transitionOfferingDraftKind,
+  validateCustomOfferingUnit,
   WORKFORCE_POSITION_SUGGESTIONS,
   type FulfillmentMode,
+  type OfferingDraftState,
   type OfferingSourceKind,
   type SupplierClassificationDto,
   type SupplierContractDto,
@@ -71,6 +81,9 @@ export function SupplierOfferingsPanel({
   )
 
   const [reloadKey, setReloadKey] = useState(0)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [kindFilter, setKindFilter] = useState<OfferingSourceKind | 'ALL'>('ALL')
+  const [detailOffering, setDetailOffering] = useState<SupplierOfferingDto | null>(null)
   const offeringsKey = effectiveContractId ? `${supplierId}|${effectiveContractId}|${reloadKey}` : ''
   const [offeringsState, setOfferingsState] = useState<{
     key: string
@@ -88,22 +101,29 @@ export function SupplierOfferingsPanel({
     error: string | null
   }>({ shipId: '', items: [], error: null })
 
-  const [sourceKind, setSourceKind] = useState<OfferingSourceKind>('SERVICE')
-  const [draft, setDraft] = useState({
+  const eligibleKinds = useMemo(
+    () => eligibleOfferingKinds(classification.capabilities),
+    [classification.capabilities],
+  )
+  const [selectedKind, setSelectedKind] = useState<OfferingSourceKind | null>(null)
+  const sourceKind: OfferingSourceKind | null =
+    selectedKind && eligibleKinds.includes(selectedKind) ? selectedKind : (eligibleKinds[0] ?? null)
+  const [draft, setDraft] = useState<OfferingDraftState>({
     code: '',
     serviceId: '',
     activityId: '',
     excursionId: '',
     workforcePosition: '',
     unit: '',
+    customUnit: '',
     unitCost: '',
-    currency: 'VND' as SupplierCurrency,
-    costComponent: 'ALL_IN' as SupplierCostComponent,
+    currency: 'VND',
+    costComponent: 'ALL_IN',
     maxQuantity: '',
     shipId: '',
     areaId: '',
     terms: '',
-    fulfillmentMode: 'SERVICE_ONLY' as FulfillmentMode,
+    fulfillmentMode: 'SERVICE_ONLY',
     menuGoodsIncludedInContract: false,
   })
   const [busy, setBusy] = useState(false)
@@ -213,30 +233,48 @@ export function SupplierOfferingsPanel({
   const excursionNameMap = useMemo(() => new Map(excursionsCatalog.items.map((i) => [i.id, i.label])), [excursionsCatalog.items])
   const shipNameMap = useMemo(() => new Map(ships.map((s) => [s.id, `${s.name} (${s.code})`])), [ships])
 
-  const capabilityMatchesKind = (kind: OfferingSourceKind): boolean => {
-    const caps = classification.capabilities
-    if (kind === 'SERVICE') return caps.includes('ONBOARD_SERVICE')
-    if (kind === 'ACTIVITY') return caps.includes('ONBOARD_ACTIVITY')
-    if (kind === 'EXCURSION') return caps.includes('SHORE_TOUR')
-    return hasWorkforceCapability(caps)
-  }
-
-  const resolveSourceLabel = (offering: SupplierOfferingDto): string => {
-    if (offering.serviceId) return serviceNameMap.get(offering.serviceId) ?? offering.serviceId
-    if (offering.activityId) return activityNameMap.get(offering.activityId) ?? offering.activityId
-    if (offering.excursionId) return excursionNameMap.get(offering.excursionId) ?? offering.excursionId
-    return offering.workforcePosition ?? '—'
+  const resolveSourceDisplay = (offering: SupplierOfferingDto): { primary: string; referenceId?: string } => {
+    if (offering.serviceId) {
+      const name = serviceNameMap.get(offering.serviceId)
+      return name ? { primary: name } : { primary: 'Chưa xác định tên nguồn cung', referenceId: offering.serviceId }
+    }
+    if (offering.activityId) {
+      const name = activityNameMap.get(offering.activityId)
+      return name ? { primary: name } : { primary: 'Chưa xác định tên nguồn cung', referenceId: offering.activityId }
+    }
+    if (offering.excursionId) {
+      const name = excursionNameMap.get(offering.excursionId)
+      return name ? { primary: name } : { primary: 'Chưa xác định tên nguồn cung', referenceId: offering.excursionId }
+    }
+    return { primary: offering.workforcePosition ?? '—' }
   }
 
   const isDraftContract = selectedContract?.status === 'DRAFT'
+  const showAreaRestriction = sourceKind ? supportsOnboardAreaRestriction(sourceKind) : false
+  const unitOptions = sourceKind ? OFFERING_UNIT_OPTIONS_BY_KIND[sourceKind] : []
+  const effectiveUnit = draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL ? draft.customUnit.trim() : draft.unit.trim()
+  const activeUnitShort = shortOfferingUnitLabel(effectiveUnit)
 
   const handleCreateOffering = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canUpdate || !selectedContract || !isDraftContract || inFlight.current) return
+    if (!canUpdate || !selectedContract || !isDraftContract || !sourceKind || inFlight.current) return
+
+    if (!eligibleKinds.includes(sourceKind)) {
+      setSubmitError(SUPPLIER_V3_ERROR_MESSAGES.SUPPLIER_OFFERING_SCOPE_INVALID)
+      return
+    }
+
+    if (draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL) {
+      const customErr = validateCustomOfferingUnit(draft.customUnit)
+      if (customErr) {
+        setSubmitError(customErr)
+        return
+      }
+    }
 
     const unitCostNum = Number(draft.unitCost)
-    if (!draft.code.trim() || !draft.unit.trim() || !Number.isFinite(unitCostNum) || unitCostNum < 0) {
-      setSubmitError('Nhập mã offering, đơn vị tính và đơn giá không âm hợp lệ.')
+    if (!draft.code.trim() || !effectiveUnit || !Number.isFinite(unitCostNum) || unitCostNum < 0) {
+      setSubmitError('Nhập mã phạm vi cung ứng, đơn vị tính và đơn giá không âm hợp lệ.')
       return
     }
 
@@ -246,20 +284,20 @@ export function SupplierOfferingsPanel({
       return
     }
 
-    if (draft.areaId && !draft.shipId) {
+    if (showAreaRestriction && draft.areaId && !draft.shipId) {
       setSubmitError('Cần chọn tàu trước khi giới hạn khu vực cung ứng.')
       return
     }
 
     const body: SupplierOfferingCreateRequest = {
       code: draft.code.trim(),
-      unit: draft.unit.trim(),
+      unit: effectiveUnit,
       unitCost: unitCostNum,
       currency: draft.currency,
       costComponent: draft.costComponent,
       maxQuantity: maxQtyNum,
       shipId: draft.shipId || null,
-      areaId: draft.areaId || null,
+      areaId: showAreaRestriction ? (draft.areaId || null) : null,
       terms: draft.terms.trim() || null,
     }
 
@@ -308,6 +346,7 @@ export function SupplierOfferingsPanel({
         excursionId: '',
         workforcePosition: '',
         unit: '',
+        customUnit: '',
         unitCost: '',
         currency: 'VND',
         costComponent: 'ALL_IN',
@@ -330,10 +369,10 @@ export function SupplierOfferingsPanel({
   if (contracts.length === 0) {
     return (
       <div className={styles.tabPanel}>
-        <Panel title="Offering và phạm vi cung ứng">
-          <Empty title="Chưa có hợp đồng để khai báo offering">
+        <Panel title="Danh mục cung ứng">
+          <Empty title="Chưa có hợp đồng để khai báo mục cung ứng">
             <p className={styles.subtext}>
-              Tạo hợp đồng bản nháp ở tab Hợp đồng cung ứng trước khi bổ sung phạm vi cung ứng.
+              Tạo hợp đồng bản nháp ở tab Hợp đồng cung ứng trước khi bổ sung mục cung ứng.
             </p>
           </Empty>
         </Panel>
@@ -341,13 +380,26 @@ export function SupplierOfferingsPanel({
     )
   }
 
+  const normalizedSearch = searchTerm.trim().toLowerCase()
+  const filteredOfferings = offerings.filter((item) => {
+    const kind = offeringSourceKind(item)
+    if (kindFilter !== 'ALL' && kind !== kindFilter) return false
+    if (!normalizedSearch) return true
+    const display = resolveSourceDisplay(item)
+    return (
+      display.primary.toLowerCase().includes(normalizedSearch)
+      || item.code.toLowerCase().includes(normalizedSearch)
+      || (item.terms ?? '').toLowerCase().includes(normalizedSearch)
+    )
+  })
+
   return (
     <div className={styles.tabPanel}>
       <Panel
-        title="Danh sách offering theo hợp đồng"
-        subtitle="Mỗi offering gắn chính xác một nguồn cung ứng (dịch vụ, hoạt động, tour bờ hoặc chức danh nhân sự) cùng đơn giá và thành phần giá vốn."
+        title="Danh mục cung ứng"
+        subtitle={`Các mục cung ứng thuộc hợp đồng của ${classification.supplierName}.`}
       >
-        <div className={styles.selectorBar} style={{ marginBottom: 'var(--space-4)' }}>
+        <div className={styles.catalogToolbar}>
           <Field htmlFor="offerings-contract-select" label="Hợp đồng đang xem">
             <select
               id="offerings-contract-select"
@@ -356,180 +408,354 @@ export function SupplierOfferingsPanel({
               onChange={(e) => {
                 setSubmitError(null)
                 setSubmitSuccess(null)
+                setDetailOffering(null)
                 onSelectContract(e.target.value)
               }}
             >
               {contracts.map((c) => (
                 <option key={c.contractId} value={c.contractId}>
-                  {c.code} · v{c.version} · {formatContractStatus(c.status)} ({formatIsoDate(c.validFrom)} –{' '}
-                  {formatIsoDate(c.validTo)})
+                  {c.code} · v{c.version} ({formatIsoDate(c.validFrom)} – {formatIsoDate(c.validTo)})
                 </option>
               ))}
             </select>
           </Field>
 
-          {selectedContract && (
-            <div className={styles.metaStrip} style={{ paddingBottom: '10px' }}>
-              <Badge
-                label={formatContractStatus(selectedContract.status)}
-                tone={contractStatusTone(selectedContract.status)}
-              />
-              <Badge
-                label={formatEngagement(selectedContract.engagementType)}
-                tone={selectedContract.engagementType ? 'info' : 'warning'}
-              />
-              <Button tone="secondary" size="compact" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
-                Tải lại offering
-              </Button>
-            </div>
+          <Field htmlFor="catalog-search" label="Tìm mục cung ứng">
+            <input
+              id="catalog-search"
+              type="search"
+              className={controls.input}
+              placeholder="Tên hoặc mã cung ứng…"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+          </Field>
+
+          {eligibleKinds.length > 1 ? (
+            <Field htmlFor="catalog-kind-filter" label="Loại nguồn">
+              <select
+                id="catalog-kind-filter"
+                className={controls.select}
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value as OfferingSourceKind | 'ALL')}
+              >
+                <option value="ALL">Tất cả năng lực phù hợp</option>
+                {eligibleKinds.map((kind) => (
+                  <option key={kind} value={kind}>{OFFERING_SOURCE_LABELS[kind]}</option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <div />
           )}
+
+          <div style={{ paddingBottom: '2px' }}>
+            <Button tone="secondary" size="compact" autoWidth onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
+              Làm mới
+            </Button>
+          </div>
         </div>
 
+        {selectedContract && (
+          <div className={styles.catalogContextStrip}>
+            <strong className={styles.mono}>{selectedContract.code} · v{selectedContract.version}</strong>
+            <span>·</span>
+            <span>{formatIsoDate(selectedContract.validFrom)} – {formatIsoDate(selectedContract.validTo)}</span>
+            <Badge
+              label={formatContractStatus(selectedContract.status)}
+              tone={contractStatusTone(selectedContract.status)}
+            />
+            <Badge
+              label={formatEngagement(selectedContract.engagementType)}
+              tone={selectedContract.engagementType ? 'info' : 'warning'}
+            />
+          </div>
+        )}
+
+        {selectedContract && !isDraftContract && (
+          <div style={{ marginBottom: 'var(--space-4)' }}>
+            <Notice tone="info" title="Hợp đồng ở chế độ chỉ đọc">
+              Hợp đồng {selectedContract.code} (v{selectedContract.version}) đã ban hành ({formatContractStatus(selectedContract.status)}) nên không thể thêm hoặc sửa mục cung ứng. Hãy tạo phiên bản gia hạn mới trong tab Hợp đồng nếu cần thay đổi.
+            </Notice>
+          </div>
+        )}
+
         {loading ? (
-          <Loading label="Đang tải danh sách offering…" />
+          <Loading label="Đang tải danh mục cung ứng…" />
         ) : error ? (
-          <Notice tone="error" title="Không tải được offering">
+          <Notice tone="error" title="Không tải được danh mục cung ứng">
             <p>{error}</p>
             <Button tone="secondary" size="compact" onClick={() => setReloadKey((k) => k + 1)}>
               Thử lại
             </Button>
           </Notice>
         ) : offerings.length === 0 ? (
-          <Empty title="Hợp đồng chưa có phạm vi cung ứng (offering)">
+          <Empty title="Hợp đồng chưa có mục cung ứng">
             <p className={styles.subtext}>
               {isDraftContract
-                ? 'Hợp đồng bản nháp cần ít nhất một offering phù hợp với năng lực nhà cung cấp trước khi kích hoạt.'
-                : 'Không có offering nào được ghi nhận trên phiên bản hợp đồng này.'}
+                ? 'Hợp đồng bản nháp cần ít nhất một mục cung ứng phù hợp với năng lực nhà cung cấp trước khi kích hoạt.'
+                : 'Không có mục cung ứng nào được ghi nhận trên phiên bản hợp đồng này.'}
             </p>
+          </Empty>
+        ) : filteredOfferings.length === 0 ? (
+          <Empty title="Không tìm thấy mục cung ứng phù hợp">
+            <p className={styles.subtext}>Thử từ khóa khác hoặc đặt lại bộ lọc tìm kiếm.</p>
+            <Button tone="secondary" size="compact" autoWidth onClick={() => { setSearchTerm(''); setKindFilter('ALL') }}>
+              Đặt lại bộ lọc
+            </Button>
           </Empty>
         ) : (
           <DataTable
-            label="Danh sách offering của hợp đồng"
+            label="Danh mục cung ứng của hợp đồng"
             headers={[
-              'Mã offering',
-              'Loại nguồn',
-              'Đối tượng cung ứng',
+              'Tên cung ứng',
+              'Mã cung ứng',
+              'Loại',
               'Đơn vị',
               'Đơn giá',
-              'Thành phần chi phí',
-              'Giới hạn SL',
-              'Phạm vi tàu / khu vực',
-              '',
+              'Hạn mức cung ứng',
+              'Trạng thái',
+              'Thao tác',
             ]}
-            numericColumns={[4, 6]}
+            numericColumns={[4, 5]}
           >
-            {offerings.map((offering) => {
+            {filteredOfferings.map((offering) => {
               const kind = offeringSourceKind(offering)
-              const stationEligible =
-                selectedContract?.engagementType === 'LONG_TERM' && Boolean(offering.serviceId)
+              const sourceDisplay = resolveSourceDisplay(offering)
               return (
                 <tr key={offering.offeringId}>
+                  <th scope="row">
+                    <button
+                      type="button"
+                      className={styles.identityPrimary}
+                      style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }}
+                      onClick={() => setDetailOffering(offering)}
+                    >
+                      {sourceDisplay.primary}
+                    </button>
+                  </th>
                   <td className={styles.mono}>{offering.code}</td>
                   <td>
                     <Badge label={OFFERING_SOURCE_LABELS[kind]} tone="info" />
                   </td>
-                  <td>
-                    <div className={styles.nameCell}>
-                      <span>{resolveSourceLabel(offering)}</span>
-                      {offering.terms && <span className={styles.subtext}>{offering.terms}</span>}
-                    </div>
-                  </td>
-                  <td>{offering.unit}</td>
+                  <td>{shortOfferingUnitLabel(offering.unit)}</td>
                   <td className={styles.numeric}>{formatMoney(offering.unitCost, offering.currency)}</td>
-                  <td>
-                    <Badge
-                      label={formatCostComponent(offering.costComponent)}
-                      tone={offering.costComponent ? 'neutral' : 'warning'}
-                    />
-                  </td>
                   <td className={styles.numeric}>{offering.maxQuantity ?? 'Không giới hạn'}</td>
                   <td>
-                    {offering.shipId ? (
-                      <div className={styles.nameCell}>
-                        <span>{shipNameMap.get(offering.shipId) ?? offering.shipId}</span>
-                        {offering.areaId && <span className={styles.subtext}>Khu vực: {offering.areaId}</span>}
-                      </div>
-                    ) : (
-                      <span className={styles.subtext}>Áp dụng toàn đội tàu</span>
-                    )}
+                    <Badge
+                      label={selectedContract ? formatContractStatus(selectedContract.status) : 'Đang áp dụng'}
+                      tone={selectedContract ? contractStatusTone(selectedContract.status) : 'neutral'}
+                    />
                   </td>
                   <td>
-                    {stationEligible && selectedContract && (
-                      <Button
-                        tone="secondary"
-                        size="compact"
-                        onClick={() => onOpenStations(selectedContract.contractId, offering.offeringId)}
-                      >
-                        Cấu hình station
-                      </Button>
-                    )}
+                    <Button
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      onClick={() => setDetailOffering(offering)}
+                    >
+                      Chi tiết
+                    </Button>
                   </td>
                 </tr>
               )
             })}
           </DataTable>
         )}
+
+        {detailOffering && (() => {
+          const kind = offeringSourceKind(detailOffering)
+          const sourceDisplay = resolveSourceDisplay(detailOffering)
+          const stationEligible =
+            selectedContract?.engagementType === 'LONG_TERM' && Boolean(detailOffering.serviceId)
+          return (
+            <div
+              className={styles.drawerBackdrop}
+              role="presentation"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setDetailOffering(null)
+              }}
+            >
+              <div
+                className={styles.drawerPanel}
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Chi tiết mục cung ứng ${detailOffering.code}`}
+              >
+                <div className={styles.drawerHeader}>
+                  <div className={styles.drawerTitleGroup}>
+                    <h2 className={styles.drawerTitle}>{sourceDisplay.primary}</h2>
+                    <div className={styles.metaStrip}>
+                      <Badge label={OFFERING_SOURCE_LABELS[kind]} tone="info" />
+                      <span className={styles.mono}>{detailOffering.code}</span>
+                    </div>
+                  </div>
+                  <Button tone="text" size="compact" autoWidth onClick={() => setDetailOffering(null)}>
+                    Đóng
+                  </Button>
+                </div>
+
+                <div className={styles.drawerBody}>
+                  <section className={styles.drawerSection}>
+                    <h3 className={styles.drawerSectionTitle}>Thông số thương mại &amp; phạm vi</h3>
+                    <dl className={styles.defList}>
+                      <div className={styles.defItem}>
+                        <dt>Mã cung ứng</dt>
+                        <dd className={styles.mono}>{detailOffering.code}</dd>
+                      </div>
+                      <div className={styles.defItem}>
+                        <dt>Đơn giá</dt>
+                        <dd>{formatMoney(detailOffering.unitCost, detailOffering.currency)}</dd>
+                      </div>
+                      <div className={styles.defItem}>
+                        <dt>Đơn vị tính</dt>
+                        <dd>{formatOfferingUnit(detailOffering.unit)}</dd>
+                      </div>
+                      <div className={styles.defItem}>
+                        <dt>Hạn mức cung ứng</dt>
+                        <dd>{detailOffering.maxQuantity ?? 'Không giới hạn'}</dd>
+                      </div>
+                      <div className={styles.defItem}>
+                        <dt>Thành phần chi phí</dt>
+                        <dd>{formatCostComponent(detailOffering.costComponent)}</dd>
+                      </div>
+                      <div className={styles.defItem}>
+                        <dt>Phạm vi tàu / khu vực</dt>
+                        <dd>
+                          {detailOffering.shipId
+                            ? `${shipNameMap.get(detailOffering.shipId) ?? 'Chưa xác định tên tàu'}${detailOffering.areaId ? ' · Khu vực áp dụng riêng' : ''}`
+                            : 'Áp dụng toàn đội tàu'}
+                        </dd>
+                      </div>
+                      {sourceDisplay.referenceId && (
+                        <div className={`${styles.defItem} ${styles.fullSpan}`}>
+                          <dt>Mã tham chiếu kỹ thuật (UUID)</dt>
+                          <dd className={styles.mono}>{sourceDisplay.referenceId}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  </section>
+
+                  <section className={styles.drawerSection}>
+                    <h3 className={styles.drawerSectionTitle}>Điều khoản &amp; ghi chú riêng</h3>
+                    <div className={styles.termsReadingSurface} tabIndex={0}>
+                      {detailOffering.terms || 'Không có điều khoản riêng ngoài hợp đồng chính.'}
+                    </div>
+                  </section>
+                </div>
+
+                <div className={styles.drawerFooter}>
+                  <Button tone="secondary" size="compact" autoWidth onClick={() => setDetailOffering(null)}>
+                    Đóng
+                  </Button>
+                  {stationEligible && selectedContract && (
+                    <Button
+                      size="compact"
+                      autoWidth
+                      onClick={() => {
+                        const offeringId = detailOffering.offeringId
+                        setDetailOffering(null)
+                        onOpenStations(selectedContract.contractId, offeringId)
+                      }}
+                    >
+                      Cấu hình Station
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        })()}
       </Panel>
 
       {canUpdate && selectedContract && isDraftContract ? (
         <Panel
-          title={`Thêm offering vào hợp đồng nháp ${selectedContract.code} (v${selectedContract.version})`}
-          subtitle="Chọn chính xác một nguồn cung ứng khớp với năng lực đã phân loại của nhà cung cấp."
+          title={`Thêm phạm vi cung ứng vào hợp đồng nháp ${selectedContract.code} (v${selectedContract.version})`}
+          subtitle="Chỉ hiển thị loại nguồn cung ứng và trường thông tin phù hợp với năng lực đã phân loại của nhà cung cấp."
         >
           {submitError && (
             <div style={{ marginBottom: 'var(--space-3)' }}>
-              <Notice tone="error" title="Không thể thêm offering">
+              <Notice tone="error" title="Không thể thêm phạm vi cung ứng">
                 {submitError}
               </Notice>
             </div>
           )}
           {submitSuccess && (
             <div style={{ marginBottom: 'var(--space-3)' }}>
-              <Notice tone="success" title="Đã thêm offering">
+              <Notice tone="success" title="Đã thêm phạm vi cung ứng">
                 {submitSuccess}
               </Notice>
             </div>
           )}
 
-          <form onSubmit={handleCreateOffering} style={{ display: 'grid', gap: 'var(--space-4)' }}>
-            <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'grid', gap: 'var(--space-2)' }}>
-              <legend style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--fg)' }}>
-                Chọn duy nhất một loại nguồn cung ứng *
-              </legend>
-              <div className={styles.choiceGrid}>
-                {(['SERVICE', 'ACTIVITY', 'EXCURSION', 'WORKFORCE'] as const).map((kind) => {
-                  const matched = capabilityMatchesKind(kind)
-                  const selected = sourceKind === kind
-                  return (
-                    <label
-                      key={kind}
-                      className={`${styles.choiceOption} ${selected ? styles.choiceOptionSelected : ''}`.trim()}
-                    >
-                      <input
-                        type="radio"
-                        name="offering-source-kind"
-                        checked={selected}
-                        onChange={() => {
-                          setSourceKind(kind)
-                          setSubmitError(null)
-                        }}
-                      />
-                      <span className={styles.choiceLabel}>
-                        <span className={styles.choiceTitle}>{OFFERING_SOURCE_LABELS[kind]}</span>
-                        <span className={matched ? styles.choiceDesc : styles.warningText}>
-                          {matched
-                            ? 'Khớp năng lực hiện tại của nhà cung cấp'
-                            : 'Nhà cung cấp chưa có năng lực tương ứng (cần phân loại trước)'}
-                        </span>
-                      </span>
-                    </label>
-                  )
-                })}
-              </div>
-            </fieldset>
+          {eligibleKinds.length === 0 || !sourceKind ? (
+            <Empty title="Nhà cung cấp chưa có năng lực cung ứng phù hợp">
+              Nhà cung cấp hiện chưa được phân loại năng lực nào có thể tạo phạm vi cung ứng hợp đồng (Dịch vụ trên tàu,
+              Hoạt động trên tàu, Tour trên bờ hoặc Nhân sự tàu). Hãy cập nhật năng lực tại tab Phân loại năng lực trước
+              khi bổ sung.
+            </Empty>
+          ) : (
+            <form onSubmit={handleCreateOffering} style={{ display: 'grid', gap: 'var(--space-4)' }}>
+              {eligibleKinds.length === 1 ? (
+                <div
+                  data-testid="single-eligible-offering-kind"
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: 'var(--space-2)',
+                    padding: 'var(--space-2) var(--space-3)',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--surface-subtle)',
+                  }}
+                >
+                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)' }}>
+                    Loại nguồn cung ứng áp dụng:
+                  </span>
+                  <Badge label={OFFERING_SOURCE_LABELS[sourceKind]} tone="info" />
+                </div>
+              ) : (
+                <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'grid', gap: 'var(--space-2)' }}>
+                  <legend style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--fg)' }}>
+                    Chọn loại nguồn cung ứng *
+                  </legend>
+                  <div className={styles.choiceGrid}>
+                    {eligibleKinds.map((kind) => {
+                      const selected = sourceKind === kind
+                      return (
+                        <label
+                          key={kind}
+                          className={`${styles.choiceOption} ${selected ? styles.choiceOptionSelected : ''}`.trim()}
+                        >
+                          <input
+                            type="radio"
+                            name="offering-source-kind"
+                            value={kind}
+                            checked={selected}
+                            onChange={() => {
+                              setSelectedKind(kind)
+                              setDraft((d) => transitionOfferingDraftKind(d, kind))
+                              setSubmitError(null)
+                            }}
+                          />
+                          <span className={styles.choiceLabel}>
+                            <span className={styles.choiceTitle}>{OFFERING_SOURCE_LABELS[kind]}</span>
+                            <span className={styles.choiceDesc}>Thuộc năng lực đã phân loại của nhà cung cấp</span>
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </fieldset>
+              )}
 
-            <div className={styles.formGrid}>
-              <Field htmlFor="offering-code" label="Mã offering *" hint="Ví dụ: OFF-SPA-01 (duy nhất trong hợp đồng)">
+              <div className={styles.formGrid}>
+                <Field
+                  htmlFor="offering-code"
+                  label="Mã phạm vi cung ứng *"
+                  hint="Ví dụ: OFF-SPA-01 (duy nhất trong hợp đồng)"
+                >
                 <input
                   id="offering-code"
                   className={controls.input}
@@ -551,7 +777,16 @@ export function SupplierOfferingsPanel({
                       id="offering-service"
                       className={controls.select}
                       value={draft.serviceId}
-                      onChange={(e) => setDraft((d) => ({ ...d, serviceId: e.target.value }))}
+                      onChange={(e) => {
+                        const nextServiceId = e.target.value
+                        const chosen = servicesCatalog.items.find(item => item.id === nextServiceId)
+                        const suggested = suggestCompatibleOfferingUnit('SERVICE', chosen?.unitCode)
+                        setDraft((d) => ({
+                          ...d,
+                          serviceId: nextServiceId,
+                          unit: !d.unit && suggested ? suggested : d.unit,
+                        }))
+                      }}
                       required
                     >
                       <option value="">— Chọn dịch vụ —</option>
@@ -567,7 +802,16 @@ export function SupplierOfferingsPanel({
                       className={controls.input}
                       placeholder="Nhập UUID dịch vụ (nếu chưa tải được danh mục)"
                       value={draft.serviceId}
-                      onChange={(e) => setDraft((d) => ({ ...d, serviceId: e.target.value }))}
+                      onChange={(e) => {
+                        const nextServiceId = e.target.value
+                        const chosen = servicesCatalog.items.find(item => item.id === nextServiceId)
+                        const suggested = suggestCompatibleOfferingUnit('SERVICE', chosen?.unitCode)
+                        setDraft((d) => ({
+                          ...d,
+                          serviceId: nextServiceId,
+                          unit: !d.unit && suggested ? suggested : d.unit,
+                        }))
+                      }}
                       required
                     />
                   )}
@@ -697,18 +941,54 @@ export function SupplierOfferingsPanel({
                 </>
               )}
 
-              <Field htmlFor="offering-unit" label="Đơn vị tính *" hint="Ví dụ: SESSION, DAY, TRIP, GUEST">
-                <input
+              <Field
+                htmlFor="offering-unit"
+                label="Đơn vị tính *"
+                hint={
+                  unitOptions.find(opt => opt.code === draft.unit)?.hint
+                  ?? (sourceKind === 'WORKFORCE'
+                    ? 'Đơn vị tính quyết định cách tính số lượng và định mức chi phí nhân lực trên chuyến.'
+                    : 'Chọn đơn vị tính chuẩn theo phạm vi cung ứng; hệ thống lưu mã đơn vị chuẩn với máy chủ.')
+                }
+              >
+                <select
                   id="offering-unit"
-                  className={controls.input}
-                  maxLength={30}
+                  className={controls.select}
                   value={draft.unit}
                   onChange={(e) => setDraft((d) => ({ ...d, unit: e.target.value }))}
                   required
-                />
+                >
+                  <option value="">— Chọn đơn vị tính —</option>
+                  {unitOptions.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  <option value={CUSTOM_OFFERING_UNIT_SENTINEL}>Đơn vị khác (nhập thủ công — nâng cao)</option>
+                </select>
               </Field>
 
-              <Field htmlFor="offering-cost" label="Đơn giá vốn *">
+              {draft.unit === CUSTOM_OFFERING_UNIT_SENTINEL && (
+                <Field
+                  htmlFor="offering-unit-custom"
+                  label="Mã đơn vị tùy chỉnh (nâng cao) *"
+                  hint="Tối đa 30 ký tự, không dấu/khoảng trắng (VD: PACKAGE_30M). Đơn vị tùy chỉnh có thể áp dụng quy tắc tính mặc định của hệ thống."
+                >
+                  <input
+                    id="offering-unit-custom"
+                    className={controls.input}
+                    maxLength={30}
+                    value={draft.customUnit}
+                    onChange={(e) => setDraft((d) => ({ ...d, customUnit: e.target.value }))}
+                    required
+                  />
+                </Field>
+              )}
+
+              <Field
+                htmlFor="offering-cost"
+                label={activeUnitShort ? `Đơn giá vốn (theo ${activeUnitShort}) *` : 'Đơn giá vốn *'}
+              >
                 <input
                   id="offering-cost"
                   type="number"
@@ -747,7 +1027,10 @@ export function SupplierOfferingsPanel({
                 </select>
               </Field>
 
-              <Field htmlFor="offering-max-qty" label="Số lượng tối đa (tùy chọn)">
+              <Field
+                htmlFor="offering-max-qty"
+                label={activeUnitShort ? `Số lượng tối đa (tùy chọn · theo ${activeUnitShort})` : 'Số lượng tối đa (tùy chọn)'}
+              >
                 <input
                   id="offering-max-qty"
                   type="number"
@@ -775,30 +1058,32 @@ export function SupplierOfferingsPanel({
                 </select>
               </Field>
 
-              <Field
-                htmlFor="offering-area"
-                label="Giới hạn khu vực trên tàu (tùy chọn)"
-                error={areasError ?? undefined}
-                hint={draft.shipId ? 'Chỉ chọn khu vực thuộc tàu đã chọn.' : 'Chọn tàu trước để lọc khu vực.'}
-              >
-                <select
-                  id="offering-area"
-                  className={controls.select}
-                  value={draft.areaId}
-                  disabled={!draft.shipId}
-                  onChange={(e) => setDraft((d) => ({ ...d, areaId: e.target.value }))}
+              {showAreaRestriction && (
+                <Field
+                  htmlFor="offering-area"
+                  label="Giới hạn khu vực trên tàu (tùy chọn)"
+                  error={areasError ?? undefined}
+                  hint={draft.shipId ? 'Chỉ chọn khu vực thuộc tàu đã chọn.' : 'Chọn tàu trước để lọc khu vực.'}
                 >
-                  <option value="">Không giới hạn khu vực</option>
-                  {shipAreas.map((area) => (
-                    <option key={area.id} value={area.id}>
-                      {area.name ?? 'Khu vực chưa đặt tên'} · Boong {area.deckNumber} ({area.deckName})
-                    </option>
-                  ))}
-                </select>
-              </Field>
+                  <select
+                    id="offering-area"
+                    className={controls.select}
+                    value={draft.areaId}
+                    disabled={!draft.shipId}
+                    onChange={(e) => setDraft((d) => ({ ...d, areaId: e.target.value }))}
+                  >
+                    <option value="">Không giới hạn khu vực</option>
+                    {shipAreas.map((area) => (
+                      <option key={area.id} value={area.id}>
+                        {area.name ?? 'Khu vực chưa đặt tên'} · Boong {area.deckNumber} ({area.deckName})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
 
               <div className={styles.fullSpan}>
-                <Field htmlFor="offering-terms" label="Điều khoản riêng của offering (tùy chọn)">
+                <Field htmlFor="offering-terms" label="Điều khoản riêng của phạm vi cung ứng (tùy chọn)">
                   <textarea
                     id="offering-terms"
                     className={controls.textarea}
@@ -816,13 +1101,8 @@ export function SupplierOfferingsPanel({
               </Button>
             </div>
           </form>
+          )}
         </Panel>
-      ) : selectedContract && !isDraftContract ? (
-        <Notice tone="info" title="Hợp đồng đã chốt phạm vi">
-          Hợp đồng {selectedContract.code} (v{selectedContract.version}) đang ở trạng thái{' '}
-          <strong>{formatContractStatus(selectedContract.status)}</strong>. Chỉ có thể bổ sung offering trên phiên bản
-          Bản nháp.
-        </Notice>
       ) : null}
     </div>
   )

@@ -85,6 +85,7 @@ function decodeMembers(raw: unknown): MemberOption[] {
       memberCode: isNullableString(item.memberCode ?? null) ? (item.memberCode as string | null ?? null) : null,
       fullName: item.fullName,
       positionCode: isNullableString(item.positionCode ?? null) ? (item.positionCode as string | null ?? null) : null,
+      credentialType: isNullableString(item.credentialType ?? null) ? (item.credentialType as string | null ?? null) : null,
       credentialValidUntil: isNullableString(item.credentialValidUntil ?? null) ? (item.credentialValidUntil as string | null ?? null) : null,
       selectable: item.selectable,
       blockers: item.blockers,
@@ -92,7 +93,7 @@ function decodeMembers(raw: unknown): MemberOption[] {
   })
 }
 
-function decodeTeam(raw: unknown): TeamOption {
+export function decodeTeam(raw: unknown): TeamOption {
   if (!isRecord(raw)
     || !isNonEmptyString(raw.teamId)
     || !isNonEmptyString(raw.teamCode)
@@ -115,11 +116,21 @@ function decodeTeam(raw: unknown): TeamOption {
     || !isStringArray(raw.blockers)) {
     throw new ApiError('Dữ liệu đội nhân lực từ máy chủ không đầy đủ hoặc không hợp lệ.', 502)
   }
+  const operationalReady = typeof raw.operationalReady === 'boolean' ? raw.operationalReady : false
+  const planningReady = typeof raw.planningReady === 'boolean' ? raw.planningReady : false
+  const dataOrigin = isNonEmptyString(raw.dataOrigin) ? raw.dataOrigin.trim() : 'UNVERIFIED'
+  const planningBlockers = isStringArray(raw.planningBlockers) ? raw.planningBlockers : []
+  const operationalBlockers = isStringArray(raw.operationalBlockers) ? raw.operationalBlockers : raw.blockers
   return {
     ...(raw as TeamOption),
     members: decodeMembers(raw.members),
     roleCounts: raw.roleCounts,
     blockers: raw.blockers,
+    planningReady,
+    operationalReady,
+    dataOrigin,
+    planningBlockers,
+    operationalBlockers,
   }
 }
 
@@ -163,10 +174,13 @@ export function decodeRequirement(raw: unknown): ResolvedRequirement | null {
     minimumRoleCounts: raw.minimumRoleCounts,
     credentialRequirements: raw.credentialRequirements,
     evidence: typeof raw.evidence === 'string' ? raw.evidence : null,
+    planningReady: typeof raw.planningReady === 'boolean' ? raw.planningReady : false,
+    operationalReady: typeof raw.operationalReady === 'boolean' ? raw.operationalReady : false,
+    dataOrigin: isNonEmptyString(raw.dataOrigin) ? raw.dataOrigin.trim() : 'UNVERIFIED',
   }
 }
 
-function decodeOptions(raw: unknown): WorkforceOptions {
+export function decodeOptions(raw: unknown): WorkforceOptions {
   if (!isRecord(raw)
     || !isRecord(raw.managers)
     || !Array.isArray(raw.offerings)
@@ -196,7 +210,7 @@ function decodeOptions(raw: unknown): WorkforceOptions {
   }
 }
 
-function decodeSummary(raw: unknown): WorkforceSummary {
+export function decodeSummary(raw: unknown): WorkforceSummary {
   if (!isRecord(raw)
     || !Array.isArray(raw.assignments)
     || !isRecord(raw.managers)
@@ -241,9 +255,29 @@ function decodeAssignment(raw: unknown): WorkforceAssignmentResult {
   }
 }
 
+export type WorkforceOptionsParams = {
+  signal?: AbortSignal
+  includePlanning?: boolean
+}
+
 export const supplierWorkforceApi = {
-  options: (cruiseId: string, signal?: AbortSignal) =>
-    apiRequest<unknown>(`${basePath(cruiseId)}/options`, { signal }).then(decodeOptions),
+  options: (
+    cruiseId: string,
+    signalOrParams?: AbortSignal | WorkforceOptionsParams,
+    extraParams?: { includePlanning?: boolean },
+  ) => {
+    const isSignal = signalOrParams != null && typeof (signalOrParams as AbortSignal).aborted === 'boolean'
+    const signal = isSignal
+      ? (signalOrParams as AbortSignal)
+      : (signalOrParams as WorkforceOptionsParams | undefined)?.signal
+    const includePlanning = isSignal
+      ? Boolean(extraParams?.includePlanning)
+      : Boolean((signalOrParams as WorkforceOptionsParams | undefined)?.includePlanning)
+    return apiRequest<unknown>(`${basePath(cruiseId)}/options`, {
+      signal,
+      ...(includePlanning ? { query: { includePlanning: true } } : {}),
+    }).then(decodeOptions)
+  },
 
   summary: (cruiseId: string, signal?: AbortSignal) =>
     apiRequest<unknown>(basePath(cruiseId), { signal }).then(decodeSummary),
@@ -264,6 +298,7 @@ export const supplierWorkforceApi = {
       body: {
         teamId: input.teamId,
         expectedTeamRevision: input.expectedTeamRevision,
+        ...(input.allowPlanningEstimate === true ? { allowPlanningEstimate: true } : {}),
       },
     }).then(decodeAssignment),
 
