@@ -517,65 +517,6 @@ export function isStationEligibleOffering(
   return Boolean(contract && offering && contract.engagementType === 'LONG_TERM' && offering.serviceId)
 }
 
-export type SupplierReadinessSummary = {
-  classified: boolean
-  verified: boolean
-  active: boolean
-  readyForSupplySelection: boolean
-  blockers: string[]
-  nextStep: string
-}
-
-export function evaluateSupplierReadiness(
-  classification: Pick<SupplierClassificationDto, 'status' | 'verificationStatus' | 'engagementType' | 'capabilities'>,
-  contracts?: readonly SupplierContractDto[],
-): SupplierReadinessSummary {
-  const validCapabilities = classification.capabilities.filter(isAssignableExternalCapability)
-  const classified = Boolean(classification.engagementType && validCapabilities.length > 0)
-  const verified = classification.verificationStatus === 'VERIFIED'
-  const active = classification.status === 'ACTIVE'
-  const blockers: string[] = []
-
-  if (!classified) {
-    blockers.push('Chưa phân loại hình thức hợp tác hoặc chưa gắn năng lực cung ứng bên ngoài.')
-  }
-  if (!verified) {
-    blockers.push(
-      classification.verificationStatus === 'REJECTED'
-        ? 'Hồ sơ nhà cung cấp đã bị từ chối xác minh.'
-        : 'Hồ sơ nhà cung cấp chưa được xác minh.',
-    )
-  }
-  if (!active) {
-    blockers.push('Nhà cung cấp đang tạm ngưng hoạt động.')
-  }
-
-  const hasActiveContract = Boolean(contracts?.some((c) => c.status === 'ACTIVE'))
-  if (contracts && !hasActiveContract) {
-    blockers.push('Chưa có hợp đồng cung ứng ở trạng thái Đang hiệu lực.')
-  }
-
-  let nextStep = 'Đối tác đã sẵn sàng cho vận hành hợp đồng, station và danh mục nhân sự.'
-  if (!classified) {
-    nextStep = 'Thực hiện phân loại hình thức hợp tác và năng lực cung ứng ở tab Phân loại năng lực.'
-  } else if (!verified || !active) {
-    nextStep = 'Hoàn tất xác minh và kích hoạt hồ sơ nhà cung cấp trước khi kích hoạt hợp đồng hoặc nhân sự.'
-  } else if (contracts && contracts.length === 0) {
-    nextStep = 'Tạo hợp đồng bản nháp đầu tiên và bổ sung phạm vi cung ứng (offering).'
-  } else if (contracts && !hasActiveContract) {
-    nextStep = 'Bổ sung đầy đủ offering cho hợp đồng nháp và kích hoạt bằng chứng từ đã ký.'
-  }
-
-  return {
-    classified,
-    verified,
-    active,
-    readyForSupplySelection: classified && verified && active && (contracts ? hasActiveContract : true),
-    blockers,
-    nextStep,
-  }
-}
-
 /** Group contracts by code, sorted by version descending within each group. */
 export function groupContractsByCode(
   contracts: readonly SupplierContractDto[],

@@ -107,6 +107,17 @@ export function SupplierStationsPanel({
   )
   const stationsError = stationsKey && !stationsLoading ? stationsState.error : null
 
+  const [stationReferences,setStationReferences]=useState<{key:string;areas:Map<string,string>;terminals:Map<string,string>}>({key:'',areas:new Map(),terminals:new Map()})
+  useEffect(()=>{
+    if(!stations.length)return
+    const controller=new AbortController()
+    void Promise.all([...new Set(stations.map(station=>station.shipId))].map(async shipId=>{
+      const results=await Promise.allSettled([supplierV3Api.listShipAreas(shipId,controller.signal),supplierV3Api.listShipPosTerminals(shipId,controller.signal)])
+      return {areas:results[0].status==='fulfilled'?results[0].value:[],terminals:results[1].status==='fulfilled'?results[1].value:[]}
+    })).then(rows=>{if(!controller.signal.aborted)setStationReferences({key:stationsKey,areas:new Map(rows.flatMap(row=>row.areas.map(area=>[area.id,area.name??'Khu vực chưa đặt tên'] as const))),terminals:new Map(rows.flatMap(row=>row.terminals.map(terminal=>[terminal.terminalId,terminal.name] as const)))})})
+    return()=>controller.abort()
+  },[stations,stationsKey])
+
   const [ships, setShips] = useState<ShipReference[]>([])
   const [selectedShipId, setSelectedShipId] = useState('')
   const [shipResState, setShipResState] = useState<{
@@ -449,12 +460,12 @@ export function SupplierStationsPanel({
                 <tr key={station.stationId}>
                   <td>
                     <div className={styles.nameCell}>
-                      <strong>{ship ? `${ship.name} (${ship.code})` : station.shipId}</strong>
+                      <strong>{ship ? `${ship.name} (${ship.code})` : 'Chưa xác định tên tàu'}</strong>
                       <span className={styles.subtext}>Mã station: {station.stationId.slice(0, 8)}…</span>
                     </div>
                   </td>
-                  <td className={styles.mono}>{station.areaId}</td>
-                  <td className={styles.mono}>{station.terminalId}</td>
+                  <td>{stationReferences.key===stationsKey?stationReferences.areas.get(station.areaId)??'Chưa xác định khu vực':'Đang tải khu vực…'}<details><summary>Thông tin liên kết</summary><span className={styles.mono}>{station.areaId}</span></details></td>
+                  <td>{stationReferences.key===stationsKey?stationReferences.terminals.get(station.terminalId)??'Chưa xác định máy POS':'Đang tải máy POS…'}<details><summary>Thông tin liên kết</summary><span className={styles.mono}>{station.terminalId}</span></details></td>
                   <td className={styles.numeric}>v{station.revision}</td>
                   <td>
                     {station.placementReady ? (

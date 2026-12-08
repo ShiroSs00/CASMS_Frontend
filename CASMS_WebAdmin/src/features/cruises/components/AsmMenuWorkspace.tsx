@@ -6,6 +6,7 @@ import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel }
 import { asmSupplyApi, type SupplySelection } from '../api/asm-v3-api'
 import {
   cruiseMenuApi,
+  type CruiseMenuContext,
   type CruiseMenuOption,
   type CruiseMenuOptionsView,
   type SelectedCruiseMenuItem,
@@ -25,6 +26,7 @@ import {
   type MenuItemFieldErrors,
   type MenuSaveIntent,
 } from '../model/cruise-menu'
+import { formatMoney } from '../model/crm-v3-economics'
 import styles from './AsmCruiseWorkspace.module.css'
 
 const fmtVnd = (v: string | number | null | undefined) => {
@@ -119,7 +121,7 @@ export function AsmMenuWorkspace({
   onChanged: () => void
 }) {
   const [epoch, setEpoch] = useState(0)
-  const [modalScheduleId, setModalScheduleId] = useState<string | null>(null)
+  const [modalContext, setModalContext] = useState<CruiseMenuContext | null>(null)
   const [optionsView, setOptionsView] = useState<CruiseMenuOptionsView | null>(null)
   const [optionsLoading, setOptionsLoading] = useState(false)
   const [optionsError, setOptionsError] = useState('')
@@ -146,18 +148,19 @@ export function AsmMenuWorkspace({
     useCallback(
       async signal => {
         if (!shouldLoad) return null
-        const [supply, menus] = await Promise.all([
+        const [supply, menus, names] = await Promise.all([
           asmSupplyApi.list(cruiseId, signal),
           cruiseMenuApi.listMenus(cruiseId, signal),
+          cruiseMenuApi.occurrenceNames(cruiseId, signal),
         ])
-        return { supply, menus }
+        return { supply, menus, names }
       },
       [cruiseId, shouldLoad],
     ),
   )
 
-  const serviceAssignments = useMemo<SupplySelection[]>(
-    () => (dataQuery.data?.supply ?? []).filter(row => Boolean(row.serviceScheduleId && row.supplierId) && row.status !== 'CANCELLED'),
+  const menuAssignments = useMemo<SupplySelection[]>(
+    () => (dataQuery.data?.supply ?? []).filter(row => Boolean(row.supplierId) && Boolean(row.serviceScheduleId) !== Boolean(row.activityId) && !row.excursionId && row.status !== 'CANCELLED'),
     [dataQuery.data?.supply],
   )
 
@@ -167,13 +170,13 @@ export function AsmMenuWorkspace({
   )
 
   const modalAssignmentInvalidated = Boolean(
-    modalScheduleId
+    modalContext
     && optionsView
     && !dataQuery.loading
     && !dataQuery.stale
     && dataQuery.data
-    && !serviceAssignments.some(
-      row => row.assignmentId === optionsView.assignmentId && row.serviceScheduleId === modalScheduleId,
+    && !menuAssignments.some(
+      row => row.assignmentId === optionsView.assignmentId && (modalContext.kind === 'ACTIVITY' ? row.activityId : row.serviceScheduleId) === modalContext.occurrenceId,
     ),
   )
 
@@ -214,13 +217,13 @@ export function AsmMenuWorkspace({
     return { selectedCount, totalCount: activeMenu.items.length, totalCost, totalRevenue, hasQty }
   }, [activeMenu, drafts])
 
-  async function openMenuSelector(scheduleId: string, preserveDrafts = false) {
+  async function openMenuSelector(context: CruiseMenuContext, preserveDrafts = false) {
     loadAbortRef.current?.abort()
     const controller = new AbortController()
     loadAbortRef.current = controller
     const seq = ++loadSeqRef.current
 
-    setModalScheduleId(scheduleId)
+    setModalContext(context)
     if (!preserveDrafts) {
       setOptionsView(null)
       setDrafts({})
@@ -232,7 +235,7 @@ export function AsmMenuWorkspace({
     setOptionsError('')
     setOptionsLoading(true)
     try {
-      const view = await cruiseMenuApi.menuOptions(cruiseId, scheduleId, controller.signal, includePlanning)
+      const view = await (context.kind === 'ACTIVITY' ? cruiseMenuApi.activityMenuOptions : cruiseMenuApi.menuOptions)(cruiseId, context.occurrenceId, controller.signal, includePlanning)
       if (seq !== loadSeqRef.current) return
       setOptionsView(view)
       if (!preserveDrafts) {
@@ -253,7 +256,7 @@ export function AsmMenuWorkspace({
   function closeModal() {
     if (saving || pendingIntent) return
     loadAbortRef.current?.abort()
-    setModalScheduleId(null)
+    setModalContext(null)
     setOptionsView(null)
     setFieldErrors({})
     setSaveError('')
@@ -261,6 +264,7 @@ export function AsmMenuWorkspace({
   }
 
   function updateDraft(menuItemId: string, patch: Partial<MenuItemDraft>) {
+    setSaveError('')
     setConfirmHybridClear(false)
     setDrafts(prev => {
       const current: MenuItemDraft = prev[menuItemId] ?? {
@@ -289,12 +293,12 @@ export function AsmMenuWorkspace({
     setSaving(true)
     setSaveError('')
     try {
-      const canonical = await cruiseMenuApi.menuOptions(cruiseId, intent.scheduleId, undefined, includePlanning)
+      const canonical = await (intent.context.kind === 'ACTIVITY' ? cruiseMenuApi.activityMenuOptions : cruiseMenuApi.menuOptions)(cruiseId, intent.context.occurrenceId, undefined, includePlanning)
       const outcome = reconcileMenuOptionsView(canonical, intent)
       if (outcome === 'confirmed') {
         setPendingIntent(null)
         setConfirmHybridClear(false)
-        setModalScheduleId(null)
+        setModalContext(null)
         setOptionsView(null)
         setFeedback(
           intent.items.length === 0
@@ -304,9 +308,8 @@ export function AsmMenuWorkspace({
         setEpoch(e => e + 1)
         onChanged()
       } else if (outcome === 'unchanged') {
-        setPendingIntent(null)
         setOptionsView(canonical)
-        setSaveError('Máy chủ vẫn giữ phiên bản phân công trước đó (chưa áp dụng thay đổi). Bạn có thể rà soát lại và gửi lại.')
+        setSaveError('Máy chủ chưa phản ánh thay đổi. Kết quả yêu cầu vẫn chưa xác định; tiếp tục đối chiếu, không gửi lại PUT.')
       } else {
         setPendingIntent(null)
         setOptionsView(canonical)
@@ -321,7 +324,7 @@ export function AsmMenuWorkspace({
   }
 
   async function handleSave(allowHybridClearConfirmed = false) {
-    if (!modalScheduleId || !optionsView || !activeMenu || !canWrite || !activeMenuSelectable || modalAssignmentInvalidated || pendingIntent || saveLockRef.current) return
+    if (!modalContext || !optionsView || !activeMenu || !canWrite || !activeMenuSelectable || modalAssignmentInvalidated || pendingIntent || saveLockRef.current) return
     const validation = validateMenuDrafts(activeMenu, optionsView.fulfillmentMode, drafts, hasExistingSelections)
     setFieldErrors(validation.fieldErrors)
     if (!validation.valid) {
@@ -341,7 +344,7 @@ export function AsmMenuWorkspace({
 
     const intent: MenuSaveIntent = {
       cruiseId,
-      scheduleId: modalScheduleId,
+      context: modalContext,
       assignmentId: optionsView.assignmentId,
       expectedAssignmentRevision: optionsView.assignmentRevision,
       menuId: activeMenu.menuId,
@@ -354,7 +357,7 @@ export function AsmMenuWorkspace({
     setSaving(true)
     setSaveError('')
     try {
-      const saved = await cruiseMenuApi.saveMenu(cruiseId, intent.scheduleId, {
+      const saved = await (intent.context.kind === 'ACTIVITY' ? cruiseMenuApi.saveActivityMenu : cruiseMenuApi.saveMenu)(cruiseId, intent.context.occurrenceId, {
         assignmentId: intent.assignmentId,
         menuId: intent.menuId,
         expectedMenuVersion: intent.expectedMenuVersion,
@@ -366,7 +369,7 @@ export function AsmMenuWorkspace({
         throw new ApiError('Danh sách món trả về chưa khớp với dữ liệu vừa gửi. Đang chuyển sang đối chiếu máy chủ.', 502)
       }
       // Canonical readback via menu-options to verify assignmentRevision incremented and selections persisted.
-      const canonical = await cruiseMenuApi.menuOptions(cruiseId, intent.scheduleId, undefined, includePlanning)
+      const canonical = await (intent.context.kind === 'ACTIVITY' ? cruiseMenuApi.activityMenuOptions : cruiseMenuApi.menuOptions)(cruiseId, intent.context.occurrenceId, undefined, includePlanning)
       if (reconcileMenuOptionsView(canonical, intent) !== 'confirmed') {
         setPendingIntent(intent)
         setSaveError('Đã ghi nhận phản hồi nhưng chưa xác minh được phiên bản phân công mới trên máy chủ. Hãy bấm đối chiếu trước khi thao tác tiếp.')
@@ -374,14 +377,14 @@ export function AsmMenuWorkspace({
       }
       setConfirmHybridClear(false)
       setPendingIntent(null)
-      setModalScheduleId(null)
+      setModalContext(null)
       setOptionsView(null)
       setFeedback(
         intent.items.length === 0
-          ? 'Đã xóa toàn bộ món thực đơn cho dịch vụ.'
+          ? 'Đã xóa toàn bộ món thực đơn cho chương trình.'
           : intent.allowPlanningEstimate
-            ? `Đã lưu ${intent.items.length} món thực đơn dự kiến cho dịch vụ.`
-            : `Đã lưu ${intent.items.length} món thực đơn và giá bán đề xuất cho dịch vụ.`,
+            ? `Đã lưu ${intent.items.length} món thực đơn dự kiến cho chương trình.`
+            : `Đã lưu ${intent.items.length} món thực đơn và giá bán đề xuất cho chương trình.`,
       )
       setEpoch(e => e + 1)
       onChanged()
@@ -391,12 +394,12 @@ export function AsmMenuWorkspace({
         setSaveError(formatError(cause, 'Bạn không có quyền chỉnh sửa thực đơn của chuyến này.'))
       } else if (cause instanceof ApiError && cause.status === 409) {
         setSaveError(formatError(cause, 'Phiên bản thực đơn hoặc phân công nguồn cung đã thay đổi.'))
-        void openMenuSelector(intent.scheduleId, true)
+        void openMenuSelector(intent.context, true)
       } else if (mutationOutcomeUnknown(cause)) {
         setPendingIntent(intent)
         setSaveError('Chưa xác nhận được kết quả lưu từ máy chủ. Bấm "Đối chiếu thực đơn từ máy chủ" thay vì gửi lại.')
       } else {
-        setSaveError(formatError(cause, 'Không lưu được thực đơn dịch vụ.'))
+        setSaveError(formatError(cause, 'Không lưu được thực đơn chương trình.'))
       }
     } finally {
       setSaving(false)
@@ -409,41 +412,44 @@ export function AsmMenuWorkspace({
   return (
     <Panel
       title="Thực đơn & giá bán đề xuất"
-      subtitle="Chọn thực đơn nhà cung cấp cho các dịch vụ đã gán nguồn cung. Giá bán đề xuất được CRM rà soát trong hồ sơ và chưa phải giá bán POS chính thức."
+      subtitle="Chọn thực đơn nhà cung cấp cho dịch vụ và hoạt động đã gán nguồn cung. Giá bán đề xuất được CRM rà soát trong hồ sơ và chưa phải giá bán POS chính thức."
     >
       {feedback && (
         <Notice title="Đã cập nhật thực đơn" tone="success">
           {feedback}
         </Notice>
       )}
-      {dataQuery.loading && <Loading label="Đang tải danh sách thực đơn dịch vụ…" />}
+      {dataQuery.loading && <Loading label="Đang tải danh sách thực đơn chương trình…" />}
       {dataQuery.error && (
-        <Notice title="Không tải được thực đơn dịch vụ" tone="error">
-          {formatError(dataQuery.error, 'Không tải được dữ liệu thực đơn dịch vụ.')}{' '}
+        <Notice title="Không tải được thực đơn chương trình" tone="error">
+          {formatError(dataQuery.error, 'Không tải được dữ liệu thực đơn chương trình.')}{' '}
           <Button size="compact" tone="secondary" onClick={() => dataQuery.retry()}>Thử lại</Button>
         </Notice>
       )}
 
       {!dataQuery.loading && !dataQuery.error && (
         <div className={styles.workspace}>
-          {serviceAssignments.length === 0 ? (
-            <Empty title="Chưa có dịch vụ nào được gán nguồn cung">
-              <p>Gán nhà cung cấp ở mục Dịch vụ phía trên trước khi chọn thực đơn.</p>
+          {menuAssignments.length === 0 ? (
+            <Empty title="Chưa có dịch vụ hoặc hoạt động được gán nguồn cung">
+              <p>Gán nguồn cung cho dịch vụ hoặc hoạt động phía trên trước khi chọn thực đơn.</p>
             </Empty>
           ) : (
             <DataTable
-              label="Nguồn cung dịch vụ có thể gắn thực đơn"
-              headers={['Lịch dịch vụ', 'Hình thức cung ứng', 'Đơn giá nguồn cung', 'Số lượng', 'Món đã chọn', 'Thao tác']}
+              label="Nguồn cung dịch vụ và hoạt động có thể gắn thực đơn"
+              headers={['Dịch vụ / hoạt động', 'Hình thức cung ứng', 'Đơn giá nguồn cung', 'Số lượng', 'Món đã chọn', 'Thao tác']}
               numericColumns={[2, 3]}
             >
-              {serviceAssignments.map(r => {
+              {menuAssignments.map(r => {
+                const context: CruiseMenuContext = { kind: r.activityId ? 'ACTIVITY' : 'SERVICE', occurrenceId: r.activityId ?? r.serviceScheduleId! }
+                const sourceNames = context.kind === 'ACTIVITY' ? dataQuery.data?.names.activities : dataQuery.data?.names.services
+                const businessName = sourceNames?.find(p => p.id === context.occurrenceId)?.name ?? 'Chưa xác định tên chương trình'
                 const count = savedMenus.filter(m => m.supplyAssignmentId === r.assignmentId).length
                 const rowServiceOnly = r.fulfillmentMode === 'SERVICE_ONLY'
                 return (
                   <tr key={r.assignmentId}>
-                    <td>{r.serviceScheduleId ?? '—'}</td>
+                    <td><strong>{businessName}</strong><div className={styles.summaryLabel}>{context.kind === 'ACTIVITY' ? 'Hoạt động trên tàu' : 'Dịch vụ'}</div></td>
                     <td>{r.fulfillmentMode ? (fulfillmentModeLabels[r.fulfillmentMode] ?? r.fulfillmentMode) : 'Chưa xác minh'}</td>
-                    <td data-numeric="true">{fmtVnd(r.unitCost)}</td>
+                    <td data-numeric="true">{r.currency?formatMoney(r.unitCost,r.currency):'Chưa xác định tiền tệ'}</td>
                     <td data-numeric="true">{String(r.quantity)}</td>
                     <td>
                       {rowServiceOnly ? (
@@ -461,8 +467,8 @@ export function AsmMenuWorkspace({
                         <Button
                           size="compact"
                           tone="secondary"
-                          disabled={!r.serviceScheduleId}
-                          onClick={() => r.serviceScheduleId && void openMenuSelector(r.serviceScheduleId)}
+                          disabled={!context.occurrenceId}
+                          onClick={() => void openMenuSelector(context)}
                         >
                           {canWrite ? 'Chọn thực đơn' : 'Xem tùy chọn'}
                         </Button>
@@ -503,9 +509,9 @@ export function AsmMenuWorkspace({
         </div>
       )}
 
-      {modalScheduleId && (
+      {modalContext && (
         <Modal
-          title="Thực đơn & giá bán đề xuất"
+          title={`Thực đơn ${modalContext.kind === 'ACTIVITY' ? 'hoạt động' : 'dịch vụ'} & giá bán đề xuất`}
           wide
           busy={saving || Boolean(pendingIntent)}
           onClose={closeModal}
@@ -543,7 +549,7 @@ export function AsmMenuWorkspace({
           {optionsLoading && <Loading label="Đang tải thực đơn nhà cung cấp…" />}
           {optionsError && <Notice title="Không tải được thực đơn" tone="error">{optionsError}</Notice>}
           {modalAssignmentInvalidated && (
-            <Notice title="Nguồn cung dịch vụ đã thay đổi hoặc bị hủy" tone="warning">
+            <Notice title="Nguồn cung chương trình đã thay đổi hoặc bị hủy" tone="warning">
               Phân công nguồn cung gắn với trình chọn thực đơn này không còn hiệu lực. Đóng cửa sổ và mở lại từ phân công hiện hành để tránh lưu nhầm.
             </Notice>
           )}

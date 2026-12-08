@@ -1,8 +1,11 @@
+import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import {
   formatMoney,
   formatSupplierV3Error,
+  WORKFORCE_POSITION_LABELS, MEMBER_STATUS_LABELS,
+  type SupplierCapability,
   type SupplierOfferingDto,
   type SupplierWorkforceMemberDto,
 } from '../model/supplier-v3'
@@ -51,14 +54,18 @@ const trafficScopeLabels: Record<string, string> = {
 export function SupplierWorkforceTeamsPanel({
   supplierId,
   workforceMembers,
+  capabilities,
   canUpdate,
   onChanged,
 }: {
   supplierId: string
+  capabilities: readonly SupplierCapability[]
   workforceMembers: SupplierWorkforceMemberDto[]
   canUpdate: boolean
   onChanged?: () => void
 }) {
+  const references=useSupplierReferenceOptions()
+  const defaultTeamType=capabilities.includes('CREW_SUPPLY')?'SHIP_CREW':'HOUSEKEEPING'
   const [teams, setTeams] = useState<WorkforceTeam[]>([])
   const [offerings, setOfferings] = useState<Array<SupplierOfferingDto & { contractNumber?: string }>>([])
   const [ships, setShips] = useState<ShipReference[]>([])
@@ -79,7 +86,7 @@ export function SupplierWorkforceTeamsPanel({
   const [form, setForm] = useState({
     teamCode: '',
     teamName: '',
-    teamType: 'SHIP_CREW',
+    teamType: defaultTeamType,
     offeringId: '',
     shipId: '',
     shipTypeId: '',
@@ -96,6 +103,10 @@ export function SupplierWorkforceTeamsPanel({
     evidence: '',
   })
   const [roleEntries, setRoleEntries] = useState<RoleCountEntry[]>([{ positionCode: 'CAPTAIN', count: '1' }])
+
+  const positions=form.teamType==='HOUSEKEEPING'?references.data?.housekeepingPositions??[]:references.data?.crewPositions??[]
+  const compatibleOfferings=offerings.filter(o=>o.workforcePosition && positions.includes(o.workforcePosition) && !o.areaId)
+  const teamSupported=(type:string)=>type==='HOUSEKEEPING'?capabilities.includes('HOUSEKEEPING_CREW'):capabilities.includes('CREW_SUPPLY')
 
   const reload = useCallback(() => {
     setLoading(true)
@@ -142,7 +153,7 @@ export function SupplierWorkforceTeamsPanel({
     setForm({
       teamCode: '',
       teamName: '',
-      teamType: 'SHIP_CREW',
+      teamType: defaultTeamType,
       offeringId: '',
       shipId: '',
       shipTypeId: '',
@@ -158,7 +169,7 @@ export function SupplierWorkforceTeamsPanel({
       costComponent: 'ALL_IN',
       evidence: '',
     })
-    setRoleEntries([{ positionCode: 'CAPTAIN', count: '1' }])
+    setRoleEntries([{ positionCode: defaultTeamType==='HOUSEKEEPING'?'HOUSEKEEPING':'CAPTAIN', count: '1' }])
     setEditorTarget('new')
   }
 
@@ -196,6 +207,7 @@ export function SupplierWorkforceTeamsPanel({
       setActionError('Định biên chức danh cần có ít nhất một chức danh với số lượng nguyên dương.')
       return
     }
+    if (!references.data || !teamSupported(form.teamType) || Object.keys(parsedRoles).some(code=>!positions.includes(code)) || form.offeringId && !compatibleOfferings.some(o=>o.offeringId===form.offeringId)) { setActionError('Chọn loại đội, chức danh và phạm vi hợp đồng phù hợp với năng lực nhà cung ứng. Giá trị cũ được giữ để đối chiếu.'); return }
     if (form.teamType === 'SHIP_CREW' && parsedRoles.CAPTAIN !== 1) {
       setActionError('Đội vận hành tàu bắt buộc có đúng 1 thuyền trưởng.')
       return
@@ -251,6 +263,8 @@ export function SupplierWorkforceTeamsPanel({
 
   async function saveRoster() {
     if (!rosterTarget || !canUpdate || lock.current) return
+    const supported=rosterTarget.teamType==='HOUSEKEEPING'?references.data?.housekeepingPositions??[]:references.data?.crewPositions??[]
+    if (!references.data || selectedMembers.some(id=>!supported.includes(workforceMembers.find(m=>m.memberId===id)?.positionCode??''))) { setActionError('Có thành viên không phù hợp loại đội. Giữ nguyên danh sách hiện tại và đối chiếu trước khi lưu.'); return }
     lock.current = true
     setBusyId('roster')
     setActionError(null)
@@ -419,8 +433,9 @@ export function SupplierWorkforceTeamsPanel({
               </Field>
               <Field htmlFor="wt-type" label="Loại đội *">
                 <select id="wt-type" value={form.teamType} onChange={e => setForm(f => ({ ...f, teamType: e.target.value }))}>
-                  <option value="SHIP_CREW">Đội vận hành tàu</option>
-                  <option value="HOUSEKEEPING">Đội buồng phòng</option>
+                  {capabilities.includes('CREW_SUPPLY')&&<option value="SHIP_CREW">Đội vận hành tàu</option>}
+                  {capabilities.includes('HOUSEKEEPING_CREW')&&<option value="HOUSEKEEPING">Đội buồng phòng</option>}
+                  {!teamSupported(form.teamType)&&<option value={form.teamType}>Loại đội hiện có không phù hợp năng lực</option>}
                 </select>
               </Field>
               <Field htmlFor="wt-scope" label="Phạm vi tuyến *">
@@ -433,12 +448,12 @@ export function SupplierWorkforceTeamsPanel({
               <Field htmlFor="wt-offering" label="Phạm vi hợp đồng cung ứng">
                 <select id="wt-offering" value={form.offeringId} onChange={e => setForm(f => ({ ...f, offeringId: e.target.value }))}>
                   <option value="">Không gắn phạm vi hợp đồng</option>
-                  {offerings.map(off => (
+                  {compatibleOfferings.map(off => (
                     <option key={off.offeringId} value={off.offeringId}>
                       {off.code} {off.contractNumber ? `(${off.contractNumber})` : ''} · {formatMoney(off.unitCost, off.currency)}
                     </option>
                   ))}
-                  {form.offeringId && !offerings.some(o => o.offeringId === form.offeringId) && (
+                  {form.offeringId && !compatibleOfferings.some(o => o.offeringId === form.offeringId) && (
                     <option value={form.offeringId}>Phạm vi hợp đồng đã chọn</option>
                   )}
                 </select>
@@ -490,6 +505,7 @@ export function SupplierWorkforceTeamsPanel({
               label="Định biên chức danh trong đội *"
               entries={roleEntries}
               onChange={setRoleEntries}
+              positions={positions}
             />
 
             <Field htmlFor="wt-evidence" label="Căn cứ xác minh *">
@@ -520,6 +536,8 @@ export function SupplierWorkforceTeamsPanel({
               <DataTable label="Nhân sự nhà cung cấp" headers={['Chọn', 'Họ tên', 'Chức danh', 'Hạn chứng chỉ', 'Trạng thái']}>
                 {workforceMembers.map(member => {
                   const checked = selectedMembers.includes(member.memberId)
+                  const allowedPositions=rosterTarget.teamType==='HOUSEKEEPING'?references.data?.housekeepingPositions??[]:references.data?.crewPositions??[]
+                  const compatible=allowedPositions.includes(member.positionCode)
                   return (
                     <tr key={member.memberId}>
                       <td>
@@ -527,6 +545,7 @@ export function SupplierWorkforceTeamsPanel({
                           type="checkbox"
                           aria-label={`Chọn ${member.fullName}`}
                           checked={checked}
+                          disabled={!compatible&&!checked}
                           onChange={() =>
                             setSelectedMembers(prev =>
                               checked ? prev.filter(id => id !== member.memberId) : [...prev, member.memberId],
@@ -535,9 +554,9 @@ export function SupplierWorkforceTeamsPanel({
                         />
                       </td>
                       <th scope="row">{member.fullName} ({member.memberCode})</th>
-                      <td>{positionCodeLabel(member.positionCode)}</td>
+                      <td>{WORKFORCE_POSITION_LABELS[member.positionCode]??positionCodeLabel(member.positionCode)}{!compatible&&<span className={styles.subtext}> — Không phù hợp loại đội</span>}</td>
                       <td>{member.credentialValidUntil ?? 'Chưa có'}</td>
-                      <td>{member.status}</td>
+                      <td>{MEMBER_STATUS_LABELS[member.status]??'Chưa xác định'}</td>
                     </tr>
                   )
                 })}

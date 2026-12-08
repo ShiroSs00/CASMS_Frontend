@@ -1,5 +1,27 @@
 [
   {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/menu",
+    "mode": "ANY",
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/menu-options",
+    "mode": "ANY",
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
     "method": "GET",
     "path": "/tax-rates",
     "mode": "ALL",

@@ -568,6 +568,7 @@ export function SupplierOperationsDetailPage() {
                   key={supplierId}
                   supplierId={supplierId}
                   workforceMembers={workforce}
+                  capabilities={classification.capabilities}
                   onChanged={reloadWorkspace}
                   canUpdate={canUpdate}
                 />
