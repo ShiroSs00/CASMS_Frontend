@@ -185,3 +185,171 @@
 .inboxLookupField {
   flex: 1 1 320px;
 }
+
+.statusGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3, 12px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+}
+
+@media (max-width: 720px) {
+  .statusGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.statusCell {
+  display: grid;
+  gap: var(--space-1, 4px);
+}
+
+.statusLabel {
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+  font-weight: 600;
+}
+
+.statusValue {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.persistedCard {
+  display: grid;
+  gap: var(--space-4, 16px);
+  padding: var(--space-4, 16px);
+  background: var(--surface-subtle, #f7fafb);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.persistedMetric {
+  display: grid;
+  gap: 2px;
+}
+
+.persistedMetric dt {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.persistedMetric dd {
+  margin: 0;
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg, #0b2a4a);
+  overflow-wrap: anywhere;
+}
+
+.persistedDetails {
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+  padding-top: var(--space-3, 12px);
+}
+
+.persistedDetails summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.persistedDetailsBody {
+  display: grid;
+  gap: var(--space-3, 12px);
+  margin-top: var(--space-3, 12px);
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.persistedDetailsBody p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sectionHeaderRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.addonList {
+  display: grid;
+  gap: var(--space-3, 12px);
+  margin-top: var(--space-3, 12px);
+}
+
+.addonCard {
+  display: grid;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.addonCardHistorical {
+  background: var(--surface-subtle, #f7fafb);
+  opacity: 0.92;
+}
+
+.addonCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.addonMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3, 12px);
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .addonMetrics {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vnDateTimeGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--space-2, 8px);
+}
+
+@media (max-width: 480px) {
+  .vnDateTimeGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tabPanel {
+  display: grid;
+  gap: var(--space-5, 20px);
+}
+
+.tabPanel[hidden] {
+  display: none;
+}
+
+.compactEmptyCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px) var(--space-5, 20px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+}

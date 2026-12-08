@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { RegulationWorkspaceTabs } from '../components/RegulationUI'
 import { regulationDocumentApi } from '../api/regulation-document-api'
 import {
   documentDate,
@@ -71,26 +72,14 @@ export function RegulationDocumentListPage() {
   return (
     <div className={styles.workspace}>
       <PageHeader
-        title="Quản lý quy định"
-        description="Văn bản chính sách dùng chung được quản lý theo phiên bản, ngày hiệu lực và quy trình phát hành."
+        title="Văn bản chính sách"
+        description="Tài liệu quy định theo phiên bản, ngày hiệu lực và quy trình phát hành."
         actions={access.has('REGULATION_CREATE') && (
           <ButtonLink to={documentRoot + '/new'}>Tạo văn bản</ButtonLink>
         )}
       />
 
-      <nav className={styles.workspaceNav} aria-label="Phân loại quản lý quy định">
-        <div className={styles.navTabs}>
-          <ButtonLink tone="primary" size="compact" autoWidth to={documentRoot}>
-            Văn bản chính sách
-          </ButtonLink>
-          <ButtonLink tone="secondary" size="compact" autoWidth to="/operations/regulations">
-            Quy tắc vận hành
-          </ButtonLink>
-        </div>
-        <p className={styles.navCaption}>
-          Văn bản chính sách là tài liệu quy định đọc được theo phiên bản; Quy tắc vận hành là tập điều kiện có cấu trúc đang được hệ thống kiểm tra trong đặt chỗ và làm thủ tục.
-        </p>
-      </nav>
+      <RegulationWorkspaceTabs active="documents" />
 
       <Panel>
         <form key={filterFormKey} className={styles.filterForm} onSubmit={applyFilters}>

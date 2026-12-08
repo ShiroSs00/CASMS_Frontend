@@ -365,3 +365,153 @@
 .currentRow {
   background: color-mix(in srgb, var(--brand-teal) 6%, var(--surface-default));
 }
+
+/* UX-04: True WYSIWYG Editor & Editor-First Layout */
+.docEditorShell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.docWritingColumn {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.docMetaSidebar {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  position: sticky;
+  top: var(--space-4);
+}
+
+.bilingualGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.langCard {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.langCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.langLabel {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wysiwygSurface {
+  min-height: 320px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-default, #ffffff);
+  color: var(--text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--text-base);
+  line-height: 1.65;
+  outline: none;
+  position: relative;
+}
+
+.wysiwygSurface:focus {
+  border-color: var(--brand-teal);
+  box-shadow: 0 0 0 3px rgba(14, 107, 122, 0.18);
+}
+
+.wysiwygSurface[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: var(--text-secondary);
+  opacity: 0.65;
+  pointer-events: none;
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-4);
+}
+
+.wysiwygSurface h1 {
+  margin: 0 0 var(--space-3);
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--brand-navy);
+}
+
+.wysiwygSurface h2 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--brand-navy);
+}
+
+.wysiwygSurface h3 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wysiwygSurface p {
+  margin: 0 0 var(--space-2);
+}
+
+.wysiwygSurface ul,
+.wysiwygSurface ol {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+}
+
+.wysiwygSurface li {
+  margin-bottom: var(--space-1);
+}
+
+.toolbarActiveTarget {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-default);
+  border: 1px solid var(--border-default);
+}
+
+.docActionBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-default);
+}
+
+@media (max-width: 1100px) {
+  .docEditorShell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .docMetaSidebar {
+    position: static;
+  }
+}
+
+@media (max-width: 900px) {
+  .bilingualGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

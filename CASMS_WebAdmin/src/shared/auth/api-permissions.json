@@ -2,10 +2,12 @@
   {
     "method": "GET",
     "path": "/cruise-plans/{cruiseId}/insurance",
-    "mode": "ALL",
+    "mode": "ANY",
     "permissions": [],
     "roles": [
-      "FINANCE_OFFICER"
+      "FINANCE_OFFICER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
     ],
     "source": "com/casms/ship/controller/CruiseInsuranceController.java:33"
   },
@@ -20,10 +22,64 @@
     "source": "com/casms/ship/controller/CruiseInsuranceController.java:39"
   },
   {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:68"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:75"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons/{selectionId}",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:88"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons/{selectionId}/retire",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:101"
+  },
+  {
     "method": "PUT",
     "path": "/cruise-plans/{cruiseId}/service-schedules/{id}/sale-price",
     "mode": "ALL", "permissions": ["TOUR_PACKAGE_MANAGE"], "roles": ["ACTIVITY_SERVICE_MANAGER"],
     "source": "com/casms/ship/controller/CruiseScopedProgramsController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}",
+    "mode": "ANY", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER", "CRUISE_MANAGER", "OPERATIONS_MANAGER", "SHIP_MANAGER", "FINANCE_OFFICER"],
+    "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/internal-guidance",
+    "mode": "ALL", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
     "method": "GET",

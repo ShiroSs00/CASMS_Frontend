@@ -51,10 +51,65 @@ export function mapSupplier(dto: SupplierDto): SupplierListItem {
   }
 }
 
+/**
+ * Build exact PUT /suppliers/{id} payload from canonical raw DTO + edited identity/contact fields.
+ * Preserves nullable supplierType (null stays null) and notes verbatim so contact-only edits
+ * never accidentally trigger SupplierService RG-09 verification downgrade.
+ */
+export function buildSupplierIdentityPutPayload(
+  raw: Pick<SupplierDto, 'supplierType' | 'notes'>,
+  edited: { supplierName: string; contactName: string; contactPhone: string; contactEmail: string },
+): SupplierRequest {
+  return {
+    supplierName: edited.supplierName.trim(),
+    supplierType: raw.supplierType,
+    contactName: edited.contactName.trim(),
+    contactPhone: edited.contactPhone.trim() || null,
+    contactEmail: edited.contactEmail.trim() || null,
+    notes: raw.notes,
+  }
+}
+
+/** True when editing supplierName on a VERIFIED supplier will trigger Backend RG-09 re-verification & deactivation. */
+export function isSupplierNameChangeCritical(
+  raw: Pick<SupplierDto, 'supplierName' | 'verificationStatus'>,
+  nextSupplierName: string,
+): boolean {
+  return raw.verificationStatus === 'VERIFIED' && nextSupplierName.trim() !== raw.supplierName
+}
+
+/** Detect concurrent server edits before issuing PUT /suppliers/{id}. */
+export function hasConcurrentSupplierChange(baseline: SupplierDto, latest: SupplierDto): boolean {
+  return (
+    baseline.updatedAt !== latest.updatedAt
+    || baseline.supplierName !== latest.supplierName
+    || baseline.supplierType !== latest.supplierType
+    || baseline.contactName !== latest.contactName
+    || baseline.contactPhone !== latest.contactPhone
+    || baseline.contactEmail !== latest.contactEmail
+    || baseline.notes !== latest.notes
+    || baseline.status !== latest.status
+    || baseline.verificationStatus !== latest.verificationStatus
+  )
+}
+
+export function supplierMatchesPutPayload(latest: SupplierDto, payload: SupplierRequest): boolean {
+  return (
+    latest.supplierName === payload.supplierName
+    && (latest.contactName ?? '') === payload.contactName
+    && (latest.contactPhone ?? null) === (payload.contactPhone ?? null)
+    && (latest.contactEmail ?? null) === (payload.contactEmail ?? null)
+  )
+}
+
 export const supplierApi = {
   async list(): Promise<SupplierListItem[]> {
     const data = await apiRequest<SupplierDto[]>('/suppliers')
     return data.map(mapSupplier)
+  },
+
+  async getRaw(id: string): Promise<SupplierDto> {
+    return apiRequest<SupplierDto>(`/suppliers/${id}`)
   },
 
   async get(id: string): Promise<SupplierListItem> {

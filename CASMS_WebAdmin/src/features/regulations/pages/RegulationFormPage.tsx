@@ -5,7 +5,17 @@ import { useSessionAccess } from '@/shared/auth'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router'
 
-import { regulationInput,regulationInstant } from '../model/regulation'
+import {
+  formatDateTime,
+  regulationInput,
+  regulationInstant,
+  scopeLabels,
+  transitionRegulationDraftType,
+  typeLabels,
+  unitLabels,
+  unitOptionsForRegulationType,
+} from '../model/regulation'
+import { formatRegulationValue } from '@/shared/i18n/regulation-labels'
 import { ApiError } from '@/shared/api'
 
 import { regulationsApi } from '../api/regulations-api'
@@ -46,8 +56,6 @@ function validRegulationTime(value:string){try{regulationInstant(value);return t
 
 function validate(draft: RegulationDraft) {
   const errors: FormErrors = {}
-  const code = draft.code.trim().toUpperCase()
-  if (code && !/^[A-Z0-9_-]{3,30}$/.test(code)) errors.code = 'Mã quy định từ 3 đến 30 ký tự (chữ in hoa, số, gạch nối hoặc gạch dưới, VD: REG-SPD-01).'
 
   const name = draft.name.trim()
   if (!name) errors.name = 'Vui lòng nhập tên quy định.'
@@ -56,15 +64,19 @@ function validate(draft: RegulationDraft) {
   const val = draft.value.trim()
   if (!val) errors.value = 'Vui lòng nhập giá trị quy định.'
   else if (val.length > 100) errors.value = 'Giá trị quy định không được vượt quá 100 ký tự.'
-  else if (draft.type === 'SPEED') {
-    const num = Number(val)
-    if (isNaN(num) || num <= 0 || num > 100) errors.value = 'Tốc độ phải lớn hơn 0 và không vượt quá 100 hải lý/giờ.'
-  } else if (draft.type === 'CAPACITY') {
-    const num = Number(val)
-    if (!Number.isSafeInteger(num) || num <= 0 || num > 100000) errors.value = 'Sức chứa phải là số nguyên dương hợp lệ.'
-  } else if (draft.unit === 'PERCENT') {
+  else if (draft.unit === 'PERCENT') {
     const num = Number(val)
     if (isNaN(num) || num < 0 || num > 100) errors.value = 'Tỷ lệ phần trăm phải từ 0 đến 100.'
+  } else if (draft.type === 'SPEED') {
+    const num = Number(val)
+    if (draft.unit === 'KNOT') {
+      if (isNaN(num) || num <= 0 || num > 100) errors.value = 'Tốc độ phải lớn hơn 0 và không vượt quá 100 hải lý/giờ.'
+    } else if (isNaN(num) || num <= 0) {
+      errors.value = 'Giá trị tốc độ phải là số dương hợp lệ.'
+    }
+  } else if (draft.type === 'CAPACITY') {
+    const num = Number(val)
+    if (!Number.isSafeInteger(num) || num <= 0 || num > 100000) errors.value = 'Sức chứa phải là số nguyên dương hợp lệ (1 – 100.000).'
   }
 
   if (!draft.effectiveFrom) errors.effectiveFrom = 'Vui lòng chọn thời điểm bắt đầu hiệu lực.'
@@ -243,106 +255,193 @@ export function RegulationFormPage() {
       />
       {submitError ? <Notice title="Không lưu được dữ liệu" tone="error" role="alert">{submitError}</Notice> : null}
 
-      <EditorLayout><form noValidate onSubmit={(event) => void submit(event)}>
-        <Panel>
-          <FormErrorSummary errors={errors} />
-          <div className={styles.formGrid}><FormSection title="Nội dung và phạm vi">
-            <div data-span="full"><Field error={errors.name} htmlFor="name" label="Tên quy định *">
-              <input
-                aria-invalid={Boolean(errors.name)}
-                data-form-error={Boolean(errors.name)}
-                id="name"
-                maxLength={150}
-                onChange={(event) => setValue('name', event.target.value)}
-                value={draft.name}
-              />
-            </Field></div>
-            <Field htmlFor="type" label="Loại quy định">
-              <select
-                id="type"
-                onChange={(event) => setValue('type', event.target.value as RegulationType)}
-                value={draft.type}
-              >
-                <option value="SPEED">Tốc độ</option>
-                <option value="CAPACITY">Sức chứa</option>
-                <option value="SAFETY">An toàn</option>
-                <option value="WEATHER">Thời tiết</option>
-                <option value="ENVIRONMENT">Môi trường</option>
-                <option value="HEALTH">Sức khỏe</option>
-              </select>
-            </Field>
-            <Field htmlFor="scope" label="Phạm vi">
-              <select
-                id="scope"
-                onChange={(event) => setValue('scope', event.target.value as RegulationScope)}
-                value={draft.scope}
-              >
-                <option value="GLOBAL">Toàn hệ thống</option>
-                <option value="SHIP">Theo tàu</option>
-                <option value="CRUISE">Theo chuyến khởi hành</option>
-              </select>
-            </Field>
-            <Field htmlFor="description" label="Mô tả">
-              <textarea
-                id="description"
-                onChange={(event) => setValue('description', event.target.value)}
-                value={draft.description}
-              />
-            </Field>
-            </FormSection><FormSection title="Giá trị và đơn vị"><Field error={errors.value} htmlFor="value" label="Giá trị *">
-              <input aria-invalid={Boolean(errors.value)} data-form-error={Boolean(errors.value)} id="value" onChange={event=>setValue('value',event.target.value)} maxLength={100} value={draft.value}/>
+      <div className={styles.ruleEditorLayout}>
+        <EditorLayout>
+          <form noValidate onSubmit={(event) => void submit(event)}>
+            <Panel>
+              <FormErrorSummary errors={errors} />
+              <div className={styles.formGrid}>
+                <FormSection title="1. Thông tin chung">
+                  <div data-span="full">
+                    <Field error={errors.name} htmlFor="name" label="Tên quy tắc *">
+                      <input
+                        aria-invalid={Boolean(errors.name)}
+                        data-form-error={Boolean(errors.name)}
+                        id="name"
+                        maxLength={150}
+                        placeholder="VD: Giới hạn tốc độ khi vào vùng neo đậu"
+                        onChange={(event) => setValue('name', event.target.value)}
+                        value={draft.name}
+                      />
+                    </Field>
+                  </div>
+                  <div data-span="full">
+                    <Field htmlFor="description" label="Mô tả chi tiết">
+                      <textarea
+                        id="description"
+                        rows={3}
+                        placeholder="Mô tả điều kiện áp dụng và lưu ý vận hành (tùy chọn)"
+                        onChange={(event) => setValue('description', event.target.value)}
+                        value={draft.description}
+                      />
+                    </Field>
+                  </div>
+                </FormSection>
 
-            </Field>
-            <Field htmlFor="unit" label="Đơn vị">
-              <select
-                id="unit"
-                onChange={(event) =>
-                  setValue('unit', (event.target.value || null) as RegulationUnit | null)
-                }
-                value={draft.unit ?? ''}
-              >
-                <option value="">Không áp dụng</option>
-                <option value="KNOT">Hải lý/giờ</option>
-                <option value="KM">Kilômét (km)</option>
-                <option value="METER">Mét (m)</option>
-                <option value="PERCENT">Phần trăm (%)</option>
-                <option value="PERSON">Người</option>
-                <option value="CELSIUS">Độ C (°C)</option>
-                <option value="NONE">Không có đơn vị</option>
-              </select>
-            </Field>
-            </FormSection><FormSection title="Thời gian hiệu lực · Giờ Việt Nam">
-            <DateTime24Field
-              error={errors.effectiveFrom}
-              id="effective-from"
-              label="Bắt đầu hiệu lực *"
-              required
-              onChange={(val) => setValue('effectiveFrom', val)}
-              value={draft.effectiveFrom}
-            />
-            <DateTime24Field
-              error={errors.effectiveTo}
-              id="effective-to"
-              label="Kết thúc hiệu lực"
-              onChange={(val) => setValue('effectiveTo', val || null)}
-              value={draft.effectiveTo ?? ''}
-            />
-            </FormSection>
-          </div>
-          <div className={styles.formActions}>
-            <Button
-              disabled={submitting}
-              onClick={() => navigate(source ? `/operations/regulations/${source.id}` : '/operations/regulations')}
-              tone="secondary"
-            >
-              Hủy
-            </Button>
-            {access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') && <Button disabled={submitting || !access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') || (isEdit && !source)} type="submit">
-              {submitting ? 'Đang lưu…' : isEdit ? 'Lưu thay đổi' : 'Tạo quy định'}
-            </Button>}
-          </div>
-        </Panel>
-      </form></EditorLayout>
+                <FormSection title="2. Điều kiện kiểm tra">
+                  <Field htmlFor="type" label="Loại quy tắc *">
+                    <select
+                      id="type"
+                      onChange={(event) => {
+                        const nextType = event.target.value as RegulationType
+                        setDraft((current) => transitionRegulationDraftType(current, nextType))
+                        setErrors((current) => ({ ...current, type: undefined, unit: undefined, value: undefined }))
+                      }}
+                      value={draft.type}
+                    >
+                      <option value="SPEED">Tốc độ</option>
+                      <option value="CAPACITY">Sức chứa</option>
+                      <option value="SAFETY">An toàn</option>
+                      <option value="WEATHER">Thời tiết</option>
+                      <option value="ENVIRONMENT">Môi trường</option>
+                      <option value="HEALTH">Sức khỏe</option>
+                    </select>
+                  </Field>
+                  <Field
+                    htmlFor="unit"
+                    label="Đơn vị đo"
+                    hint="Danh sách đơn vị tự động điều chỉnh theo loại quy tắc."
+                  >
+                    <select
+                      id="unit"
+                      onChange={(event) =>
+                        setValue('unit', (event.target.value || null) as RegulationUnit | null)
+                      }
+                      value={draft.unit ?? ''}
+                    >
+                      {draft.type !== 'SPEED' && draft.type !== 'CAPACITY' && (
+                        <option value="">Không áp dụng</option>
+                      )}
+                      {unitOptionsForRegulationType(draft.type, source?.unit).map((unitCode) => (
+                        <option key={unitCode} value={unitCode}>
+                          {unitLabels[unitCode]}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <div data-span="full">
+                    <Field error={errors.value} htmlFor="value" label="Giá trị áp dụng *">
+                      <input
+                        aria-invalid={Boolean(errors.value)}
+                        data-form-error={Boolean(errors.value)}
+                        id="value"
+                        placeholder={draft.type === 'SPEED' ? 'VD: 12' : draft.type === 'CAPACITY' ? 'VD: 250' : 'Nhập ngưỡng hoặc điều kiện kiểm tra'}
+                        onChange={event => setValue('value', event.target.value)}
+                        maxLength={100}
+                        value={draft.value}
+                      />
+                    </Field>
+                  </div>
+                </FormSection>
+
+                <FormSection title="3. Phạm vi áp dụng">
+                  <div data-span="full">
+                    <Field
+                      htmlFor="scope"
+                      label="Phạm vi *"
+                      hint={
+                        draft.scope === 'GLOBAL'
+                          ? 'Áp dụng chung cho toàn hệ thống sau khi được kích hoạt.'
+                          : draft.scope === 'SHIP'
+                            ? 'Sau khi lưu nháp, bạn có thể gán cụ thể từng tàu tại trang chi tiết quy tắc.'
+                            : 'Sau khi lưu nháp, bạn có thể gán cụ thể từng chuyến khởi hành tại trang chi tiết quy tắc.'
+                      }
+                    >
+                      <select
+                        id="scope"
+                        onChange={(event) => setValue('scope', event.target.value as RegulationScope)}
+                        value={draft.scope}
+                      >
+                        <option value="GLOBAL">Toàn hệ thống</option>
+                        <option value="SHIP">Theo tàu</option>
+                        <option value="CRUISE">Theo chuyến khởi hành</option>
+                      </select>
+                    </Field>
+                  </div>
+                </FormSection>
+
+                <FormSection title="4. Thời gian hiệu lực">
+                  <DateTime24Field
+                    error={errors.effectiveFrom}
+                    id="effective-from"
+                    label="Bắt đầu hiệu lực *"
+                    required
+                    onChange={(val) => setValue('effectiveFrom', val)}
+                    value={draft.effectiveFrom}
+                  />
+                  <DateTime24Field
+                    error={errors.effectiveTo}
+                    id="effective-to"
+                    label="Kết thúc hiệu lực (tùy chọn)"
+                    onChange={(val) => setValue('effectiveTo', val || null)}
+                    value={draft.effectiveTo ?? ''}
+                  />
+                </FormSection>
+              </div>
+              <div className={styles.formActions}>
+                <Button
+                  disabled={submitting}
+                  onClick={() => navigate(source ? `/operations/regulations/${source.id}` : '/operations/regulations')}
+                  tone="secondary"
+                >
+                  Hủy
+                </Button>
+                {access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') && (
+                  <Button
+                    disabled={submitting || !access.canDo(isEdit ? 'REGULATION_UPDATE' : 'REGULATION_CREATE') || (isEdit && !source)}
+                    type="submit"
+                  >
+                    {submitting ? 'Đang lưu…' : isEdit ? 'Lưu thay đổi' : 'Tạo quy tắc'}
+                  </Button>
+                )}
+              </div>
+            </Panel>
+          </form>
+        </EditorLayout>
+
+        <aside className={styles.ruleSummarySticky} aria-label="Tóm tắt cấu hình quy tắc">
+          <Panel title="Tóm tắt cấu hình">
+            <dl className={styles.regulationFacts}>
+              <dt>Tên quy tắc</dt>
+              <dd>{draft.name.trim() || 'Chưa nhập tên'}</dd>
+              <dt>Loại &amp; giá trị</dt>
+              <dd>
+                {typeLabels[draft.type]}
+                {' · '}
+                {draft.value.trim() ? formatRegulationValue(draft.value.trim(), draft.unit) : 'Chưa nhập giá trị'}
+              </dd>
+              <dt>Phạm vi áp dụng</dt>
+              <dd>{scopeLabels[draft.scope]}</dd>
+              <dt>Thời gian hiệu lực (giờ Việt Nam)</dt>
+              <dd>
+                {draft.effectiveFrom && validRegulationTime(draft.effectiveFrom)
+                  ? `Từ ${formatDateTime(regulationInstant(draft.effectiveFrom))}`
+                  : 'Chưa chọn thời điểm bắt đầu'}
+                <br />
+                {draft.effectiveTo && validRegulationTime(draft.effectiveTo)
+                  ? `Đến ${formatDateTime(regulationInstant(draft.effectiveTo))}`
+                  : 'Không giới hạn thời điểm kết thúc'}
+              </dd>
+              <dt>Trạng thái lưu</dt>
+              <dd>
+                {isEdit
+                  ? 'Cập nhật bản nháp hiện tại. Cần kích hoạt tại trang chi tiết để áp dụng.'
+                  : 'Lưu mới ở trạng thái Bản nháp (không tự động kích hoạt).'}
+              </dd>
+            </dl>
+          </Panel>
+        </aside>
+      </div>
       {guard.prompt}
     </AdminFrame>
   )

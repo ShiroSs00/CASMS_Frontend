@@ -85,3 +85,28 @@ export function evaluateV3DispatchEligibility(input: V3DispatchEligibilityInput)
   if (!managerCheck.valid) return { eligible: false, reason: managerCheck.reason }
   return { eligible: true }
 }
+
+const activeCrmMutationLocks = new Set<string>()
+
+export function crmMutationScopeKey(actorId: string | null | undefined, cruiseId: string): string {
+  return `${actorId?.trim() || 'anonymous'}:${cruiseId.trim()}`
+}
+
+export function isCrmMutationLocked(actorId: string | null | undefined, cruiseId: string): boolean {
+  return activeCrmMutationLocks.has(crmMutationScopeKey(actorId, cruiseId))
+}
+
+export function acquireCrmMutationLock(
+  actorId: string | null | undefined,
+  cruiseId: string,
+): (() => void) | null {
+  const key = crmMutationScopeKey(actorId, cruiseId)
+  if (activeCrmMutationLocks.has(key)) return null
+  activeCrmMutationLocks.add(key)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activeCrmMutationLocks.delete(key)
+  }
+}

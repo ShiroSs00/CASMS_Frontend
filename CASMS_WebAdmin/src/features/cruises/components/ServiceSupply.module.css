@@ -14,6 +14,9 @@
   color: var(--muted);
 }
 .workspace > .form { margin-block-start: var(--space-2); }
+.workspace table th[scope="row"],
+.workspace table td:nth-child(2) { min-width: 12rem; }
+.workspace table td[data-numeric="true"] { white-space: nowrap; }
 @media(max-width:48rem){
   .toolbar{grid-template-columns:1fr}.actions{align-items:stretch}.actions>label{width:100%}
   .workspace table{min-width:64rem}

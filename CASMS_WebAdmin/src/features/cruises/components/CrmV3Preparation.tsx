@@ -4,12 +4,13 @@ import type { Work } from './CruiseWorkHandoff'
 import type { SourceLoadState } from '../model/preparation-review-model'
 import { CrmV3Progress } from './CrmV3Progress'
 import { CrmWorkforceWorkspace } from './CrmWorkforceWorkspace'
+import { CrmReturnShipAction } from './CrmReturnShipAction'
 import styles from './CrmCruiseWorkspace.module.css'
 
-export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, work, workSource, canDispatch, onReload, onBudget, onResults, onDossier }: {
+export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, work, workSource, canDispatch, planStatus, onReload, onBudget, onResults, onDossier }: {
   cruiseId: string; refreshKey: string
   preparation: Preparation | null; source: SourceLoadState; work: Work | null; workSource: SourceLoadState
-  canDispatch: boolean; onReload: () => void; onBudget: () => void; onResults: () => void; onDossier: () => void
+  canDispatch: boolean; planStatus?: string | null; onReload: () => void; onBudget: () => void; onResults: () => void; onDossier: () => void
 }) {
   const request = preparation?.request?.workflowVersion === 'V3' ? preparation.request : null
   const historicalReturned = preparation?.request && preparation.request.workflowVersion !== 'V3' && ['RETURNED', 'CANCELLED'].includes(preparation.request.status)
@@ -45,6 +46,14 @@ export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, wo
       <CrmV3Progress request={request} verified={verified} asm={workSource === 'ready' ? work?.tasks.find(task => task.group === 'ASM') : undefined}
         departmentProgress={preparation?.departmentProgress}
         onResults={onResults} onDossier={onDossier} />
+      <CrmReturnShipAction
+        cruiseId={cruiseId}
+        request={request}
+        verified={verified}
+        canDispatch={canDispatch}
+        planStatus={planStatus}
+        onReload={onReload}
+      />
       <div className={styles.coordinationFooter}>
         {waiting && verified && (
           <p>{canDispatch ? 'Hoàn thiện định biên, đội nhân lực thuê ngoài và 3 người phụ trách ở trên để gửi yêu cầu chuẩn bị chuyến.' : 'Yêu cầu chuẩn bị chỉ được gửi khi hồ sơ cho phép chỉnh sửa.'}</p>

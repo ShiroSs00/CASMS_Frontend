@@ -16,8 +16,11 @@ const statusLabels: Record<string, string> = {
   CONFIRMED: 'Đã xác nhận',
   SUPERSEDED: 'Đã thay thế',
   CANCELLED: 'Đã hủy',
+  RETIRED: 'Đã ngừng áp dụng',
   ACTIVE: 'Đang áp dụng',
 }
+
+const ACTIVE_ADDON_STATUSES = new Set(['ACTIVE', 'CONFIRMED'])
 
 export function CrmDossierInsurance({
   cruiseId,
@@ -47,6 +50,9 @@ export function CrmDossierInsurance({
   const data = query.data
   if (!data) return <Empty title="Chưa có dữ liệu bảo hiểm" />
 
+  const activeAddons = data.optionalAddons.filter(addon => ACTIVE_ADDON_STATUSES.has(addon.status))
+  const historicalAddons = data.optionalAddons.filter(addon => !ACTIVE_ADDON_STATUSES.has(addon.status))
+
   return (
     <div className={styles.section}>
       <div className={styles.econHead}>
@@ -55,7 +61,6 @@ export function CrmDossierInsurance({
             label={data.selectionId ? (data.current ? 'Bảo hiểm cơ bản hợp lệ theo chương trình' : 'Cần Finance xác nhận lại theo chương trình mới') : 'Chưa có bảo hiểm cơ bản'}
             tone={data.selectionId ? (data.current ? 'success' : 'warning') : 'neutral'}
           />
-          {data.revision > 0 && <span className={styles.muted}>Phiên bản {data.revision}</span>}
         </div>
         <Button tone="text" size="compact" autoWidth busy={query.refreshing} onClick={query.retry}>
           Tải lại bảo hiểm
@@ -63,15 +68,15 @@ export function CrmDossierInsurance({
       </div>
 
       <p className={styles.muted}>
-        Bảo hiểm chuyến do Bộ phận Tài chính xác nhận. Màn hình này chỉ hiển thị bằng chứng phục vụ rà soát hồ sơ.
+        Bảo hiểm chuyến do Bộ phận Tài chính xác nhận. Màn hình này chỉ hiển thị bằng chứng phục vụ rà soát hồ sơ; gói bảo hiểm bổ sung là tùy chọn và tách biệt với bảo hiểm cơ bản.
       </p>
 
       {data.selectionId ? (
         <>
           <RecordFacts entries={[
-            ['Nhà cung cấp bảo hiểm', data.supplierName ?? data.supplierId ?? 'Chưa xác minh'],
-            ['Mức độ rủi ro', data.riskLevel ? (riskLabels[data.riskLevel] ?? data.riskLevel) : 'Chưa đánh giá'],
-            ['Trạng thái', data.status ? (statusLabels[data.status] ?? data.status) : 'Chưa xác định'],
+            ['Nhà cung cấp bảo hiểm', data.supplierName ?? 'Chưa xác minh nhà cung cấp'],
+            ['Mức độ rủi ro', data.riskLevel ? (riskLabels[data.riskLevel] ?? 'Chưa xác định') : 'Chưa đánh giá'],
+            ['Trạng thái', data.status ? (statusLabels[data.status] ?? 'Chưa xác định') : 'Chưa xác định'],
             ['Phí bảo hiểm / người / ngày', formatMoney(data.premiumPerPersonDayVnd, 'VND')],
             ['Mức trách nhiệm bảo hiểm', formatMoney(data.sumInsuredVnd, 'VND')],
             ['Hiệu lực từ', data.validFrom ? journeyTime(data.validFrom) : 'Chưa có dữ liệu'],
@@ -99,26 +104,47 @@ export function CrmDossierInsurance({
       )}
 
       <div className={styles.econBlock}>
-        <h4>Gói bảo hiểm bổ sung tùy chọn ({data.optionalAddons.length})</h4>
-        {data.optionalAddons.length > 0 ? (
+        <h4>Gói bảo hiểm bổ sung đang áp dụng ({activeAddons.length})</h4>
+        {activeAddons.length > 0 ? (
           <DataTable
-            label="Gói bảo hiểm bổ sung tùy chọn"
+            label="Gói bảo hiểm bổ sung đang áp dụng"
             headers={['Mã gói', 'Phí / người / ngày', 'Mức bảo hiểm', 'Hiệu lực', 'Tham chiếu', 'Trạng thái']}
             numericColumns={[1, 2]}
           >
-            {data.optionalAddons.map(addon => (
+            {activeAddons.map(addon => (
               <tr key={addon.selectionId}>
                 <th scope="row">{addon.planCode}</th>
                 <td className={styles.number}>{formatMoney(addon.premiumPerPersonDayVnd, 'VND')}</td>
                 <td className={styles.number}>{formatMoney(addon.sumInsuredVnd, 'VND')}</td>
                 <td>{journeyTime(addon.validFrom)} – {journeyTime(addon.validTo)}</td>
                 <td>{addon.policyReference}</td>
-                <td>{statusLabels[addon.status] ?? addon.status}</td>
+                <td>{statusLabels[addon.status] ?? 'Chưa xác định'}</td>
               </tr>
             ))}
           </DataTable>
         ) : (
-          <p className={styles.muted}>Không có gói bảo hiểm bổ sung tùy chọn nào được cấu hình.</p>
+          <p className={styles.muted}>Không có gói bảo hiểm bổ sung tùy chọn đang áp dụng (không chặn nộp hồ sơ).</p>
+        )}
+        {historicalAddons.length > 0 && (
+          <details>
+            <summary>Phiên bản bảo hiểm bổ sung lịch sử / đã ngừng áp dụng ({historicalAddons.length})</summary>
+            <DataTable
+              label="Phiên bản bảo hiểm bổ sung lịch sử"
+              headers={['Mã gói', 'Phí / người / ngày', 'Mức bảo hiểm', 'Hiệu lực', 'Tham chiếu', 'Trạng thái']}
+              numericColumns={[1, 2]}
+            >
+              {historicalAddons.map(addon => (
+                <tr key={addon.selectionId}>
+                  <th scope="row">{addon.planCode}</th>
+                  <td className={styles.number}>{formatMoney(addon.premiumPerPersonDayVnd, 'VND')}</td>
+                  <td className={styles.number}>{formatMoney(addon.sumInsuredVnd, 'VND')}</td>
+                  <td>{journeyTime(addon.validFrom)} – {journeyTime(addon.validTo)}</td>
+                  <td>{addon.policyReference}</td>
+                  <td>{statusLabels[addon.status] ?? 'Chưa xác định'}</td>
+                </tr>
+              ))}
+            </DataTable>
+          </details>
         )}
       </div>
     </div>

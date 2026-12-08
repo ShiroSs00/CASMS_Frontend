@@ -1,0 +1,154 @@
+import type {
+  AssignableExternalCapability,
+  SupplierCapability,
+  SupplierClassificationDto,
+  SupplierContractDto,
+} from './supplier-v3'
+
+export type ExclusiveSupplierRole = 'SERVICE_ACTIVITY' | 'STAFFING' | 'INSURANCE'
+
+export type DerivedSupplierRole = ExclusiveSupplierRole | 'MIXED_LEGACY' | 'UNCLASSIFIED'
+
+export const STAFFING_CAPABILITIES: readonly AssignableExternalCapability[] = [
+  'CREW_SUPPLY',
+  'HOUSEKEEPING_CREW',
+]
+
+export const SERVICE_ACTIVITY_CAPABILITIES: readonly AssignableExternalCapability[] = [
+  'ONBOARD_SERVICE',
+  'ONBOARD_ACTIVITY',
+  'SHORE_TOUR',
+]
+
+export const INSURANCE_CAPABILITIES: readonly AssignableExternalCapability[] = ['INSURANCE']
+
+export const ROLE_LABELS: Readonly<Record<DerivedSupplierRole, string>> = {
+  SERVICE_ACTIVITY: 'Nhà cung ứng dịch vụ & hoạt động',
+  STAFFING: 'Nhà cung ứng nhân sự',
+  INSURANCE: 'Nhà cung ứng bảo hiểm',
+  MIXED_LEGACY: 'Hỗn hợp (dữ liệu cũ cần rà soát)',
+  UNCLASSIFIED: 'Chưa phân loại vai trò',
+}
+
+export const ROLE_DESCRIPTIONS: Readonly<Record<ExclusiveSupplierRole, string>> = {
+  SERVICE_ACTIVITY: 'Cung cấp dịch vụ trên tàu, hoạt động giải trí trên tàu hoặc tour tham quan trên bờ.',
+  STAFFING: 'Cung ứng thuyền viên, thuyền trưởng hoặc nhân sự buồng phòng theo đội/cá nhân.',
+  INSURANCE: 'Cung cấp bảo hiểm bắt buộc hoặc bảo hiểm tùy chọn cho hành khách chuyến đi.',
+}
+
+export function capabilitiesForExclusiveRole(role: ExclusiveSupplierRole): readonly AssignableExternalCapability[] {
+  if (role === 'STAFFING') return STAFFING_CAPABILITIES
+  if (role === 'INSURANCE') return INSURANCE_CAPABILITIES
+  return SERVICE_ACTIVITY_CAPABILITIES
+}
+
+/**
+ * Derive supplier role from verified Backend capabilities (since Supplier.java does not yet persist a separate role column).
+ * Explicitly flags MIXED_LEGACY when capabilities span incompatible roles.
+ */
+export function deriveSupplierRole(capabilities: readonly SupplierCapability[] | null | undefined): DerivedSupplierRole {
+  const list = Array.isArray(capabilities) ? capabilities : []
+  const hasStaffing = list.some((c) => STAFFING_CAPABILITIES.includes(c as AssignableExternalCapability))
+  const hasService = list.some((c) => SERVICE_ACTIVITY_CAPABILITIES.includes(c as AssignableExternalCapability))
+  const hasInsurance = list.includes('INSURANCE')
+  const count = Number(hasStaffing) + Number(hasService) + Number(hasInsurance)
+  if (count === 0) return 'UNCLASSIFIED'
+  if (count > 1) return 'MIXED_LEGACY'
+  if (hasStaffing) return 'STAFFING'
+  if (hasInsurance) return 'INSURANCE'
+  return 'SERVICE_ACTIVITY'
+}
+
+export function shouldFetchWorkforce(classification: Pick<SupplierClassificationDto, 'capabilities'> | null): boolean {
+  if (!classification) return false
+  return classification.capabilities.some((c) => STAFFING_CAPABILITIES.includes(c as AssignableExternalCapability))
+}
+
+export function supportsSupplierMenus(classification: Pick<SupplierClassificationDto, 'capabilities'> | null): boolean {
+  if (!classification) return false
+  return classification.capabilities.includes('ONBOARD_SERVICE')
+}
+
+export function supportsSupplierStations(
+  classification: Pick<SupplierClassificationDto, 'capabilities' | 'engagementType'> | null,
+  contracts: readonly SupplierContractDto[],
+): boolean {
+  if (!classification) return false
+  if (!classification.capabilities.includes('ONBOARD_SERVICE')) return false
+  return classification.engagementType === 'LONG_TERM' || contracts.some((c) => c.engagementType === 'LONG_TERM')
+}
+
+export type SupplierDetailTabId =
+  | 'overview'
+  | 'classification'
+  | 'contracts'
+  | 'catalog'
+  | 'offerings'
+  | 'stations'
+  | 'workforce'
+  | 'workforce-teams'
+
+export type SupplierDetailTab = {
+  id: SupplierDetailTabId
+  label: string
+}
+
+/**
+ * Canonical dynamic navigation policy for OPS Supplier Detail workspace.
+ * Consolidates Service/Activity Offerings + Menus under 'catalog' (Danh mục cung ứng),
+ * hides Station/Workforce/Menu tabs when incompatible, and preserves Staffing offerings.
+ */
+export function resolveSupplierVisibleTabs({
+  classification,
+  contracts,
+  workforceCount,
+}: {
+  classification: SupplierClassificationDto
+  contracts: readonly SupplierContractDto[]
+  workforceCount: number
+}): SupplierDetailTab[] {
+  const tabs: SupplierDetailTab[] = [
+    { id: 'overview', label: 'Tổng quan' },
+    { id: 'classification', label: 'Phân loại năng lực' },
+    { id: 'contracts', label: `Hợp đồng (${contracts.length})` },
+  ]
+
+  const caps = classification.capabilities
+  const hasServiceActivity = caps.some((c) => SERVICE_ACTIVITY_CAPABILITIES.includes(c as AssignableExternalCapability))
+  const hasStaffing = caps.some((c) => STAFFING_CAPABILITIES.includes(c as AssignableExternalCapability))
+
+  if (hasServiceActivity) {
+    tabs.push({ id: 'catalog', label: 'Danh mục cung ứng' })
+  }
+  if (supportsSupplierStations(classification, contracts)) {
+    tabs.push({ id: 'stations', label: 'Station dịch vụ' })
+  }
+  if (hasStaffing) {
+    if (!hasServiceActivity) {
+      tabs.push({ id: 'offerings', label: 'Phạm vi nhân lực' })
+    }
+    tabs.push({ id: 'workforce', label: `Nhân sự cá nhân (${workforceCount})` })
+    tabs.push({ id: 'workforce-teams', label: 'Đội nhân lực' })
+  }
+
+  return tabs
+}
+
+/**
+ * Guard direct URL tab parameters against disallowed tabs and map legacy ?tab=offerings / ?tab=menus
+ * cleanly to the unified 'catalog' tab when applicable.
+ */
+export function resolveEffectiveDetailTab(
+  requested: string | null,
+  visibleTabs: readonly SupplierDetailTab[],
+): SupplierDetailTabId {
+  const allowed = new Set<string>(visibleTabs.map((t) => t.id))
+  if (requested === 'menus' || requested === 'offerings') {
+    if (allowed.has('catalog')) return 'catalog'
+    if (requested === 'offerings' && allowed.has('offerings')) return 'offerings'
+  }
+  if (requested && allowed.has(requested)) {
+    return requested as SupplierDetailTabId
+  }
+  return 'overview'
+}

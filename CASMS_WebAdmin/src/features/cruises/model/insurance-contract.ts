@@ -11,21 +11,93 @@ export type OptionalInsuranceAddonView = {
   readonly cruiseId: string
   readonly supplierId: string
   readonly planCode: string
-  readonly premiumPerPersonDayVnd: string | number
-  readonly sumInsuredVnd: string | number
+  readonly premiumPerPersonDayVnd: string
+  readonly sumInsuredVnd: string
+  readonly validFrom: string | null
+  readonly validTo: string | null
+  readonly policyReference: string
+  readonly coverageTerms: string
+  readonly exclusions: string
+  readonly status: string
+  readonly revision: number
+  /** True only when all required persisted optional-addon fields are valid and complete. */
+  readonly detailComplete: boolean
+}
+
+export type OptionalAddonValidationErrors = Partial<Record<
+  | 'supplierId'
+  | 'planCode'
+  | 'premiumPerPersonDayVnd'
+  | 'sumInsuredVnd'
+  | 'validFrom'
+  | 'validTo'
+  | 'policyReference'
+  | 'coverageTerms'
+  | 'exclusions',
+  string
+>>
+
+export type OptionalAddonDraftInput = {
+  readonly supplierId: string
+  readonly planCode: string
+  readonly premiumPerPersonDayVnd: string
+  readonly sumInsuredVnd: string
   readonly validFrom: string
   readonly validTo: string
   readonly policyReference: string
   readonly coverageTerms: string
   readonly exclusions: string
-  readonly status: string
 }
+
+export type OptionalAddonMutationIntent =
+  | {
+      readonly kind: 'create'
+      readonly actorId: string
+      readonly cruiseId: string
+      readonly beforeSelectionIds: readonly string[]
+      readonly input: OptionalAddonDraftInput
+      readonly supplierName: string
+    }
+  | {
+      readonly kind: 'update'
+      readonly actorId: string
+      readonly cruiseId: string
+      readonly targetSelectionId: string
+      readonly expectedRevision: number
+      readonly input: OptionalAddonDraftInput
+      readonly supplierName: string
+    }
+  | {
+      readonly kind: 'retire'
+      readonly actorId: string
+      readonly cruiseId: string
+      readonly targetSelectionId: string
+      readonly expectedRevision: number
+      readonly planCode: string
+      readonly supplierName: string
+    }
+
+export type OptionalAddonReconcileOutcome = 'APPLIED' | 'STILL_ORIGINAL' | 'CONFLICT' | 'UNVERIFIED'
 
 export type InsuranceView = {
   readonly programFingerprint: string
   readonly selectionId: string | null
   readonly current: boolean
   readonly revision: number
+  readonly supplierId: string | null
+  readonly supplierName: string | null
+  readonly riskLevel: InsuranceRiskLevel | null
+  readonly assessmentNote: string | null
+  readonly premiumPerPersonDayVnd: string | null
+  readonly sumInsuredVnd: string | null
+  readonly validFrom: string | null
+  readonly validTo: string | null
+  readonly policyReference: string | null
+  readonly coverageTerms: string | null
+  readonly exclusions: string | null
+  readonly status: string | null
+  /** True only when an existing baseline selection carries complete, valid persisted detail fields. */
+  readonly detailComplete: boolean
   readonly optionalAddons?: readonly OptionalInsuranceAddonView[]
 }
 
@@ -46,6 +118,13 @@ export type InsuranceConfirmInput = {
   readonly policyReference: string
   readonly coverageTerms: string
   readonly exclusions: string
+}
+
+export type BaselineInsuranceIntent = InsuranceConfirmInput & {
+  readonly actorId: string
+  readonly cruiseId: string
+  readonly beforeSelectionId: string | null
+  readonly supplierName: string
 }
 
 export type InsuranceValidationErrors = Partial<Record<
@@ -78,12 +157,30 @@ export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
 }
 
+export function isValidRiskLevel(value: unknown): value is InsuranceRiskLevel {
+  return typeof value === 'string' && VALID_RISKS.has(value)
+}
+
 export function isValidIsoOffsetDateTime(value: unknown): value is string {
   return typeof value === 'string' && ISO_OFFSET_DATETIME_RE.test(value) && Number.isFinite(Date.parse(value))
 }
 
 function isDecimalPositive(decimalStr: string): boolean {
   return /[1-9]/.test(decimalStr)
+}
+
+/**
+ * Pure string canonicalizer for BigDecimal-compatible money comparisons without floating-point loss.
+ * Examples: "0.0000" -> "0", "015000.5000" -> "15000.5", "100000000" -> "100000000".
+ */
+export function canonicalDecimalKey(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!DECIMAL_15_4_RE.test(trimmed)) return null
+  const [rawInt, rawFrac = ''] = trimmed.split('.')
+  const normInt = rawInt.replace(/^0+(?=\d)/, '')
+  const normFrac = rawFrac.replace(/0+$/, '')
+  return normFrac ? `${normInt}.${normFrac}` : normInt
 }
 
 export function validateMoneyDecimal(
@@ -110,8 +207,8 @@ export function validateCoveragePeriod(
   const errors: { validFrom?: string; validTo?: string } = {}
   const fromValid = isValidIsoOffsetDateTime(validFrom)
   const toValid = isValidIsoOffsetDateTime(validTo)
-  if (!fromValid) errors.validFrom = 'Thời điểm bắt đầu hiệu lực phải đúng định dạng ISO-8601 có múi giờ.'
-  if (!toValid) errors.validTo = 'Thời điểm kết thúc hiệu lực phải đúng định dạng ISO-8601 có múi giờ.'
+  if (!fromValid) errors.validFrom = 'Vui lòng chọn ngày và giờ bắt đầu hiệu lực hợp lệ (dd/MM/yyyy HH:mm).'
+  if (!toValid) errors.validTo = 'Vui lòng chọn ngày và giờ kết thúc hiệu lực hợp lệ (dd/MM/yyyy HH:mm).'
   if (!fromValid || !toValid) return errors
 
   const fromMs = Date.parse(validFrom)
@@ -140,10 +237,10 @@ export function validateInsuranceDraft(
 ): InsuranceValidationErrors {
   const errors: InsuranceValidationErrors = {}
   if (!isValidFingerprint(draft.expectedFingerprint)) {
-    errors.expectedFingerprint = 'Dấu vân tay chương trình chưa hợp lệ; vui lòng tải lại dữ liệu bảo hiểm.'
+    errors.expectedFingerprint = 'Phương án bảo hiểm hoặc chương trình chuyến đã thay đổi. Vui lòng tải lại để đối chiếu trước khi tiếp tục.'
   }
   if (typeof draft.expectedRevision !== 'number' || !Number.isSafeInteger(draft.expectedRevision) || draft.expectedRevision < 0) {
-    errors.expectedRevision = 'Phiên bản bảo hiểm chưa hợp lệ; vui lòng tải lại.'
+    errors.expectedRevision = 'Phương án bảo hiểm đã được cập nhật. Vui lòng tải lại để đối chiếu trước khi tiếp tục.'
   }
   if (!isValidUuid(draft.supplierId)) {
     errors.supplierId = 'Vui lòng chọn nhà cung cấp bảo hiểm hợp lệ.'
@@ -190,39 +287,50 @@ export function validateInsuranceDraft(
   return errors
 }
 
+export type InsuranceReadStatus =
+  | 'NOT_CONFIRMED'
+  | 'CONFIRMED_CURRENT'
+  | 'CONFIRMED_STALE'
+  | 'DETAIL_UNVERIFIED'
+
 export type InsuranceReadState = {
-  readonly status: 'NOT_CONFIRMED' | 'CONFIRMED_METADATA_CURRENT' | 'CONFIRMED_METADATA_STALE'
-  readonly hasFullDetailReadback: false
+  readonly status: InsuranceReadStatus
+  readonly hasFullDetailReadback: boolean
+  /** GET /cruise-plans/{cruiseId}/insurance never independently proves PENDING_SHIP_REVIEW workflow state. */
   readonly provesShipHandoff: false
   readonly label: string
 }
 
-/**
- * GET /cruise-plans/{cruiseId}/insurance returns metadata only.
- * Never infer full detail readback or PENDING_SHIP_REVIEW transition solely from `current: true`.
- */
 export function resolveInsuranceReadState(view: InsuranceView): InsuranceReadState {
   if (!view.selectionId || view.revision === 0) {
     return {
       status: 'NOT_CONFIRMED',
       hasFullDetailReadback: false,
       provesShipHandoff: false,
-      label: 'Chưa có xác nhận bảo hiểm cho chuyến.',
+      label: 'Chưa có phương án bảo hiểm cơ sở được xác nhận cho chuyến.',
+    }
+  }
+  if (!view.detailComplete) {
+    return {
+      status: 'DETAIL_UNVERIFIED',
+      hasFullDetailReadback: false,
+      provesShipHandoff: false,
+      label: 'Hệ thống ghi nhận mã xác nhận bảo hiểm nhưng chưa xác minh đủ thông tin chi tiết từ máy chủ.',
     }
   }
   if (view.current) {
     return {
-      status: 'CONFIRMED_METADATA_CURRENT',
-      hasFullDetailReadback: false,
+      status: 'CONFIRMED_CURRENT',
+      hasFullDetailReadback: true,
       provesShipHandoff: false,
-      label: 'Đã ghi nhận mã xác nhận bảo hiểm khớp phiên bản chương trình hiện hành (chưa có dữ liệu chi tiết).',
+      label: 'Phương án bảo hiểm cơ sở đã xác nhận và khớp với chương trình chuyến hiện hành.',
     }
   }
   return {
-    status: 'CONFIRMED_METADATA_STALE',
-    hasFullDetailReadback: false,
+    status: 'CONFIRMED_STALE',
+    hasFullDetailReadback: true,
     provesShipHandoff: false,
-    label: 'Chương trình chuyến đã thay đổi sau lần xác nhận trước; cần rà soát và xác nhận lại bảo hiểm.',
+    label: 'Chương trình chuyến đã thay đổi sau lần xác nhận trước; cần rà soát và xác nhận lại phương án bảo hiểm.',
   }
 }
 
@@ -269,34 +377,244 @@ export function evaluateInsuranceConfirmationEligibility(input: InsuranceEligibi
   return { eligible: true }
 }
 
-export type InsuranceReconciliationOutcome =
-  | { readonly kind: 'confirmed_metadata_only'; readonly view: InsuranceView }
-  | { readonly kind: 'unchanged'; readonly view: InsuranceView }
-  | { readonly kind: 'stale_or_changed'; readonly view: InsuranceView }
+/**
+ * Verifies that a canonical InsuranceView strictly matches an immutable submitted confirmation intent.
+ * Supports non-sequential revision jumps (e.g. 3 -> 6 when optional insurance addons share the revision pool)
+ * by requiring `view.revision > intent.expectedRevision` PLUS full persisted payload equality.
+ */
+export function matchesBaselineIntent(
+  view: InsuranceView,
+  intent: Pick<
+    BaselineInsuranceIntent,
+    | 'beforeSelectionId'
+    | 'expectedFingerprint'
+    | 'expectedRevision'
+    | 'supplierId'
+    | 'riskLevel'
+    | 'assessmentNote'
+    | 'premiumPerPersonDayVnd'
+    | 'sumInsuredVnd'
+    | 'validFrom'
+    | 'validTo'
+    | 'policyReference'
+    | 'coverageTerms'
+    | 'exclusions'
+  >,
+): boolean {
+  if (
+    !view.selectionId
+    || view.selectionId === intent.beforeSelectionId
+    || !view.current
+    || view.programFingerprint !== intent.expectedFingerprint
+    || view.revision <= intent.expectedRevision
+    || !view.detailComplete
+    || view.status !== 'CONFIRMED'
+  ) {
+    return false
+  }
+  const viewFromMs = view.validFrom ? Date.parse(view.validFrom) : Number.NaN
+  const viewToMs = view.validTo ? Date.parse(view.validTo) : Number.NaN
+  const intentFromMs = Date.parse(intent.validFrom)
+  const intentToMs = Date.parse(intent.validTo)
+  if (!Number.isFinite(viewFromMs) || !Number.isFinite(viewToMs) || !Number.isFinite(intentFromMs) || !Number.isFinite(intentToMs)) {
+    return false
+  }
+  return (
+    view.supplierId === intent.supplierId
+    && view.riskLevel === intent.riskLevel
+    && canonicalDecimalKey(view.premiumPerPersonDayVnd) !== null
+    && canonicalDecimalKey(view.premiumPerPersonDayVnd) === canonicalDecimalKey(intent.premiumPerPersonDayVnd)
+    && canonicalDecimalKey(view.sumInsuredVnd) !== null
+    && canonicalDecimalKey(view.sumInsuredVnd) === canonicalDecimalKey(intent.sumInsuredVnd)
+    && viewFromMs === intentFromMs
+    && viewToMs === intentToMs
+    && (view.policyReference ?? '').trim() === intent.policyReference.trim()
+    && (view.assessmentNote ?? '').trim() === intent.assessmentNote.trim()
+    && (view.coverageTerms ?? '').trim() === intent.coverageTerms.trim()
+    && (view.exclusions ?? '').trim() === intent.exclusions.trim()
+  )
+}
+
+export type BaselineReconcileOutcome = 'APPLIED' | 'STILL_ORIGINAL' | 'CONFLICT' | 'UNVERIFIED'
 
 /**
- * Reconcile after an unknown mutation outcome (e.g., timeout/network drop).
- * Never claims full payload verification because BE GET returns metadata only.
+ * Reconciles an immutable baseline insurance intent against fresh canonical GET readback.
+ * - APPLIED: New selectionId, greater revision (jump-safe), matching fingerprint and full persisted details.
+ * - STILL_ORIGINAL: Server still shows original selectionId/revision/fingerprint (caller MUST keep write lock).
+ * - UNVERIFIED: Missing view or incomplete persisted details on a new selection (caller MUST keep write lock).
+ * - CONFLICT: Fingerprint, selectionId, revision or payload differs from submitted intent (caller MUST keep write lock).
  */
+export function reconcileBaselineInsuranceIntent(
+  intent: BaselineInsuranceIntent,
+  after: InsuranceView | null | undefined,
+): BaselineReconcileOutcome {
+  if (!after) return 'UNVERIFIED'
+  if (matchesBaselineIntent(after, intent)) return 'APPLIED'
+  if (
+    after.programFingerprint === intent.expectedFingerprint
+    && after.revision === intent.expectedRevision
+    && after.selectionId === intent.beforeSelectionId
+  ) {
+    return 'STILL_ORIGINAL'
+  }
+  if (after.selectionId !== null && !after.detailComplete) {
+    return 'UNVERIFIED'
+  }
+  return 'CONFLICT'
+}
+
+export type InsuranceReconciliationOutcome =
+  | { readonly kind: 'applied'; readonly view: InsuranceView }
+  | { readonly kind: 'still_original'; readonly view: InsuranceView }
+  | { readonly kind: 'conflict'; readonly view: InsuranceView }
+  | { readonly kind: 'unverified'; readonly view: InsuranceView | null }
+
 export function reconcileInsuranceConfirmation(
-  before: InsuranceView,
-  after: InsuranceView,
+  intent: BaselineInsuranceIntent,
+  after: InsuranceView | null | undefined,
 ): InsuranceReconciliationOutcome {
-  if (
-    after.programFingerprint === before.programFingerprint &&
-    after.revision === before.revision + 1 &&
-    after.selectionId !== null &&
-    after.selectionId !== before.selectionId &&
-    after.current
-  ) {
-    return { kind: 'confirmed_metadata_only', view: after }
+  const outcome = reconcileBaselineInsuranceIntent(intent, after)
+  if (outcome === 'APPLIED' && after) return { kind: 'applied', view: after }
+  if (outcome === 'STILL_ORIGINAL' && after) return { kind: 'still_original', view: after }
+  if (outcome === 'CONFLICT' && after) return { kind: 'conflict', view: after }
+  return { kind: 'unverified', view: after ?? null }
+}
+
+/**
+ * Validates optional insurance addon draft strictly against Backend CruiseInsuranceController.OptionalAddonRequest:
+ * - premiumPerPersonDayVnd MUST be strictly > 0 (@Positive @Digits(15,4)) — differs from baseline (>= 0)
+ * - sumInsuredVnd MUST be strictly > 0 (@Positive @Digits(15,4))
+ * - planCode @NotBlank @Size(max=100)
+ * - policyReference @NotBlank @Size(max=2000), coverageTerms @NotBlank @Size(max=20000), exclusions @NotNull @Size(max=20000)
+ * - validTo must be strictly after validFrom
+ */
+export function validateOptionalAddonDraft(
+  draft: Partial<OptionalAddonDraftInput>,
+  eligibleSupplierIds?: ReadonlySet<string> | null,
+  cruiseWindow?: { departureAt: string; returnAt: string } | null,
+): OptionalAddonValidationErrors {
+  const errors: OptionalAddonValidationErrors = {}
+  if (!isValidUuid(draft.supplierId)) {
+    errors.supplierId = 'Vui lòng chọn nhà cung cấp bảo hiểm hợp lệ.'
+  } else if (eligibleSupplierIds && !eligibleSupplierIds.has(draft.supplierId)) {
+    errors.supplierId = 'Nhà cung cấp đã chọn hiện không còn đủ điều kiện bảo hiểm hợp lệ.'
   }
-  if (
-    after.programFingerprint === before.programFingerprint &&
-    after.revision === before.revision &&
-    after.selectionId === before.selectionId
-  ) {
-    return { kind: 'unchanged', view: after }
+  const code = typeof draft.planCode === 'string' ? draft.planCode.trim() : ''
+  if (!code) {
+    errors.planCode = 'Vui lòng nhập mã gói bảo hiểm tùy chọn.'
+  } else if (code.length > 100) {
+    errors.planCode = 'Mã gói bảo hiểm tùy chọn tối đa 100 ký tự.'
   }
-  return { kind: 'stale_or_changed', view: after }
+  const premErr = validateMoneyDecimal(draft.premiumPerPersonDayVnd ?? '', {
+    allowZero: false,
+    label: 'phí bảo hiểm mỗi khách/ngày',
+  })
+  if (premErr) errors.premiumPerPersonDayVnd = premErr
+  const sumErr = validateMoneyDecimal(draft.sumInsuredVnd ?? '', {
+    allowZero: false,
+    label: 'số tiền bảo hiểm',
+  })
+  if (sumErr) errors.sumInsuredVnd = sumErr
+  const periodErrors = validateCoveragePeriod(draft.validFrom ?? '', draft.validTo ?? '', cruiseWindow)
+  if (periodErrors.validFrom) errors.validFrom = periodErrors.validFrom
+  if (periodErrors.validTo) errors.validTo = periodErrors.validTo
+  if (typeof draft.policyReference !== 'string' || !draft.policyReference.trim()) {
+    errors.policyReference = 'Vui lòng nhập số hợp đồng / chứng từ bảo hiểm.'
+  } else if (draft.policyReference.length > 2000) {
+    errors.policyReference = 'Số chứng từ bảo hiểm tối đa 2.000 ký tự.'
+  }
+  if (typeof draft.coverageTerms !== 'string' || !draft.coverageTerms.trim()) {
+    errors.coverageTerms = 'Vui lòng nhập quyền lợi và điều khoản bảo hiểm.'
+  } else if (draft.coverageTerms.length > 20000) {
+    errors.coverageTerms = 'Quyền lợi bảo hiểm tối đa 20.000 ký tự.'
+  }
+  if (typeof draft.exclusions !== 'string') {
+    errors.exclusions = 'Điều khoản loại trừ không hợp lệ.'
+  } else if (draft.exclusions.length > 20000) {
+    errors.exclusions = 'Điều khoản loại trừ tối đa 20.000 ký tự.'
+  }
+  return errors
+}
+
+export function canEditOrRetireOptionalAddon(addon: Pick<OptionalInsuranceAddonView, 'status' | 'revision' | 'detailComplete'>): boolean {
+  return addon.status === 'CONFIRMED' && addon.revision > 0 && addon.detailComplete
+}
+
+export function matchesOptionalAddonPayload(
+  addon: OptionalInsuranceAddonView,
+  input: OptionalAddonDraftInput,
+): boolean {
+  if (!addon.detailComplete || !addon.validFrom || !addon.validTo) return false
+  const addonFromMs = Date.parse(addon.validFrom)
+  const addonToMs = Date.parse(addon.validTo)
+  const inputFromMs = Date.parse(input.validFrom)
+  const inputToMs = Date.parse(input.validTo)
+  if (!Number.isFinite(addonFromMs) || !Number.isFinite(addonToMs) || !Number.isFinite(inputFromMs) || !Number.isFinite(inputToMs)) {
+    return false
+  }
+  return (
+    addon.planCode.trim().toUpperCase() === input.planCode.trim().toUpperCase()
+    && addon.supplierId === input.supplierId
+    && canonicalDecimalKey(addon.premiumPerPersonDayVnd) !== null
+    && canonicalDecimalKey(addon.premiumPerPersonDayVnd) === canonicalDecimalKey(input.premiumPerPersonDayVnd)
+    && canonicalDecimalKey(addon.sumInsuredVnd) !== null
+    && canonicalDecimalKey(addon.sumInsuredVnd) === canonicalDecimalKey(input.sumInsuredVnd)
+    && addonFromMs === inputFromMs
+    && addonToMs === inputToMs
+    && addon.policyReference.trim() === input.policyReference.trim()
+    && addon.coverageTerms.trim() === input.coverageTerms.trim()
+    && addon.exclusions.trim() === input.exclusions.trim()
+  )
+}
+
+/**
+ * Reconciles an immutable optional-addon mutation intent (create / update / retire) against fresh canonical GET list.
+ * Never releases lock on STILL_ORIGINAL, CONFLICT, or UNVERIFIED.
+ */
+export function reconcileOptionalAddonIntent(
+  intent: OptionalAddonMutationIntent,
+  list: readonly OptionalInsuranceAddonView[] | null | undefined,
+): { readonly outcome: OptionalAddonReconcileOutcome; readonly matched?: OptionalInsuranceAddonView } {
+  if (!Array.isArray(list)) return { outcome: 'UNVERIFIED' }
+
+  if (intent.kind === 'create') {
+    const beforeSet = new Set(intent.beforeSelectionIds)
+    const createdExact = list.find(
+      a => !beforeSet.has(a.selectionId) && a.status === 'CONFIRMED' && matchesOptionalAddonPayload(a, intent.input),
+    )
+    if (createdExact) return { outcome: 'APPLIED', matched: createdExact }
+    const sameCodeDifferent = list.find(
+      a => !beforeSet.has(a.selectionId) && a.planCode.trim().toUpperCase() === intent.input.planCode.trim().toUpperCase(),
+    )
+    if (sameCodeDifferent) return { outcome: 'CONFLICT' }
+    return { outcome: 'STILL_ORIGINAL' }
+  }
+
+  if (intent.kind === 'update') {
+    const oldRow = list.find(a => a.selectionId === intent.targetSelectionId)
+    const newRow = list.find(
+      a => a.selectionId !== intent.targetSelectionId
+        && a.status === 'CONFIRMED'
+        && a.revision > intent.expectedRevision
+        && matchesOptionalAddonPayload(a, intent.input),
+    )
+    if (oldRow?.status === 'SUPERSEDED' && newRow) {
+      return { outcome: 'APPLIED', matched: newRow }
+    }
+    if (oldRow && oldRow.status === 'CONFIRMED' && oldRow.revision === intent.expectedRevision) {
+      return { outcome: 'STILL_ORIGINAL' }
+    }
+    return { outcome: 'CONFLICT' }
+  }
+
+  // intent.kind === 'retire'
+  const target = list.find(a => a.selectionId === intent.targetSelectionId)
+  if (!target) return { outcome: 'UNVERIFIED' }
+  if (target.status === 'SUPERSEDED' && target.revision === intent.expectedRevision) {
+    return { outcome: 'APPLIED', matched: target }
+  }
+  if (target.status === 'CONFIRMED' && target.revision === intent.expectedRevision) {
+    return { outcome: 'STILL_ORIGINAL' }
+  }
+  return { outcome: 'CONFLICT' }
 }

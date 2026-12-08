@@ -41,6 +41,8 @@ import {
   placedPos,
   placedService,
   readV3Review,
+  reconcileV3PlanOutcome,
+  reconcileV3TransitionOutcome,
   sameAreas,
   shipV3Error,
   usablePlacement,
@@ -108,6 +110,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [stageNotice, setStageNotice] = useState('')
   const [insuranceStale, setInsuranceStale] = useState(false)
   const [recovery, setRecovery] = useState<Recovery | null>(null)
   const [observed, setObserved] = useState<StaffingRequest | null>(null)
@@ -536,18 +539,23 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())) return
     const intent: Extract<Recovery, { kind: 'transition' }> = { kind: 'transition', before: current, action, acknowledged: false }
     lock.current = true
-    setBusy(true); setError(''); setMessage('')
+    setBusy(true); setError(''); setMessage(''); setStageNotice('')
     try {
-      const result = await staffingApi.transition(current, action, action === 'SHIP_RETURN_FINANCE' ? reason.trim() : undefined)
+      const isReturnAction = action === 'SHIP_RETURN_FINANCE' || action === 'SHIP_RETURN_ASM'
+      const result = await staffingApi.transition(current, action, isReturnAction ? reason.trim() : undefined)
       if (!matchesV3Transition(result, current, action)) throw new ApiError('Phản hồi chuyển bước chưa khớp yêu cầu.', 502)
       intent.acknowledged = true
       const actual = await staffingApi.detail(current.id)
       if (!matchesV3Transition(actual, current, action)) throw new ApiError('Chưa xác minh được trạng thái mới của yêu cầu.', 502)
       setObserved(actual)
       setDecision(null); setReason(''); setInsuranceStale(false)
-      setMessage(action === 'SHIP_CHECKED'
-        ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình hoàn thiện hồ sơ.'
-        : 'Đã trả phương án để Tài chính rà soát bảo hiểm.')
+      setMessage(
+        action === 'SHIP_CHECKED'
+          ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.'
+          : action === 'SHIP_RETURN_ASM'
+            ? 'Đã trả phương án để Quản lý hoạt động và dịch vụ (ASM) rà soát chương trình.'
+            : 'Đã trả phương án để Tài chính rà soát bảo hiểm.',
+      )
       onReload()
     } catch (cause) {
       if (intent.acknowledged || mutationOutcomeUnknown(cause)) {
@@ -571,27 +579,54 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     setBusy(true); setError('')
     try {
       if (recovery.kind === 'plan') {
-        const { before, label, match } = recovery.checkpoint
-        const latest = await readV3Review(before)
-        const matches = latest.request.revision > before.revision && match(latest)
-        setMessage(matches ? `Dữ liệu hiện hành đã ghi nhận kết quả: ${label}.`
-          : 'Đã đọc lại phương án hiện hành. Kiểm tra các bước đã lưu trước khi tiếp tục.')
-        if (matches) recovery.finish?.()
+        const latest = await readV3Review(recovery.checkpoint.before)
+        const outcome = reconcileV3PlanOutcome(recovery.checkpoint, latest)
         review.retry()
+        if (outcome === 'APPLIED') {
+          setMessage(`Dữ liệu hiện hành đã ghi nhận kết quả: ${recovery.checkpoint.label}.`)
+          setStageNotice('')
+          recovery.finish?.()
+          setRecovery(null)
+        } else if (outcome === 'STAGE_CHANGED') {
+          setObserved(latest.request)
+          setMessage('')
+          setStageNotice(`Hồ sơ trên máy chủ đã chuyển sang bước khác (${staffingStatusLabel(latest.request)}). Thao tác trước đó chưa được xác nhận đã áp dụng — vui lòng kiểm tra lại dữ liệu hiện hành.`)
+          setRecovery(null)
+          onReload()
+        } else if (outcome === 'STILL_ORIGINAL') {
+          setError('Dữ liệu máy chủ hiện vẫn ở phiên bản cũ nhưng chưa chứng minh yêu cầu trước đã kết thúc hoàn toàn. Hệ thống tiếp tục giữ khóa thao tác để tránh gửi trùng — bấm "Đối chiếu với máy chủ" lại sau vài giây.')
+        } else {
+          setError('Phương án trên máy chủ đã thay đổi khác dự kiến. Hệ thống giữ khóa thao tác — vui lòng kiểm tra lại dữ liệu hiện hành và đối chiếu lại.')
+        }
       } else {
         const latest = await staffingApi.detail(recovery.before.id)
-        if (latest.workflowVersion !== 'V3' || latest.cruiseId !== recovery.before.cruiseId ||
-            latest.revision < recovery.before.revision) throw new ApiError('Chưa xác minh được yêu cầu hiện hành.', 502)
+        const outcome = reconcileV3TransitionOutcome(recovery.before, latest, recovery.action)
+        if (outcome === 'UNVERIFIED') {
+          throw new ApiError('Chưa xác minh được yêu cầu hiện hành.', 502)
+        }
         setObserved(latest)
-        if (recovery.acknowledged && matchesV3Transition(latest, recovery.before, recovery.action)) {
-          setMessage(recovery.action === 'SHIP_CHECKED'
-            ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình hoàn thiện hồ sơ.'
-            : 'Đã trả phương án để Tài chính rà soát bảo hiểm.')
-          setReason('')
-        } else setMessage(`Trạng thái hiện hành theo máy chủ: ${staffingStatusLabel(latest)}.`)
         onReload()
+        if (outcome === 'APPLIED') {
+          setMessage(
+            recovery.action === 'SHIP_CHECKED'
+              ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.'
+              : recovery.action === 'SHIP_RETURN_ASM'
+                ? 'Đã trả phương án để Quản lý hoạt động và dịch vụ (ASM) rà soát chương trình.'
+                : 'Đã trả phương án để Tài chính rà soát bảo hiểm.',
+          )
+          setStageNotice('')
+          setReason('')
+          setRecovery(null)
+        } else if (outcome === 'STAGE_CHANGED') {
+          setMessage('')
+          setStageNotice(`Hồ sơ trên máy chủ đã chuyển sang bước khác (${staffingStatusLabel(latest)}). Thao tác trước đó chưa được xác nhận đã áp dụng — vui lòng kiểm tra lại trạng thái hiện hành.`)
+          setRecovery(null)
+        } else if (outcome === 'STILL_ORIGINAL') {
+          setError('Dữ liệu máy chủ hiện vẫn ở trạng thái cũ nhưng chưa chứng minh thao tác chuyển bước trước đã kết thúc hoàn toàn. Hệ thống tiếp tục giữ khóa để tránh gửi trùng — bấm "Đối chiếu với máy chủ" lại sau vài giây.')
+        } else {
+          setError(`Phiên bản yêu cầu trên máy chủ đã thay đổi khác dự kiến (${staffingStatusLabel(latest)}). Hệ thống giữ khóa — hãy đối chiếu lại hoặc tải lại hàng chờ.`)
+        }
       }
-      setRecovery(null)
     } catch (cause) {
       setError(cause instanceof ApiError && [403, 404].includes(cause.status)
         ? 'Máy chủ hiện không cho đọc yêu cầu này. Kết quả lần gửi vẫn chưa được xác minh; hàng chờ đã được tải lại.'
@@ -606,16 +641,22 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   return <section aria-label="Phương án vận hành tàu V3" className={styles.stack}>
     {guard.prompt}
     {message && <Notice title="Kết quả đối chiếu" tone="success" role="status">{message}</Notice>}
-    {error && <Notice title="Cần kiểm tra phương án" tone="warning" role="alert">{error}</Notice>}
-    {recovery && <Notice title="Chưa xác minh xong thao tác" tone="warning">
+    {stageNotice && <Notice title="Trạng thái quy trình đã thay đổi" tone="info" role="status">{stageNotice}</Notice>}
+    {error && !recovery && <Notice title="Cần kiểm tra phương án" tone="warning" role="alert">{error}</Notice>}
+    {recovery && <Notice title="Chưa xác minh xong thao tác" tone="warning" role="alert">
+      {error && <p>{error}</p>}
       <Button tone="secondary" size="compact" autoWidth onClick={() => void reconcile()} disabled={busy || !roleAllowed}>Đối chiếu với máy chủ</Button>
     </Notice>}
     {(review.loading || review.refreshing) && readDetails && <Loading label="Đang đọc phương án vận hành tàu…" />}
     {review.error && !recovery && <Notice title="Chưa đọc được phương án vận hành tàu" tone="warning">
       <p>{shipV3Error(review.error)}</p><Button tone="secondary" size="compact" autoWidth onClick={refreshReview}>Tải lại phương án</Button>
     </Notice>}
-    {status === 'PENDING_FINANCE' && <Notice title="Chờ Tài chính rà soát bảo hiểm" tone="info">Phương án hiện ở chế độ chỉ đọc.</Notice>}
-    {status === 'SHIP_REVIEWED' && <Notice title="Đã xác nhận phương án tàu" tone="success">Chờ Quản lý lịch trình hoàn thiện hồ sơ.</Notice>}
+    {status === 'PENDING_ASM' && !message && <Notice title="Chờ ASM rà soát chương trình" tone="info">Phương án hiện ở chế độ chỉ đọc cho đến khi Quản lý hoạt động và dịch vụ hoàn tất cập nhật.</Notice>}
+    {status === 'PENDING_FINANCE' && !message && <Notice title="Chờ Tài chính rà soát bảo hiểm" tone="info">Phương án hiện ở chế độ chỉ đọc.</Notice>}
+    {status === 'PENDING_SHIP_REVIEW' && current?.returnReason?.trim() && (
+      <Notice title="Lý do trả hồ sơ gần nhất" tone="info">{current.returnReason.trim()}</Notice>
+    )}
+    {status === 'SHIP_REVIEWED' && !message && <Notice title="Đã xác nhận phương án tàu" tone="success">Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.</Notice>}
     {status === 'PLANNER_CONFIRMED' && <Notice title="Đang chờ Quản lý vận hành xét duyệt" tone="info">Quản lý lịch trình đã trình hồ sơ chuyến.</Notice>}
     {status === 'OPS_APPROVED' && <Notice title="Hồ sơ chuyến đã được duyệt" tone="info">Theo dõi trạng thái sẵn sàng và mở bán trong hồ sơ chuyến.</Notice>}
     {details && <div className={styles.stack}>
@@ -1045,6 +1086,15 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           : <p>Chưa có hoạt động hoặc tour trong phương án.</p>}
         {details.activities.some(item => item.kind === 'ONBOARD') &&
           <p>Chi tiết khu vực của từng hoạt động chưa có trong dữ liệu đọc. Khi cần điều chỉnh, phối hợp với Quản lý hoạt động và dịch vụ.</p>}
+        {insuranceStale ? (
+          <Notice title="Bảo hiểm cơ sở cần Tài chính xác nhận lại" tone="warning">
+            Chương trình chuyến đã thay đổi so với lần xác nhận bảo hiểm trước. Hãy trả hồ sơ về Tài chính để cập nhật bảo hiểm cơ sở trước khi xác nhận phương án tàu.
+          </Notice>
+        ) : (
+          <p role="status">
+            Bảo hiểm cơ sở được máy chủ kiểm tra hiệu lực theo chương trình hiện hành khi xác nhận phương án tàu (chi tiết hợp đồng bảo hiểm thuộc phạm vi xem của Tài chính / CRM / OPS).
+          </p>
+        )}
         <div className={styles.actions}>
           <Badge label={review.stale || details.shipPlanReady == null ? 'Chưa xác minh mức sẵn sàng' : ready ? 'Phương án sẵn sàng xác nhận' : 'Còn điều kiện vận hành cần xử lý'}
             tone={ready ? 'success' : 'warning'} />
@@ -1052,6 +1102,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         {mayWrite && <div className={styles.actions}>
           <Button autoWidth disabled={!canCheck || !!areas || !!placement?.areaId || Object.values(posDraft).some(Boolean)}
             onClick={() => openDecision('SHIP_CHECKED')}>Xác nhận phương án tàu</Button>
+          {details.canReturnToAsm === true && (
+            <Button autoWidth tone="secondary" disabled={!canWrite} onClick={() => openDecision('SHIP_RETURN_ASM')}>Trả ASM</Button>
+          )}
           <Button autoWidth tone="secondary" disabled={!canWrite} onClick={() => openDecision('SHIP_RETURN_FINANCE')}>Trả Tài chính</Button>
         </div>}
         {status === 'PENDING_SHIP_REVIEW' && !mayWrite && <p role="status">Cần xác minh phân công và phiên bản hiện hành trước khi chỉnh phương án.</p>}
@@ -1070,21 +1123,43 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           onConfirm={confirmPosDialog}
         />
       )}
-      {action && <Modal title={action === 'SHIP_CHECKED' ? 'Xác nhận phương án vận hành tàu' : 'Trả Tài chính rà soát bảo hiểm'}
-      onClose={() => setDecision(null)} busy={busy} dirty={action === 'SHIP_RETURN_FINANCE' && !!reason.trim()} footer={<>
-        <Button tone="secondary" disabled={busy} onClick={() => setDecision(null)} data-overlay-dismiss>Quay lại</Button>
-        <Button busy={busy} disabled={!canWrite || !decisionFresh || (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())}
-          onClick={() => void transition()}>Xác nhận</Button>
-      </>}>
-      {action === 'SHIP_CHECKED' ? <p>Máy chủ sẽ kiểm tra lại phương án và bảo hiểm. Sau khi xác nhận, Quản lý lịch trình tiếp tục hoàn thiện hồ sơ.</p> : <>
-        <p><strong>Bộ phận tiếp nhận</strong> Tài chính</p>
-        <p>Yêu cầu quay lại bước rà soát bảo hiểm. Các khu vực, POS và vị trí dịch vụ đã lưu vẫn được giữ.</p>
-        <Field label="Lý do trả Tài chính" htmlFor={`${id}-return-reason`}>
-          <textarea id={`${id}-return-reason`} value={reason} disabled={busy} required onChange={event => setReason(event.target.value)} />
-        </Field>
-      </>}
-      {!decisionFresh && <Notice title="Phiên bản phương án đã thay đổi" tone="warning">Quay lại kiểm tra phương án mới trước khi xác nhận.</Notice>}
-      {error && <Notice title="Chưa hoàn tất chuyển bước" tone="warning">{error}</Notice>}
-    </Modal>}
+      {action && <Modal
+        title={
+          action === 'SHIP_CHECKED'
+            ? 'Xác nhận phương án vận hành tàu'
+            : action === 'SHIP_RETURN_ASM'
+              ? 'Trả ASM rà soát chương trình'
+              : 'Trả Tài chính rà soát bảo hiểm'
+        }
+        onClose={() => setDecision(null)}
+        busy={busy}
+        dirty={(action === 'SHIP_RETURN_FINANCE' || action === 'SHIP_RETURN_ASM') && !!reason.trim()}
+        footer={<>
+          <Button tone="secondary" disabled={busy} onClick={() => setDecision(null)} data-overlay-dismiss>Quay lại</Button>
+          <Button busy={busy} disabled={!canWrite || !decisionFresh || (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())}
+            onClick={() => void transition()}>Xác nhận</Button>
+        </>}>
+        {action === 'SHIP_CHECKED' ? (
+          <p>Máy chủ sẽ kiểm tra lại phương án tàu và hiệu lực bảo hiểm cơ sở. Sau khi xác nhận, Quản lý lịch trình tiếp tục hoàn thiện hồ sơ.</p>
+        ) : action === 'SHIP_RETURN_ASM' ? (
+          <>
+            <p><strong>Bộ phận tiếp nhận:</strong> Quản lý hoạt động và dịch vụ (ASM)</p>
+            <p>Hồ sơ sẽ quay lại bước chuẩn bị chương trình để ASM rà soát dịch vụ, hoạt động và nguồn cung trước khi trình lại.</p>
+            <Field label="Lý do trả ASM *" htmlFor={`${id}-return-reason`}>
+              <textarea id={`${id}-return-reason`} value={reason} disabled={busy} required onChange={event => setReason(event.target.value)} />
+            </Field>
+          </>
+        ) : (
+          <>
+            <p><strong>Bộ phận tiếp nhận:</strong> Tài chính</p>
+            <p>Yêu cầu quay lại bước rà soát bảo hiểm. Các khu vực, POS và vị trí dịch vụ đã lưu vẫn được giữ.</p>
+            <Field label="Lý do trả Tài chính *" htmlFor={`${id}-return-reason`}>
+              <textarea id={`${id}-return-reason`} value={reason} disabled={busy} required onChange={event => setReason(event.target.value)} />
+            </Field>
+          </>
+        )}
+        {!decisionFresh && <Notice title="Phiên bản phương án đã thay đổi" tone="warning">Quay lại kiểm tra phương án mới trước khi xác nhận.</Notice>}
+        {error && <Notice title="Chưa hoàn tất chuyển bước" tone="warning">{error}</Notice>}
+      </Modal>}
   </section>
 }

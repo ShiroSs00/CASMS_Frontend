@@ -4,11 +4,15 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Modal, Notice } from '@/shared/ui'
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
 import {
+  classifyTeamOption,
   formatWorkforceBlocker,
   formatWorkforceMoney,
   isHousekeepingTeam,
+  isTeamSelectableInContext,
   pricingUnitLabel,
+  resolveAssignmentProvenance,
   roleLabel,
+  shouldUsePlanningEstimate,
   trafficScopeLabel,
   WORKFORCE_DUTY_LABELS,
   type AssignmentDetail,
@@ -18,12 +22,29 @@ import {
 } from '../model/supplier-workforce'
 import styles from './CrmWorkforceWorkspace.module.css'
 
-type AvailabilityFilter = 'ALL' | 'SELECTABLE' | 'BLOCKED'
+type AvailabilityFilter = 'ALL' | 'OPERATIONAL' | 'PLANNING' | 'BLOCKED'
 
 function workforceMutationMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
-    if (error.status === 403) return 'Tài khoản không có quyền hoặc không thuộc phạm vi phụ trách chuyến này.'
+    if (error.status === 403 || error.code === 'CRUISE_WORKFORCE_SCOPE_FORBIDDEN') {
+      return 'Tài khoản không có quyền hoặc không thuộc phạm vi phụ trách chuyến này.'
+    }
+    if (error.code === 'WORKFORCE_TEAM_REVISION_STALE') {
+      return 'Phiên bản đội nhân lực đã thay đổi trên máy chủ. Danh sách đang được tải lại; vui lòng chọn lại từ phiên bản mới nhất.'
+    }
+    if (error.code === 'WORKFORCE_TEAM_ALREADY_SELECTED') {
+      return 'Đội nhân lực này đã được chọn cho chuyến.'
+    }
+    if (error.code === 'WORKFORCE_TEAM_NOT_ACTIVE') {
+      return 'Đội nhân lực chưa ở trạng thái hoạt động thực tế.'
+    }
+    if (error.code === 'CRUISE_WORKFORCE_CAPACITY_MISMATCH') {
+      return 'Đội nhân lực không khớp sức chứa hành khách, số cabin hoặc phạm vi tàu của chuyến.'
+    }
+    if (error.code === 'WORKFORCE_OFFERING_QUOTA_EXCEEDED') {
+      return 'Vượt hạn mức số lượng trong hợp đồng cung ứng nhân lực.'
+    }
     if (error.status === 409) return error.message || 'Dữ liệu đội nhân lực đã thay đổi hoặc bị trùng lịch/hạn mức. Hãy tải lại để kiểm tra.'
     if (error.status === 422) return error.message || 'Lựa chọn chưa đáp ứng điều kiện định biên hoặc chứng chỉ.'
     return error.message || fallback
@@ -37,6 +58,7 @@ export function CrmWorkforceTeamPicker({
   offerings,
   assignments,
   editable,
+  allowPlanningContext = false,
   refreshing,
   onMutated,
 }: {
@@ -45,6 +67,7 @@ export function CrmWorkforceTeamPicker({
   offerings: OfferingOption[]
   assignments: AssignmentDetail[]
   editable: boolean
+  allowPlanningContext?: boolean
   refreshing: boolean
   onMutated: () => void
 }) {
@@ -71,16 +94,22 @@ export function CrmWorkforceTeamPicker({
   const filteredTeams = useMemo(
     () =>
       teams.filter(team => {
-        if (availability === 'SELECTABLE' && !team.selectable) return false
-        if (availability === 'BLOCKED' && team.selectable) return false
+        const category = classifyTeamOption(team)
+        if (availability === 'OPERATIONAL' && category !== 'OPERATIONAL') return false
+        if (availability === 'PLANNING' && category !== 'PLANNING') return false
+        if (availability === 'BLOCKED' && category !== 'BLOCKED') return false
         if (!normalizedSearch) return true
         const roleText = Object.keys(team.roleCounts).map(roleLabel).join(' ')
-        return `${team.teamName} ${team.teamCode} ${team.supplierName} ${roleText}`
+        return `${team.teamName} ${team.teamCode} ${team.supplierName} ${team.teamType} ${roleText}`
           .toLocaleLowerCase('vi')
           .includes(normalizedSearch)
       }),
     [teams, availability, normalizedSearch],
   )
+
+  const operationalCount = useMemo(() => teams.filter(t => classifyTeamOption(t) === 'OPERATIONAL').length, [teams])
+  const planningCount = useMemo(() => teams.filter(t => classifyTeamOption(t) === 'PLANNING').length, [teams])
+  const blockedCount = useMemo(() => teams.filter(t => classifyTeamOption(t) === 'BLOCKED').length, [teams])
 
   const shipTeams = useMemo(() => filteredTeams.filter(team => !isHousekeepingTeam(team)), [filteredTeams])
   const housekeepingTeams = useMemo(() => filteredTeams.filter(team => isHousekeepingTeam(team)), [filteredTeams])
@@ -91,20 +120,23 @@ export function CrmWorkforceTeamPicker({
   )
 
   async function assignTeam(team: TeamOption) {
-    if (!editable || lock.current || refreshing || uncertain || !team.selectable) return
+    const canSelect = isTeamSelectableInContext(team, allowPlanningContext)
+    if (!editable || lock.current || refreshing || uncertain || !canSelect) return
     lock.current = true
     setBusyKey(`team:${team.teamId}`)
     setError('')
     try {
+      const usePlanning = shouldUsePlanningEstimate(team)
       await supplierWorkforceApi.selectTeam(cruiseId, {
         teamId: team.teamId,
         expectedTeamRevision: team.revision,
+        ...(usePlanning ? { allowPlanningEstimate: true } : {}),
       })
       onMutated()
     } catch (cause) {
       if (mutationOutcomeUnknown(cause)) setUncertain(true)
       setError(workforceMutationMessage(cause, 'Chưa phân công được đội nhân lực.'))
-      if (cause instanceof ApiError && cause.status === 409) onMutated()
+      if (cause instanceof ApiError && (cause.status === 409 || cause.code === 'WORKFORCE_TEAM_REVISION_STALE')) onMutated()
     } finally {
       lock.current = false
       setBusyKey('')
@@ -161,14 +193,22 @@ export function CrmWorkforceTeamPicker({
       <div className={styles.teamList}>
         {list.map(team => {
           const isAssigned = assignedTeamIds.has(team.teamId)
+          const category = classifyTeamOption(team)
+          const canSelect = isTeamSelectableInContext(team, allowPlanningContext)
           const roleEntries = Object.entries(team.roleCounts).filter(([, count]) => count > 0)
           const validCredentialCount = team.members.filter(member => member.selectable).length
+          const displayBlockers = category === 'PLANNING'
+            ? team.operationalBlockers
+            : category === 'BLOCKED'
+              ? (team.planningBlockers.length > 0 ? team.planningBlockers : team.blockers)
+              : team.blockers
           return (
             <article
               key={team.teamId}
               className={styles.teamCard}
               data-assigned={isAssigned}
-              data-selectable={team.selectable}
+              data-selectable={canSelect}
+              data-category={category}
             >
               <div className={styles.teamCardHead}>
                 <div className={styles.teamIdentity}>
@@ -176,16 +216,27 @@ export function CrmWorkforceTeamPicker({
                     <strong>{team.teamName}</strong>
                     <span className={styles.teamCode}>{team.teamCode}</span>
                     {isAssigned ? (
-                      <Badge label="Đã phân công" tone="success" />
-                    ) : team.selectable ? (
-                      <Badge label="Khả dụng" tone="info" />
+                      <Badge
+                        label={category === 'PLANNING' ? 'Đã chọn (lập dự toán)' : 'Đã phân công'}
+                        tone={category === 'PLANNING' ? 'info' : 'success'}
+                      />
+                    ) : category === 'OPERATIONAL' ? (
+                      <Badge label="Đội nhân sự đủ điều kiện vận hành" tone="success" />
+                    ) : category === 'PLANNING' ? (
+                      <Badge label="Đội nhân sự phục vụ lập dự toán" tone="info" />
                     ) : (
-                      <Badge label="Không khả dụng" tone="warning" />
+                      <Badge label="Đội nhân sự chưa đủ điều kiện sử dụng" tone="warning" />
                     )}
                   </div>
                   <p className={styles.muted}>
-                    Nhà cung ứng: <strong>{team.supplierName}</strong> · Phạm vi: {trafficScopeLabel(team.trafficScope)} ·
-                    Quân số: {team.actualRosterCount}/{team.plannedHeadcount} người · Thành viên hợp lệ: {validCredentialCount}/{team.members.length}
+                    Nhà cung ứng: <strong>{team.supplierName}</strong> · Loại đội: {team.teamType} · Phạm vi: {trafficScopeLabel(team.trafficScope)}
+                  </p>
+                  <p className={styles.muted}>
+                    Quân số dự kiến: <strong>{team.plannedHeadcount}</strong> người · Nhân sự thực tế:{' '}
+                    <strong>{team.actualRosterCount}</strong> người
+                    {team.actualRosterCount === 0
+                      ? ' (chưa có danh sách nhân sự thực tế)'
+                      : ` · Hợp lệ chứng chỉ: ${validCredentialCount}/${team.members.length}`}
                   </p>
                 </div>
                 <div className={styles.teamPricing}>
@@ -200,7 +251,7 @@ export function CrmWorkforceTeamPicker({
               </div>
 
               {roleEntries.length > 0 && (
-                <div className={styles.chipList} aria-label="Cơ cấu vị trí trong đội">
+                <div className={styles.chipList} aria-label="Định biên theo chức danh">
                   {roleEntries.map(([code, count]) => (
                     <span key={code} className={styles.chip}>
                       {roleLabel(code)}: {count}
@@ -209,12 +260,27 @@ export function CrmWorkforceTeamPicker({
                 </div>
               )}
 
-              {team.blockers.length > 0 && (
-                <ul className={styles.blockerList} aria-label="Lý do chưa thể chọn đội">
-                  {team.blockers.map((blocker, idx) => (
+              {displayBlockers.length > 0 && (
+                <ul className={styles.blockerList} aria-label="Điều kiện còn thiếu">
+                  {displayBlockers.map((blocker, idx) => (
                     <li key={`${team.teamId}:blk:${idx}`}>{formatWorkforceBlocker(blocker)}</li>
                   ))}
                 </ul>
+              )}
+
+              {team.members.length > 0 && (
+                <details>
+                  <summary className={styles.muted}>
+                    Xem danh sách nhân sự thực tế &amp; chứng chỉ ({team.members.length} người)
+                  </summary>
+                  <ul className={styles.blockerList}>
+                    {team.members.map(member => (
+                      <li key={member.memberId}>
+                        {member.fullName} ({roleLabel(member.positionCode)}) — {member.selectable ? 'Đạt chứng chỉ' : member.blockers.map(formatWorkforceBlocker).join('; ')}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
 
               <div className={styles.teamFooter}>
@@ -226,11 +292,12 @@ export function CrmWorkforceTeamPicker({
                   <Button
                     size="compact"
                     autoWidth
+                    tone={category === 'PLANNING' ? 'secondary' : 'primary'}
                     busy={busyKey === `team:${team.teamId}`}
-                    disabled={!team.selectable || Boolean(busyKey) || refreshing || uncertain}
+                    disabled={!canSelect || Boolean(busyKey) || refreshing || uncertain}
                     onClick={() => void assignTeam(team)}
                   >
-                    Chọn đội này
+                    {category === 'PLANNING' ? 'Chọn đội để lập dự toán' : 'Phân công đội nhân sự'}
                   </Button>
                 )}
               </div>
@@ -273,7 +340,23 @@ export function CrmWorkforceTeamPicker({
             numericColumns={[2, 3, 4]}
             headers={['Đội / Gói', 'Phân loại', 'Quân số / Ngày', 'Đơn giá & SL tính phí', 'Thành tiền xác nhận', 'Thao tác']}
           >
-            {activeAssignments.map(item => (
+            {activeAssignments.map(item => {
+              const provenance = resolveAssignmentProvenance(item, teams)
+              const provenanceLabel = provenance === 'OPERATIONAL'
+                ? 'Vận hành thực tế'
+                : provenance === 'PLANNING_ESTIMATE'
+                  ? 'Lập dự toán (chưa vận hành)'
+                  : item.teamId
+                    ? 'Chưa xác minh nguồn gốc'
+                    : item.duty
+                      ? WORKFORCE_DUTY_LABELS[item.duty]
+                      : 'Nhân sự lẻ'
+              const provenanceTone = provenance === 'OPERATIONAL'
+                ? 'success'
+                : provenance === 'PLANNING_ESTIMATE'
+                  ? 'info'
+                  : 'neutral'
+              return (
               <tr key={item.assignmentId}>
                 <th scope="row">
                   <div>{item.teamName || (item.duty ? WORKFORCE_DUTY_LABELS[item.duty] : 'Phân công nhân lực')}</div>
@@ -285,14 +368,11 @@ export function CrmWorkforceTeamPicker({
                   )}
                 </th>
                 <td>
-                  <Badge
-                    label={item.teamId ? 'Theo đội (V55)' : item.duty ? WORKFORCE_DUTY_LABELS[item.duty] : 'Nhân sự lẻ'}
-                    tone={item.teamId ? 'info' : 'neutral'}
-                  />
+                  <Badge label={provenanceLabel} tone={provenanceTone} />
                 </td>
                 <td className={styles.number}>
-                  {item.headcountSnapshot ?? item.memberIds.length} người
-                  {item.billableDaysSnapshot != null ? ` · ${item.billableDaysSnapshot} ngày` : ''}
+                  <div>Dự kiến: {item.headcountSnapshot ?? item.memberIds.length} · Thực tế: {item.memberIds.length}</div>
+                  {item.billableDaysSnapshot != null ? <span className={styles.teamPriceMeta}>{item.billableDaysSnapshot} ngày</span> : null}
                 </td>
                 <td className={styles.number}>
                   <div>{formatWorkforceMoney(item.unitCostVnd, item.currency)}</div>
@@ -320,7 +400,8 @@ export function CrmWorkforceTeamPicker({
                   )}
                 </td>
               </tr>
-            ))}
+              )
+            })}
           </DataTable>
         </div>
       )}
@@ -337,11 +418,12 @@ export function CrmWorkforceTeamPicker({
             />
           </Field>
         </div>
-        <div className={styles.filterGroup} role="group" aria-label="Lọc theo khả năng chọn">
+        <div className={styles.filterGroup} role="group" aria-label="Lọc theo phân loại sẵn sàng">
           {([
             ['ALL', `Tất cả (${teams.length})`],
-            ['SELECTABLE', `Khả dụng (${teams.filter(t => t.selectable).length})`],
-            ['BLOCKED', `Không khả dụng (${teams.filter(t => !t.selectable).length})`],
+            ['OPERATIONAL', `Đủ điều kiện vận hành (${operationalCount})`],
+            ['PLANNING', `Phục vụ lập dự toán (${planningCount})`],
+            ['BLOCKED', `Chưa đủ điều kiện (${blockedCount})`],
           ] as const).map(([key, label]) => (
             <Button
               key={key}

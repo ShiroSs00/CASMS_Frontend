@@ -21,6 +21,7 @@ export type ReferenceOption = {
   id: string
   label: string
   secondary?: string
+  unitCode?: string | null
 }
 
 export type ShipReference = {
@@ -303,7 +304,7 @@ export const supplierV3Api = {
   },
 
   async listServiceOptions(signal?: AbortSignal): Promise<ReferenceOption[]> {
-    const rows = await apiRequest<Array<{ id: string; code?: string; name: string; status?: string }>>(
+    const rows = await apiRequest<Array<{ id: string; code?: string; name: string; status?: string; unitCode?: string | null }>>(
       '/servicepackage/services',
       { signal },
     )
@@ -313,6 +314,7 @@ export const supplierV3Api = {
         id: row.id,
         label: row.code ? `${row.name} (${row.code})` : row.name,
         secondary: row.status,
+        unitCode: typeof row.unitCode === 'string' && row.unitCode.trim() ? row.unitCode.trim() : null,
       }))
   },
 
@@ -335,11 +337,19 @@ export const supplierV3Api = {
     supplierId?: string,
     signal?: AbortSignal,
   ): Promise<ReferenceOption[]> {
-    const data = await apiRequest<PageDto<ExcursionDefinitionDto>>('/shore-excursions/definitions', {
+    const first = await apiRequest<PageDto<ExcursionDefinitionDto>>('/shore-excursions/definitions', {
       query: { ...(supplierId ? { supplierId } : {}), page: 0, size: 100 },
       signal,
     })
-    const rows = Array.isArray(data?.content) ? data.content : []
+    const rows = Array.isArray(first?.content) ? [...first.content] : []
+    const totalPages = typeof first?.totalPages === 'number' ? Math.min(first.totalPages, 20) : 1
+    for (let page = 1; page < totalPages; page += 1) {
+      const next = await apiRequest<PageDto<ExcursionDefinitionDto>>('/shore-excursions/definitions', {
+        query: { ...(supplierId ? { supplierId } : {}), page, size: 100 },
+        signal,
+      })
+      if (Array.isArray(next?.content)) rows.push(...next.content)
+    }
     return rows.map((row) => ({
       id: row.definitionId,
       label: row.excursionCode ? `${row.excursionName} (${row.excursionCode})` : row.excursionName,

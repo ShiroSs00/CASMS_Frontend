@@ -4,6 +4,7 @@ import { disembarkationDayChoices, disembarkationErrors, disembarkationEndLabel,
 import { describeRouteDays, projectRoute } from '../model/route-order'
 import { SourcePicker } from './SourcePicker'
 import { Button, Field } from '@/shared/ui'
+import { formatTimeZoneLabel } from '@/shared/lib/journey-time'
 import { Time24Field } from '@/shared/components/Time24Field'
 import { domesticRegionLabel, kindLabels, shortTime, timeNumber, type Source, type Content, type Day, type Entry, type Stop, type Violation } from '../model/plan'
 import { violationTarget } from '../model/violation-target'
@@ -406,7 +407,7 @@ export function DayPane({
                   const position = route.rows.find(row => row.key === stop.clientKey)?.position
                   const stopErrors = violations.filter(issue => issue.clientKey === stop.clientKey)
                   const metaParts = [
-                    stop.timeZoneId === 'Asia/Ho_Chi_Minh' ? 'Giờ Việt Nam (UTC+7)' : (stop.timeZoneId ?? 'Múi giờ cảng cần đối chiếu'),
+                    formatTimeZoneLabel(stop.timeZoneId, 'Múi giờ cảng cần đối chiếu'),
                     stop.callType === 'OVERNIGHT' ? 'Qua đêm' : stop.callType === 'LATE_NIGHT' ? 'Ghé ban đêm' : 'Thông thường',
                     stop.countryCode === 'VN' ? domesticRegionLabel(stop.domesticRegion) : null,
                     stop.isEmbarkation || stop.isDisembarkation ? stopRoleLabel(stop.isEmbarkation, stop.isDisembarkation) : null,

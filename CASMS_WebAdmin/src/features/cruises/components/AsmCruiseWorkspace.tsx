@@ -179,8 +179,10 @@ export function AsmCruiseWorkspace({
 
   const [visited, setVisited] = useState<AsmWorkspaceTab[]>([activeTab])
   if (!visited.includes(activeTab)) setVisited([...visited, activeTab])
+  const [supplySyncEpoch, setSupplySyncEpoch] = useState(0)
 
   const refreshWorkspace = () => {
+    setSupplySyncEpoch(n => n + 1)
     inboxQuery.retry()
     onReload()
   }
@@ -275,6 +277,7 @@ export function AsmCruiseWorkspace({
               active={activeTab === 'program'}
               canRead={asmTask?.status === 'IN_PROGRESS' || asmTask?.status === 'COMPLETED'}
               editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
+              refreshEpoch={supplySyncEpoch}
               onChanged={refreshWorkspace}
             />
           </div>

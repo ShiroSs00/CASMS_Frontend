@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
+import { VietnameseDateField } from '@/shared/components/DateTime24Field'
 import { Button, Field, Loading, Notice, PageHeader, Panel, SafeMarkdown, useUnsavedFormGuard } from '@/shared/ui'
 import { regulationDocumentApi } from '../api/regulation-document-api'
 import {
@@ -12,72 +13,21 @@ import {
   documentUrl,
   isoToVietnameseDate,
   parseVietnameseDateToIso,
+  reconcileDocumentDraftSave,
   regulationDocumentErrorMessage,
-  sameDocumentInput,
   unsafeDocumentText,
   type DocumentInput,
   type RegulationDocument,
 } from '../model/regulation-document'
+import { hasUnsupportedLegacyMarkdown } from '../model/markdown-wysiwyg'
+import {
+  PolicyWysiwygEditor,
+  type PolicyEditorHandle,
+  type WysiwygCommand,
+} from '../components/PolicyWysiwygEditor'
 import styles from '../components/RegulationDocument.module.css'
 
 const MAX_CONTENT_LENGTH = 100_000
-
-function VietnameseDateField({
-  id,
-  name,
-  valueIso,
-  required = false,
-  onChange,
-}: {
-  id: string
-  name: string
-  valueIso: string
-  required?: boolean
-  onChange: (nextIso: string, rawText: string) => void
-}) {
-  const [text, setText] = useState(() => isoToVietnameseDate(valueIso))
-
-  function handleText(raw: string) {
-    setText(raw)
-    const parsed = parseVietnameseDateToIso(raw)
-    onChange(parsed ?? '', raw)
-  }
-
-  function handlePicker(nextIso: string) {
-    const formatted = isoToVietnameseDate(nextIso)
-    setText(formatted)
-    onChange(nextIso, formatted)
-  }
-
-  return (
-    <div className={styles.dateFieldWrap}>
-      <input
-        id={id}
-        type="text"
-        inputMode="numeric"
-        placeholder="dd/mm/yyyy"
-        maxLength={10}
-        required={required}
-        value={text}
-        onChange={event => handleText(event.target.value)}
-      />
-      <input type="hidden" name={name} value={valueIso} />
-      <span className={styles.datePickerTrigger} title="Chọn ngày trên lịch">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" />
-          <path d="M5 1.5V4M11 1.5V4M2 6.5H14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-        <input
-          type="date"
-          className={styles.dateNativeInput}
-          aria-label="Chọn ngày trên lịch"
-          value={valueIso}
-          onChange={event => handlePicker(event.target.value)}
-        />
-      </span>
-    </div>
-  )
-}
 
 export function RegulationDocumentFormPage() {
   const { documentId } = useParams()
@@ -91,8 +41,8 @@ export function RegulationDocumentFormPage() {
     <div className={styles.workspace}>
       <PageHeader
         title={documentId ? 'Chỉnh sửa bản nháp văn bản' : 'Tạo văn bản chính sách mới'}
-        description="Lưu dưới dạng bản nháp. Sau khi kiểm tra nội dung và thời hạn hiệu lực, bạn có thể phát hành tại trang chi tiết."
-        breadcrumbItems={[{ label: 'Quản lý quy định', to: documentRoot }]}
+        description="Soạn thảo trực quan và lưu dưới dạng bản nháp. Sau khi kiểm tra nội dung và thời hạn hiệu lực, bạn có thể phát hành tại trang chi tiết."
+        breadcrumbItems={[{ label: 'Văn bản chính sách', to: documentRoot }]}
       />
       {documentId && query.loading && <Loading label="Đang đọc bản nháp…" />}
       {query.error && (
@@ -129,10 +79,14 @@ function DocumentForm({
 }) {
   const navigate = useNavigate()
   const lock = useRef(false)
-  const viAreaRef = useRef<HTMLTextAreaElement>(null)
-  const enAreaRef = useRef<HTMLTextAreaElement>(null)
+  const viEditorRef = useRef<PolicyEditorHandle>(null)
+  const enEditorRef = useRef<PolicyEditorHandle>(null)
+
+  const initialVi = record?.contentVi ?? ''
+  const initialEn = record?.contentEn ?? ''
 
   const [base, setBase] = useState(record?.revision)
+  const [formResetKey, setFormResetKey] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<DocumentInput | null>(null)
@@ -144,59 +98,88 @@ function DocumentForm({
   const [effectiveToIso, setEffectiveToIso] = useState(record?.effectiveTo ?? '')
   const [effectiveToRaw, setEffectiveToRaw] = useState(() => isoToVietnameseDate(record?.effectiveTo ?? ''))
 
-  const [contentVi, setContentVi] = useState(record?.contentVi ?? '')
-  const [contentEn, setContentEn] = useState(record?.contentEn ?? '')
-  const [lang, setLang] = useState<'vi' | 'en'>('vi')
-  const [editorView, setEditorView] = useState<'edit' | 'preview' | 'split'>('edit')
+  const [contentVi, setContentVi] = useState(initialVi)
+  const [contentEn, setContentEn] = useState(initialEn)
+  const [viTouched, setViTouched] = useState(false)
+  const [enTouched, setEnTouched] = useState(false)
+
+  const [viUndoStack, setViUndoStack] = useState<string[]>([])
+  const [viRedoStack, setViRedoStack] = useState<string[]>([])
+  const [enUndoStack, setEnUndoStack] = useState<string[]>([])
+  const [enRedoStack, setEnRedoStack] = useState<string[]>([])
+
+  const [lang, setLang] = useState<'vi' | 'en' | 'bilingual'>('vi')
+  const [focusedLang, setFocusedLang] = useState<'vi' | 'en'>('vi')
+  const hasLegacyMarkdown = hasUnsupportedLegacyMarkdown(initialVi) || hasUnsupportedLegacyMarkdown(initialEn)
+  const [editorMode, setEditorMode] = useState<'visual' | 'source' | 'preview'>(
+    hasLegacyMarkdown ? 'source' : 'visual',
+  )
+
+  const activeTarget: 'vi' | 'en' = lang === 'en' ? 'en' : lang === 'vi' ? 'vi' : focusedLang
+
+  function updateContent(target: 'vi' | 'en', nextValue: string) {
+    if (target === 'vi') {
+      if (nextValue === contentVi) return
+      setViUndoStack(prev => [...prev.slice(-29), contentVi])
+      setViRedoStack([])
+      setContentVi(nextValue)
+      setViTouched(true)
+      if (fieldErrors.contentVi) setFieldErrors(prev => ({ ...prev, contentVi: '' }))
+    } else {
+      if (nextValue === contentEn) return
+      setEnUndoStack(prev => [...prev.slice(-29), contentEn])
+      setEnRedoStack([])
+      setContentEn(nextValue)
+      setEnTouched(true)
+      if (fieldErrors.contentEn) setFieldErrors(prev => ({ ...prev, contentEn: '' }))
+    }
+    setDirty(true)
+  }
+
+  function handleUndo(target: 'vi' | 'en' = activeTarget) {
+    if (target === 'vi' && viUndoStack.length > 0) {
+      const previous = viUndoStack[viUndoStack.length - 1]
+      setViUndoStack(prev => prev.slice(0, -1))
+      setViRedoStack(prev => [...prev, contentVi])
+      setContentVi(previous)
+      setViTouched(true)
+      setDirty(true)
+    } else if (target === 'en' && enUndoStack.length > 0) {
+      const previous = enUndoStack[enUndoStack.length - 1]
+      setEnUndoStack(prev => prev.slice(0, -1))
+      setEnRedoStack(prev => [...prev, contentEn])
+      setContentEn(previous)
+      setEnTouched(true)
+      setDirty(true)
+    }
+  }
+
+  function handleRedo(target: 'vi' | 'en' = activeTarget) {
+    if (target === 'vi' && viRedoStack.length > 0) {
+      const restored = viRedoStack[viRedoStack.length - 1]
+      setViRedoStack(prev => prev.slice(0, -1))
+      setViUndoStack(prev => [...prev, contentVi])
+      setContentVi(restored)
+      setViTouched(true)
+      setDirty(true)
+    } else if (target === 'en' && enRedoStack.length > 0) {
+      const restored = enRedoStack[enRedoStack.length - 1]
+      setEnRedoStack(prev => prev.slice(0, -1))
+      setEnUndoStack(prev => [...prev, contentEn])
+      setContentEn(restored)
+      setEnTouched(true)
+      setDirty(true)
+    }
+  }
+
+  function handleCommand(cmd: WysiwygCommand) {
+    if (editorMode !== 'visual') return
+    const handle = activeTarget === 'en' ? enEditorRef.current : viEditorRef.current
+    handle?.applyCommand(cmd)
+  }
 
   const guard = useUnsavedFormGuard(dirty, busy)
   const stale = base !== record?.revision
-
-  function applyMarkdown(kind: 'h1' | 'h2' | 'bold' | 'italic' | 'ul' | 'ol') {
-    const area = lang === 'vi' ? viAreaRef.current : enAreaRef.current
-    const current = lang === 'vi' ? contentVi : contentEn
-    const setter = lang === 'vi' ? setContentVi : setContentEn
-    if (!area) return
-
-    const start = area.selectionStart ?? current.length
-    const end = area.selectionEnd ?? current.length
-    const selected = current.slice(start, end)
-    let replacement = ''
-    let cursorStart = start
-    let cursorEnd = end
-
-    if (kind === 'bold') {
-      const inner = selected || 'nội dung in đậm'
-      replacement = `**${inner}**`
-      cursorStart = start + 2
-      cursorEnd = cursorStart + inner.length
-    } else if (kind === 'italic') {
-      const inner = selected || 'nội dung in nghiêng'
-      replacement = `*${inner}*`
-      cursorStart = start + 1
-      cursorEnd = cursorStart + inner.length
-    } else if (kind === 'h1' || kind === 'h2') {
-      const prefix = kind === 'h1' ? '# ' : '## '
-      const inner = selected || 'Tiêu đề mục'
-      replacement = `${start > 0 && current[start - 1] !== '\n' ? '\n' : ''}${prefix}${inner}`
-      cursorStart = start + replacement.length - inner.length
-      cursorEnd = start + replacement.length
-    } else if (kind === 'ul' || kind === 'ol') {
-      const lines = (selected || 'Mục thứ nhất').split('\n')
-      const formatted = lines.map((line, idx) => (kind === 'ul' ? `- ${line}` : `${idx + 1}. ${line}`)).join('\n')
-      replacement = `${start > 0 && current[start - 1] !== '\n' ? '\n' : ''}${formatted}`
-      cursorStart = start + replacement.length - formatted.length
-      cursorEnd = start + replacement.length
-    }
-
-    const next = current.slice(0, start) + replacement + current.slice(end)
-    setter(next)
-    setDirty(true)
-    requestAnimationFrame(() => {
-      area.focus()
-      area.setSelectionRange(cursorStart, cursorEnd)
-    })
-  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -204,26 +187,32 @@ function DocumentForm({
     const form = new FormData(event.currentTarget)
     const get = (key: string) => String(form.get(key) ?? '')
 
-    const parsedFrom = parseVietnameseDateToIso(effectiveFromRaw)
-    const parsedTo = effectiveToRaw.trim() ? parseVietnameseDateToIso(effectiveToRaw) : ''
+    const parsedFrom = effectiveFromIso || parseVietnameseDateToIso(effectiveFromRaw) || ''
+    const parsedTo = effectiveToRaw.trim()
+      ? (effectiveToIso || parseVietnameseDateToIso(effectiveToRaw))
+      : ''
 
     const errors: Record<string, string> = {}
-    if (!effectiveFromRaw.trim() || !parsedFrom) {
-      errors.effectiveFrom = 'Nhập ngày theo định dạng dd/mm/yyyy (ví dụ: 01/06/2027).'
+    if (!parsedFrom) {
+      errors.effectiveFrom = 'Nhập ngày theo định dạng dd/MM/yyyy (ví dụ: 01/06/2027).'
     }
-    if (effectiveToRaw.trim() && parsedTo === null) {
-      errors.effectiveTo = 'Nhập ngày theo định dạng dd/mm/yyyy (ví dụ: 31/12/2027).'
+    if (effectiveToRaw.trim() && !parsedTo) {
+      errors.effectiveTo = 'Nhập ngày theo định dạng dd/MM/yyyy (ví dụ: 31/12/2027).'
     }
+
+    // Preserve exact original Markdown byte-for-byte if a language document was untouched.
+    const finalContentVi = viTouched ? contentVi : initialVi
+    const finalContentEn = enTouched ? contentEn : initialEn
 
     const input: DocumentInput = {
       documentCode: get('documentCode').trim(),
       titleVi: get('titleVi').trim(),
       titleEn: get('titleEn').trim() || null,
       scope: get('scope') as DocumentInput['scope'],
-      contentVi,
-      contentEn: contentEn.trim() ? contentEn : null,
+      contentVi: finalContentVi,
+      contentEn: finalContentEn.trim() ? finalContentEn : null,
       contentFormat: 'MARKDOWN',
-      effectiveFrom: parsedFrom || '',
+      effectiveFrom: parsedFrom,
       effectiveTo: parsedTo || null,
     }
 
@@ -268,16 +257,15 @@ function DocumentForm({
     try {
       if (record) {
         const current = await regulationDocumentApi.get(record.id)
-        if (current.revision > (base ?? -1) && sameDocumentInput(current, pending)) {
+        const outcome = reconcileDocumentDraftSave(pending, base ?? -1, current)
+        if (outcome.verdict === 'APPLIED') {
           guard.allowLeave()
           navigate(documentUrl(record.id))
           return
         }
-        if (current.revision === base) {
-          setPending(null)
-          setError('Bản nháp vẫn ở phiên bản trước. Đối chiếu nội dung trước khi gửi lại.')
-          return
-        }
+        setError(outcome.message)
+        onReload()
+        return
       }
       setError('Chưa xác minh được lần lưu. Kiểm tra nhóm phiên bản trong danh sách trước khi tạo hoặc cập nhật lại.')
     } catch (cause) {
@@ -288,10 +276,29 @@ function DocumentForm({
     }
   }
 
-  const activeContent = lang === 'vi' ? contentVi : contentEn
+  function reloadFromLatestRecord() {
+    if (!record) return
+    setEffectiveFromIso(record.effectiveFrom ?? '')
+    setEffectiveFromRaw(isoToVietnameseDate(record.effectiveFrom ?? ''))
+    setEffectiveToIso(record.effectiveTo ?? '')
+    setEffectiveToRaw(isoToVietnameseDate(record.effectiveTo ?? ''))
+    setContentVi(record.contentVi ?? '')
+    setContentEn(record.contentEn ?? '')
+    setViTouched(false)
+    setEnTouched(false)
+    setViUndoStack([])
+    setViRedoStack([])
+    setEnUndoStack([])
+    setEnRedoStack([])
+    setBase(record.revision)
+    setDirty(false)
+    setError('')
+    setFieldErrors({})
+    setFormResetKey(k => k + 1)
+  }
 
   return (
-    <Panel>
+    <div>
       {guard.prompt}
       {error && <Notice title="Chưa hoàn tất lưu văn bản" tone="warning" role="alert">{error}</Notice>}
       {pending && (
@@ -301,239 +308,340 @@ function DocumentForm({
           </Button>
         </Notice>
       )}
-      {stale && (
-        <Notice title="Phiên bản bản nháp đã thay đổi" tone="warning">
-          <p>Đối chiếu với nội dung hiện hành trước khi dùng phiên bản mới. Nội dung bạn đang nhập vẫn được giữ.</p>
-          <Button tone="secondary" size="compact" autoWidth disabled={!canEdit || !!pending} onClick={() => setBase(record?.revision)}>
-            Dùng phiên bản hiện hành
-          </Button>
+      {stale && record && (
+        <Notice title="Phiên bản bản nháp đã thay đổi" tone="warning" role="alert">
+          <p>
+            Máy chủ hiện có bản dữ liệu <strong>revision {record.revision}</strong> với tiêu đề{' '}
+            <strong>“{record.titleVi}”</strong> (phạm vi: {documentScope[record.scope]}, hiệu lực:{' '}
+            {documentDate(record.effectiveFrom)} – {documentDate(record.effectiveTo)}). Hãy chọn tải lại dữ liệu mới
+            nhất hoặc xác nhận ghi đè có chủ đích.
+          </p>
+          <div className={styles.actions}>
+            <Button tone="primary" size="compact" autoWidth disabled={!canEdit || !!pending} onClick={reloadFromLatestRecord}>
+              Tải lại nội dung mới nhất
+            </Button>
+            <Button tone="secondary" size="compact" autoWidth disabled={!canEdit || !!pending} onClick={() => setBase(record.revision)}>
+              Giữ nội dung đang soạn và ghi đè
+            </Button>
+          </div>
         </Notice>
       )}
 
-      <form onSubmit={event => void save(event)} onChange={() => setDirty(true)}>
+      <form key={formResetKey} onSubmit={event => void save(event)} onChange={() => setDirty(true)}>
         <fieldset disabled={busy || !canEdit} className={styles.form}>
-          <section className={styles.formSection}>
-            <h2>A. Định danh văn bản</h2>
-            <Field
-              htmlFor="reg-doc-code"
-              label="Mã văn bản *"
-              error={fieldErrors.documentCode}
-              hint={record ? 'Mã văn bản cố định theo họ phiên bản.' : 'Chữ in hoa, số và _, ., -. Ví dụ: REG-SAFETY-01.'}
-            >
-              <input
-                id="reg-doc-code"
-                name="documentCode"
-                required
-                pattern={String.raw`[A-Z0-9][A-Z0-9_.\-]{0,59}`}
-                maxLength={60}
-                readOnly={!!record}
-                defaultValue={record?.documentCode ?? ''}
-              />
-            </Field>
-            <Field htmlFor="reg-doc-title" label="Tiêu đề tiếng Việt *" error={fieldErrors.titleVi}>
-              <input id="reg-doc-title" name="titleVi" required maxLength={250} defaultValue={record?.titleVi ?? ''} />
-            </Field>
-            <Field htmlFor="reg-doc-title-en" label="Tiêu đề tiếng Anh (không bắt buộc)" error={fieldErrors.titleEn}>
-              <input id="reg-doc-title-en" name="titleEn" maxLength={250} defaultValue={record?.titleEn ?? ''} />
-            </Field>
-          </section>
+          <div className={styles.docEditorShell}>
+            {/* Primary writing surface (left, prioritized) */}
+            <div className={styles.docWritingColumn}>
+              <Panel>
+                <div className={styles.editorHeader}>
+                  <div className={styles.actions} role="group" aria-label="Ngôn ngữ soạn thảo">
+                    <Button
+                      type="button"
+                      size="compact"
+                      autoWidth
+                      tone={lang === 'vi' ? 'primary' : 'secondary'}
+                      aria-pressed={lang === 'vi'}
+                      onClick={() => { setLang('vi'); setFocusedLang('vi') }}
+                    >
+                      Tiếng Việt *
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact"
+                      autoWidth
+                      tone={lang === 'en' ? 'primary' : 'secondary'}
+                      aria-pressed={lang === 'en'}
+                      onClick={() => { setLang('en'); setFocusedLang('en') }}
+                    >
+                      English
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact"
+                      autoWidth
+                      tone={lang === 'bilingual' ? 'primary' : 'secondary'}
+                      aria-pressed={lang === 'bilingual'}
+                      onClick={() => setLang('bilingual')}
+                    >
+                      Song ngữ
+                    </Button>
+                  </div>
 
-          <section className={styles.formSection}>
-            <h2>B. Phạm vi và thời hạn áp dụng</h2>
-            <Field htmlFor="reg-doc-scope" label="Phạm vi áp dụng *">
-              <select id="reg-doc-scope" name="scope" defaultValue={record?.scope ?? ''} required>
-                <option value="">Chọn phạm vi</option>
-                {Object.entries(documentScope).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </Field>
-            <div className={styles.fieldPair}>
-              <Field
-                htmlFor="reg-doc-from"
-                label="Hiệu lực từ *"
-                error={fieldErrors.effectiveFrom}
-                hint="Định dạng dd/mm/yyyy."
-              >
-                <VietnameseDateField
-                  id="reg-doc-from"
-                  name="effectiveFrom"
-                  required
-                  valueIso={effectiveFromIso}
-                  onChange={(iso, raw) => {
-                    setEffectiveFromIso(iso)
-                    setEffectiveFromRaw(raw)
-                    setDirty(true)
-                    setFieldErrors(prev => ({ ...prev, effectiveFrom: '' }))
-                  }}
-                />
-              </Field>
-              <Field
-                htmlFor="reg-doc-to"
-                label="Hết hiệu lực từ (không bắt buộc)"
-                error={fieldErrors.effectiveTo}
-                hint={effectiveToIso ? `Không áp dụng từ ${documentDate(effectiveToIso)}.` : 'Định dạng dd/mm/yyyy · Không áp dụng từ ngày này.'}
-              >
-                <VietnameseDateField
-                  id="reg-doc-to"
-                  name="effectiveTo"
-                  valueIso={effectiveToIso}
-                  onChange={(iso, raw) => {
-                    setEffectiveToIso(iso)
-                    setEffectiveToRaw(raw)
-                    setDirty(true)
-                    setFieldErrors(prev => ({ ...prev, effectiveTo: '' }))
-                  }}
-                />
-              </Field>
-            </div>
-          </section>
+                  <div className={styles.actions} role="group" aria-label="Chế độ hiển thị nội dung">
+                    <Button
+                      type="button"
+                      size="compact"
+                      autoWidth
+                      tone={editorMode === 'visual' ? 'primary' : 'secondary'}
+                      aria-pressed={editorMode === 'visual'}
+                      onClick={() => setEditorMode('visual')}
+                    >
+                      Trực quan
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact"
+                      autoWidth
+                      tone={editorMode === 'source' ? 'primary' : 'secondary'}
+                      aria-pressed={editorMode === 'source'}
+                      onClick={() => setEditorMode('source')}
+                    >
+                      Mã Markdown
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact"
+                      autoWidth
+                      tone={editorMode === 'preview' ? 'primary' : 'secondary'}
+                      aria-pressed={editorMode === 'preview'}
+                      onClick={() => setEditorMode('preview')}
+                    >
+                      Xem trước
+                    </Button>
+                  </div>
+                </div>
 
-          <section className={styles.formSection}>
-            <div className={styles.editorHeader}>
-              <h2>C. Nội dung văn bản</h2>
-              <div className={styles.actions}>
-                <div className={styles.actions} role="group" aria-label="Ngôn ngữ nội dung">
+                {hasLegacyMarkdown && (
+                  <Notice title="Văn bản có cú pháp Markdown nâng cao" tone="info">
+                    Để giữ nguyên định dạng gốc, trình soạn thảo mặc định mở ở chế độ Mã Markdown. Nội dung chưa chỉnh sửa sẽ được giữ nguyên hoàn toàn khi lưu.
+                  </Notice>
+                )}
+
+                {editorMode === 'visual' && (
+                  <div className={styles.markdownToolbar} role="toolbar" aria-label="Công cụ định dạng văn bản trực quan">
+                    <button
+                      type="button"
+                      className={styles.toolbarBtn}
+                      disabled={(activeTarget === 'en' ? enUndoStack.length : viUndoStack.length) === 0}
+                      onClick={() => handleUndo(activeTarget)}
+                    >
+                      Hoàn tác
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.toolbarBtn}
+                      disabled={(activeTarget === 'en' ? enRedoStack.length : viRedoStack.length) === 0}
+                      onClick={() => handleRedo(activeTarget)}
+                    >
+                      Làm lại
+                    </button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('p')}>Đoạn văn</button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('h1')}>Tiêu đề 1</button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('h2')}>Tiêu đề 2</button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('bold')}>In đậm</button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('italic')}>In nghiêng</button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('ul')}>Danh sách</button>
+                    <button type="button" className={styles.toolbarBtn} onMouseDown={e => e.preventDefault()} onClick={() => handleCommand('ol')}>Đánh số</button>
+                    {lang === 'bilingual' && (
+                      <span className={styles.toolbarActiveTarget}>
+                        Đang định dạng: {activeTarget === 'en' ? 'English' : 'Tiếng Việt'}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className={lang === 'bilingual' ? styles.bilingualGrid : undefined}>
+                  {(lang === 'vi' || lang === 'bilingual') && (
+                    <div className={styles.langCard}>
+                      <div className={styles.langCardHeader}>
+                        <label className={styles.langLabel} htmlFor="reg-doc-body">
+                          Nội dung Tiếng Việt *
+                        </label>
+                        <span className={styles.charCount}>
+                          {contentVi.length.toLocaleString('vi-VN')} / {MAX_CONTENT_LENGTH.toLocaleString('vi-VN')} ký tự
+                        </span>
+                      </div>
+
+                      {editorMode === 'visual' && (
+                        <PolicyWysiwygEditor
+                          ref={viEditorRef}
+                          id="reg-doc-body"
+                          ariaLabel="Nội dung Tiếng Việt"
+                          placeholder="Nhập nội dung chính sách tiếng Việt…"
+                          value={contentVi}
+                          disabled={busy || !canEdit}
+                          onFocus={() => setFocusedLang('vi')}
+                          onChange={next => updateContent('vi', next)}
+                          onUndoShortcut={() => handleUndo('vi')}
+                          onRedoShortcut={() => handleRedo('vi')}
+                        />
+                      )}
+
+                      {editorMode === 'source' && (
+                        <textarea
+                          id="reg-doc-body"
+                          name="contentVi"
+                          rows={14}
+                          maxLength={MAX_CONTENT_LENGTH}
+                          value={contentVi}
+                          onFocus={() => setFocusedLang('vi')}
+                          onChange={event => updateContent('vi', event.target.value)}
+                        />
+                      )}
+
+                      {editorMode === 'preview' && (
+                        <div className={styles.previewCanvas} aria-label="Xem trước Tiếng Việt">
+                          <SafeMarkdown content={contentVi} emptyLabel="Nhập nội dung tiếng Việt để xem trước." />
+                        </div>
+                      )}
+
+                      {fieldErrors.contentVi && (
+                        <p role="alert" style={{ color: 'var(--danger, #b42318)', fontSize: 'var(--text-xs)', margin: 0 }}>
+                          {fieldErrors.contentVi}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {(lang === 'en' || lang === 'bilingual') && (
+                    <div className={styles.langCard}>
+                      <div className={styles.langCardHeader}>
+                        <label className={styles.langLabel} htmlFor="reg-doc-body-en">
+                          Nội dung English (không bắt buộc)
+                        </label>
+                        <span className={styles.charCount}>
+                          {contentEn.length.toLocaleString('vi-VN')} / {MAX_CONTENT_LENGTH.toLocaleString('vi-VN')} ký tự
+                        </span>
+                      </div>
+
+                      {editorMode === 'visual' && (
+                        <PolicyWysiwygEditor
+                          ref={enEditorRef}
+                          id="reg-doc-body-en"
+                          ariaLabel="Nội dung English"
+                          placeholder="Enter English policy content (optional)…"
+                          value={contentEn}
+                          disabled={busy || !canEdit}
+                          onFocus={() => setFocusedLang('en')}
+                          onChange={next => updateContent('en', next)}
+                          onUndoShortcut={() => handleUndo('en')}
+                          onRedoShortcut={() => handleRedo('en')}
+                        />
+                      )}
+
+                      {editorMode === 'source' && (
+                        <textarea
+                          id="reg-doc-body-en"
+                          name="contentEn"
+                          rows={14}
+                          maxLength={MAX_CONTENT_LENGTH}
+                          value={contentEn}
+                          onFocus={() => setFocusedLang('en')}
+                          onChange={event => updateContent('en', event.target.value)}
+                        />
+                      )}
+
+                      {editorMode === 'preview' && (
+                        <div className={styles.previewCanvas} aria-label="Xem trước English">
+                          <SafeMarkdown content={contentEn} emptyLabel="Chưa nhập nội dung tiếng Anh." />
+                        </div>
+                      )}
+
+                      {fieldErrors.contentEn && (
+                        <p role="alert" style={{ color: 'var(--danger, #b42318)', fontSize: 'var(--text-xs)', margin: 0 }}>
+                          {fieldErrors.contentEn}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className={styles.docActionBar}>
                   <Button
                     type="button"
+                    tone="secondary"
                     size="compact"
                     autoWidth
-                    tone={lang === 'vi' ? 'primary' : 'secondary'}
-                    aria-pressed={lang === 'vi'}
-                    onClick={() => setLang('vi')}
+                    disabled={busy}
+                    onClick={() => navigate(record ? documentUrl(record.id) : documentRoot)}
                   >
-                    Tiếng Việt *
+                    Hủy
                   </Button>
-                  <Button
-                    type="button"
-                    size="compact"
-                    autoWidth
-                    tone={lang === 'en' ? 'primary' : 'secondary'}
-                    aria-pressed={lang === 'en'}
-                    onClick={() => setLang('en')}
-                  >
-                    Tiếng Anh
+                  <Button type="submit" size="compact" autoWidth busy={busy} disabled={stale || !!pending}>
+                    Lưu bản nháp
                   </Button>
                 </div>
-                <div className={styles.actions} role="group" aria-label="Chế độ hiển thị soạn thảo">
-                  <Button
-                    type="button"
-                    size="compact"
-                    autoWidth
-                    tone={editorView === 'edit' ? 'primary' : 'secondary'}
-                    aria-pressed={editorView === 'edit'}
-                    onClick={() => setEditorView('edit')}
-                  >
-                    Soạn thảo
-                  </Button>
-                  <Button
-                    type="button"
-                    size="compact"
-                    autoWidth
-                    tone={editorView === 'preview' ? 'primary' : 'secondary'}
-                    aria-pressed={editorView === 'preview'}
-                    onClick={() => setEditorView('preview')}
-                  >
-                    Xem trước
-                  </Button>
-                  <Button
-                    type="button"
-                    size="compact"
-                    autoWidth
-                    tone={editorView === 'split' ? 'primary' : 'secondary'}
-                    aria-pressed={editorView === 'split'}
-                    onClick={() => setEditorView('split')}
-                  >
-                    Song song
-                  </Button>
-                </div>
-              </div>
+              </Panel>
             </div>
 
-            {editorView !== 'preview' && (
-              <div className={styles.markdownToolbar} role="toolbar" aria-label="Định dạng Markdown an toàn">
-                <button type="button" className={styles.toolbarBtn} onClick={() => applyMarkdown('h1')}>Tiêu đề 1</button>
-                <button type="button" className={styles.toolbarBtn} onClick={() => applyMarkdown('h2')}>Tiêu đề 2</button>
-                <button type="button" className={styles.toolbarBtn} onClick={() => applyMarkdown('bold')}>In đậm</button>
-                <button type="button" className={styles.toolbarBtn} onClick={() => applyMarkdown('italic')}>In nghiêng</button>
-                <button type="button" className={styles.toolbarBtn} onClick={() => applyMarkdown('ul')}>Danh sách</button>
-                <button type="button" className={styles.toolbarBtn} onClick={() => applyMarkdown('ol')}>Đánh số</button>
-                <span className={styles.charCount}>
-                  {activeContent.length.toLocaleString('vi-VN')} / {MAX_CONTENT_LENGTH.toLocaleString('vi-VN')} ký tự
-                </span>
-              </div>
-            )}
-
-            <div className={editorView === 'split' ? styles.editorSplit : undefined}>
-              <div hidden={editorView === 'preview'}>
-                <div hidden={lang !== 'vi'}>
+            {/* Compact metadata sidebar (right on desktop) */}
+            <aside className={styles.docMetaSidebar} aria-label="Thông tin định danh và hiệu lực văn bản">
+              <Panel title="Thông tin văn bản">
+                <div className={styles.formSection}>
                   <Field
-                    htmlFor="reg-doc-body"
-                    label="Nội dung tiếng Việt *"
-                    error={fieldErrors.contentVi}
-                    hint="Hỗ trợ Markdown văn bản (# tiêu đề, **in đậm**, *in nghiêng*, danh sách). Không hỗ trợ thẻ HTML hoặc liên kết chủ động."
+                    htmlFor="reg-doc-code"
+                    label="Mã văn bản *"
+                    error={fieldErrors.documentCode}
+                    hint={record ? 'Cố định theo họ phiên bản.' : 'VD: REG-SAFETY-01'}
                   >
-                    <textarea
-                      ref={viAreaRef}
-                      id="reg-doc-body"
-                      name="contentVi"
-                      rows={12}
-                      maxLength={MAX_CONTENT_LENGTH}
+                    <input
+                      id="reg-doc-code"
+                      name="documentCode"
                       required
-                      value={contentVi}
-                      onChange={event => {
-                        setContentVi(event.target.value)
-                        setDirty(true)
-                        if (fieldErrors.contentVi) setFieldErrors(prev => ({ ...prev, contentVi: '' }))
-                      }}
+                      pattern={String.raw`[A-Z0-9][A-Z0-9_.\-]{0,59}`}
+                      maxLength={60}
+                      readOnly={!!record}
+                      defaultValue={record?.documentCode ?? ''}
                     />
                   </Field>
-                </div>
-                <div hidden={lang !== 'en'}>
-                  <Field
-                    htmlFor="reg-doc-body-en"
-                    label="Nội dung tiếng Anh (không bắt buộc)"
-                    error={fieldErrors.contentEn}
-                    hint="Hỗ trợ cùng cú pháp Markdown an toàn như bản tiếng Việt."
-                  >
-                    <textarea
-                      ref={enAreaRef}
-                      id="reg-doc-body-en"
-                      name="contentEn"
-                      rows={12}
-                      maxLength={MAX_CONTENT_LENGTH}
-                      value={contentEn}
-                      onChange={event => {
-                        setContentEn(event.target.value)
-                        setDirty(true)
-                        if (fieldErrors.contentEn) setFieldErrors(prev => ({ ...prev, contentEn: '' }))
-                      }}
-                    />
+                  <Field htmlFor="reg-doc-title" label="Tiêu đề tiếng Việt *" error={fieldErrors.titleVi}>
+                    <input id="reg-doc-title" name="titleVi" required maxLength={250} defaultValue={record?.titleVi ?? ''} />
+                  </Field>
+                  <Field htmlFor="reg-doc-title-en" label="Tiêu đề tiếng Anh" error={fieldErrors.titleEn}>
+                    <input id="reg-doc-title-en" name="titleEn" maxLength={250} defaultValue={record?.titleEn ?? ''} />
+                  </Field>
+                  <Field htmlFor="reg-doc-scope" label="Phạm vi áp dụng *">
+                    <select id="reg-doc-scope" name="scope" defaultValue={record?.scope ?? ''} required>
+                      <option value="">Chọn phạm vi</option>
+                      {Object.entries(documentScope).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
                   </Field>
                 </div>
-              </div>
+              </Panel>
 
-              {editorView !== 'edit' && (
-                <div className={styles.previewCanvas} aria-label="Xem trước nội dung văn bản">
-                  <p className={styles.previewLabel}>
-                    Xem trước · {lang === 'vi' ? 'Tiếng Việt' : 'Tiếng Anh'}
-                  </p>
-                  <SafeMarkdown
-                    content={activeContent}
-                    emptyLabel={lang === 'vi' ? 'Nhập nội dung tiếng Việt để xem trước.' : 'Chưa nhập nội dung tiếng Anh.'}
+              <Panel title="Thời hạn hiệu lực">
+                <div className={styles.formSection}>
+                  <VietnameseDateField
+                    id="reg-doc-from"
+                    name="effectiveFrom"
+                    label="Hiệu lực từ *"
+                    required
+                    value={effectiveFromIso}
+                    error={fieldErrors.effectiveFrom}
+                    hint="Định dạng dd/MM/yyyy."
+                    onChange={(iso, raw) => {
+                      setEffectiveFromIso(iso)
+                      setEffectiveFromRaw(raw)
+                      setDirty(true)
+                      setFieldErrors(prev => ({ ...prev, effectiveFrom: '' }))
+                    }}
+                  />
+                  <VietnameseDateField
+                    id="reg-doc-to"
+                    name="effectiveTo"
+                    label="Hết hiệu lực từ (tùy chọn)"
+                    value={effectiveToIso}
+                    error={fieldErrors.effectiveTo}
+                    hint={
+                      effectiveToIso
+                        ? `Hết hiệu lực từ ${documentDate(effectiveToIso)} · Không còn áp dụng từ ngày này.`
+                        : 'Không còn áp dụng từ ngày này.'
+                    }
+                    onChange={(iso, raw) => {
+                      setEffectiveToIso(iso)
+                      setEffectiveToRaw(raw)
+                      setDirty(true)
+                      setFieldErrors(prev => ({ ...prev, effectiveTo: '' }))
+                    }}
                   />
                 </div>
-              )}
-            </div>
-          </section>
-
-          <div className={styles.actions}>
-            <Button type="submit" busy={busy} disabled={stale || !!pending}>
-              Lưu bản nháp
-            </Button>
+              </Panel>
+            </aside>
           </div>
         </fieldset>
       </form>
-    </Panel>
+    </div>
   )
 }
