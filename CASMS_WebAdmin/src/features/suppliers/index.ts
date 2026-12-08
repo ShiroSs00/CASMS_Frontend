@@ -20,3 +20,6 @@ export type {
   SupplierVerification,
   SupplierFilters,
 } from './model/supplier-list'
+
+export { SupplierCatalogBuilderPage } from './operations/pages/SupplierCatalogBuilderPage'
+export { SupplierCatalogDetailPage } from './operations/pages/SupplierCatalogDetailPage'

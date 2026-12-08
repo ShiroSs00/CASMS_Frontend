@@ -410,7 +410,7 @@ export function formatOfferingUnit(unit: string | null | undefined): string {
   if (!trimmed) return '—'
   const canonical = trimmed.toUpperCase()
   const known = OFFERING_UNIT_LABELS[canonical]
-  return known ? `${known} (${canonical})` : trimmed
+  return known ?? trimmed
 }
 
 /** Short Vietnamese unit suffix for unitCost / maxQuantity labels. */

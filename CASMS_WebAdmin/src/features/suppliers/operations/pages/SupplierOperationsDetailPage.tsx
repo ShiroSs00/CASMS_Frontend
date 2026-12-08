@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
 import { routes } from '@/shared/routing'
 import { AdminShell } from '@/shared/ui/admin-shell'
+import { supportsSupplierMenus } from '../model/supplier-role-policy'
 import { ActionOverflowMenu, Badge, Button, ButtonLink, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
 import { mapSupplier, supplierApi, type SupplierDto } from '../../api/supplier-api'
 import { formatSupplierTypeLabel, type SupplierListItem } from '../../model/supplier-list'
@@ -73,7 +74,7 @@ export function SupplierOperationsDetailPage() {
   })
   const [identityModalOpen, setIdentityModalOpen] = useState(false)
 
-  const [selectedContractId, setSelectedContractId] = useState('')
+  const [selectedContractId, setSelectedContractId] = useState(()=>new URLSearchParams(window.location.search).get('contractId')??'')
   const [stationSelection, setStationSelection] = useState<{ contractId?: string; offeringId?: string }>({})
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
@@ -271,17 +272,8 @@ export function SupplierOperationsDetailPage() {
           variant="detail"
           title={title}
           description={classification ? ROLE_LABELS[derivedRole] : 'Quản lý thông tin đối tác, hợp đồng và danh mục cung ứng.'}
-          breadcrumbItems={[
-            { label: 'Quản lý vận hành', to: routes.operations.root() },
-            { label: 'Nhà cung ứng', to: routes.operations.suppliers.list() },
-            { label: title, to: routes.operations.suppliers.detail(supplierId) },
-          ]}
           meta={classification ? (
             <>
-              <Badge
-                label={ROLE_LABELS[derivedRole]}
-                tone={derivedRole === 'MIXED_LEGACY' || derivedRole === 'UNCLASSIFIED' ? 'warning' : 'info'}
-              />
               <Badge
                 label={SUPPLIER_STATUS_LABELS[classification.status] ?? classification.status}
                 tone={supplierStatusTone(classification.status)}
@@ -341,16 +333,9 @@ export function SupplierOperationsDetailPage() {
             {!readinessLoading && readinessState.error && <Notice tone="error" title="Chưa xác định điều kiện sẵn sàng"><p>{readinessState.error}</p><Button tone="secondary" onClick={reloadWorkspace}>Thử lại</Button></Notice>}
             {readiness && !readiness.operationalReady && (
               <Notice tone="warning" title="Chưa đủ điều kiện chọn làm nguồn cung ứng">
-                {readiness.blockers.length > 0 && (
-                  <ul style={{ margin: '0 0 var(--space-2) 18px', padding: 0 }}>
-                    {readiness.blockers.map((blocker) => (
-                      <li key={blocker}>{supplierBlockerLabel(blocker)}</li>
-                    ))}
-                  </ul>
-                )}
-                <div>
-                  <strong>Hành động tiếp theo:</strong> Kiểm tra các điều kiện còn thiếu bên trên và tải lại dữ liệu sau khi cập nhật.
-                </div>
+                <p className={styles.readinessLine}>{readiness.blockers[0]?supplierBlockerLabel(readiness.blockers[0]):'Kiểm tra điều kiện sử dụng theo kết quả máy chủ.'} <Button size="compact" tone="text" onClick={()=>setActiveTab(readiness.blockers.some(b=>b.includes('MENU'))&&supportsSupplierMenus(classification)?'catalog':readiness.blockers.some(b=>b.includes('CLASSIF'))?'classification':'contracts')}>Mở phần cần hoàn thiện</Button><Button size="compact" tone="text" onClick={reloadWorkspace}>Kiểm tra lại</Button></p>
+                {readiness.blockers.length>1&&<details><summary>{readiness.blockers.length-1} điều kiện khác cần hoàn thiện</summary><ul>{readiness.blockers.slice(1).map(b=><li key={b}>{supplierBlockerLabel(b)}</li>)}</ul></details>}
+                {classification.capabilities.length===1&&classification.capabilities.includes('SHORE_TOUR')&&readiness.blockers.some(b=>b.includes('MENU'))&&<p>Máy chủ đang yêu cầu thực đơn cho nhà cung ứng chỉ có tour trên bờ. Cần đối chiếu phân loại và dữ liệu hợp đồng với vận hành; cảnh báo được giữ nguyên theo kết quả máy chủ.</p>}
               </Notice>
             )}
 

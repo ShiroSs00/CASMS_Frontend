@@ -1482,6 +1482,9 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     breadcrumbLabel: 'Thêm nhà cung ứng',
     parentRouteId: 'operations.suppliers.list',
   }),
+  route({ id: 'operations.suppliers.catalog.new', workspace: 'operations', path: '/operations/suppliers/:supplierId/catalog/:contractId/new', allowedRoles: ['OPERATIONS_MANAGER'], permissionRequirements: [ALL_REQ(['SUPPLIER_READ','SUPPLIER_UPDATE'], ['OPERATIONS_MANAGER'])], navigationKey: '/operations/suppliers', breadcrumbLabel: 'Tạo danh mục', parentRouteId: 'operations.suppliers.detail' }),
+  route({ id: 'operations.suppliers.catalog.edit', workspace: 'operations', path: '/operations/suppliers/:supplierId/catalog/:contractId/:menuId/edit', allowedRoles: ['OPERATIONS_MANAGER'], permissionRequirements: [ALL_REQ(['SUPPLIER_READ','SUPPLIER_UPDATE'], ['OPERATIONS_MANAGER'])], navigationKey: '/operations/suppliers', breadcrumbLabel: 'Chỉnh sửa danh mục', parentRouteId: 'operations.suppliers.detail' }),
+  route({ id: 'operations.suppliers.catalog.detail', workspace: 'operations', path: '/operations/suppliers/:supplierId/catalog/:contractId/:menuId', allowedRoles: ['OPERATIONS_MANAGER'], permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])], navigationKey: '/operations/suppliers', breadcrumbLabel: 'Chi tiết danh mục', parentRouteId: 'operations.suppliers.detail' }),
   route({
     id: 'operations.suppliers.detail',
     workspace: 'operations',
