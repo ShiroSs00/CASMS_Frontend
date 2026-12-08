@@ -19,6 +19,7 @@ export function CrmCoordination({
   cruiseId,
   refreshKey,
   editable,
+  plan,
   providedSupplyCosts,
   onChanged,
   onBudget,
@@ -93,6 +94,7 @@ export function CrmCoordination({
         work={work.data}
         workSource={workSource}
         canDispatch={write}
+        planStatus={plan.data?.planStatus}
         onReload={reload}
         onBudget={onBudget}
         onResults={onResults}

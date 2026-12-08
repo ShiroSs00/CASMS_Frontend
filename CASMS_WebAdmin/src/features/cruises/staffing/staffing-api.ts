@@ -355,11 +355,15 @@ export const staffingApi = {
     if (!allowed.includes(action)) {
       return Promise.reject(new ApiError('Thao tác này không khả dụng trong quy trình chuẩn bị hiện hành.', 409))
     }
-    if (action === 'SHIP_RETURN_FINANCE' && !comment?.trim()) {
+    const trimmed = comment?.trim()
+    if (action === 'SHIP_RETURN_FINANCE' && !trimmed) {
       return Promise.reject(new ApiError('Nhập lý do trả Tài chính trước khi xác nhận.', 422))
     }
+    if (action === 'CRM_RETURN_SHIP' && !trimmed) {
+      return Promise.reject(new ApiError('Vui lòng nhập nội dung cần Quản lý tàu điều chỉnh trước khi gửi.', 422))
+    }
     return apiRequest<StaffingRequest>(`${path}/${encodeURIComponent(request.id)}/${action}`, {
-      method: 'POST', body: { expectedRevision: request.revision, comment },
+      method: 'POST', body: { expectedRevision: request.revision, comment: trimmed },
     }).then(value => decodeSnapshot(value, request.id))
   },
   assignService: (cruise: string, user: string, serviceId: string) =>

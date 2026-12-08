@@ -8,7 +8,20 @@ import { asmSupplyApi, selectionsFor, type SupplyOption, type SupplySelection, t
 import { cruiseMenuApi } from '../api/cruise-menu-api'
 import { cruiseStaffApi } from '../api/cruise-staff-api'
 import { formatDecimal } from '../model/crm-v3-economics'
-import { componentLabel, estimatedSupplyAmount, formatSupplyAmount, optionSelectable, quantityError, supplyErrorMessages } from '../model/service-supply'
+import {
+  classifySupplyOption,
+  componentLabel,
+  engagementLabel,
+  estimatedSupplyAmount,
+  formatSupplyAmount,
+  needsPlanningEstimateFlag,
+  optionMissingConditions,
+  optionSelectable,
+  quantityError,
+  supplyErrorMessages,
+  supplyKindLabels,
+  type SupplyOptionCategory,
+} from '../model/service-supply'
 import styles from './AsmV3.module.css'
 
 function unitCostText({ unitCost, currency, unit }: Pick<SupplySelection, 'unitCost' | 'currency' | 'unit'>) {
@@ -58,8 +71,10 @@ export function AsmSupplyRow({ name, rows, supplierNames, canEdit, onOpen }: {
 }
 
 type Pending =
-  | { action: 'select'; offeringId: string; quantity: number }
+  | { action: 'select'; offeringId: string; quantity: number; allowPlanningEstimate: boolean }
   | { action: 'cancel'; assignmentId: string }
+
+type OptionFilter = 'ALL' | SupplyOptionCategory
 
 type SelectionProps = {
   cruiseId: string
@@ -67,6 +82,7 @@ type SelectionProps = {
   rows: SupplySelection[] | null
   supplierNames: ReadonlyMap<string, string>
   canEdit: boolean
+  allowPlanning?: boolean
   revision: number | undefined
   onClose: () => void
   onChanged: () => void
@@ -75,10 +91,11 @@ export function AsmSupplySelection(props: SelectionProps) {
   const access = useSessionAccess()
   return <AsmSupplySelectionInner key={JSON.stringify([access.userId, props.cruiseId, props.target.kind, props.target.id])} {...props}/>
 }
-function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, revision, onClose, onChanged }: SelectionProps) {
+function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdit, allowPlanning = false, revision, onClose, onChanged }: SelectionProps) {
   const access = useSessionAccess()
   const [offeringId, setOfferingId] = useState('')
   const [quantity, setQuantity] = useState('')
+  const [optionFilter, setOptionFilter] = useState<OptionFilter>('ALL')
   const [guidanceUserId, setGuidanceUserId] = useState('')
   const [guidanceMessage, setGuidanceMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -91,23 +108,38 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
   const currentRows = verified?.source === rows ? verified.rows : rows ?? []
   const active = currentRows.find(row => row.status !== 'CANCELLED')
   const writable = canEdit && !forbidden && rows !== null && currentRows.filter(row => row.status !== 'CANCELLED').length <= 1
+  const includePlanning = writable && allowPlanning
   const canWriteNow = useRef(false)
   useLayoutEffect(() => {
     canWriteNow.current = writable
     return () => { canWriteNow.current = false }
   }, [writable])
   const choosing = writable && !active && !pending
-  const optionsScope = 'asm-supply-options:' + access.userId + ':' + cruiseId + ':' + target.kind + ':' + target.id
+  const optionsScope = 'asm-supply-options:' + access.userId + ':' + cruiseId + ':' + target.kind + ':' + target.id + ':plan=' + includePlanning
   const options = useReadQuery(optionsScope + ':' + revision + ':' + choosing,
-    useCallback(signal => choosing ? asmSupplyApi.options(cruiseId, target, signal) : Promise.resolve(null), [choosing, cruiseId, target]),
+    useCallback(signal => choosing ? asmSupplyApi.options(cruiseId, target, signal, includePlanning) : Promise.resolve(null), [choosing, cruiseId, includePlanning, target]),
     optionsScope)
   const draftOption = options.data?.find(row => row.offeringId === offeringId)
-  const selected = options.data?.find(row => row.offeringId === offeringId && optionSelectable(row, target.kind))
+  const selected = options.data?.find(row => row.offeringId === offeringId && optionSelectable(row, target.kind, includePlanning))
+  const selectedNeedsPlanningEstimate = selected ? needsPlanningEstimateFlag(selected, includePlanning) : false
   const normalized = quantity.trim().replace(',', '.')
   const numeric = Number(normalized)
   const quantityValid = quantityError(normalized) === null &&
     (selected?.maxQuantity == null || numeric <= selected.maxQuantity)
   const optionsFresh = !options.stale && !!options.data
+
+  const categorizedOptions = (options.data ?? []).map(row => ({
+    row,
+    category: classifySupplyOption(row, target.kind, includePlanning),
+    selectable: optionSelectable(row, target.kind, includePlanning),
+    missingConditions: optionMissingConditions(row, target.kind),
+  }))
+  const planningCount = categorizedOptions.filter(item => item.category === 'PLANNING').length
+  const operationalCount = categorizedOptions.filter(item => item.category === 'OPERATIONAL').length
+  const ineligibleCount = categorizedOptions.filter(item => item.category === 'INELIGIBLE').length
+  const visibleOptions = optionFilter === 'ALL'
+    ? categorizedOptions
+    : categorizedOptions.filter(item => item.category === optionFilter)
 
   async function reconcile(intent: Pending, knownRejected = false) {
     const all = selectionsFor(await asmSupplyApi.list(cruiseId), target)
@@ -154,7 +186,13 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
           }
           await asmSupplyApi.cancel(cruiseId, target)
         } else {
-          const result = await asmSupplyApi.select(cruiseId, target, intent.offeringId, normalized)
+          const result = await asmSupplyApi.select(
+            cruiseId,
+            target,
+            intent.offeringId,
+            normalized,
+            intent.allowPlanningEstimate ? { allowPlanningEstimate: true } : undefined,
+          )
           if (!result?.assignmentId || result.offeringId !== intent.offeringId || Number(result.quantity) !== intent.quantity ||
               !selectionsFor([result], target).length || result.status === 'CANCELLED') throw new Error()
         }
@@ -218,7 +256,11 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
       {!pending && writable && active?.status === 'DRAFT' && (confirmCancel
         ? <Button tone="danger" disabled={busy} onClick={() => void run({ action: 'cancel', assignmentId: active.assignmentId })}>Xác nhận hủy</Button>
         : <Button tone="secondary" disabled={busy} onClick={() => setConfirmCancel(true)}>Hủy để thay nguồn cung</Button>)}
-      {choosing && <Button type="submit" form={formId} disabled={busy || !optionsFresh || !selected || !quantityValid}>Lưu lựa chọn</Button>}
+      {choosing && (
+        <Button type="submit" form={formId} disabled={busy || !optionsFresh || !selected || !quantityValid}>
+          {selectedNeedsPlanningEstimate ? 'Lưu nguồn cung dự kiến' : 'Lưu lựa chọn nguồn cung'}
+        </Button>
+      )}
     </>}>
     {error && <Notice title="Chưa hoàn tất thao tác" tone="warning">{error}</Notice>}
     {active && <div className={styles.supply}>
@@ -285,27 +327,155 @@ function AsmSupplySelectionInner({ cruiseId, target, rows, supplierNames, canEdi
     )}
     {choosing && optionsFresh && !!options.data?.length && <form id={formId} className={styles.supplyForm} onSubmit={event => {
       event.preventDefault()
-      if (!busy && optionsFresh && selected && quantityValid) void run({ action: 'select', offeringId, quantity: numeric })
+      if (!busy && optionsFresh && selected && quantityValid) {
+        void run({
+          action: 'select',
+          offeringId,
+          quantity: numeric,
+          allowPlanningEstimate: selectedNeedsPlanningEstimate,
+        })
+      }
     }}>
+      <div className={styles.filterBar} role="group" aria-label="Lọc nhóm nguồn cung">
+        <button
+          type="button"
+          className={`${styles.filterChip} ${optionFilter === 'ALL' ? styles.filterChipActive : ''}`}
+          aria-pressed={optionFilter === 'ALL'}
+          onClick={() => setOptionFilter('ALL')}
+        >
+          Tất cả ({categorizedOptions.length})
+        </button>
+        {planningCount > 0 && (
+          <button
+            type="button"
+            className={`${styles.filterChip} ${optionFilter === 'PLANNING' ? styles.filterChipActive : ''}`}
+            aria-pressed={optionFilter === 'PLANNING'}
+            onClick={() => setOptionFilter('PLANNING')}
+          >
+            Lập dự toán ({planningCount})
+          </button>
+        )}
+        {operationalCount > 0 && (
+          <button
+            type="button"
+            className={`${styles.filterChip} ${optionFilter === 'OPERATIONAL' ? styles.filterChipActive : ''}`}
+            aria-pressed={optionFilter === 'OPERATIONAL'}
+            onClick={() => setOptionFilter('OPERATIONAL')}
+          >
+            Vận hành ({operationalCount})
+          </button>
+        )}
+        {ineligibleCount > 0 && (
+          <button
+            type="button"
+            className={`${styles.filterChip} ${optionFilter === 'INELIGIBLE' ? styles.filterChipActive : ''}`}
+            aria-pressed={optionFilter === 'INELIGIBLE'}
+            onClick={() => setOptionFilter('INELIGIBLE')}
+          >
+            Chưa đủ điều kiện ({ineligibleCount})
+          </button>
+        )}
+      </div>
       <fieldset disabled={busy} className={styles.options}>
-        <legend>Phương án cung ứng</legend>
-        {options.data.map(row => <label key={row.offeringId} className={styles.option}>
-          <input type="radio" name="asm-offering" disabled={!optionSelectable(row, target.kind)} checked={offeringId === row.offeringId}
-            onChange={() => setOfferingId(row.offeringId)} />
-          <span><strong>{row.supplierName} · {row.code}</strong>
-            <span>Giá vốn {unitCostText(row)}{row.maxQuantity == null ? '' : ' · Tối đa ' + row.maxQuantity.toLocaleString('vi-VN')}</span>
-            <span>{componentLabel(row.costComponent)}</span>
-            {deliveryText(row) && <span>{deliveryText(row)}</span>}
-            {!optionSelectable(row, target.kind) && <span>Phương án chưa đủ điều kiện chọn</span>}
-          </span>
-        </label>)}
+        <legend>
+          {optionFilter === 'PLANNING'
+            ? 'Nguồn cung phục vụ lập dự toán'
+            : optionFilter === 'OPERATIONAL'
+              ? 'Nguồn cung đủ điều kiện vận hành'
+              : optionFilter === 'INELIGIBLE'
+                ? 'Nguồn cung chưa đủ điều kiện sử dụng'
+                : 'Phương án cung ứng'}
+        </legend>
+        {visibleOptions.map(({ row, category, selectable, missingConditions }) => {
+          const isSelected = offeringId === row.offeringId
+          const showStation = target.kind === 'SERVICE' && (row.engagementType === 'LONG_TERM' || row.stationId !== null)
+          return (
+            <label
+              key={row.offeringId}
+              className={`${styles.option} ${isSelected ? styles.optionSelected : ''} ${!selectable ? styles.optionDisabled : ''}`}
+            >
+              <input
+                type="radio"
+                name="asm-offering"
+                disabled={!selectable}
+                checked={isSelected}
+                onChange={() => setOfferingId(row.offeringId)}
+              />
+              <span>
+                <span className={styles.optionHeader}>
+                  <strong>{row.supplierName} · {row.code}</strong>
+                  <span
+                    className={
+                      category === 'OPERATIONAL'
+                        ? styles.optionStatusOperational
+                        : category === 'PLANNING'
+                          ? styles.optionStatusPlanning
+                          : styles.optionStatusIneligible
+                    }
+                  >
+                    {category === 'OPERATIONAL'
+                      ? 'Đủ điều kiện vận hành'
+                      : category === 'PLANNING'
+                        ? 'Dùng lập dự toán'
+                        : 'Chưa đủ điều kiện'}
+                  </span>
+                </span>
+                <span className={styles.optionMeta}>
+                  <span>{supplyKindLabels[target.kind]} · {target.name}</span>
+                  <span>
+                    {engagementLabel(row.engagementType)} · {componentLabel(row.costComponent)}
+                  </span>
+                  <span className={styles.optionRow}>
+                    <span>Đơn giá vốn ({row.unit})</span>
+                    <span className={styles.optionPrice}>{unitCostText(row)}</span>
+                  </span>
+                  {row.maxQuantity != null && (
+                    <span className={styles.optionRow}>
+                      <span>Số lượng tối đa</span>
+                      <span>{row.maxQuantity.toLocaleString('vi-VN')}</span>
+                    </span>
+                  )}
+                  {showStation && (
+                    <span className={styles.optionRow}>
+                      <span>Điểm phục vụ</span>
+                      <span>{row.stationId ? 'Đã bố trí' : 'Chưa bố trí'}</span>
+                    </span>
+                  )}
+                </span>
+                {missingConditions.length > 0 && (
+                  <details className={styles.optionBlockers}>
+                    <summary>Cần hoàn thiện trước khi vận hành ({missingConditions.length})</summary>
+                    <ul>
+                      {missingConditions.map(reason => (
+                        <li key={reason}>{reason}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {!selectable && missingConditions.length === 0 && (
+                  <span className={styles.optionStatusIneligible}>Phương án chưa đủ điều kiện sử dụng</span>
+                )}
+              </span>
+            </label>
+          )
+        })}
       </fieldset>
+      {selectedNeedsPlanningEstimate && (
+        <p className={styles.planningNote} role="status">
+          Nguồn cung này dùng để tính ngân sách chuyến. Cần hoàn thiện điều kiện vận hành trước các bước xác nhận tiếp theo.
+        </p>
+      )}
       <Field label="Số lượng" htmlFor="asm-supply-quantity"
         error={quantity && !quantityValid ? 'Nhập số lớn hơn 0, tối đa 2 chữ số thập phân và trong giới hạn của phương án.' : undefined}
         hint={selected?.unit ? 'Đơn vị theo phương án: ' + selected.unit : undefined}>
         <input id="asm-supply-quantity" inputMode="decimal" value={quantity} disabled={busy} onChange={event => setQuantity(event.target.value)} />
       </Field>
-      {selected && quantityValid && <p>Thành tiền dự kiến: <strong>{estimatedSupplyAmount(normalized, selected.unitCost, selected.currency)}</strong>.</p>}
+      {selected && quantityValid && (
+        <div className={styles.estimateSummary}>
+          <span>Chi phí dự kiến</span>
+          <strong className={styles.estimateValue}>{estimatedSupplyAmount(normalized, selected.unitCost, selected.currency)}</strong>
+        </div>
+      )}
     </form>}
   </Modal>
 }

@@ -991,7 +991,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
   </>}
    {programWork && asmActive && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} /></div>}
    {supplyTarget && asmActive && <AsmSupplySelection cruiseId={cruiseId} target={supplyTarget}
-    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
+    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} allowPlanning={Boolean(asmCanWriteSupply)} revision={planQuery.data?.windows?.expectedRevision}
     onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();planQuery.retry();onChanged()}} />}
    {servicePriceTarget && asmActive && <ServiceSalePriceEditor key={`${cruiseId}:${servicePriceTarget.occurrence.id}`} cruiseId={cruiseId} occurrence={servicePriceTarget.occurrence}
     revision={servicePriceTarget.revision}

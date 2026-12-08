@@ -31,6 +31,9 @@ export function decodeServiceSupplyOptions(value: unknown): ServiceSupplyOption[
     && text(item.offeringId) && text(item.code) && text(item.supplierId) && text(item.supplierName)
     && nullableText(item.stationId) && decimal(item.unitCost) && text(item.currency) && text(item.unit)
     && text(item.costComponent) && nullableText(item.engagementType) && typeof item.selectable === 'boolean'
+    && typeof item.planningReady === 'boolean' && typeof item.operationalReady === 'boolean'
+    && (item.dataOrigin === 'OPERATIONAL' || item.dataOrigin === 'ESTIMATE')
+    && Array.isArray(item.operationalBlockers) && item.operationalBlockers.every(text)
     && (item.maxQuantity === null || typeof item.maxQuantity === 'number'
       && Number.isSafeInteger(item.maxQuantity) && item.maxQuantity > 0))) throw invalid()
   return value
@@ -63,14 +66,24 @@ export const asmSupplyApi = {
   async list(cruiseId: string, signal?: AbortSignal) {
     return decodeServiceSupply(await apiRequest<unknown>(selectionPath(cruiseId), { signal }))
   },
-  async options(cruiseId: string, target: SupplyTarget, signal?: AbortSignal) {
-    return decodeServiceSupplyOptions(await apiRequest<unknown>(targetPath(cruiseId, target) + '/options', { signal }))
+  async options(cruiseId: string, target: SupplyTarget, signal?: AbortSignal, includePlanning = false) {
+    const query = includePlanning ? '?includePlanning=true' : ''
+    return decodeServiceSupplyOptions(await apiRequest<unknown>(targetPath(cruiseId, target) + '/options' + query, { signal }))
   },
-  async select(cruiseId: string, target: SupplyTarget, offeringId: string, quantity: string) {
+  async select(
+    cruiseId: string,
+    target: SupplyTarget,
+    offeringId: string,
+    quantity: string,
+    options?: { allowPlanningEstimate?: boolean },
+  ) {
     const problem = quantityError(quantity)
     if (problem) throw new ApiError(problem, 422)
+    const body: { offeringId: string; quantity: number; allowPlanningEstimate?: true } = options?.allowPlanningEstimate === true
+      ? { offeringId, quantity: Number(quantity), allowPlanningEstimate: true }
+      : { offeringId, quantity: Number(quantity) }
     const value = await apiRequest<unknown>(targetPath(cruiseId, target), {
-      method: 'POST', body: { offeringId, quantity: Number(quantity) },
+      method: 'POST', body,
     })
     if (!selection(value) || !value.supplierId || selectionKind(value) !== target.kind || selectionOccurrenceId(value) !== target.id
       || value.offeringId !== offeringId || value.status !== 'DRAFT' || Number(value.quantity) !== Number(quantity)) throw invalid()
