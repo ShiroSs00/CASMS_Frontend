@@ -27,6 +27,18 @@
   },
   {
     "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}",
+    "mode": "ANY", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER", "CRUISE_MANAGER", "OPERATIONS_MANAGER", "SHIP_MANAGER", "FINANCE_OFFICER"],
+    "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/internal-guidance",
+    "mode": "ALL", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
+  },
+  {
+    "method": "GET",
     "path": "/cruise-plans/{cruiseId}/service-supply/programs/{kind}/{programId}/options",
     "mode": "ALL", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER"],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"

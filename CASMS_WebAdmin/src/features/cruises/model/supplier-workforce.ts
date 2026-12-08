@@ -22,6 +22,7 @@ export type MemberOption = {
   memberCode: string | null
   fullName: string
   positionCode: string | null
+  credentialType?: string | null
   credentialValidUntil: string | null
   selectable: boolean
   blockers: string[]
@@ -68,6 +69,11 @@ export type TeamOption = {
   members: MemberOption[]
   selectable: boolean
   blockers: string[]
+  planningReady: boolean
+  operationalReady: boolean
+  dataOrigin: string
+  planningBlockers: string[]
+  operationalBlockers: string[]
 }
 
 export type ResolvedRequirement = {
@@ -83,6 +89,9 @@ export type ResolvedRequirement = {
   minimumRoleCounts: Record<string, number>
   credentialRequirements: Record<string, unknown>
   evidence: string | null
+  planningReady: boolean
+  operationalReady: boolean
+  dataOrigin: string
 }
 
 export type WorkforceOptions = {
@@ -152,6 +161,62 @@ export type WorkforceAssignmentResult = {
 export type TeamSelectionInput = {
   teamId: string
   expectedTeamRevision: number
+  allowPlanningEstimate?: boolean
+}
+
+export type WorkforceTeamCategory = 'OPERATIONAL' | 'PLANNING' | 'BLOCKED'
+
+/**
+ * Classifies a team strictly from server readiness flags.
+ * Never treats missing readiness fields as true and never relies on status === 'ACTIVE' alone.
+ */
+export function classifyTeamOption(
+  team: Pick<TeamOption, 'operationalReady' | 'planningReady'>,
+): WorkforceTeamCategory {
+  if (team.operationalReady === true) return 'OPERATIONAL'
+  if (team.planningReady === true) return 'PLANNING'
+  return 'BLOCKED'
+}
+
+export function isTeamSelectableInContext(
+  team: Pick<TeamOption, 'operationalReady' | 'planningReady'>,
+  allowPlanningContext: boolean,
+): boolean {
+  if (team.operationalReady === true) return true
+  return allowPlanningContext && team.planningReady === true
+}
+
+/**
+ * Sends allowPlanningEstimate=true ONLY for teams that are planning-eligible
+ * and NOT operationally ready. Never applies indiscriminately to operational teams.
+ */
+export function shouldUsePlanningEstimate(
+  team: Pick<TeamOption, 'operationalReady' | 'planningReady'>,
+): boolean {
+  return team.operationalReady !== true && team.planningReady === true
+}
+
+export type AssignmentProvenance = 'OPERATIONAL' | 'PLANNING_ESTIMATE' | 'UNVERIFIED'
+
+/**
+ * Resolves assignment provenance without fabricating fields missing from BE AssignmentDetail.
+ * Requires matching BOTH teamId and teamRevisionSnapshot so a historical assignment is never
+ * misclassified if the team's revision or readiness changed after selection.
+ */
+export function resolveAssignmentProvenance(
+  assignment: Pick<AssignmentDetail, 'teamId' | 'teamRevisionSnapshot'>,
+  teams: readonly TeamOption[],
+): AssignmentProvenance {
+  if (!assignment.teamId || assignment.teamRevisionSnapshot == null) return 'UNVERIFIED'
+  const matched = teams.find(
+    t => t.teamId === assignment.teamId && t.revision === assignment.teamRevisionSnapshot,
+  )
+  if (!matched) return 'UNVERIFIED'
+  if (matched.operationalReady === true) return 'OPERATIONAL'
+  if (matched.planningReady === true || matched.dataOrigin.toUpperCase() === 'ESTIMATE') {
+    return 'PLANNING_ESTIMATE'
+  }
+  return 'UNVERIFIED'
 }
 
 export type IndividualSelectionInput = {
@@ -192,6 +257,9 @@ export const WORKFORCE_ROLE_LABELS: Record<string, string> = {
   CABIN_STEWARD: 'Phục vụ cabin',
   SAFETY_OFFICER: 'Nhân viên an toàn',
   ONBOARD_STAFF: 'Nhân viên phục vụ trên tàu',
+  TOUR_GUIDE: 'Hướng dẫn viên',
+  PORT_COORDINATOR: 'Điều phối cảng',
+  ACTIVITY_SERVICE_MANAGER: 'Quản lý dịch vụ & hoạt động',
   FINANCE_OFFICER: 'Nhân viên tài chính',
   SHIP_MANAGER: 'Quản lý tàu',
   OPERATIONS_MANAGER: 'Quản lý vận hành',
@@ -265,6 +333,14 @@ export function formatWorkforceBlocker(raw: string): string {
     V3_HOUSEKEEPING_REQUIRED: 'Chưa có nhân sự buồng phòng hợp lệ.',
     WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên nhân lực đã duyệt từ Quản lý vận hành cho tàu/phạm vi này.',
     WORKFORCE_REQUIREMENT_AMBIGUOUS: 'Có nhiều định biên nhân lực trùng khớp — cần Quản lý vận hành rà soát lại.',
+    CRUISE_WORKFORCE_INCOMPLETE: 'Nhân lực thực tế chưa đáp ứng đủ điều kiện vận hành để gửi yêu cầu chuẩn bị chuyến.',
+    CRUISE_WORKFORCE_CAPACITY_MISMATCH: 'Đội nhân lực không khớp sức chứa hành khách, số cabin hoặc phạm vi tàu của chuyến.',
+    CRUISE_WORKFORCE_SCOPE_FORBIDDEN: 'Tài khoản không có quyền hoặc không thuộc phạm vi phụ trách chuyến này.',
+    WORKFORCE_TEAM_REVISION_STALE: 'Phiên bản đội nhân lực đã thay đổi trên máy chủ; cần tải lại danh sách và chọn lại.',
+    WORKFORCE_TEAM_ALREADY_SELECTED: 'Đội nhân lực này đã được chọn cho chuyến.',
+    WORKFORCE_TEAM_NOT_ACTIVE: 'Đội nhân lực chưa ở trạng thái hoạt động thực tế.',
+    WORKFORCE_OFFERING_QUOTA_EXCEEDED: 'Vượt hạn mức số lượng trong hợp đồng cung ứng nhân lực.',
+    WORKFORCE_SCHEDULE_WINDOW_STALE: 'Lịch trình chuyến đã thay đổi so với bản chụp phân công nhân lực; cần cập nhật lại.',
     CRUISE_NOT_FOUND: 'Không tìm thấy chuyến khởi hành.',
     TEAM_NOT_ACTIVE: 'Đội nhân lực không ở trạng thái hoạt động.',
     TEAM_ALREADY_ASSIGNED: 'Đội này đã được gán cho chuyến.',
@@ -306,9 +382,11 @@ export function formatWorkforceBlocker(raw: string): string {
   }
 
   const teamPrefix: Array<[string, string]> = [
-    ['WORKFORCE_TEAM_NOT_ACTIVE:', 'Đội không còn hoạt động'],
+    ['WORKFORCE_TEAM_NOT_ACTIVE:', 'Đội chưa ở trạng thái hoạt động thực tế'],
+    ['WORKFORCE_TEAM_REVISION_STALE:', 'Phiên bản đội đã thay đổi sau khi phân công; cần tải lại và chọn lại'],
     ['WORKFORCE_TEAM_REVISION_DRIFT:', 'Phiên bản đội đã thay đổi sau khi phân công; cần chọn lại'],
     ['WORKFORCE_TEAM_ROSTER_DRIFT:', 'Danh sách thành viên đội không còn khớp bản chụp phân công'],
+    ['WORKFORCE_DATES_OR_COST_STALE:', 'Ngày tính phí hoặc chi phí đội đã thay đổi so với lịch chuyến'],
     ['WORKFORCE_TEAM_SCHEDULE_MISMATCH:', 'Thời gian phân công của đội không còn khớp lịch chuyến'],
     ['WORKFORCE_TEAM_SHIP_MISMATCH:', 'Đội không áp dụng cho tàu hiện tại'],
     ['WORKFORCE_TEAM_SHIP_TYPE_MISMATCH:', 'Đội không áp dụng cho loại tàu hiện tại'],

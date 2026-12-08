@@ -56,7 +56,11 @@ export function ProgramSupplyWorkspace({ rows, occurrences, suppliers = [], issu
               {!compact && <details><summary>Tham chiếu offering và lựa chọn</summary><p className={styles.identifier}>Offering: {row.offeringId ?? 'Chưa có tham chiếu'}<br/>Đối tác: {row.supplierId ?? 'Chưa có tham chiếu'}<br/>Lựa chọn: {row.assignmentId}{row.stationId ? <><br/>Điểm phục vụ: {row.stationId}</> : null}<br/>Trạng thái đã nhận: {row.status}</p></details>}
             </td>
             <td>{formatDecimal(row.quantity, row.unit ?? '')}</td><td>{formatSupplyAmount(row.unitCost, row.currency)}</td><td>{estimatedSupplyAmount(row.quantity, row.unitCost, row.currency)}</td>
-            <td>{componentLabel(row.costComponent)}</td><td><Badge label={supplyStatusLabels[row.status] ?? 'Chưa xác định'} tone={row.status === 'CONFIRMED' ? 'success' : 'neutral'}/></td>
+            <td>{componentLabel(row.costComponent)}</td>
+            <td>
+              <Badge label={supplyStatusLabels[row.status] ?? 'Chưa xác định'} tone={row.status === 'CONFIRMED' ? 'success' : 'neutral'}/>
+              {row.status !== 'CANCELLED' && <p className={styles.secondary}>Chưa xác minh điều kiện vận hành</p>}
+            </td>
             <td>{occurrence && onOpen && row.status !== 'CANCELLED' ? <Button tone="secondary" size="compact" disabled={stale} onClick={() => onOpen(occurrence)}>Xem nguồn cung</Button> : row.status === 'CANCELLED' ? 'Lịch sử · chỉ xem' : 'Chỉ xem'}</td>
           </tr>
         })}

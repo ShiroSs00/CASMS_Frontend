@@ -10,6 +10,7 @@ import {
   formatWorkforceBlocker,
   formatWorkforceMoney,
   pricingUnitLabel,
+  resolveAssignmentProvenance,
   roleLabel,
   trafficScopeLabel,
   WORKFORCE_DUTY_LABELS,
@@ -59,12 +60,17 @@ function sumAuthoritativeTotals(assignments: AssignmentDetail[]): { currency: st
 }
 
 function RequirementSummary({
-  requirement,
+  approvedRequirement,
+  planningRequirement,
   blockers,
 }: {
-  requirement: ResolvedRequirement | null
+  approvedRequirement: ResolvedRequirement | null
+  planningRequirement: ResolvedRequirement | null
   blockers: string[]
 }) {
+  const requirement = approvedRequirement ?? planningRequirement
+  const isPlanningOnly = !approvedRequirement && Boolean(planningRequirement)
+  const isAmbiguous = blockers.includes('WORKFORCE_REQUIREMENT_AMBIGUOUS')
   const roleEntries = useMemo(
     () => Object.entries(requirement?.minimumRoleCounts ?? {}).filter(([, count]) => count > 0),
     [requirement],
@@ -89,7 +95,19 @@ function RequirementSummary({
 
   return (
     <div className={styles.sectionGrid}>
-      {blockers.length > 0 && (
+      {isAmbiguous && (
+        <Notice title="Định biên nhân lực bị trùng khớp — cần Quản lý vận hành rà soát" tone="error">
+          <p>{formatWorkforceBlocker('WORKFORCE_REQUIREMENT_AMBIGUOUS')}</p>
+        </Notice>
+      )}
+      {isPlanningOnly && !isAmbiguous && (
+        <Notice title="Đang hiển thị định biên tham khảo phục vụ lập dự toán (chưa phải định biên vận hành đã duyệt)" tone="info">
+          <p>
+            Chưa có định biên nhân lực đã duyệt cho vận hành thực tế. Định biên dưới đây chỉ dùng để tham khảo lập dự toán ngân sách trong giai đoạn bản nháp và không thay thế điều kiện phê duyệt vận hành.
+          </p>
+        </Notice>
+      )}
+      {!isAmbiguous && blockers.length > 0 && (
         <Notice title="Định biên nhân lực cần Quản lý vận hành rà soát" tone="warning">
           <ul className={styles.blockerList}>
             {blockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
@@ -99,7 +117,13 @@ function RequirementSummary({
       <dl className={styles.facts}>
         <div>
           <dt>Mã định biên</dt>
-          <dd>{requirement.requirementCode} · Phiên bản {requirement.revision}</dd>
+          <dd>
+            {requirement.requirementCode} · Phiên bản {requirement.revision}{' '}
+            <Badge
+              label={isPlanningOnly ? 'Tham khảo lập dự toán' : 'Đã duyệt vận hành'}
+              tone={isPlanningOnly ? 'info' : 'success'}
+            />
+          </dd>
         </div>
         <div>
           <dt>Phạm vi áp dụng</dt>
@@ -182,11 +206,16 @@ export function CrmWorkforceWorkspace({
     || access.roles.includes('SHIP_MANAGER')
     || access.roles.includes('FINANCE_OFFICER')
 
+  const request = preparation?.request?.workflowVersion === 'V3' ? preparation.request : null
+  const waiting = !request || ['RETURNED', 'CANCELLED'].includes(request.status)
+  const canEditWorkforce = canDispatch && canReadOptions && waiting
+  const includePlanning = canEditWorkforce
+
   const optionsQuery = useReadQuery(
-    `crm-workforce-options:${cruiseId}:${refreshKey}:${localTick}:${canReadOptions}`,
+    `crm-workforce-options:${cruiseId}:${refreshKey}:${localTick}:${canReadOptions}:${includePlanning}`,
     useCallback(
-      signal => (canReadOptions ? supplierWorkforceApi.options(cruiseId, signal) : Promise.resolve(null)),
-      [cruiseId, canReadOptions],
+      signal => (canReadOptions ? supplierWorkforceApi.options(cruiseId, signal, { includePlanning }) : Promise.resolve(null)),
+      [cruiseId, canReadOptions, includePlanning],
     ),
     `crm-workforce-options:${cruiseId}`,
   )
@@ -200,14 +229,19 @@ export function CrmWorkforceWorkspace({
     `crm-workforce-summary:${cruiseId}`,
   )
 
-  const request = preparation?.request?.workflowVersion === 'V3' ? preparation.request : null
-  const waiting = !request || ['RETURNED', 'CANCELLED'].includes(request.status)
-  const canEditWorkforce = canDispatch && canReadOptions && waiting
-
   const summary = summaryQuery.data
   const options = optionsQuery.data
 
-  const requirement = summary?.requirement ?? options?.requirement ?? null
+  const approvedRequirement = summary?.requirement?.operationalReady
+    ? summary.requirement
+    : options?.requirement?.operationalReady
+      ? options.requirement
+      : null
+
+  const planningRequirement = !approvedRequirement && options?.requirement && !options.requirement.operationalReady
+    ? options.requirement
+    : null
+
   const requirementBlockers = useMemo(() => {
     const set = new Set<string>(options?.requirementBlockers ?? [])
     for (const code of summary?.blockers ?? []) {
@@ -219,6 +253,11 @@ export function CrmWorkforceWorkspace({
   const activeAssignments = useMemo(
     () => (summary?.assignments ?? []).filter(item => item.status !== 'CANCELLED'),
     [summary?.assignments],
+  )
+
+  const hasPlanningAssignments = useMemo(
+    () => activeAssignments.some(item => resolveAssignmentProvenance(item, options?.teams ?? []) === 'PLANNING_ESTIMATE'),
+    [activeAssignments, options?.teams],
   )
 
   const supplierNameById = useMemo(() => {
@@ -371,7 +410,11 @@ export function CrmWorkforceWorkspace({
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Thử lại</Button>
             </Notice>
           ) : (
-            <RequirementSummary requirement={requirement} blockers={requirementBlockers} />
+            <RequirementSummary
+              approvedRequirement={approvedRequirement}
+              planningRequirement={planningRequirement}
+              blockers={requirementBlockers}
+            />
           )}
         </div>
       </Panel>
@@ -399,6 +442,7 @@ export function CrmWorkforceWorkspace({
             offerings={options?.offerings ?? []}
             assignments={summary?.assignments ?? []}
             editable={canEditWorkforce}
+            allowPlanningContext={includePlanning}
             refreshing={Boolean(optionsQuery.refreshing || summaryQuery.refreshing)}
             onMutated={refreshAll}
           />
@@ -585,6 +629,14 @@ export function CrmWorkforceWorkspace({
               </dd>
             </div>
           </dl>
+
+          {hasPlanningAssignments && summaryBlockers.length > 0 && (
+            <Notice title="Đã có lựa chọn nhân lực phục vụ lập dự toán" tone="info">
+              <p>
+                Đã hoàn thành lựa chọn nhân lực dự kiến để tính ngân sách. Cần bổ sung đội nhân sự thực tế đủ điều kiện trước khi gửi yêu cầu chuẩn bị chuyến.
+              </p>
+            </Notice>
+          )}
 
           {summaryBlockers.length > 0 && (
             <Notice title="Các điều kiện cần hoàn thiện trước khi gửi yêu cầu V3" tone="warning">
