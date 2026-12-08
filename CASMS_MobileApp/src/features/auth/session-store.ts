@@ -110,7 +110,15 @@ function clear(status: 'anonymous' | 'expired' | 'signed-out') {
   return { cleanup, persistence };
 }
 function publish(session: Session) {
+  const abandoned = privateRestoreCredentials;
   privateRestoreCredentials = null;
+  if (abandoned) {
+    for (const token of abandoned.tokens) {
+      if (token && token !== session.accessToken) {
+        revokeAbandonedToken(abandoned.backend, token);
+      }
+    }
+  }
   api.setToken(session.accessToken);
   useAuth.setState({ status: 'authenticated', mode: 'live', session, restoreError: null });
   stopTimers();
@@ -147,9 +155,17 @@ export const authActions = {
     const runId = ++restoreRun;
     const backend = getApiUrl();
     // Keep protected business authority unavailable throughout restoration.
+    // Preserve any existing same-generation private credentials (e.g. from a prior
+    // storage-write failure) so retry never orphans newly issued tokens.
     stopTimers();
     api.setToken(null);
-    privateRestoreCredentials = null;
+    if (privateRestoreCredentials && (privateRestoreCredentials.generation !== version || privateRestoreCredentials.backend !== backend)) {
+      const stale = privateRestoreCredentials;
+      privateRestoreCredentials = null;
+      for (const token of stale.tokens) {
+        revokeAbandonedToken(stale.backend, token);
+      }
+    }
     useAuth.setState({ status: 'restoring', mode: 'live', session: null, restoreError: null });
     let settled = false;
     const promise = (async () => {
@@ -300,7 +316,13 @@ export const authActions = {
   async login(username: string, password: string) {
     void startSessionCleanup();
     const version = ++generation;
+    const abandoned = privateRestoreCredentials;
     privateRestoreCredentials = null;
+    if (abandoned) {
+      for (const token of abandoned.tokens) {
+        revokeAbandonedToken(abandoned.backend, token);
+      }
+    }
     stopTimers();
     api.setToken(null); queryClient.clear();
     useAuth.setState({ status: 'anonymous', mode: 'live', session: null, restoreError: null });

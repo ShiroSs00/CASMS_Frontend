@@ -12,7 +12,13 @@ import {
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 
-import { activePendingReservations, entitlementStateInfo, type Entitlement } from './onboard-contracts';
+import {
+  activePendingReservations,
+  closedEntitlementOperations,
+  completedEntitlementOperations,
+  entitlementStateInfo,
+  type Entitlement,
+} from './onboard-contracts';
 
 function resolveEntitlementMedia(row: Entitlement) {
   const first = row.occurrences[0];
@@ -80,7 +86,8 @@ export function EntitlementSummary({
         const tone = entitlementTone(row.status, stateInfo.kind);
         const unit = row.serviceUnitCode ?? row.usageUnit ?? '';
         const pendingOps = activePendingReservations(row);
-        const completedOps = row.registrations.filter(op => !pendingOps.includes(op));
+        const completedOps = completedEntitlementOperations(row);
+        const closedOps = closedEntitlementOperations(row);
         const hasQuotaNumbers =
           !isUnlimited &&
           row.grantedQuantity != null &&
@@ -216,11 +223,24 @@ export function EntitlementSummary({
 
             {variant === 'detail' && completedOps.length > 0 && (
               <View style={styles.subSection}>
-                <Text style={styles.subHeading}>Lịch sử lượt đã ghi nhận</Text>
+                <Text style={styles.subHeading}>Lượt đã hoàn tất sử dụng</Text>
                 {completedOps.map(operation => (
                   <Text key={operation.operation_type + operation.operation_id} style={ui.body}>
                     • {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
-                    {' · '}{operationStates[operation.status] ?? 'Cần kiểm tra tại quầy'}
+                    {' · '}{operationStates[operation.status] ?? 'Đã hoàn tất'}
+                    {' · '}Số lượng {operation.quantity}
+                  </Text>
+                ))}
+              </View>
+            )}
+
+            {variant === 'detail' && closedOps.length > 0 && (
+              <View style={styles.subSection}>
+                <Text style={styles.subHeading}>Yêu cầu / đăng ký đã hủy hoặc từ chối</Text>
+                {closedOps.map(operation => (
+                  <Text key={operation.operation_type + operation.operation_id} style={ui.caption}>
+                    • {operation.operation_type === 'REGISTRATION' ? 'Đăng ký' : operation.operation_type === 'SERVICE_REQUEST' ? 'Yêu cầu dịch vụ' : 'Thao tác liên quan'}
+                    {' · '}{operationStates[operation.status] ?? operation.status}
                     {' · '}Số lượng {operation.quantity}
                   </Text>
                 ))}
@@ -228,13 +248,15 @@ export function EntitlementSummary({
             )}
 
             <Text style={ui.caption}>
-              {stateInfo.usable
-                ? 'Đủ điều kiện sử dụng theo xác nhận của hệ thống.'
-                : stateInfo.kind === 'expired'
-                  ? 'Quyền lợi đã hết thời hạn sử dụng.'
-                  : stateInfo.kind === 'exhausted'
-                    ? 'Quyền lợi đã sử dụng hết định mức được cấp.'
-                    : 'Cần kiểm tra thêm điều kiện sử dụng trước khi áp dụng.'}
+              {stateInfo.canUseNow
+                ? 'Đủ điều kiện sử dụng ngay theo xác nhận của hệ thống.'
+                : stateInfo.canReserve
+                  ? 'Chưa đến thời hạn sử dụng trực tiếp; có thể kiểm tra đặt trước theo lịch phù hợp.'
+                  : stateInfo.kind === 'expired'
+                    ? 'Quyền lợi đã hết thời hạn sử dụng.'
+                    : stateInfo.kind === 'exhausted'
+                      ? 'Quyền lợi đã sử dụng hết định mức được cấp.'
+                      : 'Cần kiểm tra thêm điều kiện sử dụng trước khi áp dụng.'}
             </Text>
 
             {row.blockers.length > 0 && (

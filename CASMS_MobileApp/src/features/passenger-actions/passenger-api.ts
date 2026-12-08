@@ -2,7 +2,6 @@ import { notificationSchema as notification, countSchema, uniqueNotifications } 
 import type { RequestOptions } from '../../lib/api/api-client';
 import { z } from 'zod';
 import { readShipDetail } from '../home/ship-information';
-import { readPublicBundles } from './bundle-contracts';
 import { readCardClaim } from './card-contracts';
 import { passengerCardStatus, readCatalogue, catalogueServices, catalogueSchedules, readFolioAccount, readPassengerFolio, type FolioAccount } from './synced-contracts';
 import { serviceSchema, scheduleSchema, requestSchema, activitySchema, activityAvailabilitySchema, excursionSchema, registrationSchema, entitlementSchema, decodeOnboard } from './onboard-contracts';
@@ -209,9 +208,6 @@ export function createPassengerApi(client: Transport) {
     },
     async entitlements(bookingId: string, signal?: AbortSignal) {
       return decodeOnboard(z.array(entitlementSchema), await client.request(`/booking/${id(bookingId)}/cruise-package-entitlements`, { signal }));
-    },
-    async availableBundles(cruiseId: string, signal?: AbortSignal) {
-      return readPublicBundles(await client.request(`/cruise/${id(cruiseId)}/service-packages/available`, { signal }), cruiseId);
     },
     async serviceAvailability(serviceId: string, quantity: number, signal?: AbortSignal) {
       const value = decodeOnboard(z.object({ serviceId: uuid, requestedQuantity: z.number().int().positive(), available: z.boolean() }),

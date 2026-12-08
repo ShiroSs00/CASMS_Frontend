@@ -79,49 +79,79 @@ export type EntitlementStateKind =
   | 'limited'
   | 'unverified-quota';
 
-const ACTIVE_PENDING_OP_STATUSES = new Set(['PENDING', 'REQUESTED', 'ACCEPTED', 'IN_PROGRESS']);
+const ACTIVE_PENDING_SERVICE_STATUSES = new Set(['REQUESTED', 'ACCEPTED', 'IN_PROGRESS']);
+const ACTIVE_PENDING_REG_STATUSES = new Set(['PENDING', 'CONFIRMED']);
+const COMPLETED_OP_STATUSES = new Set(['COMPLETED']);
+const CLOSED_OP_STATUSES = new Set(['CANCELLED', 'REJECTED']);
 
 export function activePendingReservations(row: Entitlement) {
-  return row.registrations.filter(op => ACTIVE_PENDING_OP_STATUSES.has(op.status.toUpperCase()));
+  return row.registrations.filter(op => {
+    const st = op.status.toUpperCase();
+    if (op.operation_type === 'REGISTRATION') return ACTIVE_PENDING_REG_STATUSES.has(st);
+    return ACTIVE_PENDING_SERVICE_STATUSES.has(st) || st === 'PENDING';
+  });
+}
+
+export function completedEntitlementOperations(row: Entitlement) {
+  return row.registrations.filter(op => COMPLETED_OP_STATUSES.has(op.status.toUpperCase()));
+}
+
+export function closedEntitlementOperations(row: Entitlement) {
+  return row.registrations.filter(op => CLOSED_OP_STATUSES.has(op.status.toUpperCase()));
 }
 
 export function entitlementStateInfo(row: Entitlement, now = Date.now()): {
   kind: EntitlementStateKind;
-  usable: boolean;
+  canReserve: boolean;
+  canUseNow: boolean;
+  canFulfill: boolean;
   label: string;
 } {
   if (!KNOWN_ENTITLEMENT_STATUSES.has(row.status) || !KNOWN_ENTITLEMENT_INCLUSIONS.has(row.inclusion)) {
-    return { kind: 'unknown', usable: false, label: 'Cần xác minh tại quầy' };
+    return { kind: 'unknown', canReserve: false, canUseNow: false, canFulfill: false, label: 'Cần xác minh tại quầy' };
   }
   if (row.status !== 'ACTIVE') {
-    return { kind: 'inactive', usable: false, label: 'Không còn hiệu lực' };
+    return { kind: 'inactive', canReserve: false, canUseNow: false, canFulfill: false, label: 'Không còn hiệu lực' };
   }
   if (row.inclusion === 'OPTIONAL' || row.inclusion === 'NOT_INCLUDED') {
     return {
       kind: 'excluded',
-      usable: false,
+      canReserve: false,
+      canUseNow: false,
+      canFulfill: false,
       label: row.inclusion === 'OPTIONAL' ? 'Cần mua thêm' : 'Không bao gồm',
     };
   }
   if (row.usageEndsAt && Number.isFinite(Date.parse(row.usageEndsAt)) && Date.parse(row.usageEndsAt) <= now) {
-    return { kind: 'expired', usable: false, label: 'Đã hết thời hạn sử dụng' };
+    return { kind: 'expired', canReserve: false, canUseNow: false, canFulfill: false, label: 'Đã hết thời hạn sử dụng' };
   }
-  if (row.usageStartsAt && Number.isFinite(Date.parse(row.usageStartsAt)) && Date.parse(row.usageStartsAt) > now) {
-    return { kind: 'not-started', usable: false, label: 'Chưa đến thời hạn sử dụng' };
+  const exhaustedBlocker = row.blockers.some(b => b.code === 'ENTITLEMENT_EXHAUSTED');
+  if (exhaustedBlocker || (row.inclusion !== 'UNLIMITED_INCLUDED' && row.remainingQuantity !== null && row.remainingQuantity <= 0)) {
+    return { kind: 'exhausted', canReserve: false, canUseNow: false, canFulfill: true, label: 'Đã dùng hết định mức' };
   }
+  const futureWindow = !!(row.usageStartsAt && Number.isFinite(Date.parse(row.usageStartsAt)) && Date.parse(row.usageStartsAt) > now);
   if (row.blockers.length > 0 || !row.canRegister) {
-    return { kind: 'blocked', usable: false, label: 'Tạm bị chặn sử dụng' };
+    return { kind: 'blocked', canReserve: false, canUseNow: false, canFulfill: true, label: 'Tạm bị chặn sử dụng' };
+  }
+  if (futureWindow) {
+    // Future usage window: valid advance reservations may be permitted for scheduled services,
+    // while immediate on-the-spot usage is not yet open.
+    const hasQuota = row.inclusion === 'UNLIMITED_INCLUDED' || (row.remainingQuantity !== null && row.remainingQuantity > 0);
+    return {
+      kind: 'not-started',
+      canReserve: hasQuota,
+      canUseNow: false,
+      canFulfill: false,
+      label: 'Chưa đến thời hạn sử dụng',
+    };
   }
   if (row.inclusion === 'UNLIMITED_INCLUDED') {
-    return { kind: 'unlimited', usable: true, label: 'Không giới hạn theo gói' };
+    return { kind: 'unlimited', canReserve: true, canUseNow: true, canFulfill: true, label: 'Không giới hạn theo gói' };
   }
   if (row.remainingQuantity === null) {
-    return { kind: 'unverified-quota', usable: false, label: 'Chưa xác minh định mức còn lại' };
+    return { kind: 'unverified-quota', canReserve: false, canUseNow: false, canFulfill: true, label: 'Chưa xác minh định mức còn lại' };
   }
-  if (row.remainingQuantity <= 0) {
-    return { kind: 'exhausted', usable: false, label: 'Đã dùng hết định mức' };
-  }
-  return { kind: 'limited', usable: true, label: 'Đang hiệu lực' };
+  return { kind: 'limited', canReserve: true, canUseNow: true, canFulfill: true, label: 'Đang hiệu lực' };
 }
 export function decodeOnboard<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);

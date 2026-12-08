@@ -10,10 +10,12 @@ import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/
 import { dateAt, formatDay, formatDeviceDateTime, formatDeviceTime } from '@/features/itinerary/api-format';
 import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
+import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError } from '@/lib/api';
 
 import { financialMoney } from './booking-financials';
+import { useOnboardKey } from './onboard-context';
 import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerQuery } from './passenger-hooks';
 
@@ -45,6 +47,20 @@ const statusLabels: Record<string, string> = {
   CANCELLED: 'Đã hủy',
 };
 
+const settlementLabels: Record<string, string> = {
+  OPEN: 'Đang mở ghi nhận',
+  PENDING_SETTLEMENT: 'Chờ quyết toán tại quầy',
+  SETTLED: 'Đã quyết toán',
+  CLOSED: 'Đã đóng tài khoản',
+};
+
+const accountStatusNotes: Record<string, string> = {
+  PENDING_ACTIVATION: 'Tài khoản chi tiêu trên tàu đang chờ kích hoạt trước khi phát sinh giao dịch.',
+  POSTING_BLOCKED: 'Tài khoản hiện tạm ngừng ghi nhận chi tiêu mới. Vui lòng liên hệ quầy lễ tân để kiểm tra.',
+  SUSPENDED: 'Tài khoản chi tiêu đang tạm khóa. Vui lòng liên hệ quầy lễ tân để được hỗ trợ.',
+  CLOSED: 'Tài khoản đã đóng. Trạng thái đóng tài khoản không tự động xác nhận hoàn tất quyết toán cuối chuyến hay điều kiện rời tàu.',
+};
+
 type FolioStatement = Awaited<ReturnType<typeof passengerApi.passengerFolio>>;
 type FolioTransaction = FolioStatement['transactions'][number];
 
@@ -62,12 +78,18 @@ function transactionTone(status: string) {
 }
 
 export function PassengerSpendingScreen() {
+  return <SpendingWorkspace key={useOnboardKey()} />;
+}
+
+function SpendingWorkspace() {
+  const nav = usePassengerNavigation();
   const deviceTz = useDeviceTimeZone();
   const trip = useSelectedItinerary();
   const { voyage, person } = trip;
   const bookingId = voyage?.bookingId;
   const cruiseId = voyage?.cruiseId;
   const passengerId = person?.passengerId;
+  const activationSeq = trip.activationSeq;
   const ready =
     trip.voyageStatus === 'ready' &&
     !!voyage &&
@@ -76,7 +98,7 @@ export function PassengerSpendingScreen() {
     !trip.booking.error &&
     !trip.isPending &&
     !trip.booking.isPending;
-  const scope = [bookingId, voyage?.bookingPassengerId, cruiseId, passengerId];
+  const scope = [bookingId, voyage?.bookingPassengerId, cruiseId, passengerId, activationSeq];
 
   const account = usePassengerQuery(
     ['folio-account', ...scope],
@@ -99,8 +121,12 @@ export function PassengerSpendingScreen() {
     ready && !!onboardAccount && !account.error,
   );
 
-  const [selectedTx, setSelectedTx] = useState<FolioTransaction | null>(null);
+  // Track selected transactionId (never stale object snapshots) so opened detail updates live on refresh.
+  const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
   const data = ready && !account.error && !statement.error ? statement.data : undefined;
+  const selectedTx = selectedTxId
+    ? (data?.transactions.find(tx => tx.transactionId === selectedTxId) ?? null)
+    : null;
   const error = trip.error ?? trip.booking.error ?? account.error ?? statement.error;
   const missing = account.error instanceof ApiError && account.error.status === 404;
   const statementUnavailable = statement.error instanceof ApiError && statement.error.status === 404;
@@ -109,19 +135,21 @@ export function PassengerSpendingScreen() {
   const loading = trip.isLoading || trip.booking.isLoading || account.isLoading || statement.isLoading;
   const displayError =
     error instanceof ApiError && ['FOLIO_CURRENCY', 'FOLIO_LEDGER_UNRECONCILED'].includes(error.code ?? '')
-      ? new Error('Sao kê có số liệu hoặc loại tiền cần đối soát. Vui lòng liên hệ quầy để kiểm tra.')
+      ? new Error('Sao kê có số liệu hoặc loại tiền cần đối soát. Vui lòng liên hệ quầy lễ tân để kiểm tra.')
       : error instanceof ApiError
         ? error
         : new Error('Chưa xác minh được sao kê của bạn. Vui lòng tải lại hoặc liên hệ quầy.');
 
   const { refreshing: manualRefreshing, onRefresh: refresh } = usePassengerRefresh(async () => {
-    const tasks: Promise<unknown>[] = [trip.refetch()];
-    if (bookingId) tasks.push(trip.booking.refetch());
-    if (ready) {
-      tasks.push(account.refetch());
-      if (account.data) tasks.push(statement.refetch());
+    const baseTasks: Promise<unknown>[] = [trip.refetch()];
+    if (bookingId) baseTasks.push(trip.booking.refetch());
+    await Promise.allSettled(baseTasks);
+    if (!ready) return;
+    // Refresh account discovery BEFORE refreshing statement so a changed accountId is never queried stale.
+    const accountResult = await account.refetch();
+    if (!accountResult.error && accountResult.data) {
+      await statement.refetch();
     }
-    await Promise.allSettled(tasks);
   });
 
   const sections = useMemo(() => {
@@ -216,11 +244,36 @@ export function PassengerSpendingScreen() {
 
                 {data && (
                   <>
-                    <SectionHeading title="Hạn mức cá nhân" />
+                    {accountStatusNotes[data.accountStatus] && (
+                      <View style={styles.noticeCard}>
+                        <Text style={styles.noticeText}>{accountStatusNotes[data.accountStatus]}</Text>
+                      </View>
+                    )}
+
+                    <SectionHeading title="Tổng quan chi tiêu cá nhân" />
+                    <View style={ui.card}>
+                      <AmountRow label="Tổng chi phí cá nhân đã ghi sổ" value={money(data.totalCharges, data.currency)} />
+                      <AmountRow label="Tổng khoản ghi có / hoàn / đảo" value={money(data.totalCredits, data.currency)} />
+                      <AmountRow
+                        label="Trạng thái tài khoản"
+                        value={accountLabels[data.accountStatus] ?? data.accountStatus}
+                      />
+                      {!!onboardAccount?.settlementStatus && (
+                        <AmountRow
+                          label="Trạng thái quyết toán"
+                          value={settlementLabels[onboardAccount.settlementStatus] ?? onboardAccount.settlementStatus}
+                        />
+                      )}
+                    </View>
+                    <Text style={ui.caption}>
+                      Số liệu phản ánh phần chi tiêu cá nhân trên tàu. Các khoản quyết toán cuối chuyến, tiền cọc phòng và xác nhận rời tàu được thực hiện trực tiếp tại quầy lễ tân.
+                    </Text>
+
+                    <SectionHeading title="Hạn mức chi tiêu cá nhân" />
                     {!data.memberLimits.length && (
                       <EmptyState
-                        title="Chưa có hạn mức cá nhân"
-                        description="Chưa có hạn mức được cung cấp cho hồ sơ của bạn."
+                        title="Chưa có hạn mức cá nhân được hiển thị"
+                        description="Danh sách hạn mức trống không có nghĩa là không giới hạn chi tiêu. Liên hệ quầy lễ tân nếu bạn cần kiểm tra hạn mức áp dụng."
                       />
                     )}
                     {data.memberLimits.length > 1 && (
@@ -250,9 +303,17 @@ export function PassengerSpendingScreen() {
                       );
                     })}
                     <Text style={ui.caption}>
-                      Hạn mức còn khả dụng là khả năng chi tiêu, không phải tiền gửi. Số tiền cần thanh toán cuối cùng chưa được cung cấp trên màn hình này.
+                      Các khoản chi tiêu hợp lệ trên tàu được ghi nhận vào hạn mức nội bộ, không phải số dư ví tiền gửi hay tiền mặt có thể rút.
                     </Text>
-                    <SectionHeading title="Lịch sử chi tiêu" />
+
+                    <PassengerButton
+                      compact
+                      variant="secondary"
+                      label="Liên hệ quầy lễ tân / hỗ trợ đối soát"
+                      onPress={() => { nav.openDetail('/support'); }}
+                    />
+
+                    <SectionHeading title="Lịch sử giao dịch cá nhân" />
                   </>
                 )}
               </>
@@ -280,7 +341,7 @@ export function PassengerSpendingScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${item.description || typeLabels[item.transactionType] || 'Giao dịch'}. ${money(item.amount, item.currency)}`}
-              onPress={() => { if (!selectedTx) setSelectedTx(item); }}
+              onPress={() => { if (!selectedTxId) setSelectedTxId(item.transactionId); }}
               android_ripple={{ color: brand.tealSoft }}
               style={({ pressed }) => [styles.txRow, pressed && styles.txPressed]}>
               <View style={styles.txIcon}>
@@ -312,28 +373,41 @@ export function PassengerSpendingScreen() {
 
       <PassengerSheet
         expanded
-        visible={!!selectedTx}
-        contentKey={selectedTx?.transactionId}
+        visible={!!selectedTxId}
+        contentKey={selectedTxId ?? undefined}
         title="Chi tiết giao dịch"
-        onClose={() => setSelectedTx(null)}>
-        {selectedTx && (
+        onClose={() => setSelectedTxId(null)}>
+        {statement.isFetching && (
+          <Text style={ui.caption}>Đang cập nhật dữ liệu giao dịch mới nhất…</Text>
+        )}
+        {selectedTx ? (
           <View style={styles.detailStack}>
             <Text style={ui.sectionTitle}>
               {selectedTx.description || typeLabels[selectedTx.transactionType] || 'Giao dịch chi tiêu'}
             </Text>
             <View style={styles.detailBox}>
-              <AmountRow label="Số tiền" value={money(selectedTx.amount, selectedTx.currency)} prominent />
-              <Text style={ui.body}>Loại giao dịch: {typeLabels[selectedTx.transactionType] ?? 'Chưa xác định'}</Text>
-              <Text style={ui.body}>Trạng thái: {statusLabels[selectedTx.status] ?? 'Đang cập nhật'}</Text>
+              <AmountRow label="Số tiền ghi sổ" value={money(selectedTx.amount, selectedTx.currency)} prominent />
+              <Text style={ui.body}>Loại giao dịch: {typeLabels[selectedTx.transactionType] ?? selectedTx.transactionType}</Text>
+              <Text style={ui.body}>Trạng thái: {statusLabels[selectedTx.status] ?? selectedTx.status}</Text>
               <Text style={ui.body}>Thời gian: {formatDeviceDateTime(selectedTx.transactionTime, deviceTz)}</Text>
               {!!selectedTx.outletOrLocation && <Text style={ui.body}>Địa điểm: {selectedTx.outletOrLocation}</Text>}
             </View>
+            {['REVERSAL', 'VOID', 'REFUND'].includes(selectedTx.transactionType) && (
+              <Text style={ui.caption}>
+                Đây là bút toán điều chỉnh/đảo ghi nhận trên tài khoản nội bộ trên tàu, không tự động xác nhận giao dịch hoàn tiền ngân hàng bên ngoài.
+              </Text>
+            )}
             <Text style={ui.caption}>
-              Số liệu hiển thị theo sao kê được ghi nhận từ hệ thống. Liên hệ quầy dịch vụ nếu cần đối soát chi tiết.
+              Số liệu hiển thị theo sao kê được ghi nhận từ hệ thống. Nếu cần đối soát hoặc thắc mắc khoản ghi nhận, vui lòng liên hệ quầy lễ tân.
             </Text>
           </View>
+        ) : (
+          <EmptyState
+            title="Giao dịch không còn trong danh sách hiện tại"
+            description="Bản ghi này không còn hiển thị trong lần tải sao kê mới nhất. Hãy đóng để xem lại danh sách."
+          />
         )}
-        <PassengerButton label="Đóng" onPress={() => setSelectedTx(null)} />
+        <PassengerButton label="Đóng" onPress={() => setSelectedTxId(null)} />
       </PassengerSheet>
     </LivePage>
   );
@@ -420,4 +494,10 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: 8,
   },
+  noticeCard: {
+    backgroundColor: statusColors.warning.background,
+    borderRadius: 12,
+    padding: spacing.md,
+  },
+  noticeText: { fontSize: 13, lineHeight: 19, color: statusColors.warning.foreground },
 });

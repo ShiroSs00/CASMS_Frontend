@@ -51,7 +51,7 @@ export function PosProductReversalSheet({
   if (isResumingJournal && pendingReversal?.kind === 'own') {
     return (
       <PosProductReversalForm
-        key={`journal:${pendingReversal.reversal.originalSale.saleId}`}
+        key={pendingReversal.reversal.originalSale.saleId}
         sale={null}
         existingJournal={pendingReversal.reversal}
         pendingRecord={pendingReversal}
@@ -78,7 +78,7 @@ export function PosProductReversalSheet({
 
   return (
     <PosProductReversalForm
-      key={`${sale.saleId}:${matchingJournal ? 'unresolved' : 'fresh'}`}
+      key={sale.saleId}
       sale={sale}
       existingJournal={matchingJournal}
       pendingRecord={pendingReversal}

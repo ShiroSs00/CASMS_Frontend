@@ -230,7 +230,7 @@ function ActivitiesWorkspace() {
         const matchedGrants = resourceId
           ? matchingEntitlements(entitlements.data ?? [], selection.bookingPassengerId, resourceType, resourceId)
           : [];
-        if (matchedGrants.some(g => entitlementStateInfo(g).usable) && amount !== 1) {
+        if (matchedGrants.some(g => entitlementStateInfo(g).canReserve) && amount !== 1) {
           throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
         }
       }
@@ -304,6 +304,22 @@ function ActivitiesWorkspace() {
           }
           if (!canRegister(status, captured.target.endTime, available, amount, Date.now())) {
             throw new Error('Hoạt động hoặc tour không còn mở hoặc không đủ chỗ cho số lượng này.');
+          }
+          // Fresh scoped entitlement preflight before registration.
+          const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+          assertCurrent();
+          assertScope();
+          const targetKind = captured.target.kind === 'activity' ? 'ACTIVITY' : 'EXCURSION';
+          const freshGrants = matchingEntitlements(freshEntitlements, person, targetKind, captured.target.id);
+          if (freshGrants.length > 0) {
+            const states = freshGrants.map(g => entitlementStateInfo(g, Date.now()));
+            if (states.some(s => s.canReserve) && amount !== 1) {
+              throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+            }
+            const nonExcluded = states.filter(s => s.kind !== 'excluded');
+            if (nonExcluded.length > 0 && nonExcluded.every(s => !s.canReserve)) {
+              throw new Error('Quyền lợi cho hoạt động hoặc tour này hiện không khả dụng, đã hết hạn hoặc đã dùng hết định mức.');
+            }
           }
           assertCurrent();
           assertScope();
@@ -381,6 +397,19 @@ function ActivitiesWorkspace() {
         }
         const timingError = registrationTimingError(captured.kind, resource, Date.now());
         if (timingError) throw new Error(timingError);
+        if (captured.kind === 'edit') {
+          const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+          assertCurrent();
+          assertScope();
+          const editKind = latest.activityId ? 'ACTIVITY' : 'EXCURSION';
+          const editResourceId = latest.activityId ?? latest.excursionId ?? '';
+          const freshGrants = editResourceId
+            ? matchingEntitlements(freshEntitlements, person, editKind, editResourceId)
+            : [];
+          if (freshGrants.some(g => entitlementStateInfo(g, Date.now()).canReserve) && amount !== 1) {
+            throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+          }
+        }
         sent = true;
         const result =
           captured.kind === 'confirm'
