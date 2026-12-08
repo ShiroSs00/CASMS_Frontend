@@ -12,6 +12,11 @@ import { workspaceFromPathname } from '@/shared/routing'
 import { AccountAccess } from './AccountAccess'
 import { EmployeeDetailDrawer } from './EmployeeDetailDrawer'
 import { EmployeeImportModal } from './EmployeeImportModal'
+import {
+  canAccessEmployeeProfileOptions,
+  employeeProfileOptionsQueryKey,
+  getEmployeeProfileOptions,
+} from './employee-profile-api'
 import styles from './Employees.module.css'
 
 import {
@@ -226,15 +231,13 @@ function EmployeeWorkspace() {
   const employeesQuery = useReadQuery(`system-employees:${access.userId}:${canListEmployees}`, loadEmployees)
   const rolesQuery = useReadQuery(`system-assignable-roles:${access.userId}:${canCreateEmployee}`, loadRoles)
 
-  const needsOrg = !isAdmin && (creating || Boolean(editingEmployee)) && (canListEmployees || canCreateEmployee)
+  const canLoadProfileOptions = canAccessEmployeeProfileOptions(access)
+  const needsOrg = !isAdmin && (creating || Boolean(editingEmployee)) && canLoadProfileOptions
   const loadOrg = useCallback(async (signal: AbortSignal): Promise<EmployeeProfileOption[]> => {
     if (!needsOrg) return []
-    const options = await apiRequest<EmployeeProfileOption[]>('/employees/profile-options', { signal })
-    if (!Array.isArray(options) || options.some(item => !item || !item.role || !item.department || !item.position
-      || [item.role, item.department, item.position].some(value => typeof value !== 'string'))) throw new ApiError('Danh mục bộ phận và chức vụ chưa hợp lệ.', 502)
-    return options
+    return getEmployeeProfileOptions(signal)
   }, [needsOrg])
-  const profileQuery = useReadQuery(`employee-profile-options:${needsOrg}`, loadOrg)
+  const profileQuery = useReadQuery(employeeProfileOptionsQueryKey(access.userId, needsOrg), loadOrg)
   const assignableRoles = rolesQuery.stale ? [] : rolesQuery.data ?? []
   const canSubmitRole = !rolesQuery.stale && assignableRoles.includes(role)
   const createOrg = (profileQuery.data ?? []).filter(option => option.role === role)

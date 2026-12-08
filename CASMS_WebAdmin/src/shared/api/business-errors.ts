@@ -1,5 +1,10 @@
 import {businessCopy} from '@/shared/i18n/business-copy'
 const messages:Readonly<Record<string,string>>={
+  STAFFING_V2_CREATION_RETIRED:'Quy trình chuẩn bị cũ đã ngừng áp dụng cho yêu cầu mới. Sử dụng luồng chuẩn bị nhân lực hiện hành.',
+  SALE_TERMS_SETUP_RETIRED:'Thao tác thiết lập điều kiện mở bán cũ đã ngừng áp dụng. Sử dụng danh mục thuế, phí cảng và hồ sơ chuyến hiện hành.',
+  LEGACY_FARE_PACKAGE_RETIRED_FOR_V3:'Chuyến khởi hành theo quy trình mới không hỗ trợ ghi gói du thuyền theo biểu mẫu cũ.',
+  LEGACY_PRICING_POLICY_RETIRED_FOR_V3:'Chuyến khởi hành theo quy trình mới không hỗ trợ ghi chính sách giá theo biểu mẫu cũ.',
+  PROMO_CODE_RETIRED:'Mã khuyến mãi cũ đã ngừng áp dụng.',
   CHARGE_NEW_EFFECTIVE_VERSION_REQUIRED:'Tạo mức có hiệu lực mới để điều chỉnh nội dung đã lưu.',
   CHARGE_EFFECTIVE_PERIOD_INVALID:'Ngày hết hiệu lực phải sau ngày bắt đầu.',
   CHARGE_EFFECTIVE_PERIOD_OVERLAP:'Phạm vi và khoảng hiệu lực trùng với một bản ghi hiện có.',
