@@ -2,10 +2,11 @@ import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AnimatedProgressBar } from '@/components/passenger/AnimatedProgressBar';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing } from '@/constants/ocevie';
+import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import {
   resolveActivityMedia,
   resolveBrandArtwork,
@@ -126,13 +127,11 @@ function PackageWorkspace() {
         </View>
 
         {usedRatio !== null && (
-          <View
-            accessibilityRole="progressbar"
+          <AnimatedProgressBar
+            ratio={usedRatio / 100}
+            color={usedRatio >= 100 ? statusColors.error.foreground : brand.teal}
             accessibilityLabel="Tỷ lệ quyền lợi đã sử dụng"
-            accessibilityValue={{ min: 0, max: 100, now: usedRatio }}
-            style={styles.track}>
-            <View style={[styles.fill, { width: `${usedRatio}%` }]} />
-          </View>
+          />
         )}
       </Pressable>
     );

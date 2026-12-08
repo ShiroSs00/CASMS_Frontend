@@ -372,7 +372,12 @@ export function PassengerLiveHomeScreen() {
                   recyclingKey={`home-service-${service.id}`}
                   title={service.name}
                   subtitle={service.categoryName ?? undefined}
-                  onPress={() => { nav.openTab('/services'); }}>
+                  onPress={() => {
+                    nav.openDetail({
+                      pathname: '/passenger-services',
+                      params: { serviceId: service.id, ...(voyage?.bookingId ? { bookingId: voyage.bookingId } : {}) },
+                    });
+                  }}>
                   <Text style={ui.amountValue}>
                     {priceLabel(service.price, service.currency)}
                     {service.unitCode ? ` / ${service.unitCode}` : ''}

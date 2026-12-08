@@ -7,6 +7,7 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
+import { SegmentedControl } from '@/components/passenger/SegmentedControl';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { resolveActivityMedia, resolveExcursionMedia } from '@/constants/passenger-media';
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
@@ -523,8 +524,10 @@ function ActivitiesWorkspace() {
       disabledReason = 'Chuyến đi hiện không cho phép gửi đăng ký mới.';
     } else if (uncertain) {
       disabledReason = 'Đang có đăng ký chờ đối soát. Vui lòng đối soát trước khi đăng ký thêm.';
-    } else if (registrations.isFetching || !!registrations.error) {
-      disabledReason = 'Cần hoàn tất tải danh sách đăng ký hiện tại trước khi gửi đăng ký mới.';
+    } else if (registrations.error) {
+      disabledReason = 'Không tải được danh sách đăng ký hiện tại. Vui lòng thử lại trước khi gửi đăng ký mới.';
+    } else if (registrations.isFetching) {
+      disabledReason = 'Đang đồng bộ danh sách đăng ký hiện tại trước khi gửi đăng ký mới.';
     } else if (!canOpenNow) {
       disabledReason = target.available === 0
         ? 'Trải nghiệm đã hết chỗ.'
@@ -579,9 +582,14 @@ function ActivitiesWorkspace() {
           {!selection.allowsActions && selection.voyage && (
             <Text style={ui.body}>Chuyến đi đã kết thúc hoặc bị hủy. Bạn chỉ có thể xem lại hoạt động và đăng ký trước đó.</Text>
           )}
-          {(registrations.isFetching || !!registrations.error) && (
-            <Text style={ui.caption}>Đang đồng bộ danh sách đăng ký hiện tại trước khi gửi thay đổi.</Text>
-          )}
+          {registrations.error ? (
+            <ErrorNotice
+              error={registrations.error}
+              retry={() => { void registrations.refetch(); }}
+            />
+          ) : registrations.isFetching ? (
+            <Text style={ui.caption}>Đang đồng bộ danh sách đăng ký mới nhất…</Text>
+          ) : null}
           {(outcomeUnknown || pendingBelongsToCurrent) && (
             <View style={ui.card}>
               <Text style={ui.body}>
@@ -606,28 +614,16 @@ function ActivitiesWorkspace() {
             </Text>
           )}
 
-          <View style={styles.segmented} accessibilityRole="tablist">
-            {([
-              ['activities', 'Trên tàu', 0.9],
-              ['excursions', 'Tour trên bờ', 1.05],
-              ['registrations', 'Đăng ký của tôi', 1.25],
-            ] as const).map(([key, label, weight]) => {
-              const isSelected = tab === key;
-              return (
-                <Pressable
-                  key={key}
-                  accessibilityRole="tab"
-                  aria-selected={isSelected}
-                  accessibilityState={{ selected: isSelected }}
-                  onPress={() => setTab(key)}
-                  style={[styles.segment, { flex: weight }, isSelected && styles.segmentSelected]}>
-                  <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]} numberOfLines={1}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            accessibilityLabel="Chế độ xem hoạt động và tour"
+            selected={tab}
+            onSelect={setTab}
+            options={[
+              { key: 'activities', label: 'Trên tàu' },
+              { key: 'excursions', label: 'Tour trên bờ' },
+              { key: 'registrations', label: 'Đăng ký của tôi', ...(mine.length ? { count: mine.length } : {}) },
+            ]}
+          />
 
           {tab === 'activities' && (
             !context.can('ACTIVITY_READ') ? (

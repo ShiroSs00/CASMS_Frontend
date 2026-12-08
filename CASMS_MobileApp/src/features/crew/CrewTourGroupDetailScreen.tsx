@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { spacing } from '@/constants/ocevie';
+import { controls, spacing } from '@/constants/ocevie';
 import { resolveExcursionMedia } from '@/constants/passenger-media';
 import { useAuth } from '@/features/auth/session-store';
 import { formatDeviceDateTime, formatTime, validTimeZone } from '@/features/itinerary/api-format';
@@ -13,6 +13,7 @@ import { useCrewNavigation } from '@/hooks/use-crew-navigation';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 
 import { posTheme } from '../pos/pos-theme';
 import {
@@ -388,6 +389,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
 
         updatePassengerRowInCache(verified);
         await clearPendingTourAttendance(candidateEntry);
+        hapticSuccess();
         if (mountedRef.current) {
           setBanner({
             tone: 'completed',
@@ -666,8 +668,12 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
       {journalHydration.blocked ? (
         <Notice tone="error">
           {journalHydration.status === 'failed'
-            ? 'Không thể đọc hồ sơ chờ đối soát trên thiết bị. Các thao tác điểm danh đang tạm khóa; vui lòng khởi động lại ứng dụng hoặc liên hệ quản lý.'
-            : 'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng. Các thao tác điểm danh đang tạm khóa; vui lòng liên hệ quản lý.'}
+            ? 'Chưa thể kiểm tra thao tác điểm danh đang chờ trên thiết bị. Các thao tác điểm danh đang tạm khóa; vui lòng khởi động lại ứng dụng hoặc liên hệ quản lý.'
+            : 'Dữ liệu điểm danh lưu tạm trên thiết bị cần quản lý kiểm tra. Các thao tác điểm danh đang tạm khóa để tránh ghi trùng.'}
+        </Notice>
+      ) : !journalHydration.ready ? (
+        <Notice tone="warning">
+          Đang kiểm tra trạng thái điểm danh trước đó trên thiết bị. Các nút điểm danh sẽ sẵn sàng ngay khi hoàn tất.
         </Notice>
       ) : null}
 
@@ -801,13 +807,16 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
             {PASSENGER_FILTERS.map(item => {
               const active = filter === item.key;
               const count = filterCounts[item.key];
-              if (item.key !== 'ALL' && count === 0) return null;
+              if (item.key !== 'ALL' && count === 0 && !active) return null;
               return (
                 <Pressable
                   key={item.key}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  onPress={() => setFilter(item.key)}
+                  onPress={() => {
+                    if (!active) hapticSelection();
+                    setFilter(item.key);
+                  }}
                   style={({ pressed }) => [
                     styles.chip,
                     active && styles.chipActive,
@@ -963,9 +972,9 @@ const styles = StyleSheet.create({
   metricCell: { flexGrow: 1, flexBasis: 108, minWidth: 100 },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   chip: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: controls.touch,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: posTheme.surface.border,

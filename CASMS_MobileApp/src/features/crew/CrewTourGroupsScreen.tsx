@@ -3,12 +3,13 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
-import { spacing } from '@/constants/ocevie';
+import { controls, spacing } from '@/constants/ocevie';
 import { resolveExcursionMedia } from '@/constants/passenger-media';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useCrewNavigation } from '@/hooks/use-crew-navigation';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
+import { hapticSelection } from '@/lib/haptics';
 
 import { posTheme } from '../pos/pos-theme';
 import {
@@ -123,13 +124,16 @@ export function CrewTourGroupsScreen() {
         {FILTERS.map(item => {
           const active = filter === item.key;
           const count = counts[item.key];
-          if (item.key !== 'ALL' && count === 0) return null;
+          if (item.key !== 'ALL' && count === 0 && !active) return null;
           return (
             <Pressable
               key={item.key}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              onPress={() => setFilter(item.key)}
+              onPress={() => {
+                if (!active) hapticSelection();
+                setFilter(item.key);
+              }}
               style={({ pressed }) => [
                 styles.chip,
                 active && styles.chipActive,
@@ -242,9 +246,9 @@ export function CrewTourGroupsScreen() {
 const styles = StyleSheet.create({
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   chip: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: controls.touch,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: posTheme.surface.border,

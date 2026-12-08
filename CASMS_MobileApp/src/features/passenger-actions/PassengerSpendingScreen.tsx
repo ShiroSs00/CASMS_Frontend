@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
+import { AnimatedProgressBar } from '@/components/passenger/AnimatedProgressBar';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { OceVieSignatureSurface } from '@/components/passenger/OceVieSignatureSurface';
@@ -380,6 +381,38 @@ function SpendingWorkspace() {
                       </View>
                     )}
 
+                    <SectionHeading title="Hạn mức chi tiêu cá nhân" />
+                    {!data.memberLimits.length && (
+                      <EmptyState
+                        title="Chưa có hạn mức cá nhân được hiển thị"
+                        description="Danh sách hạn mức trống không có nghĩa là không giới hạn chi tiêu. Liên hệ quầy lễ tân nếu bạn cần kiểm tra hạn mức áp dụng."
+                      />
+                    )}
+                    {data.memberLimits.length > 1 && (
+                      <Text style={ui.caption}>Các hạn mức được hiển thị riêng theo sao kê, không cộng gộp.</Text>
+                    )}
+                    {data.memberLimits.map((limit, index) => {
+                      const ratio =
+                        limit.limitAmount > 0 && limit.spentAmount >= 0
+                          ? Math.min(1, limit.spentAmount / limit.limitAmount)
+                          : null;
+                      return (
+                        <View key={`${limit.passengerId}:${index}`} style={ui.card}>
+                          {data.memberLimits.length > 1 && <Text style={ui.caption}>Hạn mức {index + 1}</Text>}
+                          <AmountRow label="Còn khả dụng" value={money(limit.remainingAmount, data.currency)} prominent />
+                          {ratio !== null && (
+                            <AnimatedProgressBar
+                              ratio={ratio}
+                              color={ratio >= 0.9 ? statusColors.warning.foreground : brand.teal}
+                              accessibilityLabel="Tỷ lệ hạn mức chi tiêu đã sử dụng"
+                            />
+                          )}
+                          <AmountRow label="Đã sử dụng" value={money(limit.spentAmount, data.currency)} />
+                          <AmountRow label="Hạn mức được cấp" value={money(limit.limitAmount, data.currency)} />
+                        </View>
+                      );
+                    })}
+
                     <SectionHeading title="Tổng quan chi tiêu cá nhân" />
                     <View style={ui.card}>
                       <AmountRow label="Tổng chi phí cá nhân đã ghi sổ" value={money(data.totalCharges, data.currency)} />
@@ -396,42 +429,8 @@ function SpendingWorkspace() {
                       )}
                     </View>
                     <Text style={ui.caption}>
-                      Số liệu phản ánh phần chi tiêu cá nhân trên tàu. Các khoản quyết toán cuối chuyến, tiền cọc phòng và xác nhận rời tàu được thực hiện trực tiếp tại quầy lễ tân.
+                      Số liệu phản ánh phần chi tiêu cá nhân trên tàu. Quyết toán cuối chuyến, tiền cọc phòng và xác nhận rời tàu được thực hiện tại quầy lễ tân.
                     </Text>
-
-                    <SectionHeading title="Hạn mức chi tiêu cá nhân" />
-                    {!data.memberLimits.length && (
-                      <EmptyState
-                        title="Chưa có hạn mức cá nhân được hiển thị"
-                        description="Danh sách hạn mức trống không có nghĩa là không giới hạn chi tiêu. Liên hệ quầy lễ tân nếu bạn cần kiểm tra hạn mức áp dụng."
-                      />
-                    )}
-                    {data.memberLimits.length > 1 && (
-                      <Text style={ui.caption}>Các hạn mức được hiển thị riêng theo sao kê, không cộng gộp.</Text>
-                    )}
-                    {data.memberLimits.map((limit, index) => {
-                      const pct =
-                        limit.limitAmount > 0 && limit.spentAmount >= 0
-                          ? Math.min(100, Math.round((limit.spentAmount / limit.limitAmount) * 100))
-                          : null;
-                      return (
-                        <View key={`${limit.passengerId}:${index}`} style={ui.card}>
-                          {data.memberLimits.length > 1 && <Text style={ui.caption}>Hạn mức {index + 1}</Text>}
-                          <AmountRow label="Hạn mức được cấp" value={money(limit.limitAmount, data.currency)} />
-                          <AmountRow label="Đã sử dụng" value={money(limit.spentAmount, data.currency)} />
-                          <AmountRow label="Còn khả dụng" value={money(limit.remainingAmount, data.currency)} prominent />
-                          {pct !== null && (
-                            <View
-                              accessibilityRole="progressbar"
-                              accessibilityLabel="Tỷ lệ hạn mức đã sử dụng"
-                              accessibilityValue={{ min: 0, max: 100, now: pct }}
-                              style={styles.track}>
-                              <View style={[styles.fill, { width: `${pct}%` }]} />
-                            </View>
-                          )}
-                        </View>
-                      );
-                    })}
                     <Text style={ui.caption}>
                       Các khoản chi tiêu hợp lệ trên tàu được ghi nhận vào hạn mức nội bộ, không phải số dư ví tiền gửi hay tiền mặt có thể rút.
                     </Text>

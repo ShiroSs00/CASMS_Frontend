@@ -82,7 +82,7 @@ export function PassengerSheet({ visible, title, children, onClose, dismissible 
 }
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { width: '100%', maxWidth: 600, alignSelf: 'center', maxHeight: '90%', backgroundColor: lightTheme.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 10, overflow: 'hidden' },
+  sheet: { width: '100%', maxWidth: 600, alignSelf: 'center', maxHeight: '90%', backgroundColor: lightTheme.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderCurve: 'continuous', paddingHorizontal: 20, paddingTop: 10, overflow: 'hidden' },
   handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: lightTheme.border, alignSelf: 'center', marginBottom: 16 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: lightTheme.divider },
   heading: { flex: 1, gap: 6 },

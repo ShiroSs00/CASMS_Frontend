@@ -7,11 +7,12 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { Disclosure } from '@/components/passenger/PassengerUI';
-import { spacing } from '@/constants/ocevie';
+import { controls, spacing } from '@/constants/ocevie';
 import { resolveServiceMedia } from '@/constants/passenger-media';
 import { Choice } from '@/features/passenger-actions/PassengerActionUI';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError } from '@/lib/api';
+import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 
 import { PosCardAction } from './PosCardAction';
 import { usePos, usePosRequests } from './PosLayout';
@@ -461,6 +462,7 @@ export function PosUsage() {
       }
 
       setReceipt(result);
+      hapticSuccess();
       if (isProductPendingSale(work)) {
         setSelectedMenuSelectionId('');
         setProductQtyText('1');
@@ -591,6 +593,7 @@ export function PosUsage() {
           const result = await recoverPendingSale(pos.client, saved.sale, { terminalId, areaId, owner: pos.owner });
           assertScope();
           setReceipt(result);
+      hapticSuccess();
           setIssue(undefined);
           try {
             await clearPendingSale(saleScope, saved.sale.input.idempotencyKey);
@@ -641,7 +644,8 @@ export function PosUsage() {
         : null;
 
   const hasChosenItem = saleMode === 'SERVICE' ? !!service : !!selectedMenuItem;
-  const activeStep = !validPassenger ? 1 : !budget ? 2 : !hasChosenItem ? 3 : 4;
+  const step3Ready = hasChosenItem && canReview;
+  const activeStep = !validPassenger ? 1 : !budget ? 2 : !step3Ready ? 3 : 4;
 
   return (
     <PosPage title="Ghi nhận sử dụng & bán hàng" wide refresh={onRefresh} refreshing={refreshing}>
@@ -674,6 +678,7 @@ export function PosUsage() {
                 accessibilityState={{ selected: active }}
                 disabled={confirm.pending || confirm.isOpen}
                 onPress={() => {
+                  if (!active) hapticSelection();
                   setSelectedMode(mode);
                   setMenuOnlyHint(false);
                 }}
@@ -753,7 +758,7 @@ export function PosUsage() {
           [
             [1, '1. Hành khách'],
             [2, '2. Hạn mức'],
-            [3, '3. Dịch vụ'],
+            [3, saleMode === 'PRODUCT' ? '3. Sản phẩm' : '3. Dịch vụ'],
             [4, '4. Xác nhận'],
           ] as const
         ).map(([stepNum, label]) => {
@@ -1061,6 +1066,7 @@ export function PosUsage() {
                     <PassengerButton
                       compact
                       label="−"
+                      accessibilityLabel="Giảm số lượng sản phẩm"
                       variant="secondary"
                       disabled={
                         hasBlockingPending || confirm.pending || confirm.isOpen
@@ -1074,6 +1080,7 @@ export function PosUsage() {
                     <PassengerButton
                       compact
                       label="+"
+                      accessibilityLabel="Tăng số lượng sản phẩm"
                       variant="secondary"
                       disabled={
                         hasBlockingPending || confirm.pending || confirm.isOpen
@@ -1103,6 +1110,11 @@ export function PosUsage() {
                     <Text style={styles.reviewValue}>{passengerDisplay}</Text>
                   </View>
                   <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Hạn mức còn lại</Text>
+                    <Text style={styles.reviewValue}>{formatMoney(budget.remainingAmount, budget.currency)}</Text>
+                  </View>
+                  <View style={styles.reviewDivider} />
+                  <View style={styles.reviewRow}>
                     <Text style={styles.reviewLabel}>Dịch vụ</Text>
                     <Text style={styles.reviewValue}>{service.name}</Text>
                   </View>
@@ -1118,6 +1130,7 @@ export function PosUsage() {
                         : 'Chưa có giá hợp lệ'}
                     </Text>
                   </View>
+                  <View style={styles.reviewDivider} />
                   <View style={styles.reviewRow}>
                     <Text style={styles.reviewLabel}>Điểm phục vụ</Text>
                     <Text style={styles.reviewValue}>{pos.scope.terminal.name}</Text>
@@ -1129,6 +1142,11 @@ export function PosUsage() {
                     <Text style={styles.reviewLabel}>Hành khách</Text>
                     <Text style={styles.reviewValue}>{passengerDisplay}</Text>
                   </View>
+                  <View style={styles.reviewRow}>
+                    <Text style={styles.reviewLabel}>Hạn mức còn lại</Text>
+                    <Text style={styles.reviewValue}>{formatMoney(budget.remainingAmount, budget.currency)}</Text>
+                  </View>
+                  <View style={styles.reviewDivider} />
                   <View style={styles.reviewRow}>
                     <Text style={styles.reviewLabel}>Sản phẩm</Text>
                     <Text style={styles.reviewValue}>{selectedMenuItem.displayName}</Text>
@@ -1156,6 +1174,7 @@ export function PosUsage() {
                         : '—'}
                     </Text>
                   </View>
+                  <View style={styles.reviewDivider} />
                   <View style={styles.reviewRow}>
                     <Text style={styles.reviewLabel}>Điểm phục vụ</Text>
                     <Text style={styles.reviewValue}>{pos.scope.terminal.name}</Text>
@@ -1247,9 +1266,9 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   modeChip: {
-    minHeight: 40,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    minHeight: controls.touch,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: posTheme.surface.border,
@@ -1362,6 +1381,11 @@ const styles = StyleSheet.create({
     borderColor: posTheme.surface.border,
     padding: spacing.md,
     gap: 8,
+  },
+  reviewDivider: {
+    height: 1,
+    backgroundColor: posTheme.surface.border,
+    marginVertical: 2,
   },
   reviewRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
   reviewLabel: { fontSize: 13, lineHeight: 18, color: posTheme.text.muted },

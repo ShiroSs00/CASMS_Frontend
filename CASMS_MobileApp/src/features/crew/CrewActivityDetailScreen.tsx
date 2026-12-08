@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { spacing } from '@/constants/ocevie';
+import { controls, spacing } from '@/constants/ocevie';
 import { resolveActivityMedia } from '@/constants/passenger-media';
 import { useAuth } from '@/features/auth/session-store';
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
@@ -13,6 +13,7 @@ import { useCrewNavigation } from '@/hooks/use-crew-navigation';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 
 import { posTheme } from '../pos/pos-theme';
 import {
@@ -457,6 +458,7 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
 
         updateParticipationInCache(verified);
         await clearPendingActivityAttendance(candidateEntry);
+        hapticSuccess();
         if (mountedRef.current) {
           setBanner({
             tone: 'completed',
@@ -686,11 +688,18 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
         <View accessibilityRole="alert" style={[styles.banner, styles.bannerError]}>
           <Text style={styles.bannerTitle}>
             {journalHydration.status === 'failed'
-              ? 'Không thể đọc hồ sơ chờ đối soát trên thiết bị'
-              : 'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng'}
+              ? 'Chưa thể kiểm tra thao tác điểm danh đang chờ'
+              : 'Dữ liệu điểm danh lưu tạm cần quản lý kiểm tra'}
           </Text>
           <Text style={styles.bannerBody}>
             Các thao tác điểm danh đang tạm khóa để tránh ghi trùng. Vui lòng khởi động lại ứng dụng hoặc liên hệ quản lý.
+          </Text>
+        </View>
+      ) : !journalHydration.ready ? (
+        <View style={[styles.banner, styles.bannerWarn]}>
+          <Text style={styles.bannerTitle}>Đang kiểm tra trạng thái điểm danh trước đó…</Text>
+          <Text style={styles.bannerBody}>
+            Các nút điểm danh sẽ sẵn sàng ngay khi hoàn tất kiểm tra các thao tác đang chờ trên thiết bị.
           </Text>
         </View>
       ) : null}
@@ -809,13 +818,16 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
                 {PARTICIPATION_FILTERS.map(item => {
                   const active = filter === item.key;
                   const count = participationCounts[item.key];
-                  if (item.key !== 'ALL' && count === 0) return null;
+                  if (item.key !== 'ALL' && count === 0 && !active) return null;
                   return (
                     <Pressable
                       key={item.key}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
-                      onPress={() => setFilter(item.key)}
+                      onPress={() => {
+                        if (!active) hapticSelection();
+                        setFilter(item.key);
+                      }}
                       style={({ pressed }) => [
                         styles.chip,
                         active && styles.chipActive,
@@ -1055,7 +1067,7 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
-    minHeight: 42,
+    minHeight: controls.touch,
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1068,9 +1080,9 @@ const styles = StyleSheet.create({
   metricCell: { flexGrow: 1, flexBasis: 100, minWidth: 96 },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   chip: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: controls.touch,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: posTheme.surface.border,
