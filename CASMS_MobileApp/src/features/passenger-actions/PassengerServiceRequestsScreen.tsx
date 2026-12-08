@@ -20,7 +20,15 @@ import { ApiError, getApiUrl } from '@/lib/api';
 import { usePassengerCatalogue } from './catalogue-hooks';
 import { EntitlementSummary } from './EntitlementSummary';
 import { useOnboardEntitlements, useOnboardGuard, useOnboardKey, useOnboardSelection } from './onboard-context';
-import { filterServices, matchesRequestIntent, matchingEntitlements, ownRequests, serviceNoteFingerprint } from './onboard-contracts';
+import {
+  activePendingReservations,
+  entitlementStateInfo,
+  filterServices,
+  matchesRequestIntent,
+  matchingEntitlements,
+  ownRequests,
+  serviceNoteFingerprint,
+} from './onboard-contracts';
 import { onboardError } from './onboard-errors';
 import { Choice, ConfirmAction, ErrorNotice, Input, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
@@ -250,6 +258,29 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         if (!serviceRequestActions(latest.status).includes(captured.kind) || (captured.kind === 'edit' && latest.usageMode === 'ONBOARD')) {
           throw new Error('Trạng thái yêu cầu vừa thay đổi. Hãy tải lại.');
         }
+        if (captured.kind === 'edit' && latest.fareBenefitSnapshotId) {
+          const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+          assertCurrent();
+          assertScope();
+          const matchedGrant = freshEntitlements.find(
+            g => g.bookingPassengerId === person && g.grantId === latest.fareBenefitSnapshotId,
+          );
+          if (!matchedGrant) {
+            throw new Error('Không xác minh được quyền lợi gắn với yêu cầu này. Vui lòng tải lại.');
+          }
+          const grantState = entitlementStateInfo(matchedGrant, Date.now());
+          if (grantState.kind === 'inactive' || grantState.kind === 'expired' || grantState.kind === 'excluded' || grantState.kind === 'unknown') {
+            throw new Error('Quyền lợi gắn với yêu cầu này không còn khả dụng để chỉnh sửa.');
+          }
+          if (matchedGrant.inclusion === 'LIMITED_INCLUDED' && matchedGrant.remainingQuantity !== null) {
+            const otherPendingQty = activePendingReservations(matchedGrant)
+              .filter(op => op.operation_type === 'SERVICE_REQUEST' && op.operation_id !== latest.id)
+              .reduce((sum, op) => sum + op.quantity, 0);
+            if (amount > matchedGrant.remainingQuantity || amount + otherPendingQty > (matchedGrant.grantedQuantity ?? Infinity)) {
+              throw new Error('Số lượng chỉnh sửa vượt quá định mức quyền lợi còn lại.');
+            }
+          }
+        }
         const result = captured.kind === 'cancel'
           ? await passengerApi.cancelRequest(latest.id)
           : await passengerApi.updateRequest(latest.id, amount, note);
@@ -294,6 +325,29 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       }
       if (fresh.price !== captured.service.price || fresh.currency !== captured.service.currency || fresh.requiresSchedule !== captured.service.requiresSchedule || fresh.preCruiseUsagePolicy !== captured.service.preCruiseUsagePolicy) {
         throw new Error('Giá hoặc điều kiện dịch vụ vừa thay đổi. Tải lại và mở lại xác nhận.');
+      }
+      // Fresh scoped entitlement preflight before creating a new request (after any historical recovery).
+      const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+      assertCurrent();
+      assertScope();
+      const serviceGrants = matchingEntitlements(freshEntitlements, person, 'SERVICE', captured.service.id);
+      if (serviceGrants.length === 1) {
+        const grant = serviceGrants[0];
+        const state = entitlementStateInfo(grant, Date.now());
+        if (state.kind === 'excluded' && fresh.canSellIndependently === false) {
+          throw new Error('Dịch vụ này không bán độc lập và không bao gồm trong gói quyền lợi hiện tại.');
+        }
+        if ((state.kind === 'inactive' || state.kind === 'expired' || state.kind === 'exhausted' || state.kind === 'blocked')
+          && fresh.canSellIndependently === false) {
+          throw new Error('Quyền lợi cho dịch vụ này hiện không khả dụng hoặc đã hết định mức.');
+        }
+        if (grant.inclusion === 'LIMITED_INCLUDED' && grant.remainingQuantity !== null && state.canReserve) {
+          if (amount > grant.remainingQuantity) {
+            throw new Error(`Số lượng yêu cầu vượt quá định mức quyền lợi còn lại (${grant.remainingQuantity}).`);
+          }
+        }
+      } else if (serviceGrants.length === 0 && fresh.canSellIndependently === false) {
+        throw new Error('Dịch vụ này không bán độc lập và hiện chưa có quyền lợi gói phù hợp để áp dụng.');
       }
       if (slotId) {
         const freshSlots = await passengerApi.scopedSchedules(person, selection.cruiseId, captured.service.id);

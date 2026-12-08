@@ -58,7 +58,7 @@ export function ServiceDetail({
   );
   const scheduleBlocked = !!needsSchedule && (detail.isFetching || !!detail.error || !availableSlot);
   const grants = matchingEntitlements(entitlements, personId, 'SERVICE', serviceId);
-  const usableGrants = grants.filter(g => entitlementStateInfo(g, now).usable);
+  const usableGrants = grants.filter(g => entitlementStateInfo(g, now).canReserve);
   const blockedIndependentSale =
     item?.canSellIndependently === false && usableGrants.length === 0;
 

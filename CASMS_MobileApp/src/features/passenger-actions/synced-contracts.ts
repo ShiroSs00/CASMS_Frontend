@@ -60,7 +60,7 @@ export const folioStatement = z.object({ onboardAccountId: uuid, bookingReferenc
   transactions: z.array(z.object({ transactionId: uuid, transactionTime: instant, passengerName: text, outletOrLocation: text,
     description: text, transactionType: z.string().min(1), amount, currency, status: z.string().min(1) })),
   memberLimits: z.array(z.object({ passengerId: uuid, passengerName: text, memberRole: z.string(),
-    limitAmount: amount, spentAmount: amount, remainingAmount: amount, status: z.string() })),
+    limitAmount: amount.nonnegative(), spentAmount: amount.nonnegative(), remainingAmount: amount, status: z.string() })),
 });
 export type FolioAccount = z.infer<typeof folioAccount>;
 export function readFolioAccount(value: unknown, bookingId: string, cruiseId: string) {

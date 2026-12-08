@@ -423,18 +423,29 @@ export function PosRequests() {
         current.bookingPassengerId,
       );
       assertScope();
-      if (!entCheck.entitlement || entCheck.entitlement.status !== 'ACTIVE') {
+      if (!entCheck.entitlement) {
         throw new ApiError(
-          'Không xác minh được quyền lợi đang hiệu lực cho yêu cầu này. Không thể hoàn tất theo chế độ không quyền lợi.',
+          'Không xác minh được quyền lợi cho yêu cầu này. Không thể hoàn tất theo chế độ không quyền lợi.',
           409,
           'POS_REVERIFY',
         );
       }
-      if (
-        entCheck.entitlement.serviceUnitCode
-        && current.fulfillmentUnitCode
-        && entCheck.entitlement.serviceUnitCode !== current.fulfillmentUnitCode
-      ) {
+      if (entCheck.entitlement.grantId.toLowerCase() !== current.fareBenefitSnapshotId.toLowerCase()) {
+        throw new ApiError(
+          'Mã quyền lợi trả về không khớp hồ sơ yêu cầu dịch vụ. Liên hệ quản lý để đối soát.',
+          502,
+          'POS_INVALID_RESPONSE',
+        );
+      }
+      if (entCheck.entitlement.status !== 'ACTIVE') {
+        throw new ApiError(
+          'Quyền lợi gắn với yêu cầu này không còn ở trạng thái hiệu lực.',
+          409,
+          'POS_REVERIFY',
+        );
+      }
+      if (!entCheck.entitlement.serviceUnitCode?.trim() || !current.fulfillmentUnitCode?.trim()
+        || entCheck.entitlement.serviceUnitCode !== current.fulfillmentUnitCode) {
         throw new ApiError(
           'Đơn vị phục vụ không khớp với quyền lợi đã duyệt. Liên hệ quản lý để kiểm tra.',
           409,

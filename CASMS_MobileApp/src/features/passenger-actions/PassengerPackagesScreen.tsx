@@ -14,9 +14,8 @@ import {
 } from '@/constants/passenger-media';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 
-import { AvailableBundlesSection } from './AvailableBundlesSection';
 import { entitlementInclusions, EntitlementSummary, entitlementTone } from './EntitlementSummary';
-import { useAvailableCruiseBundles, useOnboardEntitlements, useOnboardKey, useOnboardSelection } from './onboard-context';
+import { useOnboardEntitlements, useOnboardKey, useOnboardSelection } from './onboard-context';
 import { entitlementStateInfo, type Entitlement } from './onboard-contracts';
 import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 
@@ -45,18 +44,17 @@ function PackageWorkspace() {
   const { bookingId } = useLocalSearchParams<{ bookingId?: string }>();
   const selection = useOnboardSelection(typeof bookingId === 'string' ? bookingId : '');
   const entitlements = useOnboardEntitlements(selection);
-  const availableBundles = useAvailableCruiseBundles(selection);
-  const [activeTab, setActiveTab] = useState<'owned' | 'available'>('owned');
-  const [selected, setSelected] = useState<Entitlement | null>(null);
+  // Track selected grantId (never stale object snapshots) so opened detail updates live on refresh.
+  const [selectedGrantId, setSelectedGrantId] = useState<string | null>(null);
 
   const rows = (entitlements.data ?? []).filter(row => row.bookingPassengerId === selection.bookingPassengerId);
   const activeRows = rows.filter(row => row.status === 'ACTIVE');
   const inactiveRows = rows.filter(row => row.status !== 'ACTIVE');
+  const selected = selectedGrantId ? (rows.find(row => row.grantId === selectedGrantId) ?? null) : null;
 
   const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
     const tasks: Promise<unknown>[] = [
       entitlements.refetch(),
-      availableBundles.refetch(),
       selection.source.refetch(),
     ];
     if (selection.bookingId) tasks.push(selection.booking.refetch());
@@ -84,7 +82,7 @@ function PackageWorkspace() {
         key={row.grantId}
         accessibilityRole="button"
         accessibilityLabel={`${row.benefitName}. Xem chi tiết quyền lợi`}
-        onPress={() => { if (!selected) setSelected(row); }}
+        onPress={() => { if (!selectedGrantId) setSelectedGrantId(row.grantId); }}
         android_ripple={{ color: brand.tealSoft }}
         style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
         <View style={styles.cardTop}>
@@ -138,87 +136,67 @@ function PackageWorkspace() {
         />
       ) : (
         <>
-          <View style={styles.tabRow}>
-            {(
-              [
-                ['owned', 'Quyền lợi của tôi'],
-                ['available', 'Gói dịch vụ của chuyến'],
-              ] as const
-            ).map(([id, label]) => {
-              const active = activeTab === id;
-              return (
-                <Pressable
-                  key={id}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setActiveTab(id)}
-                  style={[styles.tabChip, active && styles.tabChipActive]}>
-                  <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {activeTab === 'available' ? (
-            <AvailableBundlesSection
-              query={availableBundles}
-              cruiseName={selection.voyage?.cruiseName}
-            />
-          ) : (
-            <>
-              <ErrorNotice
-                error={selection.booking.error ?? entitlements.error}
-                retry={() => { if (selection.bookingId) void selection.booking.refetch(); void entitlements.refetch(); }}
-              />
-              {entitlements.isLoading && <Loading text="Đang tải quyền lợi của bạn…" />}
-              {entitlements.fetchStatus === 'paused' && (
-                <Text style={ui.body}>Đang chờ kết nối để cập nhật quyền lợi. Hãy kiểm tra mạng.</Text>
-              )}
-              {!!selection.bookingPassengerId && entitlements.isSuccess && !rows.length && (
-                <EmptyState
-                  title="Chưa có quyền lợi được cấp"
-                  description="Hệ thống chưa ghi nhận quyền lợi đã mua cho hồ sơ của bạn trong chuyến này. Bạn có thể xem danh mục gói dịch vụ của chuyến ở tab bên cạnh."
-                />
-              )}
-
-              {rows.length > 0 && (
-                <View style={styles.overviewCard}>
-                  <Text style={styles.overviewEyebrow}>{selection.voyage?.cruiseName ?? 'Chuyến đi hiện tại'}</Text>
-                  <Text style={styles.overviewCount}>{activeRows.length} quyền lợi đang hiệu lực</Text>
-                  <Text style={styles.overviewSub}>
-                    Chạm từng mục để xem thời hạn áp dụng, lượt chờ xử lý và lượt đã sử dụng.
-                  </Text>
-                </View>
-              )}
-
-              {activeRows.length > 0 && (
-                <View style={styles.section}>
-                  <SectionHeading title="Đang hiệu lực" />
-                  {activeRows.map(renderBenefitCard)}
-                </View>
-              )}
-
-              {inactiveRows.length > 0 && (
-                <View style={styles.section}>
-                  <SectionHeading title="Không còn hiệu lực" />
-                  {inactiveRows.map(renderBenefitCard)}
-                </View>
-              )}
-
-              <Text style={ui.caption}>
-                Quyền lợi và định mức do hệ thống xác nhận riêng cho hồ sơ hành khách của bạn.
-              </Text>
-            </>
+          <ErrorNotice
+            error={selection.booking.error ?? entitlements.error}
+            retry={() => { if (selection.bookingId) void selection.booking.refetch(); void entitlements.refetch(); }}
+          />
+          {entitlements.isLoading && <Loading text="Đang tải quyền lợi của bạn…" />}
+          {entitlements.fetchStatus === 'paused' && (
+            <Text style={ui.body}>Đang chờ kết nối để cập nhật quyền lợi. Hãy kiểm tra mạng.</Text>
           )}
+          {!!selection.bookingPassengerId && entitlements.isSuccess && !rows.length && (
+            <EmptyState
+              title="Chưa có quyền lợi được cấp"
+              description="Hệ thống chưa ghi nhận quyền lợi đã mua cho hồ sơ của bạn trong chuyến này. Liên hệ quầy dịch vụ nếu bạn cần kiểm tra."
+            />
+          )}
+
+          {rows.length > 0 && (
+            <View style={styles.overviewCard}>
+              <Text style={styles.overviewEyebrow}>{selection.voyage?.cruiseName ?? 'Chuyến đi hiện tại'}</Text>
+              <Text style={styles.overviewCount}>{activeRows.length} quyền lợi đang hiệu lực</Text>
+              <Text style={styles.overviewSub}>
+                Chạm từng mục để xem thời hạn áp dụng, lượt chờ xử lý và lượt đã sử dụng.
+              </Text>
+            </View>
+          )}
+
+          {activeRows.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeading title="Đang hiệu lực" />
+              {activeRows.map(renderBenefitCard)}
+            </View>
+          )}
+
+          {inactiveRows.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeading title="Không còn hiệu lực" />
+              {inactiveRows.map(renderBenefitCard)}
+            </View>
+          )}
+
+          <Text style={ui.caption}>
+            Quyền lợi và định mức do hệ thống xác nhận riêng cho hồ sơ hành khách của bạn.
+          </Text>
 
           <PassengerSheet
             expanded
-            visible={!!selected}
-            contentKey={selected?.grantId}
+            visible={!!selectedGrantId}
+            contentKey={selectedGrantId ?? undefined}
             title="Chi tiết quyền lợi"
-            onClose={() => setSelected(null)}>
-            {selected && <EntitlementSummary rows={[selected]} variant="detail" />}
-            <PassengerButton label="Đóng" onPress={() => setSelected(null)} />
+            onClose={() => setSelectedGrantId(null)}>
+            {entitlements.isFetching && (
+              <Text style={ui.caption}>Đang cập nhật dữ liệu quyền lợi mới nhất…</Text>
+            )}
+            {selected ? (
+              <EntitlementSummary rows={[selected]} variant="detail" />
+            ) : (
+              <EmptyState
+                title="Quyền lợi không còn trong danh sách hiện tại"
+                description="Quyền lợi này không còn khả dụng trong dữ liệu mới nhất của hồ sơ. Hãy đóng và kiểm tra lại danh sách."
+              />
+            )}
+            <PassengerButton label="Đóng" onPress={() => setSelectedGrantId(null)} />
           </PassengerSheet>
         </>
       )}

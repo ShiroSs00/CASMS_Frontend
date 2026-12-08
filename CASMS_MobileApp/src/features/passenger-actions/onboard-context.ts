@@ -53,15 +53,6 @@ export function useOnboardEntitlements(selection: ReturnType<typeof useOnboardSe
   );
 }
 
-export function useAvailableCruiseBundles(selection: ReturnType<typeof useOnboardSelection>) {
-  return usePassengerQuery(
-    ['cruise-bundles', selection.cruiseId, selection.activationSeq],
-    signal => passengerApi.availableBundles(selection.cruiseId, signal),
-    'BOOKING_READ',
-    !!selection.cruiseId && !selection.routeMismatch,
-  );
-}
-
 export function useOnboardGuard(selection: ReturnType<typeof useOnboardSelection>) {
   const context = usePassengerContext();
   const mounted = useRef(true);
