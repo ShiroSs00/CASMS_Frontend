@@ -11,7 +11,10 @@ import {
   matchesOptionalAddonPayload,
   validateInsuranceDraft,
   validateOptionalAddonDraft,
+  type FinanceInsuranceInboxItem,
+  type InsuranceCapabilities,
   type InsuranceConfirmInput,
+  type InsuranceCruiseContext,
   type InsuranceView,
   type OptionalAddonDraftInput,
   type OptionalInsuranceAddonView,
@@ -23,6 +26,164 @@ import {
 } from '../model/finance-insurance-workflow'
 
 const basePath = (cruiseId: string) => `/cruise-plans/${encodeURIComponent(cruiseId)}/insurance`
+
+const financeInboxListeners = new Set<() => void>()
+
+export function subscribeFinanceInboxRefresh(listener: () => void): () => void {
+  financeInboxListeners.add(listener)
+  return () => {
+    financeInboxListeners.delete(listener)
+  }
+}
+
+export function notifyFinanceInboxChanged(): void {
+  financeInboxListeners.forEach(listener => listener())
+}
+
+function decodeStringList(raw: unknown, fieldName: string): string[] {
+  if (!Array.isArray(raw) || !raw.every(item => typeof item === 'string' && item.trim().length > 0)) {
+    throw new ApiError(`Danh sách ${fieldName} bảo hiểm trả về không hợp lệ.`, 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return raw.map(item => item.trim())
+}
+
+function decodeStrictNullableString(raw: unknown, fieldName: string): string | null {
+  if (raw === null) return null
+  if (typeof raw === 'string') return raw.trim() || null
+  throw new ApiError(`Trường ${fieldName} trả về không hợp lệ.`, 502, 'INSURANCE_RESPONSE_INVALID')
+}
+
+function decodeStrictNullableIsoDateTime(raw: unknown, fieldName: string): string | null {
+  if (raw === null) return null
+  if (isValidIsoOffsetDateTime(raw)) return raw
+  throw new ApiError(`Thời điểm ${fieldName} trả về không hợp lệ.`, 502, 'INSURANCE_RESPONSE_INVALID')
+}
+
+function decodeStrictNullableUuid(raw: unknown, fieldName: string): string | null {
+  if (raw === null) return null
+  if (isValidUuid(raw)) return raw
+  throw new ApiError(`Mã định danh ${fieldName} trả về không hợp lệ.`, 502, 'INSURANCE_RESPONSE_INVALID')
+}
+
+function decodeStrictNullableNonNegativeInt(raw: unknown, fieldName: string): number | null {
+  if (raw === null) return null
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return raw
+  throw new ApiError(`Phiên bản ${fieldName} trả về không hợp lệ.`, 502, 'INSURANCE_RESPONSE_INVALID')
+}
+
+export function decodeInsuranceCruiseContext(raw: unknown): InsuranceCruiseContext | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError('Ngữ cảnh chuyến bảo hiểm trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  const r = raw as Record<string, unknown>
+  if (
+    !isValidUuid(r.cruiseId)
+    || typeof r.cruiseCode !== 'string' || !r.cruiseCode.trim()
+    || typeof r.cruiseName !== 'string' || !r.cruiseName.trim()
+    || typeof r.cruiseStatus !== 'string' || !r.cruiseStatus.trim()
+  ) {
+    throw new ApiError('Ngữ cảnh chuyến bảo hiểm thiếu thông tin định danh hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return {
+    cruiseId: r.cruiseId,
+    cruiseCode: r.cruiseCode.trim(),
+    cruiseName: r.cruiseName.trim(),
+    plannedScope: decodeStrictNullableString(r.plannedScope ?? null, 'plannedScope'),
+    cruiseStatus: r.cruiseStatus.trim().toUpperCase(),
+    departureAt: decodeStrictNullableIsoDateTime(r.departureAt ?? null, 'departureAt'),
+    returnAt: decodeStrictNullableIsoDateTime(r.returnAt ?? null, 'returnAt'),
+    staffingRequestId: decodeStrictNullableUuid(r.staffingRequestId ?? null, 'staffingRequestId'),
+    workflowVersion: decodeStrictNullableString(r.workflowVersion ?? null, 'workflowVersion'),
+    workflowStatus: decodeStrictNullableString(r.workflowStatus ?? null, 'workflowStatus'),
+    workflowRevision: decodeStrictNullableNonNegativeInt(r.workflowRevision ?? null, 'workflowRevision'),
+    asmHandoffStatus: decodeStrictNullableString(r.asmHandoffStatus ?? null, 'asmHandoffStatus'),
+  }
+}
+
+export function decodeInsuranceCapabilities(raw: unknown): InsuranceCapabilities | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError('Quyền thao tác bảo hiểm trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  const r = raw as Record<string, unknown>
+  if (typeof r.canConfirmBaseline !== 'boolean' || typeof r.canCreateOptionalAddon !== 'boolean') {
+    throw new ApiError('Trạng thái quyền thao tác bảo hiểm trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return {
+    canConfirmBaseline: r.canConfirmBaseline,
+    baselineBlockers: decodeStringList(r.baselineBlockers, 'baselineBlockers'),
+    canCreateOptionalAddon: r.canCreateOptionalAddon,
+    optionalAddonBlockers: decodeStringList(r.optionalAddonBlockers, 'optionalAddonBlockers'),
+  }
+}
+
+export function decodeFinanceInsuranceInboxItem(raw: unknown): FinanceInsuranceInboxItem {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError('Bản ghi hộp thư bảo hiểm trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  const r = raw as Record<string, unknown>
+  if (
+    !isValidUuid(r.cruiseId)
+    || typeof r.cruiseCode !== 'string' || !r.cruiseCode.trim()
+    || typeof r.cruiseName !== 'string' || !r.cruiseName.trim()
+    || typeof r.cruiseStatus !== 'string' || !r.cruiseStatus.trim()
+    || typeof r.baselineCurrent !== 'boolean'
+    || typeof r.baselineRevision !== 'number' || !Number.isSafeInteger(r.baselineRevision) || r.baselineRevision < 0
+    || typeof r.activeOptionalAddonCount !== 'number' || !Number.isSafeInteger(r.activeOptionalAddonCount) || r.activeOptionalAddonCount < 0
+    || typeof r.canConfirmBaseline !== 'boolean'
+    || typeof r.canCreateOptionalAddon !== 'boolean'
+    || typeof r.readOnly !== 'boolean'
+  ) {
+    throw new ApiError('Bản ghi hộp thư bảo hiểm thiếu định danh hoặc siêu dữ liệu khả năng thao tác hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  let baselineRiskLevel: InsuranceRiskLevel | null = null
+  if (r.baselineRiskLevel !== null && r.baselineRiskLevel !== undefined) {
+    if (!isValidRiskLevel(r.baselineRiskLevel)) {
+      throw new ApiError('Mức rủi ro bảo hiểm cơ sở trong hộp thư không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+    }
+    baselineRiskLevel = r.baselineRiskLevel
+  }
+  return {
+    cruiseId: r.cruiseId,
+    cruiseCode: r.cruiseCode.trim(),
+    cruiseName: r.cruiseName.trim(),
+    plannedScope: decodeStrictNullableString(r.plannedScope ?? null, 'plannedScope'),
+    cruiseStatus: r.cruiseStatus.trim().toUpperCase(),
+    departureAt: decodeStrictNullableIsoDateTime(r.departureAt ?? null, 'departureAt'),
+    returnAt: decodeStrictNullableIsoDateTime(r.returnAt ?? null, 'returnAt'),
+    staffingRequestId: decodeStrictNullableUuid(r.staffingRequestId ?? null, 'staffingRequestId'),
+    workflowVersion: decodeStrictNullableString(r.workflowVersion ?? null, 'workflowVersion'),
+    workflowStatus: decodeStrictNullableString(r.workflowStatus ?? null, 'workflowStatus'),
+    workflowRevision: decodeStrictNullableNonNegativeInt(r.workflowRevision ?? null, 'workflowRevision'),
+    asmHandoffStatus: decodeStrictNullableString(r.asmHandoffStatus ?? null, 'asmHandoffStatus'),
+    baselineSelectionId: decodeStrictNullableUuid(r.baselineSelectionId ?? null, 'baselineSelectionId'),
+    baselineStatus: decodeStrictNullableString(r.baselineStatus ?? null, 'baselineStatus'),
+    baselineCurrent: r.baselineCurrent,
+    baselineRevision: r.baselineRevision,
+    baselineRiskLevel,
+    baselinePlanCode: decodeStrictNullableString(r.baselinePlanCode ?? null, 'baselinePlanCode'),
+    activeOptionalAddonCount: r.activeOptionalAddonCount,
+    canConfirmBaseline: r.canConfirmBaseline,
+    canCreateOptionalAddon: r.canCreateOptionalAddon,
+    readOnly: r.readOnly,
+    blockers: decodeStringList(r.blockers, 'blockers'),
+  }
+}
+
+export async function getFinanceInsuranceInbox(
+  signal?: AbortSignal,
+): Promise<FinanceInsuranceInboxItem[]> {
+  const raw = await apiRequest<unknown>('/cruise-plans/insurance/inbox', { signal })
+  if (!Array.isArray(raw)) {
+    throw new ApiError('Danh sách hộp thư bảo hiểm trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  const items = raw.map(decodeFinanceInsuranceInboxItem)
+  if (new Set(items.map(item => item.cruiseId)).size !== items.length) {
+    throw new ApiError('Danh sách hộp thư bảo hiểm chứa mã chuyến bị trùng lặp.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return items
+}
 
 /**
  * Fetches eligible insurance suppliers via GET /suppliers/classifications?capability=INSURANCE.
@@ -73,6 +234,20 @@ export function decodeOptionalAddon(raw: unknown): OptionalInsuranceAddonView {
     && policyReference.trim().length > 0
     && coverageTerms.trim().length > 0,
   )
+  const hasCapabilityFields = r.canUpdate !== undefined || r.canRetire !== undefined || r.blockers !== undefined
+  let canUpdate = false
+  let canRetire = false
+  let blockers: string[] = []
+  let capabilitiesAvailable = false
+  if (hasCapabilityFields) {
+    if (typeof r.canUpdate !== 'boolean' || typeof r.canRetire !== 'boolean') {
+      throw new ApiError('Quyền thao tác gói bảo hiểm tùy chọn trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
+    }
+    canUpdate = r.canUpdate
+    canRetire = r.canRetire
+    blockers = decodeStringList(r.blockers, 'blockers')
+    capabilitiesAvailable = true
+  }
   return {
     selectionId: r.selectionId,
     cruiseId: r.cruiseId,
@@ -88,6 +263,10 @@ export function decodeOptionalAddon(raw: unknown): OptionalInsuranceAddonView {
     status: r.status.trim().toUpperCase(),
     revision,
     detailComplete,
+    canUpdate,
+    canRetire,
+    blockers,
+    capabilitiesAvailable,
   }
 }
 
@@ -130,6 +309,8 @@ export function decodeInsuranceView(value: unknown): InsuranceView {
   const optionalAddons = Array.isArray(row.optionalAddons)
     ? row.optionalAddons.map(decodeOptionalAddon)
     : undefined
+  const context = decodeInsuranceCruiseContext(row.context)
+  const capabilities = decodeInsuranceCapabilities(row.capabilities)
 
   // Legitimate empty baseline state (selectionId=null, revision=0)
   if (row.selectionId === null) {
@@ -153,6 +334,8 @@ export function decodeInsuranceView(value: unknown): InsuranceView {
       status: null,
       detailComplete: false,
       ...(optionalAddons ? { optionalAddons } : {}),
+      context,
+      capabilities,
     }
   }
 
@@ -208,6 +391,8 @@ export function decodeInsuranceView(value: unknown): InsuranceView {
     status,
     detailComplete,
     ...(optionalAddons ? { optionalAddons } : {}),
+    context,
+    capabilities,
   }
 }
 
@@ -219,7 +404,11 @@ export async function getInsurance(
     throw new ApiError('Mã chuyến khởi hành không hợp lệ.', 400, 'INVALID_CRUISE_ID')
   }
   const raw = await apiRequest<unknown>(basePath(cruiseId), { signal })
-  return decodeInsuranceView(raw)
+  const view = decodeInsuranceView(raw)
+  if (view.context && view.context.cruiseId !== cruiseId) {
+    throw new ApiError('Ngữ cảnh chuyến bảo hiểm trả về không khớp mã chuyến đang mở.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
+  return view
 }
 
 /**
@@ -257,6 +446,9 @@ export async function confirmBaselineInsurance(
     },
   })
   const view = decodeInsuranceView(raw)
+  if (view.context && view.context.cruiseId !== cruiseId) {
+    throw new ApiError('Ngữ cảnh chuyến bảo hiểm trả về không khớp mã chuyến đang xác nhận.', 502, 'INSURANCE_RESPONSE_INVALID')
+  }
   if (!matchesBaselineIntent(view, { ...input, beforeSelectionId })) {
     throw new ApiError(
       'Phản hồi xác nhận bảo hiểm từ máy chủ chưa khớp đầy đủ dữ liệu đã gửi.',

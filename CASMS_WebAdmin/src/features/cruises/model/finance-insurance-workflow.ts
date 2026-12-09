@@ -314,11 +314,34 @@ export function buildBaselineInsuranceIntent(params: {
   }
 }
 
+export function contextCapabilityKey(view: InsuranceView | null | undefined): string {
+  const c = view?.context
+  const cap = view?.capabilities
+  if (!c || !cap) return 'unavailable'
+  return JSON.stringify([
+    c.cruiseId,
+    c.plannedScope,
+    c.cruiseStatus,
+    c.departureAt,
+    c.returnAt,
+    c.staffingRequestId,
+    c.workflowVersion,
+    c.workflowStatus,
+    c.workflowRevision,
+    c.asmHandoffStatus,
+    cap.canConfirmBaseline,
+    cap.baselineBlockers,
+    cap.canCreateOptionalAddon,
+    cap.optionalAddonBlockers,
+  ])
+}
+
 export function validateFinanceInsuranceForm(
   draft: FinanceInsuranceDraft,
   view: InsuranceView | null,
   eligibleSupplierIds?: ReadonlySet<string>,
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
+  options?: { requireCruiseWindow?: boolean },
 ): InsuranceValidationErrors {
   const candidate: Partial<InsuranceConfirmInput> = view
     ? buildInsuranceConfirmInput(draft, view)
@@ -334,7 +357,7 @@ export function validateFinanceInsuranceForm(
         coverageTerms: draft.coverageTerms.trim(),
         exclusions: draft.exclusions.trim(),
       }
-  const errors = validateInsuranceDraft(candidate, cruiseWindow)
+  const errors = validateInsuranceDraft(candidate, cruiseWindow, options)
   if (!view) {
     delete errors.expectedFingerprint
     delete errors.expectedRevision

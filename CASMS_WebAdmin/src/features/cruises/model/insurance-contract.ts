@@ -6,6 +6,54 @@ export const INSURANCE_RISK_LABELS: Readonly<Record<InsuranceRiskLevel, string>>
   HIGH: 'Cao',
 }
 
+export type InsuranceCruiseContext = {
+  readonly cruiseId: string
+  readonly cruiseCode: string
+  readonly cruiseName: string
+  readonly plannedScope: string | null
+  readonly cruiseStatus: string
+  readonly departureAt: string | null
+  readonly returnAt: string | null
+  readonly staffingRequestId: string | null
+  readonly workflowVersion: string | null
+  readonly workflowStatus: string | null
+  readonly workflowRevision: number | null
+  readonly asmHandoffStatus: string | null
+}
+
+export type InsuranceCapabilities = {
+  readonly canConfirmBaseline: boolean
+  readonly baselineBlockers: readonly string[]
+  readonly canCreateOptionalAddon: boolean
+  readonly optionalAddonBlockers: readonly string[]
+}
+
+export type FinanceInsuranceInboxItem = {
+  readonly cruiseId: string
+  readonly cruiseCode: string
+  readonly cruiseName: string
+  readonly plannedScope: string | null
+  readonly cruiseStatus: string
+  readonly departureAt: string | null
+  readonly returnAt: string | null
+  readonly staffingRequestId: string | null
+  readonly workflowVersion: string | null
+  readonly workflowStatus: string | null
+  readonly workflowRevision: number | null
+  readonly asmHandoffStatus: string | null
+  readonly baselineSelectionId: string | null
+  readonly baselineStatus: string | null
+  readonly baselineCurrent: boolean
+  readonly baselineRevision: number
+  readonly baselineRiskLevel: InsuranceRiskLevel | null
+  readonly baselinePlanCode: string | null
+  readonly activeOptionalAddonCount: number
+  readonly canConfirmBaseline: boolean
+  readonly canCreateOptionalAddon: boolean
+  readonly readOnly: boolean
+  readonly blockers: readonly string[]
+}
+
 export type OptionalInsuranceAddonView = {
   readonly selectionId: string
   readonly cruiseId: string
@@ -22,6 +70,11 @@ export type OptionalInsuranceAddonView = {
   readonly revision: number
   /** True only when all required persisted optional-addon fields are valid and complete. */
   readonly detailComplete: boolean
+  readonly canUpdate?: boolean
+  readonly canRetire?: boolean
+  readonly blockers?: readonly string[]
+  /** True only when backend supplied explicit capability metadata (canUpdate, canRetire, blockers). */
+  readonly capabilitiesAvailable?: boolean
 }
 
 export type OptionalAddonValidationErrors = Partial<Record<
@@ -103,6 +156,8 @@ export type InsuranceView = {
   /** True only when an existing baseline selection carries complete, valid persisted detail fields. */
   readonly detailComplete: boolean
   readonly optionalAddons?: readonly OptionalInsuranceAddonView[]
+  readonly context?: InsuranceCruiseContext | null
+  readonly capabilities?: InsuranceCapabilities | null
 }
 
 export type InsuranceConfirmInput = {
@@ -209,10 +264,22 @@ export function validateMoneyDecimal(
   return undefined
 }
 
+export function resolveVerifiedCruiseWindow(
+  context: Pick<InsuranceCruiseContext, 'departureAt' | 'returnAt'> | null | undefined,
+): { readonly departureAt: string; readonly returnAt: string } | null {
+  if (!context?.departureAt || !context?.returnAt) return null
+  if (!isValidIsoOffsetDateTime(context.departureAt) || !isValidIsoOffsetDateTime(context.returnAt)) return null
+  const depMs = Date.parse(context.departureAt)
+  const retMs = Date.parse(context.returnAt)
+  if (!Number.isFinite(depMs) || !Number.isFinite(retMs) || retMs <= depMs) return null
+  return { departureAt: context.departureAt, returnAt: context.returnAt }
+}
+
 export function validateCoveragePeriod(
   validFrom: string,
   validTo: string,
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
+  options?: { requireCruiseWindow?: boolean },
 ): { validFrom?: string; validTo?: string } {
   const errors: { validFrom?: string; validTo?: string } = {}
   const fromValid = isValidIsoOffsetDateTime(validFrom)
@@ -228,13 +295,19 @@ export function validateCoveragePeriod(
     return errors
   }
 
-  if (cruiseWindow) {
-    const depMs = Date.parse(cruiseWindow.departureAt)
-    const retMs = Date.parse(cruiseWindow.returnAt)
-    if (Number.isFinite(depMs) && fromMs > depMs) {
+  const verifiedWindow = cruiseWindow ? resolveVerifiedCruiseWindow(cruiseWindow) : null
+  if (options?.requireCruiseWindow && !verifiedWindow) {
+    errors.validFrom = 'Chưa có thời gian khởi hành – kết thúc hợp lệ của chuyến để xác minh hiệu lực bảo hiểm.'
+    return errors
+  }
+
+  if (verifiedWindow) {
+    const depMs = Date.parse(verifiedWindow.departureAt)
+    const retMs = Date.parse(verifiedWindow.returnAt)
+    if (fromMs > depMs) {
       errors.validFrom = 'Hiệu lực bảo hiểm phải bắt đầu trước hoặc đúng thời điểm khởi hành chuyến.'
     }
-    if (Number.isFinite(retMs) && toMs < retMs) {
+    if (toMs < retMs) {
       errors.validTo = 'Hiệu lực bảo hiểm phải bao phủ đến ít nhất thời điểm kết thúc chuyến.'
     }
   }
@@ -244,6 +317,7 @@ export function validateCoveragePeriod(
 export function validateInsuranceDraft(
   draft: Partial<InsuranceConfirmInput>,
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
+  options?: { requireCruiseWindow?: boolean },
 ): InsuranceValidationErrors {
   const errors: InsuranceValidationErrors = {}
   if (!isValidPlanCode(draft.planCode)) errors.planCode = 'Chọn gói bảo hiểm từ danh mục hiện hành.'
@@ -277,7 +351,7 @@ export function validateInsuranceDraft(
   })
   if (sumErr) errors.sumInsuredVnd = sumErr
 
-  const periodErrors = validateCoveragePeriod(draft.validFrom ?? '', draft.validTo ?? '', cruiseWindow)
+  const periodErrors = validateCoveragePeriod(draft.validFrom ?? '', draft.validTo ?? '', cruiseWindow, options)
   if (periodErrors.validFrom) errors.validFrom = periodErrors.validFrom
   if (periodErrors.validTo) errors.validTo = periodErrors.validTo
 
@@ -506,6 +580,7 @@ export function validateOptionalAddonDraft(
   draft: Partial<OptionalAddonDraftInput>,
   eligibleSupplierIds?: ReadonlySet<string> | null,
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
+  options?: { requireCruiseWindow?: boolean },
 ): OptionalAddonValidationErrors {
   const errors: OptionalAddonValidationErrors = {}
   if (!Number.isSafeInteger(draft.expectedPlanRevision) || (draft.expectedPlanRevision ?? 0) < 1) errors.expectedPlanRevision = 'Tải lại phiên bản gói bảo hiểm.'
@@ -530,7 +605,7 @@ export function validateOptionalAddonDraft(
     label: 'số tiền bảo hiểm',
   })
   if (sumErr) errors.sumInsuredVnd = sumErr
-  const periodErrors = validateCoveragePeriod(draft.validFrom ?? '', draft.validTo ?? '', cruiseWindow)
+  const periodErrors = validateCoveragePeriod(draft.validFrom ?? '', draft.validTo ?? '', cruiseWindow, options)
   if (periodErrors.validFrom) errors.validFrom = periodErrors.validFrom
   if (periodErrors.validTo) errors.validTo = periodErrors.validTo
   if (typeof draft.policyReference !== 'string' || !draft.policyReference.trim()) {
@@ -553,6 +628,121 @@ export function validateOptionalAddonDraft(
 
 export function canEditOrRetireOptionalAddon(addon: Pick<OptionalInsuranceAddonView, 'status' | 'revision' | 'detailComplete'>): boolean {
   return addon.status === 'CONFIRMED' && addon.revision > 0 && addon.detailComplete
+}
+
+export function canUpdateOptionalAddon(
+  addon: Pick<OptionalInsuranceAddonView, 'status' | 'revision' | 'detailComplete' | 'canUpdate' | 'capabilitiesAvailable'>,
+): boolean {
+  return canEditOrRetireOptionalAddon(addon) && addon.capabilitiesAvailable === true && addon.canUpdate === true
+}
+
+export function canRetireOptionalAddon(
+  addon: Pick<OptionalInsuranceAddonView, 'status' | 'revision' | 'detailComplete' | 'canRetire' | 'capabilitiesAvailable'>,
+): boolean {
+  return canEditOrRetireOptionalAddon(addon) && addon.capabilitiesAvailable === true && addon.canRetire === true
+}
+
+export type FinanceInboxGroup = 'pending_baseline' | 'confirmed_optional' | 'read_only'
+
+export function classifyFinanceInboxGroup(item: FinanceInsuranceInboxItem): FinanceInboxGroup {
+  if (item.readOnly) return 'read_only'
+  if (item.canConfirmBaseline && !item.baselineCurrent) return 'pending_baseline'
+  return 'confirmed_optional'
+}
+
+export function formatInsuranceBlockerLabel(code: string): string {
+  switch (code) {
+    case 'INSURANCE_PROGRAM_NOT_READY':
+      return 'Chuyến chưa sẵn sàng xác nhận bảo hiểm cơ sở (cần hoàn tất bàn giao ASM và ở bước chờ Tài chính).'
+    case 'INSURANCE_PROGRAM_STALE':
+      return 'Chương trình hoặc phiên bản bảo hiểm đã thay đổi, cần tải lại và rà soát.'
+    case 'INSURANCE_BASELINE_REQUIRED':
+      return 'Cần có phương án bảo hiểm cơ sở khớp chương trình hiện hành trước khi thêm hoặc chỉnh sửa gói bổ sung.'
+    case 'INSURANCE_COVERAGE_INVALID':
+      return 'Thiếu hoặc chưa hợp lệ khoảng thời gian khởi hành – kết thúc chuyến để đối chiếu hiệu lực bảo hiểm.'
+    case 'INSURANCE_FINANCE_SCOPE_FORBIDDEN':
+      return 'Chỉ nhân sự Tài chính được phân công mới có quyền thao tác bảo hiểm cho chuyến này.'
+    case 'INSURANCE_READ_SCOPE_FORBIDDEN':
+      return 'Tài khoản hiện không thuộc phạm vi được phép xem hồ sơ bảo hiểm chuyến này.'
+    case 'OPTIONAL_INSURANCE_NOT_ACTIVE':
+      return 'Gói bảo hiểm bổ sung không còn ở trạng thái đang áp dụng.'
+    case 'OPTIONAL_INSURANCE_ALREADY_RETIRED':
+      return 'Gói bảo hiểm bổ sung đã ngừng bán.'
+    case 'INSURANCE_PLAN_TERMS_CHANGED':
+      return 'Điều khoản gói tham chiếu đã thay đổi trên danh mục.'
+    case 'STALE_REVISION':
+      return 'Phiên bản dữ liệu đã thay đổi trên máy chủ.'
+    default:
+      return 'Điều kiện xử lý chưa đáp ứng theo quy định máy chủ.'
+  }
+}
+
+export function formatWorkflowStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'Chưa tạo quy trình bàn giao'
+  switch (status.toUpperCase()) {
+    case 'PENDING_FINANCE':
+      return 'Chờ Tài chính xác nhận bảo hiểm'
+    case 'PENDING_SHIP_REVIEW':
+      return 'Chờ Quản lý tàu rà soát'
+    case 'SHIP_REVIEWED':
+      return 'Quản lý tàu đã rà soát'
+    case 'PLANNER_CONFIRMED':
+      return 'Điều phối chuyến đã xác nhận'
+    case 'OPS_APPROVED':
+      return 'Vận hành đã phê duyệt'
+    case 'RETURNED':
+      return 'Đã trả lại điều chỉnh'
+    case 'CANCELLED':
+      return 'Đã hủy'
+    default:
+      return status
+  }
+}
+
+export function formatAsmHandoffStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'Chưa bàn giao ASM'
+  switch (status.toUpperCase()) {
+    case 'COMPLETED':
+      return 'ASM đã hoàn tất bàn giao'
+    case 'IN_PROGRESS':
+      return 'ASM đang chuẩn bị'
+    case 'PENDING':
+      return 'Chờ ASM tiếp nhận'
+    case 'RETURNED':
+      return 'ASM đã trả lại'
+    default:
+      return status
+  }
+}
+
+export function formatPlannedScopeLabel(scope: string | null | undefined): string {
+  if (!scope) return 'Chưa xác định phạm vi'
+  switch (scope.toUpperCase()) {
+    case 'DOMESTIC':
+      return 'Nội địa'
+    case 'INTERNATIONAL':
+      return 'Quốc tế'
+    default:
+      return scope
+  }
+}
+
+export function formatCruiseStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'Chưa xác định'
+  switch (status.toUpperCase()) {
+    case 'DRAFT':
+      return 'Bản nháp'
+    case 'PUBLISHED':
+      return 'Đã mở bán'
+    case 'IN_PROGRESS':
+      return 'Đang khởi hành'
+    case 'COMPLETED':
+      return 'Đã hoàn thành'
+    case 'CANCELLED':
+      return 'Đã hủy'
+    default:
+      return status
+  }
 }
 
 export function matchesOptionalAddonPayload(
