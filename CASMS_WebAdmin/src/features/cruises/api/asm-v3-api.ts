@@ -101,6 +101,15 @@ export const asmSupplyApi = {
       ifMatch: expectedCruiseRevision,
     })
   },
+  removeCruiseActivity(cruiseId: string, activityId: string, expectedCruiseRevision: number) {
+    if (!Number.isSafeInteger(expectedCruiseRevision) || expectedCruiseRevision < 0) {
+      throw new ApiError('Thiếu phiên bản chuyến khởi hành hợp lệ để gỡ hoạt động.', 409, 'STALE_REVISION')
+    }
+    return apiRequest<void>(`/cruise-plans/${encodeURIComponent(cruiseId)}/activities/${encodeURIComponent(activityId)}`, {
+      method: 'DELETE',
+      ifMatch: expectedCruiseRevision,
+    })
+  },
 }
 
 export type AsmHandoffIntent = {

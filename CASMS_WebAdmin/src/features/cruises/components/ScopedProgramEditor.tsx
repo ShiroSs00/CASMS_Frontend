@@ -79,14 +79,13 @@ export function ScopedProgramEditor({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [affectedPackages, setAffectedPackages] = useState<AffectedPackage[]>([])
-  const [pendingRemoval, setPendingRemoval] = useState<PendingProgramRemoval | null>(() => {
-    const stored = loadPendingProgramRemoval(access.userId, cruiseId, removalKind)
-    return stored && stored.targetId === entry.id ? stored : null
-  })
+  const [pendingRemoval, setPendingRemoval] = useState<PendingProgramRemoval | null>(() =>
+    loadPendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id),
+  )
   const updatePendingRemoval = useCallback((next: PendingProgramRemoval | null) => {
     setPendingRemoval(next)
-    savePendingProgramRemoval(access.userId, cruiseId, removalKind, next)
-  }, [access.userId, cruiseId, removalKind])
+    savePendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id, next)
+  }, [access.userId, cruiseId, entry.id, removalKind])
   const [unknown, setUnknown] = useState(() => pendingRemoval !== null)
   const [deleting, setDeleting] = useState(false)
   const lock = useRef(false)
@@ -242,7 +241,7 @@ export function ScopedProgramEditor({
       createdAtMs: Date.now(),
       status: 'UNKNOWN',
     }
-    savePendingProgramRemoval(access.userId, cruiseId, removalKind, intent)
+    savePendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id, intent)
     try {
       await apiRequest(`${root}/${encodeURIComponent(entry.id)}`, { method: 'DELETE', ifMatch: revision })
       const rows = await apiRequest<{ id?: string; shoreExcursionId?: string }[]>(root)
@@ -266,7 +265,7 @@ export function ScopedProgramEditor({
         updatePendingRemoval(intent)
         setUnknown(true)
       } else {
-        savePendingProgramRemoval(access.userId, cruiseId, removalKind, null)
+        savePendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id, null)
       }
     } finally {
       lock.current = false

@@ -106,6 +106,15 @@ export const activityApi = {
       },
     ),
   remove: (id: string) => apiRequestRaw(byId(id), (_value, status) => { if (status !== 204) throw new ApiError('Chưa xác nhận xóa hoạt động.', status) }, { method: 'DELETE' }),
+  removeFromCruise: (cruiseId: string, activityId: string, expectedCruiseRevision: number) => {
+    if (!Number.isSafeInteger(expectedCruiseRevision) || expectedCruiseRevision < 0) {
+      throw new ApiError('Thiếu phiên bản chuyến khởi hành hợp lệ để gỡ hoạt động.', 409, 'STALE_REVISION')
+    }
+    return apiRequest<void>(`/cruise-plans/${encodeURIComponent(cruiseId)}/activities/${encodeURIComponent(activityId)}`, {
+      method: 'DELETE',
+      ifMatch: expectedCruiseRevision,
+    })
+  },
   async cruises(signal?: AbortSignal): Promise<CruiseOption[]> {
     const read = (page: number) => apiRequestRaw('/cruise', (value, status) => unwrapActivityResponse(value, status) as { content: CruiseOption[]; totalPages: number }, { query: { page, size: 100 }, signal })
     const first = await read(0), values = [...first.content]

@@ -1,11 +1,23 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { ApiError, apiRequest } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { cruiseContextReturn } from '@/shared/lib/cruise-context'
 import { routes } from '@/shared/routing'
 import { Button, ButtonLink, Field, Modal, Notice, Panel } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
+import {
+  createPendingProgramRemoval,
+  evaluateProgramRemovalReadback,
+  extractAffectedPackages,
+  formatProgramRemovalError,
+  loadPendingProgramRemoval,
+  savePendingProgramRemoval,
+  type AffectedPackage,
+  type PendingProgramRemoval,
+} from '@/shared/lib/program-removal'
 import { activityApi, type ActivityCatalogEntry } from '../api/activity-api'
 import { activityActions } from '../model/activity-actions'
 import type { Activity, Availability } from '../model/activity'
@@ -26,6 +38,7 @@ export function ActivityOperations({ activity, availability, availabilityLoading
   const currentReturn = pathCruiseId ? cruiseContextReturn(search.get('returnTo'), pathCruiseId, '/asm/programs') : null
   const access = useSessionAccess(), navigate = useNavigate(), lock = useRef(false)
   const [action, setAction] = useState<keyof typeof labels | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [affectedPackages, setAffectedPackages] = useState<AffectedPackage[]>([])
   const [weatherOpen, setWeatherOpen] = useState(false)
   const [weatherLocation, setWeatherLocation] = useState('')
   const [weatherMeeting, setWeatherMeeting] = useState('')
@@ -34,7 +47,19 @@ export function ActivityOperations({ activity, availability, availabilityLoading
   const [weatherReason, setWeatherReason] = useState('')
   const [weatherNotice, setWeatherNotice] = useState('')
   const occurrence = activity.catalogEntry === true ? null : activity
-  const programAccess = useActivityProgramAccess(occurrence?.cruiseId, !occurrence)
+  const cruiseId = occurrence?.cruiseId ?? null
+  const isCruiseActivity = Boolean(occurrence && cruiseId)
+  const programAccess = useActivityProgramAccess(cruiseId, !occurrence)
+  const [pendingRemoval, setPendingRemoval] = useState<PendingProgramRemoval | null>(() =>
+    isCruiseActivity && cruiseId ? loadPendingProgramRemoval(access.userId, cruiseId, 'ACTIVITY', activity.id) : null,
+  )
+  const updatePendingRemoval = useCallback((next: PendingProgramRemoval | null) => {
+    setPendingRemoval(next)
+    if (isCruiseActivity && cruiseId) {
+      savePendingProgramRemoval(access.userId, cruiseId, 'ACTIVITY', activity.id, next)
+    }
+  }, [access.userId, activity.id, cruiseId, isCruiseActivity])
+  const [reconcilingRemoval, setReconcilingRemoval] = useState(false)
   const inPreparation = Boolean(
     occurrence && (
       availability?.cruiseStatus === 'DRAFT'
@@ -93,16 +118,94 @@ export function ActivityOperations({ activity, availability, availabilityLoading
       lock.current = false; setBusy(false)
     }
   }
+  async function reconcilePendingActivityRemoval() {
+    if (!isCruiseActivity || !cruiseId || !pendingRemoval || reconcilingRemoval || lock.current) return
+    lock.current = true
+    setReconcilingRemoval(true)
+    setError('')
+    try {
+      const rows = await apiRequest<unknown>(`/cruise-plans/${encodeURIComponent(cruiseId)}/activities`)
+      const verdict = evaluateProgramRemovalReadback(pendingRemoval, rows)
+      if (verdict.outcome === 'CONFIRMED_REMOVED') {
+        updatePendingRemoval(null)
+        setAction(null)
+        onChanged()
+        if (onDeleted) onDeleted()
+        else navigate(currentReturn ?? routes.asm.programs.list())
+      } else if (verdict.outcome === 'STILL_PRESENT') {
+        updatePendingRemoval({ ...pendingRemoval, status: 'STILL_PRESENT' })
+        programAccess.retry()
+        onChanged()
+        setError('Hoạt động vẫn còn trong chương trình chuyến. Tải lại phiên bản mới nhất trước khi xác nhận gỡ lại.')
+      } else {
+        setError(verdict.reason)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa thể đối chiếu danh sách hoạt động từ máy chủ. Giữ khóa thao tác gỡ.')
+    } finally {
+      lock.current = false
+      setReconcilingRemoval(false)
+    }
+  }
+
   async function confirm() {
     if (!action || lock.current || !allowed(action)) return
-    lock.current = true; setBusy(true); setError('')
+    if (action === 'delete' && isCruiseActivity) {
+      if (pendingRemoval) {
+        setError('Thao tác gỡ hoạt động trước đó chưa rõ kết quả. Vui lòng đối chiếu dữ liệu từ máy chủ trước khi thực hiện tiếp.')
+        return
+      }
+      if (!cruiseId || typeof programAccess.cruiseRevision !== 'number' || programAccess.loading || programAccess.error || programAccess.stale) {
+        setError('Chưa xác minh được phiên bản chuyến khởi hành hiện tại để gỡ hoạt động. Tải lại trước khi thao tác.')
+        return
+      }
+    }
+    lock.current = true; setBusy(true); setError(''); setAffectedPackages([])
     try {
       if (action === 'delete') {
-        await activityApi.remove(activity.id)
-        setAction(null)
-        if (onDeleted) onDeleted()
-        else navigate(currentReturn ?? routes.asm.catalog.activities.list())
+        if (isCruiseActivity && cruiseId && typeof programAccess.cruiseRevision === 'number') {
+          const removalIntent = createPendingProgramRemoval({
+            userId: access.userId ?? '',
+            cruiseId,
+            kind: 'ACTIVITY',
+            targetId: activity.id,
+            targetName: activity.name,
+            expectedRevision: programAccess.cruiseRevision,
+          })
+          savePendingProgramRemoval(access.userId, cruiseId, 'ACTIVITY', activity.id, removalIntent)
+          try {
+            await activityApi.removeFromCruise(cruiseId, activity.id, programAccess.cruiseRevision)
+            updatePendingRemoval(null)
+            setAction(null)
+            onChanged()
+            if (onDeleted) onDeleted()
+            else navigate(currentReturn ?? routes.asm.programs.list())
+          } catch (cause) {
+            if (cause instanceof ApiError) {
+              setAffectedPackages(extractAffectedPackages(cause.details))
+              setError(formatProgramRemovalError(cause.code, cause.message || 'Không thể gỡ hoạt động khỏi chuyến.'))
+            } else {
+              setError(cause instanceof Error ? cause.message : 'Không thể gỡ hoạt động khỏi chuyến.')
+            }
+            if (mutationOutcomeUnknown(cause)) {
+              updatePendingRemoval(removalIntent)
+            } else {
+              updatePendingRemoval(null)
+            }
+            if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
+              programAccess.retry()
+              onChanged()
+            }
+          }
+        } else {
+          // Master activity catalogue deletion remains unchanged (DELETE /activities/{id}).
+          await activityApi.remove(activity.id)
+          setAction(null)
+          if (onDeleted) onDeleted()
+          else navigate(currentReturn ?? routes.asm.catalog.activities.list())
+        }
       } else {
+        // Operational lifecycle transitions (open/start/complete/cancel) remain unchanged.
         await activityApi.lifecycle(activity.id, action)
         onChanged()
         setAction(null)
@@ -113,15 +216,47 @@ export function ActivityOperations({ activity, availability, availabilityLoading
   }
   const canUpdate = access.canDo('ACTIVITY_UPDATE') && programAccess.editable
   const canManageLifecycle = access.canDo('ACTIVITY_LIFECYCLE') && operationalPhaseReady
-  const deleteNote = 'Chỉ xóa hoạt động chưa có đăng ký và chưa được tham chiếu.'
+  const deleteLabel = isCruiseActivity ? 'Gỡ hoạt động khỏi chuyến' : labels.delete
+  const deleteNote = isCruiseActivity
+    ? 'Gỡ hoạt động khỏi chương trình chuyến khởi hành hiện tại (không xóa hoạt động mẫu gốc). Bị chặn nếu hoạt động đang nằm trong gói dịch vụ, đã có quyền lợi khách mua hoặc nhà cung cấp xác nhận.'
+    : 'Chỉ xóa hoạt động chưa có đăng ký và chưa được tham chiếu.'
   function openAction(item: keyof typeof labels) {
     setAction(item)
     setError('')
+    setAffectedPackages([])
   }
-  const deleteAction = canUpdate && canDelete && <Button tone="danger" disabled={busy} onClick={() => openAction('delete')}>{labels.delete}</Button>
+  const deleteAction = canUpdate && canDelete && (
+    <Button
+      tone="danger"
+      disabled={busy || Boolean(pendingRemoval) || (isCruiseActivity && typeof programAccess.cruiseRevision !== 'number')}
+      onClick={() => openAction('delete')}
+    >
+      {deleteLabel}
+    </Button>
+  )
 
   return <>
     {weatherNotice && <Notice title="Đã điều chỉnh lịch hoạt động" tone="success">{weatherNotice}</Notice>}
+    {pendingRemoval && !action && (
+      <Notice title="Chưa xác nhận được kết quả gỡ hoạt động" tone="warning">
+        <p>
+          {pendingRemoval.status === 'STILL_PRESENT'
+            ? <>Hoạt động <strong>{pendingRemoval.targetName}</strong> vẫn còn trong chương trình chuyến sau lần đối chiếu gần nhất. Tải lại phiên bản mới nhất trước khi xác nhận gỡ lại.</>
+            : <>Kết nối bị gián đoạn khi gỡ hoạt động <strong>{pendingRemoval.targetName}</strong> khỏi chuyến (phiên bản dự kiến: {pendingRemoval.expectedRevision}). Thao tác gỡ đang được tạm khóa cho đến khi đối chiếu xong danh sách hoạt động từ máy chủ.</>}
+        </p>
+        {error && <p>{error}</p>}
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+          <Button size="compact" tone="secondary" busy={reconcilingRemoval} onClick={() => void reconcilePendingActivityRemoval()}>
+            Đối chiếu lại từ máy chủ
+          </Button>
+          {pendingRemoval.status === 'STILL_PRESENT' && (
+            <Button size="compact" tone="text" onClick={() => { updatePendingRemoval(null); setError('') }}>
+              Đóng cảnh báo (đã xác nhận còn trên chuyến)
+            </Button>
+          )}
+        </div>
+      </Notice>
+    )}
     {programAccess.reason && <Notice title="Quyền sửa chương trình"><p>{programAccess.reason}</p><Button tone="secondary" onClick={programAccess.retry}>Kiểm tra lại quyền sửa</Button></Notice>}
     {renderCatalogHeader ? renderCatalogHeader(deleteAction) : (canUpdate || canManageLifecycle || canWeatherReschedule || inPreparation) && <Panel title={inPreparation ? 'Chuẩn bị hoạt động' : 'Điều hành hoạt động'}>
       {inPreparation && <Notice title="Chuyến đang trong giai đoạn chuẩn bị">Hoạt động đang được cấu hình cho chương trình chuyến. Không cần mở đăng ký hay vận hành hành khách ở bước này.</Notice>}
@@ -166,13 +301,49 @@ export function ActivityOperations({ activity, availability, availabilityLoading
         </div>
       </Modal>
     )}
-    {action && allowed(action) && <Modal title={labels[action]} busy={busy} onClose={() => setAction(null)} protectChanges={false} footer={<>
+    {action && allowed(action) && <Modal title={action === 'delete' ? deleteLabel : labels[action]} busy={busy} onClose={() => { if (!busy) setAction(null) }} protectChanges={false} footer={<>
       <Button tone="secondary" disabled={busy} onClick={() => setAction(null)}>Hủy</Button>
-      <Button tone={action === 'delete' || action === 'cancel' ? 'danger' : 'primary'} busy={busy} disabled={!allowed(action)} onClick={() => void confirm()}>{labels[action]}</Button>
+      {action === 'delete' && pendingRemoval ? (
+        <Button tone="secondary" busy={reconcilingRemoval} onClick={() => void reconcilePendingActivityRemoval()}>
+          Đối chiếu lại từ máy chủ
+        </Button>
+      ) : (
+        <Button tone={action === 'delete' || action === 'cancel' ? 'danger' : 'primary'} busy={busy} disabled={!allowed(action) || (action === 'delete' && isCruiseActivity && typeof programAccess.cruiseRevision !== 'number')} onClick={() => void confirm()}>
+          {action === 'delete' ? deleteLabel : labels[action]}
+        </Button>
+      )}
     </>}>
-      <p>Xác nhận {labels[action].toLocaleLowerCase('vi')} cho {activity.name}?</p>
-      {!occurrence && action === 'delete' && <p>{deleteNote}</p>}
+      <p>Xác nhận {(action === 'delete' ? deleteLabel : labels[action]).toLocaleLowerCase('vi')} cho <strong>{activity.name}</strong>?</p>
+      {action === 'delete' && <p>{deleteNote}</p>}
       {error && <Notice title="Không thực hiện được" tone="error">{error}</Notice>}
+      {action === 'delete' && affectedPackages.length > 0 && (
+        <Notice title="Các gói dịch vụ đang sử dụng hoạt động này" tone="error">
+          <ul style={{ margin: '4px 0 8px', paddingLeft: '18px' }}>
+            {affectedPackages.map(pkg => (
+              <li key={pkg.packageId}>
+                <strong>{pkg.packageName}</strong> ({pkg.packageCode}) · Trạng thái: {pkg.status}
+              </li>
+            ))}
+          </ul>
+          {cruiseId && (
+            <Button
+              size="compact"
+              tone="secondary"
+              onClick={() => {
+                setAction(null)
+                navigate(`/asm/preparation/${encodeURIComponent(cruiseId)}/packages`)
+              }}
+            >
+              Mở Gói và giá để điều chỉnh
+            </Button>
+          )}
+        </Notice>
+      )}
+      {action === 'delete' && pendingRemoval && (
+        <Notice title="Chưa xác nhận được kết quả gỡ hoạt động" tone="warning">
+          <p>Kết nối bị gián đoạn trước khi máy chủ phản hồi. Vui lòng đối chiếu lại danh sách hoạt động từ máy chủ trước khi thực hiện tiếp.</p>
+        </Notice>
+      )}
     </Modal>}
   </>
 }

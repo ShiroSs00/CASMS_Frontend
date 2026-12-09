@@ -9,7 +9,7 @@ import {
   evaluateProgramRemovalReadback,
   extractAffectedPackages,
   formatProgramRemovalError,
-  loadPendingProgramRemoval,
+  listPendingProgramRemovals,
   savePendingProgramRemoval,
   type AffectedPackage,
   type PendingProgramRemoval,
@@ -174,37 +174,41 @@ function ServiceLocationRequestsInner({
   const [removeTarget, setRemoveTarget] = useState<Request | null>(null)
   const [removeError, setRemoveError] = useState('')
   const [removeAffectedPackages, setRemoveAffectedPackages] = useState<AffectedPackage[]>([])
-  const [pendingRemoveUnknown, setPendingRemoveUnknown] = useState<PendingProgramRemoval | null>(() =>
-    loadPendingProgramRemoval(access.userId, cruiseId, 'SERVICE'),
+  const [pendingRemovals, setPendingRemovals] = useState<PendingProgramRemoval[]>(() =>
+    listPendingProgramRemovals(access.userId, cruiseId, 'SERVICE'),
   )
-  const updatePendingRemoveUnknown = useCallback((next: PendingProgramRemoval | null) => {
-    setPendingRemoveUnknown(next)
-    savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', next)
+  const upsertPendingRemoval = useCallback((targetId: string, next: PendingProgramRemoval | null) => {
+    savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', targetId, next)
+    setPendingRemovals(listPendingProgramRemovals(access.userId, cruiseId, 'SERVICE'))
   }, [access.userId, cruiseId])
-  const removeUnknown = pendingRemoveUnknown !== null
+  const pendingRemoveUnknown = removeTarget
+    ? pendingRemovals.find(p => p.targetId === removeTarget.serviceId) ?? null
+    : pendingRemovals[0] ?? null
+  const removeUnknown = pendingRemovals.length > 0
   const [reconcilingRemove, setReconcilingRemove] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [pendingCheck,setPendingCheck]=useState(false)
   const [batchMessage, setBatchMessage] = useState<{ tone: 'success' | 'warning' | 'error'; title: string; detail: string } | null>(null)
   const [error, setError] = useState<{ target: string; message: string; code?: string } | null>(null)
 
-  const reconcileUnknownRemoval = useCallback(async () => {
-    if (reconcilingRemove || !pendingRemoveUnknown) return
+  const reconcileUnknownRemoval = useCallback(async (targetIntent?: PendingProgramRemoval) => {
+    const intent = targetIntent ?? pendingRemoveUnknown
+    if (reconcilingRemove || !intent) return
     setReconcilingRemove(true)
     setRemoveError('')
     try {
       const latest = await apiRequest<View>(root)
-      const verdict = evaluateProgramRemovalReadback(pendingRemoveUnknown, latest)
+      const verdict = evaluateProgramRemovalReadback(intent, latest)
       query.retry()
       onChanged?.()
       if (verdict.outcome === 'STILL_PRESENT') {
-        updatePendingRemoveUnknown({
-          ...pendingRemoveUnknown,
+        upsertPendingRemoval(intent.targetId, {
+          ...intent,
           status: 'STILL_PRESENT',
           observedRevision: verdict.observedRevision,
         })
         setRemoveError(
-          `Đối chiếu cho thấy dịch vụ "${pendingRemoveUnknown.targetName}" vẫn đang còn trong chuyến (phiên bản ${verdict.observedRevision ?? 'mới nhất'}). Nếu vẫn muốn gỡ, vui lòng xác nhận lại bằng phiên bản mới nhất.`,
+          `Đối chiếu cho thấy dịch vụ "${intent.targetName}" vẫn đang còn trong chuyến (phiên bản ${verdict.observedRevision ?? 'mới nhất'}). Nếu vẫn muốn gỡ, vui lòng xác nhận lại bằng phiên bản mới nhất.`,
         )
       } else {
         // INCONCLUSIVE: absence from service-locations alone does NOT prove complete cruise removal (D03-BE-PROGRAM-REMOVAL-READBACK-01).
@@ -215,7 +219,7 @@ function ServiceLocationRequestsInner({
     } finally {
       setReconcilingRemove(false)
     }
-  }, [onChanged, pendingRemoveUnknown, query, reconcilingRemove, root, updatePendingRemoveUnknown])
+  }, [onChanged, pendingRemoveUnknown, query, reconcilingRemove, root, upsertPendingRemoval])
 
   const lock = useRef(false)
   const pendingBatchRef = useRef<{ signature: string; idempotencyKey: string; drafts: ProposalDraft[]; revision: number | undefined } | null>(null)
@@ -1069,7 +1073,7 @@ function ServiceLocationRequestsInner({
                   size="compact"
                   tone="text"
                   onClick={() => {
-                    updatePendingRemoveUnknown(null)
+                    upsertPendingRemoval(pendingRemoveUnknown.targetId, null)
                     setRemoveError('')
                   }}
                 >
@@ -1133,10 +1137,10 @@ function ServiceLocationRequestsInner({
                         createdAtMs: Date.now(),
                         status: 'UNKNOWN',
                       }
-                      savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', removalIntent)
+                      savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', removeTarget.serviceId, removalIntent)
                       try {
                         await asmSupplyApi.removeCruiseService(cruiseId, removeTarget.serviceId, view.cruiseRevision)
-                        updatePendingRemoveUnknown(null)
+                        upsertPendingRemoval(removeTarget.serviceId, null)
                         setRemoveTarget(null)
                         setBatchMessage({
                           tone: 'success',
@@ -1153,9 +1157,9 @@ function ServiceLocationRequestsInner({
                           setRemoveError(cause instanceof Error ? cause.message : 'Không thể gỡ dịch vụ khỏi chuyến.')
                         }
                         if (mutationOutcomeUnknown(cause)) {
-                          updatePendingRemoveUnknown(removalIntent)
+                          upsertPendingRemoval(removeTarget.serviceId, removalIntent)
                         } else {
-                          savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', null)
+                          upsertPendingRemoval(removeTarget.serviceId, null)
                         }
                         if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
                           query.retry()

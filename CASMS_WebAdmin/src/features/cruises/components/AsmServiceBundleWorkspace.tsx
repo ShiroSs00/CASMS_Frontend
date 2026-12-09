@@ -230,7 +230,7 @@ type BundleDraft = {
   packageId: string | null
   expectedRevision: number | null
   soldOrHeldCount: number
-  savedComponentKeys: ReadonlySet<string>
+  savedComponentSignatures: ReadonlySet<string>
   packageCode: string
   packageName: string
   description: string
@@ -269,7 +269,7 @@ const emptyDraft = (): BundleDraft => ({
   packageId: null,
   expectedRevision: null,
   soldOrHeldCount: 0,
-  savedComponentKeys: new Set<string>(),
+  savedComponentSignatures: new Set<string>(),
   packageCode: '',
   packageName: '',
   description: '',
@@ -487,8 +487,14 @@ export function AsmServiceBundleWorkspace({
       packageId: bundle.packageId,
       expectedRevision: bundle.commercialRevision,
       soldOrHeldCount: bundle.soldOrHeldCount,
-      savedComponentKeys: new Set(
-        bundle.components.map(c => componentIdentityKey(c.kind, c.resourceId, c.occurrenceId)),
+      savedComponentSignatures: new Set(
+        bundle.components.map(c => componentSignature({
+          kind: c.kind,
+          resourceId: c.resourceId,
+          occurrenceId: c.occurrenceId,
+          quantityLimit: c.quantityLimit,
+          unitCode: c.unitCode,
+        })),
       ),
       packageCode: bundle.packageCode,
       packageName: bundle.packageName,
@@ -603,17 +609,25 @@ export function AsmServiceBundleWorkspace({
         return
       }
       seenKeys.add(idKey)
-      // HOTFIX-02: new create requires eligible option; edit preserves unchanged saved components
-      // while rejecting any newly added or changed ineligible component.
-      const matchedOpt = eligibleByKey.get(idKey)
-      const isPreservedExisting = Boolean(draft.packageId && draft.savedComponentKeys.has(idKey))
-      if (!isPreservedExisting && !matchedOpt) {
-        setFormError('Thành phần mới thêm hoặc thay đổi hiện không đủ điều kiện đưa vào gói dịch vụ.')
-        return
-      }
       const qty = Number(row.quantityLimit)
       if (!Number.isSafeInteger(qty) || qty <= 0) {
         setFormError('Số lượng quyền lợi của từng thành phần phải là số nguyên dương.')
+        return
+      }
+      // TASK C: preserve truly unchanged persisted components (full signature including quantityLimit & unitCode);
+      // require canonical eligibility for any newly added OR modified component.
+      const matchedOpt = eligibleByKey.get(idKey)
+      const resolvedUnitCode = row.unitCode.trim() || matchedOpt?.unitCode || null
+      const currentSig = componentSignature({
+        kind: row.kind,
+        resourceId: row.resourceId,
+        occurrenceId: occ,
+        quantityLimit: qty,
+        unitCode: resolvedUnitCode,
+      })
+      const isUnchangedExisting = Boolean(draft.packageId && draft.savedComponentSignatures.has(currentSig))
+      if (!isUnchangedExisting && !matchedOpt) {
+        setFormError('Thành phần mới thêm hoặc đã thay đổi số lượt/đơn vị hiện không đủ điều kiện đưa vào gói dịch vụ.')
         return
       }
       components.push({
@@ -621,7 +635,7 @@ export function AsmServiceBundleWorkspace({
         resourceId: row.resourceId,
         occurrenceId: occ,
         quantityLimit: qty,
-        unitCode: row.unitCode.trim() || matchedOpt?.unitCode || null,
+        unitCode: resolvedUnitCode,
       })
     }
     if (components.length === 0) {
