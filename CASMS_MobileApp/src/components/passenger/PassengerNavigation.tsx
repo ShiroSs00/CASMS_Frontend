@@ -2,11 +2,12 @@ import { type BottomTabBarProps } from 'expo-router/js-tabs';
 import { type Href } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { motion } from '@/constants/motion';
 import { brand, lightTheme, passengerBrandTokens as tokens, statusColors } from '@/constants/ocevie';
 import { useVoyageNotifications } from '@/features/notifications/notification-hooks';
+import { hapticSelection } from '@/lib/haptics';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
 
@@ -64,6 +65,7 @@ export function PassengerTabBar({ state, emitter, navigateToTab }: BottomTabBarP
       }
       return;
     }
+    hapticSelection();
     navigateToTab(target.key);
   }} />;
 }
@@ -122,7 +124,7 @@ function TabIndicator({ active }: { active: boolean }) {
       progress.set(active ? 1 : 0);
       return;
     }
-    progress.set(withTiming(active ? 1 : 0, { duration: motion.tab, easing: Easing.bezier(...motion.easeOut) }));
+    progress.set(withSpring(active ? 1 : 0, motion.springTactile));
     return () => cancelAnimation(progress);
   }, [active, progress, reduced]);
 

@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { motion } from '@/constants/motion';
 import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
@@ -159,11 +159,11 @@ export function PassengerImageCard({
         onPress={onPress}
         onPressIn={() => {
           if (reduced) return;
-          scale.set(withTiming(0.985, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
+          scale.set(withTiming(motion.cardPressScale, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
         }}
         onPressOut={() => {
           if (reduced) return;
-          scale.set(withTiming(1, { duration: motion.pressOut, easing: Easing.bezier(...motion.easeOut) }));
+          scale.set(withSpring(1, motion.springTactile));
         }}>
         {cardBody}
       </Pressable>
@@ -175,6 +175,7 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: lightTheme.surface,
     borderRadius: controls.cardRadius,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: lightTheme.divider,
     overflow: 'hidden',

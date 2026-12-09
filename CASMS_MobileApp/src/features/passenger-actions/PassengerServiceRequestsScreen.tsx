@@ -123,6 +123,14 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       ? requestedServiceId
       : '';
   const activeDetailId = detailId || autoDetailId;
+  const requestedServiceUnavailable =
+    Boolean(requestedServiceId)
+    && dismissedServiceParam !== requestedServiceId
+    && selection.status === 'ready'
+    && !selection.routeMismatch
+    && services.isSuccess
+    && !services.error
+    && !serviceRows?.some(s => s.id === requestedServiceId && s.status === 'ACTIVE');
   const slotsData = useMemo(
     () => (catalogue.data && serviceId ? catalogueSchedules(catalogue.data, serviceId) : undefined),
     [catalogue.data, serviceId],
@@ -530,39 +538,65 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
           />
 
           {tab === 'catalog' ? (
-            <>
-              <SearchField placeholder="Tìm dịch vụ trên tàu" value={search} onChangeText={setSearch} />
-              {!!categories.length && (
-                <FilterChips
-                  items={[{ key: '', label: 'Tất cả danh mục' }, ...categories.map(([key, label]) => ({ key, label }))]}
-                  selected={category}
-                  onSelect={setCategory}
-                />
-              )}
-              <ErrorNotice error={onboardError(services.error)} retry={() => { void services.refetch(); }} />
-              {services.fetchStatus === 'paused' && (
-                <Text style={ui.body}>Đang chờ kết nối để tải danh mục dịch vụ.</Text>
-              )}
-              {services.isLoading && <CatalogueSkeleton />}
-              {!services.isPending && !services.error && !active.length && (
-                <EmptyState
-                  title={search || category ? 'Không tìm thấy dịch vụ phù hợp' : 'Chưa có dịch vụ khả dụng'}
-                  description={
-                    search || category
-                      ? 'Thử xóa từ khóa tìm kiếm hoặc chuyển sang tất cả danh mục.'
-                      : 'Hiện chưa có dịch vụ nào mở cho chuyến đi của bạn.'
-                  }
-                  action={search || category ? 'Đặt lại bộ lọc' : undefined}
-                  onPress={
-                    search || category
-                      ? () => {
-                          setSearch('');
-                          setCategory('');
-                        }
-                      : undefined
-                  }
-                />
-              )}
+            !context.can('SERVICE_READ') ? (
+              <EmptyState
+                icon="lock"
+                title="Chưa có quyền xem danh mục dịch vụ"
+                description="Tài khoản hiện tại chưa được cấp quyền xem danh mục dịch vụ trên tàu."
+              />
+            ) : (
+              <>
+                {requestedServiceUnavailable && (
+                  <View style={ui.card}>
+                    <Text style={ui.sectionTitle}>Dịch vụ không còn khả dụng</Text>
+                    <Text style={ui.body}>
+                      Dịch vụ bạn chọn hiện không còn trong danh mục hoạt động của chuyến đi này.
+                    </Text>
+                    <PassengerButton
+                      compact
+                      variant="secondary"
+                      label="Về danh mục dịch vụ"
+                      onPress={() => setDismissedServiceParam(requestedServiceId)}
+                    />
+                  </View>
+                )}
+                <SearchField placeholder="Tìm dịch vụ trên tàu" value={search} onChangeText={setSearch} />
+                {!!categories.length && (
+                  <FilterChips
+                    items={[{ key: '', label: 'Tất cả danh mục' }, ...categories.map(([key, label]) => ({ key, label }))]}
+                    selected={category}
+                    onSelect={setCategory}
+                  />
+                )}
+                <ErrorNotice error={onboardError(services.error)} retry={() => { void services.refetch(); }} />
+                {services.fetchStatus === 'paused' && (
+                  <Text style={ui.body}>Đang chờ kết nối để tải danh mục dịch vụ.</Text>
+                )}
+                {services.isLoading && <CatalogueSkeleton />}
+                {selection.status === 'ready'
+                  && !selection.routeMismatch
+                  && services.isSuccess
+                  && !services.isPending
+                  && !services.error
+                  && !active.length && (
+                  <EmptyState
+                    title={search || category ? 'Không tìm thấy dịch vụ phù hợp' : 'Chưa có dịch vụ khả dụng'}
+                    description={
+                      search || category
+                        ? 'Thử xóa từ khóa tìm kiếm hoặc chuyển sang tất cả danh mục.'
+                        : 'Hiện chưa có dịch vụ nào mở cho chuyến đi của bạn.'
+                    }
+                    action={search || category ? 'Đặt lại bộ lọc' : undefined}
+                    onPress={
+                      search || category
+                        ? () => {
+                            setSearch('');
+                            setCategory('');
+                          }
+                        : undefined
+                    }
+                  />
+                )}
               {active.map(service => {
                 const media = resolveServiceMedia({
                   id: service.id,
@@ -608,7 +642,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                   </PassengerImageCard>
                 );
               })}
-            </>
+              </>
+            )
           ) : !requestPermissions.some(context.can) ? (
             <Text style={ui.body}>Tài khoản chưa có quyền xem yêu cầu dịch vụ.</Text>
           ) : (
@@ -627,7 +662,15 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                 <Text style={ui.body}>Đang chờ kết nối để cập nhật yêu cầu của bạn.</Text>
               )}
               {requests.isLoading && <Loading />}
-              {!selection.source.isPending && !selection.source.error && !!selection.bookingId && !requests.isPending && !requests.error && !visibleRequests.length && (
+              {selection.status === 'ready'
+                && !selection.routeMismatch
+                && !selection.source.isPending
+                && !selection.source.error
+                && !!selection.bookingId
+                && requests.isSuccess
+                && !requests.isPending
+                && !requests.error
+                && !visibleRequests.length && (
                 <EmptyState
                   title={own.length > 0 && requestFilter !== 'all' ? 'Không có yêu cầu trong mục lọc này' : 'Chưa có yêu cầu dịch vụ'}
                   description={
