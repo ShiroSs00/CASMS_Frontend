@@ -1,3 +1,4 @@
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
@@ -29,7 +30,7 @@ import styles from '../components/RegulationDocument.module.css'
 
 const MAX_CONTENT_LENGTH = 100_000
 
-export function RegulationDocumentFormPage() {
+function RegulationDocumentFormPageContent() {
   const { documentId } = useParams()
   const access = useSessionAccess()
   const query = useReadQuery(
@@ -645,3 +646,5 @@ function DocumentForm({
     </div>
   )
 }
+
+export function RegulationDocumentFormPage() { return <AdminShell><RegulationDocumentFormPageContent /></AdminShell> }

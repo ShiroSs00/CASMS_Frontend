@@ -22,7 +22,7 @@ import {
 } from '../model/supplier-workforce'
 import styles from './CrmWorkforceWorkspace.module.css'
 
-type AvailabilityFilter = 'ALL' | 'OPERATIONAL' | 'PLANNING' | 'BLOCKED'
+type AvailabilityFilter = 'ALL' | 'OPERATIONAL' | 'PLANNING'
 
 function workforceMutationMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
@@ -94,22 +94,22 @@ export function CrmWorkforceTeamPicker({
   const filteredTeams = useMemo(
     () =>
       teams.filter(team => {
+        if (!isTeamSelectableInContext(team, allowPlanningContext) || assignedTeamIds.has(team.teamId)) return false
         const category = classifyTeamOption(team)
         if (availability === 'OPERATIONAL' && category !== 'OPERATIONAL') return false
         if (availability === 'PLANNING' && category !== 'PLANNING') return false
-        if (availability === 'BLOCKED' && category !== 'BLOCKED') return false
         if (!normalizedSearch) return true
         const roleText = Object.keys(team.roleCounts).map(roleLabel).join(' ')
         return `${team.teamName} ${team.teamCode} ${team.supplierName} ${team.teamType} ${roleText}`
           .toLocaleLowerCase('vi')
           .includes(normalizedSearch)
       }),
-    [teams, availability, normalizedSearch],
+    [teams, availability, normalizedSearch, allowPlanningContext, assignedTeamIds],
   )
 
   const operationalCount = useMemo(() => teams.filter(t => classifyTeamOption(t) === 'OPERATIONAL').length, [teams])
   const planningCount = useMemo(() => teams.filter(t => classifyTeamOption(t) === 'PLANNING').length, [teams])
-  const blockedCount = useMemo(() => teams.filter(t => classifyTeamOption(t) === 'BLOCKED').length, [teams])
+  const selectableCount = teams.filter(t => isTeamSelectableInContext(t, allowPlanningContext) && !assignedTeamIds.has(t.teamId)).length
 
   const shipTeams = useMemo(() => filteredTeams.filter(team => !isHousekeepingTeam(team)), [filteredTeams])
   const housekeepingTeams = useMemo(() => filteredTeams.filter(team => isHousekeepingTeam(team)), [filteredTeams])
@@ -420,11 +420,10 @@ export function CrmWorkforceTeamPicker({
         </div>
         <div className={styles.filterGroup} role="group" aria-label="Lọc theo phân loại sẵn sàng">
           {([
-            ['ALL', `Tất cả (${teams.length})`],
+            ['ALL', `Phù hợp với chuyến (${selectableCount})`],
             ['OPERATIONAL', `Đủ điều kiện vận hành (${operationalCount})`],
             ['PLANNING', `Phục vụ lập dự toán (${planningCount})`],
-            ['BLOCKED', `Chưa đủ điều kiện (${blockedCount})`],
-          ] as const).map(([key, label]) => (
+          ] as const).filter(([key]) => key !== 'PLANNING' || allowPlanningContext).map(([key, label]) => (
             <Button
               key={key}
               size="compact"
@@ -443,14 +442,14 @@ export function CrmWorkforceTeamPicker({
           <h3>Đội vận hành tàu ({shipTeams.length})</h3>
           <span className={styles.muted}>Chi phí ước tính do máy chủ tính theo đơn vị hợp đồng của từng đội.</span>
         </div>
-        {renderTeamList(shipTeams, 'Chưa có đội vận hành tàu nào trong danh mục cung ứng.')}
+        {renderTeamList(shipTeams, 'Chưa có đội vận hành tàu phù hợp với nhu cầu và giai đoạn của chuyến.')}
       </div>
 
       <div className={styles.teamGroup}>
         <div className={styles.groupHeader}>
           <h3>Đội buồng phòng ({housekeepingTeams.length})</h3>
         </div>
-        {renderTeamList(housekeepingTeams, 'Chưa có đội buồng phòng nào trong danh mục cung ứng.')}
+        {renderTeamList(housekeepingTeams, 'Chưa có đội buồng phòng phù hợp với nhu cầu và giai đoạn của chuyến.')}
       </div>
 
       {editable && offerings.length > 0 && (

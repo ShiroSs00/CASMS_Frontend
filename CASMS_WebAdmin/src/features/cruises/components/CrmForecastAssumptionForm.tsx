@@ -208,7 +208,7 @@ export function CrmForecastAssumptionForm({
       {fields => (
         <>
           <div className={styles.formSection}>
-            <h4 className={styles.groupTitle}>Cơ cấu phòng dự kiến (V3)</h4>
+            <h4 className={styles.groupTitle}>Cơ cấu phòng dự kiến</h4>
             <p className={styles.muted}>
               Nhập số phòng dự kiến cho từng loại phòng (số nguyên từ 0). Hệ thống tính doanh thu phòng theo giá đề xuất/tham chiếu của chuyến và giới hạn tối đa 2 khách/phòng.
             </p>

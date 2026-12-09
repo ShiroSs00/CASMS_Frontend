@@ -83,7 +83,7 @@ function RequirementSummary({
   if (!requirement) {
     return (
       <Notice title="Chưa có định biên nhân lực đã duyệt cho chuyến" tone="warning">
-        <p>Quản lý vận hành cần thiết lập và phê duyệt định biên nhân lực phù hợp với tàu hoặc loại tàu của chuyến trước khi gửi yêu cầu chuẩn bị V3.</p>
+        <p>Quản lý vận hành cần thiết lập và phê duyệt định biên nhân lực phù hợp với tàu hoặc loại tàu của chuyến trước khi gửi yêu cầu chuẩn bị chuyến.</p>
         {blockers.length > 0 && (
           <ul className={styles.blockerList}>
             {blockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
@@ -360,7 +360,7 @@ export function CrmWorkforceWorkspace({
         assignedManagersConfirmed: true,
         expectedScheduleRevision: preparation.scheduleRevision,
       })
-      setDispatchSuccess(`Đã gửi yêu cầu chuẩn bị V3. Trạng thái hiện tại: ${crmV3StatusLabel(created.status)}.`)
+      setDispatchSuccess(`Đã gửi yêu cầu chuẩn bị chuyến. Trạng thái hiện tại: ${crmV3StatusLabel(created.status)}.`)
       setLocalTick(tick => tick + 1)
       onReload()
     } catch (cause) {
@@ -386,6 +386,7 @@ export function CrmWorkforceWorkspace({
     <div className={styles.workspace}>
       {/* Section 1: Approved Workforce Requirement */}
       <Panel
+        id="crm-coordination-needs"
         title="1. Định biên nhân lực đã duyệt"
         subtitle="Yêu cầu tối thiểu về thuyền viên, buồng phòng và chứng chỉ theo tàu hoặc loại tàu."
       >
@@ -421,6 +422,7 @@ export function CrmWorkforceWorkspace({
 
       {/* Section 2: Outsourced Workforce Assignment */}
       <Panel
+        id="crm-coordination-teams"
         title="2. Phân công đội nhân lực thuê ngoài"
         subtitle="Ưu tiên chọn đội vận hành tàu và đội buồng phòng đã duyệt từ nhà cung cấp."
       >
@@ -451,6 +453,7 @@ export function CrmWorkforceWorkspace({
 
       {/* Section 3: Managers and Company Staff */}
       <Panel
+        id="crm-coordination-managers"
         title="3. Người phụ trách và nhân sự nội bộ"
         subtitle="Xác nhận 3 người phụ trách riêng biệt (Tài chính, Quản lý tàu, Quản lý vận hành) và tùy chọn nhân sự nội bộ."
       >
@@ -485,6 +488,7 @@ export function CrmWorkforceWorkspace({
 
       {/* Section 4: Confirmed Workforce Cost Summary */}
       <Panel
+        id="crm-coordination-costs"
         title="4. Tổng hợp chi phí nhân lực xác nhận"
         subtitle="Hiển thị đúng đơn giá, số lượng/ngày tính phí và thành tiền từ bản ghi xác nhận của hệ thống."
       >
@@ -550,13 +554,14 @@ export function CrmWorkforceWorkspace({
 
       {/* Section 5: Readiness and V3 Dispatch */}
       <Panel
-        title="5. Kiểm tra sẵn sàng và gửi yêu cầu chuẩn bị V3"
+        id="crm-coordination-review"
+        title="5. Kiểm tra sẵn sàng và gửi yêu cầu chuẩn bị chuyến"
         subtitle="Hệ thống kiểm tra định biên, đội nhân lực thuê ngoài, 3 người phụ trách và ngân sách vận hành trước khi gửi."
       >
         <div className={styles.sectionGrid}>
           {summaryQuery.error && (
             <Notice title="Chưa xác minh được tình trạng sẵn sàng nhân lực" tone="error">
-              <p>{readErrorCopy(summaryQuery.error, 'Cần tải lại tổng hợp nhân lực trước khi gửi yêu cầu V3.')}</p>
+              <p>{readErrorCopy(summaryQuery.error, 'Cần tải lại tổng hợp nhân lực trước khi gửi yêu cầu chuẩn bị.')}</p>
               <Button tone="secondary" size="compact" autoWidth onClick={refreshAll}>Tải lại để xác minh</Button>
             </Notice>
           )}
@@ -571,13 +576,13 @@ export function CrmWorkforceWorkspace({
           )}
 
           {dispatchSuccess && (
-            <Notice title="Đã gửi yêu cầu chuẩn bị V3" tone="success">
+            <Notice title="Đã gửi yêu cầu chuẩn bị chuyến" tone="success">
               <p>{dispatchSuccess}</p>
             </Notice>
           )}
 
           {dispatchError && (
-            <Notice title="Chưa gửi được yêu cầu chuẩn bị V3" tone="error">
+            <Notice title="Chưa gửi được yêu cầu chuẩn bị chuyến" tone="error">
               <p>{dispatchError}</p>
             </Notice>
           )}
@@ -617,14 +622,14 @@ export function CrmWorkforceWorkspace({
               </dd>
             </div>
             <div>
-              <dt>Trạng thái gửi V3</dt>
+              <dt>Trạng thái gửi yêu cầu</dt>
               <dd>
                 <Badge
                   label={
                     !waiting && request
                       ? crmV3StatusLabel(request.status)
                       : canSubmitV3
-                        ? 'Sẵn sàng gửi V3'
+                        ? 'Có thể gửi yêu cầu chuẩn bị'
                         : 'Chưa đủ điều kiện'
                   }
                   tone={!waiting ? 'info' : canSubmitV3 ? 'success' : 'neutral'}
@@ -642,7 +647,7 @@ export function CrmWorkforceWorkspace({
           )}
 
           {summaryBlockers.length > 0 && (
-            <Notice title="Các điều kiện cần hoàn thiện trước khi gửi yêu cầu V3" tone="warning">
+            <Notice title="Các điều kiện cần hoàn thiện trước khi gửi yêu cầu chuẩn bị" tone="warning">
               <ul className={styles.blockerList}>
                 {summaryBlockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
               </ul>
@@ -651,26 +656,26 @@ export function CrmWorkforceWorkspace({
 
           {!hasBudget && canEditWorkforce && (
             <Notice title="Chưa có ngân sách vận hành" tone="warning">
-              <p>Cần lưu ngân sách vận hành dự kiến trước khi gửi yêu cầu chuẩn bị V3.</p>
+              <p>Cần lưu ngân sách vận hành dự kiến trước khi gửi yêu cầu chuẩn bị chuyến.</p>
               <Button tone="secondary" size="compact" autoWidth onClick={onBudget}>Nhập ngân sách vận hành</Button>
             </Notice>
           )}
 
           {preparation?.requiresReplanning && waiting && (
             <Notice title="Cần đối chiếu yêu cầu trước đó đã bị hủy" tone="warning">
-              <p>Kiểm tra lại định biên, đội nhân lực và người phụ trách trước khi gửi yêu cầu chuẩn bị V3 mới.</p>
+              <p>Kiểm tra lại định biên, đội nhân lực và người phụ trách trước khi gửi yêu cầu chuẩn bị chuyến mới.</p>
             </Notice>
           )}
 
           <div className={styles.readinessBar}>
             <p className={styles.muted}>
               {!waiting && request
-                ? `Yêu cầu chuẩn bị V3 đang hiệu lực (${crmV3StatusLabel(request.status)}). Theo dõi tiến độ các bộ phận ở mục 6.`
+                ? `Yêu cầu chuẩn bị chuyến đang hiệu lực (${crmV3StatusLabel(request.status)}). Theo dõi tiến độ các bộ phận ở mục 6.`
                 : !canEditWorkforce
                   ? 'Hồ sơ chuyến hiện ở chế độ chỉ xem hoặc tài khoản không có quyền gửi yêu cầu chuẩn bị.'
                   : canSubmitV3
-                    ? 'Tất cả điều kiện đã được xác minh. Có thể gửi yêu cầu chuẩn bị V3 cho các bộ phận liên quan.'
-                    : 'Hoàn thiện các điều kiện còn thiếu ở trên để kích hoạt nút gửi yêu cầu chuẩn bị V3.'}
+                    ? 'Tất cả điều kiện đã được xác minh. Có thể gửi yêu cầu chuẩn bị chuyến cho các bộ phận liên quan.'
+                    : 'Hoàn thiện các điều kiện còn thiếu ở trên để kích hoạt nút gửi yêu cầu chuẩn bị chuyến.'}
             </p>
             {waiting && canReadOptions && (
               <Button
@@ -679,7 +684,7 @@ export function CrmWorkforceWorkspace({
                 autoWidth
                 onClick={() => void handleDispatchV3()}
               >
-                {preparation?.requiresReplanning ? 'Gửi lại yêu cầu chuẩn bị V3' : 'Gửi yêu cầu chuẩn bị V3'}
+                {preparation?.requiresReplanning ? 'Gửi lại yêu cầu chuẩn bị chuyến' : 'Gửi yêu cầu chuẩn bị chuyến'}
               </Button>
             )}
           </div>

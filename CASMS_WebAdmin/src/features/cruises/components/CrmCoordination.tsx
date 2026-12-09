@@ -1,3 +1,5 @@
+import { ButtonLink } from '@/shared/ui'
+import { routes } from '@/shared/routing'
 import { useSearchParams } from 'react-router'
 import { useCallback } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
@@ -86,6 +88,10 @@ export function CrmCoordination({
           </Button>
         </Notice>
       )}
+      {editable && access.canDo('CRUISE_UPDATE_DRAFT') && <Notice title="Điều chỉnh nhu cầu chuyến" tone="info">
+        <p>Rà soát thông tin chuyến trước khi chọn nhân lực. Hiện chưa có chức năng lưu thay đổi số khách dự kiến cho chuyến đã tạo; liên hệ bộ phận quản lý dữ liệu nếu nhu cầu thay đổi. Không tự giảm số khách để đạt điều kiện nhân lực.</p>
+        <ButtonLink tone="secondary" to={routes.cruiseManagement.cruises.edit(cruiseId, { returnTo: routes.cruiseManagement.cruises.detail(cruiseId, { section: 'staff' }) })}>Mở thông tin chuyến được phép chỉnh sửa</ButtonLink>
+      </Notice>}
       <CrmV3Preparation
         cruiseId={cruiseId}
         refreshKey={refreshKey}

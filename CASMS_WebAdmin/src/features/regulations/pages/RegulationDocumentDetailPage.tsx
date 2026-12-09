@@ -1,3 +1,4 @@
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
@@ -48,7 +49,7 @@ function useCompactSurface(ref: RefObject<HTMLDivElement | null>, breakpoint = 7
   return compact
 }
 
-export function RegulationDocumentDetailPage() {
+function RegulationDocumentDetailPageContent() {
   const { documentId = '' } = useParams()
   const access = useSessionAccess()
   return <Detail key={`${access.userId}:${documentId}`} id={documentId} />
@@ -470,3 +471,5 @@ function Detail({ id }: { id: string }) {
     </div>
   )
 }
+
+export function RegulationDocumentDetailPage() { return <AdminShell><RegulationDocumentDetailPageContent /></AdminShell> }
