@@ -492,6 +492,13 @@ export function verifyConfirmedBundleIdentity(bundle: ServiceBundle, expectedCru
   )
 }
 
+export function templateResolvedComponentsSignature(components: readonly ServiceBundleComponentInput[]): string {
+  return components
+    .map(c => [c.kind, c.resourceId, c.occurrenceId ?? '', String(c.quantityLimit), (c.unitCode ?? '').trim()].join('|'))
+    .sort()
+    .join(';')
+}
+
 export const cruiseServiceBundleApi = {
   async list(cruiseId: string, signal?: AbortSignal): Promise<ServiceBundle[]> {
     const raw = await apiRequest<unknown>(basePath(cruiseId), { signal })

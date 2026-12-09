@@ -1,8 +1,18 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { Badge, Button, Field, Loading, Modal, Notice } from '@/shared/ui'
-import { extractAffectedPackages, formatProgramRemovalError, type AffectedPackage } from '../model/asm-v3-program'
+import {
+  evaluateProgramRemovalReadback,
+  extractAffectedPackages,
+  formatProgramRemovalError,
+  loadPendingProgramRemoval,
+  savePendingProgramRemoval,
+  type AffectedPackage,
+  type PendingProgramRemoval,
+  type PendingProgramRemovalKind,
+} from '../model/asm-v3-program'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { formatIsoDateInZone, journeyTime, SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { programInstant } from '../model/program-time'
@@ -62,12 +72,22 @@ export function ScopedProgramEditor({
   onSaved: () => void
   onOpenPackages?: () => void
 }) {
+  const access = useSessionAccess()
   const root = `/cruise-plans/${encodeURIComponent(cruiseId)}/${kind}`
   const shore = kind === 'excursions'
+  const removalKind: PendingProgramRemovalKind = shore ? 'EXCURSION' : 'SERVING_WINDOW'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [affectedPackages, setAffectedPackages] = useState<AffectedPackage[]>([])
-  const [unknown, setUnknown] = useState(false)
+  const [pendingRemoval, setPendingRemoval] = useState<PendingProgramRemoval | null>(() => {
+    const stored = loadPendingProgramRemoval(access.userId, cruiseId, removalKind)
+    return stored && stored.targetId === entry.id ? stored : null
+  })
+  const updatePendingRemoval = useCallback((next: PendingProgramRemoval | null) => {
+    setPendingRemoval(next)
+    savePendingProgramRemoval(access.userId, cruiseId, removalKind, next)
+  }, [access.userId, cruiseId, removalKind])
+  const [unknown, setUnknown] = useState(() => pendingRemoval !== null)
   const [deleting, setDeleting] = useState(false)
   const lock = useRef(false)
 
@@ -207,17 +227,33 @@ export function ScopedProgramEditor({
   }
 
   async function remove() {
-    if (lock.current || unknown) return
+    if (lock.current || unknown || pendingRemoval) return
     lock.current = true
     setBusy(true)
     setError('')
     setAffectedPackages([])
+    const intent: PendingProgramRemoval = {
+      userId: access.userId ?? '',
+      cruiseId,
+      kind: removalKind,
+      targetId: entry.id,
+      targetName: entry.name,
+      expectedRevision: revision,
+      createdAtMs: Date.now(),
+      status: 'UNKNOWN',
+    }
+    savePendingProgramRemoval(access.userId, cruiseId, removalKind, intent)
     try {
       await apiRequest(`${root}/${encodeURIComponent(entry.id)}`, { method: 'DELETE', ifMatch: revision })
       const rows = await apiRequest<{ id?: string; shoreExcursionId?: string }[]>(root)
-      if (!Array.isArray(rows) || rows.some(row => (row.id ?? row.shoreExcursionId) === entry.id)) {
-        throw new ApiError('Chưa xác nhận được nội dung đã được gỡ khỏi chuyến.', 502)
+      const verdict = evaluateProgramRemovalReadback(intent, rows)
+      if (verdict.outcome !== 'CONFIRMED_REMOVED') {
+        updatePendingRemoval(intent)
+        setUnknown(true)
+        setError(verdict.outcome === 'INCONCLUSIVE' ? verdict.reason : 'Chưa xác nhận được nội dung đã được gỡ khỏi chuyến.')
+        return
       }
+      updatePendingRemoval(null)
       onSaved()
     } catch (reason) {
       if (reason instanceof ApiError) {
@@ -226,7 +262,38 @@ export function ScopedProgramEditor({
       } else {
         setError(reason instanceof Error ? reason.message : 'Không thể gỡ nội dung khỏi chuyến.')
       }
-      if (!(reason instanceof ApiError) || reason.status === 0 || reason.status >= 500) setUnknown(true)
+      if (!(reason instanceof ApiError) || reason.status === 0 || reason.status >= 500) {
+        updatePendingRemoval(intent)
+        setUnknown(true)
+      } else {
+        savePendingProgramRemoval(access.userId, cruiseId, removalKind, null)
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function reconcilePendingRemoval() {
+    if (!pendingRemoval || busy || lock.current) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const rows = await apiRequest<unknown>(root)
+      const verdict = evaluateProgramRemovalReadback(pendingRemoval, rows)
+      if (verdict.outcome === 'CONFIRMED_REMOVED') {
+        updatePendingRemoval(null)
+        setUnknown(false)
+        onSaved()
+      } else if (verdict.outcome === 'STILL_PRESENT') {
+        updatePendingRemoval({ ...pendingRemoval, status: 'STILL_PRESENT' })
+        setError('Nội dung vẫn còn trong chương trình chuyến. Tải lại phiên bản mới nhất trước khi xác nhận gỡ lại.')
+      } else {
+        setError(verdict.reason)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa thể đối chiếu danh sách từ máy chủ. Giữ trạng thái chờ xác nhận.')
     } finally {
       lock.current = false
       setBusy(false)
@@ -432,7 +499,20 @@ export function ScopedProgramEditor({
           )}
         </Notice>
       )}
-      {unknown && <Notice title="Chưa xác định kết quả">Đóng và tải lại hồ sơ để đối chiếu trước khi gửi tiếp.</Notice>}
+      {unknown && (
+        <Notice title="Chưa xác định kết quả" tone="warning">
+          <p>
+            {pendingRemoval
+              ? `Thao tác gỡ "${pendingRemoval.targetName}" chưa xác nhận được kết quả từ máy chủ. Đối chiếu lại dữ liệu trước khi thực hiện tiếp.`
+              : 'Đóng và tải lại hồ sơ để đối chiếu trước khi gửi tiếp.'}
+          </p>
+          {pendingRemoval && (
+            <Button size="compact" tone="secondary" disabled={busy} onClick={() => void reconcilePendingRemoval()}>
+              Đối chiếu lại từ máy chủ
+            </Button>
+          )}
+        </Notice>
+      )}
     </Modal>
   )
 }

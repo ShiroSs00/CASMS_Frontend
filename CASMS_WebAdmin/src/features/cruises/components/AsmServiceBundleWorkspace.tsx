@@ -14,6 +14,7 @@ import {
   evaluatePendingCreateReplay,
   extractTemplateMissingDetails,
   formatBundleOptionBlocker,
+  templateResolvedComponentsSignature,
   verifyConfirmedBundleIdentity,
   type ApplyTemplateInput,
   type BundleComponentKind,
@@ -229,6 +230,7 @@ type BundleDraft = {
   packageId: string | null
   expectedRevision: number | null
   soldOrHeldCount: number
+  savedComponentKeys: ReadonlySet<string>
   packageCode: string
   packageName: string
   description: string
@@ -247,6 +249,8 @@ type BundleDraft = {
 
 type TemplateDraft = {
   template: CatalogTemplateOption
+  reviewedSignature: string
+  reviewChangedNotice: string
   packageName: string
   description: string
   maxSaleQuantity: string
@@ -265,6 +269,7 @@ const emptyDraft = (): BundleDraft => ({
   packageId: null,
   expectedRevision: null,
   soldOrHeldCount: 0,
+  savedComponentKeys: new Set<string>(),
   packageCode: '',
   packageName: '',
   description: '',
@@ -457,6 +462,8 @@ export function AsmServiceBundleWorkspace({
     setTemplatePickerOpen(false)
     setTemplateDraft({
       template,
+      reviewedSignature: templateResolvedComponentsSignature(template.resolvedComponents),
+      reviewChangedNotice: '',
       packageName: template.packageName,
       description: template.description ?? '',
       maxSaleQuantity: '30',
@@ -480,6 +487,9 @@ export function AsmServiceBundleWorkspace({
       packageId: bundle.packageId,
       expectedRevision: bundle.commercialRevision,
       soldOrHeldCount: bundle.soldOrHeldCount,
+      savedComponentKeys: new Set(
+        bundle.components.map(c => componentIdentityKey(c.kind, c.resourceId, c.occurrenceId)),
+      ),
       packageCode: bundle.packageCode,
       packageName: bundle.packageName,
       description: bundle.description ?? '',
@@ -593,10 +603,12 @@ export function AsmServiceBundleWorkspace({
         return
       }
       seenKeys.add(idKey)
-      // Gate A: new create must only allow eligible options; edit preserves existing saved components.
+      // HOTFIX-02: new create requires eligible option; edit preserves unchanged saved components
+      // while rejecting any newly added or changed ineligible component.
       const matchedOpt = eligibleByKey.get(idKey)
-      if (!draft.packageId && !matchedOpt) {
-        setFormError('Thành phần đã chọn hiện không đủ điều kiện đưa vào gói mới.')
+      const isPreservedExisting = Boolean(draft.packageId && draft.savedComponentKeys.has(idKey))
+      if (!isPreservedExisting && !matchedOpt) {
+        setFormError('Thành phần mới thêm hoặc thay đổi hiện không đủ điều kiện đưa vào gói dịch vụ.')
         return
       }
       const qty = Number(row.quantityLimit)
@@ -744,8 +756,31 @@ export function AsmServiceBundleWorkspace({
 
   async function handleCreateFromTemplate() {
     if (!editable || !templateDraft || saving || pendingIntent || submitLock.current) return
-    if (!templateDraft.template.compatible || templateDraft.missingRace.length > 0) {
+    // HOTFIX-02: require verified fresh templatesQuery state at actual mutation time.
+    if (templatesQuery.loading || templatesQuery.error || templatesQuery.stale || !templatesQuery.data) {
+      setFormError('Danh sách gói mẫu chưa được xác minh mới nhất từ máy chủ. Tải lại danh sách gói mẫu trước khi tạo.')
+      return
+    }
+    const freshTemplate = templatesQuery.data.find(
+      t => t.templatePackageId === templateDraft.template.templatePackageId,
+    )
+    if (!freshTemplate) {
+      setFormError('Gói mẫu đã chọn không còn tồn tại trong danh sách mới nhất của chuyến.')
+      return
+    }
+    if (!freshTemplate.compatible || templateDraft.missingRace.length > 0) {
+      setTemplateDraft(prev => prev ? { ...prev, template: freshTemplate } : prev)
       setFormError('Gói mẫu hiện không còn tương thích với chương trình chuyến. Tải lại danh sách gói mẫu.')
+      return
+    }
+    const freshSig = templateResolvedComponentsSignature(freshTemplate.resolvedComponents)
+    if (freshSig !== templateDraft.reviewedSignature) {
+      setTemplateDraft(prev => prev ? {
+        ...prev,
+        template: freshTemplate,
+        reviewedSignature: freshSig,
+        reviewChangedNotice: 'Thành phần đã ánh xạ của gói mẫu vừa thay đổi theo dữ liệu mới nhất của chuyến. Vui lòng kiểm tra lại quyền lợi trước khi bấm xác nhận lại.',
+      } : prev)
       return
     }
     const validated = validateCommercialFields(templateDraft)
@@ -848,6 +883,11 @@ export function AsmServiceBundleWorkspace({
   async function replayPendingCreate() {
     if (!pendingIntent || (pendingIntent.kind !== 'create' && pendingIntent.kind !== 'create-template')) return
     if (saving || reconciling || submitLock.current) return
+    // HOTFIX-03: require verified current create authorization before any replay POST.
+    if (!editable) {
+      setFormError('Tài khoản hiện ở chế độ chỉ đọc hoặc không còn quyền tạo gói dịch vụ. Trạng thái chờ đối chiếu vẫn được giữ nguyên.')
+      return
+    }
     // G01/G02: never send another POST when intent is expired, invalid, conflicted, or cross-scope.
     const replayCheck = evaluatePendingCreateReplay(pendingIntent, access.userId, cruiseId, Date.now())
     if (!replayCheck.allowed) {
@@ -882,15 +922,14 @@ export function AsmServiceBundleWorkspace({
         setFormError('Kết nối vẫn gián đoạn khi gửi lại bằng cùng mã thao tác. Giữ nguyên trạng thái chờ để tránh tạo gói trùng.')
         return
       }
-      if (cause instanceof ApiError && cause.code === 'IDEMPOTENCY_CONFLICT') {
-        // G01: IDEMPOTENCY_CONFLICT does not prove terminal rejection — keep pending intent locked!
-        updatePending({ ...pendingIntent, conflictBlocked: true })
-        setFormError(UNSAFE_REPLAY_COPY)
-        return
-      }
-      // Confirmed terminal rejection (e.g. 422 validation / 403) clears pending intent and preserves draft for review.
-      updatePending(null)
-      setFormError(formatError(cause, 'Máy chủ từ chối yêu cầu tạo gói. Kiểm tra lại thông tin trước khi thao tác tiếp.'))
+      // HOTFIX-03: a replay rejection (401/403/422/409) does NOT prove the original creation failed.
+      // Preserve pending intent and lock further blind replay until canonical reconciliation!
+      updatePending({ ...pendingIntent, conflictBlocked: true })
+      setFormError(
+        cause instanceof ApiError && cause.code === 'IDEMPOTENCY_CONFLICT'
+          ? UNSAFE_REPLAY_COPY
+          : `${formatError(cause, 'Yêu cầu gửi lại bị máy chủ từ chối.')} ${UNSAFE_REPLAY_COPY}`,
+      )
       setEpoch(e => e + 1)
     } finally {
       submitLock.current = false
@@ -1018,7 +1057,7 @@ export function AsmServiceBundleWorkspace({
                 : <>Kết nối bị gián đoạn trước khi máy chủ xác nhận thao tác cho gói <strong>{pendingIntent.packageCode}</strong>. Đối chiếu lại từ máy chủ trước khi thực hiện thêm thay đổi.</>}
             </p>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
-              {(!(pendingIntent.kind === 'create' || pendingIntent.kind === 'create-template') || pendingCreateReplay?.allowed) && (
+              {(!(pendingIntent.kind === 'create' || pendingIntent.kind === 'create-template') || (editable && pendingCreateReplay?.allowed)) && (
                 <Button size="compact" onClick={() => void reconcileUncertain()} busy={reconciling}>
                   {pendingIntent.kind === 'create' || pendingIntent.kind === 'create-template'
                     ? 'Gửi lại an toàn (cùng mã thao tác)'
@@ -1184,7 +1223,7 @@ export function AsmServiceBundleWorkspace({
                 Hủy
               </Button>
               {pendingIntent ? (
-                (!(pendingIntent.kind === 'create' || pendingIntent.kind === 'create-template') || pendingCreateReplay?.allowed) ? (
+                (!(pendingIntent.kind === 'create' || pendingIntent.kind === 'create-template') || (editable && pendingCreateReplay?.allowed)) ? (
                   <Button onClick={() => void reconcileUncertain()} busy={reconciling}>
                     {pendingIntent.kind === 'create' ? 'Gửi lại an toàn' : 'Đối chiếu lại từ máy chủ'}
                   </Button>
@@ -1587,6 +1626,11 @@ export function AsmServiceBundleWorkspace({
         >
           <div className={styles.workspace}>
             {formError && <Notice title="Không thể tạo gói từ mẫu" tone="error">{formError}</Notice>}
+            {templateDraft.reviewChangedNotice && (
+              <Notice title="Cần xác nhận lại thành phần gói mẫu" tone="warning">
+                <p>{templateDraft.reviewChangedNotice}</p>
+              </Notice>
+            )}
             {templateDraft.missingRace.length > 0 && (
               <Notice title="Gói mẫu không còn đủ thành phần trong chuyến" tone="warning">
                 <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>

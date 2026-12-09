@@ -5,7 +5,15 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { serviceTypes } from '@/shared/i18n/service-labels'
 import { asmSupplyApi } from '../api/asm-v3-api'
-import { extractAffectedPackages, formatProgramRemovalError, type AffectedPackage } from '../model/asm-v3-program'
+import {
+  evaluateProgramRemovalReadback,
+  extractAffectedPackages,
+  formatProgramRemovalError,
+  loadPendingProgramRemoval,
+  savePendingProgramRemoval,
+  type AffectedPackage,
+  type PendingProgramRemoval,
+} from '../model/asm-v3-program'
 import { formatOperatingBudget } from '../api/preparation-api'
 import {
   addProposalSelection,
@@ -166,29 +174,13 @@ function ServiceLocationRequestsInner({
   const [removeTarget, setRemoveTarget] = useState<Request | null>(null)
   const [removeError, setRemoveError] = useState('')
   const [removeAffectedPackages, setRemoveAffectedPackages] = useState<AffectedPackage[]>([])
-  const removeUnknownStorageKey = `casms:asm-service-remove-unknown:${access.userId ?? 'anon'}:${cruiseId}`
-  const [pendingRemoveUnknown, setPendingRemoveUnknown] = useState<{ serviceId: string; serviceName: string } | null>(() => {
-    try {
-      const raw = window.sessionStorage.getItem(`casms:asm-service-remove-unknown:${access.userId ?? 'anon'}:${cruiseId}`)
-      if (!raw) return null
-      const parsed = JSON.parse(raw) as { serviceId?: unknown; serviceName?: unknown }
-      if (typeof parsed?.serviceId === 'string' && typeof parsed?.serviceName === 'string') {
-        return { serviceId: parsed.serviceId, serviceName: parsed.serviceName }
-      }
-      return null
-    } catch {
-      return null
-    }
-  })
-  const updatePendingRemoveUnknown = useCallback((next: { serviceId: string; serviceName: string } | null) => {
+  const [pendingRemoveUnknown, setPendingRemoveUnknown] = useState<PendingProgramRemoval | null>(() =>
+    loadPendingProgramRemoval(access.userId, cruiseId, 'SERVICE'),
+  )
+  const updatePendingRemoveUnknown = useCallback((next: PendingProgramRemoval | null) => {
     setPendingRemoveUnknown(next)
-    try {
-      if (!next) window.sessionStorage.removeItem(removeUnknownStorageKey)
-      else window.sessionStorage.setItem(removeUnknownStorageKey, JSON.stringify(next))
-    } catch {
-      // Ignore storage restrictions
-    }
-  }, [removeUnknownStorageKey])
+    savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', next)
+  }, [access.userId, cruiseId])
   const removeUnknown = pendingRemoveUnknown !== null
   const [reconcilingRemove, setReconcilingRemove] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -201,15 +193,23 @@ function ServiceLocationRequestsInner({
     setReconcilingRemove(true)
     setRemoveError('')
     try {
-      await apiRequest<View>(root)
-      updatePendingRemoveUnknown(null)
+      const latest = await apiRequest<View>(root)
+      const verdict = evaluateProgramRemovalReadback(pendingRemoveUnknown, latest)
       query.retry()
       onChanged?.()
-      setBatchMessage({
-        tone: 'warning',
-        title: 'Đã đối chiếu lại dữ liệu chuyến',
-        detail: `Đã tải lại danh sách dịch vụ từ máy chủ để kiểm tra trạng thái hiện tại của "${pendingRemoveUnknown.serviceName}".`,
-      })
+      if (verdict.outcome === 'STILL_PRESENT') {
+        updatePendingRemoveUnknown({
+          ...pendingRemoveUnknown,
+          status: 'STILL_PRESENT',
+          observedRevision: verdict.observedRevision,
+        })
+        setRemoveError(
+          `Đối chiếu cho thấy dịch vụ "${pendingRemoveUnknown.targetName}" vẫn đang còn trong chuyến (phiên bản ${verdict.observedRevision ?? 'mới nhất'}). Nếu vẫn muốn gỡ, vui lòng xác nhận lại bằng phiên bản mới nhất.`,
+        )
+      } else {
+        // INCONCLUSIVE: absence from service-locations alone does NOT prove complete cruise removal (D03-BE-PROGRAM-REMOVAL-READBACK-01).
+        setRemoveError(verdict.outcome === 'INCONCLUSIVE' ? verdict.reason : 'Chưa thể xác nhận kết quả gỡ dịch vụ.')
+      }
     } catch (cause) {
       setRemoveError(cause instanceof Error ? cause.message : 'Chưa thể đối chiếu dữ liệu chuyến từ máy chủ. Giữ khóa thao tác gỡ để tránh gửi trùng.')
     } finally {
@@ -1055,13 +1055,28 @@ function ServiceLocationRequestsInner({
         {pendingRemoveUnknown && !removeTarget && (
           <Notice title="Chưa xác nhận được kết quả gỡ dịch vụ" tone="warning">
             <p>
-              Kết nối bị gián đoạn khi gỡ dịch vụ <strong>{pendingRemoveUnknown.serviceName}</strong> khỏi chuyến.
-              Thao tác gỡ đang được tạm khóa cho đến khi đối chiếu thành công dữ liệu mới nhất từ máy chủ.
+              {pendingRemoveUnknown.status === 'STILL_PRESENT'
+                ? <>Dịch vụ <strong>{pendingRemoveUnknown.targetName}</strong> vẫn còn trong chuyến sau lần kiểm tra gần nhất (phiên bản chuyến: {pendingRemoveUnknown.observedRevision ?? view?.cruiseRevision ?? 'đang tải'}). Vui lòng mở lại xác nhận gỡ bằng phiên bản mới nhất nếu vẫn cần gỡ.</>
+                : <>Kết nối bị gián đoạn khi gỡ dịch vụ <strong>{pendingRemoveUnknown.targetName}</strong> khỏi chuyến (phiên bản dự kiến: {pendingRemoveUnknown.expectedRevision}). Thao tác gỡ đang được tạm khóa cho đến khi đối chiếu được dữ liệu xác thực từ máy chủ.</>}
             </p>
             {removeError && <p>{removeError}</p>}
-            <Button size="compact" tone="secondary" busy={reconcilingRemove} onClick={() => void reconcileUnknownRemoval()}>
-              Đối chiếu lại dữ liệu chuyến
-            </Button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+              <Button size="compact" tone="secondary" busy={reconcilingRemove} onClick={() => void reconcileUnknownRemoval()}>
+                Đối chiếu lại dữ liệu chuyến
+              </Button>
+              {pendingRemoveUnknown.status === 'STILL_PRESENT' && (
+                <Button
+                  size="compact"
+                  tone="text"
+                  onClick={() => {
+                    updatePendingRemoveUnknown(null)
+                    setRemoveError('')
+                  }}
+                >
+                  Đóng cảnh báo (đã xác nhận còn trên chuyến)
+                </Button>
+              )}
+            </div>
           </Notice>
         )}
 
@@ -1108,6 +1123,17 @@ function ServiceLocationRequestsInner({
                       setBusyId(`remove:${removeTarget.serviceId}`)
                       setRemoveError('')
                       setRemoveAffectedPackages([])
+                      const removalIntent: PendingProgramRemoval = {
+                        userId: access.userId ?? '',
+                        cruiseId,
+                        kind: 'SERVICE',
+                        targetId: removeTarget.serviceId,
+                        targetName: removeTarget.serviceName,
+                        expectedRevision: view.cruiseRevision,
+                        createdAtMs: Date.now(),
+                        status: 'UNKNOWN',
+                      }
+                      savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', removalIntent)
                       try {
                         await asmSupplyApi.removeCruiseService(cruiseId, removeTarget.serviceId, view.cruiseRevision)
                         updatePendingRemoveUnknown(null)
@@ -1127,7 +1153,9 @@ function ServiceLocationRequestsInner({
                           setRemoveError(cause instanceof Error ? cause.message : 'Không thể gỡ dịch vụ khỏi chuyến.')
                         }
                         if (mutationOutcomeUnknown(cause)) {
-                          updatePendingRemoveUnknown({ serviceId: removeTarget.serviceId, serviceName: removeTarget.serviceName })
+                          updatePendingRemoveUnknown(removalIntent)
+                        } else {
+                          savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', null)
                         }
                         if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
                           query.retry()
