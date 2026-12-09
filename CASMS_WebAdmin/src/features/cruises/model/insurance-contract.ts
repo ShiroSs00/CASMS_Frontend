@@ -181,6 +181,13 @@ export type InsuranceConfirmInput = {
   readonly exclusions: string
 }
 
+export type BaselineWorkflowSnapshot = {
+  readonly staffingRequestId: string | null
+  readonly workflowVersion: string | null
+  readonly workflowStatus: string | null
+  readonly workflowRevision: number | null
+}
+
 export type BaselineInsuranceIntent = InsuranceConfirmInput & {
   readonly actorId: string
   readonly cruiseId: string
@@ -188,6 +195,7 @@ export type BaselineInsuranceIntent = InsuranceConfirmInput & {
   readonly planName: string
   readonly beforeSelectionId: string | null
   readonly supplierName: string
+  readonly beforeWorkflow?: BaselineWorkflowSnapshot | null
 }
 
 export type InsuranceValidationErrors = Partial<Record<
@@ -626,6 +634,131 @@ export function validateOptionalAddonDraft(
   return errors
 }
 
+export type WorkflowHandoffVerification =
+  | { readonly kind: 'verified'; readonly message: string }
+  | { readonly kind: 'pending'; readonly reason: string; readonly message: string }
+
+const V3_POST_FINANCE_WORKFLOW_STATUSES: ReadonlySet<string> = new Set([
+  'PENDING_SHIP_REVIEW',
+  'SHIP_REVIEWED',
+  'PLANNER_CONFIRMED',
+  'OPS_APPROVED',
+])
+
+/**
+ * Independently verifies staffing workflow readback after a confirmed baseline PUT.
+ * Never treats missing context, unchanged PENDING_FINANCE, wrong staffingRequestId,
+ * or non-advancing workflowRevision as verified V3 handoff.
+ */
+export function verifyBaselineWorkflowReadback(
+  intent: Pick<BaselineInsuranceIntent, 'cruiseId' | 'beforeWorkflow'>,
+  after: InsuranceView | null | undefined,
+): WorkflowHandoffVerification {
+  const ctx = after?.context ?? null
+  if (!ctx || ctx.cruiseId !== intent.cruiseId) {
+    return {
+      kind: 'pending',
+      reason: 'MISSING_CONTEXT',
+      message:
+        'Bảo hiểm cơ sở đã được lưu nhưng phản hồi đọc lại thiếu ngữ cảnh quy trình hợp lệ của chuyến. Không gửi lại xác nhận — hãy đọc lại để đối chiếu bàn giao.',
+    }
+  }
+  const before = intent.beforeWorkflow ?? null
+  if (!before) {
+    return {
+      kind: 'pending',
+      reason: 'MISSING_BEFORE_WORKFLOW',
+      message:
+        'Bảo hiểm cơ sở đã được lưu nhưng chưa có dữ liệu quy trình ban đầu để đối chiếu bàn giao. Hãy kiểm tra trạng thái quy trình hiện hành.',
+    }
+  }
+
+  const beforeVersion = before.workflowVersion?.toUpperCase() ?? null
+  const beforeStatus = before.workflowStatus?.toUpperCase() ?? null
+  const afterVersion = ctx.workflowVersion?.toUpperCase() ?? null
+  const afterStatus = ctx.workflowStatus?.toUpperCase() ?? null
+
+  if (beforeVersion === 'V3' && beforeStatus === 'PENDING_FINANCE') {
+    if (!before.staffingRequestId || before.workflowRevision === null) {
+      return {
+        kind: 'pending',
+        reason: 'MISSING_BEFORE_WORKFLOW',
+        message:
+          'Bảo hiểm cơ sở đã được lưu nhưng hồ sơ ban đầu thiếu mã yêu cầu nhân sự hoặc phiên bản quy trình để đối chiếu bàn giao.',
+      }
+    }
+    if (!ctx.staffingRequestId || ctx.staffingRequestId !== before.staffingRequestId) {
+      return {
+        kind: 'pending',
+        reason: 'STAFFING_REQUEST_MISMATCH',
+        message:
+          'Bảo hiểm cơ sở đã được lưu nhưng mã hồ sơ quy trình đọc lại không khớp với hồ sơ ban đầu. Chưa thể xác nhận bàn giao hoàn tất.',
+      }
+    }
+    if (afterVersion !== 'V3') {
+      return {
+        kind: 'pending',
+        reason: 'WORKFLOW_VERSION_MISMATCH',
+        message:
+          'Bảo hiểm cơ sở đã được lưu nhưng phiên bản quy trình đọc lại không khớp V3. Chưa thể xác nhận bàn giao hoàn tất.',
+      }
+    }
+    if (afterStatus === 'PENDING_FINANCE') {
+      return {
+        kind: 'pending',
+        reason: 'WORKFLOW_UNCHANGED',
+        message:
+          'Bảo hiểm cơ sở đã được lưu nhưng trạng thái quy trình đọc lại vẫn đang ở bước chờ Tài chính. Chưa thể xác nhận bàn giao sang Quản lý tàu — hãy đối chiếu lại.',
+      }
+    }
+    if (!afterStatus || !V3_POST_FINANCE_WORKFLOW_STATUSES.has(afterStatus)) {
+      return {
+        kind: 'pending',
+        reason: 'WORKFLOW_UNEXPECTED_STATUS',
+        message:
+          'Bảo hiểm cơ sở đã được lưu nhưng trạng thái quy trình đọc lại chưa xác nhận bước sau bàn giao Tài chính. Hãy kiểm tra trạng thái hồ sơ hiện hành.',
+      }
+    }
+    if (ctx.workflowRevision === null || ctx.workflowRevision <= before.workflowRevision) {
+      return {
+        kind: 'pending',
+        reason: 'WORKFLOW_REVISION_INCONSISTENT',
+        message:
+          'Bảo hiểm cơ sở đã được lưu nhưng phiên bản quy trình đọc lại chưa tăng so với trước khi xác nhận. Chưa thể xác nhận bàn giao hoàn tất.',
+      }
+    }
+    return {
+      kind: 'verified',
+      message:
+        afterStatus === 'PENDING_SHIP_REVIEW'
+          ? 'Đã xác nhận bảo hiểm cơ sở và đối chiếu bàn giao sang Quản lý tàu thành công.'
+          : 'Đã xác nhận bảo hiểm cơ sở và đối chiếu trạng thái quy trình đã tiến sang bước tiếp theo trên máy chủ.',
+    }
+  }
+
+  // Legitimate legacy or non-PENDING_FINANCE workflow preservation
+  if (before.staffingRequestId && ctx.staffingRequestId !== before.staffingRequestId) {
+    return {
+      kind: 'pending',
+      reason: 'STAFFING_REQUEST_MISMATCH',
+      message:
+        'Bảo hiểm cơ sở đã được lưu nhưng mã hồ sơ quy trình đọc lại không khớp với hồ sơ ban đầu.',
+    }
+  }
+  if (before.workflowRevision !== null && (ctx.workflowRevision === null || ctx.workflowRevision < before.workflowRevision)) {
+    return {
+      kind: 'pending',
+      reason: 'WORKFLOW_REVISION_INCONSISTENT',
+      message:
+        'Bảo hiểm cơ sở đã được lưu nhưng phiên bản quy trình đọc lại không nhất quán với dữ liệu trước đó.',
+    }
+  }
+  return {
+    kind: 'verified',
+    message: 'Đã xác nhận và đối chiếu đầy đủ phương án bảo hiểm cơ sở cùng trạng thái quy trình từ máy chủ.',
+  }
+}
+
 export function canEditOrRetireOptionalAddon(addon: Pick<OptionalInsuranceAddonView, 'status' | 'revision' | 'detailComplete'>): boolean {
   return addon.status === 'CONFIRMED' && addon.revision > 0 && addon.detailComplete
 }
@@ -636,17 +769,29 @@ export function canUpdateOptionalAddon(
   return canEditOrRetireOptionalAddon(addon) && addon.capabilitiesAvailable === true && addon.canUpdate === true
 }
 
+/**
+ * Independent retirement eligibility: depends on valid target identity, CONFIRMED status,
+ * positive revision, and canonical canRetire === true — never blocked by missing master
+ * commercial details (detailComplete), SUPPLIER_READ, or canUpdate.
+ */
 export function canRetireOptionalAddon(
-  addon: Pick<OptionalInsuranceAddonView, 'status' | 'revision' | 'detailComplete' | 'canRetire' | 'capabilitiesAvailable'>,
+  addon: Pick<OptionalInsuranceAddonView, 'selectionId' | 'cruiseId' | 'status' | 'revision' | 'canRetire' | 'capabilitiesAvailable'>,
 ): boolean {
-  return canEditOrRetireOptionalAddon(addon) && addon.capabilitiesAvailable === true && addon.canRetire === true
+  return (
+    isValidUuid(addon.selectionId)
+    && isValidUuid(addon.cruiseId)
+    && addon.status === 'CONFIRMED'
+    && addon.revision > 0
+    && addon.capabilitiesAvailable === true
+    && addon.canRetire === true
+  )
 }
 
 export type FinanceInboxGroup = 'pending_baseline' | 'confirmed_optional' | 'read_only'
 
 export function classifyFinanceInboxGroup(item: FinanceInsuranceInboxItem): FinanceInboxGroup {
   if (item.readOnly) return 'read_only'
-  if (item.canConfirmBaseline && !item.baselineCurrent) return 'pending_baseline'
+  if (!item.baselineCurrent) return 'pending_baseline'
   return 'confirmed_optional'
 }
 

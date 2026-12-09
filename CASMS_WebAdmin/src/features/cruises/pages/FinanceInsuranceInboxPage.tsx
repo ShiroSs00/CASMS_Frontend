@@ -27,7 +27,7 @@ function resolveInboxBaselineBadge(item: FinanceInsuranceInboxItem): {
     return { label: 'Đã xác nhận cơ sở', tone: 'success' }
   }
   if (item.baselineSelectionId && !item.baselineCurrent) {
-    return { label: 'Cần xác nhận lại cơ sở', tone: 'warning' }
+    return { label: 'Bảo hiểm cơ sở cần rà soát lại', tone: 'warning' }
   }
   if (item.canConfirmBaseline) {
     return { label: 'Chờ xác nhận cơ sở', tone: 'warning' }
@@ -43,6 +43,9 @@ function resolveInboxNextAction(item: FinanceInsuranceInboxItem): string {
     return item.baselineSelectionId
       ? 'Rà soát thay đổi và xác nhận lại bảo hiểm cơ sở'
       : 'Rà soát và xác nhận bảo hiểm cơ sở'
+  }
+  if (!item.baselineCurrent && item.activeOptionalAddonCount > 0) {
+    return 'Bảo hiểm cơ sở cần rà soát lại · Theo dõi hoặc ngừng bán bảo hiểm bổ sung'
   }
   if (item.canCreateOptionalAddon) {
     return 'Quản lý gói bảo hiểm bổ sung'

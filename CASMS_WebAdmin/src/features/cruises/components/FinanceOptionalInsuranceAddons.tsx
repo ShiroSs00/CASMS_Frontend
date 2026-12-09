@@ -641,7 +641,7 @@ export function FinanceOptionalInsuranceAddons({
           </div>
         </details>
 
-        {!isHistorical && canEditOrRetireOptionalAddon(addon) && (
+        {!isHistorical && (canEditOrRetireOptionalAddon(addon) || canRetireOptionalAddon(addon)) && (
           <div className={styles.footerActions}>
             <Button
               size="compact"

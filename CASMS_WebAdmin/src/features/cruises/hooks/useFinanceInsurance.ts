@@ -10,12 +10,20 @@ import {
 } from '../api/insurance-api'
 import { useInsurancePlanOptions } from './useInsurancePlanOptions'
 import { insurancePlanReviewKey, type InsurancePlanOption } from '../model/insurance-plan-options'
-import { clearInsurancePending, persistInsurancePending, readInsurancePending } from '../model/insurance-pending'
+import {
+  clearInsurancePending,
+  clearWorkflowReadbackPending,
+  persistInsurancePending,
+  persistWorkflowReadbackPending,
+  readInsurancePending,
+  readWorkflowReadbackPending,
+} from '../model/insurance-pending'
 import {
   isValidUuid,
   reconcileBaselineInsuranceIntent,
   resolveVerifiedCruiseWindow,
   validateCoveragePeriod,
+  verifyBaselineWorkflowReadback,
   type BaselineInsuranceIntent,
   type BaselineReconcileOutcome,
   type InsuranceValidationErrors,
@@ -42,6 +50,7 @@ export type FinanceInsuranceSubmitState =
   | {
       readonly kind: 'confirmed'
       readonly view: InsuranceView
+      readonly intent?: BaselineInsuranceIntent
       readonly message: string
       readonly workflowReadbackPending?: boolean
     }
@@ -89,15 +98,27 @@ export function useFinanceInsurance(cruiseId: string) {
   const [pendingConfirmIntent, setPendingConfirmIntent] = useState<BaselineInsuranceIntent | null>(null)
   const [pendingContextKey, setPendingContextKey] = useState<string | null>(null)
   const [submitState, setSubmitState] = useState<FinanceInsuranceSubmitState>(() => {
-    const p = readInsurancePending(`${access.userId ?? ''}:${cruiseId}`)
-    return p?.kind === 'baseline'
-      ? {
-          kind: 'unknown',
-          intent: p.intent,
-          outcome: null,
-          message: 'Yêu cầu bảo hiểm trước chưa được đối chiếu. Hãy đọc lại dữ liệu máy chủ.',
-        }
-      : { kind: 'idle' }
+    const scope = `${access.userId ?? ''}:${cruiseId}`
+    const p = readInsurancePending(scope)
+    if (p?.kind === 'baseline') {
+      return {
+        kind: 'unknown',
+        intent: p.intent,
+        outcome: null,
+        message: 'Yêu cầu bảo hiểm trước chưa được đối chiếu. Hãy đọc lại dữ liệu máy chủ.',
+      }
+    }
+    const rb = readWorkflowReadbackPending(scope)
+    if (rb) {
+      return {
+        kind: 'confirmed',
+        view: rb.confirmedView,
+        intent: rb.intent,
+        workflowReadbackPending: true,
+        message: rb.message,
+      }
+    }
+    return { kind: 'idle' }
   })
   const [reconciling, setReconciling] = useState(false)
   const activeScope = `${access.userId ?? ''}:${cruiseId}`
@@ -473,7 +494,14 @@ export function useFinanceInsurance(cruiseId: string) {
       } catch {
         // PUT already succeeded and matched intent; do NOT resend PUT to fix a read failure.
         if (activeScopeRef.current !== scopeAtStart) return false
+        const pendingMsg =
+          'Máy chủ đã xác nhận lưu phương án bảo hiểm cơ sở, nhưng chưa đọc lại được trạng thái quy trình mới nhất. Không gửi lại yêu cầu xác nhận — vui lòng tải lại để đối chiếu trạng thái bàn giao.'
         clearInsurancePending(scopeAtStart)
+        persistWorkflowReadbackPending(scopeAtStart, {
+          intent,
+          confirmedView: confirmedResponse,
+          message: pendingMsg,
+        })
         setPendingConfirmIntent(null)
         setPendingContextKey(null)
         setUserDraft(null)
@@ -483,9 +511,9 @@ export function useFinanceInsurance(cruiseId: string) {
         setSubmitState({
           kind: 'confirmed',
           view: confirmedResponse,
+          intent,
           workflowReadbackPending: true,
-          message:
-            'Máy chủ đã xác nhận lưu phương án bảo hiểm cơ sở, nhưng chưa đọc lại được trạng thái quy trình mới nhất. Không gửi lại yêu cầu xác nhận — vui lòng tải lại để đối chiếu trạng thái bàn giao.',
+          message: pendingMsg,
         })
         return true
       }
@@ -507,6 +535,7 @@ export function useFinanceInsurance(cruiseId: string) {
         return false
       }
 
+      const workflowCheck = verifyBaselineWorkflowReadback(intent, canonical)
       clearInsurancePending(scopeAtStart)
       setPendingConfirmIntent(null)
       setPendingContextKey(null)
@@ -515,11 +544,30 @@ export function useFinanceInsurance(cruiseId: string) {
       setFieldErrors({})
       notifyFinanceInboxChanged()
       insuranceQuery.retry()
+
+      if (workflowCheck.kind === 'pending') {
+        persistWorkflowReadbackPending(scopeAtStart, {
+          intent,
+          confirmedView: canonical,
+          message: workflowCheck.message,
+        })
+        setSubmitState({
+          kind: 'confirmed',
+          view: canonical,
+          intent,
+          workflowReadbackPending: true,
+          message: workflowCheck.message,
+        })
+        return true
+      }
+
+      clearWorkflowReadbackPending(scopeAtStart)
       setSubmitState({
         kind: 'confirmed',
         view: canonical,
+        intent,
         workflowReadbackPending: false,
-        message: 'Đã xác nhận và đối chiếu đầy đủ phương án bảo hiểm cơ sở cùng trạng thái quy trình từ máy chủ.',
+        message: workflowCheck.message,
       })
       return true
     } catch (reason) {
@@ -578,17 +626,50 @@ export function useFinanceInsurance(cruiseId: string) {
   const refreshWorkflowReadback = useCallback(async () => {
     if (submitState.kind !== 'confirmed' || !submitState.workflowReadbackPending || reconciling) return
     const scopeAtStart = activeScopeRef.current
+    const intent = submitState.intent ?? readWorkflowReadbackPending(scopeAtStart)?.intent ?? null
     setReconciling(true)
     try {
       const latest = await getInsurance(cruiseId)
       if (activeScopeRef.current !== scopeAtStart) return
       notifyFinanceInboxChanged()
       insuranceQuery.retry()
+
+      if (!intent) {
+        const msg =
+          'Không tìm thấy hồ sơ đối chiếu ban đầu để xác minh bàn giao tự động. Hãy kiểm tra trạng thái quy trình hiện hành trên màn hình.'
+        setSubmitState({
+          kind: 'confirmed',
+          view: latest,
+          workflowReadbackPending: true,
+          message: msg,
+        })
+        return
+      }
+
+      const workflowCheck = verifyBaselineWorkflowReadback(intent, latest)
+      if (workflowCheck.kind === 'pending') {
+        persistWorkflowReadbackPending(scopeAtStart, {
+          intent,
+          confirmedView: latest,
+          message: workflowCheck.message,
+        })
+        setSubmitState({
+          kind: 'confirmed',
+          view: latest,
+          intent,
+          workflowReadbackPending: true,
+          message: workflowCheck.message,
+        })
+        return
+      }
+
+      clearWorkflowReadbackPending(scopeAtStart)
       setSubmitState({
         kind: 'confirmed',
         view: latest,
+        intent,
         workflowReadbackPending: false,
-        message: 'Đã đối chiếu đầy đủ phương án bảo hiểm cơ sở và trạng thái quy trình hiện hành từ máy chủ.',
+        message: workflowCheck.message,
       })
     } catch {
       // Keep confirmed state with workflowReadbackPending=true; never resend PUT.
@@ -615,12 +696,31 @@ export function useFinanceInsurance(cruiseId: string) {
         setFieldErrors({})
         notifyFinanceInboxChanged()
         insuranceQuery.retry()
+
+        const workflowCheck = verifyBaselineWorkflowReadback(intent, latest)
+        if (workflowCheck.kind === 'pending') {
+          persistWorkflowReadbackPending(scopeAtStart, {
+            intent,
+            confirmedView: latest,
+            message: workflowCheck.message,
+          })
+          setSubmitState({
+            kind: 'confirmed',
+            view: latest,
+            intent,
+            workflowReadbackPending: true,
+            message: workflowCheck.message,
+          })
+          return
+        }
+
+        clearWorkflowReadbackPending(scopeAtStart)
         setSubmitState({
           kind: 'confirmed',
           view: latest,
+          intent,
           workflowReadbackPending: false,
-          message:
-            'Đã đối chiếu từ máy chủ: phương án bảo hiểm cơ sở đã được ghi nhận khớp đầy đủ thông tin đã gửi.',
+          message: workflowCheck.message,
         })
       } else if (outcome === 'STILL_ORIGINAL') {
         insuranceQuery.retry()

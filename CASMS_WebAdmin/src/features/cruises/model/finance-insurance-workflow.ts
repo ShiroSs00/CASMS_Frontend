@@ -304,6 +304,7 @@ export function buildBaselineInsuranceIntent(params: {
   supplierName: string
 }): BaselineInsuranceIntent {
   const input = buildInsuranceConfirmInput(params.draft, params.view) as InsuranceConfirmInput
+  const ctx = params.view.context ?? null
   return {
     ...input,
     actorId: params.actorId,
@@ -311,6 +312,14 @@ export function buildBaselineInsuranceIntent(params: {
     reviewedPlanKey: params.draft.reviewedPlanKey, planName: params.draft.planName,
     beforeSelectionId: params.view.selectionId,
     supplierName: params.supplierName,
+    beforeWorkflow: ctx
+      ? {
+          staffingRequestId: ctx.staffingRequestId,
+          workflowVersion: ctx.workflowVersion,
+          workflowStatus: ctx.workflowStatus,
+          workflowRevision: ctx.workflowRevision,
+        }
+      : null,
   }
 }
 

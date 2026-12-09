@@ -172,7 +172,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
     )
   }
 
-  if (readError) {
+  if (readError && !(submitState.kind === 'confirmed' && submitState.workflowReadbackPending)) {
     return (
       <div className={styles.page}>
         <Notice title="Chưa tải được thông tin bảo hiểm" tone="error">
