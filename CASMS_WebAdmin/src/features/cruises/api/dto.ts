@@ -1,4 +1,4 @@
-import type { CruiseStatus, CruiseType, PortRecord, ShipRecord } from '../model/cruise-record'
+import type { CruiseStatus, CruiseType, PassengerScaleImpact, PortRecord, ShipRecord } from '../model/cruise-record'
 
 export type CruiseSaveRequestDto = {
   itineraryMode?: 'FIXED' | 'CUSTOM'
@@ -27,6 +27,7 @@ export type PageDto<T> = {
 
 export type CruiseDto = {
   expectedPassengerCount?: number | null
+  passengerScaleImpact?: PassengerScaleImpact | null
   actualDepartureDatetime?: string | null
   itineraryMode?: 'FIXED'|'CUSTOM'
   plannedScope?: 'DOMESTIC'|'INTERNATIONAL'

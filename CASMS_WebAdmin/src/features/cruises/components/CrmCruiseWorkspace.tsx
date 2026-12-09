@@ -288,6 +288,9 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
         <CrmCoordination
           budget={budget}
           plan={plan}
+          cruise={cruise}
+          shipCapacity={detail.ship?.totalCapacity ?? null}
+          bookingHasData={detail.bookingHasData}
           providedSupplyCosts={supplyCosts}
           onBudget={showBudget}
           onResults={showResults}

@@ -3,9 +3,25 @@ import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, normalizePath } from 'vite'
 
+export function resolveApiProxyTarget(mode: string, env: Record<string, string>): string {
+  const configured = (env.CASMS_API_PROXY_TARGET || '').trim()
+  if (mode === 'deploy') {
+    if (!configured) {
+      throw new Error('CASMS_API_PROXY_TARGET is required in deploy mode; refusing silent fallback to http://127.0.0.1:8080.')
+    }
+    const deployTarget = new URL(configured)
+    if (['127.0.0.1', 'localhost', '::1'].includes(deployTarget.hostname)) {
+      throw new Error('CASMS_API_PROXY_TARGET cannot point to a local loopback host in deploy mode.')
+    }
+    return configured
+  }
+  return configured || 'http://127.0.0.1:8080'
+}
+
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '')
-  const apiTarget = env.CASMS_API_PROXY_TARGET || 'http://127.0.0.1:8080'
+  const appDir = fileURLToPath(new URL('.', import.meta.url))
+  const env = loadEnv(mode, appDir, '')
+  const apiTarget = resolveApiProxyTarget(mode, env)
   const target = new URL(apiTarget)
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('CASMS_API_PROXY_TARGET must be an HTTP(S) origin without credentials or a path.')
   return {

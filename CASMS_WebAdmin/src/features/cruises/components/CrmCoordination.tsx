@@ -1,14 +1,14 @@
-import { ButtonLink } from '@/shared/ui'
-import { routes } from '@/shared/routing'
 import { useSearchParams } from 'react-router'
 import { useCallback } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Notice } from '@/shared/ui'
+import type { CruiseRecord } from '../model/cruise-record'
 import type { PlanView } from '../api/mainflow-api'
 import type { OperatingBudget } from '../api/preparation-api'
 import { resolveSourceState } from '../model/preparation-review-model'
 import { staffingApi } from '../staffing/staffing-api'
+import { CrmPassengerScalePanel } from './CrmPassengerScalePanel'
 import { CrmV3Preparation } from './CrmV3Preparation'
 import { CrmV3SupplySummary } from './CrmV3SupplySummary'
 import type { SharedQuery } from './CrmEconomics'
@@ -19,6 +19,9 @@ type Read<T> = { data: T | null; loading: boolean; refreshing?: boolean; error: 
 
 export function CrmCoordination({
   cruiseId,
+  cruise,
+  shipCapacity = null,
+  bookingHasData = null,
   refreshKey,
   editable,
   plan,
@@ -29,6 +32,9 @@ export function CrmCoordination({
   onDossier,
 }: {
   cruiseId: string
+  cruise?: CruiseRecord | null
+  shipCapacity?: number | null
+  bookingHasData?: boolean | null
   refreshKey: string
   editable: boolean
   budget: Read<OperatingBudget>
@@ -88,10 +94,17 @@ export function CrmCoordination({
           </Button>
         </Notice>
       )}
-      {editable && access.canDo('CRUISE_UPDATE_DRAFT') && <Notice title="Điều chỉnh nhu cầu chuyến" tone="info">
-        <p>Rà soát thông tin chuyến trước khi chọn nhân lực. Hiện chưa có chức năng lưu thay đổi số khách dự kiến cho chuyến đã tạo; liên hệ bộ phận quản lý dữ liệu nếu nhu cầu thay đổi. Không tự giảm số khách để đạt điều kiện nhân lực.</p>
-        <ButtonLink tone="secondary" to={routes.cruiseManagement.cruises.edit(cruiseId, { returnTo: routes.cruiseManagement.cruises.detail(cruiseId, { section: 'staff' }) })}>Mở thông tin chuyến được phép chỉnh sửa</ButtonLink>
-      </Notice>}
+      {cruise && (
+        <CrmPassengerScalePanel
+          key={`${access.userId ?? 'anon'}:${cruise.cruiseId}`}
+          cruise={cruise}
+          shipCapacity={shipCapacity}
+          bookingHasData={bookingHasData}
+          planStatus={plan.data?.planStatus}
+          editable={editable}
+          onChanged={reload}
+        />
+      )}
       <CrmV3Preparation
         cruiseId={cruiseId}
         refreshKey={refreshKey}

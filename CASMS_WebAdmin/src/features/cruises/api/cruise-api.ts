@@ -6,7 +6,7 @@ import { decodeProgramSync, decodeReadiness, decodeSchedule, decodeShipChange, d
 
 import type { CruiseQuery } from '../model/cruise-query'
 import { CRUISE_STATUSES, CRUISE_TYPES } from '../model/cruise-record'
-import type { CruiseDraft, CruiseRecord, PortRecord, ShipRecord } from '../model/cruise-record'
+import type { CruiseDraft, CruiseRecord, PassengerScaleImpact, PortRecord, ShipRecord } from '../model/cruise-record'
 import type {
   CruiseDetailView,
   CruiseListItem,
@@ -104,6 +104,51 @@ async function readPage<T>(path: string, page: number, signal?: AbortSignal) {
   return result
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string')
+}
+
+export function decodePassengerScaleImpact(raw: unknown): PassengerScaleImpact {
+  if (!raw || typeof raw !== 'object') {
+    throw new ApiError('Dữ liệu tác động quy mô khách trả về không hợp lệ.', 502)
+  }
+  const value = raw as Partial<PassengerScaleImpact>
+  const nullableInt = (n: unknown) => n === null || n === undefined || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)
+  if (
+    !nullableInt(value.previousExpectedPassengerCount)
+    || !nullableInt(value.currentExpectedPassengerCount)
+    || typeof value.changed !== 'boolean'
+    || typeof value.workforceRequirementStatus !== 'string'
+    || !value.workforceRequirementStatus.trim()
+    || (value.workforceRequirementCode !== null && value.workforceRequirementCode !== undefined && typeof value.workforceRequirementCode !== 'string')
+    || !nullableInt(value.workforceRequirementMaxPassengers)
+    || typeof value.selectedWorkforceTeamCount !== 'number'
+    || !Number.isSafeInteger(value.selectedWorkforceTeamCount)
+    || value.selectedWorkforceTeamCount < 0
+    || typeof value.selectedTeamsStillEligible !== 'boolean'
+    || !isStringArray(value.workforceBlockers)
+    || !isStringArray(value.invalidatedPreparationSections)
+    || !isStringArray(value.reviewRequiredAreas)
+    || !isStringArray(value.blockers)
+  ) {
+    throw new ApiError('Dữ liệu tác động quy mô khách trả về thiếu trường bắt buộc hoặc sai kiểu.', 502)
+  }
+  return {
+    previousExpectedPassengerCount: value.previousExpectedPassengerCount ?? null,
+    currentExpectedPassengerCount: value.currentExpectedPassengerCount ?? null,
+    changed: value.changed,
+    workforceRequirementStatus: value.workforceRequirementStatus,
+    workforceRequirementCode: value.workforceRequirementCode ?? null,
+    workforceRequirementMaxPassengers: value.workforceRequirementMaxPassengers ?? null,
+    selectedWorkforceTeamCount: value.selectedWorkforceTeamCount,
+    selectedTeamsStillEligible: value.selectedTeamsStillEligible,
+    workforceBlockers: value.workforceBlockers,
+    invalidatedPreparationSections: value.invalidatedPreparationSections,
+    reviewRequiredAreas: value.reviewRequiredAreas,
+    blockers: value.blockers,
+  }
+}
+
 function toCruise(dto: CruiseDto): CruiseRecord {
   if (!dto || [dto.cruiseId, dto.cruiseCode, dto.cruiseName, dto.departurePortId, dto.returnPortId].some(value => typeof value !== 'string' || !value.trim()) || !CRUISE_STATUSES.includes(dto.status) || !CRUISE_TYPES.includes(dto.cruiseType) || [dto.departureDatetime, dto.returnDatetime, dto.createdAt, dto.updatedAt].some(value => typeof value !== 'string' || !Number.isFinite(Date.parse(value)))) throw new ApiError('Thông tin chuyến khởi hành trả về chưa đúng định dạng. Đối chiếu dữ liệu trước khi tiếp tục.', 502)
   if (dto.revision != null && (!Number.isSafeInteger(dto.revision) || dto.revision < 0)) throw new ApiError('Phiên dữ liệu chuyến khởi hành không hợp lệ.', 502)
@@ -114,6 +159,9 @@ function toCruise(dto: CruiseDto): CruiseRecord {
     cruiseCode: dto.cruiseCode,
     cruiseName: dto.cruiseName,
     expectedPassengerCount: dto.expectedPassengerCount ?? null,
+    ...(dto.passengerScaleImpact !== undefined
+      ? { passengerScaleImpact: dto.passengerScaleImpact === null ? null : decodePassengerScaleImpact(dto.passengerScaleImpact) }
+      : {}),
     shipId: dto.shipId ?? dto.ship?.shipId ?? null,
     cruiseType: dto.cruiseType,
     departureDatetime: dto.departureDatetime,
@@ -346,6 +394,44 @@ export const cruiseApi = {
     const saved=await apiRequest<CruiseDto>(root, { method: 'POST', body, idempotencyKey })
     if(typeof saved?.cruiseId!=='string'||!saved.cruiseId.trim()||typeof saved.status!=='string'||draft.creationPayloadVersion&&(saved.sourceVersionId!==draft.sourceVersionId||draft.shipId&&saved.shipId!==draft.shipId)||draft.creationPayloadVersion===3&&saved.expectedPassengerCount!==draft.expectedPassengerCount)throw new ApiError('Phản hồi tạo chưa xác nhận được bản ghi đã lưu. Giữ mã thao tác để đối chiếu.',502)
     return toCruise(saved)
+  },
+  async updateExpectedPassengerCount(
+    cruiseId: string,
+    expectedPassengerCount: number,
+    expectedRevision: number,
+  ): Promise<CruiseRecord> {
+    if (!Number.isSafeInteger(expectedPassengerCount) || expectedPassengerCount <= 0) {
+      throw new ApiError('Số khách dự kiến phải là số nguyên dương lớn hơn 0.', 422, 'INVALID_EXPECTED_PASSENGER_COUNT')
+    }
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw new ApiError('Thiếu phiên bản chuyến khởi hành hợp lệ. Tải lại trước khi lưu.', 409, 'STALE_REVISION')
+    }
+    const saved = await apiRequest<CruiseDto>(`${byId(cruiseId)}/draft`, {
+      method: 'PATCH',
+      body: {
+        expectedPassengerCount,
+        expectedRevision,
+      },
+    })
+    if (saved?.cruiseId !== cruiseId || typeof saved.status !== 'string') {
+      throw new ApiError('Phản hồi lưu không khớp chuyến khởi hành đang thao tác.', 502)
+    }
+    const record = toCruise(saved)
+    if (record.expectedPassengerCount !== expectedPassengerCount) {
+      throw new ApiError('Máy chủ chưa xác nhận đúng số khách dự kiến vừa lưu. Vui lòng đối chiếu lại.', 502)
+    }
+    if (record.revision == null || record.revision < expectedRevision) {
+      throw new ApiError('Phiên bản chuyến trả về không hợp lệ sau khi cập nhật quy mô khách.', 502)
+    }
+    if (record.passengerScaleImpact) {
+      if (record.passengerScaleImpact.currentExpectedPassengerCount !== expectedPassengerCount) {
+        throw new ApiError('Tóm tắt tác động quy mô khách không khớp giá trị vừa lưu.', 502)
+      }
+      if (record.passengerScaleImpact.changed && record.revision <= expectedRevision) {
+        throw new ApiError('Phiên bản chuyến chưa tăng sau khi quy mô khách thay đổi. Vui lòng đối chiếu lại.', 502)
+      }
+    }
+    return record
   },
   async updateCruise(id: string, draft: CruiseDraft, original?: CruiseRecord) {
     const body = cruiseBody(draft)

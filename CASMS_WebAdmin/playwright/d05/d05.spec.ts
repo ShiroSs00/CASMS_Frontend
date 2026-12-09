@@ -659,3 +659,276 @@ test('D05-E45..E55: OPS atomic approval persists intent before POST, blocks fals
   await expect(page.getByText('Đã xác nhận quyết định')).toBeVisible()
   expect(approveCalls).toBe(1)
 })
+
+test('PAX-E01..E21: CRM passenger scale adjustment sends exact PATCH body, renders passengerScaleImpact with selective invalidation, and reloads canonical workforce/plan', async ({ page }) => {
+  const crmActor = {
+    id: CRM_USER_ID,
+    username: 'cruise_manager',
+    fullName: 'Quản lý lịch trình',
+    roles: ['CRUISE_MANAGER'],
+    permissions: [
+      'CRUISE_READ',
+      'CRUISE_UPDATE_DRAFT',
+      'CRUISE_PREPARATION_READ',
+      'CRUISE_PREPARATION_SUBMIT',
+      'SHIP_READ',
+      'PORT_READ',
+      'ITINERARY_READ',
+      'CRUISE_REGULATION_READ',
+    ],
+  }
+  await seedSession(page, crmActor)
+
+  let paxCount = 600
+  let cruiseRev = 12
+  let workforceLoads = 0
+  const patchPayloads: Record<string, unknown>[] = []
+
+  await page.route('**/api/**', async route => {
+    const req = route.request()
+    const p = new URL(req.url()).pathname
+    if (!p.startsWith('/api/')) return route.continue()
+
+    if (p === '/api/auth/refresh' && req.method() === 'POST') {
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            accessToken: `fixture-token-${crmActor.id}`,
+            tokenType: 'Bearer',
+            expiresIn: 3600,
+            userId: crmActor.id,
+            username: crmActor.username,
+            roles: crmActor.roles,
+          },
+        },
+      })
+    }
+    if (p === '/api/auth/me') {
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            userId: crmActor.id,
+            username: crmActor.username,
+            fullName: crmActor.fullName,
+            roles: crmActor.roles,
+            effectivePermissions: crmActor.permissions,
+          },
+        },
+      })
+    }
+    if (p === '/api/notifications/unread-count') {
+      return route.fulfill({ json: { success: true, data: { count: 0 } } })
+    }
+    if (p === '/api/notifications/stream') {
+      return route.fulfill({ status: 204, body: '' })
+    }
+    if (p === `/api/cruise/${CRUISE_ID}` && req.method() === 'GET') {
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            cruiseId: CRUISE_ID,
+            cruiseCode: 'CR-2026-001',
+            cruiseName: 'Hành trình Vịnh Hạ Long',
+            cruiseType: 'MULTI_DAYS',
+            plannedScope: 'DOMESTIC',
+            itineraryMode: 'CUSTOM',
+            expectedPassengerCount: paxCount,
+            status: 'DRAFT',
+            revision: cruiseRev,
+            shipId: SHIP_ID,
+            departurePortId: 'port-1',
+            returnPortId: 'port-2',
+            departureDatetime: '2026-12-20T08:00:00Z',
+            returnDatetime: '2026-12-22T17:00:00Z',
+            createdAt: '2026-12-01T00:00:00Z',
+            updatedAt: '2026-12-09T00:00:00Z',
+            ship: {
+              shipId: SHIP_ID,
+              shipCode: 'OV-01',
+              shipName: 'OceVie Explorer',
+              status: 'IN_SERVICE',
+              totalCapacity: 650,
+              totalDecks: 5,
+            },
+          },
+        },
+      })
+    }
+    if (p === `/api/cruise/${CRUISE_ID}/draft` && req.method() === 'PATCH') {
+      const body = req.postDataJSON() as Record<string, unknown>
+      patchPayloads.push(body)
+      const prev = paxCount
+      paxCount = Number(body.expectedPassengerCount)
+      cruiseRev += 1
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            cruiseId: CRUISE_ID,
+            cruiseCode: 'CR-2026-001',
+            cruiseName: 'Hành trình Vịnh Hạ Long',
+            cruiseType: 'MULTI_DAYS',
+            plannedScope: 'DOMESTIC',
+            itineraryMode: 'CUSTOM',
+            expectedPassengerCount: paxCount,
+            status: 'DRAFT',
+            revision: cruiseRev,
+            shipId: SHIP_ID,
+            departurePortId: 'port-1',
+            returnPortId: 'port-2',
+            departureDatetime: '2026-12-20T08:00:00Z',
+            returnDatetime: '2026-12-22T17:00:00Z',
+            createdAt: '2026-12-01T00:00:00Z',
+            updatedAt: '2026-12-09T00:00:00Z',
+            passengerScaleImpact: {
+              previousExpectedPassengerCount: prev,
+              currentExpectedPassengerCount: paxCount,
+              changed: prev !== paxCount,
+              workforceRequirementStatus: 'MATCHED',
+              workforceRequirementCode: 'WR-300',
+              workforceRequirementMaxPassengers: 350,
+              selectedWorkforceTeamCount: 1,
+              selectedTeamsStillEligible: false,
+              workforceBlockers: ['TEAM_CAPACITY_EXCEEDED'],
+              invalidatedPreparationSections: ['SAFETY_CREW', 'HOTEL_CABIN'],
+              reviewRequiredAreas: ['WORKFORCE_REQUIREMENTS', 'WORKFORCE_TEAMS', 'ECONOMICS_FORECAST', 'PREPARATION_SECTIONS'],
+              blockers: ['TEAM_CAPACITY_EXCEEDED'],
+            },
+          },
+        },
+      })
+    }
+    if (p === `/api/cruise-plans/${CRUISE_ID}`) {
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            cruiseId: CRUISE_ID,
+            revision: 3,
+            submittedRevision: null,
+            cruiseCode: 'CR-2026-001',
+            cruiseName: 'Hành trình Vịnh Hạ Long',
+            shipId: SHIP_ID,
+            shipName: 'OceVie Explorer',
+            departureDatetime: '2026-12-20T08:00:00Z',
+            submittedBy: null,
+            submittedByName: null,
+            submittedAt: null,
+            reviewedBy: null,
+            reviewedAt: null,
+            reason: null,
+            planStatus: 'DRAFT',
+            readyStatus: 'NOT_READY',
+            readyBy: null,
+            readyAt: null,
+            submittedSnapshot: null,
+            fingerprint: 'fp-crm-pax',
+            planBlockers: [],
+            readyBlockers: [],
+            allowedActions: ['SUBMIT'],
+            windows: {
+              expectedRevision: 1,
+              bookingOpensAt: null,
+              bookingClosesAt: null,
+              guidanceOpensAt: null,
+              guidanceClosesAt: null,
+            },
+            staffingApproval: null,
+          },
+        },
+      })
+    }
+    if (p === `/api/cruise-plans/${CRUISE_ID}/supplier-workforce`) {
+      workforceLoads += 1
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            cruiseId: CRUISE_ID,
+            approvedRequirement: paxCount <= 350
+              ? {
+                requirementId: 'wr-300',
+                code: 'WR-300',
+                version: 1,
+                maxPassengers: 350,
+                trafficScope: 'DOMESTIC',
+                minimumRoleCounts: { CAPTAIN: 1, DECK_CREW: 6 },
+                credentialRequirements: {},
+              }
+              : null,
+            planningRequirement: null,
+            assignments: [],
+            blockers: paxCount <= 350 ? [] : ['WORKFORCE_REQUIREMENT_MISSING'],
+            assignedManagers: null,
+          },
+        },
+      })
+    }
+    if (p === `/api/cruise-plans/${CRUISE_ID}/supplier-workforce/teams`) {
+      return route.fulfill({ json: { success: true, data: [] } })
+    }
+    if (p === `/api/cruises/${CRUISE_ID}/staffing-requests`) {
+      return route.fulfill({
+        json: {
+          success: true,
+          data: { scheduleRevision: 4, hasOperatingBudget: true, services: [], request: null },
+        },
+      })
+    }
+    if (p.includes('/cruise-work')) {
+      return route.fulfill({ json: { success: true, data: { tasks: [], history: [] } } })
+    }
+    if (p.includes('/regulations/effective')) {
+      return route.fulfill({ json: { success: true, data: { checkedAt: null, direct: [], inherited: [] } } })
+    }
+    if (p.startsWith('/api/ports/')) {
+      return route.fulfill({ json: { success: true, data: { portId: 'port-1', portCode: 'HL', portName: 'Cảng Hạ Long', countryCode: 'VN', timeZoneId: 'Asia/Ho_Chi_Minh', status: 'ACTIVE' } } })
+    }
+    if (p.startsWith('/api/ships/')) {
+      return route.fulfill({ json: { success: true, data: { shipId: SHIP_ID, shipCode: 'OV-01', shipName: 'OceVie Explorer', status: 'IN_SERVICE', totalCapacity: 650, totalDecks: 5 } } })
+    }
+    return route.fulfill({ json: { success: true, data: [] } })
+  })
+
+  await page.goto(`/cruise-management/cruises/${CRUISE_ID}?section=staff`)
+  await expect(page.getByRole('heading', { name: 'Quy mô khách dự kiến & nhu cầu chuyến' })).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('tabpanel', { name: 'Phối hợp chuyến' }).getByText('600 khách')).toBeVisible()
+  // Obsolete notice must be gone
+  await expect(page.getByText(/Hiện chưa có chức năng lưu thay đổi số khách dự kiến/)).toHaveCount(0)
+
+  // Open adjustment dialog
+  await page.getByRole('button', { name: 'Điều chỉnh số khách dự kiến' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Điều chỉnh số khách dự kiến' })
+  await expect(dialog).toBeVisible()
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'crm-pax-scale-modal-1280x800.png') })
+
+  // PAX-E03/E04: invalid decimal & over-capacity send 0 PATCH requests
+  const input = dialog.getByLabel('Số khách dự kiến mới *')
+  await input.fill('300.5')
+  await dialog.getByRole('button', { name: 'Xác nhận điều chỉnh' }).click()
+  await expect(dialog.getByText(/không chứa dấu thập phân/i)).toBeVisible()
+  expect(patchPayloads.length).toBe(0)
+
+  await input.fill('700')
+  await dialog.getByRole('button', { name: 'Xác nhận điều chỉnh' }).click()
+  await expect(dialog.getByText(/vượt quá sức chứa tối đa/i)).toBeVisible()
+  expect(patchPayloads.length).toBe(0)
+
+  // PAX-E01/E02/E13/E16/E19: valid adjustment to 300
+  const beforeLoads = workforceLoads
+  await input.fill('300')
+  await dialog.getByRole('button', { name: 'Xác nhận điều chỉnh' }).click()
+
+  await expect(page.getByText(/Đã cập nhật quy mô khách: 600 → 300 khách/)).toBeVisible()
+  await expect(page.getByText(/Định biên khớp: WR-300/)).toBeVisible()
+  await expect(page.getByText(/1 đội đã chọn cần rà soát lại/)).toBeVisible()
+  await expect(page.getByText(/An toàn & Thuyền viên \(SAFETY_CREW\), Buồng phòng & Lưu trú \(HOTEL_CABIN\)/)).toBeVisible()
+  await expect(page.getByText(/Bảo hiểm cơ sở của Tài chính không bị tự động hủy/)).toBeVisible()
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'crm-pax-scale-impact-1280x800.png') })
+
+  expect(patchPayloads).toEqual([{ expectedPassengerCount: 300, expectedRevision: 12 }])
+  await expect.poll(() => workforceLoads).toBeGreaterThan(beforeLoads)
+})
