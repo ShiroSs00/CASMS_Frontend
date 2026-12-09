@@ -78,3 +78,66 @@ export const SHIP_BLOCKER_TARGET_LABELS: Record<string, string> = {
 export function formatShipBlockerTarget(target: string): string {
   return SHIP_BLOCKER_TARGET_LABELS[target] ?? target
 }
+
+export type ShipChangePreviewIdentityInput = {
+  cruiseId: string
+  currentShipId: string | null
+  newShipId: string
+  canProceed: boolean
+  blockers?: string[]
+  warnings?: string[]
+  capacitySufficient?: boolean | null
+  affectedCabinAssignmentsCount?: number | null
+  affectedOnboardActivitiesCount?: number | null
+  shipAssignmentSafety: ShipAssignmentSafety
+}
+
+export function verifyShipChangePreviewIdentity(
+  impact: ShipChangePreviewIdentityInput | null | undefined,
+  expected: {
+    cruiseId: string
+    currentShipId: string
+    requestedShipId: string
+  },
+): { ok: true } | { ok: false; reason: string } {
+  if (!impact) {
+    return { ok: false, reason: 'Chưa có kết quả kiểm tra đổi tàu từ máy chủ.' }
+  }
+  const safety = impact.shipAssignmentSafety
+  if (impact.cruiseId !== expected.cruiseId || safety.cruiseId !== expected.cruiseId) {
+    return { ok: false, reason: 'Phản hồi kiểm tra đổi tàu không khớp mã chuyến hiện tại. Vui lòng tải lại hồ sơ trước khi tiếp tục.' }
+  }
+  if (impact.currentShipId !== expected.currentShipId || safety.currentShipId !== expected.currentShipId) {
+    return { ok: false, reason: 'Tàu hiện tại trong phản hồi kiểm tra không khớp hồ sơ chuyến đang mở. Vui lòng tải lại hồ sơ và kiểm tra lại.' }
+  }
+  if (impact.newShipId !== expected.requestedShipId || safety.requestedShipId !== expected.requestedShipId) {
+    return { ok: false, reason: 'Tàu mục tiêu trong phản hồi kiểm tra không khớp lựa chọn hiện tại. Vui lòng kiểm tra lại.' }
+  }
+  if (safety.operation !== 'CHANGE' || !safety.assignmentChanged) {
+    return { ok: false, reason: 'Phản hồi kiểm tra không xác nhận đúng thao tác đổi tàu. Vui lòng tải lại hồ sơ trước khi tiếp tục.' }
+  }
+  return { ok: true }
+}
+
+function previewImpactFingerprint(impact: ShipChangePreviewIdentityInput): string {
+  const safety = impact.shipAssignmentSafety
+  return JSON.stringify({
+    canProceed: impact.canProceed && safety.canProceed,
+    capacitySufficient: impact.capacitySufficient ?? null,
+    affectedCabins: impact.affectedCabinAssignmentsCount ?? null,
+    affectedActivities: impact.affectedOnboardActivitiesCount ?? null,
+    blockers: [...(impact.blockers ?? []), ...safety.blockers],
+    warnings: impact.warnings ?? [],
+    actionableBlockers: safety.actionableBlockers,
+    postChangeReviewItems: safety.postChangeReviewItems,
+    approvalReason: safety.approvalImpact.reason,
+  })
+}
+
+export function shipChangeImpactMateriallyChanged(
+  previous: ShipChangePreviewIdentityInput | null | undefined,
+  next: ShipChangePreviewIdentityInput,
+): boolean {
+  if (!previous) return true
+  return previewImpactFingerprint(previous) !== previewImpactFingerprint(next)
+}

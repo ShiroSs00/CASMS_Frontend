@@ -29,7 +29,14 @@ import { CruiseDateTimeFields } from '../components/CruiseDateTimeFields'
 import styles from '../components/Cruises.module.css'
 import type { CruiseDraft, CruiseRecord, CruiseStatus, CruiseType, PortRecord } from '../model/cruise-record'
 import type { CruiseDetailView } from '../model/cruise-view'
-import { formatPostChangeReviewItem, formatShipBlockerTarget, type ActionableShipBlocker, type ShipAssignmentContext } from '../model/ship-assignment'
+import {
+  formatPostChangeReviewItem,
+  formatShipBlockerTarget,
+  shipChangeImpactMateriallyChanged,
+  verifyShipChangePreviewIdentity,
+  type ActionableShipBlocker,
+  type ShipAssignmentContext,
+} from '../model/ship-assignment'
 import type { ShipChangeImpactDto } from '../api/dto'
 import { validateCruiseDraft, localCruiseInput, type CruiseFormErrors } from '../model/cruise-validation'
 
@@ -255,6 +262,7 @@ export function CruiseFormPage() {
   })
   const [shipAssignmentContext, setShipAssignmentContext] = useState<ShipAssignmentContext | null>(null)
   const [shipPreviewAttempt, setShipPreviewAttempt] = useState(0)
+  const skipNextAutoPreviewKeyRef = useRef<string | null>(null)
   const [shipChangePreview, setShipChangePreview] = useState<{
     cruiseId: string
     currentShipId: string
@@ -303,6 +311,13 @@ export function CruiseFormPage() {
     eligible.data?.sourceVersionId === sourceId && eligible.data?.sourceVersionRevision === previewRevision &&
     Date.parse(eligible.data.departureDatetime) === scheduleInstant(draft.departureDatetime).getTime() ? eligible.data.ships : []
   const shipChangeRequested = Boolean(editing && cruiseId && storedCruise?.shipId && draft.shipId && draft.shipId !== storedCruise.shipId)
+  const shipChangePreviewIdentity = shipChangeRequested && cruiseId && storedCruise?.shipId && draft.shipId
+    ? verifyShipChangePreviewIdentity(shipChangePreview?.impact, {
+        cruiseId,
+        currentShipId: storedCruise.shipId,
+        requestedShipId: draft.shipId,
+      })
+    : { ok: true as const }
   const shipChangePreviewVerified = !shipChangeRequested || Boolean(
     shipChangePreview
     && !shipChangePreview.loading
@@ -312,6 +327,7 @@ export function CruiseFormPage() {
     && shipChangePreview.currentShipId === storedCruise?.shipId
     && shipChangePreview.requestedShipId === draft.shipId
     && shipChangePreview.cruiseRevision === (storedCruise?.revision ?? null)
+    && shipChangePreviewIdentity.ok
     && shipChangePreview.impact.canProceed
     && shipChangePreview.impact.shipAssignmentSafety.canProceed,
   )
@@ -381,6 +397,11 @@ export function CruiseFormPage() {
     const targetShipId = draft.shipId
     const currentShipId = storedCruise.shipId
     const cruiseRevision = storedCruise.revision ?? null
+    const autoPreviewKey = `${cruiseId}:${currentShipId}:${targetShipId}:${cruiseRevision ?? ''}`
+    if (skipNextAutoPreviewKeyRef.current === autoPreviewKey) {
+      skipNextAutoPreviewKeyRef.current = null
+      return
+    }
     const controller = new AbortController()
     setShipChangePreview({
       cruiseId,
@@ -393,6 +414,23 @@ export function CruiseFormPage() {
     })
     void cruiseApi.previewShipChange(cruiseId, targetShipId, controller.signal).then(impact => {
       if (controller.signal.aborted) return
+      const identity = verifyShipChangePreviewIdentity(impact, {
+        cruiseId,
+        currentShipId,
+        requestedShipId: targetShipId,
+      })
+      if (!identity.ok) {
+        setShipChangePreview({
+          cruiseId,
+          currentShipId,
+          requestedShipId: targetShipId,
+          cruiseRevision,
+          loading: false,
+          error: identity.reason,
+          impact: null,
+        })
+        return
+      }
       setShipChangePreview({
         cruiseId,
         currentShipId,
@@ -539,19 +577,129 @@ export function CruiseFormPage() {
         }
         let persisted = storedCruise
         let draftSaved = false
+        const prePatchImpact = shipChangePreview?.impact ?? null
+        let activeShipChangeImpact: ShipChangeImpactDto | null = prePatchImpact
+        let postPatchCruiseRevision: number | null = null
         if (draftFieldsChanged) {
           persisted = await cruiseApi.updateCruise(cruiseId, input, storedCruise)
           draftSaved = true
+          // HOTFIX-02: Invalidate pre-PATCH preview and persist updated draft fields immediately.
+          if (shipChanged) {
+            setShipChangePreview(null)
+            setStoredCruise(persisted)
+            setDraft(current => ({
+              ...current,
+              revision: persisted.revision ?? current.revision,
+              cruiseName: persisted.cruiseName,
+              departureDatetime: localCruiseInput(persisted.departureDatetime),
+              returnDatetime: localCruiseInput(persisted.returnDatetime),
+              departurePortId: persisted.departurePortId,
+              returnPortId: persisted.returnPortId,
+              shipId: nextShipId,
+            }))
+          }
         }
         if (shipChanged) {
           const op: ShipAssignmentIntent['operation'] = !prevShipId ? 'assign' : !nextShipId ? 'unassign' : 'change'
+          if (draftSaved) {
+            try {
+              const freshContext = await cruiseApi.assignmentContext(cruiseId)
+              setShipAssignmentContext(freshContext)
+              setAssignmentCapabilities(freshContext.allowedActions)
+              postPatchCruiseRevision = freshContext.cruiseRevision
+              const freshCapability = freshContext.allowedActions[op]
+              if (freshContext.shipId !== persisted.shipId || freshContext.shipId !== prevShipId) {
+                const reason = 'Tàu hiện tại trên máy chủ đã thay đổi so với hồ sơ trước khi lưu. Vui lòng đối chiếu lại trước khi đổi tàu.'
+                setErrors(current => ({ ...current, shipId: reason }))
+                setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng chưa thực hiện thay đổi tàu: ${reason}`)
+                return
+              }
+              if (!freshCapability?.allowed) {
+                const reason = freshCapability?.reason || 'Không được phép thay đổi phân công tàu sau khi cập nhật chuyến.'
+                setErrors(current => ({ ...current, shipId: reason }))
+                setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng chưa thể thay đổi tàu: ${reason}`)
+                return
+              }
+              if (op === 'change' && prevShipId && nextShipId) {
+                const [freshCompat, freshImpact] = await Promise.all([
+                  cruiseApi.shipCompatibility(cruiseId, nextShipId),
+                  cruiseApi.previewShipChange(cruiseId, nextShipId),
+                ])
+                const freshIdentity = verifyShipChangePreviewIdentity(freshImpact, {
+                  cruiseId,
+                  currentShipId: prevShipId,
+                  requestedShipId: nextShipId,
+                })
+                if (!freshIdentity.ok) {
+                  skipNextAutoPreviewKeyRef.current = `${cruiseId}:${prevShipId}:${nextShipId}:${freshContext.cruiseRevision}`
+                  setShipChangePreview({
+                    cruiseId,
+                    currentShipId: prevShipId,
+                    requestedShipId: nextShipId,
+                    cruiseRevision: freshContext.cruiseRevision,
+                    loading: false,
+                    error: freshIdentity.reason,
+                    impact: null,
+                  })
+                  setErrors(current => ({ ...current, shipId: freshIdentity.reason }))
+                  setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng chưa xác minh được bản xem trước đổi tàu mới: ${freshIdentity.reason}`)
+                  return
+                }
+                skipNextAutoPreviewKeyRef.current = `${cruiseId}:${prevShipId}:${nextShipId}:${freshContext.cruiseRevision}`
+                setShipChangePreview({
+                  cruiseId,
+                  currentShipId: prevShipId,
+                  requestedShipId: nextShipId,
+                  cruiseRevision: freshContext.cruiseRevision,
+                  loading: false,
+                  error: null,
+                  impact: freshImpact,
+                })
+                if (!freshCompat.compatible || !freshImpact.canProceed || !freshImpact.shipAssignmentSafety.canProceed) {
+                  const reason = freshCompat.issues[0]
+                    || freshImpact.shipAssignmentSafety.actionableBlockers[0]?.reason
+                    || freshImpact.blockers[0]
+                    || 'Tàu mục tiêu không còn đủ điều kiện sau khi cập nhật thông tin chuyến.'
+                  setErrors(current => ({ ...current, shipId: reason }))
+                  setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng không thể đổi sang tàu đã chọn: ${reason}`)
+                  return
+                }
+                if (shipChangeImpactMateriallyChanged(prePatchImpact, freshImpact)) {
+                  const reason = 'Tác động đổi tàu đã thay đổi sau khi lưu thông tin chuyến. Vui lòng rà soát lại thông tin mới và nhấn Lưu thay đổi để xác nhận đổi tàu.'
+                  setErrors(current => ({ ...current, shipId: reason }))
+                  setSubmitError(`Thông tin chuyến khởi hành đã được lưu. ${reason}`)
+                  return
+                }
+                activeShipChangeImpact = freshImpact
+              }
+            } catch (revalidateError) {
+              const reason = revalidateError instanceof Error ? revalidateError.message : 'Chưa thể kiểm tra lại điều kiện đổi tàu sau khi lưu.'
+              if (op === 'change' && prevShipId && nextShipId) {
+                const rev = postPatchCruiseRevision ?? persisted.revision ?? null
+                skipNextAutoPreviewKeyRef.current = `${cruiseId}:${prevShipId}:${nextShipId}:${rev ?? ''}`
+                setShipChangePreview({
+                  cruiseId,
+                  currentShipId: prevShipId,
+                  requestedShipId: nextShipId,
+                  cruiseRevision: rev,
+                  loading: false,
+                  error: reason,
+                  impact: null,
+                })
+              }
+              setErrors(current => ({ ...current, shipId: reason }))
+              setSubmitError(`Thông tin chuyến khởi hành đã được lưu, nhưng chưa thể xác minh lại điều kiện đổi tàu: ${reason}`)
+              return
+            }
+          }
+          const expectedRev = postPatchCruiseRevision ?? persisted.revision ?? draft.revision ?? null
           const capturedShipIntent: ShipAssignmentIntent = {
             userId: access.userId ?? '',
             cruiseId,
             operation: op,
             originalShipId: prevShipId,
             requestedShipId: nextShipId,
-            expectedCruiseRevision: persisted.revision ?? draft.revision ?? null,
+            expectedCruiseRevision: expectedRev,
             draftSaved,
           }
           try {
@@ -560,7 +708,6 @@ export function CruiseFormPage() {
             } else if (prevShipId && !nextShipId) {
               persisted = await cruiseApi.unassignShip(cruiseId)
             } else if (prevShipId && nextShipId) {
-              const expectedRev = persisted.revision ?? draft.revision
               if (expectedRev == null) throw new ApiError('Thiếu phiên bản chuyến để đổi tàu. Tải lại trang trước khi thử lại.', 409, 'STALE_REVISION')
               const changed = await cruiseApi.changeShip(cruiseId, nextShipId, expectedRev, 'Đổi tàu trên hồ sơ chuyến nháp')
               persisted = { ...persisted, shipId: changed.afterShipId, revision: changed.revision }
@@ -601,7 +748,7 @@ export function CruiseFormPage() {
           }
         }
         const reviewItemsAfterChange = shipChanged && prevShipId && nextShipId
-          ? (shipChangePreview?.impact?.shipAssignmentSafety.postChangeReviewItems ?? [])
+          ? (activeShipChangeImpact?.shipAssignmentSafety.postChangeReviewItems ?? [])
           : []
         guard.allowLeave()
         navigate(`/cruise-management/cruises/${persisted.cruiseId}`, {
@@ -1090,9 +1237,14 @@ export function CruiseFormPage() {
                 {isChangingShip && shipChangePreview?.error && (
                   <Notice title="Chưa kiểm tra được mức độ an toàn khi đổi tàu" tone="error">
                     <p>{shipChangePreview.error}</p>
-                    <Button type="button" tone="secondary" size="compact" onClick={() => setShipPreviewAttempt(v => v + 1)}>
-                      Kiểm tra lại
-                    </Button>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <Button type="button" tone="secondary" size="compact" onClick={() => { skipNextAutoPreviewKeyRef.current = null; setShipPreviewAttempt(v => v + 1) }}>
+                        Kiểm tra lại
+                      </Button>
+                      <Button type="button" tone="text" size="compact" onClick={() => setDetailAttempt(v => v + 1)}>
+                        Tải lại hồ sơ
+                      </Button>
+                    </div>
                   </Notice>
                 )}
                 {isChangingShip && previewSafety && (!shipChangePreview?.impact?.canProceed || !previewSafety.canProceed) && (
