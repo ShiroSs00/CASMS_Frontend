@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { ui } from '@/components/passenger/PassengerUI';
+import { VerifiedSuccessBadge } from '@/components/passenger/VerifiedSuccessBadge';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { checkInWindowState } from '@/features/home/voyage-home-model';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
@@ -334,7 +335,15 @@ function PassengerCheckIn({
 
       {(record || missing) && (
         <View style={ui.card}>
-          <Text accessibilityRole="header" style={ui.sectionTitle}>{stageTitle}</Text>
+          <View style={styles.stageHeaderRow}>
+            {current === 'BoardingReady' && (
+              <VerifiedSuccessBadge
+                size={26}
+                animate={action.isSuccess && action.data?.result.kind === 'completed'}
+              />
+            )}
+            <Text accessibilityRole="header" style={[ui.sectionTitle, { flexShrink: 1 }]}>{stageTitle}</Text>
+          </View>
           {!!record?.boardingBlockReason && (
             <View style={styles.warnBox}>
               <Text style={styles.warnText}>{record.boardingBlockReason}</Text>
@@ -462,6 +471,7 @@ function PassengerCheckIn({
 }
 
 const styles = StyleSheet.create({
+  stageHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   summaryCard: {
     backgroundColor: brand.navy,
     borderRadius: controls.cardRadius,

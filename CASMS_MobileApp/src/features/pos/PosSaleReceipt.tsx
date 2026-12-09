@@ -2,6 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { Disclosure, ui } from '@/components/passenger/PassengerUI';
+import { VerifiedSuccessBadge } from '@/components/passenger/VerifiedSuccessBadge';
 import { spacing } from '@/constants/ocevie';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
@@ -47,11 +48,14 @@ export function PosSaleReceipt({
   return (
     <View style={[styles.card, isReversed ? styles.cardReversed : confirmed ? styles.cardSuccess : null]}>
       <View style={styles.headerRow}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {isProduct
-            ? confirmed ? 'Kết quả ghi nhận sản phẩm' : 'Bản ghi bán sản phẩm'
-            : confirmed ? 'Kết quả ghi nhận dịch vụ' : 'Bản ghi sử dụng dịch vụ'}
-        </Text>
+        <View style={styles.titleWrap}>
+          {confirmed && !isReversed && <VerifiedSuccessBadge size={24} animate />}
+          <Text accessibilityRole="header" style={styles.title}>
+            {isProduct
+              ? confirmed ? 'Kết quả ghi nhận sản phẩm' : 'Bản ghi bán sản phẩm'
+              : confirmed ? 'Kết quả ghi nhận dịch vụ' : 'Bản ghi sử dụng dịch vụ'}
+          </Text>
+        </View>
         <PosStatusBadge
           label={isReversed ? 'Đã đảo ghi nhận' : 'Đã xác nhận'}
           tone={isReversed ? 'waiting' : 'completed'}
@@ -161,7 +165,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.xs,
   },
-  title: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: posTheme.text.primary },
+  titleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexShrink: 1,
+  },
+  title: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: posTheme.text.primary, flexShrink: 1 },
   amountBox: {
     backgroundColor: posTheme.surface.cardMuted,
     borderRadius: 12,

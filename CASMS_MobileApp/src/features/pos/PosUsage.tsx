@@ -1,12 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { uuid as nativeUuid } from 'expo';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { Disclosure } from '@/components/passenger/PassengerUI';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
+import { motion } from '@/constants/motion';
 import { controls, spacing } from '@/constants/ocevie';
 import { resolveServiceMedia } from '@/constants/passenger-media';
 import { Choice } from '@/features/passenger-actions/PassengerActionUI';
@@ -65,6 +68,57 @@ function normalizeSearch(value: string) {
     .replace(/đ/g, 'd')
     .toLowerCase()
     .trim();
+}
+
+type PosStepState = 'completed' | 'current' | 'blocked' | 'upcoming';
+
+function AnimatedPosStep({ label, state }: { label: string; state: PosStepState }) {
+  const reduced = useMotionPreference();
+  const emphasis = useSharedValue(state === 'current' || state === 'completed' ? 1 : 0);
+
+  useEffect(() => {
+    const target = state === 'current' || state === 'completed' ? 1 : 0;
+    if (reduced) {
+      cancelAnimation(emphasis);
+      emphasis.set(target);
+      return;
+    }
+    emphasis.set(
+      withTiming(target, {
+        duration: motion.status,
+        easing: Easing.bezier(...motion.easeOut),
+      }),
+    );
+    return () => {
+      cancelAnimation(emphasis);
+    };
+  }, [emphasis, reduced, state]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: 0.72 + 0.28 * emphasis.get(),
+    transform: [{ scale: 0.97 + 0.03 * emphasis.get() }],
+  }));
+
+  return (
+    <Animated.View
+      style={[
+        styles.stepChip,
+        state === 'completed' && styles.stepChipDone,
+        state === 'current' && styles.stepChipCurrent,
+        state === 'blocked' && styles.stepChipBlocked,
+        animatedStyle,
+      ]}>
+      <Text
+        style={[
+          styles.stepChipText,
+          (state === 'completed' || state === 'current') && styles.stepChipTextActive,
+          state === 'blocked' && styles.stepChipTextBlocked,
+        ]}
+        numberOfLines={1}>
+        {label}
+      </Text>
+    </Animated.View>
+  );
 }
 
 export function PosUsage() {
@@ -462,7 +516,12 @@ export function PosUsage() {
       }
 
       setReceipt(result);
-      hapticSuccess();
+      try {
+        assertScope();
+        hapticSuccess();
+      } catch {
+        // Scope changed; suppress obsolete tactile feedback.
+      }
       if (isProductPendingSale(work)) {
         setSelectedMenuSelectionId('');
         setProductQtyText('1');
@@ -593,7 +652,6 @@ export function PosUsage() {
           const result = await recoverPendingSale(pos.client, saved.sale, { terminalId, areaId, owner: pos.owner });
           assertScope();
           setReceipt(result);
-      hapticSuccess();
           setIssue(undefined);
           try {
             await clearPendingSale(saleScope, saved.sale.input.idempotencyKey);
@@ -762,26 +820,15 @@ export function PosUsage() {
             [4, '4. Xác nhận'],
           ] as const
         ).map(([stepNum, label]) => {
-          const done = stepNum < activeStep;
-          const current = stepNum === activeStep;
-          return (
-            <View
-              key={stepNum}
-              style={[
-                styles.stepChip,
-                done && styles.stepChipDone,
-                current && styles.stepChipCurrent,
-              ]}>
-              <Text
-                style={[
-                  styles.stepChipText,
-                  (done || current) && styles.stepChipTextActive,
-                ]}
-                numberOfLines={1}>
-                {label}
-              </Text>
-            </View>
-          );
+          const stepState: PosStepState =
+            hasBlockingPending && stepNum === activeStep
+              ? 'blocked'
+              : stepNum < activeStep
+                ? 'completed'
+                : stepNum === activeStep
+                  ? 'current'
+                  : 'upcoming';
+          return <AnimatedPosStep key={stepNum} label={label} state={stepState} />;
         })}
       </View>
 
@@ -1305,8 +1352,13 @@ const styles = StyleSheet.create({
     backgroundColor: posTheme.brand.tealSoft,
     borderColor: posTheme.brand.teal,
   },
+  stepChipBlocked: {
+    backgroundColor: posTheme.status.waiting.background,
+    borderColor: posTheme.status.waiting.border,
+  },
   stepChipText: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: posTheme.text.muted },
   stepChipTextActive: { color: posTheme.text.primary, fontWeight: '700' },
+  stepChipTextBlocked: { color: posTheme.status.waiting.foreground, fontWeight: '700' },
   stepCard: {
     backgroundColor: posTheme.surface.card,
     borderRadius: posTheme.metrics.cardRadius,

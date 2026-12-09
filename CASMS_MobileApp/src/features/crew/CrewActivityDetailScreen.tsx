@@ -93,16 +93,20 @@ function isUncertainMutationError(error: unknown): boolean {
   return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
 }
 
-function assertCrewScopeActive(backend: string, owner: string, signedInAt: number): void {
+function isCrewScopeActive(backend: string, owner: string, signedInAt: number): boolean {
   const live = useAuth.getState();
-  if (
-    live.status !== 'authenticated' ||
-    !live.session ||
-    live.session.expiresAt <= Date.now() ||
-    live.session.user.id !== owner ||
-    live.session.signedInAt !== signedInAt ||
-    getApiUrl() !== backend
-  ) {
+  return (
+    live.status === 'authenticated' &&
+    Boolean(live.session) &&
+    live.session!.expiresAt > Date.now() &&
+    live.session!.user.id === owner &&
+    live.session!.signedInAt === signedInAt &&
+    getApiUrl() === backend
+  );
+}
+
+function assertCrewScopeActive(backend: string, owner: string, signedInAt: number): void {
+  if (!isCrewScopeActive(backend, owner, signedInAt)) {
     throw new ApiError('Phiên làm việc nhân viên đã thay đổi. Chưa gửi thao tác.', 409, 'CREW_SCOPE_CHANGED');
   }
 }
@@ -458,8 +462,8 @@ export function CrewActivityDetailScreen({ activityId }: { activityId: string })
 
         updateParticipationInCache(verified);
         await clearPendingActivityAttendance(candidateEntry);
-        hapticSuccess();
-        if (mountedRef.current) {
+        if (mountedRef.current && isCrewScopeActive(crew.backend, crew.owner, crew.signedInAt)) {
+          hapticSuccess();
           setBanner({
             tone: 'completed',
             title: `Đã ${crewAttendanceActionLabels[action].toLowerCase()}`,

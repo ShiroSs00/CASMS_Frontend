@@ -1,8 +1,19 @@
+import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
+import { motion } from '@/constants/motion';
 import { brand, controls, lightTheme, spacing } from '@/constants/ocevie';
 import { usePassengerLayout } from '@/hooks/use-passenger-layout';
 import { hapticSelection } from '@/lib/haptics';
+
+import { useMotionPreference } from './useMotionPreference';
 
 export type SegmentedOption<T extends string> = {
   key: T;
@@ -10,11 +21,78 @@ export type SegmentedOption<T extends string> = {
   count?: number;
 };
 
+function SegmentItem({
+  displayLabel,
+  active,
+  disabled,
+  stackVertically,
+  wrapItems,
+  onPress,
+}: {
+  displayLabel: string;
+  active: boolean;
+  disabled: boolean;
+  stackVertically: boolean;
+  wrapItems: boolean;
+  onPress: () => void;
+}) {
+  const reduced = useMotionPreference();
+  const focusProgress = useSharedValue(active ? 1 : 0);
+
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(focusProgress);
+      focusProgress.set(active ? 1 : 0);
+      return;
+    }
+    focusProgress.set(
+      withTiming(active ? 1 : 0, {
+        duration: motion.tab,
+        easing: Easing.bezier(...motion.easeOut),
+      }),
+    );
+    return () => {
+      cancelAnimation(focusProgress);
+    };
+  }, [active, focusProgress, reduced]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    opacity: focusProgress.get(),
+    transform: [{ scaleX: 0.4 + 0.6 * focusProgress.get() }],
+  }));
+
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={displayLabel}
+      accessibilityState={{ selected: active, disabled }}
+      disabled={disabled}
+      android_ripple={{ color: brand.tealSoft }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.item,
+        !stackVertically && !wrapItems && styles.itemFlex,
+        wrapItems && styles.itemWrap,
+        stackVertically && styles.itemStacked,
+        active && styles.itemActive,
+        pressed && !active && !disabled && styles.itemPressed,
+        disabled && styles.itemDisabled,
+      ]}>
+      <Text
+        style={[styles.label, active && styles.labelActive]}
+        numberOfLines={stackVertically ? 3 : 2}>
+        {displayLabel}
+      </Text>
+      <Animated.View pointerEvents="none" style={[styles.activeBar, indicatorStyle]} />
+    </Pressable>
+  );
+}
+
 /**
- * Responsive OceVie segmented control (UX-F01, UX-F03):
+ * Responsive OceVie segmented control (UX-F01, UX-F03, MOTION-F04):
  * - Enforces >= 48dp effective touch targets on every segment.
- * - Adapts to narrow widths and large system font scales (>= 1.3x) by wrapping/stacking
- *   instead of truncating Vietnamese labels to a single line.
+ * - Per-item UI-thread Reanimated indicator safe for row, wrapped, and stacked layouts.
+ * - Adapts to narrow widths and large system font scales (>= 1.3x) without truncating labels.
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -47,32 +125,18 @@ export function SegmentedControl<T extends string>({
         const displayLabel =
           option.count !== undefined ? `${option.label} (${option.count})` : option.label;
         return (
-          <Pressable
+          <SegmentItem
             key={option.key}
-            accessibilityRole="tab"
-            accessibilityLabel={displayLabel}
-            accessibilityState={{ selected: active, disabled }}
+            displayLabel={displayLabel}
+            active={active}
             disabled={disabled}
-            android_ripple={{ color: brand.tealSoft }}
+            stackVertically={stackVertically}
+            wrapItems={wrapItems}
             onPress={() => {
               if (!active) hapticSelection();
               onSelect(option.key);
             }}
-            style={({ pressed }) => [
-              styles.item,
-              !stackVertically && !wrapItems && styles.itemFlex,
-              wrapItems && styles.itemWrap,
-              stackVertically && styles.itemStacked,
-              active && styles.itemActive,
-              pressed && !active && !disabled && styles.itemPressed,
-              disabled && styles.itemDisabled,
-            ]}>
-            <Text
-              style={[styles.label, active && styles.labelActive]}
-              numberOfLines={stackVertically ? 3 : 2}>
-              {displayLabel}
-            </Text>
-          </Pressable>
+          />
         );
       })}
     </View>
@@ -104,6 +168,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderCurve: 'continuous',
+    overflow: 'hidden',
   },
   itemFlex: {
     flex: 1,
@@ -137,5 +202,13 @@ const styles = StyleSheet.create({
   labelActive: {
     color: brand.tealDark,
     fontWeight: '700',
+  },
+  activeBar: {
+    position: 'absolute',
+    bottom: 0,
+    width: 24,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: brand.teal,
   },
 });

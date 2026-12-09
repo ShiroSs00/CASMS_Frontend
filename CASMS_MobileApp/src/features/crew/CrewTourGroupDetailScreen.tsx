@@ -87,16 +87,20 @@ function isGuideRevokedError(error: unknown): boolean {
   );
 }
 
-function assertCrewScopeActive(backend: string, owner: string, signedInAt: number): void {
+function isCrewScopeActive(backend: string, owner: string, signedInAt: number): boolean {
   const live = useAuth.getState();
-  if (
-    live.status !== 'authenticated' ||
-    !live.session ||
-    live.session.expiresAt <= Date.now() ||
-    live.session.user.id !== owner ||
-    live.session.signedInAt !== signedInAt ||
-    getApiUrl() !== backend
-  ) {
+  return (
+    live.status === 'authenticated' &&
+    Boolean(live.session) &&
+    live.session!.expiresAt > Date.now() &&
+    live.session!.user.id === owner &&
+    live.session!.signedInAt === signedInAt &&
+    getApiUrl() === backend
+  );
+}
+
+function assertCrewScopeActive(backend: string, owner: string, signedInAt: number): void {
+  if (!isCrewScopeActive(backend, owner, signedInAt)) {
     throw new ApiError('Phiên làm việc nhân viên đã thay đổi. Chưa gửi thao tác.', 409, 'CREW_SCOPE_CHANGED');
   }
 }
@@ -389,8 +393,8 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
 
         updatePassengerRowInCache(verified);
         await clearPendingTourAttendance(candidateEntry);
-        hapticSuccess();
-        if (mountedRef.current) {
+        if (mountedRef.current && isCrewScopeActive(crew.backend, crew.owner, crew.signedInAt)) {
+          hapticSuccess();
           setBanner({
             tone: 'completed',
             title: kind === 'departure' ? 'Đã điểm danh khởi hành' : 'Đã xác nhận quay về',

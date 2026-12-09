@@ -14,8 +14,10 @@ import { brand, lightTheme } from '@/constants/ocevie';
 import { useMotionPreference } from './useMotionPreference';
 
 /**
- * Lightweight Reanimated progress indicator for authoritative ratios (entitlement quota,
- * spending allowance, verified attendance progress). Never animates unknown values from zero.
+ * Transform-based (scaleX) Reanimated progress bar (MOTION-F02):
+ * - Runs on the UI thread with zero per-frame layout passes.
+ * - Left-aligned transformOrigin with outer-track clipping for clean rounded ends.
+ * - Never animates unknown values from zero; respects reduced motion and cancels on unmount.
  */
 export function AnimatedProgressBar({
   ratio,
@@ -52,7 +54,7 @@ export function AnimatedProgressBar({
   }, [clamped, progress, reduced]);
 
   const fillStyle = useAnimatedStyle(() => ({
-    width: `${Math.round(progress.get() * 1000) / 10}%`,
+    transform: [{ scaleX: progress.get() }],
   }));
 
   return (
@@ -87,5 +89,7 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
+    width: '100%',
+    transformOrigin: 'left',
   },
 });

@@ -5,6 +5,7 @@ import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
+import { VerifiedSuccessBadge } from '@/components/passenger/VerifiedSuccessBadge';
 import { spacing } from '@/constants/ocevie';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { ConfirmAction } from '@/features/passenger-actions/PassengerActionUI';
@@ -250,7 +251,9 @@ export function PosCardAction({
       await clearPendingCardIssue(recoveryScope, operationId);
       cleared = true;
       pos.assertReady();
-      hapticSuccess();
+      if (mountedRef.current) {
+        hapticSuccess();
+      }
       uncertain.current = false;
       onJournalUpdated?.();
       if (mountedRef.current) {
@@ -371,10 +374,13 @@ export function PosCardAction({
 
       {phase === 'done' && resultInfo ? (
         <View style={styles.doneBox}>
-          <PosStatusBadge
-            label={isIssueMode ? 'Đã cấp thẻ thành công' : 'Đã xác minh thẻ trong chuyến'}
-            tone="completed"
-          />
+          <View style={styles.doneHeaderRow}>
+            <VerifiedSuccessBadge size={24} animate />
+            <PosStatusBadge
+              label={isIssueMode ? 'Đã cấp thẻ thành công' : 'Đã xác minh thẻ trong chuyến'}
+              tone="completed"
+            />
+          </View>
           <Text style={styles.resultName}>{resultInfo.passengerName}</Text>
           {!!resultInfo.confirmedAt && (
             <Text style={styles.resultMeta}>
@@ -512,6 +518,11 @@ const styles = StyleSheet.create({
     borderColor: posTheme.status.completed.border,
     padding: spacing.md,
     gap: spacing.sm,
+  },
+  doneHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   resultName: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: posTheme.text.primary },
   resultMeta: { fontSize: 13, lineHeight: 18, color: posTheme.text.secondary },
