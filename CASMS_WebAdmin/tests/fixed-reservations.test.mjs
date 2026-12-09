@@ -26,7 +26,7 @@ test('summary keeps held places separate from accepting slots', () => {
 })
 test('business copy directs action without exposing internal codes', () => {
   assert.match(reservationMessage('FIXED_SLOT_PLACEMENT_REQUIRED'),/Quản lý tàu/)
-  assert.match(reservationMessage('FIXED_SLOT_SHARED_CAPACITY'),/cùng giờ/)
+  assert.match(reservationMessage('FIXED_SLOT_SHARED_CAPACITY'),/khu vực.*POS.*trong khoảng giờ/)
   assert.doesNotMatch(reservationMessage('UNKNOWN_SERVER_CODE'),/UNKNOWN_SERVER_CODE/)
 })
 test('fixed-slot writes require OPS and validation permission; legacy ASM does not gain access', () => {

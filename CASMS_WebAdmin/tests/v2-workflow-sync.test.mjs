@@ -8,16 +8,9 @@ import {
   staffingError,
   staffingStatusLabel,
 } from '../src/features/cruises/staffing/staffing-api.ts'
-import {
-  buildAsmPackageLink,
-  FORBIDDEN_V2_STAFFING_ACTIONS,
-  getV2DossierLink,
-  isForbiddenV2StaffingAction,
-  isOpsActionableStaffingRequest,
-  isV2HistoricalStatus,
-  isVoyageServiceConflictError,
-  parsePackageBenefitUnboundErrors,
-} from '../src/features/cruises/staffing/v2-workflow.ts'
+import { buildAsmPackageLink, parsePackageBenefitUnboundErrors } from '../src/features/cruises/model/package-benefit-errors.ts'
+import { crmV3StatusLabel } from '../src/features/cruises/model/crm-v3-workflow.ts'
+import { isShipManagerActionableStaffing } from '../src/features/cruises/staffing/ship-operations-model.ts'
 
 const CRUISE_ID = '11111111-1111-4111-8111-111111111111'
 const OFFER_A = '22222222-2222-4222-8222-222222222222'
@@ -41,61 +34,24 @@ function makeRequest(overrides = {}) {
   }
 }
 
-test('[MOCKED][V2-AC01/05/07] V2 transition guard blocks forbidden standalone actions client-side without network call', async () => {
-  const v2Req = makeRequest({ workflowVersion: 'V2', status: 'HR_SUBMITTED' })
-  for (const action of ['PLANNER_CONFIRMED', 'OPS_APPROVED', 'OPS_RETURN_CRM', 'SHIP_CONFIRMED', 'RETURNED', 'SEND_TO_HR']) {
-    assert.equal(FORBIDDEN_V2_STAFFING_ACTIONS.has(action), true)
-    assert.equal(isForbiddenV2StaffingAction(v2Req, action), true)
-    await assert.rejects(
-      () => staffingApi.transition(v2Req, action),
-      err => err instanceof ApiError && err.status === 409 && err.code === 'STAFFING_REVIEW_IN_CRUISE_PLAN',
-    )
+test('[HF01][migration] retired standalone actions fail closed without a network write', async t => {
+  let writes = 0
+  t.mock.method(globalThis, 'fetch', async () => { writes++; throw new Error('Unexpected network') })
+  for (const workflowVersion of ['LEGACY', 'V2', 'V3']) {
+    for (const action of ['PLANNER_CONFIRMED', 'OPS_APPROVED', 'OPS_RETURN_CRM', 'SHIP_CONFIRMED', 'RETURNED', 'SEND_TO_HR', 'HR_SUBMITTED', 'HR_RETURN_SHIP']) {
+      await assert.rejects(staffingApi.transition(makeRequest({ workflowVersion }), action), error => error instanceof ApiError && error.status === 409)
+    }
   }
-
-  // Allowed V2 actions are NOT blocked by the guard
-  for (const allowed of ['SHIP_CHECKED', 'HR_SUBMITTED', 'SHIP_RETURN_ASM', 'HR_RETURN_SHIP', 'CRM_RETURN_HR', 'CRM_RETURN_SHIP']) {
-    assert.equal(isForbiddenV2StaffingAction(v2Req, allowed), false)
-  }
-
-  // LEGACY workflow retains full action union
-  const legacyReq = makeRequest({ workflowVersion: 'LEGACY', status: 'HR_SUBMITTED' })
-  for (const action of ['PLANNER_CONFIRMED', 'OPS_APPROVED', 'OPS_RETURN_CRM', 'SHIP_CONFIRMED', 'RETURNED', 'SEND_TO_HR']) {
-    assert.equal(isForbiddenV2StaffingAction(legacyReq, action), false)
-  }
+  assert.equal(writes, 0)
 })
 
-test('[MOCKED][V2-AC05] V2 HR_SUBMITTED uses exact Vietnamese label and routes CRM to Cruise Plan dossier', () => {
-  const v2HrSubmitted = makeRequest({ workflowVersion: 'V2', status: 'HR_SUBMITTED' })
-  assert.equal(staffingStatusLabel(v2HrSubmitted), 'Chờ Quản lý lịch trình rà soát hồ sơ')
-
-  const legacyHrSubmitted = makeRequest({ workflowVersion: 'LEGACY', status: 'HR_SUBMITTED' })
-  assert.equal(staffingStatusLabel(legacyHrSubmitted), 'Chờ Quản lý tàu xác nhận')
-
-  const crmLink = getV2DossierLink(v2HrSubmitted, 'CRM')
-  assert.ok(crmLink)
-  assert.equal(crmLink.label, 'Mở hồ sơ chuyến')
-  assert.equal(crmLink.to, `/admin/cruises/${CRUISE_ID}?section=preparation`)
-
-  // Ship Manager has no V2 action link at HR_SUBMITTED
-  assert.equal(getV2DossierLink(v2HrSubmitted, 'SHIP'), null)
-})
-
-test('[MOCKED][V2-AC07] OPS standalone staffing queue excludes V2 PLANNER_CONFIRMED and links to dossier review', () => {
-  const v2PlannerConfirmed = makeRequest({ workflowVersion: 'V2', status: 'PLANNER_CONFIRMED' })
-  assert.equal(isOpsActionableStaffingRequest(v2PlannerConfirmed), false)
-
-  const opsLink = getV2DossierLink(v2PlannerConfirmed, 'OPS')
-  assert.ok(opsLink)
-  assert.equal(opsLink.to, '/admin/cruise-plan-reviews?mode=tour-dossiers&filter=pending')
-
-  // LEGACY OPS queue preserved
-  assert.equal(isOpsActionableStaffingRequest(makeRequest({ workflowVersion: 'LEGACY', status: 'PLANNER_CONFIRMED' })), true)
-  assert.equal(isOpsActionableStaffingRequest(makeRequest({ workflowVersion: 'LEGACY', status: 'HR_APPROVED' })), true)
-
-  // Historical V2 statuses detected for read-only guidance
-  assert.equal(isV2HistoricalStatus('SHIP_REVIEWED'), true)
-  assert.equal(isV2HistoricalStatus('SHIP_CONFIRMED'), true)
-  assert.equal(isV2HistoricalStatus('HR_SUBMITTED'), false)
+test('[HF01][migration] V3 labels use current workflow; historical snapshots stay read-only', () => {
+  assert.equal(staffingStatusLabel(makeRequest({ workflowVersion: 'V3', status: 'PLANNER_CONFIRMED' })), crmV3StatusLabel('PLANNER_CONFIRMED'))
+  for (const workflowVersion of ['LEGACY', 'V2']) {
+    assert.match(staffingStatusLabel(makeRequest({ workflowVersion })), /Chỉ xem/)
+    assert.equal(isShipManagerActionableStaffing(makeRequest({ workflowVersion, status: 'PENDING_SHIP_REVIEW' })), false)
+  }
+  assert.equal(isShipManagerActionableStaffing(makeRequest({ workflowVersion: 'V3', status: 'PENDING_SHIP_REVIEW' })), true)
 })
 
 test('[MOCKED][V2-AC03] PACKAGE_BENEFIT_UNBOUND parses both nested and top-level errors and avoids random offer guessing', () => {
@@ -138,7 +94,7 @@ test('[MOCKED][V2-AC03] PACKAGE_BENEFIT_UNBOUND parses both nested and top-level
   assert.equal(parsedNested.unboundGroups[0].ambiguous, false)
   assert.equal(
     buildAsmPackageLink(CRUISE_ID, parsedNested.unboundGroups[0].offerId),
-    `/admin/cruises/${CRUISE_ID}?work=program&asmTab=packages&offerId=${OFFER_A}`,
+    `/asm/preparation/${CRUISE_ID}/packages?offerId=${OFFER_A}`,
   )
   assert.deepEqual(parsedNested.otherIssues, ['Hoạt động Gala Dinner chưa chọn khu vực.'])
 
@@ -153,7 +109,7 @@ test('[MOCKED][V2-AC03] PACKAGE_BENEFIT_UNBOUND parses both nested and top-level
   assert.equal(parsedAmbiguous.unboundGroups[0].ambiguous, true)
   assert.equal(
     buildAsmPackageLink(CRUISE_ID, parsedAmbiguous.unboundGroups[0].offerId),
-    `/admin/cruises/${CRUISE_ID}?work=program&asmTab=packages`,
+    `/asm/preparation/${CRUISE_ID}/packages`,
   )
 
   // 3. Top-level PACKAGE_BENEFIT_UNBOUND
@@ -167,7 +123,6 @@ test('[MOCKED][V2-AC03] PACKAGE_BENEFIT_UNBOUND parses both nested and top-level
 
 test('[MOCKED][V2-AC09] STAFF_VOYAGE_SERVICE_CONFLICT and V2 business error codes map to clear Vietnamese copy', () => {
   const conflict = new ApiError('Nhân viên đã được phân công cho dịch vụ khác trên chuyến này.', 409, 'STAFF_VOYAGE_SERVICE_CONFLICT')
-  assert.equal(isVoyageServiceConflictError(conflict), true)
   assert.match(staffingError(conflict), /một dịch vụ trong cùng chuyến/)
   assert.match(businessErrorMessage('STAFF_VOYAGE_SERVICE_CONFLICT', ''), /một dịch vụ trong cùng chuyến/)
   assert.match(businessErrorMessage('STAFFING_REVIEW_IN_CRUISE_PLAN', ''), /hồ sơ chuyến khởi hành/)
@@ -177,14 +132,14 @@ test('[MOCKED][V2-AC09] STAFF_VOYAGE_SERVICE_CONFLICT and V2 business error code
 
 test('[MOCKED][V2-AC03] cruiseContextReturn preserves valid offerId for ASM packages deep-link', () => {
   const valid = cruiseContextReturn(
-    `/admin/cruises/${CRUISE_ID}?work=program&asmTab=packages&offerId=${OFFER_A}`,
+    `/asm/preparation/${CRUISE_ID}/packages?offerId=${OFFER_A}`,
     CRUISE_ID,
   )
-  assert.equal(valid, `/admin/cruises/${CRUISE_ID}?work=program&asmTab=packages&offerId=${OFFER_A}`)
+  assert.equal(valid, `/asm/preparation/${CRUISE_ID}/packages?offerId=${OFFER_A}`)
 
   const invalidOffer = cruiseContextReturn(
     `/admin/cruises/${CRUISE_ID}?work=program&asmTab=packages&offerId=not-a-uuid`,
     CRUISE_ID,
   )
-  assert.equal(invalidOffer, `/admin/cruises/${CRUISE_ID}?work=program&asmTab=packages`)
+  assert.equal(invalidOffer, `/asm/preparation/${CRUISE_ID}/packages`)
 })

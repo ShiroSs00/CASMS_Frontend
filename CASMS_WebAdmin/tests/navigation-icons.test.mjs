@@ -21,15 +21,15 @@ test('each role renders explicit semantic navigation icons and permission-safe d
 test('booking navigation uses common metadata for lookup, sale catalogue and detail parent',()=>{
   const roles=['BOOKING_AGENT']
   const items=roleNavigationGroups(roles,access(roles)).flatMap(group=>group.items)
-  for(const route of ['/admin/bookings','/admin/bookings/cruises','/admin/bookings/lookup'])assert(items.some(item=>item.to===route),route)
-  assert.equal(items.find(item=>item.to==='/admin/bookings').icon,'bookOpen')
-  assert.equal(items.find(item=>item.to==='/admin/bookings/lookup').icon,'search')
+  for(const route of ['/booking-agent/bookings','/booking-agent/bookings/cruises','/booking-agent/bookings/lookup'])assert(items.some(item=>item.to===route),route)
+  assert.equal(items.find(item=>item.to==='/booking-agent/bookings').icon,'bookOpen')
+  assert.equal(items.find(item=>item.to==='/booking-agent/bookings/lookup').icon,'search')
 })
 
 test('multi-role navigation retains semantic icons and fails closed while permissions load',()=>{
   const roles=['ACTIVITY_SERVICE_MANAGER','ONBOARD_STAFF','BOOKING_AGENT']
-  const items=roleNavigationGroups(roles,access(roles)).flatMap(group=>group.items)
-  assert(items.some(item=>item.to==='/admin/services'&&item.icon==='conciergeBell'))
-  assert(items.some(item=>item.to==='/admin/bookings/lookup'&&item.icon==='search'))
+  const items=['asm','booking-agent'].flatMap(workspace=>roleNavigationGroups(roles,access(roles),workspace).flatMap(group=>group.items))
+  assert(items.some(item=>item.to==='/asm/catalog/services'&&item.icon==='conciergeBell'))
+  assert(items.some(item=>item.to==='/booking-agent/bookings/lookup'&&item.icon==='search'))
   assert.deepEqual(roleNavigationGroups(roles,{...access(roles),status:'loading'}),[])
 })

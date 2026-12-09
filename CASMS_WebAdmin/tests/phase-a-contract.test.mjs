@@ -74,10 +74,11 @@ test('ASM uses only server activity areas on the assigned ship and its effective
   assert.match(programServiceLabel({ name: 'Dịch vụ', configuredOnShip: true }), /Đã gán trên boong/)
 })
 
-test('HR shortfall only counts staffing need assignments', () => {
-  assert.equal(staffingMissing({ ...snapshot, needs: [{ requiredCount: 2, assignedUserIds: ['employee'] }] }), 1)
-  assert.equal(staffingMissing({ ...snapshot, shipPlanStale: true,
-    needs: [{ requiredCount: 2, assignedUserIds: [] }] }), 2)
+test('retired staffing snapshots do not report zero as current readiness', () => {
+  // BE 0fb1832c rejects Legacy/V2 writes; historical counts cannot approve V3.
+  for (const assignedUserIds of [['employee'], []]) {
+    assert.equal(staffingMissing({ ...snapshot, needs: [{ requiredCount: 2, assignedUserIds }] }), null)
+  }
 })
 
 const technical = {
@@ -131,17 +132,17 @@ test('budget must exist before POST and staffing reads the new schedule revision
     const path = String(url).replace(/^.*\/api/, '')
     calls.push([init.method, path, init.body && JSON.parse(init.body)])
     if (path.endsWith('/operating-budget')) hasOperatingBudget = true
-    const data = init.method === 'GET' ? { hasOperatingBudget, scheduleRevision: hasOperatingBudget ? 42 : 41, request: null } : snapshot
+    const data = init.method === 'GET' ? { hasOperatingBudget, scheduleRevision: hasOperatingBudget ? 42 : 41, request: null, services: [] } : { ...snapshot, status: 'PENDING_ASM', workflowVersion: 'V3' }
     return Response.json({ success: true, data })
   })
-  await assert.rejects(staffingApi.send('cruise'), { code: 'PREPARATION_BUDGET_REQUIRED' })
+  await assert.rejects(staffingApi.send('cruise', { workflowVersion: 'V3', assignedManagersConfirmed: true }), { code: 'PREPARATION_BUDGET_REQUIRED' })
   assert.equal(calls.length, 1)
   await preparationApi.saveOperatingBudget('cruise', 21, '9007199254740993')
-  await staffingApi.send('cruise')
+  await staffingApi.send('cruise', { workflowVersion: 'V3', assignedManagersConfirmed: true })
   assert.deepEqual(calls.slice(1), [
     ['PUT', '/cruise/cruise/preparation/operating-budget', { expectedRevision: 21, amountVnd: '9007199254740993' }],
     ['GET', '/cruises/cruise/staffing-requests', undefined],
-    ['POST', '/cruises/cruise/staffing-requests', { scheduleRevision: 42, requirements: [] }],
+    ['POST', '/cruises/cruise/staffing-requests', { scheduleRevision: 42, workflowVersion: 'V3' }],
   ])
 })
 
