@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
-    "dev:deploy": "vite --mode deploy --port 5173 --strictPort",
+    "dev:deploy": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','deploy','--port','5173','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_API_BASE_URL:process.env.VITE_API_BASE_URL||'/api',CASMS_API_PROXY_TARGET:process.env.CASMS_API_PROXY_TARGET||'https://fcraft.io.vn'}}).on('exit',c=>process.exit(c??1)))\"",
     "dev:local": "vite --mode development --port 5173 --strictPort",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
