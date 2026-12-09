@@ -22,16 +22,39 @@ export function CabinOnlyPricePreview({ preview, cabins }: { preview: CabinPrice
 
 export function CabinOnlyBookingSummary({ quote, paymentPlan, priceChanged }: { quote: Quote; paymentPlan: string; priceChanged: boolean }) {
   const rooms = new Map<string, { number: string; type: string; count: number; amount: number }>()
+  let derivedCabinSubtotal = 0
+  let derivedPackageSubtotal = 0
+  let derivedPackageGross = 0
+  let derivedPackageDiscount = 0
+  let derivedInsuranceSubtotal = 0
+  let hasBundle = false
+  let hasInsurance = false
   for (const line of quote.lineItems ?? []) {
+    if (line.servicePackageId) hasBundle = true
+    if (line.optionalInsuranceSelectionId) hasInsurance = true
+    derivedCabinSubtotal += line.cabinPrice ?? 0
+    derivedPackageSubtotal += line.packagePrice ?? 0
+    derivedPackageGross += line.servicePackageGrossPrice ?? line.packagePrice ?? 0
+    derivedPackageDiscount += line.servicePackageDiscountAmount ?? 0
+    derivedInsuranceSubtotal += line.optionalInsuranceAmount ?? 0
     if (!line.cabinId || !line.cabinNumber || !line.cabinType || line.cabinPrice == null) continue
     const room = rooms.get(line.cabinId)
-    if (room) room.count++
-    else rooms.set(line.cabinId, { number: line.cabinNumber, type: line.cabinType, count: 1, amount: line.cabinPrice })
+    if (room) {
+      room.count++
+      if (line.cabinPrice > 0) room.amount = line.cabinPrice
+    } else {
+      rooms.set(line.cabinId, { number: line.cabinNumber, type: line.cabinType, count: 1, amount: line.cabinPrice })
+    }
   }
   const fmt = (value: number | null | undefined) => quoteMoney(value, quote.currency)
   const taxFeeRows = buildQuoteTaxFeeRows(quote, quote.currency)
+  const cabinSubtotal = quote.subtotalCabinAmount ?? derivedCabinSubtotal
+  const packageGross = quote.subtotalPackageGrossAmount ?? (hasBundle ? derivedPackageGross : null)
+  const packageDiscount = quote.packageDiscountAmount ?? (hasBundle ? derivedPackageDiscount : null)
+  const packageNet = quote.subtotalPackageAmount ?? (hasBundle ? derivedPackageSubtotal : null)
+  const insuranceTotal = quote.subtotalInsuranceAmount ?? (hasInsurance ? derivedInsuranceSubtotal : null)
 
-  return <Panel title="Báo giá thanh toán theo phòng">
+  return <Panel title="Báo giá thanh toán chính thức">
     <div className={styles.groups}>
       {priceChanged && <Notice tone="warning" title="Báo giá đã thay đổi">Giá hoặc phiên bản phê duyệt khác với lần tính tạm. Hãy kiểm tra giá mới theo từng phòng và tổng tiền trước khi xác nhận.</Notice>}
       <RecordFacts entries={[...rooms.values()].map(room => [
@@ -39,9 +62,13 @@ export function CabinOnlyBookingSummary({ quote, paymentPlan, priceChanged }: { 
         fmt(room.amount),
       ])} />
       <RecordFacts entries={[
-        ['Tổng giá phòng cả chuyến', fmt(quote.subtotalAmount)],
+        ['Giá phòng', fmt(cabinSubtotal)],
+        ...(hasBundle || (packageGross ?? 0) > 0 ? [['Giá gói dịch vụ trước ưu đãi', fmt(packageGross)]] as const : []),
+        ...((packageDiscount ?? 0) > 0 ? [['Ưu đãi gói dịch vụ', `-${fmt(packageDiscount)}`]] as const : []),
+        ...(hasBundle || (packageNet ?? 0) > 0 ? [['Giá gói dịch vụ sau ưu đãi', fmt(packageNet)]] as const : []),
+        ...(hasInsurance || (insuranceTotal ?? 0) > 0 ? [['Bảo hiểm bổ sung', fmt(insuranceTotal)]] as const : []),
         ...taxFeeRows,
-        ['Tổng tiền báo giá', <strong className={styles.amount}>{fmt(quote.totalAmount)}</strong>],
+        ['Tổng tiền thanh toán', <strong className={styles.amount}>{fmt(quote.totalAmount)}</strong>],
         ['Hình thức thanh toán', quotePaymentPlanLabel(paymentPlan || quote.paymentPlan)],
         ['Cần thanh toán trước', fmt(quote.depositAmount)],
         ['Còn lại', fmt(quote.remainingAmount)],

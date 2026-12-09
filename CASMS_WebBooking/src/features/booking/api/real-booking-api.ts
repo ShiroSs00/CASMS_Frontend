@@ -2,6 +2,7 @@ import { ApiError, apiRequest } from '@/shared/api';
 import { decodeBookingContext, decodeBookingSummary, type BookingContext, type BookingSummary } from '@/domain/booking-context';
 import { decodeCruisePackageBookingFields, type CabinSelectionMode, type CruisePackageCatalog, type CruisePackageBookingFields } from '@/domain/cruise-package';
 import { financialAmount, financialFlag } from '../model/booking-financials';
+import { normalizeVoucherCode } from './v3-addons-api';
 export type BookingSaleScope = 'WHOLE_CRUISE' | 'CABIN_ONLY' | 'SELECTED_PACKAGES';
 export type AvailableCabin = {
     cabinId: string;
@@ -99,6 +100,10 @@ export type BookingPersonDraft = {
     cabinGroupKey?: string;
     farePackageOfferId?: string;
     farePackagePriceRevisionId?: string;
+    servicePackageId?: string;
+    servicePackageRevision?: number;
+    packageVoucherCode?: string;
+    optionalInsuranceSelectionId?: string;
 };
 export type BookingDraft = {
     cruiseId: string;
@@ -249,12 +254,33 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
         departureDatetime: row.departureDatetime ?? null, returnDatetime: row.returnDatetime ?? null,
     } as BookingDetail;
 }
+export function serializeV3PersonAddons(person: BookingPersonDraft) {
+    const addons: {
+        servicePackageId?: string;
+        servicePackageRevision?: number;
+        packageVoucherCode?: string;
+        optionalInsuranceSelectionId?: string;
+    } = {};
+    if (person.servicePackageId) {
+        addons.servicePackageId = person.servicePackageId;
+        if (typeof person.servicePackageRevision === 'number' && Number.isSafeInteger(person.servicePackageRevision) && person.servicePackageRevision >= 1) {
+            addons.servicePackageRevision = person.servicePackageRevision;
+        }
+        const voucher = normalizeVoucherCode(person.packageVoucherCode);
+        if (voucher) addons.packageVoucherCode = voucher;
+    }
+    if (person.optionalInsuranceSelectionId) {
+        addons.optionalInsuranceSelectionId = person.optionalInsuranceSelectionId;
+    }
+    return addons;
+}
 export function serializeCabinSelection(person: BookingPersonDraft, quote = false, options?: { cabinOnly?: boolean }) {
     if (options?.cabinOnly) {
         return {
             cabinId: person.cabinId,
             cabinSelectionMode: 'PHYSICAL_CABIN' as const,
             cabinGroupKey: person.cabinId ? `CABIN:${person.cabinId}` : undefined,
+            ...serializeV3PersonAddons(person),
         };
     }
     const fare = Boolean(person.farePackageOfferId || person.farePackagePriceRevisionId || person.cabinSelectionMode === 'CATEGORY_HOLD');

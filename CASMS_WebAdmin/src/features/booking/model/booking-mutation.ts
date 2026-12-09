@@ -29,6 +29,14 @@ export function bookingTransactionFailure(error:unknown) {
       IDEMPOTENCY_KEY_REQUIRED: 'Thiếu mã chống trùng giao dịch (Idempotency-Key). Vui lòng tải lại bước xác nhận.',
       IDEMPOTENCY_CONFLICT: 'Mã giao dịch đã được dùng cho yêu cầu khác hoặc đang xử lý song song. Kiểm tra kết quả trước khi thử lại.',
       BOOKING_CANCELLED: 'Đặt chỗ đã bị hủy nên không thể thực hiện thao tác này.',
+      SERVICE_PACKAGE_NOT_AVAILABLE: 'Gói dịch vụ bổ sung không còn mở bán cho chuyến khởi hành này.',
+      SERVICE_PACKAGE_QUOTA_EXHAUSTED: 'Gói dịch vụ bổ sung đã hết lượt bán. Vui lòng chọn gói khác hoặc bỏ chọn.',
+      SERVICE_PACKAGE_REVISION_MISMATCH: 'Giá hoặc điều kiện gói dịch vụ vừa cập nhật. Danh mục đã được tải lại để bạn chọn lại.',
+      PACKAGE_VOUCHER_INVALID: 'Mã ưu đãi gói dịch vụ không hợp lệ, đã hết hạn hoặc không áp dụng cho gói đã chọn.',
+      PACKAGE_VOUCHER_EXPIRED: 'Mã ưu đãi gói dịch vụ đã hết hạn sử dụng.',
+      PACKAGE_VOUCHER_NOT_APPLICABLE: 'Mã ưu đãi không áp dụng cho gói dịch vụ đã chọn.',
+      INSURANCE_OPTIONAL_NOT_AVAILABLE: 'Gói bảo hiểm bổ sung đã chọn không còn hiệu lực cho chuyến khởi hành này.',
+      INSURANCE_OPTIONAL_RETIRED: 'Gói bảo hiểm bổ sung đã ngừng mở bán. Vui lòng kiểm tra lại lựa chọn.',
     }
     if (error.code && Object.hasOwn(cabinErrors, error.code)) return cabinErrors[error.code]
     if(error.code==='FARE_CATEGORY_CAPACITY_UNAVAILABLE')return 'Hạng cabin này không còn đủ phòng phù hợp cho các nhóm đã chọn. Vui lòng chọn lại hạng phòng hoặc cách bố trí nhóm.'

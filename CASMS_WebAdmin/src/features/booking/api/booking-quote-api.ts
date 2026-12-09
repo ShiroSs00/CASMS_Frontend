@@ -1,6 +1,7 @@
 import { ApiError, apiRequest } from '@/shared/api'
 import { decodeQuote, type Quote, type QuoteLine, type QuoteRequest } from './quote-contract'
-import { decodeBookingDetail, realBookingApi, serializeBooking, serializeCabinSelection, type BookingDetail, type BookingDraft } from './real-booking-api'
+import { decodeBookingDetail, realBookingApi, serializeBooking, serializeCabinSelection, serializeV3PersonAddons, type BookingDetail, type BookingDraft } from './real-booking-api'
+import { normalizeVoucherCode } from './v3-addons-api'
 import { bookingRoomEvidence, cabinKey, isCabinUuid, isWholeVnd } from '../model/cabin-only-booking'
 import type { BookingRecovery } from '../model/booking-agent'
 
@@ -10,11 +11,35 @@ function quoteRequest(draft: BookingDraft): QuoteRequest {
   return {
     cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan,
     ...(draft.cabinOnly ? { cabinOnly: true } : {}),
-    passengers: draft.passengers.map(person => draft.cabinOnly || draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person, true)),
+    passengers: draft.passengers.map(person => draft.cabinOnly
+      ? { cabinId: person.cabinId, ...serializeV3PersonAddons(person) }
+      : draft.legacyCabinOnly
+        ? { cabinId: person.cabinId }
+        : serializeCabinSelection(person, true)),
   }
 }
 
 export const quoteSelection = (draft: BookingDraft) => JSON.stringify(quoteRequest(draft))
+
+function v3DraftSelectionKey(person: BookingDraft['passengers'][number]) {
+  return JSON.stringify([
+    person.cabinId,
+    person.servicePackageId ?? null,
+    person.servicePackageId ? (person.servicePackageRevision ?? null) : null,
+    person.servicePackageId ? (normalizeVoucherCode(person.packageVoucherCode) ?? null) : null,
+    person.optionalInsuranceSelectionId ?? null,
+  ])
+}
+
+function v3LineSelectionKey(line: QuoteLine, requireVoucherMatch: boolean) {
+  return JSON.stringify([
+    line.cabinId ?? '',
+    line.servicePackageId ?? null,
+    line.servicePackageId ? (line.servicePackageRevision ?? null) : null,
+    requireVoucherMatch ? (normalizeVoucherCode(line.servicePackageVoucherCode) ?? null) : null,
+    line.optionalInsuranceSelectionId ?? null,
+  ])
+}
 
 function valid(quote: Quote, draft: BookingDraft) {
   if (quote.currency !== draft.currency || quote.status !== 'ACTIVE' || !quote.expiresAt || Date.parse(quote.expiresAt) <= Date.now()
@@ -26,11 +51,23 @@ function valid(quote: Quote, draft: BookingDraft) {
     }
     throw new ApiError('', 409, 'QUOTE_INVALIDATED')
   }
+  if (draft.cabinOnly) {
+    if (quote.lineItems.some(line => line.roomRateApprovalRevision == null || line.fareSelection != null
+      || line.cabinSelectionMode !== 'PHYSICAL_CABIN' || !line.cabinId || line.cabinGroupKey !== cabinKey(line.cabinId))) {
+      throw new ApiError('', 409, 'QUOTE_INVALIDATED')
+    }
+    const anyVoucherRequested = draft.passengers.some(p => Boolean(p.servicePackageId && normalizeVoucherCode(p.packageVoucherCode)))
+    const expectedKeys = draft.passengers.map(v3DraftSelectionKey).sort()
+    const actualKeys = quote.lineItems.map(line => v3LineSelectionKey(line, anyVoucherRequested)).sort()
+    if (expectedKeys.length !== actualKeys.length || expectedKeys.some((key, idx) => key !== actualKeys[idx])) {
+      throw new ApiError('', 409, 'QUOTE_INVALIDATED')
+    }
+    return
+  }
   if (quote.lineItems.some((line, index) => {
     const person = draft.passengers[index], fare = Boolean(person.farePackageOfferId)
     if ((line.cabinId ?? '') !== person.cabinId || (line.tourPackageId ?? '') !== person.tourPackageId
-      || Boolean(line.fareSelection) !== fare || (line.roomRateApprovalRevision != null) !== Boolean(draft.cabinOnly)) return true
-    if (draft.cabinOnly) return line.cabinGroupKey !== cabinKey(person.cabinId)
+      || Boolean(line.fareSelection) !== fare || line.roomRateApprovalRevision != null) return true
     if (!fare) return false
     const captured = line.fareSelection
     const mode = person.cabinSelectionMode ?? 'PHYSICAL_CABIN'
@@ -49,9 +86,15 @@ function sameQuote(first: Quote, second: Quote, cabinOnly?: boolean) {
     quote.lineItems, quote.subtotalAmount, quote.taxesAndFeesAmount,
     quote.depositAmount, quote.remainingAmount, quote.finalPaymentDueAt, quote.expiresAt,
   ])
+  const optMatch = (a: number | null, b: number | null) => b == null || a == null || a === b
   return evidence(first) === evidence(second)
-    && (second.taxesAmount == null || first.taxesAmount === second.taxesAmount)
-    && (second.portFeesAmount == null || first.portFeesAmount === second.portFeesAmount)
+    && optMatch(first.taxesAmount, second.taxesAmount)
+    && optMatch(first.portFeesAmount, second.portFeesAmount)
+    && optMatch(first.subtotalCabinAmount, second.subtotalCabinAmount)
+    && optMatch(first.subtotalPackageGrossAmount, second.subtotalPackageGrossAmount)
+    && optMatch(first.packageDiscountAmount, second.packageDiscountAmount)
+    && optMatch(first.subtotalPackageAmount, second.subtotalPackageAmount)
+    && optMatch(first.subtotalInsuranceAmount, second.subtotalInsuranceAmount)
 }
 
 function fareLineKey(line: Pick<QuoteLine, 'cabinId' | 'cabinSelectionMode' | 'cabinGroupKey' | 'fareSelection'>) {
@@ -79,8 +122,20 @@ export async function requestBookingQuote(draft: BookingDraft): Promise<BookingQ
   const readback = decodeQuote(await apiRequest('/booking/quotes/' + encodeURIComponent(quote.quoteId)), draft.cruiseId, quote.quoteId)
   valid(readback, draft)
   if (!sameQuote(quote, readback, draft.cabinOnly)) throw new ApiError('', 409, 'QUOTE_INVALIDATED')
-  // The audited GET exposes only the aggregate. Keep the component amounts from the verified POST.
-  const verified = draft.cabinOnly ? { ...readback, taxesAmount: quote.taxesAmount, portFeesAmount: quote.portFeesAmount } : readback
+  // D06-BE-01: GET /booking/quotes/{quoteId} may omit additive aggregate breakdown fields while persisting immutable lineItems & totals.
+  // Preserve verified component breakdowns from the matching POST response without fabricating missing fields.
+  const verified: Quote = draft.cabinOnly
+    ? {
+        ...readback,
+        taxesAmount: readback.taxesAmount ?? quote.taxesAmount,
+        portFeesAmount: readback.portFeesAmount ?? quote.portFeesAmount,
+        subtotalCabinAmount: readback.subtotalCabinAmount ?? quote.subtotalCabinAmount,
+        subtotalPackageGrossAmount: readback.subtotalPackageGrossAmount ?? quote.subtotalPackageGrossAmount,
+        packageDiscountAmount: readback.packageDiscountAmount ?? quote.packageDiscountAmount,
+        subtotalPackageAmount: readback.subtotalPackageAmount ?? quote.subtotalPackageAmount,
+        subtotalInsuranceAmount: readback.subtotalInsuranceAmount ?? quote.subtotalInsuranceAmount,
+      }
+    : readback
   return { quote: verified, selection: quoteSelection(draft), idempotencyKey: crypto.randomUUID() }
 }
 

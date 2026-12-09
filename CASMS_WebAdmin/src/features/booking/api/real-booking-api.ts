@@ -2,6 +2,7 @@ import { ApiError, apiRequest } from '@/shared/api';
 import { decodeBookingContext, decodeBookingSummary, type BookingContext, type BookingSummary } from '@/domain/booking-context';
 import { decodeCruisePackageBookingFields, type CabinSelectionMode, type CruisePackageCatalog, type CruisePackageBookingFields } from '@/domain/cruise-package';
 import { isPricedRoom, isWholeVnd, roomCapacity, roomLimit } from '../model/cabin-only-booking'
+import { normalizeVoucherCode } from './v3-addons-api'
 
 export type AvailableCabin = { cabinId: string; cabinNumber: string; deckId: string | null; deckNumber: number | null; deckName: string | null; cabinType: string; capacity: number; remainingCapacity: number; isAccessible: boolean | null; priceMultiplier?: number | null; estimatedPrice?: number | null; approvedRoomPriceVnd?: number | null }
 export type CabinAllocationGroupOption = {
@@ -52,7 +53,7 @@ export type BookingInstallment = {
   paid: boolean | null
 }
 export type BookingDetail = { holdExpiresAt?: string | null; representativeBookingPassengerId?: string | null } & Omit<BookingContext, 'passengers'> & { passengers: BookingProfile[]; shipName?: string | null; cruiseCode?: string | null; contractDocumentReference?: string | null; contractAcceptedAt?: string | null; grossCollectedAmount?: number | null; completedRefundAmount?: number | null; totalPaidAmount?: number | null; outstandingBalance?: number | null; collectibleOutstanding?: number | null; agreedFareAmount: number; currency: string; requiredDepositAmount: number; finalPaymentDueAt: string | null; contractReference: string | null; contractStatus: string | null; paymentPlan: string | null; contractSigningInstructions: string | null; departureDatetime: string | null; returnDatetime: string | null; cancellationReason: string | null; installments: BookingInstallment[] }
-export type BookingPersonDraft = { fullName: string; dateOfBirth: string; nationality: string; documentType: '' | 'NationalID' | 'Passport'; documentNumber: string; email: string; phoneNumber: string; cabinId: string; tourPackageId: string; cabinSelectionMode?:CabinSelectionMode; cabinGroupKey?:string; farePackageOfferId?:string; farePackagePriceRevisionId?:string }
+export type BookingPersonDraft = { fullName: string; dateOfBirth: string; nationality: string; documentType: '' | 'NationalID' | 'Passport'; documentNumber: string; email: string; phoneNumber: string; cabinId: string; tourPackageId: string; cabinSelectionMode?:CabinSelectionMode; cabinGroupKey?:string; farePackageOfferId?:string; farePackagePriceRevisionId?:string; servicePackageId?:string; servicePackageRevision?:number; packageVoucherCode?:string; optionalInsuranceSelectionId?:string }
 export type BookingDraft = { cabinOnly?: boolean; legacyCabinOnly?: boolean; cruiseId: string; currency: string; paymentPlan: 'FULL' | 'DEPOSIT' | 'STAGES'; notes: string; passengers: BookingPersonDraft[] }
 export type BookingCruiseOption = { saleScope?: string | null; pricingPolicyVersion?: string; cabinTypes?: { cabinType: string; approvedRoomPriceVnd?: number | null; baseFare: number | null; sellable: boolean }[]; saleCurrency?: 'VND' | 'USD'; sellable?: boolean; saleState?: string; stopReason?: string | null; remainingCapacity?: number; evaluatedAt?: string; cruiseId: string; cruiseCode: string; cruiseName: string; status: string; shipId: string | null; shipName?: string | null; departureDatetime: string; returnDatetime?: string }
 export function decodeBookingDetail(value: unknown): BookingDetail {
@@ -132,8 +133,28 @@ export function serializeCabinSelection(person:BookingPersonDraft,quote=false) {
     cabinSelectionMode:person.cabinSelectionMode,cabinGroupKey:person.cabinGroupKey?.trim()||undefined,
     farePackageOfferId:person.farePackageOfferId,farePackagePriceRevisionId:person.farePackagePriceRevisionId}
 }
+export function serializeV3PersonAddons(person: BookingPersonDraft) {
+  const addons: {
+    servicePackageId?: string
+    servicePackageRevision?: number
+    packageVoucherCode?: string
+    optionalInsuranceSelectionId?: string
+  } = {}
+  if (person.servicePackageId) {
+    addons.servicePackageId = person.servicePackageId
+    if (typeof person.servicePackageRevision === 'number' && Number.isSafeInteger(person.servicePackageRevision) && person.servicePackageRevision >= 1) {
+      addons.servicePackageRevision = person.servicePackageRevision
+    }
+    const voucher = normalizeVoucherCode(person.packageVoucherCode)
+    if (voucher) addons.packageVoucherCode = voucher
+  }
+  if (person.optionalInsuranceSelectionId) {
+    addons.optionalInsuranceSelectionId = person.optionalInsuranceSelectionId
+  }
+  return addons
+}
 export function serializeBooking(draft: BookingDraft) {
-  return { ...(draft.cabinOnly ? { cabinOnly: true } : {}), cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan, notes: draft.notes.trim() || undefined, passengers: draft.passengers.map(person => ({ fullName: person.fullName.trim(), ...(draft.cabinOnly || draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person)), dateOfBirth: person.dateOfBirth || undefined, nationality: person.nationality.trim() || undefined, documentType: person.documentType || undefined, documentNumber: person.documentNumber.trim() || undefined, email: person.email.trim() || undefined, phoneNumber: person.phoneNumber.trim() || undefined })) }
+  return { ...(draft.cabinOnly ? { cabinOnly: true } : {}), cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan, notes: draft.notes.trim() || undefined, passengers: draft.passengers.map(person => ({ fullName: person.fullName.trim(), ...(draft.cabinOnly ? { cabinId: person.cabinId, ...serializeV3PersonAddons(person) } : draft.legacyCabinOnly ? { cabinId: person.cabinId } : serializeCabinSelection(person)), dateOfBirth: person.dateOfBirth || undefined, nationality: person.nationality.trim() || undefined, documentType: person.documentType || undefined, documentNumber: person.documentNumber.trim() || undefined, email: person.email.trim() || undefined, phoneNumber: person.phoneNumber.trim() || undefined })) }
 }
 export function bookingCruisePackageSelectionErrors(draft:BookingDraft,catalog:CruisePackageCatalog|null|undefined):Record<string,string> {
   const errors:Record<string,string>={}

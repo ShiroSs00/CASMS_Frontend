@@ -1,6 +1,7 @@
 import {ApiError,apiRequest} from '@/shared/api'
 import {decodeQuote,type Quote,type QuoteLine} from './quote-contract'
-import {decodeBookingDetail,serializeBooking,serializeCabinSelection,type BookingDraft} from './real-booking-api'
+import { decodeBookingDetail, serializeBooking, serializeCabinSelection, type BookingDraft } from './real-booking-api'
+import { normalizeVoucherCode } from './v3-addons-api'
 
 export type BookingQuoteIntent={quote:Quote;selection:string;guestToken?:string;idempotencyKey:string}
 export type QuoteRequestOptions={cabinOnly?:boolean}
@@ -46,15 +47,38 @@ export const quoteSelection=(draft:BookingDraft,options?:QuoteRequestOptions)=>{
  }
  return JSON.stringify({cruiseId:draft.cruiseId,currency:draft.currency,paymentPlan:draft.paymentPlan,passengers:draft.passengers.map(p=>serializeCabinSelection(p,true))})
 }
+function v3DraftSelectionKey(p: BookingDraft['passengers'][number]) {
+ return JSON.stringify([
+  p.cabinId,
+  p.servicePackageId ?? null,
+  p.servicePackageId ? (p.servicePackageRevision ?? null) : null,
+  p.servicePackageId ? (normalizeVoucherCode(p.packageVoucherCode) ?? null) : null,
+  p.optionalInsuranceSelectionId ?? null,
+ ])
+}
+function v3LineSelectionKey(line: QuoteLine, requireVoucherMatch: boolean) {
+ return JSON.stringify([
+  line.cabinId ?? '',
+  line.servicePackageId ?? null,
+  line.servicePackageId ? (line.servicePackageRevision ?? null) : null,
+  requireVoucherMatch ? (normalizeVoucherCode(line.servicePackageVoucherCode) ?? null) : null,
+  line.optionalInsuranceSelectionId ?? null,
+ ])
+}
 function valid(quote:Quote,draft:BookingDraft,options?:QuoteRequestOptions){
  if(options?.cabinOnly&&hasInvalidCabinOnlyDraft(draft))throw new ApiError('',400,'CABIN_ONLY_SELECTION_INVALID')
  const expectedCurrency=options?.cabinOnly?'VND':draft.currency
- if(quote.currency!==expectedCurrency||quote.status!=='ACTIVE'||!quote.expiresAt||Date.parse(quote.expiresAt)<=Date.now()||quote.totalAmount===null||!quote.policyVersion||!quote.fingerprint||quote.paymentPlan!==draft.paymentPlan||!quote.lineItems||quote.lineItems.length!==draft.passengers.length||quote.lineItems.some((line,i)=>{
+ if(quote.currency!==expectedCurrency||quote.status!=='ACTIVE'||!quote.expiresAt||Date.parse(quote.expiresAt)<=Date.now()||quote.totalAmount===null||!quote.policyVersion||!quote.fingerprint||quote.paymentPlan!==draft.paymentPlan||!quote.lineItems||quote.lineItems.length!==draft.passengers.length)throw new ApiError('',409,'QUOTE_INVALIDATED')
+ if(options?.cabinOnly){
+  if(quote.lineItems.some(line=>line.roomRateApprovalRevision==null||line.fareSelection!=null||line.cabinSelectionMode!=='PHYSICAL_CABIN'||!line.cabinId||(line.tourPackageId??'')!==''||line.cabinGroupKey!=='CABIN:'+line.cabinId))throw new ApiError('',409,'QUOTE_INVALIDATED')
+  const anyVoucherRequested=draft.passengers.some(p=>Boolean(p.servicePackageId&&normalizeVoucherCode(p.packageVoucherCode)))
+  const expectedKeys=draft.passengers.map(v3DraftSelectionKey).sort()
+  const actualKeys=quote.lineItems.map(line=>v3LineSelectionKey(line,anyVoucherRequested)).sort()
+  if(expectedKeys.length!==actualKeys.length||expectedKeys.some((key,idx)=>key!==actualKeys[idx]))throw new ApiError('',409,'QUOTE_INVALIDATED')
+  return
+ }
+ if(quote.lineItems.some((line,i)=>{
   const p=draft.passengers[i]
-  if(options?.cabinOnly){
-   const expectedGroup='CABIN:'+p.cabinId
-   return line.roomRateApprovalRevision==null||line.fareSelection!=null||line.cabinSelectionMode!=='PHYSICAL_CABIN'||(line.cabinId??'')!==p.cabinId||(line.tourPackageId??'')!==''||line.cabinGroupKey!==expectedGroup
-  }
   const fare=Boolean(p.farePackageOfferId)
   if(line.roomRateApprovalRevision!=null||(line.cabinId??'')!==p.cabinId||(line.tourPackageId??'')!==p.tourPackageId||Boolean(line.fareSelection)!==fare)return true
   if(!fare)return false
@@ -68,8 +92,23 @@ const quoteEvidence=(quote:Quote)=>JSON.stringify({
  subtotalAmount:quote.subtotalAmount,
  taxesAndFeesAmount:quote.taxesAndFeesAmount,
  totalAmount:quote.totalAmount,
- lines:quote.lineItems?.map(line=>[line.cabinId,line.cabinType,line.cabinSelectionMode,line.cabinGroupKey,line.roomRateApprovalRevision,line.cabinPrice,line.itemTotal,line.fareSelection]),
+ lines:quote.lineItems?.map(line=>[
+  line.cabinId,line.cabinType,line.cabinSelectionMode,line.cabinGroupKey,line.roomRateApprovalRevision,
+  line.cabinPrice,line.packagePrice,line.itemTotal,line.servicePackageId,line.servicePackageRevision,
+  line.servicePackageGrossPrice,line.servicePackageDiscountAmount,line.servicePackageVoucherCode,
+  line.optionalInsuranceSelectionId,line.optionalInsuranceAmount,line.fareSelection,
+ ]),
 })
+function sameOptionalBreakdown(first:Quote,second:Quote){
+ const optMatch=(a:number|null,b:number|null)=>b==null||a==null||a===b
+ return optMatch(first.taxesAmount,second.taxesAmount)
+  &&optMatch(first.portFeesAmount,second.portFeesAmount)
+  &&optMatch(first.subtotalCabinAmount,second.subtotalCabinAmount)
+  &&optMatch(first.subtotalPackageGrossAmount,second.subtotalPackageGrossAmount)
+  &&optMatch(first.packageDiscountAmount,second.packageDiscountAmount)
+  &&optMatch(first.subtotalPackageAmount,second.subtotalPackageAmount)
+  &&optMatch(first.subtotalInsuranceAmount,second.subtotalInsuranceAmount)
+}
 function fareLineKey(line:Pick<QuoteLine,'cabinId'|'cabinSelectionMode'|'cabinGroupKey'|'fareSelection'>){
  return JSON.stringify([line.cabinId??null,line.cabinSelectionMode,line.cabinGroupKey,line.fareSelection])
 }
@@ -164,8 +203,21 @@ export async function requestBookingQuote(draft:BookingDraft,options?:QuoteReque
  const guestToken=typeof value.guestToken==='string'&&value.guestToken?value.guestToken:undefined
  const readback=decodeQuote(await apiRequest('/booking/quotes/'+encodeURIComponent(quote.quoteId),{guestToken}),draft.cruiseId,quote.quoteId)
  valid(readback,draft,options)
- if(readback.fingerprint!==quote.fingerprint||readback.totalAmount!==quote.totalAmount||readback.policyVersion!==quote.policyVersion||quoteEvidence(readback)!==quoteEvidence(quote))throw new ApiError('',502)
- return {quote:readback,selection,guestToken,idempotencyKey:crypto.randomUUID()}
+ if(readback.fingerprint!==quote.fingerprint||readback.totalAmount!==quote.totalAmount||readback.policyVersion!==quote.policyVersion||quoteEvidence(readback)!==quoteEvidence(quote)||!sameOptionalBreakdown(quote,readback))throw new ApiError('',502)
+ // D06-BE-01: Preserve verified POST aggregate breakdown fields when GET readback omits them.
+ const verified:Quote=options?.cabinOnly
+  ? {
+     ...readback,
+     taxesAmount:readback.taxesAmount??quote.taxesAmount,
+     portFeesAmount:readback.portFeesAmount??quote.portFeesAmount,
+     subtotalCabinAmount:readback.subtotalCabinAmount??quote.subtotalCabinAmount,
+     subtotalPackageGrossAmount:readback.subtotalPackageGrossAmount??quote.subtotalPackageGrossAmount,
+     packageDiscountAmount:readback.packageDiscountAmount??quote.packageDiscountAmount,
+     subtotalPackageAmount:readback.subtotalPackageAmount??quote.subtotalPackageAmount,
+     subtotalInsuranceAmount:readback.subtotalInsuranceAmount??quote.subtotalInsuranceAmount,
+    }
+  : readback
+ return {quote:verified,selection,guestToken,idempotencyKey:crypto.randomUUID()}
 }
 export async function createQuotedBooking(draft:BookingDraft,intent:BookingQuoteIntent,options?:QuoteRequestOptions){
  const quoteIsCabinOnly=isCabinOnlyQuote(intent.quote)

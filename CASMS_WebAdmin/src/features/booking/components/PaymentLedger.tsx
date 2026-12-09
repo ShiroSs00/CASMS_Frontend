@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Field, Modal, Notice, Panel } from '@/shared/ui'
@@ -137,7 +137,16 @@ function PaymentLedgerContent({
   const canReconcileMatched = confirmReadback === 'matched'
   const confirmEvidenceConflicted = confirmReadback === 'conflicted'
   const confirmNotCommitted = confirmReadback === 'not_committed'
-  const holdExpired = isBookingHoldExpired(bookingStatus, holdExpiresAt)
+  const [holdClock, setHoldClock] = useState(Date.now)
+  useEffect(() => {
+    if (bookingStatus !== 'Draft' || !holdExpiresAt) return
+    const target = Date.parse(holdExpiresAt)
+    if (!Number.isFinite(target)) return
+    const remaining = target - Date.now()
+    const timer = setTimeout(() => setHoldClock(Date.now()), Math.max(0, remaining + 50))
+    return () => clearTimeout(timer)
+  }, [bookingStatus, holdExpiresAt])
+  const holdExpired = isBookingHoldExpired(bookingStatus, holdExpiresAt, holdClock)
   const bookingBlockedForCollection = bookingStatus === 'Cancelled' || holdExpired
   const frozen = Boolean(intent.record) || intent.storageError || confirmUnknown
   const rows = query.data ?? []
@@ -146,6 +155,11 @@ function PaymentLedgerContent({
 
   async function create(event: FormEvent) {
     event.preventDefault()
+    if (isBookingHoldExpired(bookingStatus, holdExpiresAt, Date.now())) {
+      setHoldClock(Date.now())
+      setError('Thời hạn giữ phòng đã hết. Không thể tạo giao dịch thu tiền mới.')
+      return
+    }
     const parsedAmount = Number(amount)
     if (
       lock.current
@@ -196,6 +210,12 @@ function PaymentLedgerContent({
   }
 
   async function confirm() {
+    if (isBookingHoldExpired(bookingStatus, holdExpiresAt, Date.now())) {
+      setHoldClock(Date.now())
+      setPending(null)
+      setError('Thời hạn giữ phòng đã hết. Không thể xác nhận giao dịch thu tiền.')
+      return
+    }
     if (!pending || bookingBlockedForCollection || !isManualConfirmEligible(pending) || lock.current || confirmUnknown || intent.record || intent.storageError || !canWrite || !reference.trim()) {
       return
     }

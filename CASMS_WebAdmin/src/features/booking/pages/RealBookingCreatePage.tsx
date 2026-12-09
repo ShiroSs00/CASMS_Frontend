@@ -30,6 +30,8 @@ import { previewCabinPrices } from '../api/cabin-only-api';
 import { bookingRoomEvidence, bookingSaleLabels, bookingSaleMode, roomSelection, validRoomSelection, type RoomRequest } from '../model/cabin-only-booking';
 import { CabinOnlyRoomSelection } from '../components/CabinOnlyRoomSelection';
 import { CabinOnlyBookingSummary, CabinOnlyPricePreview } from '../components/CabinOnlyBookingSummary';
+import { AgentV3OptionalAddonsSection } from '../components/AgentV3OptionalAddonsSection';
+import { bookingV3AddonsErrors, clearV3Addons, v3AddonsApi } from '../api/v3-addons-api';
 import { useBookingModelRenderer } from '../components/BookingModelIntegration';
 import { BookingShipModel, type BookingModelRenderer } from '../components/BookingShipModel';
 import { readBookingRecovery, writeBookingRecovery, type BookingRecovery } from '../model/booking-agent';
@@ -50,10 +52,17 @@ function useBookingCruiseReads(userId: string | null | undefined, cruiseId: stri
     const fares = useReadQuery('booking-fares:' + fareCruiseId, loadFares);
     const mode = cruises.stale ? 'unverified' : bookingSaleMode(selected, fares.stale ? null : fares.data);
     const legacyCruiseId = mode === 'legacy' ? selectedId : '';
+    const v3AddonsCruiseId = mode === 'cabin-only' ? selectedId : '';
     const loadPackages = useCallback((signal: AbortSignal) =>
         realBookingApi.packagesForCruise(legacyCruiseId, signal), [legacyCruiseId]);
+    const loadV3Bundles = useCallback((signal: AbortSignal) =>
+        v3AddonsCruiseId ? v3AddonsApi.availableBundles(v3AddonsCruiseId, signal) : Promise.resolve(null), [v3AddonsCruiseId]);
+    const loadV3Insurance = useCallback((signal: AbortSignal) =>
+        v3AddonsCruiseId ? v3AddonsApi.optionalInsuranceAddons(v3AddonsCruiseId, signal) : Promise.resolve(null), [v3AddonsCruiseId]);
     const packages = useReadQuery('booking-cruise-packages:' + legacyCruiseId, loadPackages);
-    return { cruises, selected, mode, cabins, fares, packages, legacyCruiseId };
+    const v3Bundles = useReadQuery('booking-v3-bundles:' + userId + ':' + v3AddonsCruiseId, loadV3Bundles);
+    const v3Insurance = useReadQuery('booking-v3-insurance:' + userId + ':' + v3AddonsCruiseId, loadV3Insurance);
+    return { cruises, selected, mode, cabins, fares, packages, legacyCruiseId, v3Bundles, v3Insurance };
 }
 
 function useCabinPricePreview(cruiseId: string, request: string) {
@@ -84,7 +93,7 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
     const [review, setReview] = useState(false), [copied, setCopied] = useState('');
     const form = useRef<HTMLFormElement>(null);
     const [receivedQuote, setQuoteIntent] = useState<(BookingQuoteIntent & { saleMode: keyof typeof bookingSaleLabels }) | null>(null), [quoteExpired, setQuoteExpired] = useState(false), [quoteUnknown, setQuoteUnknown] = useState(false);
-    const { cruises, selected, mode, cabins, fares, packages, legacyCruiseId } = useBookingCruiseReads(access.userId, storedDraft.cruiseId);
+    const { cruises, selected, mode, cabins, fares, packages, legacyCruiseId, v3Bundles, v3Insurance } = useBookingCruiseReads(access.userId, storedDraft.cruiseId);
     const cabinOnly = mode === 'cabin-only';
     const legacyCabinOnly = mode === 'legacy-cabin-only';
     const draft: BookingDraft = { ...storedDraft, currency: selected?.saleCurrency ?? '', cabinOnly, legacyCabinOnly };
@@ -119,7 +128,7 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
     const back = catalogReturn(params.get('from')), requestedCruise = params.get('cruiseId');
     useEffect(() => {
         if (requestedCruise && requestedCruise !== draft.cruiseId && !busy && !uncertain && !saved) {
-            setDraft(current => ({ ...current, currency: '', cruiseId: requestedCruise, passengers: current.passengers.map(person => ({ ...person, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, cabinGroupKey: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }));
+            setDraft(current => ({ ...current, currency: '', cruiseId: requestedCruise, passengers: current.passengers.map(person => clearV3Addons({ ...person, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, cabinGroupKey: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }));
             setSaved(null);
             setErrors({});
         }
@@ -175,6 +184,7 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
             invalid['person-0-email'] = 'Cần nhập email của hành khách đại diện để tiếp nhận đặt chỗ và hướng dẫn hợp đồng.';
         if (nextStep !== 2) {
             if (!legacyCabinOnly) Object.assign(invalid, bookingPackageErrors(draft, packages.data));
+            if (cabinOnly) Object.assign(invalid, bookingV3AddonsErrors(draft.passengers, draft.cruiseId, v3Bundles.data, v3Insurance.data));
             Object.assign(invalid, bookingCruisePackageSelectionErrors(draft, fares.data));
             if (fares.data?.fareManaged) {
                 draft.passengers.forEach((p, i) => {
@@ -192,7 +202,7 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
     }
     function showInvalid(invalid: Record<string, string>) {
         const first = Object.keys(invalid)[0];
-        const target = first === 'real-booking-cruise' || first.endsWith('-cabinId') || first.endsWith('-tourPackageId') || first.endsWith('-farePackageOfferId') || first.endsWith('-cabinSelectionMode') || first.endsWith('-cabinGroupKey') ? 1 : 2;
+        const target = first === 'real-booking-cruise' || first.endsWith('-cabinId') || first.endsWith('-tourPackageId') || first.endsWith('-farePackageOfferId') || first.endsWith('-cabinSelectionMode') || first.endsWith('-cabinGroupKey') || first.endsWith('-servicePackageId') || first.endsWith('-packageVoucherCode') || first.endsWith('-optionalInsuranceSelectionId') ? 1 : 2;
         navigate(stepPath(target));
     }
 
@@ -228,6 +238,10 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
                 if (value instanceof ApiError && [400, 409, 422].includes(value.status)) {
                     cabins.retry();
                     fares.retry();
+                    if (cabinOnly) {
+                        v3Bundles.retry();
+                        v3Insurance.retry();
+                    }
                 }
                 if (value instanceof ApiError && value.code === 'PAYMENT_SCHEDULE_UNAVAILABLE') {
                     const options = (value.details as { eligiblePaymentPlans?: unknown } | undefined)?.eligiblePaymentPlans;
@@ -293,6 +307,10 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
                 packages.retry();
                 cruises.retry();
                 fares.retry();
+                if (cabinOnly) {
+                    v3Bundles.retry();
+                    v3Insurance.retry();
+                }
                 if (value instanceof ApiError && ['CABIN_ROOM_UNAVAILABLE', 'CABIN_ROOM_RATE_NOT_APPROVED', 'CABIN_ONLY_SELECTION_INVALID', 'SALE_SUSPENDED', 'PACKAGE_NOT_AVAILABLE_FOR_CRUISE', 'PACKAGE_NOT_ACTIVE', 'INVALID_CRUISE_STATUS'].includes(value.code ?? '')
                     || (!cabinOnly && failure.conflict))
                     navigate(stepPath(1));
@@ -356,7 +374,7 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
     {quoteUnknown && <Notice title="Chưa nhận được kết quả báo giá">Chưa có mã báo giá để đối chiếu nên chưa thể gửi yêu cầu tiếp. Thông tin đã nhập vẫn được giữ. Vui lòng liên hệ bộ phận hỗ trợ; chưa có đặt chỗ được xác nhận từ bước báo giá này.</Notice>}<form ref={form} noValidate onSubmit={next}><div className={styles.layout + ' ' + agentStyles.wizardLayout}><div className={styles.main}>
       {Object.keys(errors).length > 0 && <Notice title="Vui lòng kiểm tra thông tin" tone="error"><ul>{Object.entries(errors).map(([id, message]) => <li key={id}>{message}</li>)}</ul></Notice>}
       <fieldset disabled={busy || uncertain} className={styles.draftFields}><div className={styles.stack}>
-        {step === 1 && <><Panel title="Chuyến khởi hành"><BookingReadState {...cruises} publicResource={undefined}/>{cruises.data?.length === 0 ? <Empty title="Chưa có chuyến đã công bố để đặt"></Empty> : <Field htmlFor="real-booking-cruise" label="Chuyến khởi hành *" error={errors['real-booking-cruise']}><select id="real-booking-cruise" value={draft.cruiseId} aria-invalid={Boolean(errors['real-booking-cruise'])} aria-describedby={errors['real-booking-cruise'] ? 'real-booking-cruise-hint' : undefined} onChange={event => { const id = event.target.value; resetSelectionEvidence(); setDraft(current => ({ ...current, currency: '', cruiseId: id, passengers: current.passengers.map(person => ({ ...person, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, cabinGroupKey: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) })); setErrors({}); navigate(stepPath(1, id), { replace: true }); }}><option value="">Chọn chuyến có thể đặt chỗ</option>{cruises.data?.map(item => <option key={item.cruiseId} value={item.cruiseId}>{item.cruiseCode} · {item.cruiseName}</option>)}</select></Field>}
+        {step === 1 && <><Panel title="Chuyến khởi hành"><BookingReadState {...cruises} publicResource={undefined}/>{cruises.data?.length === 0 ? <Empty title="Chưa có chuyến đã công bố để đặt"></Empty> : <Field htmlFor="real-booking-cruise" label="Chuyến khởi hành *" error={errors['real-booking-cruise']}><select id="real-booking-cruise" value={draft.cruiseId} aria-invalid={Boolean(errors['real-booking-cruise'])} aria-describedby={errors['real-booking-cruise'] ? 'real-booking-cruise-hint' : undefined} onChange={event => { const id = event.target.value; resetSelectionEvidence(); setDraft(current => ({ ...current, currency: '', cruiseId: id, passengers: current.passengers.map(person => clearV3Addons({ ...person, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, cabinGroupKey: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) })); setErrors({}); navigate(stepPath(1, id), { replace: true }); }}><option value="">Chọn chuyến có thể đặt chỗ</option>{cruises.data?.map(item => <option key={item.cruiseId} value={item.cruiseId}>{item.cruiseCode} · {item.cruiseName}</option>)}</select></Field>}
           {selected && <RecordFacts entries={[
             ['Tàu', selected.shipName ?? 'Chưa cung cấp'],
             ['Phương án bán', bookingSaleLabels[mode]],
@@ -369,6 +387,29 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
         {draft.cruiseId && <BookingReadState {...cabins} publicResource={undefined}/>}
         {cabinOnly && selected?.shipId && cabins.data && <><CabinOnlyRoomSelection key={draft.cruiseId}
           cabins={cabins.data} shipId={selected.shipId} renderModel={model} onChange={resetSelectionEvidence}/>
+          <AgentV3OptionalAddonsSection
+            cruiseId={draft.cruiseId}
+            passengers={draft.passengers}
+            cabins={cabins.data}
+            bundles={v3Bundles.data}
+            bundlesLoading={v3Bundles.loading}
+            bundlesError={v3Bundles.error}
+            onRetryBundles={v3Bundles.retry}
+            insuranceAddons={v3Insurance.data}
+            insuranceLoading={v3Insurance.loading}
+            insuranceError={v3Insurance.error}
+            onRetryInsurance={v3Insurance.retry}
+            errors={errors}
+            disabled={busy || uncertain}
+            onUpdatePassenger={(pIndex, updater) => {
+              resetSelectionEvidence();
+              setDraft(current => ({
+                ...current,
+                passengers: current.passengers.map((p, i) => (i === pIndex ? updater(p) : p)),
+              }));
+              setErrors({});
+            }}
+          />
           <Panel title="Giá phòng tạm tính">
             {currentPreview ? <CabinOnlyPricePreview preview={currentPreview} cabins={cabins.data}/> :
               <p>Chọn phòng và số khách để tính giá phòng cả chuyến.</p>}

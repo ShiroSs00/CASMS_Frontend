@@ -7,6 +7,8 @@ import { cruisePackageApi } from '@/domain/cruise-package'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, bookingSaleModeLabels, realBookingApi, resolveBookingSaleMode, type BookingSaleMode } from '../api/real-booking-api'
 import { buildRecoveryRooms, createQuotedBooking, isCabinOnlyQuote, quoteSelection, reconcileRecoveredBooking, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
+import { bookingV3AddonsErrors, clearV3Addons, v3AddonsApi } from '../api/v3-addons-api'
+import { V3OptionalAddonsSection } from '../components/V3OptionalAddonsSection'
 import { reconcilePreviewWithQuote, requestCabinPricePreview } from '../api/cabin-price-preview-api'
 import { PassengerDetailsFields } from '../components/LiveBookingFields'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
@@ -128,7 +130,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }, [quoteIntent])
   useEffect(() => {
     if (requestedCruise && requestedCruise !== draft.cruiseId && !locked) {
-      setDraft(d => ({ ...d, cruiseId: requestedCruise, currency: 'VND', passengers: d.passengers.map(p => ({ ...p, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }))
+      setDraft(d => ({ ...d, cruiseId: requestedCruise, currency: 'VND', passengers: d.passengers.map(p => clearV3Addons({ ...p, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }))
       setPartyConfirmed(false); setErrors({})
     }
   }, [requestedCruise, draft.cruiseId, locked, setDraft, setErrors, setPartyConfirmed])
@@ -159,6 +161,9 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const selected = cruises.data?.find(c => c.cruiseId === draft.cruiseId)
   const saleMode = resolveBookingSaleMode(selected, fares.data, cabins.data)
   const isCabinOnly = saleMode === 'cabin-only'
+  const v3AddonsCruiseId = isCabinOnly ? draft.cruiseId : ''
+  const v3Bundles = useReadQuery('booking-v3-bundles:' + v3AddonsCruiseId, useCallback(signal => v3AddonsCruiseId ? v3AddonsApi.availableBundles(v3AddonsCruiseId, signal) : Promise.resolve(null), [v3AddonsCruiseId]))
+  const v3Insurance = useReadQuery('booking-v3-insurance:' + v3AddonsCruiseId, useCallback(signal => v3AddonsCruiseId ? v3AddonsApi.optionalInsuranceAddons(v3AddonsCruiseId, signal) : Promise.resolve(null), [v3AddonsCruiseId]))
   const isUnverifiedMode = Boolean(selected) && !cruises.loading && !cabins.loading && !fares.loading && saleMode === 'unverified'
   const usable = saleMode !== 'unverified' && quoteUsable(draft, quoteIntent, clock, { cabinOnly: isCabinOnly })
   const prevSaleModeRef = useRef<{ cruiseId: string; mode: BookingSaleMode } | null>(null)
@@ -176,9 +181,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       if (saleMode !== 'unverified') {
         setDraft(current => {
           const nextPassengers = current.passengers.map((p, i) => {
-            if (!p.cabinId || p.cabinSelectionMode === 'CATEGORY_HOLD') return p
-            const ok = eligibleCabins(cabins.data ?? [], current.passengers, i, saleMode === 'fare' ? fares.data : null, { cabinOnly: saleMode === 'cabin-only' }).some(c => c.cabinId === p.cabinId)
-            return ok ? p : { ...p, cabinId: '' }
+            const base = saleMode !== 'cabin-only' ? clearV3Addons(p) : p
+            if (!base.cabinId || base.cabinSelectionMode === 'CATEGORY_HOLD') return base
+            const ok = eligibleCabins(cabins.data ?? [], current.passengers, i, saleMode === 'fare' ? fares.data : null, { cabinOnly: saleMode === 'cabin-only' }).some(c => c.cabinId === base.cabinId)
+            return ok ? base : { ...base, cabinId: '' }
           })
           return { ...current, passengers: nextPassengers }
         })
@@ -232,6 +238,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       if (mode !== 1 && (!access.userId || Boolean(draft.bookForOthers)) && !draft.passengers[0]?.email.trim()) invalid['person-0-email'] = 'Nhập email người đại diện để nhận hướng dẫn hợp đồng.'
       if (mode !== 2) {
         Object.assign(invalid, bookingPackageErrors(draft, packages.data), bookingCruisePackageSelectionErrors(draft, fares.data))
+        if (isCabinOnly) Object.assign(invalid, bookingV3AddonsErrors(draft.passengers, draft.cruiseId, v3Bundles.data, v3Insurance.data))
         const effectiveCatalog = saleMode === 'fare' ? fares.data : null
         draft.passengers.forEach((p, i) => {
           if (p.cabinSelectionMode !== 'CATEGORY_HOLD' && !eligibleCabins(cabins.data ?? [], draft.passengers, i, effectiveCatalog, { cabinOnly: isCabinOnly }).some(c => c.cabinId === p.cabinId)) invalid[`person-${i}-cabinId`] = 'Cabin không còn phù hợp với lựa chọn của cả nhóm. Vui lòng chọn lại.'
@@ -244,7 +251,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }
   function showInvalid(invalid: Record<string, string>) {
     const id = Object.keys(invalid)[0]
-    const target = id === 'real-booking-cruise' ? 1 : /-(cabinId|tourPackageId|farePackageOfferId|cabinSelectionMode|cabinGroupKey)$/.test(id) ? 2 : 3
+    const target = id === 'real-booking-cruise' ? 1 : /-(cabinId|tourPackageId|farePackageOfferId|cabinSelectionMode|cabinGroupKey|servicePackageId|packageVoucherCode|optionalInsuranceSelectionId)$/.test(id) ? 2 : 3
     if (target !== step) navigate(path(target))
   }
   async function submit() {
@@ -261,7 +268,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     catch (value) {
       const failure = bookingMutationFailure(value)
       unknown = failure.uncertain; setUncertain(unknown); setError(failure.message)
-      if (!unknown) { setQuoteIntent(null); lastAutoQuotedRef.current = ''; cabins.retry(); packages.retry(); cruises.retry(); fares.retry() }
+      if (!unknown) { setQuoteIntent(null); lastAutoQuotedRef.current = ''; cabins.retry(); packages.retry(); cruises.retry(); fares.retry(); if (isCabinOnly) { v3Bundles.retry(); v3Insurance.retry() } }
       requestAnimationFrame(() => heading.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } finally { submissionLockRef.current = unknown; setBusy(false) }
   }
@@ -309,12 +316,16 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         setQuoteIntent(null)
         cabins.retry()
         fares.retry()
+        if (cabinOnly) {
+          v3Bundles.retry()
+          v3Insurance.retry()
+        }
       }
       setQuoteError(bookingTransactionFailure(value))
     } finally {
       setQuoteLoading(false)
     }
-  }, [cabins, fares, locked, setDraft, setQuoteIntent, setQuoteUnknown, submissionLockRef])
+  }, [cabins, fares, locked, setDraft, setQuoteIntent, setQuoteUnknown, submissionLockRef, v3Bundles, v3Insurance])
 
   // Never keep a stale quote after economic selection changes
   const currentQuoteKey = quoteSelection(draft, { cabinOnly: isCabinOnly })
@@ -555,6 +566,32 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
           <BookingReadState {...cabins} publicResource="phòng trống" />{!isCabinOnly && <BookingReadState {...fares} publicResource="gói du thuyền" />}
           {!isCabinOnly && packages.error && <Notice title="Chưa tải được gói dịch vụ tùy chọn" tone="warning"><Button tone="secondary" onClick={packages.retry}>Tải lại gói</Button></Notice>}
           {!choicesLoading && !readError && !isUnverifiedMode && fares.data && cabins.data && <CruisePackageCabinSelection cabinOnly={isCabinOnly} saleMode={saleMode} catalog={fares.data} cabins={cabins.data} shipId={selected?.shipId} render={renderShipModel} packages={packages.data} />}
+          {!choicesLoading && !readError && isCabinOnly && cabins.data && (
+            <V3OptionalAddonsSection
+              cruiseId={draft.cruiseId}
+              passengers={draft.passengers}
+              cabins={cabins.data}
+              bundles={v3Bundles.data}
+              bundlesLoading={v3Bundles.loading}
+              bundlesError={v3Bundles.error}
+              onRetryBundles={v3Bundles.retry}
+              insuranceAddons={v3Insurance.data}
+              insuranceLoading={v3Insurance.loading}
+              insuranceError={v3Insurance.error}
+              onRetryInsurance={v3Insurance.retry}
+              errors={errors}
+              disabled={locked}
+              onUpdatePassenger={(pIndex, updater) => {
+                setQuoteIntent(null)
+                lastAutoQuotedRef.current = ''
+                setDraft(current => ({
+                  ...current,
+                  passengers: current.passengers.map((p, i) => (i === pIndex ? updater(p) : p)),
+                }))
+                setErrors({})
+              }}
+            />
+          )}
         </>}
         {step === 3 && <>
           <PassengerDetailsFields

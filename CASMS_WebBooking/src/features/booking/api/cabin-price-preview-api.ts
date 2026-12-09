@@ -162,7 +162,7 @@ export function reconcilePreviewWithQuote(
     }
     const current = byCabin.get(line.cabinId) ?? { count: 0, total: 0, revision: line.roomRateApprovalRevision, cabinType: line.cabinType }
     current.count += 1
-    current.total += line.itemTotal ?? 0
+    current.total += line.cabinPrice ?? 0
     byCabin.set(line.cabinId, current)
   }
   if (byCabin.size !== preview.rooms.length) {
@@ -182,7 +182,7 @@ export function reconcilePreviewWithQuote(
   if (Math.abs(quoteRoomSubtotal - preview.roomSubtotalVnd) > 0.0001) {
     return { matched: false, reason: 'Tổng giá phòng trong báo giá không khớp bước xem trước.' }
   }
-  if (quote.subtotalAmount != null && Math.abs(quote.subtotalAmount - preview.roomSubtotalVnd) > 0.0001) {
+  if (quote.subtotalCabinAmount != null && Math.abs(quote.subtotalCabinAmount - preview.roomSubtotalVnd) > 0.0001) {
     return { matched: false, reason: 'Tạm tính giá phòng trong báo giá không khớp bước xem trước.' }
   }
   return { matched: true }
