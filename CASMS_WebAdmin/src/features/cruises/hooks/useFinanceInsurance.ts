@@ -1,5 +1,10 @@
+import { supplierWorkforceApi } from '../api/supplier-workforce-api'
+import { getInsurancePlanOptions } from '../api/insurance-api'
+import { useInsurancePlanOptions } from './useInsurancePlanOptions'
+import { insurancePlanReviewKey, type InsurancePlanOption } from '../model/insurance-plan-options'
+import { clearInsurancePending, persistInsurancePending, readInsurancePending } from '../model/insurance-pending'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import {
   confirmBaselineInsurance,
@@ -70,11 +75,17 @@ export function useFinanceInsurance(cruiseId: string) {
     ),
   )
 
+  const assignmentQuery = useReadQuery(`finance-insurance-assignment:${access.userId}:${cruiseId}:${canReadInsurance}`,useCallback(signal => canReadInsurance ? supplierWorkforceApi.summary(cruiseId,signal) : Promise.resolve(null),[canReadInsurance,cruiseId]))
+  const assigned = !assignmentQuery.stale && !assignmentQuery.error && assignmentQuery.data?.managers.financeOfficerId === access.userId
+
   const [userDraft, setUserDraft] = useState<FinanceInsuranceDraft | null>(null)
   const [draftBaseKey, setDraftBaseKey] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<InsuranceValidationErrors>({})
   const [pendingConfirmIntent, setPendingConfirmIntent] = useState<BaselineInsuranceIntent | null>(null)
-  const [submitState, setSubmitState] = useState<FinanceInsuranceSubmitState>({ kind: 'idle' })
+  const [submitState, setSubmitState] = useState<FinanceInsuranceSubmitState>(() => {
+    const p = readInsurancePending(`${access.userId ?? ''}:${cruiseId}`)
+    return p?.kind === 'baseline' ? {kind: 'unknown', intent: p.intent, outcome: null, message: 'Yêu cầu bảo hiểm trước chưa được đối chiếu. Hãy đọc lại dữ liệu máy chủ.'} : {kind: 'idle'}
+  })
   const [reconciling, setReconciling] = useState(false)
   const activeScope = `${access.userId ?? ''}:${cruiseId}`
   const activeScopeRef = useRef(activeScope)
@@ -92,6 +103,15 @@ export function useFinanceInsurance(cruiseId: string) {
     () => userDraft ?? persistedDraft ?? emptyFinanceInsuranceDraft(),
     [persistedDraft, userDraft],
   )
+  const planContext = `${currentView?.programFingerprint ?? ''}:${currentView?.selectionId ?? ''}:${currentView?.revision ?? ''}`
+  const planQuery = useInsurancePlanOptions(cruiseId, draft.supplierId, 'BASELINE', draft.riskLevel, planContext, canReadSuppliers && !insuranceQuery.stale && !insuranceQuery.error)
+  const selectedPlan = planQuery.options.find(p => p.planCode === draft.planCode && p.revision === draft.expectedPlanRevision && insurancePlanReviewKey(p) === draft.reviewedPlanKey && draft.planContext === planQuery.contextKey) ?? null
+  const selectPlan = useCallback((plan: InsurancePlanOption | null) => {
+    setUserDraft(current => ({...(current ?? persistedDraft ?? emptyFinanceInsuranceDraft()),
+      planCode: plan?.planCode ?? '', expectedPlanRevision: plan?.revision ?? 0, reviewedPlanKey: plan ? insurancePlanReviewKey(plan) : '', planName: plan?.nameVi ?? '', planContext: planQuery.contextKey,
+      premiumPerPersonDayVnd: plan?.premiumPerPersonDayVnd ?? '', sumInsuredVnd: plan?.targetSumInsuredVnd ?? '', coverageTerms: plan?.coverageNote ?? '', exclusions: plan?.exclusions ?? ''}))
+    setDraftBaseKey(prev => prev ?? currentServerKey)
+  }, [persistedDraft,planQuery.contextKey,currentServerKey])
   const isDirty = userDraft !== null
   const hasNewerServerBaseline = Boolean(
     isDirty && draftBaseKey !== null && currentServerKey !== null && currentServerKey !== draftBaseKey,
@@ -149,6 +169,7 @@ export function useFinanceInsurance(cruiseId: string) {
 
   const confirmIntentStaleReason = useMemo(() => {
     if (!pendingConfirmIntent) return null
+    if (insuranceQuery.stale || insuranceQuery.error || !selectedPlan || insurancePlanReviewKey(selectedPlan) !== pendingConfirmIntent.reviewedPlanKey) return 'Gói bảo hiểm hoặc dữ liệu chuyến đã đổi/chưa được xác minh. Đóng hộp thoại, tải lại và rà soát điều khoản.'
     if (
       !currentView
       || currentView.programFingerprint !== pendingConfirmIntent.expectedFingerprint
@@ -161,13 +182,14 @@ export function useFinanceInsurance(cruiseId: string) {
       return 'Nhà cung cấp bảo hiểm đã chọn hiện không còn đủ điều kiện hoặc danh mục chưa được xác minh. Vui lòng rà soát lại.'
     }
     return null
-  }, [currentView, eligibleSupplierIds, pendingConfirmIntent, supplierSourceFresh])
+  }, [currentView, eligibleSupplierIds, pendingConfirmIntent, supplierSourceFresh, insuranceQuery.stale, insuranceQuery.error, selectedPlan])
 
   const updateField = useCallback(<K extends keyof FinanceInsuranceDraft>(key: K, value: FinanceInsuranceDraft[K]) => {
     setDraftBaseKey(prev => prev ?? currentServerKey)
     setUserDraft(current => ({
       ...(current ?? persistedDraft ?? emptyFinanceInsuranceDraft()),
       [key]: value,
+      ...(['supplierId','riskLevel'].includes(key) ? {planCode:'',expectedPlanRevision:0,reviewedPlanKey:'',planName:'',planContext:'',premiumPerPersonDayVnd:'',sumInsuredVnd:'',coverageTerms:'',exclusions:''} : {}),
     }))
     setFieldErrors(current => {
       const next = { ...current }
@@ -191,6 +213,9 @@ export function useFinanceInsurance(cruiseId: string) {
       || submitState.kind === 'unknown'
       || submitState.kind === 'submitting'
       || !canReadInsurance
+      || insuranceQuery.stale || Boolean(insuranceQuery.error)
+      || !selectedPlan || !assigned
+      || Boolean(readInsurancePending(activeScope))
       || !currentView
       || !supplierSourceAvailable
       || !eligibleSupplierIds
@@ -227,6 +252,7 @@ export function useFinanceInsurance(cruiseId: string) {
     submitState.kind,
     supplierQuery.data,
     supplierSourceAvailable,
+    insuranceQuery.stale, insuranceQuery.error, selectedPlan, assigned,
   ])
 
   const cancelConfirmDialog = useCallback(() => {
@@ -240,6 +266,9 @@ export function useFinanceInsurance(cruiseId: string) {
       !intent
       || submitState.kind === 'unknown'
       || !canReadInsurance
+      || insuranceQuery.stale || Boolean(insuranceQuery.error)
+      || !selectedPlan || !assigned
+      || Boolean(readInsurancePending(activeScope))
       || !currentView
       || !supplierSourceAvailable
     ) {
@@ -263,8 +292,18 @@ export function useFinanceInsurance(cruiseId: string) {
     const scopeAtStart = activeScopeRef.current
     if (!tryAcquireCruiseInsuranceMutationLock(scopeAtStart)) return false
     setSubmitState({ kind: 'submitting' })
+    let sent = false
+    let mutationConfirmed = false
     try {
+      const [latest, options, suppliers, assignment] = await Promise.all([getInsurance(cruiseId), getInsurancePlanOptions(cruiseId,intent.supplierId,'BASELINE',intent.riskLevel), getEligibleInsuranceSuppliers(),supplierWorkforceApi.summary(cruiseId)])
+      const plan = options.find(p => p.planCode === intent.planCode)
+      if (activeScopeRef.current !== scopeAtStart || assignment.managers.financeOfficerId !== intent.actorId || !plan || insurancePlanReviewKey(plan) !== intent.reviewedPlanKey || latest.programFingerprint !== intent.expectedFingerprint || latest.revision !== intent.expectedRevision || latest.selectionId !== intent.beforeSelectionId || !suppliers.some(s => s.supplierId === intent.supplierId)) {
+        throw new ApiError('INSURANCE_REVIEW_CHANGED',409,'INSURANCE_PROGRAM_STALE')
+      }
+      persistInsurancePending(scopeAtStart,{kind:'baseline',intent})
+      sent = true
       await confirmBaselineInsurance(cruiseId, intent, intent.beforeSelectionId)
+      mutationConfirmed = true
       const canonical = await getInsurance(cruiseId)
       if (activeScopeRef.current !== scopeAtStart) return false
 
@@ -281,6 +320,7 @@ export function useFinanceInsurance(cruiseId: string) {
         return false
       }
 
+      clearInsurancePending(scopeAtStart)
       setPendingConfirmIntent(null)
       setUserDraft(null)
       setDraftBaseKey(null)
@@ -295,13 +335,17 @@ export function useFinanceInsurance(cruiseId: string) {
     } catch (reason) {
       if (activeScopeRef.current !== scopeAtStart) return false
       const classified = classifyInsuranceError(reason, 'insurance')
+      if (!sent || (classified.kind !== 'unknown_outcome' && !mutationConfirmed)) {
+        if (sent) clearInsurancePending(scopeAtStart)
+        planQuery.retry()
+      }
       setPendingConfirmIntent(null)
-      if (classified.kind === 'unknown_outcome') {
+      if (sent && (classified.kind === 'unknown_outcome' || mutationConfirmed)) {
         setSubmitState({
           kind: 'unknown',
           intent,
           outcome: null,
-          message: classified.message,
+          message: mutationConfirmed ? 'Máy chủ đã xác nhận lưu bảo hiểm. Chưa đọc lại được dữ liệu hiện hành; đối chiếu trước khi thao tác tiếp.' : classified.message,
         })
       } else {
         if (classified.kind === 'program_stale') {
@@ -310,7 +354,7 @@ export function useFinanceInsurance(cruiseId: string) {
         setSubmitState({
           kind: 'error',
           errorKind: classified.kind,
-          message: classified.message,
+          message: reason instanceof Error && reason.message === 'INSURANCE_REVIEW_CHANGED' ? 'Gói bảo hiểm hoặc chương trình đã đổi. Tải lại và chọn gói để rà soát lại.' : classified.message,
         })
       }
       return false
@@ -327,6 +371,7 @@ export function useFinanceInsurance(cruiseId: string) {
     pendingConfirmIntent,
     submitState.kind,
     supplierSourceAvailable,
+    selectedPlan, assigned, activeScope, planQuery,
   ])
 
   const reconcileUnknownOutcome = useCallback(async () => {
@@ -341,6 +386,7 @@ export function useFinanceInsurance(cruiseId: string) {
 
       const outcome = reconcileBaselineInsuranceIntent(intent, latest)
       if (outcome === 'APPLIED') {
+        clearInsurancePending(scopeAtStart)
         setUserDraft(null)
         setDraftBaseKey(null)
         setFieldErrors({})
@@ -390,6 +436,7 @@ export function useFinanceInsurance(cruiseId: string) {
   }, [cruiseId, insuranceQuery, reconciling, submitState])
 
   return {
+    planQuery, selectedPlan, selectPlan, assigned, assignmentQuery,
     access,
     permissionsLoading,
     isFinanceOfficer,
@@ -417,6 +464,8 @@ export function useFinanceInsurance(cruiseId: string) {
     reconcileUnknownOutcome,
     reloadAll: () => {
       insuranceQuery.retry()
+      assignmentQuery.retry()
+      planQuery.retry()
       if (canReadSuppliers) supplierQuery.retry()
     },
   }

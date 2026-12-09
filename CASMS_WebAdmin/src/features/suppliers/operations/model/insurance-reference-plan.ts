@@ -2,12 +2,12 @@ import { ApiError } from '@/shared/api/client'
 
 export type InsurancePlanScope = 'DOMESTIC' | 'INTERNATIONAL'
 export type InsuranceRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH'
-export type InsuranceCoverageKind = 'BASELINE' | 'OPTIONAL_ADDON'
+export type InsuranceCoverageKind = 'BASELINE' | 'OPTIONAL_ADDON' | 'BOTH'
 export type InsurancePlanStatus = 'ESTIMATE' | 'RETIRED'
 
 export const INSURANCE_PLAN_SCOPES = ['DOMESTIC', 'INTERNATIONAL'] as const satisfies readonly InsurancePlanScope[]
 export const INSURANCE_RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH'] as const satisfies readonly InsuranceRiskLevel[]
-export const INSURANCE_COVERAGE_KINDS = ['BASELINE', 'OPTIONAL_ADDON'] as const satisfies readonly InsuranceCoverageKind[]
+export const INSURANCE_COVERAGE_KINDS = ['BASELINE', 'OPTIONAL_ADDON', 'BOTH'] as const satisfies readonly InsuranceCoverageKind[]
 export const INSURANCE_PLAN_STATUSES = ['ESTIMATE', 'RETIRED'] as const satisfies readonly InsurancePlanStatus[]
 
 export type InsuranceReferencePlan = {
@@ -61,6 +61,7 @@ export const INSURANCE_RISK_LABELS: Readonly<Record<InsuranceRiskLevel, string>>
 export const INSURANCE_COVERAGE_LABELS: Readonly<Record<InsuranceCoverageKind, string>> = {
   BASELINE: 'Cơ sở',
   OPTIONAL_ADDON: 'Bổ sung',
+  BOTH: 'Cơ sở và bổ sung',
 }
 
 export const INSURANCE_STATUS_LABELS: Readonly<Record<InsurancePlanStatus, string>> = {
@@ -69,7 +70,7 @@ export const INSURANCE_STATUS_LABELS: Readonly<Record<InsurancePlanStatus, strin
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const PLAN_CODE_RE = /^[A-Za-z0-9_-]{3,100}$/
+const PLAN_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/
 const DECIMAL_MONEY_RE = /^\d+(?:\.\d{1,4})?$/
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -83,7 +84,7 @@ const isMoneyValue = (v: unknown): v is string | number => {
 
 export function decodeInsuranceReferencePlan(raw: unknown, expectedSupplierId?: string): InsuranceReferencePlan {
   if (!isRecord(raw)
-    || typeof raw.planCode !== 'string' || !raw.planCode.trim()
+    || typeof raw.planCode !== 'string' || !PLAN_CODE_RE.test(raw.planCode)
     || typeof raw.supplierId !== 'string' || !raw.supplierId.trim()
     || (expectedSupplierId && raw.supplierId !== expectedSupplierId)
     || typeof raw.nameVi !== 'string' || !raw.nameVi.trim()
@@ -92,7 +93,8 @@ export function decodeInsuranceReferencePlan(raw: unknown, expectedSupplierId?: 
     || !(INSURANCE_RISK_LEVELS as readonly string[]).includes(String(raw.riskLevel))
     || !(INSURANCE_COVERAGE_KINDS as readonly string[]).includes(String(raw.coverageKind))
     || !isMoneyValue(raw.premiumPerPersonDayVnd)
-    || !isMoneyValue(raw.targetSumInsuredVnd)
+    || !isMoneyValue(raw.targetSumInsuredVnd) || Number(raw.targetSumInsuredVnd) <= 0
+    || (raw.coverageKind !== 'BASELINE' && Number(raw.premiumPerPersonDayVnd) <= 0)
     || typeof raw.effectiveFrom !== 'string' || !ISO_DATE_RE.test(raw.effectiveFrom)
     || (raw.effectiveTo != null && (typeof raw.effectiveTo !== 'string' || !ISO_DATE_RE.test(raw.effectiveTo)))
     || (raw.sourceUrl != null && typeof raw.sourceUrl !== 'string')
@@ -159,7 +161,7 @@ export function validateInsurancePlanDraft(
   const errors: InsurancePlanFieldErrors = {}
   const code = draft.planCode.trim()
   if (mode === 'create' && !PLAN_CODE_RE.test(code)) {
-    errors.planCode = 'Mã gói cần dài 3–100 ký tự, chỉ gồm chữ cái, số, dấu gạch ngang hoặc gạch dưới.'
+    errors.planCode = 'Mã gói cần dài 1–60 ký tự, chỉ gồm chữ cái, số, dấu gạch ngang hoặc gạch dưới.'
   }
   if (!draft.nameVi.trim()) errors.nameVi = 'Nhập tên gói bảo hiểm bằng tiếng Việt.'
   if (!draft.nameEn.trim()) errors.nameEn = 'Nhập tên gói bảo hiểm bằng tiếng Anh.'
@@ -167,7 +169,7 @@ export function validateInsurancePlanDraft(
   const premium = normalizeMoneyInput(draft.premiumPerPersonDayVnd)
   if (!DECIMAL_MONEY_RE.test(premium)) {
     errors.premiumPerPersonDayVnd = 'Nhập mức phí hợp lệ (số không âm, tối đa 4 chữ số thập phân).'
-  } else if (draft.coverageKind === 'OPTIONAL_ADDON' && Number(premium) <= 0) {
+  } else if (draft.coverageKind !== 'BASELINE' && Number(premium) <= 0) {
     errors.premiumPerPersonDayVnd = 'Gói bảo hiểm bổ sung cần mức phí lớn hơn 0 VND.'
   }
 

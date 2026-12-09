@@ -1,3 +1,4 @@
+import { InsurancePlanSelector } from './InsurancePlanSelector'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Badge, Button, ButtonLink, Field, Loading, Notice, Tabs } from '@/shared/ui'
 import { routes } from '@/shared/routing'
@@ -21,6 +22,8 @@ import styles from './FinanceInsurance.module.css'
 const BASELINE_ERROR_FIELD_IDS: readonly [keyof InsuranceValidationErrors, string][] = [
   ['supplierId', 'insurance-supplier-id'],
   ['riskLevel', 'insurance-risk-level'],
+  ['planCode', 'insurance-plan-code'],
+  ['expectedPlanRevision', 'insurance-plan-code'],
   ['premiumPerPersonDayVnd', 'insurance-premium'],
   ['sumInsuredVnd', 'insurance-sum-insured'],
   ['validFrom', 'insurance-valid-from-date'],
@@ -48,6 +51,7 @@ type FinanceInsuranceTab = 'baseline' | 'optional'
 
 export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
   const {
+    planQuery, selectedPlan, selectPlan, assigned, assignmentQuery,
     insuranceQuery,
     supplierQuery,
     readError,
@@ -108,7 +112,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
   const isUnknownOutcome = submitState.kind === 'unknown'
   const isProgramNotReady = activeErrorKind === 'program_not_ready'
   const isForbidden = activeErrorKind === 'forbidden'
-  const isFormLocked = isSubmitting || isUnknownOutcome || optionalMutationLocked || isProgramNotReady || isForbidden || !supplierSourceAvailable || !view
+  const isFormLocked = isSubmitting || isUnknownOutcome || optionalMutationLocked || isProgramNotReady || isForbidden || !supplierSourceAvailable || !view || insuranceQuery.stale || !selectedPlan || !assigned
 
   function handleRequestConfirm(event: FormEvent) {
     event.preventDefault()
@@ -277,6 +281,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
           <>
             <dl className={styles.persistedCard}>
               <div className={styles.persistedMetric}>
+                <dt>Gói bảo hiểm</dt><dd>{view.planCode ?? 'Phương án bảo hiểm đã xác nhận trước khi áp dụng danh mục gói hiện hành.'}</dd>
                 <dt>Nhà bảo hiểm</dt>
                 <dd>{view.supplierName ?? 'Nhà bảo hiểm đã lưu'}</dd>
               </div>
@@ -341,6 +346,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
       </section>
       )}
 
+      {!assigned && <Notice title="Chưa xác minh phân công Finance" tone="warning"><p>{assignmentQuery.error?.message ?? 'Đang đối chiếu nhân sự Finance được phân công cho chuyến. Chỉ được lưu sau khi xác minh.'}</p><Button tone="secondary" autoWidth onClick={assignmentQuery.retry}>Tải lại phân công</Button></Notice>}
       <form className={styles.formStack} noValidate onSubmit={handleRequestConfirm}>
         <section className={styles.sectionCard} aria-labelledby="insurance-sec-1">
           <h3 id="insurance-sec-1" className={styles.sectionHeading}>1. Điều chỉnh nhà cung cấp bảo hiểm</h3>
@@ -416,44 +422,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
               ))}
             </select>
           </Field>
-          <div className={styles.twoCol}>
-            <Field
-              htmlFor="insurance-premium"
-              label="Phí mỗi khách/ngày (VND) *"
-              hint="Số tiền VND không âm (cho phép 0, tối đa 4 chữ số thập phân)."
-              error={fieldErrors.premiumPerPersonDayVnd}
-            >
-              <input
-                id="insurance-premium"
-                type="text"
-                inputMode="decimal"
-                placeholder="0"
-                required
-                disabled={isSubmitting || isUnknownOutcome}
-                aria-invalid={Boolean(fieldErrors.premiumPerPersonDayVnd)}
-                value={draft.premiumPerPersonDayVnd}
-                onChange={event => updateField('premiumPerPersonDayVnd', event.target.value)}
-              />
-            </Field>
-            <Field
-              htmlFor="insurance-sum-insured"
-              label="Mức bảo hiểm (VND) *"
-              hint="Số tiền bảo hiểm lớn hơn 0 (ví dụ: 500000000)."
-              error={fieldErrors.sumInsuredVnd}
-            >
-              <input
-                id="insurance-sum-insured"
-                type="text"
-                inputMode="decimal"
-                placeholder="0"
-                required
-                disabled={isSubmitting || isUnknownOutcome}
-                aria-invalid={Boolean(fieldErrors.sumInsuredVnd)}
-                value={draft.sumInsuredVnd}
-                onChange={event => updateField('sumInsuredVnd', event.target.value)}
-              />
-            </Field>
-          </div>
+          <InsurancePlanSelector id="insurance-plan-code" query={planQuery} value={selectedPlan?.planCode ?? ''} selected={selectedPlan} disabled={isSubmitting || isUnknownOutcome || optionalMutationLocked} onSelect={selectPlan} />
         </section>
 
         <section className={styles.sectionCard} aria-labelledby="insurance-sec-3">
@@ -521,41 +490,7 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
               onChange={event => updateField('assessmentNote', event.target.value)}
             />
           </Field>
-          <Field
-            htmlFor="insurance-coverage-terms"
-            label="Điều khoản bảo hiểm *"
-            hint="Tối đa 20.000 ký tự."
-            error={fieldErrors.coverageTerms}
-          >
-            <textarea
-              id="insurance-coverage-terms"
-              rows={4}
-              maxLength={20000}
-              placeholder="Nhập phạm vi và quyền lợi bảo hiểm áp dụng…"
-              required
-              disabled={isSubmitting || isUnknownOutcome}
-              aria-invalid={Boolean(fieldErrors.coverageTerms)}
-              value={draft.coverageTerms}
-              onChange={event => updateField('coverageTerms', event.target.value)}
-            />
-          </Field>
-          <Field
-            htmlFor="insurance-exclusions"
-            label="Các trường hợp loại trừ"
-            hint="Tùy chọn, tối đa 20.000 ký tự."
-            error={fieldErrors.exclusions}
-          >
-            <textarea
-              id="insurance-exclusions"
-              rows={3}
-              maxLength={20000}
-              placeholder="Nhập các điều khoản loại trừ bảo hiểm (nếu có)…"
-              disabled={isSubmitting || isUnknownOutcome}
-              aria-invalid={Boolean(fieldErrors.exclusions)}
-              value={draft.exclusions}
-              onChange={event => updateField('exclusions', event.target.value)}
-            />
-          </Field>
+
         </section>
 
         <footer className={styles.footerBar}>
@@ -583,9 +518,12 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
       >
         <FinanceOptionalInsuranceAddons
           cruiseId={cruiseId}
+          baseline={view}
+          baselineFresh={!insuranceQuery.stale && !insuranceQuery.error}
+          supplierSourceFresh={supplierSourceFresh}
           addons={view?.optionalAddons ?? []}
           suppliers={suppliers}
-          disabled={isForbidden || isUnknownOutcome || isSubmitting || !supplierSourceAvailable}
+          disabled={isForbidden || isUnknownOutcome || isSubmitting || !assigned}
           disabledReason={
             isUnknownOutcome
               ? 'Tạm khóa chỉnh sửa gói bảo hiểm tùy chọn cho đến khi đối chiếu xong kết quả lưu bảo hiểm cơ sở.'

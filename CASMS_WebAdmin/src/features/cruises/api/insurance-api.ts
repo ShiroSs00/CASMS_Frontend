@@ -1,3 +1,5 @@
+import { decodeInsurancePlanOptions, type InsurancePlanOption, type InsurancePlanPurpose } from '../model/insurance-plan-options'
+import type { InsuranceRiskLevel } from '../model/insurance-contract'
 import { ApiError, apiRequest } from '@/shared/api'
 import {
   canonicalDecimalKey,
@@ -92,7 +94,8 @@ export function decodeOptionalAddon(raw: unknown): OptionalInsuranceAddonView {
 function decodeNullableDecimal(raw: unknown): string | null {
   if (raw === null || raw === undefined) return null
   if (typeof raw === 'number') {
-    if (!Number.isFinite(raw) || raw < 0) return null
+    if (!Number.isFinite(raw) || raw < 0 || raw > Number.MAX_SAFE_INTEGER) return null
+    if (!Number.isInteger(raw) && String(raw).replace(/[^0-9]/g, '').replace(/^0+/, '').length > 15) return null
     const str = String(raw)
     return canonicalDecimalKey(str) !== null ? str : null
   }
@@ -137,6 +140,7 @@ export function decodeInsuranceView(value: unknown): InsuranceView {
       revision: row.revision,
       supplierId: null,
       supplierName: null,
+      planCode: null,
       riskLevel: null,
       assessmentNote: null,
       premiumPerPersonDayVnd: null,
@@ -191,6 +195,7 @@ export function decodeInsuranceView(value: unknown): InsuranceView {
     revision: row.revision,
     supplierId,
     supplierName,
+    planCode: typeof row.planCode === 'string' && row.planCode.trim() ? row.planCode.trim() : null,
     riskLevel,
     assessmentNote,
     premiumPerPersonDayVnd,
@@ -242,15 +247,13 @@ export async function confirmBaselineInsurance(
       expectedFingerprint: input.expectedFingerprint,
       expectedRevision: input.expectedRevision,
       supplierId: input.supplierId,
+      expectedPlanRevision: input.expectedPlanRevision,
+      planCode: input.planCode,
       riskLevel: input.riskLevel,
       assessmentNote: input.assessmentNote,
-      premiumPerPersonDayVnd: input.premiumPerPersonDayVnd.trim(),
-      sumInsuredVnd: input.sumInsuredVnd.trim(),
       validFrom: input.validFrom,
       validTo: input.validTo,
       policyReference: input.policyReference,
-      coverageTerms: input.coverageTerms,
-      exclusions: input.exclusions,
     },
   })
   const view = decodeInsuranceView(raw)
@@ -279,7 +282,9 @@ export async function listOptionalInsuranceAddons(
   if (!Array.isArray(raw)) {
     throw new ApiError('Danh sách gói bảo hiểm tùy chọn trả về không hợp lệ.', 502, 'INSURANCE_RESPONSE_INVALID')
   }
-  return raw.map(decodeOptionalAddon)
+  const decoded = raw.map(decodeOptionalAddon)
+  if (decoded.some(a => a.cruiseId !== cruiseId) || new Set(decoded.map(a => a.selectionId)).size !== decoded.length) throw new ApiError('Danh sách bảo hiểm không khớp chuyến.',502,'INSURANCE_RESPONSE_INVALID')
+  return decoded
 }
 
 export async function createOptionalInsuranceAddon(
@@ -298,14 +303,11 @@ export async function createOptionalInsuranceAddon(
     method: 'POST',
     body: {
       supplierId: input.supplierId,
+      expectedPlanRevision: input.expectedPlanRevision,
       planCode: input.planCode.trim(),
-      premiumPerPersonDayVnd: input.premiumPerPersonDayVnd.trim(),
-      sumInsuredVnd: input.sumInsuredVnd.trim(),
       validFrom: input.validFrom,
       validTo: input.validTo,
       policyReference: input.policyReference.trim(),
-      coverageTerms: input.coverageTerms.trim(),
-      exclusions: input.exclusions,
     },
   })
   const created = decodeOptionalAddon(raw)
@@ -337,14 +339,11 @@ export async function updateOptionalInsuranceAddon(
     body: {
       expectedRevision,
       supplierId: input.supplierId,
+      expectedPlanRevision: input.expectedPlanRevision,
       planCode: input.planCode.trim(),
-      premiumPerPersonDayVnd: input.premiumPerPersonDayVnd.trim(),
-      sumInsuredVnd: input.sumInsuredVnd.trim(),
       validFrom: input.validFrom,
       validTo: input.validTo,
       policyReference: input.policyReference.trim(),
-      coverageTerms: input.coverageTerms.trim(),
-      exclusions: input.exclusions,
     },
   })
   const updated = decodeOptionalAddon(raw)
@@ -376,8 +375,15 @@ export async function retireOptionalInsuranceAddon(
     body: { expectedRevision },
   })
   const retired = decodeOptionalAddon(raw)
-  if (retired.cruiseId !== cruiseId || retired.selectionId !== selectionId || retired.status !== 'SUPERSEDED') {
+  if (retired.cruiseId !== cruiseId || retired.selectionId !== selectionId || retired.status !== 'SUPERSEDED' || retired.revision !== expectedRevision) {
     throw new ApiError('Phản hồi ngừng bán gói bảo hiểm tùy chọn chưa xác nhận trạng thái mới.', 502, 'INSURANCE_RESPONSE_INVALID')
   }
   return retired
+}
+
+export async function getInsurancePlanOptions(cruiseId: string, supplierId: string, coverageKind: InsurancePlanPurpose, riskLevel: InsuranceRiskLevel, signal?: AbortSignal): Promise<InsurancePlanOption[]> {
+  if (!isValidUuid(cruiseId) || !isValidUuid(supplierId) || !isValidRiskLevel(riskLevel) || !['BASELINE', 'OPTIONAL_ADDON'].includes(coverageKind)) throw new ApiError('Bối cảnh chọn gói bảo hiểm không hợp lệ.', 422, 'INSURANCE_PLAN_FILTER_INVALID')
+  const params = new URLSearchParams({ supplierId, coverageKind, riskLevel })
+  const raw = await apiRequest<unknown>(`${basePath(cruiseId)}/plan-options?${params}`, { signal })
+  return decodeInsurancePlanOptions(raw, { supplierId, coverageKind, riskLevel })
 }

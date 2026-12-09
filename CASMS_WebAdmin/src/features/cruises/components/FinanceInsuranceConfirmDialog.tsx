@@ -53,6 +53,9 @@ export function FinanceInsuranceConfirmDialog({
           <dd>{intent.supplierName}</dd>
         </div>
         <div className={styles.summaryRow}>
+          <dt>Gói bảo hiểm</dt><dd>{intent.planName} · {intent.planCode}</dd>
+        </div>
+        <div className={styles.summaryRow}>
           <dt>Mức độ rủi ro</dt>
           <dd>{INSURANCE_RISK_LABELS[intent.riskLevel]}</dd>
         </div>
@@ -75,6 +78,7 @@ export function FinanceInsuranceConfirmDialog({
           <dd>{intent.policyReference || '—'}</dd>
         </div>
       </dl>
+      <details><summary>Quyền lợi và điều khoản loại trừ</summary><p>{intent.coverageTerms}</p><p>{intent.exclusions}</p></details>
       <Notice title="Bàn giao bước tiếp theo" tone="info">
         Khi xác nhận hợp lệ ở bước chờ Tài chính, máy chủ sẽ lưu phương án bảo hiểm cơ sở và tự động chuyển hồ sơ sang Quản lý tàu để rà soát phương án vận hành.
       </Notice>

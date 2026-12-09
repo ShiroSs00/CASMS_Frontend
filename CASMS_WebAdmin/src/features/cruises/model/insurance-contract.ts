@@ -25,8 +25,9 @@ export type OptionalInsuranceAddonView = {
 }
 
 export type OptionalAddonValidationErrors = Partial<Record<
-  | 'supplierId'
+  | 'expectedPlanRevision'
   | 'planCode'
+  | 'supplierId'
   | 'premiumPerPersonDayVnd'
   | 'sumInsuredVnd'
   | 'validFrom'
@@ -38,6 +39,7 @@ export type OptionalAddonValidationErrors = Partial<Record<
 >>
 
 export type OptionalAddonDraftInput = {
+  readonly expectedPlanRevision: number
   readonly supplierId: string
   readonly planCode: string
   readonly premiumPerPersonDayVnd: string
@@ -63,6 +65,7 @@ export type OptionalAddonMutationIntent =
       readonly actorId: string
       readonly cruiseId: string
       readonly targetSelectionId: string
+      readonly beforeSelectionIds: readonly string[]
       readonly expectedRevision: number
       readonly input: OptionalAddonDraftInput
       readonly supplierName: string
@@ -86,6 +89,7 @@ export type InsuranceView = {
   readonly revision: number
   readonly supplierId: string | null
   readonly supplierName: string | null
+  readonly planCode: string | null
   readonly riskLevel: InsuranceRiskLevel | null
   readonly assessmentNote: string | null
   readonly premiumPerPersonDayVnd: string | null
@@ -102,6 +106,8 @@ export type InsuranceView = {
 }
 
 export type InsuranceConfirmInput = {
+  readonly planCode: string
+  readonly expectedPlanRevision: number
   readonly expectedFingerprint: string
   readonly expectedRevision: number
   readonly supplierId: string
@@ -123,6 +129,8 @@ export type InsuranceConfirmInput = {
 export type BaselineInsuranceIntent = InsuranceConfirmInput & {
   readonly actorId: string
   readonly cruiseId: string
+  readonly reviewedPlanKey: string
+  readonly planName: string
   readonly beforeSelectionId: string | null
   readonly supplierName: string
 }
@@ -130,6 +138,8 @@ export type BaselineInsuranceIntent = InsuranceConfirmInput & {
 export type InsuranceValidationErrors = Partial<Record<
   | 'expectedFingerprint'
   | 'expectedRevision'
+  | 'expectedPlanRevision'
+  | 'planCode'
   | 'supplierId'
   | 'riskLevel'
   | 'assessmentNote'
@@ -236,6 +246,8 @@ export function validateInsuranceDraft(
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
 ): InsuranceValidationErrors {
   const errors: InsuranceValidationErrors = {}
+  if (!isValidPlanCode(draft.planCode)) errors.planCode = 'Chọn gói bảo hiểm từ danh mục hiện hành.'
+  if (!Number.isSafeInteger(draft.expectedPlanRevision) || (draft.expectedPlanRevision ?? 0) < 1) errors.expectedPlanRevision = 'Tải lại phiên bản gói bảo hiểm.'
   if (!isValidFingerprint(draft.expectedFingerprint)) {
     errors.expectedFingerprint = 'Phương án bảo hiểm hoặc chương trình chuyến đã thay đổi. Vui lòng tải lại để đối chiếu trước khi tiếp tục.'
   }
@@ -389,6 +401,7 @@ export function matchesBaselineIntent(
     | 'beforeSelectionId'
     | 'expectedFingerprint'
     | 'expectedRevision'
+    | 'planCode'
     | 'supplierId'
     | 'riskLevel'
     | 'assessmentNote'
@@ -420,7 +433,8 @@ export function matchesBaselineIntent(
     return false
   }
   return (
-    view.supplierId === intent.supplierId
+    view.planCode === intent.planCode
+    && view.supplierId === intent.supplierId
     && view.riskLevel === intent.riskLevel
     && canonicalDecimalKey(view.premiumPerPersonDayVnd) !== null
     && canonicalDecimalKey(view.premiumPerPersonDayVnd) === canonicalDecimalKey(intent.premiumPerPersonDayVnd)
@@ -484,7 +498,7 @@ export function reconcileInsuranceConfirmation(
  * Validates optional insurance addon draft strictly against Backend CruiseInsuranceController.OptionalAddonRequest:
  * - premiumPerPersonDayVnd MUST be strictly > 0 (@Positive @Digits(15,4)) — differs from baseline (>= 0)
  * - sumInsuredVnd MUST be strictly > 0 (@Positive @Digits(15,4))
- * - planCode @NotBlank @Size(max=100)
+ * - planCode @NotBlank @Size(max=60), expectedPlanRevision @Positive
  * - policyReference @NotBlank @Size(max=2000), coverageTerms @NotBlank @Size(max=20000), exclusions @NotNull @Size(max=20000)
  * - validTo must be strictly after validFrom
  */
@@ -494,6 +508,7 @@ export function validateOptionalAddonDraft(
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
 ): OptionalAddonValidationErrors {
   const errors: OptionalAddonValidationErrors = {}
+  if (!Number.isSafeInteger(draft.expectedPlanRevision) || (draft.expectedPlanRevision ?? 0) < 1) errors.expectedPlanRevision = 'Tải lại phiên bản gói bảo hiểm.'
   if (!isValidUuid(draft.supplierId)) {
     errors.supplierId = 'Vui lòng chọn nhà cung cấp bảo hiểm hợp lệ.'
   } else if (eligibleSupplierIds && !eligibleSupplierIds.has(draft.supplierId)) {
@@ -502,8 +517,8 @@ export function validateOptionalAddonDraft(
   const code = typeof draft.planCode === 'string' ? draft.planCode.trim() : ''
   if (!code) {
     errors.planCode = 'Vui lòng nhập mã gói bảo hiểm tùy chọn.'
-  } else if (code.length > 100) {
-    errors.planCode = 'Mã gói bảo hiểm tùy chọn tối đa 100 ký tự.'
+  } else if (!isValidPlanCode(code)) {
+    errors.planCode = 'Chọn mã gói hợp lệ từ danh mục (1–60 ký tự).'
   }
   const premErr = validateMoneyDecimal(draft.premiumPerPersonDayVnd ?? '', {
     allowZero: false,
@@ -579,10 +594,11 @@ export function reconcileOptionalAddonIntent(
 
   if (intent.kind === 'create') {
     const beforeSet = new Set(intent.beforeSelectionIds)
-    const createdExact = list.find(
+    const createdExact = list.filter(
       a => !beforeSet.has(a.selectionId) && a.status === 'CONFIRMED' && matchesOptionalAddonPayload(a, intent.input),
     )
-    if (createdExact) return { outcome: 'APPLIED', matched: createdExact }
+    if (createdExact.length > 1) return { outcome: 'UNVERIFIED' }
+    if (createdExact.length === 1) return { outcome: 'APPLIED', matched: createdExact[0] }
     const sameCodeDifferent = list.find(
       a => !beforeSet.has(a.selectionId) && a.planCode.trim().toUpperCase() === intent.input.planCode.trim().toUpperCase(),
     )
@@ -592,14 +608,15 @@ export function reconcileOptionalAddonIntent(
 
   if (intent.kind === 'update') {
     const oldRow = list.find(a => a.selectionId === intent.targetSelectionId)
-    const newRow = list.find(
-      a => a.selectionId !== intent.targetSelectionId
+    const newRows = list.filter(
+      a => !intent.beforeSelectionIds.includes(a.selectionId)
         && a.status === 'CONFIRMED'
         && a.revision > intent.expectedRevision
         && matchesOptionalAddonPayload(a, intent.input),
     )
-    if (oldRow?.status === 'SUPERSEDED' && newRow) {
-      return { outcome: 'APPLIED', matched: newRow }
+    if (newRows.length > 1) return { outcome: 'UNVERIFIED' }
+    if (oldRow?.status === 'SUPERSEDED' && oldRow.revision === intent.expectedRevision && newRows.length === 1) {
+      return { outcome: 'APPLIED', matched: newRows[0] }
     }
     if (oldRow && oldRow.status === 'CONFIRMED' && oldRow.revision === intent.expectedRevision) {
       return { outcome: 'STILL_ORIGINAL' }
@@ -617,4 +634,8 @@ export function reconcileOptionalAddonIntent(
     return { outcome: 'STILL_ORIGINAL' }
   }
   return { outcome: 'CONFLICT' }
+}
+
+export function isValidPlanCode(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Z0-9][A-Z0-9_-]{0,59}$/.test(value)
 }
