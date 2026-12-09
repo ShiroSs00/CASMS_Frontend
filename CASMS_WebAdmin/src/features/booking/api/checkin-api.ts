@@ -120,7 +120,7 @@ export const checkinApi = {
   async status(passengerId: string, signal?: AbortSignal): Promise<CheckinRecord | null> {
     try { return decodeCheckin(await apiRequest(path(passengerId) + '/status', { signal }), passengerId) }
     catch (reason) {
-      if (reason instanceof ApiError && reason.status === 404 && (!reason.code || reason.code === 'CHECKIN_RECORD_NOT_FOUND')) {
+      if (reason instanceof ApiError && reason.status === 404 && reason.code === 'CHECKIN_RECORD_NOT_FOUND') {
         return null
       }
       throw reason

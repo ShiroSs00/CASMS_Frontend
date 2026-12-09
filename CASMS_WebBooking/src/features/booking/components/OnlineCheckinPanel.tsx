@@ -161,7 +161,7 @@ function PassengerOnlineCheckinRow({
       const pending = unresolvedRef.current
       if (pending) {
         const resolution = classifyCheckinRecovery(pending, result)
-        setUnresolvedMutation(null)
+        if (resolution.outcome !== 'mismatch' && resolution.outcome !== 'forbidden') setUnresolvedMutation(null)
         if (resolution.outcome === 'committed') {
           setEmergencyName('')
           setEmergencyPhone('')
@@ -224,6 +224,8 @@ function PassengerOnlineCheckinRow({
         ? await checkinApi.start(passengerId, trimmedName, normalizedE164)
         : await checkinApi.complete(passengerId)
       if (scopeRef.current !== capturedScope) return
+      readSeqRef.current += 1
+      abortRef.current?.abort()
       setRecord(updated)
       setLoadState('loaded')
       setUnresolvedMutation(null)
@@ -231,6 +233,8 @@ function PassengerOnlineCheckinRow({
       setEmergencyName('')
       setEmergencyPhone('')
       setFieldErrors({})
+      onRefreshBooking?.()
+      void loadStatus(false)
     } catch (reason) {
       if (scopeRef.current !== capturedScope) return
       if (isDefinitiveCheckinRejection(reason)) {
