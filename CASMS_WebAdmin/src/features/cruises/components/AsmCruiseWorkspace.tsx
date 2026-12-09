@@ -252,6 +252,7 @@ export function AsmCruiseWorkspace({
               active={activeTab === 'packages'}
               editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
               onChanged={refreshWorkspace}
+              onNavigateProgram={() => setTab('program')}
             />
           </div>
         )}
@@ -271,6 +272,7 @@ export function AsmCruiseWorkspace({
               asmCanReadSupply={asmTask?.status === 'IN_PROGRESS' || asmTask?.status === 'COMPLETED'}
               asmCanWriteSupply={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
               onChanged={refreshWorkspace}
+              onOpenPackages={() => setTab('packages')}
             />
             <AsmMenuWorkspace
               cruiseId={cruise.cruiseId}
@@ -289,6 +291,7 @@ export function AsmCruiseWorkspace({
               cruiseId={cruise.cruiseId}
               unavailable={!(taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true)}
               onChanged={refreshWorkspace}
+              onOpenPackages={() => setTab('packages')}
             />
           </div>
         )}

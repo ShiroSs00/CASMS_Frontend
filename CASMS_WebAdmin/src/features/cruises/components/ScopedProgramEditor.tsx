@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { Badge, Button, Field, Loading, Modal, Notice } from '@/shared/ui'
+import { extractAffectedPackages, formatProgramRemovalError, type AffectedPackage } from '../model/asm-v3-program'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { formatIsoDateInZone, journeyTime, SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { programInstant } from '../model/program-time'
@@ -48,6 +49,7 @@ export function ScopedProgramEditor({
   arrival,
   onClose,
   onSaved,
+  onOpenPackages,
 }: {
   cruiseId: string
   kind: 'excursions' | 'serving-windows'
@@ -58,11 +60,13 @@ export function ScopedProgramEditor({
   arrival?: string
   onClose: () => void
   onSaved: () => void
+  onOpenPackages?: () => void
 }) {
   const root = `/cruise-plans/${encodeURIComponent(cruiseId)}/${kind}`
   const shore = kind === 'excursions'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [affectedPackages, setAffectedPackages] = useState<AffectedPackage[]>([])
   const [unknown, setUnknown] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const lock = useRef(false)
@@ -207,13 +211,21 @@ export function ScopedProgramEditor({
     lock.current = true
     setBusy(true)
     setError('')
+    setAffectedPackages([])
     try {
       await apiRequest(`${root}/${encodeURIComponent(entry.id)}`, { method: 'DELETE', ifMatch: revision })
-      const rows = await apiRequest<{ id: string }[]>(root)
-      if (rows.some(row => row.id === entry.id)) throw new ApiError('', 502)
+      const rows = await apiRequest<{ id?: string; shoreExcursionId?: string }[]>(root)
+      if (!Array.isArray(rows) || rows.some(row => (row.id ?? row.shoreExcursionId) === entry.id)) {
+        throw new ApiError('Chưa xác nhận được nội dung đã được gỡ khỏi chuyến.', 502)
+      }
       onSaved()
     } catch (reason) {
-      setError(businessErrorMessage(reason instanceof ApiError ? reason.code : undefined, ''))
+      if (reason instanceof ApiError) {
+        setAffectedPackages(extractAffectedPackages(reason.details))
+        setError(formatProgramRemovalError(reason.code, businessErrorMessage(reason.code, reason.message || 'Không thể gỡ nội dung khỏi chuyến.')))
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Không thể gỡ nội dung khỏi chuyến.')
+      }
       if (!(reason instanceof ApiError) || reason.status === 0 || reason.status >= 500) setUnknown(true)
     } finally {
       lock.current = false
@@ -236,7 +248,7 @@ export function ScopedProgramEditor({
           </Button>
           {deleting ? (
             <Button tone="danger" disabled={busy || unknown} onClick={() => void remove()}>
-              Xóa nội dung đã chọn
+              Gỡ khỏi chuyến
             </Button>
           ) : (
             <Button type="submit" form="scoped-program-edit" disabled={busy || unknown || !query.data || !zone}>
@@ -255,6 +267,25 @@ export function ScopedProgramEditor({
         <Notice title="Chưa tải được nội dung" tone="error">
           {query.error.message}
           <Button onClick={query.retry}>Tải lại</Button>
+        </Notice>
+      )}
+      {deleting && (
+        <Notice title={shore ? 'Xác nhận gỡ tour khỏi chuyến' : 'Xác nhận gỡ hoạt động khỏi chuyến'} tone="warning">
+          <p>
+            Thao tác này chỉ gỡ <strong>{entry.name}</strong> khỏi chương trình chuyến hiện tại, không xóa khỏi danh mục gốc.
+            Các phân công nháp liên quan có thể được hệ thống tự hủy; nếu đang nằm trong gói dịch vụ, đã có nhà cung cấp xác nhận hoặc khách đã mua quyền lợi, hệ thống sẽ chặn thao tác.
+          </p>
+        </Notice>
+      )}
+      {affectedPackages.length > 0 && (
+        <Notice title="Các gói dịch vụ đang sử dụng hạng mục này" tone="error">
+          <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
+            {affectedPackages.map(pkg => (
+              <li key={pkg.packageId}>
+                <strong>{pkg.packageName}</strong> ({pkg.packageCode}) · Trạng thái: {pkg.status}
+              </li>
+            ))}
+          </ul>
         </Notice>
       )}
       {query.data && !deleting && (
@@ -378,6 +409,29 @@ export function ScopedProgramEditor({
         </Notice>
       )}
       {error && <Notice title="Chưa lưu được thay đổi" tone="error">{error}</Notice>}
+      {affectedPackages.length > 0 && (
+        <Notice title="Các gói dịch vụ đang sử dụng nội dung này" tone="error">
+          <ul style={{ margin: '4px 0 8px', paddingLeft: '18px' }}>
+            {affectedPackages.map(pkg => (
+              <li key={pkg.packageId}>
+                <strong>{pkg.packageName}</strong> ({pkg.packageCode}) · Trạng thái: {pkg.status}
+              </li>
+            ))}
+          </ul>
+          {onOpenPackages && (
+            <Button
+              size="compact"
+              tone="secondary"
+              onClick={() => {
+                onClose()
+                onOpenPackages()
+              }}
+            >
+              Mở Gói và giá để điều chỉnh
+            </Button>
+          )}
+        </Notice>
+      )}
       {unknown && <Notice title="Chưa xác định kết quả">Đóng và tải lại hồ sơ để đối chiếu trước khi gửi tiếp.</Notice>}
     </Modal>
   )

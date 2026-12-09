@@ -92,6 +92,15 @@ export const asmSupplyApi = {
   cancel(cruiseId: string, target: SupplyTarget) {
     return apiRequest<void>(targetPath(cruiseId, target), { method: 'DELETE' })
   },
+  removeCruiseService(cruiseId: string, serviceId: string, expectedCruiseRevision: number) {
+    if (!Number.isSafeInteger(expectedCruiseRevision) || expectedCruiseRevision < 0) {
+      throw new ApiError('Thiếu phiên bản chuyến khởi hành hợp lệ để gỡ dịch vụ.', 409, 'STALE_REVISION')
+    }
+    return apiRequest<void>(`/cruise-plans/${encodeURIComponent(cruiseId)}/services/${encodeURIComponent(serviceId)}`, {
+      method: 'DELETE',
+      ifMatch: expectedCruiseRevision,
+    })
+  },
 }
 
 export type AsmHandoffIntent = {
