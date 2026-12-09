@@ -6,7 +6,7 @@ import { Button, ButtonLink, Field, Notice, Panel } from '@/shared/ui'
 import { cruisePackageApi } from '@/domain/cruise-package'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, bookingSaleModeLabels, realBookingApi, resolveBookingSaleMode, type BookingSaleMode } from '../api/real-booking-api'
-import { buildRecoveryRooms, createQuotedBooking, isCabinOnlyQuote, quoteSelection, reconcileRecoveredBooking, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
+import { buildRecoveryEvidence, createQuotedBooking, quoteSelection, reconcileRecoveredBooking, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
 import { bookingV3AddonsErrors, clearV3Addons, v3AddonsApi } from '../api/v3-addons-api'
 import { V3OptionalAddonsSection } from '../components/V3OptionalAddonsSection'
 import { reconcilePreviewWithQuote, requestCabinPricePreview } from '../api/cabin-price-preview-api'
@@ -287,23 +287,22 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     let unknown = false
     let writeStarted = false
     const pendingRecord: DurableBookingPending = {
+      schemaVersion: 2,
       ownerScope,
-      cruiseId: draft.cruiseId,
-      idempotencyKey: quoteIntent.idempotencyKey,
-      guestToken: quoteIntent.guestToken,
-      cabinOnly: isCabinOnly,
+      ...buildRecoveryEvidence(quoteIntent.quote, {
+        cruiseId: draft.cruiseId,
+        idempotencyKey: quoteIntent.idempotencyKey,
+        guestToken: quoteIntent.guestToken,
+      }),
       quoteId: quoteIntent.quote.quoteId,
       fingerprint: quoteIntent.quote.fingerprint,
-      expectedCurrency: quoteIntent.quote.currency,
-      expectedTotalAmount: quoteIntent.quote.totalAmount,
-      expectedRooms: buildRecoveryRooms(quoteIntent.quote),
-      hasOptionalInsurance: Boolean(quoteIntent.quote.lineItems?.some(l => Boolean(l.optionalInsuranceSelectionId))),
       createdAt: new Date().toISOString(),
       state: 'PENDING_WRITE',
     }
     try {
       const created = await createQuotedBooking(draft, quoteIntent, {
         cabinOnly: isCabinOnly,
+        authenticatedUser: Boolean(access.userId),
         beforeWrite: () => {
           const persisted = writeDurableBookingPending(ownerScope, pendingRecord)
           if (!persisted) {
@@ -314,8 +313,13 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
           setPendingState({ scope: ownerScope, record: pendingRecord, storageError: false })
         },
       })
-      writeDurableBookingPending(ownerScope, null)
-      setPendingState({ scope: ownerScope, record: null, storageError: false })
+      const cleared = writeDurableBookingPending(ownerScope, null)
+      setPendingState({ scope: ownerScope, record: cleared ? null : pendingRecord, storageError: !cleared })
+      if (!cleared) {
+        setRecoveryFeedback('Đặt chỗ đã được ghi nhận thành công, nhưng trình duyệt chưa xóa được bản ghi chống trùng cục bộ. Không tạo thêm đặt chỗ mới trước khi làm mới phiên.')
+      } else if (pendingRecord.hasOptionalInsurance) {
+        setRecoveryFeedback('Đặt chỗ đã được tiếp nhận và đối chiếu phòng/tổng tiền. Hồ sơ chi tiết chưa hiển thị định danh bảo hiểm bổ sung đã mua (D06-BE-02).')
+      }
       setSaved(created)
     }
     catch (value) {
@@ -323,11 +327,12 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       unknown = writeStarted && failure.uncertain
       if (unknown) {
         const uncertainRecord: DurableBookingPending = { ...pendingRecord, state: 'UNCERTAIN' }
-        writeDurableBookingPending(ownerScope, uncertainRecord)
-        setPendingState({ scope: ownerScope, record: uncertainRecord, storageError: false })
+        const updated = writeDurableBookingPending(ownerScope, uncertainRecord)
+        // HF03-A: Never discard the previous durable record if the replacement write fails
+        setPendingState({ scope: ownerScope, record: updated ? uncertainRecord : pendingRecord, storageError: !updated })
       } else if (writeStarted) {
-        writeDurableBookingPending(ownerScope, null)
-        setPendingState({ scope: ownerScope, record: null, storageError: false })
+        const cleared = writeDurableBookingPending(ownerScope, null)
+        setPendingState({ scope: ownerScope, record: cleared ? null : pendingRecord, storageError: !cleared })
       }
       setUncertain(unknown)
       setError(!writeStarted && value instanceof ApiError && value.code === 'STORAGE_WRITE_FAILED' ? value.message : failure.message)
@@ -422,15 +427,11 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const [recoveryFeedback, setRecoveryFeedback] = useState('')
   const termsCheckboxRef = useRef<HTMLInputElement>(null)
   async function handleRecoverBooking() {
-    const activeEvidence = pendingRecovery ?? (quoteIntent ? {
+    const activeEvidence = pendingRecovery ?? (quoteIntent ? buildRecoveryEvidence(quoteIntent.quote, {
       cruiseId: draft.cruiseId,
       idempotencyKey: quoteIntent.idempotencyKey,
       guestToken: quoteIntent.guestToken,
-      cabinOnly: isCabinOnlyQuote(quoteIntent.quote),
-      expectedTotalAmount: quoteIntent.quote.totalAmount,
-      expectedCurrency: quoteIntent.quote.currency,
-      expectedRooms: buildRecoveryRooms(quoteIntent.quote),
-    } : null)
+    }) : null)
     if (!activeEvidence || recovering || busy) return
     setRecovering(true)
     setRecoveryFeedback('')
@@ -442,7 +443,12 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         return
       }
       const cleared = writeDurableBookingPending(ownerScope, null)
-      setPendingState({ scope: ownerScope, record: null, storageError: !cleared })
+      setPendingState({ scope: ownerScope, record: cleared ? null : pendingRecovery, storageError: !cleared })
+      if (!cleared) {
+        setRecoveryFeedback('Đã đối chiếu đặt chỗ thành công nhưng trình duyệt chưa xóa được bản ghi chống trùng cục bộ. Không tạo thêm đặt chỗ mới trước khi làm mới phiên.')
+      } else if (check.partial && check.missingAttributions.length > 0) {
+        setRecoveryFeedback(`Đã đối chiếu đặt chỗ (xác minh một phần): ${check.missingAttributions.join(' ')}`)
+      }
       submissionLockRef.current = false
       setSaved(recovered)
       setUncertain(false)
@@ -479,8 +485,9 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     }
     await runAutoQuote(draft, isCabinOnly)
   }
-  if (saved) return <RealBookingFrame><BookingReceipt booking={saved} headingRef={heading} onNew={() => {
-    setDraft(initialLiveBooking()); setPersonIds([crypto.randomUUID()]); setPartyConfirmed(false); setSaved(null); setQuoteIntent(null); setErrors({}); setError(''); setUncertain(false); setQuoteUnknown(false); submissionLockRef.current = false; navigate('/cruises')
+  if (saved) return <RealBookingFrame>{recoveryFeedback && <Notice title="Lưu ý đối chiếu đặt chỗ" tone={pendingStorageError ? 'warning' : 'info'}>{recoveryFeedback}</Notice>}<BookingReceipt booking={saved} headingRef={heading} onNew={() => {
+    if (pendingStorageError) return
+    setDraft(initialLiveBooking()); setPersonIds([crypto.randomUUID()]); setPartyConfirmed(false); setSaved(null); setQuoteIntent(null); setErrors({}); setError(''); setRecoveryFeedback(''); setUncertain(false); setQuoteUnknown(false); submissionLockRef.current = false; navigate('/cruises')
   }} /></RealBookingFrame>
   if (!locked && !choicesLoading && !readError && (!requestedCruise || requestedCruise === draft.cruiseId) && step > available) return <Navigate to={path(available)} replace />
   const selectedPhoto = selected ? primaryPhotoForCruise({

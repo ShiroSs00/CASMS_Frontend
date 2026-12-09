@@ -1,24 +1,51 @@
 import {ApiError,apiRequest} from '@/shared/api'
 import {decodeQuote,type Quote,type QuoteLine} from './quote-contract'
-import { decodeBookingDetail, serializeBooking, serializeCabinSelection, type BookingDraft } from './real-booking-api'
+import { decodeBookingDetail, realBookingApi, serializeBooking, serializeCabinSelection, type BookingDraft } from './real-booking-api'
 import { normalizeVoucherCode } from './v3-addons-api'
 
 export type BookingQuoteIntent={quote:Quote;selection:string;guestToken?:string;idempotencyKey:string}
 export type QuoteRequestOptions={cabinOnly?:boolean}
+export type QuoteRecoverySaleMode='cabin-only'|'fare'|'legacy'|'unverified'
+export type RecoveryFareExpectation={
+ cabinId:string|null
+ cabinSelectionMode:'PHYSICAL_CABIN'|'CATEGORY_HOLD'|null
+ cabinGroupKey:string|null
+ offerId:string
+ priceRevisionId:string
+ cabinType:string
+}
 export type BookingRecoveryEvidence={
  cruiseId:string
  idempotencyKey:string
  guestToken?:string
  cabinOnly?:boolean
+ saleMode?:QuoteRecoverySaleMode
  quoteId?:string
  fingerprint?:string|null
  expectedTotalAmount?:number|null
  expectedCurrency?:string|null
+ expectedPassengerCount?:number
  expectedRooms?:{cabinId:string;passengerCount:number;cabinType?:string|null;packages?:{packageId:string;netPrice:number}[]}[]
+ expectedFares?:RecoveryFareExpectation[]
+ expectedLegacyPackages?:(string|null)[]
  hasOptionalInsurance?:boolean
+}
+export type RecoveryReconciliationResult={
+ verified:boolean
+ partial:boolean
+ mismatchReason?:string
+ missingAttributions:string[]
 }
 export function isCabinOnlyQuote(quote:Pick<Quote,'lineItems'>|null|undefined){
  return Boolean(quote?.lineItems?.some(line=>line.roomRateApprovalRevision!=null))
+}
+export function resolveQuoteSaleMode(quote:Pick<Quote,'lineItems'>|null|undefined):QuoteRecoverySaleMode{
+ const lines=quote?.lineItems
+ if(!lines?.length)return 'unverified'
+ if(lines.every(line=>line.roomRateApprovalRevision!=null))return 'cabin-only'
+ if(lines.every(line=>line.fareSelection!=null))return 'fare'
+ if(lines.every(line=>line.roomRateApprovalRevision==null&&line.fareSelection==null))return 'legacy'
+ return 'unverified'
 }
 function hasInvalidCabinOnlyDraft(draft:BookingDraft){
  const counts=new Map<string,number>()
@@ -199,40 +226,144 @@ export function buildRecoveryRooms(quote:Quote){
  }
  return [...map.values()]
 }
-export function reconcileRecoveredBooking(intent:BookingRecoveryEvidence,saved:ReturnType<typeof decodeBookingDetail>){
- const hasEvidence=intent.expectedTotalAmount!=null||intent.expectedCurrency!=null||Boolean(intent.expectedRooms?.length)
- if(!hasEvidence)return {verified:false,partial:true as const}
- if(intent.expectedCurrency&&saved.currency!==intent.expectedCurrency)return {verified:false,partial:false as const,mismatchReason:'Tiền tệ của đặt chỗ phục hồi không khớp báo giá đã gửi.'}
- if(intent.expectedTotalAmount!=null&&saved.agreedFareAmount!==intent.expectedTotalAmount)return {verified:false,partial:false as const,mismatchReason:'Tổng giá trị của đặt chỗ phục hồi không khớp báo giá đã gửi.'}
- if(intent.expectedRooms?.length){
-  const actual=new Map<string,{count:number;types:Set<string>;packages:{packageId:string;agreedPrice:number|null}[]}>()
-  for(const p of saved.passengers){
-   if(!p.cabinId)return {verified:false,partial:false as const,mismatchReason:'Đặt chỗ phục hồi thiếu thông tin phòng đã chọn.'}
-   if(p.tourPackageId&&p.tourPackageType!=null&&p.tourPackageType!=='SERVICE_BUNDLE')return {verified:false,partial:false as const,mismatchReason:'Đặt chỗ phục hồi chứa loại gói không khớp phương án V3.'}
-   const entry=actual.get(p.cabinId)??{count:0,types:new Set<string>(),packages:[]}
-   entry.count+=1
-   const type=p.cabinType??p.requestedCabinCategory??null
-   if(type)entry.types.add(type)
-   if(p.tourPackageId)entry.packages.push({packageId:p.tourPackageId,agreedPrice:p.agreedPackagePrice??null})
-   actual.set(p.cabinId,entry)
-  }
-  if(actual.size!==intent.expectedRooms.length)return {verified:false,partial:false as const,mismatchReason:'Danh sách phòng của đặt chỗ phục hồi không khớp số phòng đã gửi.'}
-  for(const room of intent.expectedRooms){
-   const got=actual.get(room.cabinId)
-   if(!got||got.count!==room.passengerCount)return {verified:false,partial:false as const,mismatchReason:'Phân bổ phòng hoặc số khách trong đặt chỗ phục hồi không khớp yêu cầu ban đầu.'}
-   if(room.cabinType&&got.types.size>0&&[...got.types].some(t=>t!==room.cabinType))return {verified:false,partial:false as const,mismatchReason:'Hạng phòng của đặt chỗ phục hồi không khớp báo giá đã gửi.'}
-   if(room.packages){
-    const remaining=[...room.packages]
-    for(const pkg of got.packages){
-     const idx=remaining.findIndex(e=>e.packageId===pkg.packageId&&(pkg.agreedPrice==null||pkg.agreedPrice===e.netPrice))
-     if(idx<0)return {verified:false,partial:false as const,mismatchReason:'Gói dịch vụ bổ sung của đặt chỗ phục hồi không khớp báo giá đã gửi.'}
-     remaining.splice(idx,1)
+export function buildRecoveryFares(quote:Quote):RecoveryFareExpectation[]{
+ return (quote.lineItems??[])
+  .filter(line=>line.fareSelection!=null)
+  .map(line=>({
+   cabinId:line.cabinSelectionMode==='CATEGORY_HOLD'?null:(line.cabinId??null),
+   cabinSelectionMode:line.cabinSelectionMode??null,
+   cabinGroupKey:line.cabinGroupKey??null,
+   offerId:line.fareSelection!.offerId,
+   priceRevisionId:line.fareSelection!.priceRevisionId,
+   cabinType:line.fareSelection!.cabinType,
+  }))
+}
+export function buildRecoveryEvidence(
+ quote:Quote,
+ meta:{cruiseId:string;idempotencyKey:string;guestToken?:string},
+):BookingRecoveryEvidence{
+ const saleMode=resolveQuoteSaleMode(quote)
+ return {
+  cruiseId:meta.cruiseId,
+  idempotencyKey:meta.idempotencyKey,
+  guestToken:meta.guestToken,
+  cabinOnly:saleMode==='cabin-only',
+  saleMode,
+  quoteId:quote.quoteId,
+  fingerprint:quote.fingerprint,
+  expectedCurrency:quote.currency,
+  expectedTotalAmount:quote.totalAmount,
+  expectedPassengerCount:quote.lineItems?.length??undefined,
+  expectedRooms:saleMode==='cabin-only'||saleMode==='legacy'?buildRecoveryRooms(quote):undefined,
+  expectedFares:saleMode==='fare'?buildRecoveryFares(quote):undefined,
+  expectedLegacyPackages:saleMode==='legacy'?(quote.lineItems??[]).map(l=>l.tourPackageId??null):undefined,
+  hasOptionalInsurance:Boolean(quote.lineItems?.some(l=>Boolean(l.optionalInsuranceSelectionId))),
+ }
+}
+export function reconcileRecoveredBooking(intent:BookingRecoveryEvidence,saved:ReturnType<typeof decodeBookingDetail>):RecoveryReconciliationResult{
+ const missingAttributions:string[]=[]
+ const mode:QuoteRecoverySaleMode=intent.saleMode??(intent.cabinOnly===true?'cabin-only':intent.expectedFares?.length?'fare':'unverified')
+ const hasCommercialEvidence=intent.expectedTotalAmount!=null||intent.expectedCurrency!=null||intent.expectedPassengerCount!=null||Boolean(intent.expectedRooms?.length)||Boolean(intent.expectedFares?.length)
+ if(!hasCommercialEvidence){
+  return {verified:false,partial:true,missingAttributions:['Thiếu dữ liệu thương mại ban đầu để đối chiếu đầy đủ.']}
+ }
+ if(intent.expectedCurrency&&saved.currency!==intent.expectedCurrency)return {verified:false,partial:false,mismatchReason:'Tiền tệ của đặt chỗ phục hồi không khớp báo giá đã gửi.',missingAttributions}
+ if(intent.expectedTotalAmount!=null&&saved.agreedFareAmount!==intent.expectedTotalAmount)return {verified:false,partial:false,mismatchReason:'Tổng giá trị của đặt chỗ phục hồi không khớp báo giá đã gửi.',missingAttributions}
+ if(intent.expectedPassengerCount!=null&&saved.passengers.length!==intent.expectedPassengerCount)return {verified:false,partial:false,mismatchReason:'Số lượng hành khách của đặt chỗ phục hồi không khớp báo giá đã gửi.',missingAttributions}
+
+ if(mode==='cabin-only'){
+  if(saved.passengers.some(p=>p.farePackageOfferId!=null||p.selectedFare!=null))return {verified:false,partial:false,mismatchReason:'Đặt chỗ phục hồi chứa gói du thuyền không khớp phương án phòng độc lập V3.',missingAttributions}
+  if(intent.expectedRooms?.length){
+   const actual=new Map<string,{count:number;types:Set<string>;packages:{packageId:string;agreedPrice:number|null}[]}>()
+   for(const p of saved.passengers){
+    if(!p.cabinId)return {verified:false,partial:false,mismatchReason:'Đặt chỗ phục hồi thiếu thông tin phòng đã chọn.',missingAttributions}
+    if(p.tourPackageId&&p.tourPackageType!=null&&p.tourPackageType!=='SERVICE_BUNDLE')return {verified:false,partial:false,mismatchReason:'Đặt chỗ phục hồi chứa loại gói không khớp phương án V3.',missingAttributions}
+    const entry=actual.get(p.cabinId)??{count:0,types:new Set<string>(),packages:[]}
+    entry.count+=1
+    const type=p.cabinType??p.requestedCabinCategory??null
+    if(type)entry.types.add(type)
+    if(p.tourPackageId)entry.packages.push({packageId:p.tourPackageId,agreedPrice:p.agreedPackagePrice??null})
+    actual.set(p.cabinId,entry)
+   }
+   if(actual.size!==intent.expectedRooms.length)return {verified:false,partial:false,mismatchReason:'Danh sách phòng của đặt chỗ phục hồi không khớp số phòng đã gửi.',missingAttributions}
+   let hasBundle=false
+   let missingBundlePrice=false
+   for(const room of intent.expectedRooms){
+    const got=actual.get(room.cabinId)
+    if(!got||got.count!==room.passengerCount)return {verified:false,partial:false,mismatchReason:'Phân bổ phòng hoặc số khách trong đặt chỗ phục hồi không khớp yêu cầu ban đầu.',missingAttributions}
+    if(room.cabinType&&got.types.size>0&&[...got.types].some(t=>t!==room.cabinType))return {verified:false,partial:false,mismatchReason:'Hạng phòng của đặt chỗ phục hồi không khớp báo giá đã gửi.',missingAttributions}
+    if(room.packages){
+     if(room.packages.length>0)hasBundle=true
+     const remaining=[...room.packages]
+     for(const pkg of got.packages){
+      if(pkg.agreedPrice==null)missingBundlePrice=true
+      const idx=remaining.findIndex(e=>e.packageId===pkg.packageId&&(pkg.agreedPrice==null||pkg.agreedPrice===e.netPrice))
+      if(idx<0)return {verified:false,partial:false,mismatchReason:'Gói dịch vụ bổ sung của đặt chỗ phục hồi không khớp báo giá đã gửi.',missingAttributions}
+      remaining.splice(idx,1)
+     }
+     if(remaining.length!==0)return {verified:false,partial:false,mismatchReason:'Đặt chỗ phục hồi thiếu gói dịch vụ bổ sung đã chốt trong báo giá.',missingAttributions}
     }
-    if(remaining.length!==0)return {verified:false,partial:false as const,mismatchReason:'Đặt chỗ phục hồi thiếu gói dịch vụ bổ sung đã chốt trong báo giá.'}
+   }
+   if(missingBundlePrice)missingAttributions.push('Chưa có giá gói dịch vụ chốt (agreedPackagePrice) trên hồ sơ đặt chỗ.')
+   if(hasBundle)missingAttributions.push('Hồ sơ đặt chỗ chưa trả phiên bản thương mại và mã ưu đãi của gói dịch vụ (D06-BE-02).')
+  }
+  if(intent.hasOptionalInsurance)missingAttributions.push('Hồ sơ đặt chỗ chưa trả định danh bảo hiểm bổ sung đã mua (D06-BE-02).')
+  return {verified:missingAttributions.length===0,partial:missingAttributions.length>0,missingAttributions}
+ }
+
+ if(mode==='fare'){
+  if(!intent.expectedFares?.length){
+   missingAttributions.push('Thiếu danh sách gói du thuyền đã báo giá để đối chiếu chi tiết.')
+   return {verified:false,partial:true,missingAttributions}
+  }
+  const keyOf=(f:{cabinId:string|null;cabinSelectionMode:string|null;cabinGroupKey:string|null;offerId:string;priceRevisionId:string;cabinType:string})=>
+   JSON.stringify([f.cabinSelectionMode==='CATEGORY_HOLD'?null:f.cabinId,f.cabinSelectionMode,f.cabinGroupKey,f.offerId,f.priceRevisionId,f.cabinType])
+  const expectedKeys=intent.expectedFares.map(keyOf).sort()
+  const actualKeys:string[]=[]
+  for(const p of saved.passengers){
+   const sf=p.selectedFare
+   if(!sf||!p.farePackageOfferId)return {verified:false,partial:false,mismatchReason:'Đặt chỗ phục hồi thiếu thông tin gói du thuyền đã chốt.',missingAttributions}
+   actualKeys.push(keyOf({
+    cabinId:p.cabinSelectionMode==='CATEGORY_HOLD'?null:(p.cabinId??null),
+    cabinSelectionMode:p.cabinSelectionMode??null,
+    cabinGroupKey:p.cabinGroupKey??null,
+    offerId:sf.offerId,
+    priceRevisionId:sf.priceRevisionId,
+    cabinType:sf.cabinType,
+   }))
+  }
+  actualKeys.sort()
+  if(expectedKeys.length!==actualKeys.length||expectedKeys.some((k,i)=>k!==actualKeys[i])){
+   return {verified:false,partial:false,mismatchReason:'Gói du thuyền, phiên bản giá hoặc hạng phòng của đặt chỗ phục hồi không khớp báo giá đã gửi.',missingAttributions}
+  }
+  return {verified:true,partial:false,missingAttributions}
+ }
+
+ if(mode==='legacy'){
+  if(intent.expectedLegacyPackages){
+   const expectedPkgs=[...intent.expectedLegacyPackages].map(v=>v??'').sort()
+   const actualPkgs=saved.passengers.map(p=>p.tourPackageId??'').sort()
+   if(expectedPkgs.length!==actualPkgs.length||expectedPkgs.some((v,i)=>v!==actualPkgs[i])){
+    return {verified:false,partial:false,mismatchReason:'Gói dịch vụ của đặt chỗ phục hồi không khớp yêu cầu ban đầu.',missingAttributions}
    }
   }
+  if(intent.expectedRooms?.length){
+   const actualRooms=new Map<string,number>()
+   for(const p of saved.passengers){
+    if(p.cabinId)actualRooms.set(p.cabinId,(actualRooms.get(p.cabinId)??0)+1)
+   }
+   for(const room of intent.expectedRooms){
+    if(actualRooms.get(room.cabinId)!==room.passengerCount){
+     return {verified:false,partial:false,mismatchReason:'Phân bổ phòng của đặt chỗ phục hồi không khớp yêu cầu ban đầu.',missingAttributions}
+    }
+   }
+  }
+  return {verified:true,partial:false,missingAttributions}
  }
- return {verified:true,partial:false as const}
+
+ // Ambiguous/missing sale mode: observe authorized booking without fabricating full verification
+ missingAttributions.push('Chưa có đủ chứng cứ phương thức bán gốc để đối chiếu toàn bộ chi tiết thương mại.')
+ return {verified:false,partial:true,missingAttributions}
 }
 export async function requestBookingQuote(draft:BookingDraft,options?:QuoteRequestOptions):Promise<BookingQuoteIntent>{
  if(options?.cabinOnly&&hasInvalidCabinOnlyDraft(draft))throw new ApiError('',400,'CABIN_ONLY_SELECTION_INVALID')
@@ -258,7 +389,7 @@ export async function requestBookingQuote(draft:BookingDraft,options?:QuoteReque
   : readback
  return {quote:verified,selection,guestToken,idempotencyKey:crypto.randomUUID()}
 }
-export async function createQuotedBooking(draft:BookingDraft,intent:BookingQuoteIntent,options?:QuoteRequestOptions & { beforeWrite?: () => void }){
+export async function createQuotedBooking(draft:BookingDraft,intent:BookingQuoteIntent,options?:QuoteRequestOptions & { beforeWrite?: () => void; authenticatedUser?: boolean }){
  const quoteIsCabinOnly=isCabinOnlyQuote(intent.quote)
  const cabinOnly=Boolean(options?.cabinOnly??quoteIsCabinOnly)
  if(cabinOnly!==quoteIsCabinOnly)throw new ApiError('',409,'QUOTE_SELECTION_MISMATCH')
@@ -272,6 +403,13 @@ export async function createQuotedBooking(draft:BookingDraft,intent:BookingQuote
  const payload={...serializeBooking(draft,resolvedOptions),currency:cabinOnly?'VND':draft.currency,quoteId:actual.quoteId,quoteGuestToken:intent.guestToken}
  const saved=decodeBookingDetail(await apiRequest('/booking',{method:'POST',idempotencyKey:intent.idempotencyKey,body:payload}))
  if(saved.cruiseId!==draft.cruiseId||saved.currency!==actual.currency||saved.agreedFareAmount!==actual.totalAmount||!matchesBookedFares(actual,saved)||!matchesBookedCabinRooms(actual,saved))throw new ApiError('',502)
+ // HF03-F: For authenticated customers, perform independent canonical detail GET readback after POST.
+ // A failed GET after accepted POST throws 502 so caller preserves pending recovery without resending POST.
+ if(options?.authenticatedUser){
+  const latest=await realBookingApi.getMine(saved.bookingId).catch(()=>{throw new ApiError('Đặt chỗ đã được tiếp nhận nhưng chưa đọc lại được hồ sơ mới nhất. Hãy đối chiếu kết quả trước khi thao tác tiếp.',502)})
+  if(latest.cruiseId!==draft.cruiseId||latest.bookingReference!==saved.bookingReference||latest.currency!==actual.currency||latest.agreedFareAmount!==actual.totalAmount||!matchesBookedFares(actual,latest)||!matchesBookedCabinRooms(actual,latest))throw new ApiError('',502)
+  return latest
+ }
  return saved
 }
 export async function recoverQuotedBooking(intent:BookingRecoveryEvidence,signal?:AbortSignal){

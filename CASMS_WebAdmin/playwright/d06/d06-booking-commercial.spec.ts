@@ -60,7 +60,7 @@ async function setupAgentMocks(page: Page) {
     {
       cabinId: CABIN_ID,
       cabinNumber: 'B-302',
-      cabinType: 'Balcony',
+      cabinType: 'BALCONY',
       deckNumber: 3,
       cabinSelectionMode: 'PHYSICAL_CABIN',
       cabinGroupKey: `CABIN:${CABIN_ID}`,
@@ -80,7 +80,7 @@ async function setupAgentMocks(page: Page) {
     {
       cabinId: CABIN_ID,
       cabinNumber: 'B-302',
-      cabinType: 'Balcony',
+      cabinType: 'BALCONY',
       deckNumber: 3,
       cabinSelectionMode: 'PHYSICAL_CABIN',
       cabinGroupKey: `CABIN:${CABIN_ID}`,
@@ -163,8 +163,10 @@ async function setupAgentMocks(page: Page) {
         participationStatus: 'Active',
         cabinId: CABIN_ID,
         cabinNumber: 'B-302',
-        cabinType: 'Balcony',
-        requestedCabinCategory: 'Balcony',
+        cabinType: 'BALCONY',
+        requestedCabinCategory: 'BALCONY',
+        cabinSelectionMode: 'PHYSICAL_CABIN',
+        cabinGroupKey: `CABIN:${CABIN_ID}`,
         email: 'a@example.com',
         phoneNumber: '0901234567',
         tourPackageId: BUNDLE_ID,
@@ -179,8 +181,10 @@ async function setupAgentMocks(page: Page) {
         participationStatus: 'Active',
         cabinId: CABIN_ID,
         cabinNumber: 'B-302',
-        cabinType: 'Balcony',
-        requestedCabinCategory: 'Balcony',
+        cabinType: 'BALCONY',
+        requestedCabinCategory: 'BALCONY',
+        cabinSelectionMode: 'PHYSICAL_CABIN',
+        cabinGroupKey: `CABIN:${CABIN_ID}`,
         email: 'b@example.com',
         phoneNumber: '0907654321',
       },
@@ -219,12 +223,12 @@ async function setupAgentMocks(page: Page) {
         saleScope: 'CABIN_ONLY',
         currency: 'VND',
         remainingCapacity: 20,
-        cabinTypes: [{ cabinType: 'Balcony', approvedRoomPriceVnd: 6000000, baseFare: null, sellable: true }],
+        cabinTypes: [{ cabinType: 'BALCONY', approvedRoomPriceVnd: 6000000, baseFare: null, sellable: true }],
       })
     }
     if (p === '/api/booking/available-cabins' && method === 'GET') {
       return ok([
-        { cabinId: CABIN_ID, cabinNumber: 'B-302', deckId: 'deck-3', deckNumber: 3, deckName: 'Boong 3', cabinType: 'Balcony', capacity: 2, remainingCapacity: 2, isAccessible: false, approvedRoomPriceVnd: 6000000 },
+        { cabinId: CABIN_ID, cabinNumber: 'B-302', deckId: 'deck-3', deckNumber: 3, deckName: 'Boong 3', cabinType: 'BALCONY', capacity: 2, remainingCapacity: 2, isAccessible: false, approvedRoomPriceVnd: 6000000 },
       ])
     }
     if (p === `/api/cruise/${CRUISE_ID}/service-packages/available` && method === 'GET') {

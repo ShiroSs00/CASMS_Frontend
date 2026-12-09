@@ -52,7 +52,7 @@ export function decodeCruisePackageBookingFields(value:unknown,passengerId:strin
     const physicalGroup = r.cabinSelectionMode === 'PHYSICAL_CABIN'
       && /^CABIN:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key)
       && ['INTERIOR', 'OCEAN_VIEW', 'BALCONY', 'SUITE'].includes(String(r.requestedCabinCategory))
-      && r.tourPackageId == null && r.fareCabinCategory == null
+      && (r.tourPackageId == null || r.tourPackageType === 'SERVICE_BUNDLE') && r.fareCabinCategory == null
     return { cabinSelectionMode: physicalGroup ? 'PHYSICAL_CABIN' : null, cabinGroupKey: physicalGroup ? key : null,
       farePackageOfferId: null, fareCabinCategory: null, selectedFare: null, canSelectFareCabin: false, purchasedFare: null }
   }

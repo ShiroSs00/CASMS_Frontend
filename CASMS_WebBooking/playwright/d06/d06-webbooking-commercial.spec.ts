@@ -19,7 +19,7 @@ const FUTURE_DEP = new Date(Date.now() + 30 * 86_400_000).toISOString()
 const FUTURE_RET = new Date(Date.now() + 34 * 86_400_000).toISOString()
 const QUOTE_EXP = new Date(Date.now() + 30 * 60_000).toISOString()
 
-async function setupCustomerMocks(page: Page, options?: { failBookingPostOnce?: boolean }) {
+async function setupCustomerMocks(page: Page, options?: { failBookingPostOnce?: boolean; ambiguousConflict409?: boolean }) {
   const captured: { quotePost?: Record<string, unknown>; bookingPosts: number; idempotencyKey?: string; recoveryKey?: string } = { bookingPosts: 0 }
   const unexpectedRequests: string[] = []
   const bookingResp = {
@@ -226,6 +226,9 @@ async function setupCustomerMocks(page: Page, options?: { failBookingPostOnce?: 
     if (p === '/api/booking' && method === 'POST') {
       captured.bookingPosts += 1
       captured.idempotencyKey = route.request().headers()['idempotency-key']
+      if (options?.ambiguousConflict409) {
+        return route.fulfill({ status: 409, json: { success: false, code: 'RECOVERY_IN_PROGRESS' } })
+      }
       if (options?.failBookingPostOnce) {
         return route.fulfill({ status: 503, json: { success: false, code: 'SERVICE_UNAVAILABLE' } })
       }
@@ -346,6 +349,39 @@ test('R1-E28..E33 WebBooking: durable pending survives reload during uncertain P
   await page.screenshot({ path: path.join(screenshotDir, 'webbooking-reload-recovery-1440x900.png'), fullPage: true })
   await page.getByRole('button', { name: 'Đối chiếu kết quả đặt chỗ' }).click()
   await expect(page.getByText('BK-WB-D06').first()).toBeVisible()
+  expect(captured.recoveryKey).toBe(captured.idempotencyKey)
+  expect(captured.bookingPosts).toBe(1)
+  expect(unexpectedRequests).toEqual([])
+})
+
+test('HF-E22 + HF-E28 WebBooking: ambiguous 409 RECOVERY_IN_PROGRESS preserves pending across reload and displays partial insurance attribution', async ({ page }) => {
+  const { captured, unexpectedRequests } = await setupCustomerMocks(page, { ambiguousConflict409: true })
+
+  await page.goto(`/booking/party?cruiseId=${CRUISE_ID}`)
+  await expect(page.getByText('Hải trình Vịnh Hạ Long V3').first()).toBeVisible()
+  await page.getByRole('button', { name: /Tiếp tục/i }).click()
+  await page.getByRole('radio', { name: /Cabin B-302/i }).check()
+  await page.locator('input[name="wb-v3-bundle-0"]').nth(1).check()
+  await page.locator('#person-0-packageVoucherCode').fill('vip2026')
+  await page.locator('input[type="checkbox"]').first().check()
+  await page.getByRole('button', { name: /Tiếp tục/i }).click()
+  await page.locator('input[id$="-fullName"]').first().fill('Nguyễn Văn A')
+  await page.locator('input[id$="-email"]').first().fill('a@example.com')
+  await page.getByRole('button', { name: /Thanh toán toàn bộ/i }).click()
+  await page.locator('button[type="submit"]').click()
+  await expect(page.getByText('Tổng tiền thanh toán')).toBeVisible()
+
+  await page.locator('input[type="checkbox"]').last().check()
+  await page.getByRole('button', { name: 'Tạo đặt chỗ' }).click()
+  // Ambiguous 409 RECOVERY_IN_PROGRESS must preserve pending recovery (not clear!)
+  await expect(page.getByText('Cần kiểm tra kết quả trước khi đặt lại')).toBeVisible()
+  expect(captured.bookingPosts).toBe(1)
+
+  await page.reload()
+  await expect(page.getByText('Cần kiểm tra kết quả trước khi đặt lại')).toBeVisible()
+  await page.getByRole('button', { name: 'Đối chiếu kết quả đặt chỗ' }).click()
+  await expect(page.getByText('BK-WB-D06').first()).toBeVisible()
+  await expect(page.getByText(/xác minh một phần/i)).toBeVisible()
   expect(captured.recoveryKey).toBe(captured.idempotencyKey)
   expect(captured.bookingPosts).toBe(1)
   expect(unexpectedRequests).toEqual([])

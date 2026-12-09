@@ -14,6 +14,9 @@ import {
 import { decodeBookingDetail, serializeBooking } from '../src/features/booking/api/real-booking-api.ts'
 import { decodeQuote } from '../src/features/booking/api/quote-contract.ts'
 import { quotedRoomEvidence, quoteSelection, verifyBookedRooms } from '../src/features/booking/api/booking-quote-api.ts'
+import { bookingRoomEvidence } from '../src/features/booking/model/cabin-only-booking.ts'
+import { bookingMutationFailure } from '../src/features/booking/model/booking-mutation.ts'
+import { ApiError } from '../src/shared/api/index.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const appRoot = path.resolve(__dirname, '..')
@@ -332,4 +335,60 @@ test('R1-E35 WebAdmin: quoteSelection & PaymentLedger live hold expiry preserved
   const ledgerSrc = fs.readFileSync(path.join(appRoot, 'src/features/booking/components/PaymentLedger.tsx'), 'utf8')
   assert.match(ledgerSrc, /setHoldClock\(Date\.now\(\)\)/)
   assert.match(ledgerSrc, /isBookingHoldExpired\(bookingStatus, holdExpiresAt, Date\.now\(\)\)/)
+})
+
+test('HF-E01..E08 + HF03-B WebAdmin: bookingRoomEvidence permits V3 SERVICE_BUNDLE with roomGroupEvidence & classifies legacy/fare/missing safely', () => {
+  const baseBooking = (passengers, currency = 'VND') => decodeBookingDetail({
+    bookingId: BOOKING_ID,
+    bookingReference: 'BK-HF01',
+    bookingStatus: 'Draft',
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-V3',
+    cruiseName: 'Ha Long V3',
+    holdExpiresAt: new Date(Date.now() + 1800_000).toISOString(),
+    agreedFareAmount: 8000000,
+    requiredDepositAmount: 8000000,
+    currency,
+    paymentPlan: 'FULL',
+    installments: [{ sequenceNo: 1, requiredAmount: 8000000, currency, status: 'Scheduled', installmentType: 'Deposit' }],
+    passengers,
+  })
+
+  // HF-E01: V3 cabin-only without bundle + roomGroupEvidence -> cabin-only
+  const v3NoBundle = baseBooking([
+    { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, cabinNumber: 'B-302', cabinType: 'BALCONY', requestedCabinCategory: 'BALCONY', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: `CABIN:${CABIN_ID}` },
+  ])
+  assert.equal(bookingRoomEvidence(v3NoBundle).mode, 'cabin-only')
+
+  // HF-E02 & HF-E03: V3 SERVICE_BUNDLE with roomGroupEvidence (2 pax in 1 room, different bundle selections) -> cabin-only
+  const v3WithBundle = baseBooking([
+    { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, cabinNumber: 'B-302', cabinType: 'BALCONY', requestedCabinCategory: 'BALCONY', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: `CABIN:${CABIN_ID}`, tourPackageId: BUNDLE_ID, tourPackageType: 'SERVICE_BUNDLE', agreedPackagePrice: 900000 },
+    { bookingPassengerId: 'bp-2', passengerId: 'p-2', fullName: 'B', participationStatus: 'Active', cabinId: CABIN_ID, cabinNumber: 'B-302', cabinType: 'BALCONY', requestedCabinCategory: 'BALCONY', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: `CABIN:${CABIN_ID}` },
+  ])
+  assert.equal(bookingRoomEvidence(v3WithBundle).mode, 'cabin-only')
+  assert.equal(bookingRoomEvidence(v3WithBundle).groups.length, 1)
+
+  // HF-E04: Legacy tour package without roomGroupEvidence -> legacy; with roomGroupEvidence -> unverified (never cabin-only)
+  const legacyNoGroup = baseBooking([
+    { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, cabinType: 'BALCONY', tourPackageId: BUNDLE_ID, tourPackageType: 'PREMIUM' },
+  ])
+  assert.equal(bookingRoomEvidence(legacyNoGroup).mode, 'legacy')
+
+  // HF-E08: Missing tourPackageType metadata -> unverified (never falsely cabin-only or legacy)
+  const missingType = baseBooking([
+    { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, cabinNumber: 'B-302', cabinType: 'BALCONY', requestedCabinCategory: 'BALCONY', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: `CABIN:${CABIN_ID}`, tourPackageId: BUNDLE_ID },
+  ])
+  assert.equal(bookingRoomEvidence(missingType).mode, 'unverified')
+
+  // HF-E07: Contradictory room group evidence (same cabinId under 2 different groupKeys) -> unverified
+  const contradictory = baseBooking([
+    { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, cabinType: 'BALCONY', requestedCabinCategory: 'BALCONY', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'GRP-1' },
+    { bookingPassengerId: 'bp-2', passengerId: 'p-2', fullName: 'B', participationStatus: 'Active', cabinId: CABIN_ID, cabinType: 'BALCONY', requestedCabinCategory: 'BALCONY', cabinSelectionMode: 'PHYSICAL_CABIN', cabinGroupKey: 'GRP-2' },
+  ])
+  assert.equal(bookingRoomEvidence(contradictory).mode, 'unverified')
+
+  // HF03-B: Ambiguous idempotency 409 codes stay uncertain=true
+  assert.equal(bookingMutationFailure(new ApiError('in progress', 409, 'RECOVERY_IN_PROGRESS')).uncertain, true)
+  assert.equal(bookingMutationFailure(new ApiError('committed', 409, 'QUOTE_ALREADY_COMMITTED')).uncertain, true)
+  assert.equal(bookingMutationFailure(new ApiError('unavailable', 409, 'CABIN_ROOM_UNAVAILABLE')).uncertain, false)
 })

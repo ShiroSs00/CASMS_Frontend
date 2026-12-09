@@ -65,14 +65,23 @@ export type BookedRoom = { groupKey: string; cabinId: string; cabinType: string;
 export function bookingRoomEvidence(booking: BookingDetail): { mode: 'cabin-only' | 'legacy' | 'fare' | 'unverified'; groups: BookedRoom[] } {
   const active = booking.passengers.filter(person => person.participationStatus === 'Active')
   const hasGroup = booking.passengers.some(person => person.roomGroupEvidence)
+  const hasFare = booking.passengers.some(person => Boolean(person.farePackageOfferId || person.selectedFare))
+  const hasVerifiedLegacyPackage = booking.passengers.some(
+    person => Boolean(person.tourPackageId) && person.tourPackageType != null && person.tourPackageType !== 'SERVICE_BUNDLE',
+  )
+  const hasNonV3Package = booking.passengers.some(
+    person => Boolean(person.tourPackageId) && person.tourPackageType !== 'SERVICE_BUNDLE',
+  )
   if (!hasGroup) {
-    if (booking.passengers.some(person => person.farePackageOfferId)) return { mode: 'fare', groups: [] }
-    // An attached tour package is historical evidence: the V3 room-only contract forbids it.
-    if (booking.passengers.some(person => person.tourPackageId)) return { mode: 'legacy', groups: [] }
+    if (hasFare) return { mode: 'fare', groups: [] }
+    // Distinguish verified legacy tour packages from V3 SERVICE_BUNDLE or missing package type metadata.
+    if (hasVerifiedLegacyPackage) return { mode: 'legacy', groups: [] }
     return { mode: 'unverified', groups: [] }
   }
   const unknown = { mode: 'unverified' as const, groups: [] }
-  if (booking.currency !== 'VND' || !active.length || booking.passengers.some(person => person.farePackageOfferId || person.tourPackageId)) return unknown
+  // V3 independent SERVICE_BUNDLE is legitimately persisted via tourPackageId when tourPackageType === 'SERVICE_BUNDLE'
+  // and canonical VND physical-cabin room group evidence holds. Missing or non-SERVICE_BUNDLE package types remain unverified.
+  if (booking.currency !== 'VND' || !active.length || hasFare || hasNonV3Package) return unknown
   const groups = new Map<string, BookedRoom>()
   const usedCabins = new Set<string>()
   for (const person of active) {

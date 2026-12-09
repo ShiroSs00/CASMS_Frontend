@@ -60,13 +60,22 @@ export function bookingTransactionFailure(error:unknown) {
   return 'Chưa thể hoàn tất yêu cầu. Kiểm tra lại thông tin và kết quả thao tác trước khi gửi tiếp.'
 }
 
+const AMBIGUOUS_COMMIT_CODES = new Set([
+  'RECOVERY_IN_PROGRESS',
+  'IDEMPOTENCY_CONFLICT',
+  'RECOVERY_UNAVAILABLE',
+  'QUOTE_ALREADY_COMMITTED',
+])
+
 export function bookingMutationFailure(error: unknown) {
-  // Only explicit rejections establish that a write was not accepted. A timeout,
-  // server failure or unreadable success response can follow a committed write.
-  const rejected = error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)
+  // Only explicit pre-write rejections establish that a write was not accepted.
+  // Ambiguous idempotency/in-progress 409 conflicts, timeouts, or 5xx responses
+  // may follow an accepted or in-flight commit and MUST preserve pending recovery.
+  const ambiguousCommit = error instanceof ApiError && Boolean(error.code) && AMBIGUOUS_COMMIT_CODES.has(error.code!)
+  const rejected = !ambiguousCommit && error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)
   return {
     uncertain: !rejected,
-    conflict: rejected && error.status === 409,
+    conflict: error instanceof ApiError && error.status === 409,
     message: bookingTransactionFailure(error),
   }
 }

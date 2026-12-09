@@ -205,4 +205,192 @@ test('R1-E26..E33 WebBooking: durable pending persistence, owner isolation and f
   // Corrupted storage fails closed
   mockStorage.setItem('ocevie.webbooking.pending.v1:user:user-A', '{bad-json')
   assert.equal(rec.readDurableBookingPending(scopeA, mockStorage).storageError, true)
+
+  // HF-E24: Malformed nested expectedRooms fails closed
+  mockStorage.setItem('ocevie.webbooking.pending.v1:user:user-A', JSON.stringify({
+    ...record,
+    expectedRooms: [{ cabinId: CABIN_ID, passengerCount: 0 }],
+  }))
+  assert.equal(rec.readDurableBookingPending(scopeA, mockStorage).storageError, true)
+
+  // HF-E25: Legacy v1 pending record without saleMode migrates safely without losing idempotencyKey
+  mockStorage.setItem('ocevie.webbooking.pending.v1:user:user-A', JSON.stringify({
+    ownerScope: scopeA,
+    cruiseId: CRUISE_ID,
+    idempotencyKey: 'idem-legacy-v1',
+    quoteId: QUOTE_ID,
+    fingerprint: 'fp-v1',
+    cabinOnly: true,
+    createdAt: new Date().toISOString(),
+    state: 'UNCERTAIN',
+  }))
+  const migrated = rec.readDurableBookingPending(scopeA, mockStorage)
+  assert.equal(migrated.storageError, false)
+  assert.equal(migrated.record?.idempotencyKey, 'idem-legacy-v1')
+  assert.equal(migrated.record?.saleMode, 'cabin-only')
+  assert.equal(migrated.record?.legacySchema, true)
+})
+
+test('HF-E10..E17 + HF-E22..E23 + HF-E28..E29 WebBooking: mode-aware recovery, partial attribution & ambiguous 409 classification', async () => {
+  const quoteApi = await server.ssrLoadModule('/src/features/booking/api/booking-quote-api.ts')
+  const bookingApi = await server.ssrLoadModule('/src/features/booking/api/real-booking-api.ts')
+  const mut = await server.ssrLoadModule('/src/features/booking/model/booking-mutation.ts')
+  const sharedApi = await server.ssrLoadModule('/src/shared/api/index.ts')
+
+  // HF-E22 & HF-E23: Ambiguous idempotency 409 stays uncertain=true; definitive pre-write 409 stays uncertain=false
+  assert.equal(mut.bookingMutationFailure(new sharedApi.ApiError('', 409, 'RECOVERY_IN_PROGRESS')).uncertain, true)
+  assert.equal(mut.bookingMutationFailure(new sharedApi.ApiError('', 409, 'IDEMPOTENCY_CONFLICT')).uncertain, true)
+  assert.equal(mut.bookingMutationFailure(new sharedApi.ApiError('', 409, 'RECOVERY_UNAVAILABLE')).uncertain, true)
+  assert.equal(mut.bookingMutationFailure(new sharedApi.ApiError('', 409, 'QUOTE_ALREADY_COMMITTED')).uncertain, true)
+  assert.equal(mut.bookingMutationFailure(new sharedApi.ApiError('', 409, 'CABIN_ROOM_UNAVAILABLE')).uncertain, false)
+
+  // HF-E10 + HF-E28 + HF-E29: V3 recovery with optional insurance or missing agreedPackagePrice returns partial=true
+  const v3Booking = bookingApi.decodeBookingDetail({
+    bookingId: BOOKING_ID,
+    bookingReference: 'BK-V3-REC',
+    bookingStatus: 'Draft',
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-V3',
+    cruiseName: 'Ha Long V3',
+    agreedFareAmount: 8000000,
+    requiredDepositAmount: 8000000,
+    currency: 'VND',
+    paymentPlan: 'FULL',
+    installments: [{ sequenceNo: 1, requiredAmount: 8000000, currency: 'VND', status: 'Scheduled', installmentType: 'Deposit' }],
+    passengers: [
+      { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, cabinType: 'Balcony', requestedCabinCategory: 'Balcony', tourPackageId: BUNDLE_ID, tourPackageType: 'SERVICE_BUNDLE', agreedPackagePrice: null },
+    ],
+  })
+  const v3Rec = quoteApi.reconcileRecoveredBooking({
+    cruiseId: CRUISE_ID,
+    idempotencyKey: 'idem-v3',
+    saleMode: 'cabin-only',
+    expectedCurrency: 'VND',
+    expectedTotalAmount: 8000000,
+    expectedPassengerCount: 1,
+    expectedRooms: [{ cabinId: CABIN_ID, passengerCount: 1, cabinType: 'Balcony', packages: [{ packageId: BUNDLE_ID, netPrice: 900000 }] }],
+    hasOptionalInsurance: true,
+  }, v3Booking)
+  assert.equal(v3Rec.partial, true)
+  assert.equal(v3Rec.verified, false)
+  assert.ok(v3Rec.missingAttributions.some(m => m.includes('agreedPackagePrice')))
+  assert.ok(v3Rec.missingAttributions.some(m => m.includes('bảo hiểm bổ sung')))
+
+  // HF-E11: Legacy package recovery succeeds without SERVICE_BUNDLE restriction
+  const legacyBooking = bookingApi.decodeBookingDetail({
+    bookingId: BOOKING_ID,
+    bookingReference: 'BK-LEG-1',
+    bookingStatus: 'Draft',
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-LEG',
+    cruiseName: 'Legacy Cruise',
+    agreedFareAmount: 500,
+    requiredDepositAmount: 500,
+    currency: 'USD',
+    paymentPlan: 'FULL',
+    installments: [{ sequenceNo: 1, requiredAmount: 500, currency: 'USD', status: 'Scheduled', installmentType: 'Deposit' }],
+    passengers: [
+      { bookingPassengerId: 'bp-1', passengerId: 'p-1', fullName: 'A', participationStatus: 'Active', cabinId: CABIN_ID, tourPackageId: BUNDLE_ID, tourPackageType: 'PREMIUM' },
+    ],
+  })
+  const legRec = quoteApi.reconcileRecoveredBooking({
+    cruiseId: CRUISE_ID,
+    idempotencyKey: 'idem-leg',
+    saleMode: 'legacy',
+    expectedCurrency: 'USD',
+    expectedTotalAmount: 500,
+    expectedPassengerCount: 1,
+    expectedRooms: [{ cabinId: CABIN_ID, passengerCount: 1 }],
+    expectedLegacyPackages: [BUNDLE_ID],
+  }, legacyBooking)
+  assert.equal(legRec.verified, true)
+  assert.equal(legRec.partial, false)
+
+  // HF-E13: Unified fare CATEGORY_HOLD recovery WITHOUT physical cabinId succeeds!
+  const OFFER_ID = '88888888-8888-4888-8888-888888888881'
+  const REV_ID = '88888888-8888-4888-8888-888888888882'
+  const CAT_ID = '88888888-8888-4888-8888-888888888883'
+  const MAP_ID = '88888888-8888-4888-8888-888888888884'
+  const TPL_ID = '88888888-8888-4888-8888-888888888885'
+  const SHIP_ID = '88888888-8888-4888-8888-888888888886'
+  const fareHoldBooking = bookingApi.decodeBookingDetail({
+    bookingId: BOOKING_ID,
+    bookingReference: 'BK-HOLD-1',
+    bookingStatus: 'Draft',
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-FARE',
+    cruiseName: 'Fare Cruise',
+    agreedFareAmount: 1200,
+    requiredDepositAmount: 1200,
+    currency: 'USD',
+    paymentPlan: 'FULL',
+    installments: [{ sequenceNo: 1, requiredAmount: 1200, currency: 'USD', status: 'Scheduled', installmentType: 'Deposit' }],
+    passengers: [
+      {
+        bookingPassengerId: 'bp-1',
+        passengerId: 'p-1',
+        fullName: 'A',
+        participationStatus: 'Active',
+        cabinId: null,
+        cabinSelectionMode: 'CATEGORY_HOLD',
+        cabinGroupKey: 'BOOKING_GROUP',
+        farePackageOfferId: OFFER_ID,
+        fareCabinCategory: 'BALCONY',
+        canSelectFareCabin: true,
+        selectedFare: {
+          offerId: OFFER_ID,
+          templateVersionId: TPL_ID,
+          priceRevisionId: REV_ID,
+          shipId: SHIP_ID,
+          logicalCategoryId: CAT_ID,
+          cabinMappingId: MAP_ID,
+          logicalCategory: 'BALCONY',
+          cabinType: 'BALCONY',
+          amount: '1200.00',
+          currencyCode: 'USD',
+          templateName: 'Gói Chuẩn',
+          templateDescription: null,
+          templateVersionNumber: 1,
+          priceRevisionNumber: 1,
+          commercialRevision: 1,
+          physicalCabinIds: [CABIN_ID],
+          benefits: [],
+        },
+      },
+    ],
+  })
+  const fareRec = quoteApi.reconcileRecoveredBooking({
+    cruiseId: CRUISE_ID,
+    idempotencyKey: 'idem-hold',
+    saleMode: 'fare',
+    expectedCurrency: 'USD',
+    expectedTotalAmount: 1200,
+    expectedPassengerCount: 1,
+    expectedFares: [{ cabinId: null, cabinSelectionMode: 'CATEGORY_HOLD', cabinGroupKey: 'BOOKING_GROUP', offerId: OFFER_ID, priceRevisionId: REV_ID, cabinType: 'BALCONY' }],
+  }, fareHoldBooking)
+  assert.equal(fareRec.verified, true)
+  assert.equal(fareRec.partial, false)
+
+  // HF-E14: Wrong fare revision rejected
+  const wrongRev = quoteApi.reconcileRecoveredBooking({
+    cruiseId: CRUISE_ID,
+    idempotencyKey: 'idem-hold',
+    saleMode: 'fare',
+    expectedCurrency: 'USD',
+    expectedTotalAmount: 1200,
+    expectedPassengerCount: 1,
+    expectedFares: [{ cabinId: null, cabinSelectionMode: 'CATEGORY_HOLD', cabinGroupKey: 'BOOKING_GROUP', offerId: OFFER_ID, priceRevisionId: '99999999-9999-4999-8999-999999999999', cabinType: 'BALCONY' }],
+  }, fareHoldBooking)
+  assert.equal(wrongRev.verified, false)
+  assert.ok(wrongRev.mismatchReason)
+
+  // HF-E17: Missing sale mode returns partial=true
+  const unverifiedMode = quoteApi.reconcileRecoveredBooking({
+    cruiseId: CRUISE_ID,
+    idempotencyKey: 'idem-unk',
+    expectedCurrency: 'USD',
+    expectedTotalAmount: 1200,
+  }, fareHoldBooking)
+  assert.equal(unverifiedMode.verified, false)
+  assert.equal(unverifiedMode.partial, true)
 })
