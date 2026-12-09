@@ -149,7 +149,7 @@ export function SupplierClassificationPanel({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canUpdate || inFlight.current) return
+    if (!canUpdate || inFlight.current || lockStateUnknown || (lockedExclusiveRole && selectedRole !== lockedExclusiveRole)) return
 
     const validCaps = selectedCapabilities.filter((cap) => roleCapabilities.includes(cap))
     const nextErrors: { engagementType?: string; capabilities?: string } = {}

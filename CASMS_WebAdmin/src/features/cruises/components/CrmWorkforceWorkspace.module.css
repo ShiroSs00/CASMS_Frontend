@@ -317,3 +317,5 @@
     text-align: left;
   }
 }
+
+.workspace > section { scroll-margin-top:calc(var(--workspace-sticky-top,0px) + 8rem); }

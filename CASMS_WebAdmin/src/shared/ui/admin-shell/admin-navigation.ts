@@ -321,7 +321,6 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
       label: 'Hồ sơ cần quyết định',
       items: [
         { icon: 'clipboardCheck', label: 'Hồ sơ chuyến', to: '/operations/reviews', permissionMode: 'ALL', permissions: ['CRUISE_READ', 'ITINERARY_APPROVE'] },
-        { icon: 'userRoundCheck', label: 'Duyệt nhân sự', to: '/operations/staffing-reviews', permissionMode: 'ALL', permissions: ['CRUISE_VALIDATE'] },
       ],
     },
     {

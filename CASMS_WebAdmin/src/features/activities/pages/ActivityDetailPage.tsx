@@ -1,3 +1,4 @@
+import { registrationAccess } from '../model/activity-permissions'
 import { useSessionAccess } from '@/shared/auth'
 import { routes } from '@/shared/routing'
 import { Fragment, useCallback, useMemo, useState } from 'react'
@@ -88,6 +89,13 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
     useCallback(signal => occurrence ? activityApi.availability(occurrence.id, signal) : Promise.resolve(null), [occurrence]),
   )
   const [detailTab, setDetailTab] = useState<DetailTab>('overview')
+  const verifiedPhase = Boolean(availability.data && !availability.loading && !availability.error && !availability.stale)
+  const registrationPolicy = registrationAccess(access, 'activities', availability.data ?? undefined)
+  const showRegistrations = verifiedPhase && registrationPolicy.read
+  const showParticipation = verifiedPhase && registrationPolicy.readParticipation
+  const activeDetailTab = detailTab === 'registrations' && !showRegistrations || detailTab === 'participation' && !showParticipation ? 'overview' : detailTab
+  if (detailTab !== activeDetailTab) setDetailTab('overview')
+
   const rawReturnTo = searchParams.get('returnTo')
   const occurrenceCruiseId = occurrence?.cruiseId ?? null
   const responsibleUserId = occurrence?.responsibleUserId ?? null
@@ -144,15 +152,15 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
       <Tabs
         id="activity-detail-tabs"
         label="Chi tiết hoạt động"
-        value={detailTab}
+        value={activeDetailTab}
         onChange={setDetailTab}
         items={[
           { key: 'overview', label: 'Tổng quan' },
-          { key: 'registrations', label: 'Đăng ký' },
-          { key: 'participation', label: 'Tiến độ tham gia' },
+          ...(showRegistrations ? [{ key: 'registrations' as const, label: 'Đăng ký' }] : []),
+          ...(showParticipation ? [{ key: 'participation' as const, label: 'Tiến độ tham gia' }] : []),
         ]}
       />
-      {detailTab === 'overview' && (
+      {activeDetailTab === 'overview' && (
         <>
           <div className={styles.detailLayout}>
             <Panel title="Thông tin hoạt động">
@@ -199,7 +207,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
           <ActivityScheduleSummary activity={occurrence} available={availability} />
         </>
       )}
-      {detailTab === 'registrations' && (
+      {showRegistrations && activeDetailTab === 'registrations' && (
         occurrence.cruiseId
           ? <RegistrationPanel
             key={`${occurrence.id}:${occurrence.status}:reg`}
@@ -217,7 +225,7 @@ export function ActivityDetailPage({ recordId, embedded = false, onDeleted }: { 
           />
           : <Notice title="Hoạt động chưa gắn chuyến khởi hành">Hoạt động chưa gắn với chuyến đi nên chưa có dữ liệu đăng ký.</Notice>
       )}
-      {detailTab === 'participation' && (
+      {showParticipation && activeDetailTab === 'participation' && (
         occurrence.cruiseId
           ? <RegistrationPanel
             key={`${occurrence.id}:${occurrence.status}:part`}

@@ -1,5 +1,5 @@
 import { ServiceHoursEditor } from '../components/ServiceHoursEditor'
-import { apiRequest } from '@/shared/api'
+import { ApiError, apiRequest } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { EditorLayout, useUnsavedFormGuard } from '@/shared/ui'
 import { FormErrorSummary } from '@/shared/ui'
@@ -74,7 +74,7 @@ function CatalogFormPage({ kind }: { kind: CatalogKind }) {
   const query = useReadQuery(`catalog-form:${access.userId}:${kind}:${id}`, load)
   return <CatalogFrame><PageHeader title={`${id ? 'Chỉnh sửa' : 'Tạo'} ${catalogConfig[kind].label.toLocaleLowerCase('vi')}`} actions={<ButtonLink tone="secondary" to={returnTo ?? (id ? `${catalogConfig[kind].route}/${id}` : catalogConfig[kind].route)}>Quay lại</ButtonLink>} />
     {id && <CatalogState {...query} />}
-    {(!id || query.data) && (kind === 'packages' && query.data && query.data.status !== 'DRAFT' ? <Notice title="Không thể sửa gói này">Chỉ gói nháp chưa được phân bổ mới được chỉnh sửa.</Notice> : <CatalogEditor key={`${kind}:${id}`} kind={kind} initial={query.data ?? undefined} />)}
+    {(!id || query.data) && (kind === 'packages' && query.data && !['DRAFT', 'ACTIVE', 'INACTIVE'].includes(query.data.status) ? <Notice title="Không thể sửa gói này">Trạng thái gói chưa hỗ trợ chỉnh sửa trực tiếp.</Notice> : <CatalogEditor key={`${kind}:${id}`} kind={kind} initial={query.data ?? undefined} />)}
   </CatalogFrame>
 }
 function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: CatalogItem }) {
@@ -98,18 +98,20 @@ function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: Catalog
   const typeOptions = new Map(Object.entries(kind === 'packages' ? packageTypes : kind === 'services' ? serviceTypes : productTypes))
   for (const row of knownTypes.data ?? []) if (row.type.trim() && row.type.length <= 50 && !typeOptions.has(row.type)) typeOptions.set(row.type, formatCatalogType(row.type))
   if (initial?.type && !typeOptions.has(initial.type)) typeOptions.set(initial.type, formatCatalogType(initial.type))
+  const activePackageMetadataOnly = kind === 'packages' && initial?.status === 'ACTIVE'
   const currencyLabel = draft.currency.trim() || 'VND'
   const showCurrencySelect = Boolean(initial && draft.currency && draft.currency !== 'VND')
   const kindLabelLower = catalogConfig[kind].label.toLocaleLowerCase('vi')
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (lock.current || !allowed || uncertain) return
+    if (activePackageMetadataOnly && (draft.price !== baseline.price || draft.type !== baseline.type || draft.currency !== baseline.currency)) { setError('Giá và loại gói đang phát hành được khóa. Tải lại dữ liệu trước khi sửa mô tả.'); return }
     const invalid = validateCatalogDraft(kind, draft); setErrors(invalid); setError('')
     if (Object.keys(invalid).length) { form.current?.querySelector<HTMLElement>(`[name="${Object.keys(invalid)[0]}"]`)?.focus(); return }
     beforeIds.current = knownTypes.data?.map(row => row.id) ?? null
     lock.current = true; setBusy(true)
-    try { const saved = await servicePackageApi.save(kind, draft, initial?.id); if (initial && saved.id !== initial.id || !catalogMatchesDraft(kind, saved, draft)) throw new Error('Phản hồi chưa xác nhận đúng nội dung đã lưu.'); const persisted = await servicePackageApi.get(kind, saved.id); if (persisted.id !== saved.id || !catalogMatchesDraft(kind, persisted, draft)) throw new Error('Chưa đối chiếu được nội dung danh mục đã lưu.'); guard.allowLeave(); navigate(returnTo ?? `${catalogConfig[kind].route}/${saved.id}`) }
-    catch (reason) { setUncertain(mutationOutcomeUnknown(reason)); setError(reason instanceof Error ? reason.message : 'Chưa lưu được danh mục. Dữ liệu đã nhập được giữ lại.') }
+    try { if (initial && kind === 'packages') { const latest = await servicePackageApi.get(kind, initial.id); if (latest.status !== initial.status || !catalogMatchesDraft(kind, latest, baseline)) throw new Error('Gói đã thay đổi trên máy chủ. Nội dung nhập được giữ; tải lại và rà soát trước khi lưu.'); } const saved = await servicePackageApi.save(kind, draft, initial?.id); if (initial && saved.id !== initial.id || !catalogMatchesDraft(kind, saved, draft)) throw new Error('Phản hồi chưa xác nhận đúng nội dung đã lưu.'); const persisted = await servicePackageApi.get(kind, saved.id); if (persisted.id !== saved.id || !catalogMatchesDraft(kind, persisted, draft)) throw new Error('Chưa đối chiếu được nội dung danh mục đã lưu.'); guard.allowLeave(); navigate(returnTo ?? `${catalogConfig[kind].route}/${saved.id}`) }
+    catch (reason) { setUncertain(mutationOutcomeUnknown(reason)); setError(reason instanceof ApiError && reason.code === 'PACKAGE_ACTIVE_COMMERCIAL_LOCKED' ? 'Giá gói đang phát hành được khóa. Nội dung nhập được giữ; tải lại gói để rà soát trước khi lưu.' : reason instanceof Error ? reason.message : 'Chưa lưu được danh mục. Dữ liệu đã nhập được giữ lại.') }
     finally { lock.current = false; setBusy(false) }
   }
   async function reconcile() {
@@ -125,7 +127,7 @@ function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: Catalog
   }
   const currencyField = showCurrencySelect && (
     <Field htmlFor="catalog-currency" label="Đơn vị tiền tệ" error={errors.currency}>
-      <select id="catalog-currency" name="currency" disabled={busy} value={draft.currency || 'VND'} onChange={event => setDraft({ ...draft, currency: event.target.value })}>
+      <select id="catalog-currency" name="currency" disabled={busy || activePackageMetadataOnly} value={draft.currency || 'VND'} onChange={event => setDraft({ ...draft, currency: event.target.value })}>
         <option value="VND">VND · Đồng Việt Nam</option>
         {draft.currency === 'USD' && <option value="USD">USD · Đô la Mỹ (dữ liệu cũ)</option>}
       </select>
@@ -204,10 +206,11 @@ function CatalogEditor({ kind, initial }: { kind: CatalogKind; initial?: Catalog
     </FormSection>}
 
     {kind === 'packages' && <>
+      {activePackageMetadataOnly && <Notice title="Chỉ cập nhật thông tin mô tả" tone="info">Tên, mô tả và thời gian hiệu lực có thể thay đổi; giá, loại gói và quyền lợi đã phát hành được giữ nguyên.</Notice>}
       <FormSection title="Thông tin gói dịch vụ">
         <div data-span="full"><Field htmlFor="catalog-name" label="Tên gói dịch vụ *" error={errors.name}><input id="catalog-name" name="name" maxLength={200} required disabled={busy} value={draft.name} aria-invalid={Boolean(errors.name)} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field></div>
-        <Field htmlFor="catalog-type" label="Loại gói *" error={errors.type}><select id="catalog-type" name="type" required aria-invalid={Boolean(errors.type)} value={draft.type} disabled={busy} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="">Chọn loại gói</option>{[...typeOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
-        <Field htmlFor="catalog-price" label={`Giá gói (${currencyLabel}) *`} error={errors.price}><input id="catalog-price" name="price" type="number" min={0} step="any" required disabled={busy} value={draft.price} aria-invalid={Boolean(errors.price)} onChange={event => setDraft({ ...draft, price: event.target.value })} /></Field>
+        <Field htmlFor="catalog-type" label="Loại gói *" error={errors.type}><select id="catalog-type" name="type" required aria-invalid={Boolean(errors.type)} value={draft.type} disabled={busy || activePackageMetadataOnly} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="">Chọn loại gói</option>{[...typeOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+        <Field htmlFor="catalog-price" label={`Giá gói (${currencyLabel}) *`} error={errors.price}><input id="catalog-price" name="price" type="number" min={0} step="any" required disabled={busy || activePackageMetadataOnly} value={draft.price} aria-invalid={Boolean(errors.price)} onChange={event => setDraft({ ...draft, price: event.target.value })} /></Field>
         {currencyField}
         <Field htmlFor="catalog-description" label="Mô tả" error={errors.description}><textarea id="catalog-description" name="description" maxLength={1000} disabled={busy} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></Field>
       </FormSection>

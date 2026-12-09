@@ -386,14 +386,10 @@ export function SupplierContractsPanel({
                         />
                       </td>
                       <td>
+                        <Button tone="text" size="compact" autoWidth onClick={() => setDetailTarget(contract)}>Xem chi tiết</Button>
                         <ActionOverflowMenu
                           label={`Thao tác hợp đồng ${contract.code} v${contract.version}`}
                           items={[
-                            {
-                              id: 'detail',
-                              label: 'Xem chi tiết hợp đồng',
-                              onSelect: () => setDetailTarget(contract),
-                            },
                             {
                               id: 'catalogue',
                               label: 'Xem danh mục cung ứng',
