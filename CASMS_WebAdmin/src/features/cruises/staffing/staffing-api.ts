@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from '@/shared/api'
+import type { WorkforceSummary } from '../model/supplier-workforce'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 
 export type Requirement = { serviceId: string; serviceName: string; required: number; assigned: number }
@@ -525,21 +526,54 @@ export const staffingStatus: Record<string,string> = {
 }
 
 export function staffingStatusLabel(request: StaffingRequest) {
-  return crmV3StatusLabel(request.status)
+  return request.workflowVersion === 'V3' ? crmV3StatusLabel(request.status)
+    : `${staffingStatus[request.status] ?? 'Trạng thái chưa xác minh'} · Chỉ xem`
 }
 
 export function staffingStageGuidance(request: StaffingRequest) {
   return crmV3StatusLabel(request.status)
 }
 
-export function staffingMissing(request: StaffingRequest) {
-  void request
-  return 0
+export type StaffingReadiness = {
+  state: 'READY' | 'BLOCKED' | 'UNKNOWN' | 'STALE' | 'NOT_APPLICABLE'
+  label: string
+  blockers: string[]
 }
 
-export function staffingUncoveredWindows(request: StaffingRequest) {
+/** V3 readiness belongs to the server workforce summary, never legacy need totals.
+ * Legacy/V2 snapshots are historical: current BE rejects their creation and transitions.
+ */
+export function staffingReadiness(
+  request: StaffingRequest | null,
+  workforce?: Pick<WorkforceSummary, 'blockers'> | null,
+  source: 'loading' | 'ready' | 'empty' | 'error' | 'denied' | 'stale' = 'empty',
+): StaffingReadiness {
+  if (!request) return { state: 'UNKNOWN', label: 'Chưa có dữ liệu đánh giá nhân lực', blockers: [] }
+  if (request.shipPlanStale || source === 'stale') {
+    return { state: 'STALE', label: 'Phương án cần cập nhật · Chưa xác minh nhân lực hiện tại', blockers: [] }
+  }
+  if (request.workflowVersion !== 'V3') {
+    return { state: 'NOT_APPLICABLE', label: 'Không áp dụng đánh giá hiện hành · Hồ sơ cũ chỉ xem', blockers: [] }
+  }
+  if (source !== 'ready' || !workforce || !Array.isArray(workforce.blockers)
+    || !workforce.blockers.every(code => typeof code === 'string' && code.trim())) {
+    return { state: 'UNKNOWN', label: 'Chưa có dữ liệu đánh giá nhân lực', blockers: [] }
+  }
+  return workforce.blockers.length
+    ? { state: 'BLOCKED', label: `Nhân lực còn ${workforce.blockers.length} điều kiện chưa đáp ứng`, blockers: workforce.blockers }
+    : { state: 'READY', label: 'Đáp ứng định biên theo dữ liệu máy chủ', blockers: [] }
+}
+
+// The current snapshot has no canonical missing-headcount or uncovered-window total.
+// Null is intentional: it must not be interpreted as fully staffed / zero uncovered.
+export function staffingMissing(request: StaffingRequest): number | null {
   void request
-  return 0
+  return null
+}
+
+export function staffingUncoveredWindows(request: StaffingRequest): number | null {
+  void request
+  return null
 }
 
 export function staffingNeedsReview(request: StaffingRequest) {

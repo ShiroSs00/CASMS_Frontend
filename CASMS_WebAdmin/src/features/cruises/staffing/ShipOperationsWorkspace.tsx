@@ -371,14 +371,7 @@ export function ShipOperationsWorkspace() {
                               <Badge label={row.statusLabel} tone={row.statusTone} />
                               {row.needsReview && <Badge label="Cần rà soát lại" tone="warning" />}
                             </div>
-                            {(row.missingHeadcount > 0 || row.uncoveredWindows > 0) && (
-                              <span className={styles.tableCellSub}>
-                                {[
-                                  row.missingHeadcount > 0 ? `Thiếu ${row.missingHeadcount} người` : null,
-                                  row.uncoveredWindows > 0 ? `${row.uncoveredWindows} khung giờ chưa đủ` : null,
-                                ].filter(Boolean).join(' · ')}
-                              </span>
-                            )}
+                            <span className={styles.tableCellSub}>{row.staffingReadiness.label}</span>
                           </td>
                           <td>
                             <Button

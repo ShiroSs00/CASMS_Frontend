@@ -2,7 +2,8 @@ import type { PlanView } from '../api/mainflow-api'
 import type { PackageCoverageView } from '../api/plan-packages'
 import { displayEmployeeIdentityWithSecondary, summarizeOperationalLeadership, type EmployeeIdentityRef } from '../staffing/employee-identity'
 import { resetImpactCopy, buildShipReviewSummary, findVerifiedServicePlacement } from '../staffing/ship-review'
-import { staffingMissing, staffingStatusLabel, type Preparation, type ReviewDetails, type StaffingAction, type StaffingRequest } from '../staffing/staffing-api'
+import { formatWorkforceBlocker, type WorkforceSummary } from './supplier-workforce'
+import { staffingReadiness, type StaffingReadiness, staffingStatusLabel, type Preparation, type ReviewDetails, type StaffingAction, type StaffingRequest } from '../staffing/staffing-api'
 
 export type SourceLoadState = 'loading' | 'ready' | 'empty' | 'error' | 'denied' | 'stale'
 
@@ -58,6 +59,7 @@ export type SourceProvenanceMap = {
   staffing: SourceLoadState
   reviewDetails: SourceLoadState
   coverage: SourceLoadState
+  workforce: SourceLoadState
 }
 
 export type WorkTaskSummary = {
@@ -116,8 +118,8 @@ export type PreparationReviewModel = {
     missingPackageServices: number
     invalidPackageServices: number
     missingServiceNames: string[]
-    operationalWindowTotal: number
-    uncoveredWindowTotal: number
+    operationalWindowTotal: number | null
+    uncoveredWindowTotal: number | null
   }
   ship: {
     shipName: string | null
@@ -140,10 +142,11 @@ export type PreparationReviewModel = {
     hasCaptain: boolean
     operationsManagers: StaffMemberDisplay[]
     captains: StaffMemberDisplay[]
-    totalRequired: number
-    totalAssigned: number
-    shortfallCount: number
-    uncoveredWindowCount: number
+    readiness: StaffingReadiness
+    totalRequired: number | null
+    totalAssigned: number | null
+    shortfallCount: number | null
+    uncoveredWindowCount: number | null
     activitiesCoveredCount: number
     totalActivities: number
     stageCompleted: boolean
@@ -167,10 +170,6 @@ export type ReturnImpactDescription = {
   impactSummary: string
 }
 
-const HR_COMPLETED_STATUSES = new Set([
-  'HR_SUBMITTED', 'SHIP_CONFIRMED', 'PLANNER_CONFIRMED', 'OPS_APPROVED',
-])
-
 function toStaffDisplay(member: EmployeeIdentityRef & { userId: string; role: string }): StaffMemberDisplay {
   const info = displayEmployeeIdentityWithSecondary(member)
   return {
@@ -188,6 +187,7 @@ export function buildPreparationReviewModel(input: {
   work?: WorkHandoffSummary | null
   staffing?: Preparation | null
   reviewDetails?: ReviewDetails | null
+  workforce?: WorkforceSummary | null
   coverage?: PackageCoverageView | null
   sources?: Partial<SourceProvenanceMap>
 }): PreparationReviewModel {
@@ -205,9 +205,14 @@ export function buildPreparationReviewModel(input: {
     staffing: input.sources?.staffing ?? (staffing ? 'ready' : 'empty'),
     reviewDetails: input.sources?.reviewDetails ?? (details ? 'ready' : 'empty'),
     coverage: input.sources?.coverage ?? (coverage ? 'ready' : 'empty'),
+    workforce: input.sources?.workforce ?? (input.workforce ? 'ready' : 'empty'),
   }
   const unverifiedStates: SourceLoadState[] = ['loading', 'error', 'denied', 'stale']
-  const hasUnverifiedEvidence = unverifiedStates.includes(sources.plan)
+  const readiness = staffingReadiness(req, input.workforce,
+    (details ? sources.reviewDetails : sources.staffing) === 'ready'
+      ? sources.workforce : 'stale')
+  const hasUnverifiedEvidence = readiness.state === 'UNKNOWN' || readiness.state === 'STALE'
+    || unverifiedStates.includes(sources.plan)
     || unverifiedStates.includes(sources.staffing)
     || unverifiedStates.includes(sources.coverage)
     || (Boolean(req) && unverifiedStates.includes(sources.reviewDetails))
@@ -234,35 +239,26 @@ export function buildPreparationReviewModel(input: {
     : (req && req.status !== 'PENDING_ASM' ? 'COMPLETED' : 'UNKNOWN')
 
   const v3 = req?.workflowVersion === 'V3'
-  const serviceNeeds = v3 ? [] : req?.serviceNeeds ?? []
-  const needs = v3 ? [] : req?.needs ?? []
-  const operationalWindowTotal = serviceNeeds.reduce((sum, item) => sum + (item.operationalWindowCount ?? 0), 0)
-  const uncoveredWindowTotal = serviceNeeds.reduce((sum, item) => sum + (item.uncoveredWindowCount ?? 0), 0)
+  // Legacy service/window counters are retired and cannot describe V3 workforce.
+  const operationalWindowTotal = null
+  const uncoveredWindowTotal = null
 
   const shipSummary = details ? buildShipReviewSummary(details) : null
   const plannedServices = details?.plannedServices ?? []
   const placementBlockerCount = plannedServices.filter(svc => Boolean(svc.placementBlocker)).length
-  const shipStageCompleted = Boolean(req && !req.shipPlanStale && ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status))
+  const shipStageCompleted = Boolean(v3 && req && sources.reviewDetails === 'ready' && !req.shipPlanStale && ['SHIP_REVIEWED', 'PLANNER_CONFIRMED', 'OPS_APPROVED'].includes(req.status))
 
   const staffList = details?.staff ?? []
   const leadership = summarizeOperationalLeadership(staffList)
-  const totalRequired = req && !v3
-    ? (req.workflowVersion === 'V2'
-      ? serviceNeeds.reduce((s, item) => s + item.requiredCount, 0) + needs.reduce((s, n) => s + n.requiredCount, 0)
-      : req.requirements.reduce((s, item) => s + item.required, 0))
-    : 0
-  const totalAssigned = req && !v3
-    ? (req.workflowVersion === 'V2'
-      ? serviceNeeds.reduce((s, item) => s + item.assignedUserIds.length, 0) + needs.reduce((s, n) => s + n.assignedUserIds.length, 0)
-      : req.requirements.reduce((s, item) => s + item.assigned, 0))
-    : 0
-  const shortfallCount = req ? staffingMissing(req) : 0
+  const totalRequired = null
+  const totalAssigned = null
+  const shortfallCount = null
   const activities = details?.activities ?? []
   const activitiesCoveredCount = activities.filter(act => {
     const needed = act.requiredStaffCount ?? 1
     return act.staffIds.length >= needed
   }).length
-  const hrStageCompleted = Boolean(req && !v3 && HR_COMPLETED_STATUSES.has(req.status))
+  const hrStageCompleted = readiness.state === 'READY'
 
   const blocking: ValidationItem[] = []
   const warnings: ValidationItem[] = []
@@ -315,30 +311,14 @@ export function buildPreparationReviewModel(input: {
       label: `${placementBlockerCount} dịch vụ chưa đạt điều kiện bố trí khu vực/POS`,
     })
   }
-  if (details && !leadership.hasOperationsManager) {
-    blocking.push({
-      code: 'G05_OPERATIONS_MANAGER_REQUIRED',
-      label: 'Thiếu Quản lý vận hành chuyến',
-      detail: 'Vai trò Quản lý vận hành tách biệt hoàn toàn với Thuyền trưởng.',
-    })
+  if (v3 && readiness.state === 'BLOCKED') {
+    for (const code of readiness.blockers) {
+      const copy = formatWorkforceBlocker(code)
+      blocking.push({ code, label: copy.includes(code) ? 'Điều kiện nhân lực chưa đáp ứng. Xem mục nhân lực trong hồ sơ chuyến.' : copy })
+    }
   }
-  if (shortfallCount > 0) {
-    blocking.push({
-      code: 'G06_STAFFING_SHORTFALL',
-      label: `Thiếu ${shortfallCount} lượt phân công nhân sự theo định biên`,
-    })
-  }
-  if (uncoveredWindowTotal > 0) {
-    blocking.push({
-      code: 'G06_OPERATIONAL_WINDOW_UNCOVERED',
-      label: `Còn ${uncoveredWindowTotal} khung giờ vận hành dịch vụ chưa đủ nhân sự`,
-    })
-  }
-  if (activities.length > 0 && activitiesCoveredCount < activities.length) {
-    blocking.push({
-      code: 'STAFFING_ACTIVITY_COVERAGE_REQUIRED',
-      label: `Còn ${activities.length - activitiesCoveredCount}/${activities.length} ca hoạt động/tour bờ chưa đủ nhân sự`,
-    })
+  if (readiness.state === 'UNKNOWN' || readiness.state === 'STALE') {
+    incomplete.push({ code: 'STAFFING_EVIDENCE_UNVERIFIED', label: readiness.label })
   }
 
   if (asmStatus === 'PENDING') {
@@ -349,15 +329,6 @@ export function buildPreparationReviewModel(input: {
   } else if (req && sources.staffing === 'ready') {
     if (!shipStageCompleted && !req.shipPlanStale) {
       incomplete.push({ code: 'SHIP_REVIEW_PENDING', label: 'Quản lý tàu chưa hoàn tất bố trí khu vực và máy POS' })
-    }
-    if (!hrStageCompleted) {
-      incomplete.push({ code: 'HR_ASSIGNMENT_PENDING', label: 'Quản lý nhân sự chưa hoàn tất phân công' })
-    }
-    if (req.status === 'HR_SUBMITTED' && req.workflowVersion !== 'V2') {
-      incomplete.push({
-        code: 'SHIP_CONFIRMATION_PENDING',
-        label: 'Chờ Quản lý tàu xác nhận sau phân công',
-      })
     }
   }
 
@@ -389,7 +360,7 @@ export function buildPreparationReviewModel(input: {
       label: `Còn ${plan.readyBlockers.length} điều kiện sẵn sàng mở bán (kiểm tra riêng tại bước SET_READY)`,
     })
   }
-  if (details && !leadership.hasCaptain) {
+  if (!v3 && details && !leadership.hasCaptain) {
     warnings.push({
       code: 'CAPTAIN_NOT_LISTED',
       label: 'Chưa ghi nhận Thuyền trưởng trong danh sách nhân sự chuyến (tách biệt với Quản lý vận hành)',
@@ -447,53 +418,25 @@ export function buildPreparationReviewModel(input: {
         })
       }
     }
-    if (!leadership.hasOperationsManager) {
-      actionItems.push({
-        id: 'hr-ops-manager',
-        itemName: 'Quản lý vận hành chuyến',
-        missingWhat: 'Chưa phân công Quản lý vận hành (tách biệt với Thuyền trưởng)',
-        ownerRole: 'Quản lý nhân sự',
-        impact: 'Chặn phê duyệt phương án nhân sự',
-        severity: 'blocking',
-        targetSection: 'staff',
-        actionLabel: 'Xem nhân sự chuyến',
-      })
-    }
   }
   if (work && work.shipAssigned === false && sources.work !== 'error' && sources.work !== 'denied') {
     actionItems.push({
       id: 'ship-manager-missing',
       itemName: 'Phân công Quản lý tàu',
       missingWhat: 'Chưa gắn Quản lý tàu phụ trách chuyến khởi hành này',
-      ownerRole: 'Quản lý nhân sự',
+      ownerRole: v3 ? 'Quản lý lịch trình' : 'Quản lý nhân sự',
       impact: 'Không thể rà soát tàu và phân công vị trí dịch vụ',
       severity: 'blocking',
       targetSection: 'staff',
       actionLabel: 'Xem nhân sự chuyến',
     })
   }
-  if (shortfallCount > 0) {
+  if (v3 && readiness.state === 'BLOCKED') {
     actionItems.push({
-      id: 'hr-shortfall',
-      itemName: 'Định biên nhân sự phục vụ',
-      missingWhat: `Còn thiếu ${shortfallCount} lượt phân công nhân sự theo định biên`,
-      ownerRole: 'Quản lý nhân sự',
-      impact: 'Chặn hoàn tất phương án nhân sự',
-      severity: 'blocking',
-      targetSection: 'staff',
-      actionLabel: 'Xem nhân sự chuyến',
-    })
-  }
-  if (uncoveredWindowTotal > 0) {
-    actionItems.push({
-      id: 'hr-windows',
-      itemName: 'Khung giờ vận hành dịch vụ',
-      missingWhat: `Còn ${uncoveredWindowTotal} khung giờ vận hành chưa đủ nhân sự`,
-      ownerRole: 'Quản lý nhân sự',
-      impact: 'Chặn phê duyệt nhân sự',
-      severity: 'blocking',
-      targetSection: 'staff',
-      actionLabel: 'Xem nhân sự chuyến',
+      id: 'workforce-readiness', itemName: 'Định biên và đội nhân lực',
+      missingWhat: readiness.label, ownerRole: 'Quản lý lịch trình',
+      impact: 'Đối chiếu các điều kiện nhân lực do máy chủ trả về trước khi trình hồ sơ',
+      severity: 'blocking', targetSection: 'staff', actionLabel: 'Xem nhân lực chuyến',
     })
   }
   if (req?.shipPlanStale) {
@@ -561,10 +504,11 @@ export function buildPreparationReviewModel(input: {
     hr: {
       status: req?.status ?? null,
       statusText: req ? staffingStatusLabel(req) : 'Chưa khởi tạo',
-      hasOperationsManager: leadership.hasOperationsManager,
+      hasOperationsManager: v3 ? Boolean(input.workforce?.managers.operationsManagerId) && readiness.state !== 'UNKNOWN' && readiness.state !== 'STALE' : leadership.hasOperationsManager,
       hasCaptain: leadership.hasCaptain,
       operationsManagers: leadership.operationsManagers.map(toStaffDisplay),
       captains: leadership.captains.map(toStaffDisplay),
+      readiness,
       totalRequired,
       totalAssigned,
       shortfallCount,

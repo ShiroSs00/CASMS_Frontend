@@ -1768,6 +1768,9 @@ export function getWorkspaceRouteById(id: string): WorkspaceRoute | undefined {
 }
 
 export function matchWorkspaceRoute(pathname: string): WorkspaceRoute | null {
+  // This retired create alias must resolve through the Ship Manager compatibility route,
+  // never match the ADMIN read-only /ships/:shipId route as shipId="new".
+  if (pathname === '/admin/ships/new') return null
   if (!pathname || pathname.includes('\\') || pathname.includes('%') || (pathname.length > 1 && pathname.endsWith('/'))) {
     return null
   }

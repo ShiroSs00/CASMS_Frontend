@@ -1,9 +1,9 @@
 import type { CruiseWorkTask } from '../components/CruiseWorkHandoff'
 import {
-  staffingMissing,
   staffingNeedsReview,
   staffingStatusLabel,
-  staffingUncoveredWindows,
+  staffingReadiness,
+  type StaffingReadiness,
   type StaffingRequest,
 } from './staffing-api'
 
@@ -38,16 +38,16 @@ export type ShipOperationCruise = {
   isActionable: boolean
   needsReview: boolean
   bucket: ShipOperationBucket
-  missingHeadcount: number
-  uncoveredWindows: number
+  missingHeadcount: number | null
+  uncoveredWindows: number | null
+  staffingReadiness: StaffingReadiness
   actionLabels: string[]
   statusLabel: string
   statusTone: 'neutral' | 'info' | 'warning' | 'success' | 'error'
 }
 
 export function isShipManagerActionableStaffing(request: StaffingRequest): boolean {
-  if (request.status === 'PENDING_SHIP_REVIEW') return true
-  if (request.status === 'HR_SUBMITTED' && request.workflowVersion !== 'V2' && request.workflowVersion !== 'V3') return true
+  if (request.workflowVersion === 'V3' && request.status === 'PENDING_SHIP_REVIEW') return true
   return false
 }
 
@@ -212,6 +212,7 @@ export function aggregateShipOperations(input: {
       && entry.handoffTask.status !== 'COMPLETED',
     )
     const isActionable = hasActionableStaffing || hasActionableLocations || hasActionableHandoff
+    const readiness = staffingReadiness(primaryStaffing)
     const needsReview = Boolean(primaryStaffing && staffingNeedsReview(primaryStaffing))
 
     const bucket: ShipOperationBucket = isActionable
@@ -245,7 +246,8 @@ export function aggregateShipOperations(input: {
       if (needsReview) {
         statusTone = 'warning'
       } else if (primaryStaffing.status === 'OPS_APPROVED') {
-        statusTone = 'success'
+        // Approval is a server lifecycle fact, not proof of current workforce readiness.
+        statusTone = 'info'
       } else if (hasActionableStaffing || primaryStaffing.status === 'RETURNED') {
         statusTone = 'warning'
       } else {
@@ -277,8 +279,9 @@ export function aggregateShipOperations(input: {
       isActionable,
       needsReview,
       bucket,
-      missingHeadcount: primaryStaffing ? staffingMissing(primaryStaffing) : 0,
-      uncoveredWindows: primaryStaffing ? staffingUncoveredWindows(primaryStaffing) : 0,
+      missingHeadcount: null,
+      uncoveredWindows: null,
+      staffingReadiness: readiness,
       actionLabels,
       statusLabel,
       statusTone,
