@@ -38,7 +38,7 @@ export type CabinAllocationOptions = {
   groups: CabinAllocationGroupOption[]
 }
 export type BookingListItem = BookingSummary & { createdAt: string | null; agreedFareAmount: number | null; currency: string | null; departureDatetime: string | null; passengerCount: number | null }
-type BookingProfile = BookingContext['passengers'][number] & CruisePackageBookingFields & { dateOfBirth: string | null; nationality: string | null; email: string | null; phoneNumber: string | null; deckNumber: number | null; cabinType: string | null; requestedCabinCategory: string | null; roomGroupEvidence: boolean }
+type BookingProfile = BookingContext['passengers'][number] & CruisePackageBookingFields & { dateOfBirth: string | null; nationality: string | null; email: string | null; phoneNumber: string | null; deckNumber: number | null; cabinType: string | null; requestedCabinCategory: string | null; roomGroupEvidence: boolean; tourPackageType: string | null; agreedPackagePrice: number | null }
 export type BookingInstallment = {
   installmentId: string | null
   sequenceNo: number
@@ -104,6 +104,8 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
     return { ...person, cabinType: typeof source.cabinType === 'string' ? source.cabinType : null,
       requestedCabinCategory: typeof source.requestedCabinCategory === 'string' ? source.requestedCabinCategory : null,
       roomGroupEvidence: source.farePackageOfferId == null && (source.cabinSelectionMode != null || source.cabinGroupKey != null),
+      tourPackageType: typeof source.tourPackageType === 'string' && source.tourPackageType ? source.tourPackageType : null,
+      agreedPackagePrice: typeof source.agreedPackagePrice === 'number' && Number.isFinite(source.agreedPackagePrice) && source.agreedPackagePrice >= 0 ? source.agreedPackagePrice : null,
       ...decodeCruisePackageBookingFields(source,person.bookingPassengerId,context.bookingId,context.bookingStatus), dateOfBirth: source.dateOfBirth ?? null, nationality: source.nationality ?? null, email: source.email ?? null, phoneNumber: source.phoneNumber ?? null, deckNumber: typeof source.deckNumber === 'number' && Number.isSafeInteger(source.deckNumber) ? source.deckNumber : null }
   })
   return {

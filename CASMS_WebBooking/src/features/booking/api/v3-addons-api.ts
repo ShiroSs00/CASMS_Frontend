@@ -34,22 +34,28 @@ export type PublicBundleView = {
   components: PublicBundleComponent[]
 }
 
+/**
+ * Canonical Backend OptionalAddonView from GET /api/cruise/{cruiseId}/insurance/optional-addons
+ * (CruiseInsuranceService.java). All monetary amounts are VND; premiumPerPersonDayVnd is a daily rate,
+ * NOT a per-booking total — final payable insurance comes strictly from QuoteLineItem.optionalInsuranceAmount.
+ */
 export type PublicOptionalInsuranceAddon = {
   selectionId: string
   cruiseId: string
-  policyName: string
-  providerName: string | null
+  supplierId: string | null
   planCode: string | null
-  riskLevel: string | null
-  premiumAmount: number
-  currency: string
-  sumInsuredAmount: number | null
-  coverageSummary: string | null
-  exclusionsSummary: string | null
-  validFrom: string | null
-  validTo: string | null
+  premiumPerPersonDayVnd: number
+  sumInsuredVnd: number | null
+  validFrom: string
+  validTo: string
+  policyReference: string | null
+  coverageTerms: string | null
+  exclusions: string | null
   status: string
-  revision: number | null
+  revision: number
+  canUpdate?: boolean
+  canRetire?: boolean
+  blockers?: string[]
 }
 
 export type V3PersonAddonFields = {
@@ -93,6 +99,12 @@ function asOptSafeInt(row: Row, key: string, fail: () => Error): number | null {
   const value = row[key]
   if (value == null) return null
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw fail()
+  return value
+}
+
+function asReqInstant(row: Row, key: string, fail: () => Error): string {
+  const value = asReqText(row, key, fail)
+  if (!Number.isFinite(Date.parse(value))) throw fail()
   return value
 }
 
@@ -144,9 +156,13 @@ export function isBundleSelectable(bundle: PublicBundleView, cruiseId: string): 
 
 export function isOptionalInsuranceSelectable(addon: PublicOptionalInsuranceAddon, cruiseId: string): boolean {
   if (addon.cruiseId !== cruiseId) return false
-  if (!['ACTIVE', 'CONFIRMED'].includes(addon.status)) return false
-  if (addon.currency !== 'VND') return false
-  return Number.isFinite(addon.premiumAmount) && addon.premiumAmount >= 0
+  if (addon.status !== 'CONFIRMED') return false
+  if (!Number.isSafeInteger(addon.revision) || addon.revision < 1) return false
+  if (!Number.isFinite(addon.premiumPerPersonDayVnd) || addon.premiumPerPersonDayVnd < 0) return false
+  const fromMs = Date.parse(addon.validFrom)
+  const toMs = Date.parse(addon.validTo)
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return false
+  return true
 }
 
 export function decodePublicBundles(value: unknown, expectedCruiseId: string): PublicBundleView[] {
@@ -224,25 +240,35 @@ export function decodePublicOptionalInsuranceAddons(value: unknown, expectedCrui
     const cruiseId = asReqText(row, 'cruiseId', invalidInsurance)
     if (cruiseId !== expectedCruiseId || seen.has(selectionId)) throw invalidInsurance()
     seen.add(selectionId)
-    const premiumAmount = asOptNonNegNumber(row, 'premiumAmount', invalidInsurance)
-    const currency = asReqText(row, 'currency', invalidInsurance).toUpperCase()
-    if (premiumAmount == null || !/^[A-Z]{3}$/.test(currency)) throw invalidInsurance()
+    const premiumPerPersonDayVnd = asOptNonNegNumber(row, 'premiumPerPersonDayVnd', invalidInsurance)
+    const revision = asOptSafeInt(row, 'revision', invalidInsurance)
+    const validFrom = asReqInstant(row, 'validFrom', invalidInsurance)
+    const validTo = asReqInstant(row, 'validTo', invalidInsurance)
+    const status = asReqText(row, 'status', invalidInsurance)
+    if (premiumPerPersonDayVnd == null || revision == null || revision < 1 || Date.parse(validTo) <= Date.parse(validFrom)) {
+      throw invalidInsurance()
+    }
+    const rawBlockers = row.blockers
+    if (rawBlockers != null && (!Array.isArray(rawBlockers) || rawBlockers.some(b => typeof b !== 'string'))) {
+      throw invalidInsurance()
+    }
     return {
       selectionId,
       cruiseId,
-      policyName: asReqText(row, 'policyName', invalidInsurance),
-      providerName: asOptText(row, 'providerName', invalidInsurance),
+      supplierId: asOptText(row, 'supplierId', invalidInsurance),
       planCode: asOptText(row, 'planCode', invalidInsurance),
-      riskLevel: asOptText(row, 'riskLevel', invalidInsurance),
-      premiumAmount,
-      currency,
-      sumInsuredAmount: asOptNonNegNumber(row, 'sumInsuredAmount', invalidInsurance),
-      coverageSummary: asOptText(row, 'coverageSummary', invalidInsurance),
-      exclusionsSummary: asOptText(row, 'exclusionsSummary', invalidInsurance),
-      validFrom: asOptText(row, 'validFrom', invalidInsurance),
-      validTo: asOptText(row, 'validTo', invalidInsurance),
-      status: asReqText(row, 'status', invalidInsurance),
-      revision: asOptSafeInt(row, 'revision', invalidInsurance),
+      premiumPerPersonDayVnd,
+      sumInsuredVnd: asOptNonNegNumber(row, 'sumInsuredVnd', invalidInsurance),
+      validFrom,
+      validTo,
+      policyReference: asOptText(row, 'policyReference', invalidInsurance),
+      coverageTerms: asOptText(row, 'coverageTerms', invalidInsurance),
+      exclusions: asOptText(row, 'exclusions', invalidInsurance),
+      status,
+      revision,
+      canUpdate: typeof row.canUpdate === 'boolean' ? row.canUpdate : undefined,
+      canRetire: typeof row.canRetire === 'boolean' ? row.canRetire : undefined,
+      blockers: rawBlockers as string[] | undefined,
     }
   })
 }
@@ -252,6 +278,7 @@ export function bookingV3AddonsErrors(
   cruiseId: string,
   bundles: readonly PublicBundleView[] | null | undefined,
   insuranceAddons: readonly PublicOptionalInsuranceAddon[] | null | undefined,
+  options?: { bundlesUnavailable?: boolean; insuranceUnavailable?: boolean },
 ): Record<string, string> {
   const errors: Record<string, string> = {}
   const bundleUsage = new Map<string, number>()
@@ -267,7 +294,9 @@ export function bookingV3AddonsErrors(
     if (person.servicePackageId) {
       if (!Number.isSafeInteger(person.servicePackageRevision) || (person.servicePackageRevision ?? 0) < 1) {
         errors[`person-${index}-servicePackageId`] = 'Thiếu phiên bản thương mại của gói dịch vụ bổ sung. Hãy chọn lại gói.'
-      } else if (bundles) {
+      } else if (!bundles || options?.bundlesUnavailable) {
+        errors[`person-${index}-servicePackageId`] = 'Chưa xác minh được danh mục gói dịch vụ bổ sung hiện hành. Hãy tải lại danh mục hoặc bỏ chọn gói.'
+      } else {
         const match = bundles.find(b => b.packageId === person.servicePackageId)
         if (!match || !isBundleSelectable(match, cruiseId)) {
           errors[`person-${index}-servicePackageId`] = 'Gói dịch vụ bổ sung đã chọn không còn mở bán hoặc đã hết lượt.'
@@ -282,10 +311,14 @@ export function bookingV3AddonsErrors(
         }
       }
     }
-    if (person.optionalInsuranceSelectionId && insuranceAddons) {
-      const addon = insuranceAddons.find(a => a.selectionId === person.optionalInsuranceSelectionId)
-      if (!addon || !isOptionalInsuranceSelectable(addon, cruiseId)) {
-        errors[`person-${index}-optionalInsuranceSelectionId`] = 'Gói bảo hiểm bổ sung đã chọn không còn hiệu lực cho chuyến này.'
+    if (person.optionalInsuranceSelectionId) {
+      if (!insuranceAddons || options?.insuranceUnavailable) {
+        errors[`person-${index}-optionalInsuranceSelectionId`] = 'Chưa xác minh được danh mục bảo hiểm bổ sung hiện hành. Hãy tải lại danh mục hoặc bỏ chọn bảo hiểm.'
+      } else {
+        const addon = insuranceAddons.find(a => a.selectionId === person.optionalInsuranceSelectionId)
+        if (!addon || !isOptionalInsuranceSelectable(addon, cruiseId)) {
+          errors[`person-${index}-optionalInsuranceSelectionId`] = 'Phương án bảo hiểm bổ sung đã chọn không còn hiệu lực cho chuyến này.'
+        }
       }
     }
   })

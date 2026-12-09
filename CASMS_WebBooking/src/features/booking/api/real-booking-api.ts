@@ -50,6 +50,8 @@ type BookingProfile = BookingContext['passengers'][number] & CruisePackageBookin
     phoneNumber: string | null;
     cabinType?: string | null;
     requestedCabinCategory?: string | null;
+    tourPackageType?: string | null;
+    agreedPackagePrice?: number | null;
 };
 export type BookingDetail = Omit<BookingContext, 'passengers'> & {
     passengers: BookingProfile[];
@@ -227,6 +229,8 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
             phoneNumber: source.phoneNumber ?? null,
             cabinType: typeof source.cabinType === 'string' && source.cabinType ? source.cabinType : null,
             requestedCabinCategory: typeof source.requestedCabinCategory === 'string' && source.requestedCabinCategory ? source.requestedCabinCategory : null,
+            tourPackageType: typeof source.tourPackageType === 'string' && source.tourPackageType ? source.tourPackageType : null,
+            agreedPackagePrice: typeof source.agreedPackagePrice === 'number' && Number.isFinite(source.agreedPackagePrice) && source.agreedPackagePrice >= 0 ? source.agreedPackagePrice : null,
         };
     });
     financialAmount(row.agreedFareAmount); financialAmount(row.requiredDepositAmount);

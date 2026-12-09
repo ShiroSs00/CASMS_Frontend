@@ -210,6 +210,10 @@ export function decodeQuote(value: unknown, cruiseId: string, quoteId?: string):
     const byCabin = new Map<string, QuoteLine[]>()
     let cabinSubtotal = 0
     let packageSubtotal = 0
+    let packageGrossSubtotal = 0
+    let packageDiscountSubtotal = 0
+    let hasAllLineGross = true
+    let hasAllLineDiscount = true
     let insuranceSubtotal = 0
     for (const line of roomLines) {
       if (line.roomRateApprovalRevision !== roomLines[0].roomRateApprovalRevision) throw invalid()
@@ -218,6 +222,12 @@ export function decodeQuote(value: unknown, cruiseId: string, quoteId?: string):
       byCabin.set(line.cabinId!, list)
       cabinSubtotal += line.cabinPrice ?? 0
       packageSubtotal += line.packagePrice ?? 0
+      if (line.servicePackageId != null) {
+        if (line.servicePackageGrossPrice == null) hasAllLineGross = false
+        else packageGrossSubtotal += line.servicePackageGrossPrice
+        if (line.servicePackageDiscountAmount == null) hasAllLineDiscount = false
+        else packageDiscountSubtotal += line.servicePackageDiscountAmount
+      }
       insuranceSubtotal += line.optionalInsuranceAmount ?? 0
     }
     if (byCabin.size > roomLimit) throw invalid()
@@ -240,9 +250,10 @@ export function decodeQuote(value: unknown, cruiseId: string, quoteId?: string):
     if (subtotalCabinAmount != null && (!isWholeVnd(subtotalCabinAmount) || subtotalCabinAmount !== cabinSubtotal)) throw invalid()
     if (subtotalPackageAmount != null && (!isWholeVnd(subtotalPackageAmount) || subtotalPackageAmount !== packageSubtotal)) throw invalid()
     if (subtotalInsuranceAmount != null && (!isWholeVnd(subtotalInsuranceAmount) || subtotalInsuranceAmount !== insuranceSubtotal)) throw invalid()
+    if (subtotalPackageGrossAmount != null && (!isWholeVnd(subtotalPackageGrossAmount) || (hasAllLineGross && subtotalPackageGrossAmount !== packageGrossSubtotal))) throw invalid()
+    if (packageDiscountAmount != null && (!isWholeVnd(packageDiscountAmount) || (hasAllLineDiscount && packageDiscountAmount !== packageDiscountSubtotal))) throw invalid()
     if (subtotalPackageGrossAmount != null && packageDiscountAmount != null) {
-      if (!isWholeVnd(subtotalPackageGrossAmount) || !isWholeVnd(packageDiscountAmount)
-        || subtotalPackageGrossAmount - packageDiscountAmount !== packageSubtotal) throw invalid()
+      if (subtotalPackageGrossAmount - packageDiscountAmount !== packageSubtotal) throw invalid()
     }
     if (expectedSubtotal + (taxesAndFeesAmount as number) + insuranceSubtotal !== totalAmount
       || (depositAmount as number) + (remainingAmount as number) !== totalAmount) throw invalid()

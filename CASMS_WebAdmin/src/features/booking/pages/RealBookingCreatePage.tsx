@@ -184,7 +184,10 @@ function ExistingBookingFlow({ step: routeStep, renderShipModel }: {
             invalid['person-0-email'] = 'Cần nhập email của hành khách đại diện để tiếp nhận đặt chỗ và hướng dẫn hợp đồng.';
         if (nextStep !== 2) {
             if (!legacyCabinOnly) Object.assign(invalid, bookingPackageErrors(draft, packages.data));
-            if (cabinOnly) Object.assign(invalid, bookingV3AddonsErrors(draft.passengers, draft.cruiseId, v3Bundles.data, v3Insurance.data));
+            if (cabinOnly) Object.assign(invalid, bookingV3AddonsErrors(draft.passengers, draft.cruiseId, v3Bundles.data, v3Insurance.data, {
+                bundlesUnavailable: v3Bundles.loading || Boolean(v3Bundles.error) || v3Bundles.stale,
+                insuranceUnavailable: v3Insurance.loading || Boolean(v3Insurance.error) || v3Insurance.stale,
+            }));
             Object.assign(invalid, bookingCruisePackageSelectionErrors(draft, fares.data));
             if (fares.data?.fareManaged) {
                 draft.passengers.forEach((p, i) => {

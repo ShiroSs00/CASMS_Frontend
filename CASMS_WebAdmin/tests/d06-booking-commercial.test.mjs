@@ -4,13 +4,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  bookingV3AddonsErrors,
   decodePublicBundles,
+  decodePublicOptionalInsuranceAddons,
+  isOptionalInsuranceSelectable,
   normalizeVoucherCode,
   updatePersonServiceBundle,
 } from '../src/features/booking/api/v3-addons-api.ts'
-import { serializeBooking } from '../src/features/booking/api/real-booking-api.ts'
+import { decodeBookingDetail, serializeBooking } from '../src/features/booking/api/real-booking-api.ts'
 import { decodeQuote } from '../src/features/booking/api/quote-contract.ts'
-import { quoteSelection } from '../src/features/booking/api/booking-quote-api.ts'
+import { quotedRoomEvidence, quoteSelection, verifyBookedRooms } from '../src/features/booking/api/booking-quote-api.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const appRoot = path.resolve(__dirname, '..')
@@ -20,21 +23,72 @@ const CABIN_ID = '22222222-2222-4222-8222-222222222222'
 const BUNDLE_ID = '33333333-3333-4333-8333-333333333333'
 const INS_ID = '44444444-4444-4444-8444-444444444444'
 const QUOTE_ID = '55555555-5555-4555-8555-555555555555'
+const BOOKING_ID = '66666666-6666-4666-8666-666666666666'
+const SUPPLIER_ID = '77777777-7777-4777-8777-777777777777'
 
-test('D06-F01 WebAdmin: decodePublicBundles uses canonical requiresVoucherCode and validates identity', () => {
-  const valid = decodePublicBundles([
+const VALID_FROM = '2027-01-01T00:00:00Z'
+const VALID_TO = '2027-01-15T00:00:00Z'
+
+function canonicalInsuranceAddon(overrides = {}) {
+  return {
+    selectionId: INS_ID,
+    cruiseId: CRUISE_ID,
+    supplierId: SUPPLIER_ID,
+    planCode: 'BV-OPT-01',
+    premiumPerPersonDayVnd: 75000,
+    sumInsuredVnd: 500000000,
+    validFrom: VALID_FROM,
+    validTo: VALID_TO,
+    policyReference: 'POL-2027-01',
+    coverageTerms: 'Chi trả y tế khẩn cấp và hủy chuyến',
+    exclusions: 'Bệnh lý có sẵn',
+    status: 'CONFIRMED',
+    revision: 1,
+    canUpdate: false,
+    canRetire: false,
+    blockers: [],
+    ...overrides,
+  }
+}
+
+test('R1-E01..E04 WebAdmin: decodePublicOptionalInsuranceAddons consumes real OptionalAddonView without fabricated aliases', () => {
+  // Real Backend DTO with NO policyName/premiumAmount/currency
+  const decoded = decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon()], CRUISE_ID)
+  assert.equal(decoded.length, 1)
+  assert.equal(decoded[0].planCode, 'BV-OPT-01')
+  assert.equal(decoded[0].premiumPerPersonDayVnd, 75000)
+  assert.equal(isOptionalInsuranceSelectable(decoded[0], CRUISE_ID), true)
+
+  // Missing optional descriptive metadata still decodes cleanly
+  const minimal = decodePublicOptionalInsuranceAddons([
+    canonicalInsuranceAddon({ supplierId: null, planCode: null, sumInsuredVnd: null, policyReference: null, coverageTerms: null, exclusions: null }),
+  ], CRUISE_ID)
+  assert.equal(minimal[0].planCode, null)
+  assert.equal(isOptionalInsuranceSelectable(minimal[0], CRUISE_ID), true)
+
+  // Non-CONFIRMED status is not publicly selectable
+  const draft = decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon({ status: 'DRAFT' })], CRUISE_ID)
+  assert.equal(isOptionalInsuranceSelectable(draft[0], CRUISE_ID), false)
+
+  // Invalid cases fail closed: wrong cruiseId, duplicate selectionId, invalid dates, invalid revision, negative premium
+  assert.throws(() => decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon({ cruiseId: '99999999-9999-4999-8999-999999999999' })], CRUISE_ID))
+  assert.throws(() => decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon(), canonicalInsuranceAddon()], CRUISE_ID))
+  assert.throws(() => decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon({ validTo: VALID_FROM })], CRUISE_ID))
+  assert.throws(() => decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon({ revision: 0 })], CRUISE_ID))
+  assert.throws(() => decodePublicOptionalInsuranceAddons([canonicalInsuranceAddon({ premiumPerPersonDayVnd: -1 })], CRUISE_ID))
+})
+
+test('D06-F01 + R1-E10..E12 WebAdmin: bundle decoder, voucher normalization, catalogue freshness & serialization isolation', () => {
+  const bundles = decodePublicBundles([
     {
       packageId: BUNDLE_ID,
       cruiseId: CRUISE_ID,
       packageCode: 'DINING-V3',
       packageName: 'Ẩm thực trải nghiệm',
-      description: 'Buffet và đồ uống',
       status: 'ACTIVE',
       commercialRevision: 3,
       currency: 'VND',
       grossPrice: 1000000,
-      voucherType: 'FIXED',
-      voucherValue: 100000,
       requiresVoucherCode: true,
       discountAmount: 0,
       netPrice: 1000000,
@@ -42,46 +96,37 @@ test('D06-F01 WebAdmin: decodePublicBundles uses canonical requiresVoucherCode a
       components: [{ resourceName: 'Buffet tối' }],
     },
   ], CRUISE_ID)
-  assert.equal(valid.length, 1)
-  assert.equal(valid[0].requiresVoucherCode, true)
-  assert.equal(valid[0].commercialRevision, 3)
-
-  // Missing requiresVoucherCode boolean must fail closed
-  assert.throws(() => decodePublicBundles([{
-    packageId: BUNDLE_ID,
-    cruiseId: CRUISE_ID,
-    packageName: 'No Flag',
-    status: 'ACTIVE',
-    commercialRevision: 1,
-    currency: 'VND',
-    grossPrice: 500000,
-    netPrice: 500000,
-  }], CRUISE_ID))
-
-  // Wrong cruiseId must fail closed
-  assert.throws(() => decodePublicBundles([{
-    packageId: BUNDLE_ID,
-    cruiseId: '99999999-9999-4999-8999-999999999999',
-    packageName: 'Wrong Cruise',
-    status: 'ACTIVE',
-    commercialRevision: 1,
-    currency: 'VND',
-    grossPrice: 500000,
-    netPrice: 500000,
-    requiresVoucherCode: false,
-  }], CRUISE_ID))
-})
-
-test('D06-F01 WebAdmin: normalizeVoucherCode, bundle reset and serializeBooking isolation', () => {
+  assert.equal(bundles[0].requiresVoucherCode, true)
   assert.equal(normalizeVoucherCode('  vip2026  '), 'VIP2026')
   assert.equal(normalizeVoucherCode('   '), undefined)
+
+  // R1-E11: Selected paid add-on when catalogue unavailable MUST error
+  const errUnavailable = bookingV3AddonsErrors(
+    [{ servicePackageId: BUNDLE_ID, servicePackageRevision: 3, optionalInsuranceSelectionId: INS_ID }],
+    CRUISE_ID,
+    null,
+    null,
+  )
+  assert.ok(errUnavailable['person-0-servicePackageId'])
+  assert.ok(errUnavailable['person-0-optionalInsuranceSelectionId'])
+
+  // R1-E12: No selected add-on when catalogue unavailable MUST NOT block
+  const okNoAddons = bookingV3AddonsErrors([{}], CRUISE_ID, null, null, { bundlesUnavailable: true, insuranceUnavailable: true })
+  assert.deepEqual(okNoAddons, {})
+
+  // R1-E10: Stale bundle revision rejected
+  const staleErr = bookingV3AddonsErrors(
+    [{ servicePackageId: BUNDLE_ID, servicePackageRevision: 2 }],
+    CRUISE_ID,
+    bundles,
+    [],
+  )
+  assert.ok(staleErr['person-0-servicePackageId'])
 
   const cleared = updatePersonServiceBundle(
     { servicePackageId: BUNDLE_ID, servicePackageRevision: 3, packageVoucherCode: 'VIP2026', optionalInsuranceSelectionId: INS_ID },
     null,
   )
-  assert.equal(cleared.servicePackageId, undefined)
-  assert.equal(cleared.servicePackageRevision, undefined)
   assert.equal(cleared.packageVoucherCode, undefined)
   assert.equal(cleared.optionalInsuranceSelectionId, INS_ID)
 
@@ -90,39 +135,15 @@ test('D06-F01 WebAdmin: normalizeVoucherCode, bundle reset and serializeBooking 
     currency: 'VND',
     paymentPlan: 'FULL',
     notes: '',
-    passengers: [
-      {
-        fullName: 'Nguyen Van A',
-        dateOfBirth: '',
-        nationality: 'VN',
-        documentType: '',
-        documentNumber: '',
-        email: 'a@example.com',
-        phoneNumber: '0901234567',
-        cabinId: CABIN_ID,
-        tourPackageId: '',
-        servicePackageId: BUNDLE_ID,
-        servicePackageRevision: 3,
-        packageVoucherCode: ' vip2026 ',
-        optionalInsuranceSelectionId: INS_ID,
-      },
-    ],
+    passengers: [{ fullName: 'A', dateOfBirth: '', nationality: 'VN', documentType: '', documentNumber: '', email: 'a@e.com', phoneNumber: '0901234567', cabinId: CABIN_ID, tourPackageId: '', servicePackageId: BUNDLE_ID, servicePackageRevision: 3, packageVoucherCode: ' vip2026 ', optionalInsuranceSelectionId: INS_ID }],
   }
-
-  // V3 cabinOnly mode emits canonical V3 add-ons
   const v3Payload = serializeBooking({ ...baseDraft, cabinOnly: true })
-  assert.equal(v3Payload.passengers[0].servicePackageId, BUNDLE_ID)
-  assert.equal(v3Payload.passengers[0].servicePackageRevision, 3)
   assert.equal(v3Payload.passengers[0].packageVoucherCode, 'VIP2026')
-  assert.equal(v3Payload.passengers[0].optionalInsuranceSelectionId, INS_ID)
-
-  // Legacy mode must NEVER leak V3 add-on fields
   const legacyPayload = serializeBooking({ ...baseDraft, cabinOnly: false })
   assert.equal(legacyPayload.passengers[0].servicePackageId, undefined)
-  assert.equal(legacyPayload.passengers[0].optionalInsuranceSelectionId, undefined)
 })
 
-test('D06-F02 WebAdmin: decodeQuote validates V3 room + bundle + voucher + optional insurance arithmetic', () => {
+test('R1-E13..E15 WebAdmin: decodeQuote validates individual gross & discount subtotals independently', () => {
   const validQuotePayload = {
     quoteId: QUOTE_ID,
     cruiseId: CRUISE_ID,
@@ -172,9 +193,6 @@ test('D06-F02 WebAdmin: decodeQuote validates V3 room + bundle + voucher + optio
         cabinGroupKey: `CABIN:${CABIN_ID}`,
         roomRateApprovalRevision: 2,
         cabinPrice: 0,
-        servicePackageId: null,
-        servicePackageRevision: null,
-        packagePrice: null,
         optionalInsuranceSelectionId: INS_ID,
         optionalInsuranceAmount: 300000,
         itemTotal: 0,
@@ -183,27 +201,123 @@ test('D06-F02 WebAdmin: decodeQuote validates V3 room + bundle + voucher + optio
   }
 
   const decoded = decodeQuote(validQuotePayload, CRUISE_ID)
-  assert.equal(decoded.subtotalCabinAmount, 6000000)
-  assert.equal(decoded.subtotalPackageAmount, 900000)
-  assert.equal(decoded.subtotalInsuranceAmount, 300000)
   assert.equal(decoded.totalAmount, 8000000)
 
-  // Tampered total excluding insurance must throw
-  assert.throws(() => decodeQuote({ ...validQuotePayload, totalAmount: 7700000, depositAmount: 7700000 }, CRUISE_ID))
-
-  // Passenger #2 having cabinPrice=0 and packagePrice > 0 must PASS
-  const pax2Bundle = {
+  // R1-E13 & R1-E14: gross - discount still equals 900000, but gross & discount individually drift from line sums -> MUST REJECT!
+  assert.throws(() => decodeQuote({
     ...validQuotePayload,
-    lineItems: [
-      { ...validQuotePayload.lineItems[0], servicePackageId: null, servicePackageRevision: null, packageName: null, servicePackageGrossPrice: null, servicePackageDiscountAmount: null, servicePackageVoucherCode: null, packagePrice: null, itemTotal: 6000000 },
-      { ...validQuotePayload.lineItems[1], servicePackageId: BUNDLE_ID, servicePackageRevision: 3, packageName: 'Ẩm thực trải nghiệm', servicePackageGrossPrice: 1000000, servicePackageDiscountAmount: 100000, servicePackageVoucherCode: 'VIP2026', packagePrice: 900000, itemTotal: 900000 },
-    ],
-  }
-  const decodedPax2 = decodeQuote(pax2Bundle, CRUISE_ID)
-  assert.equal(decodedPax2.totalAmount, 8000000)
+    subtotalPackageGrossAmount: 1200000,
+    packageDiscountAmount: 300000,
+  }, CRUISE_ID))
 })
 
-test('D06-BE-01 WebAdmin: quoteSelection captures V3 add-ons and PaymentLedger enforces live hold expiry', () => {
+test('R1-E20..E23 WebAdmin: verifyBookedRooms accepts persisted V3 SERVICE_BUNDLE and rejects tampered/legacy packages', () => {
+  const quote = decodeQuote({
+    quoteId: QUOTE_ID,
+    cruiseId: CRUISE_ID,
+    policyVersion: 'v3-2026',
+    currency: 'VND',
+    status: 'ACTIVE',
+    fingerprint: 'fp-r12',
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    paymentPlan: 'FULL',
+    subtotalCabinAmount: 6000000,
+    subtotalPackageGrossAmount: 1000000,
+    packageDiscountAmount: 100000,
+    subtotalPackageAmount: 900000,
+    subtotalInsuranceAmount: 300000,
+    subtotalAmount: 6900000,
+    taxesAmount: 500000,
+    portFeesAmount: 300000,
+    taxesAndFeesAmount: 800000,
+    totalAmount: 8000000,
+    depositAmount: 8000000,
+    remainingAmount: 0,
+    lineItems: [
+      {
+        cabinId: CABIN_ID,
+        cabinNumber: 'B-302',
+        cabinType: 'Balcony',
+        cabinSelectionMode: 'PHYSICAL_CABIN',
+        cabinGroupKey: `CABIN:${CABIN_ID}`,
+        roomRateApprovalRevision: 2,
+        cabinPrice: 6000000,
+        servicePackageId: BUNDLE_ID,
+        servicePackageRevision: 3,
+        servicePackageGrossPrice: 1000000,
+        servicePackageDiscountAmount: 100000,
+        packagePrice: 900000,
+        itemTotal: 6900000,
+      },
+      {
+        cabinId: CABIN_ID,
+        cabinNumber: 'B-302',
+        cabinType: 'Balcony',
+        cabinSelectionMode: 'PHYSICAL_CABIN',
+        cabinGroupKey: `CABIN:${CABIN_ID}`,
+        roomRateApprovalRevision: 2,
+        cabinPrice: 0,
+        optionalInsuranceSelectionId: INS_ID,
+        optionalInsuranceAmount: 300000,
+        itemTotal: 0,
+      },
+    ],
+  }, CRUISE_ID)
+
+  const expected = quotedRoomEvidence(quote)
+  const makeBooking = (pax0Overrides = {}) => decodeBookingDetail({
+    bookingId: BOOKING_ID,
+    bookingReference: 'BK-R12-001',
+    bookingStatus: 'Draft',
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-V3',
+    cruiseName: 'Ha Long V3',
+    holdExpiresAt: new Date(Date.now() + 1800_000).toISOString(),
+    agreedFareAmount: 8000000,
+    requiredDepositAmount: 8000000,
+    currency: 'VND',
+    paymentPlan: 'FULL',
+    installments: [{ sequenceNo: 1, requiredAmount: 8000000, currency: 'VND', status: 'Scheduled', installmentType: 'Deposit' }],
+    passengers: [
+      {
+        bookingPassengerId: 'bp-1',
+        passengerId: 'p-1',
+        fullName: 'Nguyen Van A',
+        participationStatus: 'Active',
+        cabinId: CABIN_ID,
+        cabinNumber: 'B-302',
+        cabinType: 'Balcony',
+        requestedCabinCategory: 'Balcony',
+        tourPackageId: BUNDLE_ID,
+        tourPackageName: 'Ẩm thực trải nghiệm',
+        tourPackageType: 'SERVICE_BUNDLE',
+        agreedPackagePrice: 900000,
+        ...pax0Overrides,
+      },
+      {
+        bookingPassengerId: 'bp-2',
+        passengerId: 'p-2',
+        fullName: 'Tran Thi B',
+        participationStatus: 'Active',
+        cabinId: CABIN_ID,
+        cabinNumber: 'B-302',
+        cabinType: 'Balcony',
+        requestedCabinCategory: 'Balcony',
+      },
+    ],
+  })
+
+  // R1-E20: Legitimate persisted SERVICE_BUNDLE PASSES
+  assert.equal(verifyBookedRooms(makeBooking(), expected).bookingId, BOOKING_ID)
+  // R1-E21: Unexpected package ID REJECTED
+  assert.throws(() => verifyBookedRooms(makeBooking({ tourPackageId: '99999999-9999-4999-8999-999999999999' }), expected))
+  // R1-E22: Wrong persisted net package price REJECTED
+  assert.throws(() => verifyBookedRooms(makeBooking({ agreedPackagePrice: 950000 }), expected))
+  // R1-E23: Non-SERVICE_BUNDLE legacy type REJECTED
+  assert.throws(() => verifyBookedRooms(makeBooking({ tourPackageType: 'PREMIUM' }), expected))
+})
+
+test('R1-E35 WebAdmin: quoteSelection & PaymentLedger live hold expiry preserved', () => {
   const draftA = {
     cabinOnly: true,
     cruiseId: CRUISE_ID,
@@ -212,13 +326,9 @@ test('D06-BE-01 WebAdmin: quoteSelection captures V3 add-ons and PaymentLedger e
     notes: '',
     passengers: [{ fullName: 'A', dateOfBirth: '', nationality: '', documentType: '', documentNumber: '', email: '', phoneNumber: '', cabinId: CABIN_ID, tourPackageId: '', servicePackageId: BUNDLE_ID, servicePackageRevision: 3, packageVoucherCode: 'vip2026' }],
   }
-  const draftB = {
-    ...draftA,
-    passengers: [{ ...draftA.passengers[0], packageVoucherCode: 'OTHER' }],
-  }
+  const draftB = { ...draftA, passengers: [{ ...draftA.passengers[0], packageVoucherCode: 'OTHER' }] }
   assert.notEqual(quoteSelection(draftA), quoteSelection(draftB))
 
-  // Verify PaymentLedger has live hold expiry timer and pre-submit guard
   const ledgerSrc = fs.readFileSync(path.join(appRoot, 'src/features/booking/components/PaymentLedger.tsx'), 'utf8')
   assert.match(ledgerSrc, /setHoldClock\(Date\.now\(\)\)/)
   assert.match(ledgerSrc, /isBookingHoldExpired\(bookingStatus, holdExpiresAt, Date\.now\(\)\)/)

@@ -21,24 +21,32 @@ function quoteRequest(draft: BookingDraft): QuoteRequest {
 
 export const quoteSelection = (draft: BookingDraft) => JSON.stringify(quoteRequest(draft))
 
-function v3DraftSelectionKey(person: BookingDraft['passengers'][number]) {
-  return JSON.stringify([
-    person.cabinId,
-    person.servicePackageId ?? null,
-    person.servicePackageId ? (person.servicePackageRevision ?? null) : null,
-    person.servicePackageId ? (normalizeVoucherCode(person.packageVoucherCode) ?? null) : null,
-    person.optionalInsuranceSelectionId ?? null,
-  ])
-}
-
-function v3LineSelectionKey(line: QuoteLine, requireVoucherMatch: boolean) {
-  return JSON.stringify([
-    line.cabinId ?? '',
-    line.servicePackageId ?? null,
-    line.servicePackageId ? (line.servicePackageRevision ?? null) : null,
-    requireVoucherMatch ? (normalizeVoucherCode(line.servicePackageVoucherCode) ?? null) : null,
-    line.optionalInsuranceSelectionId ?? null,
-  ])
+function matchV3QuoteLines(passengers: BookingDraft['passengers'], lines: QuoteLine[]): boolean {
+  if (passengers.length !== lines.length) return false
+  const specs = passengers.map(person => ({
+    cabinId: person.cabinId,
+    servicePackageId: person.servicePackageId ?? null,
+    servicePackageRevision: person.servicePackageId ? (person.servicePackageRevision ?? null) : null,
+    requestedVoucher: person.servicePackageId ? (normalizeVoucherCode(person.packageVoucherCode) ?? null) : null,
+    optionalInsuranceSelectionId: person.optionalInsuranceSelectionId ?? null,
+  }))
+  // Match voucher-constrained passengers first so they claim exact voucher lines
+  specs.sort((a, b) => Number(b.requestedVoucher != null) - Number(a.requestedVoucher != null))
+  const used = new Array<boolean>(lines.length).fill(false)
+  for (const spec of specs) {
+    const idx = lines.findIndex((line, i) => {
+      if (used[i]) return false
+      if ((line.cabinId ?? '') !== spec.cabinId) return false
+      if ((line.servicePackageId ?? null) !== spec.servicePackageId) return false
+      if (spec.servicePackageId && (line.servicePackageRevision ?? null) !== spec.servicePackageRevision) return false
+      if ((line.optionalInsuranceSelectionId ?? null) !== spec.optionalInsuranceSelectionId) return false
+      if (spec.requestedVoucher != null && normalizeVoucherCode(line.servicePackageVoucherCode) !== spec.requestedVoucher) return false
+      return true
+    })
+    if (idx < 0) return false
+    used[idx] = true
+  }
+  return true
 }
 
 function valid(quote: Quote, draft: BookingDraft) {
@@ -56,10 +64,7 @@ function valid(quote: Quote, draft: BookingDraft) {
       || line.cabinSelectionMode !== 'PHYSICAL_CABIN' || !line.cabinId || line.cabinGroupKey !== cabinKey(line.cabinId))) {
       throw new ApiError('', 409, 'QUOTE_INVALIDATED')
     }
-    const anyVoucherRequested = draft.passengers.some(p => Boolean(p.servicePackageId && normalizeVoucherCode(p.packageVoucherCode)))
-    const expectedKeys = draft.passengers.map(v3DraftSelectionKey).sort()
-    const actualKeys = quote.lineItems.map(line => v3LineSelectionKey(line, anyVoucherRequested)).sort()
-    if (expectedKeys.length !== actualKeys.length || expectedKeys.some((key, idx) => key !== actualKeys[idx])) {
+    if (!matchV3QuoteLines(draft.passengers, quote.lineItems)) {
       throw new ApiError('', 409, 'QUOTE_INVALIDATED')
     }
     return
@@ -78,13 +83,16 @@ function valid(quote: Quote, draft: BookingDraft) {
 }
 
 function sameQuote(first: Quote, second: Quote, cabinOnly?: boolean) {
-  if (first.fingerprint !== second.fingerprint || first.totalAmount !== second.totalAmount || first.policyVersion !== second.policyVersion) return false
+  if (first.fingerprint !== second.fingerprint || first.totalAmount !== second.totalAmount
+    || first.policyVersion !== second.policyVersion || first.paymentPlan !== second.paymentPlan
+    || first.currency !== second.currency) return false
   if (!cabinOnly) {
     return JSON.stringify(first.lineItems?.map(line => line.fareSelection)) === JSON.stringify(second.lineItems?.map(line => line.fareSelection))
   }
   const evidence = (quote: Quote) => JSON.stringify([
     quote.lineItems, quote.subtotalAmount, quote.taxesAndFeesAmount,
     quote.depositAmount, quote.remainingAmount, quote.finalPaymentDueAt, quote.expiresAt,
+    quote.installments,
   ])
   const optMatch = (a: number | null, b: number | null) => b == null || a == null || a === b
   return evidence(first) === evidence(second)
@@ -144,39 +152,57 @@ export function quotedBookingRecovery(draft: BookingDraft, intent: BookingQuoteI
     cabinOnlyQuoteId: draft.cabinOnly ? intent.quote.quoteId : undefined }
 }
 
-function quotedRoomEvidence(quote: Quote) {
+export type QuotedRoomPackageExpectation = { packageId: string; netPrice: number }
+
+export function quotedRoomEvidence(quote: Quote) {
   if (quote.currency !== 'VND' || !isWholeVnd(quote.totalAmount) || !quote.lineItems?.length) throw new ApiError('', 502)
-  const rooms = new Map<string, { cabinId: string; cabinType: string; passengerCount: number }>()
+  const rooms = new Map<string, { cabinId: string; cabinType: string; passengerCount: number; packages: QuotedRoomPackageExpectation[] }>()
   for (const line of quote.lineItems) {
     if (!line.roomRateApprovalRevision || !line.cabinId || !line.cabinType) throw new ApiError('', 502)
-    const room = rooms.get(line.cabinId)
-    if (room) room.passengerCount++
-    else rooms.set(line.cabinId, { cabinId: line.cabinId, cabinType: line.cabinType, passengerCount: 1 })
+    const room = rooms.get(line.cabinId) ?? { cabinId: line.cabinId, cabinType: line.cabinType, passengerCount: 0, packages: [] }
+    room.passengerCount++
+    if (line.servicePackageId) {
+      room.packages.push({ packageId: line.servicePackageId, netPrice: line.packagePrice ?? 0 })
+    }
+    rooms.set(line.cabinId, room)
   }
   return { total: quote.totalAmount, rooms: [...rooms.values()] }
 }
 
-function verifyBookedRooms(booking: BookingDetail, expected: ReturnType<typeof quotedRoomEvidence>) {
-  const fail = () => { throw new ApiError('Chưa đối chiếu được phòng, hành khách hoặc giá của đặt chỗ đã gửi.', 502) }
+export function verifyBookedRooms(booking: BookingDetail, expected: ReturnType<typeof quotedRoomEvidence>) {
+  const fail = () => { throw new ApiError('Chưa đối chiếu được phòng, hành khách, gói dịch vụ hoặc giá của đặt chỗ đã gửi.', 502) }
   if (!isCabinUuid(booking.bookingId) || booking.currency !== 'VND' || booking.agreedFareAmount !== expected.total
     || new Set(booking.passengers.map(person => person.bookingPassengerId)).size !== booking.passengers.length
     || (booking.bookingStatus === 'Draft' && !booking.holdExpiresAt)) return fail()
-  if (booking.passengers.some(person => person.farePackageOfferId || person.tourPackageId)) return fail()
+  // Reject legacy/unified fare contamination on V3 CABIN_ONLY bookings
+  if (booking.passengers.some(person => person.farePackageOfferId || person.selectedFare)) return fail()
   const active = booking.passengers.filter(person => person.participationStatus === 'Active')
-  const accounted = new Map(expected.rooms.map(room => [room.cabinId, { ...room }]))
+  const accounted = new Map(expected.rooms.map(room => [
+    room.cabinId,
+    { ...room, remainingPackages: [...room.packages] },
+  ]))
   for (const person of active) {
     const room = accounted.get(person.cabinId ?? '')
     if (!room || room.passengerCount <= 0 || person.cabinType !== room.cabinType
       || person.requestedCabinCategory !== room.cabinType) return fail()
     room.passengerCount--
+    if (person.tourPackageId) {
+      // D06-R1.2: V3 independent SERVICE_BUNDLE persists via BookingPassengerPackage (tourPackageId/tourPackageType/agreedPackagePrice)
+      if (person.tourPackageType != null && person.tourPackageType !== 'SERVICE_BUNDLE') return fail()
+      const pkgIdx = room.remainingPackages.findIndex(pkg =>
+        pkg.packageId === person.tourPackageId
+        && (person.agreedPackagePrice == null || person.agreedPackagePrice === pkg.netPrice),
+      )
+      if (pkgIdx < 0) return fail()
+      room.remainingPackages.splice(pkgIdx, 1)
+    }
   }
-  if ([...accounted.values()].some(room => room.passengerCount !== 0) || active.length !== booking.passengers.length) return fail()
+  if ([...accounted.values()].some(room => room.passengerCount !== 0 || room.remainingPackages.length !== 0)
+    || active.length !== booking.passengers.length) return fail()
   if (booking.passengers.some(person => person.roomGroupEvidence)) {
     const evidence = bookingRoomEvidence(booking)
     if (evidence.mode !== 'cabin-only' || evidence.groups.some(group => group.groupKey !== cabinKey(group.cabinId))) return fail()
   }
-  // The audited read model omits group metadata for non-fare bookings.
-  // Callers can acknowledge the persisted booking and show the missing group evidence explicitly.
   return booking
 }
 

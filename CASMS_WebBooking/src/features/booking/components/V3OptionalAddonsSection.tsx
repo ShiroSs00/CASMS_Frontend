@@ -9,6 +9,7 @@ import {
 } from '../api/v3-addons-api'
 import { financialMoney } from '../model/booking-financials'
 import { cabinTypeName } from '../model/booking-presentation'
+import { bookingWhen } from '../model/real-booking-view'
 import styles from './V3OptionalAddons.module.css'
 
 type Props = {
@@ -76,11 +77,9 @@ export function V3OptionalAddonsSection({
     return sum + (bundle ? bundle.grossPrice : 0)
   }, 0)
 
-  const selectedInsuranceTotal = passengers.reduce((sum, person) => {
-    if (!person.optionalInsuranceSelectionId) return sum
-    const addon = selectableInsurance.find(a => a.selectionId === person.optionalInsuranceSelectionId)
-    return sum + (addon ? addon.premiumAmount : 0)
-  }, 0)
+  const selectedInsuranceCount = passengers.filter(person =>
+    Boolean(person.optionalInsuranceSelectionId && selectableInsurance.some(a => a.selectionId === person.optionalInsuranceSelectionId)),
+  ).length
 
   const hasAnyCatalog = selectableBundles.length > 0 || selectableInsurance.length > 0
   const hasAnyError = Boolean(bundlesError || insuranceError)
@@ -247,6 +246,7 @@ export function V3OptionalAddonsSection({
                             <div className={styles.optionList}>
                               {selectableInsurance.map(addon => {
                                 const checked = person.optionalInsuranceSelectionId === addon.selectionId
+                                const label = addon.planCode?.trim() || 'Phương án bảo hiểm bổ sung'
                                 return (
                                   <div key={addon.selectionId}>
                                     <label className={`${styles.optionRow} ${checked ? styles.optionRowSelected : ''}`}>
@@ -261,21 +261,26 @@ export function V3OptionalAddonsSection({
                                         }}
                                       />
                                       <span className={styles.optionBody}>
-                                        <span className={styles.optionTitle}>{addon.policyName}</span>
+                                        <span className={styles.optionTitle}>
+                                          Mã phương án: {label}
+                                          {addon.policyReference ? ` · ${addon.policyReference}` : ''}
+                                        </span>
                                         <span className={styles.optionDesc}>
-                                          {addon.providerName ? `${addon.providerName} · ` : ''}
-                                          {addon.sumInsuredAmount != null ? `Quyền lợi tối đa ${financialMoney(addon.sumInsuredAmount, addon.currency)} · ` : ''}
-                                          Xem phạm vi và điều khoản trước khi chọn
+                                          {addon.sumInsuredVnd != null ? `Số tiền bảo hiểm: ${financialMoney(addon.sumInsuredVnd, 'VND')} · ` : ''}
+                                          Hiệu lực: {bookingWhen(addon.validFrom)} → {bookingWhen(addon.validTo)}
+                                        </span>
+                                        <span className={styles.optionDesc}>
+                                          Đơn giá theo ngày — phí thực tế cho cả chuyến sẽ được tính chính thức tại bước báo giá.
                                         </span>
                                       </span>
-                                      <span className={styles.optionPrice}>{financialMoney(addon.premiumAmount, addon.currency)}</span>
+                                      <span className={styles.optionPrice}>{financialMoney(addon.premiumPerPersonDayVnd, 'VND')} / người / ngày</span>
                                     </label>
-                                    {(addon.coverageSummary || addon.exclusionsSummary) && (
+                                    {(addon.coverageTerms || addon.exclusions) && (
                                       <details className={styles.details}>
                                         <summary>Phạm vi bảo hiểm &amp; điều khoản loại trừ</summary>
                                         <div className={styles.detailsBody}>
-                                          {addon.coverageSummary && <span><strong>Phạm vi:</strong> {addon.coverageSummary}</span>}
-                                          {addon.exclusionsSummary && <span><strong>Loại trừ:</strong> {addon.exclusionsSummary}</span>}
+                                          {addon.coverageTerms && <span><strong>Phạm vi bảo hiểm:</strong> {addon.coverageTerms}</span>}
+                                          {addon.exclusions && <span><strong>Điều khoản loại trừ:</strong> {addon.exclusions}</span>}
                                         </div>
                                       </details>
                                     )}
@@ -304,11 +309,15 @@ export function V3OptionalAddonsSection({
               </div>
               <div className={styles.summaryRow}>
                 <span>Bảo hiểm bổ sung</span>
-                <strong>{financialMoney(selectedInsuranceTotal, 'VND')}</strong>
+                <strong>
+                  {selectedInsuranceCount > 0
+                    ? `Đã chọn (${selectedInsuranceCount} hành khách) — tính theo ngày tại báo giá`
+                    : 'Chưa chọn'}
+                </strong>
               </div>
               <div className={styles.summaryTotal}>
-                <span>Tạm tính trước thuế, phí và ưu đãi</span>
-                <strong>{financialMoney(roomSubtotal + selectedBundlesTotal + selectedInsuranceTotal, 'VND')}</strong>
+                <span>Tạm tính phòng &amp; gói dịch vụ (chưa gồm thuế, phí, ưu đãi, bảo hiểm)</span>
+                <strong>{financialMoney(roomSubtotal + selectedBundlesTotal, 'VND')}</strong>
               </div>
               <p className={styles.disclaimer}>
                 Số tiền thực tế (bao gồm thuế, phí cảng và ưu đãi mã giảm giá) sẽ lấy từ báo giá chính thức của hệ thống; lựa chọn trên đây chưa tạo đặt chỗ.

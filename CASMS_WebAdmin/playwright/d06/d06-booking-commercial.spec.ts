@@ -156,8 +156,34 @@ async function setupAgentMocks(page: Page) {
       { sequenceNo: 1, requiredAmount: 8000000, currency: 'VND', dueAt: QUOTE_EXP, status: 'Scheduled', installmentType: 'Deposit', description: 'Thanh toán toàn bộ' },
     ],
     passengers: [
-      { bookingPassengerId: 'bp-1', fullName: 'Nguyễn Văn A', participationStatus: 'Active', cabinId: CABIN_ID, cabinNumber: 'B-302', cabinType: 'Balcony', requestedCabinCategory: 'Balcony', email: 'a@example.com', phoneNumber: '0901234567' },
-      { bookingPassengerId: 'bp-2', fullName: 'Trần Thị B', participationStatus: 'Active', cabinId: CABIN_ID, cabinNumber: 'B-302', cabinType: 'Balcony', requestedCabinCategory: 'Balcony', email: 'b@example.com', phoneNumber: '0907654321' },
+      {
+        bookingPassengerId: 'bp-1',
+        passengerId: 'p-1',
+        fullName: 'Nguyễn Văn A',
+        participationStatus: 'Active',
+        cabinId: CABIN_ID,
+        cabinNumber: 'B-302',
+        cabinType: 'Balcony',
+        requestedCabinCategory: 'Balcony',
+        email: 'a@example.com',
+        phoneNumber: '0901234567',
+        tourPackageId: BUNDLE_ID,
+        tourPackageName: 'Ẩm thực trải nghiệm',
+        tourPackageType: 'SERVICE_BUNDLE',
+        agreedPackagePrice: 900000,
+      },
+      {
+        bookingPassengerId: 'bp-2',
+        passengerId: 'p-2',
+        fullName: 'Trần Thị B',
+        participationStatus: 'Active',
+        cabinId: CABIN_ID,
+        cabinNumber: 'B-302',
+        cabinType: 'Balcony',
+        requestedCabinCategory: 'Balcony',
+        email: 'b@example.com',
+        phoneNumber: '0907654321',
+      },
     ],
   }
 
@@ -224,21 +250,25 @@ async function setupAgentMocks(page: Page) {
       ])
     }
     if (p === `/api/cruise/${CRUISE_ID}/insurance/optional-addons` && method === 'GET') {
+      // Canonical Backend OptionalAddonView DTO (NO fabricated policyName/premiumAmount/currency)
       return ok([
         {
           selectionId: INS_ID,
           cruiseId: CRUISE_ID,
-          policyName: 'Bảo hiểm bổ sung nâng cao',
-          providerName: 'BaoViet Maritime',
+          supplierId: '77777777-7777-4777-8777-777777777777',
           planCode: 'BV-OPT-01',
-          riskLevel: 'STANDARD',
-          premiumAmount: 300000,
-          currency: 'VND',
-          sumInsuredAmount: 500000000,
-          coverageSummary: 'Chi trả chi phí y tế khẩn cấp và hủy chuyến do thời tiết',
-          exclusionsSummary: 'Không áp dụng cho bệnh lý có sẵn trước chuyến đi',
-          status: 'ACTIVE',
+          premiumPerPersonDayVnd: 75000,
+          sumInsuredVnd: 500000000,
+          validFrom: FUTURE_DEP,
+          validTo: FUTURE_RET,
+          policyReference: 'POL-2027-01',
+          coverageTerms: 'Chi trả chi phí y tế khẩn cấp và hủy chuyến do thời tiết',
+          exclusions: 'Không áp dụng cho bệnh lý có sẵn trước chuyến đi',
+          status: 'CONFIRMED',
           revision: 1,
+          canUpdate: false,
+          canRetire: false,
+          blockers: [],
         },
       ])
     }
@@ -263,7 +293,7 @@ async function setupAgentMocks(page: Page) {
     if (p === '/api/notifications/stream' && method === 'GET') {
       return route.fulfill({ status: 204, body: '' })
     }
-    if (p.startsWith('/api/payment') || p.startsWith('/api/invoice') || p.startsWith('/api/booking/')) {
+    if (p.startsWith('/api/payment') || p.startsWith('/api/invoice') || p.startsWith('/api/booking/') || p.startsWith('/api/servicepackage/')) {
       return ok([])
     }
 
@@ -351,5 +381,15 @@ test('D06 WebAdmin: V3 optional add-ons, canonical quote (D06-BE-01) and respons
   expect(postedPax[0].servicePackageId).toBe(BUNDLE_ID)
   expect(postedPax[0].servicePackageRevision).toBe(3)
   expect(postedPax[0].packageVoucherCode).toBe('VIP2026')
+
+  // R1-E19..E24: Actually execute POST /api/booking with persisted SERVICE_BUNDLE and verify redirect to detail
+  await page.getByRole('button', { name: 'Xác nhận tạo đặt chỗ' }).click()
+  await page.getByRole('button', { name: 'Gửi đặt chỗ' }).click()
+  await expect(page).toHaveURL(new RegExp(`/booking-agent/bookings/${BOOKING_ID}`))
+  await expect(page.getByText('BK-D06-001').first()).toBeVisible()
+  expect(captured.bookingPost).toBeTruthy()
+  expect(captured.idempotencyKey).toBeTruthy()
+  expect((captured.bookingPost as { quoteId?: string }).quoteId).toBe(QUOTE_ID)
+  await page.screenshot({ path: path.join(screenshotDir, 'webadmin-booking-created-1440x900.png'), fullPage: true })
   expect(unexpectedRequests).toEqual([])
 })
