@@ -145,6 +145,32 @@ export function clearPassengerScalePending(
   }
 }
 
+export type PassengerScaleReconcileOutcome =
+  | 'STALE_LOWER_REVISION'
+  | 'STILL_ORIGINAL'
+  | 'OBSERVED_MATCHING'
+  | 'CONFLICTING'
+  | 'UNVERIFIED'
+
+export function reconcilePassengerScaleRevision(
+  intent: Pick<PendingPassengerScaleIntent, 'cruiseId' | 'expectedRevision' | 'proposedCount'>,
+  latest: { cruiseId?: string | null; revision?: number | null; expectedPassengerCount?: number | null } | null | undefined,
+): PassengerScaleReconcileOutcome {
+  if (
+    !latest
+    || latest.cruiseId !== intent.cruiseId
+    || typeof latest.revision !== 'number'
+    || !Number.isSafeInteger(latest.revision)
+    || latest.revision < 0
+  ) {
+    return 'UNVERIFIED'
+  }
+  if (latest.revision < intent.expectedRevision) return 'STALE_LOWER_REVISION'
+  if (latest.revision === intent.expectedRevision) return 'STILL_ORIGINAL'
+  if (latest.expectedPassengerCount === intent.proposedCount) return 'OBSERVED_MATCHING'
+  return 'CONFLICTING'
+}
+
 export function parseExpectedPassengerInput(raw: string): { ok: true; value: number } | { ok: false; message: string } {
   const trimmed = raw.trim()
   if (!trimmed) return { ok: false, message: 'Vui lòng nhập số khách dự kiến.' }

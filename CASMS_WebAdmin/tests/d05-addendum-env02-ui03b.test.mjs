@@ -9,6 +9,7 @@ import {
   passengerScaleErrorMessage,
   passengerScalePendingKey,
   persistPassengerScalePending,
+  reconcilePassengerScaleRevision,
 } from '../src/features/cruises/model/passenger-scale.ts'
 import { ApiError } from '../src/shared/api/index.ts'
 
@@ -29,15 +30,25 @@ test('ENV-E01/E02: resolveApiProxyTarget uses deployed origin in deploy mode and
     () => resolveApiProxyTarget('deploy', { CASMS_API_PROXY_TARGET: 'http://localhost:8080' }),
     /loopback/i,
   )
-  // Local mode enforces loopback and refuses remote origin
-  assert.equal(resolveApiProxyTarget('local', {}), 'http://127.0.0.1:8080')
-  assert.equal(resolveApiProxyTarget('local', { CASMS_API_PROXY_TARGET: 'http://127.0.0.1:8080' }), 'http://127.0.0.1:8080')
+  // backend-local mode enforces loopback and refuses remote origin
+  assert.equal(resolveApiProxyTarget('backend-local', {}), 'http://127.0.0.1:8080')
+  assert.equal(resolveApiProxyTarget('backend-local', { CASMS_API_PROXY_TARGET: 'http://127.0.0.1:8080' }), 'http://127.0.0.1:8080')
   assert.throws(
-    () => resolveApiProxyTarget('local', { CASMS_API_PROXY_TARGET: 'https://fcraft.io.vn' }),
+    () => resolveApiProxyTarget('backend-local', { CASMS_API_PROXY_TARGET: 'https://fcraft.io.vn' }),
     /refusing remote origin/i,
   )
   // Default development mode preserves explicit local fallback
   assert.equal(resolveApiProxyTarget('development', {}), 'http://127.0.0.1:8080')
+})
+
+test('HF03: reconcilePassengerScaleRevision preserves lock on lower/equal revision and distinguishes matching vs conflicting higher revision', () => {
+  const intent = { cruiseId: 'cruise-1', expectedRevision: 12, proposedCount: 300 }
+  assert.equal(reconcilePassengerScaleRevision(intent, { cruiseId: 'cruise-1', revision: 11, expectedPassengerCount: 300 }), 'STALE_LOWER_REVISION')
+  assert.equal(reconcilePassengerScaleRevision(intent, { cruiseId: 'cruise-1', revision: 12, expectedPassengerCount: 600 }), 'STILL_ORIGINAL')
+  assert.equal(reconcilePassengerScaleRevision(intent, { cruiseId: 'cruise-1', revision: 13, expectedPassengerCount: 300 }), 'OBSERVED_MATCHING')
+  assert.equal(reconcilePassengerScaleRevision(intent, { cruiseId: 'cruise-1', revision: 13, expectedPassengerCount: 450 }), 'CONFLICTING')
+  assert.equal(reconcilePassengerScaleRevision(intent, { cruiseId: 'cruise-other', revision: 13, expectedPassengerCount: 300 }), 'UNVERIFIED')
+  assert.equal(reconcilePassengerScaleRevision(intent, { cruiseId: 'cruise-1', revision: null, expectedPassengerCount: 300 }), 'UNVERIFIED')
 })
 
 test('PAX-E15: passenger scale pending storage fails closed on corrupt/unreadable storage, blocks overwrite, and verifies removal', () => {

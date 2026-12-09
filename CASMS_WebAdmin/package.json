@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "vite --port 5174 --strictPort",
     "dev:deploy": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','deploy','--port','5174','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_API_BASE_URL:'/api',CASMS_API_PROXY_TARGET:'https://fcraft.io.vn'}}).on('exit',c=>process.exit(c??1)))\"",
-    "dev:local": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','local','--port','5174','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_API_BASE_URL:'/api',CASMS_API_PROXY_TARGET:'http://127.0.0.1:8080'}}).on('exit',c=>process.exit(c??1)))\"",
+    "dev:local": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','backend-local','--port','5174','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_API_BASE_URL:'/api',CASMS_API_PROXY_TARGET:'http://127.0.0.1:8080'}}).on('exit',c=>process.exit(c??1)))\"",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test:ship-import": "node --import ./tests/helpers/import-loader.mjs --test ./tests/ship-import.test.mjs",

@@ -17,11 +17,11 @@ export function resolveApiProxyTarget(mode: string, env: Record<string, string>)
     }
     return configured
   }
-  if (mode === 'local') {
+  if (mode === 'backend-local') {
     const localUrl = configured || 'http://127.0.0.1:8080'
     const localTarget = new URL(localUrl)
     if (!LOOPBACK_HOSTS.has(localTarget.hostname)) {
-      throw new Error('CASMS_API_PROXY_TARGET must point to a local loopback host in local mode; refusing remote origin.')
+      throw new Error('CASMS_API_PROXY_TARGET must point to a local loopback host in backend-local mode; refusing remote origin.')
     }
     return localUrl
   }

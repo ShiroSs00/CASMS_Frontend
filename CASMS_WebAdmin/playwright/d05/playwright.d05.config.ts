@@ -13,9 +13,14 @@ export default defineConfig({
   },
   webServer: {
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    command: 'npx vite --port 5189 --strictPort --host 127.0.0.1',
+    command: 'npx vite --mode backend-local --port 5189 --strictPort --host 127.0.0.1',
     url: 'http://127.0.0.1:5189',
     reuseExistingServer: false,
     timeout: 60000,
+    env: {
+      ...process.env,
+      VITE_API_BASE_URL: '/api',
+      CASMS_API_PROXY_TARGET: 'http://127.0.0.1:1',
+    },
   },
 })

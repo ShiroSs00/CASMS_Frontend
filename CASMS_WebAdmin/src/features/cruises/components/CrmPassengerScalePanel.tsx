@@ -13,6 +13,7 @@ import {
   parseExpectedPassengerInput,
   passengerScaleErrorMessage,
   persistPassengerScalePending,
+  reconcilePassengerScaleRevision,
   type PassengerScalePendingLoadResult,
   type PendingPassengerScaleIntent,
 } from '../model/passenger-scale'
@@ -122,10 +123,8 @@ export function CrmPassengerScalePanel({
       }
 
       const pendingIntent = pendingState.intent
-      if (
-        latest.revision > pendingIntent.expectedRevision
-        && latest.expectedPassengerCount === pendingIntent.proposedCount
-      ) {
+      const outcome = reconcilePassengerScaleRevision(pendingIntent, latest)
+      if (outcome === 'OBSERVED_MATCHING') {
         const cleared = clearPassengerScalePending(access.userId, cruise.cruiseId)
         if (!cleared.ok) {
           setSubmitError(cleared.reason)
@@ -137,17 +136,23 @@ export function CrmPassengerScalePanel({
           `Dữ liệu hiện hành trên máy chủ đã ghi nhận ${latest.expectedPassengerCount} khách (phiên bản #${latest.revision}) — không tự khẳng định quy kết tuyệt đối nếu có cập nhật đồng thời khác. Đang tải lại định biên, nhân lực và kinh tế.`,
         )
         onChanged()
-      } else if (latest.revision === pendingIntent.expectedRevision) {
+      } else if (outcome === 'STALE_LOWER_REVISION') {
+        setSubmitError(
+          `Phiên bản chuyến đọc lại (#${latest.revision}) thấp hơn phiên bản trước khi gửi (#${pendingIntent.expectedRevision}) — dữ liệu đọc lại không nhất quán/lỗi thời. Hệ thống tiếp tục giữ khóa để tránh gửi trùng.`,
+        )
+      } else if (outcome === 'STILL_ORIGINAL') {
         setSubmitError('Máy chủ hiện vẫn ở phiên bản cũ nhưng chưa chứng minh yêu cầu trước đã kết thúc. Hệ thống tiếp tục giữ khóa để tránh gửi trùng — bấm "Đối chiếu từ máy chủ" lại sau vài giây.')
-      } else {
+      } else if (outcome === 'CONFLICTING') {
         const cleared = clearPassengerScalePending(access.userId, cruise.cruiseId)
         if (!cleared.ok) {
           setSubmitError(cleared.reason)
           return
         }
         setPendingState({ status: 'NONE' })
-        setSubmitError(`Dữ liệu chuyến trên máy chủ đã thay đổi (hiện hành: ${latest.expectedPassengerCount ?? 'chưa xác định'} khách, bản #${latest.revision}). Vui lòng kiểm tra trước khi thực hiện lại.`)
+        setSubmitError(`Dữ liệu chuyến trên máy chủ đã thay đổi khác dự kiến (hiện hành: ${latest.expectedPassengerCount ?? 'chưa xác định'} khách, bản #${latest.revision}). Vui lòng kiểm tra trước khi thực hiện lại.`)
         onChanged()
+      } else {
+        setSubmitError('Dữ liệu chuyến đọc lại không hợp lệ hoặc không khớp định danh chuyến. Hệ thống tiếp tục giữ khóa đối chiếu.')
       }
     } catch (cause) {
       setSubmitError(passengerScaleErrorMessage(cause))
