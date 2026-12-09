@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, Empty, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { ServiceLocationRequests } from '../components/ServiceLocationRequests'
 import { ShipHandoffWorkItem } from '../components/CruiseWorkHandoff'
@@ -58,6 +59,7 @@ export function ShipOperationsDetail({
   onPlacementChanged?: () => void
   onSelectSection: (section: ShipOperationSection, options?: { requestId?: string; serviceId?: string }) => void
 }) {
+  const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
   const [selectedRequestId, setSelectedRequestId] = useState(requestedRequestId)
 
@@ -74,16 +76,21 @@ export function ShipOperationsDetail({
     [activeRequestId],
   )
   const staffingQuery = useReadQuery(
-    `ship-ops-staffing:${cruiseId}:${activeRequestId}:${refreshTick}`,
+    `ship-ops-staffing:${access.userId ?? 'anon'}:${cruiseId}:${activeRequestId}:${refreshTick}`,
     loadDetail,
-    `ship-ops-staffing:${cruiseId}:${activeRequestId}`,
+    `ship-ops-staffing:${access.userId ?? 'anon'}:${cruiseId}:${activeRequestId}`,
   )
 
   const scopeMismatch = Boolean(cruiseId && staffingQuery.data && staffingQuery.data.cruiseId !== cruiseId)
   const listed = cruise?.staffingRequests.find(item => item.id === activeRequestId)
   const request = scopeMismatch ? null : staffingQuery.data ?? listed ?? null
-  const assignedToShip = Boolean(request && inboxRequests?.some(item => item.id === request.id && item.cruiseId === request.cruiseId &&
-    item.status === 'PENDING_SHIP_REVIEW'))
+  const assignedToShip = Boolean(
+    staffingContextFresh
+    && request
+    && request.status === 'PENDING_SHIP_REVIEW'
+    && inboxRequests?.some(item => item.id === request.id && item.cruiseId === request.cruiseId &&
+      item.status === 'PENDING_SHIP_REVIEW'),
+  )
   const managedByWorkflow = Boolean(request && !['CANCELLED', 'RETURNED'].includes(request.status))
   const showHandoffTab = Boolean(cruise?.handoffTask && !cruise.managedByStaffingReview && !managedByWorkflow)
   const effectiveSection: ShipOperationSection =
@@ -227,10 +234,18 @@ export function ShipOperationsDetail({
           )}
           {scopeMismatch && <Notice title="Yêu cầu không thuộc chuyến đang xem" tone="warning">Mở lại yêu cầu từ danh sách công việc của chuyến.</Notice>}
           {request && <ShipV3Review
-            key={request.id}
+            key={`${access.userId ?? 'anon'}:${request.cruiseId}:${request.id}`}
             request={request}
             assigned={assignedToShip}
-            requestFresh={!staffingQuery.stale && staffingQuery.data?.id === request.id}
+            requestFresh={
+              staffingContextFresh
+              && !staffingQuery.loading
+              && !staffingQuery.refreshing
+              && !staffingQuery.stale
+              && !staffingQuery.error
+              && staffingQuery.data?.id === request.id
+              && staffingQuery.data?.cruiseId === request.cruiseId
+            }
             refreshKey={refreshTick}
             initialServiceId={requestedServiceId || undefined}
             onLocations={() => onSelectSection('service-locations')}

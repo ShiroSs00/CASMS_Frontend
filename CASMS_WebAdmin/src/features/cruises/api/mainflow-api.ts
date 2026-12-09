@@ -16,6 +16,7 @@ export type PlanDecisionIntent={
  fingerprint:string
  beforePlanStatus:PlanView['planStatus']
  beforeReadyStatus:PlanView['readyStatus']
+ beforeStaffing?:StaffingApprovalSummary|null
  reason:string
  submissionMode:'initial'|'supplement'|null
  saleScope?:SaleScope
@@ -48,6 +49,15 @@ export function evaluateDecisionEvidence(actual:PlanView,intent:PlanDecisionInte
    if (intent.action === 'submit' && intent.submissionMode === 'initial' && intent.saleScope) {
     const scopeOutcome = submissionScopeEvidence(actual, targetRev, intent.saleScope)
     if (scopeOutcome !== 'MATCHED') return { outcome: scopeOutcome === 'MISMATCHED' ? 'CONFLICTING_RESULT' : 'UNRESOLVED', event: atTarget }
+   }
+   if (intent.action === 'approve' && intent.beforeStaffing?.workflowVersion === 'V3') {
+    const sa = actual.staffingApproval
+    if (!sa || sa.requestId !== intent.beforeStaffing.requestId || sa.status !== 'OPS_APPROVED') {
+     return { outcome: 'UNRESOLVED', event: atTarget }
+    }
+    if (intent.beforeStaffing.revision != null && sa.revision != null && sa.revision < intent.beforeStaffing.revision) {
+     return { outcome: 'UNRESOLVED', event: atTarget }
+    }
    }
    return {outcome:actual.revision>targetRev?'CONFIRMED_WITH_SUBSEQUENT_UPDATE':'CONFIRMED',event:atTarget}
   }
@@ -112,6 +122,7 @@ export const mainflowApi={
    fingerprint:view.fingerprint,
    beforePlanStatus:view.planStatus,
    beforeReadyStatus:view.readyStatus,
+   beforeStaffing:view.staffingApproval??null,
    reason:reason.trim(),
    submissionMode,
    saleScope,
@@ -135,8 +146,16 @@ export const mainflowApi={
   if(readback.revision<saved.revision)throw new ApiError('Hệ thống chưa xác nhận được kết quả. Vui lòng kiểm tra lại trạng thái trước khi gửi tiếp.',502)
   if(actorUserId&&readback.recentEvents){
    const verified=evaluateDecisionEvidence(readback,intent)
-   if(verified.outcome==='CONFLICTING_RESULT'||verified.outcome==='NOT_APPLIED'||verified.outcome==='UNRESOLVED'){
+   if(verified.outcome==='CONFLICTING_RESULT'||verified.outcome==='NOT_APPLIED'){
     throw new ApiError('Hệ thống chưa xác nhận được kết quả khớp quyết định vừa gửi. Vui lòng đối chiếu lại.',502)
+   }
+   if(verified.outcome==='UNRESOLVED'){
+    return {...readback,readbackUnverified:true}
+   }
+  }else if(action==='approve'&&view.staffingApproval?.workflowVersion==='V3'){
+   const sa=readback.staffingApproval
+   if(!sa||sa.requestId!==view.staffingApproval.requestId||sa.status!=='OPS_APPROVED'){
+    return {...readback,readbackUnverified:true}
    }
   }else if(readback.revision===saved.revision&&(readback.planStatus!==saved.planStatus||readback.readyStatus!==saved.readyStatus)){
    throw new ApiError('Hệ thống chưa xác nhận được kết quả. Vui lòng kiểm tra lại trạng thái trước khi gửi tiếp.',502)

@@ -33,13 +33,10 @@ import {
 } from './staffing-api'
 import {
   classifySelectableAreaTerminals,
-  detachedPos,
   groupPlacementAreasByDeck,
   matchesV3Transition,
-  movedPos,
   nextPlacementOption,
   placedPos,
-  placedService,
   readV3Review,
   reconcileV3PlanOutcome,
   reconcileV3TransitionOutcome,
@@ -47,9 +44,17 @@ import {
   shipV3Error,
   usablePlacement,
   verifyReviewScope,
-  type PlanReadback,
   type ShipV3Action,
 } from './ship-v3-review-model'
+import {
+  buildBeforeSnapshotFromPending,
+  clearShipV3Pending,
+  loadShipV3Pending,
+  matchesShipV3PendingTarget,
+  persistShipV3Pending,
+  type ShipV3PendingIntent,
+  type ShipV3PlanTarget,
+} from './ship-v3-pending'
 import { PosMoveConfirmDialog, type PosActionDialogModel } from './PosMoveConfirmDialog'
 import styles from './ShipV3Review.module.css'
 
@@ -79,10 +84,33 @@ function posRequirementCopy(req: 'REQUIRED' | 'OPTIONAL' | 'UNKNOWN') {
   if (req === 'REQUIRED') return 'Bắt buộc máy POS'
   return 'Chưa xác minh yêu cầu máy POS'
 }
-type Recovery = { kind: 'plan'; checkpoint: PlanReadback; finish?: () => void } |
-  { kind: 'transition'; before: StaffingRequest; action: ShipV3Action; acknowledged: boolean }
-type Step = (before: StaffingRequest, label: string, match: PlanReadback['match'],
-  write: () => Promise<ReviewDetails>, final?: boolean) => Promise<ReviewDetails>
+type Recovery =
+  | { kind: 'persisted'; intent: ShipV3PendingIntent; finish?: () => void }
+  | { kind: 'corrupt'; reason: string }
+type Step = (
+  before: StaffingRequest,
+  label: string,
+  target: ShipV3PlanTarget,
+  write: () => Promise<ReviewDetails>,
+  final?: boolean,
+) => Promise<ReviewDetails>
+
+function createOperationId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function initialRecoveryState(
+  actorId: string | null | undefined,
+  cruiseId: string,
+  requestId: string,
+): Recovery | null {
+  const loaded = loadShipV3Pending(actorId, cruiseId, requestId)
+  if (loaded.status === 'FOUND') return { kind: 'persisted', intent: loaded.intent }
+  if (loaded.status === 'CORRUPT') return { kind: 'corrupt', reason: loaded.reason }
+  return null
+}
 
 export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, initialServiceId, onLocations, onReload, onPlacementChanged }: {
   request: StaffingRequest
@@ -112,16 +140,25 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   const [message, setMessage] = useState('')
   const [stageNotice, setStageNotice] = useState('')
   const [insuranceStale, setInsuranceStale] = useState(false)
-  const [recovery, setRecovery] = useState<Recovery | null>(null)
+  const [recovery, setRecovery] = useState<Recovery | null>(() =>
+    initialRecoveryState(access.userId, request.cruiseId, request.id),
+  )
   const [observed, setObserved] = useState<StaffingRequest | null>(null)
   const [scopeRejected, setScopeRejected] = useState(false)
   const roleAllowed = access.has('CRUISE_PREPARATION_READ') && access.roles.includes('SHIP_MANAGER')
   const readDetails = roleAllowed && request.workflowVersion === 'V3' && request.status !== 'PENDING_FINANCE'
-  const queryKey = `ship-v3:${request.cruiseId}:${request.id}`
+  const queryKey = `ship-v3:${access.userId ?? 'anon'}:${request.cruiseId}:${request.id}`
   const review = useReadQuery(`${queryKey}:${refreshKey}:${readDetails}`, useCallback(signal =>
     readDetails ? readV3Review(request, signal) : Promise.resolve(null), [readDetails, request]), queryKey)
   const details = review.data
   const current = details?.request
+  const resourceHealthQuery = useReadQuery(
+    `ship-v3-health:${access.userId ?? 'anon'}:${request.cruiseId}:${request.id}:${current?.revision ?? request.revision}:${refreshKey}:${readDetails}`,
+    useCallback(
+      signal => (readDetails ? staffingApi.resourceHealth(request.id, request.cruiseId, signal) : Promise.resolve(null)),
+      [readDetails, request.id, request.cruiseId],
+    ),
+  )
   const status = observed && observed.revision >= (current?.revision ?? request.revision)
     ? observed.status : current?.status ?? request.status
   const mayWrite = assigned && roleAllowed && requestFresh && !scopeRejected && !review.stale &&
@@ -205,6 +242,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     setScopeRejected(false)
     setInsuranceStale(false)
     review.retry()
+    resourceHealthQuery.retry()
     onReload()
   }
 
@@ -255,38 +293,95 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     },
   ) {
     if (!canWrite || !details || lock.current) return
+    const actorId = access.userId
+    if (!actorId) {
+      setError('Không xác định được phiên đăng nhập hiện tại. Vui lòng đăng nhập lại trước khi lưu.')
+      return
+    }
     lock.current = true
     setBusy(true); setError(''); setMessage(''); setPosDialogError('')
+    const operationId = createOperationId()
     const completed: string[] = []
-    const progress: { last?: PlanReadback; final?: boolean } = {}
-    const step: Step = async (before, label, match, write, final = true) => {
+    const progress: { lastIntent?: ShipV3PendingIntent; final?: boolean } = {}
+    let storagePersisted = false
+    const step: Step = async (before, label, target, write, final = true) => {
       if (before.status !== 'PENDING_SHIP_REVIEW') throw new ApiError('Yêu cầu đã chuyển bước. Tải lại phương án.', 409)
-      progress.last = { before, label, match }
+      const checkpoint: ShipV3PendingIntent = {
+        operationId,
+        actorId,
+        cruiseId: before.cruiseId,
+        requestId: before.id,
+        workflowVersion: 'V3',
+        expectedRevision: before.revision,
+        beforeStatus: before.status,
+        completedSteps: [...completed],
+        unresolvedLabel: label,
+        acknowledged: false,
+        createdAt: new Date().toISOString(),
+        kind: 'plan',
+        target,
+      }
+      const persisted = persistShipV3Pending(checkpoint, { allowUpdateSameOperation: storagePersisted })
+      if (!persisted.ok) {
+        throw new ApiError(persisted.reason, 409)
+      }
+      storagePersisted = true
+      progress.lastIntent = checkpoint
       progress.final = final
       const result = verifyReviewScope(await write(), before)
-      if (result.request.revision !== before.revision + 1 || result.request.status !== before.status || !match(result)) {
+      if (
+        result.request.revision !== before.revision + 1
+        || result.request.status !== before.status
+        || !matchesShipV3PendingTarget(result, before, target)
+      ) {
         throw new ApiError('Chưa đối chiếu được kết quả do máy chủ trả về.', 502)
       }
       completed.push(label)
+      checkpoint.acknowledged = true
+      checkpoint.completedSteps = [...completed]
+      persistShipV3Pending(checkpoint, { allowUpdateSameOperation: true })
       return result
     }
     try {
       const result = await work(details, step)
       const latest = await readV3Review(result.request)
-      const last = progress.last
-      if (latest.request.revision !== result.request.revision || latest.request.status !== result.request.status || !last?.match(latest)) {
+      const last = progress.lastIntent
+      if (
+        !last
+        || last.kind !== 'plan'
+        || latest.request.revision < result.request.revision
+        || latest.request.status !== result.request.status
+        || !matchesShipV3PendingTarget(latest, result.request, last.target)
+      ) {
         throw new ApiError('Phương án đã thay đổi trong lúc đọc lại. Đối chiếu trước khi tiếp tục.', 502)
       }
+      clearShipV3Pending(actorId, details.request.cruiseId, details.request.id)
       setMessage(completed.join(' · '))
       afterSaved()
       review.retry()
+      resourceHealthQuery.retry()
     } catch (cause) {
-      const last = progress.last
-      if (last && (mutationOutcomeUnknown(cause) || completed.length > 0 && cause instanceof ApiError && cause.status === 403)) {
-        setRecovery({ kind: 'plan', checkpoint: last, finish: progress.final ? afterSaved : undefined })
+      const last = progress.lastIntent
+      const shouldKeepRecovery = Boolean(
+        last
+        && (
+          mutationOutcomeUnknown(cause)
+          || completed.length > 0
+          || (cause instanceof ApiError && cause.status === 502)
+        ),
+      )
+      if (last && shouldKeepRecovery) {
+        const savedRecovery: ShipV3PendingIntent = {
+          ...last,
+          completedSteps: [...completed],
+        }
+        persistShipV3Pending(savedRecovery, { allowUpdateSameOperation: true })
+        setRecovery({ kind: 'persisted', intent: savedRecovery, finish: progress.final ? afterSaved : undefined })
+      } else if (storagePersisted) {
+        clearShipV3Pending(actorId, details.request.cruiseId, details.request.id)
       }
       if (completed.length) {
-        setMessage(`Đã hoàn tất: ${completed.join(' · ')}. Bước tiếp theo chưa thành công.`)
+        setMessage(`Đã hoàn tất: ${completed.join(' · ')}. Bước tiếp theo chưa thành công — không tự động chạy lại các bước đã hoàn tất.`)
         onPlacementChanged?.()
       }
       if (options?.moveContext && cause instanceof ApiError && cause.code === 'POS_MOVE_CONFIRMATION_REQUIRED') {
@@ -332,7 +427,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       (start, step) => step(
         start.request,
         `Đã bố trí máy POS cho ${area.name}`,
-        value => placedPos(value, area.areaId, terminalId),
+        { op: 'ASSIGN_POS', areaId: area.areaId, terminalId },
         () => staffingApi.placePos(start.request, area.areaId, terminalId),
       ),
       () => {
@@ -385,7 +480,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       const targetTerminalName = next.terminalName ?? 'máy POS'
       if (next.availableActions.includes('OPEN_AREA')) {
         const ids = [...new Set([...(working.request.activeAreaIds ?? []), targetAreaId])]
-        working = await step(working.request, `Đã mở ${targetAreaName}`, value => sameAreas(value, ids),
+        working = await step(working.request, `Đã mở ${targetAreaName}`, { op: 'SAVE_AREAS', activeAreaIds: ids },
           () => staffingApi.saveShipPlan(working.request, ids, []), false)
         next = readOption()
       }
@@ -394,9 +489,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         working = await step(
           working.request,
           move ? `Đã di chuyển ${targetTerminalName} sang ${targetAreaName}` : `Đã gắn ${targetTerminalName}`,
-          value => move
-            ? movedPos(value, working.request, targetAreaId, targetTerminalId, previousAreaId)
-            : placedPos(value, targetAreaId, targetTerminalId),
+          move
+            ? { op: 'MOVE_POS', areaId: targetAreaId, terminalId: targetTerminalId, previousAreaId }
+            : { op: 'ASSIGN_POS', areaId: targetAreaId, terminalId: targetTerminalId },
           () => staffingApi.placePos(working.request, targetAreaId, targetTerminalId, move),
           false,
         )
@@ -408,7 +503,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       return step(
         working.request,
         `Đã bố trí ${serviceItem.name}`,
-        value => placedService(value, serviceId, next, supplyAssignmentId),
+        { op: 'PLACE_SERVICE', serviceId, areaId: targetAreaId, terminalId: targetTerminalId, supplyAssignmentId: supplyAssignmentId ?? null },
         () => staffingApi.placeService(working.request, serviceId, targetAreaId, targetTerminalId, undefined, supplyAssignmentId),
       )
     }, () => {
@@ -432,12 +527,19 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       return
     }
     if (posDialog.kind === 'detach') {
+      const currentAffected = affectedServicesForAreaPos(details, posDialog.areaId, posDialog.terminalId)
+        .map(s => s.serviceId).sort().join(',')
+      const dialogAffected = posDialog.affectedServices.map(s => s.serviceId).sort().join(',')
+      if (currentAffected !== dialogAffected) {
+        setPosDialogError('Danh sách dịch vụ chịu ảnh hưởng đã thay đổi. Đóng hộp thoại và mở lại để xác nhận.')
+        return
+      }
       const { areaId, areaName, terminalId, terminalName } = posDialog
       void runPlan(
         (start, step) => step(
           start.request,
           `Đã tháo ${terminalName} khỏi ${areaName}`,
-          value => detachedPos(value, start.request, areaId, terminalId),
+          { op: 'DETACH_POS', areaId, terminalId },
           () => staffingApi.detachPos(start.request, areaId, terminalId),
         ),
         () => {
@@ -446,6 +548,15 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         },
         { onError: cause => setPosDialogError(shipV3Error(cause)) },
       )
+      return
+    }
+    const latestPhysical = resolveAuthoritativeTerminal(details, posDialog.terminalId)
+    const latestSourceAreaId = latestPhysical?.areaId ?? null
+    const currentAffected = affectedServicesForAreaPos(details, posDialog.sourceAreaId, posDialog.terminalId)
+      .map(s => s.serviceId).sort().join(',')
+    const dialogAffected = posDialog.affectedServices.map(s => s.serviceId).sort().join(',')
+    if (latestSourceAreaId !== posDialog.sourceAreaId || currentAffected !== dialogAffected) {
+      setPosDialogError('Vị trí nguồn của máy POS hoặc dịch vụ chịu ảnh hưởng đã thay đổi. Vui lòng đóng hộp thoại và xác nhận lại.')
       return
     }
     const move: PosMoveConfirmation = {
@@ -472,7 +583,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       (start, step) => step(
         start.request,
         `Đã di chuyển ${terminalName} sang ${targetAreaName}`,
-        value => movedPos(value, start.request, targetAreaId, terminalId, sourceAreaId),
+        { op: 'MOVE_POS', areaId: targetAreaId, terminalId, previousAreaId: sourceAreaId },
         () => staffingApi.placePos(start.request, targetAreaId, terminalId, move),
       ),
       () => {
@@ -496,13 +607,13 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
         const activeNow = working.request.activeAreaIds ?? []
         if (!activeNow.includes(areaId)) {
           const ids = [...new Set([...activeNow, areaId])]
-          working = await step(working.request, `Đã mở ${areaName}`, value => sameAreas(value, ids),
+          working = await step(working.request, `Đã mở ${areaName}`, { op: 'SAVE_AREAS', activeAreaIds: ids },
             () => staffingApi.saveShipPlan(working.request, ids, []), false)
         }
         return step(
           working.request,
           `Đã bố trí ${service.name} tại ${areaName} (không sử dụng máy POS)`,
-          value => placedService(value, serviceId, { areaId, terminalId: null }, placement.supplyAssignmentId),
+          { op: 'PLACE_SERVICE', serviceId, areaId, terminalId: null, supplyAssignmentId: placement.supplyAssignmentId ?? null },
           () => staffingApi.placeService(working.request, serviceId, areaId, null, undefined, placement.supplyAssignmentId),
         )
       }, () => { setPlacement(null); onPlacementChanged?.() })
@@ -537,16 +648,49 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
   async function transition() {
     if (!current || !action || !canWrite || !decisionFresh || lock.current ||
         (action === 'SHIP_CHECKED' ? !canCheck : !reason.trim())) return
-    const intent: Extract<Recovery, { kind: 'transition' }> = { kind: 'transition', before: current, action, acknowledged: false }
+    const actorId = access.userId
+    if (!actorId) {
+      setError('Không xác định được phiên đăng nhập hiện tại. Vui lòng đăng nhập lại trước khi chuyển bước.')
+      return
+    }
+    const isReturnAction = action === 'SHIP_RETURN_FINANCE' || action === 'SHIP_RETURN_ASM'
+    const actionLabel =
+      action === 'SHIP_CHECKED'
+        ? 'Xác nhận phương án vận hành tàu'
+        : action === 'SHIP_RETURN_ASM'
+          ? 'Trả ASM rà soát chương trình'
+          : 'Trả Tài chính rà soát bảo hiểm'
+    const pendingIntent: ShipV3PendingIntent = {
+      operationId: createOperationId(),
+      actorId,
+      cruiseId: current.cruiseId,
+      requestId: current.id,
+      workflowVersion: 'V3',
+      expectedRevision: current.revision,
+      beforeStatus: current.status,
+      completedSteps: [],
+      unresolvedLabel: actionLabel,
+      acknowledged: false,
+      createdAt: new Date().toISOString(),
+      kind: 'transition',
+      action,
+      reason: isReturnAction ? reason.trim() : undefined,
+    }
+    const persisted = persistShipV3Pending(pendingIntent)
+    if (!persisted.ok) {
+      setError(persisted.reason)
+      return
+    }
     lock.current = true
     setBusy(true); setError(''); setMessage(''); setStageNotice('')
     try {
-      const isReturnAction = action === 'SHIP_RETURN_FINANCE' || action === 'SHIP_RETURN_ASM'
       const result = await staffingApi.transition(current, action, isReturnAction ? reason.trim() : undefined)
       if (!matchesV3Transition(result, current, action)) throw new ApiError('Phản hồi chuyển bước chưa khớp yêu cầu.', 502)
-      intent.acknowledged = true
+      pendingIntent.acknowledged = true
+      persistShipV3Pending(pendingIntent, { allowUpdateSameOperation: true })
       const actual = await staffingApi.detail(current.id)
       if (!matchesV3Transition(actual, current, action)) throw new ApiError('Chưa xác minh được trạng thái mới của yêu cầu.', 502)
+      clearShipV3Pending(actorId, current.cruiseId, current.id)
       setObserved(actual)
       setDecision(null); setReason(''); setInsuranceStale(false)
       setMessage(
@@ -558,12 +702,14 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       )
       onReload()
     } catch (cause) {
-      if (intent.acknowledged || mutationOutcomeUnknown(cause)) {
-        setRecovery(intent)
+      if (pendingIntent.acknowledged || mutationOutcomeUnknown(cause) || (cause instanceof ApiError && cause.status === 502)) {
+        persistShipV3Pending(pendingIntent, { allowUpdateSameOperation: true })
+        setRecovery({ kind: 'persisted', intent: pendingIntent })
         setDecision(null)
         setError('Chưa đọc lại được trạng thái sau khi gửi. Đối chiếu yêu cầu hoặc tải lại hàng chờ trước khi tiếp tục.')
         onReload()
       } else {
+        clearShipV3Pending(actorId, current.cruiseId, current.id)
         if (cause instanceof ApiError && cause.code === 'INSURANCE_PROGRAM_STALE') setDecision(null)
         reportError(cause)
       }
@@ -575,19 +721,43 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
 
   async function reconcile() {
     if (!recovery || lock.current || !roleAllowed) return
+    const actorId = access.userId
     lock.current = true
     setBusy(true); setError('')
     try {
-      if (recovery.kind === 'plan') {
-        const latest = await readV3Review(recovery.checkpoint.before)
-        const outcome = reconcileV3PlanOutcome(recovery.checkpoint, latest)
+      if (recovery.kind === 'corrupt') {
+        const latest = await staffingApi.detail(request.id)
+        setObserved(latest)
+        clearShipV3Pending(actorId, request.cruiseId, request.id)
+        setRecovery(null)
+        setStageNotice(`Đã tải lại trạng thái hiện hành từ máy chủ (${staffingStatusLabel(latest)}). Kiểm tra kỹ dữ liệu trước khi thực hiện thao tác mới.`)
         review.retry()
+        resourceHealthQuery.retry()
+        onReload()
+        return
+      }
+      const { intent } = recovery
+      const beforeSnapshot = buildBeforeSnapshotFromPending(intent)
+      if (intent.kind === 'plan') {
+        const latest = await readV3Review(beforeSnapshot)
+        const outcome = reconcileV3PlanOutcome(
+          {
+            before: beforeSnapshot,
+            label: intent.unresolvedLabel,
+            match: value => matchesShipV3PendingTarget(value, beforeSnapshot, intent.target),
+          },
+          latest,
+        )
+        review.retry()
+        resourceHealthQuery.retry()
         if (outcome === 'APPLIED') {
-          setMessage(`Dữ liệu hiện hành đã ghi nhận kết quả: ${recovery.checkpoint.label}.`)
+          clearShipV3Pending(actorId, intent.cruiseId, intent.requestId)
+          setMessage(`Dữ liệu hiện hành đã ghi nhận kết quả: ${intent.unresolvedLabel}.`)
           setStageNotice('')
           recovery.finish?.()
           setRecovery(null)
         } else if (outcome === 'STAGE_CHANGED') {
+          clearShipV3Pending(actorId, intent.cruiseId, intent.requestId)
           setObserved(latest.request)
           setMessage('')
           setStageNotice(`Hồ sơ trên máy chủ đã chuyển sang bước khác (${staffingStatusLabel(latest.request)}). Thao tác trước đó chưa được xác nhận đã áp dụng — vui lòng kiểm tra lại dữ liệu hiện hành.`)
@@ -599,18 +769,19 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           setError('Phương án trên máy chủ đã thay đổi khác dự kiến. Hệ thống giữ khóa thao tác — vui lòng kiểm tra lại dữ liệu hiện hành và đối chiếu lại.')
         }
       } else {
-        const latest = await staffingApi.detail(recovery.before.id)
-        const outcome = reconcileV3TransitionOutcome(recovery.before, latest, recovery.action)
+        const latest = await staffingApi.detail(intent.requestId)
+        const outcome = reconcileV3TransitionOutcome(beforeSnapshot, latest, intent.action)
         if (outcome === 'UNVERIFIED') {
           throw new ApiError('Chưa xác minh được yêu cầu hiện hành.', 502)
         }
         setObserved(latest)
         onReload()
         if (outcome === 'APPLIED') {
+          clearShipV3Pending(actorId, intent.cruiseId, intent.requestId)
           setMessage(
-            recovery.action === 'SHIP_CHECKED'
+            intent.action === 'SHIP_CHECKED'
               ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.'
-              : recovery.action === 'SHIP_RETURN_ASM'
+              : intent.action === 'SHIP_RETURN_ASM'
                 ? 'Đã trả phương án để Quản lý hoạt động và dịch vụ (ASM) rà soát chương trình.'
                 : 'Đã trả phương án để Tài chính rà soát bảo hiểm.',
           )
@@ -618,6 +789,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           setReason('')
           setRecovery(null)
         } else if (outcome === 'STAGE_CHANGED') {
+          clearShipV3Pending(actorId, intent.cruiseId, intent.requestId)
           setMessage('')
           setStageNotice(`Hồ sơ trên máy chủ đã chuyển sang bước khác (${staffingStatusLabel(latest)}). Thao tác trước đó chưa được xác nhận đã áp dụng — vui lòng kiểm tra lại trạng thái hiện hành.`)
           setRecovery(null)
@@ -629,7 +801,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       }
     } catch (cause) {
       setError(cause instanceof ApiError && [403, 404].includes(cause.status)
-        ? 'Máy chủ hiện không cho đọc yêu cầu này. Kết quả lần gửi vẫn chưa được xác minh; hàng chờ đã được tải lại.'
+        ? 'Máy chủ hiện không cho đọc yêu cầu này (có thể hồ sơ đã bàn giao khỏi phạm vi Quản lý tàu). Không tự gửi lại thao tác — hãy tải lại hàng chờ để kiểm tra.'
         : shipV3Error(cause))
       onReload()
     } finally {
@@ -644,6 +816,18 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     {stageNotice && <Notice title="Trạng thái quy trình đã thay đổi" tone="info" role="status">{stageNotice}</Notice>}
     {error && !recovery && <Notice title="Cần kiểm tra phương án" tone="warning" role="alert">{error}</Notice>}
     {recovery && <Notice title="Chưa xác minh xong thao tác" tone="warning" role="alert">
+      {recovery.kind === 'corrupt' ? (
+        <p>{recovery.reason}</p>
+      ) : (
+        <>
+          <p>
+            Đang khóa ghi để tránh gửi trùng cho thao tác: <strong>{recovery.intent.unresolvedLabel}</strong>.
+          </p>
+          {recovery.intent.completedSteps.length > 0 && (
+            <p>Các bước trước đó đã xác nhận: {recovery.intent.completedSteps.join(' · ')}.</p>
+          )}
+        </>
+      )}
       {error && <p>{error}</p>}
       <Button tone="secondary" size="compact" autoWidth onClick={() => void reconcile()} disabled={busy || !roleAllowed}>Đối chiếu với máy chủ</Button>
     </Notice>}
@@ -693,13 +877,36 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
             onClick={() => setAreas({ ids: selectedAreaIds.filter(id => details.areas.some(area => area.areaId === id)),
               revision: areas?.revision ?? details.request.revision })}>Bỏ khu vực không còn hợp lệ</Button>
         </Notice>}
+        {areas && (() => {
+          const removedAreas = details.areas.filter(area => activeIds.includes(area.areaId) && !areas.ids.includes(area.areaId))
+          if (removedAreas.length === 0) return null
+          const removedIds = new Set(removedAreas.map(area => area.areaId))
+          const impactedTerminals = removedAreas.flatMap(area => area.terminals.map(t => `${t.name} (${area.name})`))
+          const impactedServices = details.plannedServices
+            .filter(svc => svc.placements.some(p => removedIds.has(p.areaId)))
+            .map(svc => svc.name)
+          return (
+            <Notice title="Kiểm tra ảnh hưởng khi bỏ khu vực đang mở" tone="warning">
+              <p>
+                Bạn đang bỏ chọn {removedAreas.length} khu vực: <strong>{removedAreas.map(a => a.name).join(', ')}</strong>.
+                Thao tác này chỉ cập nhật danh sách khu vực phục vụ của chuyến, không xóa khu vực hoặc máy POS gốc trên tàu.
+              </p>
+              {impactedTerminals.length > 0 && (
+                <p>Máy POS đang gắn tại khu vực bị bỏ chọn: {impactedTerminals.join(', ')}.</p>
+              )}
+              {impactedServices.length > 0 && (
+                <p>Dịch vụ đang bố trí tại khu vực bị bỏ chọn (cần kiểm tra lại sau khi lưu): {impactedServices.join(', ')}.</p>
+              )}
+            </Notice>
+          )
+        })()}
         {areas && <div className={styles.actions}>
           {areas.revision !== details.request.revision && <p role="status">Phương án đã đổi phiên bản. Đối chiếu lựa chọn trước khi lưu.</p>}
           <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setAreas(null)}>Bỏ lựa chọn chưa lưu</Button>
           {areas.revision !== details.request.revision
             ? <Button tone="secondary" size="compact" autoWidth disabled={!canWrite} onClick={() => setAreas({ ...areas, revision: details.request.revision })}>Dùng phiên bản hiện hành</Button>
             : <Button size="compact" autoWidth disabled={!canWrite || sameAreas(details, areas.ids) || areas.ids.some(id => !details.areas.some(area => area.areaId === id))}
-              onClick={() => void runPlan((start, step) => step(start.request, 'Đã lưu các khu vực phục vụ', value => sameAreas(value, areas.ids),
+              onClick={() => void runPlan((start, step) => step(start.request, 'Đã lưu các khu vực phục vụ', { op: 'SAVE_AREAS', activeAreaIds: areas.ids },
                 () => staffingApi.saveShipPlan(start.request, areas.ids, [])), () => setAreas(null))}>Lưu khu vực</Button>}
         </div>}
         {details.areas.filter(area => activeIds.includes(area.areaId)).map(area => {
@@ -1078,6 +1285,74 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
               onClick={() => openPlacementEditor(item)}>Bố trí dịch vụ</Button>}
           </div>
         })}
+      </Panel>
+
+      <Panel
+        title="Tình trạng tài nguyên dùng chung"
+        subtitle="Bằng chứng rà soát chỉ đọc — không tự động chặn xác nhận phương án tàu hoặc phê duyệt."
+      >
+        {resourceHealthQuery.loading && <Loading label="Đang đọc tình trạng tài nguyên dùng chung…" />}
+        {resourceHealthQuery.error && (
+          <Notice title="Chưa đọc được tình trạng tài nguyên dùng chung" tone="warning">
+            <p>{shipV3Error(resourceHealthQuery.error)}</p>
+            <Button tone="secondary" size="compact" autoWidth onClick={resourceHealthQuery.retry}>
+              Tải lại tình trạng tài nguyên
+            </Button>
+          </Notice>
+        )}
+        {resourceHealthQuery.data && !resourceHealthQuery.loading && !resourceHealthQuery.error && (
+          <>
+            {resourceHealthQuery.data.sharedPhysicalResources.length === 0
+              && resourceHealthQuery.data.historicalStaffConflicts.length === 0 ? (
+              <p>Chưa ghi nhận khu vực, máy POS dùng chung hoặc nhân sự gắn nhiều dịch vụ trong phương án hiện hành.</p>
+            ) : (
+              <div className={styles.stack}>
+                {resourceHealthQuery.data.sharedPhysicalResources.length > 0 && (
+                  <div>
+                    <h3>Khu vực và máy POS dùng chung ({resourceHealthQuery.data.sharedPhysicalResources.length})</h3>
+                    <ul className={styles.placementList}>
+                      {resourceHealthQuery.data.sharedPhysicalResources.map(res => {
+                        const serviceNames = res.serviceIds.map(
+                          sid => details.plannedServices.find(s => s.serviceId === sid)?.name ?? `Dịch vụ (${sid.slice(0, 8)})`,
+                        )
+                        const terminalNames = res.terminalIds.map(
+                          tid => details.terminalOptions.find(t => t.terminalId === tid)?.name ?? `POS (${tid.slice(0, 8)})`,
+                        )
+                        return (
+                          <li key={res.physicalResourceId}>
+                            <strong>{res.areaName}</strong> · {serviceNames.length} dịch vụ ({serviceNames.join(', ')})
+                            {terminalNames.length > 0 ? ` · POS dùng chung: ${terminalNames.join(', ')}` : ''}
+                            {` · Nhóm sức chứa vật lý: ${res.capacityPoolCount}`}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )}
+                {resourceHealthQuery.data.historicalStaffConflicts.length > 0 && (
+                  <div>
+                    <h3>Nhân sự xuất hiện ở nhiều dịch vụ ({resourceHealthQuery.data.historicalStaffConflicts.length})</h3>
+                    <p>
+                      Lưu ý: Dữ liệu này chỉ ghi nhận nhân sự có mặt trong nhiều dịch vụ, không chứng minh trùng khung giờ vận hành đồng thời.
+                    </p>
+                    <ul className={styles.placementList}>
+                      {resourceHealthQuery.data.historicalStaffConflicts.map(conflict => {
+                        const serviceNames = conflict.serviceIds.map(
+                          sid => details.plannedServices.find(s => s.serviceId === sid)?.name ?? `Dịch vụ (${sid.slice(0, 8)})`,
+                        )
+                        return (
+                          <li key={conflict.userId}>
+                            Nhân sự <code>{conflict.userId.slice(0, 8)}</code> · {serviceNames.join(', ')}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </Panel>
 
       <Panel title="Kiểm tra và xác nhận">

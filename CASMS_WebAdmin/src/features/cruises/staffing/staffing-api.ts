@@ -241,6 +241,82 @@ function decodeReview(value: ReviewDetails, id: string) {
   }
   return value
 }
+export type SharedPhysicalResource = {
+  physicalResourceId: string
+  areaName: string
+  serviceIds: string[]
+  terminalIds: string[]
+  capacityPoolCount: number
+}
+export type HistoricalStaffConflict = {
+  userId: string
+  serviceIds: string[]
+}
+export type ResourceHealth = {
+  requestId: string
+  cruiseId: string
+  sharedPhysicalResources: SharedPhysicalResource[]
+  historicalStaffConflicts: HistoricalStaffConflict[]
+}
+
+export function decodeResourceHealth(raw: unknown, requestId: string, cruiseId: string): ResourceHealth {
+  if (!raw || typeof raw !== 'object') {
+    throw new ApiError('Chưa đọc được dữ liệu tình trạng tài nguyên dùng chung.', 502)
+  }
+  const value = raw as Partial<ResourceHealth>
+  if (
+    value.requestId !== requestId
+    || value.cruiseId !== cruiseId
+    || !Array.isArray(value.sharedPhysicalResources)
+    || !Array.isArray(value.historicalStaffConflicts)
+  ) {
+    throw new ApiError('Dữ liệu tình trạng tài nguyên không khớp chuyến hoặc yêu cầu hiện tại.', 502)
+  }
+  const sharedPhysicalResources: SharedPhysicalResource[] = value.sharedPhysicalResources.map(item => {
+    if (
+      !item
+      || typeof item !== 'object'
+      || !nonEmptyId(item.physicalResourceId)
+      || typeof item.areaName !== 'string'
+      || !Array.isArray(item.serviceIds)
+      || !item.serviceIds.every(nonEmptyId)
+      || !Array.isArray(item.terminalIds)
+      || !item.terminalIds.every(nonEmptyId)
+      || !nonNegativeInteger(item.capacityPoolCount)
+    ) {
+      throw new ApiError('Dữ liệu khu vực dùng chung không hợp lệ.', 502)
+    }
+    return {
+      physicalResourceId: item.physicalResourceId,
+      areaName: item.areaName,
+      serviceIds: item.serviceIds,
+      terminalIds: item.terminalIds,
+      capacityPoolCount: item.capacityPoolCount,
+    }
+  })
+  const historicalStaffConflicts: HistoricalStaffConflict[] = value.historicalStaffConflicts.map(item => {
+    if (
+      !item
+      || typeof item !== 'object'
+      || !nonEmptyId(item.userId)
+      || !Array.isArray(item.serviceIds)
+      || !item.serviceIds.every(nonEmptyId)
+    ) {
+      throw new ApiError('Dữ liệu nhân sự đa dịch vụ không hợp lệ.', 502)
+    }
+    return {
+      userId: item.userId,
+      serviceIds: item.serviceIds,
+    }
+  })
+  return {
+    requestId: value.requestId,
+    cruiseId: value.cruiseId,
+    sharedPhysicalResources,
+    historicalStaffConflicts,
+  }
+}
+
 export type V3Managers = { financeOfficerId: string; shipManagerId: string; operationsManagerId: string }
 export type Dispatch =
   | { workflowVersion: 'V3'; managers: V3Managers; expectedScheduleRevision?: number }
@@ -293,6 +369,9 @@ export const staffingApi = {
   },
   reviewDetails: (id: string, signal?: AbortSignal) =>
     apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(id)}/review-details`, { signal }).then(value => decodeReview(value, id)),
+  resourceHealth: (id: string, cruiseId: string, signal?: AbortSignal) =>
+    apiRequest<unknown>(`${path}/${encodeURIComponent(id)}/resource-health`, { signal })
+      .then(value => decodeResourceHealth(value, id, cruiseId)),
   saveShipPlan: (request: StaffingRequest, activeAreaIds: string[], needs: NeedInput[]) =>
     apiRequest<ReviewDetails>(`${path}/${encodeURIComponent(request.id)}/ship-plan`, {
       method: 'PUT', body: { expectedRevision: request.revision, activeAreaIds, needs: request.workflowVersion === 'V3' ? [] : needs },

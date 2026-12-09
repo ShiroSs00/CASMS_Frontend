@@ -135,8 +135,17 @@ export function ShipOperationsWorkspace() {
             requestedRequestId={requestedRequestId}
             requestedServiceId={requestedServiceId}
             initialSection={requestedSection}
-            inboxRequests={staffingInboxQuery.stale ? null : staffingInboxQuery.data}
-            staffingContextFresh={!staffingInboxQuery.stale && !staffingPipelineQuery.stale}
+            inboxRequests={staffingInboxQuery.stale || staffingInboxQuery.error || staffingInboxQuery.loading || staffingInboxQuery.refreshing ? null : staffingInboxQuery.data}
+            staffingContextFresh={
+              !staffingInboxQuery.loading
+              && !staffingInboxQuery.refreshing
+              && !staffingInboxQuery.stale
+              && !staffingInboxQuery.error
+              && !staffingPipelineQuery.loading
+              && !staffingPipelineQuery.refreshing
+              && !staffingPipelineQuery.stale
+              && !staffingPipelineQuery.error
+            }
             contextLoading={anyLoading && !selectedCruise}
             contextUnavailable={sourceErrors.length > 0 && !selectedCruise}
             onBack={closeDetail}

@@ -1,7 +1,9 @@
 import { useCallback } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Empty, Loading, Notice } from '@/shared/ui'
 import { crmDossierApi } from '../api/crm-dossier-api'
+import { staffingApi, type SupplyFulfillmentMode } from '../staffing/staffing-api'
 import styles from './CrmV3.module.css'
 
 const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' }> = {
@@ -10,18 +12,36 @@ const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' 
   RETURNED: { label: 'Cần điều chỉnh', tone: 'warning' },
 }
 
+const fulfillmentLabels: Record<SupplyFulfillmentMode, string> = {
+  SERVICE_ONLY: 'Dịch vụ thuần',
+  MENU_ONLY: 'Thực đơn',
+  HYBRID: 'Kết hợp dịch vụ & thực đơn',
+}
+
 export function CrmDossierPlacement({
   cruiseId,
   refreshKey,
+  requestId,
 }: {
   cruiseId: string
   refreshKey: string
+  requestId?: string | null
 }) {
-  const key = `crm-dossier-placement:${cruiseId}`
+  const access = useSessionAccess()
+  const key = `crm-dossier-placement:${access.userId ?? 'anon'}:${cruiseId}`
   const query = useReadQuery(
     `${key}:${refreshKey}`,
     useCallback(signal => crmDossierApi.serviceLocations(cruiseId, signal), [cruiseId]),
     key,
+  )
+
+  const readReview = Boolean(requestId)
+  const reviewQuery = useReadQuery(
+    `crm-dossier-placement-review:${access.userId ?? 'anon'}:${cruiseId}:${requestId ?? 'none'}:${refreshKey}`,
+    useCallback(
+      signal => (readReview && requestId ? staffingApi.reviewDetails(requestId, signal) : Promise.resolve(null)),
+      [readReview, requestId],
+    ),
   )
 
   if (query.loading && !query.data) return <Loading label="Đang tải vị trí phục vụ và máy POS…" />
@@ -38,6 +58,18 @@ export function CrmDossierPlacement({
   const data = query.data
   if (!data) return <Empty title="Chưa có dữ liệu vị trí phục vụ" />
 
+  const verifiedReview = reviewQuery.data
+    && !reviewQuery.stale
+    && reviewQuery.data.request.id === requestId
+    && reviewQuery.data.request.cruiseId === cruiseId
+    ? reviewQuery.data
+    : null
+  const supplierAssignments = verifiedReview
+    ? verifiedReview.plannedServices.flatMap(svc =>
+      (svc.supplyAssignments ?? []).map(sa => ({ serviceName: svc.name, assignment: sa })),
+    )
+    : []
+
   return (
     <div className={styles.section}>
       <div className={styles.econHead}>
@@ -48,10 +80,25 @@ export function CrmDossierPlacement({
             tone={data.shipAssigned ? 'info' : 'warning'}
           />
         </div>
-        <Button tone="text" size="compact" autoWidth busy={query.refreshing} onClick={query.retry}>
+        <Button
+          tone="text"
+          size="compact"
+          autoWidth
+          busy={query.refreshing || reviewQuery.refreshing}
+          onClick={() => { query.retry(); if (readReview) reviewQuery.retry() }}
+        >
           Tải lại vị trí
         </Button>
       </div>
+
+      {query.stale && (
+        <Notice title="Dữ liệu bố trí vị trí có thể chưa phải mới nhất" tone="warning">
+          <p>Đang hiển thị bản dữ liệu đã lưu tạm. Tải lại để đối chiếu vị trí phục vụ và máy POS hiện hành từ máy chủ.</p>
+          <Button tone="secondary" size="compact" autoWidth onClick={() => { query.retry(); if (readReview) reviewQuery.retry() }}>
+            Tải lại vị trí phục vụ
+          </Button>
+        </Notice>
+      )}
 
       <p className={styles.muted}>
         Phân biệt rõ vị trí đề xuất ban đầu (do ASM gửi) và vị trí triển khai thực tế kèm máy POS (do Quản lý tàu xác nhận). CRM chỉ xem để rà soát hồ sơ.
@@ -109,6 +156,36 @@ export function CrmDossierPlacement({
         </DataTable>
       ) : (
         <Empty title="Chưa có yêu cầu bố trí vị trí dịch vụ cho chuyến này" />
+      )}
+
+      {supplierAssignments.length > 0 && verifiedReview && (
+        <DataTable
+          label="Đối chiếu vị trí và POS theo từng phân công nhà cung cấp"
+          headers={['Dịch vụ', 'Nhà cung cấp', 'Hình thức cung ứng', 'Khu vực / POS hiện hành', 'Tình trạng vị trí']}
+        >
+          {supplierAssignments.map(({ serviceName, assignment }) => {
+            const area = verifiedReview.areas.find(a => a.areaId === assignment.effectiveAreaId)
+            const pos = area?.terminals.find(t => t.terminalId === assignment.effectiveTerminalId)
+              ?? verifiedReview.terminalOptions.find(t => t.terminalId === assignment.effectiveTerminalId)
+            return (
+              <tr key={assignment.supplyAssignmentId}>
+                <th scope="row">{serviceName}</th>
+                <td>{assignment.supplierName}</td>
+                <td>{fulfillmentLabels[assignment.fulfillmentMode]}</td>
+                <td>
+                  {area?.name ?? 'Chưa bố trí khu vực'}
+                  {pos ? ` · ${pos.name}` : assignment.effectiveTerminalId ? ' · POS đã gắn' : ''}
+                </td>
+                <td>
+                  <Badge
+                    label={assignment.placementValid ? 'Hợp lệ' : 'Chưa hoàn tất'}
+                    tone={assignment.placementValid ? 'success' : 'warning'}
+                  />
+                </td>
+              </tr>
+            )
+          })}
+        </DataTable>
       )}
     </div>
   )

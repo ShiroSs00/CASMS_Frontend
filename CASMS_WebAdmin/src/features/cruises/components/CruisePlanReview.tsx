@@ -58,19 +58,27 @@ const recoveryStorageKey=(userId:string,cruiseId:string)=>`casms:plan-recovery:$
 function loadStoredIntent(userId:string|null|undefined,cruiseId:string):PlanDecisionIntent|null{
  if(!userId||!cruiseId)return null
  try{
-  const raw=sessionStorage.getItem(recoveryStorageKey(userId,cruiseId))
+  const key=recoveryStorageKey(userId,cruiseId)
+  const raw=localStorage.getItem(key)??sessionStorage.getItem(key)
   if(!raw)return null
   const parsed=JSON.parse(raw) as PlanDecisionIntent
   return parsed&&parsed.cruiseId===cruiseId&&parsed.userId===userId&&Number.isSafeInteger(parsed.expectedPlanRevision)?parsed:null
  }catch{return null}
 }
-function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:PlanDecisionIntent|null){
- if(!userId||!cruiseId)return
+function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:PlanDecisionIntent|null):boolean{
+ if(!userId||!cruiseId)return false
+ const key=recoveryStorageKey(userId,cruiseId)
  try{
-  const key=recoveryStorageKey(userId,cruiseId)
-  if(intent)sessionStorage.setItem(key,JSON.stringify(intent))
-  else sessionStorage.removeItem(key)
- }catch{/* Storage may be unavailable; the in-memory recovery state remains active. */}
+  if(intent){
+   const serialized=JSON.stringify(intent)
+   localStorage.setItem(key,serialized)
+   if(localStorage.getItem(key)!==serialized)return false
+  }else{
+   localStorage.removeItem(key)
+   sessionStorage.removeItem(key)
+  }
+  return true
+ }catch{return false}
 }
 function staffingApprovalMeta(status?:string|null):{label:string;tone:'neutral'|'info'|'success'|'warning'|'error'}{
  switch(status){
@@ -232,12 +240,18 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
    fingerprint:data.fingerprint,
    beforePlanStatus:data.planStatus,
    beforeReadyStatus:data.readyStatus,
+   beforeStaffing:data.staffingApproval??null,
    reason:reason.trim(),
    submissionMode,
    pendingPreparationCodes:action==='submit'?pendingSections.map(section=>section.sectionCode):[],
    preparationRevisions:action==='submit'?Object.fromEntries(coordinatorSections.map(section=>[section.sectionCode,section.revision])):{},
    recallPackages:action==='request-revision'&&recallPackages,
    recallSaleTerms:action==='request-revision'&&recallSaleTerms,
+  }
+  if(!saveStoredIntent(access.userId,cruiseId,capturedIntent)){
+   release()
+   setError('Không thể lưu trạng thái khôi phục trước khi gửi quyết định. Vui lòng kiểm tra bộ nhớ trình duyệt rồi thử lại.')
+   return
   }
   lock.current=true;setBusy(true);setError('');setSuccess('');setRecoveryNotice(null)
   try{
@@ -251,7 +265,14 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     saveStoredIntent(access.userId,cruiseId,capturedIntent)
     setPendingIntent(capturedIntent)
     setUncertain(true)
-    setRecoveryNotice({tone:'warning',title:'Chưa hoàn tất đối chiếu kết quả',detail:'Thao tác đã gửi tới máy chủ nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại trước khi thao tác tiếp.'})
+    setAction(null)
+    setRecoveryNotice({
+     tone:'warning',
+     title:'Chưa hoàn tất đối chiếu kết quả',
+     detail:action==='approve'&&capturedIntent.beforeStaffing?.workflowVersion==='V3'
+      ?'Yêu cầu phê duyệt đã gửi tới máy chủ nhưng chưa xác minh được trạng thái phê duyệt đồng bộ của hồ sơ nhân sự liên kết. Không gửi lại phê duyệt — hãy bấm "Đối chiếu lại hồ sơ".'
+      :'Thao tác đã gửi tới máy chủ nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại trước khi thao tác tiếp.',
+    })
     setEpoch(n=>n+1);query.retry();onChanged?.()
     return
    }
@@ -265,6 +286,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
   }
   catch(e){
    if(e instanceof ApiError&&e.status===409){
+    saveStoredIntent(access.userId,cruiseId,null)
     setError(conflictCopy(e))
     setEpoch(n=>n+1);query.retry();dossier.retry();onChanged?.()
    }else{
@@ -274,6 +296,8 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     saveStoredIntent(access.userId,cruiseId,capturedIntent)
     setPendingIntent(capturedIntent)
     setUncertain(true)
+   }else if(!(e instanceof ApiError&&e.status===409)){
+    saveStoredIntent(access.userId,cruiseId,null)
    }
   }finally{release();lock.current=false;setBusy(false)}
  }
@@ -589,7 +613,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
       </CrmDossierSection>
       <CrmDossierSection name="placement" current={dossierNav.current} enabled>
         <h3>Vị trí phục vụ và máy POS (chỉ xem)</h3>
-        {historical ? <p>Dữ liệu bố trí vị trí phục vụ lịch sử được lưu trong bản chụp hồ sơ.</p> : <CrmDossierPlacement cruiseId={cruiseId} refreshKey={currentRefreshKey}/>}
+        {historical ? <p>Dữ liệu bố trí vị trí phục vụ lịch sử được lưu trong bản chụp hồ sơ.</p> : <CrmDossierPlacement cruiseId={cruiseId} refreshKey={currentRefreshKey} requestId={data.staffingApproval?.requestId ?? null}/>}
       </CrmDossierSection>
       <CrmDossierSection name="menus" current={dossierNav.current} enabled>
         <h3>Menu nhà cung cấp và giá bán V3 (chỉ xem)</h3>

@@ -43,6 +43,13 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
   const active = tab === 'preparation' && current && !!requestId
   const details = useReadQuery(`ops-v3-ship-plan:${plan.cruiseId}:${requestId}:${approval?.revision}:${plan.revision}:${active}`, useCallback(
     signal => active && requestId ? staffingApi.reviewDetails(requestId, signal) : Promise.resolve(null), [requestId, active]))
+  const resourceHealth = useReadQuery(
+    `ops-v3-resource-health:${plan.cruiseId}:${requestId}:${approval?.revision}:${plan.revision}:${active}`,
+    useCallback(
+      signal => active && requestId ? staffingApi.resourceHealth(requestId, plan.cruiseId, signal) : Promise.resolve(null),
+      [requestId, plan.cruiseId, active],
+    ),
+  )
   const [bundleLifecycleBusyId, setBundleLifecycleBusyId] = useState('')
   const [bundleReconciling, setBundleReconciling] = useState(false)
   const [bundleFeedback, setBundleFeedback] = useState('')
@@ -154,8 +161,13 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
   const decodedSnapshot = decodeV3DossierSnapshot(snapshot)
   const { workforceRequirementV3, workforceTeamsV3, menuPricesV3 } = decodedSnapshot
   const isApprovedPlan = plan.planStatus === 'APPROVED'
-  const shipPlan = !details.stale && details.data?.request.cruiseId === plan.cruiseId && details.data.request.workflowVersion === 'V3'
-    && details.data.request.revision === approval?.revision ? details.data : null
+  const shipPlan = !details.stale
+    && details.data?.request.id === requestId
+    && details.data?.request.cruiseId === plan.cruiseId
+    && details.data.request.workflowVersion === 'V3'
+    && details.data.request.revision === approval?.revision
+    ? details.data
+    : null
   const phase = approval?.status ?? ''
   const afterAsm = ['PENDING_FINANCE','PENDING_SHIP_REVIEW','SHIP_REVIEWED','PLANNER_CONFIRMED','OPS_APPROVED'].includes(phase)
   const afterFinance = ['PENDING_SHIP_REVIEW','SHIP_REVIEWED','PLANNER_CONFIRMED','OPS_APPROVED'].includes(phase)
@@ -354,6 +366,41 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
           </DataTable>
         )}
         {details.loading && current && <Loading label="Đang đối chiếu phương án tàu…"/>}
+        {requestId && current && (
+          <section aria-label="Tình trạng tài nguyên dùng chung">
+            <h3>Tình trạng tài nguyên dùng chung (chỉ đọc)</h3>
+            {resourceHealth.loading && <Loading label="Đang đọc tình trạng tài nguyên dùng chung…" />}
+            {resourceHealth.error && (
+              <Notice title="Chưa đọc được tình trạng tài nguyên dùng chung" tone="warning">
+                <p>Không ảnh hưởng đến quyền phê duyệt; bạn có thể tải lại để xem bằng chứng tài nguyên dùng chung.</p>
+                <Button tone="secondary" size="compact" onClick={resourceHealth.retry}>Tải lại tài nguyên</Button>
+              </Notice>
+            )}
+            {resourceHealth.data && !resourceHealth.loading && !resourceHealth.error && (
+              resourceHealth.data.sharedPhysicalResources.length === 0
+              && resourceHealth.data.historicalStaffConflicts.length === 0 ? (
+                <p>Chưa ghi nhận khu vực, máy POS dùng chung hoặc nhân sự gắn nhiều dịch vụ.</p>
+              ) : (
+                <>
+                  {resourceHealth.data.sharedPhysicalResources.length > 0 && (
+                    <ul>
+                      {resourceHealth.data.sharedPhysicalResources.map(res => (
+                        <li key={res.physicalResourceId}>
+                          <strong>{res.areaName}</strong> · {res.serviceIds.length} dịch vụ · {res.terminalIds.length} POS · Nhóm sức chứa: {res.capacityPoolCount}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {resourceHealth.data.historicalStaffConflicts.length > 0 && (
+                    <p>
+                      Ghi nhận {resourceHealth.data.historicalStaffConflicts.length} nhân sự xuất hiện ở nhiều dịch vụ (chưa khẳng định trùng khung giờ vận hành; không tự động chặn phê duyệt).
+                    </p>
+                  )}
+                </>
+              )
+            )}
+          </section>
+        )}
         {onReload && <Button tone="secondary" size="compact" onClick={onReload}>Làm mới hồ sơ</Button>}
       </Panel>}
       {tab === 'regulations' && (snapshot ? <><PlanSnapshot snapshot={snapshot} includePricing={false} section="regulations"/><SubmittedDocuments cruiseId={plan.cruiseId} snapshot={snapshot}/></> :
