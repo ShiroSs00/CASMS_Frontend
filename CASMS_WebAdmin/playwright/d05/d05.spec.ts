@@ -931,4 +931,19 @@ test('PAX-E01..E21: CRM passenger scale adjustment sends exact PATCH body, rende
 
   expect(patchPayloads).toEqual([{ expectedPassengerCount: 300, expectedRevision: 12 }])
   await expect.poll(() => workforceLoads).toBeGreaterThan(beforeLoads)
+
+  // PAX-E15: Corrupt pending storage after reload blocks adjustment until canonical server reconciliation
+  await page.evaluate(
+    ({ userId, cruiseId }) => {
+      localStorage.setItem(`casms:pax-scale-pending:${userId}:${cruiseId}`, '{corrupt-json')
+    },
+    { userId: CRM_USER_ID, cruiseId: CRUISE_ID },
+  )
+  await page.reload()
+  await expect(page.getByText('Đang chờ đối chiếu cập nhật số khách dự kiến')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('button', { name: 'Điều chỉnh số khách dự kiến' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Đối chiếu từ máy chủ' }).click()
+  await expect(page.getByText(/Đã đối chiếu lại trạng thái hiện hành từ máy chủ: 300 khách/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Điều chỉnh số khách dự kiến' })).toBeEnabled()
+  expect(patchPayloads.length).toBe(1)
 })

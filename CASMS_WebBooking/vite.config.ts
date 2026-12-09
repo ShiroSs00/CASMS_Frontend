@@ -3,6 +3,8 @@ import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, normalizePath } from 'vite'
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+
 export function resolveApiProxyTarget(mode: string, env: Record<string, string>): string {
   const configured = (env.CASMS_API_PROXY_TARGET || '').trim()
   if (mode === 'deploy') {
@@ -10,10 +12,18 @@ export function resolveApiProxyTarget(mode: string, env: Record<string, string>)
       throw new Error('CASMS_API_PROXY_TARGET is required in deploy mode; refusing silent fallback to http://127.0.0.1:8080.')
     }
     const deployTarget = new URL(configured)
-    if (['127.0.0.1', 'localhost', '::1'].includes(deployTarget.hostname)) {
+    if (LOOPBACK_HOSTS.has(deployTarget.hostname)) {
       throw new Error('CASMS_API_PROXY_TARGET cannot point to a local loopback host in deploy mode.')
     }
     return configured
+  }
+  if (mode === 'local') {
+    const localUrl = configured || 'http://127.0.0.1:8080'
+    const localTarget = new URL(localUrl)
+    if (!LOOPBACK_HOSTS.has(localTarget.hostname)) {
+      throw new Error('CASMS_API_PROXY_TARGET must point to a local loopback host in local mode; refusing remote origin.')
+    }
+    return localUrl
   }
   return configured || 'http://127.0.0.1:8080'
 }

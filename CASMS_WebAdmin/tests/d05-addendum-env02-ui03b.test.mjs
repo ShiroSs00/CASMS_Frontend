@@ -2,7 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveApiProxyTarget } from '../vite.config.ts'
 import { decodePassengerScaleImpact } from '../src/features/cruises/api/cruise-api.ts'
-import { parseExpectedPassengerInput, passengerScaleErrorMessage } from '../src/features/cruises/model/passenger-scale.ts'
+import {
+  clearPassengerScalePending,
+  loadPassengerScalePending,
+  parseExpectedPassengerInput,
+  passengerScaleErrorMessage,
+  passengerScalePendingKey,
+  persistPassengerScalePending,
+} from '../src/features/cruises/model/passenger-scale.ts'
 import { ApiError } from '../src/shared/api/index.ts'
 
 test('ENV-E01/E02: resolveApiProxyTarget uses deployed origin in deploy mode and fails closed on missing or loopback target', () => {
@@ -22,8 +29,61 @@ test('ENV-E01/E02: resolveApiProxyTarget uses deployed origin in deploy mode and
     () => resolveApiProxyTarget('deploy', { CASMS_API_PROXY_TARGET: 'http://localhost:8080' }),
     /loopback/i,
   )
+  // Local mode enforces loopback and refuses remote origin
+  assert.equal(resolveApiProxyTarget('local', {}), 'http://127.0.0.1:8080')
+  assert.equal(resolveApiProxyTarget('local', { CASMS_API_PROXY_TARGET: 'http://127.0.0.1:8080' }), 'http://127.0.0.1:8080')
+  assert.throws(
+    () => resolveApiProxyTarget('local', { CASMS_API_PROXY_TARGET: 'https://fcraft.io.vn' }),
+    /refusing remote origin/i,
+  )
   // Default development mode preserves explicit local fallback
   assert.equal(resolveApiProxyTarget('development', {}), 'http://127.0.0.1:8080')
+})
+
+test('PAX-E15: passenger scale pending storage fails closed on corrupt/unreadable storage, blocks overwrite, and verifies removal', () => {
+  const map = new Map()
+  const storage = {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)) },
+    removeItem: k => { map.delete(k) },
+  }
+  const intent = {
+    userId: 'crm-1',
+    cruiseId: 'cruise-1',
+    previousCount: 600,
+    proposedCount: 300,
+    expectedRevision: 12,
+    createdAt: '2026-12-09T07:00:00.000Z',
+  }
+
+  assert.equal(persistPassengerScalePending(intent, storage).ok, true)
+  // Refuses overwriting existing unresolved intent
+  assert.equal(persistPassengerScalePending({ ...intent, proposedCount: 250 }, storage).ok, false)
+
+  // Corrupt JSON fails closed (CORRUPT, never NONE)
+  storage.setItem(passengerScalePendingKey('crm-1', 'cruise-1'), '{corrupt')
+  assert.equal(loadPassengerScalePending('crm-1', 'cruise-1', storage).status, 'CORRUPT')
+  assert.equal(persistPassengerScalePending(intent, storage).ok, false)
+
+  // Unreadable storage fails closed
+  const throwingStorage = {
+    getItem: () => { throw new Error('SecurityError') },
+    setItem: () => { throw new Error('SecurityError') },
+    removeItem: () => { throw new Error('SecurityError') },
+  }
+  assert.equal(loadPassengerScalePending('crm-1', 'cruise-1', throwingStorage).status, 'CORRUPT')
+  assert.equal(clearPassengerScalePending('crm-1', 'cruise-1', throwingStorage).ok, false)
+
+  // Removal verification detects sticky storage
+  const stickyStorage = {
+    getItem: () => 'still-here',
+    removeItem: () => {},
+  }
+  assert.equal(clearPassengerScalePending('crm-1', 'cruise-1', stickyStorage).ok, false)
+
+  // Clean clear succeeds
+  assert.equal(clearPassengerScalePending('crm-1', 'cruise-1', storage).ok, true)
+  assert.equal(loadPassengerScalePending('crm-1', 'cruise-1', storage).status, 'NONE')
 })
 
 test('PAX-E03: parseExpectedPassengerInput validates positive integers and rejects zero, negative, decimal, non-numeric', () => {

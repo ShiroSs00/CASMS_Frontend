@@ -7,7 +7,15 @@ import { Badge, Button, ButtonLink, Field, Modal, Notice, Panel, RecordFacts } f
 import { cruiseApi } from '../api/cruise-api'
 import type { CruiseRecord, PassengerScaleImpact } from '../model/cruise-record'
 import { acquireCrmMutationLock } from '../model/crm-v3-workflow'
-import { parseExpectedPassengerInput, passengerScaleErrorMessage } from '../model/passenger-scale'
+import {
+  clearPassengerScalePending,
+  loadPassengerScalePending,
+  parseExpectedPassengerInput,
+  passengerScaleErrorMessage,
+  persistPassengerScalePending,
+  type PassengerScalePendingLoadResult,
+  type PendingPassengerScaleIntent,
+} from '../model/passenger-scale'
 import { formatWorkforceBlocker } from '../model/supplier-workforce'
 import styles from './CrmCruiseWorkspace.module.css'
 
@@ -23,56 +31,6 @@ const REVIEW_AREA_LABELS: Record<string, string> = {
   WORKFORCE_TEAMS: 'Đội nhân lực thuê ngoài',
   ECONOMICS_FORECAST: 'Dự báo kinh tế & giá vốn',
   PREPARATION_SECTIONS: 'Hồ sơ chuẩn bị cần rà soát lại',
-}
-
-type PendingPassengerScaleIntent = {
-  userId: string
-  cruiseId: string
-  previousCount: number | null
-  proposedCount: number
-  expectedRevision: number
-  createdAt: string
-}
-
-const pendingKey = (userId: string, cruiseId: string) => `casms:pax-scale-pending:${userId}:${cruiseId}`
-
-function loadPending(userId: string | null | undefined, cruiseId: string): PendingPassengerScaleIntent | null {
-  if (!userId || !cruiseId) return null
-  try {
-    const raw = localStorage.getItem(pendingKey(userId, cruiseId))
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<PendingPassengerScaleIntent>
-    if (
-      parsed
-      && parsed.userId === userId
-      && parsed.cruiseId === cruiseId
-      && Number.isSafeInteger(parsed.proposedCount)
-      && (parsed.proposedCount as number) > 0
-      && Number.isSafeInteger(parsed.expectedRevision)
-      && (parsed.expectedRevision as number) >= 0
-    ) {
-      return parsed as PendingPassengerScaleIntent
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-function savePending(userId: string | null | undefined, cruiseId: string, intent: PendingPassengerScaleIntent | null): boolean {
-  if (!userId || !cruiseId) return false
-  const key = pendingKey(userId, cruiseId)
-  try {
-    if (intent) {
-      const serialized = JSON.stringify(intent)
-      localStorage.setItem(key, serialized)
-      return localStorage.getItem(key) === serialized
-    }
-    localStorage.removeItem(key)
-    return true
-  } catch {
-    return false
-  }
 }
 
 export function CrmPassengerScalePanel({
@@ -100,15 +58,20 @@ export function CrmPassengerScalePanel({
   const [submitError, setSubmitError] = useState('')
   const [busy, setBusy] = useState(false)
   const [reconciling, setReconciling] = useState(false)
-  const [impact, setImpact] = useState<PassengerScaleImpact | null>(cruise.passengerScaleImpact ?? null)
-  const [noOpNotice, setNoOpNotice] = useState('')
-  const [pendingIntent, setPendingIntent] = useState<PendingPassengerScaleIntent | null>(() =>
-    loadPending(access.userId, cruise.cruiseId),
+  const [impactState, setImpactState] = useState<{ revision: number; impact: PassengerScaleImpact } | null>(() =>
+    cruise.passengerScaleImpact && typeof cruise.revision === 'number'
+      ? { revision: cruise.revision, impact: cruise.passengerScaleImpact }
+      : null,
+  )
+  const [statusNotice, setStatusNotice] = useState('')
+  const [pendingState, setPendingState] = useState<PassengerScalePendingLoadResult>(() =>
+    loadPassengerScalePending(access.userId, cruise.cruiseId),
   )
 
   const hasDraftPermission = access.canDo('CRUISE_UPDATE_DRAFT')
   const planUnlocked = !planStatus || UNLOCKED_PLAN_STATUSES.has(planStatus)
   const validRevision = typeof cruise.revision === 'number' && Number.isSafeInteger(cruise.revision) && cruise.revision >= 0
+  const hasUnresolvedPending = pendingState.status !== 'NONE'
   const canAdjust = Boolean(
     editable
     && hasDraftPermission
@@ -116,9 +79,10 @@ export function CrmPassengerScalePanel({
     && planUnlocked
     && bookingHasData !== true
     && validRevision
-    && !pendingIntent,
+    && !hasUnresolvedPending,
   )
   const revisionDrifted = Boolean(open && openedRevision != null && cruise.revision !== openedRevision)
+  const currentImpact = impactState && cruise.revision === impactState.revision ? impactState.impact : null
 
   function openDialog() {
     if (!canAdjust) return
@@ -126,12 +90,12 @@ export function CrmPassengerScalePanel({
     setDraftValue(cruise.expectedPassengerCount != null ? String(cruise.expectedPassengerCount) : '')
     setFieldError('')
     setSubmitError('')
-    setNoOpNotice('')
+    setStatusNotice('')
     setOpen(true)
   }
 
   async function reconcilePending() {
-    if (!pendingIntent || reconciling || lockRef.current) return
+    if (pendingState.status === 'NONE' || reconciling || lockRef.current) return
     const release = acquireCrmMutationLock(access.userId, cruise.cruiseId)
     if (!release) {
       setSubmitError('Đang có thao tác khác xử lý trên chuyến này. Vui lòng chờ hoàn tất rồi đối chiếu lại.')
@@ -141,23 +105,48 @@ export function CrmPassengerScalePanel({
     setSubmitError('')
     try {
       const latest = await cruiseApi.readRecord(cruise.cruiseId)
+      if (latest.cruiseId !== cruise.cruiseId || latest.revision == null || !Number.isSafeInteger(latest.revision) || latest.revision < 0) {
+        setSubmitError('Dữ liệu chuyến đọc lại không hợp lệ hoặc không khớp định danh chuyến. Hệ thống tiếp tục giữ khóa đối chiếu.')
+        return
+      }
+      if (pendingState.status === 'CORRUPT') {
+        const cleared = clearPassengerScalePending(access.userId, cruise.cruiseId)
+        if (!cleared.ok) {
+          setSubmitError(cleared.reason)
+          return
+        }
+        setPendingState({ status: 'NONE' })
+        setStatusNotice(`Đã đối chiếu lại trạng thái hiện hành từ máy chủ: ${latest.expectedPassengerCount ?? 'chưa thiết lập'} khách (phiên bản #${latest.revision}). Kiểm tra kỹ trước khi gửi yêu cầu mới.`)
+        onChanged()
+        return
+      }
+
+      const pendingIntent = pendingState.intent
       if (
-        latest.cruiseId === pendingIntent.cruiseId
-        && latest.revision != null
-        && latest.revision > pendingIntent.expectedRevision
+        latest.revision > pendingIntent.expectedRevision
         && latest.expectedPassengerCount === pendingIntent.proposedCount
       ) {
-        savePending(access.userId, cruise.cruiseId, null)
-        setPendingIntent(null)
+        const cleared = clearPassengerScalePending(access.userId, cruise.cruiseId)
+        if (!cleared.ok) {
+          setSubmitError(cleared.reason)
+          return
+        }
+        setPendingState({ status: 'NONE' })
         setOpen(false)
-        setNoOpNotice(`Đã đối chiếu từ máy chủ: quy mô khách hiện hành là ${latest.expectedPassengerCount} khách (phiên bản #${latest.revision}). Đang tải lại định biên, nhân lực và kinh tế.`)
+        setStatusNotice(
+          `Dữ liệu hiện hành trên máy chủ đã ghi nhận ${latest.expectedPassengerCount} khách (phiên bản #${latest.revision}) — không tự khẳng định quy kết tuyệt đối nếu có cập nhật đồng thời khác. Đang tải lại định biên, nhân lực và kinh tế.`,
+        )
         onChanged()
-      } else if (latest.cruiseId === pendingIntent.cruiseId && latest.revision === pendingIntent.expectedRevision) {
+      } else if (latest.revision === pendingIntent.expectedRevision) {
         setSubmitError('Máy chủ hiện vẫn ở phiên bản cũ nhưng chưa chứng minh yêu cầu trước đã kết thúc. Hệ thống tiếp tục giữ khóa để tránh gửi trùng — bấm "Đối chiếu từ máy chủ" lại sau vài giây.')
       } else {
-        savePending(access.userId, cruise.cruiseId, null)
-        setPendingIntent(null)
-        setSubmitError(`Dữ liệu chuyến trên máy chủ đã thay đổi (hiện hành: ${latest.expectedPassengerCount ?? 'chưa xác định'} khách, bản #${latest.revision ?? '—'}). Vui lòng kiểm tra trước khi thực hiện lại.`)
+        const cleared = clearPassengerScalePending(access.userId, cruise.cruiseId)
+        if (!cleared.ok) {
+          setSubmitError(cleared.reason)
+          return
+        }
+        setPendingState({ status: 'NONE' })
+        setSubmitError(`Dữ liệu chuyến trên máy chủ đã thay đổi (hiện hành: ${latest.expectedPassengerCount ?? 'chưa xác định'} khách, bản #${latest.revision}). Vui lòng kiểm tra trước khi thực hiện lại.`)
         onChanged()
       }
     } catch (cause) {
@@ -197,35 +186,53 @@ export function CrmPassengerScalePanel({
       expectedRevision: cruise.revision,
       createdAt: new Date().toISOString(),
     }
-    if (!savePending(userId, cruise.cruiseId, intent)) {
+    const persisted = persistPassengerScalePending(intent)
+    if (!persisted.ok) {
       release()
-      setSubmitError('Không thể lưu trạng thái khôi phục trước khi gửi yêu cầu. Vui lòng kiểm tra bộ nhớ trình duyệt.')
+      setSubmitError(persisted.reason)
       return
     }
     lockRef.current = true
     setBusy(true)
     setFieldError('')
     setSubmitError('')
-    setNoOpNotice('')
+    setStatusNotice('')
     try {
-      const updated = await cruiseApi.updateExpectedPassengerCount(cruise.cruiseId, parsed.value, cruise.revision)
-      savePending(userId, cruise.cruiseId, null)
-      setPendingIntent(null)
+      const updated = await cruiseApi.updateExpectedPassengerCount(
+        cruise.cruiseId,
+        parsed.value,
+        cruise.revision,
+        cruise.expectedPassengerCount ?? null,
+      )
+      const cleared = clearPassengerScalePending(userId, cruise.cruiseId)
+      if (!cleared.ok) {
+        setPendingState({ status: 'FOUND', intent })
+        setSubmitError(cleared.reason)
+        return
+      }
+      setPendingState({ status: 'NONE' })
       setOpen(false)
       setOpenedRevision(null)
       const returnedImpact = updated.passengerScaleImpact ?? null
-      setImpact(returnedImpact)
+      if (returnedImpact && updated.revision != null) {
+        setImpactState({ revision: updated.revision, impact: returnedImpact })
+      } else {
+        setImpactState(null)
+      }
       if (returnedImpact && !returnedImpact.changed) {
-        setNoOpNotice(`Số khách dự kiến giữ nguyên (${parsed.value} khách) — không có thay đổi nào cần tính lại.`)
+        setStatusNotice(`Số khách dự kiến giữ nguyên (${parsed.value} khách) — không có thay đổi nào cần tính lại.`)
       } else {
         onChanged()
       }
     } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) {
-        setPendingIntent(intent)
-        setSubmitError('Kết nối gián đoạn khi cập nhật số khách dự kiến. Hệ thống đã khóa gửi lại — hãy bấm "Đối chiếu từ máy chủ".')
+      if (mutationOutcomeUnknown(cause) || (cause instanceof ApiError && cause.status === 502)) {
+        setPendingState({ status: 'FOUND', intent })
+        setSubmitError('Chưa xác minh được kết quả cập nhật số khách dự kiến từ máy chủ. Hệ thống đã khóa gửi lại — hãy bấm "Đối chiếu từ máy chủ".')
       } else {
-        savePending(userId, cruise.cruiseId, null)
+        const cleared = clearPassengerScalePending(userId, cruise.cruiseId)
+        if (!cleared.ok) {
+          setPendingState({ status: 'FOUND', intent })
+        }
         setSubmitError(passengerScaleErrorMessage(cause))
         if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
           onChanged()
@@ -296,12 +303,16 @@ export function CrmPassengerScalePanel({
         </Notice>
       )}
 
-      {pendingIntent && (
+      {pendingState.status !== 'NONE' && (
         <Notice title="Đang chờ đối chiếu cập nhật số khách dự kiến" tone="warning" role="alert">
-          <p>
-            Chưa xác minh được kết quả cập nhật sang <strong>{pendingIntent.proposedCount} khách</strong> (từ bản #{pendingIntent.expectedRevision}).
-            Hệ thống khóa gửi lại để tránh trùng lặp.
-          </p>
+          {pendingState.status === 'CORRUPT' ? (
+            <p>{pendingState.reason}</p>
+          ) : (
+            <p>
+              Chưa xác minh được kết quả cập nhật sang <strong>{pendingState.intent.proposedCount} khách</strong> (từ bản #{pendingState.intent.expectedRevision}).
+              Hệ thống khóa gửi lại để tránh trùng lặp.
+            </p>
+          )}
           {submitError && <p>{submitError}</p>}
           <Button tone="secondary" size="compact" autoWidth busy={reconciling} onClick={() => void reconcilePending()}>
             Đối chiếu từ máy chủ
@@ -309,61 +320,61 @@ export function CrmPassengerScalePanel({
         </Notice>
       )}
 
-      {noOpNotice && (
+      {statusNotice && (
         <Notice title="Kết quả cập nhật quy mô khách" tone="info" role="status">
-          {noOpNotice}
+          {statusNotice}
         </Notice>
       )}
 
-      {impact && impact.changed && (
+      {currentImpact && currentImpact.changed && (
         <Notice
-          title={`Đã cập nhật quy mô khách: ${impact.previousExpectedPassengerCount ?? '—'} → ${impact.currentExpectedPassengerCount ?? '—'} khách`}
-          tone={impact.selectedTeamsStillEligible && impact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
+          title={`Đã cập nhật quy mô khách: ${currentImpact.previousExpectedPassengerCount ?? '—'} → ${currentImpact.currentExpectedPassengerCount ?? '—'} khách`}
+          tone={currentImpact.selectedTeamsStillEligible && currentImpact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
         >
           <div className={styles.stack}>
             <div className={styles.actions}>
               <Badge
-                label={impact.workforceRequirementStatus === 'MATCHED'
-                  ? `Định biên khớp: ${impact.workforceRequirementCode ?? 'Hợp lệ'}${impact.workforceRequirementMaxPassengers != null ? ` (tối đa ${impact.workforceRequirementMaxPassengers} khách)` : ''}`
+                label={currentImpact.workforceRequirementStatus === 'MATCHED'
+                  ? `Định biên khớp: ${currentImpact.workforceRequirementCode ?? 'Hợp lệ'}${currentImpact.workforceRequirementMaxPassengers != null ? ` (tối đa ${currentImpact.workforceRequirementMaxPassengers} khách)` : ''}`
                   : 'Chưa có định biên phù hợp (MISSING)'}
-                tone={impact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
+                tone={currentImpact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
               />
               <Badge
-                label={impact.selectedWorkforceTeamCount === 0
+                label={currentImpact.selectedWorkforceTeamCount === 0
                   ? 'Chưa chọn đội nhân lực'
-                  : impact.selectedTeamsStillEligible
-                    ? `${impact.selectedWorkforceTeamCount} đội đã chọn vẫn phù hợp`
-                    : `${impact.selectedWorkforceTeamCount} đội đã chọn cần rà soát lại`}
-                tone={impact.selectedTeamsStillEligible ? 'info' : 'warning'}
+                  : currentImpact.selectedTeamsStillEligible
+                    ? `${currentImpact.selectedWorkforceTeamCount} đội đã chọn vẫn phù hợp`
+                    : `${currentImpact.selectedWorkforceTeamCount} đội đã chọn cần rà soát lại`}
+                tone={currentImpact.selectedTeamsStillEligible ? 'info' : 'warning'}
               />
             </div>
 
-            {impact.selectedWorkforceTeamCount > 0 && !impact.selectedTeamsStillEligible && (
+            {currentImpact.selectedWorkforceTeamCount > 0 && !currentImpact.selectedTeamsStillEligible && (
               <p>
                 Các đội nhân lực đã chọn vẫn được bảo toàn (không tự hủy) nhưng không còn đáp ứng quy mô khách mới.
                 Vui lòng rà soát lại tại mục <strong>Đội nhân lực</strong> bên dưới.
               </p>
             )}
 
-            {impact.workforceBlockers.length > 0 && (
+            {currentImpact.workforceBlockers.length > 0 && (
               <ul>
-                {impact.workforceBlockers.map(code => (
+                {currentImpact.workforceBlockers.map(code => (
                   <li key={code}>{formatWorkforceBlocker(code)}</li>
                 ))}
               </ul>
             )}
 
-            {impact.invalidatedPreparationSections.length > 0 && (
+            {currentImpact.invalidatedPreparationSections.length > 0 && (
               <p>
                 <strong>Mục hồ sơ chuẩn bị cần xác nhận lại (chọn lọc):</strong>{' '}
-                {impact.invalidatedPreparationSections.map(code => PREPARATION_SECTION_LABELS[code] ?? code).join(', ')}.
+                {currentImpact.invalidatedPreparationSections.map(code => PREPARATION_SECTION_LABELS[code] ?? code).join(', ')}.
               </p>
             )}
 
-            {impact.reviewRequiredAreas.length > 0 && (
+            {currentImpact.reviewRequiredAreas.length > 0 && (
               <p>
                 <strong>Khu vực dữ liệu đã tải lại để rà soát:</strong>{' '}
-                {impact.reviewRequiredAreas.map(code => REVIEW_AREA_LABELS[code] ?? code).join(', ')}.
+                {currentImpact.reviewRequiredAreas.map(code => REVIEW_AREA_LABELS[code] ?? code).join(', ')}.
               </p>
             )}
 

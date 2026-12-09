@@ -399,6 +399,7 @@ export const cruiseApi = {
     cruiseId: string,
     expectedPassengerCount: number,
     expectedRevision: number,
+    previousExpectedPassengerCount?: number | null,
   ): Promise<CruiseRecord> {
     if (!Number.isSafeInteger(expectedPassengerCount) || expectedPassengerCount <= 0) {
       throw new ApiError('Số khách dự kiến phải là số nguyên dương lớn hơn 0.', 422, 'INVALID_EXPECTED_PASSENGER_COUNT')
@@ -424,12 +425,38 @@ export const cruiseApi = {
       throw new ApiError('Phiên bản chuyến trả về không hợp lệ sau khi cập nhật quy mô khách.', 502)
     }
     if (record.passengerScaleImpact) {
-      if (record.passengerScaleImpact.currentExpectedPassengerCount !== expectedPassengerCount) {
+      const impact = record.passengerScaleImpact
+      if (impact.currentExpectedPassengerCount !== expectedPassengerCount) {
         throw new ApiError('Tóm tắt tác động quy mô khách không khớp giá trị vừa lưu.', 502)
       }
-      if (record.passengerScaleImpact.changed && record.revision <= expectedRevision) {
-        throw new ApiError('Phiên bản chuyến chưa tăng sau khi quy mô khách thay đổi. Vui lòng đối chiếu lại.', 502)
+      if (
+        previousExpectedPassengerCount != null
+        && impact.previousExpectedPassengerCount !== previousExpectedPassengerCount
+      ) {
+        throw new ApiError('Tóm tắt tác động quy mô khách không khớp giá trị trước khi cập nhật. Vui lòng đối chiếu lại.', 502)
       }
+      if (impact.changed) {
+        if (record.revision <= expectedRevision) {
+          throw new ApiError('Phiên bản chuyến chưa tăng sau khi quy mô khách thay đổi. Vui lòng đối chiếu lại.', 502)
+        }
+        if (
+          impact.previousExpectedPassengerCount != null
+          && impact.previousExpectedPassengerCount === impact.currentExpectedPassengerCount
+        ) {
+          throw new ApiError('Phản hồi đánh dấu đã thay đổi nhưng số khách trước và sau trùng nhau. Vui lòng đối chiếu lại.', 502)
+        }
+      } else if (
+        impact.previousExpectedPassengerCount != null
+        && impact.previousExpectedPassengerCount !== impact.currentExpectedPassengerCount
+      ) {
+        throw new ApiError('Phản hồi đánh dấu giữ nguyên nhưng số khách trước và sau khác nhau. Vui lòng đối chiếu lại.', 502)
+      }
+    } else if (
+      previousExpectedPassengerCount != null
+      && previousExpectedPassengerCount !== expectedPassengerCount
+      && record.revision <= expectedRevision
+    ) {
+      throw new ApiError('Phản hồi chưa đủ bằng chứng tăng phiên bản sau khi thay đổi số khách. Vui lòng đối chiếu từ máy chủ.', 502)
     }
     return record
   },
