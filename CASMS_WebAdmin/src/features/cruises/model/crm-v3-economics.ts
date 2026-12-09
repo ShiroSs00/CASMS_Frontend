@@ -1,4 +1,4 @@
-import type { CabinProposal, Decimal, Forecast, ShipCabinInventoryByType } from '../api/crm-v3-api'
+import type { CabinProposal, Decimal, Forecast, PackagePriceOption, ShipCabinInventoryByType } from '../api/crm-v3-api'
 
 const numberFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 })
 const decimalPattern = /^-?\d+(?:\.\d+)?$/
@@ -22,6 +22,218 @@ export function formatDecimal(value: Decimal | null | undefined, unit = '') {
 
 export function formatMoney(value: Decimal | null | undefined, currency = 'VND') {
   return formatDecimal(value, currency === 'VND' ? '₫' : currency)
+}
+
+export function formatPercent(value: Decimal | null | undefined) {
+  const text = decimalText(value)
+  if (!text) return value == null ? 'Chưa có dữ liệu' : 'Chưa xác minh'
+  return `${formatDecimal(text)}%`
+}
+
+/**
+ * Canonical BE mixed single/double room capacity formula (CruisePreparationService):
+ * maxCapacityFor(plannedRooms) = plannedRooms + min(plannedRooms, availableDoubleCabins).
+ */
+export function maxCapacityForPlannedRooms(plannedRooms: number, availableDoubleCabins: number): number {
+  if (!Number.isSafeInteger(plannedRooms) || plannedRooms <= 0) return 0
+  const doubles = Number.isSafeInteger(availableDoubleCabins) && availableDoubleCabins > 0 ? availableDoubleCabins : 0
+  return plannedRooms + Math.min(plannedRooms, doubles)
+}
+
+/**
+ * Canonical derived average occupancy (HALF_UP to 2 decimal places):
+ * expectedPassengers / totalPlannedRooms.
+ */
+export function deriveAvgOccupancy(expectedPassengers: number | null | undefined, totalPlannedRooms: number): string | null {
+  if (
+    expectedPassengers == null
+    || !Number.isSafeInteger(expectedPassengers)
+    || expectedPassengers <= 0
+    || !Number.isSafeInteger(totalPlannedRooms)
+    || totalPlannedRooms <= 0
+  ) {
+    return null
+  }
+  const scaled = Math.floor((expectedPassengers * 200 + totalPlannedRooms) / (2 * totalPlannedRooms))
+  const whole = Math.floor(scaled / 100)
+  const frac = String(scaled % 100).padStart(2, '0')
+  return `${whole}.${frac}`
+}
+
+export type RoomMixCapacitySummary = {
+  totalRooms: number
+  totalRoomCap: number
+  hasAllLimits: boolean
+  derivedOccupancy: string | null
+}
+
+export function computeRoomMixCapacity(
+  rows: readonly RoomMixRow[],
+  countsByType: Readonly<Record<string, number>>,
+  expectedPassengers: number | null | undefined,
+): RoomMixCapacitySummary {
+  let totalRooms = 0
+  let totalRoomCap = 0
+  let hasAllLimits = rows.length > 0
+  for (const row of rows) {
+    const rawCount = countsByType[row.cabinType] ?? 0
+    const count = Number.isSafeInteger(rawCount) && rawCount > 0 ? rawCount : 0
+    totalRooms += count
+    const inv = row.inventory
+    if (inv && inv.hasForecastLimits && inv.availableDoubleCabins != null) {
+      totalRoomCap += maxCapacityForPlannedRooms(count, inv.availableDoubleCabins)
+    } else if (inv) {
+      hasAllLimits = false
+      const capPerRoom = Math.max(1, Math.min(2, inv.maxCapacityPerRoom))
+      totalRoomCap += count * capPerRoom
+    } else {
+      hasAllLimits = false
+      totalRoomCap += count * 2
+    }
+  }
+  return {
+    totalRooms,
+    totalRoomCap,
+    hasAllLimits,
+    derivedOccupancy: deriveAvgOccupancy(expectedPassengers, totalRooms),
+  }
+}
+
+export function positivePricePackageOptions(options: readonly PackagePriceOption[] | null | undefined): PackagePriceOption[] {
+  return (options ?? []).filter(opt => opt.netPriceVnd != null && compareDecimals(opt.netPriceVnd, '0') === 1)
+}
+
+export type PackageAssumptionValidation = {
+  packageCountError?: string
+  packageNetError?: string
+  effectiveBasisHint: string
+}
+
+/**
+ * Canonical package assumption validation (ECO-R1.3 Cases A–E):
+ * - Case A: count === 0 (or null) → net optional; cannot enter net > 0 without count > 0 (Case E).
+ * - Case B: count > 0, 1 positively priced option, net omitted → valid (BE uses single option automatically).
+ * - Case C: count > 0, >1 positively priced options, net omitted → invalid (must pick option or enter net; never average).
+ * - Case D: count > 0, 0 positively priced options, net omitted → invalid (must enter manual net > 0).
+ */
+export function evaluatePackageAssumption(params: {
+  rawPkgCount: string
+  rawPkgNet: string
+  packageOptions: readonly PackagePriceOption[]
+  expectedPassengers: number | null
+}): PackageAssumptionValidation {
+  const trimmedCount = params.rawPkgCount.trim()
+  const trimmedNet = params.rawPkgNet.trim()
+  const parsedCount = trimmedCount ? readNonNegativeIntegerInput(trimmedCount) : null
+  const parsedNet = trimmedNet ? readDecimalInput(trimmedNet, 15, 4) : null
+  const pricedOptions = positivePricePackageOptions(params.packageOptions)
+
+  let packageCountError: string | undefined
+  let packageNetError: string | undefined
+
+  if (trimmedCount) {
+    if (parsedCount == null) {
+      packageCountError = 'Nhập số nguyên không âm (từ 0 gói).'
+    } else if (params.expectedPassengers != null && parsedCount > params.expectedPassengers) {
+      packageCountError = `Số lượng gói không được vượt quá ${params.expectedPassengers} khách dự kiến.`
+    }
+  }
+
+  if (trimmedNet && parsedNet == null) {
+    packageNetError = 'Nhập số tiền từ 0, tối đa 15 chữ số nguyên và 4 chữ số thập phân.'
+  }
+
+  const hasPositiveNet = parsedNet != null && compareDecimals(parsedNet, '0') === 1
+
+  if (parsedCount != null && parsedCount > 0) {
+    if (!hasPositiveNet) {
+      if (trimmedNet) {
+        packageNetError = 'Khi có số lượng gói dự kiến lớn hơn 0, doanh thu thuần mỗi gói nhập tay phải lớn hơn 0 VND.'
+      } else if (pricedOptions.length === 1) {
+        // Case B: single positively priced bundle — BE automatically applies its canonical netPriceVnd
+      } else if (pricedOptions.length > 1) {
+        // Case C: multiple positively priced bundles — never average; require explicit selection or manual input
+        packageNetError = `Chuyến có ${pricedOptions.length} gói dịch vụ có đơn giá. Vui lòng chọn một gói căn cứ hoặc nhập đơn giá thuần mỗi gói lớn hơn 0 VND (không tự lấy trung bình).`
+      } else {
+        // Case D: zero priced bundles — require manual input
+        packageNetError = 'Chuyến chưa có gói dịch vụ nào có đơn giá dương. Vui lòng nhập doanh thu thuần mỗi gói lớn hơn 0 VND.'
+      }
+    }
+  } else if (hasPositiveNet && (parsedCount == null || parsedCount === 0)) {
+    // Case E: net > 0 with count === 0 or omitted
+    packageCountError = 'Cần nhập số lượng gói dự kiến lớn hơn 0 khi đã nhập đơn giá thuần mỗi gói.'
+  }
+
+  const effectiveBasisHint = pricedOptions.length === 1
+    ? `Để trống để hệ thống tự áp dụng đơn giá gói duy nhất (${pricedOptions[0].packageCode}: ${formatMoney(pricedOptions[0].netPriceVnd, 'VND')}), hoặc nhập đơn giá thuần riêng.`
+    : pricedOptions.length > 1
+      ? `Chuyến có ${pricedOptions.length} gói có đơn giá. Chọn một gói căn cứ bên dưới hoặc nhập trực tiếp đơn giá thuần mỗi gói (hệ thống lưu giá trị VND, không lưu mã gói).`
+      : 'Nhập đơn giá thuần mỗi gói lớn hơn 0 VND khi số lượng gói dự kiến lớn hơn 0.'
+
+  return { packageCountError, packageNetError, effectiveBasisHint }
+}
+
+const PACKAGE_PRICE_BASIS_LABELS: Record<string, string> = {
+  EXPLICIT_INPUT: 'Đơn giá thuần do Quản lý lịch trình nhập trực tiếp',
+  EXPLICIT: 'Đơn giá thuần do Quản lý lịch trình nhập trực tiếp',
+  SINGLE_ACTIVE_PACKAGE: 'Tự động lấy từ gói dịch vụ duy nhất có đơn giá trên chuyến',
+  SINGLE_PACKAGE_OPTION: 'Tự động lấy từ gói dịch vụ duy nhất có đơn giá trên chuyến',
+  AUTO_SINGLE_PACKAGE: 'Tự động lấy từ gói dịch vụ duy nhất có đơn giá trên chuyến',
+  NONE: 'Không áp dụng doanh thu gói dịch vụ (0 gói)',
+  ZERO_COUNT: 'Không áp dụng doanh thu gói dịch vụ (0 gói)',
+  MULTIPLE_PACKAGES_EXPLICIT_REQUIRED: 'Có nhiều gói dịch vụ — cần chọn hoặc nhập rõ đơn giá thuần mỗi gói',
+  MISSING: 'Chưa đủ căn cứ đơn giá gói dịch vụ',
+}
+
+export function formatPackagePriceBasis(basis: string | null | undefined): string {
+  if (!basis || !basis.trim()) return 'Chưa xác định'
+  const normalized = basis.trim().toUpperCase()
+  return PACKAGE_PRICE_BASIS_LABELS[normalized] ?? basis
+}
+
+const ECONOMICS_BLOCKER_LABELS: Record<string, string> = {
+  ECONOMICS_FORECAST_INVALID: 'Dự báo kinh tế chưa hợp lệ hoặc còn thiếu dữ liệu đầu vào.',
+  FORECAST_ROOMS_EXCEED_AVAILABLE: 'Số phòng dự kiến vượt quá số phòng sẵn sàng cho dự báo.',
+  FORECAST_ROOM_MIX_INSUFFICIENT_CAPACITY: 'Sức chứa tối đa của cơ cấu phòng dự kiến thấp hơn số khách dự kiến của chuyến.',
+  FORECAST_BELOW_MINIMUM_OCCUPANCY: 'Số phòng dự kiến quá cao so với số khách dự kiến (chưa đạt công suất tối thiểu theo quy tắc máy chủ).',
+  FORECAST_PACKAGE_COUNT_EXCEEDS_PASSENGERS: 'Số lượng gói dịch vụ dự kiến vượt quá số khách dự kiến của chuyến.',
+  FORECAST_PACKAGE_PRICE_REQUIRED: 'Cần bổ sung doanh thu thuần mỗi gói khi số lượng gói dự kiến lớn hơn 0.',
+  FORECAST_PACKAGE_PRICE_AMBIGUOUS: 'Chuyến có nhiều gói dịch vụ có đơn giá; cần nhập rõ đơn giá thuần mỗi gói thay vì để trống.',
+  FORECAST_ROOM_RATE_MISSING: 'Còn loại phòng dự kiến chưa có giá đề xuất hoặc giá phòng hợp lệ.',
+  FORECAST_ROOM_RATE_STALE: 'Giá phòng đề xuất đang ở trạng thái cần rà soát lại.',
+  FORECAST_SUPPLY_COST_INCOMPLETE: 'Chi phí nguồn cung còn mục thiếu đơn giá nên chưa hoàn tất tổng chi phí dự báo.',
+  FORECAST_ASSUMPTION_REQUIRED: 'Chưa thiết lập giả định dự báo kinh tế cho chuyến.',
+  FORECAST_ROOM_MIX_REQUIRED: 'Chưa thiết lập cơ cấu phòng dự kiến cho chuyến.',
+  FORECAST_NO_FINITE_BREAK_EVEN: 'Mức đóng góp thuần trên mỗi khách không dương nên không có điểm hòa vốn hữu hạn.',
+}
+
+export function formatEconomicsBlocker(code: string): string {
+  const trimmed = code.trim()
+  if (!trimmed) return 'Cần rà soát lại giả định dự báo kinh tế.'
+  if (ECONOMICS_BLOCKER_LABELS[trimmed]) return ECONOMICS_BLOCKER_LABELS[trimmed]
+  const colonIdx = trimmed.indexOf(':')
+  if (colonIdx > 0) {
+    const prefix = trimmed.slice(0, colonIdx)
+    const suffix = trimmed.slice(colonIdx + 1).trim()
+    if (prefix === 'FORECAST_ROOMS_EXCEED_AVAILABLE') {
+      return `Số phòng dự kiến loại ${suffix} vượt quá số phòng sẵn sàng cho dự báo.`
+    }
+    if (prefix === 'FORECAST_ROOM_RATE_MISSING') {
+      return `Loại phòng ${suffix} chưa có căn cứ giá phòng cho dự báo.`
+    }
+    if (prefix === 'FORECAST_ROOM_RATE_STALE') {
+      return `Giá đề xuất cho loại phòng ${suffix} đang cần rà soát lại.`
+    }
+    if (ECONOMICS_BLOCKER_LABELS[prefix]) {
+      return `${ECONOMICS_BLOCKER_LABELS[prefix]} (${suffix})`
+    }
+  }
+  return trimmed
+}
+
+export function isEconomicsBlockerCode(code: string): boolean {
+  const upper = code.trim().toUpperCase()
+  return upper.startsWith('FORECAST_') || upper.startsWith('ECONOMICS_')
 }
 
 /** Multiply decimal coefficients without converting money to binary floating point. */

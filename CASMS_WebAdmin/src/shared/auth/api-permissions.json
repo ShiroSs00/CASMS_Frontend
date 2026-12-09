@@ -3567,7 +3567,9 @@
     "mode": "ANY",
     "permissions": [
       "CRUISE_READ",
-      "BOOKING_READ"
+      "BOOKING_READ",
+      "CRUISE_PREPARATION_SUBMIT",
+      "CRUISE_PREPARATION_CONFIRM"
     ],
     "source": "com/casms/ship/controller/CruiseController.java"
   },

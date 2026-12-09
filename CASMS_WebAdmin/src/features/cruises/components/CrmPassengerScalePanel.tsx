@@ -17,6 +17,7 @@ import {
   type PassengerScalePendingLoadResult,
   type PendingPassengerScaleIntent,
 } from '../model/passenger-scale'
+import { formatEconomicsBlocker, isEconomicsBlockerCode } from '../model/crm-v3-economics'
 import { formatWorkforceBlocker } from '../model/supplier-workforce'
 import styles from './CrmCruiseWorkspace.module.css'
 
@@ -331,64 +332,113 @@ export function CrmPassengerScalePanel({
         </Notice>
       )}
 
-      {currentImpact && currentImpact.changed && (
-        <Notice
-          title={`Đã cập nhật quy mô khách: ${currentImpact.previousExpectedPassengerCount ?? '—'} → ${currentImpact.currentExpectedPassengerCount ?? '—'} khách`}
-          tone={currentImpact.selectedTeamsStillEligible && currentImpact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
-        >
-          <div className={styles.stack}>
-            <div className={styles.actions}>
-              <Badge
-                label={currentImpact.workforceRequirementStatus === 'MATCHED'
-                  ? `Định biên khớp: ${currentImpact.workforceRequirementCode ?? 'Hợp lệ'}${currentImpact.workforceRequirementMaxPassengers != null ? ` (tối đa ${currentImpact.workforceRequirementMaxPassengers} khách)` : ''}`
-                  : 'Chưa có định biên phù hợp (MISSING)'}
-                tone={currentImpact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
-              />
-              <Badge
-                label={currentImpact.selectedWorkforceTeamCount === 0
-                  ? 'Chưa chọn đội nhân lực'
-                  : currentImpact.selectedTeamsStillEligible
-                    ? `${currentImpact.selectedWorkforceTeamCount} đội đã chọn vẫn phù hợp`
-                    : `${currentImpact.selectedWorkforceTeamCount} đội đã chọn cần rà soát lại`}
-                tone={currentImpact.selectedTeamsStillEligible ? 'info' : 'warning'}
-              />
+      {currentImpact && currentImpact.changed && (() => {
+        const wfSet = new Set(currentImpact.workforceBlockers)
+        const extraBlockers = currentImpact.blockers.filter(code => !wfSet.has(code))
+        const economicsBlockers = extraBlockers.filter(isEconomicsBlockerCode)
+        const otherBlockers = extraBlockers.filter(code => !isEconomicsBlockerCode(code))
+        const hasAnyBlocker = currentImpact.workforceBlockers.length > 0 || economicsBlockers.length > 0 || otherBlockers.length > 0
+        const healthy = currentImpact.selectedTeamsStillEligible && currentImpact.workforceRequirementStatus === 'MATCHED' && !hasAnyBlocker
+        return (
+          <Notice
+            title={`Đã cập nhật quy mô khách: ${currentImpact.previousExpectedPassengerCount ?? '—'} → ${currentImpact.currentExpectedPassengerCount ?? '—'} khách`}
+            tone={healthy ? 'success' : 'warning'}
+          >
+            <div className={styles.stack}>
+              <div className={styles.actions}>
+                <Badge
+                  label={currentImpact.workforceRequirementStatus === 'MATCHED'
+                    ? `Định biên khớp: ${currentImpact.workforceRequirementCode ?? 'Hợp lệ'}${currentImpact.workforceRequirementMaxPassengers != null ? ` (tối đa ${currentImpact.workforceRequirementMaxPassengers} khách)` : ''}`
+                    : 'Chưa có định biên phù hợp (MISSING)'}
+                  tone={currentImpact.workforceRequirementStatus === 'MATCHED' ? 'success' : 'warning'}
+                />
+                <Badge
+                  label={currentImpact.selectedWorkforceTeamCount === 0
+                    ? 'Chưa chọn đội nhân lực'
+                    : currentImpact.selectedTeamsStillEligible
+                      ? `${currentImpact.selectedWorkforceTeamCount} đội đã chọn vẫn phù hợp`
+                      : `${currentImpact.selectedWorkforceTeamCount} đội đã chọn cần rà soát lại`}
+                  tone={currentImpact.selectedTeamsStillEligible ? 'info' : 'warning'}
+                />
+                {economicsBlockers.length > 0 && (
+                  <Badge label={`${economicsBlockers.length} điều kiện kinh tế cần rà soát`} tone="warning" />
+                )}
+              </div>
+
+              {currentImpact.selectedWorkforceTeamCount > 0 && !currentImpact.selectedTeamsStillEligible && (
+                <p>
+                  Các đội nhân lực đã chọn vẫn được bảo toàn (không tự hủy) nhưng không còn đáp ứng quy mô khách mới.
+                  Vui lòng rà soát lại tại mục <strong>Đội nhân lực</strong> bên dưới.
+                </p>
+              )}
+
+              {currentImpact.workforceBlockers.length > 0 && (
+                <div>
+                  <p><strong>Điều kiện định biên & nhân lực cần xử lý:</strong></p>
+                  <ul>
+                    {currentImpact.workforceBlockers.map(code => (
+                      <li key={code}>{formatWorkforceBlocker(code)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {economicsBlockers.length > 0 && (
+                <div>
+                  <p><strong>Điều kiện dự báo kinh tế cần rà soát:</strong></p>
+                  <ul>
+                    {economicsBlockers.map(code => (
+                      <li key={code}>{formatEconomicsBlocker(code)}</li>
+                    ))}
+                  </ul>
+                  <div className={styles.actions}>
+                    <ButtonLink
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      to={routes.cruiseManagement.cruises.detail(cruise.cruiseId, {
+                        section: 'overview',
+                        focus: 'crm-economics',
+                      })}
+                    >
+                      Mở Phương án kinh tế
+                    </ButtonLink>
+                  </div>
+                </div>
+              )}
+
+              {otherBlockers.length > 0 && (
+                <div>
+                  <p><strong>Điều kiện khác cần rà soát:</strong></p>
+                  <ul>
+                    {otherBlockers.map(code => (
+                      <li key={code}>{formatWorkforceBlocker(code)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {currentImpact.invalidatedPreparationSections.length > 0 && (
+                <p>
+                  <strong>Mục hồ sơ chuẩn bị cần xác nhận lại (chọn lọc):</strong>{' '}
+                  {currentImpact.invalidatedPreparationSections.map(code => PREPARATION_SECTION_LABELS[code] ?? code).join(', ')}.
+                </p>
+              )}
+
+              {currentImpact.reviewRequiredAreas.length > 0 && (
+                <p>
+                  <strong>Khu vực dữ liệu đã tải lại để rà soát:</strong>{' '}
+                  {currentImpact.reviewRequiredAreas.map(code => REVIEW_AREA_LABELS[code] ?? code).join(', ')}.
+                </p>
+              )}
+
+              <p>
+                Bảo hiểm cơ sở của Tài chính không bị tự động hủy khi thay đổi số khách dự kiến; hệ thống vẫn giữ nguyên bằng chứng bảo hiểm hợp lệ hiện hành từ máy chủ.
+              </p>
             </div>
-
-            {currentImpact.selectedWorkforceTeamCount > 0 && !currentImpact.selectedTeamsStillEligible && (
-              <p>
-                Các đội nhân lực đã chọn vẫn được bảo toàn (không tự hủy) nhưng không còn đáp ứng quy mô khách mới.
-                Vui lòng rà soát lại tại mục <strong>Đội nhân lực</strong> bên dưới.
-              </p>
-            )}
-
-            {currentImpact.workforceBlockers.length > 0 && (
-              <ul>
-                {currentImpact.workforceBlockers.map(code => (
-                  <li key={code}>{formatWorkforceBlocker(code)}</li>
-                ))}
-              </ul>
-            )}
-
-            {currentImpact.invalidatedPreparationSections.length > 0 && (
-              <p>
-                <strong>Mục hồ sơ chuẩn bị cần xác nhận lại (chọn lọc):</strong>{' '}
-                {currentImpact.invalidatedPreparationSections.map(code => PREPARATION_SECTION_LABELS[code] ?? code).join(', ')}.
-              </p>
-            )}
-
-            {currentImpact.reviewRequiredAreas.length > 0 && (
-              <p>
-                <strong>Khu vực dữ liệu đã tải lại để rà soát:</strong>{' '}
-                {currentImpact.reviewRequiredAreas.map(code => REVIEW_AREA_LABELS[code] ?? code).join(', ')}.
-              </p>
-            )}
-
-            <p>
-              Bảo hiểm cơ sở của Tài chính không bị tự động hủy khi thay đổi số khách dự kiến; hệ thống vẫn giữ nguyên bằng chứng bảo hiểm hợp lệ hiện hành từ máy chủ.
-            </p>
-          </div>
-        </Notice>
-      )}
+          </Notice>
+        )
+      })()}
 
       {open && (
         <Modal

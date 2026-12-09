@@ -37,3 +37,43 @@
 .roomFacts dd { margin:var(--space-1) 0 0; overflow-wrap:break-word; font-variant-numeric:tabular-nums; }
 .roomQuantity { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-3); margin-block-start:var(--space-4); }
 @media(max-width:40rem) { .roomFacts { grid-template-columns:minmax(0,1fr); } }
+
+/* ECO-R1 canonical Phương án kinh tế overview card (OceVie tokens, responsive 390px–1440px) */
+.econKpiGrid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--space-3); min-width:0; }
+.econKpiItem { border:1px solid var(--border-default); border-radius:var(--radius-panel); padding:var(--space-3); display:grid; gap:var(--space-1); min-width:0; background:var(--surface-base, #fff); }
+.econKpiLabel { font-size:var(--text-xs, 12px); color:var(--text-secondary); }
+.econKpiValue { font-size:var(--text-lg, 18px); font-weight:700; color:var(--fg, #0b2a4a); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.econProfitPositive { color:var(--status-success-fg, #0f766e); }
+.econProfitNegative { color:var(--danger, #b42318); }
+
+.revenueBars { display:grid; gap:var(--space-3); min-width:0; }
+.revenueBarRow { display:grid; gap:var(--space-1); min-width:0; }
+.revenueBarHead { display:flex; align-items:baseline; justify-content:space-between; gap:var(--space-2); flex-wrap:wrap; font-size:var(--text-sm, 13px); }
+.revenueBarTrack { height:8px; border-radius:999px; background:var(--surface-subtle, #eef2f5); overflow:hidden; }
+.revenueBarFill { height:100%; border-radius:999px; }
+.revenueBarRoom { background:var(--ocean-700, #385a7c); }
+.revenueBarPackage { background:var(--status-success-fg, #0f766e); }
+.revenueBarAncillary { background:var(--ocean-400, #7c93ad); }
+.revenueBarMenu { background:var(--accent-muted, #9b8ec4); }
+
+.milestoneBox { display:grid; gap:var(--space-3); padding:var(--space-3); border:1px solid var(--border-default); border-radius:var(--radius-panel); min-width:0; }
+.milestoneBarWrap { position:relative; height:14px; border-radius:999px; background:var(--surface-subtle, #eef2f5); overflow:hidden; }
+.milestoneFill { position:absolute; inset-block:0; left:0; background:var(--status-success-fg, #0f766e); opacity:0.85; border-radius:999px; }
+.milestoneFillWarn { background:var(--status-warning-fg, #b45309); }
+.milestoneLegend { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--space-2); min-width:0; }
+.milestoneStat { display:grid; gap:2px; min-width:0; }
+.milestoneStat dt { font-size:var(--text-xs, 12px); color:var(--text-secondary); }
+.milestoneStat dd { margin:0; font-size:var(--text-sm, 13px); font-weight:600; font-variant-numeric:tabular-nums; }
+
+.packageOptionBox { display:grid; gap:var(--space-2); padding:var(--space-3); border:1px solid var(--border-default); border-radius:var(--radius-panel); min-width:0; }
+.packageOptionList { display:grid; gap:var(--space-2); min-width:0; }
+.packageOptionRow { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; padding:var(--space-2) 0; border-top:1px solid var(--border-default); }
+.packageOptionRow:first-child { border-top:0; padding-top:0; }
+
+@media(max-width:60rem) {
+  .econKpiGrid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .milestoneLegend { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:30rem) {
+  .econKpiGrid { grid-template-columns:minmax(0,1fr); }
+}

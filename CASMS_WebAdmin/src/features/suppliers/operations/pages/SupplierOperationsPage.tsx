@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
+import { ApiError } from '@/shared/api'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
@@ -25,15 +26,20 @@ import {
   type SupplierEngagement,
 } from '../model/supplier-v3'
 import {
+  buildScopedInternalSupplierRows,
   computeDirectorySummary,
   DEFAULT_DIRECTORY_FILTERS,
   distinctSupplierTypes,
   filterAndSortSupplierDirectory,
   paginateSupplierDirectory,
+  parseSupplierDirectoryScope,
+  reconcileSupplierDeleteProbe,
   reconcileSupplierDirectory,
+  SUPPLIER_DIRECTORY_SCOPE_LABELS,
   type SupplierDirectoryFilters,
   type SupplierDirectoryPageSize,
   type SupplierDirectoryRow,
+  type SupplierDirectoryScope,
   type SupplierDirectorySort,
 } from '../model/supplier-directory'
 import styles from '../components/SupplierOperations.module.css'
@@ -74,15 +80,25 @@ export function SupplierOperationsPage() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  const canCreate = access.has('SUPPLIER_CREATE')
+  const canUpdate = access.has('SUPPLIER_UPDATE')
+  const canVerify = access.has('SUPPLIER_VERIFY')
+  const canStatusChange = access.has('SUPPLIER_STATUS_CHANGE')
+  const canDelete = access.has('SUPPLIER_DELETE')
+  const hasAnyRowMenuAction = canUpdate || canVerify || canStatusChange || canDelete
+  const canInspectInternalScope = canUpdate || canVerify || canStatusChange || canDelete
+  const directoryScope: SupplierDirectoryScope = parseSupplierDirectoryScope(searchParams.get('scope'), canInspectInternalScope)
+  const isCommercialScope = directoryScope === 'COMMERCIAL'
+
   const filters: SupplierDirectoryFilters = useMemo(() => ({
     keyword: searchParams.get('q') ?? '',
-    supplierType: searchParams.get('type') ?? '',
-    capability: (searchParams.get('cap') ?? '') as SupplierCapability | '',
-    engagementType: (searchParams.get('eng') ?? '') as SupplierEngagement | '',
+    supplierType: isCommercialScope ? (searchParams.get('type') ?? '') : '',
+    capability: isCommercialScope ? ((searchParams.get('cap') ?? '') as SupplierCapability | '') : '',
+    engagementType: isCommercialScope ? ((searchParams.get('eng') ?? '') as SupplierEngagement | '') : '',
     status: (searchParams.get('status') ?? '') as SupplierStatus | '',
     verificationStatus: (searchParams.get('ver') ?? '') as SupplierVerification | '',
     sortBy: parseSort(searchParams.get('sort')),
-  }), [searchParams])
+  }), [searchParams, isCommercialScope])
 
   const pageSize = parsePageSize(searchParams.get('size'))
   const requestedPage = Math.max(1, Number(searchParams.get('page') ?? '1') || 1)
@@ -98,52 +114,82 @@ export function SupplierOperationsPage() {
   }
 
   const [dataState, setDataState] = useState<{
-    key: number
+    key: string
     identities: SupplierListItem[]
     classifications: SupplierClassificationDto[]
     identityError: string | null
     classificationError: string | null
-  }>({ key: -1, identities: [], classifications: [], identityError: null, classificationError: null })
+  }>({ key: '', identities: [], classifications: [], identityError: null, classificationError: null })
+
+  const loadKey = `${reloadKey}:${directoryScope}`
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.allSettled([
-      supplierApi.list(),
-      supplierV3Api.listClassifications({}, controller.signal),
-    ]).then(([idRes, clsRes]) => {
-      if (controller.signal.aborted) return
-      setDataState({
-        key: reloadKey,
-        identities: idRes.status === 'fulfilled' ? idRes.value : [],
-        classifications: clsRes.status === 'fulfilled' ? clsRes.value : [],
-        identityError: idRes.status === 'rejected' ? formatSupplierV3Error(idRes.reason, 'Không tải được danh sách đối tác.') : null,
-        classificationError: clsRes.status === 'rejected' ? formatSupplierV3Error(clsRes.reason, 'Không tải được dữ liệu phân loại năng lực.') : null,
+    if (directoryScope === 'COMMERCIAL') {
+      Promise.allSettled([
+        supplierApi.list(undefined, controller.signal),
+        supplierV3Api.listClassifications({}, controller.signal),
+      ]).then(([idRes, clsRes]) => {
+        if (controller.signal.aborted) return
+        setDataState({
+          key: loadKey,
+          identities: idRes.status === 'fulfilled' ? idRes.value : [],
+          classifications: clsRes.status === 'fulfilled' ? clsRes.value : [],
+          identityError: idRes.status === 'rejected' ? formatSupplierV3Error(idRes.reason, 'Không tải được danh sách đối tác.') : null,
+          classificationError: clsRes.status === 'rejected' ? formatSupplierV3Error(clsRes.reason, 'Không tải được dữ liệu phân loại năng lực.') : null,
+        })
       })
-    })
+    } else {
+      // ECO-R1.7: Internal/simulation/unresolved scopes use a separate scoped query and never call /suppliers/classifications.
+      supplierApi
+        .list({ includeInternal: true, supplierType: directoryScope }, controller.signal)
+        .then((items) => {
+          if (controller.signal.aborted) return
+          setDataState({
+            key: loadKey,
+            identities: items,
+            classifications: [],
+            identityError: null,
+            classificationError: null,
+          })
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return
+          setDataState({
+            key: loadKey,
+            identities: [],
+            classifications: [],
+            identityError: formatSupplierV3Error(err, 'Không tải được danh sách phạm vi quản trị này.'),
+            classificationError: null,
+          })
+        })
+    }
     return () => controller.abort()
-  }, [reloadKey])
+  }, [loadKey, directoryScope])
 
-  const loading = dataState.key !== reloadKey
-  const bothFailed = !loading && Boolean(dataState.identityError && dataState.classificationError)
-  const classificationUnavailable = !loading && Boolean(dataState.classificationError)
+  const loading = dataState.key !== loadKey
+  const bothFailed = !loading && (isCommercialScope ? Boolean(dataState.identityError && dataState.classificationError) : Boolean(dataState.identityError))
+  const classificationUnavailable = !loading && isCommercialScope && Boolean(dataState.classificationError)
 
-  const allExternalRows = useMemo(
+  const allScopedRows = useMemo(
     () =>
-      reconcileSupplierDirectory({
-        identities: dataState.identities,
-        classifications: dataState.classifications,
-        classificationFailed: Boolean(dataState.classificationError),
-      }),
-    [dataState.identities, dataState.classifications, dataState.classificationError],
+      isCommercialScope
+        ? reconcileSupplierDirectory({
+            identities: dataState.identities,
+            classifications: dataState.classifications,
+            classificationFailed: Boolean(dataState.classificationError),
+          })
+        : buildScopedInternalSupplierRows(dataState.identities, directoryScope),
+    [isCommercialScope, directoryScope, dataState.identities, dataState.classifications, dataState.classificationError],
   )
 
   const summary = useMemo(
-    () => computeDirectorySummary(allExternalRows, classificationUnavailable),
-    [allExternalRows, classificationUnavailable],
+    () => computeDirectorySummary(isCommercialScope ? allScopedRows : [], classificationUnavailable),
+    [isCommercialScope, allScopedRows, classificationUnavailable],
   )
 
-  const supplierTypes = useMemo(() => distinctSupplierTypes(allExternalRows), [allExternalRows])
-  const filteredRows = useMemo(() => filterAndSortSupplierDirectory(allExternalRows, filters), [allExternalRows, filters])
+  const supplierTypes = useMemo(() => (isCommercialScope ? distinctSupplierTypes(allScopedRows) : []), [isCommercialScope, allScopedRows])
+  const filteredRows = useMemo(() => filterAndSortSupplierDirectory(allScopedRows, filters), [allScopedRows, filters])
   const paged = useMemo(() => paginateSupplierDirectory(filteredRows, requestedPage, pageSize), [filteredRows, requestedPage, pageSize])
 
   const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
@@ -155,13 +201,6 @@ export function SupplierOperationsPage() {
   const [mutationSuccess, setMutationSuccess] = useState<string | null>(null)
   const [pendingMutation, setPendingMutation] = useState<PendingMutation | null>(null)
   const mutationLock = useRef(false)
-
-  const canCreate = access.has('SUPPLIER_CREATE')
-  const canUpdate = access.has('SUPPLIER_UPDATE')
-  const canVerify = access.has('SUPPLIER_VERIFY')
-  const canStatusChange = access.has('SUPPLIER_STATUS_CHANGE')
-  const canDelete = access.has('SUPPLIER_DELETE')
-  const hasAnyRowMenuAction = canUpdate || canVerify || canStatusChange || canDelete
 
   const hasActiveFilter = Boolean(
     filters.keyword.trim()
@@ -227,19 +266,38 @@ export function SupplierOperationsPage() {
     mutationLock.current = true
     setMutating(true)
     try {
-      const latest = await supplierApi.list()
-      const found = latest.find((item) => item.id === pendingMutation.supplierId)
       if (pendingMutation.type === 'delete') {
-        if (!found) {
+        // ECO-R1.7: Identity-specific GET /api/suppliers/{supplierId}. Never infer deletion from filtered list absence.
+        let probe: Parameters<typeof reconcileSupplierDeleteProbe>[1]
+        try {
+          const found = await supplierApi.get(pendingMutation.supplierId)
+          probe = { kind: 'FOUND', supplierId: found.id }
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            probe = { kind: 'NOT_FOUND' }
+          } else {
+            probe = {
+              kind: 'ERROR',
+              status: err instanceof ApiError ? err.status : undefined,
+              message: formatSupplierV3Error(err, 'Chưa đọc được bản ghi nhà cung ứng từ máy chủ.'),
+            }
+          }
+        }
+        const result = reconcileSupplierDeleteProbe(pendingMutation.supplierId, probe)
+        if (result.outcome === 'VERIFIED_DELETED') {
           setPendingMutation(null)
           setMutationError(null)
-          setMutationSuccess(`Đã xác minh nhà cung ứng “${pendingMutation.supplierName}” đã được xóa.`)
+          setMutationSuccess(`Đã xác minh nhà cung ứng “${pendingMutation.supplierName}” đã được xóa (404 theo định danh).`)
           setReloadKey((k) => k + 1)
           return
         }
-        setMutationError('Nhà cung ứng vẫn tồn tại trên máy chủ. Chưa thể xác nhận thao tác xóa trước đó đã dừng hoàn toàn — tiếp tục giữ khóa.')
-      } else if (
-        found
+        setMutationError(result.message)
+        return
+      }
+
+      const found = await supplierApi.get(pendingMutation.supplierId)
+      if (
+        found.id === pendingMutation.supplierId
         && ((pendingMutation.expectedStatus && found.status === pendingMutation.expectedStatus)
           || (pendingMutation.expectedVerification && found.verificationStatus === pendingMutation.expectedVerification))
       ) {
@@ -259,6 +317,9 @@ export function SupplierOperationsPage() {
   }
 
   function renderCapabilities(row: SupplierDirectoryRow) {
+    if (!isCommercialScope) {
+      return <span className={styles.subtext}>Không áp dụng (ngoài danh mục thương mại)</span>
+    }
     if (row.classificationState === 'UNAVAILABLE') {
       return <Badge label="Chưa tải được phân loại" tone="warning" />
     }
@@ -365,29 +426,38 @@ export function SupplierOperationsPage() {
           }
         />
 
-        {/* B. Operational Summary (full external population, invariant under filters) */}
-        <section className={styles.summaryStrip} aria-label="Tổng quan nhà cung ứng bên ngoài">
-          <div className={styles.summaryStat}>
-            <span className={styles.summaryStatLabel}>Tổng số nhà cung ứng</span>
-            <span className={styles.summaryStatValue}>{loading || bothFailed ? '—' : summary.total}</span>
-          </div>
-          <div className={styles.summaryStat}>
-            <span className={styles.summaryStatLabel}>Đang hoạt động</span>
-            <span className={`${styles.summaryStatValue} ${styles.summaryStatActive}`}>
-              {loading || bothFailed ? '—' : summary.active}
-            </span>
-          </div>
-          <div className={styles.summaryStat}>
-            <span className={styles.summaryStatLabel}>Ngừng hoạt động</span>
-            <span className={styles.summaryStatValue}>{loading || bothFailed ? '—' : summary.inactive}</span>
-          </div>
-          <div className={styles.summaryStat}>
-            <span className={styles.summaryStatLabel}>Chưa phân loại</span>
-            <span className={`${styles.summaryStatValue} ${summary.unclassified ? styles.summaryStatWarn : ''}`}>
-              {loading || bothFailed || summary.unclassified === null ? '—' : summary.unclassified}
-            </span>
-          </div>
-        </section>
+        {/* B. Operational Summary (external commercial population only; never mixed with internal/simulation records) */}
+        {isCommercialScope ? (
+          <section className={styles.summaryStrip} aria-label="Tổng quan nhà cung ứng bên ngoài">
+            <div className={styles.summaryStat}>
+              <span className={styles.summaryStatLabel}>Tổng số nhà cung ứng</span>
+              <span className={styles.summaryStatValue}>{loading || bothFailed ? '—' : summary.total}</span>
+            </div>
+            <div className={styles.summaryStat}>
+              <span className={styles.summaryStatLabel}>Đang hoạt động</span>
+              <span className={`${styles.summaryStatValue} ${styles.summaryStatActive}`}>
+                {loading || bothFailed ? '—' : summary.active}
+              </span>
+            </div>
+            <div className={styles.summaryStat}>
+              <span className={styles.summaryStatLabel}>Ngừng hoạt động</span>
+              <span className={styles.summaryStatValue}>{loading || bothFailed ? '—' : summary.inactive}</span>
+            </div>
+            <div className={styles.summaryStat}>
+              <span className={styles.summaryStatLabel}>Chưa phân loại</span>
+              <span className={`${styles.summaryStatValue} ${summary.unclassified ? styles.summaryStatWarn : ''}`}>
+                {loading || bothFailed || summary.unclassified === null ? '—' : summary.unclassified}
+              </span>
+            </div>
+          </section>
+        ) : (
+          <Notice tone="info" title={`Đang xem phạm vi quản trị riêng: ${SUPPLIER_DIRECTORY_SCOPE_LABELS[directoryScope]}`}>
+            <p>
+              Các bản ghi nội bộ/mô phỏng/chưa xác định nguồn được tách biệt hoàn toàn khỏi danh mục và chỉ số KPI nhà cung ứng thương mại.
+              Hệ thống không gọi phân loại năng lực thương mại trên phạm vi này.
+            </p>
+          </Notice>
+        )}
 
         {!loading && dataState.classificationError && !bothFailed && (
           <Notice tone="warning" title="Chưa tải được dữ liệu phân loại năng lực">
@@ -438,6 +508,31 @@ export function SupplierOperationsPage() {
                 onChange={(e) => updateQuery({ q: e.target.value || null })}
               />
             </Field>
+
+            {canInspectInternalScope && (
+              <Field htmlFor="ops-suppliers-scope" label="Phạm vi nguồn cung">
+                <select
+                  id="ops-suppliers-scope"
+                  className={controls.select}
+                  value={directoryScope}
+                  onChange={(e) => {
+                    const nextScope = e.target.value as SupplierDirectoryScope
+                    updateQuery({
+                      scope: nextScope === 'COMMERCIAL' ? null : nextScope,
+                      type: null,
+                      cap: null,
+                      eng: null,
+                    })
+                  }}
+                >
+                  <option value="COMMERCIAL">{SUPPLIER_DIRECTORY_SCOPE_LABELS.COMMERCIAL}</option>
+                  <option value="INTERNAL_SHIP">{SUPPLIER_DIRECTORY_SCOPE_LABELS.INTERNAL_SHIP}</option>
+                  <option value="INTERNAL_FLEET">{SUPPLIER_DIRECTORY_SCOPE_LABELS.INTERNAL_FLEET}</option>
+                  <option value="CASMS_SIMULATION_ONLY">{SUPPLIER_DIRECTORY_SCOPE_LABELS.CASMS_SIMULATION_ONLY}</option>
+                  <option value="UNRESOLVED_SOURCE">{SUPPLIER_DIRECTORY_SCOPE_LABELS.UNRESOLVED_SOURCE}</option>
+                </select>
+              </Field>
+            )}
 
             {supplierTypes.length > 0 && (
               <Field htmlFor="ops-suppliers-type" label="Loại hình">
@@ -541,7 +636,11 @@ export function SupplierOperationsPage() {
                 ? 'Đang đối chiếu danh sách nhà cung ứng bên ngoài…'
                 : `Hiển thị ${paged.startIndex}–${paged.endIndex} / ${paged.totalItems} nhà cung ứng phù hợp`}
             </span>
-            <span>Đã loại trừ nguồn tàu nội bộ khỏi danh mục đối tác bên ngoài.</span>
+            <span>
+              {isCommercialScope
+                ? 'Đã loại trừ nguồn tàu nội bộ và dữ liệu mô phỏng khỏi danh mục đối tác thương mại.'
+                : `Phạm vi quản trị riêng: ${SUPPLIER_DIRECTORY_SCOPE_LABELS[directoryScope]}.`}
+            </span>
           </div>
 
           {loading ? (
@@ -577,7 +676,11 @@ export function SupplierOperationsPage() {
                       <Link to={routes.operations.suppliers.detail(row.supplierId)} className={styles.identityPrimary}>
                         {row.supplierName}
                       </Link>
-                      {row.supplierType && <span className={styles.identitySecondary}>{formatSupplierTypeLabel(row.supplierType)}</span>}
+                      {row.supplierType && (
+                        <span className={styles.identitySecondary}>
+                          {isCommercialScope ? formatSupplierTypeLabel(row.supplierType) : SUPPLIER_DIRECTORY_SCOPE_LABELS[directoryScope]}
+                        </span>
+                      )}
                     </div>
                     <div className={styles.statusStack}>
                       <Badge label={SUPPLIER_STATUS_LABELS[row.status]} tone={supplierStatusTone(row.status)} />
@@ -622,7 +725,11 @@ export function SupplierOperationsPage() {
                         <Link to={routes.operations.suppliers.detail(row.supplierId)} className={styles.identityPrimary}>
                           {row.supplierName}
                         </Link>
-                        {row.supplierType && <span className={styles.identitySecondary}>{formatSupplierTypeLabel(row.supplierType)}</span>}
+                        {row.supplierType && (
+                        <span className={styles.identitySecondary}>
+                          {isCommercialScope ? formatSupplierTypeLabel(row.supplierType) : SUPPLIER_DIRECTORY_SCOPE_LABELS[directoryScope]}
+                        </span>
+                      )}
                       </div>
                     </td>
                     <td>{renderCapabilities(row)}</td>

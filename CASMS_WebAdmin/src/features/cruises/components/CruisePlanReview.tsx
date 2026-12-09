@@ -351,7 +351,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
  const supplement=Boolean(data&&['SUBMITTED','APPROVED'].includes(data.planStatus))
  const submitLabel=supplement?'Gửi bổ sung hồ sơ':'Gửi hồ sơ xét duyệt'
  const actionLabel=(value:MainflowAction)=>value==='ready'?'Xác nhận sẵn sàng mở bán':value==='approve'?'Phê duyệt kế hoạch':value==='reject'?'Từ chối kế hoạch':value==='request-revision'?'Yêu cầu chỉnh sửa kế hoạch':businessCopy(actionKeys[value])
- const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&evidenceMissing)||(action==='submit'&&(!dossierValid||Boolean(data?.planBlockers.length)))||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
+ const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&(evidenceMissing||Boolean(data?.planBlockers.length)))||(action==='submit'&&(!dossierValid||Boolean(data?.planBlockers.length)))||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
    {action==='submit'&&<>
     <p><strong>{data?.cruiseCode}</strong> · {supplement?'Bổ sung các nhóm hồ sơ được trả lại hoặc chưa gửi.':data?.unifiedPackageReview?'Gửi kế hoạch, các gói và phiên bản giá đã chọn cùng thuế/phí để xét duyệt chung.':'Gửi kế hoạch và hồ sơ chuẩn bị cho Quản lý vận hành.'}</p>
     {dossier.loading&&<Loading label="Đang đối chiếu hồ sơ chuẩn bị…"/>}
@@ -441,7 +441,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
  }
  const reviewActions=data&&availableActions.length>0&&<div className={styles.reviewDecision}>
   {availableActions.length>0&&<p>{manager?'Gửi hồ sơ chuyến khởi hành cho Quản lý vận hành.':'Quyết định kế hoạch'}</p>}
-  <div className={styles.planActions}>{availableActions.map(a=><Button key={a} tone={a==='submit'||a==='approve'?'primary':a==='reject'?'danger':'secondary'} disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(a==='submit'&&data.planBlockers.length>0)||(a==='approve'&&evidenceMissing)} onClick={()=>{setAction(a);setReason('');setSuccess('')}}>{a==='submit'?submitLabel:actionLabel(a)}</Button>)}</div>
+  <div className={styles.planActions}>{availableActions.map(a=><Button key={a} tone={a==='submit'||a==='approve'?'primary':a==='reject'?'danger':'secondary'} disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(a==='submit'&&data.planBlockers.length>0)||(a==='approve'&&(evidenceMissing||data.planBlockers.length>0))} onClick={()=>{setAction(a);setReason('');setSuccess('')}}>{a==='submit'?submitLabel:actionLabel(a)}</Button>)}</div>
  </div>
  return <Panel className={`${styles.reviewPanel} ${mode==='review' ? styles.operationsReview : ''}`}>
   {mode!=='dossier'&&(<header className={styles.reviewHeader}><h2>{manager?'Hồ sơ chuyến khởi hành':'Xét duyệt hồ sơ chuyến khởi hành'}</h2><Button tone="text" disabled={busy||query.loading} onClick={query.retry}>Tải lại kế hoạch</Button></header>)}
@@ -733,6 +733,7 @@ function PlanWindows({data,onSaved,editable=true,preserveDraftOnRefresh=false}:{
 }
 
 function crmDossierBlockerTarget(code: string): { section: DepartureSection; focus: string; label: string } | null {
+ if (code === 'ECONOMICS_FORECAST_INVALID' || code.startsWith('FORECAST_')) return { section: 'overview', focus: 'crm-economics', label: 'Xem phương án kinh tế' }
  if (code.startsWith('CABIN_RATE_')) return { section: 'fare-packages', focus: 'crm-room-rates', label: 'Xem giá phòng' }
  if (code.startsWith('STAFFING_') || code.startsWith('INSURANCE_')) return { section: 'staff', focus: 'crm-coordination', label: 'Xem phối hợp chuyến' }
  if (code.startsWith('REGULATION_')) return { section: 'fare-packages', focus: 'crm-regulation-documents', label: 'Xem quy định áp dụng' }

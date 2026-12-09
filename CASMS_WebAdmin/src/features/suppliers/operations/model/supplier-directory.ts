@@ -9,6 +9,105 @@ export const EXCLUDED_INTERNAL_SUPPLIER_TYPES = new Set([
   'CASMS_SIMULATION_ONLY',
 ])
 
+export type SupplierDirectoryScope =
+  | 'COMMERCIAL'
+  | 'INTERNAL_SHIP'
+  | 'INTERNAL_FLEET'
+  | 'CASMS_SIMULATION_ONLY'
+  | 'UNRESOLVED_SOURCE'
+
+export const SUPPLIER_DIRECTORY_SCOPE_LABELS: Record<SupplierDirectoryScope, string> = {
+  COMMERCIAL: 'Nhà cung ứng thương mại',
+  INTERNAL_SHIP: 'Nguồn lực tàu nội bộ (INTERNAL_SHIP)',
+  INTERNAL_FLEET: 'Đội tàu nội bộ (INTERNAL_FLEET)',
+  CASMS_SIMULATION_ONLY: 'Dữ liệu mô phỏng (CASMS_SIMULATION_ONLY)',
+  UNRESOLVED_SOURCE: 'Nguồn chưa xác định (UNRESOLVED_SOURCE)',
+}
+
+export function parseSupplierDirectoryScope(raw: string | null | undefined, allowInternal: boolean): SupplierDirectoryScope {
+  if (!allowInternal) return 'COMMERCIAL'
+  if (
+    raw === 'INTERNAL_SHIP'
+    || raw === 'INTERNAL_FLEET'
+    || raw === 'CASMS_SIMULATION_ONLY'
+    || raw === 'UNRESOLVED_SOURCE'
+  ) {
+    return raw
+  }
+  return 'COMMERCIAL'
+}
+
+export function buildScopedInternalSupplierRows(
+  identities: readonly SupplierListItem[],
+  scope: Exclude<SupplierDirectoryScope, 'COMMERCIAL'>,
+): SupplierDirectoryRow[] {
+  const rows: SupplierDirectoryRow[] = []
+  for (const item of identities) {
+    const normalizedType = item.supplierType?.trim().toUpperCase() ?? ''
+    if (normalizedType !== scope) continue
+    rows.push({
+      supplierId: item.id,
+      supplierName: item.supplierName,
+      supplierType: normalizedType,
+      contactName: item.contactName,
+      contactPhone: item.contactPhone,
+      contactEmail: item.contactEmail,
+      status: item.status,
+      verificationStatus: item.verificationStatus,
+      updatedAt: item.updatedAt ?? null,
+      engagementType: null,
+      capabilities: [],
+      classificationState: 'UNAVAILABLE',
+      hasIdentityData: true,
+    })
+  }
+  return rows
+}
+
+export type SupplierDeleteProbe =
+  | { kind: 'FOUND'; supplierId: string }
+  | { kind: 'NOT_FOUND' }
+  | { kind: 'ERROR'; status?: number; message: string }
+
+export type SupplierDeleteReconcileResult =
+  | { outcome: 'VERIFIED_DELETED'; clearLock: true }
+  | { outcome: 'STILL_EXISTS'; clearLock: false; message: string }
+  | { outcome: 'KEEP_LOCK'; clearLock: false; message: string }
+
+/**
+ * ECO-R1.7: Identity-specific delete reconciliation via GET /api/suppliers/{supplierId}.
+ * Absence from filtered commercial list NEVER proves deletion; only definitive authorized 404 does.
+ */
+export function reconcileSupplierDeleteProbe(
+  expectedSupplierId: string,
+  probe: SupplierDeleteProbe,
+): SupplierDeleteReconcileResult {
+  if (probe.kind === 'NOT_FOUND') {
+    return { outcome: 'VERIFIED_DELETED', clearLock: true }
+  }
+  if (probe.kind === 'FOUND') {
+    if (probe.supplierId !== expectedSupplierId) {
+      return {
+        outcome: 'KEEP_LOCK',
+        clearLock: false,
+        message: 'Định danh nhà cung ứng đọc lại không khớp bản ghi cần đối chiếu. Tiếp tục giữ khóa.',
+      }
+    }
+    return {
+      outcome: 'STILL_EXISTS',
+      clearLock: false,
+      message: 'Nhà cung ứng vẫn tồn tại trên máy chủ (theo truy vấn định danh trực tiếp). Chưa thể xác nhận thao tác xóa trước đó đã hoàn tất — tiếp tục giữ khóa.',
+    }
+  }
+  return {
+    outcome: 'KEEP_LOCK',
+    clearLock: false,
+    message: probe.status === 403
+      ? 'Không đủ quyền đối chiếu trực tiếp bản ghi nhà cung ứng (403). Không thể kết luận đã xóa — tiếp tục giữ khóa.'
+      : probe.message || 'Chưa đối chiếu được trạng thái xóa trực tiếp từ máy chủ. Tiếp tục giữ khóa.',
+  }
+}
+
 export type ClassificationState = 'CLASSIFIED' | 'UNCLASSIFIED' | 'UNAVAILABLE'
 
 export type SupplierDirectorySort = 'name_asc' | 'name_desc' | 'status' | 'updated_desc'

@@ -5,7 +5,7 @@ import type { CabinProposal, CrmRead, Forecast, RegulationDocuments, SupplyCosts
 import type { PlanView } from '../api/mainflow-api'
 import type { Selection } from '../api/plan-packages'
 import type { CurrentSaleTerms } from '../api/sale-terms'
-import { economicsWarnings, formatDecimal, formatMoney, supplyComponents } from '../model/crm-v3-economics'
+import { economicsWarnings, formatDecimal, formatEconomicsBlocker, formatMoney, formatPercent, supplyComponents } from '../model/crm-v3-economics'
 import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import { saleScopeLabels, type CrmCommercialEvidence } from '../model/crm-commercial-scope'
 import { selectCrmCommercialSource } from '../model/commercial-terms'
@@ -46,15 +46,26 @@ export function CrmDossierSummary({ section, data, plan, planCurrent, onSection 
   if (section === 'economics') {
     const f = data.forecast.data
     const warnings = f && !data.forecast.stale ? economicsWarnings(f, data.capacity, data.budgetAmount) : []
+    const forecastBlockers = f && !data.forecast.stale ? (f.blockers ?? []) : []
     return <div className={styles.section}>
       <h3>Phương án kinh tế hiện tại</h3>
-      {data.canReadEconomics ? <CrmReadFeedback query={data.forecast} label="dự báo hòa vốn" /> : <p>Chưa có quyền xem dự báo.</p>}
+      {data.canReadEconomics ? <CrmReadFeedback query={data.forecast} label="dự báo kinh tế" /> : <p>Chưa có quyền xem dự báo.</p>}
       <RecordFacts entries={[
         ['Ngân sách vận hành', formatMoney(data.budgetAmount)],
+        ...(f?.totalRevenueVnd != null ? [['Tổng doanh thu dự kiến', formatMoney(f.totalRevenueVnd)] as [string, string]] : []),
         ['Chi phí dự toán', formatMoney(f?.projectedCostVnd)],
+        ...(f?.projectedProfitVnd != null ? [['Lợi nhuận dự kiến', formatMoney(f.projectedProfitVnd)] as [string, string]] : []),
+        ...(f?.profitMarginPercent != null ? [['Tỷ suất lợi nhuận', formatPercent(f.profitMarginPercent)] as [string, string]] : []),
+        ...(f?.plannedRoomsTotal != null ? [['Phòng dự kiến', formatDecimal(f.plannedRoomsTotal, 'phòng')] as [string, string]] : []),
+        ...(f?.derivedAvgOccupancy != null ? [['Công suất bình quân', `${formatDecimal(f.derivedAvgOccupancy)} khách/phòng`] as [string, string]] : []),
         ['Khách tối thiểu vận hành', formatDecimal(f?.minimumOperationalPassengers, 'khách')],
         ['Khách cần để hòa vốn', formatDecimal(f?.breakEvenPassengers, 'khách')],
       ]} />
+      {forecastBlockers.length > 0 && (
+        <Notice tone="warning" title="Điều kiện kinh tế cần xử lý">
+          <ul>{forecastBlockers.map(code => <li key={code}>{formatEconomicsBlocker(code)}</li>)}</ul>
+        </Notice>
+      )}
       {warnings.length > 0 && <Notice tone="warning" title="Các mốc cần cân nhắc"><ul>{warnings.map(item => <li key={item}>{item}</li>)}</ul></Notice>}
       <div>{go('overview', 'Mở phương án kinh tế', 'crm-economics')}</div>
     </div>

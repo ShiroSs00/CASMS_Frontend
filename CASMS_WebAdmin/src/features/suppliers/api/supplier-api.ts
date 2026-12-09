@@ -102,18 +102,36 @@ export function supplierMatchesPutPayload(latest: SupplierDto, payload: Supplier
   )
 }
 
+export type SupplierListOptions = {
+  supplierType?: string
+  includeInternal?: boolean
+}
+
+export function buildSupplierListQuery(options?: SupplierListOptions): Record<string, string | boolean> | undefined {
+  if (!options) return undefined
+  const query: Record<string, string | boolean> = {}
+  if (options.supplierType && options.supplierType.trim()) {
+    query.supplierType = options.supplierType.trim()
+  }
+  if (options.includeInternal === true) {
+    query.includeInternal = true
+  }
+  return Object.keys(query).length > 0 ? query : undefined
+}
+
 export const supplierApi = {
-  async list(): Promise<SupplierListItem[]> {
-    const data = await apiRequest<SupplierDto[]>('/suppliers')
+  async list(options?: SupplierListOptions, signal?: AbortSignal): Promise<SupplierListItem[]> {
+    const query = buildSupplierListQuery(options)
+    const data = await apiRequest<SupplierDto[]>('/suppliers', { query, signal })
     return data.map(mapSupplier)
   },
 
-  async getRaw(id: string): Promise<SupplierDto> {
-    return apiRequest<SupplierDto>(`/suppliers/${id}`)
+  async getRaw(id: string, signal?: AbortSignal): Promise<SupplierDto> {
+    return apiRequest<SupplierDto>(`/suppliers/${encodeURIComponent(id)}`, { signal })
   },
 
-  async get(id: string): Promise<SupplierListItem> {
-    const data = await apiRequest<SupplierDto>(`/suppliers/${id}`)
+  async get(id: string, signal?: AbortSignal): Promise<SupplierListItem> {
+    const data = await apiRequest<SupplierDto>(`/suppliers/${encodeURIComponent(id)}`, { signal })
     return mapSupplier(data)
   },
 

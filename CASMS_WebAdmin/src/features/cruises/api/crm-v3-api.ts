@@ -18,6 +18,13 @@ export type CostLine = Omit<CostInput, 'lineKey' | 'expectedRevision' | 'quantit
   lineKey: string; revision: number; ownerRole: string; quantity: Decimal; unitCost: Decimal
   estimatedVnd: Decimal | null; status: string
 }
+export type PackagePriceOption = {
+  packageId: string
+  packageCode: string
+  packageName: string
+  netPriceVnd: Decimal | null
+  status: string
+}
 export type Assumption = {
   revision: number; minimumOperationalPassengers: number | null; forecastNetFareVnd: Decimal | null
   forecastAncillaryNetVnd: Decimal | null; assumptionNote: string | null
@@ -25,6 +32,10 @@ export type Assumption = {
   forecastPackageCount: number | null
   forecastPackageNetVnd: Decimal | null
   forecastAvgOccupancy: Decimal | null
+  derivedAvgOccupancy: Decimal | null
+  suggestedPackageCount: number | null
+  packageOptions: PackagePriceOption[]
+  blockers: string[]
 }
 export type AssumptionInput = {
   expectedRevision: number
@@ -35,13 +46,26 @@ export type AssumptionInput = {
   forecastRoomsByType: Record<string, number> | null
   forecastPackageCount: number | null
   forecastPackageNetVnd: string | null
-  forecastAvgOccupancy: string | null
+  forecastAvgOccupancy?: string | null
 }
 export type Forecast = {
   status: 'COMPLETE' | 'INCOMPLETE' | 'NO_FINITE_BREAK_EVEN'
   passengers: number | null; minimumOperationalPassengers: number | null; fixedVnd: Decimal | null
   variablePerPassengerVnd: Decimal | null; projectedCostVnd: Decimal | null; contributionVnd: Decimal | null
   projectedMenuRevenueVnd?: Decimal | null
+  roomRevenueVnd?: Decimal | null
+  packageRevenueVnd?: Decimal | null
+  ancillaryRevenueVnd?: Decimal | null
+  totalRevenueVnd?: Decimal | null
+  projectedProfitVnd?: Decimal | null
+  profitMarginPercent?: Decimal | null
+  derivedAvgOccupancy?: Decimal | null
+  plannedRoomsTotal?: number | null
+  plannedRoomMaxCapacity?: number | null
+  suggestedPackageCount?: number | null
+  packagePriceBasis?: string | null
+  breakEvenNote?: string | null
+  blockers?: string[]
   breakEvenPassengers: Decimal | null; requiredAverageNetVnd: Decimal | null
   costGroups?: SupplyCostGroup[]
 }
@@ -65,6 +89,23 @@ export type ShipCabinInventoryByType = {
   sellableCount: number
   maxCapacityPerRoom: number
   totalPhysicalCapacity: number
+  availableSingleCabins?: number | null
+  availableDoubleCabins?: number | null
+  maxForecastRooms?: number | null
+  maxForecastPassengers?: number | null
+  hasForecastLimits?: boolean
+}
+export type CruiseInventorySummary = {
+  cruiseId: string
+  cruiseCode: string | null
+  shipId: string | null
+  shipName: string | null
+  physicalCapacity: number
+  totalCabins: number
+  operationalCabins: number
+  blockedCabins: number
+  cabinTypeInventory: ShipCabinInventoryByType[]
+  hasForecastLimits: boolean
 }
 export type SupplySelection = ServiceSupplySelection
 export type CabinProposal = {
@@ -266,7 +307,20 @@ const isNullableRoomsMap = (value: unknown): value is Record<string, number> | n
 }
 
 const checkCosts = (value: CostLine[]) => verified(value, Array.isArray(value) && value.every(line => Boolean(line?.lineKey) && isRevision(line.revision)))
-const checkAssumption = (value: Assumption): Assumption => {
+const isPackagePriceOption = (row: unknown): row is PackagePriceOption =>
+  isRow(row)
+  && isText(row.packageId) && row.packageId.trim().length > 0
+  && isText(row.packageCode) && row.packageCode.trim().length > 0
+  && isText(row.packageName) && row.packageName.trim().length > 0
+  && (row.netPriceVnd === undefined || isNullableDecimal(row.netPriceVnd))
+  && isText(row.status) && row.status.trim().length > 0
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => isText(item) && item.trim().length > 0)
+
+export const checkAssumption = (value: Assumption): Assumption => {
+  const rawOptions = (value as unknown as Row)?.packageOptions
+  const rawBlockers = (value as unknown as Row)?.blockers
   const valid = isRow(value)
     && isRevision(value.revision)
     && isNullablePositiveInt(value.minimumOperationalPassengers)
@@ -277,6 +331,10 @@ const checkAssumption = (value: Assumption): Assumption => {
     && isNullableNonNegativeInt(value.forecastPackageCount ?? null)
     && isNullableDecimal(value.forecastPackageNetVnd ?? null)
     && isNullableDecimal(value.forecastAvgOccupancy ?? null)
+    && (value.derivedAvgOccupancy === undefined || isNullableDecimal(value.derivedAvgOccupancy))
+    && (value.suggestedPackageCount === undefined || isNullableNonNegativeInt(value.suggestedPackageCount))
+    && (rawOptions === undefined || rawOptions === null || (Array.isArray(rawOptions) && rawOptions.every(isPackagePriceOption)))
+    && (rawBlockers === undefined || rawBlockers === null || isStringArray(rawBlockers))
   verified(value, valid)
   return {
     ...value,
@@ -284,6 +342,10 @@ const checkAssumption = (value: Assumption): Assumption => {
     forecastPackageCount: value.forecastPackageCount ?? null,
     forecastPackageNetVnd: value.forecastPackageNetVnd ?? null,
     forecastAvgOccupancy: value.forecastAvgOccupancy ?? null,
+    derivedAvgOccupancy: value.derivedAvgOccupancy ?? null,
+    suggestedPackageCount: value.suggestedPackageCount ?? null,
+    packageOptions: Array.isArray(rawOptions) ? rawOptions.map(opt => ({ ...opt, netPriceVnd: opt.netPriceVnd ?? null })) : [],
+    blockers: Array.isArray(rawBlockers) ? rawBlockers : [],
   }
 }
 const checkCostGroup = (row: unknown): row is SupplyCostGroup =>
@@ -303,8 +365,9 @@ const normalizeCostGroup = (row: SupplyCostGroup): SupplyCostGroup => ({
   variableVnd: row.variableVnd ?? null,
 })
 
-const checkForecast = (value: Forecast): Forecast => {
+export const checkForecast = (value: Forecast): Forecast => {
   const groups = value?.costGroups
+  const rawBlockers = (value as unknown as Row)?.blockers
   const valid = isRow(value)
     && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status)
     && isNullableNonNegativeInt(value.passengers)
@@ -313,12 +376,41 @@ const checkForecast = (value: Forecast): Forecast => {
     && isNullableDecimal(value.variablePerPassengerVnd)
     && isNullableDecimal(value.projectedCostVnd)
     && (value.projectedMenuRevenueVnd === undefined || isNullableDecimal(value.projectedMenuRevenueVnd))
+    && (value.roomRevenueVnd === undefined || isNullableDecimal(value.roomRevenueVnd))
+    && (value.packageRevenueVnd === undefined || isNullableDecimal(value.packageRevenueVnd))
+    && (value.ancillaryRevenueVnd === undefined || isNullableDecimal(value.ancillaryRevenueVnd))
+    && (value.totalRevenueVnd === undefined || isNullableDecimal(value.totalRevenueVnd))
+    && (value.projectedProfitVnd === undefined || isNullableDecimal(value.projectedProfitVnd))
+    && (value.profitMarginPercent === undefined || isNullableDecimal(value.profitMarginPercent))
+    && (value.derivedAvgOccupancy === undefined || isNullableDecimal(value.derivedAvgOccupancy))
+    && (value.plannedRoomsTotal === undefined || isNullableNonNegativeInt(value.plannedRoomsTotal))
+    && (value.plannedRoomMaxCapacity === undefined || isNullableNonNegativeInt(value.plannedRoomMaxCapacity))
+    && (value.suggestedPackageCount === undefined || isNullableNonNegativeInt(value.suggestedPackageCount))
+    && (value.packagePriceBasis === undefined || isNullableText(value.packagePriceBasis))
+    && (value.breakEvenNote === undefined || isNullableText(value.breakEvenNote))
+    && (rawBlockers === undefined || rawBlockers === null || isStringArray(rawBlockers))
     && isNullableDecimal(value.contributionVnd)
     && isNullableDecimal(value.breakEvenPassengers)
     && isNullableDecimal(value.requiredAverageNetVnd)
     && (groups === undefined || (Array.isArray(groups) && groups.every(checkCostGroup)))
   verified(value, valid)
-  return groups === undefined ? value : { ...value, costGroups: groups.map(normalizeCostGroup) }
+  return {
+    ...value,
+    roomRevenueVnd: value.roomRevenueVnd ?? null,
+    packageRevenueVnd: value.packageRevenueVnd ?? null,
+    ancillaryRevenueVnd: value.ancillaryRevenueVnd ?? null,
+    totalRevenueVnd: value.totalRevenueVnd ?? null,
+    projectedProfitVnd: value.projectedProfitVnd ?? null,
+    profitMarginPercent: value.profitMarginPercent ?? null,
+    derivedAvgOccupancy: value.derivedAvgOccupancy ?? null,
+    plannedRoomsTotal: value.plannedRoomsTotal ?? null,
+    plannedRoomMaxCapacity: value.plannedRoomMaxCapacity ?? null,
+    suggestedPackageCount: value.suggestedPackageCount ?? null,
+    packagePriceBasis: value.packagePriceBasis ?? null,
+    breakEvenNote: value.breakEvenNote ?? null,
+    blockers: Array.isArray(rawBlockers) ? rawBlockers : [],
+    costGroups: groups === undefined ? undefined : groups.map(normalizeCostGroup),
+  }
 }
 const checkSupply = (value: SupplyCosts): SupplyCosts => {
   const rawGroups = value?.costGroups
@@ -392,6 +484,158 @@ const checkRegulations = (value: unknown): RegulationDocuments => {
 
 type RawCabinSummary = { cabinType?: unknown; capacity?: unknown; status?: unknown }
 type RawCabinPage = { content?: unknown; totalPages?: unknown }
+
+const isNonNegativeInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+export function decodeCruiseInventorySummary(
+  raw: unknown,
+  expectedCruiseId: string,
+  expectedShipId?: string | null,
+): CruiseInventorySummary {
+  function fail(message = 'Chưa xác minh được tổng hợp tồn phòng của chuyến.'): never {
+    throw new ApiError(message, 502)
+  }
+  if (!isRow(raw)) fail()
+  const row = raw as Row
+  if (!isText(row.cruiseId) || row.cruiseId !== expectedCruiseId) {
+    fail('Tổng hợp tồn phòng không khớp mã chuyến khởi hành.')
+  }
+  const shipId = row.shipId === null || row.shipId === undefined ? null : isText(row.shipId) ? row.shipId : null
+  if (row.shipId !== null && row.shipId !== undefined && !isText(row.shipId)) fail()
+  if (expectedShipId && shipId && shipId !== expectedShipId) {
+    fail('Tổng hợp tồn phòng không khớp tàu đang gán cho chuyến.')
+  }
+  if (
+    !isNonNegativeInt(row.physicalCapacity)
+    || !isNonNegativeInt(row.totalCabins)
+    || !isNonNegativeInt(row.operationalCabins)
+    || !isNonNegativeInt(row.blockedCabins)
+  ) {
+    fail()
+  }
+  const rawList = row.cabinTypeInventory
+  if (!Array.isArray(rawList)) {
+    throw new ApiError('Chưa xác minh được danh sách tồn phòng theo loại phòng.', 502)
+  }
+  const seen = new Set<string>()
+  let allHaveForecastLimits = rawList.length > 0
+  const cabinTypeInventory: ShipCabinInventoryByType[] = []
+  for (const item of rawList) {
+    if (!isRow(item)) fail()
+    const rawType = item.cabinType
+    if (!isText(rawType) || !rawType.trim()) fail()
+    const cabinType = rawType.trim().toUpperCase()
+    if (seen.has(cabinType)) fail('Danh sách tổng hợp tồn phòng có loại phòng bị trùng lặp.')
+    seen.add(cabinType)
+
+    if (!isNonNegativeInt(item.totalCabins)) fail()
+    const total = item.totalCabins
+    const operational = isNonNegativeInt(item.operationalCabins)
+      ? item.operationalCabins
+      : isNonNegativeInt(item.availableCabins)
+        ? item.availableCabins
+        : total
+    const physicalCap = isNonNegativeInt(item.totalCapacity)
+      ? item.totalCapacity
+      : isNonNegativeInt(item.physicalCapacity)
+        ? item.physicalCapacity
+        : total * 2
+
+    const hasAnyAdditive = (
+      item.availableSingleCabins !== undefined
+      || item.availableDoubleCabins !== undefined
+      || item.maxForecastRooms !== undefined
+      || item.maxForecastPassengers !== undefined
+    )
+    let availableSingleCabins: number | null = null
+    let availableDoubleCabins: number | null = null
+    let maxForecastRooms: number | null = null
+    let maxForecastPassengers: number | null = null
+    let hasForecastLimits = false
+
+    if (hasAnyAdditive) {
+      const allPresent = (
+        item.availableSingleCabins !== null && item.availableSingleCabins !== undefined
+        && item.availableDoubleCabins !== null && item.availableDoubleCabins !== undefined
+        && item.maxForecastRooms !== null && item.maxForecastRooms !== undefined
+        && item.maxForecastPassengers !== null && item.maxForecastPassengers !== undefined
+      )
+      const allNull = (
+        (item.availableSingleCabins === null || item.availableSingleCabins === undefined)
+        && (item.availableDoubleCabins === null || item.availableDoubleCabins === undefined)
+        && (item.maxForecastRooms === null || item.maxForecastRooms === undefined)
+        && (item.maxForecastPassengers === null || item.maxForecastPassengers === undefined)
+      )
+      if (!allPresent && !allNull) {
+        fail('Dữ liệu giới hạn phòng đơn/đôi dự báo không đầy đủ.')
+      }
+      if (allPresent) {
+        if (
+          !isNonNegativeInt(item.availableSingleCabins)
+          || !isNonNegativeInt(item.availableDoubleCabins)
+          || !isNonNegativeInt(item.maxForecastRooms)
+          || !isNonNegativeInt(item.maxForecastPassengers)
+        ) {
+          fail('Giới hạn phòng đơn/đôi dự báo phải là số nguyên không âm.')
+        }
+        if (item.maxForecastRooms !== item.availableSingleCabins + item.availableDoubleCabins) {
+          fail('Tổng số phòng dự báo tối đa không khớp tổng phòng đơn và phòng đôi.')
+        }
+        if (item.maxForecastPassengers !== item.availableSingleCabins + 2 * item.availableDoubleCabins) {
+          fail('Sức chứa khách dự báo tối đa không khớp công thức phòng đơn + 2 × phòng đôi.')
+        }
+        if (item.maxForecastRooms > total) {
+          fail('Số phòng dự báo tối đa vượt quá tổng số phòng của loại phòng.')
+        }
+        availableSingleCabins = item.availableSingleCabins
+        availableDoubleCabins = item.availableDoubleCabins
+        maxForecastRooms = item.maxForecastRooms
+        maxForecastPassengers = item.maxForecastPassengers
+        hasForecastLimits = true
+      } else {
+        allHaveForecastLimits = false
+      }
+    } else {
+      allHaveForecastLimits = false
+    }
+
+    cabinTypeInventory.push({
+      cabinType,
+      physicalCount: total,
+      sellableCount: operational,
+      maxCapacityPerRoom: availableDoubleCabins != null ? (availableDoubleCabins > 0 ? 2 : 1) : 2,
+      totalPhysicalCapacity: physicalCap,
+      availableSingleCabins,
+      availableDoubleCabins,
+      maxForecastRooms,
+      maxForecastPassengers,
+      hasForecastLimits,
+    })
+  }
+  cabinTypeInventory.sort((a, b) => a.cabinType.localeCompare(b.cabinType))
+  return {
+    cruiseId: row.cruiseId as string,
+    cruiseCode: isText(row.cruiseCode) ? row.cruiseCode : null,
+    shipId,
+    shipName: isText(row.shipName) ? row.shipName : null,
+    physicalCapacity: row.physicalCapacity as number,
+    totalCabins: row.totalCabins as number,
+    operationalCabins: row.operationalCabins as number,
+    blockedCabins: row.blockedCabins as number,
+    cabinTypeInventory,
+    hasForecastLimits: allHaveForecastLimits,
+  }
+}
+
+async function fetchCruiseInventorySummary(
+  cruiseId: string,
+  expectedShipId?: string | null,
+  signal?: AbortSignal,
+): Promise<CruiseInventorySummary> {
+  const res = await apiRequest<unknown>(`/cruise/${encodeURIComponent(cruiseId)}/inventory-summary`, { signal })
+  return decodeCruiseInventorySummary(res, cruiseId, expectedShipId)
+}
 
 async function fetchShipCabinInventory(shipId: string, signal?: AbortSignal): Promise<ShipCabinInventoryByType[]> {
   const rows: RawCabinSummary[] = []
@@ -479,6 +723,7 @@ export const crmV3Api = {
   saveAssumption: (id: string, body: AssumptionInput) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { method: 'PUT', body })
     .then(checkAssumption)
     .then(value => verified(value, value.revision === body.expectedRevision + 1)),
+  cruiseInventorySummary: fetchCruiseInventorySummary,
   shipCabinInventory: fetchShipCabinInventory,
   forecast: (id: string, signal: AbortSignal) => apiRequest<Forecast>(`${preparationPath(id)}/economics-forecast`, { signal }).then(checkForecast),
   supplyCosts: (id: string, signal: AbortSignal) => apiRequest<SupplyCosts>(`${preparationPath(id)}/supply-costs`, { signal }).then(checkSupply),

@@ -5,7 +5,17 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
 import { crmV3Api, type Assumption, type CabinProposal, type CostInput, type CostLine, type SupplyCosts } from '../api/crm-v3-api'
 import { formatOperatingBudget, type OperatingBudget } from '../api/preparation-api'
-import { buildRoomMixRows, compareDecimals, decimalText, formatDecimal, formatMoney, readDecimalInput } from '../model/crm-v3-economics'
+import {
+  buildRoomMixRows,
+  compareDecimals,
+  decimalText,
+  formatDecimal,
+  formatEconomicsBlocker,
+  formatMoney,
+  formatPackagePriceBasis,
+  formatPercent,
+  readDecimalInput,
+} from '../model/crm-v3-economics'
 import { CrmEconomicsCostBreakdown } from './CrmEconomicsCostBreakdown'
 import { CrmForecastAssumptionForm } from './CrmForecastAssumptionForm'
 import { CrmForecastRoomMix } from './CrmForecastRoomMix'
@@ -173,7 +183,7 @@ export function CrmEconomics({
   const forecastKey = `crm-economics-forecast:${cruiseId}`
   const supplyKey = `crm-supply-costs:${cruiseId}`
   const cabinKey = `crm-cabin-rates:${cruiseId}`
-  const inventoryKey = `crm-ship-cabin-inventory:${shipId ?? 'none'}`
+  const inventoryKey = `crm-cruise-inventory-summary:${cruiseId}:${shipId ?? 'none'}`
 
   const lines = useReadQuery(`${lineKey}:${refreshKey}`, useCallback(signal => crmV3Api.costLines(cruiseId, signal), [cruiseId]), lineKey)
   const assumption = useReadQuery(`${assumptionKey}:${refreshKey}`, useCallback(signal => crmV3Api.assumption(cruiseId, signal), [cruiseId]), assumptionKey)
@@ -193,12 +203,18 @@ export function CrmEconomics({
   )
   const cabinProposals = cabinProposalsQuery ?? fallbackProposals
 
-  const canReadCabins = Boolean(shipId) && access.has('CABIN_READ')
+  // ECO-R1.1: GET /api/cruise/{cruiseId}/inventory-summary allows CRUISE_READ / BOOKING_READ / CRUISE_PREPARATION_SUBMIT / CRUISE_PREPARATION_CONFIRM (no CABIN_READ required).
+  const canReadInventorySummary = Boolean(cruiseId) && (
+    access.has('CRUISE_READ')
+    || access.has('BOOKING_READ')
+    || access.has('CRUISE_PREPARATION_SUBMIT')
+    || access.has('CRUISE_PREPARATION_CONFIRM')
+  )
   const inventoryQuery = useReadQuery(
-    `${inventoryKey}:${refreshKey}:${canReadCabins}`,
+    `${inventoryKey}:${refreshKey}:${canReadInventorySummary}`,
     useCallback(
-      signal => (canReadCabins && shipId ? crmV3Api.shipCabinInventory(shipId, signal) : Promise.resolve(null)),
-      [canReadCabins, shipId],
+      signal => (canReadInventorySummary ? crmV3Api.cruiseInventorySummary(cruiseId, shipId, signal) : Promise.resolve(null)),
+      [canReadInventorySummary, cruiseId, shipId],
     ),
     inventoryKey,
   )
@@ -214,8 +230,8 @@ export function CrmEconomics({
   const a = assumption.data
 
   const roomMixRows = useMemo(
-    () => buildRoomMixRows(cabinProposals.data, inventoryQuery.data, a?.forecastRoomsByType ?? null),
-    [cabinProposals.data, inventoryQuery.data, a?.forecastRoomsByType],
+    () => buildRoomMixRows(cabinProposals.data, inventoryQuery.data?.cabinTypeInventory ?? null, a?.forecastRoomsByType ?? null),
+    [cabinProposals.data, inventoryQuery.data?.cabinTypeInventory, a?.forecastRoomsByType],
   )
 
   // Distinguish V3 room-mix workflow from historical legacy fare assumptions using verified workflow evidence, never dates.
@@ -227,13 +243,13 @@ export function CrmEconomics({
       || a?.forecastNetFareVnd == null,
     )
 
-  const inventoryAvailable = Boolean(canReadCabins && inventoryQuery.data && !inventoryQuery.error)
+  const inventoryAvailable = Boolean(canReadInventorySummary && inventoryQuery.data && !inventoryQuery.error)
   const inventoryUnavailableReason = !shipId
-    ? 'Chuyến chưa chọn tàu nên chưa có kiểm đếm phòng vật lý.'
-    : !canReadCabins
-      ? 'Tài khoản hiện tại không có quyền đọc danh sách phòng vật lý theo tàu (CABIN_READ). Hệ thống sẽ kiểm tra sức chứa phòng trên máy chủ khi lưu và tính dự báo.'
+    ? 'Chuyến chưa chọn tàu nên chưa có tổng hợp tồn phòng dự báo.'
+    : !canReadInventorySummary
+      ? 'Tài khoản hiện tại không có quyền đọc tổng hợp tồn phòng chuyến. Máy chủ sẽ kiểm tra giới hạn phòng đơn/đôi khi lưu và tính dự báo.'
       : inventoryQuery.error
-        ? 'Chưa tải được danh sách phòng vật lý theo tàu. Hệ thống vẫn kiểm tra sức chứa phòng trên máy chủ.'
+        ? `Chưa tải được tổng hợp tồn phòng của chuyến (${inventoryQuery.error.message}). Máy chủ vẫn kiểm tra giới hạn phòng đơn/đôi khi lưu.`
         : undefined
 
   const incompleteReasons = useMemo(() => {
@@ -309,27 +325,76 @@ export function CrmEconomics({
   }
 
   const statusMeta = f ? forecastStatusMeta[f.status] : null
+  const canonicalBlockers = useMemo(() => {
+    const merged = [...(f?.blockers ?? []), ...(a?.blockers ?? [])]
+    return Array.from(new Set(merged))
+  }, [f?.blockers, a?.blockers])
+
+  const revenueBreakdown = useMemo(() => {
+    if (!f) return []
+    const items = [
+      { key: 'room', label: 'Doanh thu phòng', value: f.roomRevenueVnd ?? null, barClass: styles.revenueBarRoom },
+      { key: 'package', label: 'Gói dịch vụ', value: f.packageRevenueVnd ?? null, barClass: styles.revenueBarPackage },
+      { key: 'ancillary', label: 'Phụ trợ', value: f.ancillaryRevenueVnd ?? null, barClass: styles.revenueBarAncillary },
+      { key: 'menu', label: 'Thực đơn', value: f.projectedMenuRevenueVnd ?? null, barClass: styles.revenueBarMenu },
+    ]
+    const totalNum = f.totalRevenueVnd != null ? Number(decimalText(f.totalRevenueVnd)) : NaN
+    const fallbackSum = items.reduce((sum, item) => {
+      const n = item.value != null ? Number(decimalText(item.value)) : 0
+      return sum + (Number.isFinite(n) && n > 0 ? n : 0)
+    }, 0)
+    const denom = Number.isFinite(totalNum) && totalNum > 0 ? totalNum : fallbackSum
+    return items.map(item => {
+      const num = item.value != null ? Number(decimalText(item.value)) : NaN
+      const pct = denom > 0 && Number.isFinite(num) && num > 0 ? Math.min(100, Math.round((num / denom) * 100)) : 0
+      return { ...item, pct }
+    })
+  }, [f])
+
+  const profitSign = f?.projectedProfitVnd != null ? compareDecimals(f.projectedProfitVnd, '0') : null
+  const marginSign = f?.profitMarginPercent != null ? compareDecimals(f.profitMarginPercent, '0') : null
+  const milestoneMax = Math.max(
+    f?.plannedRoomMaxCapacity ?? 0,
+    f?.passengers ?? 0,
+    f?.minimumOperationalPassengers ?? 0,
+    f?.breakEvenPassengers != null ? Math.ceil(Number(decimalText(f.breakEvenPassengers)) || 0) : 0,
+    shipCapacity ?? 0,
+    1,
+  )
+  const expectedPct = f?.passengers != null ? Math.min(100, Math.round((f.passengers / milestoneMax) * 100)) : 0
+  const belowBreakEven = Boolean(
+    f?.passengers != null
+    && f?.breakEvenPassengers != null
+    && compareDecimals(f.passengers, f.breakEvenPassengers) === -1,
+  )
 
   return <Panel title="Phương án kinh tế" id={anchorId}>
     <div className={styles.section}>
       {saved && <p role="status">{saved}</p>}
       {!canEdit && <p className={styles.muted}>Quyền cập nhật phụ thuộc người phụ trách và trạng thái hồ sơ.</p>}
 
-      {/* 1. Forecast status and major indicators */}
-      <section className={styles.econBlock} aria-label="Trạng thái dự báo và chỉ số chính">
+      {/* 1. Forecast status, capacity KPIs, Revenue/Profit, Breakdown & Operating Milestones */}
+      <section className={styles.econBlock} aria-label="Tổng quan dự báo kinh tế">
         <div className={styles.econHead}>
           <div className={styles.econTitleGroup}>
-            <h3>1. Trạng thái dự báo và chỉ số chính</h3>
+            <h3>1. Tổng quan dự báo kinh tế</h3>
             {statusMeta && <Badge label={statusMeta.label} tone={statusMeta.tone} />}
           </div>
-          <Button tone="text" size="compact" autoWidth onClick={() => { forecast.retry(); assumption.retry(); lines.retry(); supplyCosts.retry() }}>
+          <Button tone="text" size="compact" autoWidth onClick={() => { forecast.retry(); assumption.retry(); inventoryQuery.retry(); lines.retry(); supplyCosts.retry() }}>
             Cập nhật dự báo
           </Button>
         </div>
-        <CrmReadFeedback query={forecast} label="dự báo hòa vốn" />
+        <CrmReadFeedback query={forecast} label="dự báo kinh tế" />
         {f && (
           <>
-            {f.status === 'INCOMPLETE' && (
+            {canonicalBlockers.length > 0 && (
+              <Notice title="Các điều kiện giả định cần rà soát từ máy chủ" tone="warning">
+                <ul className={styles.warningList}>
+                  {canonicalBlockers.map(code => <li key={code}>{formatEconomicsBlocker(code)}</li>)}
+                </ul>
+              </Notice>
+            )}
+            {f.status === 'INCOMPLETE' && canonicalBlockers.length === 0 && (
               <Notice title="Dự báo chưa đủ dữ liệu đầu vào" tone="warning">
                 {incompleteReasons.length > 0 ? (
                   <ul className={styles.warningList}>
@@ -342,19 +407,109 @@ export function CrmEconomics({
             )}
             {f.status === 'NO_FINITE_BREAK_EVEN' && (
               <Notice title="Không có điểm hòa vốn hữu hạn" tone="error">
-                <p>Tổng doanh thu dự kiến không vượt chi phí biến đổi (phần đóng góp ≤ 0). Cần rà soát lại cơ cấu phòng, giá phòng đề xuất, gói du thuyền hoặc chi phí biến đổi.</p>
+                <p>{f.breakEvenNote || 'Tổng doanh thu dự kiến không vượt chi phí biến đổi (phần đóng góp ≤ 0). Cần rà soát lại cơ cấu phòng, giá phòng đề xuất, gói dịch vụ hoặc chi phí biến đổi.'}</p>
               </Notice>
             )}
+
+            {/* 1A. Quy mô & năng lực */}
+            <div className={styles.econKpiGrid} aria-label="Quy mô và năng lực phòng">
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Khách dự kiến</span>
+                <span className={styles.econKpiValue}>{f.passengers == null ? '—' : formatDecimal(f.passengers, 'khách')}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Phòng dự kiến</span>
+                <span className={styles.econKpiValue}>{f.plannedRoomsTotal == null ? '—' : formatDecimal(f.plannedRoomsTotal, 'phòng')}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Sức chứa cơ cấu phòng</span>
+                <span className={styles.econKpiValue}>{f.plannedRoomMaxCapacity == null ? '—' : formatDecimal(f.plannedRoomMaxCapacity, 'khách')}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Công suất bình quân</span>
+                <span className={styles.econKpiValue}>
+                  {f.derivedAvgOccupancy == null ? '—' : `${formatDecimal(f.derivedAvgOccupancy)} khách/phòng`}
+                </span>
+              </div>
+            </div>
+
+            {/* 1B. Doanh thu và hiệu quả dự kiến */}
+            <h4 className={styles.groupTitle}>Doanh thu và hiệu quả dự kiến</h4>
+            <div className={styles.econKpiGrid} aria-label="Doanh thu và hiệu quả dự kiến">
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Tổng doanh thu</span>
+                <span className={styles.econKpiValue}>{f.totalRevenueVnd == null ? '—' : formatMoney(f.totalRevenueVnd)}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Tổng chi phí</span>
+                <span className={styles.econKpiValue}>{f.projectedCostVnd == null ? '—' : formatMoney(f.projectedCostVnd)}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Lợi nhuận dự kiến</span>
+                <span className={`${styles.econKpiValue} ${profitSign === -1 ? styles.econProfitNegative : profitSign === 1 ? styles.econProfitPositive : ''}`}>
+                  {f.projectedProfitVnd == null ? '—' : formatMoney(f.projectedProfitVnd)}
+                </span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Tỷ suất lợi nhuận</span>
+                <span className={`${styles.econKpiValue} ${marginSign === -1 ? styles.econProfitNegative : marginSign === 1 ? styles.econProfitPositive : ''}`}>
+                  {f.profitMarginPercent == null ? '—' : formatPercent(f.profitMarginPercent)}
+                </span>
+              </div>
+            </div>
+
+            {/* 1C. Cơ cấu doanh thu */}
+            <h4 className={styles.groupTitle}>Cơ cấu doanh thu</h4>
+            <div className={styles.revenueBars} aria-label="Cơ cấu doanh thu dự kiến">
+              {revenueBreakdown.map(item => (
+                <div key={item.key} className={styles.revenueBarRow}>
+                  <div className={styles.revenueBarHead}>
+                    <span>{item.label}</span>
+                    <strong>{item.value == null ? '—' : formatMoney(item.value)}</strong>
+                  </div>
+                  <div className={styles.revenueBarTrack} aria-hidden="true">
+                    <div className={`${styles.revenueBarFill} ${item.barClass}`} style={{ width: `${item.pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* 1D. Các mốc vận hành */}
+            <h4 className={styles.groupTitle}>Các mốc vận hành</h4>
+            <div className={styles.milestoneBox} aria-label="Các mốc vận hành">
+              <div className={styles.milestoneBarWrap} aria-hidden="true">
+                <div
+                  className={`${styles.milestoneFill} ${belowBreakEven ? styles.milestoneFillWarn : ''}`}
+                  style={{ width: `${expectedPct}%` }}
+                />
+              </div>
+              <dl className={styles.milestoneLegend}>
+                <div className={styles.milestoneStat}>
+                  <dt>Tối thiểu vận hành</dt>
+                  <dd>{f.minimumOperationalPassengers == null ? '—' : formatDecimal(f.minimumOperationalPassengers, 'khách')}</dd>
+                </div>
+                <div className={styles.milestoneStat}>
+                  <dt>Điểm hòa vốn</dt>
+                  <dd>{f.status === 'NO_FINITE_BREAK_EVEN' ? 'Không hữu hạn' : f.breakEvenPassengers == null ? '—' : formatDecimal(f.breakEvenPassengers, 'khách')}</dd>
+                </div>
+                <div className={styles.milestoneStat}>
+                  <dt>Khách dự kiến</dt>
+                  <dd>{f.passengers == null ? '—' : formatDecimal(f.passengers, 'khách')}</dd>
+                </div>
+                <div className={styles.milestoneStat}>
+                  <dt>Sức chứa cơ cấu phòng</dt>
+                  <dd>{f.plannedRoomMaxCapacity == null ? '—' : formatDecimal(f.plannedRoomMaxCapacity, 'khách')}</dd>
+                </div>
+              </dl>
+              {f.breakEvenNote && <p className={styles.muted}>{f.breakEvenNote}</p>}
+            </div>
+
             <RecordFacts entries={[
-              ['Khách dự kiến', f.passengers == null ? 'Chưa thiết lập' : formatDecimal(f.passengers, 'khách')],
-              ['Khách tối thiểu vận hành', f.minimumOperationalPassengers == null ? 'Chưa nhập' : formatDecimal(f.minimumOperationalPassengers, 'khách')],
-              ['Điểm hòa vốn', f.status === 'NO_FINITE_BREAK_EVEN' ? 'Không hữu hạn' : f.breakEvenPassengers == null ? 'Chưa có dữ liệu' : formatDecimal(f.breakEvenPassengers, 'khách')],
               ['Chi phí cố định', formatMoney(f.fixedVnd)],
               ['Chi phí biến đổi bình quân', f.variablePerPassengerVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.variablePerPassengerVnd)} / khách`],
-              ['Tổng chi phí dự toán', formatMoney(f.projectedCostVnd)],
-              ...(f.projectedMenuRevenueVnd != null ? [['Doanh thu thực đơn dự kiến', formatMoney(f.projectedMenuRevenueVnd)] as [string, string]] : []),
               ['Phần đóng góp mỗi khách', f.contributionVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.contributionVnd)} / khách`],
               ['Doanh thu thuần bình quân cần đạt', f.requiredAverageNetVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.requiredAverageNetVnd)} / khách`],
+              ...(f.packagePriceBasis ? [['Căn cứ đơn giá gói dịch vụ', formatPackagePriceBasis(f.packagePriceBasis)] as [string, string]] : []),
             ]} />
           </>
         )}
@@ -409,9 +564,10 @@ export function CrmEconomics({
             <RecordFacts entries={[
               ['Khách tối thiểu vận hành', a.minimumOperationalPassengers == null ? 'Chưa nhập' : formatDecimal(a.minimumOperationalPassengers, 'khách')],
               ['Số lượng gói dự kiến', a.forecastPackageCount == null ? 'Chưa nhập' : formatDecimal(a.forecastPackageCount, 'gói')],
-              ['Doanh thu thuần mỗi gói', a.forecastPackageNetVnd == null ? 'Chưa nhập' : `${formatMoney(a.forecastPackageNetVnd)} / gói`],
+              ['Gợi ý số lượng gói', a.suggestedPackageCount == null ? 'Chưa có gợi ý' : formatDecimal(a.suggestedPackageCount, 'gói')],
+              ['Doanh thu thuần mỗi gói', a.forecastPackageNetVnd == null ? (f?.packagePriceBasis ? formatPackagePriceBasis(f.packagePriceBasis) : 'Chưa nhập') : `${formatMoney(a.forecastPackageNetVnd)} / gói`],
               ['Doanh thu phụ trợ thuần', a.forecastAncillaryNetVnd == null ? 'Chưa nhập' : `${formatMoney(a.forecastAncillaryNetVnd)} / khách`],
-              ['Công suất phòng bình quân', a.forecastAvgOccupancy == null ? 'Chưa nhập' : `${formatDecimal(a.forecastAvgOccupancy)} khách / phòng`],
+              ['Công suất bình quân (tự tính)', (a.derivedAvgOccupancy ?? f?.derivedAvgOccupancy) == null ? 'Chưa xác định' : `${formatDecimal(a.derivedAvgOccupancy ?? f?.derivedAvgOccupancy)} khách / phòng`],
               ...(a.forecastNetFareVnd != null ? [['Doanh thu vé thuần lịch sử', `${formatMoney(a.forecastNetFareVnd)} / khách`] as [string, string]] : []),
             ]} />
             <p className={styles.text}><strong>Căn cứ dự báo:</strong> {a.assumptionNote ?? 'Chưa nhập căn cứ dự báo.'}</p>
@@ -450,6 +606,9 @@ export function CrmEconomics({
             </Button>
           )}
         </div>
+        <p className={styles.muted}>
+          Các dòng chi phí thủ công được lưu giữ phục vụ kiểm toán. Khi nhà cung ứng đã dùng hợp đồng trọn gói (ALL_IN), máy chủ tự động chống trùng lặp trong tổng chi phí dự toán — giao diện không tự cộng dồn bảng này vào tổng chi phí chuẩn.
+        </p>
         <CrmReadFeedback query={lines} label="dòng chi phí" />
         {lines.data && (lines.data.length ? (
           <DataTable
@@ -558,6 +717,8 @@ export function CrmEconomics({
     {assumptionEditor && (
       <CrmForecastAssumptionForm
         cruiseId={cruiseId}
+        actorId={access.userId}
+        shipId={shipId}
         assumption={assumptionEditor}
         latestAssumption={a}
         rows={roomMixRows}
@@ -568,7 +729,7 @@ export function CrmEconomics({
         expectedPassengers={f?.passengers ?? expectedPassengers}
         onClose={() => setAssumptionEditor(null)}
         onSaved={refreshAfterAssumptionSave}
-        onRead={() => { assumption.retry(); forecast.retry() }}
+        onRead={() => { assumption.retry(); forecast.retry(); inventoryQuery.retry() }}
       />
     )}
   </Panel>
