@@ -3,15 +3,17 @@ import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { Button, Notice, RecordFacts } from '@/shared/ui'
 import { crmV3Api, type Assumption, type AssumptionInput } from '../api/crm-v3-api'
 import {
-  computeRoomMixCapacity,
   decimalText,
   evaluatePackageAssumption,
   formatDecimal,
   formatEconomicsBlocker,
   formatMoney,
+  normalizeSavedRoomsMap,
   positivePricePackageOptions,
   readDecimalInput,
   readNonNegativeIntegerInput,
+  validateMinimumOperationalPassengers,
+  validateRoomMixDraft,
   type RoomMixRow,
 } from '../model/crm-v3-economics'
 import { CrmRevisionEditor, CrmTextField } from './CrmEconomics'
@@ -19,8 +21,9 @@ import { CrmForecastRoomMix } from './CrmForecastRoomMix'
 import styles from './CrmV3.module.css'
 
 function formatRoomsBrief(rooms: Record<string, number> | null): string {
-  if (!rooms || Object.keys(rooms).length === 0) return 'Chưa thiết lập'
-  return Object.entries(rooms)
+  const norm = normalizeSavedRoomsMap(rooms).normalized
+  if (Object.keys(norm).length === 0) return 'Chưa thiết lập'
+  return Object.entries(norm)
     .map(([code, count]) => `${cabinTypeLabel(code)}: ${formatDecimal(count, 'phòng')}`)
     .join(' · ')
 }
@@ -34,7 +37,8 @@ function buildInitialValues(assumption: Assumption, rows: RoomMixRow[]): Record<
     packageNet: decimalText(assumption.forecastPackageNetVnd),
     note: assumption.assumptionNote ?? '',
   }
-  const saved = assumption.forecastRoomsByType ?? {}
+  // HF01-C: Lookup using canonical normalized keys so lowercase/whitespace saved keys never lose quantities.
+  const saved = normalizeSavedRoomsMap(assumption.forecastRoomsByType).normalized
   for (const row of rows) {
     const count = Object.hasOwn(saved, row.cabinType) ? saved[row.cabinType] : undefined
     base[`room:${row.cabinType}`] = count == null ? '' : String(count)
@@ -52,10 +56,13 @@ export function CrmForecastAssumptionForm({
   isV3Mode,
   writable,
   inventoryAvailable,
+  inventoryFresh = inventoryAvailable,
   inventoryUnavailableReason,
   expectedPassengers,
   onClose,
   onSaved,
+  onVerifyAfterSave,
+  onUnknownOutcome,
   onRead,
 }: {
   cruiseId: string
@@ -67,10 +74,13 @@ export function CrmForecastAssumptionForm({
   isV3Mode: boolean
   writable: boolean
   inventoryAvailable: boolean
+  inventoryFresh?: boolean
   inventoryUnavailableReason?: string
   expectedPassengers: number | null
   onClose: () => void
   onSaved: () => void
+  onVerifyAfterSave?: (savedResult: unknown, expectedRevision: number) => Promise<void>
+  onUnknownOutcome?: (expectedRevision: number) => void
   onRead: () => void
 }) {
   const initial = useMemo(() => buildInitialValues(assumption, rows), [assumption, rows])
@@ -93,10 +103,11 @@ export function CrmForecastAssumptionForm({
       expectedPassengers ?? '',
       latestAssumption?.revision ?? '',
       suggestedPackageCount ?? '',
+      inventoryFresh ? 'inv-fresh' : 'inv-unverified',
       invKey,
       pkgKey,
     ].join('|')
-  }, [actorId, cruiseId, shipId, expectedPassengers, latestAssumption?.revision, suggestedPackageCount, rows, packageOptions])
+  }, [actorId, cruiseId, shipId, expectedPassengers, latestAssumption?.revision, suggestedPackageCount, inventoryFresh, rows, packageOptions])
 
   return (
     <CrmRevisionEditor
@@ -119,60 +130,40 @@ export function CrmForecastAssumptionForm({
       )}
       onClose={onClose}
       onSaved={onSaved}
+      verifyAfterSave={onVerifyAfterSave}
+      onUnknownOutcome={onUnknownOutcome}
       onRead={onRead}
       validate={v => {
         const errors: Record<string, string> = {}
-        const countsByType: Record<string, number> = {}
 
-        // 1. Validate room mix counts against canonical forecast limits
-        for (const row of rows) {
-          const key = `room:${row.cabinType}`
-          const raw = (v[key] ?? '').trim()
-          if (!raw) {
-            countsByType[row.cabinType] = 0
-            continue
-          }
-          const count = readNonNegativeIntegerInput(raw)
-          if (count == null) {
-            errors[key] = 'Nhập số nguyên không âm (từ 0).'
-            continue
-          }
-          countsByType[row.cabinType] = count
-          const maxRooms = row.inventory?.hasForecastLimits && row.inventory.maxForecastRooms != null
-            ? row.inventory.maxForecastRooms
-            : row.inventory?.physicalCount ?? null
-          if (maxRooms != null && count > maxRooms) {
-            errors[key] = row.inventory?.hasForecastLimits
-              ? `Không vượt quá ${maxRooms} phòng sẵn sàng cho dự báo.`
-              : `Không vượt quá ${maxRooms} phòng vật lý.`
-          }
-        }
-
-        const capSummary = computeRoomMixCapacity(rows, countsByType, expectedPassengers)
-        if (
-          capSummary.totalRooms > 0
-          && capSummary.hasAllLimits
-          && expectedPassengers != null
-          && capSummary.totalRoomCap < expectedPassengers
-        ) {
+        // 1. HF01-A/D: Canonical room mix validation (matches CrmForecastRoomMix & Backend evaluateRoomMix)
+        const roomValidation = validateRoomMixDraft({
+          rows,
+          values: v,
+          expectedPassengers,
+          inventoryComplete: inventoryAvailable,
+        })
+        Object.assign(errors, roomValidation.fieldErrors)
+        if (roomValidation.summaryErrors.length > 0) {
           const firstRowKey = rows[0] ? `room:${rows[0].cabinType}` : 'note'
           if (!errors[firstRowKey]) {
-            errors[firstRowKey] = `Tổng sức chứa cơ cấu phòng (${capSummary.totalRoomCap} khách) thấp hơn ${expectedPassengers} khách dự kiến.`
+            errors[firstRowKey] = roomValidation.summaryErrors[0]
           }
         }
 
-        // 2. Minimum operational passengers (positive integer when provided)
-        const minimum = (v.minimum ?? '').trim()
-        if (minimum && (readDecimalInput(minimum, 10, 0) == null || Number(minimum) > 2147483647)) {
-          errors.minimum = 'Nhập số nguyên dương tối đa 2.147.483.647 khách.'
+        // 2. HF01-B: Minimum operational passengers (empty allowed; otherwise positive integer > 0)
+        const minError = validateMinimumOperationalPassengers(v.minimum ?? '')
+        if (minError) {
+          errors.minimum = minError
         }
 
-        // 3. Package count & net amount consistency (ECO-R1.3 Cases A–E)
+        // 3. HF02-A/B: Package count & net amount consistency aligned with CruisePreparationService.saveForecastAssumption
         const pkgValidation = evaluatePackageAssumption({
           rawPkgCount: v.packageCount ?? '',
           rawPkgNet: v.packageNet ?? '',
           packageOptions,
           expectedPassengers,
+          totalPlannedRooms: roomValidation.totalRooms,
         })
         if (pkgValidation.packageCountError) errors.packageCount = pkgValidation.packageCountError
         if (pkgValidation.packageNetError) errors.packageNet = pkgValidation.packageNetError
@@ -218,6 +209,11 @@ export function CrmForecastAssumptionForm({
         const rawPkgNet = (v.packageNet ?? '').trim()
         const rawAnc = (v.ancillary ?? '').trim()
         const rawMin = (v.minimum ?? '').trim()
+        const parsedPkgCount = rawPkgCount ? readNonNegativeIntegerInput(rawPkgCount) : null
+        // HF02-A Case 1: When count === 0, normalize outgoing net to "0" matching Backend normalization.
+        const outgoingPkgNet = parsedPkgCount === 0
+          ? '0'
+          : (rawPkgNet ? readDecimalInput(rawPkgNet, 15, 4) : null)
 
         // ECO-R1.2: forecastAvgOccupancy is derived by Backend (never sent as manual override).
         // ECO-BE-02: Backend persists forecastPackageNetVnd amount only (never sends forecastPackageId).
@@ -230,25 +226,26 @@ export function CrmForecastAssumptionForm({
           forecastAncillaryNetVnd: rawAnc ? readDecimalInput(rawAnc, 15, 4) : null,
           assumptionNote: v.note.trim(),
           forecastRoomsByType: hasAnyRoomEntry ? roomsMap : null,
-          forecastPackageCount: rawPkgCount ? readNonNegativeIntegerInput(rawPkgCount) : null,
-          forecastPackageNetVnd: rawPkgNet ? readDecimalInput(rawPkgNet, 15, 4) : null,
+          forecastPackageCount: parsedPkgCount,
+          forecastPackageNetVnd: outgoingPkgNet,
           forecastAvgOccupancy: null,
         }
         return crmV3Api.saveAssumption(cruiseId, body)
       }}
     >
       {fields => {
-        const liveCounts: Record<string, number> = {}
-        for (const row of rows) {
-          const parsed = readNonNegativeIntegerInput(fields.values[`room:${row.cabinType}`] ?? '')
-          liveCounts[row.cabinType] = parsed ?? 0
-        }
-        const liveCapacity = computeRoomMixCapacity(rows, liveCounts, expectedPassengers)
+        const liveRoomCheck = validateRoomMixDraft({
+          rows,
+          values: fields.values,
+          expectedPassengers,
+          inventoryComplete: inventoryAvailable,
+        })
         const pkgEval = evaluatePackageAssumption({
           rawPkgCount: fields.values.packageCount ?? '',
           rawPkgNet: fields.values.packageNet ?? '',
           packageOptions,
           expectedPassengers,
+          totalPlannedRooms: liveRoomCheck.totalRooms,
         })
 
         return (
@@ -285,9 +282,9 @@ export function CrmForecastAssumptionForm({
               <RecordFacts entries={[
                 [
                   'Công suất bình quân (tự tính, chỉ đọc)',
-                  liveCapacity.derivedOccupancy != null
-                    ? `${formatDecimal(liveCapacity.derivedOccupancy)} khách / phòng`
-                    : 'Nhập số phòng dự kiến > 0 để tự tính',
+                  liveRoomCheck.derivedOccupancy != null && !liveRoomCheck.exceedsPassengers
+                    ? `${formatDecimal(liveRoomCheck.derivedOccupancy)} khách / phòng`
+                    : 'Nhập cơ cấu phòng hợp lệ (> 0 phòng và ≤ khách dự kiến) để tự tính',
                 ],
               ]} />
             </div>
@@ -352,7 +349,7 @@ export function CrmForecastAssumptionForm({
                   maxLength={10}
                   hint={
                     expectedPassengers != null
-                      ? `Số nguyên từ 0 (nhập 0 để không tính doanh thu gói), tối đa ${expectedPassengers} khách dự kiến.`
+                      ? `Số nguyên từ 0 (nhập 0 để không tính doanh thu gói; để trống để máy chủ áp dụng mặc định theo tổng phòng khi đủ điều kiện), tối đa ${expectedPassengers} khách dự kiến.`
                       : 'Số nguyên từ 0.'
                   }
                 />
@@ -378,7 +375,7 @@ export function CrmForecastAssumptionForm({
                   label="Khách tối thiểu vận hành (khách)"
                   inputMode="numeric"
                   maxLength={10}
-                  hint="Số nguyên dương (tùy chọn)."
+                  hint="Số nguyên dương lớn hơn 0 (tùy chọn)."
                 />
                 {!isV3Mode && (
                   <CrmTextField
@@ -391,15 +388,31 @@ export function CrmForecastAssumptionForm({
                   />
                 )}
               </div>
-              {pricedOptions.length === 1 && !(fields.values.packageNet ?? '').trim() && (readNonNegativeIntegerInput(fields.values.packageCount ?? '') ?? 0) > 0 && (
-                <Notice title="Tự động áp dụng đơn giá gói duy nhất" tone="info">
+
+              {pkgEval.normalizedZeroNet && (
+                <Notice title="Không tính doanh thu gói dịch vụ (0 gói)" tone="neutral">
+                  <p>Số lượng gói dự kiến bằng 0: máy chủ sẽ chuẩn hóa đơn giá gói về 0 VND và không tính doanh thu gói dịch vụ.</p>
+                </Notice>
+              )}
+
+              {pkgEval.autoCountDefaultApplied && (
+                <Notice title="Mặc định số lượng gói theo cơ cấu phòng" tone="info">
                   <p>
-                    Khi để trống đơn giá thuần mỗi gói, máy chủ sẽ dùng đơn giá của gói duy nhất{' '}
+                    Khi để trống số lượng gói, máy chủ có thể mặc định theo tổng số phòng dự kiến ({formatDecimal(pkgEval.predictedEffectiveCount, 'gói')}). Giá trị chính thức sẽ được xác minh từ máy chủ sau khi lưu.
+                  </p>
+                </Notice>
+              )}
+
+              {pkgEval.autoPriceApplied && pricedOptions.length === 1 && (
+                <Notice title="Tự động sử dụng đơn giá của gói dịch vụ duy nhất" tone="info">
+                  <p>
+                    Tự động sử dụng đơn giá của gói dịch vụ duy nhất{' '}
                     <strong>{pricedOptions[0].packageName} ({pricedOptions[0].packageCode})</strong>:{' '}
                     <strong>{formatMoney(pricedOptions[0].netPriceVnd, 'VND')} / gói</strong>.
                   </p>
                 </Notice>
               )}
+
               {isV3Mode && assumption.forecastNetFareVnd != null && (
                 <Notice title="Đã lưu giả định vé thuần lịch sử" tone="neutral">
                   <p>Giá trị lịch sử ({formatMoney(assumption.forecastNetFareVnd)} / khách) được giữ nguyên; dự báo V3 sử dụng cơ cấu phòng dự kiến ở trên.</p>

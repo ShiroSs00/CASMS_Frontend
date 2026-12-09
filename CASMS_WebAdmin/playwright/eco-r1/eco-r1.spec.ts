@@ -302,13 +302,18 @@ test('ECO-R1 Flow A–C: CRM Economics without CABIN_READ uses inventory-summary
   await page.getByRole('button', { name: /Áp dụng số gói gợi ý/ }).click()
   await page.locator('textarea[name="note"]').fill('Xác nhận giả định ECO-R1')
   await page.getByRole('button', { name: 'Lưu thay đổi' }).click()
-  await expect(page.getByText('Đã lưu giả định dự báo kinh tế.')).toBeVisible()
+  await expect(page.getByText(/Đã xác minh độc lập giả định dự báo/)).toBeVisible()
 
   expect(savedPayload).not.toBeNull()
   expect(savedPayload?.forecastAvgOccupancy).toBeNull()
   expect(savedPayload?.forecastPackageCount).toBe(300)
   expect(savedPayload?.forecastPackageNetVnd).toBeNull()
   expect(Object.hasOwn(savedPayload ?? {}, 'forecastPackageId')).toBe(false)
+  // HF04: Verify independent GET assumption and GET forecast ran after PUT
+  const putIdx = requests.lastIndexOf(`PUT /api/cruises/${CRUISE_ID}/preparation/economics-assumption`)
+  expect(putIdx).toBeGreaterThan(-1)
+  expect(requests.slice(putIdx + 1)).toContain(`GET /api/cruises/${CRUISE_ID}/preparation/economics-assumption`)
+  expect(requests.slice(putIdx + 1)).toContain(`GET /api/cruises/${CRUISE_ID}/preparation/economics-forecast`)
 
   // 5-viewport visual audit + zero horizontal overflow
   const viewports = [
@@ -473,4 +478,141 @@ test('ECO-R1 Flow G: Supplier commercial default vs scoped internal query & iden
   deleteProbeMode = 'NOT_FOUND'
   await page.getByRole('button', { name: 'Đọc lại từ máy chủ' }).click()
   await expect(page.getByText(/đã được xóa \(404 theo định danh\)/)).toBeVisible()
+})
+
+test('ECO-HF01 & HF04 Flow HF-A & HF-D: Invalid room mix (350 rooms > 300 pax, minOps=0) blocks PUT; accepted PUT + forecast GET 503 preserves lock and GET-only retry clears it', async ({ page }) => {
+  ensureShotDir()
+  let putCount = 0
+  let failForecastAfterPut = true
+  let assumptionState = buildAssumption({
+    revision: 4,
+    forecastRoomsByType: { BALCONY: 150, OCEAN_VIEW: 100 },
+    forecastPackageCount: 200,
+    forecastPackageNetVnd: '2100000',
+  })
+
+  await seedSession(page, {
+    id: 'crm-user-hf',
+    username: 'crm_hf',
+    fullName: 'Nguyễn CRM Hotfix',
+    roles: ['CRUISE_MANAGER'],
+  })
+
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url())
+    if (!url.pathname.startsWith('/api/')) return route.continue()
+
+    if (url.pathname === '/api/auth/me') {
+      return jsonOk(route, {
+        userId: 'crm-user-hf',
+        username: 'crm_hf',
+        fullName: 'Nguyễn CRM Hotfix',
+        roles: ['CRUISE_MANAGER'],
+        effectivePermissions: ['CRUISE_READ', 'CRUISE_UPDATE_DRAFT', 'CRUISE_PREPARATION_SUBMIT'],
+      })
+    }
+    if (url.pathname === '/api/notifications/unread-count') return jsonOk(route, { count: 0 })
+    if (url.pathname === '/api/notifications/stream') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' })
+    if (url.pathname === `/api/cruise/${CRUISE_ID}`) return jsonOk(route, buildCruiseDetail(300, 12))
+    if (url.pathname === `/api/cruise/${CRUISE_ID}/inventory-summary`) return jsonOk(route, buildInventorySummary())
+    if (url.pathname === `/api/ships/${SHIP_ID}` || url.pathname === `/api/ship/${SHIP_ID}`) {
+      return jsonOk(route, { shipId: SHIP_ID, shipCode: 'SHP-01', shipName: 'MV OceVie Horizon', status: 'IN_SERVICE', totalCapacity: 640, totalDecks: 6, commissionDate: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' })
+    }
+    if (url.pathname.endsWith('/operating-budget')) {
+      return jsonOk(route, { cruiseId: CRUISE_ID, amountVnd: '2600000000', revision: 2, canEdit: true, updatedAt: '2026-12-08T00:00:00Z' })
+    }
+    if (url.pathname === `/api/cruises/${CRUISE_ID}/preparation/cost-lines`) return jsonOk(route, [])
+    if (url.pathname === `/api/cruises/${CRUISE_ID}/preparation/economics-assumption`) {
+      if (route.request().method() === 'PUT') {
+        putCount += 1
+        const body = route.request().postDataJSON() as Record<string, unknown>
+        assumptionState = {
+          ...assumptionState,
+          revision: assumptionState.revision + 1,
+          forecastRoomsByType: body.forecastRoomsByType as Record<string, number>,
+          minimumOperationalPassengers: (body.minimumOperationalPassengers as number | null) ?? null,
+          forecastPackageCount: (body.forecastPackageCount as number | null) ?? null,
+          forecastPackageNetVnd: (body.forecastPackageNetVnd as string | null) ?? null,
+          assumptionNote: String(body.assumptionNote ?? ''),
+        }
+        return jsonOk(route, assumptionState)
+      }
+      return jsonOk(route, assumptionState)
+    }
+    if (url.pathname === `/api/cruises/${CRUISE_ID}/preparation/economics-forecast`) {
+      if (putCount > 0 && failForecastAfterPut) {
+        return jsonError(route, 503, 'SERVICE_UNAVAILABLE', 'Forecast service temporarily unavailable')
+      }
+      return jsonOk(route, buildForecast({ passengers: 300, plannedRoomsTotal: 250, packagePriceBasis: 'CRUISE_BUNDLE' }))
+    }
+    if (url.pathname === `/api/cruises/${CRUISE_ID}/preparation/supply-costs`) {
+      return jsonOk(route, { status: 'AVAILABLE', missingPriceCount: 0, totals: [], costGroups: [], totalCostVnd: '2400000000' })
+    }
+    if (url.pathname === `/api/cruise-plans/${CRUISE_ID}/cabin-rate-proposals`) {
+      return jsonOk(route, [
+        { cabinType: 'BALCONY', nights: 2, nightlyAmountVnd: '3000000', proposedRoomAmountVnd: '6000000', enteredRoomAmountVnd: '6000000', sourceNote: null, reason: null, revision: 1, adjustmentPercent: null, stale: false },
+        { cabinType: 'OCEAN_VIEW', nights: 2, nightlyAmountVnd: '3000000', proposedRoomAmountVnd: '6000000', enteredRoomAmountVnd: '6000000', sourceNote: null, reason: null, revision: 1, adjustmentPercent: null, stale: false },
+      ])
+    }
+    if (url.pathname === `/api/cruise-plans/${CRUISE_ID}`) {
+      return jsonOk(route, {
+        cruiseId: CRUISE_ID,
+        cruiseCode: 'CR-ECO-2026-01',
+        cruiseName: 'Hành trình Vịnh Hạ Long ECO-R1',
+        planStatus: 'DRAFT',
+        readyStatus: 'NOT_READY',
+        readyNeedsRefresh: false,
+        submittedAt: null,
+        reviewedAt: null,
+        readyAt: null,
+        revision: 3,
+        fingerprint: 'fp-eco-hf-001',
+        submittedRevision: null,
+        submittedBy: null,
+        submittedSnapshot: null,
+        unifiedPackageReview: false,
+        cruisePackagePricing: false,
+        planBlockers: [],
+        readyBlockers: [],
+        allowedActions: ['submit'],
+        windows: { expectedRevision: 1, bookingOpensAt: null, bookingClosesAt: null, guidanceOpensAt: null, guidanceClosesAt: null },
+        staffingApproval: null,
+        programIssues: [],
+      })
+    }
+    return jsonOk(route, [])
+  })
+
+  await page.goto(`/cruise-management/cruises/${CRUISE_ID}?section=overview&focus=crm-economics`)
+  await expect(page.getByRole('button', { name: 'Cập nhật giả định' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cập nhật giả định' }).click()
+
+  // Flow HF-A: Enter 350 rooms for 300 pax + minimumOperationalPassengers = 0 -> blocked before PUT!
+  await page.locator('input[name="room:BALCONY"]').fill('200')
+  await page.locator('input[name="room:OCEAN_VIEW"]').fill('150')
+  await page.locator('input[name="minimum"]').fill('0')
+  await page.getByRole('button', { name: 'Lưu thay đổi' }).click()
+  await expect(page.getByText(/không được lớn hơn số khách dự kiến/).first()).toBeVisible()
+  await expect(page.getByText(/phải lớn hơn 0/)).toBeVisible()
+  expect(putCount).toBe(0)
+
+  // Fix inputs to valid 250 rooms (150+100), minOps=150, explicit packageCount=0 (normalizes net to 0) -> PUT accepted, forecast GET 503!
+  await page.locator('input[name="room:BALCONY"]').fill('150')
+  await page.locator('input[name="room:OCEAN_VIEW"]').fill('100')
+  await page.locator('input[name="minimum"]').fill('150')
+  await page.locator('input[name="packageCount"]').fill('0')
+  await page.locator('textarea[name="note"]').fill('Kiểm thử HF-D readback 503')
+  await page.getByRole('button', { name: 'Lưu thay đổi' }).click()
+
+  // Flow HF-D: PUT succeeded (count=1), forecast GET failed 503 -> pending readback notice shown, write button hidden/locked
+  await expect(page.getByText('Giả định đã tiếp nhận — chờ xác minh dữ liệu đọc lại')).toBeVisible()
+  await expect(page.getByText(/Giả định đã được máy chủ tiếp nhận\. Kết quả dự báo mới chưa được xác minh/)).toBeVisible()
+  expect(putCount).toBe(1)
+  await expect(page.getByRole('button', { name: 'Cập nhật giả định' })).toHaveCount(0)
+
+  // GET-only retry succeeds with ZERO additional PUTs!
+  failForecastAfterPut = false
+  await page.getByRole('button', { name: 'Tải lại dữ liệu xác minh' }).click()
+  await expect(page.getByText(/Đã xác minh độc lập giả định dự báo/)).toBeVisible()
+  expect(putCount).toBe(1)
 })

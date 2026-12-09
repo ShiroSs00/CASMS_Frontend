@@ -228,6 +228,10 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
   if(!data||!action||lock.current||uncertain||query.loading||query.refreshing||query.error||!availableActions.includes(action)||action==='approve'&&evidenceMissing)return
   if(action==='ready'?!(access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_VALIDATE')):['submit','withdraw'].includes(action)?!crm:!ops)return
   if(action==='submit'&&(!dossierValid||data.planBlockers.length>0))return
+  if(action==='approve'&&data.planBlockers.length>0){
+   setError('Hồ sơ còn điều kiện chưa đạt từ máy chủ (bao gồm dự báo kinh tế nếu có) nên không thể phê duyệt. Dùng "Yêu cầu chỉnh sửa" để trả hồ sơ.')
+   return
+  }
   const release=acquireCrmMutationLock(access.userId,cruiseId)
   if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất trước khi gửi.');return}
   const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(data.planStatus)?'supplement':'initial'):null

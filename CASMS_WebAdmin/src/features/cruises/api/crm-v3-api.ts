@@ -88,7 +88,8 @@ export type ShipCabinInventoryByType = {
   physicalCount: number
   sellableCount: number
   maxCapacityPerRoom: number
-  totalPhysicalCapacity: number
+  totalPhysicalCapacity: number | null
+  operationalSlotCapacity?: number | null
   availableSingleCabins?: number | null
   availableDoubleCabins?: number | null
   maxForecastRooms?: number | null
@@ -333,7 +334,11 @@ export const checkAssumption = (value: Assumption): Assumption => {
     && isNullableDecimal(value.forecastAvgOccupancy ?? null)
     && (value.derivedAvgOccupancy === undefined || isNullableDecimal(value.derivedAvgOccupancy))
     && (value.suggestedPackageCount === undefined || isNullableNonNegativeInt(value.suggestedPackageCount))
-    && (rawOptions === undefined || rawOptions === null || (Array.isArray(rawOptions) && rawOptions.every(isPackagePriceOption)))
+    && (rawOptions === undefined || rawOptions === null || (
+      Array.isArray(rawOptions)
+      && rawOptions.every(isPackagePriceOption)
+      && new Set(rawOptions.map(opt => opt.packageId)).size === rawOptions.length
+    ))
     && (rawBlockers === undefined || rawBlockers === null || isStringArray(rawBlockers))
   verified(value, valid)
   return {
@@ -501,10 +506,16 @@ export function decodeCruiseInventorySummary(
   if (!isText(row.cruiseId) || row.cruiseId !== expectedCruiseId) {
     fail('Tổng hợp tồn phòng không khớp mã chuyến khởi hành.')
   }
-  const shipId = row.shipId === null || row.shipId === undefined ? null : isText(row.shipId) ? row.shipId : null
+  const shipId = row.shipId === null || row.shipId === undefined ? null : isText(row.shipId) && row.shipId.trim() ? row.shipId.trim() : null
   if (row.shipId !== null && row.shipId !== undefined && !isText(row.shipId)) fail()
-  if (expectedShipId && shipId && shipId !== expectedShipId) {
-    fail('Tổng hợp tồn phòng không khớp tàu đang gán cho chuyến.')
+  // HF05-A: When an assigned ship is expected, missing or mismatched shipId must fail closed.
+  if (expectedShipId) {
+    if (!shipId) {
+      fail('Tổng hợp tồn phòng thiếu định danh tàu đang gán cho chuyến.')
+    }
+    if (shipId !== expectedShipId) {
+      fail('Tổng hợp tồn phòng không khớp tàu đang gán cho chuyến.')
+    }
   }
   if (
     !isNonNegativeInt(row.physicalCapacity)
@@ -536,11 +547,13 @@ export function decodeCruiseInventorySummary(
       : isNonNegativeInt(item.availableCabins)
         ? item.availableCabins
         : total
+    // HF05-B: Decode totalSlots as operational slot capacity; never fabricate totalCabins * 2 as verified physical capacity.
+    const operationalSlotCapacity = isNonNegativeInt(item.totalSlots) ? item.totalSlots : null
     const physicalCap = isNonNegativeInt(item.totalCapacity)
       ? item.totalCapacity
       : isNonNegativeInt(item.physicalCapacity)
         ? item.physicalCapacity
-        : total * 2
+        : null
 
     const hasAnyAdditive = (
       item.availableSingleCabins !== undefined
@@ -606,6 +619,7 @@ export function decodeCruiseInventorySummary(
       sellableCount: operational,
       maxCapacityPerRoom: availableDoubleCabins != null ? (availableDoubleCabins > 0 ? 2 : 1) : 2,
       totalPhysicalCapacity: physicalCap,
+      operationalSlotCapacity,
       availableSingleCabins,
       availableDoubleCabins,
       maxForecastRooms,
@@ -664,7 +678,7 @@ async function fetchShipCabinInventory(shipId: string, signal?: AbortSignal): Pr
       existing.physicalCount += 1
       existing.sellableCount += sellable
       existing.maxCapacityPerRoom = Math.max(existing.maxCapacityPerRoom, cap)
-      existing.totalPhysicalCapacity += cap
+      existing.totalPhysicalCapacity = (existing.totalPhysicalCapacity ?? 0) + cap
     } else {
       byType.set(code, {
         cabinType: code,

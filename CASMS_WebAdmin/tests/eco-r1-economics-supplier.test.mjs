@@ -9,6 +9,7 @@ import {
   decodeCruiseInventorySummary,
 } from '../src/features/cruises/api/crm-v3-api.ts'
 import {
+  compareCanonicalAssumptions,
   computeRoomMixCapacity,
   deriveAvgOccupancy,
   evaluatePackageAssumption,
@@ -16,6 +17,9 @@ import {
   formatPackagePriceBasis,
   isEconomicsBlockerCode,
   maxCapacityForPlannedRooms,
+  normalizeSavedRoomsMap,
+  validateMinimumOperationalPassengers,
+  validateRoomMixDraft,
 } from '../src/features/cruises/model/crm-v3-economics.ts'
 import { operationsConditionTarget } from '../src/features/cruises/model/operations-workflow.ts'
 import { planConditionMessage } from '../src/features/cruises/model/plan-condition-copy.ts'
@@ -195,13 +199,171 @@ test('ECO-R1.3: checkAssumption & package assumption validation (Cases A–E)', 
   const caseD = evaluatePackageAssumption({ rawPkgCount: '250', rawPkgNet: '', packageOptions: [], expectedPassengers: 600 })
   assert.ok(caseD.packageNetError)
 
-  // Case E: net > 0 with count = 0 -> invalid
-  const caseE = evaluatePackageAssumption({ rawPkgCount: '0', rawPkgNet: '1000000', packageOptions: [pkgA], expectedPassengers: 600 })
-  assert.ok(caseE.packageCountError)
+  // Case E (HF02-A Case 1): explicit count = 0 with previous positive net -> ALLOWED and normalizes net to "0"
+  const caseZeroWithPrevNet = evaluatePackageAssumption({ rawPkgCount: '0', rawPkgNet: '1000000', packageOptions: [pkgA], expectedPassengers: 600, totalPlannedRooms: 350 })
+  assert.equal(caseZeroWithPrevNet.packageCountError, undefined)
+  assert.equal(caseZeroWithPrevNet.packageNetError, undefined)
+  assert.equal(caseZeroWithPrevNet.normalizedZeroNet, true)
+  assert.equal(caseZeroWithPrevNet.predictedEffectiveNetVnd, '0')
+
+  // Case 2: null count + valid room mix + positive net -> allowed (auto count = totalPlannedRooms)
+  const caseNullCountPositiveNet = evaluatePackageAssumption({ rawPkgCount: '', rawPkgNet: '900000', packageOptions: [pkgA, pkgB], expectedPassengers: 600, totalPlannedRooms: 350 })
+  assert.equal(caseNullCountPositiveNet.packageCountError, undefined)
+  assert.equal(caseNullCountPositiveNet.packageNetError, undefined)
+  assert.equal(caseNullCountPositiveNet.autoCountDefaultApplied, true)
+  assert.equal(caseNullCountPositiveNet.predictedEffectiveCount, 350)
+
+  // Case 3: null count + valid room mix + 1 priced bundle -> allowed (auto count & auto price)
+  const caseNullCountOneBundle = evaluatePackageAssumption({ rawPkgCount: '', rawPkgNet: '', packageOptions: [pkgA], expectedPassengers: 600, totalPlannedRooms: 350 })
+  assert.equal(caseNullCountOneBundle.packageCountError, undefined)
+  assert.equal(caseNullCountOneBundle.packageNetError, undefined)
+  assert.equal(caseNullCountOneBundle.autoCountDefaultApplied, true)
+  assert.equal(caseNullCountOneBundle.autoPriceApplied, true)
+
+  // Case 4: positive count + net = 0 + 1 priced bundle -> allowed (auto single bundle price)
+  const caseZeroNetOneBundle = evaluatePackageAssumption({ rawPkgCount: '250', rawPkgNet: '0', packageOptions: [pkgA], expectedPassengers: 600, totalPlannedRooms: 350 })
+  assert.equal(caseZeroNetOneBundle.packageCountError, undefined)
+  assert.equal(caseZeroNetOneBundle.packageNetError, undefined)
+  assert.equal(caseZeroNetOneBundle.autoPriceApplied, true)
+
+  // Duplicate packageId in checkAssumption rejected (HF02-C)
+  assert.throws(() => checkAssumption({
+    revision: 3,
+    minimumOperationalPassengers: 350,
+    forecastNetFareVnd: null,
+    forecastAncillaryNetVnd: '400000',
+    assumptionNote: 'Căn cứ Q4',
+    forecastRoomsByType: { BALCONY: 200 },
+    forecastPackageCount: 100,
+    forecastPackageNetVnd: null,
+    forecastAvgOccupancy: null,
+    derivedAvgOccupancy: '1.71',
+    suggestedPackageCount: 200,
+    packageOptions: [pkgA, pkgA],
+    blockers: [],
+  }))
 
   // Count > expectedPassengers -> invalid
   const exceed = evaluatePackageAssumption({ rawPkgCount: '650', rawPkgNet: '1000000', packageOptions: [pkgA], expectedPassengers: 600 })
   assert.ok(exceed.packageCountError)
+})
+
+test('ECO-HF01: complete room-mix constraints, minimum operational passengers and cabin-type normalization', () => {
+  const rowBalcony = {
+    cabinType: 'BALCONY',
+    proposal: null,
+    inventory: {
+      cabinType: 'BALCONY',
+      physicalCount: 400,
+      sellableCount: 400,
+      maxCapacityPerRoom: 2,
+      totalPhysicalCapacity: null,
+      operationalSlotCapacity: 800,
+      availableSingleCabins: 0,
+      availableDoubleCabins: 400,
+      maxForecastRooms: 400,
+      maxForecastPassengers: 800,
+      hasForecastLimits: true,
+    },
+  }
+
+  // HF-E01: 300 pax and 350 rooms blocked
+  const exceedsPax = validateRoomMixDraft({
+    rows: [rowBalcony],
+    values: { 'room:BALCONY': '350' },
+    expectedPassengers: 300,
+    inventoryComplete: true,
+  })
+  assert.equal(exceedsPax.exceedsPassengers, true)
+  assert.ok(exceedsPax.summaryErrors.some(msg => msg.includes('không được lớn hơn số khách dự kiến')))
+
+  // HF-E02 & HF-E03: null or 0 expectedPassengers with nonempty room mix blocked
+  const nullPax = validateRoomMixDraft({ rows: [rowBalcony], values: { 'room:BALCONY': '10' }, expectedPassengers: null, inventoryComplete: true })
+  assert.equal(nullPax.missingExpectedPassengers, true)
+  const zeroPax = validateRoomMixDraft({ rows: [rowBalcony], values: { 'room:BALCONY': '10' }, expectedPassengers: 0, inventoryComplete: true })
+  assert.equal(zeroPax.missingExpectedPassengers, true)
+
+  // HF-E04 & HF-E05: minOperationalPassengers = 0 rejected, positive accepted, empty accepted
+  assert.ok(validateMinimumOperationalPassengers('0'))
+  assert.ok(validateMinimumOperationalPassengers('-5'))
+  assert.ok(validateMinimumOperationalPassengers('10.5'))
+  assert.equal(validateMinimumOperationalPassengers('350'), null)
+  assert.equal(validateMinimumOperationalPassengers(''), null)
+
+  // HF-E06: empty / all-zero draft permitted
+  const emptyDraft = validateRoomMixDraft({ rows: [rowBalcony], values: { 'room:BALCONY': '0' }, expectedPassengers: null, inventoryComplete: true })
+  assert.equal(emptyDraft.summaryErrors.length, 0)
+  assert.equal(Object.keys(emptyDraft.fieldErrors).length, 0)
+
+  // HF-E08, HF-E09, HF-E10: lowercase/whitespace preserved, duplicates flagged, unsupported preserved
+  const norm = normalizeSavedRoomsMap({ ' balcony ': 100, BALCONY: 50, PENTHOUSE: 5 })
+  assert.equal(norm.normalized.BALCONY, 100)
+  assert.deepEqual(norm.duplicateKeys, ['BALCONY'])
+  assert.equal(norm.unsupportedEntries.length, 1)
+  assert.equal(norm.unsupportedEntries[0].normalizedKey, 'PENTHOUSE')
+})
+
+test('ECO-HF03, HF04 & HF05: exact BE enums/blockers, canonical readback comparison, and strict shipId/totalSlots decoding', () => {
+  // HF-E25: all 5 exact packagePriceBasis values
+  assert.equal(formatPackagePriceBasis('CRUISE_BUNDLE'), 'Căn cứ giá gói dịch vụ của chuyến')
+  assert.equal(formatPackagePriceBasis('MANUAL_OVERRIDE'), 'Đơn giá dự báo nhập thủ công')
+  assert.equal(formatPackagePriceBasis('MULTI_BUNDLE_SELECTION_REQUIRED'), 'Có nhiều gói dịch vụ, cần chọn căn cứ đơn giá')
+  assert.equal(formatPackagePriceBasis('MISSING_PRICE'), 'Chưa có căn cứ đơn giá hợp lệ')
+  assert.equal(formatPackagePriceBasis('NONE'), 'Không dự kiến doanh thu gói dịch vụ')
+
+  // HF-E26..E29: exact BE blocker codes + scoped + fallback
+  assert.ok(formatEconomicsBlocker('FORECAST_CAPACITY_INSUFFICIENT').includes('không đáp ứng số khách dự kiến'))
+  assert.ok(formatEconomicsBlocker('FORECAST_MULTI_PACKAGE_PRICE_REQUIRED').includes('không tự lấy trung bình'))
+  assert.ok(formatEconomicsBlocker('FORECAST_CABIN_TYPE_INVALID:UNKNOWN').includes('UNKNOWN'))
+  assert.ok(formatEconomicsBlocker('FUTURE_BE_CODE_99').includes('FUTURE_BE_CODE_99'))
+
+  // HF04: compareCanonicalAssumptions
+  const baseAssumption = checkAssumption({
+    revision: 5,
+    minimumOperationalPassengers: 350,
+    forecastNetFareVnd: null,
+    forecastAncillaryNetVnd: '400000',
+    assumptionNote: 'Ghi chú',
+    forecastRoomsByType: { BALCONY: 200 },
+    forecastPackageCount: 200,
+    forecastPackageNetVnd: '1000000',
+    forecastAvgOccupancy: null,
+    derivedAvgOccupancy: '1.50',
+    suggestedPackageCount: 200,
+    packageOptions: [],
+    blockers: [],
+  })
+  assert.equal(compareCanonicalAssumptions(baseAssumption, { ...baseAssumption }), 'MATCHED')
+  assert.equal(compareCanonicalAssumptions(baseAssumption, { ...baseAssumption, revision: 6 }), 'NEWER_CONCURRENT_UPDATE')
+  assert.equal(compareCanonicalAssumptions(baseAssumption, { ...baseAssumption, revision: 4 }), 'MISMATCHED')
+  assert.equal(compareCanonicalAssumptions(baseAssumption, { ...baseAssumption, forecastPackageCount: 150 }), 'MISMATCHED')
+
+  // HF05-A/B: missing shipId rejected when expectedShipId provided; totalSlots decoded without total*2 fabrication
+  assert.throws(() => decodeCruiseInventorySummary({
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-1',
+    shipId: null,
+    shipName: null,
+    physicalCapacity: 100,
+    totalCabins: 50,
+    operationalCabins: 50,
+    blockedCabins: 0,
+    cabinTypeInventory: [],
+  }, CRUISE_ID, SHIP_ID))
+
+  const slotsOnly = decodeCruiseInventorySummary({
+    cruiseId: CRUISE_ID,
+    cruiseCode: 'CR-1',
+    shipId: SHIP_ID,
+    shipName: 'MV OceVie',
+    physicalCapacity: 100,
+    totalCabins: 50,
+    operationalCabins: 45,
+    blockedCabins: 5,
+    cabinTypeInventory: [{ cabinType: 'BALCONY', totalCabins: 50, operationalCabins: 45, totalSlots: 90 }],
+  }, CRUISE_ID, SHIP_ID)
+  assert.equal(slotsOnly.cabinTypeInventory[0].operationalSlotCapacity, 90)
+  assert.equal(slotsOnly.cabinTypeInventory[0].totalPhysicalCapacity, null)
 })
 
 test('ECO-R1.4: checkForecast decodes 13 additive fields and allows negative profit/margin/contribution', () => {
@@ -226,7 +388,7 @@ test('ECO-R1.4: checkForecast decodes 13 additive fields and allows negative pro
     plannedRoomsTotal: 350,
     plannedRoomMaxCapacity: 640,
     suggestedPackageCount: 300,
-    packagePriceBasis: 'SINGLE_ACTIVE_PACKAGE',
+    packagePriceBasis: 'CRUISE_BUNDLE',
     breakEvenNote: 'Lợi nhuận dự kiến âm ở quy mô hiện tại.',
     blockers: ['FORECAST_ROOMS_EXCEED_AVAILABLE:BALCONY'],
   })
@@ -234,7 +396,7 @@ test('ECO-R1.4: checkForecast decodes 13 additive fields and allows negative pro
   assert.equal(lossForecast.profitMarginPercent, '-7.53')
   assert.equal(lossForecast.plannedRoomsTotal, 350)
   assert.equal(lossForecast.plannedRoomMaxCapacity, 640)
-  assert.ok(formatPackagePriceBasis(lossForecast.packagePriceBasis).includes('gói dịch vụ duy nhất'))
+  assert.equal(formatPackagePriceBasis(lossForecast.packagePriceBasis), 'Căn cứ giá gói dịch vụ của chuyến')
   assert.ok(formatEconomicsBlocker('FORECAST_ROOMS_EXCEED_AVAILABLE:BALCONY').includes('BALCONY'))
 })
 

@@ -80,6 +80,7 @@ export function SupplierOperationsPage() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  const actorScope = access.userId ?? 'anon'
   const canCreate = access.has('SUPPLIER_CREATE')
   const canUpdate = access.has('SUPPLIER_UPDATE')
   const canVerify = access.has('SUPPLIER_VERIFY')
@@ -121,7 +122,8 @@ export function SupplierOperationsPage() {
     classificationError: string | null
   }>({ key: '', identities: [], classifications: [], identityError: null, classificationError: null })
 
-  const loadKey = `${reloadKey}:${directoryScope}`
+  // HF05-F: Scope directory loading by actor identity so session switches invalidate stale evidence.
+  const loadKey = `${actorScope}:${reloadKey}:${directoryScope}`
 
   useEffect(() => {
     const controller = new AbortController()
@@ -193,14 +195,24 @@ export function SupplierOperationsPage() {
   const paged = useMemo(() => paginateSupplierDirectory(filteredRows, requestedPage, pageSize), [filteredRows, requestedPage, pageSize])
 
   const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
-  const [modalAction, setModalAction] = useState<RowModalAction | null>(null)
+  const [modalActionState, setModalActionState] = useState<{ actor: string; value: RowModalAction } | null>(null)
   const [verifyStatus, setVerifyStatus] = useState<SupplierVerification>('VERIFIED')
   const [verifyNotes, setVerifyNotes] = useState('')
   const [mutating, setMutating] = useState(false)
-  const [mutationError, setMutationError] = useState<string | null>(null)
-  const [mutationSuccess, setMutationSuccess] = useState<string | null>(null)
-  const [pendingMutation, setPendingMutation] = useState<PendingMutation | null>(null)
+  const [mutationErrorState, setMutationErrorState] = useState<{ actor: string; message: string } | null>(null)
+  const [mutationSuccessState, setMutationSuccessState] = useState<{ actor: string; message: string } | null>(null)
+  const [pendingMutationState, setPendingMutationState] = useState<{ actor: string; value: PendingMutation } | null>(null)
   const mutationLock = useRef(false)
+
+  // HF05-F: Synchronous actor isolation for dialogs and pending mutation state without effect setState.
+  const modalAction = modalActionState?.actor === actorScope ? modalActionState.value : null
+  const mutationError = mutationErrorState?.actor === actorScope ? mutationErrorState.message : null
+  const mutationSuccess = mutationSuccessState?.actor === actorScope ? mutationSuccessState.message : null
+  const pendingMutation = pendingMutationState?.actor === actorScope ? pendingMutationState.value : null
+  const setModalAction = (next: RowModalAction | null) => setModalActionState(next ? { actor: actorScope, value: next } : null)
+  const setMutationError = (next: string | null) => setMutationErrorState(next ? { actor: actorScope, message: next } : null)
+  const setMutationSuccess = (next: string | null) => setMutationSuccessState(next ? { actor: actorScope, message: next } : null)
+  const setPendingMutation = (next: PendingMutation | null) => setPendingMutationState(next ? { actor: actorScope, value: next } : null)
 
   const hasActiveFilter = Boolean(
     filters.keyword.trim()
@@ -218,8 +230,18 @@ export function SupplierOperationsPage() {
   }
 
   async function executeRowAction() {
-    if (!modalAction || mutationLock.current || pendingMutation) return
+    if (!modalAction || mutationLock.current || pendingMutation || loading || !access.userId) return
     const { row, type } = modalAction
+    // HF05-G: Re-verify current actor permission and row presence in active scope before mutating.
+    const permitted = (type === 'verify' && canVerify)
+      || ((type === 'activate' || type === 'deactivate') && canStatusChange)
+      || (type === 'delete' && canDelete)
+    const stillPresent = allScopedRows.some(item => item.supplierId === row.supplierId)
+    if (!permitted || !stillPresent) {
+      setModalAction(null)
+      setMutationError('Quyền thao tác hoặc dữ liệu danh sách đã thay đổi. Vui lòng tải lại trước khi thực hiện.')
+      return
+    }
     mutationLock.current = true
     setMutating(true)
     setMutationError(null)

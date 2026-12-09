@@ -7,6 +7,7 @@ import { crmV3Api, type Assumption, type CabinProposal, type CostInput, type Cos
 import { formatOperatingBudget, type OperatingBudget } from '../api/preparation-api'
 import {
   buildRoomMixRows,
+  compareCanonicalAssumptions,
   compareDecimals,
   decimalText,
   formatDecimal,
@@ -15,6 +16,7 @@ import {
   formatPackagePriceBasis,
   formatPercent,
   readDecimalInput,
+  type AssumptionReadbackState,
 } from '../model/crm-v3-economics'
 import { CrmEconomicsCostBreakdown } from './CrmEconomicsCostBreakdown'
 import { CrmForecastAssumptionForm } from './CrmForecastAssumptionForm'
@@ -37,9 +39,12 @@ type EditorFields = {
   id: (name: string) => string
 }
 
-export function CrmRevisionEditor({ title, initial, revision, latestRevision, latestBasis, writable, review, onClose, onSaved, onRead, validate, save, children }: {
+export function CrmRevisionEditor({ title, initial, revision, latestRevision, latestBasis, writable, review, onClose, onSaved, verifyAfterSave, onUnknownOutcome, onRead, validate, save, children }: {
   title: string; initial: Record<string, string>; revision: number; latestRevision: number | undefined
-  latestBasis?: string; writable: boolean; review?: ReactNode; onClose: () => void; onSaved: () => void; onRead: () => void
+  latestBasis?: string; writable: boolean; review?: ReactNode; onClose: () => void; onSaved: () => void
+  verifyAfterSave?: (savedResult: unknown, expectedRevision: number) => Promise<void>
+  onUnknownOutcome?: (expectedRevision: number) => void
+  onRead: () => void
   validate: (values: Record<string, string>) => Record<string, string>
   save: (values: Record<string, string>, revision: number) => Promise<unknown>
   children: (fields: EditorFields) => ReactNode
@@ -79,12 +84,24 @@ export function CrmRevisionEditor({ title, initial, revision, latestRevision, la
       setBusy(true)
       setFailure('')
       try {
-        await save(values, expected)
-        onSaved()
+        const savedResult = await save(values, expected)
+        if (verifyAfterSave) {
+          await verifyAfterSave(savedResult, expected)
+        } else {
+          onSaved()
+        }
         onClose()
       } catch (cause) {
         setFailure(cause instanceof Error ? cause.message : 'Chưa lưu được thay đổi.')
-        if (mutationOutcomeUnknown(cause) || cause instanceof ApiError && [403, 409, 412].includes(cause.status)) {
+        if (mutationOutcomeUnknown(cause)) {
+          if (onUnknownOutcome) {
+            onUnknownOutcome(expected)
+            onClose()
+          } else {
+            setNeedsReadback(true)
+            onRead()
+          }
+        } else if (cause instanceof ApiError && [403, 409, 412].includes(cause.status)) {
           setNeedsReadback(true)
           onRead()
         }
@@ -178,12 +195,14 @@ export function CrmEconomics({
   onBudget?: () => void
 }) {
   const access = useSessionAccess()
-  const lineKey = `crm-cost-lines:${cruiseId}`
-  const assumptionKey = `crm-economics-assumption:${cruiseId}`
-  const forecastKey = `crm-economics-forecast:${cruiseId}`
-  const supplyKey = `crm-supply-costs:${cruiseId}`
-  const cabinKey = `crm-cabin-rates:${cruiseId}`
-  const inventoryKey = `crm-cruise-inventory-summary:${cruiseId}:${shipId ?? 'none'}`
+  // HF05-D: Scope all economics queries by verified actor identity so session switches never reuse previous actor data.
+  const actorScope = access.userId ?? 'anon'
+  const lineKey = `crm-cost-lines:${actorScope}:${cruiseId}`
+  const assumptionKey = `crm-economics-assumption:${actorScope}:${cruiseId}`
+  const forecastKey = `crm-economics-forecast:${actorScope}:${cruiseId}`
+  const supplyKey = `crm-supply-costs:${actorScope}:${cruiseId}`
+  const cabinKey = `crm-cabin-rates:${actorScope}:${cruiseId}`
+  const inventoryKey = `crm-cruise-inventory-summary:${actorScope}:${cruiseId}:${shipId ?? 'none'}`
 
   const lines = useReadQuery(`${lineKey}:${refreshKey}`, useCallback(signal => crmV3Api.costLines(cruiseId, signal), [cruiseId]), lineKey)
   const assumption = useReadQuery(`${assumptionKey}:${refreshKey}`, useCallback(signal => crmV3Api.assumption(cruiseId, signal), [cruiseId]), assumptionKey)
@@ -219,13 +238,54 @@ export function CrmEconomics({
     inventoryKey,
   )
 
-  const [costEditor, setCostEditor] = useState<{ line: CostLine | null; initial: Record<string, string> } | null>(null)
-  const [assumptionEditor, setAssumptionEditor] = useState<Assumption | null>(null)
-  const [saved, setSaved] = useState('')
+  const scopeKey = `${actorScope}:${cruiseId}:${shipId ?? 'none'}`
+  const [costEditorState, setCostEditorState] = useState<{ scope: string; line: CostLine | null; initial: Record<string, string> } | null>(null)
+  const [assumptionEditorState, setAssumptionEditorState] = useState<{ scope: string; assumption: Assumption } | null>(null)
+  const [assumptionRecoveryState, setAssumptionRecoveryState] = useState<{ scope: string; recovery: AssumptionReadbackState } | null>(null)
+  const [retryingReadback, setRetryingReadback] = useState(false)
+  const [savedState, setSavedState] = useState<{ scope: string; message: string } | null>(null)
+
+  // HF05-D: Synchronous actor/cruise/ship isolation without cascading effect setState.
+  const costEditor = costEditorState?.scope === scopeKey ? costEditorState : null
+  const assumptionEditor = assumptionEditorState?.scope === scopeKey ? assumptionEditorState.assumption : null
+  const assumptionRecovery = assumptionRecoveryState?.scope === scopeKey ? assumptionRecoveryState.recovery : null
+  const saved = savedState?.scope === scopeKey ? savedState.message : ''
+  const setCostEditor = (next: { line: CostLine | null; initial: Record<string, string> } | null) =>
+    setCostEditorState(next ? { scope: scopeKey, ...next } : null)
+  const setAssumptionEditor = (next: Assumption | null) =>
+    setAssumptionEditorState(next ? { scope: scopeKey, assumption: next } : null)
+  const setAssumptionRecovery = (
+    next: AssumptionReadbackState | null | ((prev: AssumptionReadbackState | null) => AssumptionReadbackState | null),
+  ) => {
+    setAssumptionRecoveryState(prev => {
+      const current = prev?.scope === scopeKey ? prev.recovery : null
+      const resolved = typeof next === 'function' ? next(current) : next
+      return resolved ? { scope: scopeKey, recovery: resolved } : null
+    })
+  }
+  const setSaved = (message: string) => setSavedState(message ? { scope: scopeKey, message } : null)
 
   const currentLine = lines.data?.find(line => line.lineKey === costEditor?.line?.lineKey)
-  const linesWritable = canEdit && !lines.stale && Boolean(lines.data)
-  const assumptionWritable = canEdit && !assumption.stale && Boolean(assumption.data)
+  // HF05-E: Complete freshness gates before authorizing mutations.
+  const linesWritable = Boolean(
+    canEdit
+    && access.userId
+    && !lines.loading
+    && !lines.refreshing
+    && !lines.error
+    && !lines.stale
+    && lines.data,
+  )
+  const assumptionWritable = Boolean(
+    canEdit
+    && access.userId
+    && !assumption.loading
+    && !assumption.refreshing
+    && !assumption.error
+    && !assumption.stale
+    && assumption.data
+    && !assumptionRecovery,
+  )
   const f = forecast.data
   const a = assumption.data
 
@@ -243,7 +303,18 @@ export function CrmEconomics({
       || a?.forecastNetFareVnd == null,
     )
 
-  const inventoryAvailable = Boolean(canReadInventorySummary && inventoryQuery.data && !inventoryQuery.error)
+  const inventoryAvailable = Boolean(
+    canReadInventorySummary
+    && inventoryQuery.data
+    && !inventoryQuery.error
+    && (!shipId || inventoryQuery.data.shipId === shipId),
+  )
+  const inventoryFresh = Boolean(
+    inventoryAvailable
+    && !inventoryQuery.loading
+    && !inventoryQuery.refreshing
+    && !inventoryQuery.stale,
+  )
   const inventoryUnavailableReason = !shipId
     ? 'Chuyến chưa chọn tàu nên chưa có tổng hợp tồn phòng dự báo.'
     : !canReadInventorySummary
@@ -309,11 +380,140 @@ export function CrmEconomics({
     return items
   }, [f, a?.minimumOperationalPassengers, shipCapacity, budgetQuery?.data?.amountVnd])
 
-  const refreshAfterAssumptionSave = () => {
-    setSaved('Đã lưu giả định dự báo kinh tế.')
+  const refreshAfterAssumptionSave = (message = 'Đã xác minh độc lập giả định dự báo và làm mới dự báo kinh tế từ máy chủ.') => {
+    setSaved(message)
     assumption.retry()
     forecast.retry()
+    inventoryQuery.retry()
+    supplyCosts.retry()
     onChanged()
+  }
+
+  // HF04-D/E/F: Independent GET assumption + GET forecast verification after accepted PUT (never re-sends PUT).
+  const verifyAssumptionAfterSave = async (savedResult: unknown, expectedRevision: number) => {
+    const accepted = savedResult as Assumption
+    const controller = new AbortController()
+    let readbackAssumption: Assumption
+    try {
+      readbackAssumption = await crmV3Api.assumption(cruiseId, controller.signal)
+    } catch {
+      setAssumptionRecovery({
+        actorId: actorScope,
+        cruiseId,
+        expectedRevision,
+        phase: 'ASSUMPTION_READBACK_PENDING',
+        acceptedAssumption: accepted,
+        message: 'Giả định đã được máy chủ tiếp nhận. Kết quả giả định và dự báo mới chưa được xác minh. Vui lòng tải lại dữ liệu trước khi thực hiện thay đổi tiếp theo.',
+      })
+      setSaved('')
+      return
+    }
+
+    const cmp = compareCanonicalAssumptions(accepted, readbackAssumption)
+    if (cmp === 'MISMATCHED') {
+      setAssumptionRecovery({
+        actorId: actorScope,
+        cruiseId,
+        expectedRevision,
+        phase: 'ASSUMPTION_READBACK_PENDING',
+        acceptedAssumption: accepted,
+        message: 'Giả định đã được máy chủ tiếp nhận nhưng dữ liệu đọc lại chưa khớp phiên bản hoặc nội dung chuẩn hóa. Vui lòng tải lại dữ liệu trước khi thao tác tiếp.',
+      })
+      setSaved('')
+      return
+    }
+
+    try {
+      await crmV3Api.forecast(cruiseId, controller.signal)
+    } catch {
+      setAssumptionRecovery({
+        actorId: actorScope,
+        cruiseId,
+        expectedRevision,
+        phase: 'FORECAST_READBACK_PENDING',
+        acceptedAssumption: accepted,
+        message: 'Giả định đã được máy chủ tiếp nhận. Kết quả dự báo mới chưa được xác minh. Vui lòng tải lại dữ liệu trước khi thực hiện thay đổi tiếp theo.',
+      })
+      setSaved('')
+      assumption.retry()
+      return
+    }
+
+    setAssumptionRecovery(null)
+    if (cmp === 'NEWER_CONCURRENT_UPDATE') {
+      refreshAfterAssumptionSave(
+        `Giả định đã được lưu (bản #${accepted.revision}), đồng thời hệ thống ghi nhận bản cập nhật mới hơn (#${readbackAssumption.revision}). Đã làm mới dự báo kinh tế theo dữ liệu hiện hành.`,
+      )
+    } else {
+      refreshAfterAssumptionSave(
+        `Đã xác minh độc lập giả định dự báo (bản #${readbackAssumption.revision}) và làm mới kết quả dự báo kinh tế từ máy chủ.`,
+      )
+    }
+  }
+
+  const handleUnknownAssumptionOutcome = (expectedRevision: number) => {
+    setAssumptionRecovery({
+      actorId: actorScope,
+      cruiseId,
+      expectedRevision,
+      phase: 'SAVE_OUTCOME_UNKNOWN',
+      acceptedAssumption: null,
+      message: 'Chưa xác minh được kết quả lưu giả định từ máy chủ. Hệ thống khóa gửi lại để tránh trùng lặp — hãy bấm "Tải lại dữ liệu xác minh" (chỉ đọc GET).',
+    })
+    setSaved('')
+  }
+
+  // HF04-F/G: GET-only readback reconciliation (never sends PUT).
+  const retryAssumptionReadback = async () => {
+    if (!assumptionRecovery || retryingReadback) return
+    setRetryingReadback(true)
+    const controller = new AbortController()
+    try {
+      const latestAssumption = await crmV3Api.assumption(cruiseId, controller.signal)
+      if (assumptionRecovery.phase === 'SAVE_OUTCOME_UNKNOWN') {
+        if (latestAssumption.revision <= assumptionRecovery.expectedRevision) {
+          setAssumptionRecovery({
+            ...assumptionRecovery,
+            message: `Máy chủ hiện vẫn ở phiên bản #${latestAssumption.revision} (không tăng sau bản #${assumptionRecovery.expectedRevision}), nhưng chưa đủ bằng chứng yêu cầu trước đã dừng hoàn toàn. Tiếp tục giữ khóa — bấm tải lại sau vài giây.`,
+          })
+          return
+        }
+        await crmV3Api.forecast(cruiseId, controller.signal)
+        setAssumptionRecovery(null)
+        refreshAfterAssumptionSave(
+          `Đã quan sát thấy giả định ở phiên bản #${latestAssumption.revision} và làm mới dự báo từ máy chủ (không khẳng định quy kết tuyệt đối nếu có cập nhật đồng thời khác).`,
+        )
+        return
+      }
+
+      if (assumptionRecovery.acceptedAssumption) {
+        const cmp = compareCanonicalAssumptions(assumptionRecovery.acceptedAssumption, latestAssumption)
+        if (cmp === 'MISMATCHED') {
+          setAssumptionRecovery({
+            ...assumptionRecovery,
+            phase: 'ASSUMPTION_READBACK_PENDING',
+            message: 'Dữ liệu giả định đọc lại vẫn chưa khớp bản đã tiếp nhận. Tiếp tục giữ khóa cho tới khi đối chiếu nhất quán.',
+          })
+          return
+        }
+        await crmV3Api.forecast(cruiseId, controller.signal)
+        setAssumptionRecovery(null)
+        refreshAfterAssumptionSave(
+          cmp === 'NEWER_CONCURRENT_UPDATE'
+            ? `Đã đối chiếu giả định (bản hiện hành #${latestAssumption.revision} mới hơn bản đã lưu) và làm mới dự báo kinh tế từ máy chủ.`
+            : `Đã xác minh độc lập giả định dự báo (bản #${latestAssumption.revision}) và làm mới kết quả dự báo kinh tế từ máy chủ.`,
+        )
+      }
+    } catch {
+      setAssumptionRecovery(prev => (prev ? {
+        ...prev,
+        message: prev.phase === 'SAVE_OUTCOME_UNKNOWN'
+          ? 'Chưa đọc lại được dữ liệu xác minh từ máy chủ. Tiếp tục giữ khóa chống gửi trùng.'
+          : 'Giả định đã được máy chủ tiếp nhận. Kết quả dự báo mới chưa được xác minh. Vui lòng tải lại dữ liệu trước khi thực hiện thay đổi tiếp theo.',
+      } : null))
+    } finally {
+      setRetryingReadback(false)
+    }
   }
 
   const refreshAfterCostSave = () => {
@@ -371,6 +571,29 @@ export function CrmEconomics({
   return <Panel title="Phương án kinh tế" id={anchorId}>
     <div className={styles.section}>
       {saved && <p role="status">{saved}</p>}
+      {assumptionRecovery && (
+        <Notice
+          title={
+            assumptionRecovery.phase === 'SAVE_OUTCOME_UNKNOWN'
+              ? 'Chưa xác minh được kết quả lưu giả định'
+              : 'Giả định đã tiếp nhận — chờ xác minh dữ liệu đọc lại'
+          }
+          tone="warning"
+          role="alert"
+        >
+          <p>{assumptionRecovery.message}</p>
+          <Button
+            type="button"
+            tone="secondary"
+            size="compact"
+            autoWidth
+            busy={retryingReadback}
+            onClick={() => void retryAssumptionReadback()}
+          >
+            Tải lại dữ liệu xác minh
+          </Button>
+        </Notice>
+      )}
       {!canEdit && <p className={styles.muted}>Quyền cập nhật phụ thuộc người phụ trách và trạng thái hồ sơ.</p>}
 
       {/* 1. Forecast status, capacity KPIs, Revenue/Profit, Breakdown & Operating Milestones */}
@@ -725,10 +948,13 @@ export function CrmEconomics({
         isV3Mode={isV3Mode}
         writable={assumptionWritable}
         inventoryAvailable={inventoryAvailable}
+        inventoryFresh={inventoryFresh}
         inventoryUnavailableReason={inventoryUnavailableReason}
         expectedPassengers={f?.passengers ?? expectedPassengers}
         onClose={() => setAssumptionEditor(null)}
-        onSaved={refreshAfterAssumptionSave}
+        onSaved={() => refreshAfterAssumptionSave()}
+        onVerifyAfterSave={verifyAssumptionAfterSave}
+        onUnknownOutcome={handleUnknownAssumptionOutcome}
         onRead={() => { assumption.retry(); forecast.retry(); inventoryQuery.retry() }}
       />
     )}
