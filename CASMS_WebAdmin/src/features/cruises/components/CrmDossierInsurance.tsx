@@ -25,9 +25,11 @@ const ACTIVE_ADDON_STATUSES = new Set(['ACTIVE', 'CONFIRMED'])
 export function CrmDossierInsurance({
   cruiseId,
   refreshKey,
+  includeOptional = true,
 }: {
   cruiseId: string
   refreshKey: string
+  includeOptional?: boolean
 }) {
   const key = `crm-dossier-insurance:${cruiseId}`
   const query = useReadQuery(
@@ -58,8 +60,8 @@ export function CrmDossierInsurance({
       <div className={styles.econHead}>
         <div className={styles.econTitleGroup}>
           <Badge
-            label={data.selectionId ? (data.current ? 'Bảo hiểm cơ bản hợp lệ theo chương trình' : 'Cần Finance xác nhận lại theo chương trình mới') : 'Chưa có bảo hiểm cơ bản'}
-            tone={data.selectionId ? (data.current ? 'success' : 'warning') : 'neutral'}
+            label={data.selectionId ? (data.current && data.detailComplete ? 'Bảo hiểm cơ bản hợp lệ theo chương trình' : 'Cần Finance xác nhận lại theo chương trình mới') : 'Chưa có bảo hiểm cơ bản'}
+            tone={data.selectionId ? (data.current && data.detailComplete ? 'success' : 'warning') : 'neutral'}
           />
         </div>
         <Button tone="text" size="compact" autoWidth busy={query.refreshing} onClick={query.retry}>
@@ -67,13 +69,16 @@ export function CrmDossierInsurance({
         </Button>
       </div>
 
+      {query.stale && <Notice title="Dữ liệu bảo hiểm chưa được xác minh mới nhất" tone="warning">Đang hiển thị dữ liệu lần đọc trước. Tải lại trước khi dùng để rà soát hồ sơ.</Notice>}
       <p className={styles.muted}>
         Bảo hiểm chuyến do Bộ phận Tài chính xác nhận. Màn hình này chỉ hiển thị bằng chứng phục vụ rà soát hồ sơ; gói bảo hiểm bổ sung là tùy chọn và tách biệt với bảo hiểm cơ bản.
       </p>
 
+      {data.selectionId && !data.detailComplete && <Notice title="Chưa xác minh đủ chi tiết bảo hiểm" tone="warning">Phương án đã lưu còn thiếu bằng chứng. Tải lại hoặc đề nghị Finance đối chiếu trước khi kết luận hồ sơ đầy đủ.</Notice>}
       {data.selectionId ? (
         <>
           <RecordFacts entries={[
+            ['Gói bảo hiểm', data.planCode ?? 'Phương án bảo hiểm đã xác nhận trước khi áp dụng danh mục gói hiện hành.'],
             ['Nhà cung cấp bảo hiểm', data.supplierName ?? 'Chưa xác minh nhà cung cấp'],
             ['Mức độ rủi ro', data.riskLevel ? (riskLabels[data.riskLevel] ?? 'Chưa xác định') : 'Chưa đánh giá'],
             ['Trạng thái', data.status ? (statusLabels[data.status] ?? 'Chưa xác định') : 'Chưa xác định'],
@@ -103,7 +108,7 @@ export function CrmDossierInsurance({
         <Empty title="Bộ phận Tài chính chưa xác nhận bảo hiểm cơ bản cho chuyến này" />
       )}
 
-      <div className={styles.econBlock}>
+      {includeOptional && <div className={styles.econBlock}>
         <h4>Gói bảo hiểm bổ sung đang áp dụng ({activeAddons.length})</h4>
         {activeAddons.length > 0 ? (
           <DataTable
@@ -146,7 +151,7 @@ export function CrmDossierInsurance({
             </DataTable>
           </details>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

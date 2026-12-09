@@ -9,6 +9,7 @@ import styles from './FinanceInsurance.module.css'
 export function FinanceInsuranceConfirmDialog({
   intent,
   cruiseLabel,
+  cruisePeriodLabel,
   staleReason,
   busy,
   onCancel,
@@ -16,6 +17,7 @@ export function FinanceInsuranceConfirmDialog({
 }: {
   intent: BaselineInsuranceIntent | null
   cruiseLabel: string
+  cruisePeriodLabel?: string
   staleReason: string | null
   busy: boolean
   onCancel: () => void
@@ -48,9 +50,21 @@ export function FinanceInsuranceConfirmDialog({
           <dt>Chuyến khởi hành</dt>
           <dd>{cruiseLabel}</dd>
         </div>
+        {cruisePeriodLabel && (
+          <div className={styles.summaryRow}>
+            <dt>Thời gian chuyến</dt>
+            <dd>{cruisePeriodLabel}</dd>
+          </div>
+        )}
         <div className={styles.summaryRow}>
           <dt>Nhà bảo hiểm</dt>
           <dd>{intent.supplierName}</dd>
+        </div>
+        <div className={styles.summaryRow}>
+          <dt>Gói bảo hiểm</dt>
+          <dd>
+            {intent.planName} · {intent.planCode}
+          </dd>
         </div>
         <div className={styles.summaryRow}>
           <dt>Mức độ rủi ro</dt>
@@ -75,8 +89,14 @@ export function FinanceInsuranceConfirmDialog({
           <dd>{intent.policyReference || '—'}</dd>
         </div>
       </dl>
+      <details>
+        <summary>Quyền lợi và điều khoản loại trừ</summary>
+        <p>{intent.coverageTerms}</p>
+        <p>{intent.exclusions}</p>
+      </details>
       <Notice title="Bàn giao bước tiếp theo" tone="info">
-        Khi xác nhận hợp lệ ở bước chờ Tài chính, máy chủ sẽ lưu phương án bảo hiểm cơ sở và tự động chuyển hồ sơ sang Quản lý tàu để rà soát phương án vận hành.
+        Khi xác nhận hợp lệ ở bước chờ Tài chính, máy chủ sẽ lưu phương án bảo hiểm cơ sở và tự động chuyển hồ sơ sang
+        Quản lý tàu để rà soát phương án vận hành.
       </Notice>
     </Modal>
   )

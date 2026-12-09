@@ -946,3 +946,15 @@
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
+
+/* UI V1: progressive disclosure preserves compact requirement rows. */
+.requirementDetail { margin-block:var(--space-2); min-width:0; }
+.requirementDetail summary { color:var(--brand-teal); cursor:pointer; }
+.requirementEvidence { display:grid; gap:var(--space-4); padding-block:var(--space-3); min-width:0; }
+.requirementEvidence h4 { margin:0 0 var(--space-2); }
+.requirementFacts { display:grid; gap:var(--space-2); margin:0; }
+.requirementFacts > div { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--space-3); }
+.requirementFacts dt,.requirementFacts dd { margin:0; overflow-wrap:anywhere; }
+@media (max-width:48rem) { .requirementFacts > div { grid-template-columns:1fr; gap:var(--space-1); } }
+
+.requirementFacts > .requirementComplex { grid-template-columns:minmax(0,1fr); padding-block:var(--space-2); border-block-end:1px solid var(--border-default); }

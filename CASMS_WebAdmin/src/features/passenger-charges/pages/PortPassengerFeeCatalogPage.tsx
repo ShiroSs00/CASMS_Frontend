@@ -1,2 +1,5 @@
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { PassengerChargeCatalog } from '../components/PassengerChargeForm'
-export function PortPassengerFeeCatalogPage() { return <PassengerChargeCatalog kind="fee"/> }
+function PortPassengerFeeCatalogPageContent() { return <PassengerChargeCatalog kind="fee"/> }
+
+export function PortPassengerFeeCatalogPage() { return <AdminShell><PortPassengerFeeCatalogPageContent /></AdminShell> }

@@ -1,3 +1,4 @@
+import { decodeInsuranceView } from './insurance-api'
 import { ApiError, apiRequest } from '@/shared/api'
 import type { Decimal } from './crm-v3-api'
 
@@ -14,15 +15,18 @@ export type InsuranceAddon = {
   coverageTerms: string
   exclusions: string
   status: string
+  revision: number
 }
 
 export type InsuranceEvidence = {
+  detailComplete: boolean
   programFingerprint: string
   selectionId: string | null
   current: boolean
   revision: number
   supplierId: string | null
   supplierName: string | null
+  planCode: string | null
   riskLevel: string | null
   assessmentNote: string | null
   premiumPerPersonDayVnd: Decimal | null
@@ -129,10 +133,8 @@ export const crmDossierApi = {
     if (!isRecord(raw) || typeof raw.current !== 'boolean' || typeof raw.revision !== 'number') {
       throw new ApiError('Chưa xác minh được dữ liệu bảo hiểm của chuyến.', 502)
     }
-    return {
-      ...raw,
-      optionalAddons: Array.isArray(raw.optionalAddons) ? raw.optionalAddons : [],
-    }
+    const decoded = decodeInsuranceView(raw)
+    return { ...raw, detailComplete: decoded.detailComplete, planCode: decoded.planCode, optionalAddons: Array.isArray(raw.optionalAddons) ? raw.optionalAddons : [] }
   },
 
   async serviceLocations(cruiseId: string, signal?: AbortSignal): Promise<ServiceLocationEvidence> {

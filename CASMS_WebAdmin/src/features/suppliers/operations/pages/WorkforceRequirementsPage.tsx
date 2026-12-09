@@ -1,3 +1,4 @@
+import { WorkforceRequirementEvidence } from '../components/WorkforceRequirementEvidence'
 import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSessionAccess } from '@/shared/auth'
@@ -14,7 +15,6 @@ import {
 import { formatIsoDate, formatSupplierV3Error } from '../model/supplier-v3'
 import {
   entriesToRoleCounts,
-  formatRoleCountsSummary,
   roleCountsToEntries,
   type RoleCountEntry,
 } from '../model/role-counts'
@@ -96,6 +96,7 @@ export function WorkforceRequirementsPage() {
   const [tick, setTick] = useState(0)
   const lock = useRef(false)
 
+  const [detailTarget, setDetailTarget] = useState<WorkforceRequirement | null>(null)
   const [editor, setEditor] = useState<'new' | WorkforceRequirement | null>(null)
   const [approveTarget, setApproveTarget] = useState<WorkforceRequirement | null>(null)
   const [approveLoading, setApproveLoading] = useState(false)
@@ -432,7 +433,7 @@ export function WorkforceRequirementsPage() {
                       </td>
                       <td>
                         <div>{item.minCrew} thuyền viên · {item.minHousekeeping} buồng phòng</div>
-                        <div className={styles.muted}>{formatRoleCountsSummary(item.minimumRoleCounts)}</div>
+                        <Button tone="text" size="compact" autoWidth onClick={() => setDetailTarget(item)}>Xem chức danh và chứng chỉ</Button>
                         {credCount > 0 && (
                           <div className={styles.muted}>Điều kiện chứng chỉ: {credCount} mục</div>
                         )}
@@ -495,6 +496,13 @@ export function WorkforceRequirementsPage() {
         </Panel>
       </div>
 
+      {detailTarget && <Modal wide title={`Định biên ${detailTarget.requirementCode}`} onClose={() => setDetailTarget(null)} protectChanges={false} footer={<Button tone="secondary" onClick={() => setDetailTarget(null)}>Đóng</Button>}>
+        <p>Phiên bản {detailTarget.revision} · {trafficScopeLabels[detailTarget.trafficScope] ?? detailTarget.trafficScope} · Tối đa {detailTarget.maxServicePassengers} khách</p>
+        <p>{detailTarget.minCrew} thuyền viên · {detailTarget.minHousekeeping} buồng phòng</p>
+        <p>Hiệu lực: {formatIsoDate(detailTarget.effectiveFrom)} – {detailTarget.effectiveTo ? formatIsoDate(detailTarget.effectiveTo) : 'Không giới hạn'}</p>
+        <WorkforceRequirementEvidence roles={detailTarget.minimumRoleCounts} credentials={detailTarget.credentialRequirements ?? {}} />
+        <p>Căn cứ: {detailTarget.evidence || 'Chưa khai báo'}</p>
+      </Modal>}
       {editor && (
         <Modal
           wide
@@ -709,7 +717,7 @@ export function WorkforceRequirementsPage() {
                 </div>
                 <div className={styles.defItem}>
                   <dt>Định mức nhân sự</dt>
-                  <dd>{approveTarget.minCrew} thuyền viên · {approveTarget.minHousekeeping} buồng phòng · {formatRoleCountsSummary(approveTarget.minimumRoleCounts)}</dd>
+                  <dd>{approveTarget.minCrew} thuyền viên · {approveTarget.minHousekeeping} buồng phòng · <WorkforceRequirementEvidence roles={approveTarget.minimumRoleCounts} credentials={approveTarget.credentialRequirements ?? {}} /></dd>
                 </div>
                 <div className={styles.defItem}>
                   <dt>Căn cứ</dt>

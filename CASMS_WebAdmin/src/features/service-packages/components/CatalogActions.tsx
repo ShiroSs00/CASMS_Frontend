@@ -31,7 +31,11 @@ export function CatalogActions({ kind, item, onChanged, onDeleted }: { kind: Cat
   }
   if (!access.canDo(catalogPermission(kind, 'update')) && !access.canDo(catalogPermission(kind, 'delete')) && !actions.some(spec => access.canDo(spec.permission))) return null
   return <div className={styles.detailActions} role="group" aria-label={`Thao tác ${catalogConfig[kind].label.toLocaleLowerCase('vi')}`}>
-    {access.canDo(catalogPermission(kind, 'update')) && (kind !== 'packages' || item.status === 'DRAFT') && <ButtonLink tone="secondary" to={`${catalogConfig[kind].route}/${item.id}/edit`}>Chỉnh sửa</ButtonLink>}{' '}
+    {access.canDo(catalogPermission(kind, 'update')) && (kind !== 'packages' || ['DRAFT', 'ACTIVE', 'INACTIVE'].includes(item.status)) && <ButtonLink tone="secondary" to={`${catalogConfig[kind].route}/${item.id}/edit`}>Chỉnh sửa</ButtonLink>}{' '}
+    {kind === 'packages' && item.status === 'ACTIVE' && access.canDo(catalogPermission(kind, 'update')) && <Notice title="Phạm vi chỉnh sửa gói đang phát hành" tone="info">
+      <p>Bạn có thể cập nhật tên, mô tả và thời gian hiệu lực. Giá, loại gói và quyền lợi đã phát hành được giữ nguyên. Tạo gói mới khi cần thay đổi phương án thương mại.</p>
+      {access.canDo(catalogPermission(kind, 'create')) && <ButtonLink tone="secondary" to={`${catalogConfig[kind].route}/new`}>Tạo gói bản nháp mới</ButtonLink>}
+    </Notice>}
     {actions.map(spec => (access.canDo(spec.permission) ? <Button key={spec.action} disabled={busy || !access.canDo(spec.permission)} onClick={() => { setAction(spec.action); setError('') }}>{spec.label}</Button> : null))}{' '}
     {canDelete && <Button tone="danger" disabled={busy} onClick={() => { setAction('delete'); setError('') }}>Xóa khi chưa sử dụng</Button>}
     {action && (action === 'delete' ? access.canDo(catalogPermission(kind, 'delete')) : spec && access.canDo(spec.permission)) && <Modal title={action === 'delete' ? 'Xác nhận xóa danh mục' : spec?.label ?? 'Cập nhật trạng thái'} busy={busy} protectChanges={false} onClose={() => setAction(null)} footer={<>

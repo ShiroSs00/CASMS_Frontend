@@ -315,6 +315,7 @@ export function SupplierInsurancePlansPanel({
               <option value="ALL">Tất cả</option>
               <option value="BASELINE">Cơ sở</option>
               <option value="OPTIONAL_ADDON">Bổ sung</option>
+              <option value="BOTH">Cơ sở và bổ sung</option>
             </select>
           </Field>
           <Field label="Mức rủi ro" htmlFor="ins-filter-risk">
@@ -511,6 +512,7 @@ export function SupplierInsurancePlansPanel({
                   >
                     <option value="BASELINE">Cơ sở (bắt buộc theo chuyến)</option>
                     <option value="OPTIONAL_ADDON">Bổ sung (khách tùy chọn)</option>
+                      <option value="BOTH">Cơ sở và bổ sung</option>
                   </select>
                 </Field>
                 <Field htmlFor="ins-name-vi" label="Tên tiếng Việt *" error={fieldErrors.nameVi}>

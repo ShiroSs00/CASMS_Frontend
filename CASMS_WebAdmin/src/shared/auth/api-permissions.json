@@ -231,6 +231,28 @@
   },
   {
     "method": "GET",
+    "path": "/cruise-plans/insurance/inbox",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:46"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance/plan-options",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:41"
+  },
+  {
+    "method": "GET",
     "path": "/cruise-plans/{cruiseId}/insurance",
     "mode": "ANY",
     "permissions": [],

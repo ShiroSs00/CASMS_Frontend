@@ -24,6 +24,13 @@ export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, wo
     ready: 'Đã đọc yêu cầu hiện hành.', empty: 'Chưa có yêu cầu chuẩn bị đang hiệu lực.',
   }[source]
   return <>
+    <nav className={styles.coordinationNav} aria-label="Các công việc phối hợp chuyến">
+      <a href="#crm-coordination-needs">Nhu cầu và định biên</a>
+      <a href="#crm-coordination-teams">Đội nhân lực</a>
+      <a href="#crm-coordination-managers">Người phụ trách</a>
+      <a href="#crm-coordination-review">Rà soát và gửi yêu cầu</a>
+      <a href="#crm-v3-preparation">Tiến độ các bộ phận</a>
+    </nav>
     {historicalReturned?.returnReason && (
       <Notice title="Ghi chú từ yêu cầu trước đó" tone="warning">
         <p>{historicalReturned.returnReason}</p>

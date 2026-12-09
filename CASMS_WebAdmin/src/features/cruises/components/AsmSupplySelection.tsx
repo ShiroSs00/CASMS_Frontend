@@ -34,7 +34,6 @@ import {
   quantityError,
   supplyErrorMessages,
   supplyKindLabels,
-  type SupplyOptionCategory,
 } from '../model/service-supply'
 import styles from './AsmV3.module.css'
 
@@ -91,7 +90,7 @@ type Pending =
   | { action: 'select'; offeringId: string; quantity: number; allowPlanningEstimate: boolean }
   | { action: 'cancel'; assignmentId: string }
 
-type OptionFilter = 'ALL' | SupplyOptionCategory
+type OptionFilter = 'ALL' | 'OPERATIONAL' | 'PLANNING'
 
 type SelectionProps = {
   cruiseId: string
@@ -177,9 +176,10 @@ function AsmSupplySelectionInner({
   const planningCount = categorizedOptions.filter(item => item.category === 'PLANNING').length
   const operationalCount = categorizedOptions.filter(item => item.category === 'OPERATIONAL').length
   const ineligibleCount = categorizedOptions.filter(item => item.category === 'INELIGIBLE').length
+  const selectableOptions = categorizedOptions.filter(item => item.selectable)
   const visibleOptions = optionFilter === 'ALL'
-    ? categorizedOptions
-    : categorizedOptions.filter(item => item.category === optionFilter)
+    ? selectableOptions
+    : selectableOptions.filter(item => item.category === optionFilter)
 
   async function reconcile(intent: Pending, knownRejected = false) {
     const all = selectionsFor(await asmSupplyApi.list(cruiseId), target)
@@ -829,7 +829,7 @@ function AsmSupplySelectionInner({
           aria-pressed={optionFilter === 'ALL'}
           onClick={() => setOptionFilter('ALL')}
         >
-          Tất cả ({categorizedOptions.length})
+          Phù hợp với công việc ({selectableOptions.length})
         </button>
         {planningCount > 0 && (
           <button
@@ -851,26 +851,16 @@ function AsmSupplySelectionInner({
             Vận hành ({operationalCount})
           </button>
         )}
-        {ineligibleCount > 0 && (
-          <button
-            type="button"
-            className={`${styles.filterChip} ${optionFilter === 'INELIGIBLE' ? styles.filterChipActive : ''}`}
-            aria-pressed={optionFilter === 'INELIGIBLE'}
-            onClick={() => setOptionFilter('INELIGIBLE')}
-          >
-            Chưa đủ điều kiện ({ineligibleCount})
-          </button>
-        )}
+
       </div>
+      {ineligibleCount > 0 && <p className={styles.muted}>Có {ineligibleCount} nguồn cung chưa đáp ứng điều kiện của công việc và giai đoạn hiện tại. Rà soát nhu cầu chuyến hoặc danh mục nhà cung cấp nếu chưa có phương án phù hợp.</p>}
       <fieldset disabled={busy} className={styles.options}>
         <legend>
           {optionFilter === 'PLANNING'
             ? 'Nguồn cung phục vụ lập dự toán'
             : optionFilter === 'OPERATIONAL'
               ? 'Nguồn cung đủ điều kiện vận hành'
-              : optionFilter === 'INELIGIBLE'
-                ? 'Nguồn cung chưa đủ điều kiện sử dụng'
-                : 'Phương án cung ứng'}
+              : 'Phương án cung ứng'}
         </legend>
         {visibleOptions.map(({ row, category, selectable, missingConditions }) => {
           const isSelected = offeringId === row.offeringId

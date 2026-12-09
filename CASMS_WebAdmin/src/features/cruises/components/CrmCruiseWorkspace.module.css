@@ -49,3 +49,7 @@
 @media (prefers-reduced-motion:no-preference) { .dossierNavigation>button { transition:background-color var(--motion-feedback) var(--ease-feedback),color var(--motion-feedback) var(--ease-feedback); } .panel:not([hidden]) { animation:crm-panel var(--motion-fade) var(--ease-out); } @keyframes crm-panel { from { opacity:.8; } to { opacity:1; } } }
 
 .dossierGrid { display:grid; min-width:0; }
+
+/* Stable anchors keep all draft-owning sections mounted. */
+.coordinationNav { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-4); position:sticky; top:var(--workspace-sticky-top,0px); z-index:1; background:var(--surface-default); border-block:1px solid var(--border-default); padding:var(--space-3); }
+.coordinationNav a { color:var(--brand-teal); padding-block:var(--space-2); }

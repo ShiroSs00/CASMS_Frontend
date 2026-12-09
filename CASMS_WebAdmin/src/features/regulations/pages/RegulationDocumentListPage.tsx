@@ -1,3 +1,4 @@
+import { AdminShell } from '@/shared/ui/admin-shell'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { useReadQuery } from '@/shared/api'
@@ -38,7 +39,7 @@ function useCompactContainer(ref: RefObject<HTMLDivElement | null>, breakpoint =
   return compact
 }
 
-export function RegulationDocumentListPage() {
+function RegulationDocumentListPageContent() {
   const access = useSessionAccess()
   const [page, setPage] = useState(0)
   const [filters, setFilters] = useState<{ documentCode?: string; status?: DocumentStatus }>({})
@@ -225,3 +226,5 @@ export function RegulationDocumentListPage() {
     </div>
   )
 }
+
+export function RegulationDocumentListPage() { return <AdminShell><RegulationDocumentListPageContent /></AdminShell> }

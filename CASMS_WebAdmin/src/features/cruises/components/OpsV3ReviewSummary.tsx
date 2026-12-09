@@ -1,3 +1,5 @@
+import { CrmDossierInsurance } from './CrmDossierInsurance'
+import { formatVndDecimalDisplay } from '../model/finance-insurance-workflow'
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
@@ -14,7 +16,6 @@ import {
   type ServiceBundle,
 } from '../api/cruise-service-bundle-api'
 import { listOptionalInsuranceAddons, type OptionalInsuranceAddon } from '../api/insurance-api'
-import { formatMoney } from '../model/crm-v3-economics'
 import type { PlanView } from '../api/mainflow-api'
 import { staffingApi } from '../staffing/staffing-api'
 import { evidenceRow, evidenceText } from '../model/plan-evidence'
@@ -287,6 +288,9 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
             )
           })()}
         </Panel>
+        <Panel title="Bảo hiểm cơ sở hiện hành" subtitle="Bằng chứng hiện hành từ Finance; không thay thế bản hồ sơ đã trình hoặc quyền lợi hành khách đã chốt.">
+          <CrmDossierInsurance cruiseId={plan.cruiseId} refreshKey={`${plan.revision}:${current}`} includeOptional={false} />
+        </Panel>
         <OpsOptionalInsuranceSummary cruiseId={plan.cruiseId} />
       </> : <p>Chưa có phương án thương mại đã trình.</p>)}
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
@@ -294,7 +298,7 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
         <RecordFacts entries={[
           ['Chương trình', afterAsm ? 'Đã qua bước bàn giao ASM' : 'Chưa xác minh đã bàn giao'],
           ['Bước Tài chính', afterFinance ? 'Hồ sơ đã qua bước xác nhận bảo hiểm' : 'Chưa xác minh đã xác nhận'],
-          ['Hiệu lực bảo hiểm', 'Nguồn OPS hiện không cung cấp bằng chứng chi tiết để đối chiếu'],
+          ['Hiệu lực bảo hiểm', 'Xem bằng chứng hiện hành trong phần Phương án thương mại'],
           ['Bước Quản lý tàu', afterShip ? 'Đã qua bước xác nhận phương án tàu' : 'Chưa xác minh đã xác nhận'],
           ['Điều kiện phương án tàu', shipPlan?.request.shipPlanStale === true ? 'Phương án cần rà soát lại' :
             shipPlan?.shipPlanReady === true ? 'Máy chủ ghi nhận phương án sẵn sàng' : shipPlan?.shipPlanReady === false ? 'Máy chủ ghi nhận chưa sẵn sàng' : 'Chưa xác minh'],
@@ -593,12 +597,12 @@ function OpsOptionalInsuranceSummary({ cruiseId }: { cruiseId: string }) {
           {items.map(addon => (
             <tr key={addon.selectionId}>
               <th scope="row">{addon.planCode}</th>
-              <td data-numeric="true">{formatMoney(Number(addon.premiumPerPersonDayVnd || 0), 'VND')}</td>
-              <td data-numeric="true">{formatMoney(Number(addon.sumInsuredVnd || 0), 'VND')}</td>
+              <td data-numeric="true">{formatVndDecimalDisplay(addon.premiumPerPersonDayVnd)}</td>
+              <td data-numeric="true">{formatVndDecimalDisplay(addon.sumInsuredVnd)}</td>
               <td>
                 <Badge
-                  label={addon.status === 'ACTIVE' ? 'Đang mở' : addon.status}
-                  tone={addon.status === 'ACTIVE' ? 'success' : 'neutral'}
+                  label={addon.status === 'CONFIRMED' ? 'Đã xác nhận cấu hình' : addon.status === 'SUPERSEDED' ? 'Đã thay thế / Ngừng bán' : addon.status}
+                  tone={addon.status === 'CONFIRMED' ? 'success' : 'neutral'}
                 />
               </td>
             </tr>

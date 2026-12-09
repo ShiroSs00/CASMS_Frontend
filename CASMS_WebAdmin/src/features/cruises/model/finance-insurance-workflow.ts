@@ -12,6 +12,11 @@ import {
 } from './insurance-contract'
 
 export type FinanceInsuranceDraft = {
+  planCode: string
+  expectedPlanRevision: number
+  reviewedPlanKey: string
+  planName: string
+  planContext: string
   supplierId: string
   riskLevel: '' | InsuranceRiskLevel
   assessmentNote: string
@@ -28,6 +33,7 @@ export type FinanceInsuranceDraft = {
 
 export function emptyFinanceInsuranceDraft(): FinanceInsuranceDraft {
   return {
+    planCode: '', expectedPlanRevision: 0, reviewedPlanKey: '', planName: '', planContext: '',
     supplierId: '',
     riskLevel: '',
     assessmentNote: '',
@@ -96,7 +102,9 @@ export function decodeEligibleInsuranceSuppliers(raw: unknown): InsuranceSupplie
       status !== 'ACTIVE'
       || verificationStatus !== 'VERIFIED'
       || (supplierType !== null && EXCLUDED_SUPPLIER_TYPES.has(supplierType))
-      || !capabilities.includes('INSURANCE')
+      || (typeof row.supplierGroup === 'string' && row.supplierGroup !== 'INSURANCE')
+      || !Array.isArray(row.capabilities) || !row.capabilities.every(cap => typeof cap === 'string')
+      || capabilities.length === 0 || capabilities.some(cap => cap !== 'INSURANCE')
     ) {
       continue
     }
@@ -253,6 +261,7 @@ export function formatVndDecimalDisplay(decimalStr: string | null | undefined): 
 export function hydrateDraftFromInsuranceView(view: InsuranceView | null | undefined): FinanceInsuranceDraft | null {
   if (!view || !view.selectionId || !view.detailComplete) return null
   return {
+    planCode: '', expectedPlanRevision: 0, reviewedPlanKey: '', planName: '', planContext: '',
     supplierId: view.supplierId ?? '',
     riskLevel: view.riskLevel ?? '',
     assessmentNote: view.assessmentNote ?? '',
@@ -271,6 +280,7 @@ export function buildInsuranceConfirmInput(
   view: InsuranceView,
 ): Partial<InsuranceConfirmInput> {
   return {
+    planCode: draft.planCode, expectedPlanRevision: draft.expectedPlanRevision,
     expectedFingerprint: view.programFingerprint,
     expectedRevision: view.revision,
     supplierId: draft.supplierId.trim(),
@@ -294,13 +304,45 @@ export function buildBaselineInsuranceIntent(params: {
   supplierName: string
 }): BaselineInsuranceIntent {
   const input = buildInsuranceConfirmInput(params.draft, params.view) as InsuranceConfirmInput
+  const ctx = params.view.context ?? null
   return {
     ...input,
     actorId: params.actorId,
     cruiseId: params.cruiseId,
+    reviewedPlanKey: params.draft.reviewedPlanKey, planName: params.draft.planName,
     beforeSelectionId: params.view.selectionId,
     supplierName: params.supplierName,
+    beforeWorkflow: ctx
+      ? {
+          staffingRequestId: ctx.staffingRequestId,
+          workflowVersion: ctx.workflowVersion,
+          workflowStatus: ctx.workflowStatus,
+          workflowRevision: ctx.workflowRevision,
+        }
+      : null,
   }
+}
+
+export function contextCapabilityKey(view: InsuranceView | null | undefined): string {
+  const c = view?.context
+  const cap = view?.capabilities
+  if (!c || !cap) return 'unavailable'
+  return JSON.stringify([
+    c.cruiseId,
+    c.plannedScope,
+    c.cruiseStatus,
+    c.departureAt,
+    c.returnAt,
+    c.staffingRequestId,
+    c.workflowVersion,
+    c.workflowStatus,
+    c.workflowRevision,
+    c.asmHandoffStatus,
+    cap.canConfirmBaseline,
+    cap.baselineBlockers,
+    cap.canCreateOptionalAddon,
+    cap.optionalAddonBlockers,
+  ])
 }
 
 export function validateFinanceInsuranceForm(
@@ -308,6 +350,7 @@ export function validateFinanceInsuranceForm(
   view: InsuranceView | null,
   eligibleSupplierIds?: ReadonlySet<string>,
   cruiseWindow?: { departureAt: string; returnAt: string } | null,
+  options?: { requireCruiseWindow?: boolean },
 ): InsuranceValidationErrors {
   const candidate: Partial<InsuranceConfirmInput> = view
     ? buildInsuranceConfirmInput(draft, view)
@@ -323,7 +366,7 @@ export function validateFinanceInsuranceForm(
         coverageTerms: draft.coverageTerms.trim(),
         exclusions: draft.exclusions.trim(),
       }
-  const errors = validateInsuranceDraft(candidate, cruiseWindow)
+  const errors = validateInsuranceDraft(candidate, cruiseWindow, options)
   if (!view) {
     delete errors.expectedFingerprint
     delete errors.expectedRevision
@@ -352,6 +395,8 @@ export function classifyInsuranceError(
   readonly message: string
 } {
   if (error instanceof ApiError) {
+    if (['INSURANCE_PLAN_REQUIRED','INSURANCE_PLAN_NOT_ELIGIBLE','INSURANCE_PLAN_REVISION_STALE','INSURANCE_PLAN_TERMS_CHANGED','INSURANCE_BASELINE_REQUIRED','INSURANCE_OPTIONAL_RISK_MISMATCH','INSURANCE_SUPPLIER_INELIGIBLE'].includes(error.code ?? '')) return {kind: 'program_stale', message: 'Gói bảo hiểm hoặc bối cảnh chuyến đã thay đổi. Tải lại danh mục và rà soát điều khoản trước khi xác nhận lại.'}
+
     if (context === 'supplier' && error.status === 403) {
       return {
         kind: 'supplier_forbidden',
