@@ -24,8 +24,8 @@ import {
   type SupplierWorkforceMemberDto,
 } from '../model/supplier-v3'
 import {
-  deriveSupplierRole,
   resolveEffectiveDetailTab,
+  resolveSupplierGroup,
   resolveSupplierVisibleTabs,
   ROLE_LABELS,
   shouldFetchWorkforce,
@@ -38,6 +38,7 @@ import { SupplierOfferingsPanel } from '../components/SupplierOfferingsPanel'
 import { SupplierStationsPanel } from '../components/SupplierStationsPanel'
 import { SupplierWorkforcePanel } from '../components/SupplierWorkforcePanel'
 import { SupplierWorkforceTeamsPanel } from '../components/SupplierWorkforceTeamsPanel'
+import { SupplierInsurancePlansPanel } from '../components/SupplierInsurancePlansPanel'
 import { SupplierIdentityEditModal } from '../components/SupplierIdentityEditModal'
 import styles from '../components/SupplierOperations.module.css'
 
@@ -48,6 +49,7 @@ export function SupplierOperationsDetailPage() {
 
   const requestedTab = searchParams.get('tab')
   const canUpdate = access.can({ mode: 'ALL', permissions: ['SUPPLIER_UPDATE'], roles: ['OPERATIONS_MANAGER'] })
+  const canReadInsurancePlans = access.can({ mode: 'ALL', permissions: ['SUPPLIER_READ'], roles: ['OPERATIONS_MANAGER'] })
 
   const [reloadTick, setReloadTick] = useState(0)
   const workspaceKey = `${supplierId}|${reloadTick}`
@@ -197,29 +199,6 @@ export function SupplierOperationsDetailPage() {
   const contractsError = loading ? null : workspaceState.contractsError
   const workforceError = loading ? null : workspaceState.workforceError
 
-  const derivedRole = useMemo(
-    () => (classification ? deriveSupplierRole(classification.capabilities) : 'UNCLASSIFIED'),
-    [classification],
-  )
-  const isStaffingCapable = useMemo(() => shouldFetchWorkforce(classification), [classification])
-
-  const visibleTabs = useMemo(
-    () =>
-      classification
-        ? resolveSupplierVisibleTabs({
-            classification,
-            contracts,
-            workforceCount: workforce.length,
-          })
-        : [],
-    [classification, contracts, workforce.length],
-  )
-
-  const activeTab: SupplierDetailTabId = useMemo(
-    () => resolveEffectiveDetailTab(requestedTab, visibleTabs),
-    [requestedTab, visibleTabs],
-  )
-
   const [readinessState, setReadinessState] = useState<{ key: string; data: SupplierReadinessDto | null; error: string | null }>({ key: '', data: null, error: null })
   useEffect(() => {
     const controller = new AbortController()
@@ -232,6 +211,32 @@ export function SupplierOperationsDetailPage() {
   }, [supplierId, workspaceKey])
   const readinessLoading = readinessState.key !== workspaceKey
   const readiness = readinessLoading ? null : readinessState.data
+
+  const derivedRole = useMemo(
+    () => (classification ? resolveSupplierGroup(classification, readiness) : 'UNCLASSIFIED'),
+    [classification, readiness],
+  )
+  const isStaffingCapable = useMemo(() => shouldFetchWorkforce(classification), [classification])
+  const isInsuranceGroup = derivedRole === 'INSURANCE'
+
+  const visibleTabs = useMemo(
+    () =>
+      classification
+        ? resolveSupplierVisibleTabs({
+            classification,
+            contracts,
+            workforceCount: workforce.length,
+            readiness,
+            canReadInsurancePlans,
+          })
+        : [],
+    [classification, contracts, workforce.length, readiness, canReadInsurancePlans],
+  )
+
+  const activeTab: SupplierDetailTabId = useMemo(
+    () => resolveEffectiveDetailTab(requestedTab, visibleTabs),
+    [requestedTab, visibleTabs],
+  )
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const total = visibleTabs.length
@@ -297,7 +302,7 @@ export function SupplierOperationsDetailPage() {
           actions={
             <div className={styles.actionRow}>
               {canUpdate && rawIdentity && (
-                <Button size="compact" autoWidth onClick={() => setIdentityModalOpen(true)}>
+                <Button tone="secondary" size="compact" autoWidth onClick={() => setIdentityModalOpen(true)}>
                   Chỉnh sửa định danh
                 </Button>
               )}
@@ -333,7 +338,7 @@ export function SupplierOperationsDetailPage() {
             {!readinessLoading && readinessState.error && <Notice tone="error" title="Chưa xác định điều kiện sẵn sàng"><p>{readinessState.error}</p><Button tone="secondary" onClick={reloadWorkspace}>Thử lại</Button></Notice>}
             {readiness && !readiness.operationalReady && (
               <Notice tone="warning" title="Chưa đủ điều kiện chọn làm nguồn cung ứng">
-                <p className={styles.readinessLine}>{readiness.blockers[0]?supplierBlockerLabel(readiness.blockers[0]):'Kiểm tra điều kiện sử dụng theo kết quả máy chủ.'} <Button size="compact" tone="text" onClick={()=>setActiveTab(readiness.blockers.some(b=>b.includes('MENU'))&&supportsSupplierMenus(classification)?'catalog':readiness.blockers.some(b=>b.includes('CLASSIF'))?'classification':'contracts')}>Mở phần cần hoàn thiện</Button><Button size="compact" tone="text" onClick={reloadWorkspace}>Kiểm tra lại</Button></p>
+                <p className={styles.readinessLine}>{readiness.blockers[0]?supplierBlockerLabel(readiness.blockers[0]):'Kiểm tra điều kiện sử dụng theo kết quả máy chủ.'} <Button size="compact" tone="text" onClick={()=>setActiveTab(readiness.blockers.some(b=>b.includes('INSURANCE'))&&visibleTabs.some(t=>t.id==='insurance-plans')?'insurance-plans':readiness.blockers.some(b=>b.includes('MENU'))&&supportsSupplierMenus(classification)?'catalog':readiness.blockers.some(b=>b.includes('WORKFORCE'))&&visibleTabs.some(t=>t.id==='workforce')?'workforce':readiness.blockers.some(b=>b.includes('CLASSIF'))||!visibleTabs.some(t=>t.id==='contracts')?'classification':'contracts')}>Mở phần cần hoàn thiện</Button><Button size="compact" tone="text" onClick={reloadWorkspace}>Kiểm tra lại</Button></p>
                 {readiness.blockers.length>1&&<details><summary>{readiness.blockers.length-1} điều kiện khác cần hoàn thiện</summary><ul>{readiness.blockers.slice(1).map(b=><li key={b}>{supplierBlockerLabel(b)}</li>)}</ul></details>}
                 {classification.capabilities.length===1&&classification.capabilities.includes('SHORE_TOUR')&&readiness.blockers.some(b=>b.includes('MENU'))&&<p>Máy chủ đang yêu cầu thực đơn cho nhà cung ứng chỉ có tour trên bờ. Cần đối chiếu phân loại và dữ liệu hợp đồng với vận hành; cảnh báo được giữ nguyên theo kết quả máy chủ.</p>}
               </Notice>
@@ -425,7 +430,9 @@ export function SupplierOperationsDetailPage() {
                         <ul className={styles.checklist}>
                           <li><span>Điều kiện lập kế hoạch</span><Badge label={readiness.planningReady ? 'Đủ điều kiện lập kế hoạch' : 'Chưa đủ điều kiện'} tone={readiness.planningReady ? 'success' : 'warning'} /></li>
                           <li><span>Điều kiện vận hành</span><Badge label={readiness.operationalReady ? 'Đủ điều kiện vận hành' : 'Chưa đủ điều kiện vận hành'} tone={readiness.operationalReady ? 'success' : 'warning'} /></li>
-                          <li><span>Hợp đồng hiệu lực</span><strong>{readiness.activeContractCount}</strong></li>
+                          {!isInsuranceGroup && derivedRole !== 'UNCLASSIFIED' && (
+                            <li><span>Hợp đồng hiệu lực</span><strong>{readiness.activeContractCount}</strong></li>
+                          )}
                           {isStaffingCapable && <>
                             <li><span>Phạm vi nhân lực hiệu lực</span><strong>{readiness.activeOfferingCount}</strong></li>
                             <li><span>Nhân sự đang sử dụng</span><strong>{readiness.activeRosterCount}</strong></li>
@@ -439,9 +446,27 @@ export function SupplierOperationsDetailPage() {
                         </ul>
                       </>}
                       <div className={styles.actionRow} style={{ marginTop: 'var(--space-4)' }}>
-                        <Button size="compact" autoWidth onClick={() => setActiveTab(readiness?.classified ? 'contracts' : 'classification')}>
-                          {readiness?.classified ? 'Mở quản lý hợp đồng' : 'Phân loại năng lực ngay'}
-                        </Button>
+                        {isInsuranceGroup && visibleTabs.some((t) => t.id === 'insurance-plans') ? (
+                          <Button size="compact" autoWidth onClick={() => setActiveTab('insurance-plans')}>
+                            Mở danh mục gói bảo hiểm
+                          </Button>
+                        ) : (
+                          <Button
+                            size="compact"
+                            autoWidth
+                            onClick={() =>
+                              setActiveTab(
+                                readiness?.classified && visibleTabs.some((t) => t.id === 'contracts')
+                                  ? 'contracts'
+                                  : 'classification',
+                              )
+                            }
+                          >
+                            {readiness?.classified && visibleTabs.some((t) => t.id === 'contracts')
+                              ? 'Mở quản lý hợp đồng'
+                              : 'Phân loại năng lực ngay'}
+                          </Button>
+                        )}
                         {visibleTabs.some((t) => t.id === 'catalog') && (
                           <Button tone="secondary" size="compact" autoWidth onClick={() => setActiveTab('catalog')}>
                             Mở danh mục cung ứng
@@ -470,8 +495,26 @@ export function SupplierOperationsDetailPage() {
                   key={supplierId}
                   supplierId={supplierId}
                   classification={classification}
+                  readiness={readiness}
+                  readinessLoading={readinessLoading}
+                  readinessError={readinessState.error}
                   canUpdate={canUpdate}
                   onSaved={reloadWorkspace}
+                />
+              )}
+
+              {activeTab === 'insurance-plans' && canReadInsurancePlans && (
+                <SupplierInsurancePlansPanel
+                  key={supplierId}
+                  supplierId={supplierId}
+                  canUpdate={Boolean(
+                    canUpdate &&
+                      readiness &&
+                      !readinessLoading &&
+                      !readinessState.error &&
+                      readiness.applicableActions.includes('INSURANCE_PLANS'),
+                  )}
+                  onChanged={reloadWorkspace}
                 />
               )}
 

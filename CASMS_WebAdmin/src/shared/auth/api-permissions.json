@@ -1,5 +1,83 @@
 [
   {
+    "method": "GET",
+    "path": "/suppliers/{id}/insurance-plans",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_READ"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_READ"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/insurance-plans",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}/retire",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/workforce-requirements/{requirementId}",
+    "mode": "ANY",
+    "roles": [
+      "OPERATIONS_MANAGER",
+      "CRUISE_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
     "method": "PUT",
     "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/menu",
     "mode": "ANY",

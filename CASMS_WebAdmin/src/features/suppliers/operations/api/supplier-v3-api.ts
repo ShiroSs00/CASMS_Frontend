@@ -1,5 +1,5 @@
 import type { SupplyCatalogView } from '../model/supply-catalog'
-import type { SupplierReadinessDto, SupplierReferenceOptions } from '../model/supplier-v3'
+import { isSupplierGroup, type SupplierReadinessDto, type SupplierReferenceOptions } from '../model/supplier-v3'
 import { ApiError, apiRequest } from '@/shared/api/client'
 import type {
   SupplierCapability,
@@ -102,16 +102,29 @@ export const supplierV3Api = {
   product(productId: string, signal?: AbortSignal) { return apiRequest<ProductReference>(`/servicepackage/products/${encode(productId)}`, { signal }) },
   async supplyCatalog(supplierId: string, contractId?: string, signal?: AbortSignal) {
     const data = await apiRequest<SupplyCatalogView>(`/suppliers/${encode(supplierId)}/supply-catalog`, { query: { contractId }, signal })
-    if (!data || data.supplierId !== supplierId || contractId && data.contractId !== contractId || !Array.isArray(data.services) || !Array.isArray(data.activities) || !Array.isArray(data.products)
+    const excursions = Array.isArray(data?.excursions) ? data.excursions : null
+    if (!data || data.supplierId !== supplierId || (contractId && data.contractId !== contractId)
+      || !Array.isArray(data.services) || !Array.isArray(data.activities) || !Array.isArray(data.products) || !excursions
       || [...data.services, ...data.activities].some(p => !p || typeof p.offeringId !== 'string' || typeof p.contextName !== 'string' || !Array.isArray(p.blockers) || !Array.isArray(p.menuIds))
-      || data.products.some(p => !p || typeof p.menuItemId !== 'string' || typeof p.displayName !== 'string' || !Array.isArray(p.blockers))) throw new ApiError('Dữ liệu danh mục cung ứng chưa đầy đủ hoặc không đúng hợp đồng.', 502)
-    return data
+      || data.products.some(p => !p || typeof p.menuItemId !== 'string' || typeof p.displayName !== 'string' || !Array.isArray(p.blockers))
+      || excursions.some(e => !e || typeof e.offeringId !== 'string' || typeof e.excursionId !== 'string' || typeof e.excursionName !== 'string' || typeof e.planningReady !== 'boolean' || typeof e.operationalReady !== 'boolean' || !Array.isArray(e.blockers))) {
+      throw new ApiError('Dữ liệu danh mục cung ứng chưa đầy đủ hoặc không đúng hợp đồng.', 502)
+    }
+    return { ...data, excursions }
   },
   async readiness(supplierId: string, signal?: AbortSignal) {
     const data = await apiRequest<SupplierReadinessDto>(`/suppliers/${encode(supplierId)}/readiness`, { signal })
-    const booleans: Array<keyof SupplierReadinessDto> = ['classified', 'active', 'verified', 'planningReady', 'operationalReady']
+    const booleans: Array<keyof SupplierReadinessDto> = ['classified', 'active', 'verified', 'planningReady', 'operationalReady', 'groupLocked']
     const counts: Array<keyof SupplierReadinessDto> = ['activeContractCount', 'activeOfferingCount', 'activeMenuCount', 'activeTeamCount', 'activeRosterCount', 'insurancePlanCount', 'usableOfferingCount', 'missingMenuOfferingCount']
-    if (!data || data.supplierId !== supplierId || booleans.some(k => typeof data[k] !== 'boolean') || counts.some(k => typeof data[k] !== 'number' || !Number.isSafeInteger(data[k]) || Number(data[k]) < 0) || !Array.isArray(data.capabilities) || !Array.isArray(data.applicableActions) || !Array.isArray(data.blockers)) throw new ApiError('Chưa xác minh được điều kiện sẵn sàng từ máy chủ.', 502)
+    if (!data || data.supplierId !== supplierId
+      || !isSupplierGroup(data.supplierGroup)
+      || booleans.some(k => typeof data[k] !== 'boolean')
+      || counts.some(k => typeof data[k] !== 'number' || !Number.isSafeInteger(data[k]) || Number(data[k]) < 0)
+      || !Array.isArray(data.capabilities) || !Array.isArray(data.applicableActions)
+      || !Array.isArray(data.blockers) || !Array.isArray(data.groupLockReasons)
+      || data.groupLockReasons.some(reason => typeof reason !== 'string')) {
+      throw new ApiError('Chưa xác minh được điều kiện sẵn sàng từ máy chủ.', 502)
+    }
     return data
   },
   async referenceOptions(signal?: AbortSignal) {

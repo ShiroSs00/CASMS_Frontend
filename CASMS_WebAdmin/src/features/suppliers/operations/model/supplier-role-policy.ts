@@ -3,6 +3,7 @@ import type {
   SupplierCapability,
   SupplierClassificationDto,
   SupplierContractDto,
+  SupplierReadinessDto,
 } from './supplier-v3'
 
 export type ExclusiveSupplierRole = 'SERVICE_ACTIVITY' | 'STAFFING' | 'INSURANCE'
@@ -87,48 +88,105 @@ export type SupplierDetailTabId =
   | 'stations'
   | 'workforce'
   | 'workforce-teams'
+  | 'insurance-plans'
 
 export type SupplierDetailTab = {
   id: SupplierDetailTabId
   label: string
 }
 
+export function resolveSupplierGroup(
+  classification: Pick<SupplierClassificationDto, 'capabilities' | 'supplierGroup'> | null,
+  readiness?: Pick<SupplierReadinessDto, 'supplierGroup'> | null,
+): DerivedSupplierRole {
+  if (readiness?.supplierGroup) return readiness.supplierGroup
+  if (classification?.supplierGroup) return classification.supplierGroup
+  return deriveSupplierRole(classification?.capabilities)
+}
+
 /**
  * Canonical dynamic navigation policy for OPS Supplier Detail workspace.
- * Consolidates Service/Activity Offerings + Menus under 'catalog' (Danh mục cung ứng),
- * hides Station/Workforce/Menu tabs when incompatible, and preserves Staffing offerings.
+ * Adapts visible tabs to the authoritative supplierGroup & applicableActions from BE.
  */
 export function resolveSupplierVisibleTabs({
   classification,
   contracts,
   workforceCount,
+  readiness,
+  canReadInsurancePlans = true,
+  insurancePlanCount,
 }: {
   classification: SupplierClassificationDto
   contracts: readonly SupplierContractDto[]
   workforceCount: number
+  readiness?: SupplierReadinessDto | null
+  canReadInsurancePlans?: boolean
+  insurancePlanCount?: number
 }): SupplierDetailTab[] {
+  const group = resolveSupplierGroup(classification, readiness)
+  const actions = readiness?.applicableActions ? new Set(readiness.applicableActions) : null
+
   const tabs: SupplierDetailTab[] = [
     { id: 'overview', label: 'Tổng quan' },
     { id: 'classification', label: 'Phân loại năng lực' },
-    { id: 'contracts', label: `Hợp đồng (${contracts.length})` },
   ]
 
+  // UNCLASSIFIED suppliers only see Overview + Classification onboarding until classified.
+  if (group === 'UNCLASSIFIED') {
+    return tabs
+  }
+
+  // INSURANCE suppliers use Insurance Reference Plans directly; ordinary contracts/menus/workforce are hidden.
+  if (group === 'INSURANCE') {
+    if (canReadInsurancePlans && (!actions || actions.has('INSURANCE_PLANS'))) {
+      const count = insurancePlanCount ?? readiness?.insurancePlanCount
+      tabs.push({
+        id: 'insurance-plans',
+        label: typeof count === 'number' ? `Gói bảo hiểm (${count})` : 'Gói bảo hiểm',
+      })
+    }
+    return tabs
+  }
+
   const caps = classification.capabilities
-  const hasServiceActivity = caps.some((c) => SERVICE_ACTIVITY_CAPABILITIES.includes(c as AssignableExternalCapability))
-  const hasStaffing = caps.some((c) => STAFFING_CAPABILITIES.includes(c as AssignableExternalCapability))
+  const hasServiceActivity =
+    group === 'SERVICE_ACTIVITY' ||
+    (group === 'MIXED_LEGACY' && caps.some((c) => SERVICE_ACTIVITY_CAPABILITIES.includes(c as AssignableExternalCapability)))
+  const hasStaffing =
+    group === 'STAFFING' ||
+    (group === 'MIXED_LEGACY' && caps.some((c) => STAFFING_CAPABILITIES.includes(c as AssignableExternalCapability)))
+
+  if (!actions || actions.has('CONTRACTS')) {
+    tabs.push({ id: 'contracts', label: `Hợp đồng (${contracts.length})` })
+  }
 
   if (hasServiceActivity) {
-    tabs.push({ id: 'catalog', label: 'Danh mục cung ứng' })
+    if (!actions || actions.has('OFFERINGS') || actions.has('MENUS') || actions.has('SHORE_TOURS')) {
+      tabs.push({ id: 'catalog', label: 'Danh mục cung ứng' })
+    }
+    if (supportsSupplierStations(classification, contracts) && (!actions || actions.has('STATIONS'))) {
+      tabs.push({ id: 'stations', label: 'Station dịch vụ' })
+    }
   }
-  if (supportsSupplierStations(classification, contracts)) {
-    tabs.push({ id: 'stations', label: 'Station dịch vụ' })
-  }
+
   if (hasStaffing) {
-    if (!hasServiceActivity) {
+    if (!hasServiceActivity && (!actions || actions.has('OFFERINGS'))) {
       tabs.push({ id: 'offerings', label: 'Phạm vi nhân lực' })
     }
-    tabs.push({ id: 'workforce', label: `Nhân sự cá nhân (${workforceCount})` })
-    tabs.push({ id: 'workforce-teams', label: 'Đội nhân lực' })
+    if (!actions || actions.has('WORKFORCE_ROSTER')) {
+      tabs.push({ id: 'workforce', label: `Nhân sự cá nhân (${workforceCount})` })
+    }
+    if (!actions || actions.has('WORKFORCE_TEAMS')) {
+      tabs.push({ id: 'workforce-teams', label: 'Đội nhân lực' })
+    }
+  }
+
+  if (group === 'MIXED_LEGACY' && caps.includes('INSURANCE') && canReadInsurancePlans && (!actions || actions.has('INSURANCE_PLANS'))) {
+    const count = insurancePlanCount ?? readiness?.insurancePlanCount
+    tabs.push({
+      id: 'insurance-plans',
+      label: typeof count === 'number' ? `Gói bảo hiểm (${count})` : 'Gói bảo hiểm',
+    })
   }
 
   return tabs

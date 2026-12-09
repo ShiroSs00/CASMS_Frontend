@@ -31,6 +31,14 @@ export type SupplierContractStatus = 'DRAFT' | 'ACTIVE' | 'EXPIRED' | string
 export type SupplierMemberStatus = 'PENDING' | 'ACTIVE' | 'INACTIVE'
 export type OfferingSourceKind = 'SERVICE' | 'ACTIVITY' | 'EXCURSION' | 'WORKFORCE'
 
+export type SupplierGroup = 'SERVICE_ACTIVITY' | 'STAFFING' | 'INSURANCE' | 'UNCLASSIFIED'
+
+export const SUPPLIER_GROUPS = ['SERVICE_ACTIVITY', 'STAFFING', 'INSURANCE', 'UNCLASSIFIED'] as const satisfies readonly SupplierGroup[]
+
+export function isSupplierGroup(value: unknown): value is SupplierGroup {
+  return typeof value === 'string' && (SUPPLIER_GROUPS as readonly string[]).includes(value)
+}
+
 export type SupplierClassificationDto = {
   supplierId: string
   supplierName: string
@@ -38,6 +46,9 @@ export type SupplierClassificationDto = {
   verificationStatus: SupplierVerification | string
   engagementType: SupplierEngagement | null
   capabilities: SupplierCapability[]
+  supplierGroup?: SupplierGroup
+  groupLocked?: boolean
+  groupLockReasons?: string[]
 }
 
 export type SupplierClassificationRequest = {
@@ -241,8 +252,26 @@ export const WORKFORCE_POSITION_SUGGESTIONS: ReadonlyArray<{ code: string; label
 ]
 
 export const SUPPLIER_V3_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SUPPLIER_GROUP_LOCKED: 'Nhóm nhà cung cấp đã được cố định do đã phát sinh dữ liệu nghiệp vụ hoặc lịch sử sử dụng. Không thể chuyển sang nhóm khác.',
   SUPPLIER_CAPABILITY_GROUP_CONFLICT: 'Mỗi nhà cung ứng chỉ được chọn năng lực trong một nhóm: dịch vụ và hoạt động, nhân sự hoặc bảo hiểm.',
   SUPPLIER_CAPABILITY_IN_USE: 'Chưa thể gỡ năng lực vì còn dữ liệu đang liên kết. Đối chiếu các mục cần xử lý bên dưới; bản nhập được giữ lại.',
+  INSURANCE_SUPPLIER_INELIGIBLE: 'Nhà cung ứng chưa thuộc nhóm Bảo hiểm hợp lệ để quản trị danh mục gói bảo hiểm.',
+  INSURANCE_PLAN_INVALID: 'Thông tin gói bảo hiểm chưa hợp lệ. Kiểm tra phạm vi, mức rủi ro, thời hạn, mức phí và điều khoản.',
+  INSURANCE_PLAN_CODE_INVALID: 'Mã gói bảo hiểm không hợp lệ. Chỉ dùng chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới.',
+  INSURANCE_PLAN_CODE_IMMUTABLE: 'Không thể thay đổi mã gói bảo hiểm sau khi đã tạo.',
+  INSURANCE_PLAN_NOT_FOUND: 'Không tìm thấy gói bảo hiểm tham chiếu trong danh mục của nhà cung ứng.',
+  INSURANCE_PLAN_CODE_EXISTS: 'Mã gói bảo hiểm đã tồn tại. Chọn mã khác hoặc đối chiếu lại danh mục.',
+  INSURANCE_PLAN_REVISION_STALE: 'Gói bảo hiểm vừa được cập nhật ở phiên làm việc khác. Tải lại phiên bản mới nhất trước khi lưu.',
+  INSURANCE_PLAN_IMMUTABLE: 'Gói bảo hiểm đã ngừng áp dụng và không thể chỉnh sửa. Tạo gói mới nếu cần.',
+  INSURANCE_PLAN_IN_USE: 'Gói bảo hiểm đã được sử dụng trong hồ sơ chuyến. Không thể xóa gói này. Bạn có thể ngừng áp dụng nếu trạng thái hiện tại cho phép.',
+  WORKFORCE_REQUIREMENT_TARGET_REQUIRED: 'Cần chọn tàu hoặc loại tàu áp dụng trước khi phê duyệt định biên.',
+  WORKFORCE_REQUIREMENT_EVIDENCE_REQUIRED: 'Cần bổ sung căn cứ xây dựng định biên trước khi phê duyệt.',
+  WORKFORCE_REQUIREMENT_ROLES_REQUIRED: 'Cần xác định ít nhất một vị trí chức danh với số lượng hợp lệ.',
+  WORKFORCE_REQUIREMENT_DATES_INVALID: 'Thời gian hiệu lực chưa hợp lệ. Ngày kết thúc phải sau ngày bắt đầu.',
+  WORKFORCE_REQUIREMENT_SHIP_NOT_FOUND: 'Tàu đã chọn không còn tồn tại trong danh mục.',
+  WORKFORCE_REQUIREMENT_SHIP_TYPE_NOT_FOUND: 'Loại tàu đã chọn không còn tồn tại trong danh mục.',
+  WORKFORCE_REQUIREMENT_SCOPE_OVERLAP: 'Đã tồn tại định biên đã phê duyệt khác bị trùng phạm vi và thời gian hiệu lực.',
+  WORKFORCE_REQUIREMENT_ALREADY_APPROVED: 'Định biên này đã được phê duyệt trước đó. Hệ thống đã tải lại trạng thái mới nhất.',
   SUPPLIER_CONTRACT_INVALID: 'Kiểm tra mã, thời hạn và điều khoản của hợp đồng nháp.',
   SUPPLIER_OFFERING_UNIT_INVALID: 'Chọn đơn vị tính được máy chủ hỗ trợ.',
   SUPPLIER_STATION_IN_USE: 'Station đang được phân công cho chuyến chưa hủy. Kiểm tra phân công trước khi gỡ.',
@@ -612,6 +641,9 @@ export type SupplierReadinessDto = {
   activeContractCount: number; activeOfferingCount: number; activeMenuCount: number
   activeTeamCount: number; activeRosterCount: number; insurancePlanCount: number
   usableOfferingCount: number; missingMenuOfferingCount: number
+  supplierGroup: SupplierGroup
+  groupLocked: boolean
+  groupLockReasons: string[]
 }
 export type SupplierReferenceOptions = { units: string[]; crewPositions: string[]; housekeepingPositions: string[] }
 export function supplierPositionOptions(options: SupplierReferenceOptions | null, capabilities: readonly SupplierCapability[]): string[] {
@@ -637,8 +669,54 @@ export const SUPPLIER_BLOCKER_LABELS: Readonly<Record<string, string>> = {
   CONTRACT_NOT_ACTIVE: 'Hợp đồng chưa hiệu lực.', CONTRACT_OUT_OF_WINDOW: 'Ngoài thời hạn hợp đồng.',
   MENU_REQUIRED_FOR_FULFILLMENT_MODE: 'Hình thức cung ứng cần thực đơn hợp lệ.', MENU_NOT_ACTIVE: 'Thực đơn chưa hiệu lực.',
   MENU_OUT_OF_WINDOW: 'Ngoài thời hạn thực đơn.', PRODUCT_NOT_ACTIVE: 'Sản phẩm chưa được áp dụng.', MENU_ITEM_DISABLED: 'Sản phẩm đã tắt trong thực đơn.',
+  EXCURSION_NOT_ACTIVE: 'Tour trên bờ chưa được phép sử dụng.', EXCURSION_DEFINITION_INACTIVE: 'Tour trên bờ chưa được phép sử dụng.',
+  DESTINATION_NOT_ACTIVE: 'Điểm đến chưa hoạt động.', OFFERING_COST_INVALID: 'Cần cập nhật đơn giá cung ứng.',
 }
 export const supplierBlockerLabel = (code: string) => SUPPLIER_BLOCKER_LABELS[code] ?? 'Cần rà soát điều kiện cung ứng với bộ phận vận hành.'
+
+export const SUPPLIER_GROUP_LOCK_REASON_LABELS: Readonly<Record<string, string>> = {
+  HAS_CONTRACTS: 'Nhà cung cấp đã có hợp đồng cung ứng hoặc lịch sử hợp đồng.',
+  HAS_OFFERINGS: 'Nhà cung cấp đã có mục cung ứng trong hợp đồng.',
+  HAS_MENUS: 'Nhà cung cấp đã có danh mục thực đơn hoặc sản phẩm.',
+  HAS_SHORE_EXCURSIONS: 'Nhà cung cấp đã liên kết với tour tham quan trên bờ.',
+  HAS_STATIONS: 'Nhà cung cấp đã được gán điểm cung ứng trên tàu.',
+  HAS_SERVICE_SCHEDULES: 'Nhà cung cấp đã phát sinh lịch dịch vụ trên chuyến.',
+  HAS_WORKFORCE_ROSTER: 'Nhà cung cấp đã có hồ sơ nhân sự cung ứng.',
+  HAS_WORKFORCE_TEAMS: 'Nhà cung cấp đã có đội nhân lực cung ứng.',
+  HAS_INSURANCE_PLANS: 'Nhà cung cấp đã có gói bảo hiểm tham chiếu.',
+  HAS_CRUISE_ASSIGNMENTS: 'Nhà cung cấp đã được phân công trong hồ sơ chuyến khởi hành.',
+  HAS_CRUISE_INSURANCE: 'Nhà cung cấp đã được chọn làm đơn vị bảo hiểm cho chuyến khởi hành.',
+}
+
+export function supplierGroupLockReasonLabel(reason: string): string {
+  const trimmed = reason.trim()
+  if (!trimmed) return 'Nhà cung cấp đã phát sinh dữ liệu nghiệp vụ thuộc nhóm hiện tại.'
+  if (SUPPLIER_GROUP_LOCK_REASON_LABELS[trimmed]) return SUPPLIER_GROUP_LOCK_REASON_LABELS[trimmed]
+  // If backend returns a localized Vietnamese sentence, present it directly; avoid raw UPPER_SNAKE codes.
+  if (/^[A-Z0-9_]+$/.test(trimmed)) return 'Đã phát sinh dữ liệu nghiệp vụ hoặc lịch sử sử dụng thuộc nhóm hiện tại.'
+  return trimmed
+}
+
+export type SupplierGroupLockErrorDetails = {
+  currentGroup: SupplierGroup | null
+  requestedGroup: SupplierGroup | null
+  groupLocked: boolean
+  groupLockReasons: string[]
+}
+
+export function supplierGroupLockDetails(error: unknown): SupplierGroupLockErrorDetails | null {
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'SUPPLIER_GROUP_LOCKED') return null
+  const details = 'details' in error && error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : null
+  const reasons = Array.isArray(details?.groupLockReasons)
+    ? details.groupLockReasons.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : []
+  return {
+    currentGroup: isSupplierGroup(details?.currentGroup) ? details.currentGroup : null,
+    requestedGroup: isSupplierGroup(details?.requestedGroup) ? details.requestedGroup : null,
+    groupLocked: details?.groupLocked === true || true,
+    groupLockReasons: reasons,
+  }
+}
 
 export type SupplierCapabilityBlocker = { capability: string; entityType: string; entityId: string; code: string; status: string; category: string; recommendedAction: string }
 export function supplierCapabilityBlockers(error: unknown): SupplierCapabilityBlocker[] {

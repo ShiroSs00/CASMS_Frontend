@@ -4,8 +4,10 @@ import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { supplierV3Api, type ReferenceOption, type ShipReference } from '../api/supplier-v3-api'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import {
   workforceRequirementApi,
+  workforceRequirementBlockerLabel,
   type WorkforceRequirement,
   type WorkforceRequirementInput,
 } from '../api/workforce-requirement-api'
@@ -86,6 +88,8 @@ export function WorkforceRequirementsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [catalogWarning, setCatalogWarning] = useState<string | null>(null)
+  const [shipsFailed, setShipsFailed] = useState(false)
+  const [shipTypesFailed, setShipTypesFailed] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState('')
@@ -93,6 +97,10 @@ export function WorkforceRequirementsPage() {
   const lock = useRef(false)
 
   const [editor, setEditor] = useState<'new' | WorkforceRequirement | null>(null)
+  const [approveTarget, setApproveTarget] = useState<WorkforceRequirement | null>(null)
+  const [approveLoading, setApproveLoading] = useState(false)
+  const [approveError, setApproveError] = useState<string | null>(null)
+  const [approveUnknown, setApproveUnknown] = useState(false)
   const [form, setForm] = useState({
     requirementCode: '',
     shipTypeId: '',
@@ -129,13 +137,23 @@ export function WorkforceRequirementsPage() {
       }
       setRows(reqRes.value)
       const failedCatalogs: string[] = []
-      if (shipRes.status === 'fulfilled') setShips(shipRes.value)
-      else failedCatalogs.push('tàu')
-      if (typeRes.status === 'fulfilled') setShipTypes(typeRes.value)
-      else failedCatalogs.push('loại tàu')
+      if (shipRes.status === 'fulfilled') {
+        setShips(shipRes.value)
+        setShipsFailed(false)
+      } else {
+        setShipsFailed(true)
+        failedCatalogs.push('tàu')
+      }
+      if (typeRes.status === 'fulfilled') {
+        setShipTypes(typeRes.value)
+        setShipTypesFailed(false)
+      } else {
+        setShipTypesFailed(true)
+        failedCatalogs.push('loại tàu')
+      }
       setCatalogWarning(
         failedCatalogs.length > 0
-          ? `Chưa tải được danh mục tham chiếu (${failedCatalogs.join(', ')}). Tải lại trước khi chọn tàu/loại tàu.`
+          ? `Chưa tải được danh mục tham chiếu (${failedCatalogs.join(', ')}). Tải lại trước khi tạo hoặc đổi tàu/loại tàu áp dụng.`
           : null,
       )
       setError(null)
@@ -236,20 +254,59 @@ export function WorkforceRequirementsPage() {
     }
   }
 
-  async function runAction(item: WorkforceRequirement, action: 'approve' | 'retire') {
+  async function openApprove(item: WorkforceRequirement) {
+    if (!isOps || !item.canApprove) return
+    setActionError(null)
+    setActionSuccess(null)
+    setApproveError(null)
+    setApproveUnknown(false)
+    setApproveTarget(item)
+    setApproveLoading(true)
+    try {
+      const fresh = await workforceRequirementApi.detail(item.requirementId)
+      setApproveTarget(fresh)
+    } catch (err) {
+      setApproveError(formatSupplierV3Error(err, 'Không tải được chi tiết mới nhất của định biên trước khi phê duyệt.'))
+    } finally {
+      setApproveLoading(false)
+    }
+  }
+
+  async function confirmApprove() {
+    if (!isOps || !approveTarget || !approveTarget.canApprove || approveUnknown || lock.current) return
+    lock.current = true
+    setBusyKey(`approve:${approveTarget.requirementId}`)
+    setApproveError(null)
+    setActionError(null)
+    setActionSuccess(null)
+    try {
+      const approved = await workforceRequirementApi.approve(approveTarget.requirementId, approveTarget.revision)
+      setApproveTarget(null)
+      setActionSuccess(`Đã phê duyệt định biên ${approved.requirementCode} (phiên bản ${approved.revision}).`)
+      reload()
+    } catch (err) {
+      if (mutationOutcomeUnknown(err)) {
+        setApproveUnknown(true)
+        setApproveError('Kết nối gián đoạn trước khi máy chủ xác nhận phê duyệt. Hãy tải lại chi tiết để đối chiếu trước khi thử lại.')
+      } else {
+        setApproveError(formatSupplierV3Error(err, 'Không thể phê duyệt định biên nhân lực.'))
+        reload()
+      }
+    } finally {
+      lock.current = false
+      setBusyKey('')
+    }
+  }
+
+  async function runAction(item: WorkforceRequirement, action: 'retire') {
     if (!isOps || lock.current) return
     lock.current = true
     setBusyKey(`${action}:${item.requirementId}`)
     setActionError(null)
     setActionSuccess(null)
     try {
-      if (action === 'approve') {
-        await workforceRequirementApi.approve(item.requirementId, item.revision)
-        setActionSuccess(`Đã phê duyệt định biên ${item.requirementCode}.`)
-      } else {
-        await workforceRequirementApi.retire(item.requirementId)
-        setActionSuccess(`Đã ngừng áp dụng định biên ${item.requirementCode}.`)
-      }
+      await workforceRequirementApi.retire(item.requirementId)
+      setActionSuccess(`Đã ngừng áp dụng định biên ${item.requirementCode}.`)
       reload()
     } catch (err) {
       setActionError(formatSupplierV3Error(err, 'Không thể cập nhật trạng thái định biên.'))
@@ -266,7 +323,7 @@ export function WorkforceRequirementsPage() {
           title="Định biên nhân lực tàu"
           actions={
             isOps ? (
-              <Button size="compact" autoWidth onClick={openNew}>
+              <Button size="compact" autoWidth onClick={openNew} disabled={shipsFailed || shipTypesFailed}>
                 Tạo định biên
               </Button>
             ) : undefined
@@ -297,7 +354,16 @@ export function WorkforceRequirementsPage() {
 
             {actionSuccess && <Notice title="Đã cập nhật" tone="success">{actionSuccess}</Notice>}
             {actionError && <Notice title="Chưa hoàn tất thao tác" tone="error">{actionError}</Notice>}
-            {catalogWarning && <Notice title="Thiếu danh mục tham chiếu" tone="warning">{catalogWarning}</Notice>}
+            {catalogWarning && (
+              <Notice title="Thiếu danh mục tham chiếu" tone="warning">
+                <p>{catalogWarning}</p>
+                <div className={styles.actionRow} style={{ marginTop: 'var(--space-2)' }}>
+                  <Button tone="secondary" size="compact" autoWidth onClick={reload}>
+                    Tải lại danh mục
+                  </Button>
+                </div>
+              </Notice>
+            )}
 
             {loading ? (
               <Loading label="Đang tải danh sách định biên…" />
@@ -315,13 +381,14 @@ export function WorkforceRequirementsPage() {
               >
                 {rows.map(item => {
                   const meta = statusMeta[item.status] ?? { label: item.status, tone: 'neutral' as const }
-                  const editable = isOps && (item.status === 'DRAFT' || item.status === 'ESTIMATE')
+                  const canEditRow = isOps && item.canEdit
+                  const canApproveRow = isOps && item.canApprove
                   const credCount = Object.keys(item.credentialRequirements ?? {}).length
                   const targetLabel = item.shipId
-                    ? `Tàu: ${shipNameById.get(item.shipId) ?? 'Tàu đã chọn'}`
+                    ? `Tàu: ${shipNameById.get(item.shipId) ?? (shipsFailed ? 'Chưa tải được tên tàu' : 'Không tìm thấy tàu trong danh mục')}`
                     : item.shipTypeId
-                      ? `Loại tàu: ${shipTypeNameById.get(item.shipTypeId) ?? 'Loại tàu đã chọn'}`
-                      : 'Áp dụng chung'
+                      ? `Loại tàu: ${shipTypeNameById.get(item.shipTypeId) ?? (shipTypesFailed ? 'Chưa tải được tên loại tàu' : 'Không tìm thấy loại tàu trong danh mục')}`
+                      : 'Chưa gắn tàu hoặc loại tàu'
                   return (
                     <tr key={item.requirementId}>
                       <th scope="row">
@@ -340,22 +407,40 @@ export function WorkforceRequirementsPage() {
                         )}
                       </td>
                       <td>{formatIsoDate(item.effectiveFrom)} – {item.effectiveTo ? formatIsoDate(item.effectiveTo) : 'Không giới hạn'}</td>
-                      <td><Badge label={meta.label} tone={meta.tone} /></td>
+                      <td>
+                        <Badge label={meta.label} tone={meta.tone} />
+                        {item.blockers.length > 0 && (
+                          <div className={styles.muted} style={{ marginTop: 'var(--space-1)' }}>
+                            <strong>Cần hoàn thiện ({item.blockers.length}):</strong>{' '}
+                            {workforceRequirementBlockerLabel(item.blockers[0])}
+                            {item.blockers.length > 1 && (
+                              <details style={{ marginTop: 'var(--space-1)' }}>
+                                <summary>Xem thêm {item.blockers.length - 1} điều kiện</summary>
+                                <ul style={{ margin: 'var(--space-1) 0 0', paddingLeft: 'var(--space-4)' }}>
+                                  {item.blockers.slice(1).map(code => (
+                                    <li key={code}>{workforceRequirementBlockerLabel(code)}</li>
+                                  ))}
+                                </ul>
+                              </details>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <div className={styles.actions}>
-                          {editable && (
-                            <>
-                              <Button tone="text" size="compact" autoWidth onClick={() => openEdit(item)}>Sửa</Button>
-                              <Button
-                                tone="secondary"
-                                size="compact"
-                                autoWidth
-                                busy={busyKey === `approve:${item.requirementId}`}
-                                onClick={() => void runAction(item, 'approve')}
-                              >
-                                Phê duyệt
-                              </Button>
-                            </>
+                          {canEditRow && (
+                            <Button tone="text" size="compact" autoWidth onClick={() => openEdit(item)}>Sửa</Button>
+                          )}
+                          {canApproveRow && (
+                            <Button
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              busy={busyKey === `approve:${item.requirementId}`}
+                              onClick={() => void openApprove(item)}
+                            >
+                              Phê duyệt
+                            </Button>
                           )}
                           {isOps && item.status === 'APPROVED' && (
                             <Button
@@ -404,8 +489,15 @@ export function WorkforceRequirementsPage() {
                   <option value="ALL">Tất cả tuyến</option>
                 </select>
               </Field>
-              <Field htmlFor="wr-ship" label="Áp dụng riêng cho tàu (tùy chọn)">
-                <select id="wr-ship" value={form.shipId} onChange={e => setForm(f => ({ ...f, shipId: e.target.value }))}>
+              <Field htmlFor="wr-ship" label="Áp dụng riêng cho tàu (chọn tàu hoặc loại tàu)">
+                <select
+                  id="wr-ship"
+                  value={form.shipId}
+                  onChange={e => {
+                    const shipId = e.target.value
+                    setForm(f => ({ ...f, shipId, shipTypeId: shipId ? '' : f.shipTypeId }))
+                  }}
+                >
                   <option value="">Không giới hạn tàu cụ thể</option>
                   {ships.map(ship => (
                     <option key={ship.id} value={ship.id}>{ship.name} ({ship.code})</option>
@@ -415,8 +507,15 @@ export function WorkforceRequirementsPage() {
                   )}
                 </select>
               </Field>
-              <Field htmlFor="wr-shiptype" label="Áp dụng theo loại tàu (tùy chọn)">
-                <select id="wr-shiptype" value={form.shipTypeId} onChange={e => setForm(f => ({ ...f, shipTypeId: e.target.value }))}>
+              <Field htmlFor="wr-shiptype" label="Áp dụng theo loại tàu (chọn tàu hoặc loại tàu)">
+                <select
+                  id="wr-shiptype"
+                  value={form.shipTypeId}
+                  onChange={e => {
+                    const shipTypeId = e.target.value
+                    setForm(f => ({ ...f, shipTypeId, shipId: shipTypeId ? '' : f.shipId }))
+                  }}
+                >
                   <option value="">Không giới hạn loại tàu</option>
                   {shipTypes.map(type => (
                     <option key={type.id} value={type.id}>{type.label}</option>
@@ -499,6 +598,89 @@ export function WorkforceRequirementsPage() {
               <textarea id="wr-evidence" rows={3} required value={form.evidence} onChange={e => setForm(f => ({ ...f, evidence: e.target.value }))} />
             </Field>
           </form>
+        </Modal>
+      )}
+
+      {approveTarget && (
+        <Modal
+          title={`Phê duyệt định biên ${approveTarget.requirementCode}?`}
+          busy={busyKey === `approve:${approveTarget.requirementId}`}
+          onClose={() => setApproveTarget(null)}
+          footer={
+            <>
+              <Button tone="secondary" disabled={busyKey === `approve:${approveTarget.requirementId}`} onClick={() => setApproveTarget(null)}>
+                Hủy
+              </Button>
+              {approveUnknown ? (
+                <Button
+                  tone="secondary"
+                  onClick={() => {
+                    setApproveUnknown(false)
+                    setApproveTarget(null)
+                    reload()
+                  }}
+                >
+                  Tải lại để đối chiếu
+                </Button>
+              ) : (
+                <Button
+                  busy={busyKey === `approve:${approveTarget.requirementId}`}
+                  disabled={approveLoading || !approveTarget.canApprove}
+                  onClick={() => void confirmApprove()}
+                >
+                  Xác nhận phê duyệt
+                </Button>
+              )}
+            </>
+          }
+        >
+          {approveLoading ? (
+            <Loading label="Đang đối chiếu phiên bản và điều kiện phê duyệt từ máy chủ…" />
+          ) : (
+            <div className={styles.stack}>
+              {approveError && (
+                <Notice tone="error" title="Không thể phê duyệt định biên">
+                  {approveError}
+                </Notice>
+              )}
+              {approveTarget.blockers.length > 0 && (
+                <Notice tone="warning" title="Cần hoàn thiện trước khi phê duyệt">
+                  <ul style={{ margin: 0, paddingLeft: 'var(--space-4)' }}>
+                    {approveTarget.blockers.map(code => (
+                      <li key={code}>{workforceRequirementBlockerLabel(code)}</li>
+                    ))}
+                  </ul>
+                </Notice>
+              )}
+              <dl className={styles.defList}>
+                <div className={styles.defItem}>
+                  <dt>Đối tượng áp dụng</dt>
+                  <dd>
+                    {approveTarget.shipId
+                      ? `Tàu: ${shipNameById.get(approveTarget.shipId) ?? 'Tàu đã chọn'}`
+                      : approveTarget.shipTypeId
+                        ? `Loại tàu: ${shipTypeNameById.get(approveTarget.shipTypeId) ?? 'Loại tàu đã chọn'}`
+                        : 'Chưa gắn tàu hoặc loại tàu'}
+                  </dd>
+                </div>
+                <div className={styles.defItem}>
+                  <dt>Phạm vi &amp; hiệu lực</dt>
+                  <dd>
+                    {trafficScopeLabels[approveTarget.trafficScope] ?? approveTarget.trafficScope} ·{' '}
+                    {formatIsoDate(approveTarget.effectiveFrom)} – {approveTarget.effectiveTo ? formatIsoDate(approveTarget.effectiveTo) : 'Không giới hạn'}
+                  </dd>
+                </div>
+                <div className={styles.defItem}>
+                  <dt>Định mức nhân sự</dt>
+                  <dd>{approveTarget.minCrew} thuyền viên · {approveTarget.minHousekeeping} buồng phòng · {formatRoleCountsSummary(approveTarget.minimumRoleCounts)}</dd>
+                </div>
+                <div className={styles.defItem}>
+                  <dt>Căn cứ</dt>
+                  <dd>{approveTarget.evidence || 'Chưa khai báo'}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
         </Modal>
       )}
     </AdminShell>

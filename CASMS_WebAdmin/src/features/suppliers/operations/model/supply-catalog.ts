@@ -13,7 +13,21 @@ export type SupplyCatalogProductEntry = {
   unitCode: string; unitCostVnd: number | string; referenceSalePriceVnd: number | string
   taxCode: string | null; taxIncluded: boolean; enabled: boolean; blockers: string[]
 }
-export type SupplyCatalogView = { supplierId: string; contractId: string | null; services: SupplyCatalogProgramEntry[]; activities: SupplyCatalogProgramEntry[]; products: SupplyCatalogProductEntry[] }
+export type SupplyCatalogExcursionEntry = {
+  offeringId: string; offeringCode: string; contractId: string; contractCode: string; contractStatus: string
+  excursionId: string; excursionCode: string | null; excursionName: string; definitionStatus: string
+  destinationId: string | null; destinationName: string | null; portId: string | null
+  unit: string; unitCost: string | number; currency: string; maxQuantity: number | null
+  costComponent: string | null; planningReady: boolean; operationalReady: boolean; blockers: string[]
+}
+export type SupplyCatalogView = {
+  supplierId: string
+  contractId: string | null
+  services: SupplyCatalogProgramEntry[]
+  activities: SupplyCatalogProgramEntry[]
+  products: SupplyCatalogProductEntry[]
+  excursions: SupplyCatalogExcursionEntry[]
+}
 export type AggregateProgramItem = {
   offeringId?: string; serviceId?: string; activityId?: string; offeringCode?: string
   shipId?: string | null; areaId?: string | null; unit?: string; unitCost?: string | number
