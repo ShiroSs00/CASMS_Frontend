@@ -7,7 +7,7 @@ import { supplierV3Api } from '../api/supplier-v3-api'
 import { supplierMenuApi, type SupplierMenu } from '../api/supplier-menu-api'
 import { formatContractStatus, formatCostComponent, formatIsoDate, formatOfferingUnit, formatSupplierV3Error, supplierBlockerLabel, type SupplierClassificationDto, type SupplierContractDto, type SupplierOfferingDto } from '../model/supplier-v3'
 import { CATALOG_ERROR_MESSAGES, formatCatalogMoney as formatMoney, formatProductUnit, type SupplyCatalogView } from '../model/supply-catalog'
-import { supportsSupplierMenus } from '../model/supplier-role-policy'
+import { evaluateMenuCatalogueCreationEligibility, supportsSupplierMenus } from '../model/supplier-role-policy'
 import { SupplierOfferingsPanel } from './SupplierOfferingsPanel'
 import { SupplierAggregateEditor } from './SupplierAggregateEditor'
 import styles from './SupplierOperations.module.css'
@@ -89,8 +89,8 @@ function ContractCatalog({supplierId,classification,contracts,contract,onSelectC
   }
   const filtered=rows.filter(p=>(type==='ALL'||p.type===type)&&(availability==='ALL'||(availability==='BLOCKED'?Boolean(p.blockers?.length):p.blockers!==null&&p.blockers.length===0))&&`${p.name} ${p.code}`.toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi')))
   const eligible=state.offerings.filter(o=>Boolean(o.serviceId||o.activityId))
-  const hasCanonicalMenuOfferings=(catalog?.services.length??0)+(catalog?.activities.length??0)>0
-  const canCreateMenu=contract.status==='DRAFT'||eligible.length>0||hasCanonicalMenuOfferings
+  const menuEligibility=evaluateMenuCatalogueCreationEligibility({classification,contract,offerings:state.offerings,catalog})
+  const canCreateMenu=menuEligibility.eligible
   const createNewVersion=async()=>{
     if(!newVersion||busy||unknown||!canUpdate||mutationLock.current)return
     mutationLock.current=true
@@ -113,7 +113,7 @@ function ContractCatalog({supplierId,classification,contracts,contract,onSelectC
       <ActionOverflowMenu label="Thao tác danh mục cung ứng" disabled={loading||busy} items={[{id:'refresh',label:'Làm mới dữ liệu',onSelect:refresh},...(canUpdate?[{id:'manage',label:showMenus?'Quản lý mục hợp đồng':'Thiết lập mục hợp đồng',onSelect:()=>setManageOpen(true)}]:[])]}/>
     </div>}>
       {!showMenus&&<p className={styles.subtext}>Tour trên bờ được thiết lập trực tiếp theo mục hợp đồng, không dùng danh mục thực đơn.</p>}
-      {showMenus&&!loading&&!state.error&&!canCreateMenu&&<p className={styles.subtext}>Hợp đồng đang hiệu lực chưa có mục dịch vụ hoặc hoạt động trên tàu để tạo thực đơn. Tour trên bờ được quản lý trực tiếp theo mục hợp đồng.</p>}
+      {showMenus&&!loading&&!state.error&&!canCreateMenu&&menuEligibility.reason&&<p className={styles.subtext}>{menuEligibility.reason}</p>}
       <div className={styles.catalogToolbar}>
         <Field label="Hợp đồng" htmlFor="unified-contract"><select id="unified-contract" className={controls.select} value={contract.contractId} onChange={e=>onSelectContract(e.target.value)}>{contracts.map(c=><option key={c.contractId} value={c.contractId}>{c.code} · v{c.version} · {formatContractStatus(c.status)}</option>)}</select></Field>
         <Field label="Tìm tên hoặc mã" htmlFor="unified-search"><input id="unified-search" type="search" className={controls.input} value={search} onChange={e=>setSearch(e.target.value)}/></Field>

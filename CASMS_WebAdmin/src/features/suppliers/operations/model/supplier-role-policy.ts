@@ -3,8 +3,10 @@ import type {
   SupplierCapability,
   SupplierClassificationDto,
   SupplierContractDto,
+  SupplierOfferingDto,
   SupplierReadinessDto,
 } from './supplier-v3'
+import type { SupplyCatalogView } from './supply-catalog'
 
 export type ExclusiveSupplierRole = 'SERVICE_ACTIVITY' | 'STAFFING' | 'INSURANCE'
 
@@ -196,6 +198,66 @@ export function resolveSupplierVisibleTabs({
  * Guard direct URL tab parameters against disallowed tabs and map legacy ?tab=offerings / ?tab=menus
  * cleanly to the unified 'catalog' tab when applicable.
  */
+export type MenuCatalogueCreationEligibility = {
+  eligible: boolean
+  code: 'ELIGIBLE' | 'MENUS_NOT_SUPPORTED' | 'CONTRACT_NOT_EDITABLE' | 'OFFERINGS_CATALOG_MISMATCH' | 'NO_ELIGIBLE_OFFERINGS'
+  reason: string | null
+}
+
+/**
+ * Single authoritative eligibility policy shared by SupplierCatalogPanel and SupplierCatalogBuilderPage.
+ * Prevents dead-end navigation when canonical catalogue rows and contract offerings disagree.
+ */
+export function evaluateMenuCatalogueCreationEligibility({
+  classification,
+  contract,
+  offerings,
+  catalog,
+}: {
+  classification: Pick<SupplierClassificationDto, 'capabilities'> | null
+  contract: Pick<SupplierContractDto, 'contractId' | 'status'> | null
+  offerings: readonly Pick<SupplierOfferingDto, 'serviceId' | 'activityId'>[]
+  catalog?: Pick<SupplyCatalogView, 'contractId' | 'services' | 'activities'> | null
+}): MenuCatalogueCreationEligibility {
+  if (!supportsSupplierMenus(classification)) {
+    return {
+      eligible: false,
+      code: 'MENUS_NOT_SUPPORTED',
+      reason: 'Tour trên bờ được thiết lập trực tiếp theo mục hợp đồng, không dùng danh mục thực đơn.',
+    }
+  }
+  if (!contract || (contract.status !== 'DRAFT' && contract.status !== 'ACTIVE')) {
+    return {
+      eligible: false,
+      code: 'CONTRACT_NOT_EDITABLE',
+      reason: 'Hợp đồng hiện không ở trạng thái nháp hoặc đang hiệu lực để tạo danh mục thực đơn.',
+    }
+  }
+  const eligibleOfferings = offerings.filter((o) => Boolean(o.serviceId || o.activityId))
+  if (contract.status === 'DRAFT') {
+    return { eligible: true, code: 'ELIGIBLE', reason: null }
+  }
+  if (eligibleOfferings.length === 0) {
+    const catalogHasPrograms =
+      Boolean(catalog) &&
+      catalog?.contractId === contract.contractId &&
+      (catalog.services.length > 0 || catalog.activities.length > 0)
+    if (catalogHasPrograms) {
+      return {
+        eligible: false,
+        code: 'OFFERINGS_CATALOG_MISMATCH',
+        reason: 'Dữ liệu mục hợp đồng và danh mục cung ứng chưa đồng bộ. Tải lại dữ liệu trước khi tạo thực đơn.',
+      }
+    }
+    return {
+      eligible: false,
+      code: 'NO_ELIGIBLE_OFFERINGS',
+      reason: 'Hợp đồng đang hiệu lực chưa có mục dịch vụ hoặc hoạt động trên tàu để tạo thực đơn. Tour trên bờ được quản lý trực tiếp theo mục hợp đồng.',
+    }
+  }
+  return { eligible: true, code: 'ELIGIBLE', reason: null }
+}
+
 export function resolveEffectiveDetailTab(
   requested: string | null,
   visibleTabs: readonly SupplierDetailTab[],

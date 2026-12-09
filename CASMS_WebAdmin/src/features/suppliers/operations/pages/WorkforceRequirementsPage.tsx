@@ -99,8 +99,10 @@ export function WorkforceRequirementsPage() {
   const [editor, setEditor] = useState<'new' | WorkforceRequirement | null>(null)
   const [approveTarget, setApproveTarget] = useState<WorkforceRequirement | null>(null)
   const [approveLoading, setApproveLoading] = useState(false)
+  const [approveVerified, setApproveVerified] = useState(false)
   const [approveError, setApproveError] = useState<string | null>(null)
   const [approveUnknown, setApproveUnknown] = useState(false)
+  const approveRequestIdRef = useRef(0)
   const [form, setForm] = useState({
     requirementCode: '',
     shipTypeId: '',
@@ -254,41 +256,70 @@ export function WorkforceRequirementsPage() {
     }
   }
 
-  async function openApprove(item: WorkforceRequirement) {
-    if (!isOps || !item.canApprove) return
-    setActionError(null)
-    setActionSuccess(null)
+  async function loadApproveDetail(item: WorkforceRequirement) {
+    const requestId = ++approveRequestIdRef.current
     setApproveError(null)
     setApproveUnknown(false)
+    setApproveVerified(false)
     setApproveTarget(item)
     setApproveLoading(true)
     try {
       const fresh = await workforceRequirementApi.detail(item.requirementId)
+      if (approveRequestIdRef.current !== requestId) return
+      if (fresh.requirementId !== item.requirementId) {
+        setApproveError('Dữ liệu chi tiết định biên không khớp bản ghi đang chọn. Vui lòng thử lại.')
+        return
+      }
       setApproveTarget(fresh)
+      setApproveVerified(true)
     } catch (err) {
+      if (approveRequestIdRef.current !== requestId) return
+      setApproveVerified(false)
       setApproveError(formatSupplierV3Error(err, 'Không tải được chi tiết mới nhất của định biên trước khi phê duyệt.'))
     } finally {
-      setApproveLoading(false)
+      if (approveRequestIdRef.current === requestId) {
+        setApproveLoading(false)
+      }
     }
   }
 
+  function closeApproveModal() {
+    approveRequestIdRef.current += 1
+    setApproveTarget(null)
+    setApproveVerified(false)
+    setApproveLoading(false)
+    setApproveError(null)
+    setApproveUnknown(false)
+  }
+
+  function openApprove(item: WorkforceRequirement) {
+    if (!isOps || !item.canApprove) return
+    setActionError(null)
+    setActionSuccess(null)
+    void loadApproveDetail(item)
+  }
+
   async function confirmApprove() {
-    if (!isOps || !approveTarget || !approveTarget.canApprove || approveUnknown || lock.current) return
+    if (!isOps || !approveTarget || approveLoading || !approveVerified || !approveTarget.canApprove || approveUnknown || lock.current) return
+    const targetId = approveTarget.requirementId
+    const targetRevision = approveTarget.revision
     lock.current = true
-    setBusyKey(`approve:${approveTarget.requirementId}`)
+    setBusyKey(`approve:${targetId}`)
     setApproveError(null)
     setActionError(null)
     setActionSuccess(null)
     try {
-      const approved = await workforceRequirementApi.approve(approveTarget.requirementId, approveTarget.revision)
-      setApproveTarget(null)
+      const approved = await workforceRequirementApi.approve(targetId, targetRevision)
+      closeApproveModal()
       setActionSuccess(`Đã phê duyệt định biên ${approved.requirementCode} (phiên bản ${approved.revision}).`)
       reload()
     } catch (err) {
       if (mutationOutcomeUnknown(err)) {
         setApproveUnknown(true)
+        setApproveVerified(false)
         setApproveError('Kết nối gián đoạn trước khi máy chủ xác nhận phê duyệt. Hãy tải lại chi tiết để đối chiếu trước khi thử lại.')
       } else {
+        setApproveVerified(false)
         setApproveError(formatSupplierV3Error(err, 'Không thể phê duyệt định biên nhân lực.'))
         reload()
       }
@@ -605,18 +636,17 @@ export function WorkforceRequirementsPage() {
         <Modal
           title={`Phê duyệt định biên ${approveTarget.requirementCode}?`}
           busy={busyKey === `approve:${approveTarget.requirementId}`}
-          onClose={() => setApproveTarget(null)}
+          onClose={closeApproveModal}
           footer={
             <>
-              <Button tone="secondary" disabled={busyKey === `approve:${approveTarget.requirementId}`} onClick={() => setApproveTarget(null)}>
+              <Button tone="secondary" disabled={busyKey === `approve:${approveTarget.requirementId}`} onClick={closeApproveModal}>
                 Hủy
               </Button>
               {approveUnknown ? (
                 <Button
                   tone="secondary"
                   onClick={() => {
-                    setApproveUnknown(false)
-                    setApproveTarget(null)
+                    void loadApproveDetail(approveTarget)
                     reload()
                   }}
                 >
@@ -625,7 +655,7 @@ export function WorkforceRequirementsPage() {
               ) : (
                 <Button
                   busy={busyKey === `approve:${approveTarget.requirementId}`}
-                  disabled={approveLoading || !approveTarget.canApprove}
+                  disabled={approveLoading || !approveVerified || !approveTarget.canApprove}
                   onClick={() => void confirmApprove()}
                 >
                   Xác nhận phê duyệt
@@ -640,7 +670,14 @@ export function WorkforceRequirementsPage() {
             <div className={styles.stack}>
               {approveError && (
                 <Notice tone="error" title="Không thể phê duyệt định biên">
-                  {approveError}
+                  <p>{approveError}</p>
+                  {!approveVerified && (
+                    <div className={styles.actionRow} style={{ marginTop: 'var(--space-2)' }}>
+                      <Button tone="secondary" size="compact" autoWidth onClick={() => void loadApproveDetail(approveTarget)}>
+                        Thử lại tải chi tiết
+                      </Button>
+                    </div>
+                  )}
                 </Notice>
               )}
               {approveTarget.blockers.length > 0 && (
