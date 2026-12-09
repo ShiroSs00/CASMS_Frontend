@@ -474,6 +474,9 @@ export function CrmWorkforceWorkspace({
             companyStaffOptions={options?.companyStaff ?? []}
             assignedCompanyStaff={summary?.companyStaff ?? []}
             editable={canEditWorkforce}
+            canEditManagers={summary?.canEditManagers ?? null}
+            managerEditBlockers={summary?.managerEditBlockers ?? []}
+            summaryVerified={Boolean(summary && !summaryQuery.error && !summaryQuery.stale)}
             refreshing={Boolean(optionsQuery.refreshing || summaryQuery.refreshing)}
             onMutated={refreshAll}
           />

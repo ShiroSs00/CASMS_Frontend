@@ -4,6 +4,7 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Notice } from '@/shared/ui'
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
 import {
+  formatManagerEditBlocker,
   roleLabel,
   type AssignedCompanyStaff,
   type AssignedManagers,
@@ -19,6 +20,9 @@ export function CrmAssignedManagers({
   companyStaffOptions,
   assignedCompanyStaff,
   editable,
+  canEditManagers,
+  managerEditBlockers = [],
+  summaryVerified = true,
   refreshing,
   onMutated,
 }: {
@@ -28,6 +32,9 @@ export function CrmAssignedManagers({
   companyStaffOptions: CompanyStaffOption[]
   assignedCompanyStaff: AssignedCompanyStaff[]
   editable: boolean
+  canEditManagers: boolean | null
+  managerEditBlockers?: string[]
+  summaryVerified?: boolean
   refreshing: boolean
   onMutated: () => void
 }) {
@@ -45,6 +52,9 @@ export function CrmAssignedManagers({
   const [staffError, setStaffError] = useState('')
   const lock = useRef(false)
 
+  const effectiveCanEditManagers = Boolean(editable && summaryVerified && canEditManagers === true)
+  const managerPermissionUnknown = editable && (!summaryVerified || canEditManagers === null)
+
   const managersDirty =
     financeId !== (confirmedManagers.financeOfficerId ?? '')
     || shipId !== (confirmedManagers.shipManagerId ?? '')
@@ -52,6 +62,14 @@ export function CrmAssignedManagers({
 
   const allSelected = Boolean(financeId && shipId && opsId)
   const distinctSelected = allSelected && new Set([financeId, shipId, opsId]).size === 3
+
+  const missingRoleNames = useMemo(() => {
+    const missing: string[] = []
+    if (!financeId) missing.push('Phụ trách tài chính')
+    if (!shipId) missing.push('Quản lý tàu')
+    if (!opsId) missing.push('Quản lý vận hành')
+    return missing
+  }, [financeId, shipId, opsId])
 
   const nameByUserId = useMemo(() => {
     const map = new Map<string, string>()
@@ -78,7 +96,7 @@ export function CrmAssignedManagers({
   )
 
   async function saveManagers() {
-    if (!editable || lock.current || refreshing || uncertain) return
+    if (!effectiveCanEditManagers || !managersDirty || lock.current || refreshing || uncertain) return
     if (!allSelected || !distinctSelected) {
       setError('Cần chọn 3 người phụ trách khác nhau cho Tài chính, Quản lý tàu và Quản lý vận hành.')
       return
@@ -97,7 +115,16 @@ export function CrmAssignedManagers({
       onMutated()
     } catch (cause) {
       if (mutationOutcomeUnknown(cause)) setUncertain(true)
-      setError(cause instanceof ApiError ? cause.message : 'Chưa lưu được người phụ trách chuyến.')
+      if (cause instanceof ApiError && (cause.code === 'CRUISE_STAFFING_ALREADY_DISPATCHED' || cause.status === 409)) {
+        setError(
+          cause.code === 'CRUISE_STAFFING_ALREADY_DISPATCHED'
+            ? formatManagerEditBlocker('CRUISE_STAFFING_ALREADY_DISPATCHED')
+            : cause.message || formatManagerEditBlocker('CRUISE_STAFFING_ALREADY_DISPATCHED'),
+        )
+        onMutated()
+      } else {
+        setError(cause instanceof ApiError ? cause.message : 'Chưa lưu được người phụ trách chuyến.')
+      }
     } finally {
       lock.current = false
       setBusy(false)
@@ -157,81 +184,132 @@ export function CrmAssignedManagers({
       )}
       {savedMsg && <Notice title="Đã xác nhận người phụ trách" tone="success">{savedMsg}</Notice>}
 
-      <div className={styles.managersGrid}>
-        <Field htmlFor="v3-mgr-finance" label="Tài chính phụ trách *">
-          <select
-            id="v3-mgr-finance"
-            value={financeId}
-            disabled={!editable || busy || refreshing || uncertain}
-            onChange={e => { setFinanceId(e.target.value); setSavedMsg(''); setError('') }}
-          >
-            <option value="">Chọn Tài chính</option>
-            {managerOptions.finance.map(p => (
-              <option key={p.userId} value={p.userId}>{p.fullName}</option>
-            ))}
-          </select>
-        </Field>
-        <Field htmlFor="v3-mgr-ship" label="Quản lý tàu phụ trách *">
-          <select
-            id="v3-mgr-ship"
-            value={shipId}
-            disabled={!editable || busy || refreshing || uncertain}
-            onChange={e => { setShipId(e.target.value); setSavedMsg(''); setError('') }}
-          >
-            <option value="">Chọn Quản lý tàu</option>
-            {managerOptions.ship.map(p => (
-              <option key={p.userId} value={p.userId}>{p.fullName}</option>
-            ))}
-          </select>
-        </Field>
-        <Field htmlFor="v3-mgr-ops" label="Quản lý vận hành phụ trách *">
-          <select
-            id="v3-mgr-ops"
-            value={opsId}
-            disabled={!editable || busy || refreshing || uncertain}
-            onChange={e => { setOpsId(e.target.value); setSavedMsg(''); setError('') }}
-          >
-            <option value="">Chọn Quản lý vận hành</option>
-            {managerOptions.operations.map(p => (
-              <option key={p.userId} value={p.userId}>{p.fullName}</option>
-            ))}
-          </select>
-        </Field>
-      </div>
+      {effectiveCanEditManagers ? (
+        <>
+          <div className={styles.managersGrid}>
+            <Field htmlFor="v3-mgr-finance" label="Phụ trách tài chính *">
+              <select
+                id="v3-mgr-finance"
+                value={financeId}
+                disabled={busy || refreshing || uncertain}
+                onChange={e => { setFinanceId(e.target.value); setSavedMsg(''); setError('') }}
+              >
+                <option value="">Chọn Phụ trách tài chính</option>
+                {managerOptions.finance.map(p => (
+                  <option key={p.userId} value={p.userId}>{p.fullName}</option>
+                ))}
+              </select>
+            </Field>
+            <Field htmlFor="v3-mgr-ship" label="Quản lý tàu *">
+              <select
+                id="v3-mgr-ship"
+                value={shipId}
+                disabled={busy || refreshing || uncertain}
+                onChange={e => { setShipId(e.target.value); setSavedMsg(''); setError('') }}
+              >
+                <option value="">Chọn Quản lý tàu</option>
+                {managerOptions.ship.map(p => (
+                  <option key={p.userId} value={p.userId}>{p.fullName}</option>
+                ))}
+              </select>
+            </Field>
+            <Field htmlFor="v3-mgr-ops" label="Quản lý vận hành *">
+              <select
+                id="v3-mgr-ops"
+                value={opsId}
+                disabled={busy || refreshing || uncertain}
+                onChange={e => { setOpsId(e.target.value); setSavedMsg(''); setError('') }}
+              >
+                <option value="">Chọn Quản lý vận hành</option>
+                {managerOptions.operations.map(p => (
+                  <option key={p.userId} value={p.userId}>{p.fullName}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
 
-      {allSelected && !distinctSelected && (
-        <Notice title="Trùng người phụ trách" tone="warning">
-          Ba vị trí Tài chính, Quản lý tàu và Quản lý vận hành phải là ba người khác nhau.
-        </Notice>
-      )}
+          {missingRoleNames.length > 0 && (
+            <p className={styles.muted}>
+              Cần phân công {missingRoleNames.join(', ')} để hoàn thiện danh sách người phụ trách.
+            </p>
+          )}
 
-      <div className={styles.formActions}>
-        <div className={styles.chipList}>
-          <Badge
-            label={confirmedManagers.financeOfficerId ? `Tài chính: ${nameByUserId.get(confirmedManagers.financeOfficerId) ?? 'Đã xác nhận'}` : 'Tài chính: Chưa lưu'}
-            tone={confirmedManagers.financeOfficerId ? 'success' : 'warning'}
-          />
-          <Badge
-            label={confirmedManagers.shipManagerId ? `Quản lý tàu: ${nameByUserId.get(confirmedManagers.shipManagerId) ?? 'Đã xác nhận'}` : 'Quản lý tàu: Chưa lưu'}
-            tone={confirmedManagers.shipManagerId ? 'success' : 'warning'}
-          />
-          <Badge
-            label={confirmedManagers.operationsManagerId ? `Vận hành: ${nameByUserId.get(confirmedManagers.operationsManagerId) ?? 'Đã xác nhận'}` : 'Vận hành: Chưa lưu'}
-            tone={confirmedManagers.operationsManagerId ? 'success' : 'warning'}
-          />
+          {allSelected && !distinctSelected && (
+            <Notice title="Trùng người phụ trách" tone="warning">
+              Ba vị trí Phụ trách tài chính, Quản lý tàu và Quản lý vận hành phải là ba người khác nhau.
+            </Notice>
+          )}
+
+          <div className={styles.formActions}>
+            <div className={styles.chipList}>
+              <Badge
+                label={confirmedManagers.financeOfficerId ? `Tài chính: ${nameByUserId.get(confirmedManagers.financeOfficerId) ?? 'Đã xác nhận'}` : 'Tài chính: Chưa phân công'}
+                tone={confirmedManagers.financeOfficerId ? 'success' : 'warning'}
+              />
+              <Badge
+                label={confirmedManagers.shipManagerId ? `Quản lý tàu: ${nameByUserId.get(confirmedManagers.shipManagerId) ?? 'Đã xác nhận'}` : 'Quản lý tàu: Chưa phân công'}
+                tone={confirmedManagers.shipManagerId ? 'success' : 'warning'}
+              />
+              <Badge
+                label={confirmedManagers.operationsManagerId ? `Vận hành: ${nameByUserId.get(confirmedManagers.operationsManagerId) ?? 'Đã xác nhận'}` : 'Vận hành: Chưa phân công'}
+                tone={confirmedManagers.operationsManagerId ? 'success' : 'warning'}
+              />
+            </div>
+            <Button
+              size="compact"
+              autoWidth
+              busy={busy}
+              disabled={!managersDirty || !distinctSelected || busy || refreshing || uncertain}
+              onClick={() => void saveManagers()}
+            >
+              Lưu người phụ trách
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className={styles.sectionGrid}>
+          <dl className={styles.facts}>
+            <div>
+              <dt>Phụ trách tài chính</dt>
+              <dd>
+                {confirmedManagers.financeOfficerId
+                  ? (nameByUserId.get(confirmedManagers.financeOfficerId) ?? 'Đã phân công')
+                  : 'Chưa phân công'}
+              </dd>
+            </div>
+            <div>
+              <dt>Quản lý tàu</dt>
+              <dd>
+                {confirmedManagers.shipManagerId
+                  ? (nameByUserId.get(confirmedManagers.shipManagerId) ?? 'Đã phân công')
+                  : 'Chưa phân công'}
+              </dd>
+            </div>
+            <div>
+              <dt>Quản lý vận hành</dt>
+              <dd>
+                {confirmedManagers.operationsManagerId
+                  ? (nameByUserId.get(confirmedManagers.operationsManagerId) ?? 'Đã phân công')
+                  : 'Chưa phân công'}
+              </dd>
+            </div>
+          </dl>
+          <Notice
+            tone={managerPermissionUnknown ? 'warning' : 'info'}
+            title={managerPermissionUnknown ? 'Chưa xác minh quyền chỉnh sửa người phụ trách' : 'Danh sách người phụ trách đang khóa chỉnh sửa'}
+          >
+            {managerPermissionUnknown ? (
+              <p>Hệ thống chưa xác minh được quyền chỉnh sửa người phụ trách từ máy chủ. Hãy tải lại dữ liệu trước khi thao tác.</p>
+            ) : managerEditBlockers.length > 0 ? (
+              <ul className={styles.blockerList}>
+                {managerEditBlockers.map(code => <li key={code}>{formatManagerEditBlocker(code)}</li>)}
+              </ul>
+            ) : (
+              <p>Danh sách người phụ trách đã được xác nhận hoặc tài khoản hiện ở chế độ chỉ đọc.</p>
+            )}
+          </Notice>
         </div>
-        {editable && (
-          <Button
-            size="compact"
-            autoWidth
-            busy={busy}
-            disabled={!managersDirty || !distinctSelected || busy || refreshing || uncertain}
-            onClick={() => void saveManagers()}
-          >
-            Lưu người phụ trách
-          </Button>
-        )}
-      </div>
+      )}
 
       <div className={styles.teamGroup}>
         <div className={styles.groupHeader}>

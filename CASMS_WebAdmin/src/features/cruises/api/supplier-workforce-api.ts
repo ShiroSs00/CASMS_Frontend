@@ -229,6 +229,10 @@ export function decodeSummary(raw: unknown): WorkforceSummary {
     }
     return { userId: item.userId, roleInCruise: item.roleInCruise }
   })
+  const canEditManagers = typeof raw.canEditManagers === 'boolean' ? raw.canEditManagers : null
+  const managerEditBlockers = Array.isArray(raw.managerEditBlockers)
+    ? raw.managerEditBlockers.filter(isNonEmptyString)
+    : []
   return {
     assignments: raw.assignments.map(decodeAssignmentItem),
     managers: {
@@ -239,6 +243,8 @@ export function decodeSummary(raw: unknown): WorkforceSummary {
     companyStaff,
     blockers: raw.blockers,
     requirement: decodeRequirement(raw.requirement),
+    canEditManagers,
+    managerEditBlockers,
   }
 }
 

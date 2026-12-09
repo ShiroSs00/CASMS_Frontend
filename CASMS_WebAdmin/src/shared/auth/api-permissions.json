@@ -7185,5 +7185,71 @@
       "OPERATIONS_MANAGER"
     ],
     "source": "com/casms/ship/controller/CruisePreparationReviewController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/regulation-documents",
+    "mode": "ANY",
+    "permissions": [],
+    "anyOf": [
+      {
+        "mode": "ALL",
+        "permissions": [
+          "CRUISE_PREPARATION_SUBMIT"
+        ],
+        "roles": [
+          "CRUISE_MANAGER"
+        ]
+      },
+      {
+        "mode": "ALL",
+        "permissions": [
+          "TOUR_PACKAGE_MANAGE"
+        ],
+        "roles": [
+          "ACTIVITY_SERVICE_MANAGER"
+        ]
+      }
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationDocumentController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/regulation-documents/versions/{documentVersionId}",
+    "mode": "ANY",
+    "permissions": [],
+    "anyOf": [
+      {
+        "mode": "ALL",
+        "permissions": [
+          "CRUISE_PREPARATION_SUBMIT"
+        ],
+        "roles": [
+          "CRUISE_MANAGER"
+        ]
+      },
+      {
+        "mode": "ALL",
+        "permissions": [
+          "TOUR_PACKAGE_MANAGE"
+        ],
+        "roles": [
+          "ACTIVITY_SERVICE_MANAGER"
+        ]
+      }
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationDocumentController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/regulation-documents",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_PREPARATION_SUBMIT"
+    ],
+    "roles": [
+      "CRUISE_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationDocumentController.java"
   }
 ]

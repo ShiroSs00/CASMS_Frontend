@@ -6,6 +6,9 @@ import { crmV3Api, type CrmRead, type RegulationDocument, type RegulationDocumen
 import {
   cruiseRegulationErrorMessage,
   formatEffectivePeriod,
+  formatRegulationBlocker,
+  formatRegulationDate,
+  formatRegulationReadOnlyReason,
   HISTORICAL_UNAVAILABLE_CRM_COPY,
   REGULATION_SCOPE_LABELS,
   selectCruiseRegulationSource,
@@ -118,16 +121,62 @@ function StructuredRulesBlock({ rules, compact }: { rules: StructuredOperational
 }
 
 function SubmittedEvidenceBlocks({
+  cruiseId,
+  canFetchVersions,
   snapshot,
   resolution,
   compact,
   contextLabel,
 }: {
+  cruiseId: string
+  canFetchVersions: boolean
   snapshot: SubmittedRegulationSnapshot
   resolution: ResolvedDocumentVersions
   compact: boolean
   contextLabel: string
 }) {
+  const [fetchedVersions, setFetchedVersions] = useState<Record<string, { status: 'ready' | 'error'; nonce: number; doc?: RegulationDocument; message?: string }>>({})
+  const [retryNonce, setRetryNonce] = useState(0)
+  const unresolvedKey = resolution.unresolvedIds.join(',')
+
+  useEffect(() => {
+    if (!canFetchVersions || !cruiseId || !unresolvedKey) return
+    const ids = unresolvedKey.split(',').filter(Boolean)
+    const controller = new AbortController()
+    let active = true
+
+    void Promise.all(ids.map(async id => {
+      try {
+        const doc = await crmV3Api.regulationVersion(cruiseId, id, controller.signal)
+        if (!active) return
+        setFetchedVersions(prev => ({ ...prev, [id]: { status: 'ready', nonce: retryNonce, doc } }))
+      } catch (cause) {
+        if (!active || controller.signal.aborted) return
+        const message = cause instanceof Error && cause.message.trim()
+          ? cause.message
+          : 'Không tải được nội dung phiên bản lịch sử.'
+        setFetchedVersions(prev => ({ ...prev, [id]: { status: 'error', nonce: retryNonce, message } }))
+      }
+    }))
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [cruiseId, canFetchVersions, unresolvedKey, retryNonce])
+
+  const fetchedDocs = resolution.unresolvedIds
+    .map(id => fetchedVersions[id]?.status === 'ready' ? fetchedVersions[id].doc : undefined)
+    .filter((doc): doc is RegulationDocument => Boolean(doc))
+  const loadingCount = canFetchVersions
+    ? resolution.unresolvedIds.filter(id => !fetchedVersions[id] || (fetchedVersions[id].status === 'error' && fetchedVersions[id].nonce !== retryNonce)).length
+    : 0
+  const failedEntries = resolution.unresolvedIds
+    .filter(id => fetchedVersions[id]?.status === 'error' && fetchedVersions[id].nonce === retryNonce)
+    .map(id => ({ id, message: fetchedVersions[id]?.message ?? 'Chưa tải được phiên bản lịch sử.' }))
+  const remainingUnresolved = resolution.unresolvedIds.filter(id => fetchedVersions[id]?.status !== 'ready')
+  const allResolvedDocs = [...resolution.resolved, ...fetchedDocs]
+
   return (
     <>
       <section className={styles.sectionBlock} aria-label="Văn bản chính sách chung trong hồ sơ đã lưu">
@@ -142,25 +191,35 @@ function SubmittedEvidenceBlocks({
           <>
             <div className={styles.summaryStrip} role="status">
               <span>Tổng tham chiếu: <strong>{resolution.total}</strong></span>
-              <span>Đã đối chiếu đúng phiên bản: <strong>{resolution.resolved.length}</strong></span>
-              <span>Chưa đọc lại được: <strong>{resolution.unresolvedIds.length}</strong></span>
+              <span>Đã đối chiếu đúng phiên bản: <strong>{allResolvedDocs.length}</strong></span>
+              <span>{loadingCount > 0 ? `Đang tải phiên bản lịch sử: ${loadingCount}` : `Chưa đọc lại được: ${remainingUnresolved.length}`}</span>
             </div>
-            {resolution.resolved.length > 0 && (
+            {allResolvedDocs.length > 0 && (
               <div className={styles.docList}>
-                {resolution.resolved.map((doc, idx) => (
+                {allResolvedDocs.map((doc, idx) => (
                   <DocumentCard
                     key={doc.id}
                     doc={doc}
                     defaultOpen={idx === 0}
-                    badgeLabel="Đúng phiên bản đã lưu"
+                    badgeLabel={resolution.resolved.some(item => item.id === doc.id) ? 'Đúng phiên bản đã lưu' : 'Phiên bản lịch sử đã lưu'}
                   />
                 ))}
               </div>
             )}
-            {resolution.unresolvedIds.length > 0 && (
+            {failedEntries.length > 0 && (
               <Notice tone="warning" title={HISTORICAL_UNAVAILABLE_CRM_COPY}>
                 <p>
-                  {resolution.unresolvedIds.length} / {resolution.total} phiên bản văn bản trong hồ sơ đã lưu không còn nằm trong danh sách văn bản hiện hành của chuyến và không thể đọc trực tiếp bằng quyền Quản lý lịch trình.
+                  {failedEntries.length} / {resolution.total} phiên bản văn bản trong hồ sơ đã lưu chưa thể tải lại. Hệ thống không thay thế bằng phiên bản mới hơn để bảo toàn bằng chứng hồ sơ.
+                </p>
+                <Button type="button" tone="secondary" size="compact" onClick={() => setRetryNonce(v => v + 1)}>
+                  Tải lại phiên bản lịch sử
+                </Button>
+              </Notice>
+            )}
+            {!canFetchVersions && resolution.unresolvedIds.length > 0 && (
+              <Notice tone="warning" title={HISTORICAL_UNAVAILABLE_CRM_COPY}>
+                <p>
+                  {resolution.unresolvedIds.length} / {resolution.total} phiên bản văn bản trong hồ sơ đã lưu chưa thể đọc trực tiếp bằng quyền hiện tại.
                 </p>
               </Notice>
             )}
@@ -231,7 +290,15 @@ export function CrmRegulationDocuments({
     submittedRevision,
   })
 
-  const writable = canEdit && !evidence.readOnly && !query.stale && Boolean(data)
+  const serverEditable = data?.editable === true
+  const writable = canEdit && serverEditable && !evidence.readOnly && !query.stale && !query.error && Boolean(data)
+  const readOnlyMessage = !data
+    ? 'Chưa xác minh được quyền chỉnh sửa quy định riêng từ máy chủ.'
+    : data.editable === false
+      ? formatRegulationReadOnlyReason(data.readOnlyReason)
+      : data.editable === null
+        ? 'Chưa xác minh được quyền chỉnh sửa quy định riêng từ máy chủ.'
+        : 'Quy định riêng hiện ở chế độ chỉ xem.'
 
   return (
     <Panel id={anchorId} title="Quy định chuyến khởi hành">
@@ -268,6 +335,20 @@ export function CrmRegulationDocuments({
 
             {data && (
               <>
+                <div className={styles.summaryStrip} role="status">
+                  <span>Phạm vi đối chiếu: <strong>{data.plannedScope ? REGULATION_SCOPE_LABELS[data.plannedScope] : 'Chưa xác định'}</strong></span>
+                  <span>Ngày hiệu lực: <strong>{data.effectiveDate ? formatRegulationDate(data.effectiveDate) : 'Chưa xác định'}</strong></span>
+                  <span>Đồng bộ văn bản chung: <strong>{data.synced === true ? 'Đã đồng bộ' : data.synced === false ? 'Cần đồng bộ khi lưu' : 'Chưa xác định'}</strong></span>
+                </div>
+                {data.blockers.length > 0 && (
+                  <Notice tone="warning" title="Điều kiện quy định cần hoàn thiện">
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      {data.blockers.map((blocker, idx) => (
+                        <li key={`${blocker}-${idx}`}>{formatRegulationBlocker(blocker)}</li>
+                      ))}
+                    </ul>
+                  </Notice>
+                )}
                 <section className={styles.sectionBlock} aria-label="Văn bản chính sách chung">
                   <div className={styles.sectionHeader}>
                     <h3>A. Văn bản chính sách chung</h3>
@@ -305,7 +386,7 @@ export function CrmRegulationDocuments({
                     )}
                   </div>
                   {!writable && (
-                    <p className={styles.sectionSub}>Quy định riêng hiện ở chế độ chỉ xem.</p>
+                    <p className={styles.sectionSub}>{readOnlyMessage}</p>
                   )}
                   <div className={styles.privateBox}>
                     <div className={styles.privateMeta}>
@@ -330,6 +411,8 @@ export function CrmRegulationDocuments({
                   </summary>
                   <div className={styles.comparisonBody}>
                     <SubmittedEvidenceBlocks
+                      cruiseId={cruiseId}
+                      canFetchVersions={canRead}
                       snapshot={evidence.previousSubmitted.snapshot}
                       resolution={evidence.previousSubmitted.resolution}
                       compact={compact}
@@ -346,6 +429,8 @@ export function CrmRegulationDocuments({
           && evidence.submitted
           && evidence.submittedResolution && (
           <SubmittedEvidenceBlocks
+            cruiseId={cruiseId}
+            canFetchVersions={canRead}
             snapshot={evidence.submitted}
             resolution={evidence.submittedResolution}
             compact={compact}
@@ -378,6 +463,9 @@ export function CrmRegulationDocuments({
             return (error ? { content: error } : {}) as Record<string, string>
           }}
           save={async (values, revision) => {
+            if (!writable) {
+              throw new ApiError(readOnlyMessage, 403, 'CRUISE_REGULATION_SCOPE_FORBIDDEN')
+            }
             try {
               return await crmV3Api.saveRegulations(cruiseId, revision, values.content)
             } catch (cause) {

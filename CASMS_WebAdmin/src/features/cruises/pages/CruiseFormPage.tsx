@@ -29,6 +29,8 @@ import { CruiseDateTimeFields } from '../components/CruiseDateTimeFields'
 import styles from '../components/Cruises.module.css'
 import type { CruiseDraft, CruiseRecord, CruiseStatus, CruiseType, PortRecord } from '../model/cruise-record'
 import type { CruiseDetailView } from '../model/cruise-view'
+import { formatPostChangeReviewItem, formatShipBlockerTarget, type ActionableShipBlocker, type ShipAssignmentContext } from '../model/ship-assignment'
+import type { ShipChangeImpactDto } from '../api/dto'
 import { validateCruiseDraft, localCruiseInput, type CruiseFormErrors } from '../model/cruise-validation'
 
 const EMPTY_DRAFT: CruiseDraft = {
@@ -251,6 +253,17 @@ export function CruiseFormPage() {
     change: { allowed: false, reason: 'Chưa có điều kiện đổi tàu hiện hành từ hệ thống.' },
     unassign: { allowed: false, reason: 'Chưa có điều kiện gỡ tàu hiện hành từ hệ thống.' },
   })
+  const [shipAssignmentContext, setShipAssignmentContext] = useState<ShipAssignmentContext | null>(null)
+  const [shipPreviewAttempt, setShipPreviewAttempt] = useState(0)
+  const [shipChangePreview, setShipChangePreview] = useState<{
+    cruiseId: string
+    currentShipId: string
+    requestedShipId: string
+    cruiseRevision: number | null
+    loading: boolean
+    error: string | null
+    impact: ShipChangeImpactDto | null
+  } | null>(null)
   const editShipCandidates = useReadQuery(
     `edit-departure-ships:${access.userId}:${cruiseId ?? ''}:${storedCruise?.revision ?? ''}:${Boolean(storedCruise?.shipId)}:${canManageEditShip}`,
     useCallback(signal => editing && cruiseId && storedCruise && canManageEditShip
@@ -289,7 +302,20 @@ export function CruiseFormPage() {
   const suitableShips = eligibilityKey && eligible.data?.expectedPassengerCount === passengerCount &&
     eligible.data?.sourceVersionId === sourceId && eligible.data?.sourceVersionRevision === previewRevision &&
     Date.parse(eligible.data.departureDatetime) === scheduleInstant(draft.departureDatetime).getTime() ? eligible.data.ships : []
-  const canSave = editPlanVerified && !outsideDepartureWindow && (!sourceId || appliedPreview === JSON.stringify([sourceId, draft.departureDatetime]) && previewRevision != null && source.data?.revision === previewRevision) && (editing || Boolean(sourceId)) && (editing || validPassengerCount) && (editing || !canChooseInitialShip || suitableShips.some(ship => ship.shipId === draft.shipId)) && !uncertain && !invalidSource && createIntent.owner === (access.userId ?? '') && (!sourceId || !source.loading && !source.error && source.data?.versionId === sourceId) && !portsLoading && !portsError && access.canDo(editing ? 'CRUISE_UPDATE_DRAFT' : 'CRUISE_CREATE') && (!editing || (loadedId === cruiseId && currentStatus === 'DRAFT'))
+  const shipChangeRequested = Boolean(editing && cruiseId && storedCruise?.shipId && draft.shipId && draft.shipId !== storedCruise.shipId)
+  const shipChangePreviewVerified = !shipChangeRequested || Boolean(
+    shipChangePreview
+    && !shipChangePreview.loading
+    && !shipChangePreview.error
+    && shipChangePreview.impact
+    && shipChangePreview.cruiseId === cruiseId
+    && shipChangePreview.currentShipId === storedCruise?.shipId
+    && shipChangePreview.requestedShipId === draft.shipId
+    && shipChangePreview.cruiseRevision === (storedCruise?.revision ?? null)
+    && shipChangePreview.impact.canProceed
+    && shipChangePreview.impact.shipAssignmentSafety.canProceed,
+  )
+  const canSave = editPlanVerified && shipChangePreviewVerified && !outsideDepartureWindow && (!sourceId || appliedPreview === JSON.stringify([sourceId, draft.departureDatetime]) && previewRevision != null && source.data?.revision === previewRevision) && (editing || Boolean(sourceId)) && (editing || validPassengerCount) && (editing || !canChooseInitialShip || suitableShips.some(ship => ship.shipId === draft.shipId)) && !uncertain && !invalidSource && createIntent.owner === (access.userId ?? '') && (!sourceId || !source.loading && !source.error && source.data?.versionId === sourceId) && !portsLoading && !portsError && access.canDo(editing ? 'CRUISE_UPDATE_DRAFT' : 'CRUISE_CREATE') && (!editing || (loadedId === cruiseId && currentStatus === 'DRAFT'))
 
   useEffect(() => {
     if (!cruiseId) return
@@ -312,6 +338,7 @@ export function CruiseFormPage() {
       setStoredPorts([detail.departurePort, detail.returnPort])
       setStoredCruise(detail.cruise)
       setAssignmentCapabilities(detail.assignmentCapabilities)
+      setShipAssignmentContext(detail.shipAssignmentContext ?? null)
       setErrors({})
       setHasSubmitted(false)
       setCurrentStatus(detail.cruise.status)
@@ -345,6 +372,50 @@ export function CruiseFormPage() {
         normalizeShipSearch(`${ship.shipName ?? ''} ${ship.shipCode ?? ''}`).includes(normalizedShipQuery),
       )
     : suitableShips
+
+  useEffect(() => {
+    if (!editing || !cruiseId || !storedCruise?.shipId || !draft.shipId || draft.shipId === storedCruise.shipId || !canManageEditShip) {
+      setShipChangePreview(null)
+      return
+    }
+    const targetShipId = draft.shipId
+    const currentShipId = storedCruise.shipId
+    const cruiseRevision = storedCruise.revision ?? null
+    const controller = new AbortController()
+    setShipChangePreview({
+      cruiseId,
+      currentShipId,
+      requestedShipId: targetShipId,
+      cruiseRevision,
+      loading: true,
+      error: null,
+      impact: null,
+    })
+    void cruiseApi.previewShipChange(cruiseId, targetShipId, controller.signal).then(impact => {
+      if (controller.signal.aborted) return
+      setShipChangePreview({
+        cruiseId,
+        currentShipId,
+        requestedShipId: targetShipId,
+        cruiseRevision,
+        loading: false,
+        error: null,
+        impact,
+      })
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      setShipChangePreview({
+        cruiseId,
+        currentShipId,
+        requestedShipId: targetShipId,
+        cruiseRevision,
+        loading: false,
+        error: error instanceof Error ? error.message : 'Chưa kiểm tra được tác động đổi tàu từ hệ thống.',
+        impact: null,
+      })
+    })
+    return () => controller.abort()
+  }, [editing, cruiseId, storedCruise?.shipId, storedCruise?.revision, draft.shipId, canManageEditShip, shipPreviewAttempt])
 
   useEffect(() => {
     if (editing || !sourceId || !draft.departureDatetime || invalidSource) return
@@ -456,6 +527,15 @@ export function CruiseFormPage() {
             setSubmitError(reason)
             return
           }
+          if (op === 'change' && !shipChangePreviewVerified) {
+            const reason = shipChangePreview?.error
+              || shipChangePreview?.impact?.shipAssignmentSafety.actionableBlockers[0]?.reason
+              || shipChangePreview?.impact?.blockers[0]
+              || 'Chưa xác minh được điều kiện an toàn cho tàu mục tiêu. Vui lòng chờ kiểm tra hoàn tất trước khi đổi tàu.'
+            setErrors(current => ({ ...current, shipId: reason }))
+            setSubmitError(reason)
+            return
+          }
         }
         let persisted = storedCruise
         let draftSaved = false
@@ -520,7 +600,14 @@ export function CruiseFormPage() {
             throw shipError
           }
         }
-        guard.allowLeave(); navigate(`/cruise-management/cruises/${persisted.cruiseId}`, { replace: false })
+        const reviewItemsAfterChange = shipChanged && prevShipId && nextShipId
+          ? (shipChangePreview?.impact?.shipAssignmentSafety.postChangeReviewItems ?? [])
+          : []
+        guard.allowLeave()
+        navigate(`/cruise-management/cruises/${persisted.cruiseId}`, {
+          replace: false,
+          state: reviewItemsAfterChange.length > 0 ? { shipChangeReviewItems: reviewItemsAfterChange } : undefined,
+        })
         return
       }
       const saved = await createIntent.execute(input, cruiseApi.createCruise)
@@ -933,7 +1020,35 @@ export function CruiseFormPage() {
               const shipCapabilityHint = !canChangeOrAssign && !canUnassign
                 ? (hasAssigned ? assignmentCapabilities.change.reason || assignmentCapabilities.unassign.reason : assignmentCapabilities.assign.reason)
                 : undefined
+              const renderActionableBlockers = (blockers: ActionableShipBlocker[], fallbackBlockers: string[] = []) => {
+                if (blockers.length > 0) {
+                  return (
+                    <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                      {blockers.map((blocker, idx) => (
+                        <li key={`${blocker.code}-${blocker.target}-${idx}`}>
+                          <strong>{formatShipBlockerTarget(blocker.target)}</strong> ({blocker.count}): {blocker.reason}
+                          {blocker.recommendedAction ? <> — <em>{blocker.recommendedAction}</em></> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                }
+                if (fallbackBlockers.length > 0) {
+                  return (
+                    <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                      {fallbackBlockers.map((item, idx) => <li key={idx}>{item}</li>)}
+                    </ul>
+                  )
+                }
+                return null
+              }
+              const isUnassigning = hasAssigned && !draft.shipId
+              const isChangingShip = hasAssigned && Boolean(draft.shipId) && draft.shipId !== storedCruise?.shipId
+              const activeContextSafety = isUnassigning ? shipAssignmentContext?.unassignSafety : shipAssignmentContext?.changeSafety
+              const contextBlockers = activeContextSafety?.actionableBlockers ?? []
+              const previewSafety = shipChangePreview?.impact?.shipAssignmentSafety
               return (
+                <div className={styles.fullWidthField}>
                 <Field htmlFor="edit-departure-ship" label="Tàu phân công *" error={errors.shipId} hint={shipCapabilityHint ?? undefined}>
                   <select
                     id="edit-departure-ship"
@@ -964,6 +1079,40 @@ export function CruiseFormPage() {
                     <Button type="button" tone="text" onClick={editShipCandidates.retry}>Tải lại danh sách tàu</Button>
                   )}
                 </Field>
+                {!isChangingShip && hasAssigned && (!canChangeOrAssign || contextBlockers.length > 0) && (
+                  <Notice title={isUnassigning ? 'Điều kiện gỡ phân công tàu' : 'Ràng buộc thay đổi tàu hiện tại'} tone="warning">
+                    {renderActionableBlockers(contextBlockers, activeContextSafety?.blockers ?? [])}
+                  </Notice>
+                )}
+                {isChangingShip && shipChangePreview?.loading && (
+                  <Loading label="Đang kiểm tra mức độ an toàn khi đổi tàu…" />
+                )}
+                {isChangingShip && shipChangePreview?.error && (
+                  <Notice title="Chưa kiểm tra được mức độ an toàn khi đổi tàu" tone="error">
+                    <p>{shipChangePreview.error}</p>
+                    <Button type="button" tone="secondary" size="compact" onClick={() => setShipPreviewAttempt(v => v + 1)}>
+                      Kiểm tra lại
+                    </Button>
+                  </Notice>
+                )}
+                {isChangingShip && previewSafety && (!shipChangePreview?.impact?.canProceed || !previewSafety.canProceed) && (
+                  <Notice title="Không thể đổi sang tàu đã chọn" tone="error">
+                    {renderActionableBlockers(previewSafety.actionableBlockers, previewSafety.blockers)}
+                  </Notice>
+                )}
+                {isChangingShip && previewSafety && shipChangePreview?.impact?.canProceed && previewSafety.canProceed && (
+                  <Notice title="Đủ điều kiện đổi tàu — các hạng mục cần rà soát sau khi lưu" tone="info">
+                    {previewSafety.approvalImpact.reason ? <p>{previewSafety.approvalImpact.reason}</p> : null}
+                    {previewSafety.postChangeReviewItems.length > 0 && (
+                      <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                        {previewSafety.postChangeReviewItems.map(item => (
+                          <li key={item}>{formatPostChangeReviewItem(item)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </Notice>
+                )}
+                </div>
               )
             })()}
           </div>

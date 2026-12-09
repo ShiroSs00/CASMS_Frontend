@@ -73,8 +73,28 @@ export const REGULATION_SCOPE_LABELS: Record<'ALL' | 'DOMESTIC' | 'INTERNATIONAL
   INTERNATIONAL: 'Chuyến quốc tế',
 }
 
+export const REGULATION_READ_ONLY_REASON_LABELS: Record<string, string> = {
+  PLAN_LOCKED: 'Hồ sơ chuyến khởi hành hiện đang bị khóa chỉnh sửa theo trạng thái xét duyệt.',
+  NOT_COORDINATOR: 'Chỉ người phụ trách chuẩn bị chuyến (Coordinator) mới được chỉnh sửa quy định riêng.',
+}
+
+export function formatRegulationReadOnlyReason(reason: string | null | undefined): string {
+  if (!reason) return 'Quy định riêng hiện ở chế độ chỉ xem.'
+  return REGULATION_READ_ONLY_REASON_LABELS[reason] ?? reason
+}
+
+export const REGULATION_BLOCKER_LABELS: Record<string, string> = {
+  CRUISE_SCOPE_REQUIRED: 'Chuyến khởi hành chưa xác định phạm vi hành trình (nội địa/quốc tế) để đối chiếu văn bản chính sách chung.',
+  CRUISE_DEPARTURE_DATE_REQUIRED: 'Chuyến khởi hành chưa có ngày khởi hành hợp lệ để xác định hiệu lực văn bản chính sách.',
+  GENERAL_REGULATION_DOCUMENTS_MISSING: 'Chưa có văn bản chính sách chung nào đang có hiệu lực cho phạm vi và ngày khởi hành của chuyến.',
+}
+
+export function formatRegulationBlocker(code: string): string {
+  return REGULATION_BLOCKER_LABELS[code] ?? code
+}
+
 export const HISTORICAL_UNAVAILABLE_CRM_COPY =
-  'Một số phiên bản văn bản trong hồ sơ chưa thể đọc lại bằng quyền hiện tại.'
+  'Một số phiên bản văn bản trong hồ sơ chưa thể tải lại từ máy chủ.'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

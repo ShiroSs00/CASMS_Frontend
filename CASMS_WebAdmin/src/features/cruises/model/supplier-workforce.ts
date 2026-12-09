@@ -140,6 +140,24 @@ export type WorkforceSummary = {
   companyStaff: AssignedCompanyStaff[]
   blockers: string[]
   requirement: ResolvedRequirement | null
+  canEditManagers: boolean | null
+  managerEditBlockers: string[]
+}
+
+export const MANAGER_EDIT_BLOCKER_LABELS: Readonly<Record<string, string>> = {
+  CRUISE_STAFFING_ALREADY_DISPATCHED:
+    'Danh sách người phụ trách đã được xác nhận khi bàn giao chuẩn bị chuyến. Không thể thay đổi trực tiếp ở giai đoạn hiện tại.',
+  PLAN_LOCKED: 'Hồ sơ chuyến đã bị khóa ở giai đoạn xét duyệt hoặc mở bán nên không thể đổi người phụ trách.',
+  NOT_COORDINATOR: 'Chỉ Quản lý lịch trình phụ trách chuyến mới có quyền chỉnh sửa người phụ trách.',
+  CRUISE_NOT_DRAFT: 'Chỉ có thể thay đổi người phụ trách khi chuyến khởi hành còn ở trạng thái chuẩn bị.',
+}
+
+export function formatManagerEditBlocker(code: string): string {
+  const trimmed = code.trim()
+  if (!trimmed) return 'Không thể thay đổi danh sách người phụ trách ở giai đoạn hiện tại.'
+  if (MANAGER_EDIT_BLOCKER_LABELS[trimmed]) return MANAGER_EDIT_BLOCKER_LABELS[trimmed]
+  if (/^[A-Z0-9_]+$/.test(trimmed)) return 'Không thể thay đổi danh sách người phụ trách theo trạng thái hiện tại của chuyến.'
+  return trimmed
 }
 
 export type WorkforceAssignmentResult = {

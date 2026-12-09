@@ -167,7 +167,28 @@ export function decodeShipAssignmentSafety(value:unknown,id:string,requestedShip
   })
   const impact=object(r.approvalImpact),planStatus=text(impact,'planStatus'),readyRecorded=flag(impact,'readyRecorded'),confirmed=count(impact,'confirmedSignoffs'),submitted=count(impact,'submittedSections'),fingerprint=flag(impact,'fingerprintWillChange'),reason=text(impact,'reason')
   if(!planStatus||readyRecorded===null||confirmed===null||submitted===null||fingerprint===null||!reason)throw invalid()
-  return {cruiseId:id,currentShipId:current,requestedShipId:requested,operation:operation as ShipAssignmentSafety['operation'],assignmentChanged:changed,canProceed,blockingCategories:categories,blockers,dependencies,approvalImpact:{planStatus,readyRecorded,confirmedSignoffs:confirmed,submittedSections:submitted,fingerprintWillChange:fingerprint,reason}}
+  let actionableBlockers: ShipAssignmentSafety['actionableBlockers'] = []
+  if (r.actionableBlockers !== undefined && r.actionableBlockers !== null) {
+    const rawBlockers = rows(r, 'actionableBlockers')
+    if (!rawBlockers) throw invalid()
+    actionableBlockers = rawBlockers.map(item => {
+      const code = text(item, 'code')
+      const target = text(item, 'target')
+      const itemCount = count(item, 'count')
+      const itemReason = text(item, 'reason')
+      const recommendedAction = text(item, 'recommendedAction')
+      if (!code || !target || itemCount === null || !itemReason || !recommendedAction) throw invalid()
+      return { code, target, count: itemCount, reason: itemReason, recommendedAction }
+    })
+  }
+  if (canProceed && actionableBlockers.length > 0) throw invalid()
+  let postChangeReviewItems: string[] = []
+  if (r.postChangeReviewItems !== undefined && r.postChangeReviewItems !== null) {
+    const parsedItems = strings(r, 'postChangeReviewItems')
+    if (!parsedItems) throw invalid()
+    postChangeReviewItems = parsedItems
+  }
+  return {cruiseId:id,currentShipId:current,requestedShipId:requested,operation:operation as ShipAssignmentSafety['operation'],assignmentChanged:changed,canProceed,blockingCategories:categories,blockers,dependencies,approvalImpact:{planStatus,readyRecorded,confirmedSignoffs:confirmed,submittedSections:submitted,fingerprintWillChange:fingerprint,reason},actionableBlockers,postChangeReviewItems}
 }
 
 export function decodeShipChange(value: unknown, id: string, newShipId: string): ShipChangeImpactDto {

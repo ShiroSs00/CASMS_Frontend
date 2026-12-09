@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { useLocation, useParams, useSearchParams } from 'react-router'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { routes } from '@/shared/routing'
@@ -28,6 +28,7 @@ import { FrozenPlanPackages } from './PlanPackageSelection'
 import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
 import { DepartureScheduleRead } from './DepartureData'
 import { DepartureDelayHistory } from './DepartureDelayHistory'
+import { formatPostChangeReviewItem } from '../model/ship-assignment'
 import { CrmEconomics, CrmReadFeedback } from './CrmEconomics'
 import { CrmCabinRateProposals } from './CrmCabinRateProposals'
 import { CrmRegulationDocuments } from './CrmRegulationDocuments'
@@ -56,8 +57,14 @@ const sections: Record<Tab, DepartureSection> = {
 /** CRM composes planning and coordination; department editors remain in their workspaces. */
 export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: string, onSaved: () => void) => ReactNode }) => ReactNode = function CrmCruiseWorkspace() {
   const { cruiseId = '' } = useParams()
+  const location = useLocation()
   const access = useSessionAccess()
   const [params, setParams] = useSearchParams()
+  const [dismissedReviewKey, setDismissedReviewKey] = useState<string | null>(null)
+  const rawShipReview = (location.state as { shipChangeReviewItems?: unknown } | null)?.shipChangeReviewItems
+  const postShipChangeItems = dismissedReviewKey !== location.key && Array.isArray(rawShipReview)
+    ? rawShipReview.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : []
   const { state, refresh } = useCruiseDetail(cruiseId, 'crm')
   const [epoch, setEpoch] = useState(0)
   const [resultsOpen, setResultsOpen] = useState(params.get('section') === 'program' || params.has('result'))
@@ -185,6 +192,21 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
         <div><dt>Khách dự kiến</dt><dd>{cruise.expectedPassengerCount == null ? 'Chưa thiết lập' : `${cruise.expectedPassengerCount} khách`}</dd></div>
       </dl>
     </section>
+    {postShipChangeItems.length > 0 && (
+      <Notice title="Đã đổi tàu — cần rà soát các hạng mục phụ thuộc" tone="info">
+        <p>Tàu phân công đã được cập nhật. Vui lòng kiểm tra lại các hạng mục sau trước khi gửi duyệt:</p>
+        <ul style={{ margin: '6px 0 8px', paddingLeft: 18 }}>
+          {postShipChangeItems.map(item => (
+            <li key={item}>{formatPostChangeReviewItem(item)}</li>
+          ))}
+        </ul>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Button type="button" tone="secondary" size="compact" onClick={() => onSection('fare-packages')}>Kiểm tra giá cabin</Button>
+          <Button type="button" tone="secondary" size="compact" onClick={() => onSection('staff')}>Kiểm tra nhân sự & phối hợp</Button>
+          <Button type="button" tone="text" size="compact" onClick={() => setDismissedReviewKey(location.key)}>Đã ghi nhận</Button>
+        </div>
+      </Notice>
+    )}
     {state.status === 'error' && <Notice title="Chưa cập nhật được thông tin chuyến" tone="error"><p>{state.error}</p><Button onClick={reload}>Tải lại</Button></Notice>}
     {plan.error && <Notice title="Chưa xác minh được trạng thái hồ sơ" tone="error"><p>{plan.error.message}</p><Button onClick={plan.retry}>Thử lại</Button></Notice>}
     <Tabs

@@ -85,7 +85,16 @@ export type RegulationDocument = {
   contentVi: string
 }
 export type RegulationDocuments = {
-  privateRevision: number; privateContent: string | null; documents: RegulationDocument[]
+  privateRevision: number
+  privateContent: string | null
+  documents: RegulationDocument[]
+  plannedScope: 'ALL' | 'DOMESTIC' | 'INTERNATIONAL' | null
+  effectiveDate: string | null
+  planStatus: string | null
+  editable: boolean | null
+  readOnlyReason: string | null
+  synced: boolean | null
+  blockers: string[]
 }
 
 const invalid = () => new ApiError('Phản hồi điều kiện mở bán chưa đầy đủ.', 502)
@@ -329,9 +338,57 @@ const checkSupply = (value: SupplyCosts): SupplyCosts => {
 }
 const checkCabins = (value: CabinProposal[]) => verified(value, Array.isArray(value)
   && value.every(row => Boolean(row?.cabinType) && isRevision(row.revision) && typeof row.stale === 'boolean'))
-const checkRegulations = (value: RegulationDocuments) => verified(value, Boolean(value) && isRevision(value.privateRevision)
-  && isNullableText(value.privateContent) && Array.isArray(value.documents)
-  && value.documents.every(row => Boolean(row?.id) && typeof row.titleVi === 'string' && typeof row.contentVi === 'string'))
+const isRegulationDoc = (row: unknown): row is RegulationDocument =>
+  isRow(row)
+  && isText(row.id)
+  && row.id.trim().length > 0
+  && typeof row.titleVi === 'string'
+  && typeof row.contentVi === 'string'
+  && typeof row.version === 'number'
+  && Number.isSafeInteger(row.version)
+  && row.version >= 1
+  && ['ALL', 'DOMESTIC', 'INTERNATIONAL'].includes(String(row.scope))
+  && typeof row.effectiveFrom === 'string'
+  && (row.effectiveTo === null || row.effectiveTo === undefined || typeof row.effectiveTo === 'string')
+
+const checkRegulationVersion = (value: unknown, expectedId: string): RegulationDocument => {
+  verified(value, isRegulationDoc(value) && value.id === expectedId)
+  const doc = value as RegulationDocument
+  return { ...doc, effectiveTo: doc.effectiveTo ?? null }
+}
+
+const checkRegulations = (value: unknown): RegulationDocuments => {
+  const row = isRow(value) ? value : null
+  const validCore = Boolean(
+    row
+    && isRevision(row.privateRevision)
+    && isNullableText(row.privateContent)
+    && Array.isArray(row.documents)
+    && row.documents.every(isRegulationDoc),
+  )
+  const rawScope = row?.plannedScope
+  const validScope = rawScope === undefined || rawScope === null || ['ALL', 'DOMESTIC', 'INTERNATIONAL'].includes(String(rawScope))
+  const validEffectiveDate = row?.effectiveDate === undefined || isNullableText(row.effectiveDate)
+  const validPlanStatus = row?.planStatus === undefined || isNullableText(row.planStatus)
+  const validReadOnlyReason = row?.readOnlyReason === undefined || isNullableText(row.readOnlyReason)
+  const validBlockers = row?.blockers === undefined || row?.blockers === null
+    || (Array.isArray(row.blockers) && row.blockers.every(item => typeof item === 'string'))
+  verified(value, validCore && validScope && validEffectiveDate && validPlanStatus && validReadOnlyReason && validBlockers)
+  const validRow = row!
+  return {
+    privateRevision: validRow.privateRevision as number,
+    privateContent: validRow.privateContent as string | null,
+    documents: (validRow.documents as RegulationDocument[]).map(doc => ({ ...doc, effectiveTo: doc.effectiveTo ?? null })),
+    plannedScope: rawScope === 'ALL' || rawScope === 'DOMESTIC' || rawScope === 'INTERNATIONAL' ? rawScope : null,
+    effectiveDate: typeof validRow.effectiveDate === 'string' && validRow.effectiveDate.trim() ? validRow.effectiveDate.trim() : null,
+    planStatus: typeof validRow.planStatus === 'string' && validRow.planStatus.trim() ? validRow.planStatus.trim() : null,
+    // Fail-closed: missing or malformed editable is null (unverified), never defaulted to true.
+    editable: typeof validRow.editable === 'boolean' ? validRow.editable : null,
+    readOnlyReason: typeof validRow.readOnlyReason === 'string' && validRow.readOnlyReason.trim() ? validRow.readOnlyReason.trim() : null,
+    synced: typeof validRow.synced === 'boolean' ? validRow.synced : null,
+    blockers: Array.isArray(validRow.blockers) ? (validRow.blockers as string[]) : [],
+  }
+}
 
 type RawCabinSummary = { cabinType?: unknown; capacity?: unknown; status?: unknown }
 type RawCabinPage = { content?: unknown; totalPages?: unknown }
@@ -431,10 +488,17 @@ export const crmV3Api = {
   saveCabinProposal: (id: string, cabinType: string, body: { expectedRevision: number; enteredRoomAmountVnd: string; reason: string }) =>
     apiRequest<CabinProposal[]>(`${planPath(id)}/cabin-rate-proposals/${encodeURIComponent(cabinType)}`, { method: 'PUT', body })
       .then(checkCabins).then(value => verified(value, value.some(row => row.cabinType === cabinType && row.enteredRoomAmountVnd != null && !row.stale))),
-  regulations: (id: string, signal: AbortSignal) => apiRequest<RegulationDocuments>(`${planPath(id)}/regulation-documents`, { signal }).then(checkRegulations),
-  saveRegulations: (id: string, revision: number, content: string) =>
-    apiRequest<RegulationDocuments>(`${planPath(id)}/regulation-documents`, { method: 'PUT', ifMatch: revision, body: { content } })
-      .then(value => verified(value, Boolean(value) && value.privateRevision === revision + 1 && value.privateContent === content)),
+  regulations: (id: string, signal: AbortSignal) => apiRequest<unknown>(`${planPath(id)}/regulation-documents`, { signal }).then(checkRegulations),
+  regulationVersion: (id: string, documentVersionId: string, signal?: AbortSignal) =>
+    apiRequest<unknown>(`${planPath(id)}/regulation-documents/versions/${encodeURIComponent(documentVersionId)}`, { signal })
+      .then(value => checkRegulationVersion(value, documentVersionId)),
+  saveRegulations: (id: string, revision: number, content: string) => {
+    // BE RegulationDocumentService.saveCruiseDocuments normalizes null/blank content to null.
+    const expectedContent = content.trim().length === 0 ? null : content
+    return apiRequest<unknown>(`${planPath(id)}/regulation-documents`, { method: 'PUT', ifMatch: revision, body: { content } })
+      .then(checkRegulations)
+      .then(value => verified(value, value.privateRevision === revision + 1 && value.privateContent === expectedContent))
+  },
   async packages(id: string, signal?: AbortSignal, write?: { expectedSelectionRevision: number; selections: Choice[] }) {
     const value = decodeCommercialSelection(await apiRequest<CommercialSelection>(`${planPath(id)}/cruise-packages`,
       write ? { method: 'PUT', body: write } : { signal }), id)
