@@ -102,7 +102,7 @@ export function CrmDossierMenus({
 
       {items.length > 0 ? (
         <DataTable
-          label="Thực đơn và giá bán V3"
+          label="Thực đơn và giá bán"
           headers={['Món & Thực đơn', 'Nhà cung cấp', 'Giá vốn (VND)', 'Giá bán đề xuất', 'SL dự kiến / Tồn giới hạn', 'Trạng thái']}
           numericColumns={[2, 3, 4]}
         >

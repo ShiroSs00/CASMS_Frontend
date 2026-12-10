@@ -11,11 +11,11 @@ function time(value: string | null, zone: string | null) {
 }
 export function OpsV3ProgramPrices({ snapshot }: { snapshot: unknown }) {
   const evidence = snapshotProgramPrices(snapshot)
-  if (!evidence) return <p>Bản đã gửi chưa có mục giá bán chương trình V3.</p>
+  if (!evidence) return <p>Bản đã gửi chưa có mục giá bán chương trình.</p>
   return <section aria-label="Giá bán chương trình trong bản đã gửi">
     <h3>Giá bán chương trình trong bản đã gửi</h3>
     {!!evidence.invalid && <Notice title="Một số giá bán chưa xác minh được" tone="warning">Kiểm tra dữ liệu giá trong bản đã gửi.</Notice>}
-    {evidence.prices.length > 0 ? <DataTable label="Giá bán chương trình V3" headers={['Chương trình','Loại','Thời gian','Giá bán','Đơn vị','Lý do điều chỉnh']} numericColumns={[3]}>
+    {evidence.prices.length > 0 ? <DataTable label="Giá bán chương trình" headers={['Chương trình','Loại','Thời gian','Giá bán','Đơn vị','Lý do điều chỉnh']} numericColumns={[3]}>
       {evidence.prices.map(row => <tr key={row.id}>
         <th scope="row">{row.name ?? 'Chưa xác minh tên chương trình'}</th><td>{kindLabels[row.kind]}</td>
         <td>{time(row.startsAt, row.zone)}{row.endsAt && <> – {time(row.endsAt, row.zone)}</>}</td>

@@ -17,7 +17,7 @@ export function CrmV3Progress({ request, verified, asm, departmentProgress, onRe
     {request?.shipPlanStale && <Notice tone="warning" title="Phương án tàu cần được xác minh lại">
       Cấu hình hiện tại đã thay đổi. Đối chiếu tiến độ và điều kiện trình hồ sơ với Quản lý tàu.
     </Notice>}
-    <ol className={styles.departmentList} aria-label="Các bước chuẩn bị chuyến V3">
+    <ol className={styles.departmentList} aria-label="Các bước chuẩn bị chuyến">
       {crmV3Stages.map(([status, label], index) => {
         const needsReview = index === 2 && request?.shipPlanStale
         const complete = verified && !needsReview && stage > index

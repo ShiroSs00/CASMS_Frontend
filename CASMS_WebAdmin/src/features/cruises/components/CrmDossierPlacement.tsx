@@ -131,7 +131,7 @@ export function CrmDossierPlacement({
               <tr key={item.serviceId}>
                 <th scope="row">
                   <div>{item.serviceName}</div>
-                  {item.note && <div className={styles.muted}>Ghi chú ASM: {item.note}</div>}
+                  {item.note && <div className={styles.muted}>Ghi chú Quản lý dịch vụ: {item.note}</div>}
                 </th>
                 <td>{item.deckName ?? 'Chưa đề xuất boong'}</td>
                 <td>

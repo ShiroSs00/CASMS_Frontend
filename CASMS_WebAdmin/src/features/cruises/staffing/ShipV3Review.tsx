@@ -658,7 +658,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       action === 'SHIP_CHECKED'
         ? 'Xác nhận phương án vận hành tàu'
         : action === 'SHIP_RETURN_ASM'
-          ? 'Trả ASM rà soát chương trình'
+          ? 'Trả Quản lý dịch vụ rà soát chương trình'
           : 'Trả Tài chính rà soát bảo hiểm'
     const pendingIntent: ShipV3PendingIntent = {
       operationId: createOperationId(),
@@ -695,9 +695,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       setDecision(null); setReason(''); setInsuranceStale(false)
       setMessage(
         action === 'SHIP_CHECKED'
-          ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.'
+          ? 'Đã xác nhận phương án tàu. Chờ Quản lý chuyến hoàn thiện hồ sơ.'
           : action === 'SHIP_RETURN_ASM'
-            ? 'Đã trả phương án để Quản lý hoạt động và dịch vụ (ASM) rà soát chương trình.'
+            ? 'Đã trả phương án để Quản lý dịch vụ rà soát chương trình.'
             : 'Đã trả phương án để Tài chính rà soát bảo hiểm.',
       )
       onReload()
@@ -780,9 +780,9 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
           clearShipV3Pending(actorId, intent.cruiseId, intent.requestId)
           setMessage(
             intent.action === 'SHIP_CHECKED'
-              ? 'Đã xác nhận phương án tàu. Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.'
+              ? 'Đã xác nhận phương án tàu. Chờ Quản lý chuyến hoàn thiện hồ sơ.'
               : intent.action === 'SHIP_RETURN_ASM'
-                ? 'Đã trả phương án để Quản lý hoạt động và dịch vụ (ASM) rà soát chương trình.'
+                ? 'Đã trả phương án để Quản lý dịch vụ rà soát chương trình.'
                 : 'Đã trả phương án để Tài chính rà soát bảo hiểm.',
           )
           setStageNotice('')
@@ -810,7 +810,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     }
   }
 
-  return <section aria-label="Phương án vận hành tàu V3" className={styles.stack}>
+  return <section aria-label="Phương án vận hành tàu" className={styles.stack}>
     {guard.prompt}
     {message && <Notice title="Kết quả đối chiếu" tone="success" role="status">{message}</Notice>}
     {stageNotice && <Notice title="Trạng thái quy trình đã thay đổi" tone="info" role="status">{stageNotice}</Notice>}
@@ -835,12 +835,12 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
     {review.error && !recovery && <Notice title="Chưa đọc được phương án vận hành tàu" tone="warning">
       <p>{shipV3Error(review.error)}</p><Button tone="secondary" size="compact" autoWidth onClick={refreshReview}>Tải lại phương án</Button>
     </Notice>}
-    {status === 'PENDING_ASM' && !message && <Notice title="Chờ ASM rà soát chương trình" tone="info">Phương án hiện ở chế độ chỉ đọc cho đến khi Quản lý hoạt động và dịch vụ hoàn tất cập nhật.</Notice>}
+    {status === 'PENDING_ASM' && !message && <Notice title="Chờ Quản lý dịch vụ rà soát chương trình" tone="info">Phương án hiện ở chế độ chỉ đọc cho đến khi Quản lý dịch vụ hoàn tất cập nhật.</Notice>}
     {status === 'PENDING_FINANCE' && !message && <Notice title="Chờ Tài chính rà soát bảo hiểm" tone="info">Phương án hiện ở chế độ chỉ đọc.</Notice>}
     {status === 'PENDING_SHIP_REVIEW' && current?.returnReason?.trim() && (
       <Notice title="Lý do trả hồ sơ gần nhất" tone="info">{current.returnReason.trim()}</Notice>
     )}
-    {status === 'SHIP_REVIEWED' && !message && <Notice title="Đã xác nhận phương án tàu" tone="success">Chờ Quản lý lịch trình (CRM) hoàn thiện hồ sơ.</Notice>}
+    {status === 'SHIP_REVIEWED' && !message && <Notice title="Đã xác nhận phương án tàu" tone="success">Chờ Quản lý chuyến hoàn thiện hồ sơ.</Notice>}
     {status === 'PLANNER_CONFIRMED' && <Notice title="Đang chờ Quản lý vận hành xét duyệt" tone="info">Quản lý lịch trình đã trình hồ sơ chuyến.</Notice>}
     {status === 'OPS_APPROVED' && <Notice title="Hồ sơ chuyến đã được duyệt" tone="info">Theo dõi trạng thái sẵn sàng và mở bán trong hồ sơ chuyến.</Notice>}
     {details && <div className={styles.stack}>
@@ -1013,7 +1013,7 @@ export function ShipV3Review({ request, assigned, requestFresh, refreshKey = 0, 
       </Panel>
 
       <Panel title="Bố trí dịch vụ">
-        <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={onLocations}>Xem đề nghị bố trí từ ASM</Button>
+        <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={onLocations}>Xem đề nghị bố trí từ Quản lý dịch vụ</Button>
         {details.plannedServices.length === 0 && <p>Chưa có dịch vụ cần bố trí trong phương án.</p>}
         {details.plannedServices.map(item => {
           const itemStatus = deriveServicePlacementStatus(details, item)

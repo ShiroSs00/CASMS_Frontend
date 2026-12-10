@@ -368,8 +368,8 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
      ] as const)}/>
      {pendingSections.length>0&&<Field htmlFor="departure-dossier-evidence" label={supplement?'Nội dung bổ sung hồ sơ *':'Nội dung và bằng chứng chuẩn bị *'} hint="Bắt buộc nhập tóm tắt chuẩn bị trước khi nộp hồ sơ cho Quản lý vận hành."><textarea id="departure-dossier-evidence" rows={5} value={evidence} onChange={event=>setEvidence(event.target.value)} required disabled={busy||uncertain}/></Field>}
     </>}
-    {data?.staffingApproval?.workflowVersion==='V3' ? <p>Gửi hồ sơ đồng thời xác nhận phần chuẩn bị của CRM. Quản lý vận hành xét duyệt kế hoạch, giá phòng, giá gói và điều khoản thương mại trong cùng hồ sơ.</p>
-      : <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự V2 trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự V2 và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự V2 và chưa mở bán chuyến.</p>}
+    {data?.staffingApproval?.workflowVersion==='V3' ? <p>Gửi hồ sơ đồng thời xác nhận phần chuẩn bị của Quản lý chuyến. Quản lý vận hành xét duyệt kế hoạch, giá phòng, giá gói và điều khoản thương mại trong cùng hồ sơ.</p>
+      : <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự và chưa mở bán chuyến.</p>}
    </>}
    {action==='ready'&&<>
     <p>Xác nhận sẵn sàng thương mại trên bản kế hoạch, gói giá và thuế/phí đã được duyệt. Sau bước này vẫn cần quyết định mở bán riêng.</p>
@@ -620,7 +620,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
         {historical ? <p>Dữ liệu bố trí vị trí phục vụ lịch sử được lưu trong bản chụp hồ sơ.</p> : <CrmDossierPlacement cruiseId={cruiseId} refreshKey={currentRefreshKey} requestId={data.staffingApproval?.requestId ?? null}/>}
       </CrmDossierSection>
       <CrmDossierSection name="menus" current={dossierNav.current} enabled>
-        <h3>Menu nhà cung cấp và giá bán V3 (chỉ xem)</h3>
+        <h3>Thực đơn nhà cung cấp và giá bán (chỉ xem)</h3>
         <CrmDossierMenus cruiseId={cruiseId} refreshKey={currentRefreshKey} snapshot={data.submittedSnapshot} historical={historical}/>
       </CrmDossierSection>
       {(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled>

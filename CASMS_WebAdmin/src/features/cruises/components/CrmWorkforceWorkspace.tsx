@@ -121,21 +121,22 @@ function RequirementSummary({
           <p>{formatWorkforceBlocker('WORKFORCE_REQUIREMENT_AMBIGUOUS')}</p>
         </Notice>
       )}
-      {!isAmbiguous && lifecycle.validityTitle && (
-        <Notice title={lifecycle.validityTitle} tone="warning">
+      {!isAmbiguous && (lifecycle.validityTitle || blockers.length > 0) && (
+        <Notice
+          title={lifecycle.validityTitle || 'Điều kiện hiệu lực cần Quản lý vận hành hoàn thiện'}
+          tone="warning"
+        >
           {lifecycle.validityMessage && <p>{lifecycle.validityMessage}</p>}
+          {blockers.length > 0 && (
+            <ul className={styles.blockerList}>
+              {blockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
+            </ul>
+          )}
           {requirement.evidence && (
             <p className={styles.validityEvidence}>
               <strong>Căn cứ hồ sơ:</strong> {requirement.evidence}
             </p>
           )}
-        </Notice>
-      )}
-      {!isAmbiguous && blockers.length > 0 && (
-        <Notice title="Điều kiện hiệu lực cần Quản lý vận hành hoàn thiện" tone="warning">
-          <ul className={styles.blockerList}>
-            {blockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
-          </ul>
         </Notice>
       )}
 

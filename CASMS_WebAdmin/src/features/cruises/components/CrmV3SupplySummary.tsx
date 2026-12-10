@@ -33,7 +33,7 @@ export function CrmV3SupplySummary({
     <div className={styles.section}>
       <CrmReadFeedback query={costs} label="giá vốn nguồn cung" />
       {data && <CrmEconomicsCostBreakdown data={data} />}
-      <h3>Nguồn cung chương trình do ASM chọn</h3>
+      <h3>Nguồn cung chương trình do Quản lý dịch vụ lựa chọn</h3>
       <CrmReadFeedback query={selections} label="kết quả lựa chọn nguồn cung" />
       {selections.data && (selections.data.length ? <DataTable label="Nguồn cung phục vụ chương trình"
         headers={['Nội dung phục vụ', 'Số lượng', 'Đơn giá vốn', 'Cấu phần chi phí', 'Trạng thái']} numericColumns={[1, 2]}>

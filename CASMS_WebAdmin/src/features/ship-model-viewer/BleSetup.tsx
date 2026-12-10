@@ -398,18 +398,20 @@ function AnchorInspector({
 export function BleSetup({
   ship,
   modelId,
+  defaultViewMode,
   activeModelError,
   onRetryActiveModel,
   refreshToken = 0,
 }: {
   ship: string
   modelId: string | null
+  defaultViewMode?: '3d' | 'list'
   activeModelError?: Error | null
   onRetryActiveModel?: () => void
   refreshToken?: number
 }) {
   const access = useSessionAccess()
-  const [viewMode, setViewMode] = useState<'3d' | 'list'>(() => (modelId ? '3d' : 'list'))
+  const [viewMode, setViewMode] = useState<'3d' | 'list'>(() => defaultViewMode ?? (modelId ? '3d' : 'list'))
   const [revision, setRevision] = useState(0)
   const [deckId, setDeckId] = useState('')
   const [selectedId, setSelectedId] = useState('')
@@ -505,6 +507,16 @@ export function BleSetup({
     () => (currentBusinessDeckId ? allAnchors.filter(a => a.deckId === currentBusinessDeckId) : []),
     [allAnchors, currentBusinessDeckId],
   )
+  const sceneMarkers = useMemo(
+    () => visible3DAnchors.map(a => ({
+      id: a.anchorId,
+      label: a.deviceName,
+      position: a.position,
+      color: selectedId === a.anchorId ? '#e6a325' : a.status === 'ACTIVE' ? '#0d8e8a' : '#8494a5',
+    })),
+    [visible3DAnchors, selectedId],
+  )
+  const noopPick = useCallback(() => {}, [])
   const unmappedAnchorsCount = useMemo(
     () => (modelId && !mappingQuery.loading && !mappingQuery.error ? allAnchors.filter(a => !mappedBusinessDeckIds.has(a.deckId)).length : 0),
     [modelId, mappingQuery.loading, mappingQuery.error, allAnchors, mappedBusinessDeckIds],
@@ -821,13 +833,8 @@ export function BleSetup({
                           model={modelId}
                           file={currentModelDeck.asset}
                           selected=""
-                          onPick={() => {}}
-                          markers={visible3DAnchors.map(a => ({
-                            id: a.anchorId,
-                            label: a.deviceName,
-                            position: a.position,
-                            color: selectedId === a.anchorId ? '#e6a325' : a.status === 'ACTIVE' ? '#0d8e8a' : '#8494a5',
-                          }))}
+                          onPick={noopPick}
+                          markers={sceneMarkers}
                           focusedMarker={selectedId}
                           placing={placing}
                           onMarker={setSelectedId}

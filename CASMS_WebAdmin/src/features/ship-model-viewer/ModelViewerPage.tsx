@@ -201,7 +201,7 @@ export function ShipBlePanel({ shipId }: { shipId: string; shipCode?: string; sh
       </Notice>
     )
   }
-  if (activeModelQuery.loading && activeModelQuery.data === undefined) {
+  if (activeModelQuery.loading && activeModelQuery.data === null) {
     return <Loading label="Đang tải cấu hình thiết bị định vị BLE…" />
   }
   return (
@@ -209,6 +209,7 @@ export function ShipBlePanel({ shipId }: { shipId: string; shipCode?: string; sh
       key={`${shipId}:${activeModelQuery.data?.id ?? 'no-model'}`}
       ship={shipId}
       modelId={activeModelQuery.data?.id ?? null}
+      defaultViewMode="list"
       activeModelError={activeModelQuery.error}
       onRetryActiveModel={() => {
         setRefreshToken(n => n + 1)
@@ -298,7 +299,7 @@ function ShipBleWorkspace({
         <Notice title="Chưa có quyền xem cấu hình thiết bị định vị" tone="warning">
           Tài khoản chưa được cấp quyền thiết lập định vị cho tàu.
         </Notice>
-      ) : activeModelQuery.loading && activeModelQuery.data === undefined ? (
+      ) : activeModelQuery.loading && activeModelQuery.data === null ? (
         <Loading label="Đang kiểm tra mô hình đang áp dụng của tàu…" />
       ) : (
         <BleSetup

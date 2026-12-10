@@ -1168,7 +1168,7 @@ export function AsmServiceBundleWorkspace({
                       )}
                       {b.priceStatus === 'ESTIMATED' && (
                         <p className={styles.summaryLabel} style={{ margin: '4px 0 0' }}>
-                          Giá đang ở mức tham chiếu. Chưa phải giá bán chính thức được OPS phê duyệt.
+                          Giá đang ở mức tham chiếu. Chưa phải giá bán chính thức được Quản lý vận hành phê duyệt.
                         </p>
                       )}
                     </div>

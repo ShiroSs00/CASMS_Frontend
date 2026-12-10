@@ -64,8 +64,8 @@ export function ShipPosOverviewPanel({
     <Panel title="Máy POS trên tàu">
       <div className={styles.stack}>
         {!canReadPos ? (
-          <Notice title="Tra cứu danh sách nguồn POS cần quyền quản lý POS" tone="info">
-            Backend hiện yêu cầu quyền <code>POS_MANAGE</code> để đọc danh sách thiết bị POS nguồn của tàu. Quản lý tàu vẫn xem và chọn máy POS hợp lệ theo khu vực trực tiếp trong mục Phương án phục vụ chuyến.
+          <Notice title="Tài khoản hiện tại không có quyền xem danh mục thiết bị bán hàng nguồn" tone="info">
+            Liên hệ Quản trị viên để được cấp quyền quản lý thiết bị bán hàng nếu cần tra cứu danh mục nguồn. Quản lý tàu vẫn xem và chọn thiết bị bán hàng hợp lệ theo khu vực trực tiếp trong mục Phương án phục vụ chuyến.
           </Notice>
         ) : (
           <>

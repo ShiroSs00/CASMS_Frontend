@@ -213,7 +213,7 @@ function ShipManagementContent({ id }: { id: string }) {
           {isAdminWorkspace && ship.shipTypeId && <ButtonLink tone="secondary" to={`/admin/ship-types/${ship.shipTypeId}`}>Xem loại tàu</ButtonLink>}
         </div>
       </div>
-      <div className={styles.detailIdentity}><div><h1>{ship.name}</h1><span>{[ship.code, ship.shipTypeName || ship.shipTypeCode, ship.designReference?.assetVersion].filter(Boolean).join(' · ')}</span></div>{archived ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</div>
+      <div className={styles.detailIdentity}><div><h1>{ship.name}</h1><span>{[ship.code, ship.shipTypeName || ship.shipTypeCode].filter(Boolean).join(' · ')}</span></div>{archived ? <Badge label="Đã lưu trữ" /> : <StatusBadge status={ship.status} />}</div>
     </header>
     {query.error && <Notice title="Chưa cập nhật được dữ liệu tàu" tone="error">{query.error}</Notice>}
     {saved && <Notice title="Đã lưu thay đổi" tone="success">{saved}</Notice>}
@@ -233,6 +233,19 @@ function ShipManagementContent({ id }: { id: string }) {
         <section className={styles.typeInformation} aria-labelledby="ship-design-heading"><div className={styles.sectionHeading}>
           <h3 id="ship-design-heading">Thiết kế thừa kế từ loại tàu</h3><Link to={`${wsBase}/ship-types/${ship.shipTypeId}`}>{ship.shipTypeName || ship.shipTypeCode}</Link>
         </div><DesignVersionFacts design={ship.designReference} showReference={false} /></section>}
+      {(ship.designReference?.assetVersion || ship.manifestModelId) && (
+        <details className={styles.typeInformation}>
+          <summary>Thông tin kỹ thuật</summary>
+          <dl>
+            {ship.designReference?.assetVersion && (
+              <div><dt>Mã gói tài nguyên thiết kế</dt><dd><code style={{ overflowWrap: 'anywhere' }}>{ship.designReference.assetVersion}</code></dd></div>
+            )}
+            {ship.manifestModelId && (
+              <div><dt>Mã mô hình hiển thị</dt><dd><code>{ship.manifestModelId}</code></dd></div>
+            )}
+          </dl>
+        </details>
+      )}
     </>}
 
     {tab === 'profile' && manager && ship.shipTypeId && <>

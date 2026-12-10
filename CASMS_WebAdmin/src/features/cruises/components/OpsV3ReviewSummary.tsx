@@ -300,7 +300,7 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
             )
           })()}
         </Panel>
-        <Panel title="Bảo hiểm cơ sở hiện hành" subtitle="Bằng chứng hiện hành từ Finance; không thay thế bản hồ sơ đã trình hoặc quyền lợi hành khách đã chốt.">
+        <Panel title="Bảo hiểm cơ sở hiện hành" subtitle="Bằng chứng hiện hành từ Bộ phận tài chính; không thay thế bản hồ sơ đã trình hoặc quyền lợi hành khách đã chốt.">
           <CrmDossierInsurance cruiseId={plan.cruiseId} refreshKey={`${plan.revision}:${current}`} includeOptional={false} />
         </Panel>
         <OpsOptionalInsuranceSummary cruiseId={plan.cruiseId} />
@@ -308,7 +308,7 @@ export function OpsV3ReviewSummary({ plan, current, onReload }: { plan: PlanView
       {tab === 'preparation' && <Panel title="Kết quả chuẩn bị hiện hành">
         {!current && <Notice title="Chưa xác minh dữ liệu hiện hành" tone="warning">Tải lại hồ sơ để kiểm tra trạng thái chuẩn bị.</Notice>}
         <RecordFacts entries={[
-          ['Chương trình', afterAsm ? 'Đã qua bước bàn giao ASM' : 'Chưa xác minh đã bàn giao'],
+          ['Chương trình', afterAsm ? 'Đã qua bước bàn giao dịch vụ' : 'Chưa xác minh đã bàn giao'],
           ['Bước Tài chính', afterFinance ? 'Hồ sơ đã qua bước xác nhận bảo hiểm' : 'Chưa xác minh đã xác nhận'],
           ['Hiệu lực bảo hiểm', 'Xem bằng chứng hiện hành trong phần Phương án thương mại'],
           ['Bước Quản lý tàu', afterShip ? 'Đã qua bước xác nhận phương án tàu' : 'Chưa xác minh đã xác nhận'],
