@@ -50,6 +50,8 @@ function AreaUsageSetup({
  modelStatus,
  currentAreaIds,
  usagesVerified,
+ canEditUsage,
+ onSavingChange,
  query,
 }:{
  shipId:string
@@ -57,6 +59,8 @@ function AreaUsageSetup({
  modelStatus:string
  currentAreaIds:Set<string>
  usagesVerified:boolean
+ canEditUsage:boolean
+ onSavingChange?:(saving:boolean)=>void
  query:ReturnType<typeof useReadQuery<AreaUsage[]>>
 }) {
  const root = '/ships/'+encodeURIComponent(shipId)+'/areas'
@@ -67,25 +71,27 @@ function AreaUsageSetup({
  const [success,setSuccess] = useState('')
  const lock = useRef(false)
  const areas = query.data?.filter(area=>currentAreaIds.has(area.id)&&area.deck_id===deckId&&!area.cabin_id&&['DRAFT','READY'].includes(area.model_status)) ?? []
- const editableAreas = modelStatus==='DRAFT' ? areas.filter(area=>area.model_status==='DRAFT') : []
+ const editableAreas = canEditUsage ? areas.filter(area=>area.model_status===modelStatus) : []
  const activeArea = editableAreas.find(area=>area.id===areaId) ?? null
- const canMutate = usagesVerified && modelStatus==='DRAFT' && !saving && !query.loading && !query.refreshing && !query.stale && !query.error
+ const canMutate = usagesVerified && canEditUsage && !saving && !query.loading && !query.refreshing && !query.stale && !query.error
 
  async function updateUsage(targetAreaId:string,usage:AreaUsageValue) {
   if(lock.current||!canMutate||!editableAreas.some(area=>area.id===targetAreaId))return
   lock.current=true
   setSaving(true)
+  onSavingChange?.(true)
   setError('')
   setSuccess('')
   try{
    await apiRequest(root+'/'+encodeURIComponent(targetAreaId)+'/usage',{method:'PUT',body:{usage}})
-   setSuccess(`Đã cập nhật phân loại thành "${AREA_USAGE_LABELS[usage]}".`)
+   setSuccess(`Đã cập nhật phân loại thành "${AREA_USAGE_LABELS[usage]}". Đang đồng bộ dữ liệu cấu hình khu vực.`)
    query.retry()
   }catch(reason){
    setError(reason instanceof ApiError?reason.message:reason instanceof Error?reason.message:'Chưa cập nhật được phân loại khu vực.')
   }finally{
    lock.current=false
    setSaving(false)
+   onSavingChange?.(false)
   }
  }
 
@@ -93,8 +99,8 @@ function AreaUsageSetup({
    <h3>Phân loại mục đích sử dụng khu vực</h3>
    {query.loading&&<Loading label="Đang tải phân loại khu vực trên boong…" />}
    {query.error&&<Notice title="Chưa tải được phân loại khu vực" tone="error"><Button onClick={query.retry}>Thử lại</Button></Notice>}
-   {modelStatus==='READY'&&<p>Phân loại trên mô hình Sẵn sàng chỉ được xem. Nếu tàu chưa gắn với chuyến đang hoạt động, hãy mở lại bản nháp ở phía trên để điều chỉnh phân loại rồi kích hoạt lại.</p>}
-   {modelStatus==='DRAFT'&&editableAreas.length>0&&<>
+   {modelStatus==='READY'&&!canEditUsage&&<p>Phân loại trên mô hình Sẵn sàng chỉ được xem với tài khoản hiện tại.</p>}
+   {canEditUsage&&editableAreas.length>0&&<>
      <div className={styles.filters} style={{alignItems:'end'}}>
        <Field htmlFor="ship-usage-area" label="Khu vực trên boong">
          <select
@@ -162,6 +168,7 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
  const modelId=model?.shipModelId??''
  const [deck,setDeck]=useState(initialDeck),[search,setSearch]=useState(''),[kind,setKind]=useState(''),[page,setPage]=useState(1)
  const [lifecycleBusy,setLifecycleBusy]=useState(false),[lifecycleError,setLifecycleError]=useState(''),[lifecycleSuccess,setLifecycleSuccess]=useState('')
+ const [classificationBusy,setClassificationBusy]=useState(false)
  const lifecycleLock=useRef(false)
  const loadDecks=useCallback((signal:AbortSignal)=>shipDeckCabinApi.listShipDecks(shipId,signal),[shipId])
  const decks=useFleetQuery(`area-decks:${shipId}`,loadDecks,access.canDo('DECK_READ'))
@@ -173,24 +180,23 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
    :Promise.resolve([]),[shipId,modelId,canReadUsages]))
  const modelsVerified=canReadModels&&Boolean(models.data)&&!models.loading&&!models.refreshing&&!models.stale&&!models.error&&Boolean(model)
  const areasVerified=Boolean(modelId)&&access.canDo('SHIP_CONFIGURATION_READ')&&Boolean(areas.data)&&!areas.loading&&!areas.error
- const usagesVerified=modelsVerified&&areasVerified&&canReadUsages&&Boolean(usages.data)&&!usages.loading&&!usages.refreshing&&!usages.stale&&!usages.error
- const canManageModelLifecycle=isAdminWorkspace&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_PUBLISH')&&modelsVerified
+ const usagesVerified=modelsVerified&&areasVerified&&canReadUsages&&Boolean(usages.data)&&!usages.loading&&!usages.refreshing&&!usages.stale&&!usages.error&&!classificationBusy&&!lifecycleBusy
+ const canActivateDraft=isAdminWorkspace&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_PUBLISH')&&modelsVerified&&model?.status==='DRAFT'
+ const canEditAreaUsage=model!=null&&isAdminWorkspace&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&(model.status==='DRAFT'||(model.status==='READY'&&access.canDo('SHIP_MODEL_PUBLISH')))
 
- async function transitionModel(action:'reopen-draft'|'activate') {
-  if(!model||!canManageModelLifecycle||lifecycleLock.current)return
+ async function activateDraftModel() {
+  if(!model||!canActivateDraft||lifecycleLock.current)return
   lifecycleLock.current=true
   setLifecycleBusy(true)
   setLifecycleError('')
   setLifecycleSuccess('')
   try{
-   await apiRequest('/ships/'+encodeURIComponent(shipId)+'/models/'+encodeURIComponent(model.shipModelId)+'/'+action,{method:'POST'})
-   setLifecycleSuccess(action==='reopen-draft'
-    ?'Đã chuyển mô hình sang Bản nháp để phân loại khu vực. Sau khi hoàn tất phân loại, hãy kích hoạt lại mô hình Sẵn sàng.'
-    :'Đã kích hoạt mô hình Sẵn sàng. Bạn có thể gắn dịch vụ và đăng ký máy POS cho các khu vực đã phân loại.')
+   await apiRequest('/ships/'+encodeURIComponent(shipId)+'/models/'+encodeURIComponent(model.shipModelId)+'/activate',{method:'POST'})
+   setLifecycleSuccess('Đã kích hoạt mô hình Sẵn sàng. Bạn có thể gắn dịch vụ và đăng ký máy POS cho các khu vực đã phân loại.')
    models.retry()
    usages.retry()
   }catch(reason){
-   setLifecycleError(reason instanceof ApiError?reason.message:'Chưa cập nhật được trạng thái phiên bản mô hình.')
+   setLifecycleError(reason instanceof ApiError?reason.message:'Chưa kích hoạt được mô hình Sẵn sàng.')
   }finally{
    lifecycleLock.current=false
    setLifecycleBusy(false)
@@ -216,18 +222,12 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
    }}>{!model&&<option value="">Không tìm thấy phiên bản được yêu cầu</option>}{models.data.map(value=><option key={value.shipModelId} value={value.shipModelId} title={areaModelOptionLabel(value)}>{areaModelOptionLabel(value)}</option>)}</select></Field>}
    {requestedModel&&!model&&!models.loading&&!models.error&&<Notice title="Phiên bản không thuộc danh sách đang quản lý" tone="warning"><Button onClick={()=>{const next=new URLSearchParams(params);next.delete('shipModelId');setParams(next,{replace:true});setDeck('')}}>Dùng mô hình hiện hành</Button></Notice>}
    {model&&<>
-   {canManageModelLifecycle&&(
+   {canActivateDraft&&(
     <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'12px',flexWrap:'wrap'}}>
-     <span>Trạng thái phiên bản mô hình: <strong>{model.status==='READY'?'Sẵn sàng':'Bản nháp'}</strong></span>
-     {model.status==='READY' ? (
-      <Button tone="secondary" size="compact" autoWidth busy={lifecycleBusy} onClick={()=>void transitionModel('reopen-draft')}>
-       Mở bản nháp để phân loại khu vực
-      </Button>
-     ) : (
-      <Button size="compact" autoWidth busy={lifecycleBusy} onClick={()=>void transitionModel('activate')}>
-       Kích hoạt mô hình Sẵn sàng
-      </Button>
-     )}
+     <span>Trạng thái phiên bản mô hình: <strong>Bản nháp</strong></span>
+     <Button size="compact" autoWidth busy={lifecycleBusy} disabled={classificationBusy} onClick={()=>void activateDraftModel()}>
+      Kích hoạt mô hình Sẵn sàng
+     </Button>
     </div>
    )}
    {lifecycleSuccess&&<Notice title="Đã cập nhật phiên bản mô hình" tone="success">{lifecycleSuccess}</Notice>}
@@ -235,9 +235,9 @@ export function ShipAreas({shipId,initialDeck=''}:{shipId:string;initialDeck?:st
    <div className={styles.deckPicker}><Field htmlFor="service-area-deck" label="Boong"><select id="service-area-deck" value={selected?.id??''} disabled={decks.loading||areas.loading||usages.loading||!decks.data?.length} onChange={event=>{setDeck(event.target.value);setSearch('');setKind('');setPage(1)}}>{!selected&&<option value="">{decks.loading||areas.loading||usages.loading?'Đang đối chiếu boong…':'Chưa có boong'}</option>}{decks.data?.map(value=><option key={value.id} value={value.id}>Boong {value.number} · {value.name}</option>)}</select></Field></div>
    {usages.loading&&<Loading label="Đang đối chiếu phân loại khu vực…"/>}
    {usages.error&&<Notice title="Chưa đối chiếu được phân loại khu vực" tone="error"><Button onClick={usages.retry}>Thử lại phân loại</Button></Notice>}
+   {selected&&isAdminWorkspace&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<AreaUsageSetup key={`${modelId}:${selected.id}`} shipId={shipId} deckId={selected.id} modelStatus={model.status} currentAreaIds={currentAreaIds} usagesVerified={usagesVerified} canEditUsage={canEditAreaUsage} onSavingChange={setClassificationBusy} query={usages}/>}
    {model.status==='READY'&&isAdminWorkspace&&access.canDo('POS_MANAGE')&&<ShipAreaPosConfig key={modelId} shipId={shipId} modelId={modelId} deckId={selected?.id??''} areasOnDeck={onDeck} allAreas={areas.data??[]} areaUsageById={areaUsageById} usagesVerified={usagesVerified}/>}
    {model.status==='DRAFT'&&<p>Bản nháp dùng để phân loại mục đích sử dụng khu vực. Sau khi lưu phân loại, kích hoạt mô hình Sẵn sàng để gắn dịch vụ và đăng ký POS.</p>}
-   {selected&&isAdminWorkspace&&access.roles.includes('ADMIN')&&access.canDo('SHIP_MODEL_OBJECT_UPDATE')&&<AreaUsageSetup key={`${modelId}:${selected.id}`} shipId={shipId} deckId={selected.id} modelStatus={model.status} currentAreaIds={currentAreaIds} usagesVerified={usagesVerified} query={usages}/>}
    {decks.error&&<Notice title="Không tải được danh sách boong" tone="error">{decks.error}</Notice>}
    {!access.canDo('DECK_READ')&&<Empty title="Chưa có quyền xem boong"/>}
    {!decks.loading&&!decks.error&&decks.data?.length===0&&<Empty title="Tàu chưa có boong"/>}
