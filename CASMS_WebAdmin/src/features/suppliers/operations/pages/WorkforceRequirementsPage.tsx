@@ -440,7 +440,7 @@ export function WorkforceRequirementsPage() {
                         )}
                       </td>
                       <td>{formatIsoDate(item.effectiveFrom)} – {item.effectiveTo ? formatIsoDate(item.effectiveTo) : 'Không giới hạn'}</td>
-                      <td>
+                      <td className={styles.requirementStatusCell}>
                         <Badge label={meta.label} tone={meta.tone} />
                         {item.blockers.length > 0 && (
                           <div className={styles.muted} style={{ marginTop: 'var(--space-1)' }}>
