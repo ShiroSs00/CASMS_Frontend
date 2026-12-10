@@ -1,5 +1,6 @@
 import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import {
@@ -52,6 +53,27 @@ const trafficScopeLabels: Record<string, string> = {
   ALL: 'Tất cả tuyến',
 }
 
+type RosterPhase = 'IDLE' | 'SUBMITTING' | 'UNCERTAIN' | 'RECONCILING' | 'CONFIRMED' | 'CONFLICT'
+
+type RosterMutationIntent = {
+  actorId: string
+  supplierId: string
+  teamId: string
+  expectedRevision: number
+  intendedMemberIds: string[]
+  originalMemberIds: string[]
+  expectedStatus: string
+}
+
+function canonicalMemberIds(ids: readonly string[]): string[] {
+  return [...new Set(ids)].sort()
+}
+
+function sameIdSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  return a.every((id, idx) => id === b[idx])
+}
+
 export function SupplierWorkforceTeamsPanel({
   supplierId,
   workforceMembers,
@@ -65,6 +87,8 @@ export function SupplierWorkforceTeamsPanel({
   canUpdate: boolean
   onChanged?: () => void
 }) {
+  const access = useSessionAccess()
+  const actorId = access.userId?.trim() ?? ''
   const references=useSupplierReferenceOptions()
   const defaultTeamType=capabilities.includes('CREW_SUPPLY')?'SHIP_CREW':'HOUSEKEEPING'
   const [teams, setTeams] = useState<WorkforceTeam[]>([])
@@ -82,7 +106,19 @@ export function SupplierWorkforceTeamsPanel({
   const [editorTarget, setEditorTarget] = useState<WorkforceTeam | 'new' | null>(null)
   const [rosterTarget, setRosterTarget] = useState<WorkforceTeam | null>(null)
   const [selectedMembers, setSelectedMembers] = useState<string[]>([])
+  const [rosterPhase, setRosterPhase] = useState<RosterPhase>('IDLE')
+  const [rosterError, setRosterError] = useState<string | null>(null)
+  const [pendingRosterIntent, setPendingRosterIntent] = useState<RosterMutationIntent | null>(null)
+  const [conflictCanonicalTeam, setConflictCanonicalTeam] = useState<WorkforceTeam | null>(null)
   const lock = useRef(false)
+
+  const rosterLocked =
+    rosterPhase === 'SUBMITTING'
+    || rosterPhase === 'UNCERTAIN'
+    || rosterPhase === 'RECONCILING'
+    || rosterPhase === 'CONFLICT'
+  const teamHasPendingRoster = (teamId: string) =>
+    rosterLocked && pendingRosterIntent?.teamId === teamId && pendingRosterIntent.supplierId === supplierId
 
   const [form, setForm] = useState({
     teamCode: '',
@@ -276,50 +312,140 @@ export function SupplierWorkforceTeamsPanel({
     }
   }
 
+  function resetRosterModalState() {
+    setRosterTarget(null)
+    setRosterPhase('IDLE')
+    setRosterError(null)
+    setPendingRosterIntent(null)
+    setConflictCanonicalTeam(null)
+  }
+
+  function applyCanonicalRosterResult(canonical: WorkforceTeam, intent: RosterMutationIntent) {
+    if (canonical.supplierId !== intent.supplierId || canonical.teamId !== intent.teamId) {
+      setRosterPhase('UNCERTAIN')
+      setRosterError('Dữ liệu đội nhân lực trả về không khớp phạm vi đang chỉnh sửa. Hãy đối chiếu lại.')
+      return
+    }
+    const canonicalIds = canonicalMemberIds(canonical.members.map(m => m.memberId))
+    if (
+      canonical.revision === intent.expectedRevision + 1
+      && canonical.status !== 'RETIRED'
+      && sameIdSet(canonicalIds, intent.intendedMemberIds)
+    ) {
+      setActionSuccess('Đã đối chiếu và xác nhận danh sách thành viên đội trên máy chủ.')
+      resetRosterModalState()
+      reload()
+      onChanged?.()
+      return
+    }
+    if (canonical.revision === intent.expectedRevision && sameIdSet(canonicalIds, intent.originalMemberIds)) {
+      setRosterPhase('UNCERTAIN')
+      setRosterError('Chưa xác nhận được cập nhật trên máy chủ. Đối chiếu lại trạng thái trước khi thao tác tiếp.')
+      return
+    }
+    setConflictCanonicalTeam(canonical)
+    setRosterPhase('CONFLICT')
+    setRosterError('Danh sách thành viên của đội đã được cập nhật từ nơi khác. Hãy chọn dùng danh sách hiện hành hoặc đối chiếu lại.')
+    reload()
+  }
+
+  async function reconcileRoster() {
+    if (!pendingRosterIntent || lock.current) return
+    if (pendingRosterIntent.supplierId !== supplierId || pendingRosterIntent.actorId !== actorId) {
+      resetRosterModalState()
+      return
+    }
+    lock.current = true
+    setBusyId('roster-reconcile')
+    setRosterPhase('RECONCILING')
+    setRosterError(null)
+    try {
+      const canonical = await workforceTeamApi.get(supplierId, pendingRosterIntent.teamId)
+      applyCanonicalRosterResult(canonical, pendingRosterIntent)
+    } catch {
+      setRosterPhase('UNCERTAIN')
+      setRosterError('Kết nối gián đoạn nên chưa đối chiếu được danh sách thành viên hiện hành. Vui lòng bấm Đối chiếu trạng thái.')
+    } finally {
+      lock.current = false
+      setBusyId('')
+    }
+  }
+
+  function adoptCanonicalRoster() {
+    if (!conflictCanonicalTeam || lock.current) return
+    setRosterTarget(conflictCanonicalTeam)
+    setSelectedMembers(conflictCanonicalTeam.members.map(m => m.memberId))
+    setConflictCanonicalTeam(null)
+    setPendingRosterIntent(null)
+    setRosterPhase('IDLE')
+    setRosterError(null)
+  }
+
   async function saveRoster() {
-    if (!rosterTarget || !canUpdate || lock.current) return
+    if (!rosterTarget || !canUpdate || !actorId || lock.current || rosterLocked) return
     const supported=rosterTarget.teamType==='HOUSEKEEPING'?references.data?.housekeepingPositions??[]:references.data?.crewPositions??[]
-    if (!references.data || selectedMembers.some(id=>!supported.includes(workforceMembers.find(m=>m.memberId===id)?.positionCode??''))) { setActionError('Có thành viên không phù hợp loại đội. Giữ nguyên danh sách hiện tại và đối chiếu trước khi lưu.'); return }
-    const expectedIds = [...new Set(selectedMembers)].sort()
-    const targetTeamId = rosterTarget.teamId
-    const targetRevision = rosterTarget.revision
+    if (!references.data || selectedMembers.some(id=>!supported.includes(workforceMembers.find(m=>m.memberId===id)?.positionCode??''))) {
+      setRosterError('Có thành viên không phù hợp loại đội. Giữ nguyên danh sách hiện tại và đối chiếu trước khi lưu.')
+      return
+    }
+    const intendedIds = canonicalMemberIds(selectedMembers)
+    const originalIds = canonicalMemberIds(rosterTarget.members.map(m => m.memberId))
+    const intent: RosterMutationIntent = {
+      actorId,
+      supplierId,
+      teamId: rosterTarget.teamId,
+      expectedRevision: rosterTarget.revision,
+      intendedMemberIds: intendedIds,
+      originalMemberIds: originalIds,
+      expectedStatus: rosterTarget.status,
+    }
     lock.current = true
     setBusyId('roster')
+    setRosterPhase('SUBMITTING')
+    setRosterError(null)
     setActionError(null)
+    setPendingRosterIntent(intent)
     try {
-      const updated = await workforceTeamApi.replaceMembers(supplierId, targetTeamId, selectedMembers, targetRevision)
-      if (updated.teamId !== targetTeamId || updated.supplierId !== supplierId) {
-        throw new Error('Chưa đối chiếu được dữ liệu đội nhân lực vừa cập nhật.')
+      const updated = await workforceTeamApi.replaceMembers(supplierId, intent.teamId, intendedIds, intent.expectedRevision)
+      const updatedIds = canonicalMemberIds(updated.members.map(m => m.memberId))
+      const responseVerified =
+        updated.teamId === intent.teamId
+        && updated.supplierId === intent.supplierId
+        && updated.revision === intent.expectedRevision + 1
+        && updated.status !== 'RETIRED'
+        && sameIdSet(updatedIds, intent.intendedMemberIds)
+      if (!responseVerified) {
+        setRosterPhase('UNCERTAIN')
+        try {
+          const canonical = await workforceTeamApi.get(supplierId, intent.teamId)
+          applyCanonicalRosterResult(canonical, intent)
+        } catch {
+          setRosterPhase('UNCERTAIN')
+          setRosterError('Phản hồi máy chủ chưa đủ căn cứ xác nhận và chưa đọc lại được trạng thái hiện hành. Vui lòng bấm Đối chiếu trạng thái.')
+        }
+        return
       }
       setActionSuccess('Đã cập nhật danh sách thành viên đội.')
-      setRosterTarget(null)
+      resetRosterModalState()
       reload()
       onChanged?.()
     } catch (err) {
       if (mutationOutcomeUnknown(err)) {
+        setRosterPhase('UNCERTAIN')
         try {
-          const canonical = await workforceTeamApi.get(supplierId, targetTeamId)
-          const canonicalIds = canonical.members.map(m => m.memberId).sort()
-          const matched = canonical.revision === targetRevision + 1
-            && canonicalIds.length === expectedIds.length
-            && canonicalIds.every((id, idx) => id === expectedIds[idx])
-          if (matched) {
-            setActionSuccess('Đã đối chiếu và xác nhận danh sách thành viên đội trên máy chủ.')
-            setRosterTarget(null)
-            reload()
-            onChanged?.()
-            return
-          }
-          setRosterTarget(canonical)
-          setActionError('Chưa xác nhận được cập nhật thành viên đội trên máy chủ. Danh sách hiện hành đã được giữ để đối chiếu.')
-          reload()
-          return
+          const canonical = await workforceTeamApi.get(supplierId, intent.teamId)
+          applyCanonicalRosterResult(canonical, intent)
         } catch {
-          setActionError('Kết nối gián đoạn nên chưa xác nhận được kết quả lưu thành viên. Vui lòng tải lại để đối chiếu trước khi thử lại.')
-          return
+          setRosterPhase('UNCERTAIN')
+          setRosterError('Kết nối gián đoạn nên chưa xác nhận được kết quả lưu thành viên. Vui lòng bấm Đối chiếu trạng thái trước khi thao tác tiếp.')
         }
+        return
       }
-      setActionError(formatSupplierV3Error(err, 'Không thể cập nhật thành viên đội.'))
+      setPendingRosterIntent(null)
+      setRosterPhase('IDLE')
+      const message = formatSupplierV3Error(err, 'Không thể cập nhật thành viên đội.')
+      setRosterError(message)
+      setActionError(message)
     } finally {
       lock.current = false
       setBusyId('')
@@ -327,7 +453,7 @@ export function SupplierWorkforceTeamsPanel({
   }
 
   async function handleLifecycle(team: WorkforceTeam, action: 'activate' | 'retire') {
-    if (!canUpdate || lock.current) return
+    if (!canUpdate || lock.current || teamHasPendingRoster(team.teamId)) return
     lock.current = true
     setBusyId(`${action}:${team.teamId}`)
     setActionError(null)
@@ -574,16 +700,59 @@ export function SupplierWorkforceTeamsPanel({
         <Modal
           wide
           title={`Thành viên đội ${rosterTarget.teamCode}`}
-          busy={busyId === 'roster'}
-          onClose={() => setRosterTarget(null)}
+          busy={busyId === 'roster' || busyId === 'roster-reconcile'}
+          onClose={() => { if (!rosterLocked) resetRosterModalState() }}
           footer={
             <>
-              <Button tone="secondary" onClick={() => setRosterTarget(null)}>Hủy</Button>
-              <Button busy={busyId === 'roster'} onClick={() => void saveRoster()}>Lưu danh sách thành viên</Button>
+              <Button tone="secondary" disabled={rosterPhase === 'SUBMITTING' || rosterPhase === 'RECONCILING'} onClick={resetRosterModalState}>
+                {rosterLocked ? 'Đóng' : 'Hủy'}
+              </Button>
+              {rosterPhase === 'UNCERTAIN' || rosterPhase === 'CONFLICT' ? (
+                <>
+                  <Button tone="secondary" busy={busyId === 'roster-reconcile'} onClick={() => void reconcileRoster()}>
+                    Đối chiếu trạng thái
+                  </Button>
+                  {rosterPhase === 'CONFLICT' && conflictCanonicalTeam && (
+                    <Button onClick={adoptCanonicalRoster}>
+                      Dùng danh sách hiện hành
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button busy={busyId === 'roster'} disabled={rosterLocked || !actorId} onClick={() => void saveRoster()}>
+                  Lưu danh sách thành viên
+                </Button>
+              )}
             </>
           }
         >
           <div className={styles.stack}>
+            {rosterError && (
+              <Notice
+                title={rosterPhase === 'CONFLICT' ? 'Phát hiện thay đổi danh sách thành viên' : 'Chưa xác nhận được danh sách thành viên'}
+                tone={rosterPhase === 'CONFLICT' ? 'warning' : 'error'}
+              >
+                <p>{rosterError}</p>
+                {rosterPhase === 'CONFLICT' && conflictCanonicalTeam && (
+                  <div className={styles.stack}>
+                    <p>
+                      <strong>Danh sách hiện hành trên máy chủ ({conflictCanonicalTeam.members.length}):</strong>{' '}
+                      {conflictCanonicalTeam.members.length > 0
+                        ? conflictCanonicalTeam.members.map(m => m.fullName).join(', ')
+                        : 'Chưa có thành viên'}
+                    </p>
+                    <p>
+                      <strong>Danh sách bạn đang chọn ({selectedMembers.length}):</strong>{' '}
+                      {selectedMembers.length > 0
+                        ? selectedMembers
+                            .map(id => workforceMembers.find(m => m.memberId === id)?.fullName ?? 'Thành viên đã chọn')
+                            .join(', ')
+                        : 'Chưa chọn thành viên'}
+                    </p>
+                  </div>
+                )}
+              </Notice>
+            )}
             <p className={styles.muted}>Chọn nhân sự thuộc nhà cung cấp này để gán vào đội (đã chọn {selectedMembers.length}/{rosterTarget.plannedHeadcount}).</p>
             {workforceMembers.length === 0 ? (
               <Empty title="Nhà cung cấp chưa có nhân sự nào trong danh mục" />
@@ -600,7 +769,7 @@ export function SupplierWorkforceTeamsPanel({
                           type="checkbox"
                           aria-label={`Chọn ${member.fullName}`}
                           checked={checked}
-                          disabled={!compatible&&!checked}
+                          disabled={rosterLocked || (!compatible&&!checked)}
                           onChange={() =>
                             setSelectedMembers(prev =>
                               checked ? prev.filter(id => id !== member.memberId) : [...prev, member.memberId],

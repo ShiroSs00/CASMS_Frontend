@@ -117,21 +117,45 @@ export type AsmHandoffIntent = {
   action: 'ACCEPT' | 'COMPLETE' | 'RETURN'
   revision: number
   response: string
-  actorId?: string | null
+  actorId: string
 }
 
-function matchesHandoff(task: CruiseWorkTask | undefined, intent: AsmHandoffIntent) {
-  const status = { ACCEPT: 'IN_PROGRESS', COMPLETE: 'COMPLETED', RETURN: 'RETURNED' }[intent.action]
-  if (!task || task.cruiseId !== intent.cruiseId || task.group !== 'ASM') return false
-  if (task.revision !== intent.revision + 1 || task.status !== status) return false
-  if (intent.actorId && task.assigneeId != null && task.assigneeId !== intent.actorId) return false
-  if (intent.action === 'ACCEPT') {
-    return task.canRespond === true && (task.assigneeId != null || task.status === 'IN_PROGRESS')
+function normalizedId(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function hasAssigneeIdField(task: CruiseWorkTask | undefined): boolean {
+  return Boolean(task && Object.prototype.hasOwnProperty.call(task, 'assigneeId') && task.assigneeId !== undefined)
+}
+
+function unverifiedIdentityError(task: CruiseWorkTask | undefined): ApiError {
+  if (task && !hasAssigneeIdField(task)) {
+    return new ApiError(
+      'Máy chủ chưa trả định danh người phụ trách để xác minh thao tác. Tải lại và đối chiếu trạng thái trước khi thao tác tiếp.',
+      502,
+    )
   }
+  return new ApiError(
+    'Chưa xác minh được định danh người thực hiện cho trạng thái bàn giao. Đối chiếu lại trạng thái trước khi thao tác tiếp.',
+    502,
+  )
+}
+
+export function matchesHandoff(task: CruiseWorkTask | undefined, intent: AsmHandoffIntent): boolean {
+  const actorId = normalizedId(intent.actorId)
+  if (!actorId || !task || task.cruiseId !== intent.cruiseId || task.group !== 'ASM') return false
+  const status = { ACCEPT: 'IN_PROGRESS', COMPLETE: 'COMPLETED', RETURN: 'RETURNED' }[intent.action]
+  if (task.revision !== intent.revision + 1 || task.status !== status) return false
+  const assigneeId = normalizedId(task.assigneeId)
+  if (!assigneeId || assigneeId !== actorId) return false
+  if (intent.action === 'ACCEPT') return task.canRespond === true
   return task.response === intent.response
 }
 
 export async function readAsmHandoff(intent: AsmHandoffIntent) {
+  if (!normalizedId(intent.actorId)) {
+    throw new ApiError('Chưa xác minh được tài khoản phiên hiện hành để đối chiếu bàn giao.', 401)
+  }
   const tasks = await apiRequest<CruiseWorkTask[]>('/cruise-work/inbox')
   if (!Array.isArray(tasks)) throw new Error('Chưa đọc được yêu cầu chuẩn bị hiện hành.')
   const task = tasks.find(row => row.cruiseId === intent.cruiseId && row.group === 'ASM')
@@ -142,11 +166,14 @@ export async function readAsmHandoff(intent: AsmHandoffIntent) {
 }
 
 export async function respondAsmHandoff(intent: AsmHandoffIntent) {
+  if (!normalizedId(intent.actorId)) {
+    throw new ApiError('Chưa xác minh được phiên người dùng hiện hành. Vui lòng tải lại trang.', 401)
+  }
   const { cruiseId, actorId: _actorId, ...body } = intent
   void _actorId
   try {
     const task = await apiRequest<CruiseWorkTask>('/cruise-work/' + encodeURIComponent(cruiseId) + '/ASM', { method: 'PUT', body })
-    if (!matchesHandoff(task, intent)) throw new Error('Chưa xác nhận được trạng thái bàn giao.')
+    if (!matchesHandoff(task, intent)) throw unverifiedIdentityError(task)
   } catch (cause) {
     if (!mutationOutcomeUnknown(cause)) throw cause
     if (await readAsmHandoff(intent).catch(() => null) !== 'confirmed') throw cause
