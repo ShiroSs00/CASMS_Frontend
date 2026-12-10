@@ -511,7 +511,7 @@ export function AsmPreparationInbox() {
               <>
                 <DataTable
                   label="Danh sách chuyến chưa có yêu cầu"
-                  headers={['Chuyến khởi hành', 'Tàu', 'Thời gian (UTC+7)', 'Trạng thái chuyến', 'Bàn giao ASM', 'Thao tác']}
+                  headers={['Chuyến khởi hành', 'Tàu', 'Thời gian (UTC+7)', 'Trạng thái chuyến', 'Bàn giao dịch vụ', 'Thao tác']}
                 >
                   {cruisesQuery.data.items.filter(item => !taskByCruiseId.has(item.cruise.cruiseId)).map(item => {
                     const cruise = item.cruise

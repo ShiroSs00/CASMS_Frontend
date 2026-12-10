@@ -340,7 +340,7 @@ export function CrmEconomics({
       const rooms = a?.forecastRoomsByType
       const totalRooms = rooms ? Object.values(rooms).reduce((sum, count) => sum + (count > 0 ? count : 0), 0) : 0
       if (totalRooms <= 0) {
-        reasons.push('Chưa nhập cơ cấu phòng dự kiến (tổng số phòng phải lớn hơn 0 cho chuyến V3).')
+        reasons.push('Chưa nhập cơ cấu phòng dự kiến (tổng số phòng phải lớn hơn 0).')
       } else if (cabinProposals.data?.some(row => (rooms?.[row.cabinType] ?? 0) > 0 && row.enteredRoomAmountVnd == null && row.proposedRoomAmountVnd == null)) {
         reasons.push('Còn loại phòng trong cơ cấu dự kiến chưa có giá phòng đề xuất hoặc giá tham chiếu.')
       }
@@ -624,7 +624,7 @@ export function CrmEconomics({
                     {incompleteReasons.map(reason => <li key={reason}>{reason}</li>)}
                   </ul>
                 ) : (
-                  <p>Hệ thống cần đủ dữ liệu chuyến nội địa VND, khách dự kiến, chi phí cố định, cơ cấu phòng V3 và nguồn cung đã định giá để tính dự báo.</p>
+                  <p>Hệ thống cần đủ dữ liệu chuyến nội địa VND, khách dự kiến, chi phí cố định, cơ cấu phòng và nguồn cung đã định giá để tính dự báo.</p>
                 )}
               </Notice>
             )}
@@ -830,7 +830,7 @@ export function CrmEconomics({
           )}
         </div>
         <p className={styles.muted}>
-          Các dòng chi phí thủ công được lưu giữ phục vụ kiểm toán. Khi nhà cung ứng đã dùng hợp đồng trọn gói (ALL_IN), máy chủ tự động chống trùng lặp trong tổng chi phí dự toán — giao diện không tự cộng dồn bảng này vào tổng chi phí chuẩn.
+          Các dòng chi phí thủ công được lưu giữ phục vụ kiểm toán. Khi nhà cung ứng đã dùng hợp đồng trọn gói, máy chủ tự động chống trùng lặp trong tổng chi phí dự toán — giao diện không tự cộng dồn bảng này vào tổng chi phí chuẩn.
         </p>
         <CrmReadFeedback query={lines} label="dòng chi phí" />
         {lines.data && (lines.data.length ? (

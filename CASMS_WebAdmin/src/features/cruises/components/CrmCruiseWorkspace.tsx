@@ -186,7 +186,7 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
         {plan.data && !plan.error && <Badge label={planReviewStates[plan.data.planStatus].title} tone={planReviewStates[plan.data.planStatus].tone} />}
       </div>
       <dl className={styles.identityFacts}>
-        <div><dt>Tàu</dt><dd>{detail.ship?.shipName ?? (cruise.shipId ? 'Chưa xác minh được tàu' : 'Chưa chọn tàu')}</dd></div>
+        <div><dt>Tàu</dt><dd>{detail.ship?.shipName ?? (cruise.shipId ? (state.status === 'ready' ? 'Chưa xác minh được tàu' : 'Đang tải thông tin tàu…') : 'Chưa chọn tàu')}</dd></div>
         <div><dt>Khởi hành</dt><dd>{journeyTime(cruise.departureDatetime)}</dd></div>
         <div><dt>Kết thúc</dt><dd>{journeyTime(cruise.returnDatetime)}</dd></div>
         <div><dt>Khách dự kiến</dt><dd>{cruise.expectedPassengerCount == null ? 'Chưa thiết lập' : `${cruise.expectedPassengerCount} khách`}</dd></div>
@@ -227,7 +227,7 @@ export const CrmCruiseWorkspace: (props: { renderRegulationAssignment?: (id: str
       <div className={styles.overviewGrid}>
         <section className={styles.overviewSection}>
           <h2>Tàu được chọn</h2>
-          <RecordFacts entries={[['Tàu', detail.ship?.shipName ?? 'Chưa xác minh'], ['Sức chứa', detail.ship?.totalCapacity == null ? 'Chưa xác minh' : `${detail.ship.totalCapacity} khách`]]} />
+          <RecordFacts entries={[['Tàu', detail.ship?.shipName ?? (cruise.shipId && state.status !== 'ready' ? 'Đang tải thông tin tàu…' : 'Chưa xác minh')], ['Sức chứa', detail.ship?.totalCapacity == null ? 'Chưa xác minh' : `${detail.ship.totalCapacity} khách`]]} />
           {editable && ['CRUISE_ASSIGN_SHIP', 'CRUISE_CHANGE_SHIP'].some(permission => access.canDo(permission)) && (
             <ButtonLink tone="secondary" to={routes.cruiseManagement.cruises.edit(cruiseId, { returnTo: routes.cruiseManagement.cruises.detail(cruiseId, Object.fromEntries(params.entries())) })}>
               Chọn hoặc đổi tàu
