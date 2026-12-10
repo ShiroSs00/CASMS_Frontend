@@ -215,7 +215,7 @@
   justify-content: center;
 }
 
-.dayCell:hover:not(:disabled) {
+.dayCell:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg, #f8f6ec);
   border-color: var(--border-soft, #d5e0e4);
 }
@@ -225,7 +225,8 @@
   outline-offset: -1px;
 }
 
-.dayCell:disabled {
+.dayCell:disabled,
+.dayCell[aria-disabled="true"] {
   opacity: 0.35;
   cursor: not-allowed;
 }
