@@ -252,7 +252,11 @@ function decodeAssignment(raw: unknown): WorkforceAssignmentResult {
   if (!isRecord(raw)
     || !isNonEmptyString(raw.assignmentId)
     || !Array.isArray(raw.memberIds)
-    || !raw.memberIds.every(isNonEmptyString)) {
+    || !raw.memberIds.every(isNonEmptyString)
+    || (raw.offeringId != null && !isNonEmptyString(raw.offeringId))
+    || (raw.duty != null && !isNonEmptyString(raw.duty))
+    || (raw.teamId != null && !isNonEmptyString(raw.teamId))
+    || (raw.teamRevision != null && !isNonNegativeInt(raw.teamRevision))) {
     throw new ApiError('Chưa xác nhận được phân công đội nhân lực vừa lưu.', 502)
   }
   return {

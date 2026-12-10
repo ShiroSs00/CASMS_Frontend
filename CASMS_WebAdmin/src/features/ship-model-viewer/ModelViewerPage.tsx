@@ -43,7 +43,8 @@ function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:
   const lock = useRef(false)
   const area = query.data?.find(item=>item.id===areaId)
   const dataFresh = !query.loading && !query.refreshing && !query.stale && !query.error
-  const eligible = Boolean(area && area.model_status==='DRAFT' && !area.cabin_id)
+  const canEditReady = access.has('SHIP_MODEL_PUBLISH')
+  const eligible = Boolean(area && !area.cabin_id && (area.model_status==='DRAFT' || (area.model_status==='READY' && canEditReady)))
   async function updateUsage(nextUsage: 'OTHER' | 'SERVICE' | 'ACTIVITY_SPACE') {
     if(!canUpdate||!eligible||!dataFresh||lock.current||area?.area_usage===nextUsage)return
     lock.current=true

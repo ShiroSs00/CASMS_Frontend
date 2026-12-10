@@ -152,6 +152,24 @@ export function matchesHandoff(task: CruiseWorkTask | undefined, intent: AsmHand
   return task.response === intent.response
 }
 
+export function classifyAsmHandoffReadback(
+  task: CruiseWorkTask | undefined,
+  intent: AsmHandoffIntent,
+): 'confirmed' | 'unchanged' | 'changed' {
+  const actorId = normalizedId(intent.actorId)
+  if (!actorId || !task || task.cruiseId !== intent.cruiseId || task.group !== 'ASM') return 'changed'
+  if (matchesHandoff(task, intent)) return 'confirmed'
+  if (task.revision !== intent.revision) return 'changed'
+  if (intent.action === 'ACCEPT') {
+    const assigneeId = normalizedId(task.assigneeId)
+    return task.status === 'PENDING' && task.canAccept === true && !assigneeId ? 'unchanged' : 'changed'
+  }
+  const assigneeId = normalizedId(task.assigneeId)
+  return task.status === 'IN_PROGRESS' && task.canRespond === true && Boolean(assigneeId) && assigneeId === actorId
+    ? 'unchanged'
+    : 'changed'
+}
+
 export async function readAsmHandoff(intent: AsmHandoffIntent) {
   if (!normalizedId(intent.actorId)) {
     throw new ApiError('Chưa xác minh được tài khoản phiên hiện hành để đối chiếu bàn giao.', 401)
@@ -159,10 +177,7 @@ export async function readAsmHandoff(intent: AsmHandoffIntent) {
   const tasks = await apiRequest<CruiseWorkTask[]>('/cruise-work/inbox')
   if (!Array.isArray(tasks)) throw new Error('Chưa đọc được yêu cầu chuẩn bị hiện hành.')
   const task = tasks.find(row => row.cruiseId === intent.cruiseId && row.group === 'ASM')
-  if (matchesHandoff(task, intent)) return 'confirmed'
-  const expected = intent.action === 'ACCEPT' ? 'PENDING' : 'IN_PROGRESS'
-  return task?.revision === intent.revision && task.status === expected &&
-    (intent.action === 'ACCEPT' ? task.canAccept : task.canRespond) ? 'unchanged' : 'changed'
+  return classifyAsmHandoffReadback(task, intent)
 }
 
 export async function respondAsmHandoff(intent: AsmHandoffIntent) {

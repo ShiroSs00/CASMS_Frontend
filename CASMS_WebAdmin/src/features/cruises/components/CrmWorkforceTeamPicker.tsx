@@ -36,6 +36,14 @@ function sameSortedIds(a: readonly string[], b: readonly string[]): boolean {
   return left.every((id, idx) => id === right[idx])
 }
 
+type ScopedWorkforceRecovery = {
+  intent: PendingWorkforceMutation
+  phase: ReconciliationPhase
+  error: string
+}
+
+const pendingWorkforceByScope = new Map<string, ScopedWorkforceRecovery>()
+
 function workforceMutationMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
@@ -95,15 +103,22 @@ function WorkforceTeamPickerContent({
   const scopeRef = useRef(scopeKey)
   const mountedRef = useRef(true)
 
+  const initialRecovery = pendingWorkforceByScope.get(scopeKey) ?? null
   const [search, setSearch] = useState('')
   const [availability, setAvailability] = useState<AvailabilityFilter>('ALL')
   const [busyKey, setBusyKey] = useState('')
   const [restored] = useState(() => readWorkforcePending(actorId, cruiseId))
   const [storageFailure, setStorageFailure] = useState(restored.invalid)
-  const [error, setError] = useState(restored.intent ? 'Thao tác phân công trước chưa được đối chiếu. Kiểm tra trạng thái trước khi tiếp tục.' : '')
-  const [reconciliationPhase, setReconciliationPhase] = useState<ReconciliationPhase>(restored.intent || restored.invalid ? 'UNCERTAIN' : 'IDLE')
+  const initialIntent = initialRecovery?.intent ?? restored.intent
+  const [error, setError] = useState(
+    initialRecovery?.error
+    ?? (restored.intent ? 'Thao tác phân công trước chưa được đối chiếu. Kiểm tra trạng thái trước khi tiếp tục.' : ''),
+  )
+  const [reconciliationPhase, setReconciliationPhase] = useState<ReconciliationPhase>(
+    initialRecovery?.phase ?? (restored.intent || restored.invalid ? 'UNCERTAIN' : 'IDLE'),
+  )
   const [reconciliationScope, setReconciliationScope] = useState<string>(scopeKey)
-  const [pendingMutation, updatePendingMutation] = useState<PendingWorkforceMutation | null>(restored.intent)
+  const [pendingMutation, updatePendingMutation] = useState<PendingWorkforceMutation | null>(initialIntent)
   const [cancelTarget, setCancelTarget] = useState<AssignmentDetail | null>(null)
   const [selectedOfferingId, setSelectedOfferingId] = useState('')
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([])
@@ -126,11 +141,19 @@ function WorkforceTeamPickerContent({
     scopeRef.current = scopeKey
   }, [scopeKey])
 
+  function persistScopeRecovery(capturedScope: string, next: ScopedWorkforceRecovery | null) {
+    if (next) pendingWorkforceByScope.set(capturedScope, next)
+    else pendingWorkforceByScope.delete(capturedScope)
+  }
+
+  const scopedSaved = reconciliationScope === scopeKey ? null : (pendingWorkforceByScope.get(scopeKey) ?? null)
+  const effectivePendingCandidate = reconciliationScope === scopeKey ? pendingMutation : (scopedSaved?.intent ?? null)
   const activePending =
-    pendingMutation && pendingMutation.actorId === actorId && pendingMutation.cruiseId === cruiseId
-      ? pendingMutation
+    effectivePendingCandidate && effectivePendingCandidate.actorId === actorId && effectivePendingCandidate.cruiseId === cruiseId
+      ? effectivePendingCandidate
       : null
-  const activePhase: ReconciliationPhase = reconciliationScope === scopeKey ? reconciliationPhase : 'IDLE'
+  const activePhase: ReconciliationPhase = reconciliationScope === scopeKey ? reconciliationPhase : (scopedSaved?.phase ?? 'IDLE')
+  const activeError = reconciliationScope === scopeKey ? error : (scopedSaved?.error ?? '')
   const uncertain = storageFailure || activePhase === 'UNCERTAIN' || activePhase === 'RECONCILING' || activePhase === 'CONFLICT'
   const isCurrentScope = (capturedScope: string) => mountedRef.current && scopeRef.current === capturedScope
 
@@ -210,29 +233,46 @@ function WorkforceTeamPickerContent({
         ...(usePlanning ? { allowPlanningEstimate: true } : {}),
       })
       if (!isCurrentScope(capturedScope)) return
-      if (saved.teamId !== intent.teamId || saved.teamRevision !== intent.expectedTeamRevision || intent.existingAssignmentIds.has(saved.assignmentId)) {
-        throw new ApiError('Phản hồi chưa xác nhận đúng đội và phiên bản đã chọn. Đối chiếu trạng thái trước khi tiếp tục.', 502)
+      const directVerified =
+        Boolean(saved.assignmentId)
+        && !intent.existingAssignmentIds.has(saved.assignmentId)
+        && saved.teamId === intent.teamId
+        && typeof saved.teamRevision === 'number'
+        && saved.teamRevision === intent.expectedTeamRevision
+      if (!directVerified) {
+        const msg = 'Phản hồi lưu đội nhân lực chưa đủ căn cứ xác nhận phiên bản. Đang đối chiếu trạng thái từ máy chủ.'
+        setPendingMutation(intent)
+        setReconciliationPhase('UNCERTAIN')
+        setError(msg)
+        persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
+        lock.current = false
+        await reconcilePendingMutation(intent, capturedScope)
+        return
       }
       const summary = await supplierWorkforceApi.summary(cruiseId)
       if (!isCurrentScope(capturedScope)) return
-      const created = summary.assignments.filter(item => item.status !== 'CANCELLED'
-        && item.teamId === intent.teamId && !intent.existingAssignmentIds.has(item.assignmentId))
+      const created = summary.assignments.filter(
+        item => item.status !== 'CANCELLED' && item.teamId === intent.teamId && !intent.existingAssignmentIds.has(item.assignmentId),
+      )
       if (created.length !== 1 || created[0].assignmentId !== saved.assignmentId || created[0].teamRevisionSnapshot !== intent.expectedTeamRevision) {
         throw new ApiError('Kết quả đọc lại chưa khớp phân công vừa gửi. Đối chiếu trạng thái trước khi tiếp tục.', 502)
       }
       setPendingMutation(null)
       setReconciliationPhase('CONFIRMED')
+      persistScopeRecovery(capturedScope, null)
       onMutated()
     } catch (cause) {
       if (!isCurrentScope(capturedScope)) return
+      const msg = workforceMutationMessage(cause, 'Chưa phân công được đội nhân lực.')
       if (mutationOutcomeUnknown(cause)) {
         setPendingMutation(intent)
         setReconciliationPhase('UNCERTAIN')
+        persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
       } else {
         setPendingMutation(null)
         setReconciliationPhase('IDLE')
       }
-      setError(workforceMutationMessage(cause, 'Chưa phân công được đội nhân lực.'))
+      setError(msg)
       if (cause instanceof ApiError && (cause.status === 409 || cause.code === 'WORKFORCE_TEAM_REVISION_STALE')) onMutated()
     } finally {
       lock.current = false
@@ -261,18 +301,21 @@ function WorkforceTeamPickerContent({
       setCancelTarget(null)
       setPendingMutation(null)
       setReconciliationPhase('CONFIRMED')
+      persistScopeRecovery(capturedScope, null)
       onMutated()
     } catch (cause) {
       if (!isCurrentScope(capturedScope)) return
+      const msg = workforceMutationMessage(cause, 'Chưa hủy được phân công nhân lực.')
       if (mutationOutcomeUnknown(cause)) {
         setPendingMutation(intent)
         setReconciliationPhase('UNCERTAIN')
         setCancelTarget(null)
+        persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
       } else {
         setPendingMutation(null)
         setReconciliationPhase('IDLE')
       }
-      setError(workforceMutationMessage(cause, 'Chưa hủy được phân công nhân lực.'))
+      setError(msg)
     } finally {
       lock.current = false
       if (mountedRef.current) setBusyKey('')
@@ -298,27 +341,46 @@ function WorkforceTeamPickerContent({
     setReconciliationPhase('SUBMITTING')
     setError('')
     try {
-      await supplierWorkforceApi.selectIndividual(cruiseId, {
+      const saved = await supplierWorkforceApi.selectIndividual(cruiseId, {
         offeringId: selectedOffering.offeringId,
         duty: selectedOffering.duty as WorkforceDuty,
         memberIds: selectedMemberIds,
       })
       if (!isCurrentScope(capturedScope)) return
+      const directVerified =
+        Boolean(saved.assignmentId)
+        && !intent.existingAssignmentIds.has(saved.assignmentId)
+        && saved.offeringId === intent.offeringId
+        && saved.duty === intent.duty
+        && sameSortedIds(saved.memberIds, intent.memberIds)
+      if (!directVerified) {
+        const msg = 'Phản hồi lưu nhân sự thuê ngoài chưa đủ căn cứ xác nhận. Đang đối chiếu trạng thái từ máy chủ.'
+        setPendingMutation(intent)
+        setReconciliationPhase('UNCERTAIN')
+        setError(msg)
+        persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
+        lock.current = false
+        await reconcilePendingMutation(intent, capturedScope)
+        return
+      }
       setPendingMutation(null)
       setReconciliationPhase('CONFIRMED')
+      persistScopeRecovery(capturedScope, null)
       setSelectedMemberIds([])
       setSelectedOfferingId('')
       onMutated()
     } catch (cause) {
       if (!isCurrentScope(capturedScope)) return
+      const msg = workforceMutationMessage(cause, 'Chưa phân công được nhân sự thuê ngoài.')
       if (mutationOutcomeUnknown(cause)) {
         setPendingMutation(intent)
         setReconciliationPhase('UNCERTAIN')
+        persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
       } else {
         setPendingMutation(null)
         setReconciliationPhase('IDLE')
       }
-      setError(workforceMutationMessage(cause, 'Chưa phân công được nhân sự thuê ngoài.'))
+      setError(msg)
       if (cause instanceof ApiError && cause.status === 409) onMutated()
     } finally {
       lock.current = false
@@ -326,17 +388,19 @@ function WorkforceTeamPickerContent({
     }
   }
 
-  async function reconcilePendingMutation() {
+  async function reconcilePendingMutation(overrideIntent?: PendingWorkforceMutation, overrideScope?: string) {
     if (lock.current) return
-    if (!activePending && storageFailure) return
-    if (!activePending) {
+    const targetIntent = overrideIntent ?? activePending
+    const capturedScope = overrideScope ?? scopeKey
+    if (!targetIntent && storageFailure) return
+    if (!targetIntent || targetIntent.actorId !== actorId || targetIntent.cruiseId !== cruiseId) {
       setReconciliationPhase('IDLE')
       setError('')
       setPendingMutation(null)
+      persistScopeRecovery(capturedScope, null)
       onMutated()
       return
     }
-    const capturedScope = scopeKey
     lock.current = true
     setBusyKey('reconcile')
     setReconciliationScope(capturedScope)
@@ -345,40 +409,47 @@ function WorkforceTeamPickerContent({
       const summary = await supplierWorkforceApi.summary(cruiseId)
       if (!isCurrentScope(capturedScope)) return
 
-      if (activePending.kind === 'CANCEL') {
-        const target = summary.assignments.find(item => item.assignmentId === activePending.assignmentId)
-        if (!target || target.status === 'CANCELLED') {
+      if (targetIntent.kind === 'CANCEL') {
+        const target = summary.assignments.find(item => item.assignmentId === targetIntent.assignmentId)
+        if (target?.status === 'CANCELLED') {
           setPendingMutation(null)
           setReconciliationPhase('CONFIRMED')
           setError('')
+          persistScopeRecovery(capturedScope, null)
           onMutated()
         } else {
+          const msg = !target
+            ? 'Không tìm thấy bản ghi phân công để xác nhận trạng thái hủy. Vui lòng đối chiếu lại trước khi thực hiện thao tác tiếp theo.'
+            : 'Chưa xác nhận được kết quả hủy phân công. Đối chiếu lại trước khi thực hiện thao tác tiếp theo.'
           setReconciliationPhase('UNCERTAIN')
-          setError('Chưa xác nhận được kết quả hủy phân công. Đối chiếu lại trước khi thực hiện thao tác tiếp theo.')
+          setError(msg)
+          persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'UNCERTAIN', error: msg })
           onMutated()
         }
         return
       }
 
       const created = summary.assignments.filter(
-        item => item.status !== 'CANCELLED' && !activePending.existingAssignmentIds.has(item.assignmentId),
+        item => item.status !== 'CANCELLED' && !targetIntent.existingAssignmentIds.has(item.assignmentId),
       )
 
-      if (activePending.kind === 'TEAM') {
-        const sameTeam = created.filter(item => item.teamId === activePending.teamId)
+      if (targetIntent.kind === 'TEAM') {
+        const sameTeam = created.filter(item => item.teamId === targetIntent.teamId)
         const exactMatch = sameTeam.filter(
           item =>
             typeof item.teamRevisionSnapshot === 'number'
-            && item.teamRevisionSnapshot === activePending.expectedTeamRevision,
+            && item.teamRevisionSnapshot === targetIntent.expectedTeamRevision,
         )
         const mismatchedRevision = sameTeam.filter(
           item =>
             typeof item.teamRevisionSnapshot !== 'number'
-            || item.teamRevisionSnapshot !== activePending.expectedTeamRevision,
+            || item.teamRevisionSnapshot !== targetIntent.expectedTeamRevision,
         )
         if (mismatchedRevision.length > 0) {
+          const msg = 'Phân công mới trên máy chủ không khớp phiên bản đội đã gửi hoặc thiếu thông tin phiên bản. Kiểm tra danh sách phân công hiện hành trước khi thao tác tiếp.'
           setReconciliationPhase('CONFLICT')
-          setError('Phân công mới trên máy chủ không khớp phiên bản đội đã gửi hoặc thiếu thông tin phiên bản. Kiểm tra danh sách phân công hiện hành trước khi thao tác tiếp.')
+          setError(msg)
+          persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'CONFLICT', error: msg })
           onMutated()
           return
         }
@@ -386,14 +457,19 @@ function WorkforceTeamPickerContent({
           setPendingMutation(null)
           setReconciliationPhase('CONFIRMED')
           setError('')
+          persistScopeRecovery(capturedScope, null)
           onMutated()
         } else if (exactMatch.length === 0) {
+          const msg = 'Chưa xác nhận được kết quả phân công. Đối chiếu lại trước khi thực hiện thao tác tiếp theo.'
           setReconciliationPhase('UNCERTAIN')
-          setError('Chưa xác nhận được kết quả phân công. Đối chiếu lại trước khi thực hiện thao tác tiếp theo.')
+          setError(msg)
+          persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'UNCERTAIN', error: msg })
           onMutated()
         } else {
+          const msg = 'Phát hiện nhiều bản ghi phân công mới cùng đội. Vui lòng kiểm tra danh sách phân công hiện hành.'
           setReconciliationPhase('CONFLICT')
-          setError('Phát hiện nhiều bản ghi phân công mới cùng đội. Vui lòng kiểm tra danh sách phân công hiện hành.')
+          setError(msg)
+          persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'CONFLICT', error: msg })
           onMutated()
         }
         return
@@ -401,30 +477,37 @@ function WorkforceTeamPickerContent({
 
       const matched = created.filter(
         item =>
-          item.offeringId === activePending.offeringId
-          && item.duty === activePending.duty
-          && sameSortedIds(item.memberIds, activePending.memberIds),
+          item.offeringId === targetIntent.offeringId
+          && item.duty === targetIntent.duty
+          && sameSortedIds(item.memberIds, targetIntent.memberIds),
       )
       if (matched.length === 1) {
         setPendingMutation(null)
         setReconciliationPhase('CONFIRMED')
         setError('')
+        persistScopeRecovery(capturedScope, null)
         setSelectedMemberIds([])
         setSelectedOfferingId('')
         onMutated()
       } else if (matched.length === 0) {
+        const msg = 'Chưa xác nhận được kết quả phân công. Đối chiếu lại trước khi thực hiện thao tác tiếp theo.'
         setReconciliationPhase('UNCERTAIN')
-        setError('Chưa xác nhận được kết quả phân công. Đối chiếu lại trước khi thực hiện thao tác tiếp theo.')
+        setError(msg)
+        persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'UNCERTAIN', error: msg })
         onMutated()
       } else {
+        const msg = 'Phát hiện nhiều bản ghi phân công mới cần đối chiếu thủ công. Vui lòng kiểm tra danh sách đã phân công.'
         setReconciliationPhase('CONFLICT')
-        setError('Phát hiện nhiều bản ghi phân công mới cần đối chiếu thủ công. Vui lòng kiểm tra danh sách đã phân công.')
+        setError(msg)
+        persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'CONFLICT', error: msg })
         onMutated()
       }
     } catch (cause) {
       if (!isCurrentScope(capturedScope)) return
+      const msg = workforceMutationMessage(cause, 'Chưa đối chiếu được trạng thái từ máy chủ. Thử đối chiếu lại trước khi gửi tiếp.')
       setReconciliationPhase('UNCERTAIN')
-      setError(workforceMutationMessage(cause, 'Chưa đối chiếu được trạng thái từ máy chủ. Thử đối chiếu lại trước khi gửi tiếp.'))
+      setError(msg)
+      persistScopeRecovery(capturedScope, { intent: targetIntent, phase: 'UNCERTAIN', error: msg })
     } finally {
       lock.current = false
       if (mountedRef.current) setBusyKey('')
@@ -432,10 +515,11 @@ function WorkforceTeamPickerContent({
   }
 
   function acknowledgeConflictResolution() {
-    if (lock.current) return
+    if (lock.current || activePhase !== 'CONFLICT') return
     setPendingMutation(null)
     setReconciliationPhase('IDLE')
     setError('')
+    persistScopeRecovery(scopeKey, null)
     onMutated()
   }
 
@@ -567,12 +651,12 @@ function WorkforceTeamPickerContent({
       {storageFailure && <Notice tone="warning" title="Chưa lưu được thông tin đối chiếu">
         Không gửi thêm phân công. Kiểm tra quyền lưu dữ liệu của trình duyệt và đối chiếu danh sách hiện hành trước khi tiếp tục.
       </Notice>}
-      {error && (
+      {activeError && (
         <Notice
           title={activePhase === 'CONFLICT' ? 'Phát hiện xung đột phân công nhân lực' : 'Chưa cập nhật được đội nhân lực'}
           tone={activePhase === 'CONFLICT' ? 'warning' : 'error'}
         >
-          <p>{error}</p>
+          <p>{activeError}</p>
           {uncertain && (
             <div className={styles.chipList}>
               <Button

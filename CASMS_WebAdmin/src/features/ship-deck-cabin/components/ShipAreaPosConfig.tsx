@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, ButtonLink, DataTable, Empty, Field, Loading, Notice } from '@/shared/ui'
+import { Button, DataTable, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { serviceAreaName, serviceType } from '@/shared/i18n/service-area-copy'
 import type { ServiceArea } from '../api/ship-areas-api'
 import styles from './ShipAreas.module.css'
@@ -89,7 +89,6 @@ export function ShipAreaPosConfig({
   const activeAreaId = serviceEligibleAreas.some(a => a.id === selectedAreaId) ? selectedAreaId : ''
   const activePosAreaId = posEligibleAreas.some(a => a.id === posAreaId) ? posAreaId : ''
   const isActivityPosArea = areaUsageById?.get(activePosAreaId) === 'ACTIVITY_SPACE'
-  const modelDraftRoute = `/admin/ships/${encodeURIComponent(shipId)}?tab=structure`
 
   const servicesQuery = useReadQuery(
     `ship-pos-services-catalog:${access.userId}`,
@@ -250,11 +249,8 @@ export function ShipAreaPosConfig({
         ) : serviceEligibleAreas.length === 0 ? (
           <Notice title="Chưa có khu vực được phân loại dịch vụ trên boong này" tone="info">
             <p>
-              Các khu vực trên boong này hiện chưa được phân loại để vận hành dịch vụ. Mở phần cấu trúc mô hình 3D để tạo bản nháp, phân loại khu vực và kích hoạt mô hình sẵn sàng trước khi gắn dịch vụ.
+              Hãy phân loại ít nhất một khu vực trên boong này thành <strong>Khu vực dịch vụ</strong> ở mục Phân loại mục đích sử dụng khu vực phía trên trước khi gắn dịch vụ.
             </p>
-            <ButtonLink to={modelDraftRoute} tone="secondary" size="compact">
-              Mở cấu trúc &amp; mô hình 3D
-            </ButtonLink>
           </Notice>
         ) : (
           <div className={styles.stack}>
@@ -384,11 +380,8 @@ export function ShipAreaPosConfig({
         ) : deckId && areasOnDeck.length > 0 && posEligibleAreas.length === 0 ? (
           <Notice title="Chưa có khu vực đủ điều kiện đặt máy POS trên boong này" tone="info">
             <p>
-              Máy POS chỉ đăng ký được tại khu vực đã phân loại dịch vụ hoặc khu vực hoạt động trên mô hình Sẵn sàng. Hoàn tất phân loại trên bản nháp tại mục Cấu trúc &amp; mô hình 3D trước khi đăng ký.
+              Máy POS chỉ đăng ký được tại <strong>Khu vực dịch vụ</strong> hoặc <strong>Khu vực hoạt động</strong>. Hãy phân loại khu vực ở mục phía trên trước khi đăng ký máy POS.
             </p>
-            <ButtonLink to={modelDraftRoute} tone="secondary" size="compact">
-              Mở cấu trúc &amp; mô hình 3D
-            </ButtonLink>
           </Notice>
         ) : deckId && posEligibleAreas.length > 0 ? (
           <form className={styles.stack} noValidate onSubmit={createTerminal}>
