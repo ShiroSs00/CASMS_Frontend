@@ -36,6 +36,7 @@ type Task = {
   request: string
   response: string | null
   assignee: string | null
+  assigneeId?: string | null
   operatingBudgetVnd: string | null
   revision: number
   canAccept: boolean

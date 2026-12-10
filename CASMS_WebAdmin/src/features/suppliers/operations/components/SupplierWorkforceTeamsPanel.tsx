@@ -1,5 +1,6 @@
 import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import {
   formatMoney,
@@ -216,6 +217,20 @@ export function SupplierWorkforceTeamsPanel({
       setActionError('Vui lòng nhập đầy đủ tên đội, đơn giá tham chiếu và căn cứ xác minh.')
       return
     }
+    const maxCabinsText = form.maxCabins.trim()
+    let parsedMaxCabins: number | null = null
+    if (maxCabinsText) {
+      if (!/^\d+$/.test(maxCabinsText)) {
+        setActionError('Số cabin tối đa phải là số nguyên dương.')
+        return
+      }
+      const value = Number(maxCabinsText)
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        setActionError('Số cabin tối đa phải là số nguyên dương.')
+        return
+      }
+      parsedMaxCabins = value
+    }
 
     const body: WorkforceTeamInput = {
       teamCode: form.teamCode.trim() || null,
@@ -227,7 +242,7 @@ export function SupplierWorkforceTeamsPanel({
       trafficScope: form.trafficScope,
       minPassengers: Number(form.minPassengers),
       maxPassengers: Number(form.maxPassengers),
-      maxCabins: form.maxCabins.trim() ? Number(form.maxCabins) : null,
+      maxCabins: parsedMaxCabins,
       minTripDays: Number(form.minTripDays),
       maxTripDays: Number(form.maxTripDays),
       plannedHeadcount: Number(form.plannedHeadcount),
@@ -265,16 +280,45 @@ export function SupplierWorkforceTeamsPanel({
     if (!rosterTarget || !canUpdate || lock.current) return
     const supported=rosterTarget.teamType==='HOUSEKEEPING'?references.data?.housekeepingPositions??[]:references.data?.crewPositions??[]
     if (!references.data || selectedMembers.some(id=>!supported.includes(workforceMembers.find(m=>m.memberId===id)?.positionCode??''))) { setActionError('Có thành viên không phù hợp loại đội. Giữ nguyên danh sách hiện tại và đối chiếu trước khi lưu.'); return }
+    const expectedIds = [...new Set(selectedMembers)].sort()
+    const targetTeamId = rosterTarget.teamId
+    const targetRevision = rosterTarget.revision
     lock.current = true
     setBusyId('roster')
     setActionError(null)
     try {
-      await workforceTeamApi.replaceMembers(supplierId, rosterTarget.teamId, selectedMembers, rosterTarget.revision)
+      const updated = await workforceTeamApi.replaceMembers(supplierId, targetTeamId, selectedMembers, targetRevision)
+      if (updated.teamId !== targetTeamId || updated.supplierId !== supplierId) {
+        throw new Error('Chưa đối chiếu được dữ liệu đội nhân lực vừa cập nhật.')
+      }
       setActionSuccess('Đã cập nhật danh sách thành viên đội.')
       setRosterTarget(null)
       reload()
       onChanged?.()
     } catch (err) {
+      if (mutationOutcomeUnknown(err)) {
+        try {
+          const canonical = await workforceTeamApi.get(supplierId, targetTeamId)
+          const canonicalIds = canonical.members.map(m => m.memberId).sort()
+          const matched = canonical.revision === targetRevision + 1
+            && canonicalIds.length === expectedIds.length
+            && canonicalIds.every((id, idx) => id === expectedIds[idx])
+          if (matched) {
+            setActionSuccess('Đã đối chiếu và xác nhận danh sách thành viên đội trên máy chủ.')
+            setRosterTarget(null)
+            reload()
+            onChanged?.()
+            return
+          }
+          setRosterTarget(canonical)
+          setActionError('Chưa xác nhận được cập nhật thành viên đội trên máy chủ. Danh sách hiện hành đã được giữ để đối chiếu.')
+          reload()
+          return
+        } catch {
+          setActionError('Kết nối gián đoạn nên chưa xác nhận được kết quả lưu thành viên. Vui lòng tải lại để đối chiếu trước khi thử lại.')
+          return
+        }
+      }
       setActionError(formatSupplierV3Error(err, 'Không thể cập nhật thành viên đội.'))
     } finally {
       lock.current = false
@@ -492,6 +536,17 @@ export function SupplierWorkforceTeamsPanel({
               </Field>
               <Field htmlFor="wt-max-pax" label="Khách tối đa *">
                 <input id="wt-max-pax" type="number" min={1} required value={form.maxPassengers} onChange={e => setForm(f => ({ ...f, maxPassengers: e.target.value }))} />
+              </Field>
+              <Field htmlFor="wt-max-cabins" label="Số cabin tối đa">
+                <input
+                  id="wt-max-cabins"
+                  type="number"
+                  min={1}
+                  step={1}
+                  placeholder="Không giới hạn"
+                  value={form.maxCabins}
+                  onChange={e => setForm(f => ({ ...f, maxCabins: e.target.value }))}
+                />
               </Field>
               <Field htmlFor="wt-min-days" label="Số ngày tối thiểu *">
                 <input id="wt-min-days" type="number" min={1} required value={form.minTripDays} onChange={e => setForm(f => ({ ...f, minTripDays: e.target.value }))} />

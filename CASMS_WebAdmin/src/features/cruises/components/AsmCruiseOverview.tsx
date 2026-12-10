@@ -69,7 +69,7 @@ export function AsmCruiseOverview({
     setAcceptBusy(true)
     setAcceptError('')
     try {
-      await respondAsmHandoff({ cruiseId: cruise.cruiseId, action: 'ACCEPT', revision: task.revision, response: '' })
+      await respondAsmHandoff({ cruiseId: cruise.cruiseId, action: 'ACCEPT', revision: task.revision, response: '', actorId: access.userId })
       onChanged()
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED' || mutationOutcomeUnknown(cause)) {
@@ -136,12 +136,14 @@ export function AsmCruiseOverview({
           <div className={styles.dossierHeader}>
             <h2 className={styles.dossierTitle}>Yêu cầu chuẩn bị</h2>
             <div className={styles.actionsRow}>
-              {task.assignee && (
+              {task.assignee ? (
                 <span className={styles.avatarRow}>
                   <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
                   <span>{task.assignee}</span>
                 </span>
-              )}
+              ) : (task.status === 'IN_PROGRESS' || task.status === 'COMPLETED' || Boolean(task.assigneeId)) ? (
+                <span className={styles.readOnlyTag}>Đã tiếp nhận</span>
+              ) : null}
               <Badge label={taskStatusLabels[task.status]} tone={taskStatusTones[task.status]} />
             </div>
           </div>

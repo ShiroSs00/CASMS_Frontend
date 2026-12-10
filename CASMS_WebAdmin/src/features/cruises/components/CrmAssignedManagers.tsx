@@ -187,7 +187,13 @@ export function CrmAssignedManagers({
       {effectiveCanEditManagers ? (
         <>
           <div className={styles.managersGrid}>
-            <Field htmlFor="v3-mgr-finance" label="Phụ trách tài chính *">
+            <Field
+              htmlFor="v3-mgr-finance"
+              label="Phụ trách tài chính *"
+              hint={!refreshing && managerOptions.finance.length === 0
+                ? 'Hiện chưa có ứng viên khả dụng cho vị trí này. Kiểm tra lại lịch phân công, quyền hoặc phạm vi tàu.'
+                : undefined}
+            >
               <select
                 id="v3-mgr-finance"
                 value={financeId}
@@ -195,12 +201,21 @@ export function CrmAssignedManagers({
                 onChange={e => { setFinanceId(e.target.value); setSavedMsg(''); setError('') }}
               >
                 <option value="">Chọn Phụ trách tài chính</option>
+                {financeId && !managerOptions.finance.some(p => p.userId === financeId) && (
+                  <option value={financeId}>{nameByUserId.get(financeId) ?? 'Người phụ trách đã xác nhận'}</option>
+                )}
                 {managerOptions.finance.map(p => (
                   <option key={p.userId} value={p.userId}>{p.fullName}</option>
                 ))}
               </select>
             </Field>
-            <Field htmlFor="v3-mgr-ship" label="Quản lý tàu *">
+            <Field
+              htmlFor="v3-mgr-ship"
+              label="Quản lý tàu *"
+              hint={!refreshing && managerOptions.ship.length === 0
+                ? 'Hiện chưa có ứng viên khả dụng cho vị trí này. Kiểm tra lại lịch phân công, quyền hoặc phạm vi quản lý tàu.'
+                : undefined}
+            >
               <select
                 id="v3-mgr-ship"
                 value={shipId}
@@ -208,12 +223,21 @@ export function CrmAssignedManagers({
                 onChange={e => { setShipId(e.target.value); setSavedMsg(''); setError('') }}
               >
                 <option value="">Chọn Quản lý tàu</option>
+                {shipId && !managerOptions.ship.some(p => p.userId === shipId) && (
+                  <option value={shipId}>{nameByUserId.get(shipId) ?? 'Người phụ trách đã xác nhận'}</option>
+                )}
                 {managerOptions.ship.map(p => (
                   <option key={p.userId} value={p.userId}>{p.fullName}</option>
                 ))}
               </select>
             </Field>
-            <Field htmlFor="v3-mgr-ops" label="Quản lý vận hành *">
+            <Field
+              htmlFor="v3-mgr-ops"
+              label="Quản lý vận hành *"
+              hint={!refreshing && managerOptions.operations.length === 0
+                ? 'Hiện chưa có ứng viên khả dụng cho vị trí này. Kiểm tra lại lịch phân công, quyền hoặc phạm vi tàu.'
+                : undefined}
+            >
               <select
                 id="v3-mgr-ops"
                 value={opsId}
@@ -221,6 +245,9 @@ export function CrmAssignedManagers({
                 onChange={e => { setOpsId(e.target.value); setSavedMsg(''); setError('') }}
               >
                 <option value="">Chọn Quản lý vận hành</option>
+                {opsId && !managerOptions.operations.some(p => p.userId === opsId) && (
+                  <option value={opsId}>{nameByUserId.get(opsId) ?? 'Người phụ trách đã xác nhận'}</option>
+                )}
                 {managerOptions.operations.map(p => (
                   <option key={p.userId} value={p.userId}>{p.fullName}</option>
                 ))}

@@ -25,6 +25,30 @@ import styles from './CrmWorkforceWorkspace.module.css'
 
 type AvailabilityFilter = 'ALL' | 'OPERATIONAL' | 'PLANNING'
 
+type PendingWorkforceMutation =
+  | {
+      kind: 'TEAM'
+      cruiseId: string
+      teamId: string
+      expectedTeamRevision: number
+      existingAssignmentIds: ReadonlySet<string>
+    }
+  | {
+      kind: 'INDIVIDUAL'
+      cruiseId: string
+      offeringId: string
+      duty: WorkforceDuty
+      memberIds: string[]
+      existingAssignmentIds: ReadonlySet<string>
+    }
+
+function sameSortedIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  const left = [...a].sort()
+  const right = [...b].sort()
+  return left.every((id, idx) => id === right[idx])
+}
+
 function workforceMutationMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
@@ -77,6 +101,7 @@ export function CrmWorkforceTeamPicker({
   const [busyKey, setBusyKey] = useState('')
   const [error, setError] = useState('')
   const [uncertain, setUncertain] = useState(false)
+  const [pendingMutation, setPendingMutation] = useState<PendingWorkforceMutation | null>(null)
   const [cancelTarget, setCancelTarget] = useState<AssignmentDetail | null>(null)
   const [selectedOfferingId, setSelectedOfferingId] = useState('')
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([])
@@ -91,23 +116,6 @@ export function CrmWorkforceTeamPicker({
     [activeAssignments],
   )
 
-  const normalizedSearch = search.trim().toLocaleLowerCase('vi')
-  const filteredTeams = useMemo(
-    () =>
-      teams.filter(team => {
-        if (!isTeamSelectableInContext(team, allowPlanningContext) || assignedTeamIds.has(team.teamId)) return false
-        const category = classifyTeamOption(team)
-        if (availability === 'OPERATIONAL' && category !== 'OPERATIONAL') return false
-        if (availability === 'PLANNING' && category !== 'PLANNING') return false
-        if (!normalizedSearch) return true
-        const roleText = Object.keys(team.roleCounts).map(roleLabel).join(' ')
-        return `${team.teamName} ${team.teamCode} ${team.supplierName} ${team.teamType} ${roleText}`
-          .toLocaleLowerCase('vi')
-          .includes(normalizedSearch)
-      }),
-    [teams, availability, normalizedSearch, allowPlanningContext, assignedTeamIds],
-  )
-
   const teamSummary = useMemo(
     () => summarizeWorkforceTeams(teams, assignedTeamIds, allowPlanningContext),
     [teams, assignedTeamIds, allowPlanningContext],
@@ -115,6 +123,30 @@ export function CrmWorkforceTeamPicker({
   const operationalCount = teamSummary.operationalEligibleCount
   const planningCount = teamSummary.planningEligibleCount
   const selectableCount = teamSummary.eligibleCount
+
+  const effectiveAvailability: AvailabilityFilter =
+    availability === 'PLANNING' && (!allowPlanningContext || planningCount === 0)
+      ? 'ALL'
+      : availability === 'OPERATIONAL' && operationalCount === 0
+        ? 'ALL'
+        : availability
+
+  const normalizedSearch = search.trim().toLocaleLowerCase('vi')
+  const filteredTeams = useMemo(
+    () =>
+      teams.filter(team => {
+        if (!isTeamSelectableInContext(team, allowPlanningContext) || assignedTeamIds.has(team.teamId)) return false
+        const category = classifyTeamOption(team)
+        if (effectiveAvailability === 'OPERATIONAL' && category !== 'OPERATIONAL') return false
+        if (effectiveAvailability === 'PLANNING' && category !== 'PLANNING') return false
+        if (!normalizedSearch) return true
+        const roleText = Object.keys(team.roleCounts).map(roleLabel).join(' ')
+        return `${team.teamName} ${team.teamCode} ${team.supplierName} ${team.teamType} ${roleText}`
+          .toLocaleLowerCase('vi')
+          .includes(normalizedSearch)
+      }),
+    [teams, effectiveAvailability, normalizedSearch, allowPlanningContext, assignedTeamIds],
+  )
 
   const shipTeams = useMemo(() => filteredTeams.filter(team => !isHousekeepingTeam(team)), [filteredTeams])
   const housekeepingTeams = useMemo(() => filteredTeams.filter(team => isHousekeepingTeam(team)), [filteredTeams])
@@ -127,6 +159,13 @@ export function CrmWorkforceTeamPicker({
   async function assignTeam(team: TeamOption) {
     const canSelect = isTeamSelectableInContext(team, allowPlanningContext)
     if (!editable || lock.current || refreshing || uncertain || !canSelect) return
+    const intent: PendingWorkforceMutation = {
+      kind: 'TEAM',
+      cruiseId,
+      teamId: team.teamId,
+      expectedTeamRevision: team.revision,
+      existingAssignmentIds: new Set(activeAssignments.map(item => item.assignmentId)),
+    }
     lock.current = true
     setBusyKey(`team:${team.teamId}`)
     setError('')
@@ -137,9 +176,13 @@ export function CrmWorkforceTeamPicker({
         expectedTeamRevision: team.revision,
         ...(usePlanning ? { allowPlanningEstimate: true } : {}),
       })
+      setPendingMutation(null)
       onMutated()
     } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) setUncertain(true)
+      if (mutationOutcomeUnknown(cause)) {
+        setUncertain(true)
+        setPendingMutation(intent)
+      }
       setError(workforceMutationMessage(cause, 'Chưa phân công được đội nhân lực.'))
       if (cause instanceof ApiError && (cause.status === 409 || cause.code === 'WORKFORCE_TEAM_REVISION_STALE')) onMutated()
     } finally {
@@ -168,6 +211,14 @@ export function CrmWorkforceTeamPicker({
 
   async function assignIndividualMembers() {
     if (!editable || !selectedOffering || selectedMemberIds.length === 0 || lock.current || refreshing || uncertain) return
+    const intent: PendingWorkforceMutation = {
+      kind: 'INDIVIDUAL',
+      cruiseId,
+      offeringId: selectedOffering.offeringId,
+      duty: selectedOffering.duty as WorkforceDuty,
+      memberIds: [...selectedMemberIds],
+      existingAssignmentIds: new Set(activeAssignments.map(item => item.assignmentId)),
+    }
     lock.current = true
     setBusyKey(`offering:${selectedOffering.offeringId}`)
     setError('')
@@ -177,13 +228,65 @@ export function CrmWorkforceTeamPicker({
         duty: selectedOffering.duty as WorkforceDuty,
         memberIds: selectedMemberIds,
       })
+      setPendingMutation(null)
       setSelectedMemberIds([])
       setSelectedOfferingId('')
       onMutated()
     } catch (cause) {
-      if (mutationOutcomeUnknown(cause)) setUncertain(true)
+      if (mutationOutcomeUnknown(cause)) {
+        setUncertain(true)
+        setPendingMutation(intent)
+      }
       setError(workforceMutationMessage(cause, 'Chưa phân công được nhân sự thuê ngoài.'))
       if (cause instanceof ApiError && cause.status === 409) onMutated()
+    } finally {
+      lock.current = false
+      setBusyKey('')
+    }
+  }
+
+  async function reconcilePendingMutation() {
+    if (lock.current) return
+    if (!pendingMutation || pendingMutation.cruiseId !== cruiseId) {
+      setUncertain(false)
+      setError('')
+      setPendingMutation(null)
+      onMutated()
+      return
+    }
+    lock.current = true
+    setBusyKey('reconcile')
+    try {
+      const summary = await supplierWorkforceApi.summary(cruiseId)
+      const created = summary.assignments.filter(
+        item => item.status !== 'CANCELLED' && !pendingMutation.existingAssignmentIds.has(item.assignmentId),
+      )
+      const matched = created.filter(item =>
+        pendingMutation.kind === 'TEAM'
+          ? item.teamId === pendingMutation.teamId
+          : item.offeringId === pendingMutation.offeringId
+            && item.duty === pendingMutation.duty
+            && sameSortedIds(item.memberIds, pendingMutation.memberIds),
+      )
+      if (matched.length === 1) {
+        setUncertain(false)
+        setPendingMutation(null)
+        setError('')
+        if (pendingMutation.kind === 'INDIVIDUAL') {
+          setSelectedMemberIds([])
+          setSelectedOfferingId('')
+        }
+        onMutated()
+      } else if (matched.length === 0) {
+        setUncertain(false)
+        setPendingMutation(null)
+        setError('Chưa ghi nhận phân công mới trên máy chủ. Danh sách đã được đối chiếu để bạn kiểm tra lại.')
+        onMutated()
+      } else {
+        setError('Phát hiện nhiều bản ghi phân công mới cần đối chiếu thủ công. Vui lòng tải lại trang và kiểm tra danh sách đã phân công.')
+      }
+    } catch (cause) {
+      setError(workforceMutationMessage(cause, 'Chưa đối chiếu được trạng thái từ máy chủ. Thử lại trước khi gửi tiếp.'))
     } finally {
       lock.current = false
       setBusyKey('')
@@ -323,13 +426,10 @@ export function CrmWorkforceTeamPicker({
               tone="secondary"
               size="compact"
               autoWidth
-              onClick={() => {
-                setUncertain(false)
-                setError('')
-                onMutated()
-              }}
+              busy={busyKey === 'reconcile'}
+              onClick={() => void reconcilePendingMutation()}
             >
-              Tải lại trạng thái từ máy chủ
+              Đối chiếu trạng thái từ máy chủ
             </Button>
           )}
         </Notice>
@@ -412,7 +512,9 @@ export function CrmWorkforceTeamPicker({
       )}
 
       {selectableCount === 0 ? (
-        <Empty title="Chưa có lựa chọn phù hợp." />
+        <Empty title="Chưa có đội nhân lực phù hợp với chuyến này.">
+          <p>Kiểm tra lại định biên nhân lực đã duyệt hoặc sức chứa, phạm vi áp dụng của các đội tại danh mục nhà cung ứng.</p>
+        </Empty>
       ) : (
         <>
           <div className={styles.toolbar}>
@@ -438,7 +540,7 @@ export function CrmWorkforceTeamPicker({
                     key={key}
                     size="compact"
                     autoWidth
-                    tone={availability === key ? 'primary' : 'secondary'}
+                    tone={effectiveAvailability === key ? 'primary' : 'secondary'}
                     onClick={() => setAvailability(key)}
                   >
                     {label}
@@ -467,7 +569,19 @@ export function CrmWorkforceTeamPicker({
           )}
 
           {shipTeams.length === 0 && housekeepingTeams.length === 0 && (
-            <Empty title="Chưa có lựa chọn phù hợp." />
+            <Empty title="Không có đội phù hợp bộ lọc hiện tại.">
+              <Button
+                tone="secondary"
+                size="compact"
+                autoWidth
+                onClick={() => {
+                  setSearch('')
+                  setAvailability('ALL')
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            </Empty>
           )}
         </>
       )}

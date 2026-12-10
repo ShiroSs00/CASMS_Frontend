@@ -104,8 +104,9 @@ export function AsmCruiseHandoff({
   const contextVerified = readContext && !programContext.stale && contextIssues !== null
   const completionIssues = contextVerified ? contextIssues : rejectedIssues ?? contextIssues ?? []
 
+  const assigneeMatchesActor = !task.assigneeId || !access.userId || task.assigneeId === access.userId
   const mayRespond = active && taskFresh && Number.isSafeInteger(task.revision) && task.revision >= 0 &&
-    task.status === 'IN_PROGRESS' && task.canRespond === true && Boolean(task.assignee?.trim())
+    task.status === 'IN_PROGRESS' && task.canRespond === true && assigneeMatchesActor
   const canCompleteNow = Boolean(
     mayRespond && !pending
     && contextVerified
@@ -162,7 +163,13 @@ export function AsmCruiseHandoff({
     lock.current = true
     setBusy(true)
     setMutationError(null)
-    const intent = { cruiseId, action, revision: task.revision, response: action === 'ACCEPT' ? '' : responseText.trim() }
+    const intent: AsmHandoffIntent = {
+      cruiseId,
+      action,
+      revision: task.revision,
+      response: action === 'ACCEPT' ? '' : responseText.trim(),
+      actorId: access.userId,
+    }
     try {
       await respondAsmHandoff(intent)
       finishAction()
@@ -189,11 +196,13 @@ export function AsmCruiseHandoff({
           </div>
 
           {taskFresh && task.staffingStatus === 'PENDING_FINANCE' && <p>Đang chờ Tài chính tiếp nhận.</p>}
-          {task.assignee && (
+          {task.assignee ? (
             <div className={styles.avatarRow}>
               <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
               <span>Người thực hiện: <strong>{task.assignee}</strong></span>
             </div>
+          ) : (
+            <p className={styles.mutedNote}>Người thực hiện: <strong>Đã tiếp nhận</strong></p>
           )}
 
           <div>
