@@ -7,7 +7,7 @@ import { PermissionLink as Link } from '@/shared/ui'
 import { useSessionAccess } from '@/shared/auth'
 import { activeWorkspacePrefix } from '@/shared/routing'
 import { ApiError } from '@/shared/api'
-import { Badge, Button, ButtonLink, Empty, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, ButtonLink, Empty, Loading, Notice, Panel, Tabs } from '@/shared/ui'
 import { AdminShell } from '@/shared/ui/admin-shell'
 import { shipDeckCabinApi } from '../api/ship-deck-cabin-api'
 import { useFleetQuery } from '../hooks/useFleetQuery'
@@ -195,6 +195,8 @@ function ShipManagementContent({ id }: { id: string }) {
       ]).filter(item => item.visible)
 
   const backToDesign = isAdminWorkspace && state?.from === 'design' && tab === 'structure'
+  // Resolve stale or hand-edited deep links to a visible, authorized section.
+  if (!structureSubTabs.some(item => item.key === structureSub) && structureSubTabs[0]) structureSub = structureSubTabs[0].key
   const back = backToDesign ? (ship.shipTypeId ? `${wsBase}/ship-types/${ship.shipTypeId}` : `${wsBase}/ships`) : fleetPath
 
   return <AdminShell contextNavigation={{ ariaLabel: 'Thông tin trong tàu', label: ship.name, description: ship.code, parentTo: `${wsBase}/ships`, parentHref: fleetPath, parentState: state, items: sections.map(section => ({
@@ -255,24 +257,13 @@ function ShipManagementContent({ id }: { id: string }) {
 
     {tab === 'structure' && <>
       {structureSubTabs.length > 1 && (
-        <div className={styles.subTabBar} role="tablist" aria-label="Phân mục cấu trúc tàu">
-          {structureSubTabs.map(item => (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={structureSub === item.key}
-              className={structureSub === item.key ? `${styles.subTabBtn} ${styles.subTabBtnActive}` : styles.subTabBtn}
-              onClick={() => navigateTab('structure', item.key)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <Tabs id="ship-structure" label="Phân mục cấu trúc tàu" value={structureSub} items={structureSubTabs} onChange={next => navigateTab('structure', next)} />
       )}
+      <section role={structureSubTabs.length > 1 ? 'tabpanel' : undefined} id={`ship-structure-panel-${structureSub}`} aria-labelledby={structureSubTabs.length > 1 ? `ship-structure-tab-${structureSub}` : undefined} tabIndex={0}>
       {structureSub === 'model' && ShipRecordViewer && <Suspense fallback={<Loading label="Đang mở khung xem mô hình 3D…" />}><ShipRecordViewer key={id} ship={id} /></Suspense>}
       {structureSub === 'areas' && <ShipAreas key={id} shipId={id} initialDeck={requestedDeck} />}
       {(structureSub === 'decks' || structureSub === 'cabins') && <ShipInventory key={`${id}:${structureSub}:${requestedDeck}`} ship={ship} view={structureSub} initialDeck={requestedDeck} onDialog={setDialog} />}
+      </section>
     </>}
 
     {tab === 'areas' && <ShipAreas key={id} shipId={id} initialDeck={requestedDeck} />}

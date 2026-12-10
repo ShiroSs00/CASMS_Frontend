@@ -161,10 +161,14 @@
 .workspace {
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   gap: 28px;
   align-items: start;
   padding-bottom: 56px;
 }
+.sidebar { grid-column:1; grid-row:1; }
+.resultsCol { grid-column:2; grid-row:1 / span 2; }
+.workspace > .lookupBox { grid-column:1; grid-row:2; }
 
 .sidebar {
   position: sticky;
@@ -175,13 +179,14 @@
 }
 
 .filterPanel {
-  background: #fff;
-  border: 1px solid #d5e0e4;
-  border-radius: 12px;
-  padding: 18px;
-  display: grid;
-  gap: 16px;
+  background: var(--surface-default);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
 }
+.filterToggle { min-height:var(--control-height-large); padding:var(--space-3) var(--space-4); cursor:pointer; font-weight:600; color:var(--text-primary); }
+.filterToggle span { margin-inline-start:var(--space-2); font-size:var(--text-sm); font-weight:400; color:var(--text-secondary); }
+.filterToggle:focus-visible { outline:2px solid var(--brand-teal); outline-offset:var(--space-1); }
+.filterContents { display:grid; gap:var(--space-4); padding:0 var(--space-4) var(--space-4); }
 
 .filterHead {
   display: flex;
@@ -203,7 +208,8 @@
 .resetLink {
   border: 0;
   background: transparent;
-  padding: 4px 6px;
+  min-height: var(--control-height-default);
+  padding: var(--space-2);
   font: 600 12px/1.4 var(--font-family-body);
   color: var(--brand-teal, #0e6b7a);
   cursor: pointer;
@@ -247,7 +253,7 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--control-height-default);
   padding: 7px 10px;
   border: 1px solid #dce5e7;
   border-radius: 8px;
@@ -717,10 +723,15 @@
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:auto;
   }
   .sidebar {
     position: static;
+    display: contents;
   }
+  .filterPanel { grid-row:1; }
+  .resultsCol { grid-column:1; grid-row:2; }
+  .workspace > .lookupBox { grid-column:1; grid-row:3; }
   .heroVisual {
     inset: 0;
     opacity: 0.35;

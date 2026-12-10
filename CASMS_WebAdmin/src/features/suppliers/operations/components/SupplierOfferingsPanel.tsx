@@ -1,8 +1,10 @@
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ActionOverflowMenu, Modal, useUnsavedFormGuard, Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
+import { useReadQuery } from '@/shared/api'
+import { CatalogPicker } from '@/shared/ui/CatalogPicker'
 import {
   supplierV3Api,
   type ReferenceOption,
@@ -41,13 +43,26 @@ import {
 } from '../model/supplier-v3'
 import styles from './SupplierOperations.module.css'
 
-type CatalogState = {
-  loading: boolean
-  error: string | null
-  items: ReferenceOption[]
-}
+type CatalogQuery = { data: ReferenceOption[] | null; loading: boolean; refreshing?: boolean; error: Error | null; retry: () => void }
 
-const initialCatalogState: CatalogState = { loading: false, error: null, items: [] }
+/** Compose the existing searchable selector; manual canonical IDs remain an explicit recovery path. */
+function OfferingCatalogPicker({ id, label, value, query, disabled, onChange }: {
+  id: string; label: string; value: string; query: CatalogQuery; disabled: boolean; onChange: (value: string) => void
+}) {
+  const items = query.data ?? []
+  const loading = query.loading || Boolean(query.refreshing)
+  return <div>
+    <CatalogPicker id={id} label={label} placeholder="Chọn từ danh mục" emptyMessage="Danh mục hiện chưa có lựa chọn. Bạn có thể tải lại hoặc nhập mã tham chiếu đã xác minh."
+      value={value} options={items} loading={loading} loadError={query.error ? formatSupplierV3Error(query.error, 'Chưa tải được danh mục.') : ''}
+      readOnly={disabled} retry={query.retry} onBlur={() => {}} onChange={onChange} />
+    {!loading && (query.error || items.length === 0) && <details>
+      <summary>Nhập mã tham chiếu đã có</summary>
+      <Field htmlFor={`${id}-manual`} label={label} hint="Chỉ dùng mã định danh đã được xác minh. Hệ thống vẫn kiểm tra nguồn cung ứng khi lưu.">
+        <input id={`${id}-manual`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
+      </Field>
+    </details>}
+  </div>
+}
 
 export function SupplierOfferingsPanel({
   supplierId,
@@ -97,9 +112,12 @@ export function SupplierOfferingsPanel({
     error: string | null
   }>({ key: '', items: [], error: null })
 
-  const [servicesCatalog, setServicesCatalog] = useState<CatalogState>(initialCatalogState)
-  const [activitiesCatalog, setActivitiesCatalog] = useState<CatalogState>(initialCatalogState)
-  const [excursionsCatalog, setExcursionsCatalog] = useState<CatalogState>(initialCatalogState)
+  const servicesQuery = useReadQuery('supplier-offering-services', useCallback(signal => supplierV3Api.listServiceOptions(signal), []))
+  const activitiesQuery = useReadQuery('supplier-offering-activities', useCallback(signal => supplierV3Api.listActivityCatalogOptions(signal), []))
+  const excursionsQuery = useReadQuery(`supplier-offering-excursions:${supplierId}`, useCallback(signal => supplierV3Api.listExcursionDefinitionOptions(supplierId, signal), [supplierId]))
+  const servicesCatalog = { items: servicesQuery.data ?? [] }
+  const activitiesCatalog = { items: activitiesQuery.data ?? [] }
+  const excursionsCatalog = { items: excursionsQuery.data ?? [] }
   const [ships, setShips] = useState<ShipReference[]>([])
   const [areasState, setAreasState] = useState<{
     shipId: string
@@ -165,42 +183,6 @@ export function SupplierOfferingsPanel({
   // Load reference catalogs independently so partial permission limitations do not block the workspace.
   useEffect(() => {
     const controller = new AbortController()
-    void supplierV3Api
-      .listServiceOptions(controller.signal)
-      .then((items) => !controller.signal.aborted && setServicesCatalog({ loading: false, error: null, items }))
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setServicesCatalog({
-          loading: false,
-          error: formatSupplierV3Error(err, 'Chưa tải được danh mục dịch vụ.'),
-          items: [],
-        })
-      })
-
-    void supplierV3Api
-      .listActivityCatalogOptions(controller.signal)
-      .then((items) => !controller.signal.aborted && setActivitiesCatalog({ loading: false, error: null, items }))
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setActivitiesCatalog({
-          loading: false,
-          error: formatSupplierV3Error(err, 'Chưa tải được danh mục hoạt động.'),
-          items: [],
-        })
-      })
-
-    void supplierV3Api
-      .listExcursionDefinitionOptions(supplierId, controller.signal)
-      .then((items) => !controller.signal.aborted && setExcursionsCatalog({ loading: false, error: null, items }))
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setExcursionsCatalog({
-          loading: false,
-          error: formatSupplierV3Error(err, 'Chưa tải được danh mục tour trên bờ.'),
-          items: [],
-        })
-      })
-
     void supplierV3Api
       .listShips(controller.signal)
       .then((items) => !controller.signal.aborted && setShips(items))
@@ -806,125 +788,13 @@ export function SupplierOfferingsPanel({
                 />
               </Field>
 
-              {sourceKind === 'SERVICE' && (
-                <Field
-                  htmlFor="offering-service"
-                  label="Dịch vụ trên tàu *"
-                  error={servicesCatalog.error ?? undefined}
-                >
-                  {servicesCatalog.items.length > 0 ? (
-                    <select
-                      id="offering-service"
-                      className={controls.select}
-                      value={draft.serviceId}
-                      onChange={(e) => {
-                        const nextServiceId = e.target.value
-                        const chosen = servicesCatalog.items.find(item => item.id === nextServiceId)
-                        const suggested = suggestCompatibleOfferingUnit('SERVICE', chosen?.unitCode)
-                        setDraft((d) => ({
-                          ...d,
-                          serviceId: nextServiceId,
-                          unit: !d.unit && suggested && references.data?.units.includes(suggested) ? suggested : d.unit,
-                        }))
-                      }}
-                      required
-                    >
-                      <option value="">— Chọn dịch vụ —</option>
-                      {servicesCatalog.items.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      id="offering-service"
-                      className={controls.input}
-                      placeholder="Nhập mã dịch vụ (nếu chưa tải được danh mục)"
-                      value={draft.serviceId}
-                      onChange={(e) => {
-                        const nextServiceId = e.target.value
-                        const chosen = servicesCatalog.items.find(item => item.id === nextServiceId)
-                        const suggested = suggestCompatibleOfferingUnit('SERVICE', chosen?.unitCode)
-                        setDraft((d) => ({
-                          ...d,
-                          serviceId: nextServiceId,
-                          unit: !d.unit && suggested && references.data?.units.includes(suggested) ? suggested : d.unit,
-                        }))
-                      }}
-                      required
-                    />
-                  )}
-                </Field>
-              )}
-
-              {sourceKind === 'ACTIVITY' && (
-                <Field
-                  htmlFor="offering-activity"
-                  label="Hoạt động trên tàu *"
-                  error={activitiesCatalog.error ?? undefined}
-                >
-                  {activitiesCatalog.items.length > 0 ? (
-                    <select
-                      id="offering-activity"
-                      className={controls.select}
-                      value={draft.activityId}
-                      onChange={(e) => setDraft((d) => ({ ...d, activityId: e.target.value }))}
-                      required
-                    >
-                      <option value="">— Chọn hoạt động mẫu —</option>
-                      {activitiesCatalog.items.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      id="offering-activity"
-                      className={controls.input}
-                      placeholder="Nhập mã hoạt động mẫu"
-                      value={draft.activityId}
-                      onChange={(e) => setDraft((d) => ({ ...d, activityId: e.target.value }))}
-                      required
-                    />
-                  )}
-                </Field>
-              )}
-
-              {sourceKind === 'EXCURSION' && (
-                <Field
-                  htmlFor="offering-excursion"
-                  label="Tour trên bờ *"
-                  error={excursionsCatalog.error ?? undefined}
-                >
-                  {excursionsCatalog.items.length > 0 ? (
-                    <select
-                      id="offering-excursion"
-                      className={controls.select}
-                      value={draft.excursionId}
-                      onChange={(e) => setDraft((d) => ({ ...d, excursionId: e.target.value }))}
-                      required
-                    >
-                      <option value="">— Chọn danh mục tour trên bờ —</option>
-                      {excursionsCatalog.items.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      id="offering-excursion"
-                      className={controls.input}
-                      placeholder="Nhập mã danh mục tour trên bờ"
-                      value={draft.excursionId}
-                      onChange={(e) => setDraft((d) => ({ ...d, excursionId: e.target.value }))}
-                      required
-                    />
-                  )}
-                </Field>
-              )}
+              {sourceKind === 'SERVICE' && <OfferingCatalogPicker id="offering-service" label="Dịch vụ trên tàu *" value={draft.serviceId} query={servicesQuery} disabled={busy || unknownOutcome} onChange={serviceId => {
+                  const chosen = servicesCatalog.items.find(item => item.id === serviceId)
+                  const suggested = suggestCompatibleOfferingUnit('SERVICE', chosen?.unitCode)
+                  setDraft(d => ({ ...d, serviceId, unit: !d.unit && suggested && references.data?.units.includes(suggested) ? suggested : d.unit }))
+                }} />}
+              {sourceKind === 'ACTIVITY' && <OfferingCatalogPicker id="offering-activity" label="Hoạt động trên tàu *" value={draft.activityId} query={activitiesQuery} disabled={busy || unknownOutcome} onChange={activityId => setDraft(d => ({ ...d, activityId }))} />}
+              {sourceKind === 'EXCURSION' && <OfferingCatalogPicker id="offering-excursion" label="Tour trên bờ *" value={draft.excursionId} query={excursionsQuery} disabled={busy || unknownOutcome} onChange={excursionId => setDraft(d => ({ ...d, excursionId }))} />}
 
               {sourceKind === 'WORKFORCE' && (
                 <Field

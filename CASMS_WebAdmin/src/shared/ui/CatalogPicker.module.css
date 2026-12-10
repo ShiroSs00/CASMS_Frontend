@@ -1,0 +1,11 @@
+.sourcePicker { display:grid; gap:var(--space-3); min-width:0; }
+.sourcePicker p { margin:0; line-height:var(--leading-body); }
+.sourcePicker > div:last-child { display:grid; gap:var(--space-2); }
+.sourcePicker select { max-width:100%; }
+.muted { color:var(--text-secondary); font-size:var(--text-sm); }
+.error { color:var(--danger); font-size:var(--text-sm); }
+.portPicker { grid-template-columns:minmax(0,1fr) minmax(0,2fr); align-items:start; }
+.portPicker > div:last-child { grid-column:1 / -1; }
+.portPicker > div:last-child:empty { display:none; }
+@container planning (max-width:640px) { .portPicker { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:640px) { .portPicker { grid-template-columns:minmax(0,1fr); } }
