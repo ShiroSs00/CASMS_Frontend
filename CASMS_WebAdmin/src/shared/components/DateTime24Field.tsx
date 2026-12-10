@@ -45,6 +45,8 @@ export type VietnameseDateFieldProps = {
   value?: string
   defaultValue?: string
   onChange?: (isoDate: string, rawText: string) => void
+  onDraftChange?: (rawText: string) => void
+  onIncompleteChange?: (incomplete: boolean) => void
   onBlur?: () => void
   minDate?: string
   maxDate?: string
@@ -58,7 +60,8 @@ export type VietnameseDateFieldProps = {
 
 /**
  * Locale-independent Vietnamese dd/MM/yyyy date input with an accessible
- * top-layer Vietnamese calendar popover. Emits canonical YYYY-MM-DD LocalDate strings.
+ * top-layer Vietnamese calendar popover. Emits canonical YYYY-MM-DD LocalDate strings
+ * only when valid or explicitly cleared; preserves partial/invalid raw drafts locally.
  */
 export function VietnameseDateField({
   id,
@@ -68,6 +71,8 @@ export function VietnameseDateField({
   value,
   defaultValue = '',
   onChange,
+  onDraftChange,
+  onIncompleteChange,
   onBlur,
   minDate,
   maxDate,
@@ -80,8 +85,8 @@ export function VietnameseDateField({
 }: VietnameseDateFieldProps) {
   const controlled = value !== undefined
   const [uncontrolledIso, setUncontrolledIso] = useState(defaultValue)
-  const currentIso = controlled ? value : uncontrolledIso
-  const [textOverride, setTextOverride] = useState<{ baseIso: string; text: string } | null>(null)
+  const currentIso = controlled ? (value ?? '') : uncontrolledIso
+  const [draft, setDraft] = useState<{ baseIso: string; text: string } | null>(null)
   const [touched, setTouched] = useState(false)
   const [open, setOpen] = useState(false)
 
@@ -96,26 +101,58 @@ export function VietnameseDateField({
   const popoverRef = useRef<HTMLDivElement>(null)
   const popoverId = useId()
 
-  const displayText = textOverride && textOverride.baseIso === currentIso
-    ? textOverride.text
+  const displayText = draft && draft.baseIso === currentIso
+    ? draft.text
     : formatVietnameseDate(currentIso)
 
   const parsedDisplay = parseVietnameseDateInput(displayText)
-  let internalError: string | undefined
-  if (touched) {
+  const isOutOfRange = parsedDisplay.valid && !parsedDisplay.empty && Boolean(
+    (minDate && parsedDisplay.iso < minDate) || (maxDate && parsedDisplay.iso > maxDate),
+  )
+  const isIncomplete = (!parsedDisplay.empty && !parsedDisplay.valid) || isOutOfRange
+
+  const validationMessage = (() => {
     if (required && parsedDisplay.empty) {
-      internalError = 'Vui lòng nhập ngày theo định dạng dd/MM/yyyy.'
-    } else if (!parsedDisplay.empty && !parsedDisplay.valid) {
-      internalError = 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.'
-    } else if (parsedDisplay.valid && parsedDisplay.iso) {
+      return 'Vui lòng nhập ngày theo định dạng dd/MM/yyyy.'
+    }
+    if (!parsedDisplay.empty && !parsedDisplay.valid) {
+      return 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.'
+    }
+    if (parsedDisplay.valid && parsedDisplay.iso) {
       if (minDate && parsedDisplay.iso < minDate) {
-        internalError = `Ngày không được trước ${formatVietnameseDate(minDate)}.`
-      } else if (maxDate && parsedDisplay.iso > maxDate) {
-        internalError = `Ngày không được sau ${formatVietnameseDate(maxDate)}.`
+        return `Ngày không được trước ${formatVietnameseDate(minDate)}.`
+      }
+      if (maxDate && parsedDisplay.iso > maxDate) {
+        return `Ngày không được sau ${formatVietnameseDate(maxDate)}.`
       }
     }
-  }
+    return undefined
+  })()
+
+  const internalError = touched ? validationMessage : undefined
   const resolvedError = error || internalError
+
+  // Sync native constraint validation so forms without noValidate block stale submissions.
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.setCustomValidity(isIncomplete ? (validationMessage ?? 'Ngày không hợp lệ.') : '')
+  }, [isIncomplete, validationMessage])
+
+  // Prevent stale canonical submission in <form noValidate> consumers that do not wire onIncompleteChange.
+  useEffect(() => {
+    if (!isIncomplete || onIncompleteChange) return
+    const form = inputRef.current?.form
+    if (!form) return
+    const handleCaptureSubmit = (event: SubmitEvent) => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setTouched(true)
+      inputRef.current?.focus()
+    }
+    form.addEventListener('submit', handleCaptureSubmit, { capture: true })
+    return () => form.removeEventListener('submit', handleCaptureSubmit, { capture: true })
+  }, [isIncomplete, onIncompleteChange])
 
   useLayoutEffect(() => {
     const picker = popoverRef.current
@@ -157,36 +194,45 @@ export function VietnameseDateField({
 
   function commitIso(nextIso: string, formatted: string) {
     if (!controlled) setUncontrolledIso(nextIso)
-    setTextOverride(null)
+    setDraft(null)
+    onDraftChange?.(formatted)
+    onIncompleteChange?.(false)
     onChange?.(nextIso, formatted)
   }
 
   function handleTextChange(raw: string) {
+    onDraftChange?.(raw)
     const parsed = parseVietnameseDateInput(raw)
     if (parsed.empty) {
-      setTextOverride({ baseIso: '', text: '' })
+      setDraft(null)
       if (!controlled) setUncontrolledIso('')
+      onIncompleteChange?.(false)
       onChange?.('', '')
       return
     }
     if (parsed.valid) {
       const outOfRange = Boolean((minDate && parsed.iso < minDate) || (maxDate && parsed.iso > maxDate))
       if (!outOfRange) {
-        setTextOverride({ baseIso: parsed.iso, text: raw })
+        setDraft({ baseIso: parsed.iso, text: raw })
         if (!controlled) setUncontrolledIso(parsed.iso)
+        onIncompleteChange?.(false)
         onChange?.(parsed.iso, raw)
         return
       }
     }
-    setTextOverride({ baseIso: currentIso, text: raw })
-    onChange?.('', raw)
+    // Partial, invalid, or out-of-range input: preserve raw draft locally without wiping canonical value.
+    setDraft({ baseIso: currentIso, text: raw })
+    onIncompleteChange?.(true)
   }
 
   function handleInputBlur() {
     setTouched(true)
     const parsed = parseVietnameseDateInput(displayText)
-    if (parsed.valid && !parsed.empty) {
-      setTextOverride(null)
+    const outOfRange = parsed.valid && !parsed.empty && Boolean(
+      (minDate && parsed.iso < minDate) || (maxDate && parsed.iso > maxDate),
+    )
+    if (parsed.valid && !parsed.empty && !outOfRange) {
+      setDraft(null)
     }
     onBlur?.()
   }
@@ -241,7 +287,7 @@ export function VietnameseDateField({
 
   const control = (
     <div ref={wrapperRef} className={styles.dateWrapper}>
-      {name && <input type="hidden" name={name} value={currentIso} />}
+      {name && <input type="hidden" name={name} value={isIncomplete ? '' : currentIso} />}
       <div className={controlClass}>
         <input
           ref={inputRef}
@@ -249,7 +295,7 @@ export function VietnameseDateField({
           type="text"
           inputMode="numeric"
           autoComplete="off"
-          maxLength={10}
+          maxLength={20}
           placeholder={placeholder}
           required={required}
           disabled={disabled}
@@ -432,34 +478,84 @@ export function DateTime24Field({
   error,
 }: DateTime24FieldProps) {
   const [uncontrolled, setUncontrolled] = useState(defaultValue)
+  const [dateTouched, setDateTouched] = useState(false)
   const [timeTouched, setTimeTouched] = useState(false)
+  const [pending, setPending] = useState<{ baseValue: string; date: string; time: string } | null>(null)
+  const [dateIncompleteState, setDateIncompleteState] = useState<{ base: string; incomplete: boolean }>({ base: '', incomplete: false })
+  const [timeIncompleteState, setTimeIncompleteState] = useState<{ base: string; incomplete: boolean }>({ base: '', incomplete: false })
+  const groupRef = useRef<HTMLDivElement>(null)
   const controlled = value !== undefined
-  const current = controlled ? value : uncontrolled
-  const { date, time, seconds } = parseWallDateTime(current)
-  const timeWithPrecision = seconds ? `${time}:${seconds}` : time
+  const current = controlled ? (value ?? '') : uncontrolled
+  const { date: canonicalDate, time: canonicalTime, seconds } = parseWallDateTime(current)
+  const canonicalTimeWithPrecision = seconds ? `${canonicalTime}:${seconds}` : canonicalTime
+  const activePending = pending && pending.baseValue === current ? pending : null
+  const date = canonicalDate || activePending?.date || ''
+  const timeWithPrecision = canonicalTimeWithPrecision || activePending?.time || ''
+  const dateIncomplete = dateIncompleteState.base === date && dateIncompleteState.incomplete
+  const timeIncomplete = timeIncompleteState.base === timeWithPrecision && timeIncompleteState.incomplete
   const parsedTime = parseDirectTime24Input(timeWithPrecision)
+  const pairIncomplete = Boolean(date) !== !parsedTime.empty
+  const compositeIncomplete = dateIncomplete || timeIncomplete || pairIncomplete || (!parsedTime.empty && !parsedTime.valid)
   const timeInvalid = timeTouched && !parsedTime.empty && !parsedTime.valid
-  const resolvedError = error ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
+  const dateInvalid = dateTouched && dateIncomplete
+  const resolvedError = error
+    ?? (dateInvalid ? 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.' : undefined)
+    ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
   const displayLabel = label ?? ariaLabel ?? 'Ngày và giờ (24 giờ HH:mm)'
   const effectiveHint = hint !== undefined ? hint : (label ? 'Định dạng dd/MM/yyyy và giờ 24h (HH:mm)' : undefined)
 
-  function emit(nextDate: string, nextTime: string, keepSeconds: boolean) {
+  // Block stale canonical submission in <form noValidate> consumers that do not wire onIncompleteChange.
+  useEffect(() => {
+    if (!compositeIncomplete || onIncompleteChange) return
+    const form = groupRef.current?.closest('form')
+    if (!form) return
+    const handleCaptureSubmit = (event: SubmitEvent) => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setTimeTouched(true)
+      const targetId = dateIncomplete ? `${id}-date` : `${id}-time`
+      document.getElementById(targetId)?.focus()
+    }
+    form.addEventListener('submit', handleCaptureSubmit, { capture: true })
+    return () => form.removeEventListener('submit', handleCaptureSubmit, { capture: true })
+  }, [compositeIncomplete, dateIncomplete, id, onIncompleteChange])
+
+  function emit(
+    nextDate: string,
+    nextTime: string,
+    keepSeconds: boolean,
+    nextDateIncomplete = dateIncomplete,
+    nextTimeIncomplete = timeIncomplete,
+  ) {
     const parsed = parseDirectTime24Input(nextTime)
-    const incomplete = (Boolean(nextDate) !== !parsed.empty)
+    const nextPairIncomplete = Boolean(nextDate) !== !parsed.empty
+    const nextCompositeIncomplete = nextDateIncomplete
+      || nextTimeIncomplete
+      || nextPairIncomplete
       || (!parsed.empty && !parsed.valid)
-    onIncompleteChange?.(incomplete)
+    onIncompleteChange?.(nextCompositeIncomplete)
+
+    if (!nextDate && !parsed.empty) {
+      // Explicit date clear (or time entered before date): preserve time draft locally.
+      setPending({ baseValue: '', date: '', time: parsed.valid ? parsed.normalized : nextTime })
+      if (!controlled) setUncontrolled('')
+      if (current !== '') onChange?.('')
+      return
+    }
+
     const combined = combineWallDateTime(
       nextDate,
       parsed.valid ? parsed.normalized : nextTime,
       keepSeconds && !parsed.hasSubMinutePrecision ? seconds : undefined,
     )
+    setPending(null)
     if (!controlled) setUncontrolled(combined)
     onChange?.(combined)
   }
 
   const controls = (
-    <div className={styles.dateTimeGroup}>
-      {name && <input type="hidden" name={name} value={current} />}
+    <div ref={groupRef} className={styles.dateTimeGroup}>
+      {name && <input type="hidden" name={name} value={compositeIncomplete ? '' : current} />}
       <VietnameseDateField
         id={`${id}-date`}
         minDate={minDate}
@@ -470,7 +566,16 @@ export function DateTime24Field({
         ariaLabel={`${displayLabel} — ngày (dd/MM/yyyy)`}
         value={date}
         error={error}
-        onChange={nextDate => emit(nextDate, timeWithPrecision, true)}
+        onBlur={() => setDateTouched(true)}
+        onIncompleteChange={inc => {
+          setDateIncompleteState({ base: date, incomplete: inc })
+          const nextComposite = inc || timeIncomplete || pairIncomplete || (!parsedTime.empty && !parsedTime.valid)
+          onIncompleteChange?.(nextComposite)
+        }}
+        onChange={nextDate => {
+          setDateIncompleteState({ base: nextDate, incomplete: false })
+          emit(nextDate, timeWithPrecision, true, false, timeIncomplete)
+        }}
       />
       <Time24Field
         id={`${id}-time`}
@@ -481,7 +586,17 @@ export function DateTime24Field({
         value={timeWithPrecision}
         error={resolvedError}
         onBlur={() => setTimeTouched(true)}
-        onChange={nextTime => emit(date, nextTime, false)}
+        onIncompleteChange={inc => {
+          setTimeIncompleteState({ base: timeWithPrecision, incomplete: inc })
+          const nextComposite = dateIncomplete || inc || pairIncomplete
+          onIncompleteChange?.(nextComposite)
+        }}
+        onChange={nextTime => {
+          const parsedNext = parseDirectTime24Input(nextTime)
+          const nextTimeInc = !parsedNext.empty && !parsedNext.valid
+          setTimeIncompleteState({ base: parsedNext.valid ? parsedNext.normalized : nextTime, incomplete: nextTimeInc })
+          emit(date, nextTime, false, dateIncomplete, nextTimeInc)
+        }}
       />
     </div>
   )
