@@ -62,8 +62,8 @@ function WindowEditor({ row, busy, blocked, error, onSave, onClose }: {
       <Field htmlFor="window-from" label="Hiệu lực từ ngày *"><input id="window-from" name="validFrom" type="date" defaultValue={row?.validFrom} required/></Field>
       <Field htmlFor="window-to" label="Hiệu lực đến ngày"><input id="window-to" name="validTo" type="date" defaultValue={row?.validTo ?? ''}/></Field>
       <fieldset><legend>Ngày áp dụng *</legend>{windowDays.map(([day,label]) => <div key={day}><label><input type="checkbox" name="days" value={day} defaultChecked={row?.daysOfWeek.includes(day)}/>{label}</label></div>)}</fieldset>
-      <Time24Field id="window-start" name="start" label="Giờ bắt đầu tại cảng *" defaultValue={row?.localStartTime?.slice(0, 5) ?? ''} required/>
-      <Time24Field id="window-end" name="end" label="Giờ kết thúc tại cảng *" defaultValue={row?.localEndTime?.slice(0, 5) ?? ''} required/>
+      <Time24Field id="window-start" name="start" label="Giờ bắt đầu tại cảng *" defaultValue={row?.localStartTime ?? ''} required/>
+      <Time24Field id="window-end" name="end" label="Giờ kết thúc tại cảng *" defaultValue={row?.localEndTime ?? ''} required/>
       <Field htmlFor="window-source" label="Nguồn xác nhận *"><select id="window-source" name="sourceType" defaultValue={row?.sourceType ?? ''} required><option value="">Chọn nguồn</option><option value="PORT_AUTHORITY">Cơ quan quản lý cảng</option><option value="PORT_AGENT">Đại lý cảng</option></select></Field>
       <Field htmlFor="window-reference" label="Thông tin tham chiếu *"><textarea id="window-reference" name="reference" defaultValue={row?.sourceReference} required maxLength={2000}/></Field>
       <Field htmlFor="window-source-date" label="Ngày hiệu lực của nguồn"><input id="window-source-date" name="sourceDate" type="date" defaultValue={row?.sourceEffectiveDate ?? ''}/></Field>

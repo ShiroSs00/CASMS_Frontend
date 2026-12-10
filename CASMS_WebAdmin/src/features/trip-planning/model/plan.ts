@@ -1,4 +1,5 @@
 import { parseDepartureMinute, type DepartureWindowInputs } from '@/domain/trip-departure-window'
+import { formatTime24Display } from '@/shared/lib/journey-time'
 import { businessCopy } from '@/shared/i18n/business-copy'
 import type { CurrentTrip, CurrentVersion, CurrentDay, CurrentStop, CurrentEntry, EntryLocation } from '../api/current-contract'
 
@@ -41,7 +42,7 @@ export const entrySourceTitle = (entry: Entry): string | null =>
       : entry.serviceName ?? null
 export const stopPortCode = (stop: Stop): string | null => stop.portCode ?? null
 export const newKey = () => crypto.randomUUID()
-export const shortTime = (time: string | null | undefined) => time?.slice(0, 5) ?? 'Chưa có giờ'
+export const shortTime = (time: string | null | undefined) => formatTime24Display(time, 'Chưa có giờ')
 export const timeNumber = (day: number, time: string | null) => (day - 1) * 86400 + (time ? time.split(':').reduce((sum, part, index) => sum + Number(part) * [3600,60,1][index], 0) : 0)
 export function deriveShoreExcursionEnd(
   startDayNumber: number,
