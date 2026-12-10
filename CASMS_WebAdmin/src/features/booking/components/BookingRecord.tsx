@@ -86,7 +86,7 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
           <td>{bookingBirthDate(person.dateOfBirth)}<br />{bookingNationalityName(person.nationality)}</td>
           <td>{person.email ?? 'Chưa cung cấp'}<br />{person.phoneNumber ?? 'Chưa cung cấp'}</td>
           <td>{person.cabinNumber ?? (person.cabinSelectionMode === 'CATEGORY_HOLD' ? 'Giữ chỗ theo hạng' : 'Chưa phân cabin')}</td>
-          <td>{person.selectedFare?.templateName ?? person.tourPackageName ?? (rooms.mode === 'cabin-only' ? 'Phòng độc lập V3' : rooms.mode === 'unverified' ? '—' : 'Chưa chọn gói')}</td>
+          <td>{person.selectedFare?.templateName ?? person.tourPackageName ?? (rooms.mode === 'cabin-only' ? 'Phòng độc lập' : rooms.mode === 'unverified' ? '—' : 'Chưa chọn gói')}</td>
           <td><Badge label={person.participationStatus === 'Active' ? 'Tham gia' : 'Đã hủy'} tone={person.participationStatus === 'Active' ? 'success' : 'neutral'} /></td>
         </tr>)}
       </DataTable> : <Empty title="Chưa có thông tin hành khách" />}

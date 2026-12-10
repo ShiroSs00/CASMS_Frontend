@@ -596,7 +596,7 @@ export function SupplierStationsPanel({
                   <input
                     id="station-area"
                     className={controls.input}
-                    placeholder="Chọn tàu để tải khu vực hoặc nhập UUID khu vực"
+                    placeholder="Chọn tàu để tải khu vực hoặc nhập mã khu vực"
                     value={areaId}
                     disabled={!canSaveStation || !selectedShipId || busy}
                     onChange={(e) => setAreaId(e.target.value)}
@@ -619,7 +619,7 @@ export function SupplierStationsPanel({
                     onChange={(e) => setTerminalId(e.target.value)}
                     required
                   >
-                    <option value="">— Chọn máy POS —</option>
+                    <option value="">— Chọn thiết bị bán hàng —</option>
                     {terminalsForSelectedArea
                       .filter((pos) => (pos.enabled && pos.permissions.includes('SERVICE_READ')) || pos.terminalId === terminalId)
                       .map((pos) => (
@@ -632,7 +632,7 @@ export function SupplierStationsPanel({
                   <input
                     id="station-pos"
                     className={controls.input}
-                    placeholder="Không thấy POS ở khu vực này — kiểm tra module POS hoặc nhập UUID POS"
+                    placeholder="Chưa có thiết bị bán hàng ở khu vực này — kiểm tra cấu hình hoặc nhập mã thiết bị"
                     value={terminalId}
                     disabled={!canSaveStation || !selectedShipId || busy}
                     onChange={(e) => setTerminalId(e.target.value)}

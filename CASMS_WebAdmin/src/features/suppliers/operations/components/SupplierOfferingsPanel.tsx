@@ -666,7 +666,7 @@ export function SupplierOfferingsPanel({
                       </div>
                       {sourceDisplay.referenceId && (
                         <div className={`${styles.defItem} ${styles.fullSpan}`}>
-                          <dt>Mã tham chiếu kỹ thuật (UUID)</dt>
+                          <dt>Mã tham chiếu</dt>
                           <dd className={styles.mono}>{sourceDisplay.referenceId}</dd>
                         </div>
                       )}
@@ -840,7 +840,7 @@ export function SupplierOfferingsPanel({
                     <input
                       id="offering-service"
                       className={controls.input}
-                      placeholder="Nhập UUID dịch vụ (nếu chưa tải được danh mục)"
+                      placeholder="Nhập mã dịch vụ (nếu chưa tải được danh mục)"
                       value={draft.serviceId}
                       onChange={(e) => {
                         const nextServiceId = e.target.value
@@ -883,7 +883,7 @@ export function SupplierOfferingsPanel({
                     <input
                       id="offering-activity"
                       className={controls.input}
-                      placeholder="Nhập UUID hoạt động mẫu"
+                      placeholder="Nhập mã hoạt động mẫu"
                       value={draft.activityId}
                       onChange={(e) => setDraft((d) => ({ ...d, activityId: e.target.value }))}
                       required
@@ -917,7 +917,7 @@ export function SupplierOfferingsPanel({
                     <input
                       id="offering-excursion"
                       className={controls.input}
-                      placeholder="Nhập UUID danh mục tour trên bờ"
+                      placeholder="Nhập mã danh mục tour trên bờ"
                       value={draft.excursionId}
                       onChange={(e) => setDraft((d) => ({ ...d, excursionId: e.target.value }))}
                       required

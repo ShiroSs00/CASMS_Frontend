@@ -281,7 +281,7 @@ export function SupplierWorkforcePanel({
 
         {panelSuccess && (
           <div style={{ marginBottom: 'var(--space-3)' }}>
-            <Notice tone="success" title="Đã cập nhật roster nhân sự">
+            <Notice tone="success" title="Đã cập nhật danh sách nhân sự">
               {panelSuccess}
             </Notice>
           </div>
@@ -297,7 +297,7 @@ export function SupplierWorkforcePanel({
             </Button>
           </Notice>
         ) : members.length === 0 ? (
-          <Empty title="Chưa có nhân sự nào trong roster">
+          <Empty title="Chưa có nhân sự nào trong danh sách">
             <p className={styles.subtext}>
               {statusFilter
                 ? 'Không có nhân sự phù hợp với bộ lọc trạng thái đang chọn.'
