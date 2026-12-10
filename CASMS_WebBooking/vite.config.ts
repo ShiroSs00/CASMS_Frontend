@@ -1,6 +1,8 @@
 import { fileURLToPath, URL } from 'node:url'
 
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
+import { validateProductionApi } from './scripts/api-config.ts'
 import { defineConfig, loadEnv, normalizePath } from 'vite'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
@@ -28,9 +30,13 @@ export function resolveApiProxyTarget(mode: string, env: Record<string, string>)
   return configured || 'http://127.0.0.1:8080'
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const appDir = fileURLToPath(new URL('.', import.meta.url))
   const env = loadEnv(mode, appDir, '')
+  if (command === 'build') {
+    const config = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url), 'utf8'))
+    validateProductionApi(env.VITE_API_BASE_URL, config.rewrites ?? [])
+  }
   const apiTarget = resolveApiProxyTarget(mode, env)
   const target = new URL(apiTarget)
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('CASMS_API_PROXY_TARGET must be an HTTP(S) origin without credentials or a path.')

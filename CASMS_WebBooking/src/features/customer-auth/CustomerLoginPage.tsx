@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Button, Field, Notice, PageHeader, Panel } from '@/shared/ui'
 import styles from './CustomerLoginPage.module.css'
+import { customerLoginError } from './login-error'
 import { useCustomerAuth } from './useCustomerAuth'
 import { safeLoginReference, safeNextPath } from './login-redirect'
 
@@ -39,7 +40,7 @@ export function CustomerLoginPage() {
       await login(username.trim(), password)
       navigate(nextPath, { replace: true })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Đăng nhập chưa thành công. Kiểm tra lại thông tin tài khoản.')
+      setError(customerLoginError(reason))
     } finally {
       lock.current = false
       setBusy(false)
