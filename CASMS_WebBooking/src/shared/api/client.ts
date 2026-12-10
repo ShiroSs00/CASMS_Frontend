@@ -1,6 +1,7 @@
 import { shipModelErrorMessage } from './ship-model-errors'
 import { prepareCreateBody } from './create-body'
 import { businessErrorMessage } from './business-errors'
+import { resolveApiBaseUrl } from './api-base-url'
 import { apiPermissionRequirement, getSessionAccess, hasPermissions } from '@/shared/auth'
 
 type ApiEnvelope<T> = { success: boolean; message?: string; error?: string; code?: string; data?: T; details?: unknown }
@@ -46,7 +47,10 @@ export function subscribeApiUnauthorized(listener: () => void) {
   unauthorizedListeners.add(listener)
   return () => { unauthorizedListeners.delete(listener) }
 }
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+const baseUrl = resolveApiBaseUrl(
+  import.meta.env.PROD,
+  import.meta.env.PROD ? undefined : import.meta.env.VITE_API_BASE_URL,
+)
 
 /** Authenticated asset bytes; credentials are only sent through the configured API origin. */
 export async function apiAsset(path: string, signal: AbortSignal, progress?: (loaded: number, total: number) => void, publicModel = false): Promise<ArrayBuffer> {
