@@ -124,9 +124,9 @@ export function CrmDossierWorkforce({
         </Button>
       </div>
 
-      {summaryQuery.loading && !summary && <Loading label="Đang tải tổng hợp nhân lực V55…" />}
+      {summaryQuery.loading && !summary && <Loading label="Đang tải tổng hợp nhân lực…" />}
       {summaryQuery.error && !summary && (
-        <Notice title="Chưa tải được tổng hợp nhân lực V55" tone={summaryQuery.error instanceof ApiError && summaryQuery.error.status === 403 ? 'warning' : 'error'}>
+        <Notice title="Chưa tải được tổng hợp nhân lực" tone={summaryQuery.error instanceof ApiError && summaryQuery.error.status === 403 ? 'warning' : 'error'}>
           <p>{summaryQuery.error.message}</p>
         </Notice>
       )}

@@ -233,11 +233,11 @@ export function FinanceInsuranceWorkspace({ cruiseId }: { cruiseId: string }) {
             </p>
           </div>
           <div className={styles.statusCell}>
-            <span className={styles.statusLabel}>Bàn giao ASM</span>
+            <span className={styles.statusLabel}>Bàn giao Quản lý dịch vụ</span>
             <p className={styles.statusValue}>
               {displayContext
                 ? formatAsmHandoffStatusLabel(displayContext.asmHandoffStatus)
-                : 'Chưa có dữ liệu bàn giao ASM từ máy chủ.'}
+                : 'Chưa có dữ liệu bàn giao từ Quản lý dịch vụ.'}
             </p>
           </div>
         </div>

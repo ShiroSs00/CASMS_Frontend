@@ -182,7 +182,7 @@ export function GroupForm({
               htmlFor="group-guideId"
               label="Hướng dẫn viên phụ trách"
               error={errors.guideId}
-              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự ACTIVE của chuyến.' : 'Ưu tiên nhân viên trên tàu đang công tác trên chuyến.'}
+              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự đang hoạt động của chuyến.' : 'Ưu tiên nhân viên trên tàu đang công tác trên chuyến.'}
             >
               <select
                 id="group-guideId"
@@ -205,7 +205,7 @@ export function GroupForm({
           </div>
         )}
         {!initial && (
-          <p className={styles.hint}>Hướng dẫn viên phụ trách có thể được phân công ngay sau khi tạo nhóm từ danh sách nhân sự ACTIVE của chuyến.</p>
+          <p className={styles.hint}>Hướng dẫn viên phụ trách có thể được phân công ngay sau khi tạo nhóm từ danh sách nhân sự đang hoạt động của chuyến.</p>
         )}
         <div className={styles.fullRow}><Field htmlFor="group-notes" label="Ghi chú riêng cho nhóm" error={errors.notes}><textarea id="group-notes" name="notes" maxLength={500} value={values.notes} aria-invalid={!!errors.notes} onChange={event => change('notes', event.target.value)} /></Field></div>
       </>}

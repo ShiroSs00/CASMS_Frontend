@@ -355,7 +355,7 @@ export function SupplierStationsPanel({
       </Modal>}
       <Panel
         title="Station dịch vụ trên tàu"
-        subtitle="Gắn khu vực dịch vụ thuộc mô hình tàu READY và máy POS hoạt động có quyền SERVICE_READ cho offering dịch vụ dài hạn."
+        subtitle="Gắn khu vực dịch vụ thuộc mô hình tàu đã sẵn sàng và thiết bị bán hàng đang hoạt động cho gói cung ứng dịch vụ dài hạn."
       >
         <Notice tone="info" title="Phạm vi thao tác cấu hình station">
           Thao tác này chỉ liên kết offering dịch vụ dài hạn với khu vực và máy POS hiện có trên tàu. Không dùng màn

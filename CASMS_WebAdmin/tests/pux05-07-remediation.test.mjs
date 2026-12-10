@@ -73,7 +73,8 @@ test('PUX-06 formatWorkforceBlocker: translates capacity mismatch with exact bac
     'Chuyến kéo dài 2 ngày, nằm ngoài phạm vi áp dụng của đội (3–7 ngày).',
   )
   assert.match(formatWorkforceBlocker('CABIN_CAPACITY_MISMATCH'), /sức chứa cabin/)
-  assert.match(formatWorkforceBlocker('ESTIMATE_NOT_OPERATIONAL'), /ESTIMATE/)
+  assert.match(formatWorkforceBlocker('ESTIMATE_NOT_OPERATIONAL'), /dự toán/)
+  assert.doesNotMatch(formatWorkforceBlocker('ESTIMATE_NOT_OPERATIONAL'), /\bESTIMATE\b/)
 })
 
 test('PUX-06 summarizeWorkforceTeams & eligibility guards: separates genuine empty, 0-eligible-out-of-N, and eligible teams', () => {

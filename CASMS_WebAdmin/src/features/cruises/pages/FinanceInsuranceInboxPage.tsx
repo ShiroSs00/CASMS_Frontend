@@ -282,7 +282,7 @@ export function FinanceInsuranceInboxPage() {
                             <dd>{item.activeOptionalAddonCount} gói đang áp dụng</dd>
                           </div>
                           <div className={styles.persistedMetric}>
-                            <dt>Bàn giao ASM</dt>
+                            <dt>Bàn giao Quản lý dịch vụ</dt>
                             <dd>{formatAsmHandoffStatusLabel(item.asmHandoffStatus)}</dd>
                           </div>
                         </dl>

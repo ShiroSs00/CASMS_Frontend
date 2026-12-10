@@ -74,7 +74,7 @@ export const WORKFORCE_ROLE_DICTIONARY: Readonly<Record<string, WorkforceRoleMet
   // Điều phối & Quản lý chuyến
   PORT_COORDINATOR: { label: 'Điều phối cảng', department: 'management', order: 10 },
   ACTIVITY_SERVICE_MANAGER: { label: 'Quản lý dịch vụ & hoạt động', department: 'management', order: 20 },
-  FINANCE_OFFICER: { label: 'Nhân viên tài chính', department: 'management', order: 30 },
+  FINANCE_OFFICER: { label: 'Chuyên viên tài chính', department: 'management', order: 30 },
   SHIP_MANAGER: { label: 'Quản lý tàu', department: 'management', order: 40 },
   OPERATIONS_MANAGER: { label: 'Quản lý vận hành', department: 'management', order: 50 },
 }

@@ -798,7 +798,7 @@ export function classifyFinanceInboxGroup(item: FinanceInsuranceInboxItem): Fina
 export function formatInsuranceBlockerLabel(code: string): string {
   switch (code) {
     case 'INSURANCE_PROGRAM_NOT_READY':
-      return 'Chuyến chưa sẵn sàng xác nhận bảo hiểm cơ sở (cần hoàn tất bàn giao ASM và ở bước chờ Tài chính).'
+      return 'Chuyến chưa sẵn sàng xác nhận bảo hiểm cơ sở (cần hoàn tất bàn giao từ Quản lý dịch vụ và ở bước chờ Chuyên viên tài chính).'
     case 'INSURANCE_PROGRAM_STALE':
       return 'Chương trình hoặc phiên bản bảo hiểm đã thay đổi, cần tải lại và rà soát.'
     case 'INSURANCE_BASELINE_REQUIRED':
@@ -845,16 +845,16 @@ export function formatWorkflowStatusLabel(status: string | null | undefined): st
 }
 
 export function formatAsmHandoffStatusLabel(status: string | null | undefined): string {
-  if (!status) return 'Chưa bàn giao ASM'
+  if (!status) return 'Chưa bàn giao Quản lý dịch vụ'
   switch (status.toUpperCase()) {
     case 'COMPLETED':
-      return 'ASM đã hoàn tất bàn giao'
+      return 'Quản lý dịch vụ đã hoàn tất bàn giao'
     case 'IN_PROGRESS':
-      return 'ASM đang chuẩn bị'
+      return 'Quản lý dịch vụ đang chuẩn bị'
     case 'PENDING':
-      return 'Chờ ASM tiếp nhận'
+      return 'Chờ Quản lý dịch vụ tiếp nhận'
     case 'RETURNED':
-      return 'ASM đã trả lại'
+      return 'Quản lý dịch vụ đã trả lại'
     default:
       return status
   }
