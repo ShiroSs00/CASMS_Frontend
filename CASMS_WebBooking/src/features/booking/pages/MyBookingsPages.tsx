@@ -71,7 +71,7 @@ export function MyBookingsPage() {
 
         {ready && (
           <Panel>
-            <div className={styles.fields} role="group" aria-label="Bộ lọc chuyến đi của tôi" style={{ marginBottom: '20px', alignItems: 'end' }}>
+            <div className={styles.bookingFilters} role="group" aria-label="Bộ lọc chuyến đi của tôi">
               <Field htmlFor="my-bookings-search" label="Tìm chuyến đi">
                 <input
                   id="my-bookings-search"

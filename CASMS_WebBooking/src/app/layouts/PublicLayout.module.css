@@ -118,7 +118,7 @@
   .brandNav { gap:10px; }
   .brandNav nav { gap:10px; }
   .header nav a { font-size:12.5px; }
-  .headerUser { display:none; }
+  .headerUser { max-width:112px; font-size:12px; padding:3px 8px; }
   .accountNav { gap:8px; }
 }
 

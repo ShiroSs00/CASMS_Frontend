@@ -117,13 +117,18 @@ export type AsmHandoffIntent = {
   action: 'ACCEPT' | 'COMPLETE' | 'RETURN'
   revision: number
   response: string
+  actorId?: string | null
 }
 
 function matchesHandoff(task: CruiseWorkTask | undefined, intent: AsmHandoffIntent) {
   const status = { ACCEPT: 'IN_PROGRESS', COMPLETE: 'COMPLETED', RETURN: 'RETURNED' }[intent.action]
-  return !!task && task.cruiseId === intent.cruiseId && task.group === 'ASM' &&
-    task.revision === intent.revision + 1 && task.status === status && !!task.assignee &&
-    (intent.action === 'ACCEPT' ? task.canRespond === true : task.response === intent.response)
+  if (!task || task.cruiseId !== intent.cruiseId || task.group !== 'ASM') return false
+  if (task.revision !== intent.revision + 1 || task.status !== status) return false
+  if (intent.actorId && task.assigneeId != null && task.assigneeId !== intent.actorId) return false
+  if (intent.action === 'ACCEPT') {
+    return task.canRespond === true && (task.assigneeId != null || task.status === 'IN_PROGRESS')
+  }
+  return task.response === intent.response
 }
 
 export async function readAsmHandoff(intent: AsmHandoffIntent) {
@@ -137,7 +142,8 @@ export async function readAsmHandoff(intent: AsmHandoffIntent) {
 }
 
 export async function respondAsmHandoff(intent: AsmHandoffIntent) {
-  const { cruiseId, ...body } = intent
+  const { cruiseId, actorId: _actorId, ...body } = intent
+  void _actorId
   try {
     const task = await apiRequest<CruiseWorkTask>('/cruise-work/' + encodeURIComponent(cruiseId) + '/ASM', { method: 'PUT', body })
     if (!matchesHandoff(task, intent)) throw new Error('Chưa xác nhận được trạng thái bàn giao.')

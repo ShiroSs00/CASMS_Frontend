@@ -200,7 +200,7 @@ export function AsmPreparationInbox() {
     setAcceptBusy(true)
     setAcceptError(null)
     try {
-      await respondAsmHandoff({ cruiseId: task.cruiseId, action: 'ACCEPT', revision: task.revision, response: '' })
+      await respondAsmHandoff({ cruiseId: task.cruiseId, action: 'ACCEPT', revision: task.revision, response: '', actorId: access.userId })
       retryInbox()
       if (mode === 'cruises') retryCruises()
       setPreviewTaskKey(null)
@@ -386,6 +386,8 @@ export function AsmPreparationInbox() {
                               </span>
                               <span>{task.assignee}</span>
                             </span>
+                          ) : task.status === 'IN_PROGRESS' || task.status === 'COMPLETED' || Boolean(task.assigneeId) ? (
+                            <span className={asmStyles.tableSubCode}>Đã tiếp nhận</span>
                           ) : (
                             <span className={asmStyles.tableSubCode}>Chưa tiếp nhận</span>
                           )}
