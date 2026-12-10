@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
 import { Button } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
+import { formatTime24Display } from '@/shared/lib/journey-time'
 import { validCruiseClock } from '../model/cruise-validation'
 import styles from './Cruises.module.css'
 
@@ -9,9 +10,9 @@ export function CruiseDateTimeFields({ id, label, value, error, templateClock, m
   onChange:(value:string)=>void; onIncompleteChange?:(incomplete:boolean)=>void; actions?:ReactNode
 }) {
   const hint = minClock && maxClock
-    ? `Giờ khởi hành cho phép: ${minClock.slice(0, 5)}–${maxClock.slice(0, 5)} (24 giờ HH:mm, giờ Việt Nam).`
+    ? `Giờ khởi hành cho phép: ${formatTime24Display(minClock)}–${formatTime24Display(maxClock)} (24 giờ HH:mm, giờ Việt Nam).`
     : 'Định dạng 24 giờ HH:mm (giờ Việt Nam).'
-  const suggestion = templateClock && validCruiseClock(templateClock) ? templateClock.slice(0, 5) : undefined
+  const suggestion = templateClock && validCruiseClock(templateClock) ? formatTime24Display(templateClock) : undefined
   return (
     <div className={styles.departureDateTime}>
       <DateTime24Field

@@ -436,7 +436,8 @@ export function DateTime24Field({
   const controlled = value !== undefined
   const current = controlled ? value : uncontrolled
   const { date, time, seconds } = parseWallDateTime(current)
-  const parsedTime = parseDirectTime24Input(time)
+  const timeWithPrecision = seconds ? `${time}:${seconds}` : time
+  const parsedTime = parseDirectTime24Input(timeWithPrecision)
   const timeInvalid = timeTouched && !parsedTime.empty && !parsedTime.valid
   const resolvedError = error ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
   const displayLabel = label ?? ariaLabel ?? 'Ngày và giờ (24 giờ HH:mm)'
@@ -450,7 +451,7 @@ export function DateTime24Field({
     const combined = combineWallDateTime(
       nextDate,
       parsed.valid ? parsed.normalized : nextTime,
-      keepSeconds ? seconds : undefined,
+      keepSeconds && !parsed.hasSubMinutePrecision ? seconds : undefined,
     )
     if (!controlled) setUncontrolled(combined)
     onChange?.(combined)
@@ -469,7 +470,7 @@ export function DateTime24Field({
         ariaLabel={`${displayLabel} — ngày (dd/MM/yyyy)`}
         value={date}
         error={error}
-        onChange={nextDate => emit(nextDate, time, true)}
+        onChange={nextDate => emit(nextDate, timeWithPrecision, true)}
       />
       <Time24Field
         id={`${id}-time`}
@@ -477,7 +478,7 @@ export function DateTime24Field({
         required={required}
         disabled={disabled}
         readOnly={readOnly}
-        value={time}
+        value={timeWithPrecision}
         error={resolvedError}
         onBlur={() => setTimeTouched(true)}
         onChange={nextTime => emit(date, nextTime, false)}

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Field, Icon } from '@/shared/ui'
-import { isValidTime24, parseDirectTime24Input } from '@/shared/lib/journey-time'
+import { formatTime24Display, isSameTime24Value, parseDirectTime24Input } from '@/shared/lib/journey-time'
 import styles from './Time24Field.module.css'
 
 export type Time24FieldProps = {
@@ -34,9 +34,8 @@ function cleanFieldName(label?: string): string {
 
 function splitParts(value: string): { hour: string; minute: string } {
   const parsed = parseDirectTime24Input(value)
-  if (parsed.valid && !parsed.empty) {
-    const [hour = '08', minute = '00'] = parsed.normalized.split(':')
-    return { hour, minute }
+  if (parsed.valid && !parsed.empty && parsed.hour && parsed.minute) {
+    return { hour: parsed.hour, minute: parsed.minute }
   }
   return { hour: '08', minute: '00' }
 }
@@ -68,6 +67,7 @@ export function Time24Field({
 }: Time24FieldProps) {
   const effectivePlaceholder = placeholder ?? (variant === 'planning' ? 'HH:mm' : '08:00')
   const [uncontrolled, setUncontrolled] = useState(defaultValue)
+  const [draft, setDraft] = useState<{ baseCanonical: string; text: string } | null>(null)
   const [touched, setTouched] = useState(false)
   const [open, setOpen] = useState(false)
   const [draftHour, setDraftHour] = useState('08')
@@ -80,8 +80,10 @@ export function Time24Field({
   const popoverId = useId()
 
   const controlled = value !== undefined
-  const current = controlled ? value : uncontrolled
-  const parsedCurrent = parseDirectTime24Input(current)
+  const canonicalValue = controlled ? (value ?? '') : uncontrolled
+  const activeDraft = draft && draft.baseCanonical === canonicalValue ? draft.text : null
+  const displayValue = activeDraft !== null ? activeDraft : formatTime24Display(canonicalValue)
+  const parsedCurrent = parseDirectTime24Input(displayValue)
 
   // Validation UX: never show internal errors before blur/touch; clear immediately on valid input.
   let internalError: string | undefined
@@ -145,7 +147,7 @@ export function Time24Field({
 
   function openPicker() {
     if (disabled || readOnly) return
-    const parts = splitParts(current)
+    const parts = splitParts(displayValue)
     setDraftHour(parts.hour)
     setDraftMinute(parts.minute)
     setOpen(true)
@@ -160,9 +162,22 @@ export function Time24Field({
   }
 
   function confirmPicker() {
-    const next = `${draftHour}:${draftMinute}`
+    const picked = `${draftHour}:${draftMinute}`
+    const existing = parseDirectTime24Input(canonicalValue)
+    const unchangedSubMinute = existing.valid
+      && !existing.empty
+      && existing.hasSubMinutePrecision
+      && existing.hour === draftHour
+      && existing.minute === draftMinute
     setTouched(true)
-    emitValue(next)
+    setDraft(null)
+    if (unchangedSubMinute) {
+      onIncompleteChange?.(false)
+    } else if (!isSameTime24Value(picked, canonicalValue)) {
+      emitValue(picked)
+    } else {
+      onIncompleteChange?.(false)
+    }
     onBlur?.()
     closePicker('input')
   }
@@ -212,20 +227,36 @@ export function Time24Field({
           inputMode="numeric"
           autoComplete="off"
           placeholder={effectivePlaceholder}
-          maxLength={8}
+          maxLength={18}
           required={required}
           disabled={disabled}
           readOnly={readOnly}
           aria-label={label ? undefined : (ariaLabel ?? 'Giờ (định dạng 24 giờ HH:mm)')}
           aria-invalid={Boolean(resolvedError)}
           className={styles.input}
-          value={current}
+          value={displayValue}
           onKeyDown={handleInputKeyDown}
           onChange={event => {
             const next = event.target.value
-            if (touched && isValidTime24(next)) {
-              // Keep touched true so error clears smoothly as soon as input becomes valid
+            const parsed = parseDirectTime24Input(next)
+            if (parsed.empty) {
+              setDraft(null)
+              if (canonicalValue !== '') emitValue('')
+              else onIncompleteChange?.(false)
+              return
             }
+            if (parsed.valid) {
+              const targetCanonical = parsed.normalized
+              if (isSameTime24Value(targetCanonical, canonicalValue)) {
+                setDraft({ baseCanonical: canonicalValue, text: next })
+                onIncompleteChange?.(false)
+              } else {
+                setDraft({ baseCanonical: targetCanonical, text: next })
+                emitValue(targetCanonical)
+              }
+              return
+            }
+            setDraft({ baseCanonical: canonicalValue, text: next })
             emitValue(next)
           }}
           onBlur={event => {
@@ -234,9 +265,15 @@ export function Time24Field({
             if (nextFocus && (wrapperRef.current?.contains(nextFocus) || popoverRef.current?.contains(nextFocus))) return
             if (open) return
             setTouched(true)
-            const parsed = parseDirectTime24Input(event.target.value)
-            if (parsed.valid && parsed.normalized !== current) {
-              emitValue(parsed.normalized)
+            const rawText = event.target.value
+            const parsed = parseDirectTime24Input(rawText)
+            if (parsed.valid) {
+              setDraft(null)
+              if (!isSameTime24Value(parsed.normalized, canonicalValue)) {
+                emitValue(parsed.normalized)
+              } else {
+                onIncompleteChange?.(false)
+              }
             } else {
               onIncompleteChange?.(!parsed.empty && !parsed.valid)
             }
