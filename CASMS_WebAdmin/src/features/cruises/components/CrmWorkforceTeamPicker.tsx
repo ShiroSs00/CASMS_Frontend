@@ -23,35 +23,11 @@ import {
   type WorkforceDuty,
 } from '../model/supplier-workforce'
 import styles from './CrmWorkforceWorkspace.module.css'
+import { persistWorkforcePending, readWorkforcePending, type PendingWorkforceMutation } from '../model/workforce-pending'
 
 type AvailabilityFilter = 'ALL' | 'OPERATIONAL' | 'PLANNING'
 type ReconciliationPhase = 'IDLE' | 'SUBMITTING' | 'UNCERTAIN' | 'RECONCILING' | 'CONFIRMED' | 'CONFLICT'
 
-type PendingWorkforceMutation =
-  | {
-      kind: 'TEAM'
-      actorId: string
-      cruiseId: string
-      teamId: string
-      expectedTeamRevision: number
-      planningMode: boolean
-      existingAssignmentIds: ReadonlySet<string>
-    }
-  | {
-      kind: 'INDIVIDUAL'
-      actorId: string
-      cruiseId: string
-      offeringId: string
-      duty: WorkforceDuty
-      memberIds: string[]
-      existingAssignmentIds: ReadonlySet<string>
-    }
-  | {
-      kind: 'CANCEL'
-      actorId: string
-      cruiseId: string
-      assignmentId: string
-    }
 
 function sameSortedIds(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false
@@ -96,7 +72,13 @@ function workforceMutationMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
 
-export function CrmWorkforceTeamPicker({
+type PickerProps = { cruiseId: string; teams: TeamOption[]; offerings: OfferingOption[]; assignments: AssignmentDetail[]; editable: boolean; allowPlanningContext?: boolean; refreshing: boolean; onMutated: () => void }
+export function CrmWorkforceTeamPicker(props: PickerProps) {
+  const access = useSessionAccess()
+  return <WorkforceTeamPickerContent key={`${access.userId}:${props.cruiseId}`} {...props} />
+}
+
+function WorkforceTeamPickerContent({
   cruiseId,
   teams,
   offerings,
@@ -125,14 +107,28 @@ export function CrmWorkforceTeamPicker({
   const [search, setSearch] = useState('')
   const [availability, setAvailability] = useState<AvailabilityFilter>('ALL')
   const [busyKey, setBusyKey] = useState('')
-  const [error, setError] = useState(initialRecovery?.error ?? '')
-  const [reconciliationPhase, setReconciliationPhase] = useState<ReconciliationPhase>(initialRecovery?.phase ?? 'IDLE')
+  const [restored] = useState(() => readWorkforcePending(actorId, cruiseId))
+  const [storageFailure, setStorageFailure] = useState(restored.invalid)
+  const initialIntent = initialRecovery?.intent ?? restored.intent
+  const [error, setError] = useState(
+    initialRecovery?.error
+    ?? (restored.intent ? 'Thao tác phân công trước chưa được đối chiếu. Kiểm tra trạng thái trước khi tiếp tục.' : ''),
+  )
+  const [reconciliationPhase, setReconciliationPhase] = useState<ReconciliationPhase>(
+    initialRecovery?.phase ?? (restored.intent || restored.invalid ? 'UNCERTAIN' : 'IDLE'),
+  )
   const [reconciliationScope, setReconciliationScope] = useState<string>(scopeKey)
-  const [pendingMutation, setPendingMutation] = useState<PendingWorkforceMutation | null>(initialRecovery?.intent ?? null)
+  const [pendingMutation, updatePendingMutation] = useState<PendingWorkforceMutation | null>(initialIntent)
   const [cancelTarget, setCancelTarget] = useState<AssignmentDetail | null>(null)
   const [selectedOfferingId, setSelectedOfferingId] = useState('')
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([])
   const lock = useRef(false)
+  function setPendingMutation(intent: PendingWorkforceMutation | null) {
+    const persisted = persistWorkforcePending(actorId, cruiseId, intent)
+    setStorageFailure(!persisted)
+    if (persisted || intent) updatePendingMutation(intent)
+    return persisted
+  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -158,7 +154,7 @@ export function CrmWorkforceTeamPicker({
       : null
   const activePhase: ReconciliationPhase = reconciliationScope === scopeKey ? reconciliationPhase : (scopedSaved?.phase ?? 'IDLE')
   const activeError = reconciliationScope === scopeKey ? error : (scopedSaved?.error ?? '')
-  const uncertain = activePhase === 'UNCERTAIN' || activePhase === 'RECONCILING' || activePhase === 'CONFLICT'
+  const uncertain = storageFailure || activePhase === 'UNCERTAIN' || activePhase === 'RECONCILING' || activePhase === 'CONFLICT'
   const isCurrentScope = (capturedScope: string) => mountedRef.current && scopeRef.current === capturedScope
 
   const activeAssignments = useMemo(
@@ -212,7 +208,7 @@ export function CrmWorkforceTeamPicker({
 
   async function assignTeam(team: TeamOption) {
     const canSelect = isTeamSelectableInContext(team, allowPlanningContext)
-    if (!editable || !actorId || lock.current || refreshing || uncertain || !canSelect) return
+    if (!editable || !actorId || lock.current || refreshing || uncertain || !canSelect || assignedTeamIds.has(team.teamId)) return
     const capturedScope = scopeKey
     const usePlanning = shouldUsePlanningEstimate(team)
     const intent: PendingWorkforceMutation = {
@@ -224,6 +220,7 @@ export function CrmWorkforceTeamPicker({
       planningMode: usePlanning,
       existingAssignmentIds: new Set(activeAssignments.map(item => item.assignmentId)),
     }
+    if (!setPendingMutation(intent)) return
     lock.current = true
     setBusyKey(`team:${team.teamId}`)
     setReconciliationScope(capturedScope)
@@ -252,6 +249,14 @@ export function CrmWorkforceTeamPicker({
         await reconcilePendingMutation(intent, capturedScope)
         return
       }
+      const summary = await supplierWorkforceApi.summary(cruiseId)
+      if (!isCurrentScope(capturedScope)) return
+      const created = summary.assignments.filter(
+        item => item.status !== 'CANCELLED' && item.teamId === intent.teamId && !intent.existingAssignmentIds.has(item.assignmentId),
+      )
+      if (created.length !== 1 || created[0].assignmentId !== saved.assignmentId || created[0].teamRevisionSnapshot !== intent.expectedTeamRevision) {
+        throw new ApiError('Kết quả đọc lại chưa khớp phân công vừa gửi. Đối chiếu trạng thái trước khi tiếp tục.', 502)
+      }
       setPendingMutation(null)
       setReconciliationPhase('CONFIRMED')
       persistScopeRecovery(capturedScope, null)
@@ -264,6 +269,7 @@ export function CrmWorkforceTeamPicker({
         setReconciliationPhase('UNCERTAIN')
         persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
       } else {
+        setPendingMutation(null)
         setReconciliationPhase('IDLE')
       }
       setError(msg)
@@ -283,6 +289,7 @@ export function CrmWorkforceTeamPicker({
       cruiseId,
       assignmentId: cancelTarget.assignmentId,
     }
+    if (!setPendingMutation(intent)) return
     lock.current = true
     setBusyKey(`cancel:${cancelTarget.assignmentId}`)
     setReconciliationScope(capturedScope)
@@ -305,6 +312,7 @@ export function CrmWorkforceTeamPicker({
         setCancelTarget(null)
         persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
       } else {
+        setPendingMutation(null)
         setReconciliationPhase('IDLE')
       }
       setError(msg)
@@ -326,6 +334,7 @@ export function CrmWorkforceTeamPicker({
       memberIds: [...selectedMemberIds],
       existingAssignmentIds: new Set(activeAssignments.map(item => item.assignmentId)),
     }
+    if (!setPendingMutation(intent)) return
     lock.current = true
     setBusyKey(`offering:${selectedOffering.offeringId}`)
     setReconciliationScope(capturedScope)
@@ -368,6 +377,7 @@ export function CrmWorkforceTeamPicker({
         setReconciliationPhase('UNCERTAIN')
         persistScopeRecovery(capturedScope, { intent, phase: 'UNCERTAIN', error: msg })
       } else {
+        setPendingMutation(null)
         setReconciliationPhase('IDLE')
       }
       setError(msg)
@@ -382,6 +392,7 @@ export function CrmWorkforceTeamPicker({
     if (lock.current) return
     const targetIntent = overrideIntent ?? activePending
     const capturedScope = overrideScope ?? scopeKey
+    if (!targetIntent && storageFailure) return
     if (!targetIntent || targetIntent.actorId !== actorId || targetIntent.cruiseId !== cruiseId) {
       setReconciliationPhase('IDLE')
       setError('')
@@ -637,6 +648,9 @@ export function CrmWorkforceTeamPicker({
 
   return (
     <div className={styles.sectionGrid}>
+      {storageFailure && <Notice tone="warning" title="Chưa lưu được thông tin đối chiếu">
+        Không gửi thêm phân công. Kiểm tra quyền lưu dữ liệu của trình duyệt và đối chiếu danh sách hiện hành trước khi tiếp tục.
+      </Notice>}
       {activeError && (
         <Notice
           title={activePhase === 'CONFLICT' ? 'Phát hiện xung đột phân công nhân lực' : 'Chưa cập nhật được đội nhân lực'}

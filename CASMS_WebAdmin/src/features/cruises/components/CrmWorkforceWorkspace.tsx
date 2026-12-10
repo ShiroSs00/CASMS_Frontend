@@ -314,6 +314,9 @@ export function CrmWorkforceWorkspace({
     () => sumAuthoritativeTotals(activeAssignments),
     [activeAssignments],
   )
+  const missingCostCount = activeAssignments.filter(row =>
+    row.totalCostVnd == null || row.totalCostVnd === '' || !Number.isFinite(Number(row.totalCostVnd)),
+  ).length
 
   const confirmedManagers = summary?.managers ?? {
     financeOfficerId: null,
@@ -600,9 +603,16 @@ export function CrmWorkforceWorkspace({
                 )
               })}
             </DataTable>
+            {missingCostCount > 0 && (
+              <Notice title="Chưa đủ dữ liệu để xác định tổng chi phí nhân lực" tone="warning">
+                {missingCostCount}/{activeAssignments.length} phân công chưa có thành tiền xác nhận. Các khoản có dữ liệu bên dưới chỉ là một phần chi phí; hãy kiểm tra với người phụ trách trước khi sử dụng tổng.
+              </Notice>
+            )}
             {authoritativeTotals.length > 0 && (
               <div className={styles.costTotalBar}>
-                <span>Tổng chi phí nhân lực thuê ngoài đã xác nhận ({activeAssignments.length} phân công)</span>
+                <span>{missingCostCount > 0
+                  ? `Chi phí có thành tiền xác nhận (${activeAssignments.length - missingCostCount}/${activeAssignments.length} phân công)`
+                  : `Tổng chi phí nhân lực thuê ngoài đã xác nhận (${activeAssignments.length} phân công)`}</span>
                 <strong>
                   {authoritativeTotals
                     .map(entry => formatWorkforceMoney(entry.total, entry.currency))

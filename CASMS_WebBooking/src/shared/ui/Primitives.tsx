@@ -60,7 +60,7 @@ export function Notice({ title, children, tone = 'neutral', role }:
     <div className={styles.noticeContent}><strong>{title}</strong><div>{children}</div></div>
   </div>
 }
-function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, hint: string | undefined, error: string | undefined, state: { bound: boolean }): ReactNode {
+function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, hint: string | undefined, error: string | undefined, state: { bound: boolean; controlId?: string }): ReactNode {
   return Children.map(nodes, child => {
     if (!isValidElement<{ id?: string; children?: ReactNode; 'aria-describedby'?: string; 'aria-errormessage'?: string; 'aria-invalid'?: boolean | 'true' | 'false'; 'aria-required'?: boolean; required?: boolean }>(child)) return child
     if (child.type === Fragment || (typeof child.type === 'string' && !['input', 'select', 'textarea'].includes(child.type) && child.props.children !== undefined)) {
@@ -73,10 +73,12 @@ function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, 
     if (error) describedBy.add(`${htmlFor}-error`)
     else describedBy.delete(`${htmlFor}-error`)
     const assignId = !state.bound ? (child.props.id ?? htmlFor) : child.props.id
+    if (!state.bound) state.controlId = assignId
     state.bound = true
     return cloneElement(child, {
       id: assignId,
       'aria-invalid': error ? true : child.props['aria-invalid'],
+      'aria-errormessage': error ? `${htmlFor}-error` : undefined,
       'aria-describedby': [...describedBy].join(' ') || undefined,
       'aria-required': child.props['aria-required'] ?? (child.props.required || label.trim().endsWith('*') || undefined),
     })
@@ -84,7 +86,9 @@ function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, 
 }
 export function Field({ htmlFor, label, error, hint, children }:
   { htmlFor: string; label: string; error?: string; hint?: string; children: ReactNode }) {
-  return <div className={styles.field} data-invalid={Boolean(error)}><label htmlFor={htmlFor}>{label}</label>{connectFieldControls(children, htmlFor, label, hint, error, { bound: false })}
+  const binding = { bound: false, controlId: htmlFor }
+  const controls = connectFieldControls(children, htmlFor, label, hint, error, binding)
+  return <div className={styles.field} data-invalid={Boolean(error)}><label htmlFor={binding.controlId}>{label}</label>{controls}
     {(hint || error) && <div className={styles.fieldMessages}>
       {hint && <span id={`${htmlFor}-hint`} className={styles.muted}>{hint}</span>}
       {error && <span id={`${htmlFor}-error`} className={styles.error}>{error}</span>}
