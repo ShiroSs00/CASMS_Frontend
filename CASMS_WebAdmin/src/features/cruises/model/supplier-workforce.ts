@@ -373,10 +373,23 @@ export function formatWorkforceBlocker(raw: string): string {
     SHIP_TYPE_MISMATCH: 'Đội không áp dụng cho loại tàu của chuyến này.',
     SCOPE_MISMATCH: 'Đội không áp dụng cho phạm vi hành trình của chuyến.',
     PASSENGER_CAPACITY_EXCEEDED: 'Số khách tối đa của chuyến vượt ngưỡng phục vụ của đội.',
+    PASSENGER_CAPACITY_MISMATCH: 'Số khách của chuyến không khớp ngưỡng phục vụ của đội.',
     CABIN_CAPACITY_EXCEEDED: 'Số cabin của tàu vượt ngưỡng phục vụ của đội.',
+    CABIN_CAPACITY_MISMATCH: 'Đội chưa đáp ứng sức chứa cabin yêu cầu của chuyến.',
     DAYS_OUT_OF_RANGE: 'Số ngày chuyến nằm ngoài phạm vi ngày áp dụng của đội.',
+    ESTIMATE_NOT_OPERATIONAL: 'Đội chỉ ở mức dự toán (ESTIMATE), chưa đủ điều kiện vận hành thực tế.',
+    TEAM_ESTIMATE_ONLY: 'Đội chỉ ở mức dự toán (ESTIMATE), chưa đủ điều kiện vận hành thực tế.',
   }
   if (exact[code]) return exact[code]
+
+  const cabinRangeMatch = /^(?:WORKFORCE_TEAM_)?CABIN_CAPACITY_(?:MISMATCH|EXCEEDED):required=(\d+),(?:max|available)=(\d+)$/.exec(code)
+  if (cabinRangeMatch) {
+    return `Chuyến yêu cầu ${cabinRangeMatch[1]} cabin, trong khi đội hiện chỉ đáp ứng tối đa ${cabinRangeMatch[2]} cabin.`
+  }
+  const paxRangeMatch = /^(?:WORKFORCE_TEAM_)?PASSENGER_CAPACITY_(?:MISMATCH|EXCEEDED):required=(\d+),(?:max|available)=(\d+)$/.exec(code)
+  if (paxRangeMatch) {
+    return `Chuyến yêu cầu phục vụ ${paxRangeMatch[1]} khách, trong khi đội hiện chỉ đáp ứng tối đa ${paxRangeMatch[2]} khách.`
+  }
 
   const crewMatch = /^WORKFORCE_CREW_BELOW_REQUIREMENT:required=(\d+),actual=(\d+)$/.exec(code)
   if (crewMatch) {
@@ -420,4 +433,74 @@ export function formatWorkforceBlocker(raw: string): string {
   }
 
   return `Điều kiện chưa đáp ứng (${code}).`
+}
+
+export function collectTeamBlockers(
+  team: Pick<TeamOption, 'blockers' | 'operationalBlockers' | 'planningBlockers'>,
+  allowPlanningContext: boolean,
+): string[] {
+  const raw = allowPlanningContext
+    ? [...(team.planningBlockers ?? []), ...(team.operationalBlockers ?? []), ...(team.blockers ?? [])]
+    : [...(team.operationalBlockers ?? []), ...(team.blockers ?? []), ...(team.planningBlockers ?? [])]
+  return [...new Set(raw.map(item => item.trim()).filter(Boolean))]
+}
+
+export type WorkforceTeamSummary = {
+  totalCount: number
+  assignedCount: number
+  eligibleCount: number
+  operationalEligibleCount: number
+  planningEligibleCount: number
+  unavailableTeams: TeamOption[]
+  topBlockers: Array<{ reason: string; count: number }>
+}
+
+export function summarizeWorkforceTeams(
+  teams: readonly TeamOption[],
+  assignedTeamIds: ReadonlySet<string>,
+  allowPlanningContext: boolean,
+): WorkforceTeamSummary {
+  let assignedCount = 0
+  let eligibleCount = 0
+  let operationalEligibleCount = 0
+  let planningEligibleCount = 0
+  const unavailableTeams: TeamOption[] = []
+  const reasonCounts = new Map<string, number>()
+
+  for (const team of teams) {
+    if (assignedTeamIds.has(team.teamId)) {
+      assignedCount += 1
+      continue
+    }
+    if (isTeamSelectableInContext(team, allowPlanningContext)) {
+      eligibleCount += 1
+      const category = classifyTeamOption(team)
+      if (category === 'OPERATIONAL') operationalEligibleCount += 1
+      else if (category === 'PLANNING') planningEligibleCount += 1
+    } else {
+      unavailableTeams.push(team)
+      const blockers = collectTeamBlockers(team, allowPlanningContext)
+      const formatted = blockers.length > 0
+        ? [...new Set(blockers.map(formatWorkforceBlocker))]
+        : ['Đội chưa đáp ứng điều kiện sẵn sàng trong bối cảnh hiện tại của chuyến.']
+      for (const reason of formatted) {
+        reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1)
+      }
+    }
+  }
+
+  const topBlockers = [...reasonCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'vi'))
+    .slice(0, 4)
+    .map(([reason, count]) => ({ reason, count }))
+
+  return {
+    totalCount: teams.length,
+    assignedCount,
+    eligibleCount,
+    operationalEligibleCount,
+    planningEligibleCount,
+    unavailableTeams,
+    topBlockers,
+  }
 }
