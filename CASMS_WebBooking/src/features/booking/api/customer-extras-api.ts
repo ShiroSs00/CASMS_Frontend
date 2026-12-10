@@ -242,10 +242,12 @@ export const customerExtrasApi = {
     if (result.excursionId !== id || result.bookingPassengerId !== bookingPassengerId) throw new Error('Kết quả tour không khớp yêu cầu. Kiểm tra trước khi gửi lại.')
     return result
   },
-  async passengerCatalogue(bookingPassengerId: string, signal?: AbortSignal): Promise<PassengerServiceCatalogue> {
-    return decodePassengerCatalogue(
+  async passengerCatalogue(bookingPassengerId: string, signal?: AbortSignal, expectedCruiseId?: string): Promise<PassengerServiceCatalogue> {
+    const catalogue = decodePassengerCatalogue(
       await apiRequest<unknown>('/servicepackage/passenger/' + part(bookingPassengerId) + '/catalogue', { signal }),
     )
+    if (expectedCruiseId && catalogue.cruiseId !== expectedCruiseId) throw new Error('Danh mục dịch vụ không thuộc chuyến đi đang chọn. Vui lòng tải lại.')
+    return catalogue
   },
   async service(id: string, signal?: AbortSignal) { return identity(decodeCustomerService(await apiRequest<unknown>('/servicepackage/services/' + part(id), { signal })), id) },
   async serviceSchedules(id: string, cruiseId: string, signal?: AbortSignal) {
