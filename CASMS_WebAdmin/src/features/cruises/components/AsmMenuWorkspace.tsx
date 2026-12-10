@@ -412,7 +412,7 @@ export function AsmMenuWorkspace({
   return (
     <Panel
       title="Thực đơn & giá bán đề xuất"
-      subtitle="Chọn thực đơn nhà cung cấp cho dịch vụ và hoạt động đã gán nguồn cung. Giá bán đề xuất được CRM rà soát trong hồ sơ và chưa phải giá bán POS chính thức."
+      subtitle="Chọn thực đơn nhà cung cấp cho dịch vụ và hoạt động đã gán nguồn cung. Giá bán đề xuất được Quản lý chuyến rà soát trong hồ sơ và chưa phải giá bán chính thức trên tàu."
     >
       {feedback && (
         <Notice title="Đã cập nhật thực đơn" tone="success">

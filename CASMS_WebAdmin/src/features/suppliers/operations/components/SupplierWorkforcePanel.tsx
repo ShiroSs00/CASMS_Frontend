@@ -230,13 +230,13 @@ export function SupplierWorkforcePanel({
     <div className={styles.tabPanel}>
       <Panel
         title="Danh mục nhân sự nhà cung cấp bên ngoài"
-        subtitle="Quản lý roster nhân sự theo đối tác. Danh sách này không tạo tài khoản đăng nhập CASMS và chỉ hiển thị trong không gian OPS có quyền."
+        subtitle="Quản lý danh sách nhân sự theo đối tác. Danh sách này không tạo tài khoản đăng nhập hệ thống và chỉ hiển thị cho Quản lý vận hành có quyền."
       >
         {!hasCapability && (
           <div style={{ marginBottom: 'var(--space-3)' }}>
             <Notice tone="warning" title="Thiếu năng lực cung ứng nhân sự">
-              Nhà cung cấp chưa có năng lực Cung ứng thuyền viên (CREW_SUPPLY) hoặc Cung ứng nhân sự buồng phòng
-              (HOUSEKEEPING_CREW). Cần cập nhật ở tab Phân loại năng lực trước khi thêm hoặc kích hoạt nhân sự.
+              Nhà cung cấp chưa có năng lực Cung ứng thuyền viên hoặc Cung ứng nhân sự buồng phòng.
+              Cần cập nhật ở tab Phân loại năng lực trước khi thêm hoặc kích hoạt nhân sự.
             </Notice>
           </div>
         )}
