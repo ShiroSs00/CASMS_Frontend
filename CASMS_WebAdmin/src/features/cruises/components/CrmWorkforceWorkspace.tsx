@@ -247,14 +247,15 @@ export function CrmWorkforceWorkspace({
   const waiting = !request || ['RETURNED', 'CANCELLED'].includes(request.status)
   const canEditWorkforce = canDispatch && canReadOptions && waiting
   const includePlanning = canEditWorkforce
+  const shouldFetchOptions = canReadOptions && preparationSource !== 'loading'
 
   const optionsQuery = useReadQuery(
-    `crm-workforce-options:${cruiseId}:${refreshKey}:${localTick}:${canReadOptions}:${includePlanning}`,
+    `crm-workforce-options:${cruiseId}:${refreshKey}:${localTick}:${shouldFetchOptions}:${includePlanning}`,
     useCallback(
-      signal => (canReadOptions ? supplierWorkforceApi.options(cruiseId, signal, { includePlanning }) : Promise.resolve(null)),
-      [cruiseId, canReadOptions, includePlanning],
+      signal => (shouldFetchOptions ? supplierWorkforceApi.options(cruiseId, signal, { includePlanning }) : Promise.resolve(null)),
+      [cruiseId, shouldFetchOptions, includePlanning],
     ),
-    `crm-workforce-options:${cruiseId}`,
+    `crm-workforce-options:${cruiseId}:${includePlanning}`,
   )
 
   const summaryQuery = useReadQuery(
