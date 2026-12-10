@@ -13,7 +13,6 @@ import {
   canConfigureInternalGuidance,
   classifyInternalGuidanceStaff,
   formatActivitySupplyBlocker,
-  formatInternalGuidanceBlocker,
   guidanceSuccessTitle,
   internalGuidanceSourceLabel,
   isInternalGuidanceNoOp,
@@ -175,7 +174,6 @@ function AsmSupplySelectionInner({
   }))
   const planningCount = categorizedOptions.filter(item => item.category === 'PLANNING').length
   const operationalCount = categorizedOptions.filter(item => item.category === 'OPERATIONAL').length
-  const ineligibleCount = categorizedOptions.filter(item => item.category === 'INELIGIBLE').length
   const selectableOptions = categorizedOptions.filter(item => item.selectable)
   const visibleOptions = optionFilter === 'ALL'
     ? selectableOptions
@@ -310,7 +308,6 @@ function AsmSupplySelectionInner({
   )
   const allCruiseStaff = internalStaffFresh ? (internalStaffQuery.data ?? []) : []
   const eligibleInternalStaff = allCruiseStaff.filter(row => classifyInternalGuidanceStaff(row) === 'ELIGIBLE')
-  const ineligibleInternalStaff = allCruiseStaff.filter(row => classifyInternalGuidanceStaff(row) !== 'ELIGIBLE')
   const selectedGuidanceStaff = eligibleInternalStaff.find(row => row.userId === guidanceUserId) ?? null
   const effectiveGuidanceUserId = selectedGuidanceStaff?.userId ?? ''
   const selectedStaffIsNoOp = Boolean(
@@ -796,20 +793,6 @@ function AsmSupplySelectionInner({
                         </Button>
                       </>
                     )}
-
-                    {ineligibleInternalStaff.length > 0 && (
-                      <details className={styles.optionBlockers}>
-                        <summary>Nhân sự chưa phù hợp với công việc hướng dẫn ({ineligibleInternalStaff.length})</summary>
-                        <ul>
-                          {ineligibleInternalStaff.map(member => (
-                            <li key={member.cruiseStaffId}>
-                              <strong>{member.fullName ? `${member.fullName} (${member.username})` : member.username}</strong>
-                              {' · '}{roleLabel(member.roleInCruise)} — {formatInternalGuidanceBlocker(member.internalGuidanceBlocker)}
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
                   </>
                 )}
               </div>
@@ -853,7 +836,6 @@ function AsmSupplySelectionInner({
         )}
 
       </div>
-      {ineligibleCount > 0 && <p className={styles.muted}>Có {ineligibleCount} nguồn cung chưa đáp ứng điều kiện của công việc và giai đoạn hiện tại. Rà soát nhu cầu chuyến hoặc danh mục nhà cung cấp nếu chưa có phương án phù hợp.</p>}
       <fieldset disabled={busy} className={styles.options}>
         <legend>
           {optionFilter === 'PLANNING'

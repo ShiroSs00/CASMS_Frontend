@@ -443,9 +443,9 @@ export function SupplierStationsPanel({
             </p>
           </Empty>
         ) : stations.length === 0 ? (
-          <Empty title="Chưa bố trí station nào cho offering này">
+          <Empty title="Chưa bố trí điểm cung ứng nào cho gói này">
             <p className={styles.subtext}>
-              Chọn tàu, khu vực dịch vụ và máy POS hoạt động bên dưới để khởi tạo station (expectedRevision = 0).
+              Chọn tàu, khu vực dịch vụ và thiết bị bán hàng đang hoạt động bên dưới để thiết lập điểm cung ứng.
             </p>
           </Empty>
         ) : (
@@ -474,7 +474,7 @@ export function SupplierStationsPanel({
                       <div className={styles.nameCell}>
                         <Badge label="Bố trí không còn hợp lệ" tone="error" />
                         <span className={styles.dangerText}>
-                          POS có thể đã bị tắt, chuyển khu vực hoặc mất liên kết/quyền SERVICE_READ. Cần kiểm tra lại.
+                          Thiết bị bán hàng có thể đã bị tắt, chuyển khu vực hoặc mất quyền truy cập dịch vụ. Cần kiểm tra lại.
                         </span>
                       </div>
                     )}
@@ -496,14 +496,13 @@ export function SupplierStationsPanel({
 
       {selectedOffering && canUpdate && (
         <Panel
-          title="Cấu hình / cập nhật station theo tàu"
-          subtitle="Station mới dùng expectedRevision = 0; station hiện hữu dùng revision mới nhất từ hệ thống."
+          title="Cấu hình / cập nhật điểm cung ứng theo tàu"
+          subtitle="Hệ thống tự đồng bộ phiên bản mới nhất khi lưu cấu hình."
         >
           {!canSaveStation && (
             <div style={{ marginBottom: 'var(--space-3)' }}>
-              <Notice tone="warning" title="Chưa thể lưu station">
-                Cần hợp đồng đang hiệu lực (ACTIVE) và nhà cung cấp Đang hoạt động + Đã xác minh trước khi lưu cấu
-                hình station.
+              <Notice tone="warning" title="Chưa thể lưu điểm cung ứng">
+                Cần hợp đồng đang hiệu lực và nhà cung cấp đã xác minh đang hoạt động trước khi lưu cấu hình.
               </Notice>
             </div>
           )}
@@ -557,8 +556,8 @@ export function SupplierStationsPanel({
 
               <Field
                 htmlFor="station-revision"
-                label="Phiên bản đồng bộ (expectedRevision)"
-                hint="Tự động đặt 0 cho station mới hoặc revision hiện hành của station đã có."
+                label="Phiên bản đồng bộ"
+                hint="Tự động đồng bộ theo phiên bản hiện hành trên hệ thống."
               >
                 <input
                   id="station-revision"
@@ -608,8 +607,8 @@ export function SupplierStationsPanel({
 
               <Field
                 htmlFor="station-pos"
-                label="Máy POS tại khu vực *"
-                hint="Yêu cầu POS đang bật tại đúng khu vực và có quyền SERVICE_READ."
+                label="Thiết bị bán hàng tại khu vực *"
+                hint="Chỉ hiển thị thiết bị bán hàng đang hoạt động tại khu vực đã chọn."
               >
                 {terminalsForSelectedArea.length > 0 ? (
                   <select
@@ -621,15 +620,13 @@ export function SupplierStationsPanel({
                     required
                   >
                     <option value="">— Chọn máy POS —</option>
-                    {terminalsForSelectedArea.map((pos) => {
-                      const hasServiceRead = pos.permissions.includes('SERVICE_READ')
-                      const readyFlag = pos.enabled && hasServiceRead
-                      return (
+                    {terminalsForSelectedArea
+                      .filter((pos) => (pos.enabled && pos.permissions.includes('SERVICE_READ')) || pos.terminalId === terminalId)
+                      .map((pos) => (
                         <option key={pos.terminalId} value={pos.terminalId}>
-                          {pos.name} ({pos.code}) · {readyFlag ? 'Đủ điều kiện' : !pos.enabled ? 'Đang tắt' : 'Thiếu SERVICE_READ'}
+                          {pos.name} ({pos.code})
                         </option>
-                      )
-                    })}
+                      ))}
                   </select>
                 ) : (
                   <input
