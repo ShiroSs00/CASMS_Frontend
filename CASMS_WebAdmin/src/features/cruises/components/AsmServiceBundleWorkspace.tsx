@@ -13,7 +13,6 @@ import {
   cruiseServiceBundleApi,
   evaluatePendingCreateReplay,
   extractTemplateMissingDetails,
-  formatBundleOptionBlocker,
   templateResolvedComponentsSignature,
   verifyConfirmedBundleIdentity,
   type ApplyTemplateInput,
@@ -421,11 +420,6 @@ export function AsmServiceBundleWorkspace({
     () => componentOptions.filter(o => o.kind === 'ACTIVITY' && o.eligible),
     [componentOptions],
   )
-  const ineligibleOptions = useMemo(
-    () => componentOptions.filter(o => !o.eligible),
-    [componentOptions],
-  )
-
   const eligibleByKey = useMemo(() => {
     const map = new Map<string, BundleComponentOption>()
     for (const opt of componentOptions) {
@@ -1478,26 +1472,6 @@ export function AsmServiceBundleWorkspace({
                   </div>
                 )
               })}
-
-              {ineligibleOptions.length > 0 && (
-                <details style={{ marginTop: '10px' }}>
-                  <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
-                    Không thể đưa vào gói ({ineligibleOptions.length} hạng mục)
-                  </summary>
-                  <ul style={{ margin: '8px 0 0', paddingLeft: '18px', display: 'grid', gap: '4px' }}>
-                    {ineligibleOptions.map(opt => (
-                      <li key={componentIdentityKey(opt.kind, opt.resourceId, opt.occurrenceId)}>
-                        <strong>{opt.name}</strong> ({BUNDLE_COMPONENT_KIND_LABELS[opt.kind]}):{' '}
-                        {opt.blockers.length > 0
-                          ? opt.blockers.map(formatBundleOptionBlocker).join(' ')
-                          : opt.fulfillmentMode === 'MENU_ONLY'
-                            ? formatBundleOptionBlocker('SERVICE_MENU_ONLY_NOT_PACKAGABLE')
-                            : 'Chưa đủ điều kiện đưa vào gói.'}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
             </div>
           </div>
         </Modal>

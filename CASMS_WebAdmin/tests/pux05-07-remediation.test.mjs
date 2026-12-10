@@ -127,7 +127,7 @@ test('PUX-06 summarizeWorkforceTeams & eligibility guards: separates genuine emp
   assert.equal(planSummary.unavailableTeams.length, 1)
 })
 
-test('PUX-06 CrmWorkforceTeamPicker SSR: renders read-only unavailable teams with blockers and zero select buttons when 0 eligible', () => {
+test('PUX-06 / UX-GLOBAL CrmWorkforceTeamPicker SSR: hides unavailable teams and renders concise neutral empty state with zero select buttons when 0 eligible', () => {
   const unavailable = [
     makeTeam({
       teamId: 't-1',
@@ -154,11 +154,12 @@ test('PUX-06 CrmWorkforceTeamPicker SSR: renders read-only unavailable teams wit
       onMutated: () => {},
     }),
   )
-  assert.match(html, /Có 2 đội từ máy chủ nhưng chưa có đội nào đủ điều kiện chọn/)
-  assert.match(html, /Đội Tàu 125 Cabin/)
-  assert.match(html, /Chuyến yêu cầu 305 cabin, trong khi đội hiện chỉ đáp ứng tối đa 125 cabin\./)
-  assert.match(html, /Chuyến yêu cầu 305 cabin, trong khi đội hiện chỉ đáp ứng tối đa 200 cabin\./)
-  assert.match(html, /Không đủ điều kiện chọn/)
+  assert.match(html, /Chưa có lựa chọn phù hợp\./)
+  assert.doesNotMatch(html, /Đội Tàu 125 Cabin/)
+  assert.doesNotMatch(html, /Đội Tàu 200 Cabin/)
+  assert.doesNotMatch(html, /Không đủ điều kiện chọn/)
+  assert.doesNotMatch(html, /Đội chưa đủ điều kiện chọn/)
+  assert.doesNotMatch(html, /Số nhóm nguyên nhân chặn/)
   assert.doesNotMatch(html, /Phân công đội nhân sự/)
   assert.doesNotMatch(html, /Chọn đội để lập dự toán/)
 
@@ -174,7 +175,7 @@ test('PUX-06 CrmWorkforceTeamPicker SSR: renders read-only unavailable teams wit
       onMutated: () => {},
     }),
   )
-  assert.match(emptyHtml, /Chưa có đội nhân lực thuê ngoài nào từ máy chủ/)
+  assert.match(emptyHtml, /Chưa có lựa chọn phù hợp\./)
 })
 
 test('PUX-07 Finance Insurance pages wrap exactly one AdminFrame shell without modifying workspace logic', () => {

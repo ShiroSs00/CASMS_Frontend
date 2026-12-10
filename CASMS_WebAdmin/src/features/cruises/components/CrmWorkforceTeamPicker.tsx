@@ -5,7 +5,6 @@ import { Badge, Button, DataTable, Empty, Field, Modal, Notice } from '@/shared/
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
 import {
   classifyTeamOption,
-  collectTeamBlockers,
   formatWorkforceBlocker,
   formatWorkforceMoney,
   isHousekeepingTeam,
@@ -116,19 +115,6 @@ export function CrmWorkforceTeamPicker({
   const operationalCount = teamSummary.operationalEligibleCount
   const planningCount = teamSummary.planningEligibleCount
   const selectableCount = teamSummary.eligibleCount
-
-  const filteredUnavailableTeams = useMemo(
-    () =>
-      teamSummary.unavailableTeams.filter(team => {
-        if (!normalizedSearch) return true
-        const roleText = Object.keys(team.roleCounts).map(roleLabel).join(' ')
-        const blockerText = collectTeamBlockers(team, allowPlanningContext).map(formatWorkforceBlocker).join(' ')
-        return `${team.teamName} ${team.teamCode} ${team.supplierName} ${team.teamType} ${roleText} ${blockerText}`
-          .toLocaleLowerCase('vi')
-          .includes(normalizedSearch)
-      }),
-    [teamSummary.unavailableTeams, normalizedSearch, allowPlanningContext],
-  )
 
   const shipTeams = useMemo(() => filteredTeams.filter(team => !isHousekeepingTeam(team)), [filteredTeams])
   const housekeepingTeams = useMemo(() => filteredTeams.filter(team => isHousekeepingTeam(team)), [filteredTeams])
@@ -425,163 +411,65 @@ export function CrmWorkforceTeamPicker({
         </div>
       )}
 
-      <div className={styles.readinessSummary} aria-label="Tóm tắt khả năng đáp ứng đội nhân lực">
-        <div className={styles.readinessStat}>
-          <span>Tổng đội máy chủ trả về</span>
-          <strong>{teamSummary.totalCount}</strong>
-        </div>
-        <div className={styles.readinessStat}>
-          <span>Đủ điều kiện chọn</span>
-          <strong>{selectableCount}</strong>
-        </div>
-        <div className={styles.readinessStat}>
-          <span>Đội chưa đủ điều kiện (chỉ xem)</span>
-          <strong>{teamSummary.blockedTeamCount} đội</strong>
-        </div>
-        {teamSummary.distinctBlockerCount > 0 && (
-          <div className={styles.readinessStat}>
-            <span>Số nhóm nguyên nhân chặn</span>
-            <strong>{teamSummary.distinctBlockerCount} nguyên nhân</strong>
-          </div>
-        )}
-        {allowPlanningContext && (
-          <div className={styles.readinessStat}>
-            <span>Chế độ danh sách</span>
-            <strong>Vận hành ({operationalCount}) · Dự toán ({planningCount})</strong>
-          </div>
-        )}
-      </div>
-
-      {teamSummary.totalCount === 0 ? (
-        <Empty title="Chưa có đội nhân lực thuê ngoài nào từ máy chủ">
-          <p>Máy chủ chưa trả về đội nhân lực thuê ngoài trong phạm vi của chuyến này. Liên hệ Quản lý vận hành hoặc bộ phận cung ứng để kiểm tra danh mục đội.</p>
-        </Empty>
-      ) : selectableCount === 0 && teamSummary.unavailableTeams.length > 0 ? (
-        <Notice title={`Có ${teamSummary.totalCount} đội từ máy chủ nhưng chưa có đội nào đủ điều kiện chọn`} tone="warning">
-          <p>
-            Tổng cộng <strong>{teamSummary.blockedTeamCount} đội</strong> chưa đủ điều kiện, phân bổ theo{' '}
-            <strong>{teamSummary.distinctBlockerCount} nguyên nhân chặn riêng biệt</strong> từ máy chủ. Xem danh sách
-            đội chưa đủ điều kiện bên dưới ở chế độ chỉ đọc để đối chiếu lý do cụ thể cho từng đội.
-          </p>
-          {teamSummary.topBlockers.length > 0 && (
-            <>
-              <ul className={styles.unavailableReasons}>
-                {teamSummary.topBlockers.map(item => (
-                  <li key={item.reason}>
-                    <strong>{item.count}/{teamSummary.blockedTeamCount} đội bị chặn bởi lý do này:</strong> {item.reason}
-                  </li>
+      {selectableCount === 0 ? (
+        <Empty title="Chưa có lựa chọn phù hợp." />
+      ) : (
+        <>
+          <div className={styles.toolbar}>
+            <div className={styles.toolbarSearch}>
+              <Field htmlFor="workforce-team-search" label="Tìm đội nhân lực thuê ngoài">
+                <input
+                  id="workforce-team-search"
+                  type="search"
+                  placeholder="Tên đội, mã đội, nhà cung ứng hoặc vị trí…"
+                  value={search}
+                  onChange={event => setSearch(event.target.value)}
+                />
+              </Field>
+            </div>
+            {(operationalCount > 0 && planningCount > 0 && allowPlanningContext) && (
+              <div className={styles.filterGroup} role="group" aria-label="Lọc theo phân loại sẵn sàng">
+                {([
+                  ['ALL', `Tất cả (${selectableCount})`],
+                  ['OPERATIONAL', `Đủ điều kiện vận hành (${operationalCount})`],
+                  ['PLANNING', `Dự toán (${planningCount})`],
+                ] as const).map(([key, label]) => (
+                  <Button
+                    key={key}
+                    size="compact"
+                    autoWidth
+                    tone={availability === key ? 'primary' : 'secondary'}
+                    onClick={() => setAvailability(key)}
+                  >
+                    {label}
+                  </Button>
                 ))}
-              </ul>
-              <p className={styles.blockerOverlapNote}>
-                Lưu ý: Một đội có thể đồng thời vướng nhiều điều kiện chặn, nên số đội ghi nhận theo từng nguyên nhân không cộng dồn thành tổng số đội.
-              </p>
-            </>
-          )}
-        </Notice>
-      ) : null}
+              </div>
+            )}
+          </div>
 
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarSearch}>
-          <Field htmlFor="workforce-team-search" label="Tìm đội nhân lực thuê ngoài">
-            <input
-              id="workforce-team-search"
-              type="search"
-              placeholder="Tên đội, mã đội, nhà cung ứng hoặc vị trí…"
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-            />
-          </Field>
-        </div>
-        <div className={styles.filterGroup} role="group" aria-label="Lọc theo phân loại sẵn sàng">
-          {([
-            ['ALL', `Phù hợp với chuyến (${selectableCount})`],
-            ['OPERATIONAL', `Đủ điều kiện vận hành (${operationalCount})`],
-            ['PLANNING', `Phục vụ lập dự toán (${planningCount})`],
-          ] as const).filter(([key]) => key !== 'PLANNING' || allowPlanningContext).map(([key, label]) => (
-            <Button
-              key={key}
-              size="compact"
-              autoWidth
-              tone={availability === key ? 'primary' : 'secondary'}
-              onClick={() => setAvailability(key)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      <div className={styles.teamGroup}>
-        <div className={styles.groupHeader}>
-          <h3>Đội vận hành tàu ({shipTeams.length})</h3>
-          <span className={styles.muted}>Chi phí ước tính do máy chủ tính theo đơn vị hợp đồng của từng đội.</span>
-        </div>
-        {renderTeamList(shipTeams, 'Chưa có đội vận hành tàu phù hợp với nhu cầu và giai đoạn của chuyến.')}
-      </div>
-
-      <div className={styles.teamGroup}>
-        <div className={styles.groupHeader}>
-          <h3>Đội buồng phòng ({housekeepingTeams.length})</h3>
-        </div>
-        {renderTeamList(housekeepingTeams, 'Chưa có đội buồng phòng phù hợp với nhu cầu và giai đoạn của chuyến.')}
-      </div>
-
-      {teamSummary.unavailableTeams.length > 0 && (
-        <details
-          className={styles.unavailableDetails}
-          open={selectableCount === 0}
-        >
-          <summary className={styles.unavailableSummary}>
-            <span>
-              Đội chưa đủ điều kiện chọn — Chỉ xem ({filteredUnavailableTeams.length}
-              {filteredUnavailableTeams.length !== teamSummary.unavailableTeams.length ? ` / ${teamSummary.unavailableTeams.length}` : ''})
-            </span>
-            <span className={styles.muted}>Không thể chọn hoặc đưa vào yêu cầu bàn giao</span>
-          </summary>
-          {filteredUnavailableTeams.length === 0 ? (
-            <p className={styles.muted}>Không có đội bị loại nào khớp từ khóa tìm kiếm hiện tại.</p>
-          ) : (
-            <div className={styles.teamList} aria-label="Danh sách đội nhân lực chưa đủ điều kiện chọn">
-              {filteredUnavailableTeams.map(team => {
-                const blockers = collectTeamBlockers(team, allowPlanningContext)
-                const isEstimate = team.dataOrigin.toUpperCase() === 'ESTIMATE'
-                const teamRoleLabel = isHousekeepingTeam(team) ? 'Buồng phòng' : 'Vận hành tàu'
-                return (
-                  <article key={team.teamId} className={styles.unavailableCard} aria-label={`${team.teamName} — Không đủ điều kiện chọn`}>
-                    <div className={styles.teamHead}>
-                      <div>
-                        <strong>{team.teamName}</strong>
-                        <span className={styles.teamCode}>
-                          {team.teamCode} · {team.supplierName} · {teamRoleLabel}
-                          {team.trafficScope ? ` · ${trafficScopeLabel(team.trafficScope)}` : ''}
-                        </span>
-                      </div>
-                      <div className={styles.teamBadges}>
-                        <Badge label="Không đủ điều kiện chọn" tone="warning" />
-                        <Badge label={isEstimate ? 'Dự toán' : 'Vận hành thực tế'} tone="neutral" />
-                      </div>
-                    </div>
-                    <p className={styles.muted}>
-                      Khách: {team.minPassengers}–{team.maxPassengers}
-                      {team.maxCabins != null ? ` · Tối đa ${team.maxCabins} cabin` : ''}
-                      {' · '}{team.minTripDays}–{team.maxTripDays} ngày
-                      {' · '}Quân số kế hoạch/thực tế: {team.plannedHeadcount}/{team.actualRosterCount}
-                    </p>
-                    <ul className={styles.unavailableReasons} aria-label={`Lý do không đủ điều kiện của ${team.teamName}`}>
-                      {blockers.length > 0 ? (
-                        blockers.map(code => (
-                          <li key={code}>{formatWorkforceBlocker(code)}</li>
-                        ))
-                      ) : (
-                        <li>Đội chưa đáp ứng điều kiện sẵn sàng trong bối cảnh hiện tại của chuyến.</li>
-                      )}
-                    </ul>
-                  </article>
-                )
-              })}
+          {shipTeams.length > 0 && (
+            <div className={styles.teamGroup}>
+              <div className={styles.groupHeader}>
+                <h3>Đội vận hành tàu ({shipTeams.length})</h3>
+              </div>
+              {renderTeamList(shipTeams, 'Chưa có lựa chọn phù hợp.')}
             </div>
           )}
-        </details>
+
+          {housekeepingTeams.length > 0 && (
+            <div className={styles.teamGroup}>
+              <div className={styles.groupHeader}>
+                <h3>Đội buồng phòng ({housekeepingTeams.length})</h3>
+              </div>
+              {renderTeamList(housekeepingTeams, 'Chưa có lựa chọn phù hợp.')}
+            </div>
+          )}
+
+          {shipTeams.length === 0 && housekeepingTeams.length === 0 && (
+            <Empty title="Chưa có lựa chọn phù hợp." />
+          )}
+        </>
       )}
 
       {editable && offerings.length > 0 && (

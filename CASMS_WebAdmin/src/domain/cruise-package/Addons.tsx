@@ -400,9 +400,9 @@ export function CruisePackageAddons({ cruiseId, locked = false, onChanged }: { c
                     }}
                   >
                     <option value="">Chọn nội dung</option>
-                    {sourceChoices.map(c => (
-                      <option key={c.resourceId} value={c.resourceId} disabled={!c.eligible}>
-                        {c.name}{!c.eligible ? ' · Chưa đủ điều kiện' : ''}
+                    {sourceChoices.filter(c => c.eligible || c.resourceId === resource).map(c => (
+                      <option key={c.resourceId} value={c.resourceId}>
+                        {c.name}
                       </option>
                     ))}
                   </select>

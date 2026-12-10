@@ -476,7 +476,7 @@ export function SupplierWorkforcePanel({
             <Field htmlFor="wf-edit-code" label="Mã nhân sự" hint="Cố định sau khi tạo">
               <input id="wf-edit-code" className={controls.input} value={draft.memberCode} readOnly aria-readonly="true" />
             </Field>
-            <Field htmlFor="wf-edit-rev" label="Phiên bản đồng bộ (expectedRevision)">
+            <Field htmlFor="wf-edit-rev" label="Phiên bản đồng bộ">
               <input
                 id="wf-edit-rev"
                 className={controls.input}
