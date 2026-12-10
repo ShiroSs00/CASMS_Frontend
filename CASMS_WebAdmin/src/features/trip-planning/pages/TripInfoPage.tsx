@@ -2,7 +2,7 @@ import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
-import { Button, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Notice, Panel } from '@/shared/ui'
 import { Time24Field } from '@/shared/components/Time24Field'
 import { usePlanning, useSources, useUnsavedGuard } from '../hooks'
 import { failure } from '../api/live'
@@ -63,7 +63,7 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
     try {const input={...form,name:form.name.trim()},request=trip?{payload:input,key:''}:operation.begin(input);const saved=await gateway.saveInfo(request.payload,request.key,trip);if(!trip)operation.succeeded(saved.tripId);guard.allowLeave();navigate(`${root}/${saved.tripId}/schedule?${new URLSearchParams({list:navigation.get('list')??''})}`)} catch(e){if(!trip)operation.failed(e);setError(failure(e).message)} finally {lock.current=false;setBusy(false)}
   }
   return <div className={`${styles.info} ${styles.infoWorkspace}`}>
-    <header className={styles.heading}><div><h1>{trip?'Thông tin khung chuyến':'Tạo khung chuyến'}</h1>{trip?.tripCode&&<p className={styles.muted}>{trip.tripCode}</p>}</div><Link to={listHref(root)}>Về danh sách</Link></header><TripSteps stage="info" tripId={trip?.tripId}/>
+    <header className={styles.heading}><div><h1>{trip?'Thông tin khung chuyến':'Tạo khung chuyến'}</h1><div className={styles.editorMeta}>{trip?.tripCode&&<span>{trip.tripCode}</span>}{permitted&&<Badge tone={dirty?'warning':'neutral'} label={dirty?'Có thay đổi chưa lưu':trip?'Đã đồng bộ bản lưu':'Bản nháp mới'}/>}</div></div><Link to={listHref(root)}>Về danh sách</Link></header><TripSteps stage="info" tripId={trip?.tripId}/>
     {!full&&<Notice title={trip?'Phạm vi chỉnh sửa hiện có':'Chức năng tạo đang chờ cập nhật'} tone="warning">{trip?'Chế độ hiện tại chỉ lưu tên và giới thiệu. Thời lượng, nhiều miền/quốc gia của biểu mẫu mới chưa có hợp đồng lưu đầy đủ.':'Chưa thể tạo khung chuyến ở đây. Bạn có thể quay lại danh sách và mở lịch trình của chuyến đã có.'}</Notice>}
     {!permitted&&<Notice title="Chỉ xem thông tin chuyến">Tài khoản hoặc trạng thái chuyến hiện tại không cho phép chỉnh sửa.</Notice>}
     {trip?.durationIssue&&<Notice title="Cần đối soát thời lượng" tone="warning">{trip.durationIssue}</Notice>}{locked&&<Notice title="Thời lượng đã khóa">Chuyến đi có mẫu đã chốt nên không thể đổi số ngày. Nếu cần đổi thời lượng, hãy <Link to={`${root}/new`}>tạo khung chuyến mới</Link>.</Notice>}
