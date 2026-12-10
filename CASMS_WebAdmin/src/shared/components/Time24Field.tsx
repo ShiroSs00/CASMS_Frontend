@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Button, Field, Icon } from '@/shared/ui'
+import { Button, Field, Icon, useFieldContext } from '@/shared/ui'
 import { formatTime24Display, isSameTime24Value, parseDirectTime24Input } from '@/shared/lib/journey-time'
 import styles from './Time24Field.module.css'
 
@@ -8,6 +8,8 @@ export type Time24FieldProps = {
   name?: string
   label?: string
   ariaLabel?: string
+  ariaDescribedBy?: string
+  ariaErrorMessage?: string
   value?: string
   defaultValue?: string
   onChange?: (value: string) => void
@@ -52,6 +54,8 @@ export function Time24Field({
   name,
   label,
   ariaLabel,
+  ariaDescribedBy,
+  ariaErrorMessage,
   value,
   defaultValue = '',
   onChange,
@@ -77,7 +81,11 @@ export function Time24Field({
   const inputRef = useRef<HTMLInputElement>(null)
   const clockBtnRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
+  const hourOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const minuteOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const openedFromRef = useRef<'input' | 'clock'>('clock')
   const popoverId = useId()
+  const fieldCtx = useFieldContext()
 
   const controlled = value !== undefined
   const canonicalValue = controlled ? (value ?? '') : uncontrolled
@@ -96,6 +104,10 @@ export function Time24Field({
   }
   const resolvedError = error || internalError
   const effectiveHint = hint !== undefined ? hint : (variant === 'planning' ? '' : (label ? 'Nhập giờ theo định dạng 24 giờ' : undefined))
+  const inheritedDescribedBy = !label && ariaDescribedBy === undefined ? fieldCtx?.describedBy : undefined
+  const mergedDescribedBy = (ariaDescribedBy ?? inheritedDescribedBy) || undefined
+  const resolvedErrorMessageId = ariaErrorMessage ?? (!label && resolvedError ? fieldCtx?.errorId : undefined)
+  const isRequired = required || (!label && Boolean(fieldCtx?.required))
 
   // Keep the picker in the same DOM/focus scope as its form, but render it in
   // the browser top layer so scrolling cards and modal bodies cannot clip it.
@@ -145,18 +157,38 @@ export function Time24Field({
     onChange?.(next)
   }
 
-  function openPicker() {
+  function openPicker(source: 'input' | 'clock' = 'clock') {
     if (disabled || readOnly) return
+    openedFromRef.current = source
     const parts = splitParts(displayValue)
     setDraftHour(parts.hour)
     setDraftMinute(parts.minute)
     setOpen(true)
   }
 
-  function closePicker(returnTo: 'clock' | 'input' = 'clock') {
+  function focusHourOption(nextHour: string) {
+    setDraftHour(nextHour)
+    requestAnimationFrame(() => {
+      const el = hourOptionRefs.current[nextHour]
+      el?.focus({ preventScroll: true })
+      el?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  function focusMinuteOption(nextMinute: string) {
+    setDraftMinute(nextMinute)
+    requestAnimationFrame(() => {
+      const el = minuteOptionRefs.current[nextMinute]
+      el?.focus({ preventScroll: true })
+      el?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  function closePicker(returnTo?: 'clock' | 'input') {
+    const target = returnTo ?? openedFromRef.current
     setOpen(false)
     requestAnimationFrame(() => {
-      if (returnTo === 'input') inputRef.current?.focus()
+      if (target === 'input') inputRef.current?.focus()
       else clockBtnRef.current?.focus()
     })
   }
@@ -185,7 +217,7 @@ export function Time24Field({
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.altKey && event.key === 'ArrowDown') {
       event.preventDefault()
-      openPicker()
+      openPicker('input')
     } else if (event.key === 'Escape' && open) {
       event.preventDefault()
       closePicker('input')
@@ -196,7 +228,7 @@ export function Time24Field({
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      closePicker('clock')
+      closePicker()
     }
   }
 
@@ -233,6 +265,9 @@ export function Time24Field({
           readOnly={readOnly}
           aria-label={label ? undefined : (ariaLabel ?? 'Giờ (định dạng 24 giờ HH:mm)')}
           aria-invalid={Boolean(resolvedError)}
+          aria-required={isRequired || undefined}
+          aria-describedby={mergedDescribedBy}
+          aria-errormessage={resolvedError ? resolvedErrorMessageId : undefined}
           className={styles.input}
           value={displayValue}
           onKeyDown={handleInputKeyDown}
@@ -294,7 +329,7 @@ export function Time24Field({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
-          onClick={() => (open ? closePicker('clock') : openPicker())}
+          onClick={() => (open ? closePicker('clock') : openPicker('clock'))}
         >
           <Icon name="clock" size={18} />
         </button>
@@ -327,10 +362,20 @@ export function Time24Field({
                 onKeyDown={e => {
                   if (e.key === 'ArrowDown') {
                     e.preventDefault()
-                    setDraftHour(h => stepValue(HOURS, h, 1))
+                    focusHourOption(stepValue(HOURS, draftHour, 1))
                   } else if (e.key === 'ArrowUp') {
                     e.preventDefault()
-                    setDraftHour(h => stepValue(HOURS, h, -1))
+                    focusHourOption(stepValue(HOURS, draftHour, -1))
+                  } else if (e.key === 'Home') {
+                    e.preventDefault()
+                    focusHourOption(HOURS[0])
+                  } else if (e.key === 'End') {
+                    e.preventDefault()
+                    focusHourOption(HOURS[HOURS.length - 1])
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault()
+                    minuteOptionRefs.current[draftMinute]?.focus({ preventScroll: true })
+                    minuteOptionRefs.current[draftMinute]?.scrollIntoView({ block: 'nearest' })
                   }
                 }}
               >
@@ -339,11 +384,13 @@ export function Time24Field({
                   return (
                     <button
                       key={hour}
+                      ref={el => { hourOptionRefs.current[hour] = el }}
                       type="button"
                       role="option"
+                      tabIndex={active ? 0 : -1}
                       aria-selected={active}
                       className={`${styles.optionButton} ${active ? styles.optionSelected : ''}`}
-                      onClick={() => setDraftHour(hour)}
+                      onClick={() => focusHourOption(hour)}
                     >
                       {hour}
                     </button>
@@ -361,10 +408,20 @@ export function Time24Field({
                 onKeyDown={e => {
                   if (e.key === 'ArrowDown') {
                     e.preventDefault()
-                    setDraftMinute(m => stepValue(MINUTES, m, 1))
+                    focusMinuteOption(stepValue(MINUTES, draftMinute, 1))
                   } else if (e.key === 'ArrowUp') {
                     e.preventDefault()
-                    setDraftMinute(m => stepValue(MINUTES, m, -1))
+                    focusMinuteOption(stepValue(MINUTES, draftMinute, -1))
+                  } else if (e.key === 'Home') {
+                    e.preventDefault()
+                    focusMinuteOption(MINUTES[0])
+                  } else if (e.key === 'End') {
+                    e.preventDefault()
+                    focusMinuteOption(MINUTES[MINUTES.length - 1])
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    hourOptionRefs.current[draftHour]?.focus({ preventScroll: true })
+                    hourOptionRefs.current[draftHour]?.scrollIntoView({ block: 'nearest' })
                   }
                 }}
               >
@@ -373,11 +430,13 @@ export function Time24Field({
                   return (
                     <button
                       key={minute}
+                      ref={el => { minuteOptionRefs.current[minute] = el }}
                       type="button"
                       role="option"
+                      tabIndex={active ? 0 : -1}
                       aria-selected={active}
                       className={`${styles.optionButton} ${active ? styles.optionSelected : ''}`}
-                      onClick={() => setDraftMinute(minute)}
+                      onClick={() => focusMinuteOption(minute)}
                     >
                       {minute}
                     </button>
@@ -388,10 +447,23 @@ export function Time24Field({
           </div>
 
           <div className={styles.popoverFooter}>
-            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => closePicker('clock')}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => closePicker()}>
               Hủy
             </Button>
-            <Button type="button" tone="primary" size="compact" autoWidth onClick={confirmPicker}>
+            <Button
+              type="button"
+              tone="primary"
+              size="compact"
+              autoWidth
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  confirmPicker()
+                }
+              }}
+              onClick={confirmPicker}
+            >
               Xác nhận
             </Button>
           </div>

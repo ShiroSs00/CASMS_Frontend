@@ -1,5 +1,6 @@
 import { Icon } from './Icon'
 import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { FieldContext, type FieldAccessibilityContext } from './field-context'
 import { Link } from 'react-router'
 import { PermissionLink } from './PermissionLink'
 import { AdminShell } from './admin-shell'
@@ -254,10 +255,25 @@ export function Field({ htmlFor, label, error, hint, children }:
   { htmlFor: string; label: string; error?: string; hint?: string; children: ReactNode }) {
   const binding = { bound: false, controlId: htmlFor }
   const controls = connectFieldControls(children, htmlFor, label, hint, error, binding)
-  return <div className={styles.field} data-invalid={Boolean(error)}><label htmlFor={binding.controlId}>{label}</label>{controls}
+  const labelId = `${htmlFor}-label`
+  const hintId = hint ? `${htmlFor}-hint` : undefined
+  const errorId = error ? `${htmlFor}-error` : undefined
+  const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined
+  const contextValue: FieldAccessibilityContext = {
+    htmlFor,
+    labelId,
+    hintId,
+    errorId,
+    describedBy,
+    invalid: Boolean(error),
+    required: label.trim().endsWith('*'),
+  }
+  return <div className={styles.field} data-invalid={Boolean(error)}>
+    <label id={labelId} htmlFor={binding.controlId}>{label}</label>
+    <FieldContext.Provider value={contextValue}>{controls}</FieldContext.Provider>
     {(hint || error) && <div className={styles.fieldMessages}>
-      {hint && <span id={`${htmlFor}-hint`} className={styles.muted}>{hint}</span>}
-      {error && <span id={`${htmlFor}-error`} className={styles.error}>{error}</span>}
+      {hint && <span id={hintId} className={styles.muted}>{hint}</span>}
+      {error && <span id={errorId} className={styles.error}>{error}</span>}
     </div>}
   </div>
 }

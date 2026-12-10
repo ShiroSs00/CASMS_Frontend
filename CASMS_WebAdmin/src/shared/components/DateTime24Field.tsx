@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
-import { Button, Field } from '@/shared/ui'
+import { Button, Field, useFieldContext } from '@/shared/ui'
 import {
   combineWallDateTime,
   formatIsoDateInZone,
@@ -25,6 +25,41 @@ function buildIso(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
+function shiftIsoDays(iso: string, deltaDays: number): string {
+  const parts = isoParts(iso)
+  if (!parts) return iso
+  const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + deltaDays))
+  return buildIso(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate())
+}
+
+function shiftIsoMonths(iso: string, deltaMonths: number): string {
+  const parts = isoParts(iso)
+  if (!parts) return iso
+  const targetFirst = new Date(Date.UTC(parts.year, parts.month - 1 + deltaMonths, 1))
+  const year = targetFirst.getUTCFullYear()
+  const month = targetFirst.getUTCMonth() + 1
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  return buildIso(year, month, Math.min(parts.day, maxDay))
+}
+
+function startOfIsoWeek(iso: string): string {
+  const parts = isoParts(iso)
+  if (!parts) return iso
+  const dow = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()
+  const mondayOffset = (dow + 6) % 7
+  return shiftIsoDays(iso, -mondayOffset)
+}
+
+function clampIsoDate(iso: string, minDate?: string, maxDate?: string): string {
+  if (minDate && iso < minDate) return minDate
+  if (maxDate && iso > maxDate) return maxDate
+  return iso
+}
+
+function cleanLabelText(label: string): string {
+  return label.replace(/\s*\*\s*$/, '').trim()
+}
+
 function buildMonthGrid(year: number, month: number): Array<string | null> {
   const firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay()
   // Monday-first offset: Sun(0) -> 6, Mon(1) -> 0, ...
@@ -42,6 +77,8 @@ export type VietnameseDateFieldProps = {
   name?: string
   label?: string
   ariaLabel?: string
+  ariaDescribedBy?: string
+  ariaErrorMessage?: string
   value?: string
   defaultValue?: string
   onChange?: (isoDate: string, rawText: string) => void
@@ -68,6 +105,8 @@ export function VietnameseDateField({
   name,
   label,
   ariaLabel,
+  ariaDescribedBy,
+  ariaErrorMessage,
   value,
   defaultValue = '',
   onChange,
@@ -94,12 +133,16 @@ export function VietnameseDateField({
   const initialAnchor = isoParts(currentIso) ?? isoParts(todayIso) ?? { year: 2026, month: 1, day: 1 }
   const [viewYear, setViewYear] = useState(initialAnchor.year)
   const [viewMonth, setViewMonth] = useState(initialAnchor.month)
+  const [focusedIso, setFocusedIso] = useState(() => clampIsoDate(currentIso || todayIso, minDate, maxDate))
 
   const wrapperRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
+  const dayButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const openedFromRef = useRef<'input' | 'trigger'>('trigger')
   const popoverId = useId()
+  const fieldCtx = useFieldContext()
 
   const displayText = draft && draft.baseIso === currentIso
     ? draft.text
@@ -131,6 +174,10 @@ export function VietnameseDateField({
 
   const internalError = touched ? validationMessage : undefined
   const resolvedError = error || internalError
+  const inheritedDescribedBy = !label && ariaDescribedBy === undefined ? fieldCtx?.describedBy : undefined
+  const mergedDescribedBy = (ariaDescribedBy ?? inheritedDescribedBy) || undefined
+  const resolvedErrorMessageId = ariaErrorMessage ?? (!label && resolvedError ? fieldCtx?.errorId : undefined)
+  const isRequired = required || (!label && Boolean(fieldCtx?.required))
 
   // Sync native constraint validation so forms without noValidate block stale submissions.
   useEffect(() => {
@@ -237,32 +284,52 @@ export function VietnameseDateField({
     onBlur?.()
   }
 
-  function openCalendar() {
+  // Keep DOM focus synchronized with focusedIso whenever the calendar is open or switches month/year.
+  useEffect(() => {
+    if (!open || disabled || readOnly || !focusedIso) return
+    const idFrame = requestAnimationFrame(() => {
+      dayButtonRefs.current[focusedIso]?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(idFrame)
+  }, [open, disabled, readOnly, focusedIso, viewYear, viewMonth])
+
+  function openCalendar(source: 'input' | 'trigger' = 'trigger') {
     if (disabled || readOnly) return
-    const anchor = isoParts(currentIso) ?? isoParts(todayIso) ?? { year: 2026, month: 1, day: 1 }
+    openedFromRef.current = source
+    const targetIso = isoParts(currentIso) ? currentIso : clampIsoDate(todayIso, minDate, maxDate)
+    const anchor = isoParts(targetIso) ?? { year: 2026, month: 1, day: 1 }
     setViewYear(anchor.year)
     setViewMonth(anchor.month)
+    setFocusedIso(targetIso)
     setOpen(true)
   }
 
-  function closeCalendar(returnTo: 'trigger' | 'input' = 'trigger') {
+  function closeCalendar(returnTo?: 'trigger' | 'input') {
+    const target = returnTo ?? openedFromRef.current
     setOpen(false)
     requestAnimationFrame(() => {
-      if (returnTo === 'input') inputRef.current?.focus()
+      if (target === 'input') inputRef.current?.focus()
       else triggerRef.current?.focus()
     })
   }
 
+  function moveFocusToIso(nextIso: string) {
+    const parts = isoParts(nextIso)
+    if (!parts) return
+    setViewYear(parts.year)
+    setViewMonth(parts.month)
+    setFocusedIso(nextIso)
+  }
+
   function shiftMonth(delta: number) {
-    const next = new Date(Date.UTC(viewYear, viewMonth - 1 + delta, 1))
-    setViewYear(next.getUTCFullYear())
-    setViewMonth(next.getUTCMonth() + 1)
+    const nextIso = shiftIsoMonths(focusedIso || currentIso || todayIso, delta)
+    moveFocusToIso(nextIso)
   }
 
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.altKey && event.key === 'ArrowDown') {
       event.preventDefault()
-      openCalendar()
+      openCalendar('input')
     } else if (event.key === 'Escape' && open) {
       event.preventDefault()
       closeCalendar('input')
@@ -273,7 +340,36 @@ export function VietnameseDateField({
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      closeCalendar('trigger')
+      closeCalendar()
+    }
+  }
+
+  function handleGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const base = isoParts(focusedIso) ? focusedIso : clampIsoDate(currentIso || todayIso, minDate, maxDate)
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoDays(base, -1))
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoDays(base, 1))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoDays(base, -7))
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoDays(base, 7))
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      moveFocusToIso(startOfIsoWeek(base))
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoDays(startOfIsoWeek(base), 6))
+    } else if (event.key === 'PageUp') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoMonths(base, event.shiftKey ? -12 : -1))
+    } else if (event.key === 'PageDown') {
+      event.preventDefault()
+      moveFocusToIso(shiftIsoMonths(base, event.shiftKey ? 12 : 1))
     }
   }
 
@@ -300,8 +396,11 @@ export function VietnameseDateField({
           required={required}
           disabled={disabled}
           readOnly={readOnly}
-          aria-label={ariaLabel ?? label ?? 'Ngày (dd/MM/yyyy)'}
+          aria-label={label ? undefined : (ariaLabel ?? 'Ngày (dd/MM/yyyy)')}
           aria-invalid={Boolean(resolvedError)}
+          aria-required={isRequired || undefined}
+          aria-describedby={mergedDescribedBy}
+          aria-errormessage={resolvedError ? resolvedErrorMessageId : undefined}
           value={displayText}
           onChange={event => handleTextChange(event.target.value)}
           onBlur={handleInputBlur}
@@ -317,7 +416,7 @@ export function VietnameseDateField({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
-          onClick={() => (open ? closeCalendar('trigger') : openCalendar())}
+          onClick={() => (open ? closeCalendar('trigger') : openCalendar('trigger'))}
         >
           <Calendar size={16} aria-hidden="true" />
         </button>
@@ -360,27 +459,33 @@ export function VietnameseDateField({
           ))}
         </div>
 
-        <div className={styles.daysGrid} role="grid" aria-label={`Tháng ${viewMonth} năm ${viewYear}`}>
+        <div className={styles.daysGrid} role="grid" aria-label={`Tháng ${viewMonth} năm ${viewYear}`} onKeyDown={handleGridKeyDown}>
           {cells.map((iso, idx) => {
             if (!iso) return <span key={`empty-${idx}`} />
             const dayNum = Number(iso.slice(8, 10))
             const isDisabled = Boolean((minDate && iso < minDate) || (maxDate && iso > maxDate))
             const isSelected = iso === currentIso
+            const isFocused = iso === focusedIso
             const isToday = iso === todayIso
             const formatted = formatVietnameseDate(iso)
             return (
               <button
                 key={iso}
+                ref={el => { dayButtonRefs.current[iso] = el }}
                 type="button"
-                disabled={isDisabled}
+                tabIndex={isFocused ? 0 : -1}
+                aria-disabled={isDisabled || undefined}
                 aria-label={formatted}
                 aria-pressed={isSelected}
+                aria-selected={isSelected}
                 className={[
                   styles.dayCell,
                   isSelected ? styles.daySelected : '',
                   isToday ? styles.dayToday : '',
                 ].filter(Boolean).join(' ')}
+                onFocus={() => { if (focusedIso !== iso) setFocusedIso(iso) }}
                 onClick={() => {
+                  if (isDisabled) return
                   setTouched(true)
                   commitIso(iso, formatted)
                   onBlur?.()
@@ -501,8 +606,14 @@ export function DateTime24Field({
   const resolvedError = error
     ?? (dateInvalid ? 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.' : undefined)
     ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
-  const displayLabel = label ?? ariaLabel ?? 'Ngày và giờ (24 giờ HH:mm)'
+  const displayLabel = cleanLabelText(label ?? ariaLabel ?? 'Ngày và giờ')
   const effectiveHint = hint !== undefined ? hint : (label ? 'Định dạng dd/MM/yyyy và giờ 24h (HH:mm)' : undefined)
+  const hintId = label && effectiveHint ? `${id}-date-hint` : undefined
+  const errorId = label && resolvedError ? `${id}-date-error` : undefined
+  const dateError = error ?? (dateInvalid ? 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.' : undefined)
+  const timeError = error ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
+  const dateDescribedBy = [hintId, dateError ? errorId : undefined].filter(Boolean).join(' ') || undefined
+  const timeDescribedBy = [hintId, timeError ? errorId : undefined].filter(Boolean).join(' ') || undefined
 
   // Block stale canonical submission in <form noValidate> consumers that do not wire onIncompleteChange.
   useEffect(() => {
@@ -563,9 +674,11 @@ export function DateTime24Field({
         required={required}
         disabled={disabled}
         readOnly={readOnly}
-        ariaLabel={`${displayLabel} — ngày (dd/MM/yyyy)`}
+        ariaLabel={`${displayLabel} — Ngày (dd/MM/yyyy)`}
+        ariaDescribedBy={dateDescribedBy}
+        ariaErrorMessage={dateError ? errorId : undefined}
         value={date}
-        error={error}
+        error={dateError}
         onBlur={() => setDateTouched(true)}
         onIncompleteChange={inc => {
           setDateIncompleteState({ base: date, incomplete: inc })
@@ -579,12 +692,14 @@ export function DateTime24Field({
       />
       <Time24Field
         id={`${id}-time`}
-        ariaLabel={`${displayLabel} — giờ 24 giờ (HH:mm)`}
+        ariaLabel={`${displayLabel} — Giờ (24 giờ HH:mm)`}
+        ariaDescribedBy={timeDescribedBy}
+        ariaErrorMessage={timeError ? errorId : undefined}
         required={required}
         disabled={disabled}
         readOnly={readOnly}
         value={timeWithPrecision}
-        error={resolvedError}
+        error={timeError}
         onBlur={() => setTimeTouched(true)}
         onIncompleteChange={inc => {
           setTimeIncompleteState({ base: timeWithPrecision, incomplete: inc })
