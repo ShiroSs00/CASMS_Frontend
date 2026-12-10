@@ -329,7 +329,7 @@ export function SupplierWorkforceTeamsPanel({
     const canonicalIds = canonicalMemberIds(canonical.members.map(m => m.memberId))
     if (
       canonical.revision === intent.expectedRevision + 1
-      && canonical.status !== 'RETIRED'
+      && canonical.status === intent.expectedStatus
       && sameIdSet(canonicalIds, intent.intendedMemberIds)
     ) {
       setActionSuccess('Đã đối chiếu và xác nhận danh sách thành viên đội trên máy chủ.')
@@ -338,14 +338,22 @@ export function SupplierWorkforceTeamsPanel({
       onChanged?.()
       return
     }
-    if (canonical.revision === intent.expectedRevision && sameIdSet(canonicalIds, intent.originalMemberIds)) {
+    if (
+      canonical.revision === intent.expectedRevision
+      && canonical.status === intent.expectedStatus
+      && sameIdSet(canonicalIds, intent.originalMemberIds)
+    ) {
       setRosterPhase('UNCERTAIN')
       setRosterError('Chưa xác nhận được cập nhật trên máy chủ. Đối chiếu lại trạng thái trước khi thao tác tiếp.')
       return
     }
     setConflictCanonicalTeam(canonical)
     setRosterPhase('CONFLICT')
-    setRosterError('Danh sách thành viên của đội đã được cập nhật từ nơi khác. Hãy chọn dùng danh sách hiện hành hoặc đối chiếu lại.')
+    setRosterError(
+      canonical.status !== intent.expectedStatus
+        ? 'Trạng thái áp dụng của đội đã thay đổi trên máy chủ. Hãy dùng dữ liệu hiện hành hoặc đối chiếu lại.'
+        : 'Danh sách thành viên của đội đã được cập nhật từ nơi khác. Hãy chọn dùng danh sách hiện hành hoặc đối chiếu lại.',
+    )
     reload()
   }
 
@@ -412,7 +420,7 @@ export function SupplierWorkforceTeamsPanel({
         updated.teamId === intent.teamId
         && updated.supplierId === intent.supplierId
         && updated.revision === intent.expectedRevision + 1
-        && updated.status !== 'RETIRED'
+        && updated.status === intent.expectedStatus
         && sameIdSet(updatedIds, intent.intendedMemberIds)
       if (!responseVerified) {
         setRosterPhase('UNCERTAIN')
@@ -537,22 +545,32 @@ export function SupplierWorkforceTeamsPanel({
                     <div className={styles.actions}>
                       {mutable && (
                         <>
-                          <Button tone="text" size="compact" autoWidth onClick={() => openEdit(team)}>Sửa</Button>
+                          <Button tone="text" size="compact" autoWidth disabled={teamHasPendingRoster(team.teamId)} onClick={() => openEdit(team)}>Sửa</Button>
                           <Button
                             tone="text"
                             size="compact"
                             autoWidth
+                            disabled={rosterLocked && !teamHasPendingRoster(team.teamId)}
                             onClick={() => {
-                              setSelectedMembers(team.members.map(m => m.memberId))
-                              setRosterTarget(team)
+                              if (teamHasPendingRoster(team.teamId) && pendingRosterIntent) {
+                                setSelectedMembers(pendingRosterIntent.intendedMemberIds)
+                                setRosterTarget(team)
+                              } else {
+                                setSelectedMembers(team.members.map(m => m.memberId))
+                                setRosterTarget(team)
+                                setRosterPhase('IDLE')
+                                setRosterError(null)
+                                setConflictCanonicalTeam(null)
+                              }
                             }}
                           >
-                            Thành viên
+                            {teamHasPendingRoster(team.teamId) ? 'Đối chiếu thành viên' : 'Thành viên'}
                           </Button>
                           <Button
                             tone="secondary"
                             size="compact"
                             autoWidth
+                            disabled={teamHasPendingRoster(team.teamId)}
                             busy={busyId === `activate:${team.teamId}`}
                             onClick={() => void handleLifecycle(team, 'activate')}
                           >
@@ -565,6 +583,7 @@ export function SupplierWorkforceTeamsPanel({
                           tone="text"
                           size="compact"
                           autoWidth
+                          disabled={teamHasPendingRoster(team.teamId)}
                           busy={busyId === `retire:${team.teamId}`}
                           onClick={() => void handleLifecycle(team, 'retire')}
                         >
@@ -701,11 +720,22 @@ export function SupplierWorkforceTeamsPanel({
           wide
           title={`Thành viên đội ${rosterTarget.teamCode}`}
           busy={busyId === 'roster' || busyId === 'roster-reconcile'}
-          onClose={() => { if (!rosterLocked) resetRosterModalState() }}
+          onClose={() => {
+            if (rosterPhase === 'SUBMITTING' || rosterPhase === 'RECONCILING') return
+            if (rosterLocked) setRosterTarget(null)
+            else resetRosterModalState()
+          }}
           footer={
             <>
-              <Button tone="secondary" disabled={rosterPhase === 'SUBMITTING' || rosterPhase === 'RECONCILING'} onClick={resetRosterModalState}>
-                {rosterLocked ? 'Đóng' : 'Hủy'}
+              <Button
+                tone="secondary"
+                disabled={rosterPhase === 'SUBMITTING' || rosterPhase === 'RECONCILING'}
+                onClick={() => {
+                  if (rosterLocked) setRosterTarget(null)
+                  else resetRosterModalState()
+                }}
+              >
+                {rosterLocked ? 'Ẩn hộp thoại (giữ chờ đối chiếu)' : 'Hủy'}
               </Button>
               {rosterPhase === 'UNCERTAIN' || rosterPhase === 'CONFLICT' ? (
                 <>
