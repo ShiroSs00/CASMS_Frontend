@@ -10,7 +10,7 @@ export const roleLabels: Record<string, string> = {
   BOOKING_AGENT: 'Nhân viên đặt chỗ',
   CUSTOMER_SERVICE: 'Chăm sóc khách hàng',
   CHECKIN_STAFF: 'Nhân viên làm thủ tục',
-  FINANCE_OFFICER: 'Nhân viên tài chính',
+  FINANCE_OFFICER: 'Chuyên viên tài chính',
   PASSENGER: 'Hành khách',
   POS: 'Thiết bị bán hàng',
 }

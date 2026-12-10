@@ -349,6 +349,7 @@ export function formatWorkforceBlocker(raw: string): string {
     TEAM_NOT_ACTIVE: 'Đội nhân lực không ở trạng thái hoạt động.',
     TEAM_ALREADY_ASSIGNED: 'Đội này đã được gán cho chuyến.',
     TEAM_ROSTER_INCOMPLETE: 'Danh sách thành viên của đội chưa đủ theo kế hoạch.',
+    ROSTER_INCOMPLETE: 'Danh sách thành viên của đội chưa đủ theo kế hoạch.',
     TEAM_ROSTER_EMPTY: 'Đội chưa có thành viên trong danh sách.',
     MEMBER_SCHEDULE_CONFLICT: 'Có thành viên trùng lịch với chuyến khác.',
     MEMBER_CREDENTIAL_EXPIRED: 'Có thành viên hết hạn chứng chỉ hành nghề trước khi kết thúc chuyến.',
@@ -356,8 +357,8 @@ export function formatWorkforceBlocker(raw: string): string {
     OFFERING_CONTRACT_INACTIVE: 'Hợp đồng cung ứng của đội/gói không còn hiệu lực trong thời gian chuyến.',
     OFFERING_OR_CONTRACT_NOT_ACTIVE: 'Gói cung ứng hoặc hợp đồng của đội chưa ở trạng thái đang hiệu lực.',
     OFFERING_QUOTA_EXCEEDED: 'Vượt hạn mức số lượng trong hợp đồng cung ứng.',
-    TEAM_STATUS_ESTIMATE: 'Đội đang ở trạng thái dự toán (ESTIMATE), chưa được kích hoạt vận hành thực tế.',
-    TEAM_STATUS_ACTIVE: 'Đội ở trạng thái vận hành thực tế (ACTIVE), không thuộc nhóm ước tính dự toán.',
+    TEAM_STATUS_ESTIMATE: 'Đội đang ở trạng thái dự toán, chưa được kích hoạt vận hành thực tế. Cần Quản lý vận hành hoặc nhà cung cấp kích hoạt trước khi phân công vận hành.',
+    TEAM_STATUS_ACTIVE: 'Đội đang ở trạng thái vận hành thực tế, không thuộc nhóm dự toán tham khảo.',
     SHIP_MISMATCH: 'Đội không áp dụng cho tàu của chuyến này.',
     SHIP_TYPE_MISMATCH: 'Đội không áp dụng cho loại tàu của chuyến này.',
     SCOPE_MISMATCH: 'Đội không áp dụng cho phạm vi hành trình của chuyến.',
@@ -366,8 +367,8 @@ export function formatWorkforceBlocker(raw: string): string {
     CABIN_CAPACITY_EXCEEDED: 'Số cabin của tàu vượt ngưỡng phục vụ của đội.',
     CABIN_CAPACITY_MISMATCH: 'Đội chưa đáp ứng sức chứa cabin yêu cầu của chuyến.',
     DAYS_OUT_OF_RANGE: 'Số ngày chuyến nằm ngoài phạm vi ngày áp dụng của đội.',
-    ESTIMATE_NOT_OPERATIONAL: 'Đội chỉ ở mức dự toán (ESTIMATE), chưa đủ điều kiện vận hành thực tế.',
-    TEAM_ESTIMATE_ONLY: 'Đội chỉ ở mức dự toán (ESTIMATE), chưa đủ điều kiện vận hành thực tế.',
+    ESTIMATE_NOT_OPERATIONAL: 'Đội hiện chỉ ở mức dự toán, chưa đủ điều kiện vận hành thực tế.',
+    TEAM_ESTIMATE_ONLY: 'Đội hiện chỉ ở mức dự toán, chưa đủ điều kiện vận hành thực tế.',
   }
   if (exact[code]) return exact[code]
 
@@ -428,7 +429,10 @@ export function formatWorkforceBlocker(raw: string): string {
     }
   }
 
-  return `Điều kiện chưa đáp ứng (${code}).`
+  if (/^[A-Z0-9_:=.,-]+$/.test(code)) {
+    return 'Điều kiện sẵn sàng chưa đáp ứng theo quy định từ máy chủ. Vui lòng liên hệ Quản lý vận hành để kiểm tra.'
+  }
+  return code
 }
 
 export function collectTeamBlockers(

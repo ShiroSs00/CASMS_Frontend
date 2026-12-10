@@ -20,7 +20,7 @@ export function bookingTransactionFailure(error:unknown) {
     if(['SALE_SUSPENDED','CRUISE_SALE_STOPPED'].includes(error.code??''))return 'Chuyến khởi hành đang tạm dừng nhận đặt chỗ mới. Thông tin bạn đã nhập vẫn được giữ.'
     if(error.code==='CABIN_ONLY_SELECTION_INVALID')return 'Lựa chọn phòng độc lập không hợp lệ. Chỉ chọn cabin vật lý trống nguyên phòng và không kèm gói.'
     if(error.code==='CABIN_ROOM_UNAVAILABLE')return 'Phòng vừa chọn không còn trống nguyên phòng. Danh sách phòng đã được làm mới — vui lòng chọn phòng khác.'
-    if(error.code==='CABIN_ROOM_RATE_NOT_APPROVED')return 'Loại phòng đã chọn chưa có giá VND V3 được phê duyệt.'
+    if(error.code==='CABIN_ROOM_RATE_NOT_APPROVED')return 'Loại phòng đã chọn chưa có giá VND được phê duyệt.'
     if(error.code==='CABIN_ROOM_DUPLICATE')return 'Danh sách phòng có phòng bị chọn trùng. Kiểm tra lại phân bổ phòng trước khi thử lại.'
     if(error.code==='CABIN_ROOM_RATE_STALE')return 'Giá phòng đã thay đổi so với lúc xem trước. Vui lòng rà soát lại báo giá mới.'
     if(error.code==='CABIN_OVERCAPACITY')return 'Số khách trong phòng vượt quá sức chứa cho phép.'

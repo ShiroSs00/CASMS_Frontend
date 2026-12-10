@@ -92,7 +92,7 @@ export const STAFF_WORKSPACES: Readonly<Record<StaffWorkspaceId, StaffWorkspaceD
     id: 'finance',
     role: 'FINANCE_OFFICER',
     prefix: '/finance',
-    label: 'Tài chính',
+    label: 'Chuyên viên tài chính',
     shortLabel: 'Tài chính',
     defaultLandingPath: '/finance/transactions',
   },
@@ -109,7 +109,7 @@ export const STAFF_WORKSPACES: Readonly<Record<StaffWorkspaceId, StaffWorkspaceD
     role: 'CUSTOMER_SERVICE',
     prefix: '/customer-service',
     label: 'Chăm sóc khách hàng',
-    shortLabel: 'CSKH',
+    shortLabel: 'Chăm sóc khách',
     defaultLandingPath: '/customer-service/bookings',
   },
 }

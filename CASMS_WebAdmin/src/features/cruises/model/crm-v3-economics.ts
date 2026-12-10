@@ -404,6 +404,10 @@ export function formatPackagePriceBasis(basis: string | null | undefined): strin
 /** HF03-B: Exact Backend economics blocker codes (CruisePreparationService.java & CruiseMainflowService). */
 const ECONOMICS_BLOCKER_LABELS: Record<string, string> = {
   ECONOMICS_FORECAST_INVALID: 'Dự báo kinh tế của chuyến chưa hợp lệ hoặc còn thiếu dữ liệu đầu vào.',
+  ECONOMICS_FIXED_COST_REQUIRED: 'Chưa thiết lập chi phí cố định (ngân sách vận hành) cho chuyến. Vui lòng nhập chi phí cố định trước khi tính dự báo kinh tế.',
+  ECONOMICS_COST_BASIS_INCOMPLETE: 'Thiếu căn cứ chi phí nguồn cung để hoàn tất dự báo kinh tế. Vui lòng hoàn thiện đơn giá các mục chi phí liên quan.',
+  ECONOMICS_CURRENCY_UNSUPPORTED: 'Tiền tệ của chuyến hiện chưa được hỗ trợ cho bảng dự báo kinh tế. Vui lòng kiểm tra cấu hình tiền tệ (VND).',
+  ECONOMICS_SCOPE_UNSUPPORTED: 'Phạm vi tuyến của chuyến hiện chưa được hỗ trợ cho bảng dự báo kinh tế tự động.',
   FORECAST_ROOM_MIX_REQUIRED: 'Chưa thiết lập cơ cấu phòng dự kiến có khách cho chuyến.',
   FORECAST_CABIN_TYPE_INVALID: 'Cơ cấu phòng có hạng phòng không thuộc danh mục hợp lệ.',
   FORECAST_CABIN_TYPE_DUPLICATE: 'Cơ cấu phòng có hạng phòng bị trùng lặp sau khi chuẩn hóa.',

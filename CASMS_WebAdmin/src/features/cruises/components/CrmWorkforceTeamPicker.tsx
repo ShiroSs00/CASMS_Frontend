@@ -382,7 +382,7 @@ export function CrmWorkforceTeamPicker({
                   {item.teamCode && (
                     <span className={styles.teamCode}>
                       {item.teamCode}
-                      {item.teamRevisionSnapshot != null ? ` · rev ${item.teamRevisionSnapshot}` : ''}
+                      {item.teamRevisionSnapshot != null ? ` · phiên bản ${item.teamRevisionSnapshot}` : ''}
                     </span>
                   )}
                 </th>
@@ -558,7 +558,7 @@ export function CrmWorkforceTeamPicker({
                       </div>
                       <div className={styles.teamBadges}>
                         <Badge label="Không đủ điều kiện chọn" tone="warning" />
-                        <Badge label={isEstimate ? 'Dự toán (ESTIMATE)' : 'Vận hành thực tế'} tone="neutral" />
+                        <Badge label={isEstimate ? 'Dự toán' : 'Vận hành thực tế'} tone="neutral" />
                       </div>
                     </div>
                     <p className={styles.muted}>

@@ -155,7 +155,7 @@ export function reconcilePreviewWithQuote(
   const byCabin = new Map<string, { count: number; total: number; revision: number | null; cabinType: string | null }>()
   for (const line of quote.lineItems) {
     if (!line.cabinId || line.roomRateApprovalRevision == null) {
-      return { matched: false, reason: 'Báo giá chính thức thiếu căn cứ phiên bản giá phòng V3.' }
+      return { matched: false, reason: 'Báo giá chính thức thiếu căn cứ phiên bản giá phòng đã phê duyệt.' }
     }
     if (line.roomRateApprovalRevision !== preview.approvedRevision) {
       return { matched: false, reason: 'Phiên bản giá phòng đã thay đổi giữa bước xem trước và báo giá chính thức. Vui lòng rà soát lại báo giá mới.' }
