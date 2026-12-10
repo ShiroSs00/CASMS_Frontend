@@ -238,7 +238,7 @@ function ShipManagementContent({ id }: { id: string }) {
           <summary>Thông tin kỹ thuật</summary>
           <dl>
             {ship.designReference?.assetVersion && (
-              <div><dt>Mã gói tài nguyên thiết kế</dt><dd><code>{ship.designReference.assetVersion}</code></dd></div>
+              <div><dt>Mã gói tài nguyên thiết kế</dt><dd><code style={{ overflowWrap: 'anywhere' }}>{ship.designReference.assetVersion}</code></dd></div>
             )}
             {ship.manifestModelId && (
               <div><dt>Mã mô hình hiển thị</dt><dd><code>{ship.manifestModelId}</code></dd></div>
