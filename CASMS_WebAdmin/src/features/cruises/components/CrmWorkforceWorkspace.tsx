@@ -9,8 +9,10 @@ import type { SourceLoadState } from '../model/preparation-review-model'
 import {
   formatWorkforceBlocker,
   formatWorkforceMoney,
+  groupWorkforceRolesByDepartment,
   pricingUnitLabel,
   resolveAssignmentProvenance,
+  resolveRequirementLifecycle,
   roleLabel,
   trafficScopeLabel,
   WORKFORCE_DUTY_LABELS,
@@ -69,10 +71,20 @@ function RequirementSummary({
   blockers: string[]
 }) {
   const requirement = approvedRequirement ?? planningRequirement
-  const isPlanningOnly = !approvedRequirement && Boolean(planningRequirement)
   const isAmbiguous = blockers.includes('WORKFORCE_REQUIREMENT_AMBIGUOUS')
-  const roleEntries = useMemo(
-    () => Object.entries(requirement?.minimumRoleCounts ?? {}).filter(([, count]) => count > 0),
+  const lifecycle = useMemo(
+    () =>
+      requirement
+        ? resolveRequirementLifecycle({
+            operationalReady: requirement.operationalReady,
+            planningReady: requirement.planningReady,
+            dataOrigin: requirement.dataOrigin,
+          })
+        : null,
+    [requirement],
+  )
+  const roleBreakdown = useMemo(
+    () => groupWorkforceRolesByDepartment(requirement?.minimumRoleCounts),
     [requirement],
   )
   const credentialEntries = useMemo(
@@ -80,7 +92,7 @@ function RequirementSummary({
     [requirement],
   )
 
-  if (!requirement) {
+  if (!requirement || !lifecycle) {
     return (
       <Notice title="Chưa có định biên nhân lực đã duyệt cho chuyến" tone="warning">
         <p>Quản lý vận hành cần thiết lập và phê duyệt định biên nhân lực phù hợp với tàu hoặc loại tàu của chuyến trước khi gửi yêu cầu chuẩn bị chuyến.</p>
@@ -95,36 +107,39 @@ function RequirementSummary({
 
   return (
     <div className={styles.sectionGrid}>
+      <div className={styles.requirementStatusRow}>
+        <div>
+          <strong className={styles.requirementCodeHeading}>
+            {requirement.requirementCode} · Phiên bản {requirement.revision}
+          </strong>
+        </div>
+        <Badge label={lifecycle.badgeLabel} tone={lifecycle.badgeTone} />
+      </div>
+
       {isAmbiguous && (
         <Notice title="Định biên nhân lực bị trùng khớp — cần Quản lý vận hành rà soát" tone="error">
           <p>{formatWorkforceBlocker('WORKFORCE_REQUIREMENT_AMBIGUOUS')}</p>
         </Notice>
       )}
-      {isPlanningOnly && !isAmbiguous && (
-        <Notice title="Đang hiển thị định biên tham khảo phục vụ lập dự toán (chưa phải định biên vận hành đã duyệt)" tone="info">
-          <p>
-            Chưa có định biên nhân lực đã duyệt cho vận hành thực tế. Định biên dưới đây chỉ dùng để tham khảo lập dự toán ngân sách trong giai đoạn bản nháp và không thay thế điều kiện phê duyệt vận hành.
-          </p>
+      {!isAmbiguous && lifecycle.validityTitle && (
+        <Notice title={lifecycle.validityTitle} tone="warning">
+          {lifecycle.validityMessage && <p>{lifecycle.validityMessage}</p>}
+          {requirement.evidence && (
+            <p className={styles.validityEvidence}>
+              <strong>Căn cứ hồ sơ:</strong> {requirement.evidence}
+            </p>
+          )}
         </Notice>
       )}
       {!isAmbiguous && blockers.length > 0 && (
-        <Notice title="Định biên nhân lực cần Quản lý vận hành rà soát" tone="warning">
+        <Notice title="Điều kiện hiệu lực cần Quản lý vận hành hoàn thiện" tone="warning">
           <ul className={styles.blockerList}>
             {blockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
           </ul>
         </Notice>
       )}
+
       <dl className={styles.facts}>
-        <div>
-          <dt>Mã định biên</dt>
-          <dd>
-            {requirement.requirementCode} · Phiên bản {requirement.revision}{' '}
-            <Badge
-              label={isPlanningOnly ? 'Tham khảo lập dự toán' : 'Đã duyệt vận hành'}
-              tone={isPlanningOnly ? 'info' : 'success'}
-            />
-          </dd>
-        </div>
         <div>
           <dt>Phạm vi áp dụng</dt>
           <dd>{requirement.shipId ? 'Theo tàu thực tế' : requirement.shipTypeId ? 'Theo loại tàu' : 'Chung'}</dd>
@@ -145,17 +160,39 @@ function RequirementSummary({
           <dt>Buồng phòng tối thiểu</dt>
           <dd>{requirement.minHousekeeping} người</dd>
         </div>
+        <div>
+          <dt>Tổng định biên theo chức danh</dt>
+          <dd><strong>{roleBreakdown.totalHeadcount} người</strong></dd>
+        </div>
       </dl>
-      {roleEntries.length > 0 && (
+
+      {roleBreakdown.groups.length > 0 && (
         <div className={styles.sectionGrid}>
-          <p className={styles.muted}>Định biên tối thiểu theo chức danh</p>
-          <div className={styles.chipList}>
-            {roleEntries.map(([code, count]) => (
-              <span key={code} className={styles.chip}>{roleLabel(code)}: {count}</span>
+          <div className={styles.roleTotalBar}>
+            <span>Cơ cấu chức danh theo bộ phận nghiệp vụ ({roleBreakdown.groups.length} bộ phận · {roleBreakdown.roleCount} chức danh)</span>
+            <strong>Tổng nhân lực: {roleBreakdown.totalHeadcount} người</strong>
+          </div>
+          <div className={styles.roleDepartmentGrid}>
+            {roleBreakdown.groups.map(group => (
+              <section key={group.id} className={styles.roleDepartmentCard} aria-label={group.label}>
+                <div className={styles.roleDepartmentHeader}>
+                  <h4>{group.label}</h4>
+                  <span className={styles.roleDepartmentSubtotal}>{group.subtotal} người</span>
+                </div>
+                <dl className={styles.roleDepartmentList}>
+                  {group.items.map(item => (
+                    <div key={item.code}>
+                      <dt>{item.label}</dt>
+                      <dd>{item.count} người</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
             ))}
           </div>
         </div>
       )}
+
       {credentialEntries.length > 0 && (
         <div className={styles.sectionGrid}>
           <p className={styles.muted}>Yêu cầu chứng chỉ áp dụng</p>
@@ -166,7 +203,7 @@ function RequirementSummary({
           </div>
         </div>
       )}
-      {requirement.evidence && (
+      {requirement.evidence && !lifecycle.validityTitle && (
         <p className={styles.muted}>Căn cứ định biên: {requirement.evidence}</p>
       )}
     </div>
@@ -382,18 +419,41 @@ export function CrmWorkforceWorkspace({
     }
   }
 
+  const activeRequirement = approvedRequirement ?? planningRequirement
+  const sectionRequirementLifecycle = activeRequirement
+    ? resolveRequirementLifecycle({
+        operationalReady: activeRequirement.operationalReady,
+        planningReady: activeRequirement.planningReady,
+        dataOrigin: activeRequirement.dataOrigin,
+      })
+    : null
+
   return (
     <div className={styles.workspace}>
-      {/* Section 1: Approved Workforce Requirement */}
+      {/* Section 1: Workforce Requirement */}
       <Panel
         id="crm-coordination-needs"
-        title="1. Định biên nhân lực đã duyệt"
-        subtitle="Yêu cầu tối thiểu về thuyền viên, buồng phòng và chứng chỉ theo tàu hoặc loại tàu."
+        title={
+          sectionRequirementLifecycle
+            ? `1. ${sectionRequirementLifecycle.sectionTitle}`
+            : '1. Định biên nhân lực'
+        }
+        subtitle={
+          sectionRequirementLifecycle?.kind === 'APPROVED'
+            ? 'Hồ sơ định biên đã được Quản lý vận hành phê duyệt và có hiệu lực vận hành.'
+            : sectionRequirementLifecycle
+              ? 'Đang hiển thị hồ sơ tham khảo chưa duyệt vận hành — không thay thế định biên an toàn đã duyệt.'
+              : 'Yêu cầu tối thiểu về thuyền viên, buồng phòng và chứng chỉ theo tàu hoặc loại tàu.'
+        }
       >
         <div className={styles.sectionGrid}>
           <div className={styles.groupHeader}>
             <span className={styles.muted}>
-              {summaryQuery.refreshing || optionsQuery.refreshing ? 'Đang đối chiếu định biên và phân công…' : 'Dữ liệu định biên do Quản lý vận hành phê duyệt.'}
+              {summaryQuery.refreshing || optionsQuery.refreshing
+                ? 'Đang đối chiếu định biên và phân công…'
+                : sectionRequirementLifecycle?.kind === 'APPROVED'
+                  ? 'Hồ sơ định biên có hiệu lực vận hành do Quản lý vận hành phê duyệt.'
+                  : 'Trạng thái hồ sơ định biên được đối chiếu trực tiếp từ máy chủ.'}
             </span>
             <Button tone="text" size="compact" autoWidth busy={summaryQuery.refreshing || optionsQuery.refreshing} onClick={refreshAll}>
               Tải lại dữ liệu

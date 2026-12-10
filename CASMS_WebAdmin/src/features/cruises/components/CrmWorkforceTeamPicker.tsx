@@ -435,9 +435,15 @@ export function CrmWorkforceTeamPicker({
           <strong>{selectableCount}</strong>
         </div>
         <div className={styles.readinessStat}>
-          <span>Chưa đủ điều kiện (chỉ xem)</span>
-          <strong>{teamSummary.unavailableTeams.length}</strong>
+          <span>Đội chưa đủ điều kiện (chỉ xem)</span>
+          <strong>{teamSummary.blockedTeamCount} đội</strong>
         </div>
+        {teamSummary.distinctBlockerCount > 0 && (
+          <div className={styles.readinessStat}>
+            <span>Số nhóm nguyên nhân chặn</span>
+            <strong>{teamSummary.distinctBlockerCount} nguyên nhân</strong>
+          </div>
+        )}
         {allowPlanningContext && (
           <div className={styles.readinessStat}>
             <span>Chế độ danh sách</span>
@@ -453,18 +459,23 @@ export function CrmWorkforceTeamPicker({
       ) : selectableCount === 0 && teamSummary.unavailableTeams.length > 0 ? (
         <Notice title={`Có ${teamSummary.totalCount} đội từ máy chủ nhưng chưa có đội nào đủ điều kiện chọn`} tone="warning">
           <p>
-            Các đội bên dưới bị loại theo điều kiện sức chứa, phạm vi hoặc trạng thái sẵn sàng từ máy chủ. Xem danh sách
-            đội chưa đủ điều kiện ở chế độ chỉ đọc để đối chiếu nguyên nhân trước khi yêu cầu Quản lý vận hành hoặc nhà
-            cung ứng cập nhật.
+            Tổng cộng <strong>{teamSummary.blockedTeamCount} đội</strong> chưa đủ điều kiện, phân bổ theo{' '}
+            <strong>{teamSummary.distinctBlockerCount} nguyên nhân chặn riêng biệt</strong> từ máy chủ. Xem danh sách
+            đội chưa đủ điều kiện bên dưới ở chế độ chỉ đọc để đối chiếu lý do cụ thể cho từng đội.
           </p>
           {teamSummary.topBlockers.length > 0 && (
-            <ul className={styles.unavailableReasons}>
-              {teamSummary.topBlockers.map(item => (
-                <li key={item.reason}>
-                  <strong>{item.count} đội:</strong> {item.reason}
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className={styles.unavailableReasons}>
+                {teamSummary.topBlockers.map(item => (
+                  <li key={item.reason}>
+                    <strong>{item.count}/{teamSummary.blockedTeamCount} đội bị chặn bởi lý do này:</strong> {item.reason}
+                  </li>
+                ))}
+              </ul>
+              <p className={styles.blockerOverlapNote}>
+                Lưu ý: Một đội có thể đồng thời vướng nhiều điều kiện chặn, nên số đội ghi nhận theo từng nguyên nhân không cộng dồn thành tổng số đội.
+              </p>
+            </>
           )}
         </Notice>
       ) : null}

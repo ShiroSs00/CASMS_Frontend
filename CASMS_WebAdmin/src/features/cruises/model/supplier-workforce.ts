@@ -1,3 +1,16 @@
+import {
+  groupWorkforceRolesByDepartment,
+  resolveRequirementLifecycle,
+  WORKFORCE_ROLE_LABELS,
+  workforceRoleLabel,
+} from '@/shared/lib/workforce-roles'
+
+export {
+  groupWorkforceRolesByDepartment,
+  resolveRequirementLifecycle,
+  WORKFORCE_ROLE_LABELS,
+}
+
 export type WorkforceDuty = 'CAPTAIN' | 'SHIP_CREW' | 'HOUSEKEEPING'
 
 export type PersonOption = {
@@ -260,31 +273,6 @@ export const WORKFORCE_DUTY_LABELS: Record<WorkforceDuty, string> = {
   HOUSEKEEPING: 'Buồng phòng',
 }
 
-export const WORKFORCE_ROLE_LABELS: Record<string, string> = {
-  CAPTAIN: 'Thuyền trưởng',
-  CHIEF_ENGINEER: 'Máy trưởng',
-  CHIEF_OFFICER: 'Đại phó',
-  SECOND_OFFICER: 'Phó hai',
-  DECK_OFFICER: 'Sĩ quan boong',
-  ENGINEER: 'Kỹ sư máy',
-  SHIP_CREW: 'Thuyền viên',
-  DECK_CREW: 'Thuyền viên boong',
-  ENGINE_CREW: 'Thuyền viên máy',
-  HOUSEKEEPING: 'Nhân viên buồng phòng',
-  HOUSEKEEPING_SUPERVISOR: 'Giám sát buồng phòng',
-  CABIN_STEWARD: 'Phục vụ cabin',
-  SAFETY_OFFICER: 'Nhân viên an toàn',
-  ONBOARD_STAFF: 'Nhân viên phục vụ trên tàu',
-  TOUR_GUIDE: 'Hướng dẫn viên',
-  PORT_COORDINATOR: 'Điều phối cảng',
-  ACTIVITY_SERVICE_MANAGER: 'Quản lý dịch vụ & hoạt động',
-  FINANCE_OFFICER: 'Nhân viên tài chính',
-  SHIP_MANAGER: 'Quản lý tàu',
-  OPERATIONS_MANAGER: 'Quản lý vận hành',
-  CUSTOMER_SERVICE: 'Chăm sóc khách hàng',
-  CHECKIN_STAFF: 'Nhân viên đón khách',
-}
-
 export const PRICING_UNIT_LABELS: Record<string, string> = {
   TEAM_TRIP: 'Theo đội / chuyến',
   TEAM_DAY: 'Theo đội / ngày',
@@ -302,9 +290,7 @@ export const TRAFFIC_SCOPE_LABELS: Record<string, string> = {
 }
 
 export function roleLabel(code: string | null | undefined): string {
-  if (!code) return 'Chưa rõ vị trí'
-  const key = code.trim().toUpperCase()
-  return WORKFORCE_ROLE_LABELS[key] ?? code
+  return workforceRoleLabel(code)
 }
 
 export function pricingUnitLabel(unit: string | null | undefined): string {
@@ -393,6 +379,13 @@ export function formatWorkforceBlocker(raw: string): string {
   if (paxRangeMatch) {
     return `Chuyến yêu cầu phục vụ ${paxRangeMatch[1]} khách, trong khi đội hiện chỉ đáp ứng tối đa ${paxRangeMatch[2]} khách.`
   }
+  const tripDaysMatch = /^(?:WORKFORCE_TEAM_)?TRIP_DAYS_OUT_OF_RANGE:actual=(\d+),allowed=(\d+)\.\.(\d+)$/.exec(code)
+  if (tripDaysMatch) {
+    const [, actual, minDays, maxDays] = tripDaysMatch
+    return minDays === maxDays
+      ? `Chuyến kéo dài ${actual} ngày, trong khi đội chỉ áp dụng cho chuyến ${minDays} ngày.`
+      : `Chuyến kéo dài ${actual} ngày, nằm ngoài phạm vi áp dụng của đội (${minDays}–${maxDays} ngày).`
+  }
 
   const crewMatch = /^WORKFORCE_CREW_BELOW_REQUIREMENT:required=(\d+),actual=(\d+)$/.exec(code)
   if (crewMatch) {
@@ -439,13 +432,30 @@ export function formatWorkforceBlocker(raw: string): string {
 }
 
 export function collectTeamBlockers(
-  team: Pick<TeamOption, 'blockers' | 'operationalBlockers' | 'planningBlockers'>,
+  team: Pick<TeamOption, 'blockers' | 'operationalBlockers' | 'planningBlockers'> &
+    Partial<Pick<TeamOption, 'dataOrigin' | 'status'>>,
   allowPlanningContext: boolean,
 ): string[] {
-  const raw = allowPlanningContext
-    ? [...(team.planningBlockers ?? []), ...(team.operationalBlockers ?? []), ...(team.blockers ?? [])]
-    : [...(team.operationalBlockers ?? []), ...(team.blockers ?? []), ...(team.planningBlockers ?? [])]
-  return [...new Set(raw.map(item => item.trim()).filter(Boolean))]
+  const isEstimateTeam =
+    (team.dataOrigin ?? '').trim().toUpperCase() === 'ESTIMATE'
+    || (team.status ?? '').trim().toUpperCase() === 'ESTIMATE'
+
+  let raw: string[]
+  if (!allowPlanningContext) {
+    raw = team.operationalBlockers?.length
+      ? [...team.operationalBlockers]
+      : [...(team.blockers ?? [])]
+  } else if (isEstimateTeam) {
+    raw = team.planningBlockers?.length
+      ? [...team.planningBlockers]
+      : [...(team.operationalBlockers ?? []), ...(team.blockers ?? [])]
+  } else {
+    raw = team.operationalBlockers?.length
+      ? [...team.operationalBlockers]
+      : [...(team.blockers ?? [])]
+  }
+
+  return [...new Set(raw.map(item => item.trim()).filter(code => Boolean(code) && code !== 'TEAM_STATUS_ACTIVE'))]
 }
 
 export type WorkforceTeamSummary = {
@@ -454,6 +464,8 @@ export type WorkforceTeamSummary = {
   eligibleCount: number
   operationalEligibleCount: number
   planningEligibleCount: number
+  blockedTeamCount: number
+  distinctBlockerCount: number
   unavailableTeams: TeamOption[]
   topBlockers: Array<{ reason: string; count: number }>
 }
@@ -503,6 +515,8 @@ export function summarizeWorkforceTeams(
     eligibleCount,
     operationalEligibleCount,
     planningEligibleCount,
+    blockedTeamCount: unavailableTeams.length,
+    distinctBlockerCount: reasonCounts.size,
     unavailableTeams,
     topBlockers,
   }

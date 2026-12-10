@@ -4,7 +4,15 @@ import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Empty, Loading, Notice, RecordFacts } from '@/shared/ui'
 import { crmDossierApi } from '../api/crm-dossier-api'
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
-import { formatWorkforceBlocker, formatWorkforceMoney, pricingUnitLabel, roleLabel, WORKFORCE_DUTY_LABELS } from '../model/supplier-workforce'
+import {
+  formatWorkforceBlocker,
+  formatWorkforceMoney,
+  groupWorkforceRolesByDepartment,
+  pricingUnitLabel,
+  resolveRequirementLifecycle,
+  roleLabel,
+  WORKFORCE_DUTY_LABELS,
+} from '../model/supplier-workforce'
 import { decodeV3DossierSnapshot } from '../model/v3-dossier-snapshot'
 import styles from './CrmV3.module.css'
 
@@ -125,14 +133,45 @@ export function CrmDossierWorkforce({
 
       {summary && (
         <>
-          {summary.requirement && (
-            <RecordFacts entries={[
-              ['Mã định biên đã duyệt', `${summary.requirement.requirementCode} · Phiên bản ${summary.requirement.revision}`],
-              ['Thuyền viên tối thiểu', `${summary.requirement.minCrew} người`],
-              ['Buồng phòng tối thiểu', `${summary.requirement.minHousekeeping} người`],
-              ['Nhân sự nội bộ gắn chuyến', `${summary.companyStaff.length} người`],
-            ]} />
-          )}
+          {summary.requirement && (() => {
+            const reqLifecycle = resolveRequirementLifecycle({
+              operationalReady: summary.requirement.operationalReady,
+              planningReady: summary.requirement.planningReady,
+              dataOrigin: summary.requirement.dataOrigin,
+            })
+            const reqRoles = groupWorkforceRolesByDepartment(summary.requirement.minimumRoleCounts)
+            return (
+              <>
+                <div className={styles.econTitleGroup}>
+                  <strong>
+                    {summary.requirement.requirementCode} · Phiên bản {summary.requirement.revision}
+                  </strong>
+                  <Badge label={reqLifecycle.badgeLabel} tone={reqLifecycle.badgeTone} />
+                </div>
+                {reqLifecycle.validityTitle && (
+                  <Notice title={reqLifecycle.validityTitle} tone="warning">
+                    {reqLifecycle.validityMessage && <p>{reqLifecycle.validityMessage}</p>}
+                    {summary.requirement.evidence && <p>Căn cứ hồ sơ: {summary.requirement.evidence}</p>}
+                  </Notice>
+                )}
+                <RecordFacts entries={[
+                  ['Loại hồ sơ định biên', reqLifecycle.sectionTitle],
+                  ['Thuyền viên tối thiểu', `${summary.requirement.minCrew} người`],
+                  ['Buồng phòng tối thiểu', `${summary.requirement.minHousekeeping} người`],
+                  ['Tổng cơ cấu chức danh', `${reqRoles.totalHeadcount} người (${reqRoles.groups.length} bộ phận)`],
+                  ['Nhân sự nội bộ gắn chuyến', `${summary.companyStaff.length} người`],
+                ]} />
+                {reqRoles.groups.length > 0 && (
+                  <RecordFacts
+                    entries={reqRoles.groups.map(group => [
+                      `${group.label} (${group.subtotal} người)`,
+                      group.items.map(item => `${item.label}: ${item.count}`).join(' · '),
+                    ])}
+                  />
+                )}
+              </>
+            )
+          })()}
 
           {summary.blockers.length > 0 && (
             <Notice title="Các điểm chặn nhân lực hiện tại" tone="warning">
