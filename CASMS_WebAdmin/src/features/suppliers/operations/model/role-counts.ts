@@ -1,3 +1,4 @@
+import { workforceRoleLabel } from '@/shared/lib/workforce-roles'
 import { WORKFORCE_POSITION_LABELS } from './supplier-v3'
 export type RoleCountEntry = {
   positionCode: string
@@ -17,8 +18,10 @@ export const WORKFORCE_POSITION_OPTIONS: ReadonlyArray<{ code: string; label: st
 ]
 
 export function positionCodeLabel(code: string): string {
-  const additionalLabels: Record<string,string> = { DECK_RATING:'Thủy thủ boong', ENGINE_RATING:'Thợ máy', ENGINE_OFFICER:'Sĩ quan máy', SAFETY_STAFF:'Nhân viên an toàn', LAUNDRY:'Nhân viên giặt ủi', HOUSEKEEPING:'Nhân viên buồng phòng' }
-  return additionalLabels[code] ?? WORKFORCE_POSITION_LABELS[code] ?? WORKFORCE_POSITION_OPTIONS.find(opt => opt.code === code)?.label ?? code
+  const key = code.trim().toUpperCase()
+  const canonical = workforceRoleLabel(key)
+  if (canonical && canonical !== key) return canonical
+  return WORKFORCE_POSITION_LABELS[key] ?? WORKFORCE_POSITION_OPTIONS.find(opt => opt.code === key)?.label ?? code
 }
 
 export function roleCountsToEntries(map: Record<string, number> | undefined | null): RoleCountEntry[] {

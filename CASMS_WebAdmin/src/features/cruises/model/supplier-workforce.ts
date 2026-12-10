@@ -1,3 +1,16 @@
+import {
+  groupWorkforceRolesByDepartment,
+  resolveRequirementLifecycle,
+  WORKFORCE_ROLE_LABELS,
+  workforceRoleLabel,
+} from '@/shared/lib/workforce-roles'
+
+export {
+  groupWorkforceRolesByDepartment,
+  resolveRequirementLifecycle,
+  WORKFORCE_ROLE_LABELS,
+}
+
 export type WorkforceDuty = 'CAPTAIN' | 'SHIP_CREW' | 'HOUSEKEEPING'
 
 export type PersonOption = {
@@ -260,31 +273,6 @@ export const WORKFORCE_DUTY_LABELS: Record<WorkforceDuty, string> = {
   HOUSEKEEPING: 'Buồng phòng',
 }
 
-export const WORKFORCE_ROLE_LABELS: Record<string, string> = {
-  CAPTAIN: 'Thuyền trưởng',
-  CHIEF_ENGINEER: 'Máy trưởng',
-  CHIEF_OFFICER: 'Đại phó',
-  SECOND_OFFICER: 'Phó hai',
-  DECK_OFFICER: 'Sĩ quan boong',
-  ENGINEER: 'Kỹ sư máy',
-  SHIP_CREW: 'Thuyền viên',
-  DECK_CREW: 'Thuyền viên boong',
-  ENGINE_CREW: 'Thuyền viên máy',
-  HOUSEKEEPING: 'Nhân viên buồng phòng',
-  HOUSEKEEPING_SUPERVISOR: 'Giám sát buồng phòng',
-  CABIN_STEWARD: 'Phục vụ cabin',
-  SAFETY_OFFICER: 'Nhân viên an toàn',
-  ONBOARD_STAFF: 'Nhân viên phục vụ trên tàu',
-  TOUR_GUIDE: 'Hướng dẫn viên',
-  PORT_COORDINATOR: 'Điều phối cảng',
-  ACTIVITY_SERVICE_MANAGER: 'Quản lý dịch vụ & hoạt động',
-  FINANCE_OFFICER: 'Nhân viên tài chính',
-  SHIP_MANAGER: 'Quản lý tàu',
-  OPERATIONS_MANAGER: 'Quản lý vận hành',
-  CUSTOMER_SERVICE: 'Chăm sóc khách hàng',
-  CHECKIN_STAFF: 'Nhân viên đón khách',
-}
-
 export const PRICING_UNIT_LABELS: Record<string, string> = {
   TEAM_TRIP: 'Theo đội / chuyến',
   TEAM_DAY: 'Theo đội / ngày',
@@ -302,9 +290,7 @@ export const TRAFFIC_SCOPE_LABELS: Record<string, string> = {
 }
 
 export function roleLabel(code: string | null | undefined): string {
-  if (!code) return 'Chưa rõ vị trí'
-  const key = code.trim().toUpperCase()
-  return WORKFORCE_ROLE_LABELS[key] ?? code
+  return workforceRoleLabel(code)
 }
 
 export function pricingUnitLabel(unit: string | null | undefined): string {
@@ -368,15 +354,38 @@ export function formatWorkforceBlocker(raw: string): string {
     MEMBER_CREDENTIAL_EXPIRED: 'Có thành viên hết hạn chứng chỉ hành nghề trước khi kết thúc chuyến.',
     MEMBER_CREDENTIAL_MISSING: 'Có thành viên thiếu thông tin chứng chỉ bắt buộc.',
     OFFERING_CONTRACT_INACTIVE: 'Hợp đồng cung ứng của đội/gói không còn hiệu lực trong thời gian chuyến.',
+    OFFERING_OR_CONTRACT_NOT_ACTIVE: 'Gói cung ứng hoặc hợp đồng của đội chưa ở trạng thái đang hiệu lực.',
     OFFERING_QUOTA_EXCEEDED: 'Vượt hạn mức số lượng trong hợp đồng cung ứng.',
+    TEAM_STATUS_ESTIMATE: 'Đội đang ở trạng thái dự toán (ESTIMATE), chưa được kích hoạt vận hành thực tế.',
+    TEAM_STATUS_ACTIVE: 'Đội ở trạng thái vận hành thực tế (ACTIVE), không thuộc nhóm ước tính dự toán.',
     SHIP_MISMATCH: 'Đội không áp dụng cho tàu của chuyến này.',
     SHIP_TYPE_MISMATCH: 'Đội không áp dụng cho loại tàu của chuyến này.',
     SCOPE_MISMATCH: 'Đội không áp dụng cho phạm vi hành trình của chuyến.',
     PASSENGER_CAPACITY_EXCEEDED: 'Số khách tối đa của chuyến vượt ngưỡng phục vụ của đội.',
+    PASSENGER_CAPACITY_MISMATCH: 'Số khách của chuyến không khớp ngưỡng phục vụ của đội.',
     CABIN_CAPACITY_EXCEEDED: 'Số cabin của tàu vượt ngưỡng phục vụ của đội.',
+    CABIN_CAPACITY_MISMATCH: 'Đội chưa đáp ứng sức chứa cabin yêu cầu của chuyến.',
     DAYS_OUT_OF_RANGE: 'Số ngày chuyến nằm ngoài phạm vi ngày áp dụng của đội.',
+    ESTIMATE_NOT_OPERATIONAL: 'Đội chỉ ở mức dự toán (ESTIMATE), chưa đủ điều kiện vận hành thực tế.',
+    TEAM_ESTIMATE_ONLY: 'Đội chỉ ở mức dự toán (ESTIMATE), chưa đủ điều kiện vận hành thực tế.',
   }
   if (exact[code]) return exact[code]
+
+  const cabinRangeMatch = /^(?:WORKFORCE_TEAM_)?CABIN_CAPACITY_(?:MISMATCH|EXCEEDED):required=(\d+),(?:max|available)=(\d+)$/.exec(code)
+  if (cabinRangeMatch) {
+    return `Chuyến yêu cầu ${cabinRangeMatch[1]} cabin, trong khi đội hiện chỉ đáp ứng tối đa ${cabinRangeMatch[2]} cabin.`
+  }
+  const paxRangeMatch = /^(?:WORKFORCE_TEAM_)?PASSENGER_CAPACITY_(?:MISMATCH|EXCEEDED):required=(\d+),(?:max|available)=(\d+)$/.exec(code)
+  if (paxRangeMatch) {
+    return `Chuyến yêu cầu phục vụ ${paxRangeMatch[1]} khách, trong khi đội hiện chỉ đáp ứng tối đa ${paxRangeMatch[2]} khách.`
+  }
+  const tripDaysMatch = /^(?:WORKFORCE_TEAM_)?TRIP_DAYS_OUT_OF_RANGE:actual=(\d+),allowed=(\d+)\.\.(\d+)$/.exec(code)
+  if (tripDaysMatch) {
+    const [, actual, minDays, maxDays] = tripDaysMatch
+    return minDays === maxDays
+      ? `Chuyến kéo dài ${actual} ngày, trong khi đội chỉ áp dụng cho chuyến ${minDays} ngày.`
+      : `Chuyến kéo dài ${actual} ngày, nằm ngoài phạm vi áp dụng của đội (${minDays}–${maxDays} ngày).`
+  }
 
   const crewMatch = /^WORKFORCE_CREW_BELOW_REQUIREMENT:required=(\d+),actual=(\d+)$/.exec(code)
   if (crewMatch) {
@@ -420,4 +429,95 @@ export function formatWorkforceBlocker(raw: string): string {
   }
 
   return `Điều kiện chưa đáp ứng (${code}).`
+}
+
+export function collectTeamBlockers(
+  team: Pick<TeamOption, 'blockers' | 'operationalBlockers' | 'planningBlockers'> &
+    Partial<Pick<TeamOption, 'dataOrigin' | 'status'>>,
+  allowPlanningContext: boolean,
+): string[] {
+  const isEstimateTeam =
+    (team.dataOrigin ?? '').trim().toUpperCase() === 'ESTIMATE'
+    || (team.status ?? '').trim().toUpperCase() === 'ESTIMATE'
+
+  let raw: string[]
+  if (!allowPlanningContext) {
+    raw = team.operationalBlockers?.length
+      ? [...team.operationalBlockers]
+      : [...(team.blockers ?? [])]
+  } else if (isEstimateTeam) {
+    raw = team.planningBlockers?.length
+      ? [...team.planningBlockers]
+      : [...(team.operationalBlockers ?? []), ...(team.blockers ?? [])]
+  } else {
+    raw = team.operationalBlockers?.length
+      ? [...team.operationalBlockers]
+      : [...(team.blockers ?? [])]
+  }
+
+  return [...new Set(raw.map(item => item.trim()).filter(code => Boolean(code) && code !== 'TEAM_STATUS_ACTIVE'))]
+}
+
+export type WorkforceTeamSummary = {
+  totalCount: number
+  assignedCount: number
+  eligibleCount: number
+  operationalEligibleCount: number
+  planningEligibleCount: number
+  blockedTeamCount: number
+  distinctBlockerCount: number
+  unavailableTeams: TeamOption[]
+  topBlockers: Array<{ reason: string; count: number }>
+}
+
+export function summarizeWorkforceTeams(
+  teams: readonly TeamOption[],
+  assignedTeamIds: ReadonlySet<string>,
+  allowPlanningContext: boolean,
+): WorkforceTeamSummary {
+  let assignedCount = 0
+  let eligibleCount = 0
+  let operationalEligibleCount = 0
+  let planningEligibleCount = 0
+  const unavailableTeams: TeamOption[] = []
+  const reasonCounts = new Map<string, number>()
+
+  for (const team of teams) {
+    if (assignedTeamIds.has(team.teamId)) {
+      assignedCount += 1
+      continue
+    }
+    if (isTeamSelectableInContext(team, allowPlanningContext)) {
+      eligibleCount += 1
+      const category = classifyTeamOption(team)
+      if (category === 'OPERATIONAL') operationalEligibleCount += 1
+      else if (category === 'PLANNING') planningEligibleCount += 1
+    } else {
+      unavailableTeams.push(team)
+      const blockers = collectTeamBlockers(team, allowPlanningContext)
+      const formatted = blockers.length > 0
+        ? [...new Set(blockers.map(formatWorkforceBlocker))]
+        : ['Đội chưa đáp ứng điều kiện sẵn sàng trong bối cảnh hiện tại của chuyến.']
+      for (const reason of formatted) {
+        reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1)
+      }
+    }
+  }
+
+  const topBlockers = [...reasonCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'vi'))
+    .slice(0, 4)
+    .map(([reason, count]) => ({ reason, count }))
+
+  return {
+    totalCount: teams.length,
+    assignedCount,
+    eligibleCount,
+    operationalEligibleCount,
+    planningEligibleCount,
+    blockedTeamCount: unavailableTeams.length,
+    distinctBlockerCount: reasonCounts.size,
+    unavailableTeams,
+    topBlockers,
+  }
 }

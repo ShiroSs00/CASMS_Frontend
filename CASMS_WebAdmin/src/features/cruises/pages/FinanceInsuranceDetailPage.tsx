@@ -1,6 +1,6 @@
 import { useParams } from 'react-router'
 import { useSessionAccess } from '@/shared/auth'
-import { ButtonLink, Notice, PageHeader } from '@/shared/ui'
+import { AdminFrame, ButtonLink, Notice, PageHeader } from '@/shared/ui'
 import { routes } from '@/shared/routing'
 import { isValidUuid } from '../model/insurance-contract'
 import { FinanceInsuranceWorkspace } from '../components/FinanceInsuranceWorkspace'
@@ -12,7 +12,8 @@ export function FinanceInsuranceDetailPage() {
   const isFinance = access.status === 'ready' && access.roles.includes('FINANCE_OFFICER')
 
   return (
-    <div className={styles.page}>
+    <AdminFrame>
+      <div className={styles.page}>
       <PageHeader
         breadcrumbItems={[
           { label: 'Tài chính', to: routes.finance.transactions() },
@@ -36,6 +37,7 @@ export function FinanceInsuranceDetailPage() {
       ) : (
         <FinanceInsuranceWorkspace key={`${access.userId ?? ''}:${cruiseId}`} cruiseId={cruiseId} />
       )}
-    </div>
+      </div>
+    </AdminFrame>
   )
 }

@@ -958,3 +958,9 @@
 @media (max-width:48rem) { .requirementFacts > div { grid-template-columns:1fr; gap:var(--space-1); } }
 
 .requirementFacts > .requirementComplex { grid-template-columns:minmax(0,1fr); padding-block:var(--space-2); border-block-end:1px solid var(--border-default); }
+.requirementRoleSummary { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:var(--space-2); margin-bottom:var(--space-2); font-variant-numeric:tabular-nums; }
+.requirementRoleSummary h4 { margin:0; }
+.requirementDeptGrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap:var(--space-3); }
+.requirementDeptCard { display:grid; gap:var(--space-2); padding:var(--space-3); border:1px solid var(--border-default); border-radius:var(--radius-sm); background:var(--surface-default); align-content:start; }
+.requirementDeptHead { display:flex; align-items:baseline; justify-content:space-between; gap:var(--space-2); padding-bottom:var(--space-2); border-bottom:1px solid var(--border-default); font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
+.requirementStatusHead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-2); margin-bottom:var(--space-3); }

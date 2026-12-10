@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Badge, Button, ButtonLink, Empty, Loading, Notice, PageHeader, Tabs } from '@/shared/ui'
+import { AdminFrame, Badge, Button, ButtonLink, Empty, Field, Loading, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { routes } from '@/shared/routing'
 import { getFinanceInsuranceInbox, subscribeFinanceInboxRefresh } from '../api/insurance-api'
 import {
@@ -63,6 +63,7 @@ export function FinanceInsuranceInboxPage() {
   const access = useSessionAccess()
   const isFinance = access.status === 'ready' && access.roles.includes('FINANCE_OFFICER')
   const [filter, setFilter] = useState<InboxFilter>('all')
+  const [search, setSearch] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
 
   useEffect(() => subscribeFinanceInboxRefresh(() => setRefreshTick(v => v + 1)), [])
@@ -93,10 +94,14 @@ export function FinanceInsuranceInboxPage() {
     return { all: items.length, pending, confirmed, readOnly }
   }, [items])
 
+  const normalizedSearch = search.trim().toLocaleLowerCase('vi')
   const visibleItems = useMemo(() => {
-    if (filter === 'all') return items
-    return items.filter(item => classifyFinanceInboxGroup(item) === filter)
-  }, [filter, items])
+    const byGroup = filter === 'all' ? items : items.filter(item => classifyFinanceInboxGroup(item) === filter)
+    if (!normalizedSearch) return byGroup
+    return byGroup.filter(item =>
+      `${item.cruiseCode} ${item.cruiseName} ${item.baselinePlanCode ?? ''}`.toLocaleLowerCase('vi').includes(normalizedSearch),
+    )
+  }, [filter, items, normalizedSearch])
 
   const errorKind = useMemo<'forbidden' | 'malformed' | 'failed' | null>(() => {
     const err = inboxQuery.error
@@ -116,7 +121,8 @@ export function FinanceInsuranceInboxPage() {
   }, [inboxQuery.error])
 
   return (
-    <div className={styles.page}>
+    <AdminFrame>
+      <div className={styles.page}>
       <PageHeader
         breadcrumbItems={[{ label: 'Tài chính', to: routes.finance.transactions() }]}
         title="Bảo hiểm chuyến đi"
@@ -201,6 +207,15 @@ export function FinanceInsuranceInboxPage() {
             </Empty>
           ) : (
             <>
+              <Field htmlFor="finance-insurance-search" label="Tìm chuyến khởi hành">
+                <input
+                  id="finance-insurance-search"
+                  type="search"
+                  placeholder="Mã chuyến, tên chuyến hoặc mã gói cơ sở…"
+                  value={search}
+                  onChange={event => setSearch(event.target.value)}
+                />
+              </Field>
               <Tabs
                 id="finance-insurance-inbox-filter"
                 label="Phân nhóm hộp thư bảo hiểm"
@@ -304,6 +319,7 @@ export function FinanceInsuranceInboxPage() {
           )}
         </>
       )}
-    </div>
+      </div>
+    </AdminFrame>
   )
 }

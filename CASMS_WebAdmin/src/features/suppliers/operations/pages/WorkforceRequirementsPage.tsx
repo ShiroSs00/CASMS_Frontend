@@ -1,3 +1,4 @@
+import { resolveRequirementLifecycle } from '@/shared/lib/workforce-roles'
 import { WorkforceRequirementEvidence } from '../components/WorkforceRequirementEvidence'
 import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -22,9 +23,9 @@ import { RoleCountsEditor } from '../components/RoleCountsEditor'
 import styles from '../components/SupplierOperations.module.css'
 
 const statusMeta: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' | 'info' }> = {
-  DRAFT: { label: 'Bản nháp', tone: 'neutral' },
-  APPROVED: { label: 'Đã phê duyệt', tone: 'success' },
-  ESTIMATE: { label: 'Ước tính', tone: 'warning' },
+  DRAFT: { label: 'Bản nháp · Chưa hiệu lực', tone: 'warning' },
+  APPROVED: { label: 'Đã duyệt vận hành', tone: 'success' },
+  ESTIMATE: { label: 'Dự toán ngân sách · Chưa duyệt', tone: 'warning' },
   RETIRED: { label: 'Ngừng áp dụng', tone: 'neutral' },
 }
 
@@ -496,13 +497,26 @@ export function WorkforceRequirementsPage() {
         </Panel>
       </div>
 
-      {detailTarget && <Modal wide title={`Định biên ${detailTarget.requirementCode}`} onClose={() => setDetailTarget(null)} protectChanges={false} footer={<Button tone="secondary" onClick={() => setDetailTarget(null)}>Đóng</Button>}>
-        <p>Phiên bản {detailTarget.revision} · {trafficScopeLabels[detailTarget.trafficScope] ?? detailTarget.trafficScope} · Tối đa {detailTarget.maxServicePassengers} khách</p>
-        <p>{detailTarget.minCrew} thuyền viên · {detailTarget.minHousekeeping} buồng phòng</p>
-        <p>Hiệu lực: {formatIsoDate(detailTarget.effectiveFrom)} – {detailTarget.effectiveTo ? formatIsoDate(detailTarget.effectiveTo) : 'Không giới hạn'}</p>
-        <WorkforceRequirementEvidence roles={detailTarget.minimumRoleCounts} credentials={detailTarget.credentialRequirements ?? {}} />
-        <p>Căn cứ: {detailTarget.evidence || 'Chưa khai báo'}</p>
-      </Modal>}
+      {detailTarget && (() => {
+        const detailLifecycle = resolveRequirementLifecycle({ status: detailTarget.status })
+        return (
+          <Modal wide title={`Định biên ${detailTarget.requirementCode}`} onClose={() => setDetailTarget(null)} protectChanges={false} footer={<Button tone="secondary" onClick={() => setDetailTarget(null)}>Đóng</Button>}>
+            <div className={styles.requirementStatusHead}>
+              <span>Phiên bản {detailTarget.revision} · {trafficScopeLabels[detailTarget.trafficScope] ?? detailTarget.trafficScope} · Tối đa {detailTarget.maxServicePassengers} khách</span>
+              <Badge label={detailLifecycle.badgeLabel} tone={detailLifecycle.badgeTone} />
+            </div>
+            {detailLifecycle.validityTitle && (
+              <Notice title={detailLifecycle.validityTitle} tone="warning">
+                {detailLifecycle.validityMessage && <p>{detailLifecycle.validityMessage}</p>}
+              </Notice>
+            )}
+            <p>{detailTarget.minCrew} thuyền viên · {detailTarget.minHousekeeping} buồng phòng</p>
+            <p>Hiệu lực: {formatIsoDate(detailTarget.effectiveFrom)} – {detailTarget.effectiveTo ? formatIsoDate(detailTarget.effectiveTo) : 'Không giới hạn'}</p>
+            <WorkforceRequirementEvidence roles={detailTarget.minimumRoleCounts} credentials={detailTarget.credentialRequirements ?? {}} />
+            <p>Căn cứ: {detailTarget.evidence || 'Chưa khai báo'}</p>
+          </Modal>
+        )
+      })()}
       {editor && (
         <Modal
           wide

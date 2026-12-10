@@ -298,6 +298,180 @@
   flex: none;
 }
 
+.readinessSummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--bg, #f8f6ec) 60%, var(--surface, #ffffff));
+}
+
+.readinessStat {
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.readinessStat span {
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.readinessStat strong {
+  font-size: var(--text-base, 14px);
+  color: var(--fg, #0b2a4a);
+}
+
+.unavailableDetails {
+  display: grid;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--bg, #f8f6ec) 45%, var(--surface, #ffffff));
+}
+
+.unavailableSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+}
+
+.unavailableCard {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface, #ffffff);
+}
+
+.unavailableReasons {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.requirementStatusRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.requirementCodeHeading {
+  font-size: var(--text-base, 14px);
+  color: var(--fg, #0b2a4a);
+}
+
+.validityEvidence {
+  margin: var(--space-2, 8px) 0 0;
+  font-size: var(--text-xs, 12px);
+}
+
+.roleTotalBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: color-mix(in srgb, var(--bg, #f8f6ec) 70%, var(--surface, #ffffff));
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.roleTotalBar strong {
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.roleDepartmentGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+  gap: var(--space-3, 12px);
+}
+
+.roleDepartmentCard {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface, #ffffff);
+  align-content: start;
+}
+
+.roleDepartmentHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding-bottom: var(--space-2, 8px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.roleDepartmentHeader h4 {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+}
+
+.roleDepartmentSubtotal {
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--fg-2, #1f3d56);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.roleDepartmentList {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.roleDepartmentList > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-xs, 12px);
+}
+
+.roleDepartmentList dt {
+  color: var(--muted, #506777);
+}
+
+.roleDepartmentList dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.blockerOverlapNote {
+  margin: var(--space-2, 8px) 0 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
