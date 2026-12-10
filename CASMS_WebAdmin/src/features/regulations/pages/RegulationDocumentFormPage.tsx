@@ -96,8 +96,10 @@ function DocumentForm({
 
   const [effectiveFromIso, setEffectiveFromIso] = useState(record?.effectiveFrom ?? '')
   const [effectiveFromRaw, setEffectiveFromRaw] = useState(() => isoToVietnameseDate(record?.effectiveFrom ?? ''))
+  const [effectiveFromIncomplete, setEffectiveFromIncomplete] = useState(false)
   const [effectiveToIso, setEffectiveToIso] = useState(record?.effectiveTo ?? '')
   const [effectiveToRaw, setEffectiveToRaw] = useState(() => isoToVietnameseDate(record?.effectiveTo ?? ''))
+  const [effectiveToIncomplete, setEffectiveToIncomplete] = useState(false)
 
   const [contentVi, setContentVi] = useState(initialVi)
   const [contentEn, setContentEn] = useState(initialEn)
@@ -188,16 +190,18 @@ function DocumentForm({
     const form = new FormData(event.currentTarget)
     const get = (key: string) => String(form.get(key) ?? '')
 
-    const parsedFrom = effectiveFromIso || parseVietnameseDateToIso(effectiveFromRaw) || ''
-    const parsedTo = effectiveToRaw.trim()
-      ? (effectiveToIso || parseVietnameseDateToIso(effectiveToRaw))
-      : ''
+    const parsedFrom = effectiveFromIncomplete ? '' : (effectiveFromIso || parseVietnameseDateToIso(effectiveFromRaw) || '')
+    const parsedTo = effectiveToIncomplete
+      ? ''
+      : effectiveToRaw.trim()
+        ? (effectiveToIso || parseVietnameseDateToIso(effectiveToRaw))
+        : ''
 
     const errors: Record<string, string> = {}
     if (!parsedFrom) {
       errors.effectiveFrom = 'Nhập ngày theo định dạng dd/MM/yyyy (ví dụ: 01/06/2027).'
     }
-    if (effectiveToRaw.trim() && !parsedTo) {
+    if ((effectiveToIncomplete || effectiveToRaw.trim()) && !parsedTo) {
       errors.effectiveTo = 'Nhập ngày theo định dạng dd/MM/yyyy (ví dụ: 31/12/2027).'
     }
 
@@ -281,8 +285,10 @@ function DocumentForm({
     if (!record) return
     setEffectiveFromIso(record.effectiveFrom ?? '')
     setEffectiveFromRaw(isoToVietnameseDate(record.effectiveFrom ?? ''))
+    setEffectiveFromIncomplete(false)
     setEffectiveToIso(record.effectiveTo ?? '')
     setEffectiveToRaw(isoToVietnameseDate(record.effectiveTo ?? ''))
+    setEffectiveToIncomplete(false)
     setContentVi(record.contentVi ?? '')
     setContentEn(record.contentEn ?? '')
     setViTouched(false)
@@ -612,6 +618,11 @@ function DocumentForm({
                     value={effectiveFromIso}
                     error={fieldErrors.effectiveFrom}
                     hint="Định dạng dd/MM/yyyy."
+                    onDraftChange={raw => {
+                      setEffectiveFromRaw(raw)
+                      setDirty(true)
+                    }}
+                    onIncompleteChange={setEffectiveFromIncomplete}
                     onChange={(iso, raw) => {
                       setEffectiveFromIso(iso)
                       setEffectiveFromRaw(raw)
@@ -630,6 +641,11 @@ function DocumentForm({
                         ? `Hết hiệu lực từ ${documentDate(effectiveToIso)} · Không còn áp dụng từ ngày này.`
                         : 'Không còn áp dụng từ ngày này.'
                     }
+                    onDraftChange={raw => {
+                      setEffectiveToRaw(raw)
+                      setDirty(true)
+                    }}
+                    onIncompleteChange={setEffectiveToIncomplete}
                     onChange={(iso, raw) => {
                       setEffectiveToIso(iso)
                       setEffectiveToRaw(raw)

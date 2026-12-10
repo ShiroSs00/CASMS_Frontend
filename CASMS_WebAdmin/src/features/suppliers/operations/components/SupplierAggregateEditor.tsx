@@ -73,6 +73,7 @@ export function SupplierAggregateEditor({ supplierId, classification, contract, 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [dateIncomplete, setDateIncomplete] = useState({ from: false, to: false })
   const guard = useUnsavedFormGuard(dirty || itemDirty || Boolean(intentState.pending), busy)
   const lock = useRef(false)
   useEffect(() => {
@@ -135,6 +136,10 @@ export function SupplierAggregateEditor({ supplierId, classification, contract, 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (pending) { void savePayload(); return }
+    if (!retire && (dateIncomplete.from || dateIncomplete.to)) {
+      setError('Vui lòng nhập ngày hiệu lực hợp lệ theo định dạng dd/MM/yyyy trước khi lưu.')
+      return
+    }
     try {
       const body = retire && menu ? { menuId: menu.menuId, expectedVersion, retire: true as const } : aggregateDraftPayload(header, programs, products, contract.contractId, references.data, menu ? {menuId:menu.menuId,version:expectedVersion}:undefined)
       void savePayload(body)
@@ -161,8 +166,8 @@ export function SupplierAggregateEditor({ supplierId, classification, contract, 
           <fieldset disabled={locked} className={styles.catalogMetadata}>
             <Field label="Tên danh mục *" htmlFor="aggregate-name"><input id="aggregate-name" className={controls.input} value={header.menuName} onChange={e=>{setDirty(true);setHeader(h=>({...h,menuName:e.target.value}))}} required /></Field>
             <Field label="Mã danh mục (tùy chọn)" htmlFor="aggregate-code"><input id="aggregate-code" className={controls.input} value={header.menuCode} disabled={Boolean(menu)} onChange={e=>{setDirty(true);setHeader(h=>({...h,menuCode:e.target.value}))}} /></Field>
-            <VietnameseDateField id="aggregate-from" label="Hiệu lực từ ngày *" value={header.effectiveFrom} disabled={locked} required onChange={value=>{setDirty(true);setHeader(h=>({...h,effectiveFrom:value}))}} />
-            <VietnameseDateField id="aggregate-to" label="Hiệu lực đến ngày" value={header.effectiveTo} disabled={locked} onChange={value=>{setDirty(true);setHeader(h=>({...h,effectiveTo:value}))}} />
+            <VietnameseDateField id="aggregate-from" label="Hiệu lực từ ngày *" value={header.effectiveFrom} disabled={locked} required onDraftChange={()=>setDirty(true)} onIncompleteChange={inc=>setDateIncomplete(prev=>({...prev,from:inc}))} onChange={value=>{setDirty(true);setHeader(h=>({...h,effectiveFrom:value}))}} />
+            <VietnameseDateField id="aggregate-to" label="Hiệu lực đến ngày" value={header.effectiveTo} disabled={locked} onDraftChange={()=>setDirty(true)} onIncompleteChange={inc=>setDateIncomplete(prev=>({...prev,to:inc}))} onChange={value=>{setDirty(true);setHeader(h=>({...h,effectiveTo:value}))}} />
             <Field label="Căn cứ áp dụng *" htmlFor="aggregate-evidence"><textarea id="aggregate-evidence" rows={2} className={controls.textarea} value={header.evidence} onChange={e=>{setDirty(true);setHeader(h=>({...h,evidence:e.target.value}))}} required /></Field>
           </fieldset>
           <nav className={styles.catalogSectionNav} aria-label="Các vùng thiết lập"><a href="#catalog-library">Thư viện nguồn cung</a><a href="#catalog-selection">Đã chọn ({programs.length+products.length})</a></nav>

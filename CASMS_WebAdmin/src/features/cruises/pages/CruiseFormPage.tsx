@@ -529,6 +529,9 @@ export function CruiseFormPage() {
     if (sourceEditing && storedCruise && (draft.departurePortId !== storedCruise.departurePortId || draft.returnPortId !== storedCruise.returnPortId)) { setSubmitError('Cảng đi và cảng về được kế thừa cố định từ lịch trình mẫu.'); return }
     setHasSubmitted(true)
     const nextErrors = validateCruiseDraft(input)
+    if (!mayReplay && dateFieldsIncomplete) {
+      nextErrors.departureDatetime = 'Vui lòng nhập đầy đủ ngày (dd/MM/yyyy) và giờ 24h hợp lệ.'
+    }
     if (!mayReplay && !portOptions.some(port => port.portId === input.departurePortId)) nextErrors.departurePortId = 'Chọn lại cảng khởi hành phù hợp phạm vi hiện tại.'
     if (!mayReplay && !portOptions.some(port => port.portId === input.returnPortId)) nextErrors.returnPortId = 'Chọn lại cảng kết thúc phù hợp phạm vi hiện tại.'
     setErrors(nextErrors)
