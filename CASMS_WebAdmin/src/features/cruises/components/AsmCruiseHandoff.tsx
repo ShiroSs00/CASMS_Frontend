@@ -104,9 +104,13 @@ export function AsmCruiseHandoff({
   const contextVerified = readContext && !programContext.stale && contextIssues !== null
   const completionIssues = contextVerified ? contextIssues : rejectedIssues ?? contextIssues ?? []
 
-  const assigneeMatchesActor = !task.assigneeId || !access.userId || task.assigneeId === access.userId
-  const mayRespond = active && taskFresh && Number.isSafeInteger(task.revision) && task.revision >= 0 &&
-    task.status === 'IN_PROGRESS' && task.canRespond === true && assigneeMatchesActor
+  const sessionActorId = access.userId?.trim() ?? ''
+  const taskAssigneeId = typeof task.assigneeId === 'string' ? task.assigneeId.trim() : ''
+  const taskInScope = task.cruiseId === cruiseId && task.group === 'ASM'
+  const assigneeIdentityVerified = Boolean(sessionActorId) && Boolean(taskAssigneeId) && taskAssigneeId === sessionActorId
+  const missingIdentityContract = task.status === 'IN_PROGRESS' && task.canRespond === true && !assigneeIdentityVerified
+  const mayRespond = active && taskInScope && taskFresh && Number.isSafeInteger(task.revision) && task.revision >= 0 &&
+    task.status === 'IN_PROGRESS' && task.canRespond === true && assigneeIdentityVerified
   const canCompleteNow = Boolean(
     mayRespond && !pending
     && contextVerified
@@ -156,7 +160,7 @@ export function AsmCruiseHandoff({
   }
 
   async function submitAction(action: AsmHandoffIntent['action']) {
-    if (lock.current || pending || !taskFresh || !active) return
+    if (lock.current || pending || !taskFresh || !active || !sessionActorId || !taskInScope) return
     if (action === 'ACCEPT' && (!task.canAccept || task.status !== 'PENDING')) return
     if (action === 'COMPLETE' && !canCompleteNow) return
     if (action === 'RETURN' && !canReturnNow) return
@@ -168,7 +172,7 @@ export function AsmCruiseHandoff({
       action,
       revision: task.revision,
       response: action === 'ACCEPT' ? '' : responseText.trim(),
-      actorId: access.userId,
+      actorId: sessionActorId,
     }
     try {
       await respondAsmHandoff(intent)
@@ -228,11 +232,11 @@ export function AsmCruiseHandoff({
         </Notice>
       )}
 
-      {task.canAccept && (
+      {task.canAccept && task.status === 'PENDING' && (
         <div className={styles.dossierBox}>
           <div className={styles.dossierHeader}>
             <h2 className={styles.dossierTitle}>Chờ tiếp nhận yêu cầu</h2>
-            <Button busy={busy} disabled={!taskFresh || !!pending} size="compact" autoWidth onClick={() => void submitAction('ACCEPT')}>
+            <Button busy={busy} disabled={!taskFresh || !!pending || !sessionActorId} size="compact" autoWidth onClick={() => void submitAction('ACCEPT')}>
               Tiếp nhận yêu cầu
             </Button>
           </div>
@@ -323,6 +327,14 @@ export function AsmCruiseHandoff({
       {task.canRespond && (
         <section className={styles.dossierBox} aria-label="Gửi kết quả bàn giao">
           <h2 className={styles.dossierTitle}>Gửi kết quả bàn giao</h2>
+          {missingIdentityContract && (
+            <Notice tone="warning" title="Chưa xác minh được định danh người phụ trách">
+              <p>Hệ thống chưa đối chiếu được định danh người phụ trách cho yêu cầu này. Hãy tải lại trạng thái hoặc kiểm tra phiên bản đồng bộ của máy chủ trước khi gửi kết quả.</p>
+              <Button tone="secondary" size="compact" autoWidth onClick={onChanged}>
+                Tải lại trạng thái
+              </Button>
+            </Notice>
+          )}
           <Field htmlFor={fieldId} label="Tóm tắt kết quả bàn giao *">
             <textarea
               id={fieldId}

@@ -42,9 +42,10 @@ function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:
   const [error,setError] = useState('')
   const lock = useRef(false)
   const area = query.data?.find(item=>item.id===areaId)
-  const eligible = area && area.model_status==='DRAFT' && !area.cabin_id && !area.has_services
-  async function updateUsage(nextUsage: 'ACTIVITY_SPACE' | 'OTHER') {
-    if(!canUpdate||!eligible||query.loading||query.error||lock.current)return
+  const dataFresh = !query.loading && !query.refreshing && !query.stale && !query.error
+  const eligible = Boolean(area && area.model_status==='DRAFT' && !area.cabin_id)
+  async function updateUsage(nextUsage: 'OTHER' | 'SERVICE' | 'ACTIVITY_SPACE') {
+    if(!canUpdate||!eligible||!dataFresh||lock.current||area?.area_usage===nextUsage)return
     lock.current=true
     setBusy(true)
     setError('')
@@ -65,11 +66,20 @@ function AreaActivityUsage({ship,model,areaId}:{ship:string;model:string;areaId:
     {query.error&&<Notice title="Chưa đọc được mục đích sử dụng" tone="error"><Button onClick={query.retry}>Thử lại</Button></Notice>}
     {area&&<>
       <p>{area.area_usage==='ACTIVITY_SPACE' ? 'Khu vực hoạt động (không gắn dịch vụ bán hàng)' : area.area_usage==='SERVICE' ? 'Khu vực phục vụ dịch vụ' : 'Chưa phân loại mục đích sử dụng'}</p>
-      {area.has_services&&area.area_usage!=='ACTIVITY_SPACE'&&<p>Khu vực đang được gắn dịch vụ. Cần gỡ dịch vụ trước khi chuyển sang khu vực hoạt động.</p>}
-      {canUpdate&&eligible&&area.area_usage!=='ACTIVITY_SPACE'&&
-        <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={query.loading} onClick={()=>void updateUsage('ACTIVITY_SPACE')}>Đặt làm khu vực hoạt động</Button>}
-      {canUpdate&&eligible&&area.area_usage==='ACTIVITY_SPACE'&&
-        <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={query.loading} onClick={()=>void updateUsage('OTHER')}>Gỡ khu vực hoạt động</Button>}
+      {area.has_services&&area.area_usage!=='ACTIVITY_SPACE'&&<p>Khu vực đang được gắn dịch vụ. Cần gỡ dịch vụ trước khi đổi phân loại sang khu vực hoạt động hoặc chưa phân loại.</p>}
+      {canUpdate&&eligible&&(
+        <div style={{display:'flex',flexWrap:'wrap',gap:'8px'}}>
+          {area.area_usage!=='SERVICE'&&(
+            <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={!dataFresh} onClick={()=>void updateUsage('SERVICE')}>Đặt làm khu vực dịch vụ</Button>
+          )}
+          {area.area_usage!=='ACTIVITY_SPACE'&&!area.has_services&&(
+            <Button tone="secondary" size="compact" autoWidth busy={busy} disabled={!dataFresh} onClick={()=>void updateUsage('ACTIVITY_SPACE')}>Đặt làm khu vực hoạt động</Button>
+          )}
+          {area.area_usage!=='OTHER'&&!area.has_services&&(
+            <Button tone="text" size="compact" autoWidth busy={busy} disabled={!dataFresh} onClick={()=>void updateUsage('OTHER')}>Đặt về chưa phân loại</Button>
+          )}
+        </div>
+      )}
     </>}
     {query.data&&!query.loading&&!area&&<p>Chưa tìm thấy cấu hình sử dụng của khu vực này.</p>}
     {error&&<Notice title="Chưa cập nhật được khu vực" tone="error">{error}</Notice>}

@@ -7,7 +7,7 @@ import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { routes } from '@/shared/routing'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Tabs } from '@/shared/ui'
 import { cruiseApi } from '../api/cruise-api'
-import { respondAsmHandoff } from '../api/asm-v3-api'
+import { readAsmHandoff, respondAsmHandoff, type AsmHandoffIntent } from '../api/asm-v3-api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { cruiseStatusLabels } from '../model/cruise-view'
@@ -194,13 +194,22 @@ export function AsmPreparationInbox() {
     setPreviewTaskKey(task.cruiseId)
   }
 
+  const sessionActorId = access.userId?.trim() ?? ''
+
   async function acceptAndOpen(task: CruiseWorkTask) {
-    if (!task.canAccept || inboxQuery.stale || acceptLock.current) return
+    if (!task.canAccept || task.status !== 'PENDING' || !sessionActorId || inboxQuery.stale || acceptLock.current) return
     acceptLock.current = true
     setAcceptBusy(true)
     setAcceptError(null)
+    const intent: AsmHandoffIntent = {
+      cruiseId: task.cruiseId,
+      action: 'ACCEPT',
+      revision: task.revision,
+      response: '',
+      actorId: sessionActorId,
+    }
     try {
-      await respondAsmHandoff({ cruiseId: task.cruiseId, action: 'ACCEPT', revision: task.revision, response: '', actorId: access.userId })
+      await respondAsmHandoff(intent)
       retryInbox()
       if (mode === 'cruises') retryCruises()
       setPreviewTaskKey(null)
@@ -208,7 +217,20 @@ export function AsmPreparationInbox() {
         state: { cruiseCode: task.cruiseCode },
       })
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED' || mutationOutcomeUnknown(cause)) {
+      if (mutationOutcomeUnknown(cause)) {
+        const outcome = await readAsmHandoff(intent).catch(() => null)
+        if (outcome === 'confirmed') {
+          retryInbox()
+          if (mode === 'cruises') retryCruises()
+          setPreviewTaskKey(null)
+          navigate(routes.asm.preparation.detail(task.cruiseId, { returnTo: currentReturnUrl }), {
+            state: { cruiseCode: task.cruiseCode },
+          })
+          return
+        }
+        setAcceptError('Chưa xác nhận được trạng thái tiếp nhận trên máy chủ. Danh sách đã được làm mới để đối chiếu.')
+        retryInbox()
+      } else if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
         setAcceptError('Trạng thái yêu cầu vừa thay đổi trên máy chủ. Danh sách đã được làm mới, hãy kiểm tra lại trước khi thao tác.')
         retryInbox()
       } else if (cause instanceof ApiError && cause.status === 401) {

@@ -44,6 +44,7 @@ function areaServiceReadErrorMessage(error: Error): string {
 
 export function ShipAreaPosConfig({
   shipId,
+  modelId = '',
   deckId,
   areasOnDeck,
   allAreas,
@@ -51,6 +52,7 @@ export function ShipAreaPosConfig({
   usagesVerified = false,
 }: {
   shipId: string
+  modelId?: string
   deckId: string
   areasOnDeck: ServiceArea[]
   allAreas: ServiceArea[]
@@ -92,47 +94,71 @@ export function ShipAreaPosConfig({
   const servicesQuery = useReadQuery(
     `ship-pos-services-catalog:${access.userId}`,
     useCallback(async signal => {
-      const rows = await apiRequest<ServiceOption[]>('/servicepackage/services', { signal })
-      return Array.isArray(rows) ? rows.filter(r => r && r.id && (!r.status || r.status === 'ACTIVE')) : []
+      const rows = await apiRequest<unknown>('/servicepackage/services', { signal })
+      if (!Array.isArray(rows)) {
+        throw new ApiError('Danh mục dịch vụ từ máy chủ không đúng định dạng.', 502)
+      }
+      return (rows as ServiceOption[]).filter(r => r && r.id && (!r.status || r.status === 'ACTIVE'))
     }, []),
   )
 
   const areaServicesQuery = useReadQuery(
-    `ship-area-services:${access.userId}:${shipId}:${activeAreaId}`,
+    `ship-area-services:${access.userId}:${shipId}:${modelId}:${activeAreaId}`,
     useCallback(
       async signal => {
-        if (!activeAreaId) return [] as AreaServiceRow[]
-        return apiRequest<AreaServiceRow[]>(
+        if (!activeAreaId || !usagesVerified) return [] as AreaServiceRow[]
+        const rows = await apiRequest<unknown>(
           `/ships/${encodeURIComponent(shipId)}/areas/${encodeURIComponent(activeAreaId)}/services`,
           { signal },
         )
+        if (!Array.isArray(rows)) {
+          throw new ApiError('Danh sách dịch vụ của khu vực không đúng định dạng.', 502)
+        }
+        return rows as AreaServiceRow[]
       },
-      [shipId, activeAreaId],
+      [shipId, activeAreaId, usagesVerified],
     ),
   )
 
   const terminalsQuery = useReadQuery(
     `ship-pos-terminals:${access.userId}:${shipId}`,
-    useCallback(
-      signal => apiRequest<PosTerminalRow[]>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, { signal }),
-      [shipId],
-    ),
+    useCallback(async signal => {
+      const rows = await apiRequest<unknown>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, { signal })
+      if (!Array.isArray(rows)) {
+        throw new ApiError('Danh sách máy POS của tàu không đúng định dạng.', 502)
+      }
+      return rows as PosTerminalRow[]
+    }, [shipId]),
   )
 
   const serviceNameById = new Map((servicesQuery.data ?? []).map(s => [s.id, s.name]))
   const areaById = new Map(allAreas.map(a => [a.id, a]))
   const assignedIds = new Set((areaServicesQuery.data ?? []).map(r => r.serviceId))
   const availableServices = (servicesQuery.data ?? []).filter(s => !assignedIds.has(s.id))
+  const activeServiceId = availableServices.some(s => s.id === serviceId) ? serviceId : ''
+  const areaServicesVerified =
+    Boolean(activeAreaId)
+    && usagesVerified
+    && !areaServicesQuery.loading
+    && !areaServicesQuery.refreshing
+    && !areaServicesQuery.stale
+    && !areaServicesQuery.error
+  const servicesCatalogVerified =
+    Boolean(servicesQuery.data)
+    && !servicesQuery.loading
+    && !servicesQuery.refreshing
+    && !servicesQuery.stale
+    && !servicesQuery.error
 
   async function assignService() {
-    if (lock.current || !activeAreaId || !serviceId) return
+    if (lock.current || !usagesVerified || !areaServicesVerified || !servicesCatalogVerified || !activeAreaId || !activeServiceId) return
     lock.current = true
     setAreaBusy(true)
     setAreaError('')
     setAreaSuccess('')
     try {
       await apiRequest(
-        `/ships/${encodeURIComponent(shipId)}/areas/${encodeURIComponent(activeAreaId)}/services/${encodeURIComponent(serviceId)}`,
+        `/ships/${encodeURIComponent(shipId)}/areas/${encodeURIComponent(activeAreaId)}/services/${encodeURIComponent(activeServiceId)}`,
         { method: 'PUT', body: { permissions: null, enabled: true } },
       )
       setServiceId('')
@@ -147,7 +173,7 @@ export function ShipAreaPosConfig({
   }
 
   async function unassignService(targetServiceId: string) {
-    if (lock.current || !activeAreaId) return
+    if (lock.current || !usagesVerified || !areaServicesVerified || !activeAreaId) return
     lock.current = true
     setAreaBusy(true)
     setAreaError('')
@@ -169,7 +195,7 @@ export function ShipAreaPosConfig({
 
   async function createTerminal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (lock.current || !activePosAreaId || !posCode.trim() || !posName.trim()) return
+    if (lock.current || !usagesVerified || !activePosAreaId || !posCode.trim() || !posName.trim()) return
     lock.current = true
     setPosBusy(true)
     setPosError('')
@@ -256,8 +282,8 @@ export function ShipAreaPosConfig({
               <Field htmlFor="area-pos-select-service" label="Dịch vụ áp dụng" hint={!activeAreaId ? 'Chọn khu vực trên boong trước để gắn dịch vụ.' : servicesQuery.loading ? 'Đang tải danh mục dịch vụ.' : undefined}>
                 <select
                   id="area-pos-select-service"
-                  value={serviceId}
-                  disabled={areaBusy || !activeAreaId || servicesQuery.loading}
+                  value={activeServiceId}
+                  disabled={areaBusy || !activeAreaId || !usagesVerified || !servicesCatalogVerified || !areaServicesVerified}
                   onChange={e => setServiceId(e.target.value)}
                 >
                   <option value="">{servicesQuery.loading ? 'Đang tải dịch vụ…' : 'Chọn dịch vụ để gắn'}</option>
@@ -270,7 +296,7 @@ export function ShipAreaPosConfig({
               </Field>
             </div>
             <div>
-              <Button busy={areaBusy} disabled={!activeAreaId || !serviceId} onClick={() => void assignService()}>
+              <Button busy={areaBusy} disabled={!usagesVerified || !areaServicesVerified || !servicesCatalogVerified || !activeAreaId || !activeServiceId} onClick={() => void assignService()}>
                 Gắn dịch vụ vào khu vực
               </Button>
             </div>
