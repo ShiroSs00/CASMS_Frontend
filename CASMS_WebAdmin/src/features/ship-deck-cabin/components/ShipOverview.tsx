@@ -16,7 +16,7 @@ export function ShipOverview({ship}:{ship:Ship}) {
   const canCapacity=access.canDo('SHIP_CAPACITY_SUMMARY')
   const capacity=useFleetQuery(`overview-capacity:${ship.id}`,loadCapacity,canCapacity)
   const cruise=useFleetQuery(`overview-cruise:${ship.id}`,loadCruise,access.canDo('SHIP_CURRENT_CRUISE'))
-  const metrics = capacity.loading || capacity.error ? null : capacity.data
+  const metrics = capacity.error ? null : capacity.data
   const profileFacts=shipProfileFacts(ship,undefined,!ship.shipTypeId)
   const facts=[['Số boong thiết kế',ship.totalDecks],['Chiều dài',ship.lengthMeters!=null?`${ship.lengthMeters.toLocaleString('vi-VN')} m`:'Chưa cập nhật'],['Chiều rộng',ship.beamMeters!=null?`${ship.beamMeters.toLocaleString('vi-VN')} m`:'Chưa cập nhật'],['Ngày đưa vào hoạt động',formatDate(ship.commissionDate)],...profileFacts,['Cập nhật hồ sơ',formatDate(ship.updatedAt)]]
   return <div className={styles.overview}>
