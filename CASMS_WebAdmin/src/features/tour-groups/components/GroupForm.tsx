@@ -11,7 +11,9 @@ import styles from './TourGroups.module.css'
 
 const guideRoleLabels: Record<string, string> = {
   ONBOARD_STAFF: 'Nhân viên trên tàu (Ưu tiên)',
-  TOUR_GUIDE: 'Hướng dẫn viên',
+  TOUR_COORDINATOR: 'Điều phối viên tour',
+  PORT_COORDINATOR: 'Điều phối viên cảng',
+  ACTIVITY_SERVICE_MANAGER: 'Quản lý hoạt động và dịch vụ',
   ACTIVITY_STAFF: 'Nhân viên hoạt động',
   COORDINATOR: 'Điều phối viên',
 }
@@ -41,11 +43,11 @@ export function GroupForm({
   const fixedExcursionId = initial?.shoreExcursionId || initialExcursionId
   const excursions = useReadQuery(`group-excursion-options:${access.userId}:${fixedExcursionId}`, useCallback(signal => listExcursionOptions(signal, fixedExcursionId || undefined), [fixedExcursionId]))
   const initialGroupId = initial?.tourGroupId ?? null
-  const canLoadGuides = Boolean(initialGroupId && (access.canDo('TOUR_GROUP_GUIDE_ASSIGN') || access.canDo('TOUR_GROUP_UPDATE')))
+  const canLoadGuides = Boolean(initialGroupId && (access.canDo('TOUR_GROUP_GUIDE_ASSIGN')))
   const guideOptionsQuery = useReadQuery(
     `group-form-guide-options:${access.userId ?? 'anon'}:${initialGroupId ?? 'new'}:${canLoadGuides}`,
     useCallback(
-      (signal) => (canLoadGuides && initialGroupId ? tourGroupApi.guideOptions(initialGroupId, signal) : Promise.resolve([])),
+      (signal) => (canLoadGuides && initialGroupId ? tourGroupApi.coordinatorOptions(initialGroupId, signal) : Promise.resolve([])),
       [canLoadGuides, initialGroupId],
     ),
   )
@@ -179,21 +181,21 @@ export function GroupForm({
         {initial && canLoadGuides && (
           <div className={styles.fullRow}>
             <Field
-              htmlFor="group-guideId"
-              label="Hướng dẫn viên phụ trách"
-              error={errors.guideId}
-              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự đang hoạt động của chuyến.' : 'Ưu tiên nhân viên trên tàu đang công tác trên chuyến.'}
+              htmlFor="group-internalCoordinatorUserId"
+              label="Điều phối viên nội bộ"
+              error={errors.internalCoordinatorUserId}
+              hint={guideOptionsQuery.error ? 'Chưa tải được danh sách nhân sự đang hoạt động của chuyến.' : 'Chọn nhân viên đủ điều kiện đang được phân công trên chuyến. Hướng dẫn viên do nhà cung cấp tour bố trí.'}
             >
               <select
-                id="group-guideId"
-                name="guideId"
+                id="group-internalCoordinatorUserId"
+                name="internalCoordinatorUserId"
                 disabled={guideOptionsQuery.loading}
-                value={values.guideId}
-                onChange={event => change('guideId', event.target.value)}
+                value={values.internalCoordinatorUserId}
+                onChange={event => change('internalCoordinatorUserId', event.target.value)}
               >
-                <option value="">Chưa phân công hướng dẫn viên</option>
-                {values.guideId && !sortedGuideOptions.some(item => item.id === values.guideId) && (
-                  <option value={values.guideId}>{initial.guideName || 'Hướng dẫn viên hiện tại'}</option>
+                <option value="">Chưa phân công điều phối viên</option>
+                {values.internalCoordinatorUserId && !sortedGuideOptions.some(item => item.id === values.internalCoordinatorUserId) && (
+                  <option value={values.internalCoordinatorUserId}>{initial.internalCoordinatorName || 'Điều phối viên hiện tại'}</option>
                 )}
                 {sortedGuideOptions.map(item => (
                   <option key={item.id} value={item.id}>
@@ -205,8 +207,9 @@ export function GroupForm({
           </div>
         )}
         {!initial && (
-          <p className={styles.hint}>Hướng dẫn viên phụ trách có thể được phân công ngay sau khi tạo nhóm từ danh sách nhân sự đang hoạt động của chuyến.</p>
+          <p className={styles.hint}>Điều phối viên nội bộ có thể được phân công ngay sau khi tạo nhóm từ danh sách nhân sự đang hoạt động của chuyến.</p>
         )}
+        <div className={styles.fullRow}><Field htmlFor="group-supplier-guide" label="Hướng dẫn viên nhà cung cấp" error={errors.supplierGuideReference} hint="Thông tin tham chiếu do nhà cung cấp tour cung cấp; không phải phân công nhân viên nội bộ."><input id="group-supplier-guide" name="supplierGuideReference" maxLength={250} value={values.supplierGuideReference} onChange={event => change('supplierGuideReference', event.target.value)} /></Field></div>
         <div className={styles.fullRow}><Field htmlFor="group-notes" label="Ghi chú riêng cho nhóm" error={errors.notes}><textarea id="group-notes" name="notes" maxLength={500} value={values.notes} aria-invalid={!!errors.notes} onChange={event => change('notes', event.target.value)} /></Field></div>
       </>}
       <div className={styles.actions}><ButtonLink tone="secondary" to={cancelTo || (initial ? `/asm/catalog/tour-groups/${initial.tourGroupId}` : initialExcursionId ? `/asm/catalog/tour-groups?excursionId=${encodeURIComponent(initialExcursionId)}` : '/asm/catalog/tour-groups')}>Hủy</ButtonLink>{access.canDo(initial ? 'TOUR_GROUP_UPDATE' : 'TOUR_GROUP_CREATE') && <Button type="submit" disabled={busy || excursions.loading || Boolean(excursions.error) || !selected}>{busy ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Tạo nhóm'}</Button>}</div>

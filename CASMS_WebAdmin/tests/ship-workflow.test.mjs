@@ -25,9 +25,9 @@ test('rejected ship status changes display the Backend business reason and keep 
   const revision = shipDeckCabinApi.getRevision()
   for (const [code, serverMessage, expected] of [
     ['SHIP_HAS_SCHEDULED_CRUISES', 'Không thể ngừng khai thác vĩnh viễn khi tàu vẫn còn chuyến đang hoặc sắp khai thác.',
-      'Không thể ngừng khai thác vĩnh viễn khi tàu vẫn còn chuyến đang hoặc sắp khai thác.'],
+      'Không thể ngừng hoạt động vĩnh viễn khi tàu vẫn còn chuyến đang hoặc sắp hoạt động.'],
     ['SHIP_ACTIVE_CRUISE', 'Không thể chuyển sang trạng thái MAINTENANCE khi tàu đang khai thác chuyến.',
-      'Tàu đang khai thác chuyến. Chưa thể chuyển sang trạng thái đã chọn.'],
+      'Tàu đang hoạt động chuyến. Chưa thể chuyển sang trạng thái đã chọn.'],
   ]) {
     rejection = { success: false, code, error: serverMessage }
     await assert.rejects(shipDeckCabinApi.changeShipStatus('ship-id', 'RETIRED'), error => {
@@ -120,10 +120,10 @@ test('ShipType and physical ship routes follow the real role split', () => {
 })
 
 test('Ship Manager can find the scoped ship list in the sidebar with read permission', () => {
-  assert.ok(roleNavigationItems(manager.roles, manager).some(item => item.to === '/admin/ships' && item.label === 'Danh sách tàu'))
+  assert.ok(roleNavigationItems(manager.roles, manager).some(item => item.to === '/ship-management/ships' && item.label === 'Danh sách tàu'))
   assert.equal(roleNavigationItems(manager.roles, manager).some(item => item.to === '/admin/fleet-dashboard'), false)
   const noRead = access('SHIP_MANAGER', [])
-  assert.equal(roleNavigationItems(noRead.roles, noRead).some(item => item.to === '/admin/ships'), false)
+  assert.equal(roleNavigationItems(noRead.roles, noRead).some(item => item.to === '/ship-management/ships'), false)
 })
 
 test('staged workflow sends one multipart upload, then a pinned GET and a minimal confirm body', async t => {

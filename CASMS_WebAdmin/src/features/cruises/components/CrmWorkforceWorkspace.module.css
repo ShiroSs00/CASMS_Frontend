@@ -4,6 +4,11 @@
   min-width: 0;
 }
 
+/* Keep assignment identities and readiness labels readable inside the existing scroll region. */
+.workspace table { min-width:48rem; }
+.workspace table :is(th,td):first-child { min-width:10rem; }
+.workspace table :is(th,td):nth-child(2) { min-width:9rem; }
+
 .sectionGrid {
   display: grid;
   gap: var(--space-4, 16px);

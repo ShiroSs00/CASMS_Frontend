@@ -362,6 +362,13 @@
 .journeyOverview li { display:grid; grid-template-columns:14rem minmax(0,1fr); gap:var(--space-2) var(--space-4); padding:var(--space-4) 0; border-bottom:1px solid var(--border-default); align-items:center; }
 .journeyOverview li>span { grid-column:2; font-variant-numeric:tabular-nums; color:var(--text-secondary); }
 .plannerDayActions { display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-4); gap:var(--space-3); }
+.dayJump { display:none; }
+.dayNavigationDetails > summary { display:none; }
+@container planning (max-width:740px) {
+  .dayJump { display:block; margin-block:var(--space-3); }
+  .dayNavigationDetails > summary { display:list-item; min-height:var(--control-height-default); padding-block:var(--space-3); cursor:pointer; color:var(--brand-teal); font-weight:500; }
+  .dayNavigationDetails > summary:focus-visible { outline:2px solid var(--brand-teal); outline-offset:var(--space-1); }
+}
 @media (max-width:1050px) { .plannerLayout { grid-template-columns:14rem minmax(0,1fr); } .plannerCanvas { padding:var(--space-4); } .plannerCanvas .boundaryEditor { grid-template-columns:1fr; } }
 @media (max-width:760px) { .infoColumns,.plannerLayout { grid-template-columns:1fr; } .plannerLayout .dayNavigator { position:static; } .plannerCanvas .boundaryEditor>.sourcePicker { grid-template-columns:1fr; } .journeyOverview li { grid-template-columns:1fr; } .journeyOverview li>span { grid-column:auto; } }
 

@@ -6,7 +6,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { groupPassengerApi } from '../api/group-passenger-api'
 import { tourGroupApi } from '../api/tour-group-api'
 import { useTourResource } from '../hooks/useTourResource'
-import { displayTime, type TourGroup } from '../model/tour-group'
+import { displayTime, coordinatorId, coordinatorName, type TourGroup } from '../model/tour-group'
 import { GroupBadge, TourError } from './TourUI'
 import styles from './TourGroups.module.css'
 
@@ -20,9 +20,8 @@ function guideInitials(name: string): string {
 function groupStageProgress(group: TourGroup): string {
   switch (group.status) {
     case 'PLANNED':
-      if (!group.guideId) return 'Chờ phân công hướng dẫn viên'
       if (group.assignedPassengers === 0) return 'Chờ phân bổ hành khách'
-      return 'Sẵn sàng xác nhận tập trung'
+      return 'Chờ xác nhận điều kiện nhóm'
     case 'ASSEMBLING':
       return 'Đang tập trung · điểm danh khởi hành'
     case 'DEPARTED':
@@ -99,17 +98,17 @@ export function ExcursionTourGroupsPanel({
         <TourError error={query.error} onRetry={query.reload} />
       ) : !groups.length ? (
         <Empty title="Chưa có nhóm khách">
-          <p>Tạo nhóm khách mới để phân công hướng dẫn viên và phân bổ hành khách cho tour này.</p>
+          <p>Tạo nhóm khách mới để phân công điều phối viên và phân bổ hành khách cho tour này.</p>
         </Empty>
       ) : (
         <DataTable
           label="Nhóm khách trong tour"
-          numericColumns={[2]}
-          headers={['Mã nhóm', 'Hướng dẫn viên', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
+          numericColumns={[3]}
+          headers={['Mã nhóm', 'Nguồn cung hướng dẫn viên', 'Điều phối viên nội bộ', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
         >
           {groups.map((group) => {
             const detailUrl = cruiseId ? routes.asm.programs.groupDetail(cruiseId, excursionId, group.tourGroupId, navQuery) : routes.asm.catalog.tourGroups.detail(group.tourGroupId)
-            const guideDisplay = group.guideName?.trim() || (group.guideId ? 'Đã phân công' : '')
+            const guideDisplay = coordinatorName(group)?.trim() || (coordinatorId(group) ? 'Đã phân công' : '')
             return (
               <tr key={group.tourGroupId}>
                 <td>
@@ -118,7 +117,25 @@ export function ExcursionTourGroupsPanel({
                   </Link>
                 </td>
                 <td>
-                  {group.guideId ? (
+                  <Badge
+                    label={
+                      group.supplierCoverageConfirmed === true
+                        ? 'Đã xác nhận cung ứng'
+                        : group.supplierCoverageConfirmed === false
+                          ? 'Chưa xác nhận cung ứng'
+                          : 'Chưa đối chiếu'
+                    }
+                    tone={
+                      group.supplierCoverageConfirmed === true
+                        ? 'success'
+                        : group.supplierCoverageConfirmed === false
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                  />
+                </td>
+                <td>
+                  {coordinatorId(group) ? (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                       <span
                         style={{

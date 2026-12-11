@@ -32,6 +32,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { businessErrorMessage } from '@/shared/api/business-errors'
+import { formatStructuredApprovalError } from '../model/supplier-workforce'
 import { ApiError, apiRequest } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
@@ -50,6 +51,8 @@ const safeError=(error:unknown)=>{
  if(error instanceof ApiError){
   if(error.code==='SELF_APPROVAL_FORBIDDEN')return 'Bạn đã tham gia chuẩn bị hồ sơ hoặc điều khoản. Cần người xét duyệt khác.'
   if(error.status===403)return 'Bạn chưa có quyền thực hiện thao tác này trên hồ sơ chuyến.'
+  const structured=formatStructuredApprovalError(error.code,error.details)
+  if(structured)return structured
   return businessErrorMessage(error.code,error.message)
  }
  return businessErrorMessage(undefined,'')
@@ -97,7 +100,7 @@ function confirmedDecisionCopy(intent:PlanDecisionIntent):string{
  switch(intent.action){
   case 'submit':return intent.submissionMode==='supplement'?'Đã xác nhận gửi bổ sung hồ sơ chuẩn bị.':'Đã xác nhận gửi hồ sơ chuyến khởi hành.'
   case 'withdraw':return 'Đã xác nhận rút hồ sơ chuyến khởi hành.'
-  case 'approve':return 'Đã phê duyệt đồng bộ hồ sơ kế hoạch và phương án nhân sự. Bước xác nhận sẵn sàng (SET_READY) và mở bán vẫn tách biệt.'
+  case 'approve':return 'Đã phê duyệt đồng bộ hồ sơ kế hoạch và phương án nhân sự. Bước xác nhận sẵn sàng và mở bán vẫn tách biệt.'
   case 'reject':return 'Đã xác nhận quyết định từ chối hồ sơ.'
   case 'request-revision':return 'Đã xác nhận yêu cầu chỉnh sửa hồ sơ.'
   case 'ready':return 'Đã xác nhận sẵn sàng mở bán cho chuyến khởi hành.'
@@ -109,8 +112,8 @@ function conflictCopy(error:ApiError):string{
   case 'PLAN_SNAPSHOT_STALE':return 'Nội dung bản kế hoạch đã nộp vừa thay đổi so với lúc gửi duyệt. Đã tự động tải lại để đối chiếu.'
   case 'INVALID_PLAN_TRANSITION':return 'Trạng thái hồ sơ đã thay đổi và không còn hợp lệ cho thao tác này. Đã tự động tải lại trạng thái mới nhất.'
   case 'STAFFING_PLANNER_CONFIRMATION_REQUIRED':return 'Hồ sơ nhân sự chưa ở trạng thái chờ Quản lý vận hành duyệt (Quản lý lịch trình chưa xác nhận hoặc đã thay đổi). Toàn bộ giao dịch phê duyệt đã được hoàn tác và tự động tải lại.'
-  case 'STAFFING_SHIP_REVIEW_STALE':return 'Dấu vân tay bố trí tàu/nhân sự đã lỗi thời so với cấu hình hiện tại. Toàn bộ giao dịch phê duyệt đã được hoàn tác — cần rà soát lại trước khi duyệt.'
-  case 'STAFFING_SELF_APPROVAL':return 'Vi phạm quy tắc tách bạch người lập và người duyệt (maker-checker) trên hồ sơ nhân sự. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
+  case 'STAFFING_SHIP_REVIEW_STALE':return 'Phương án bố trí tàu hoặc nhân sự đã thay đổi so với lần rà soát trước. Toàn bộ giao dịch phê duyệt đã được hoàn tác — cần rà soát lại trước khi duyệt.'
+  case 'STAFFING_SELF_APPROVAL':return 'Vi phạm quy tắc tách bạch người lập và người duyệt trên hồ sơ nhân sự. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
   case 'STAFFING_CREW_SHORTAGE':return 'Phân công nhân sự chưa đủ định biên theo khung giờ vận hành. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
   case 'CABIN_RATE_PROPOSAL_STALE':
   case 'CABIN_RATE_BASIS_MISSING':
@@ -120,7 +123,7 @@ function conflictCopy(error:ApiError):string{
   case 'STAFFING_ASSIGNMENT_REQUIRED':
   case 'STAFFING_ASSIGNED_MANAGER_REQUIRED':return businessErrorMessage(error.code, error.message)
   case 'STAFFING_HR_SUBMISSION_REQUIRED':return 'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.'
-  case 'STAFFING_REVIEW_IN_CRUISE_PLAN':return 'Trình duyệt và phê duyệt phương án nhân sự luồng V2 được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.'
+  case 'STAFFING_REVIEW_IN_CRUISE_PLAN':return 'Trình duyệt và phê duyệt phương án nhân sự được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.'
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
 }

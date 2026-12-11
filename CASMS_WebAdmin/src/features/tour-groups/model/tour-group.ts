@@ -6,6 +6,11 @@ export const groupStatusLabels: Record<GroupStatus, string> = {
 export type TourGroup = {
   tourGroupId: string; shoreExcursionId: string; excursionName: string; groupCode: string
   maximumCapacity: number; assignedPassengers: number; availableCapacity: number
+  internalCoordinatorUserId?: string | null; internalCoordinatorName?: string | null
+  supplierGuideReference?: string | null; supplierCoverageConfirmed?: boolean | null
+  supplierGuideMemberId?: string | null; supplierGuideAssignmentId?: string | null
+  supplierGuideConfirmedBy?: string | null; supplierGuideConfirmedAt?: string | null
+  supplierGuideEvidenceRef?: string | null; supplierGuideConfirmed?: boolean | null
   guideId: string | null; guideName?: string | null; vehicleId: string | null; meetingPoint: string | null
   assemblyTime: string | null; plannedDepartureTime: string | null; plannedReturnTime: string | null
   actualDepartureTime: string | null; actualReturnTime: string | null; status: GroupStatus; notes: string | null
@@ -19,12 +24,12 @@ export const inheritedGroupFields = ['maximumCapacity', 'meetingPoint', 'assembl
 export const canUseGroupExcursion = (excursion: GroupExcursion) => !['CLOSED', 'COMPLETED', 'CANCELLED'].includes(excursion.status)
 export type GroupRequest = {
   shoreExcursionId: string; groupCode: string; maximumCapacity: number
-  guideId?: string; vehicleId?: string; meetingPoint?: string
+  internalCoordinatorUserId?: string; supplierGuideReference?: string; vehicleId?: string; meetingPoint?: string
   assemblyTime?: string; plannedDepartureTime?: string; plannedReturnTime?: string; notes?: string
 }
 export type GroupFormValues = Record<keyof GroupRequest, string>
 export const emptyGroupForm: GroupFormValues = {
-  shoreExcursionId: '', groupCode: '', maximumCapacity: '', guideId: '', vehicleId: '', meetingPoint: '',
+  shoreExcursionId: '', groupCode: '', maximumCapacity: '', internalCoordinatorUserId: '', supplierGuideReference: '', vehicleId: '', meetingPoint: '',
   assemblyTime: '', plannedDepartureTime: '', plannedReturnTime: '', notes: '',
 }
 export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
@@ -42,6 +47,41 @@ function id(row: Record<string, unknown>, key: string): string {
   const value = text(row, key)
   if (!isUuid(value)) throw new Error('Mã định danh dữ liệu nhóm tour không hợp lệ.')
   return value
+}
+function boolean(row: Record<string, unknown>, key: string): boolean {
+  if (typeof row[key] !== 'boolean') throw new Error(`Trường ${key} không hợp lệ.`)
+  return row[key]
+}
+export function coordinatorId(group: TourGroup): string | null {
+  return group.internalCoordinatorUserId ?? null
+}
+export function coordinatorName(group: TourGroup): string | null {
+  return group.internalCoordinatorName ?? null
+}
+export function supplierCoverageLabel(group: TourGroup): string {
+  return group.supplierCoverageConfirmed === true ? 'Đã xác nhận nguồn cung' : group.supplierCoverageConfirmed === false ? 'Chưa có nguồn cung hợp lệ đã xác nhận' : 'Chưa xác minh nguồn cung'
+}
+export type TourGroupConfirmGate = {
+  allowed: boolean
+  status: 'CONFIRMED' | 'NOT_CONFIRMED' | 'UNVERIFIED'
+  message: string | null
+}
+export function tourGroupConfirmGate(group: { supplierCoverageConfirmed?: boolean | null }): TourGroupConfirmGate {
+  if (group.supplierCoverageConfirmed === true) {
+    return { allowed: true, status: 'CONFIRMED', message: null }
+  }
+  if (group.supplierCoverageConfirmed === false) {
+    return {
+      allowed: false,
+      status: 'NOT_CONFIRMED',
+      message: 'Nhà cung cấp chưa hoàn tất xác nhận cung ứng tour.',
+    }
+  }
+  return {
+    allowed: false,
+    status: 'UNVERIFIED',
+    message: 'Chưa xác minh nguồn cung tour từ máy chủ. Vui lòng tải lại dữ liệu trước khi xác nhận.',
+  }
 }
 function integer(row: Record<string, unknown>, key: string, min: number): number {
   const value = row[key]
@@ -61,6 +101,16 @@ export function normalizeGroup(value: unknown): TourGroup {
   return {
     tourGroupId: id(row, 'tourGroupId'), shoreExcursionId: id(row, 'shoreExcursionId'), excursionName: text(row, 'excursionName'), groupCode: text(row, 'groupCode'),
     maximumCapacity: integer(row, 'maximumCapacity', 1), assignedPassengers: integer(row, 'assignedPassengers', 0), availableCapacity: integer(row, 'availableCapacity', 0),
+    internalCoordinatorUserId: row.internalCoordinatorUserId == null ? null : id(row, 'internalCoordinatorUserId'),
+    internalCoordinatorName: row.internalCoordinatorName == null ? null : text(row, 'internalCoordinatorName'),
+    supplierGuideReference: row.supplierGuideReference == null ? null : text(row, 'supplierGuideReference'),
+    supplierGuideMemberId: row.supplierGuideMemberId == null ? null : id(row, 'supplierGuideMemberId'),
+    supplierGuideAssignmentId: row.supplierGuideAssignmentId == null ? null : id(row, 'supplierGuideAssignmentId'),
+    supplierGuideConfirmedBy: row.supplierGuideConfirmedBy == null ? null : id(row, 'supplierGuideConfirmedBy'),
+    supplierGuideConfirmedAt: optionalDate(row, 'supplierGuideConfirmedAt'),
+    supplierGuideEvidenceRef: row.supplierGuideEvidenceRef == null ? null : text(row, 'supplierGuideEvidenceRef'),
+    supplierGuideConfirmed: row.supplierGuideConfirmed == null ? null : boolean(row, 'supplierGuideConfirmed'),
+    supplierCoverageConfirmed: row.supplierCoverageConfirmed == null ? null : boolean(row, 'supplierCoverageConfirmed'),
     guideId: row.guideId == null ? null : id(row, 'guideId'), guideName: row.guideName == null ? null : text(row, 'guideName'), vehicleId: row.vehicleId == null ? null : id(row, 'vehicleId'),
     meetingPoint: row.meetingPoint == null ? null : text(row, 'meetingPoint'), notes: row.notes == null ? null : text(row, 'notes'),
     assemblyTime: optionalDate(row, 'assemblyTime'), plannedDepartureTime: optionalDate(row, 'plannedDepartureTime'), plannedReturnTime: optionalDate(row, 'plannedReturnTime'),
@@ -83,7 +133,7 @@ function localTime(value: string | null): string {
 export function groupToForm(group: TourGroup): GroupFormValues {
   return {
     shoreExcursionId: group.shoreExcursionId, groupCode: group.groupCode, maximumCapacity: String(group.maximumCapacity),
-    guideId: group.guideId ?? '', vehicleId: group.vehicleId ?? '', meetingPoint: group.meetingPoint ?? '', notes: group.notes ?? '',
+    internalCoordinatorUserId: group.internalCoordinatorUserId ?? '', supplierGuideReference: group.supplierGuideReference ?? '', vehicleId: group.vehicleId ?? '', meetingPoint: group.meetingPoint ?? '', notes: group.notes ?? '',
     assemblyTime: localTime(group.assemblyTime), plannedDepartureTime: localTime(group.plannedDepartureTime), plannedReturnTime: localTime(group.plannedReturnTime),
   }
 }
@@ -97,11 +147,12 @@ export function excursionGroupDefaults(excursion: GroupExcursion | undefined): P
 export function validateGroupForm(values: GroupFormValues, excursion?: GroupExcursion, assignedPassengers = 0): Partial<Record<keyof GroupFormValues, string>> {
   const errors: Partial<Record<keyof GroupFormValues, string>> = {}
   if (!isUuid(values.shoreExcursionId.trim())) errors.shoreExcursionId = 'Vui lòng chọn chuyến tham quan hợp lệ.'
-  for (const key of ['guideId', 'vehicleId'] as const) if (values[key].trim() && !isUuid(values[key].trim())) errors[key] = 'Vui lòng chọn mục hợp lệ từ danh sách.'
+  for (const key of ['internalCoordinatorUserId', 'vehicleId'] as const) if (values[key].trim() && !isUuid(values[key].trim())) errors[key] = 'Vui lòng chọn mục hợp lệ từ danh sách.'
   if (values.groupCode.trim().length > 50) errors.groupCode = 'Mã nhóm tối đa 50 ký tự.'
   if (!/^\d+$/.test(values.maximumCapacity) || Number(values.maximumCapacity) < 1 || Number(values.maximumCapacity) > 2147483647) errors.maximumCapacity = 'Nhập sức chứa tối đa là số nguyên dương hợp lệ.'
   // BE inherits the excursion meeting point when this field is omitted.
   if (values.meetingPoint.trim().length > 250) errors.meetingPoint = 'Điểm tập trung tối đa 250 ký tự.'
+  if (values.supplierGuideReference.length > 250) errors.supplierGuideReference = 'Thông tin hướng dẫn viên nhà cung cấp tối đa 250 ký tự.'
   if (values.notes.length > 500) errors.notes = 'Ghi chú tối đa 500 ký tự.'
   for (const key of ['assemblyTime', 'plannedDepartureTime', 'plannedReturnTime'] as const) if (values[key] && !Number.isFinite(Date.parse(values[key]))) errors[key] = 'Nhập thời gian hợp lệ.'
   if (excursion) {
@@ -121,7 +172,7 @@ export function formToGroupRequest(values: GroupFormValues): GroupRequest {
   const instant = (value: string) => value ? new Date(value).toISOString() : undefined
   return {
     shoreExcursionId: values.shoreExcursionId.trim(), groupCode: values.groupCode.trim(), maximumCapacity: Number(values.maximumCapacity),
-    guideId: values.guideId.trim() || undefined, vehicleId: values.vehicleId.trim() || undefined,
+    internalCoordinatorUserId: values.internalCoordinatorUserId.trim() || undefined, supplierGuideReference: values.supplierGuideReference.trim() || undefined, vehicleId: values.vehicleId.trim() || undefined,
     meetingPoint: values.meetingPoint.trim(), notes: values.notes.trim() || undefined,
     assemblyTime: instant(values.assemblyTime), plannedDepartureTime: instant(values.plannedDepartureTime), plannedReturnTime: instant(values.plannedReturnTime),
   }

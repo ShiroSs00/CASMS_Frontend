@@ -21,7 +21,7 @@ export function availableBookingStage(draft: BookingDraft, partyConfirmed: boole
   if (saleMode === 'unverified') return 2
   const isV3CabinOnly = saleMode === 'cabin-only'
   const effectiveCatalog = saleMode === 'fare' ? fares : null
-  if (Object.keys(bookingFieldErrors(draft, cruise, cabins, now, 1, fares)).length || Object.keys(bookingPackageErrors(draft, packages)).length || Object.keys(bookingCruisePackageSelectionErrors(draft, fares)).length
+  if (Object.keys(bookingFieldErrors(draft, cruise, cabins, now, 1, fares)).length || Object.keys(bookingPackageErrors(draft, packages)).length || !isV3CabinOnly && Object.keys(bookingCruisePackageSelectionErrors(draft, fares)).length
     || draft.passengers.some((p, i) => p.cabinSelectionMode !== 'CATEGORY_HOLD' && !eligibleCabins(cabins ?? [], draft.passengers, i, effectiveCatalog, { cabinOnly: isV3CabinOnly }).some(c => c.cabinId === p.cabinId))) return 2
   if (Object.keys(bookingFieldErrors(draft, cruise, cabins, now, 2, fares)).length || guest && !draft.passengers[0]?.email.trim()) return 3
   return 4

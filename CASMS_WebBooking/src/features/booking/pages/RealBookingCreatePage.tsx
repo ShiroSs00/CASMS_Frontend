@@ -248,7 +248,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, mode, fares.data)
       if (mode !== 1 && (!access.userId || Boolean(draft.bookForOthers)) && !draft.passengers[0]?.email.trim()) invalid['person-0-email'] = 'Nhập email người đại diện để nhận hướng dẫn hợp đồng.'
       if (mode !== 2) {
-        Object.assign(invalid, bookingPackageErrors(draft, packages.data), bookingCruisePackageSelectionErrors(draft, fares.data))
+        Object.assign(invalid, bookingPackageErrors(draft, packages.data), isCabinOnly ? {} : bookingCruisePackageSelectionErrors(draft, fares.data))
         if (isCabinOnly) Object.assign(invalid, bookingV3AddonsErrors(draft.passengers, draft.cruiseId, v3Bundles.data, v3Insurance.data, {
           bundlesUnavailable: v3Bundles.loading || Boolean(v3Bundles.error),
           insuranceUnavailable: v3Insurance.loading || Boolean(v3Insurance.error),

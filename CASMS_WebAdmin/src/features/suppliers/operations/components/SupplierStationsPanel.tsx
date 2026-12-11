@@ -2,7 +2,9 @@ import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ActionOverflowMenu, Modal, Badge, Button, DataTable, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
+import { CatalogPicker } from '@/shared/ui/CatalogPicker'
 import { ApiError } from '@/shared/api/client'
+import { useSessionAccess } from '@/shared/auth'
 import {
   supplierV3Api,
   type PosTerminalReference,
@@ -21,6 +23,47 @@ import {
   type SupplierStationDto,
 } from '../model/supplier-v3'
 import styles from './SupplierOperations.module.css'
+
+type StationIntent = {
+  scope: string
+  supplierId: string
+  contractId: string
+  offeringId: string
+  shipId: string
+  areaId: string
+  terminalId: string
+  expectedRevision: number
+  stationId?: string
+  acknowledgedRevision?: number
+}
+
+function confirmedStation(rows: SupplierStationDto[], intent: StationIntent) {
+  if (rows.some(row => !row || [row.stationId, row.shipId, row.areaId, row.terminalId].some(value => typeof value !== 'string' || !value.trim())
+    || !Number.isSafeInteger(row.revision) || row.revision < 1 || typeof row.placementReady !== 'boolean')) return null
+  const matches = rows.filter(row => row.shipId === intent.shipId)
+  const row = matches.length === 1 ? matches[0] : null
+  return row && row.areaId === intent.areaId && row.terminalId === intent.terminalId
+    && typeof row.stationId === 'string' && row.stationId.trim()
+    && (!intent.stationId || row.stationId === intent.stationId)
+    && Number.isSafeInteger(row.revision) && row.revision > intent.expectedRevision
+    && row.revision >= (intent.acknowledgedRevision ?? 0) ? row : null
+}
+
+function StationReferencePicker({ id, label, value, options, loading, error, disabled, canRecover, retry, onChange }: {
+  id: string; label: string; value: string; options: { id: string; label: string; code?: string }[]
+  loading: boolean; error: string; disabled: boolean; canRecover: boolean; retry: () => void; onChange: (value: string) => void
+}) {
+  return <div>
+    <CatalogPicker id={id} label={label} placeholder="Chọn từ danh mục của tàu" emptyMessage="Chưa có lựa chọn phù hợp. Kiểm tra cấu hình tàu hoặc tải lại danh mục."
+      value={value} options={options} loading={loading} loadError={error} readOnly={disabled} retry={retry} onBlur={() => {}} onChange={onChange} />
+    {canRecover && !loading && (error || !options.length) && <details>
+      <summary>Nhập mã tham chiếu đã xác minh</summary>
+      <Field htmlFor={`${id}-manual`} label={`Mã tham chiếu · ${label}`} hint="Chỉ dùng mã đã xác minh. Máy chủ vẫn kiểm tra khu vực, thiết bị và điều kiện cung ứng khi lưu.">
+        <input id={`${id}-manual`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
+      </Field>
+    </details>}
+  </div>
+}
 
 export function SupplierStationsPanel({
   supplierId,
@@ -89,6 +132,11 @@ export function SupplierStationsPanel({
     [eligibleOfferings, effectiveOfferingId],
   )
 
+  const access = useSessionAccess()
+  const scope = JSON.stringify([access.userId, supplierId, effectiveContractId, effectiveOfferingId])
+  const scopeRef = useRef(scope)
+  useEffect(() => { scopeRef.current = scope; return () => { scopeRef.current = '' } }, [scope])
+
   const [stationsReloadKey, setStationsReloadKey] = useState(0)
   const stationsKey =
     effectiveContractId && effectiveOfferingId
@@ -124,8 +172,10 @@ export function SupplierStationsPanel({
     shipId: string
     areas: ShipAreaReference[]
     terminals: PosTerminalReference[]
-    error: string | null
-  }>({ shipId: '', areas: [], terminals: [], error: null })
+    areaError: string | null
+    terminalError: string | null
+  }>({ shipId: '', areas: [], terminals: [], areaError: null, terminalError: null })
+  const [shipResourcesAttempt, setShipResourcesAttempt] = useState(0)
 
   const shipResourcesLoading = Boolean(selectedShipId) && shipResState.shipId !== selectedShipId
   const areas = selectedShipId && shipResState.shipId === selectedShipId ? shipResState.areas : []
@@ -133,7 +183,10 @@ export function SupplierStationsPanel({
     () => (selectedShipId && shipResState.shipId === selectedShipId ? shipResState.terminals : []),
     [selectedShipId, shipResState],
   )
-  const shipResourcesError = selectedShipId && !shipResourcesLoading ? shipResState.error : null
+  const retryShipResources = () => {
+    setShipResState({ shipId: '', areas: [], terminals: [], areaError: null, terminalError: null })
+    setShipResourcesAttempt(attempt => attempt + 1)
+  }
 
   const [areaId, setAreaId] = useState('')
   const [terminalId, setTerminalId] = useState('')
@@ -143,7 +196,37 @@ export function SupplierStationsPanel({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
   const [unknownOutcome, setUnknownOutcome] = useState(false)
+  const [pendingStation, setPendingStation] = useState<StationIntent | null>(null)
   const inFlight = useRef(false)
+
+  const [feedbackScope, setFeedbackScope] = useState(scope)
+  if (feedbackScope !== scope) {
+    setFeedbackScope(scope)
+    setUnknownOutcome(false); setPendingStation(null); setSaveError(null); setSaveSuccess(null)
+  }
+
+  const confirmStationReadback = (latest: SupplierStationDto[], intent: StationIntent) => {
+    const confirmed = confirmedStation(latest, intent)
+    if (!confirmed) throw new ApiError('Dữ liệu đọc lại chưa khớp khu vực, máy POS hoặc phiên bản vừa lưu. Đối chiếu cấu hình trước khi tiếp tục.', 502)
+    setStationsState({ key: stationsKey, items: latest, error: null })
+    setExpectedRevision(confirmed.revision)
+    setUnknownOutcome(false); setPendingStation(null); setSaveError(null)
+    setSaveSuccess(`Đã đối chiếu cấu hình station trên máy chủ (phiên bản rev.${confirmed.revision}).`)
+    onChanged?.()
+  }
+
+  const reconcileStation = async () => {
+    if (!pendingStation || pendingStation.scope !== scope || inFlight.current) return
+    const intent = pendingStation
+    inFlight.current = true; setBusy(true); setSaveError(null)
+    try {
+      const latest = await supplierV3Api.listStations(intent.supplierId, intent.contractId, intent.offeringId)
+      if (scopeRef.current !== intent.scope) return
+      confirmStationReadback(latest, intent)
+    } catch (error: unknown) {
+      if (scopeRef.current === intent.scope) setSaveError(formatSupplierV3Error(error, 'Chưa đọc được cấu hình. Đối chiếu lại khi kết nối ổn định.'))
+    } finally { inFlight.current = false; setBusy(false) }
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -205,24 +288,18 @@ export function SupplierStationsPanel({
       supplierV3Api.listShipPosTerminals(targetShipId, controller.signal),
     ]).then(([areasRes, posRes]) => {
       if (controller.signal.aborted) return
-      const errors: string[] = []
       const nextAreas = areasRes.status === 'fulfilled' ? areasRes.value : []
-      if (areasRes.status === 'rejected') {
-        errors.push(formatSupplierV3Error(areasRes.reason, 'Không tải được khu vực dịch vụ trên tàu.'))
-      }
       const nextTerminals = posRes.status === 'fulfilled' ? posRes.value : []
-      if (posRes.status === 'rejected') {
-        errors.push(formatSupplierV3Error(posRes.reason, 'Không tải được danh sách máy POS trên tàu.'))
-      }
       setShipResState({
         shipId: targetShipId,
         areas: nextAreas,
         terminals: nextTerminals,
-        error: errors.length > 0 ? errors.join(' ') : null,
+        areaError: areasRes.status === 'rejected' ? formatSupplierV3Error(areasRes.reason, 'Không tải được khu vực dịch vụ trên tàu.') : null,
+        terminalError: posRes.status === 'rejected' ? formatSupplierV3Error(posRes.reason, 'Không tải được danh sách máy POS trên tàu.') : null,
       })
     })
     return () => controller.abort()
-  }, [selectedShipId])
+  }, [selectedShipId, shipResourcesAttempt])
 
   const shipMap = useMemo(() => new Map(ships.map((s) => [s.id, s])), [ships])
   const stationByShipId = useMemo(() => new Map(stations.map((s) => [s.shipId, s])), [stations])
@@ -283,6 +360,9 @@ export function SupplierStationsPanel({
     setSaveSuccess(null)
     setBusy(true)
     inFlight.current = true
+    const intent: StationIntent = { scope, supplierId, contractId: selectedContract.contractId, offeringId: selectedOffering.offeringId, shipId: selectedShipId, areaId, terminalId, expectedRevision }
+    setPendingStation(intent)
+    let acknowledged = false
     try {
       const saved = await supplierV3Api.saveStation(
         supplierId,
@@ -295,19 +375,22 @@ export function SupplierStationsPanel({
           expectedRevision,
         },
       )
+      acknowledged = true
+      if (scopeRef.current !== intent.scope) return
+      if (!confirmedStation([saved], intent)) throw new ApiError('Phản hồi lưu chưa xác nhận đúng cấu hình station. Đối chiếu cấu hình trước khi tiếp tục.', 502)
+      intent.stationId = saved.stationId; intent.acknowledgedRevision = saved.revision
+      setPendingStation({ ...intent })
       const latest = await supplierV3Api.listStations(
         supplierId,
         selectedContract.contractId,
         selectedOffering.offeringId,
       )
-      setStationsState({ key: stationsKey, items: latest, error: null })
-      setExpectedRevision(saved.revision)
-      onChanged?.()
-      setSaveSuccess(
-        `Đã lưu cấu hình station cho tàu ${shipMap.get(selectedShipId)?.name ?? selectedShipId} (phiên bản rev.${saved.revision}).`,
-      )
+      if (scopeRef.current !== intent.scope) return
+      confirmStationReadback(latest, intent)
     } catch (err: unknown) {
-      if (mutationOutcomeUnknown(err)) setUnknownOutcome(true)
+      if (scopeRef.current !== intent.scope) return
+      if (acknowledged || mutationOutcomeUnknown(err)) setUnknownOutcome(true)
+      else setPendingStation(null)
       const isStale = err instanceof ApiError && (err.code === 'STALE_REVISION' || err.status === 409)
       if (isStale) {
         try {
@@ -316,6 +399,7 @@ export function SupplierStationsPanel({
             selectedContract.contractId,
             selectedOffering.offeringId,
           )
+          if (scopeRef.current !== intent.scope) return
           setStationsState({ key: stationsKey, items: latest, error: null })
           const updated = latest.find((s) => s.shipId === selectedShipId)
           if (updated) setExpectedRevision(updated.revision)
@@ -347,7 +431,10 @@ export function SupplierStationsPanel({
 
   return (
     <div className={styles.tabPanel}>
-      {unknownOutcome && <Notice tone="warning" title="Chưa xác định kết quả lưu">Không gửi lại yêu cầu. Tải lại và đối chiếu cấu hình đã lưu trước khi tiếp tục.</Notice>}
+      {unknownOutcome && <Notice tone="warning" title="Chưa xác định kết quả lưu">
+        <p>Yêu cầu có thể đã được xử lý. Đối chiếu khu vực và máy POS trên máy chủ trước khi tiếp tục.</p>
+        {pendingStation?.scope === scope && <Button tone="secondary" busy={busy} onClick={() => void reconcileStation()}>Đối chiếu cấu hình</Button>}
+      </Notice>}
       {removeTarget && <Modal title="Gỡ station khỏi mục cung ứng?" busy={busy} onClose={() => setRemoveTarget(null)}>
         <p>Station không còn dùng cho phân công mới. Máy chủ sẽ giữ lại dữ liệu cần thiết cho lịch sử.</p>
         {saveError && <Notice tone="error" title="Chưa thể gỡ station">{saveError}</Notice>}
@@ -368,6 +455,7 @@ export function SupplierStationsPanel({
               id="station-contract-select"
               className={controls.select}
               value={effectiveContractId}
+              disabled={busy || unknownOutcome}
               onChange={(e) => {
                 setSelectedContractId(e.target.value)
                 setSelectedOfferingId('')
@@ -393,7 +481,7 @@ export function SupplierStationsPanel({
               id="station-offering-select"
               className={controls.select}
               value={effectiveOfferingId}
-              disabled={offeringsLoading || eligibleOfferings.length === 0}
+              disabled={busy || unknownOutcome || offeringsLoading || eligibleOfferings.length === 0}
               onChange={(e) => {
                 setSelectedOfferingId(e.target.value)
                 setSaveError(null)
@@ -423,7 +511,7 @@ export function SupplierStationsPanel({
               tone="secondary"
               size="compact"
               onClick={() => setStationsReloadKey((k) => k + 1)}
-              disabled={stationsLoading || !effectiveOfferingId}
+              disabled={busy || (unknownOutcome && pendingStation !== null) || stationsLoading || !effectiveOfferingId}
             >
               Tải lại station
             </Button>
@@ -481,7 +569,7 @@ export function SupplierStationsPanel({
                   </td>
                   <td>
                     {canUpdate && (
-                      <ActionOverflowMenu label="Thao tác station" disabled={busy} items={[
+                      <ActionOverflowMenu label="Thao tác station" disabled={busy || unknownOutcome} items={[
                         { id: 'edit', label: 'Cập nhật station', onSelect: () => handleSelectShipForEdit(station.shipId) },
                         { id: 'remove', label: 'Gỡ station', danger: true, onSelect: () => { setSaveError(null); setRemoveTarget(station) } },
                       ]} />
@@ -509,7 +597,7 @@ export function SupplierStationsPanel({
 
           {saveError && (
             <div style={{ marginBottom: 'var(--space-3)' }}>
-              <Notice tone="error" title="Không thể lưu station">
+              <Notice tone="error" title={unknownOutcome ? 'Chưa đối chiếu được cấu hình' : 'Không thể lưu station'}>
                 {saveError}
               </Notice>
             </div>
@@ -523,14 +611,6 @@ export function SupplierStationsPanel({
             </div>
           )}
 
-          {shipResourcesError && (
-            <div style={{ marginBottom: 'var(--space-3)' }}>
-              <Notice tone="warning" title="Lưu ý dữ liệu tàu / POS">
-                {shipResourcesError}
-              </Notice>
-            </div>
-          )}
-
           <form onSubmit={handleSaveStation} style={{ display: 'grid', gap: 'var(--space-4)' }}>
             <div className={styles.formGrid}>
               <Field htmlFor="station-ship" label="Tàu áp dụng *">
@@ -538,7 +618,7 @@ export function SupplierStationsPanel({
                   id="station-ship"
                   className={controls.select}
                   value={selectedShipId}
-                  disabled={!canSaveStation || busy}
+                  disabled={!canSaveStation || busy || unknownOutcome}
                   onChange={(e) => handleSelectShipForEdit(e.target.value)}
                   required
                 >
@@ -568,82 +648,21 @@ export function SupplierStationsPanel({
                 />
               </Field>
 
-              <Field
-                htmlFor="station-area"
-                label="Khu vực dịch vụ thuộc mô hình READY *"
-                hint={shipResourcesLoading ? 'Đang tải khu vực của tàu…' : 'Khu vực phải thuộc tàu đã chọn.'}
-              >
-                {areas.length > 0 ? (
-                  <select
-                    id="station-area"
-                    className={controls.select}
-                    value={areaId}
-                    disabled={!canSaveStation || !selectedShipId || busy}
-                    onChange={(e) => {
-                      setAreaId(e.target.value)
-                      setTerminalId('')
-                    }}
-                    required
-                  >
-                    <option value="">— Chọn khu vực dịch vụ —</option>
-                    {areas.map((area) => (
-                      <option key={area.id} value={area.id}>
-                        {area.name ?? 'Khu vực chưa đặt tên'} · Boong {area.deckNumber} ({area.deckName})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    id="station-area"
-                    className={controls.input}
-                    placeholder="Chọn tàu để tải khu vực hoặc nhập mã khu vực"
-                    value={areaId}
-                    disabled={!canSaveStation || !selectedShipId || busy}
-                    onChange={(e) => setAreaId(e.target.value)}
-                    required
-                  />
-                )}
-              </Field>
-
-              <Field
-                htmlFor="station-pos"
-                label="Thiết bị bán hàng tại khu vực *"
-                hint="Chỉ hiển thị thiết bị bán hàng đang hoạt động tại khu vực đã chọn."
-              >
-                {terminalsForSelectedArea.length > 0 ? (
-                  <select
-                    id="station-pos"
-                    className={controls.select}
-                    value={terminalId}
-                    disabled={!canSaveStation || !selectedShipId || busy}
-                    onChange={(e) => setTerminalId(e.target.value)}
-                    required
-                  >
-                    <option value="">— Chọn thiết bị bán hàng —</option>
-                    {terminalsForSelectedArea
-                      .filter((pos) => (pos.enabled && pos.permissions.includes('SERVICE_READ')) || pos.terminalId === terminalId)
-                      .map((pos) => (
-                        <option key={pos.terminalId} value={pos.terminalId}>
-                          {pos.name} ({pos.code})
-                        </option>
-                      ))}
-                  </select>
-                ) : (
-                  <input
-                    id="station-pos"
-                    className={controls.input}
-                    placeholder="Chưa có thiết bị bán hàng ở khu vực này — kiểm tra cấu hình hoặc nhập mã thiết bị"
-                    value={terminalId}
-                    disabled={!canSaveStation || !selectedShipId || busy}
-                    onChange={(e) => setTerminalId(e.target.value)}
-                    required
-                  />
-                )}
-              </Field>
+              {selectedShipId ? <>
+                <StationReferencePicker id="station-area" label="Khu vực dịch vụ thuộc mô hình READY *" value={areaId}
+                  options={areas.map(area => ({ id: area.id, label: `${area.name ?? 'Khu vực chưa đặt tên'} · Boong ${area.deckNumber} (${area.deckName})` }))}
+                  loading={shipResourcesLoading} error={shipResourcesLoading ? '' : shipResState.areaError ?? ''}
+                  disabled={!canSaveStation || busy || unknownOutcome} canRecover retry={retryShipResources}
+                  onChange={value => { setAreaId(value); setTerminalId('') }} />
+                <StationReferencePicker id="station-pos" label="Thiết bị bán hàng tại khu vực *" value={terminalId}
+                  options={terminalsForSelectedArea.filter(pos => (pos.enabled && pos.permissions.includes('SERVICE_READ')) || pos.terminalId === terminalId).map(pos => ({ id: pos.terminalId, label: `${pos.name} (${pos.code})`, code: pos.code }))}
+                  loading={shipResourcesLoading} error={shipResourcesLoading ? '' : shipResState.terminalError ?? ''}
+                  disabled={!canSaveStation || busy || unknownOutcome} canRecover retry={retryShipResources} onChange={setTerminalId} />
+              </> : <p>Chọn tàu để tải khu vực dịch vụ và thiết bị bán hàng.</p>}
             </div>
 
             <div className={styles.actionRow}>
-              <Button type="submit" busy={busy} disabled={!canSaveStation}>
+              <Button type="submit" busy={busy} disabled={!canSaveStation || unknownOutcome}>
                 Lưu cấu hình station
               </Button>
             </div>

@@ -1,5 +1,9 @@
+import { useEffect } from 'react'
+import { useSessionAccess } from '@/shared/auth'
+import { companyStaffMutationConfirmed, persistCompanyStaffPending, readCompanyStaffPending, type PendingCompanyStaffMutation } from '../model/workforce-pending'
 import { useMemo, useRef, useState } from 'react'
 import { ApiError } from '@/shared/api'
+import { businessErrorMessage } from '@/shared/api/business-errors'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Notice } from '@/shared/ui'
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
@@ -13,7 +17,7 @@ import {
 } from '../model/supplier-workforce'
 import styles from './CrmWorkforceWorkspace.module.css'
 
-export function CrmAssignedManagers({
+function AssignedManagersContent({
   cruiseId,
   managerOptions,
   confirmedManagers,
@@ -44,7 +48,38 @@ export function CrmAssignedManagers({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [savedMsg, setSavedMsg] = useState('')
-  const [uncertain, setUncertain] = useState(false)
+  const access = useSessionAccess()
+  const actorId = access.userId ?? ''
+  const [restored] = useState(() => readCompanyStaffPending(actorId, cruiseId))
+  const pending = useRef<PendingCompanyStaffMutation | null>(restored.intent)
+  const [uncertain, setUncertain] = useState(Boolean(restored.intent || restored.invalid))
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const isCurrent = () => mounted.current
+  function remember(intent: PendingCompanyStaffMutation) {
+    if (!actorId || !persistCompanyStaffPending(actorId, cruiseId, intent)) {
+      setStaffError('Chưa lưu được yêu cầu để khôi phục an toàn. Vui lòng kiểm tra bộ nhớ phiên.'); return false
+    }
+    pending.current = intent; return true
+  }
+  function clearPending() {
+    if (!isCurrent()) return
+    persistCompanyStaffPending(actorId, cruiseId, null); pending.current = null; setUncertain(false)
+  }
+  async function confirmPending() {
+    const intent = pending.current
+    if (!intent || intent.actorId !== actorId || intent.cruiseId !== cruiseId) throw new ApiError('Chưa khôi phục được yêu cầu gốc để đối chiếu.', 502)
+    const summary = await supplierWorkforceApi.summary(cruiseId)
+    if (!isCurrent()) return false
+    if (!companyStaffMutationConfirmed(intent, summary)) throw new ApiError('Kết quả đã lưu chưa khớp yêu cầu. Tiếp tục đối chiếu trước khi thao tác lại.', 502)
+    clearPending(); setError(''); setStaffError(''); onMutated(); return true
+  }
+  async function reviewPending() {
+    if (lock.current) return
+    lock.current = true; setBusy(true)
+    try { await confirmPending() } catch (cause) { if (isCurrent()) setStaffError(cause instanceof Error ? cause.message : 'Chưa đối chiếu được kết quả.') }
+    finally { lock.current = false; if (isCurrent()) setBusy(false) }
+  }
 
   const [staffUserId, setStaffUserId] = useState('')
   const [staffRole, setStaffRole] = useState('')
@@ -65,9 +100,9 @@ export function CrmAssignedManagers({
 
   const missingRoleNames = useMemo(() => {
     const missing: string[] = []
-    if (!financeId) missing.push('Phụ trách tài chính')
+    if (!financeId) missing.push('Nhân viên tài chính')
     if (!shipId) missing.push('Quản lý tàu')
-    if (!opsId) missing.push('Quản lý vận hành')
+    if (!opsId) missing.push('Quản lý vận hành tàu')
     return missing
   }, [financeId, shipId, opsId])
 
@@ -101,6 +136,7 @@ export function CrmAssignedManagers({
       setError('Cần chọn 3 người phụ trách khác nhau cho Tài chính, Quản lý tàu và Quản lý vận hành.')
       return
     }
+    if (!remember({ kind: 'MANAGERS', actorId, cruiseId, financeOfficerId: financeId, shipManagerId: shipId, operationsManagerId: opsId })) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -111,19 +147,20 @@ export function CrmAssignedManagers({
         shipManagerId: shipId,
         operationsManagerId: opsId,
       })
-      setSavedMsg('Đã lưu phân công ba người phụ trách chuyến.')
-      onMutated()
+      if (await confirmPending()) setSavedMsg('Đã lưu phân công ba người phụ trách chuyến.')
     } catch (cause) {
+      if (!isCurrent()) return
       if (mutationOutcomeUnknown(cause)) setUncertain(true)
+      else clearPending()
       if (cause instanceof ApiError && (cause.code === 'CRUISE_STAFFING_ALREADY_DISPATCHED' || cause.status === 409)) {
         setError(
           cause.code === 'CRUISE_STAFFING_ALREADY_DISPATCHED'
             ? formatManagerEditBlocker('CRUISE_STAFFING_ALREADY_DISPATCHED')
-            : cause.message || formatManagerEditBlocker('CRUISE_STAFFING_ALREADY_DISPATCHED'),
+            : businessErrorMessage(cause.code, cause.message),
         )
         onMutated()
       } else {
-        setError(cause instanceof ApiError ? cause.message : 'Chưa lưu được người phụ trách chuyến.')
+        setError(cause instanceof ApiError ? businessErrorMessage(cause.code, cause.message) : 'Chưa lưu được người phụ trách chuyến.')
       }
     } finally {
       lock.current = false
@@ -133,6 +170,7 @@ export function CrmAssignedManagers({
 
   async function addCompanyStaff() {
     if (!editable || !staffUserId || !staffRole || lock.current || refreshing || uncertain) return
+    if (!remember({ kind: 'ADD', actorId, cruiseId, userId: staffUserId, roleInCruise: staffRole })) return
     lock.current = true
     setStaffBusy('add')
     setStaffError('')
@@ -141,12 +179,12 @@ export function CrmAssignedManagers({
         userId: staffUserId,
         roleInCruise: staffRole,
       })
-      setStaffUserId('')
-      setStaffRole('')
-      onMutated()
+      if (await confirmPending()) { setStaffUserId(''); setStaffRole('') }
     } catch (cause) {
+      if (!isCurrent()) return
       if (mutationOutcomeUnknown(cause)) setUncertain(true)
-      setStaffError(cause instanceof ApiError ? cause.message : 'Chưa thêm được nhân sự nội bộ.')
+      else clearPending()
+      setStaffError(cause instanceof ApiError ? businessErrorMessage(cause.code, cause.message) : 'Chưa thêm được nhân sự nội bộ.')
     } finally {
       lock.current = false
       setStaffBusy('')
@@ -155,14 +193,17 @@ export function CrmAssignedManagers({
 
   async function removeCompanyStaff(userId: string) {
     if (!editable || lock.current || refreshing || uncertain) return
+    if (!remember({ kind: 'REMOVE', actorId, cruiseId, userId })) return
     lock.current = true
     setStaffBusy(`del:${userId}`)
     setStaffError('')
     try {
       await supplierWorkforceApi.removeCompanyStaff(cruiseId, userId)
-      onMutated()
+      await confirmPending()
     } catch (cause) {
+      if (!isCurrent()) return
       if (mutationOutcomeUnknown(cause)) setUncertain(true)
+      else clearPending()
       setStaffError(cause instanceof ApiError ? cause.message : 'Chưa gỡ được nhân sự nội bộ.')
     } finally {
       lock.current = false
@@ -172,11 +213,12 @@ export function CrmAssignedManagers({
 
   return (
     <div className={styles.sectionGrid}>
+      {uncertain && <Notice title="Chưa xác định kết quả phân công" tone="warning"><p>Đối chiếu yêu cầu đã gửi trước khi thao tác tiếp.</p><Button tone="secondary" disabled={busy} onClick={() => void reviewPending()}>Đối chiếu kết quả đã lưu</Button></Notice>}
       {error && (
         <Notice title="Chưa lưu được người phụ trách" tone="error">
           <p>{error}</p>
           {uncertain && (
-            <Button tone="secondary" size="compact" autoWidth onClick={() => { setUncertain(false); setError(''); onMutated() }}>
+            <Button tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void reviewPending()}>
               Tải lại trạng thái
             </Button>
           )}
@@ -189,7 +231,7 @@ export function CrmAssignedManagers({
           <div className={styles.managersGrid}>
             <Field
               htmlFor="v3-mgr-finance"
-              label="Phụ trách tài chính *"
+              label="Nhân viên tài chính *"
               hint={!refreshing && managerOptions.finance.length === 0
                 ? 'Hiện chưa có ứng viên khả dụng cho vị trí này. Kiểm tra lại lịch phân công, quyền hoặc phạm vi tàu.'
                 : undefined}
@@ -200,7 +242,7 @@ export function CrmAssignedManagers({
                 disabled={busy || refreshing || uncertain}
                 onChange={e => { setFinanceId(e.target.value); setSavedMsg(''); setError('') }}
               >
-                <option value="">Chọn Phụ trách tài chính</option>
+                <option value="">Chọn Nhân viên tài chính</option>
                 {financeId && !managerOptions.finance.some(p => p.userId === financeId) && (
                   <option value={financeId}>{nameByUserId.get(financeId) ?? 'Người phụ trách đã xác nhận'}</option>
                 )}
@@ -420,4 +462,9 @@ export function CrmAssignedManagers({
       </div>
     </div>
   )
+}
+
+export function CrmAssignedManagers(props: Parameters<typeof AssignedManagersContent>[0]) {
+  const access = useSessionAccess()
+  return <AssignedManagersContent key={`${access.userId}:${props.cruiseId}`} {...props} />
 }

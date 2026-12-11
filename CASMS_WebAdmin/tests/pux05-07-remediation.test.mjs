@@ -154,7 +154,8 @@ test('PUX-06 / UX-GLOBAL CrmWorkforceTeamPicker SSR: hides unavailable teams and
       onMutated: () => {},
     }),
   )
-  assert.match(html, /Chưa có lựa chọn phù hợp\./)
+  assert.match(html, /Chưa có đội nhân lực phù hợp với chuyến này\./)
+  assert.match(html, /Kiểm tra lại định biên nhân lực đã duyệt/)
   assert.doesNotMatch(html, /Đội Tàu 125 Cabin/)
   assert.doesNotMatch(html, /Đội Tàu 200 Cabin/)
   assert.doesNotMatch(html, /Không đủ điều kiện chọn/)
@@ -175,7 +176,7 @@ test('PUX-06 / UX-GLOBAL CrmWorkforceTeamPicker SSR: hides unavailable teams and
       onMutated: () => {},
     }),
   )
-  assert.match(emptyHtml, /Chưa có lựa chọn phù hợp\./)
+  assert.match(emptyHtml, /Chưa có đội nhân lực phù hợp với chuyến này\./)
 })
 
 test('PUX-07 Finance Insurance pages wrap exactly one AdminFrame shell without modifying workspace logic', () => {

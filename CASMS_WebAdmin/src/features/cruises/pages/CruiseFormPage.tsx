@@ -948,6 +948,7 @@ export function CruiseFormPage() {
           <div className={styles.departureCreateLayout}>
           <Panel className={styles.departureCreateMain}>
             <FormSection title="Thông tin chuyến">
+              <Button type="button" tone="text" autoWidth onClick={() => document.getElementById('departure-source-review')?.focus()}>Xem mẫu và hành trình</Button>
               <div className={styles.fullWidthField}>
                 <Field htmlFor="cruise-name" label="Tên chuyến khởi hành *" error={errors.cruiseName}>
                   <input id="cruise-name" value={displayName} aria-invalid={Boolean(errors.cruiseName)} onChange={event => update('cruiseName', event.target.value)} />
@@ -1092,7 +1093,7 @@ export function CruiseFormPage() {
               {access.canDo('CRUISE_CREATE') && <Button type="submit" tone="primary" value="draft" disabled={busy || !canSave}>{busy ? 'Đang tạo chuyến khởi hành…' : 'Tạo chuyến khởi hành'}</Button>}
             </div>
           </Panel>
-          <aside className={styles.departureCreateSource} aria-label="Mẫu lịch trình nguồn">
+          <aside id="departure-source-review" tabIndex={-1} className={styles.departureCreateSource} aria-label="Mẫu lịch trình nguồn">
             <Panel title="Lịch trình áp dụng" className={styles.departureSourcePanel}>
               <InheritedSourcePlan
                 source={source.data}
@@ -1115,7 +1116,9 @@ export function CruiseFormPage() {
                 ]} />
                 <Button type="button" disabled={applyingSchedule} onClick={handleOpenScheduleDetail}>Xem lịch từng ngày</Button>
               </div>}
-<RecordFacts entries={[["Tàu đã chọn",draft.shipId?suitableShips.find(ship=>ship.shipId===draft.shipId)?.shipName??currentShip:'Chưa chọn tàu'],["Khách dự kiến",passengerInput?`${passengerInput} khách`:'Chưa nhập']]}/></section>
+<RecordFacts entries={[["Tàu đã chọn",draft.shipId?suitableShips.find(ship=>ship.shipId===draft.shipId)?.shipName??currentShip:'Chưa chọn tàu'],["Khách dự kiến",passengerInput?`${passengerInput} khách`:'Chưa nhập']]}/>
+              <Button type="button" tone="secondary" onClick={() => document.getElementById('cruise-name')?.focus()}>Quay lại thông tin chuyến</Button>
+            </section>
           </aside>
           </div>
         </fieldset>

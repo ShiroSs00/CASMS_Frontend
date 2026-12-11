@@ -11,7 +11,6 @@ export function BookingFlowLayout({ stage, available, locked, path, back, headin
   return <div className={styles.flow} data-booking-redesign>
     <div className={styles.flowTopBar}>
       <Link to={back} className={styles.backLink}>← Về danh mục hành trình</Link>
-      <span className={styles.stepCounter}>Bước {stage} / {bookingStageLabels.length}</span>
     </div>
     {/* UX: Main Stepper Workspace (Left) + Sticky Booking & Cost Summary Rail (Right) */}
     <div className={styles.layout}>

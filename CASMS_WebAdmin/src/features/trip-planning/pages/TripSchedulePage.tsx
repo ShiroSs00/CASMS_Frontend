@@ -131,6 +131,19 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   }
   const [version,setVersion]=useState(initial),[content,setContent]=useState<Content>(()=>normalizedContent(initial))
   const [selected,setSelected]=useState(1),[busy,setBusy]=useState(''),lock=useRef(false)
+  const dayLayoutRef = useRef<HTMLDivElement>(null)
+  const [dayListOpen, setDayListOpen] = useState(true)
+  useEffect(() => {
+    const layout = dayLayoutRef.current
+    if (!layout) return
+    let compact: boolean | undefined
+    const observer = new ResizeObserver(() => {
+      const next = layout.clientWidth <= 740
+      if (next !== compact) { compact = next; setDayListOpen(!next) }
+    })
+    observer.observe(layout)
+    return () => observer.disconnect()
+  }, [])
   const [fault,setFault]=useState<PlanningFault|null>(null),[message,setMessage]=useState(''),[report,setReport]=useState<Report|null>(null),[uncertain,setUncertain]=useState(false),[serverLocked,setServerLocked]=useState(false)
   const [history,setHistory]=useState(false),[compare,setCompare]=useState(false),[summaryOpen,setSummaryOpen]=useState(false)
   const [navigation]=useSearchParams()
@@ -433,9 +446,18 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     {trip.durationIssue&&<Notice title="Cần kiểm tra thời lượng" tone="warning">{trip.durationIssue}</Notice>}
     {fault&&<Notice title="Chưa hoàn tất thao tác" tone="error">{fault.message}{fault.code==='DUPLICATE_DESTINATION_VISIT'&&fault.violations[0]&&<Button tone="secondary" onClick={()=>locate(fault.violations[0])}>Mở lần ghé cần sửa</Button>}{uncertain&&<Button onClick={()=>setCompare(true)} disabled={Boolean(busy)}>Đối chiếu bản đã lưu</Button>}</Notice>}
 
-    <div className={`${styles.layout} ${styles.plannerLayout}`}>
+    <div ref={dayLayoutRef} className={`${styles.layout} ${styles.plannerLayout}`}>
       <nav className={`${styles.rail} ${styles.dayNavigator}`} aria-label="Hành trình">
         <h2>Hành trình {content.days.length} ngày</h2>
+        <div className={styles.dayJump}>
+          <Field htmlFor="planning-current-day" label="Ngày đang biên tập">
+            <select id="planning-current-day" value={day?.dayNumber ?? selected} aria-controls="planning-day-panel" onChange={event => setSelected(Number(event.target.value))}>
+              {routeDays.map(({day: item, role, place}) => <option key={item.key} value={item.dayNumber}>Ngày {item.dayNumber} · {role || place}</option>)}
+            </select>
+          </Field>
+        </div>
+        <details className={styles.dayNavigationDetails} open={dayListOpen} onToggle={event => setDayListOpen(event.currentTarget.open)}>
+          <summary>Danh sách ngày và việc cần làm</summary>
         <ol className={styles.routeDays}>{routeDays.map(({day: routeDay, role, place, points}) => {
           const dayIssues = mergePlanningViolations(violationRows,timingIssues).filter(issue => {
             if (issue.severity !== 'ERROR') return false
@@ -475,6 +497,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
           >{`+ Thêm Ngày ${content.days.length+1}`}</Button>}
           {canRemoveDay&&day&&<Button tone="text" size="compact" className={styles.removeDayBtn} disabled={Boolean(busy)} onClick={()=>setDayChange({remove:day.dayNumber})}>Xóa Ngày {day.dayNumber}</Button>}
         </div>}
+        </details>
       </nav>
       <section className={styles.plannerCanvas} id="planning-day-panel" aria-label="Ngày đang xem"><nav className={styles.plannerDayActions} aria-label="Chuyển ngày"><Button tone="text" size="compact" disabled={selected<=1} onClick={()=>setSelected(n=>n-1)}>Ngày trước</Button><span>Ngày {day?.dayNumber??selected}/{content.days.length}{day ? (day.dayNumber === 1 ? ' · Khởi hành' : day.dayNumber === content.days.length ? ' · Cảng cuối' : day.dayType === 'SEA_DAY' ? ' · Trên biển' : ' · Ghé cảng') : ''}</span><Button tone="text" size="compact" disabled={selected>=content.days.length} onClick={()=>setSelected(n=>n+1)}>Ngày sau</Button></nav>{day?<DayPane key={day.key} content={content} day={day} editable={canEdit} busy={Boolean(busy)||uncertain} violation={located} violations={violationRows} departurePorts={{...ports,data:ports.data.filter(port=>portMatchesScope(port,trip.info))}} departureWindow={{earliest:trip.info.earliestDeparture,latest:trip.info.latestDeparture}} onDeparture={value=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,...value}:d)})} onDisembarkation={handleDisembarkation}
         onTitle={title=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,title}:d)})}
