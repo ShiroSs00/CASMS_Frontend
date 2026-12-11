@@ -214,7 +214,7 @@ export function DayPane({
       <div className={styles.dayContent}><div className={styles.boundaryLayout}>
           {isFirstDay && (
             <section className={styles.boundaryFields}>
-              <h3>Khởi hành</h3>{editable&&!legacyDeparture&&!day.departurePortId&&<p className={styles.muted}>Chọn cảng khởi hành trước khi nhập giờ.</p>}
+        <h3>Khởi hành</h3>
               {(!editable || legacyDeparture) && <div className={styles.portSummary}>
                 <strong>{legacyDeparture?.portName || day.departurePortName || 'Chưa chọn cảng'}</strong>
                 <div><small>{!legacyDeparture&&departureWindow?.earliest&&departureWindow.latest?'Khung giờ khởi hành · giờ Việt Nam':'Khởi hành · giờ Việt Nam'}</small><b>{!legacyDeparture&&departureWindow?.earliest&&departureWindow.latest?departureWindowLabel({earliestDeparture:departureWindow.earliest,latestDeparture:departureWindow.latest}):shortTime(legacyDeparture?.plannedDepartureTime || day.plannedDepartureTime)}</b></div>
@@ -242,7 +242,27 @@ export function DayPane({
                       departurePortName: departurePorts?.data.find(port => port.id === id)?.name ?? null,
                     })
                   }
-                />
+                />{!day.departurePortId && (
+  <p className={styles.muted}>
+    Chọn cảng khởi hành trước khi nhập giờ.
+  </p>
+)}
+
+{departureWindow?.earliest && departureWindow?.latest && (
+  <Field
+    htmlFor="planning-departure-window"
+    label="Khung giờ khởi hành"
+  >
+    <input
+      id="planning-departure-window"
+      readOnly
+      value={departureWindowLabel({
+        earliestDeparture: departureWindow.earliest,
+        latestDeparture: departureWindow.latest,
+      })}
+    />
+  </Field>
+)}
               {!(departureWindow?.earliest && departureWindow?.latest) && (
                 <div className={styles.timeGrid}>
                   <Time24Field variant="planning"
@@ -323,10 +343,14 @@ export function DayPane({
                 />
               </div>
               </div>}
-              {disembarkationStop && <div className={styles.timeGrid}>
+              {disembarkationStop && <div className={`${styles.timeGrid} ${styles.disembarkationGrid}`}>
                 {editable ? <>
                   <Field htmlFor="planning-disembarkation-day" label="Ngày trả khách">
-                    {disembarkationDays.length===0?<output id="planning-disembarkation-day">{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber}` : 'Chưa xác định'} · Kiểm tra khung giờ trả khách</output>:disembarkationDays.length===1&&disembarkationStop.disembarkationDayNumber===disembarkationDays[0].dayNumber?<output id="planning-disembarkation-day">Ngày {disembarkationStop.disembarkationDayNumber}</output>:<select id="planning-disembarkation-day" disabled={busy} value={disembarkationStop.disembarkationDayNumber ?? ''}
+                    {disembarkationDays.length===0?<output id="planning-disembarkation-day">{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber}` : 'Chưa xác định'} · Kiểm tra khung giờ trả khách</output>:disembarkationDays.length===1&&disembarkationStop.disembarkationDayNumber===disembarkationDays[0].dayNumber?<input
+  id="planning-disembarkation-day"
+  readOnly
+  value={`Ngày ${disembarkationStop.disembarkationDayNumber}`}
+/>:<select id="planning-disembarkation-day" disabled={busy} value={disembarkationStop.disembarkationDayNumber ?? ''}
                       onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationDayNumber: e.target.value ? Number(e.target.value) : null })}>
                       <option value="">Chọn ngày</option>
                       {disembarkationStop.disembarkationDayNumber!=null&&!disembarkationDays.some(d=>d.dayNumber===disembarkationStop.disembarkationDayNumber)&&<option value={disembarkationStop.disembarkationDayNumber} disabled>Ngày {disembarkationStop.disembarkationDayNumber} · Cần kiểm tra</option>}
@@ -350,8 +374,16 @@ export function DayPane({
                       onChange={e => onDisembarkation?.(disembarkationStop.portId, { disembarkationMinutes: e.target.value ? Number(e.target.value) : null })} />
                   </Field>
                 </> : <div className={styles.derivedMetric}><small>Bắt đầu trả khách</small><output>{disembarkationStop.disembarkationDayNumber ? `Ngày ${disembarkationStop.disembarkationDayNumber} · ` : ''}{shortTime(disembarkationStop.disembarkationStartTime)}</output></div>}
-                <div className={styles.derivedMetric}><small>Kết thúc trả khách (tự tính)</small><output>{disembarkationEndLabel(disembarkationStop)}</output></div>
-              </div>}
+<Field
+  htmlFor="planning-disembarkation-end"
+  label="Kết thúc trả khách (tự tính)"
+>
+  <input
+    id="planning-disembarkation-end"
+    readOnly
+    value={disembarkationEndLabel(disembarkationStop)}
+  />
+</Field>              </div>}
               {Boolean(disembarkationStop?.visits?.length) && (
                 <p className={styles.muted}>
                   Điểm tham quan: {disembarkationStop!.visits!.map(visit => visit.destinationName?.trim() || 'Điểm đến đã lưu').join(', ')}

@@ -165,7 +165,20 @@
 .portPicker { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }
 .portPicker > div:last-child { grid-column: 1 / -1; }
 .portPicker > div:last-child:empty { display: none; }
-.timeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.timeGrid {
+    display: grid;
+    grid-template-columns: repeat(
+        auto-fit,
+        minmax(min(100%, 10rem), 1fr)
+    );
+    gap: var(--space-3);
+    align-items: end;
+    min-width: 0;
+}
+
+.timeGrid > * {
+    min-width: 0;
+}
 .finalizeHint { text-align: start; }
 @container planning (max-width: 640px) {
   .portPicker { grid-template-columns: minmax(0, 1fr); }
@@ -354,7 +367,17 @@
 .plannerMenu a { padding:var(--space-2); color:var(--text-primary); }
 .plannerLayout { grid-template-columns:17rem minmax(0,1fr); gap:var(--space-4); padding-block-end:var(--space-6, 24px); }
 .plannerLayout .dayNavigator { background:var(--surface-default); border:1px solid var(--border-default); border-radius:var(--radius-panel); padding:var(--space-3); }
-.plannerCanvas .boundaryEditor { display:grid; grid-template-columns:minmax(12rem,1fr) minmax(10rem,1fr); gap:var(--space-4); align-items:start; }
+.plannerCanvas .boundaryEditor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: start;
+    min-width: 0;
+}
+
+.plannerCanvas .boundaryEditor > * {
+    min-width: 0;
+}
 .plannerCanvas .boundaryEditor>.sourcePicker { grid-column:1/-1; display:grid; grid-template-columns:1fr 1fr; gap:var(--space-3); }
 .plannerCanvas .boundaryEditor>.sourcePicker>div:last-child { grid-column:1/-1; }
 .dayCompletion { display:block; line-height:1.5; margin-top:var(--space-2); font-size:var(--text-xs); font-weight:400; }
@@ -372,7 +395,27 @@
 @media (max-width:1050px) { .plannerLayout { grid-template-columns:14rem minmax(0,1fr); } .plannerCanvas { padding:var(--space-4); } .plannerCanvas .boundaryEditor { grid-template-columns:1fr; } }
 @media (max-width:760px) { .infoColumns,.plannerLayout { grid-template-columns:1fr; } .plannerLayout .dayNavigator { position:static; } .plannerCanvas .boundaryEditor>.sourcePicker { grid-template-columns:1fr; } .journeyOverview li { grid-template-columns:1fr; } .journeyOverview li>span { grid-column:auto; } }
 
-.boundaryLayout { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr)); gap:var(--space-5); align-items:start; }
+.boundaryLayout {
+    display: grid;
+    grid-template-columns: repeat(
+        auto-fit,
+        minmax(min(100%, 24rem), 1fr)
+    );
+    gap: var(--space-5);
+    align-items: start;
+    min-width: 0;
+}
+
+.plannerCanvas .boundaryLayout > .boundaryFields {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.plannerCanvas .boundaryEditor > .muted {
+    margin: 0;
+}
 .plannerCanvas .dayWorkspace>.boundaryFields { padding:var(--space-3) 0; }
 .plannerCanvas .dayContent { gap:var(--space-4); }
 
@@ -954,4 +997,28 @@
   .regionPill {
     transition: none;
   }
+}
+/* Disembarkation layout */
+.timeGrid.disembarkationGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4, 16px);
+    align-items: start;
+    min-width: 0;
+}
+
+.disembarkationGrid > * {
+    min-width: 0;
+}
+
+.disembarkationGrid input[readonly] {
+    background: var(--ui-subtle, #f3f5f7);
+    color: var(--fg, #0b2a4a);
+    cursor: default;
+}
+
+@container planning (max-width: 640px) {
+    .timeGrid.disembarkationGrid {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
