@@ -63,6 +63,28 @@ export const roleCodePrefixes: Record<string, string> = {
   FINANCE_OFFICER: 'FIN',
 }
 
+export const CUSTOM_OPTION = '__CUSTOM__'
+
+export const departmentPositions: Record<string, string[]> = {
+  'Quản trị hệ thống': ['Quản trị viên hệ thống', 'Kỹ sư vận hành hệ thống'],
+  'Điều hành & Vận hành': ['Quản lý vận hành', 'Điều phối viên vận hành'],
+  'Quản lý lịch trình': ['Quản lý lịch trình', 'Chuyên viên lập lịch trình'],
+  'Quản lý đội tàu': ['Quản lý tàu', 'Kỹ sư kỹ thuật tàu'],
+  'Quản lý nhân sự': ['Quản lý nhân sự', 'Chuyên viên nhân sự'],
+  'Hoạt động & Dịch vụ': ['Quản lý hoạt động & dịch vụ', 'Điều phối dịch vụ trên tàu'],
+  'Dịch vụ trên tàu': ['Nhân viên trên tàu', 'Tổ trưởng phục vụ trên tàu'],
+  'Kinh doanh & Đặt chỗ': ['Nhân viên đặt chỗ', 'Chuyên viên tư vấn hành trình'],
+  'Tài chính & Kế toán': ['Nhân viên tài chính', 'Kế toán đối soát'],
+}
+
+export const hrDepartmentList = [
+  'Dịch vụ trên tàu',
+  'Quản lý đội tàu',
+  'Hoạt động & Dịch vụ',
+  'Kinh doanh & Đặt chỗ',
+  'Tài chính & Kế toán',
+] as const
+export const departmentList = Object.keys(departmentPositions)
 export const EMPLOYEE_CODE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,49}$/
 
 export const statusLabels: Record<string, { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' }> = {
@@ -216,6 +238,19 @@ export function suggestEmployeeCode(roleCode: string, existing: EmployeeView[]):
     if (!used.has(candidate)) return candidate
   }
   return `${prefix}${Date.now().toString().slice(-4)}`
+}
+
+export function resolveOrgSelectState(dept: string | null | undefined, pos: string | null | undefined) {
+  const cleanDept = dept?.trim() ?? ''
+  const cleanPos = pos?.trim() ?? ''
+  const isKnownDept = Boolean(cleanDept && Object.hasOwn(departmentPositions, cleanDept))
+  const deptSelect = !cleanDept ? '' : isKnownDept ? cleanDept : CUSTOM_OPTION
+  const deptCustom = isKnownDept ? '' : cleanDept
+  const knownPositions = isKnownDept ? departmentPositions[cleanDept] : []
+  const isKnownPos = Boolean(cleanPos && knownPositions.includes(cleanPos))
+  const posSelect = !cleanPos ? '' : isKnownPos ? cleanPos : CUSTOM_OPTION
+  const posCustom = isKnownPos ? '' : cleanPos
+  return { deptSelect, deptCustom, posSelect, posCustom }
 }
 
 export type EmployeeFieldErrors = {

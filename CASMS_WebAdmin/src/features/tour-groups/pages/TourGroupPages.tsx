@@ -1,3 +1,4 @@
+import { coordinatorId, coordinatorName, supplierCoverageLabel } from '../model/tour-group'
 import { EditorLayout } from '@/shared/ui'
 import { PermissionLink as Link } from '@/shared/ui'
 import { TechnicalDetails, RecordFacts } from '@/shared/ui'
@@ -43,7 +44,7 @@ export function TourGroupListPage() {
     return tourGroupApi.list({ excursionId: nav.excursionId, status }, signal)
   }, [nav.excursionId, rawStatus])
   const query = useTourResource(load)
-  const visibleGroups = (query.data ?? []).filter(group => !keyword || [group.groupCode, group.guideName ?? ''].some(value => value.toLocaleLowerCase('vi').includes(keyword.toLocaleLowerCase('vi'))))
+  const visibleGroups = (query.data ?? []).filter(group => !keyword || [group.groupCode, coordinatorName(group) ?? ''].some(value => value.toLocaleLowerCase('vi').includes(keyword.toLocaleLowerCase('vi'))))
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget), next = new URLSearchParams(search)
@@ -54,11 +55,11 @@ export function TourGroupListPage() {
     <PageHeader title="Nhóm khách" breadcrumbItems={[{ label: 'Quản lý chương trình', to: routes.asm.programs.detail(nav.cruiseId) }, { label: 'Tour trên bờ', to: nav.excursion }]} actions={access.canDo('TOUR_GROUP_CREATE') && <ButtonLink to={nav.create}>Tạo nhóm khách</ButtonLink>} />
     <CollectionSummary count={query.loading || query.error ? null : visibleGroups.length} filtered={Boolean(keyword || rawStatus)} label="Nhóm khách" />
     <ListFilters key={search.toString()} label="Bộ lọc nhóm khách" onSubmit={filter} actions={<><Button type="submit" tone="secondary">Lọc</Button><Button tone="text" onClick={query.reload}>Tải lại</Button></>}>
-      <Field htmlFor="group-search" label="Mã nhóm hoặc hướng dẫn viên"><input id="group-search" name="q" type="search" defaultValue={keyword}/></Field>
+      <Field htmlFor="group-search" label="Mã nhóm hoặc điều phối viên"><input id="group-search" name="q" type="search" defaultValue={keyword}/></Field>
       <Field htmlFor="group-status" label="Trạng thái"><select id="group-status" name="status" defaultValue={rawStatus ?? ''}><option value="">Tất cả</option>{groupStatuses.map(value => <option key={value} value={value}>{groupStatusLabels[value]}</option>)}</select></Field>
     </ListFilters>
-    {query.loading ? <Loading label="Đang tải nhóm khách…" /> : query.error ? <TourError error={query.error} onRetry={query.reload} /> : !visibleGroups.length ? <Empty title="Chưa có nhóm khách phù hợp"/> : <DataTable label="Nhóm khách trong tour" numericColumns={[2]} headers={['Mã nhóm', 'Hướng dẫn viên', 'Đã phân bổ / Sức chứa', 'Trạng thái']}>
-      {visibleGroups.map(group => <tr key={group.tourGroupId}><td><Link to={nav.detail(group.tourGroupId)}>{group.groupCode}</Link></td><td>{group.guideName || 'Chưa phân công'}</td><td data-numeric>{group.assignedPassengers} / {group.maximumCapacity}</td><td><GroupBadge status={group.status}/></td></tr>)}
+    {query.loading ? <Loading label="Đang tải nhóm khách…" /> : query.error ? <TourError error={query.error} onRetry={query.reload} /> : !visibleGroups.length ? <Empty title="Chưa có nhóm khách phù hợp"/> : <DataTable label="Nhóm khách trong tour" numericColumns={[2]} headers={['Mã nhóm', 'Điều phối viên nội bộ', 'Đã phân bổ / Sức chứa', 'Trạng thái']}>
+      {visibleGroups.map(group => <tr key={group.tourGroupId}><td><Link to={nav.detail(group.tourGroupId)}>{group.groupCode}</Link></td><td>{coordinatorName(group) || 'Chưa phân công'}</td><td data-numeric>{group.assignedPassengers} / {group.maximumCapacity}</td><td><GroupBadge status={group.status}/></td></tr>)}
     </DataTable>}
   </TourLayout>
 }
@@ -116,12 +117,13 @@ function GroupDetail({ id }: { id: string }) {
 }
 function GroupFacts({ group }: { group: TourGroup }) {
   const facts: [string, string][] = [
-    ['Tour trên bờ', group.excursionName], ['Hướng dẫn viên', group.guideId ? (group.guideName || 'Đã phân công') : 'Chưa phân công'], ['Phương tiện', group.vehicleId ? 'Đã phân công' : 'Chưa đặt'],
+    ...(group.guideId ? [['Hướng dẫn viên lưu trữ', group.guideName || 'Có bản ghi lịch sử'] as [string, string]] : []),
+    ['Tour trên bờ', group.excursionName], ['Hướng dẫn viên nhà cung cấp', group.guideName || group.supplierGuideReference || 'Chưa có thông tin'], ['Nguồn cung tour', supplierCoverageLabel(group)], ['Điều phối viên nội bộ', coordinatorId(group) ? (coordinatorName(group) || 'Đã phân công') : 'Chưa phân công'], ['Phương tiện', group.vehicleId ? 'Đã phân công' : 'Chưa đặt'],
     ['Điểm tập trung', group.meetingPoint ?? 'Chưa đặt'], ['Giờ tập trung', displayTime(group.assemblyTime)], ['Khởi hành dự kiến', displayTime(group.plannedDepartureTime)],
     ['Trở về dự kiến', displayTime(group.plannedReturnTime)], ['Khởi hành thực tế', displayTime(group.actualDepartureTime)], ['Trở về thực tế', displayTime(group.actualReturnTime)],
     ...(group.notes ? [['Ghi chú', group.notes] as [string, string]] : []),
   ]
-  return <Panel><RecordFacts entries={facts} /><TechnicalDetails entries={[["Nhóm khách", group.tourGroupId], ["Tour trên bờ", group.shoreExcursionId], ["Hướng dẫn viên", group.guideId], ["Phương tiện", group.vehicleId]]} /></Panel>
+  return <Panel><RecordFacts entries={facts} /><TechnicalDetails entries={[["Nhóm khách", group.tourGroupId], ["Tour trên bờ", group.shoreExcursionId], ["Điều phối viên nội bộ", coordinatorId(group)], ["Phương tiện", group.vehicleId]]} /></Panel>
 }
 export function TourGroupFormPage() {
   const nav = useGroupNavigation()

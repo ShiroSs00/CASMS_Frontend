@@ -72,6 +72,7 @@ export const WORKFORCE_ROLE_DICTIONARY: Readonly<Record<string, WorkforceRoleMet
   CHECKIN_STAFF: { label: 'Nhân viên đón khách', department: 'hospitality', order: 95 },
 
   // Điều phối & Quản lý chuyến
+  TOUR_COORDINATOR: { label: 'Điều phối viên tour', department: 'management', order: 9 },
   PORT_COORDINATOR: { label: 'Điều phối cảng', department: 'management', order: 10 },
   ACTIVITY_SERVICE_MANAGER: { label: 'Quản lý dịch vụ & hoạt động', department: 'management', order: 20 },
   FINANCE_OFFICER: { label: 'Chuyên viên tài chính', department: 'management', order: 30 },

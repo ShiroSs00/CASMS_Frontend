@@ -98,6 +98,7 @@ function WorkforceTeamPickerContent({
   onMutated: () => void
 }) {
   const access = useSessionAccess()
+  const selectableOfferings = offerings.filter(item => item.duty !== 'CAPTAIN')
   const actorId = access.userId?.trim() ?? ''
   const scopeKey = `${actorId}:${cruiseId}`
   const scopeRef = useRef(scopeKey)
@@ -202,7 +203,7 @@ function WorkforceTeamPickerContent({
   const housekeepingTeams = useMemo(() => filteredTeams.filter(team => isHousekeepingTeam(team)), [filteredTeams])
 
   const selectedOffering = useMemo(
-    () => offerings.find(item => item.offeringId === selectedOfferingId) ?? null,
+    () => offerings.find(item => item.offeringId === selectedOfferingId && item.duty !== 'CAPTAIN') ?? null,
     [offerings, selectedOfferingId],
   )
 
@@ -835,7 +836,7 @@ function WorkforceTeamPickerContent({
         </>
       )}
 
-      {editable && offerings.length > 0 && (
+      {editable && selectableOfferings.length > 0 && (
         <div className={styles.teamGroup}>
           <div className={styles.groupHeader}>
             <h3>Chọn nhân sự lẻ theo gói cung ứng (bổ sung khi cần)</h3>
@@ -852,7 +853,7 @@ function WorkforceTeamPickerContent({
                 }}
               >
                 <option value="">Chọn gói cung ứng theo vị trí</option>
-                {offerings.map(off => (
+                {selectableOfferings.map(off => (
                   <option key={off.offeringId} value={off.offeringId}>
                     {WORKFORCE_DUTY_LABELS[off.duty]} · {off.supplierName} ({formatWorkforceMoney(off.unitCost, off.currency)} / {pricingUnitLabel(off.unit)})
                   </option>

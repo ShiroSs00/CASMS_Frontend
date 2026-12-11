@@ -365,7 +365,6 @@ const messages:Readonly<Record<string,string>>={
   EMPLOYEE_PROFILE_OPTION_INVALID:'Bộ phận và chức vụ phải là cặp được phép cho vai trò của nhân viên.',
   EMPLOYEE_NOT_PENDING_ACTIVATION:'Tài khoản nhân viên không còn chờ kích hoạt. Tải lại hồ sơ để kiểm tra trạng thái.',
   EMPLOYEE_ROLE_FORBIDDEN:'Tài khoản hiện tại không có quyền phân công vai trò này.',
-  EMPLOYEE_PROFILE_OPTION_INVALID:'Bộ phận và chức vụ không còn phù hợp với vai trò đã chọn. Vui lòng tải lại danh mục và kiểm tra thông tin.',
   EMPLOYEE_SELF_INACTIVATION:'Bạn không thể tự vô hiệu hóa tài khoản của chính mình.',
   EMPLOYEE_ASSIGNMENT_CHANGED:'Phân công của nhân viên vừa thay đổi. Tải lại danh sách để đối chiếu trước khi thao tác tiếp.',
   EMPLOYEE_ON_ACTIVE_CRUISE:'Nhân viên đang được phân công trên chuyến khởi hành đang hoạt động nên chưa thể vô hiệu hóa.',
