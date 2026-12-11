@@ -324,6 +324,96 @@ export function isHousekeepingTeam(team: Pick<TeamOption, 'teamType' | 'costComp
   return type.includes('HOUSEKEEPING') || type.includes('CABIN')
 }
 
+export type BlockerDomainGroup = 'internal' | 'supplier' | 'other'
+
+const INTERNAL_WORKFORCE_BLOCKERS = new Set([
+  'V3_FINANCE_OFFICER_REQUIRED',
+  'V3_SHIP_MANAGER_REQUIRED',
+  'V3_OPERATIONS_MANAGER_REQUIRED',
+])
+
+const SUPPLIER_WORKFORCE_BLOCKERS = new Set([
+  'V3_CAPTAIN_REQUIRED',
+  'V3_SHIP_CREW_REQUIRED',
+  'V3_HOUSEKEEPING_REQUIRED',
+])
+
+export function classifyWorkforceBlocker(raw: string): BlockerDomainGroup {
+  const code = raw.trim()
+  if (!code) return 'other'
+  if (INTERNAL_WORKFORCE_BLOCKERS.has(code)) return 'internal'
+  if (
+    SUPPLIER_WORKFORCE_BLOCKERS.has(code)
+    || code.startsWith('HOUSEKEEPING_CAPTAIN_FORBIDDEN')
+    || code.startsWith('WORKFORCE_')
+    || code.startsWith('TEAM_')
+    || code.startsWith('MEMBER_')
+    || code.startsWith('OFFERING_')
+  ) {
+    return 'supplier'
+  }
+  return 'other'
+}
+
+export function classifyProgramSupplyIssue(code: string): BlockerDomainGroup {
+  const normalized = code.trim()
+  if (normalized === 'V3_INTERNAL_GUIDANCE_INVALID' || normalized === 'V3_INTERNAL_GUIDANCE_CONFLICT') {
+    return 'internal'
+  }
+  if (normalized === 'V3_PROGRAM_SUPPLY_REQUIRED' || normalized === 'V3_PROGRAM_PRICE_REQUIRED') {
+    return 'supplier'
+  }
+  return 'other'
+}
+
+export function formatStructuredApprovalError(
+  code: string | undefined,
+  rawDetails: unknown,
+): string | null {
+  const details = rawDetails && typeof rawDetails === 'object' ? (rawDetails as Record<string, unknown>) : undefined
+  if (code === 'CRUISE_WORKFORCE_INCOMPLETE' && Array.isArray(details?.blockers) && details.blockers.length > 0) {
+    const internal: string[] = []
+    const supplier: string[] = []
+    const other: string[] = []
+    for (const raw of details.blockers) {
+      if (typeof raw !== 'string' || !raw.trim()) continue
+      const group = classifyWorkforceBlocker(raw)
+      const label = formatWorkforceBlocker(raw)
+      if (group === 'internal') internal.push(label)
+      else if (group === 'supplier') supplier.push(label)
+      else other.push(label)
+    }
+    const parts: string[] = []
+    if (internal.length) parts.push(`Nhân sự nội bộ: ${internal.join(' ')}`)
+    if (supplier.length) parts.push(`Nhân lực nhà cung cấp: ${supplier.join(' ')}`)
+    if (other.length) parts.push(`Điều kiện khác: ${other.join(' ')}`)
+    if (parts.length) return `Chưa thể phê duyệt hoặc gửi hồ sơ. ${parts.join(' | ')}`
+  }
+  if (code === 'V3_PROGRAM_SUPPLY_INCOMPLETE' && Array.isArray(details?.issues) && details.issues.length > 0) {
+    const internal: string[] = []
+    const supplier: string[] = []
+    const other: string[] = []
+    for (const item of details.issues) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as { code?: unknown; message?: unknown }
+      const itemCode = typeof row.code === 'string' ? row.code : ''
+      const text = typeof row.message === 'string' && row.message.trim()
+        ? row.message.trim()
+        : 'Hạng mục chương trình chưa đáp ứng điều kiện hoàn thành.'
+      const group = classifyProgramSupplyIssue(itemCode)
+      if (group === 'internal') internal.push(text)
+      else if (group === 'supplier') supplier.push(text)
+      else other.push(text)
+    }
+    const parts: string[] = []
+    if (internal.length) parts.push(`Thực hiện nội bộ: ${Array.from(new Set(internal)).join(' ')}`)
+    if (supplier.length) parts.push(`Nguồn cung và điều kiện thương mại: ${Array.from(new Set(supplier)).join(' ')}`)
+    if (other.length) parts.push(`Hạng mục khác: ${Array.from(new Set(other)).join(' ')}`)
+    if (parts.length) return `Chưa thể phê duyệt hoặc gửi hồ sơ. ${parts.join(' | ')}`
+  }
+  return null
+}
+
 export function formatWorkforceBlocker(raw: string): string {
   const code = raw.trim()
   if (!code) return 'Điều kiện sẵn sàng chưa đáp ứng.'

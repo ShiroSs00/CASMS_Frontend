@@ -398,6 +398,19 @@ const messages:Readonly<Record<string,string>>={
   SUPPLIER_WORKFORCE_CAPABILITY_REQUIRED:'Nhà cung cấp chưa có năng lực cung ứng thuyền viên hoặc nhân sự buồng phòng. Hãy cập nhật phân loại năng lực trước.',
   SUPPLIER_MEMBER_CREATE_INVALID:'Nhân sự mới phải được tạo ở trạng thái Chờ kích hoạt với phiên bản 0.',
   SUPPLIER_MEMBER_CODE_IMMUTABLE:'Mã nhân sự không thể thay đổi sau khi đã tạo.',
+  SERVICE_SUPPLIER_EXECUTED:'Dịch vụ này do nhà cung cấp thực hiện. Bạn không cần phân công nhân viên nội bộ.',
+  ACTIVITY_SUPPLIER_EXECUTED:'Hoạt động này do nhà cung cấp thực hiện. Bạn không cần phân công nhân viên nội bộ thực hiện trực tiếp.',
+  EMPLOYEE_PROFILE_REQUIRED:'Nhân viên này chưa có hồ sơ đang hoạt động. Vui lòng kiểm tra hồ sơ hoặc chọn nhân viên khác.',
+  CRUISE_COORDINATOR_CANNOT_BE_MANAGER:'Người quản lý lịch trình chuyến không thể đồng thời giữ vai trò quản lý được phân công cho chuyến này. Vui lòng chọn nhân sự khác.',
+  CAPTAIN_SUPPLIER_OWNED:'Thuyền trưởng và sĩ quan boong thuộc đội vận hành tàu của nhà cung cấp, không phân công nhân sự nội bộ.',
+  TOUR_GUIDE_SUPPLIER_OWNED:'Hướng dẫn viên du lịch thuộc nhà cung cấp tour tham quan trên bờ. Vui lòng chọn điều phối viên tour cho nhiệm vụ hỗ trợ hành khách nội bộ.',
+  V3_INTERNAL_GUIDANCE_STAFF_REQUIRED:'Nhân sự thực hiện hoạt động nội bộ phải có hồ sơ nhân viên đang hoạt động và đã được phân công vào chuyến.',
+  V3_INTERNAL_GUIDANCE_CONFLICT:'Hoạt động đang đồng thời có phân công nội bộ và nhà cung cấp. Mỗi hoạt động chỉ được có một bên chịu trách nhiệm thực hiện.',
+  V3_INTERNAL_GUIDANCE_CONFIRMED_ASSIGNMENT_CONFLICT:'Không thể chuyển sang thực hiện nội bộ khi nhà cung cấp đã xác nhận cung ứng. Vui lòng giữ nguyên phân công hiện tại hoặc rà soát lại hồ sơ.',
+  ACTIVITY_SUPPLY_REVISION_STALE:'Thông tin bên thực hiện hoạt động đã được cập nhật bởi người khác. Vui lòng tải lại trước khi lưu.',
+  SUPPLIER_GUIDE_ASSIGNMENT_INVALID:'Phân công nhà cung cấp không khớp với tour tham quan trên bờ của chuyến này. Vui lòng chọn đúng nguồn cung tour.',
+  CRUISE_WORKFORCE_INCOMPLETE:'Phương án nhân lực nhà cung cấp hoặc nhân sự quản lý nội bộ chưa đáp ứng đủ điều kiện hoàn thành.',
+  V3_PROGRAM_SUPPLY_INCOMPLETE:'Nguồn cung hoạt động, dịch vụ hoặc điều kiện thực hiện nội bộ chưa hoàn tất.',
 }
 
 /** Reviewed business codes only. Free-text server messages cannot supply UI business copy. */

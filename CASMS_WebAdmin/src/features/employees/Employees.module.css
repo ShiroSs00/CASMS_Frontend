@@ -117,6 +117,41 @@
   font-size:var(--text-sm, 13px);
 }
 .readonlyStrip strong { color:var(--ui-ink, #0b2a4a); }
+.profileContextCard {
+  grid-column:1/-1;
+  display:grid;
+  gap:var(--space-2, 8px);
+  padding:var(--space-3, 12px) var(--space-4, 16px);
+  background:var(--surface-subtle, #f4f7f8);
+  border:1px solid var(--ui-border, #d5e0e4);
+  border-radius:var(--radius-sm, 6px);
+  font-size:var(--text-sm, 13px);
+}
+.profileContextHeader {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:var(--space-2, 8px);
+}
+.profileContextValues {
+  display:flex;
+  flex-wrap:wrap;
+  gap:var(--space-2, 8px) var(--space-5, 20px);
+  color:var(--ui-ink, #0b2a4a);
+}
+.profileContextActions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:var(--space-2, 8px);
+  padding-top:var(--space-1, 4px);
+}
+.noticeActions {
+  margin-top:var(--space-2, 8px);
+  display:flex;
+  flex-wrap:wrap;
+  gap:var(--space-2, 8px);
+}
 
 .importBody { display:grid; gap:var(--space-4, 16px); }
 .importStepper {
