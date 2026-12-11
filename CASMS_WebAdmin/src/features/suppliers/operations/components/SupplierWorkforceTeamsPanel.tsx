@@ -514,7 +514,7 @@ export function SupplierWorkforceTeamsPanel({
         ) : (
           <DataTable
             label="Danh sách đội nhân lực"
-            headers={['Đội', 'Loại & Phạm vi', 'Quân số / Danh sách', 'Đơn giá', 'Trạng thái', 'Thao tác']}
+            headers={['Đội', 'Loại & Phạm vi', 'Số người theo gói', 'Đơn giá', 'Trạng thái', 'Thao tác']}
             numericColumns={[2, 3]}
           >
             {teams.map(team => {
@@ -533,7 +533,8 @@ export function SupplierWorkforceTeamsPanel({
                     </div>
                   </td>
                   <td>
-                    <div>{team.actualRosterCount}/{team.plannedHeadcount} người</div>
+                    <div>{team.plannedHeadcount} người theo gói</div>
+                    {team.members.length > 0 && <div className={styles.muted}>{team.members.length} hồ sơ thành viên được ghi nhận</div>}
                     <div className={styles.muted}>{formatRoleCountsSummary(team.roleCounts)}</div>
                   </td>
                   <td>

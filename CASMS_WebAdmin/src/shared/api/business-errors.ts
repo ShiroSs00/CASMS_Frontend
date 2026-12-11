@@ -18,6 +18,7 @@ const messages:Readonly<Record<string,string>>={
   SUPPLIER_CAPABILITY_IN_USE:'Chưa thể gỡ năng lực vì còn dữ liệu đang liên kết. Đối chiếu các đối tượng cần xử lý trước khi lưu lại.',
   MENU_OFFERING_RETIRED:'Mục cung ứng đã ngừng áp dụng. Tải lại nguồn cung và thực đơn trước khi chọn mới.',
   CRUISE_WORKFORCE_OFFERING_INVALID:'Phạm vi nhân lực không còn phù hợp năng lực, thời hạn hoặc trạng thái hiện hành. Tải lại lựa chọn; không thay đổi phân công đã xác nhận.',
+  CAPTAIN_INCLUDED_IN_SHIP_CREW:'Thuyền trưởng cần thuộc gói đội vận hành tàu có cơ cấu chức danh hợp lệ. Kiểm tra lại cấu hình gói cung ứng.',
   WORKFORCE_MEMBER_POSITION_MISMATCH:'Thành viên không thuộc nhóm chức danh của đội.',
   WORKFORCE_TEAM_POSITION_GROUP_MISMATCH:'Có chức danh không thuộc nhóm của đội nhân lực. Kiểm tra lại định biên.',
   WORKFORCE_OFFERING_GROUP_MISMATCH:'Chọn phạm vi hợp đồng đúng nhóm thuyền viên hoặc buồng phòng của đội.',

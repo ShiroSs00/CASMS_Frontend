@@ -1,12 +1,13 @@
 import { Button, Field, Panel } from '@/shared/ui'
-import type { AvailableCabin, BookingPersonDraft } from '../api/real-booking-api'
+import { approvedRoomPriceAmount, type AvailableCabin, type BookingPersonDraft } from '../api/real-booking-api'
+import { eligibleCabins } from '../model/booking-cabin-selection'
 import { blankBookingPerson, useLiveBooking } from '../model/live-booking-context'
 import { bookingMoney, cabinTypeName } from '../model/booking-presentation'
 import styles from './LiveBooking.module.css'
 import { CustomerPackageDetails } from './CustomerPackageDetails'
 
 export type BookingPackageOption = { id: string; name: string; price: number; currency: string }
-export function CabinPassengerFields({ cabins, packages, saleCurrency, publicJourney = false }: { cabins: AvailableCabin[] | null; packages: BookingPackageOption[] | null; saleCurrency?: string; publicJourney?: boolean }) {
+export function CabinPassengerFields({ cabins, packages, saleCurrency, publicJourney = false, cabinOnly = false }: { cabins: AvailableCabin[] | null; packages: BookingPackageOption[] | null; saleCurrency?: string; publicJourney?: boolean; cabinOnly?: boolean }) {
   const { draft, setDraft, errors, setErrors } = useLiveBooking()
   const currency = saleCurrency ?? draft.currency
   function update(index: number, key: 'cabinId' | 'tourPackageId', value: string) {
@@ -14,14 +15,29 @@ export function CabinPassengerFields({ cabins, packages, saleCurrency, publicJou
     setErrors(current => { const next = { ...current }; delete next[`person-${index}-${key}`]; return next })
   }
   return <div className={styles.stack}>
-    {draft.passengers.map((person, index) => <Panel className={styles.passengerCard} key={index} title={`Hành khách ${index + 1}${person.fullName ? ' · ' + person.fullName : ''}`}>
-      <Field htmlFor={`person-${index}-cabinId`} label={`Phòng cho hành khách ${index + 1} *`} hint={publicJourney ? 'Chọn cùng một phòng cho các hành khách ở chung, trong số chỗ còn lại.' : undefined} error={errors[`person-${index}-cabinId`]}>
-        <select id={`person-${index}-cabinId`} value={person.cabinId} aria-invalid={Boolean(errors[`person-${index}-cabinId`])} aria-describedby={publicJourney || errors[`person-${index}-cabinId`] ? `person-${index}-cabinId-hint` : undefined} onChange={event => update(index, 'cabinId', event.target.value)}>
+    {cabinOnly && <p className={styles.helper}><strong>Phòng độc lập</strong> · Mỗi phòng tính giá cả phòng cho toàn chuyến (tối đa 2 khách/phòng, chọn phòng còn trống nguyên phòng).</p>}
+    {draft.passengers.map((person, index) => {
+      const eligibleIds = cabinOnly && cabins
+        ? new Set(eligibleCabins(cabins, draft.passengers, index, null, { cabinOnly: true }).map(item => item.cabinId))
+        : null
+      return <Panel className={styles.passengerCard} key={index} title={`Hành khách ${index + 1}${person.fullName ? ' · ' + person.fullName : ''}`}>
+      <Field htmlFor={`person-${index}-cabinId`} label={`Phòng cho hành khách ${index + 1} *`} hint={cabinOnly ? 'Chọn phòng còn trống nguyên phòng (tối đa 2 khách ở chung một phòng).' : publicJourney ? 'Chọn cùng một phòng cho các hành khách ở chung, trong số chỗ còn lại.' : undefined} error={errors[`person-${index}-cabinId`]}>
+        <select id={`person-${index}-cabinId`} value={person.cabinId} aria-invalid={Boolean(errors[`person-${index}-cabinId`])} aria-describedby={cabinOnly || publicJourney || errors[`person-${index}-cabinId`] ? `person-${index}-cabinId-hint` : undefined} onChange={event => update(index, 'cabinId', event.target.value)}>
           <option value="">Chọn phòng trống</option>
           {person.cabinId && !cabins?.some(item => item.cabinId === person.cabinId) && <option value={person.cabinId}>Phòng đã chọn cần kiểm tra lại</option>}
           {cabins?.map(cabin => {
             const others = draft.passengers.filter((other, i) => i !== index && other.cabinId === cabin.cabinId).length
-            return <option key={cabin.cabinId} value={cabin.cabinId} disabled={cabin.remainingCapacity <= others && person.cabinId !== cabin.cabinId}>{cabin.deckNumber == null ? 'Chưa có thông tin boong' : `Boong ${cabin.deckNumber}`} · {cabin.cabinNumber} · {cabinTypeName(cabin.cabinType)} · Còn {Math.max(0, cabin.remainingCapacity - others)} chỗ{cabin.isAccessible ? ' · Hỗ trợ tiếp cận' : ''}</option>
+            const roomPrice = approvedRoomPriceAmount(cabin)
+            const disabledOption = cabinOnly
+              ? (!eligibleIds!.has(cabin.cabinId) && person.cabinId !== cabin.cabinId)
+              : (cabin.remainingCapacity <= others && person.cabinId !== cabin.cabinId)
+            const priceText = cabinOnly
+              ? (roomPrice != null ? ` · Giá cả phòng cho toàn chuyến: ${bookingMoney(roomPrice, 'VND')}` : ' · Giá phòng chưa được xác nhận')
+              : ''
+            const availabilityText = cabinOnly
+              ? (cabin.remainingCapacity !== cabin.capacity ? ' · Phòng không còn khả dụng' : ` · Sức chứa tối đa ${cabin.capacity} khách`)
+              : ` · Còn ${Math.max(0, cabin.remainingCapacity - others)} chỗ`
+            return <option key={cabin.cabinId} value={cabin.cabinId} disabled={disabledOption}>{cabin.deckNumber == null ? 'Chưa có thông tin boong' : `Boong ${cabin.deckNumber}`} · {cabin.cabinNumber} · {cabinTypeName(cabin.cabinType)}{availabilityText}{priceText}{cabin.isAccessible ? ' · Hỗ trợ tiếp cận' : ''}</option>
           })}
         </select>
       </Field>
@@ -35,7 +51,8 @@ export function CabinPassengerFields({ cabins, packages, saleCurrency, publicJou
       </Field>
       {publicJourney && person.tourPackageId && <CustomerPackageDetails key={person.tourPackageId} id={person.tourPackageId} passenger={index + 1} />}
       {index > 0 && <Button tone="secondary" onClick={() => setDraft(current => ({ ...current, passengers: current.passengers.filter((_, i) => i !== index) }))}>Bỏ hành khách {index + 1}</Button>}
-    </Panel>)}
+    </Panel>
+    })}
     <Button tone="secondary" onClick={() => setDraft(current => ({ ...current, passengers: [...current.passengers, blankBookingPerson()] }))}>Thêm hành khách</Button>
     <p>Đặt chỗ đang dùng {currency}. Chỉ chọn gói cùng tiền tệ; hệ thống không tự quy đổi. Chọn gói không tự động giữ chỗ dịch vụ hoặc hoạt động trong gói. Phòng còn trống sẽ được kiểm tra lại khi gửi đặt chỗ.</p>
   </div>

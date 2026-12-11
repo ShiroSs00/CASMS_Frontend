@@ -59,6 +59,9 @@ function workforceMutationMessage(error: unknown, fallback: string): string {
     if (error.code === 'WORKFORCE_TEAM_NOT_ACTIVE') {
       return 'Đội nhân lực chưa ở trạng thái hoạt động thực tế.'
     }
+    if (error.code === 'CAPTAIN_INCLUDED_IN_SHIP_CREW') {
+      return 'Thuyền trưởng cần thuộc gói đội vận hành tàu có cơ cấu chức danh hợp lệ. Tải lại danh sách hoặc kiểm tra cấu hình gói với Quản lý vận hành.'
+    }
     if (error.code === 'CRUISE_WORKFORCE_CAPACITY_MISMATCH') {
       return 'Đội nhân lực không khớp sức chứa hành khách, số cabin hoặc phạm vi tàu của chuyến.'
     }
