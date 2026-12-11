@@ -70,10 +70,37 @@
 .packageOptionRow { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; padding:var(--space-2) 0; border-top:1px solid var(--border-default); }
 .packageOptionRow:first-child { border-top:0; padding-top:0; }
 
+/* ECO-R2: Forecast recommendation cards (Phương án dự báo) & 9-category cost bars (OceVie tokens) */
+.econSummaryGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3); min-width:0; }
+.forecastPlanList { display:grid; gap:var(--space-3); min-width:0; }
+.forecastPlanCard {
+  border:1px solid var(--border-default);
+  border-radius:var(--radius-panel);
+  padding:var(--space-4);
+  display:grid;
+  gap:var(--space-2);
+  min-width:0;
+  background:var(--surface-base, #fff);
+}
+.forecastPlanHead { display:flex; align-items:flex-start; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; }
+.forecastPlanTitle { font-size:var(--text-base, 14px); font-weight:600; color:var(--fg, #0b2a4a); margin:0; }
+.forecastPlanValue { font-size:var(--text-xl, 18px); font-weight:700; color:var(--fg, #0b2a4a); font-variant-numeric:tabular-nums; margin:0; }
+.forecastPlanMeta { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; margin-top:var(--space-1); }
+.forecastPlanActions { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; margin-left:auto; }
+
+.costCategoryList { display:grid; gap:var(--space-3); min-width:0; }
+.costCategoryRow { display:grid; gap:6px; min-width:0; }
+.costCategoryHead { display:flex; align-items:baseline; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; font-size:var(--text-sm, 13px); }
+.costCategoryLabel { color:var(--fg, #0b2a4a); font-weight:500; }
+.costCategoryAmount { color:var(--fg, #0b2a4a); font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.costCategoryTrack { height:6px; border-radius:999px; background:var(--surface-subtle, #eef2f5); overflow:hidden; }
+.costCategoryFill { height:100%; border-radius:999px; background:var(--fg, #0b2a4a); opacity:0.78; }
+.costCategoryEmpty { background:transparent; }
+
 @media(max-width:60rem) {
   .econKpiGrid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .milestoneLegend { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @media(max-width:30rem) {
-  .econKpiGrid { grid-template-columns:minmax(0,1fr); }
+  .econKpiGrid, .econSummaryGrid { grid-template-columns:minmax(0,1fr); }
 }

@@ -25,6 +25,18 @@ export type PackagePriceOption = {
   netPriceVnd: Decimal | null
   status: string
 }
+export type ForecastMode = 'AUTO' | 'MANUAL' | 'LEGACY_UNSPECIFIED'
+export type AssumptionResetGroup = 'room-mix' | 'package-forecast' | 'minimum-passengers'
+export type BusinessCostCategory = {
+  code: string
+  labelVi: string
+  amountVnd: Decimal
+  fixedVnd: Decimal | null
+  variableVnd: Decimal | null
+  items: number
+  dataStatus: 'RECORDED' | 'ZERO_RECORDED' | 'NO_COST' | 'INCOMPLETE' | string
+  detailGroups: string[]
+}
 export type Assumption = {
   revision: number; minimumOperationalPassengers: number | null; forecastNetFareVnd: Decimal | null
   forecastAncillaryNetVnd: Decimal | null; assumptionNote: string | null
@@ -36,6 +48,24 @@ export type Assumption = {
   suggestedPackageCount: number | null
   packageOptions: PackagePriceOption[]
   blockers: string[]
+  roomMixMode?: ForecastMode
+  packageForecastMode?: ForecastMode
+  minPassengersMode?: ForecastMode
+  forecastPackageId?: string | null
+  recommendedRoomsByType?: Record<string, number> | null
+  effectiveRoomsByType?: Record<string, number> | null
+  roomMixBasis?: string | null
+  recommendedPackageCount?: number | null
+  recommendedPackageNetVnd?: Decimal | null
+  recommendedPackageId?: string | null
+  effectivePackageCount?: number | null
+  effectivePackageNetVnd?: Decimal | null
+  packageForecastBasis?: string | null
+  recommendedMinimumOperationalPassengers?: number | null
+  effectiveMinimumOperationalPassengers?: number | null
+  minPassengersBasis?: string | null
+  canEdit?: boolean
+  warnings?: string[]
 }
 export type AssumptionInput = {
   expectedRevision: number
@@ -47,6 +77,10 @@ export type AssumptionInput = {
   forecastPackageCount: number | null
   forecastPackageNetVnd: string | null
   forecastAvgOccupancy?: string | null
+  roomMixMode?: ForecastMode
+  packageForecastMode?: ForecastMode
+  minPassengersMode?: ForecastMode
+  forecastPackageId?: string | null
 }
 export type Forecast = {
   status: 'COMPLETE' | 'INCOMPLETE' | 'NO_FINITE_BREAK_EVEN'
@@ -68,6 +102,25 @@ export type Forecast = {
   blockers?: string[]
   breakEvenPassengers: Decimal | null; requiredAverageNetVnd: Decimal | null
   costGroups?: SupplyCostGroup[]
+  costCategories?: BusinessCostCategory[]
+  roomMixMode?: ForecastMode
+  packageForecastMode?: ForecastMode
+  operatingBudgetMode?: ForecastMode
+  minPassengersMode?: ForecastMode
+  recommendedRoomsByType?: Record<string, number> | null
+  effectiveRoomsByType?: Record<string, number> | null
+  recommendedPackageCount?: number | null
+  effectivePackageCount?: number | null
+  packageForecastBasis?: string | null
+  recommendedOperatingBudgetVnd?: Decimal | null
+  effectiveOperatingBudgetVnd?: Decimal | null
+  budgetBasisStatus?: string | null
+  budgetContingencyPct?: Decimal | null
+  recommendedMinimumOperationalPassengers?: number | null
+  effectiveMinimumOperationalPassengers?: number | null
+  minPassengersBasis?: string | null
+  warnings?: string[]
+  sourceComplete?: boolean
 }
 export type SupplyCostGroup = {
   group: string
@@ -82,6 +135,7 @@ export type SupplyCosts = {
   totals: { currency: string; component: string; amount: Decimal; assignments: number }[]
   costGroups: SupplyCostGroup[]
   totalCostVnd: Decimal | null
+  costCategories?: BusinessCostCategory[]
 }
 export type ShipCabinInventoryByType = {
   cabinType: string
@@ -319,9 +373,25 @@ const isPackagePriceOption = (row: unknown): row is PackagePriceOption =>
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => isText(item) && item.trim().length > 0)
 
+const isForecastMode = (value: unknown): value is ForecastMode =>
+  value === 'AUTO' || value === 'MANUAL' || value === 'LEGACY_UNSPECIFIED'
+const isOptionalForecastMode = (value: unknown): value is ForecastMode | undefined =>
+  value === undefined || value === null || isForecastMode(value)
+const checkBusinessCostCategory = (row: unknown): row is BusinessCostCategory =>
+  isRow(row)
+  && isText(row.code) && row.code.trim().length > 0
+  && isText(row.labelVi) && row.labelVi.trim().length > 0
+  && isDecimalValue(row.amountVnd)
+  && isRevision(row.items)
+  && (row.fixedVnd === undefined || isNullableDecimal(row.fixedVnd))
+  && (row.variableVnd === undefined || isNullableDecimal(row.variableVnd))
+  && isText(row.dataStatus)
+  && (row.detailGroups === undefined || Array.isArray(row.detailGroups))
+
 export const checkAssumption = (value: Assumption): Assumption => {
   const rawOptions = (value as unknown as Row)?.packageOptions
   const rawBlockers = (value as unknown as Row)?.blockers
+  const rawWarnings = (value as unknown as Row)?.warnings
   const valid = isRow(value)
     && isRevision(value.revision)
     && isNullablePositiveInt(value.minimumOperationalPassengers)
@@ -334,12 +404,24 @@ export const checkAssumption = (value: Assumption): Assumption => {
     && isNullableDecimal(value.forecastAvgOccupancy ?? null)
     && (value.derivedAvgOccupancy === undefined || isNullableDecimal(value.derivedAvgOccupancy))
     && (value.suggestedPackageCount === undefined || isNullableNonNegativeInt(value.suggestedPackageCount))
+    && isOptionalForecastMode(value.roomMixMode)
+    && isOptionalForecastMode(value.packageForecastMode)
+    && isOptionalForecastMode(value.minPassengersMode)
+    && (value.recommendedRoomsByType === undefined || isNullableRoomsMap(value.recommendedRoomsByType))
+    && (value.effectiveRoomsByType === undefined || isNullableRoomsMap(value.effectiveRoomsByType))
+    && (value.recommendedPackageCount === undefined || isNullableNonNegativeInt(value.recommendedPackageCount))
+    && (value.effectivePackageCount === undefined || isNullableNonNegativeInt(value.effectivePackageCount))
+    && (value.recommendedPackageNetVnd === undefined || isNullableDecimal(value.recommendedPackageNetVnd))
+    && (value.effectivePackageNetVnd === undefined || isNullableDecimal(value.effectivePackageNetVnd))
+    && (value.recommendedMinimumOperationalPassengers === undefined || isNullablePositiveInt(value.recommendedMinimumOperationalPassengers))
+    && (value.effectiveMinimumOperationalPassengers === undefined || isNullablePositiveInt(value.effectiveMinimumOperationalPassengers))
     && (rawOptions === undefined || rawOptions === null || (
       Array.isArray(rawOptions)
       && rawOptions.every(isPackagePriceOption)
       && new Set(rawOptions.map(opt => opt.packageId)).size === rawOptions.length
     ))
     && (rawBlockers === undefined || rawBlockers === null || isStringArray(rawBlockers))
+    && (rawWarnings === undefined || rawWarnings === null || isStringArray(rawWarnings))
   verified(value, valid)
   return {
     ...value,
@@ -351,6 +433,7 @@ export const checkAssumption = (value: Assumption): Assumption => {
     suggestedPackageCount: value.suggestedPackageCount ?? null,
     packageOptions: Array.isArray(rawOptions) ? rawOptions.map(opt => ({ ...opt, netPriceVnd: opt.netPriceVnd ?? null })) : [],
     blockers: Array.isArray(rawBlockers) ? rawBlockers : [],
+    warnings: Array.isArray(rawWarnings) ? rawWarnings : [],
   }
 }
 const checkCostGroup = (row: unknown): row is SupplyCostGroup =>
@@ -372,7 +455,9 @@ const normalizeCostGroup = (row: SupplyCostGroup): SupplyCostGroup => ({
 
 export const checkForecast = (value: Forecast): Forecast => {
   const groups = value?.costGroups
+  const categories = value?.costCategories
   const rawBlockers = (value as unknown as Row)?.blockers
+  const rawWarnings = (value as unknown as Row)?.warnings
   const valid = isRow(value)
     && ['COMPLETE', 'INCOMPLETE', 'NO_FINITE_BREAK_EVEN'].includes(value.status)
     && isNullableNonNegativeInt(value.passengers)
@@ -394,10 +479,20 @@ export const checkForecast = (value: Forecast): Forecast => {
     && (value.packagePriceBasis === undefined || isNullableText(value.packagePriceBasis))
     && (value.breakEvenNote === undefined || isNullableText(value.breakEvenNote))
     && (rawBlockers === undefined || rawBlockers === null || isStringArray(rawBlockers))
+    && (rawWarnings === undefined || rawWarnings === null || isStringArray(rawWarnings))
+    && isOptionalForecastMode(value.roomMixMode)
+    && isOptionalForecastMode(value.packageForecastMode)
+    && isOptionalForecastMode(value.operatingBudgetMode)
+    && isOptionalForecastMode(value.minPassengersMode)
+    && (value.recommendedOperatingBudgetVnd === undefined || isNullableDecimal(value.recommendedOperatingBudgetVnd))
+    && (value.effectiveOperatingBudgetVnd === undefined || isNullableDecimal(value.effectiveOperatingBudgetVnd))
+    && (value.recommendedMinimumOperationalPassengers === undefined || isNullablePositiveInt(value.recommendedMinimumOperationalPassengers))
+    && (value.effectiveMinimumOperationalPassengers === undefined || isNullablePositiveInt(value.effectiveMinimumOperationalPassengers))
     && isNullableDecimal(value.contributionVnd)
     && isNullableDecimal(value.breakEvenPassengers)
     && isNullableDecimal(value.requiredAverageNetVnd)
     && (groups === undefined || (Array.isArray(groups) && groups.every(checkCostGroup)))
+    && (categories === undefined || (Array.isArray(categories) && categories.every(checkBusinessCostCategory)))
   verified(value, valid)
   return {
     ...value,
@@ -414,22 +509,32 @@ export const checkForecast = (value: Forecast): Forecast => {
     packagePriceBasis: value.packagePriceBasis ?? null,
     breakEvenNote: value.breakEvenNote ?? null,
     blockers: Array.isArray(rawBlockers) ? rawBlockers : [],
+    warnings: Array.isArray(rawWarnings) ? rawWarnings : [],
     costGroups: groups === undefined ? undefined : groups.map(normalizeCostGroup),
+    costCategories: categories === undefined ? undefined : categories.map(cat => ({
+      ...cat,
+      fixedVnd: cat.fixedVnd ?? null,
+      variableVnd: cat.variableVnd ?? null,
+      detailGroups: Array.isArray(cat.detailGroups) ? cat.detailGroups : [],
+    })),
   }
 }
 const checkSupply = (value: SupplyCosts): SupplyCosts => {
   const rawGroups = value?.costGroups
+  const rawCategories = value?.costCategories
   const valid = isRow(value)
     && ['AVAILABLE', 'INCOMPLETE', 'NO_SELECTIONS'].includes(value.status)
     && isRevision(value.missingPriceCount)
     && Array.isArray(value.totals)
     && value.totals.every(row => Boolean(row?.currency) && Boolean(row.component) && isDecimalValue(row.amount) && isRevision(row.assignments))
     && (rawGroups === undefined || (Array.isArray(rawGroups) && rawGroups.every(checkCostGroup)))
+    && (rawCategories === undefined || (Array.isArray(rawCategories) && rawCategories.every(checkBusinessCostCategory)))
     && (value.totalCostVnd === undefined || isNullableDecimal(value.totalCostVnd))
   verified(value, valid)
   return {
     ...value,
     costGroups: Array.isArray(rawGroups) ? rawGroups.map(normalizeCostGroup) : [],
+    costCategories: Array.isArray(rawCategories) ? rawCategories : undefined,
     totalCostVnd: value.totalCostVnd ?? null,
   }
 }
@@ -737,6 +842,13 @@ export const crmV3Api = {
   saveAssumption: (id: string, body: AssumptionInput) => apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption`, { method: 'PUT', body })
     .then(checkAssumption)
     .then(value => verified(value, value.revision === body.expectedRevision + 1)),
+  resetAssumptionGroup: (id: string, group: AssumptionResetGroup, expectedRevision: number) =>
+    apiRequest<Assumption>(`${preparationPath(id)}/economics-assumption/${encodeURIComponent(group)}/reset`, {
+      method: 'POST',
+      body: { expectedRevision },
+    })
+      .then(checkAssumption)
+      .then(value => verified(value, value.revision === expectedRevision + 1)),
   cruiseInventorySummary: fetchCruiseInventorySummary,
   shipCabinInventory: fetchShipCabinInventory,
   forecast: (id: string, signal: AbortSignal) => apiRequest<Forecast>(`${preparationPath(id)}/economics-forecast`, { signal }).then(checkForecast),

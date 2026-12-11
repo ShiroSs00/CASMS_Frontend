@@ -29,16 +29,28 @@ function formatRoomsBrief(rooms: Record<string, number> | null): string {
 }
 
 function buildInitialValues(assumption: Assumption, rows: RoomMixRow[]): Record<string, string> {
+  const effectiveMin = assumption.minPassengersMode === 'AUTO'
+    ? (assumption.effectiveMinimumOperationalPassengers ?? assumption.recommendedMinimumOperationalPassengers ?? assumption.minimumOperationalPassengers)
+    : assumption.minimumOperationalPassengers
+  const effectivePkgCount = assumption.packageForecastMode === 'AUTO'
+    ? (assumption.effectivePackageCount ?? assumption.recommendedPackageCount ?? assumption.forecastPackageCount)
+    : assumption.forecastPackageCount
+  const effectivePkgNet = assumption.packageForecastMode === 'AUTO'
+    ? (assumption.effectivePackageNetVnd ?? assumption.recommendedPackageNetVnd ?? assumption.forecastPackageNetVnd)
+    : assumption.forecastPackageNetVnd
   const base: Record<string, string> = {
-    minimum: decimalText(assumption.minimumOperationalPassengers),
+    minimum: decimalText(effectiveMin),
     fare: decimalText(assumption.forecastNetFareVnd),
     ancillary: decimalText(assumption.forecastAncillaryNetVnd),
-    packageCount: assumption.forecastPackageCount == null ? '' : String(assumption.forecastPackageCount),
-    packageNet: decimalText(assumption.forecastPackageNetVnd),
+    packageCount: effectivePkgCount == null ? '' : String(effectivePkgCount),
+    packageNet: decimalText(effectivePkgNet),
     note: assumption.assumptionNote ?? '',
   }
-  // HF01-C: Lookup using canonical normalized keys so lowercase/whitespace saved keys never lose quantities.
-  const saved = normalizeSavedRoomsMap(assumption.forecastRoomsByType).normalized
+  // HF01-C + ECO-R2: Prefill from manual saved rooms when MANUAL, or from Backend recommendation when AUTO.
+  const sourceRooms = assumption.roomMixMode === 'AUTO'
+    ? (assumption.effectiveRoomsByType ?? assumption.recommendedRoomsByType ?? assumption.forecastRoomsByType)
+    : assumption.forecastRoomsByType
+  const saved = normalizeSavedRoomsMap(sourceRooms).normalized
   for (const row of rows) {
     const count = Object.hasOwn(saved, row.cabinType) ? saved[row.cabinType] : undefined
     base[`room:${row.cabinType}`] = count == null ? '' : String(count)
@@ -59,6 +71,7 @@ export function CrmForecastAssumptionForm({
   inventoryFresh = inventoryAvailable,
   inventoryUnavailableReason,
   expectedPassengers,
+  focusGroup = 'all',
   onClose,
   onSaved,
   onVerifyAfterSave,
@@ -77,6 +90,7 @@ export function CrmForecastAssumptionForm({
   inventoryFresh?: boolean
   inventoryUnavailableReason?: string
   expectedPassengers: number | null
+  focusGroup?: 'all' | 'room-mix' | 'package-forecast' | 'minimum-passengers'
   onClose: () => void
   onSaved: () => void
   onVerifyAfterSave?: (savedResult: unknown, expectedRevision: number) => Promise<void>
@@ -215,20 +229,38 @@ export function CrmForecastAssumptionForm({
           ? '0'
           : (rawPkgNet ? readDecimalInput(rawPkgNet, 15, 4) : null)
 
-        // ECO-R1.2: forecastAvgOccupancy is derived by Backend (never sent as manual override).
-        // ECO-BE-02: Backend persists forecastPackageNetVnd amount only (never sends forecastPackageId).
+        const roomChanged = rows.some(row => (v[`room:${row.cabinType}`] ?? '') !== (initial[`room:${row.cabinType}`] ?? ''))
+        const pkgChanged = (v.packageCount ?? '') !== (initial.packageCount ?? '')
+          || (v.packageNet ?? '') !== (initial.packageNet ?? '')
+        const minChanged = (v.minimum ?? '') !== (initial.minimum ?? '')
+
+        const nextRoomMode = (focusGroup === 'room-mix' || roomChanged)
+          ? (hasAnyRoomEntry ? 'MANUAL' as const : 'AUTO' as const)
+          : (assumption.roomMixMode ?? (hasAnyRoomEntry ? 'MANUAL' as const : 'AUTO' as const))
+        const nextPkgMode = (focusGroup === 'package-forecast' || pkgChanged)
+          ? (parsedPkgCount != null || outgoingPkgNet != null ? 'MANUAL' as const : 'AUTO' as const)
+          : (assumption.packageForecastMode ?? (parsedPkgCount != null || outgoingPkgNet != null ? 'MANUAL' as const : 'AUTO' as const))
+        const nextMinMode = (focusGroup === 'minimum-passengers' || minChanged)
+          ? (rawMin ? 'MANUAL' as const : 'AUTO' as const)
+          : (assumption.minPassengersMode ?? (rawMin ? 'MANUAL' as const : 'AUTO' as const))
+
+        // ECO-R1.2 + ECO-R2: Preserve untouched groups' modes so editing one group never overrides others.
         const body: AssumptionInput = {
           expectedRevision,
-          minimumOperationalPassengers: rawMin ? Number(rawMin) : null,
+          minimumOperationalPassengers: nextMinMode === 'MANUAL' ? (rawMin ? Number(rawMin) : null) : null,
           forecastNetFareVnd: isV3Mode
             ? (decimalText(assumption.forecastNetFareVnd) || null)
             : (v.fare.trim() ? readDecimalInput(v.fare, 15, 4) : null),
           forecastAncillaryNetVnd: rawAnc ? readDecimalInput(rawAnc, 15, 4) : null,
           assumptionNote: v.note.trim(),
-          forecastRoomsByType: hasAnyRoomEntry ? roomsMap : null,
-          forecastPackageCount: parsedPkgCount,
-          forecastPackageNetVnd: outgoingPkgNet,
+          forecastRoomsByType: nextRoomMode === 'MANUAL' && hasAnyRoomEntry ? roomsMap : null,
+          forecastPackageCount: nextPkgMode === 'MANUAL' ? parsedPkgCount : null,
+          forecastPackageNetVnd: nextPkgMode === 'MANUAL' ? outgoingPkgNet : null,
           forecastAvgOccupancy: null,
+          roomMixMode: nextRoomMode,
+          packageForecastMode: nextPkgMode,
+          minPassengersMode: nextMinMode,
+          forecastPackageId: nextPkgMode === 'MANUAL' ? (assumption.forecastPackageId ?? null) : null,
         }
         return crmV3Api.saveAssumption(cruiseId, body)
       }}

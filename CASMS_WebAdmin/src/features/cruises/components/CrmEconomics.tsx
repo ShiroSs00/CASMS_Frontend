@@ -3,18 +3,25 @@ import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
-import { crmV3Api, type Assumption, type CabinProposal, type CostInput, type CostLine, type SupplyCosts } from '../api/crm-v3-api'
-import { formatOperatingBudget, type OperatingBudget } from '../api/preparation-api'
+import { crmV3Api, type Assumption, type AssumptionResetGroup, type CabinProposal, type CostInput, type CostLine, type SupplyCosts } from '../api/crm-v3-api'
+import { formatOperatingBudget, preparationApi, type OperatingBudget } from '../api/preparation-api'
 import {
   buildRoomMixRows,
   compareCanonicalAssumptions,
   compareDecimals,
   decimalText,
+  forecastModeLabel,
+  forecastModeTone,
+  formatCostCategoryStatus,
   formatDecimal,
   formatEconomicsBlocker,
+  formatEconomicsWarning,
+  formatMinPassengersBasis,
   formatMoney,
+  formatPackageForecastBasis,
   formatPackagePriceBasis,
   formatPercent,
+  formatRoomMixBasis,
   readDecimalInput,
   type AssumptionReadbackState,
 } from '../model/crm-v3-economics'
@@ -240,20 +247,22 @@ export function CrmEconomics({
 
   const scopeKey = `${actorScope}:${cruiseId}:${shipId ?? 'none'}`
   const [costEditorState, setCostEditorState] = useState<{ scope: string; line: CostLine | null; initial: Record<string, string> } | null>(null)
-  const [assumptionEditorState, setAssumptionEditorState] = useState<{ scope: string; assumption: Assumption } | null>(null)
+  const [assumptionEditorState, setAssumptionEditorState] = useState<{ scope: string; assumption: Assumption; focusGroup: 'all' | AssumptionResetGroup } | null>(null)
   const [assumptionRecoveryState, setAssumptionRecoveryState] = useState<{ scope: string; recovery: AssumptionReadbackState } | null>(null)
   const [retryingReadback, setRetryingReadback] = useState(false)
+  const [resettingGroup, setResettingGroup] = useState<string | null>(null)
+  const [resetError, setResetError] = useState('')
   const [savedState, setSavedState] = useState<{ scope: string; message: string } | null>(null)
 
   // HF05-D: Synchronous actor/cruise/ship isolation without cascading effect setState.
   const costEditor = costEditorState?.scope === scopeKey ? costEditorState : null
-  const assumptionEditor = assumptionEditorState?.scope === scopeKey ? assumptionEditorState.assumption : null
+  const assumptionEditor = assumptionEditorState?.scope === scopeKey ? assumptionEditorState : null
   const assumptionRecovery = assumptionRecoveryState?.scope === scopeKey ? assumptionRecoveryState.recovery : null
   const saved = savedState?.scope === scopeKey ? savedState.message : ''
   const setCostEditor = (next: { line: CostLine | null; initial: Record<string, string> } | null) =>
     setCostEditorState(next ? { scope: scopeKey, ...next } : null)
-  const setAssumptionEditor = (next: Assumption | null) =>
-    setAssumptionEditorState(next ? { scope: scopeKey, assumption: next } : null)
+  const setAssumptionEditor = (next: Assumption | null, focusGroup: 'all' | AssumptionResetGroup = 'all') =>
+    setAssumptionEditorState(next ? { scope: scopeKey, assumption: next, focusGroup } : null)
   const setAssumptionRecovery = (
     next: AssumptionReadbackState | null | ((prev: AssumptionReadbackState | null) => AssumptionReadbackState | null),
   ) => {
@@ -551,12 +560,92 @@ export function CrmEconomics({
     })
   }, [f])
 
+  const handleResetAssumptionGroup = async (group: AssumptionResetGroup, label: string) => {
+    if (!assumptionWritable || !a || resettingGroup) return
+    setResettingGroup(group)
+    setResetError('')
+    try {
+      const accepted = await crmV3Api.resetAssumptionGroup(cruiseId, group, a.revision)
+      await verifyAssumptionAfterSave(accepted, a.revision)
+      setSaved(`Đã khôi phục đề xuất tự động cho ${label} và cập nhật lại dự toán từ máy chủ.`)
+    } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) {
+        handleUnknownAssumptionOutcome(a.revision)
+      } else {
+        setResetError(cause instanceof Error ? cause.message : `Chưa khôi phục được đề xuất tự động cho ${label}.`)
+        assumption.retry()
+        forecast.retry()
+      }
+    } finally {
+      setResettingGroup(null)
+    }
+  }
+
+  const handleResetOperatingBudget = async () => {
+    const budgetData = budgetQuery?.data
+    if (!canEdit || !budgetData || !budgetData.canResetToAuto || resettingGroup) return
+    setResettingGroup('operating-budget')
+    setResetError('')
+    try {
+      await preparationApi.resetOperatingBudget(cruiseId, budgetData.revision)
+      setSaved('Đã khôi phục ngân sách vận hành về đề xuất tự động từ máy chủ.')
+      budgetQuery.retry()
+      forecast.retry()
+      assumption.retry()
+      onChanged()
+    } catch (cause) {
+      setResetError(cause instanceof Error ? cause.message : 'Chưa khôi phục được ngân sách vận hành tự động.')
+      budgetQuery.retry()
+      forecast.retry()
+    } finally {
+      setResettingGroup(null)
+    }
+  }
+
+  const effectiveRoomsMap = a?.effectiveRoomsByType ?? f?.effectiveRoomsByType ?? a?.forecastRoomsByType ?? null
+  const effectiveRoomsTotal = useMemo(() => {
+    if (f?.plannedRoomsTotal != null) return f.plannedRoomsTotal
+    if (!effectiveRoomsMap) return null
+    const sum = Object.values(effectiveRoomsMap).reduce((acc, n) => acc + (n > 0 ? n : 0), 0)
+    return sum > 0 ? sum : null
+  }, [f?.plannedRoomsTotal, effectiveRoomsMap])
+
+  const roomMixMode = a?.roomMixMode ?? f?.roomMixMode ?? (a?.forecastRoomsByType != null ? 'MANUAL' : 'AUTO')
+  const packageForecastMode = a?.packageForecastMode ?? f?.packageForecastMode ?? (a?.forecastPackageCount != null ? 'MANUAL' : 'AUTO')
+  const operatingBudgetMode = budgetQuery?.data?.mode ?? f?.operatingBudgetMode ?? (budgetQuery?.data?.amountVnd != null ? 'MANUAL' : 'AUTO')
+  const minPassengersMode = a?.minPassengersMode ?? f?.minPassengersMode ?? (a?.minimumOperationalPassengers != null ? 'MANUAL' : 'AUTO')
+
+  const effectivePackageCount = a?.effectivePackageCount ?? f?.effectivePackageCount ?? a?.forecastPackageCount ?? null
+  const effectiveBudgetAmount = budgetQuery?.data?.effectiveAmountVnd ?? budgetQuery?.data?.amountVnd ?? (f?.effectiveOperatingBudgetVnd != null ? decimalText(f.effectiveOperatingBudgetVnd) : null)
+  const effectiveMinPassengers = a?.effectiveMinimumOperationalPassengers ?? f?.effectiveMinimumOperationalPassengers ?? f?.minimumOperationalPassengers ?? a?.minimumOperationalPassengers ?? null
+
+  const backendWarnings = useMemo(() => {
+    const codes = Array.from(new Set([...(f?.warnings ?? []), ...(a?.warnings ?? []), ...(budgetQuery?.data?.warnings ?? [])]))
+    return codes.map(formatEconomicsWarning)
+  }, [f?.warnings, a?.warnings, budgetQuery?.data?.warnings])
+
+  const allWarnings = useMemo(() => Array.from(new Set([...backendWarnings, ...warnings])), [backendWarnings, warnings])
+
+  const costCategories = useMemo(() => {
+    const raw = f?.costCategories ?? supplyCosts.data?.costCategories ?? []
+    if (raw.length === 0) return []
+    const maxAmt = raw.reduce((max, item) => {
+      const n = Number(decimalText(item.amountVnd)) || 0
+      return n > max ? n : max
+    }, 0)
+    return raw.map(item => {
+      const n = Number(decimalText(item.amountVnd)) || 0
+      const pct = maxAmt > 0 && n > 0 ? Math.max(2, Math.min(100, Math.round((n / maxAmt) * 100))) : 0
+      return { ...item, pct, numericAmount: n }
+    })
+  }, [f?.costCategories, supplyCosts.data?.costCategories])
+
   const profitSign = f?.projectedProfitVnd != null ? compareDecimals(f.projectedProfitVnd, '0') : null
   const marginSign = f?.profitMarginPercent != null ? compareDecimals(f.profitMarginPercent, '0') : null
   const milestoneMax = Math.max(
     f?.plannedRoomMaxCapacity ?? 0,
     f?.passengers ?? 0,
-    f?.minimumOperationalPassengers ?? 0,
+    effectiveMinPassengers ?? 0,
     f?.breakEvenPassengers != null ? Math.ceil(Number(decimalText(f.breakEvenPassengers)) || 0) : 0,
     shipCapacity ?? 0,
     1,
@@ -568,9 +657,10 @@ export function CrmEconomics({
     && compareDecimals(f.passengers, f.breakEvenPassengers) === -1,
   )
 
-  return <Panel title="Phương án kinh tế" id={anchorId}>
+  return <Panel title="Dự toán kinh tế chuyến" id={anchorId}>
     <div className={styles.section}>
       {saved && <p role="status">{saved}</p>}
+      {resetError && <Notice title="Chưa khôi phục được đề xuất tự động" tone="error">{resetError}</Notice>}
       {assumptionRecovery && (
         <Notice
           title={
@@ -594,111 +684,457 @@ export function CrmEconomics({
           </Button>
         </Notice>
       )}
-      {!canEdit && <p className={styles.muted}>Quyền cập nhật phụ thuộc người phụ trách và trạng thái hồ sơ.</p>}
+      {!canEdit && <p className={styles.muted}>Quyền điều chỉnh phụ thuộc người phụ trách chuyến và trạng thái hồ sơ hiện tại.</p>}
 
-      {/* 1. Forecast status, capacity KPIs, Revenue/Profit, Breakdown & Operating Milestones */}
-      <section className={styles.econBlock} aria-label="Tổng quan dự báo kinh tế">
+      {/* 1. Tổng quan hiệu quả kinh tế */}
+      <section className={styles.econBlock} aria-label="Tổng quan hiệu quả kinh tế">
         <div className={styles.econHead}>
           <div className={styles.econTitleGroup}>
-            <h3>1. Tổng quan dự báo kinh tế</h3>
+            <h3>1. Tổng quan hiệu quả kinh tế</h3>
             {statusMeta && <Badge label={statusMeta.label} tone={statusMeta.tone} />}
           </div>
-          <Button tone="text" size="compact" autoWidth onClick={() => { forecast.retry(); assumption.retry(); inventoryQuery.retry(); lines.retry(); supplyCosts.retry() }}>
-            Cập nhật dự báo
+          <Button
+            tone="text"
+            size="compact"
+            autoWidth
+            onClick={() => { forecast.retry(); assumption.retry(); inventoryQuery.retry(); lines.retry(); supplyCosts.retry(); budgetQuery?.retry() }}
+          >
+            Làm mới dự toán
           </Button>
         </div>
-        <CrmReadFeedback query={forecast} label="dự báo kinh tế" />
+        <CrmReadFeedback query={forecast} label="dự toán kinh tế" />
+        {f && (
+          <>
+            <div className={styles.econSummaryGrid} aria-label="Chỉ số hiệu quả kinh tế dự kiến">
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Doanh thu dự kiến</span>
+                <span className={styles.econKpiValue}>{f.totalRevenueVnd == null ? 'Chưa xác định' : formatMoney(f.totalRevenueVnd)}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Chi phí dự kiến</span>
+                <span className={styles.econKpiValue}>{f.projectedCostVnd == null ? 'Chưa xác định' : formatMoney(f.projectedCostVnd)}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Lợi nhuận dự kiến</span>
+                <span className={`${styles.econKpiValue} ${profitSign === -1 ? styles.econProfitNegative : profitSign === 1 ? styles.econProfitPositive : ''}`}>
+                  {f.projectedProfitVnd == null ? 'Chưa xác định' : formatMoney(f.projectedProfitVnd)}
+                </span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Tỷ suất lợi nhuận</span>
+                <span className={`${styles.econKpiValue} ${marginSign === -1 ? styles.econProfitNegative : marginSign === 1 ? styles.econProfitPositive : ''}`}>
+                  {f.profitMarginPercent == null ? 'Chưa xác định' : formatPercent(f.profitMarginPercent)}
+                </span>
+              </div>
+            </div>
+
+            <div className={styles.econKpiGrid} aria-label="Quy mô khách và năng lực cabin">
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Khách dự kiến</span>
+                <span className={styles.econKpiValue}>{f.passengers == null ? 'Chưa xác định' : formatDecimal(f.passengers, 'khách')}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Sức chứa cơ cấu cabin</span>
+                <span className={styles.econKpiValue}>{f.plannedRoomMaxCapacity == null ? 'Chưa xác định' : formatDecimal(f.plannedRoomMaxCapacity, 'khách')}</span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Công suất bình quân</span>
+                <span className={styles.econKpiValue}>
+                  {f.derivedAvgOccupancy == null ? 'Chưa xác định' : `${formatDecimal(f.derivedAvgOccupancy)} khách/phòng`}
+                </span>
+              </div>
+              <div className={styles.econKpiItem}>
+                <span className={styles.econKpiLabel}>Điểm hòa vốn</span>
+                <span className={styles.econKpiValue}>
+                  {f.status === 'NO_FINITE_BREAK_EVEN' ? 'Không hữu hạn' : f.breakEvenPassengers == null ? 'Chưa xác định' : formatDecimal(f.breakEvenPassengers, 'khách')}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* 2. Phương án dự báo — 4 nhóm tự động / điều chỉnh thủ công độc lập */}
+      <section className={styles.econBlock} aria-label="Phương án dự báo">
+        <div className={styles.econHead}>
+          <h3>2. Phương án dự báo</h3>
+          <span className={styles.muted}>Hệ thống tự đề xuất theo dữ liệu thực tế; người quản lý có thể điều chỉnh từng nhóm độc lập.</span>
+        </div>
+        <CrmReadFeedback query={assumption} label="giả định dự báo" />
+
+        <div className={styles.forecastPlanList}>
+          {/* Card 1: Cơ cấu cabin dự kiến */}
+          <article className={styles.forecastPlanCard} aria-label="Cơ cấu cabin dự kiến">
+            <div className={styles.forecastPlanHead}>
+              <div>
+                <h4 className={styles.forecastPlanTitle}>Cơ cấu cabin dự kiến</h4>
+                <p className={styles.forecastPlanValue}>
+                  {effectiveRoomsTotal == null ? 'Chưa xác định' : formatDecimal(effectiveRoomsTotal, 'phòng')}
+                </p>
+              </div>
+              <Badge label={forecastModeLabel(roomMixMode)} tone={forecastModeTone(roomMixMode)} />
+            </div>
+            <div className={styles.forecastPlanMeta}>
+              <p className={styles.muted}>{formatRoomMixBasis(a?.roomMixBasis, roomMixMode)}</p>
+              <div className={styles.forecastPlanActions}>
+                {assumptionWritable && a && roomMixMode === 'MANUAL' && (
+                  <Button
+                    type="button"
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    busy={resettingGroup === 'room-mix'}
+                    disabled={Boolean(resettingGroup)}
+                    onClick={() => void handleResetAssumptionGroup('room-mix', 'cơ cấu cabin dự kiến')}
+                  >
+                    Khôi phục đề xuất
+                  </Button>
+                )}
+                {assumptionWritable && a && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={Boolean(resettingGroup)}
+                    onClick={() => setAssumptionEditor(a, 'room-mix')}
+                  >
+                    Điều chỉnh
+                  </Button>
+                )}
+              </div>
+            </div>
+          </article>
+
+          {/* Card 2: Số gói dịch vụ dự kiến */}
+          <article className={styles.forecastPlanCard} aria-label="Số gói dịch vụ dự kiến">
+            <div className={styles.forecastPlanHead}>
+              <div>
+                <h4 className={styles.forecastPlanTitle}>Số gói dịch vụ dự kiến</h4>
+                <p className={styles.forecastPlanValue}>
+                  {effectivePackageCount == null ? 'Chưa xác định' : formatDecimal(effectivePackageCount, 'gói')}
+                </p>
+              </div>
+              <Badge label={forecastModeLabel(packageForecastMode)} tone={forecastModeTone(packageForecastMode)} />
+            </div>
+            <div className={styles.forecastPlanMeta}>
+              <p className={styles.muted}>
+                {formatPackageForecastBasis(a?.packageForecastBasis ?? f?.packageForecastBasis, packageForecastMode)}
+                {a?.effectivePackageNetVnd != null && compareDecimals(a.effectivePackageNetVnd, '0') === 1
+                  ? ` · Đơn giá thuần: ${formatMoney(a.effectivePackageNetVnd)} / gói`
+                  : ''}
+              </p>
+              <div className={styles.forecastPlanActions}>
+                {assumptionWritable && a && packageForecastMode === 'MANUAL' && (
+                  <Button
+                    type="button"
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    busy={resettingGroup === 'package-forecast'}
+                    disabled={Boolean(resettingGroup)}
+                    onClick={() => void handleResetAssumptionGroup('package-forecast', 'số gói dịch vụ dự kiến')}
+                  >
+                    Khôi phục đề xuất
+                  </Button>
+                )}
+                {assumptionWritable && a && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={Boolean(resettingGroup)}
+                    onClick={() => setAssumptionEditor(a, 'package-forecast')}
+                  >
+                    Điều chỉnh
+                  </Button>
+                )}
+              </div>
+            </div>
+          </article>
+
+          {/* Card 3: Ngân sách vận hành */}
+          <article className={styles.forecastPlanCard} aria-label="Ngân sách vận hành">
+            <div className={styles.forecastPlanHead}>
+              <div>
+                <h4 className={styles.forecastPlanTitle}>Ngân sách vận hành</h4>
+                <p className={styles.forecastPlanValue}>
+                  {effectiveBudgetAmount ? formatOperatingBudget(effectiveBudgetAmount) : 'Chưa xác định'}
+                </p>
+              </div>
+              <Badge label={forecastModeLabel(operatingBudgetMode)} tone={forecastModeTone(operatingBudgetMode)} />
+            </div>
+            {budgetQuery?.error ? (
+              <Notice title="Chưa xác minh được ngân sách vận hành" tone="warning">
+                <p>{budgetQuery.error.message}</p>
+                <Button tone="secondary" size="compact" autoWidth onClick={budgetQuery.retry}>Tải lại ngân sách</Button>
+              </Notice>
+            ) : (
+              <div className={styles.forecastPlanMeta}>
+                <p className={styles.muted}>
+                  {budgetQuery?.data?.basisDescription
+                    ?? (operatingBudgetMode === 'MANUAL'
+                      ? 'Theo mức ngân sách người quản lý đã xác nhận'
+                      : 'Theo chi phí dự toán và khoản dự phòng đã thiết lập')}
+                  {operatingBudgetMode === 'MANUAL' && budgetQuery?.data?.recommendedAmountVnd
+                    ? ` · Đề xuất hiện tại: ${formatOperatingBudget(budgetQuery.data.recommendedAmountVnd)}`
+                    : ''}
+                </p>
+                <div className={styles.forecastPlanActions}>
+                  {canEdit && budgetQuery?.data?.canResetToAuto && (
+                    <Button
+                      type="button"
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      busy={resettingGroup === 'operating-budget'}
+                      disabled={Boolean(resettingGroup)}
+                      onClick={() => void handleResetOperatingBudget()}
+                    >
+                      Khôi phục đề xuất
+                    </Button>
+                  )}
+                  {onBudget && canEdit && (
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={Boolean(resettingGroup)}
+                      onClick={onBudget}
+                    >
+                      Điều chỉnh
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </article>
+
+          {/* Card 4: Khách tối thiểu vận hành */}
+          <article className={styles.forecastPlanCard} aria-label="Khách tối thiểu vận hành">
+            <div className={styles.forecastPlanHead}>
+              <div>
+                <h4 className={styles.forecastPlanTitle}>Khách tối thiểu vận hành</h4>
+                <p className={styles.forecastPlanValue}>
+                  {effectiveMinPassengers == null ? 'Chưa xác định' : formatDecimal(effectiveMinPassengers, 'khách')}
+                </p>
+              </div>
+              <Badge label={forecastModeLabel(minPassengersMode)} tone={forecastModeTone(minPassengersMode)} />
+            </div>
+            <div className={styles.forecastPlanMeta}>
+              <p className={styles.muted}>
+                {formatMinPassengersBasis(a?.minPassengersBasis ?? f?.minPassengersBasis, minPassengersMode)}
+                {minPassengersMode === 'MANUAL' && (a?.recommendedMinimumOperationalPassengers ?? f?.recommendedMinimumOperationalPassengers) != null
+                  ? ` · Đề xuất theo hòa vốn: ${formatDecimal(a?.recommendedMinimumOperationalPassengers ?? f?.recommendedMinimumOperationalPassengers, 'khách')}`
+                  : ''}
+              </p>
+              <div className={styles.forecastPlanActions}>
+                {assumptionWritable && a && minPassengersMode === 'MANUAL' && (
+                  <Button
+                    type="button"
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    busy={resettingGroup === 'minimum-passengers'}
+                    disabled={Boolean(resettingGroup)}
+                    onClick={() => void handleResetAssumptionGroup('minimum-passengers', 'khách tối thiểu vận hành')}
+                  >
+                    Khôi phục đề xuất
+                  </Button>
+                )}
+                {assumptionWritable && a && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={Boolean(resettingGroup)}
+                    onClick={() => setAssumptionEditor(a, 'minimum-passengers')}
+                  >
+                    Điều chỉnh
+                  </Button>
+                )}
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <details>
+          <summary>Chi tiết cơ cấu cabin theo từng hạng phòng</summary>
+          <CrmReadFeedback query={cabinProposals} label="giá phòng đề xuất" />
+          <CrmForecastRoomMix
+            rows={roomMixRows}
+            mode="read"
+            savedRooms={effectiveRoomsMap}
+            inventoryAvailable={inventoryAvailable}
+            inventoryUnavailableReason={inventoryUnavailableReason}
+            expectedPassengers={f?.passengers ?? expectedPassengers}
+          />
+          {a?.assumptionNote && (
+            <p className={styles.text}><strong>Ghi chú căn cứ dự báo:</strong> {a.assumptionNote}</p>
+          )}
+        </details>
+      </section>
+
+      {/* 3. Cơ cấu doanh thu */}
+      {f && (
+        <section className={styles.econBlock} aria-label="Cơ cấu doanh thu dự kiến">
+          <h3>3. Cơ cấu doanh thu</h3>
+          <div className={styles.revenueBars} aria-label="Cơ cấu doanh thu dự kiến">
+            {revenueBreakdown.map(item => (
+              <div key={item.key} className={styles.revenueBarRow}>
+                <div className={styles.revenueBarHead}>
+                  <span>{item.label}</span>
+                  <strong>{item.value == null ? 'Chưa xác định' : formatMoney(item.value)}</strong>
+                </div>
+                <div className={styles.revenueBarTrack} aria-hidden="true">
+                  <div className={`${styles.revenueBarFill} ${item.barClass}`} style={{ width: `${item.pct}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <RecordFacts entries={[
+            ['Doanh thu phụ trợ thuần giả định', a?.forecastAncillaryNetVnd == null ? 'Chưa thiết lập' : `${formatMoney(a.forecastAncillaryNetVnd)} / khách`],
+            ...(f.packagePriceBasis ? [['Căn cứ đơn giá gói dịch vụ', formatPackagePriceBasis(f.packagePriceBasis)] as [string, string]] : []),
+          ]} />
+        </section>
+      )}
+
+      {/* 4. Cơ cấu chi phí dự kiến — 9 nhóm tổng hợp + chi tiết mở rộng */}
+      <section className={styles.econBlock} aria-label="Cơ cấu chi phí dự kiến">
+        <div className={styles.econHead}>
+          <h3>4. Cơ cấu chi phí dự kiến</h3>
+          {linesWritable && (
+            <Button tone="secondary" size="compact" autoWidth onClick={() => setCostEditor({ line: null, initial: costValues(null) })}>
+              Thêm dòng chi phí
+            </Button>
+          )}
+        </div>
+        <CrmReadFeedback query={supplyCosts} label="chi phí nguồn cung" />
+
+        {costCategories.length > 0 ? (
+          <div className={styles.costCategoryList} aria-label="9 nhóm chi phí dự kiến">
+            {costCategories.map(cat => (
+              <div key={cat.code} className={styles.costCategoryRow}>
+                <div className={styles.costCategoryHead}>
+                  <span className={styles.costCategoryLabel}>
+                    {cat.labelVi}
+                    {cat.dataStatus !== 'RECORDED' && (
+                      <span className={styles.muted}> · {formatCostCategoryStatus(cat.dataStatus)}</span>
+                    )}
+                  </span>
+                  <span className={styles.costCategoryAmount}>
+                    {cat.dataStatus === 'INCOMPLETE' && cat.numericAmount === 0
+                      ? 'Chưa đủ dữ liệu'
+                      : formatMoney(cat.amountVnd, 'VND')}
+                  </span>
+                </div>
+                <div className={styles.costCategoryTrack} aria-hidden="true">
+                  <div
+                    className={`${styles.costCategoryFill} ${cat.pct === 0 ? styles.costCategoryEmpty : ''}`}
+                    style={{ width: `${cat.pct}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Empty title="Chưa ghi nhận dữ liệu chi phí dự kiến" />
+        )}
+
+        {f && (
+          <RecordFacts entries={[
+            ['Chi phí cố định', formatMoney(f.fixedVnd)],
+            ['Chi phí biến đổi bình quân', f.variablePerPassengerVnd == null ? 'Chưa xác định' : `${formatMoney(f.variablePerPassengerVnd)} / khách`],
+            ['Phần đóng góp bù chi phí cố định', f.contributionVnd == null ? 'Chưa xác định' : `${formatMoney(f.contributionVnd)} / khách`],
+            ['Doanh thu thuần bình quân cần đạt', f.requiredAverageNetVnd == null ? 'Chưa xác định' : `${formatMoney(f.requiredAverageNetVnd)} / khách`],
+          ]} />
+        )}
+
+        <details>
+          <summary>Chi tiết phân nhóm nguồn cung và đối soát cố định / biến đổi</summary>
+          {supplyCosts.data ? <CrmEconomicsCostBreakdown data={supplyCosts.data} /> : <p className={styles.muted}>Chưa có dữ liệu nguồn cung.</p>}
+        </details>
+
+        <details>
+          <summary>Dòng chi phí vận hành thủ công ({lines.data?.length ?? 0} dòng)</summary>
+          <p className={styles.muted}>
+            Các dòng chi phí thủ công được lưu giữ phục vụ kiểm toán. Khi nhà cung ứng đã dùng hợp đồng trọn gói, máy chủ tự động chống trùng lặp trong tổng chi phí dự toán — giao diện không tự cộng dồn bảng này vào tổng chi phí chuẩn.
+          </p>
+          <CrmReadFeedback query={lines} label="dòng chi phí" />
+          {lines.data && (lines.data.length ? (
+            <DataTable
+              label="Dòng chi phí chuyến"
+              headers={['Chi phí và căn cứ', 'Cách tính', 'Số lượng', 'Đơn giá', 'Dự toán', 'Trạng thái', 'Thao tác']}
+              numericColumns={[2, 3, 4]}
+            >
+              {lines.data.map(line => (
+                <tr key={line.lineKey}>
+                  <th scope="row">
+                    {line.description}
+                    <p className={styles.muted}>{line.category}</p>
+                    <p className={styles.text}>{line.estimateBasis}</p>
+                  </th>
+                  <td>{basisLabel[line.basis] ?? 'Chưa xác định'}</td>
+                  <td className={styles.number}>{formatDecimal(line.quantity, line.unit)}</td>
+                  <td className={styles.number}>{formatMoney(line.unitCost)}</td>
+                  <td className={styles.number}>{formatMoney(line.estimatedVnd)}</td>
+                  <td>
+                    {costStatus[line.status] ?? 'Chưa xác định'}
+                    {line.ownerRole !== 'CRUISE_MANAGER' && <p className={styles.muted}>Do bộ phận khác phụ trách</p>}
+                  </td>
+                  <td>
+                    {linesWritable && line.ownerRole === 'CRUISE_MANAGER' && line.status === 'DRAFT' && (
+                      <Button
+                        tone="text"
+                        size="compact"
+                        aria-label={`Sửa chi phí ${line.description}`}
+                        onClick={() => setCostEditor({ line, initial: costValues(line) })}
+                      >
+                        Sửa
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
+          ) : (
+            <Empty title="Chưa có dòng chi phí vận hành thủ công" />
+          ))}
+        </details>
+      </section>
+
+      {/* 5. Điều kiện kinh tế cần rà soát */}
+      <section className={styles.econBlock} aria-label="Điều kiện kinh tế cần rà soát">
+        <h3>5. Điều kiện kinh tế cần rà soát</h3>
         {f && (
           <>
             {canonicalBlockers.length > 0 && (
-              <Notice title="Các điều kiện giả định cần rà soát từ máy chủ" tone="warning">
+              <Notice title="Các điều kiện cần hoàn thiện từ máy chủ" tone="warning">
                 <ul className={styles.warningList}>
                   {canonicalBlockers.map(code => <li key={code}>{formatEconomicsBlocker(code)}</li>)}
                 </ul>
               </Notice>
             )}
             {f.status === 'INCOMPLETE' && canonicalBlockers.length === 0 && (
-              <Notice title="Dự báo chưa đủ dữ liệu đầu vào" tone="warning">
+              <Notice title="Dự toán chưa đủ dữ liệu đầu vào" tone="warning">
                 {incompleteReasons.length > 0 ? (
                   <ul className={styles.warningList}>
                     {incompleteReasons.map(reason => <li key={reason}>{reason}</li>)}
                   </ul>
                 ) : (
-                  <p>Hệ thống cần đủ dữ liệu chuyến nội địa VND, khách dự kiến, chi phí cố định, cơ cấu phòng và nguồn cung đã định giá để tính dự báo.</p>
+                  <p>Hệ thống cần đủ dữ liệu chuyến nội địa VND, khách dự kiến, chi phí cố định, cơ cấu phòng và nguồn cung đã định giá để hoàn thiện dự toán.</p>
                 )}
               </Notice>
             )}
             {f.status === 'NO_FINITE_BREAK_EVEN' && (
               <Notice title="Không có điểm hòa vốn hữu hạn" tone="error">
-                <p>{f.breakEvenNote || 'Tổng doanh thu dự kiến không vượt chi phí biến đổi (phần đóng góp ≤ 0). Cần rà soát lại cơ cấu phòng, giá phòng đề xuất, gói dịch vụ hoặc chi phí biến đổi.'}</p>
+                <p>{f.breakEvenNote || 'Tổng doanh thu dự kiến không vượt chi phí biến đổi (phần đóng góp bù chi phí cố định ≤ 0). Cần rà soát lại cơ cấu phòng, giá phòng, gói dịch vụ hoặc chi phí biến đổi.'}</p>
               </Notice>
             )}
 
-            {/* 1A. Quy mô & năng lực */}
-            <div className={styles.econKpiGrid} aria-label="Quy mô và năng lực phòng">
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Khách dự kiến</span>
-                <span className={styles.econKpiValue}>{f.passengers == null ? '—' : formatDecimal(f.passengers, 'khách')}</span>
-              </div>
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Phòng dự kiến</span>
-                <span className={styles.econKpiValue}>{f.plannedRoomsTotal == null ? '—' : formatDecimal(f.plannedRoomsTotal, 'phòng')}</span>
-              </div>
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Sức chứa cơ cấu phòng</span>
-                <span className={styles.econKpiValue}>{f.plannedRoomMaxCapacity == null ? '—' : formatDecimal(f.plannedRoomMaxCapacity, 'khách')}</span>
-              </div>
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Công suất bình quân</span>
-                <span className={styles.econKpiValue}>
-                  {f.derivedAvgOccupancy == null ? '—' : `${formatDecimal(f.derivedAvgOccupancy)} khách/phòng`}
-                </span>
-              </div>
-            </div>
-
-            {/* 1B. Doanh thu và hiệu quả dự kiến */}
-            <h4 className={styles.groupTitle}>Doanh thu và hiệu quả dự kiến</h4>
-            <div className={styles.econKpiGrid} aria-label="Doanh thu và hiệu quả dự kiến">
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Tổng doanh thu</span>
-                <span className={styles.econKpiValue}>{f.totalRevenueVnd == null ? '—' : formatMoney(f.totalRevenueVnd)}</span>
-              </div>
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Tổng chi phí</span>
-                <span className={styles.econKpiValue}>{f.projectedCostVnd == null ? '—' : formatMoney(f.projectedCostVnd)}</span>
-              </div>
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Lợi nhuận dự kiến</span>
-                <span className={`${styles.econKpiValue} ${profitSign === -1 ? styles.econProfitNegative : profitSign === 1 ? styles.econProfitPositive : ''}`}>
-                  {f.projectedProfitVnd == null ? '—' : formatMoney(f.projectedProfitVnd)}
-                </span>
-              </div>
-              <div className={styles.econKpiItem}>
-                <span className={styles.econKpiLabel}>Tỷ suất lợi nhuận</span>
-                <span className={`${styles.econKpiValue} ${marginSign === -1 ? styles.econProfitNegative : marginSign === 1 ? styles.econProfitPositive : ''}`}>
-                  {f.profitMarginPercent == null ? '—' : formatPercent(f.profitMarginPercent)}
-                </span>
-              </div>
-            </div>
-
-            {/* 1C. Cơ cấu doanh thu */}
-            <h4 className={styles.groupTitle}>Cơ cấu doanh thu</h4>
-            <div className={styles.revenueBars} aria-label="Cơ cấu doanh thu dự kiến">
-              {revenueBreakdown.map(item => (
-                <div key={item.key} className={styles.revenueBarRow}>
-                  <div className={styles.revenueBarHead}>
-                    <span>{item.label}</span>
-                    <strong>{item.value == null ? '—' : formatMoney(item.value)}</strong>
-                  </div>
-                  <div className={styles.revenueBarTrack} aria-hidden="true">
-                    <div className={`${styles.revenueBarFill} ${item.barClass}`} style={{ width: `${item.pct}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* 1D. Các mốc vận hành */}
-            <h4 className={styles.groupTitle}>Các mốc vận hành</h4>
             <div className={styles.milestoneBox} aria-label="Các mốc vận hành">
               <div className={styles.milestoneBarWrap} aria-hidden="true">
                 <div
@@ -708,195 +1144,39 @@ export function CrmEconomics({
               </div>
               <dl className={styles.milestoneLegend}>
                 <div className={styles.milestoneStat}>
-                  <dt>Tối thiểu vận hành</dt>
-                  <dd>{f.minimumOperationalPassengers == null ? '—' : formatDecimal(f.minimumOperationalPassengers, 'khách')}</dd>
+                  <dt>Khách tối thiểu vận hành</dt>
+                  <dd>{effectiveMinPassengers == null ? 'Chưa xác định' : formatDecimal(effectiveMinPassengers, 'khách')}</dd>
                 </div>
                 <div className={styles.milestoneStat}>
                   <dt>Điểm hòa vốn</dt>
-                  <dd>{f.status === 'NO_FINITE_BREAK_EVEN' ? 'Không hữu hạn' : f.breakEvenPassengers == null ? '—' : formatDecimal(f.breakEvenPassengers, 'khách')}</dd>
+                  <dd>{f.status === 'NO_FINITE_BREAK_EVEN' ? 'Không hữu hạn' : f.breakEvenPassengers == null ? 'Chưa xác định' : formatDecimal(f.breakEvenPassengers, 'khách')}</dd>
                 </div>
                 <div className={styles.milestoneStat}>
                   <dt>Khách dự kiến</dt>
-                  <dd>{f.passengers == null ? '—' : formatDecimal(f.passengers, 'khách')}</dd>
+                  <dd>{f.passengers == null ? 'Chưa xác định' : formatDecimal(f.passengers, 'khách')}</dd>
                 </div>
                 <div className={styles.milestoneStat}>
-                  <dt>Sức chứa cơ cấu phòng</dt>
-                  <dd>{f.plannedRoomMaxCapacity == null ? '—' : formatDecimal(f.plannedRoomMaxCapacity, 'khách')}</dd>
+                  <dt>Sức chứa cơ cấu cabin</dt>
+                  <dd>{f.plannedRoomMaxCapacity == null ? 'Chưa xác định' : formatDecimal(f.plannedRoomMaxCapacity, 'khách')}</dd>
                 </div>
               </dl>
               {f.breakEvenNote && <p className={styles.muted}>{f.breakEvenNote}</p>}
             </div>
 
-            <RecordFacts entries={[
-              ['Chi phí cố định', formatMoney(f.fixedVnd)],
-              ['Chi phí biến đổi bình quân', f.variablePerPassengerVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.variablePerPassengerVnd)} / khách`],
-              ['Phần đóng góp mỗi khách', f.contributionVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.contributionVnd)} / khách`],
-              ['Doanh thu thuần bình quân cần đạt', f.requiredAverageNetVnd == null ? 'Chưa có dữ liệu' : `${formatMoney(f.requiredAverageNetVnd)} / khách`],
-              ...(f.packagePriceBasis ? [['Căn cứ đơn giá gói dịch vụ', formatPackagePriceBasis(f.packagePriceBasis)] as [string, string]] : []),
-            ]} />
+            {allWarnings.length > 0 ? (
+              <Notice title="Các lưu ý cần cân nhắc" tone="warning">
+                <ul className={styles.warningList}>
+                  {allWarnings.map(item => <li key={item}>{item}</li>)}
+                </ul>
+              </Notice>
+            ) : canonicalBlockers.length === 0 && f.status === 'COMPLETE' ? (
+              <Notice title="Các chỉ số dự toán hiện trong ngưỡng theo dõi" tone="success">
+                <p>Số khách dự kiến đáp ứng mức tối thiểu vận hành, đạt điểm hòa vốn và chi phí dự toán không vượt ngân sách vận hành đang sử dụng.</p>
+              </Notice>
+            ) : null}
           </>
         )}
-      </section>
-
-      {/* 2. Operating budget */}
-      <section className={styles.econBlock} aria-label="Ngân sách vận hành">
-        <div className={styles.econHead}>
-          <h3>2. Ngân sách vận hành</h3>
-          {onBudget && canEdit && (
-            <Button tone="text" size="compact" autoWidth onClick={onBudget}>
-              {budgetQuery?.data?.amountVnd ? 'Điều chỉnh ngân sách' : 'Nhập ngân sách'}
-            </Button>
-          )}
-        </div>
-        {budgetQuery ? (
-          budgetQuery.loading && !budgetQuery.data ? (
-            <Loading label="Đang tải ngân sách vận hành…" />
-          ) : budgetQuery.error ? (
-            <Notice title="Chưa xác minh được ngân sách vận hành" tone="warning">
-              <p>{budgetQuery.error.message}</p>
-              <Button tone="secondary" size="compact" autoWidth onClick={budgetQuery.retry}>Tải lại ngân sách</Button>
-            </Notice>
-          ) : budgetQuery.data?.amountVnd ? (
-            <RecordFacts entries={[
-              ['Ngân sách vận hành dự kiến', formatOperatingBudget(budgetQuery.data.amountVnd)],
-              ['Phiên bản ngân sách', formatDecimal(budgetQuery.data.revision)],
-            ]} />
-          ) : (
-            <Notice title="Chưa thiết lập ngân sách vận hành" tone="warning">
-              <p>Cần lưu ngân sách vận hành để đối chiếu với tổng chi phí dự toán và làm căn cứ gửi yêu cầu chuẩn bị.</p>
-            </Notice>
-          )
-        ) : (
-          <p className={styles.muted}>Ngân sách vận hành được quản lý tại mục Tổng quan của chuyến.</p>
-        )}
-      </section>
-
-      {/* 3. Revenue assumptions */}
-      <section className={styles.econBlock} aria-label="Giả định doanh thu và vận hành">
-        <div className={styles.econHead}>
-          <h3>3. Giả định doanh thu và vận hành</h3>
-          {assumptionWritable && a && (
-            <Button tone="secondary" size="compact" autoWidth onClick={() => setAssumptionEditor(a)}>
-              Cập nhật giả định
-            </Button>
-          )}
-        </div>
-        <CrmReadFeedback query={assumption} label="giả định kinh tế" />
-        {a && (
-          <>
-            <RecordFacts entries={[
-              ['Khách tối thiểu vận hành', a.minimumOperationalPassengers == null ? 'Chưa nhập' : formatDecimal(a.minimumOperationalPassengers, 'khách')],
-              ['Số lượng gói dự kiến', a.forecastPackageCount == null ? 'Chưa nhập' : formatDecimal(a.forecastPackageCount, 'gói')],
-              ['Gợi ý số lượng gói', a.suggestedPackageCount == null ? 'Chưa có gợi ý' : formatDecimal(a.suggestedPackageCount, 'gói')],
-              ['Doanh thu thuần mỗi gói', a.forecastPackageNetVnd == null ? (f?.packagePriceBasis ? formatPackagePriceBasis(f.packagePriceBasis) : 'Chưa nhập') : `${formatMoney(a.forecastPackageNetVnd)} / gói`],
-              ['Doanh thu phụ trợ thuần', a.forecastAncillaryNetVnd == null ? 'Chưa nhập' : `${formatMoney(a.forecastAncillaryNetVnd)} / khách`],
-              ['Công suất bình quân (tự tính)', (a.derivedAvgOccupancy ?? f?.derivedAvgOccupancy) == null ? 'Chưa xác định' : `${formatDecimal(a.derivedAvgOccupancy ?? f?.derivedAvgOccupancy)} khách / phòng`],
-              ...(a.forecastNetFareVnd != null ? [['Doanh thu vé thuần lịch sử', `${formatMoney(a.forecastNetFareVnd)} / khách`] as [string, string]] : []),
-            ]} />
-            <p className={styles.text}><strong>Căn cứ dự báo:</strong> {a.assumptionNote ?? 'Chưa nhập căn cứ dự báo.'}</p>
-          </>
-        )}
-      </section>
-
-      {/* 4. Room mix and package forecast */}
-      <section className={styles.econBlock} aria-label="Cơ cấu phòng dự kiến và gói">
-        <div className={styles.econHead}>
-          <h3>4. Cơ cấu phòng dự kiến theo loại phòng</h3>
-          {assumptionWritable && a && (
-            <Button tone="text" size="compact" autoWidth onClick={() => setAssumptionEditor(a)}>
-              Chỉnh sửa cơ cấu phòng
-            </Button>
-          )}
-        </div>
-        <CrmReadFeedback query={cabinProposals} label="giá phòng đề xuất" />
-        <CrmForecastRoomMix
-          rows={roomMixRows}
-          mode="read"
-          savedRooms={a?.forecastRoomsByType ?? null}
-          inventoryAvailable={inventoryAvailable}
-          inventoryUnavailableReason={inventoryUnavailableReason}
-          expectedPassengers={f?.passengers ?? expectedPassengers}
-        />
-      </section>
-
-      {/* 5. Manual operating cost lines */}
-      <section className={styles.econBlock} aria-label="Dòng chi phí vận hành thủ công">
-        <div className={styles.econHead}>
-          <h3>5. Dòng chi phí vận hành thủ công</h3>
-          {linesWritable && (
-            <Button tone="secondary" size="compact" autoWidth onClick={() => setCostEditor({ line: null, initial: costValues(null) })}>
-              Thêm dòng chi phí
-            </Button>
-          )}
-        </div>
-        <p className={styles.muted}>
-          Các dòng chi phí thủ công được lưu giữ phục vụ kiểm toán. Khi nhà cung ứng đã dùng hợp đồng trọn gói, máy chủ tự động chống trùng lặp trong tổng chi phí dự toán — giao diện không tự cộng dồn bảng này vào tổng chi phí chuẩn.
-        </p>
-        <CrmReadFeedback query={lines} label="dòng chi phí" />
-        {lines.data && (lines.data.length ? (
-          <DataTable
-            label="Dòng chi phí chuyến"
-            headers={['Chi phí và căn cứ', 'Cách tính', 'Số lượng', 'Đơn giá', 'Dự toán', 'Trạng thái', 'Thao tác']}
-            numericColumns={[2, 3, 4]}
-          >
-            {lines.data.map(line => (
-              <tr key={line.lineKey}>
-                <th scope="row">
-                  {line.description}
-                  <p className={styles.muted}>{line.category}</p>
-                  <p className={styles.text}>{line.estimateBasis}</p>
-                </th>
-                <td>{basisLabel[line.basis] ?? 'Chưa xác định'}</td>
-                <td className={styles.number}>{formatDecimal(line.quantity, line.unit)}</td>
-                <td className={styles.number}>{formatMoney(line.unitCost)}</td>
-                <td className={styles.number}>{formatMoney(line.estimatedVnd)}</td>
-                <td>
-                  {costStatus[line.status] ?? 'Chưa xác định'}
-                  {line.ownerRole !== 'CRUISE_MANAGER' && <p className={styles.muted}>Do bộ phận khác phụ trách</p>}
-                </td>
-                <td>
-                  {linesWritable && line.ownerRole === 'CRUISE_MANAGER' && line.status === 'DRAFT' && (
-                    <Button
-                      tone="text"
-                      size="compact"
-                      aria-label={`Sửa chi phí ${line.description}`}
-                      onClick={() => setCostEditor({ line, initial: costValues(line) })}
-                    >
-                      Sửa
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </DataTable>
-        ) : (
-          <Empty title="Chưa có dòng chi phí vận hành thủ công" />
-        ))}
-      </section>
-
-      {/* 6. Backend supply-cost breakdown */}
-      <section className={styles.econBlock} aria-label="Phân tích chi phí nguồn cung từ hệ thống">
-        <h3>6. Phân tích chi phí nguồn cung từ hệ thống</h3>
-        <CrmReadFeedback query={supplyCosts} label="chi phí nguồn cung" />
-        {supplyCosts.data && <CrmEconomicsCostBreakdown data={supplyCosts.data} />}
-      </section>
-
-      {/* 7. Break-even and warnings */}
-      <section className={styles.econBlock} aria-label="Điểm hòa vốn và cảnh báo">
-        <h3>7. Điểm hòa vốn và cảnh báo</h3>
-        {!f ? (
-          <p className={styles.muted}>Chưa có kết quả dự báo để tổng hợp cảnh báo.</p>
-        ) : warnings.length > 0 ? (
-          <Notice title="Các lưu ý từ kết quả dự báo (mang tính cảnh báo)" tone="warning">
-            <ul className={styles.warningList}>
-              {warnings.map(item => <li key={item}>{item}</li>)}
-            </ul>
-          </Notice>
-        ) : (
-          <Notice title="Các chỉ số dự báo hiện trong ngưỡng theo dõi" tone="success">
-            <p>Số khách dự kiến đáp ứng mức tối thiểu vận hành, đạt điểm hòa vốn và chi phí dự toán không vượt ngân sách vận hành đã lưu.</p>
-          </Notice>
-        )}
+        {!f && <p className={styles.muted}>Chưa có kết quả dự toán để tổng hợp điều kiện rà soát.</p>}
       </section>
     </div>
 
@@ -942,7 +1222,7 @@ export function CrmEconomics({
         cruiseId={cruiseId}
         actorId={access.userId}
         shipId={shipId}
-        assumption={assumptionEditor}
+        assumption={assumptionEditor.assumption}
         latestAssumption={a}
         rows={roomMixRows}
         isV3Mode={isV3Mode}
@@ -951,6 +1231,7 @@ export function CrmEconomics({
         inventoryFresh={inventoryFresh}
         inventoryUnavailableReason={inventoryUnavailableReason}
         expectedPassengers={f?.passengers ?? expectedPassengers}
+        focusGroup={assumptionEditor.focusGroup}
         onClose={() => setAssumptionEditor(null)}
         onSaved={() => refreshAfterAssumptionSave()}
         onVerifyAfterSave={verifyAssumptionAfterSave}
