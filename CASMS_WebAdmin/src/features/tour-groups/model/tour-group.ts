@@ -61,6 +61,28 @@ export function coordinatorName(group: TourGroup): string | null {
 export function supplierCoverageLabel(group: TourGroup): string {
   return group.supplierCoverageConfirmed === true ? 'Đã xác nhận nguồn cung' : group.supplierCoverageConfirmed === false ? 'Chưa có nguồn cung hợp lệ đã xác nhận' : 'Chưa xác minh nguồn cung'
 }
+export type TourGroupConfirmGate = {
+  allowed: boolean
+  status: 'CONFIRMED' | 'NOT_CONFIRMED' | 'UNVERIFIED'
+  message: string | null
+}
+export function tourGroupConfirmGate(group: { supplierCoverageConfirmed?: boolean | null }): TourGroupConfirmGate {
+  if (group.supplierCoverageConfirmed === true) {
+    return { allowed: true, status: 'CONFIRMED', message: null }
+  }
+  if (group.supplierCoverageConfirmed === false) {
+    return {
+      allowed: false,
+      status: 'NOT_CONFIRMED',
+      message: 'Nhà cung cấp chưa hoàn tất xác nhận cung ứng tour.',
+    }
+  }
+  return {
+    allowed: false,
+    status: 'UNVERIFIED',
+    message: 'Chưa xác minh nguồn cung tour từ máy chủ. Vui lòng tải lại dữ liệu trước khi xác nhận.',
+  }
+}
 function integer(row: Record<string, unknown>, key: string, min: number): number {
   const value = row[key]
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) throw new Error(`Trường ${key} không hợp lệ.`)

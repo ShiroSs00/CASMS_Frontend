@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeGroup, groupToForm, formToGroupRequest, coordinatorId, supplierCoverageLabel } from '../src/features/tour-groups/model/tour-group.ts'
+import { normalizeGroup, groupToForm, formToGroupRequest, coordinatorId, supplierCoverageLabel, tourGroupConfirmGate } from '../src/features/tour-groups/model/tour-group.ts'
 import { tourGroupApi } from '../src/features/tour-groups/api/tour-group-api.ts'
 import { readWorkforcePending, persistWorkforcePending, readCompanyStaffPending, persistCompanyStaffPending, companyStaffMutationConfirmed } from '../src/features/cruises/model/workforce-pending.ts'
 import { classifyWorkforceBlocker, classifyProgramSupplyIssue, formatStructuredApprovalError } from '../src/features/cruises/model/supplier-workforce.ts'
@@ -122,4 +122,26 @@ test('FE-WF-NAM-01 business errors and canonical role labels avoid raw technical
  assert.equal(workforceRoleLabel('TOUR_GUIDE'),'Hướng dẫn viên du lịch')
  assert.equal(workforceRoleLabel('SHIP_CREW'),'Đội vận hành tàu')
  assert.equal(workforceRoleLabel('HOUSEKEEPING'),'Nhân lực buồng phòng')
+})
+
+test('MF2-FINAL-LIVE tourGroupConfirmGate strictly allows only supplierCoverageConfirmed === true',()=>{
+ const confirmed=tourGroupConfirmGate({supplierCoverageConfirmed:true})
+ assert.equal(confirmed.allowed,true)
+ assert.equal(confirmed.status,'CONFIRMED')
+ assert.equal(confirmed.message,null)
+
+ const unconfirmed=tourGroupConfirmGate({supplierCoverageConfirmed:false})
+ assert.equal(unconfirmed.allowed,false)
+ assert.equal(unconfirmed.status,'NOT_CONFIRMED')
+ assert.ok(unconfirmed.message && unconfirmed.message.includes('chưa hoàn tất xác nhận'))
+
+ const nullState=tourGroupConfirmGate({supplierCoverageConfirmed:null})
+ assert.equal(nullState.allowed,false)
+ assert.equal(nullState.status,'UNVERIFIED')
+ assert.ok(nullState.message && nullState.message.includes('Chưa xác minh nguồn cung'))
+
+ const undefinedState=tourGroupConfirmGate({})
+ assert.equal(undefinedState.allowed,false)
+ assert.equal(undefinedState.status,'UNVERIFIED')
+ assert.ok(undefinedState.message && undefinedState.message.includes('Chưa xác minh nguồn cung'))
 })

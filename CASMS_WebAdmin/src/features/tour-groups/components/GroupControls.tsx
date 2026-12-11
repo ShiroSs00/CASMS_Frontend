@@ -6,7 +6,7 @@ import { Button, Field, Modal } from '@/shared/ui'
 import { tourGroupApi } from '../api/tour-group-api'
 import { checkPassengerAvailability, groupPassengerApi } from '../api/group-passenger-api'
 import { useTourMutation } from '../hooks/useTourResource'
-import { actionLabels, canPrepareGroup, coordinatorId, groupActions, isUuid, type GroupAction, type TourGroup } from '../model/tour-group'
+import { actionLabels, canPrepareGroup, coordinatorId, groupActions, isUuid, tourGroupConfirmGate, type GroupAction, type TourGroup } from '../model/tour-group'
 import { TourError } from './TourUI'
 import styles from './TourGroups.module.css'
 
@@ -94,17 +94,18 @@ export function GroupControls({
     })
     if(confirmed){setControl(null);onRefresh()}
   }
-  const supplierCoverageMissing = group.supplierCoverageConfirmed === false
+  const confirmGate = tourGroupConfirmGate(group)
   return <div className={styles.detailActions} role="group" aria-label="Thao tác nhóm tour">
     {children}
     {mutation.needsReview&&<div role="status"><p>Chưa xác nhận được kết quả đã gửi. Đối chiếu trước khi thao tác tiếp.</p><Button tone="secondary" disabled={mutation.busy} onClick={()=>void review()}>Đối chiếu kết quả đã lưu</Button></div>}
+    {preparing && confirmGate.status === 'UNVERIFIED' && <div role="status"><p>{confirmGate.message}</p><Button tone="secondary" disabled={blocked} onClick={onRefresh}>Tải lại dữ liệu</Button></div>}
     {preparing && <>
         {access.canDo('TOUR_GROUP_GUIDE_ASSIGN') && <Button tone="secondary" disabled={blocked} onClick={()=>open('assign-guide')}>Phân công điều phối viên</Button>}
         {!hidePassengerActions && access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') && <Button tone="secondary" disabled={blocked || !access.canDo('TOUR_GROUP_PASSENGER_ASSIGN') || group.availableCapacity === 0} onClick={() => open('assign-passenger')}>{labels['assign-passenger']}</Button>}
         {!hidePassengerActions && access.canDo('TOUR_GROUP_PASSENGER_REMOVE') && <Button tone="secondary" disabled={blocked || !access.canDo('TOUR_GROUP_PASSENGER_REMOVE') || group.assignedPassengers === 0} onClick={() => open('remove-passenger')}>{labels['remove-passenger']}</Button>}
     </>}
-    {groupActions(group.status).map(action => access.canDo(permission(action)) ? <Button key={action} tone={action === 'cancel' ? 'danger' : 'secondary'} disabled={blocked || (action === 'confirm' && supplierCoverageMissing)} title={action === 'confirm' && supplierCoverageMissing ? 'Nhà cung cấp chưa hoàn tất xác nhận cung ứng tour.' : undefined} onClick={() => open(action)}>{labels[action]}</Button> : null)}
-    {control && access.canDo(permission(control)) && <Modal title={labels[control]} busy={mutation.busy} onClose={() => setControl(null)} footer={<div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => setControl(null)} data-overlay-dismiss>Quay lại</Button>{access.canDo(permission(control)) && <Button tone={control === 'cancel' || control === 'remove-passenger' ? 'danger' : 'primary'} disabled={blocked || !access.canDo(permission(control)) || (control === 'confirm' && supplierCoverageMissing) || (needsId && (options.loading || Boolean(options.error) || !isUuid(idValue.trim()))) || (control === 'cancel' && (!reason.trim() || reason.trim().length > 500))} onClick={() => void execute()}>{mutation.busy ? 'Đang xử lý…' : 'Xác nhận'}</Button>}</div>}>
+    {groupActions(group.status).map(action => access.canDo(permission(action)) ? <Button key={action} tone={action === 'cancel' ? 'danger' : 'secondary'} disabled={blocked || (action === 'confirm' && !confirmGate.allowed)} title={action === 'confirm' && !confirmGate.allowed ? (confirmGate.message ?? undefined) : undefined} onClick={() => open(action)}>{labels[action]}</Button> : null)}
+    {control && access.canDo(permission(control)) && <Modal title={labels[control]} busy={mutation.busy} onClose={() => setControl(null)} footer={<div className={styles.actions}><Button tone="secondary" disabled={mutation.busy} onClick={() => setControl(null)} data-overlay-dismiss>Quay lại</Button>{access.canDo(permission(control)) && <Button tone={control === 'cancel' || control === 'remove-passenger' ? 'danger' : 'primary'} disabled={blocked || !access.canDo(permission(control)) || (control === 'confirm' && !confirmGate.allowed) || (needsId && (options.loading || Boolean(options.error) || !isUuid(idValue.trim()))) || (control === 'cancel' && (!reason.trim() || reason.trim().length > 500))} onClick={() => void execute()}>{mutation.busy ? 'Đang xử lý…' : 'Xác nhận'}</Button>}</div>}>
       <p className={styles.text}>Nhóm {group.groupCode}</p>
       {needsId && <><Field htmlFor="tour-assignment-id" label={control === 'assign-guide' ? 'Nhân viên đang được phân công trên chuyến *' : control === 'assign-passenger' ? 'Hành khách đủ điều kiện *' : 'Phân công hành khách hiện tại *'}><select id="tour-assignment-id" disabled={blocked || options.loading || Boolean(options.error)} value={idValue} onChange={event => setIdValue(event.target.value)}><option value="">{control === 'assign-guide' ? 'Chọn điều phối viên' : 'Chọn hành khách'}</option>{options.data?.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></Field>{options.error && <TourError error={options.error} onRetry={options.retry} />}{!options.loading && options.data?.length === 0 && <p>{control === 'assign-guide' ? 'Chưa có nhân viên đang hoạt động trên chuyến phù hợp với lịch nhóm. Kiểm tra phân công nhân sự và giờ khởi hành, trở về.' : 'Không có hành khách phù hợp với nhóm này.'}</p>}</>}
       {control === 'remove-passenger' && <p>Xác nhận gỡ phân công đã chọn khỏi nhóm này.</p>}
