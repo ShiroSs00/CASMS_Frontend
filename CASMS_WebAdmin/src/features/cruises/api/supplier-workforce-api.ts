@@ -244,6 +244,7 @@ export function decodeSummary(raw: unknown): WorkforceSummary {
     },
     companyStaff,
     blockers: raw.blockers,
+    readinessStage: raw.readinessStage === 'PREPARATION' || raw.readinessStage === 'OPERATIONAL' ? raw.readinessStage : null,
     requirement: decodeRequirement(raw.requirement),
     canEditManagers,
     managerEditBlockers,

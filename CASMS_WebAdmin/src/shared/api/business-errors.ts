@@ -12,6 +12,7 @@ const messages:Readonly<Record<string,string>>={
   WORKFORCE_REQUIREMENT_EXPIRED: 'Định biên đã hết hiệu lực trước ngày khởi hành.',
   WORKFORCE_REQUIREMENT_NOT_YET_EFFECTIVE: 'Định biên chưa đến ngày hiệu lực khi chuyến khởi hành.',
   WORKFORCE_REQUIREMENT_CAPACITY_INSUFFICIENT: 'Định biên không đáp ứng sức chứa tối đa được phép bán của chuyến.',
+  WORKFORCE_REQUIREMENT_PROVENANCE_REQUIRED: 'Định biên chưa có bằng chứng xác nhận áp dụng. Quản lý vận hành cần đối chiếu và xác nhận bằng dữ liệu thật.',
   WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên phù hợp với tàu hoặc loại tàu của chuyến.',
   SUPPLIER_CAPABILITY_GROUP_CONFLICT:'Chỉ chọn năng lực trong cùng một nhóm dịch vụ và hoạt động, nhân sự hoặc bảo hiểm.',
   SUPPLIER_CAPABILITY_IN_USE:'Chưa thể gỡ năng lực vì còn dữ liệu đang liên kết. Đối chiếu các đối tượng cần xử lý trước khi lưu lại.',

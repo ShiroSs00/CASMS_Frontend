@@ -155,8 +155,14 @@ export type WorkforceSummary = {
   companyStaff: AssignedCompanyStaff[]
   blockers: string[]
   requirement: ResolvedRequirement | null
+  readinessStage?: 'PREPARATION' | 'OPERATIONAL' | null
   canEditManagers: boolean | null
   managerEditBlockers: string[]
+}
+
+/** The server's stage-selected blockers govern dispatch; option diagnostics are informational. */
+export function workforceStageActionBlockers(summary: Pick<WorkforceSummary, 'blockers'> | null | undefined): string[] {
+  return [...new Set(summary?.blockers ?? [])]
 }
 
 export const MANAGER_EDIT_BLOCKER_LABELS: Readonly<Record<string, string>> = {
@@ -427,7 +433,8 @@ export function formatWorkforceBlocker(raw: string): string {
     V3_CAPTAIN_REQUIRED: 'Chưa có đúng 1 Thuyền trưởng hợp lệ cho chuyến.',
     V3_SHIP_CREW_REQUIRED: 'Chưa có thuyền viên vận hành tàu hợp lệ.',
     V3_HOUSEKEEPING_REQUIRED: 'Chưa có nhân sự buồng phòng hợp lệ.',
-    WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên phù hợp với tàu hoặc loại tàu của chuyến.',
+    WORKFORCE_REQUIREMENT_PROVENANCE_REQUIRED: 'Định biên chưa có bằng chứng xác nhận áp dụng. Quản lý vận hành cần đối chiếu và xác nhận bằng dữ liệu thật.',
+  WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên phù hợp với tàu hoặc loại tàu của chuyến.',
     WORKFORCE_REQUIREMENT_CAPACITY_INSUFFICIENT: 'Định biên không đáp ứng sức chứa tối đa được phép bán của chuyến.',
     WORKFORCE_REQUIREMENT_NOT_YET_EFFECTIVE: 'Định biên chưa đến ngày hiệu lực khi chuyến khởi hành.',
     WORKFORCE_REQUIREMENT_EXPIRED: 'Định biên đã hết hiệu lực trước ngày khởi hành.',

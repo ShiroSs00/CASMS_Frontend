@@ -5,7 +5,7 @@ function token(role:string){return Buffer.from('{}').toString('base64url')+'.'+B
 async function fixture(page:Page,role='OPERATIONS_MANAGER'){
  page.on('pageerror',e=>console.log('PAGEERROR',e.message))
  const permissions=role==='HR_MANAGER'?['USER_READ','CRUISE_STAFF_READ','CRUISE_STAFF_ASSIGN','CRUISE_STAFF_REMOVE']:['SUPPLIER_READ','SUPPLIER_UPDATE','SHIP_READ','SHIP_CONFIGURATION_READ','CRUISE_READ','ITINERARY_APPROVE','REGULATION_READ']
- const rows:any[]=[{requirementId:id,requirementCode:'WF-OV-01',revision:2,businessVersion:1,predecessorId:null,shipId:ship,shipTypeId:null,trafficScope:'DOMESTIC',maxServicePassengers:300,minCrew:20,minHousekeeping:10,minimumRoleCounts:{CAPTAIN:1,DECK_RATING:19,HOUSEKEEPING:10},credentialRequirements:{},evidence:'Hồ sơ định biên tàu OceVie',effectiveFrom:'2036-01-01',effectiveTo:'2036-06-01',status:'APPROVED',approvedBy:id,approvedAt:'2026-12-10T10:00:00Z',planningReady:false,operationalReady:false,dataOrigin:'OPERATIONAL',canEdit:false,canApprove:false,blockers:[],effectiveStatus:'SCHEDULED'}]
+ const rows:any[]=[{requirementId:id,requirementCode:'WF-OV-01',revision:2,businessVersion:1,predecessorId:null,shipId:ship,shipTypeId:null,trafficScope:'DOMESTIC',maxServicePassengers:300,minCrew:20,minHousekeeping:10,minimumRoleCounts:{CAPTAIN:1,DECK_RATING:19,HOUSEKEEPING:10},credentialRequirements:{},evidence:'Hồ sơ định biên tàu OceVie',effectiveFrom:'2036-01-01',effectiveTo:'2036-06-01',status:'ACTIVE',approvedBy:null,approvedAt:null,activatedBy:id,activatedAt:'2026-12-10T10:00:00Z',planningReady:false,operationalReady:false,dataOrigin:'OPERATIONAL',canEdit:false,canApprove:false,blockers:[],effectiveStatus:'SCHEDULED'}]
  const windows=[{windowId:id,resourceId:ship,definitionId:ship,kind:'SERVICE',name:'Hỗ trợ khách tại sảnh',startsAt:'2036-01-10T01:00:00Z',endsAt:'2036-01-10T02:00:00Z',userIds:[] as string[],requiredStaffCount:1,staff:[] as {userId:string,fullName:string}[],operationalWindow:true}]
  let mutations:any[]=[]
  await page.route('**/api/**',async route=>{
@@ -20,7 +20,7 @@ async function fixture(page:Page,role='OPERATIONS_MANAGER'){
   else if(path==='/ship-types')data={content:[],totalPages:0}
   else if(path==='/workforce-requirements'&&method==='GET')data=rows
   else if((path==='/workforce-requirements'||path.endsWith('/successors'))&&method==='POST'){
-   const body=req.postDataJSON();mutations.push({path,body});data={...rows[0],...body,requirementId:person,revision:body.intent==='SAVE_AND_APPLY'?2:1,status:body.intent==='SAVE_AND_APPLY'?'APPROVED':'DRAFT',canEdit:body.intent!=='SAVE_AND_APPLY',effectiveStatus:body.intent==='SAVE_AND_APPLY'?'SCHEDULED':'DRAFT'};rows.push(data)
+   const body=req.postDataJSON();mutations.push({path,body});data={...rows[0],...body,requirementId:mutations.length === 1 ? person : ship,revision:body.intent==='SAVE_AND_APPLY'?2:1,status:body.intent==='SAVE_AND_APPLY'?'ACTIVE':'DRAFT',canEdit:body.intent!=='SAVE_AND_APPLY',effectiveStatus:body.intent==='SAVE_AND_APPLY'?'SCHEDULED':'DRAFT'};rows.push(data)
   } else if(path.startsWith('/workforce-requirements/'))data=rows.find(r=>r.requirementId===path.split('/')[2])
   else if(path==='/staff/internal-work-inbox')data=[{cruiseId:id,cruiseCode:'CR-OV-01',cruiseName:'Hành trình Vịnh Ngọc'}]
   else if(path.endsWith('/staff/work-plan'))data={windows,serviceAssignments:[],allowedActions:['ASSIGN_INTERNAL_STAFF']}
@@ -45,6 +45,11 @@ test('catalog lifecycle, atomic save and canonical readback',async({page})=>{
  await page.goto('/operations/workforce-requirements')
  await expect(page.getByText('WF-OV-01',{exact:true})).toBeVisible()
  await page.screenshot({path:test.info().outputPath('requirements-list-1440.png'),fullPage:true,animations:'disabled'})
+ if(!baseline){
+  await expect(page.getByRole('button',{name:'Tạo phiên bản mới',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Ngừng áp dụng',exact:true})).toBeVisible()
+  await expect(page.getByRole('region',{name:'Danh sách định biên nhân lực'}).getByText('Chờ áp dụng',{exact:true})).toBeVisible()
+ }
  await page.getByRole('button',{name:'Tạo định biên',exact:true}).click()
  await page.screenshot({path:test.info().outputPath('requirement-editor-1440.png'),fullPage:true,animations:'disabled'})
  if(baseline)return
@@ -55,6 +60,13 @@ test('catalog lifecycle, atomic save and canonical readback',async({page})=>{
  await page.getByRole('button',{name:'Lưu và áp dụng',exact:true}).click()
  await expect(page.getByText('WF-NEW-01',{exact:true})).toBeVisible()
  expect(state.mutations).toHaveLength(1);expect(state.mutations[0].body.intent).toBe('SAVE_AND_APPLY')
+ await page.getByRole('button',{name:'Tạo định biên',exact:true}).click()
+ await page.locator('#wr-code').fill('WF-DRAFT-01');await page.locator('#wr-ship').selectOption(ship)
+ await page.locator('#wr-pax').fill('300');await page.locator('#wr-crew').fill('20');await page.locator('#wr-hk').fill('10')
+ await page.locator('#wr-from').fill('2036-06-01');await page.locator('#wr-evidence').fill('Hồ sơ bản nháp đã nhập đầy đủ')
+ await page.getByRole('button',{name:'Lưu bản nháp',exact:true}).click()
+ await expect(page.getByText('WF-DRAFT-01',{exact:true})).toBeVisible()
+ expect(state.mutations).toHaveLength(2);expect(state.mutations[1].body.intent).toBe('SAVE_DRAFT')
  await page.setViewportSize({width:390,height:844});await page.reload();await page.waitForLoadState('networkidle');await page.screenshot({path:test.info().outputPath('requirements-list-390.png'),fullPage:true,animations:'disabled'})
 })
 

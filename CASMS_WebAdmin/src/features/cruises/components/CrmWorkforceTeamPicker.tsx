@@ -568,14 +568,11 @@ function WorkforceTeamPickerContent({
                     )}
                   </div>
                   <p className={styles.muted}>
-                    Nhà cung ứng: <strong>{team.supplierName}</strong> · Loại đội: {team.teamType} · Phạm vi: {trafficScopeLabel(team.trafficScope)}
+                    Nhà cung ứng: <strong>{team.supplierName}</strong> · Loại đội: {isHousekeepingTeam(team) ? 'Buồng phòng' : 'Vận hành tàu'} · Phạm vi: {trafficScopeLabel(team.trafficScope)}
                   </p>
                   <p className={styles.muted}>
-                    Quân số dự kiến: <strong>{team.plannedHeadcount}</strong> người · Nhân sự thực tế:{' '}
-                    <strong>{team.actualRosterCount}</strong> người
-                    {team.actualRosterCount === 0
-                      ? ' (chưa có danh sách nhân sự thực tế)'
-                      : ` · Hợp lệ chứng chỉ: ${validCredentialCount}/${team.members.length}`}
+                    Số người theo gói: <strong>{team.plannedHeadcount}</strong> người
+                    {team.members.length > 0 && ` · Hồ sơ cá nhân lịch sử: ${team.members.length} người · Hợp lệ chứng chỉ: ${validCredentialCount}`}
                   </p>
                 </div>
                 <div className={styles.teamPricing}>
@@ -763,7 +760,7 @@ function WorkforceTeamPickerContent({
 
       {selectableCount === 0 ? (
         <Empty title="Chưa có đội nhân lực phù hợp với chuyến này.">
-          <p>Kiểm tra lại định biên nhân lực đã duyệt hoặc sức chứa, phạm vi áp dụng của các đội tại danh mục nhà cung ứng.</p>
+          <p>Đối chiếu sức chứa, phạm vi hợp đồng và điều kiện của gói cung ứng. Định biên vận hành hợp lệ phải hoàn tất trước khi trình hồ sơ chuyến.</p>
         </Empty>
       ) : (
         <>

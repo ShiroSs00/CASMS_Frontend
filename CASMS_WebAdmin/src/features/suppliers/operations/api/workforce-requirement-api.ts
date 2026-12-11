@@ -1,6 +1,6 @@
 import { ApiError, apiRequest } from '@/shared/api/client'
 
-export type RequirementStatus = 'ESTIMATE' | 'DRAFT' | 'APPROVED' | 'RETIRED'
+export type RequirementStatus = 'ACTIVE' | 'ESTIMATE' | 'DRAFT' | 'APPROVED' | 'RETIRED'
 
 export type WorkforceRequirement = {
   requirementId: string
@@ -21,6 +21,8 @@ export type WorkforceRequirement = {
   effectiveFrom: string
   effectiveTo: string | null
   status: RequirementStatus | string
+  activatedBy?: string | null
+  activatedAt?: string | null
   approvedBy: string | null
   approvedAt: string | null
   planningReady?: boolean
@@ -80,6 +82,9 @@ const isNonNegInt = (v: unknown): v is number =>
 export function decodeRequirement(raw: unknown): WorkforceRequirement {
   if (!isRecord(raw)
     || typeof raw.requirementId !== 'string' || !raw.requirementId
+    || typeof raw.status !== 'string'
+    || raw.activatedBy != null && typeof raw.activatedBy !== 'string'
+    || raw.activatedAt != null && typeof raw.activatedAt !== 'string'
     || typeof raw.requirementCode !== 'string'
     || !isNonNegInt(raw.revision)
     || !isNonNegInt(raw.maxServicePassengers)

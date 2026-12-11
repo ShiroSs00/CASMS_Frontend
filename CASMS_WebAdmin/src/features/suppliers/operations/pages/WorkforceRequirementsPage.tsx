@@ -140,7 +140,7 @@ export function WorkforceRequirementsPage() {
       }
       setRows(reqRes.value)
       const recovery = saveRecovery.current
-      if (recovery && reqRes.value.some(row => row.requirementCode === recovery.code && row.revision >= recovery.minRevision && (!recovery.apply || row.status === 'APPROVED'))) {
+      if (recovery && reqRes.value.some(row => row.requirementCode === recovery.code && row.revision >= recovery.minRevision && (!recovery.apply || ['ACTIVE','APPROVED'].includes(row.status)))) {
         saveRecovery.current = null
         setSaveUnknown(false)
       }
@@ -179,7 +179,7 @@ export function WorkforceRequirementsPage() {
     return (!search.trim() || text.includes(search.trim().toLocaleLowerCase('vi')))
       && (!targetFilter || item.shipId === targetFilter || item.shipTypeId === targetFilter)
       && (!scopeFilter || item.trafficScope === scopeFilter)
-      && (!statusFilter || lifecycle === statusFilter)
+      && (!statusFilter || lifecycle === statusFilter || statusFilter === 'APPROVED' && lifecycle === 'ACTIVE')
   })
 
   async function viewVersion(id: string) {
@@ -213,15 +213,15 @@ export function WorkforceRequirementsPage() {
     setSaveErrorCode('')
     setActionSuccess(null)
     setForm({
-      requirementCode: item.status === 'APPROVED' ? '' : item.requirementCode,
+      requirementCode: ['ACTIVE','APPROVED'].includes(item.status) ? '' : item.requirementCode,
       shipTypeId: item.shipTypeId ?? '',
       shipId: item.shipId ?? '',
       trafficScope: item.trafficScope,
       maxServicePassengers: String(item.maxServicePassengers),
       minCrew: String(item.minCrew),
       minHousekeeping: String(item.minHousekeeping),
-      effectiveFrom: item.status === 'APPROVED' ? item.effectiveTo ?? '' : item.effectiveFrom,
-      effectiveTo: item.status === 'APPROVED' ? '' : item.effectiveTo ?? '',
+      effectiveFrom: ['ACTIVE','APPROVED'].includes(item.status) ? item.effectiveTo ?? '' : item.effectiveFrom,
+      effectiveTo: ['ACTIVE','APPROVED'].includes(item.status) ? '' : item.effectiveTo ?? '',
       evidence: item.evidence,
     })
     setRoleEntries(roleCountsToEntries(item.minimumRoleCounts))
@@ -263,12 +263,12 @@ export function WorkforceRequirementsPage() {
     try {
       const saved = editor === 'new'
         ? await workforceRequirementApi.create(payload)
-        : editor?.status === 'APPROVED'
+        : editor && ['ACTIVE','APPROVED'].includes(editor.status)
           ? await workforceRequirementApi.successor(editor.requirementId, { ...payload, expectedRevision: editor.revision })
           : editor ? await workforceRequirementApi.update(editor.requirementId, { ...payload, expectedRevision: editor.revision }) : null
       if (!saved) return
       const fresh = await workforceRequirementApi.detail(saved.requirementId)
-      if (fresh.revision < saved.revision || intent === 'SAVE_AND_APPLY' && fresh.status !== 'APPROVED') {
+      if (fresh.revision < saved.revision || intent === 'SAVE_AND_APPLY' && fresh.status !== 'ACTIVE') {
         throw new Error('Chưa xác minh được kết quả lưu và áp dụng. Tải lại danh sách để đối chiếu.')
       }
       setActionSuccess(intent === 'SAVE_AND_APPLY' ? 'Đã lưu và xác nhận áp dụng định biên theo thời gian hiệu lực.' : 'Đã lưu bản nháp định biên.')
@@ -276,7 +276,7 @@ export function WorkforceRequirementsPage() {
       reload()
     } catch (err) {
       if (mutationOutcomeUnknown(err)) {
-        saveRecovery.current = { code: payload.requirementCode, minRevision: editor && editor !== 'new' && editor.status !== 'APPROVED' ? editor.revision + 1 : 1, apply: intent === 'SAVE_AND_APPLY' }
+        saveRecovery.current = { code: payload.requirementCode, minRevision: editor && editor !== 'new' && !['ACTIVE','APPROVED'].includes(editor.status) ? editor.revision + 1 : 1, apply: intent === 'SAVE_AND_APPLY' }
         setSaveUnknown(true)
       }
       const code = err && typeof err === 'object' && 'code' in err && typeof err.code === 'string' ? err.code : ''
@@ -509,8 +509,8 @@ export function WorkforceRequirementsPage() {
                               Xác nhận áp dụng
                             </Button>
                           )}
-                          {isOps && item.status === 'APPROVED' && <Button tone="text" size="compact" autoWidth onClick={() => openEdit(item)}>Tạo phiên bản mới</Button>}
-                          {isOps && item.status === 'APPROVED' && (
+                          {isOps && ['ACTIVE','APPROVED'].includes(item.status) && <Button tone="text" size="compact" autoWidth onClick={() => openEdit(item)}>Tạo phiên bản mới</Button>}
+                          {isOps && ['ACTIVE','APPROVED'].includes(item.status) && (
                             <Button
                               tone="text"
                               size="compact"
@@ -561,7 +561,7 @@ export function WorkforceRequirementsPage() {
       {editor && (
         <Modal
           wide
-          title={editor === 'new' ? 'Tạo định biên nhân lực' : editor.status === 'APPROVED' ? 'Phiên bản định biên mới' : `Chỉnh sửa định biên ${editor.requirementCode}`}
+          title={editor === 'new' ? 'Tạo định biên nhân lực' : ['ACTIVE','APPROVED'].includes(editor.status) ? 'Phiên bản định biên mới' : `Chỉnh sửa định biên ${editor.requirementCode}`}
           busy={busyKey === 'save'}
           onClose={() => setEditor(null)}
           footer={
@@ -577,7 +577,7 @@ export function WorkforceRequirementsPage() {
             {saveUnknown && <Notice title="Chưa xác định kết quả lưu" tone="warning">Kết nối bị gián đoạn. Tải lại danh sách và đối chiếu mã định biên trước khi gửi lại.
               <Button tone="secondary" type="button" onClick={() => { setEditor(null); reload() }}>Đối chiếu danh sách</Button>
             </Notice>}
-            {editor !== 'new' && editor.status === 'APPROVED' && <Notice title="Bảo toàn phiên bản đã áp dụng">Nhập mã phiên bản mới. Thời gian áp dụng không được chồng lấn phiên bản trước; bản cũ và hồ sơ chuyến đã chốt được giữ nguyên.</Notice>}
+            {editor !== 'new' && ['ACTIVE','APPROVED'].includes(editor.status) && <Notice title="Bảo toàn phiên bản đã áp dụng">Nhập mã phiên bản mới. Thời gian áp dụng không được chồng lấn phiên bản trước; bản cũ và hồ sơ chuyến đã chốt được giữ nguyên.</Notice>}
             <p>Lưu bản nháp để tiếp tục chỉnh sửa. Lưu và áp dụng sẽ kiểm tra đầy đủ điều kiện và ghi nhận người xác nhận.</p>
             <h3>Phạm vi áp dụng</h3>
             <div className={styles.formGrid}>
