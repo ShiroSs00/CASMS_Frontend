@@ -616,11 +616,111 @@ export const supplyCostGroupLabels: Record<string, string> = {
   SHORE_TOUR: 'Tour trên bờ',
   INSURANCE: 'Bảo hiểm',
   MENU_GOODS: 'Nguyên vật liệu và thực đơn',
+  EQUIPMENT: 'Thiết bị vận hành',
   OTHER: 'Chi phí khác',
 }
 
 export function supplyCostGroupLabel(code: string): string {
   return supplyCostGroupLabels[code] ?? code
+}
+
+export function forecastModeLabel(mode: string | null | undefined): string {
+  if (mode === 'MANUAL') return 'Điều chỉnh thủ công'
+  if (mode === 'LEGACY_UNSPECIFIED') return 'Dữ liệu cũ chưa rõ nguồn'
+  return 'Tự động'
+}
+
+export function forecastModeTone(mode: string | null | undefined): 'success' | 'info' | 'neutral' {
+  if (mode === 'MANUAL') return 'info'
+  if (mode === 'LEGACY_UNSPECIFIED') return 'neutral'
+  return 'success'
+}
+
+export function formatRoomMixBasis(basis: string | null | undefined, mode?: string | null): string {
+  if (mode === 'MANUAL' || basis === 'MANUAL_OVERRIDE') {
+    return 'Theo cơ cấu cabin đã điều chỉnh thủ công theo từng hạng phòng'
+  }
+  switch (basis) {
+    case 'INVENTORY_PROPORTIONAL_MIN_ROOMS':
+      return 'Theo số khách dự kiến và tồn phòng khả dụng'
+    case 'MISSING_EXPECTED_PASSENGERS':
+      return 'Chưa đủ dữ liệu: cần thiết lập số khách dự kiến'
+    case 'NO_AVAILABLE_CABINS':
+      return 'Chưa đủ dữ liệu: tàu chưa có cabin khả dụng cho dự báo'
+    case 'CAPACITY_INSUFFICIENT':
+      return 'Không thể đề xuất: số khách dự kiến vượt quá sức chứa cabin khả dụng'
+    case 'NO_FEASIBLE_ALLOCATION':
+      return 'Không tìm thấy cơ cấu cabin thỏa mãn giới hạn phòng đơn/đôi và sức chứa tối thiểu'
+    default:
+      return 'Theo số khách dự kiến và tồn phòng khả dụng'
+  }
+}
+
+export function formatPackageForecastBasis(basis: string | null | undefined, mode?: string | null): string {
+  if (mode === 'MANUAL' || basis === 'MANUAL_OVERRIDE') {
+    return 'Theo giả định bán gói đã điều chỉnh thủ công'
+  }
+  switch (basis) {
+    case 'SINGLE_CRUISE_BUNDLE_PER_CABIN':
+      return 'Theo giả định bán gói của chuyến (tương ứng số phòng dự kiến)'
+    case 'NO_ELIGIBLE_PACKAGE':
+      return 'Chuyến chưa có gói dịch vụ đủ điều kiện định giá (mặc định 0 gói)'
+    case 'MULTIPLE_BUNDLES_CONSERVATIVE_ZERO':
+      return 'Chuyến có nhiều gói dịch vụ; giữ mức bảo thủ 0 gói cho đến khi chọn gói căn cứ'
+    case 'AWAITING_ROOM_MIX':
+      return 'Chờ hoàn thiện cơ cấu cabin để xác định số gói đề xuất'
+    default:
+      return 'Theo giả định bán gói của chuyến'
+  }
+}
+
+export function formatMinPassengersBasis(basis: string | null | undefined, mode?: string | null): string {
+  if (mode === 'MANUAL' || basis === 'MANUAL_OVERRIDE') {
+    return 'Theo ngưỡng hành khách tối thiểu đã điều chỉnh thủ công'
+  }
+  switch (basis) {
+    case 'BREAK_EVEN_FINANCIAL':
+      return 'Theo điểm hòa vốn và điều kiện vận hành'
+    case 'NO_FINITE_BREAK_EVEN':
+      return 'Chưa xác định: phần đóng góp bù chi phí cố định không dương'
+    case 'AWAITING_BREAK_EVEN':
+      return 'Chưa đủ dữ liệu để tính điểm hòa vốn và ngưỡng khách tối thiểu'
+    default:
+      return 'Theo điểm hòa vốn và điều kiện vận hành'
+  }
+}
+
+export function formatEconomicsWarning(code: string): string {
+  switch (code) {
+    case 'COST_EXCEEDS_OPERATING_BUDGET':
+      return 'Tổng chi phí dự toán hiện vượt quá ngân sách vận hành đang sử dụng.'
+    case 'BREAK_EVEN_EXCEEDS_CAPACITY':
+      return 'Điểm hòa vốn vượt quá sức chứa tối đa của tàu — phương án kinh tế không khả thi.'
+    case 'MIN_PASSENGERS_BELOW_BREAK_EVEN':
+      return 'Ngưỡng khách tối thiểu đang thấp hơn điểm hòa vốn tài chính (rủi ro kinh tế).'
+    case 'PASSENGERS_BELOW_MIN_OPERATIONAL':
+      return 'Số khách dự kiến hiện thấp hơn ngưỡng khách tối thiểu vận hành.'
+    case 'MANUAL_ROOM_MIX_INVALID':
+      return 'Cơ cấu cabin điều chỉnh thủ công không còn phù hợp với số khách hoặc tồn phòng hiện tại.'
+    case 'MANUAL_PACKAGE_FORECAST_INVALID':
+      return 'Giả định gói dịch vụ điều chỉnh thủ công cần được rà soát lại.'
+    default:
+      return code
+  }
+}
+
+export function formatCostCategoryStatus(status: string): string {
+  switch (status) {
+    case 'RECORDED':
+      return 'Đã ghi nhận'
+    case 'ZERO_RECORDED':
+      return 'Ghi nhận 0 ₫'
+    case 'INCOMPLETE':
+      return 'Chưa đủ dữ liệu'
+    case 'NO_COST':
+    default:
+      return 'Không phát sinh'
+  }
 }
 
 export type RoomMixRow = {

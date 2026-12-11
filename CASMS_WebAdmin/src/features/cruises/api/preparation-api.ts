@@ -23,7 +23,25 @@ export type PreparationSection={sectionCode:string;sectionName:string;ownerRole:
  missingRequiredCheckCodes: string[]
 }
 export type PreparationDashboard={cruiseId:string;coordinatorUserId:string|null;coordinatorUsername:string|null;cruiseRevision:number;canAssignCoordinator:boolean;operatingBudgetVnd?:string|null;sections:PreparationSection[]}
-export type OperatingBudget={revision:number;amountVnd:string|null;canEdit:boolean;reviewRevision:number;status:'DRAFT'|'SUBMITTED'|'APPROVED'|'REJECTED'|'WITHDRAWN'|'REVISION_REQUESTED';rejectionReason:string|null}
+export type ForecastMode = 'AUTO' | 'MANUAL' | 'LEGACY_UNSPECIFIED'
+export type OperatingBudget = {
+ revision: number
+ amountVnd: string | null
+ canEdit: boolean
+ reviewRevision: number
+ status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'REVISION_REQUESTED'
+ rejectionReason: string | null
+ mode?: ForecastMode
+ recommendedAmountVnd?: string | null
+ manualAmountVnd?: string | null
+ effectiveAmountVnd?: string | null
+ projectedCostVnd?: string | null
+ contingencyPct?: string | number | null
+ basisStatus?: 'COMPLETE_BASIS' | 'PRELIMINARY' | 'INSUFFICIENT_DATA' | string | null
+ basisDescription?: string | null
+ canResetToAuto?: boolean
+ warnings?: string[]
+}
 export function operatingBudgetInput(input: string) {
  const text = input.trim()
  const digits = /^[1-9][0-9]{0,2}(\.[0-9]{3})+$/.test(text) ? text.replaceAll('.', '') : text
@@ -59,6 +77,8 @@ export const preparationApi={
   apiRequest<OperatingBudget>(root(id)+'/operating-budget',{signal}),
  saveOperatingBudget: (id:string,expectedRevision:number,amountVnd:string) =>
   apiRequest<OperatingBudget>(root(id)+'/operating-budget',{method:'PUT',body:{expectedRevision,amountVnd}}),
+ resetOperatingBudget: (id:string,expectedRevision:number) =>
+  apiRequest<OperatingBudget>(root(id)+'/operating-budget/reset',{method:'POST',body:{expectedRevision}}),
  async get(id:string,signal?:AbortSignal){return decodePreparation(await apiRequest<PreparationDashboard>(root(id),{signal}),id)},
  async action(id:string,section:PreparationSection,action:PreparationAction,text:string){
   if(!section.allowedActions.includes(action.toUpperCase()))throw new ApiError('',403,'PREPARATION_ACTION_FORBIDDEN')
