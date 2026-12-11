@@ -1172,6 +1172,17 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     breadcrumbLabel: 'Quản lý nhân viên',
   }),
 
+  route({
+    id: 'hr.staffing.list', workspace: 'hr', path: '/hr/staffing', allowedRoles: ['HR_MANAGER'],
+    permissionRequirements: [ALL_REQ(['CRUISE_STAFF_ASSIGN','CRUISE_STAFF_READ'])],
+    navigationKey: '/hr/staffing', breadcrumbLabel: 'Phân công nhân sự',
+  }),
+  route({
+    id: 'hr.staffing.detail', workspace: 'hr', path: '/hr/staffing/:cruiseId', allowedRoles: ['HR_MANAGER'],
+    permissionRequirements: [ALL_REQ(['CRUISE_STAFF_ASSIGN','CRUISE_STAFF_READ'])],
+    navigationKey: '/hr/staffing', breadcrumbLabel: 'Phân công theo khung vận hành', parentRouteId: 'hr.staffing.list',
+  }),
+
   // =========================================================================
   // OPERATIONS (/operations)
   // =========================================================================

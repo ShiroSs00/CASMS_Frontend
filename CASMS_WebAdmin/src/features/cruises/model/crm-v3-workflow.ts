@@ -2,7 +2,7 @@ export const crmV3Stages = [
   ['PENDING_ASM', 'Quản lý dịch vụ chuẩn bị chương trình', 'Chờ Quản lý hoạt động và dịch vụ chuẩn bị'],
   ['PENDING_FINANCE', 'Tài chính xác nhận bảo hiểm', 'Chờ Tài chính xác nhận bảo hiểm'],
   ['PENDING_SHIP_REVIEW', 'Quản lý tàu kiểm tra phương án tàu', 'Chờ Quản lý tàu kiểm tra phương án'],
-  ['SHIP_REVIEWED', 'Quản lý chuyến hoàn thiện hồ sơ', 'Đã rà soát phương án tàu · Chờ hoàn thiện hồ sơ'],
+  ['SHIP_REVIEWED', 'Phân công nội bộ và hoàn thiện hồ sơ', 'Đã rà soát tàu · Phân công nội bộ và hoàn thiện hồ sơ'],
   ['PLANNER_CONFIRMED', 'Quản lý vận hành xét duyệt', 'Đã trình hồ sơ · Chờ Quản lý vận hành xét duyệt'],
 ] as const
 

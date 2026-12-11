@@ -1,11 +1,14 @@
 import { ApiError, apiRequest } from '@/shared/api/client'
 
-export type RequirementStatus = 'ESTIMATE' | 'DRAFT' | 'APPROVED' | 'RETIRED'
+export type RequirementStatus = 'ACTIVE' | 'ESTIMATE' | 'DRAFT' | 'APPROVED' | 'RETIRED'
 
 export type WorkforceRequirement = {
   requirementId: string
   requirementCode: string
   revision: number
+  predecessorId?: string | null
+  businessVersion?: number
+  effectiveStatus?: string
   shipTypeId: string | null
   shipId: string | null
   trafficScope: string
@@ -18,6 +21,8 @@ export type WorkforceRequirement = {
   effectiveFrom: string
   effectiveTo: string | null
   status: RequirementStatus | string
+  activatedBy?: string | null
+  activatedAt?: string | null
   approvedBy: string | null
   approvedAt: string | null
   planningReady?: boolean
@@ -29,6 +34,12 @@ export type WorkforceRequirement = {
 }
 
 export const WORKFORCE_REQUIREMENT_BLOCKER_LABELS: Readonly<Record<string, string>> = {
+  WORKFORCE_REQUIREMENT_DUPLICATE: 'Mã định biên đã tồn tại. Nhập mã khác cho phiên bản mới.',
+  WORKFORCE_REQUIREMENT_REVISION_STALE: 'Định biên đã thay đổi. Tải lại dữ liệu trước khi lưu.',
+  WORKFORCE_REQUIREMENT_IMMUTABLE: 'Phiên bản đã khóa. Tạo phiên bản định biên mới để cập nhật.',
+  WORKFORCE_REQUIREMENT_RETIRED: 'Định biên đã ngừng áp dụng.',
+  WORKFORCE_REQUIREMENT_SUCCESSOR_SOURCE_INVALID: 'Chỉ tạo phiên bản mới từ định biên đã xác nhận áp dụng.',
+  WORKFORCE_REQUIREMENT_NUMBERS_INVALID: 'Nhập sức chứa và số nhân lực tối thiểu lớn hơn 0.',
   WORKFORCE_REQUIREMENT_TARGET_REQUIRED: 'Chưa chọn tàu hoặc loại tàu áp dụng.',
   WORKFORCE_REQUIREMENT_EVIDENCE_REQUIRED: 'Chưa bổ sung căn cứ xây dựng định biên.',
   WORKFORCE_REQUIREMENT_ROLES_REQUIRED: 'Chưa xác định đủ vị trí nhân sự tối thiểu.',
@@ -42,7 +53,7 @@ export const WORKFORCE_REQUIREMENT_BLOCKER_LABELS: Readonly<Record<string, strin
 export function workforceRequirementBlockerLabel(code: string): string {
   const trimmed = code.trim()
   if (WORKFORCE_REQUIREMENT_BLOCKER_LABELS[trimmed]) return WORKFORCE_REQUIREMENT_BLOCKER_LABELS[trimmed]
-  if (/^[A-Z0-9_]+$/.test(trimmed)) return 'Cần hoàn thiện điều kiện phê duyệt theo yêu cầu máy chủ.'
+  if (/^[A-Z0-9_]+$/.test(trimmed)) return 'Định biên chưa đủ điều kiện áp dụng. Tải lại chi tiết để đối chiếu.'
   return trimmed
 }
 
@@ -60,6 +71,7 @@ export type WorkforceRequirementInput = {
   effectiveFrom: string
   effectiveTo?: string | null
   expectedRevision?: number | null
+  intent?: 'SAVE_DRAFT' | 'SAVE_AND_APPLY'
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -70,6 +82,9 @@ const isNonNegInt = (v: unknown): v is number =>
 export function decodeRequirement(raw: unknown): WorkforceRequirement {
   if (!isRecord(raw)
     || typeof raw.requirementId !== 'string' || !raw.requirementId
+    || typeof raw.status !== 'string'
+    || raw.activatedBy != null && typeof raw.activatedBy !== 'string'
+    || raw.activatedAt != null && typeof raw.activatedAt !== 'string'
     || typeof raw.requirementCode !== 'string'
     || !isNonNegInt(raw.revision)
     || !isNonNegInt(raw.maxServicePassengers)
@@ -122,6 +137,10 @@ export const workforceRequirementApi = {
         body,
       }),
     )
+  },
+
+  async successor(requirementId: string, body: WorkforceRequirementInput): Promise<WorkforceRequirement> {
+    return decodeRequirement(await apiRequest<unknown>(`/workforce-requirements/${encodeURIComponent(requirementId)}/successors`, { method: 'POST', body }))
   },
 
   async approve(requirementId: string, expectedRevision?: number): Promise<WorkforceRequirement> {

@@ -1,0 +1,15 @@
+[WebServer] (node:7200) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:37632) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 4 tests using 1 worker
+
+(node:8376) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 1 playwright\wf-s08-r01.spec.ts:18:1 › missing requirement is informational during preparation and dispatch stays reachable (2.0s)
+  ok 2 playwright\wf-s08-r01.spec.ts:28:1 › ambiguous requirement remains a preparation blocker (547ms)
+  ok 3 playwright\wf-simplify.spec.ts:43:1 › catalog lifecycle, atomic save and canonical readback (6.0s)
+  ok 4 playwright\wf-simplify.spec.ts:73:1 › HR assigns an internal operational window without a separate approval (4.7s)
+
+  4 passed (17.0s)

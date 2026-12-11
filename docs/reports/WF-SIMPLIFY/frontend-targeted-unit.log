@@ -1,0 +1,101 @@
+✔ CRM02/CRM03/CRM22/CRM24: Eligibility blocks missing budget, open request, pending mutation, and missing permission (2.423ms)
+✔ CRM04–CRM08: Manager selection requires three distinct verified IDs (0.3838ms)
+✔ CRM10/CRM12/CRM25: Stale or unavailable candidate source blocks dispatch; CRM lacks CRUISE_STAFF_ASSIGN (2.738ms)
+✖ CRM13/CRM15/CRM16/CRM17/CRM18: staffingApi.send enforces revision guard, V3 payload contract, and response verification (12.658ms)
+✔ CRM14/CRM19/CRM20: V3 error messages and canonical PENDING_ASM / PENDING_FINANCE progression (2.4645ms)
+✖ CRM23/CRM26/CRM27: CrmV3Preparation stays honest when BE sources are missing and preserves V2 (1.0957ms)
+✔ DOS05-DOS10: economics decimal precision, warnings, and supply cost separation (4.9162ms)
+✔ DOS15-DOS17: commercialScope rules for CABIN_ONLY vs WHOLE_CRUISE and V2 preservation (2.5932ms)
+✔ DOS20-DOS26: evaluateDecisionEvidence covers initial/supplement submit, withdraw, and recovery outcomes (5.8476ms)
+✔ DOS27-DOS28: snapshot integrity for V3 CABIN_ONLY, WHOLE_CRUISE, stale room rates, and legacy snapshots (11.7464ms)
+✖ DOS01-DOS30 source contracts: no CRM /insurance call, no separate PLANNER_CONFIRMED transition, currency/ALL_IN disclaimers & If-Match (13.0997ms)
+✔ ECO-R1.1: api-permissions.json grants inventory-summary to preparation roles without CABIN_READ (6.6842ms)
+✔ ECO-R1.1: decodeCruiseInventorySummary validates canonical additive limits and rejects mismatches (1.8007ms)
+✔ ECO-R1.2: mixed single/double room capacity formula and HALF_UP derived occupancy (0.7401ms)
+✔ ECO-R1.3: checkAssumption & package assumption validation (Cases A–E) (4.5093ms)
+✔ ECO-HF01: complete room-mix constraints, minimum operational passengers and cabin-type normalization (2.8093ms)
+✔ ECO-HF03, HF04 & HF05: exact BE enums/blockers, canonical readback comparison, and strict shipId/totalSlots decoding (2.6624ms)
+✔ ECO-R1.4: checkForecast decodes 13 additive fields and allows negative profit/margin/contribution (1.165ms)
+✔ ECO-R1.5 & ECO-R1.6: economics blocker separation and OPS readiness mapping (1.7011ms)
+✔ ECO-R1.7: supplier scope query building, internal isolation and identity-specific delete recovery (1.023ms)
+✔ canonical coordinator and supplier guide remain distinct through edit serialization (3.4586ms)
+✔ legacy guide stays readable but is not silently promoted into a new coordinator mutation (0.819ms)
+✔ coordinator endpoints use the latest verified coordinatorUserId PATCH DTO (89.3574ms)
+✔ workforce recovery restores only the same actor/cruise and retains assignment identities (1.0475ms)
+✔ company staff recovery survives reload, rejects other scope and requires exact canonical role/managers (0.7945ms)
+✔ FE-WF-06 structured approval error classifies internal vs supplier blockers without raw codes (1.154ms)
+✔ FE-WF-NAM-01 business errors and canonical role labels avoid raw technical leakage (0.5778ms)
+✔ MF2-FINAL-LIVE tourGroupConfirmGate strictly allows only supplierCoverageConfirmed === true (0.3807ms)
+✔ effective lifecycle has future/current/expired/unknown states and exclusive end (1.9801ms)
+✔ new requirement failure reasons have distinct business copy (0.5235ms)
+✔ save-and-apply and successor each use a single mutation with revision (100.5247ms)
+✔ work-plan does not fabricate zero demand on malformed response (8.0253ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 29
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5233.1921
+
+✖ failing tests:
+
+test at tests\crm-v3-dispatch.test.mjs:102:1
+✖ CRM13/CRM15/CRM16/CRM17/CRM18: staffingApi.send enforces revision guard, V3 payload contract, and response verification (12.658ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+    assert.ok(sendBodyMatch[0].includes('value.cruiseId !== id || value.workflowVersion !== dispatch.workflowVersion'))
+
+      at TestContext.<anonymous> (file:///C:/Users/USER/OneDrive/Documents/GitHub/CASMS_Frontend/CASMS_WebAdmin/tests/crm-v3-dispatch.test.mjs:217:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\crm-v3-dispatch.test.mjs:244:1
+✖ CRM23/CRM26/CRM27: CrmV3Preparation stays honest when BE sources are missing and preserves V2 (1.0957ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+    assert.ok(prepSource.includes('Chưa có nguồn lựa chọn người phụ trách'))
+
+      at TestContext.<anonymous> (file:///C:/Users/USER/OneDrive/Documents/GitHub/CASMS_Frontend/CASMS_WebAdmin/tests/crm-v3-dispatch.test.mjs:249:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\crm-v3-dossier.test.mjs:351:1
+✖ DOS01-DOS30 source contracts: no CRM /insurance call, no separate PLANNER_CONFIRMED transition, currency/ALL_IN disclaimers & If-Match (13.0997ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+    assert.ok(supplySummary.includes('ALL_IN đã gồm nhân công'))
+
+      at TestContext.<anonymous> (file:///C:/Users/USER/OneDrive/Documents/GitHub/CASMS_Frontend/CASMS_WebAdmin/tests/crm-v3-dossier.test.mjs:367:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

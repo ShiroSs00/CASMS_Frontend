@@ -63,7 +63,7 @@ export function CrmV3Preparation({ cruiseId, refreshKey, preparation, source, wo
       />
       <div className={styles.coordinationFooter}>
         {waiting && verified && (
-          <p>{canDispatch ? 'Hoàn thiện định biên, đội nhân lực thuê ngoài và 3 người phụ trách ở trên để gửi yêu cầu chuẩn bị chuyến.' : 'Yêu cầu chuẩn bị chỉ được gửi khi hồ sơ cho phép chỉnh sửa.'}</p>
+          <p>{canDispatch ? 'Chọn người phụ trách, lưu ngân sách và xử lý điều kiện gửi chuẩn bị từ máy chủ. Định biên và bàn giao an toàn được hoàn thiện ở các bước tiếp theo.' : 'Yêu cầu chuẩn bị chỉ được gửi khi hồ sơ cho phép chỉnh sửa.'}</p>
         )}
         {!waiting && <p>Kết quả chuẩn bị được cập nhật theo trạng thái yêu cầu do hệ thống trả về.</p>}
         {workSource === 'error' && <p>Chưa đọc được kết quả bàn giao của các bộ phận.</p>}

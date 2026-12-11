@@ -1,4 +1,7 @@
 [
+  {"method": "POST", "path": "/workforce-requirements/{requirementId}/successors", "mode": "ALL", "roles": ["OPERATIONS_MANAGER"], "permissions": []},
+  {"method": "GET", "path": "/staff/internal-work-inbox", "mode": "ALL", "roles": ["HR_MANAGER"], "permissions": ["CRUISE_STAFF_ASSIGN"]},
+  {"method": "PUT", "path": "/cruise/{cruiseId}/staff/{userId}/operational-windows/{windowId}", "mode": "ALL", "roles": ["HR_MANAGER"], "permissions": ["CRUISE_STAFF_ASSIGN"]},
   {
     "method": "GET",
     "path": "/suppliers/{id}/insurance-plans",

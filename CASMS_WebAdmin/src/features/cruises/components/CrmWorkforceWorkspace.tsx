@@ -8,6 +8,7 @@ import { crmV3StatusLabel } from '../model/crm-v3-workflow'
 import type { SourceLoadState } from '../model/preparation-review-model'
 import {
   formatWorkforceBlocker,
+  workforceStageActionBlockers,
   formatWorkforceMoney,
   groupWorkforceRolesByDepartment,
   pricingUnitLabel,
@@ -94,8 +95,8 @@ function RequirementSummary({
 
   if (!requirement || !lifecycle) {
     return (
-      <Notice title="Chưa có định biên nhân lực đã duyệt cho chuyến" tone="warning">
-        <p>Quản lý vận hành cần thiết lập và phê duyệt định biên nhân lực phù hợp với tàu hoặc loại tàu của chuyến trước khi gửi yêu cầu chuẩn bị chuyến.</p>
+      <Notice title="Chưa có định biên áp dụng phù hợp với chuyến" tone="warning">
+        <p>Có thể gửi yêu cầu chuẩn bị khi đạt điều kiện của bước này. Quản lý vận hành cần xác nhận áp dụng định biên phù hợp và hoàn thiện bằng chứng an toàn trước khi trình hồ sơ vận hành.</p>
         {blockers.length > 0 && (
           <ul className={styles.blockerList}>
             {blockers.map(code => <li key={code}>{formatWorkforceBlocker(code)}</li>)}
@@ -110,7 +111,7 @@ function RequirementSummary({
       <div className={styles.requirementStatusRow}>
         <div>
           <strong className={styles.requirementCodeHeading}>
-            {requirement.requirementCode} · Phiên bản {requirement.revision}
+            {requirement.requirementCode} · {requirement.businessVersion != null ? `Phiên bản ${requirement.businessVersion}` : `Lần cập nhật ${requirement.revision}`}
           </strong>
         </div>
         <Badge label={lifecycle.badgeLabel} tone={lifecycle.badgeTone} />
@@ -336,13 +337,7 @@ export function CrmWorkforceWorkspace({
     ]).size === 3,
   )
 
-  const summaryBlockers = useMemo(() => {
-    const set = new Set<string>([
-      ...requirementBlockers,
-      ...(summary?.blockers ?? []),
-    ])
-    return Array.from(set)
-  }, [requirementBlockers, summary?.blockers])
+  const summaryBlockers = useMemo(() => workforceStageActionBlockers(summary), [summary])
 
   const preparationVerified = preparationSource === 'ready' || preparationSource === 'empty'
   const summaryVerified = Boolean(summary) && !summaryQuery.error && !summaryQuery.refreshing
@@ -445,7 +440,7 @@ export function CrmWorkforceWorkspace({
         }
         subtitle={
           sectionRequirementLifecycle?.kind === 'APPROVED'
-            ? 'Hồ sơ định biên đã được Quản lý vận hành phê duyệt và có hiệu lực vận hành.'
+            ? 'Định biên đã được xác nhận áp dụng và bao phủ thời gian chuyến.'
             : sectionRequirementLifecycle
               ? 'Đang hiển thị hồ sơ tham khảo chưa duyệt vận hành — không thay thế định biên an toàn đã duyệt.'
               : 'Yêu cầu tối thiểu về thuyền viên, buồng phòng và chứng chỉ theo tàu hoặc loại tàu.'
@@ -457,7 +452,7 @@ export function CrmWorkforceWorkspace({
               {summaryQuery.refreshing || optionsQuery.refreshing
                 ? 'Đang đối chiếu định biên và phân công…'
                 : sectionRequirementLifecycle?.kind === 'APPROVED'
-                  ? 'Hồ sơ định biên có hiệu lực vận hành do Quản lý vận hành phê duyệt.'
+                  ? 'Định biên có hiệu lực vận hành đã được xác nhận áp dụng.'
                   : 'Trạng thái hồ sơ định biên được đối chiếu trực tiếp từ máy chủ.'}
             </span>
             <Button tone="text" size="compact" autoWidth busy={summaryQuery.refreshing || optionsQuery.refreshing} onClick={refreshAll}>
@@ -628,7 +623,7 @@ export function CrmWorkforceWorkspace({
       <Panel
         id="crm-coordination-review"
         title="5. Kiểm tra sẵn sàng và gửi yêu cầu chuẩn bị chuyến"
-        subtitle="Hệ thống kiểm tra định biên, đội nhân lực thuê ngoài, 3 người phụ trách và ngân sách vận hành trước khi gửi."
+        subtitle="Hệ thống kiểm tra người phụ trách, ngân sách, tính hợp lệ của gói nhân lực đã chọn và cấu hình định biên không mơ hồ trước khi gửi."
       >
         <div className={styles.sectionGrid}>
           {summaryQuery.error && (
@@ -679,14 +674,14 @@ export function CrmWorkforceWorkspace({
               </dd>
             </div>
             <div>
-              <dt>Định biên &amp; đội nhân lực</dt>
+              <dt>Điều kiện nhân lực của bước hiện tại</dt>
               <dd>
                 <Badge
                   label={
                     !summaryVerified
                       ? 'Chưa xác minh'
                       : summaryBlockers.length === 0
-                        ? 'Đáp ứng định biên'
+                        ? 'Đủ điều kiện gửi chuẩn bị'
                         : `Còn ${summaryBlockers.length} điểm chặn`
                   }
                   tone={!summaryVerified ? 'neutral' : summaryBlockers.length === 0 ? 'success' : 'warning'}
@@ -713,7 +708,7 @@ export function CrmWorkforceWorkspace({
           {hasPlanningAssignments && summaryBlockers.length > 0 && (
             <Notice title="Đã có lựa chọn nhân lực phục vụ lập dự toán" tone="info">
               <p>
-                Đã hoàn thành lựa chọn nhân lực dự kiến để tính ngân sách. Cần bổ sung đội nhân sự thực tế đủ điều kiện trước khi gửi yêu cầu chuẩn bị chuyến.
+                Lựa chọn dự kiến phục vụ tính ngân sách. Đội nhân lực thực hiện và bằng chứng an toàn được hoàn thiện trong quá trình chuẩn bị, trước khi trình hồ sơ vận hành.
               </p>
             </Notice>
           )}
@@ -735,7 +730,7 @@ export function CrmWorkforceWorkspace({
 
           {preparation?.requiresReplanning && waiting && (
             <Notice title="Cần đối chiếu yêu cầu trước đó đã bị hủy" tone="warning">
-              <p>Kiểm tra lại định biên, đội nhân lực và người phụ trách trước khi gửi yêu cầu chuẩn bị chuyến mới.</p>
+              <p>Đối chiếu người phụ trách và các blocker của bước gửi chuẩn bị từ máy chủ.</p>
             </Notice>
           )}
 

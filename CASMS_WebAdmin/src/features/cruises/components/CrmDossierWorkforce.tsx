@@ -69,7 +69,7 @@ export function CrmDossierWorkforce({
         <p className={styles.muted}>Bản chụp định biên và đội nhân lực đã lưu trong hồ sơ nộp duyệt (chỉ xem).</p>
         {snapshotRequirement && (
           <RecordFacts entries={[
-            ['Mã định biên trong hồ sơ', `${snapshotRequirement.requirementCode ?? '—'}${snapshotRequirement.revision != null ? ` · Phiên bản ${snapshotRequirement.revision}` : ''}`],
+            ['Mã định biên trong hồ sơ', `${snapshotRequirement.requirementCode ?? '—'}${snapshotRequirement.businessVersion != null ? ` · Phiên bản ${snapshotRequirement.businessVersion}` : snapshotRequirement.revision != null ? ` · Lần cập nhật ${snapshotRequirement.revision}` : ''}`],
             ['Thuyền viên tối thiểu', snapshotRequirement.minCrew != null ? `${snapshotRequirement.minCrew} người` : '—'],
             ['Buồng phòng tối thiểu', snapshotRequirement.minHousekeeping != null ? `${snapshotRequirement.minHousekeeping} người` : '—'],
             ['Hành khách phục vụ tối đa', snapshotRequirement.maxServicePassengers != null ? `${snapshotRequirement.maxServicePassengers} khách` : '—'],
@@ -144,7 +144,7 @@ export function CrmDossierWorkforce({
               <>
                 <div className={styles.econTitleGroup}>
                   <strong>
-                    {summary.requirement.requirementCode} · Phiên bản {summary.requirement.revision}
+                    {summary.requirement.requirementCode} · {summary.requirement.businessVersion != null ? `Phiên bản ${summary.requirement.businessVersion}` : `Lần cập nhật ${summary.requirement.revision}`}
                   </strong>
                   <Badge label={reqLifecycle.badgeLabel} tone={reqLifecycle.badgeTone} />
                 </div>
@@ -247,7 +247,7 @@ export function CrmDossierWorkforce({
           <p className={styles.muted}>Dữ liệu đóng băng tại thời điểm nộp hồ sơ gần nhất (chỉ xem).</p>
           {snapshotRequirement && (
             <RecordFacts entries={[
-              ['Mã định biên đã gửi', `${snapshotRequirement.requirementCode ?? '—'}${snapshotRequirement.revision != null ? ` · Phiên bản ${snapshotRequirement.revision}` : ''}`],
+              ['Mã định biên đã gửi', `${snapshotRequirement.requirementCode ?? '—'}${snapshotRequirement.businessVersion != null ? ` · Phiên bản ${snapshotRequirement.businessVersion}` : snapshotRequirement.revision != null ? ` · Lần cập nhật ${snapshotRequirement.revision}` : ''}`],
               ['Thuyền viên tối thiểu', snapshotRequirement.minCrew != null ? `${snapshotRequirement.minCrew} người` : '—'],
               ['Buồng phòng tối thiểu', snapshotRequirement.minHousekeeping != null ? `${snapshotRequirement.minHousekeeping} người` : '—'],
             ]} />
