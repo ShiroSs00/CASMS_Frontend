@@ -165,7 +165,7 @@ export function groupWorkforceRolesByDepartment(
   return { groups, totalHeadcount, roleCount }
 }
 
-export type RequirementLifecycleKind = 'APPROVED' | 'ESTIMATE' | 'DRAFT' | 'RETIRED'
+export type RequirementLifecycleKind = 'APPROVED' | 'ESTIMATE' | 'DRAFT' | 'RETIRED' | 'SCHEDULED' | 'EXPIRED' | 'UNKNOWN'
 
 export type RequirementLifecycleMeta = {
   kind: RequirementLifecycleKind
@@ -181,7 +181,10 @@ export function resolveRequirementLifecycle(input: {
   operationalReady?: boolean
   planningReady?: boolean
   dataOrigin?: string | null
-}): RequirementLifecycleMeta {
+  effectiveStatus?: string | null
+  effectiveFrom?: string | null
+  effectiveTo?: string | null
+}, today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())): RequirementLifecycleMeta {
   const status = (input.status ?? '').trim().toUpperCase()
   const origin = (input.dataOrigin ?? '').trim().toUpperCase()
 
@@ -196,12 +199,24 @@ export function resolveRequirementLifecycle(input: {
     }
   }
 
+  if (status === 'APPROVED') {
+    const lifecycle = input.effectiveStatus ?? (input.effectiveFrom && input.effectiveFrom > today ? 'SCHEDULED' : input.effectiveTo && input.effectiveTo <= today ? 'EXPIRED' : 'EFFECTIVE')
+    if (lifecycle === 'SCHEDULED' || lifecycle === 'EXPIRED') return {
+      kind: lifecycle,
+      badgeLabel: lifecycle === 'SCHEDULED' ? 'Chờ áp dụng' : 'Hết hiệu lực',
+      badgeTone: lifecycle === 'SCHEDULED' ? 'warning' : 'neutral',
+      sectionTitle: 'Định biên nhân lực đã xác nhận áp dụng',
+      validityTitle: lifecycle === 'SCHEDULED' ? 'Chưa đến ngày áp dụng' : 'Đã hết thời gian hiệu lực',
+      validityMessage: 'Chỉ sử dụng khi thời gian hiệu lực bao phủ toàn bộ chuyến khởi hành.',
+    }
+  }
+
   if (status === 'APPROVED' || (status === '' && input.operationalReady === true)) {
     return {
       kind: 'APPROVED',
-      badgeLabel: 'Đã duyệt · Có hiệu lực vận hành',
+      badgeLabel: 'Đang áp dụng',
       badgeTone: 'success',
-      sectionTitle: 'Định biên nhân lực vận hành đã duyệt',
+      sectionTitle: 'Định biên áp dụng',
       validityTitle: null,
       validityMessage: null,
     }
@@ -219,10 +234,10 @@ export function resolveRequirementLifecycle(input: {
     }
   }
 
-  if (status === 'ESTIMATE' || origin === 'ESTIMATE' || input.planningReady === true || input.operationalReady === false) {
+  if (status === 'ESTIMATE' || (status === '' && (origin === 'ESTIMATE' || input.planningReady === true))) {
     return {
       kind: 'ESTIMATE',
-      badgeLabel: 'Dự toán ngân sách · Không phải định biên duyệt',
+      badgeLabel: 'Định biên tham khảo',
       badgeTone: 'warning',
       sectionTitle: 'Định biên dự toán ngân sách (Chưa phải định biên vận hành đã duyệt)',
       validityTitle: 'Cảnh báo hiệu lực: Đây chỉ là dự toán ngân sách, không phải định biên an toàn hay định biên đã duyệt',
@@ -232,11 +247,11 @@ export function resolveRequirementLifecycle(input: {
   }
 
   return {
-    kind: 'DRAFT',
-    badgeLabel: 'Chưa xác nhận hiệu lực vận hành',
+    kind: 'UNKNOWN',
+    badgeLabel: 'Chưa xác định trạng thái',
     badgeTone: 'warning',
     sectionTitle: 'Định biên nhân lực (Chưa duyệt vận hành)',
     validityTitle: 'Hồ sơ chưa xác nhận hiệu lực vận hành',
-    validityMessage: 'Cần Quản lý vận hành rà soát và phê duyệt định biên chính thức trước khi triển khai chuyến.',
+    validityMessage: 'Tải lại dữ liệu hoặc liên hệ người quản lý để đối chiếu trạng thái định biên.',
   }
 }

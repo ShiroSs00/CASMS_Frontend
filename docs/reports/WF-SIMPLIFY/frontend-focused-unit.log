@@ -1,0 +1,29 @@
+✔ ECO-R1.1: api-permissions.json grants inventory-summary to preparation roles without CABIN_READ (7.2824ms)
+✔ ECO-R1.1: decodeCruiseInventorySummary validates canonical additive limits and rejects mismatches (1.7074ms)
+✔ ECO-R1.2: mixed single/double room capacity formula and HALF_UP derived occupancy (0.6647ms)
+✔ ECO-R1.3: checkAssumption & package assumption validation (Cases A–E) (3.2283ms)
+✔ ECO-HF01: complete room-mix constraints, minimum operational passengers and cabin-type normalization (2.2101ms)
+✔ ECO-HF03, HF04 & HF05: exact BE enums/blockers, canonical readback comparison, and strict shipId/totalSlots decoding (1.1193ms)
+✔ ECO-R1.4: checkForecast decodes 13 additive fields and allows negative profit/margin/contribution (2.4212ms)
+✔ ECO-R1.5 & ECO-R1.6: economics blocker separation and OPS readiness mapping (0.762ms)
+✔ ECO-R1.7: supplier scope query building, internal isolation and identity-specific delete recovery (1.0456ms)
+✔ canonical coordinator and supplier guide remain distinct through edit serialization (3.4164ms)
+✔ legacy guide stays readable but is not silently promoted into a new coordinator mutation (0.8486ms)
+✔ coordinator endpoints use the latest verified coordinatorUserId PATCH DTO (75.1119ms)
+✔ workforce recovery restores only the same actor/cruise and retains assignment identities (1.0916ms)
+✔ company staff recovery survives reload, rejects other scope and requires exact canonical role/managers (1.0086ms)
+✔ FE-WF-06 structured approval error classifies internal vs supplier blockers without raw codes (1.6572ms)
+✔ FE-WF-NAM-01 business errors and canonical role labels avoid raw technical leakage (2.3995ms)
+✔ MF2-FINAL-LIVE tourGroupConfirmGate strictly allows only supplierCoverageConfirmed === true (0.486ms)
+✔ effective lifecycle has future/current/expired/unknown states and exclusive end (2.568ms)
+✔ new requirement failure reasons have distinct business copy (0.9548ms)
+✔ save-and-apply and successor each use a single mutation with revision (88.4296ms)
+✔ work-plan does not fabricate zero demand on malformed response (17.0771ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5932.8369

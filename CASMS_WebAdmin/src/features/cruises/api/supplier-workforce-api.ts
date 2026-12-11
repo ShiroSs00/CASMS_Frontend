@@ -164,6 +164,8 @@ export function decodeRequirement(raw: unknown): ResolvedRequirement | null {
   return {
     requirementId: raw.requirementId,
     requirementCode: raw.requirementCode,
+    businessVersion: isNonNegativeInt(raw.businessVersion) && raw.businessVersion > 0 ? raw.businessVersion : null,
+    predecessorId: isNonEmptyString(raw.predecessorId) ? raw.predecessorId : null,
     revision: raw.revision,
     shipId: typeof raw.shipId === 'string' ? raw.shipId : null,
     shipTypeId: typeof raw.shipTypeId === 'string' ? raw.shipTypeId : null,

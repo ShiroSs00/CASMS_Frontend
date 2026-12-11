@@ -106,8 +106,9 @@ export type StaffingRequest = {
   planResetImpact?: { needsToReplaceOnSave: number; assignmentsToClear: number } | null
 }
 export type WorkPlan = {
+  allowedActions: string[]
   windows: { windowId: string; resourceId: string; definitionId: string; kind: 'SERVICE'|'ONBOARD'|'SHORE';
-    name: string; startsAt: string; endsAt: string; userIds: string[]; requiredStaffCount?: number;
+    name: string; startsAt: string; endsAt: string; userIds: string[]; requiredStaffCount?: number; operationalWindow?: boolean;
     staff?: { userId: string; fullName?: string | null }[] }[]
   serviceAssignments: { userId: string; serviceId: string; serviceName: string; fullName?: string | null; operationalWindowId?: string | null }[]
 }
@@ -327,9 +328,19 @@ export const staffingApi = {
   pipeline: (signal: AbortSignal) => apiRequest<StaffingRequest[]>(path+'/pipeline', { signal }),
   detail: (id: string, signal?: AbortSignal) =>
     apiRequest<StaffingRequest>(path+'/'+encodeURIComponent(id), { signal }).then(value => decodeSnapshot(value, id)),
-  workPlan: (id: string, signal: AbortSignal) => apiRequest<WorkPlan>(`/cruise/${encodeURIComponent(id)}/staff/work-plan`, { signal }),
-  candidates: (id: string, kind: WorkPlan['windows'][number]['kind'], resourceId: string, signal: AbortSignal) =>
-    apiRequest<Candidate[]>(`/cruise/${encodeURIComponent(id)}/staff/candidates?${new URLSearchParams({kind,resourceId})}`, {signal}),
+  internalWorkInbox: (signal: AbortSignal) => apiRequest<{ cruiseId: string; cruiseCode: string; cruiseName: string }[]>('/staff/internal-work-inbox', { signal }),
+  async workPlan(id: string, signal?: AbortSignal): Promise<WorkPlan> {
+    const plan = await apiRequest<WorkPlan>(`/cruise/${encodeURIComponent(id)}/staff/work-plan`, { signal })
+    if (!plan || !Array.isArray(plan.windows) || !Array.isArray(plan.allowedActions)
+      || plan.allowedActions.some(action => typeof action !== 'string')
+      || plan.windows.some(w => !w.windowId || !Array.isArray(w.userIds) || !Number.isSafeInteger(w.requiredStaffCount) || (w.requiredStaffCount ?? -1) < 0)) {
+      throw new ApiError('Chưa xác minh được nhu cầu nhân sự nội bộ. Tải lại dữ liệu.', 502)
+    }
+    return plan
+  },
+  assignOperationalWindow: (cruise: string, user: string, windowId: string) => apiRequest<void>(`${staffPath(cruise,user)}/operational-windows/${encodeURIComponent(windowId)}`, { method: 'PUT' }),
+  candidates: (id: string, kind: WorkPlan['windows'][number]['kind'], resourceId: string, signal: AbortSignal, windowId?: string) =>
+    apiRequest<Candidate[]>(`/cruise/${encodeURIComponent(id)}/staff/candidates?${new URLSearchParams({kind,resourceId,...(windowId ? {windowId} : {})})}`, {signal}),
   async preparation(id: string, signal?: AbortSignal) {
     const value = await apiRequest<Preparation>(planPath(id), { signal })
     if (!value || !nonNegativeInteger(value.scheduleRevision) || typeof value.hasOperatingBudget !== 'boolean'

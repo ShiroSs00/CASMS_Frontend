@@ -93,6 +93,8 @@ export type ResolvedRequirement = {
   requirementId: string
   requirementCode: string
   revision: number
+  businessVersion?: number | null
+  predecessorId?: string | null
   shipId: string | null
   shipTypeId: string | null
   trafficScope: string | null
@@ -425,8 +427,17 @@ export function formatWorkforceBlocker(raw: string): string {
     V3_CAPTAIN_REQUIRED: 'Chưa có đúng 1 Thuyền trưởng hợp lệ cho chuyến.',
     V3_SHIP_CREW_REQUIRED: 'Chưa có thuyền viên vận hành tàu hợp lệ.',
     V3_HOUSEKEEPING_REQUIRED: 'Chưa có nhân sự buồng phòng hợp lệ.',
-    WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên nhân lực đã duyệt từ Quản lý vận hành cho tàu/phạm vi này.',
-    WORKFORCE_REQUIREMENT_AMBIGUOUS: 'Có nhiều định biên nhân lực trùng khớp — cần Quản lý vận hành rà soát lại.',
+    WORKFORCE_REQUIREMENT_MISSING: 'Chưa có định biên phù hợp với tàu hoặc loại tàu của chuyến.',
+    WORKFORCE_REQUIREMENT_CAPACITY_INSUFFICIENT: 'Định biên không đáp ứng sức chứa tối đa được phép bán của chuyến.',
+    WORKFORCE_REQUIREMENT_NOT_YET_EFFECTIVE: 'Định biên chưa đến ngày hiệu lực khi chuyến khởi hành.',
+    WORKFORCE_REQUIREMENT_EXPIRED: 'Định biên đã hết hiệu lực trước ngày khởi hành.',
+    WORKFORCE_REQUIREMENT_WINDOW_NOT_COVERED: 'Định biên không bao phủ toàn bộ thời gian chuyến.',
+    WORKFORCE_REQUIREMENT_SCOPE_MISMATCH: 'Định biên chưa phù hợp phạm vi vận hành của chuyến.',
+    WORKFORCE_REQUIREMENT_ESTIMATE_ONLY: 'Chỉ có định biên tham khảo. Cần thiết lập định biên vận hành hợp lệ.',
+    WORKFORCE_REQUIREMENT_AMBIGUOUS: 'Có nhiều định biên phù hợp. Quản lý vận hành cần đối soát.',
+    WORKFORCE_REQUIREMENT_SUCCESSOR_SOURCE_INVALID: 'Chỉ tạo phiên bản mới từ định biên đã xác nhận áp dụng.',
+    WORKFORCE_REQUIREMENT_REVISION_STALE: 'Định biên đã thay đổi. Tải lại và đối chiếu trước khi lưu.',
+
     CRUISE_WORKFORCE_INCOMPLETE: 'Nhân lực thực tế chưa đáp ứng đủ điều kiện vận hành để gửi yêu cầu chuẩn bị chuyến.',
     CRUISE_WORKFORCE_CAPACITY_MISMATCH: 'Đội nhân lực không khớp sức chứa hành khách, số cabin hoặc phạm vi tàu của chuyến.',
     CRUISE_WORKFORCE_SCOPE_FORBIDDEN: 'Tài khoản không có quyền hoặc không thuộc phạm vi phụ trách chuyến này.',

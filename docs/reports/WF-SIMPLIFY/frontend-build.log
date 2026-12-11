@@ -1,0 +1,85 @@
+
+> casms-web-admin@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 3072 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                         1.34 kB │ gzip:   0.57 kB
+dist/assets/ModelViewerPage-JIONAnq3.css                0.62 kB │ gzip:   0.30 kB
+dist/assets/CatalogPicker-BLUFrTm9.css                  0.75 kB │ gzip:   0.32 kB
+dist/assets/trip-duration-BdocVt78.css                  1.34 kB │ gzip:   0.53 kB
+dist/assets/CustomerShipExplorer-B7UXTteA.css           2.38 kB │ gzip:   0.84 kB
+dist/assets/shore-excursions-CBvUqqr5.css               4.21 kB │ gzip:   1.22 kB
+dist/assets/passenger-charges-CftBmIL2.css              5.65 kB │ gzip:   1.52 kB
+dist/assets/tour-groups-BZp3QfdE.css                    6.95 kB │ gzip:   1.71 kB
+dist/assets/activities-CO5euoO9.css                     7.98 kB │ gzip:   2.13 kB
+dist/assets/service-packages-D3ZI55Q9.css               9.89 kB │ gzip:   2.36 kB
+dist/assets/itineraries-mbbZRNg8.css                   11.35 kB │ gzip:   2.71 kB
+dist/assets/employees-CTS1n3WK.css                     13.01 kB │ gzip:   2.98 kB
+dist/assets/regulations-BJWhYky4.css                   16.51 kB │ gzip:   3.46 kB
+dist/assets/operational-issues-x4q-foRA.css            20.15 kB │ gzip:   4.32 kB
+dist/assets/ModelCanvas-d7vT8Rlb.css                   31.68 kB │ gzip:   5.83 kB
+dist/assets/suppliers-CNyfgX5X.css                     38.30 kB │ gzip:   6.78 kB
+dist/assets/ui-DDHF5W6H.css                            39.86 kB │ gzip:   7.32 kB
+dist/assets/ship-deck-cabin-DN7HvS-1.css               54.41 kB │ gzip:   8.70 kB
+dist/assets/trip-planning-forLR2HS.css                 59.49 kB │ gzip:  10.41 kB
+dist/assets/index-DcpIKXMH.css                        108.27 kB │ gzip:  19.75 kB
+dist/assets/cruises-WfiUoFhN.css                      232.06 kB │ gzip:  35.72 kB
+dist/assets/CollectionSummary-UPgDOGvC.js               0.04 kB │ gzip:   0.06 kB
+dist/assets/cruise-packages-OL9IBYTa.js                 0.06 kB │ gzip:   0.08 kB
+dist/assets/ShipImportPage-D2zXIbgh.js                  0.15 kB │ gzip:   0.15 kB
+dist/assets/ProgramOperationsRoute-BCbGW90B.js          0.29 kB │ gzip:   0.21 kB
+dist/assets/CrmCruiseRegulationsRoute-BtroQpnL.js       0.31 kB │ gzip:   0.22 kB
+dist/assets/AdminCruiseDetailPage-CGPO3TTA.js           0.32 kB │ gzip:   0.22 kB
+dist/assets/preview-proof-D0QkAkbo.js                   0.41 kB │ gzip:   0.30 kB
+dist/assets/design-number-BUn5qyWS.js                   0.43 kB │ gzip:   0.33 kB
+dist/assets/AdminBookingPages-DJw9Z8Og.js               0.56 kB │ gzip:   0.29 kB
+dist/assets/service-labels-bNwAao0j.js                  0.56 kB │ gzip:   0.42 kB
+dist/assets/ShoreExcursionDetailRoute-ylceLKg6.js       0.56 kB │ gzip:   0.32 kB
+dist/assets/usePageActivation-BB4sr_is.js               0.81 kB │ gzip:   0.44 kB
+dist/assets/PassengerManifestPage-BTztD22O.js           0.88 kB │ gzip:   0.60 kB
+dist/assets/AdminOverviewPage-DBwc9DuD.js               0.89 kB │ gzip:   0.56 kB
+dist/assets/AdminStaffFunctionPage-BO1M567l.js          0.89 kB │ gzip:   0.51 kB
+dist/assets/regulation-labels-BJxEQ76Z.js               1.08 kB │ gzip:   0.67 kB
+dist/assets/LegacyTourGroupRoute-CK7uTEyv.js            1.79 kB │ gzip:   0.97 kB
+dist/assets/AsmProgramResourceBoundary-C-TtcT14.js      2.11 kB │ gzip:   1.16 kB
+dist/assets/bundle-manifest-Yyr4kXoR.js                 2.53 kB │ gzip:   1.30 kB
+dist/assets/CatalogPicker-D0fYJlA1.js                   2.83 kB │ gzip:   1.43 kB
+dist/assets/cruise-context-CKtAC1iZ.js                  3.36 kB │ gzip:   1.23 kB
+dist/assets/journey-time-su3nOQ9f.js                    5.99 kB │ gzip:   2.44 kB
+dist/assets/ble-DYVgBv1h.js                             6.13 kB │ gzip:   2.29 kB
+dist/assets/CustomerShipExplorer-CN1sxPbw.js            7.09 kB │ gzip:   2.81 kB
+dist/assets/activity-catalog-CXdfL3WL.js                7.25 kB │ gzip:   2.39 kB
+dist/assets/workforce-roles-CKQo2uhy.js                 7.84 kB │ gzip:   2.70 kB
+dist/assets/model-Bqn738yg.js                           9.34 kB │ gzip:   3.90 kB
+dist/assets/PassengerTrackingPage-9mESKi8f.js           9.61 kB │ gzip:   3.50 kB
+dist/assets/trip-duration-C_T409o9.js                  11.02 kB │ gzip:   3.95 kB
+dist/assets/passenger-charges-CX-TKc3n.js              38.85 kB │ gzip:  11.53 kB
+dist/assets/operational-issues-BumiFuEZ.js             49.08 kB │ gzip:  13.27 kB
+dist/assets/ModelViewerPage-CP7vTua5.js                59.58 kB │ gzip:  16.27 kB
+dist/assets/tour-groups-CANDs9sB.js                    64.57 kB │ gzip:  17.13 kB
+dist/assets/employees-DDo_v68g.js                      65.50 kB │ gzip:  18.18 kB
+dist/assets/shore-excursions-BPi1APFh.js               72.88 kB │ gzip:  18.68 kB
+dist/assets/api-_hBA2kFx.js                            76.88 kB │ gzip:  21.56 kB
+dist/assets/itineraries-BKvdmD6I.js                    77.67 kB │ gzip:  21.19 kB
+dist/assets/jsx-runtime-YTLtPxpk.js                    89.24 kB │ gzip:  29.60 kB
+dist/assets/service-packages-Y4QtQxn3.js               99.39 kB │ gzip:  26.50 kB
+dist/assets/regulations-BEBf7uTP.js                   101.48 kB │ gzip:  26.79 kB
+dist/assets/activities-CNnZ-lsE.js                    103.56 kB │ gzip:  28.17 kB
+dist/assets/trip-planning-D9dn-HKb.js                 202.49 kB │ gzip:  54.80 kB
+dist/assets/ship-deck-cabin-AT9h-WPD.js               203.13 kB │ gzip:  54.81 kB
+dist/assets/ui-DWAF5RuL.js                            307.15 kB │ gzip:  54.99 kB
+dist/assets/suppliers-CR6xkLqi.js                     331.91 kB │ gzip:  80.97 kB
+dist/assets/ModelCanvas-qW_rFlV1.js                   648.77 kB │ gzip: 164.15 kB
+dist/assets/index-B5adilYX.js                         846.93 kB │ gzip: 231.85 kB
+dist/assets/cruises-Cpjk7Zry.js                     1,534.83 kB │ gzip: 390.25 kB
+
+[plugin builtin:vite-reporter]
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 4.92s

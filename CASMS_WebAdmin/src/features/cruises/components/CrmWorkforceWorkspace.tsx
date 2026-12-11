@@ -110,7 +110,7 @@ function RequirementSummary({
       <div className={styles.requirementStatusRow}>
         <div>
           <strong className={styles.requirementCodeHeading}>
-            {requirement.requirementCode} · Phiên bản {requirement.revision}
+            {requirement.requirementCode} · {requirement.businessVersion != null ? `Phiên bản ${requirement.businessVersion}` : `Lần cập nhật ${requirement.revision}`}
           </strong>
         </div>
         <Badge label={lifecycle.badgeLabel} tone={lifecycle.badgeTone} />

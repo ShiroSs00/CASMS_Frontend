@@ -22,13 +22,6 @@ import {
 import { RoleCountsEditor } from '../components/RoleCountsEditor'
 import styles from '../components/SupplierOperations.module.css'
 
-const statusMeta: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' | 'info' }> = {
-  DRAFT: { label: 'Bản nháp · Chưa hiệu lực', tone: 'warning' },
-  APPROVED: { label: 'Đã duyệt vận hành', tone: 'success' },
-  ESTIMATE: { label: 'Dự toán ngân sách · Chưa duyệt', tone: 'warning' },
-  RETIRED: { label: 'Ngừng áp dụng', tone: 'neutral' },
-}
-
 const trafficScopeLabels: Record<string, string> = {
   DOMESTIC: 'Nội địa',
   INTERNATIONAL: 'Quốc tế',
@@ -86,14 +79,20 @@ export function WorkforceRequirementsPage() {
   const [ships, setShips] = useState<ShipReference[]>([])
   const [shipTypes, setShipTypes] = useState<ReferenceOption[]>([])
   const [statusFilter, setStatusFilter] = useState('')
+  const [search, setSearch] = useState('')
+  const [targetFilter, setTargetFilter] = useState('')
+  const [scopeFilter, setScopeFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [catalogWarning, setCatalogWarning] = useState<string | null>(null)
   const [shipsFailed, setShipsFailed] = useState(false)
   const [shipTypesFailed, setShipTypesFailed] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [saveErrorCode, setSaveErrorCode] = useState('')
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState('')
+  const [saveUnknown, setSaveUnknown] = useState(false)
+  const saveRecovery = useRef<{ code: string; minRevision: number; apply: boolean } | null>(null)
   const [tick, setTick] = useState(0)
   const lock = useRef(false)
 
@@ -129,7 +128,7 @@ export function WorkforceRequirementsPage() {
   useEffect(() => {
     const controller = new AbortController()
     void Promise.allSettled([
-      workforceRequirementApi.list(statusFilter ? { status: statusFilter } : undefined, controller.signal),
+      workforceRequirementApi.list(undefined, controller.signal),
       supplierV3Api.listShips(controller.signal),
       supplierV3Api.listShipTypeOptions(controller.signal),
     ]).then(([reqRes, shipRes, typeRes]) => {
@@ -140,6 +139,11 @@ export function WorkforceRequirementsPage() {
         return
       }
       setRows(reqRes.value)
+      const recovery = saveRecovery.current
+      if (recovery && reqRes.value.some(row => row.requirementCode === recovery.code && row.revision >= recovery.minRevision && (!recovery.apply || row.status === 'APPROVED'))) {
+        saveRecovery.current = null
+        setSaveUnknown(false)
+      }
       const failedCatalogs: string[] = []
       if (shipRes.status === 'fulfilled') {
         setShips(shipRes.value)
@@ -164,13 +168,28 @@ export function WorkforceRequirementsPage() {
       setLoading(false)
     })
     return () => controller.abort()
-  }, [statusFilter, tick])
+  }, [tick])
 
   const shipNameById = useMemo(() => new Map(ships.map(s => [s.id, `${s.name} (${s.code})`])), [ships])
   const shipTypeNameById = useMemo(() => new Map(shipTypes.map(t => [t.id, t.label])), [shipTypes])
 
+  const visibleRows = rows.filter(item => {
+    const lifecycle = resolveRequirementLifecycle(item).kind
+    const text = [item.requirementCode, item.evidence, shipNameById.get(item.shipId ?? ''), shipTypeNameById.get(item.shipTypeId ?? '')].join(' ').toLocaleLowerCase('vi')
+    return (!search.trim() || text.includes(search.trim().toLocaleLowerCase('vi')))
+      && (!targetFilter || item.shipId === targetFilter || item.shipTypeId === targetFilter)
+      && (!scopeFilter || item.trafficScope === scopeFilter)
+      && (!statusFilter || lifecycle === statusFilter)
+  })
+
+  async function viewVersion(id: string) {
+    try { setDetailTarget(await workforceRequirementApi.detail(id)) }
+    catch (cause) { setActionError(formatSupplierV3Error(cause, 'Chưa tải được phiên bản định biên.')) }
+  }
+
   function openNew() {
     setActionError(null)
+    setSaveErrorCode('')
     setActionSuccess(null)
     setForm({
       requirementCode: '',
@@ -191,17 +210,18 @@ export function WorkforceRequirementsPage() {
 
   function openEdit(item: WorkforceRequirement) {
     setActionError(null)
+    setSaveErrorCode('')
     setActionSuccess(null)
     setForm({
-      requirementCode: item.requirementCode,
+      requirementCode: item.status === 'APPROVED' ? '' : item.requirementCode,
       shipTypeId: item.shipTypeId ?? '',
       shipId: item.shipId ?? '',
       trafficScope: item.trafficScope,
       maxServicePassengers: String(item.maxServicePassengers),
       minCrew: String(item.minCrew),
       minHousekeeping: String(item.minHousekeeping),
-      effectiveFrom: item.effectiveFrom,
-      effectiveTo: item.effectiveTo ?? '',
+      effectiveFrom: item.status === 'APPROVED' ? item.effectiveTo ?? '' : item.effectiveFrom,
+      effectiveTo: item.status === 'APPROVED' ? '' : item.effectiveTo ?? '',
       evidence: item.evidence,
     })
     setRoleEntries(roleCountsToEntries(item.minimumRoleCounts))
@@ -211,7 +231,8 @@ export function WorkforceRequirementsPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (!isOps || lock.current) return
+    if (!isOps || lock.current || saveUnknown) return
+    const intent = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('data-intent') === 'SAVE_AND_APPLY' ? 'SAVE_AND_APPLY' : 'SAVE_DRAFT'
     const supported=[...(references.data?.crewPositions??[]),...(references.data?.housekeepingPositions??[])]
     if (!references.data || roleEntries.some(row=>!supported.includes(row.positionCode))) { setActionError('Chọn chức danh được máy chủ hỗ trợ. Các giá trị cũ được giữ để đối chiếu.'); return }
     const parsedRoles = entriesToRoleCounts(roleEntries)
@@ -221,6 +242,7 @@ export function WorkforceRequirementsPage() {
     }
     const payload: WorkforceRequirementInput = {
       requirementCode: form.requirementCode.trim(),
+      intent,
       shipTypeId: form.shipTypeId || null,
       shipId: form.shipId || null,
       trafficScope: form.trafficScope,
@@ -235,23 +257,31 @@ export function WorkforceRequirementsPage() {
     }
     lock.current = true
     setBusyKey('save')
+    setSaveErrorCode('')
     setActionError(null)
     setActionSuccess(null)
     try {
-      if (editor === 'new') {
-        await workforceRequirementApi.create(payload)
-        setActionSuccess('Đã tạo định biên nhân lực mới.')
-      } else if (editor) {
-        await workforceRequirementApi.update(editor.requirementId, {
-          ...payload,
-          expectedRevision: editor.revision,
-        })
-        setActionSuccess(`Đã cập nhật định biên ${editor.requirementCode}.`)
+      const saved = editor === 'new'
+        ? await workforceRequirementApi.create(payload)
+        : editor?.status === 'APPROVED'
+          ? await workforceRequirementApi.successor(editor.requirementId, { ...payload, expectedRevision: editor.revision })
+          : editor ? await workforceRequirementApi.update(editor.requirementId, { ...payload, expectedRevision: editor.revision }) : null
+      if (!saved) return
+      const fresh = await workforceRequirementApi.detail(saved.requirementId)
+      if (fresh.revision < saved.revision || intent === 'SAVE_AND_APPLY' && fresh.status !== 'APPROVED') {
+        throw new Error('Chưa xác minh được kết quả lưu và áp dụng. Tải lại danh sách để đối chiếu.')
       }
+      setActionSuccess(intent === 'SAVE_AND_APPLY' ? 'Đã lưu và xác nhận áp dụng định biên theo thời gian hiệu lực.' : 'Đã lưu bản nháp định biên.')
       setEditor(null)
       reload()
     } catch (err) {
-      setActionError(formatSupplierV3Error(err, 'Không thể lưu định biên nhân lực tàu.'))
+      if (mutationOutcomeUnknown(err)) {
+        saveRecovery.current = { code: payload.requirementCode, minRevision: editor && editor !== 'new' && editor.status !== 'APPROVED' ? editor.revision + 1 : 1, apply: intent === 'SAVE_AND_APPLY' }
+        setSaveUnknown(true)
+      }
+      const code = err && typeof err === 'object' && 'code' in err && typeof err.code === 'string' ? err.code : ''
+      setSaveErrorCode(code)
+      setActionError(code.startsWith('WORKFORCE_') ? workforceRequirementBlockerLabel(code) : formatSupplierV3Error(err, 'Không thể lưu định biên nhân lực tàu.'))
     } finally {
       lock.current = false
       setBusyKey('')
@@ -313,7 +343,7 @@ export function WorkforceRequirementsPage() {
     try {
       const approved = await workforceRequirementApi.approve(targetId, targetRevision)
       closeApproveModal()
-      setActionSuccess(`Đã phê duyệt định biên ${approved.requirementCode} (phiên bản ${approved.revision}).`)
+      setActionSuccess(`Đã xác nhận áp dụng định biên ${approved.requirementCode} (phiên bản ${approved.businessVersion ?? 1}).`)
       reload()
     } catch (err) {
       if (mutationOutcomeUnknown(err)) {
@@ -366,19 +396,23 @@ export function WorkforceRequirementsPage() {
         <Panel title="Danh mục định biên áp dụng cho tàu và loại tàu">
           <div className={styles.stack}>
             <div className={styles.rowBetween}>
+              <Field htmlFor="wr-search" label="Tìm định biên"><input id="wr-search" type="search" value={search} onChange={e => setSearch(e.target.value)} /></Field>
+              <Field htmlFor="wr-target-filter" label="Tàu hoặc loại tàu"><select id="wr-target-filter" value={targetFilter} onChange={e => setTargetFilter(e.target.value)}><option value="">Tất cả</option>{ships.map(ship => <option key={ship.id} value={ship.id}>{ship.name}</option>)}{shipTypes.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}</select></Field>
+              <Field htmlFor="wr-scope-filter" label="Phạm vi vận hành"><select id="wr-scope-filter" value={scopeFilter} onChange={e => setScopeFilter(e.target.value)}><option value="">Tất cả</option><option value="DOMESTIC">Nội địa</option><option value="INTERNATIONAL">Quốc tế</option><option value="ALL">Tất cả tuyến</option></select></Field>
               <Field htmlFor="wr-status" label="Trạng thái">
                 <select
                   id="wr-status"
                   value={statusFilter}
                   onChange={e => {
-                    setLoading(true)
                     setStatusFilter(e.target.value)
                   }}
                 >
                   <option value="">Tất cả</option>
                   <option value="DRAFT">Bản nháp</option>
-                  <option value="APPROVED">Đã phê duyệt</option>
-                  <option value="ESTIMATE">Ước tính</option>
+                  <option value="SCHEDULED">Chờ áp dụng</option>
+                  <option value="APPROVED">Đang áp dụng</option>
+                  <option value="EXPIRED">Hết hiệu lực</option>
+                  <option value="ESTIMATE">Định biên tham khảo</option>
                   <option value="RETIRED">Ngừng áp dụng</option>
                 </select>
               </Field>
@@ -405,15 +439,15 @@ export function WorkforceRequirementsPage() {
                 <p>{error}</p>
                 <Button tone="secondary" size="compact" autoWidth onClick={reload}>Thử lại</Button>
               </Notice>
-            ) : rows.length === 0 ? (
+            ) : visibleRows.length === 0 ? (
               <Empty title="Chưa có định biên nhân lực phù hợp bộ lọc" />
             ) : (
               <DataTable
                 label="Danh sách định biên nhân lực"
                 headers={['Mã định biên', 'Phạm vi áp dụng', 'Định biên & Chứng chỉ', 'Hiệu lực', 'Trạng thái', 'Thao tác']}
               >
-                {rows.map(item => {
-                  const meta = statusMeta[item.status] ?? { label: item.status, tone: 'neutral' as const }
+                {visibleRows.map(item => {
+                  const meta = resolveRequirementLifecycle(item)
                   const canEditRow = isOps && item.canEdit
                   const canApproveRow = isOps && item.canApprove
                   const credCount = Object.keys(item.credentialRequirements ?? {}).length
@@ -426,7 +460,7 @@ export function WorkforceRequirementsPage() {
                     <tr key={item.requirementId}>
                       <th scope="row">
                         <div>{item.requirementCode}</div>
-                        <div className={styles.muted}>Phiên bản {item.revision}</div>
+                        <div className={styles.muted}>Phiên bản {item.businessVersion ?? 1}</div>
                       </th>
                       <td>
                         <div>{trafficScopeLabels[item.trafficScope] ?? item.trafficScope} · Tối đa {item.maxServicePassengers} khách</div>
@@ -441,7 +475,7 @@ export function WorkforceRequirementsPage() {
                       </td>
                       <td>{formatIsoDate(item.effectiveFrom)} – {item.effectiveTo ? formatIsoDate(item.effectiveTo) : 'Không giới hạn'}</td>
                       <td className={styles.requirementStatusCell}>
-                        <Badge label={meta.label} tone={meta.tone} />
+                        <Badge label={meta.badgeLabel} tone={meta.badgeTone} />
                         {item.blockers.length > 0 && (
                           <div className={styles.muted} style={{ marginTop: 'var(--space-1)' }}>
                             <strong>Cần hoàn thiện ({item.blockers.length}):</strong>{' '}
@@ -472,9 +506,10 @@ export function WorkforceRequirementsPage() {
                               busy={busyKey === `approve:${item.requirementId}`}
                               onClick={() => void openApprove(item)}
                             >
-                              Phê duyệt
+                              Xác nhận áp dụng
                             </Button>
                           )}
+                          {isOps && item.status === 'APPROVED' && <Button tone="text" size="compact" autoWidth onClick={() => openEdit(item)}>Tạo phiên bản mới</Button>}
                           {isOps && item.status === 'APPROVED' && (
                             <Button
                               tone="text"
@@ -498,13 +533,19 @@ export function WorkforceRequirementsPage() {
       </div>
 
       {detailTarget && (() => {
-        const detailLifecycle = resolveRequirementLifecycle({ status: detailTarget.status })
+        const detailLifecycle = resolveRequirementLifecycle(detailTarget)
         return (
           <Modal wide title={`Định biên ${detailTarget.requirementCode}`} onClose={() => setDetailTarget(null)} protectChanges={false} footer={<Button tone="secondary" onClick={() => setDetailTarget(null)}>Đóng</Button>}>
             <div className={styles.requirementStatusHead}>
-              <span>Phiên bản {detailTarget.revision} · {trafficScopeLabels[detailTarget.trafficScope] ?? detailTarget.trafficScope} · Tối đa {detailTarget.maxServicePassengers} khách</span>
+              <span>Phiên bản {detailTarget.businessVersion ?? 1} · {trafficScopeLabels[detailTarget.trafficScope] ?? detailTarget.trafficScope} · Tối đa {detailTarget.maxServicePassengers} khách</span>
               <Badge label={detailLifecycle.badgeLabel} tone={detailLifecycle.badgeTone} />
             </div>
+            <section aria-label="Lịch sử phiên bản">
+              <h4>Lịch sử phiên bản</h4>
+              {detailTarget.predecessorId && <Button tone="text" onClick={() => void viewVersion(detailTarget.predecessorId!)}>Xem phiên bản trước</Button>}
+              {rows.filter(row => row.predecessorId === detailTarget.requirementId).map(row => <Button key={row.requirementId} tone="text" onClick={() => void viewVersion(row.requirementId)}>Xem phiên bản {row.businessVersion ?? 1} · {row.requirementCode}</Button>)}
+              {!detailTarget.predecessorId && !rows.some(row => row.predecessorId === detailTarget.requirementId) && <p>Chưa có phiên bản liên kết.</p>}
+            </section>
             {detailLifecycle.validityTitle && (
               <Notice title={detailLifecycle.validityTitle} tone="warning">
                 {detailLifecycle.validityMessage && <p>{detailLifecycle.validityMessage}</p>}
@@ -520,19 +561,27 @@ export function WorkforceRequirementsPage() {
       {editor && (
         <Modal
           wide
-          title={editor === 'new' ? 'Tạo định biên nhân lực' : `Chỉnh sửa định biên ${editor.requirementCode}`}
+          title={editor === 'new' ? 'Tạo định biên nhân lực' : editor.status === 'APPROVED' ? 'Phiên bản định biên mới' : `Chỉnh sửa định biên ${editor.requirementCode}`}
           busy={busyKey === 'save'}
           onClose={() => setEditor(null)}
           footer={
             <>
               <Button tone="secondary" onClick={() => setEditor(null)}>Hủy</Button>
-              <Button type="submit" form="workforce-req-form" busy={busyKey === 'save'}>Lưu định biên</Button>
+              <Button tone="secondary" type="submit" form="workforce-req-form" data-intent="SAVE_DRAFT" disabled={saveUnknown || busyKey === 'save'}>Lưu bản nháp</Button>
+              <Button type="submit" form="workforce-req-form" data-intent="SAVE_AND_APPLY" disabled={saveUnknown} busy={busyKey === 'save'}>Lưu và áp dụng</Button>
             </>
           }
         >
           <form id="workforce-req-form" className={styles.stack} onSubmit={e => void save(e)}>
+            {actionError && <Notice title="Chưa lưu được định biên" tone="error">{actionError}</Notice>}
+            {saveUnknown && <Notice title="Chưa xác định kết quả lưu" tone="warning">Kết nối bị gián đoạn. Tải lại danh sách và đối chiếu mã định biên trước khi gửi lại.
+              <Button tone="secondary" type="button" onClick={() => { setEditor(null); reload() }}>Đối chiếu danh sách</Button>
+            </Notice>}
+            {editor !== 'new' && editor.status === 'APPROVED' && <Notice title="Bảo toàn phiên bản đã áp dụng">Nhập mã phiên bản mới. Thời gian áp dụng không được chồng lấn phiên bản trước; bản cũ và hồ sơ chuyến đã chốt được giữ nguyên.</Notice>}
+            <p>Lưu bản nháp để tiếp tục chỉnh sửa. Lưu và áp dụng sẽ kiểm tra đầy đủ điều kiện và ghi nhận người xác nhận.</p>
+            <h3>Phạm vi áp dụng</h3>
             <div className={styles.formGrid}>
-              <Field htmlFor="wr-code" label="Mã định biên *">
+              <Field error={(saveErrorCode === 'WORKFORCE_REQUIREMENT_DUPLICATE' || saveErrorCode === 'WORKFORCE_REQUIREMENT_REVISION_STALE') ? actionError ?? undefined : undefined} htmlFor="wr-code" label="Mã định biên *">
                 <input id="wr-code" required value={form.requirementCode} onChange={e => setForm(f => ({ ...f, requirementCode: e.target.value }))} />
               </Field>
               <Field htmlFor="wr-scope" label="Phạm vi tuyến *">
@@ -542,7 +591,7 @@ export function WorkforceRequirementsPage() {
                   <option value="ALL">Tất cả tuyến</option>
                 </select>
               </Field>
-              <Field htmlFor="wr-ship" label="Áp dụng riêng cho tàu (chọn tàu hoặc loại tàu)">
+              <Field error={(saveErrorCode === 'WORKFORCE_REQUIREMENT_TARGET_REQUIRED' || saveErrorCode === 'WORKFORCE_REQUIREMENT_SHIP_NOT_FOUND') ? actionError ?? undefined : undefined} htmlFor="wr-ship" label="Áp dụng riêng cho tàu (chọn tàu hoặc loại tàu)">
                 <select
                   id="wr-ship"
                   value={form.shipId}
@@ -560,7 +609,7 @@ export function WorkforceRequirementsPage() {
                   )}
                 </select>
               </Field>
-              <Field htmlFor="wr-shiptype" label="Áp dụng theo loại tàu (chọn tàu hoặc loại tàu)">
+              <Field error={(saveErrorCode === 'WORKFORCE_REQUIREMENT_TARGET_REQUIRED' || saveErrorCode === 'WORKFORCE_REQUIREMENT_SHIP_TYPE_NOT_FOUND') ? actionError ?? undefined : undefined} htmlFor="wr-shiptype" label="Áp dụng theo loại tàu (chọn tàu hoặc loại tàu)">
                 <select
                   id="wr-shiptype"
                   value={form.shipTypeId}
@@ -581,17 +630,14 @@ export function WorkforceRequirementsPage() {
               <Field htmlFor="wr-pax" label="Hành khách phục vụ tối đa *">
                 <input id="wr-pax" type="number" min={1} required value={form.maxServicePassengers} onChange={e => setForm(f => ({ ...f, maxServicePassengers: e.target.value }))} />
               </Field>
+            </div>
+            <h3>Nhu cầu nhân lực tối thiểu</h3>
+            <div className={styles.formGrid}>
               <Field htmlFor="wr-crew" label="Thuyền viên tối thiểu *">
                 <input id="wr-crew" type="number" min={1} required value={form.minCrew} onChange={e => setForm(f => ({ ...f, minCrew: e.target.value }))} />
               </Field>
               <Field htmlFor="wr-hk" label="Buồng phòng tối thiểu *">
                 <input id="wr-hk" type="number" min={1} required value={form.minHousekeeping} onChange={e => setForm(f => ({ ...f, minHousekeeping: e.target.value }))} />
-              </Field>
-              <Field htmlFor="wr-from" label="Hiệu lực từ *">
-                <input id="wr-from" type="date" required value={form.effectiveFrom} onChange={e => setForm(f => ({ ...f, effectiveFrom: e.target.value }))} />
-              </Field>
-              <Field htmlFor="wr-to" label="Hiệu lực đến">
-                <input id="wr-to" type="date" value={form.effectiveTo} onChange={e => setForm(f => ({ ...f, effectiveTo: e.target.value }))} />
               </Field>
             </div>
 
@@ -601,6 +647,7 @@ export function WorkforceRequirementsPage() {
               onChange={setRoleEntries}
             />
 
+            <h3>Điều kiện vận hành</h3>
             <div className={styles.stack}>
               <div className={styles.rowBetween}>
                 <strong>Điều kiện chứng chỉ (bảo toàn khi cập nhật)</strong>
@@ -647,16 +694,25 @@ export function WorkforceRequirementsPage() {
               )}
             </div>
 
-            <Field htmlFor="wr-evidence" label="Căn cứ định biên *">
+            <Field error={(saveErrorCode === 'WORKFORCE_REQUIREMENT_EVIDENCE_REQUIRED') ? actionError ?? undefined : undefined} htmlFor="wr-evidence" label="Căn cứ định biên *">
               <textarea id="wr-evidence" rows={3} required value={form.evidence} onChange={e => setForm(f => ({ ...f, evidence: e.target.value }))} />
             </Field>
+            <h3>Hiệu lực</h3>
+            <div className={styles.formGrid}>
+              <Field error={(saveErrorCode === 'WORKFORCE_REQUIREMENT_DATES_INVALID' || saveErrorCode === 'WORKFORCE_REQUIREMENT_SCOPE_OVERLAP') ? actionError ?? undefined : undefined} htmlFor="wr-from" label="Hiệu lực từ *">
+                <input id="wr-from" type="date" required value={form.effectiveFrom} onChange={e => setForm(f => ({ ...f, effectiveFrom: e.target.value }))} />
+              </Field>
+              <Field error={(saveErrorCode === 'WORKFORCE_REQUIREMENT_DATES_INVALID' || saveErrorCode === 'WORKFORCE_REQUIREMENT_SCOPE_OVERLAP') ? actionError ?? undefined : undefined} htmlFor="wr-to" label="Hiệu lực đến">
+                <input id="wr-to" type="date" value={form.effectiveTo} onChange={e => setForm(f => ({ ...f, effectiveTo: e.target.value }))} />
+              </Field>
+            </div>
           </form>
         </Modal>
       )}
 
       {approveTarget && (
         <Modal
-          title={`Phê duyệt định biên ${approveTarget.requirementCode}?`}
+          title={`Xác nhận áp dụng định biên ${approveTarget.requirementCode}?`}
           busy={busyKey === `approve:${approveTarget.requirementId}`}
           onClose={closeApproveModal}
           footer={
@@ -680,7 +736,7 @@ export function WorkforceRequirementsPage() {
                   disabled={approveLoading || !approveVerified || !approveTarget.canApprove}
                   onClick={() => void confirmApprove()}
                 >
-                  Xác nhận phê duyệt
+                  Xác nhận áp dụng
                 </Button>
               )}
             </>

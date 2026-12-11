@@ -312,6 +312,7 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
       direct: true,
       items: [
         { icon: 'usersRound', label: 'Quản lý nhân viên', to: '/hr/employees', permissionMode: 'ANY', permissions: ['USER_READ'] },
+        { icon: 'clipboardCheck', label: 'Phân công nhân sự', to: '/hr/staffing', permissionMode: 'ALL', permissions: ['CRUISE_STAFF_ASSIGN', 'CRUISE_STAFF_READ'] },
       ],
     },
   ],
