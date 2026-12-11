@@ -33,6 +33,7 @@ export function CrmDossierNavigation({
             key={key}
             tone="text"
             size="compact"
+            className={styles.dossierNavItem}
             aria-current={current === key ? 'page' : undefined}
             aria-controls={`crm-dossier-${key}`}
             onClick={() => onChange(key)}

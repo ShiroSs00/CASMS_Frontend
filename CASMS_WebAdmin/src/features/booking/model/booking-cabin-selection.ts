@@ -1,5 +1,11 @@
 import type { CruisePackageCatalog } from '@/domain/cruise-package'
-import type { AvailableCabin, BookingPersonDraft } from '../api/real-booking-api'
+import { approvedRoomPriceAmount, type AvailableCabin, type BookingPersonDraft } from '../api/real-booking-api'
+
+export const CABIN_ONLY_MAX_PASSENGERS_PER_ROOM = 2
+
+export type CabinEligibilityOptions = {
+  cabinOnly?: boolean
+}
 
 /**
  * Matches BE BookingResourceSelection group normalization without auto-merging
@@ -30,6 +36,7 @@ export function eligibleCabins(
   passengers: BookingPersonDraft[],
   index: number,
   catalog?: CruisePackageCatalog | null,
+  options?: CabinEligibilityOptions,
 ): AvailableCabin[] {
   const person = passengers[index]
   if (!person || person.cabinSelectionMode === 'CATEGORY_HOLD') return []
@@ -42,6 +49,13 @@ export function eligibleCabins(
       (other, i) => normalizedGroupKey(other, i) !== groupKey && other.cabinId === cabin.cabinId,
     )
     if (selectedByOtherGroup) return false
+
+    if (options?.cabinOnly) {
+      if (cabin.remainingCapacity !== cabin.capacity) return false
+      if (approvedRoomPriceAmount(cabin) === null) return false
+      if (members.length < 1 || members.length > CABIN_ONLY_MAX_PASSENGERS_PER_ROOM) return false
+      return cabin.capacity >= members.length
+    }
 
     if (catalog?.fareManaged) {
       if (cabin.remainingCapacity !== cabin.capacity) return false
@@ -66,13 +80,14 @@ export function applyCabinToGroup(
   cabinId: string,
   cabins: AvailableCabin[],
   catalog?: CruisePackageCatalog | null,
+  options?: CabinEligibilityOptions,
 ): BookingPersonDraft[] {
   const memberSet = new Set(groupMemberIndices(passengers, index))
   if (!memberSet.size) return passengers
   if (!cabinId) {
     return passengers.map((p, i) => (memberSet.has(i) ? { ...p, cabinId: '' } : p))
   }
-  if (!eligibleCabins(cabins, passengers, index, catalog).some(c => c.cabinId === cabinId)) {
+  if (!eligibleCabins(cabins, passengers, index, catalog, options).some(c => c.cabinId === cabinId)) {
     return passengers
   }
   return passengers.map((p, i) => (memberSet.has(i) ? { ...p, cabinId } : p))
@@ -83,11 +98,12 @@ export function invalidateIncompatibleGroupCabins(
   passengers: BookingPersonDraft[],
   cabins: AvailableCabin[],
   catalog?: CruisePackageCatalog | null,
+  options?: CabinEligibilityOptions,
 ): BookingPersonDraft[] {
   return passengers.map((person, index) => {
     if (!person.cabinId) return person
     if (person.cabinSelectionMode === 'CATEGORY_HOLD') return { ...person, cabinId: '' }
-    const stillEligible = eligibleCabins(cabins, passengers, index, catalog).some(
+    const stillEligible = eligibleCabins(cabins, passengers, index, catalog, options).some(
       c => c.cabinId === person.cabinId,
     )
     return stillEligible ? person : { ...person, cabinId: '' }

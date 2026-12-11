@@ -5,6 +5,11 @@ import { isPricedRoom, isWholeVnd, roomCapacity, roomLimit } from '../model/cabi
 import { normalizeVoucherCode } from './v3-addons-api'
 
 export type AvailableCabin = { cabinId: string; cabinNumber: string; deckId: string | null; deckNumber: number | null; deckName: string | null; cabinType: string; capacity: number; remainingCapacity: number; isAccessible: boolean | null; priceMultiplier?: number | null; estimatedPrice?: number | null; approvedRoomPriceVnd?: number | null }
+export function approvedRoomPriceAmount(cabin: Pick<AvailableCabin, 'approvedRoomPriceVnd'> | null | undefined): number | null {
+  const value = cabin?.approvedRoomPriceVnd
+  return isWholeVnd(value) && value > 0 ? value : null
+}
+
 export type CabinAllocationGroupOption = {
   cabinGroupKey: string
   cabinType: string | null
@@ -98,7 +103,7 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
   }))
   const passengers = context.passengers.map((person, index) => {
     const source = (row.passengers as Record<string, unknown>[])[index]
-    if (['dateOfBirth', 'nationality', 'email', 'phoneNumber'].some(key => source[key] != null && typeof source[key] !== 'string')
+    if (['dateOfBirth', 'nationality', 'email', 'phoneNumber', 'cabinType', 'requestedCabinCategory'].some(key => source[key] != null && typeof source[key] !== 'string')
       || (source.dateOfBirth != null && (!/^\d{4}-\d{2}-\d{2}$/.test(String(source.dateOfBirth)) || !Number.isFinite(Date.parse(String(source.dateOfBirth))) || new Date(String(source.dateOfBirth)).toISOString().slice(0, 10) !== source.dateOfBirth))) throw new Error('Thông tin hồ sơ hành khách không hợp lệ.')
     // Do not render or carry the Backend's protected document-number field.
     return { ...person, cabinType: typeof source.cabinType === 'string' ? source.cabinType : null,
@@ -128,7 +133,14 @@ function decodeListItem(value: unknown): BookingListItem {
   return { ...summary, createdAt: row.createdAt as string ?? null, agreedFareAmount: row.agreedFareAmount as number ?? null, currency: row.currency as string ?? null, departureDatetime: row.departureDatetime as string ?? null, passengerCount: row.passengerCount as number ?? null }
 }
 const path = (id: string) => '/booking/' + encodeURIComponent(id)
-export function serializeCabinSelection(person:BookingPersonDraft,quote=false) {
+export function serializeCabinSelection(person:BookingPersonDraft,quote=false,options?:{cabinOnly?:boolean}) {
+  if(options?.cabinOnly){
+    return {
+      cabinId:person.cabinId,
+      cabinSelectionMode:'PHYSICAL_CABIN' as const,
+      cabinGroupKey:person.cabinId?`CABIN:${person.cabinId}`:undefined,
+    }
+  }
   const fare=Boolean(person.farePackageOfferId||person.farePackagePriceRevisionId||person.cabinSelectionMode==='CATEGORY_HOLD')
   if(!fare)return {cabinId:person.cabinId,tourPackageId:person.tourPackageId||(quote?null:undefined)}
   return {cabinId:person.cabinSelectionMode==='CATEGORY_HOLD'?null:person.cabinId,tourPackageId:person.tourPackageId||undefined,
@@ -209,6 +221,7 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
       errors['real-booking-cruise'] = 'Cần danh sách phòng trống và ít nhất một hành khách.'
     }
     if (!errors['real-booking-cruise']) {
+      const isCabinOnly = cruise?.saleScope === 'CABIN_ONLY'
       draft.passengers.forEach(person => { if (person.cabinId) used.set(person.cabinId, (used.get(person.cabinId) ?? 0) + 1) })
       if (draft.cabinOnly && used.size > roomLimit) errors['real-booking-cruise'] = 'Chọn tối đa 50 phòng cho mỗi yêu cầu báo giá.'
       draft.passengers.forEach((person, index) => {
@@ -227,10 +240,14 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
         const cabin = cabins?.find(item => item.cabinId === person.cabinId)
         const groupKey = person.cabinGroupKey?.trim() || (person.cabinId ? 'CABIN:' + person.cabinId : `UNASSIGNED_PHYSICAL:${index}`)
         const existingOwner = cabin ? cabinOwners.get(cabin.cabinId) : undefined
+        const cabinCount = cabin ? (used.get(cabin.cabinId) ?? 0) : 0
         if (!cabin) errors[`person-${index}-cabinId`] = 'Vui lòng chọn phòng còn trống.'
         else if (draft.cabinOnly && (!isPricedRoom(cabin) || (used.get(cabin.cabinId) ?? 0) > roomCapacity(cabin))) errors[`person-${index}-cabinId`] = 'Chọn phòng trống nguyên phòng, có giá đã duyệt và đủ chỗ cho nhóm tối đa hai khách.'
         else if (existingOwner && existingOwner !== groupKey) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} đã được chọn cho nhóm khác; mỗi nhóm cần một phòng riêng.`
-        else if ((used.get(cabin.cabinId) ?? 0) > cabin.remainingCapacity) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chỉ còn ${cabin.remainingCapacity} chỗ cho nhóm của bạn.`
+        else if (isCabinOnly && cabin.remainingCapacity !== cabin.capacity) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} không còn trống nguyên phòng.`
+        else if (isCabinOnly && approvedRoomPriceAmount(cabin) === null) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chưa có giá phòng được xác nhận.`
+        else if (isCabinOnly && cabinCount > 2) errors[`person-${index}-cabinId`] = `Phòng độc lập nhận tối đa 2 khách mỗi phòng (đang chọn ${cabinCount} khách cho phòng ${cabin.cabinNumber}).`
+        else if (cabinCount > cabin.remainingCapacity) errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chỉ còn ${cabin.remainingCapacity} chỗ cho nhóm của bạn.`
         else if(fare&&cabin.remainingCapacity!==cabin.capacity)errors[`person-${index}-cabinId`]='Cabin đã có phân bổ khác; chọn cabin còn nguyên khả năng đáp ứng nhóm.'
         if (cabin && !existingOwner) cabinOwners.set(cabin.cabinId, groupKey)
       })
