@@ -20,7 +20,15 @@ export function versionView(raw: CurrentVersion): Version {
   for(const stop of raw.stops){
     if(stop.visits!=null&&(!Array.isArray(stop.visits)||stop.visits.some(v=>!v||typeof v.clientKey!=='string'||!v.clientKey.trim()||typeof v.destinationId!=='string'||!v.destinationId.trim()||!Number.isSafeInteger(v.sequence)||v.sequence<1||v.destinationName!=null&&typeof v.destinationName!=='string')||new Set(stop.visits.map(v=>v.clientKey)).size!==stop.visits.length||new Set(stop.visits.map(v=>v.sequence)).size!==stop.visits.length))throw new PlanningFault('Danh sách điểm tham quan của lần ghé chưa hợp lệ. Không thể ghi đè lịch trình.',502)
   }
-  return { ...raw, days: raw.days.map(d => ({...d,key:d.dayId ?? `${raw.versionId}:day:${d.dayNumber}`})), stops: raw.stops.map(s=>({...s,visits:s.visits??undefined})), entries: raw.entries.map(e=>({...e,sourceId:e.kind==='SERVING_WINDOW'?e.serviceId:e.kind==='ONBOARD_ACTIVITY'?e.sourceActivityId??null:e.sourceExcursionId??null})) }
+  return {
+    ...raw,
+    days: raw.days.map(d => ({ ...d, key: d.dayId ?? `${raw.versionId}:day:${d.dayNumber}` })),
+    stops: raw.stops.map(s => ({ ...s, visits: s.visits ?? undefined })),
+    entries: raw.entries.map(e => ({
+      ...e,
+      sourceId: e.kind === 'SERVING_WINDOW' ? e.serviceId : e.kind === 'ONBOARD_ACTIVITY' ? e.sourceActivityId ?? null : e.sourceExcursionId ?? null,
+    })),
+  }
 }
 const localTime = (value: string | null) => {
   if(!value)return value

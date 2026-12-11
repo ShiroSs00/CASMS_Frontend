@@ -13,7 +13,7 @@ export function createModelScene(host: HTMLDivElement, onPick: (name: string)=>v
   scene.add(new THREE.HemisphereLight(0xffffff,0x526477,2.8))
   const light=new THREE.DirectionalLight(0xffffff,3); light.position.set(80,180,110); scene.add(light)
   const fill=new THREE.DirectionalLight(0xe6f3ff,2); fill.position.set(-80,40,-100); scene.add(fill)
-  let root: THREE.Group | null=null, disposed=false, highlight:THREE.BoxHelper|null=null
+  let root: THREE.Group | null=null, disposed=false, highlight:THREE.BoxHelper|null=null, rafId:number|null=null
   const overlay=new THREE.Group();scene.add(overlay);let placing=false
   const render=()=>{if(!disposed) renderer.render(scene,camera)}
   controls.addEventListener('change',render)
@@ -37,7 +37,7 @@ export function createModelScene(host: HTMLDivElement, onPick: (name: string)=>v
   function clearMarkers(){while(overlay.children.length){const child=overlay.children[0];overlay.remove(child);disposeRoot(child)}}
   renderer.domElement.addEventListener('pointerdown',down);renderer.domElement.addEventListener('pointerup',pick);renderer.domElement.addEventListener('webglcontextlost',onLost)
   return {
-    async load(bytes:ArrayBuffer){const manager=new THREE.LoadingManager();manager.setURLModifier(url=>{if(!url.startsWith('blob:')&&!url.startsWith('data:'))throw new Error('Model GLB tham chiếu tài nguyên ngoài gói. Cần gói GLB tự chứa.');return url});const gltf=await new GLTFLoader(manager).parseAsync(bytes,'');if(disposed){disposeRoot(gltf.scene);return {meshCount:0}}if(root){scene.remove(root);disposeRoot(root)}clearHighlight();root=gltf.scene;let meshCount=0;root.traverse(node=>{if(node instanceof THREE.Mesh)meshCount+=1});scene.add(root);syncSize();frame(bounds());requestAnimationFrame(()=>{if(!disposed&&root){syncSize();frame(bounds())}});return {meshCount}},
+    async load(bytes:ArrayBuffer){const manager=new THREE.LoadingManager();manager.setURLModifier(url=>{if(!url.startsWith('blob:')&&!url.startsWith('data:'))throw new Error('Model GLB tham chiếu tài nguyên ngoài gói. Cần gói GLB tự chứa.');return url});const gltf=await new GLTFLoader(manager).parseAsync(bytes,'');if(disposed){disposeRoot(gltf.scene);return {meshCount:0}}if(root){scene.remove(root);disposeRoot(root);root=null}clearHighlight();root=gltf.scene;let meshCount=0;root.traverse(node=>{if(node instanceof THREE.Mesh)meshCount+=1});scene.add(root);syncSize();frame(bounds());if(rafId!==null)cancelAnimationFrame(rafId);rafId=requestAnimationFrame(()=>{rafId=null;if(!disposed&&root){syncSize();frame(bounds())}});return {meshCount}},
     view:(view:CameraView)=>frame(bounds(),view),
     zoom:(factor:number)=>{camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target);controls.update();render()},
     select:(name:string,focus:boolean)=>{clearHighlight();const object=root?.getObjectByName(name);if(!object){render();return false}highlight=new THREE.BoxHelper(object,0xf4ac28);highlight.material.depthTest=false;highlight.material.transparent=true;highlight.renderOrder=20;scene.add(highlight);if(focus)frame(new THREE.Box3().setFromObject(object));else render();return true},
@@ -45,7 +45,7 @@ export function createModelScene(host: HTMLDivElement, onPick: (name: string)=>v
     markers:(markers:SceneMarker[])=>{clearMarkers();const scale=Math.max(bounds().getSize(new THREE.Vector3()).length()/250,.18);for(const marker of markers){const group=new THREE.Group();group.name=marker.id;group.position.set(marker.position.x,marker.position.y+.04,marker.position.z);const geometry=marker.radius?new THREE.RingGeometry(marker.radius*.97,marker.radius,72):new THREE.SphereGeometry(scale,14,10);const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:marker.color,transparent:true,opacity:.85,side:THREE.DoubleSide,depthTest:false}));if(marker.radius)mesh.rotation.x=-Math.PI/2;mesh.renderOrder=10;mesh.userData.markerId=marker.id;group.add(mesh);overlay.add(group)}render()},
     focusMarker:(id:string)=>{const target=overlay.getObjectByName(id);if(target)frame(new THREE.Box3().setFromObject(target));return Boolean(target)},
     placement:(value:boolean)=>{placing=value;renderer.domElement.style.cursor=value?'crosshair':'grab'},
-    dispose:()=>{disposed=true;resize.disconnect();controls.dispose();clearHighlight();clearMarkers();if(root)disposeRoot(root);renderer.domElement.removeEventListener('pointerdown',down);renderer.domElement.removeEventListener('pointerup',pick);renderer.domElement.removeEventListener('webglcontextlost',onLost);renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove()},
+    dispose:()=>{if(disposed)return;disposed=true;if(rafId!==null){cancelAnimationFrame(rafId);rafId=null}resize.disconnect();controls.removeEventListener('change',render);controls.dispose();clearHighlight();clearMarkers();if(root){scene.remove(root);disposeRoot(root);root=null}renderer.domElement.removeEventListener('pointerdown',down);renderer.domElement.removeEventListener('pointerup',pick);renderer.domElement.removeEventListener('webglcontextlost',onLost);renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove()},
   }
 }
 export type ModelScene = ReturnType<typeof createModelScene>

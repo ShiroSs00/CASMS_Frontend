@@ -56,6 +56,147 @@ export const entitlementSchema = z.object({
   blockers: z.array(z.object({ code: z.string(), message: z.string(), dependencyId: uuid.nullish() })), canRegister: z.boolean(),
 });
 export type Entitlement = z.infer<typeof entitlementSchema>;
+
+export const KNOWN_ENTITLEMENT_INCLUSIONS = new Set([
+  'INCLUDED',
+  'UNLIMITED_INCLUDED',
+  'LIMITED_INCLUDED',
+  'OPTIONAL',
+  'NOT_INCLUDED',
+]);
+
+export const KNOWN_ENTITLEMENT_STATUSES = new Set(['ACTIVE', 'INACTIVE']);
+
+export type EntitlementStateKind =
+  | 'inactive'
+  | 'expired'
+  | 'not-started'
+  | 'excluded'
+  | 'unknown'
+  | 'blocked'
+  | 'exhausted'
+  | 'unlimited'
+  | 'limited'
+  | 'unverified-quota';
+
+const ACTIVE_PENDING_SERVICE_STATUSES = new Set(['REQUESTED', 'ACCEPTED', 'IN_PROGRESS']);
+const ACTIVE_PENDING_REG_STATUSES = new Set(['PENDING', 'CONFIRMED']);
+const COMPLETED_OP_STATUSES = new Set(['COMPLETED']);
+const CLOSED_OP_STATUSES = new Set(['CANCELLED', 'REJECTED']);
+
+export function activePendingReservations(row: Entitlement) {
+  return row.registrations.filter(op => {
+    const st = op.status.toUpperCase();
+    if (op.operation_type === 'REGISTRATION') return ACTIVE_PENDING_REG_STATUSES.has(st);
+    return ACTIVE_PENDING_SERVICE_STATUSES.has(st) || st === 'PENDING';
+  });
+}
+
+export function completedEntitlementOperations(row: Entitlement) {
+  return row.registrations.filter(op => COMPLETED_OP_STATUSES.has(op.status.toUpperCase()));
+}
+
+export function closedEntitlementOperations(row: Entitlement) {
+  return row.registrations.filter(op => CLOSED_OP_STATUSES.has(op.status.toUpperCase()));
+}
+
+/**
+ * Shared Backend-aligned service reservation quota check (CruisePackageEntitlementService.requirePendingServiceQuantity):
+ * availableToReserve = max(0, remainingQuantity - otherPendingQuantity)
+ * where remainingQuantity = grantedQuantity - consumedQuantity and otherPendingQuantity excludes the edited request.
+ */
+export function evaluateServiceReservationQuota(
+  grant: Entitlement,
+  requestedQuantity: number,
+  excludeOperationId?: string,
+): { eligible: boolean; availableToReserve: number | null; reason?: string } {
+  if (grant.inclusion === 'UNLIMITED_INCLUDED') {
+    return { eligible: true, availableToReserve: null };
+  }
+  if (grant.inclusion !== 'LIMITED_INCLUDED') {
+    return { eligible: true, availableToReserve: grant.remainingQuantity };
+  }
+  if (grant.remainingQuantity === null) {
+    return {
+      eligible: false,
+      availableToReserve: null,
+      reason: 'Chưa xác minh được định mức còn lại từ hệ thống. Không thể tự coi là không giới hạn.',
+    };
+  }
+  const otherPendingQuantity = activePendingReservations(grant)
+    .filter(
+      op =>
+        op.operation_type === 'SERVICE_REQUEST'
+        && (!excludeOperationId || op.operation_id.toLowerCase() !== excludeOperationId.toLowerCase()),
+    )
+    .reduce((sum, op) => sum + op.quantity, 0);
+  const availableToReserve = Math.max(0, grant.remainingQuantity - otherPendingQuantity);
+  if (requestedQuantity > availableToReserve) {
+    return {
+      eligible: false,
+      availableToReserve,
+      reason:
+        availableToReserve === 0
+          ? 'Định mức quyền lợi khả dụng đã được giữ chỗ hết bởi các yêu cầu đang chờ xử lý.'
+          : `Số lượng yêu cầu vượt quá định mức có thể đặt thêm (${availableToReserve}).`,
+    };
+  }
+  return { eligible: true, availableToReserve };
+}
+
+export function entitlementStateInfo(row: Entitlement, now = Date.now()): {
+  kind: EntitlementStateKind;
+  canReserve: boolean;
+  canUseNow: boolean;
+  canFulfill: boolean;
+  label: string;
+} {
+  if (!KNOWN_ENTITLEMENT_STATUSES.has(row.status) || !KNOWN_ENTITLEMENT_INCLUSIONS.has(row.inclusion)) {
+    return { kind: 'unknown', canReserve: false, canUseNow: false, canFulfill: false, label: 'Cần xác minh tại quầy' };
+  }
+  if (row.status !== 'ACTIVE') {
+    return { kind: 'inactive', canReserve: false, canUseNow: false, canFulfill: false, label: 'Không còn hiệu lực' };
+  }
+  if (row.inclusion === 'OPTIONAL' || row.inclusion === 'NOT_INCLUDED') {
+    return {
+      kind: 'excluded',
+      canReserve: false,
+      canUseNow: false,
+      canFulfill: false,
+      label: row.inclusion === 'OPTIONAL' ? 'Cần mua thêm' : 'Không bao gồm',
+    };
+  }
+  if (row.usageEndsAt && Number.isFinite(Date.parse(row.usageEndsAt)) && Date.parse(row.usageEndsAt) <= now) {
+    return { kind: 'expired', canReserve: false, canUseNow: false, canFulfill: false, label: 'Đã hết thời hạn sử dụng' };
+  }
+  const exhaustedBlocker = row.blockers.some(b => b.code === 'ENTITLEMENT_EXHAUSTED');
+  if (exhaustedBlocker || (row.inclusion !== 'UNLIMITED_INCLUDED' && row.remainingQuantity !== null && row.remainingQuantity <= 0)) {
+    return { kind: 'exhausted', canReserve: false, canUseNow: false, canFulfill: true, label: 'Đã dùng hết định mức' };
+  }
+  const futureWindow = !!(row.usageStartsAt && Number.isFinite(Date.parse(row.usageStartsAt)) && Date.parse(row.usageStartsAt) > now);
+  if (row.blockers.length > 0 || !row.canRegister) {
+    return { kind: 'blocked', canReserve: false, canUseNow: false, canFulfill: true, label: 'Tạm bị chặn sử dụng' };
+  }
+  if (futureWindow) {
+    // Future usage window: valid advance reservations may be permitted for scheduled services,
+    // while immediate on-the-spot usage is not yet open.
+    const hasQuota = row.inclusion === 'UNLIMITED_INCLUDED' || (row.remainingQuantity !== null && row.remainingQuantity > 0);
+    return {
+      kind: 'not-started',
+      canReserve: hasQuota,
+      canUseNow: false,
+      canFulfill: false,
+      label: 'Chưa đến thời hạn sử dụng',
+    };
+  }
+  if (row.inclusion === 'UNLIMITED_INCLUDED') {
+    return { kind: 'unlimited', canReserve: true, canUseNow: true, canFulfill: true, label: 'Không giới hạn theo gói' };
+  }
+  if (row.remainingQuantity === null) {
+    return { kind: 'unverified-quota', canReserve: false, canUseNow: false, canFulfill: true, label: 'Chưa xác minh định mức còn lại' };
+  }
+  return { kind: 'limited', canReserve: true, canUseNow: true, canFulfill: true, label: 'Đang hiệu lực' };
+}
 export function decodeOnboard<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error('Dữ liệu tiện ích chưa hợp lệ. Vui lòng tải lại để kiểm tra.');

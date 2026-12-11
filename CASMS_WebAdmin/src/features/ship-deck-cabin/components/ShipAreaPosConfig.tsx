@@ -30,18 +30,34 @@ const ACTIVITY_POS_PERMISSIONS = [
 const areaLabel = (area: ServiceArea) =>
   serviceAreaName({ name: area.name ?? (area.kind ? serviceType(area.kind) : 'Khu vực chưa đặt tên'), kind: area.kind ?? '' })
 
+function areaServiceReadErrorMessage(error: Error): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return 'Tài khoản không có quyền đọc danh sách dịch vụ của khu vực này.'
+    if (error.status === 404) return 'Không tìm thấy khu vực trên phiên bản mô hình hiện hành.'
+    if (error.status === 409 || error.status === 422) {
+      return error.message || 'Khu vực chưa có phân loại phù hợp để cấu hình dịch vụ.'
+    }
+    return error.message || 'Không tải được dịch vụ của khu vực.'
+  }
+  return 'Kết nối gián đoạn khi tải danh sách dịch vụ của khu vực. Vui lòng thử lại.'
+}
+
 export function ShipAreaPosConfig({
   shipId,
+  modelId = '',
   deckId,
   areasOnDeck,
   allAreas,
   areaUsageById,
+  usagesVerified = false,
 }: {
   shipId: string
+  modelId?: string
   deckId: string
   areasOnDeck: ServiceArea[]
   allAreas: ServiceArea[]
   areaUsageById?: ReadonlyMap<string, string>
+  usagesVerified?: boolean
 }) {
   const access = useSessionAccess()
   const [selectedAreaId, setSelectedAreaId] = useState('')
@@ -61,55 +77,87 @@ export function ShipAreaPosConfig({
   const [copyError, setCopyError] = useState('')
   const lock = useRef(false)
 
-  const serviceEligibleAreas = areasOnDeck.filter(a => areaUsageById?.get(a.id) !== 'ACTIVITY_SPACE')
+  const serviceEligibleAreas = usagesVerified
+    ? areasOnDeck.filter(a => areaUsageById?.get(a.id) === 'SERVICE')
+    : []
+  const posEligibleAreas = usagesVerified
+    ? areasOnDeck.filter(a => {
+        const usage = areaUsageById?.get(a.id)
+        return usage === 'SERVICE' || usage === 'ACTIVITY_SPACE'
+      })
+    : []
   const activeAreaId = serviceEligibleAreas.some(a => a.id === selectedAreaId) ? selectedAreaId : ''
-  const activePosAreaId = areasOnDeck.some(a => a.id === posAreaId) ? posAreaId : ''
+  const activePosAreaId = posEligibleAreas.some(a => a.id === posAreaId) ? posAreaId : ''
   const isActivityPosArea = areaUsageById?.get(activePosAreaId) === 'ACTIVITY_SPACE'
 
   const servicesQuery = useReadQuery(
     `ship-pos-services-catalog:${access.userId}`,
     useCallback(async signal => {
-      const rows = await apiRequest<ServiceOption[]>('/servicepackage/services', { signal })
-      return Array.isArray(rows) ? rows.filter(r => r && r.id && (!r.status || r.status === 'ACTIVE')) : []
+      const rows = await apiRequest<unknown>('/servicepackage/services', { signal })
+      if (!Array.isArray(rows)) {
+        throw new ApiError('Danh mục dịch vụ từ máy chủ không đúng định dạng.', 502)
+      }
+      return (rows as ServiceOption[]).filter(r => r && r.id && (!r.status || r.status === 'ACTIVE'))
     }, []),
   )
 
   const areaServicesQuery = useReadQuery(
-    `ship-area-services:${access.userId}:${shipId}:${activeAreaId}`,
+    `ship-area-services:${access.userId}:${shipId}:${modelId}:${activeAreaId}`,
     useCallback(
       async signal => {
-        if (!activeAreaId) return [] as AreaServiceRow[]
-        return apiRequest<AreaServiceRow[]>(
+        if (!activeAreaId || !usagesVerified) return [] as AreaServiceRow[]
+        const rows = await apiRequest<unknown>(
           `/ships/${encodeURIComponent(shipId)}/areas/${encodeURIComponent(activeAreaId)}/services`,
           { signal },
         )
+        if (!Array.isArray(rows)) {
+          throw new ApiError('Danh sách dịch vụ của khu vực không đúng định dạng.', 502)
+        }
+        return rows as AreaServiceRow[]
       },
-      [shipId, activeAreaId],
+      [shipId, activeAreaId, usagesVerified],
     ),
   )
 
   const terminalsQuery = useReadQuery(
     `ship-pos-terminals:${access.userId}:${shipId}`,
-    useCallback(
-      signal => apiRequest<PosTerminalRow[]>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, { signal }),
-      [shipId],
-    ),
+    useCallback(async signal => {
+      const rows = await apiRequest<unknown>(`/ships/${encodeURIComponent(shipId)}/pos-terminals`, { signal })
+      if (!Array.isArray(rows)) {
+        throw new ApiError('Danh sách máy POS của tàu không đúng định dạng.', 502)
+      }
+      return rows as PosTerminalRow[]
+    }, [shipId]),
   )
 
   const serviceNameById = new Map((servicesQuery.data ?? []).map(s => [s.id, s.name]))
   const areaById = new Map(allAreas.map(a => [a.id, a]))
   const assignedIds = new Set((areaServicesQuery.data ?? []).map(r => r.serviceId))
   const availableServices = (servicesQuery.data ?? []).filter(s => !assignedIds.has(s.id))
+  const activeServiceId = availableServices.some(s => s.id === serviceId) ? serviceId : ''
+  const areaServicesVerified =
+    Boolean(activeAreaId)
+    && usagesVerified
+    && !areaServicesQuery.loading
+    && !areaServicesQuery.refreshing
+    && !areaServicesQuery.stale
+    && !areaServicesQuery.error
+  const servicesCatalogVerified =
+    Boolean(servicesQuery.data)
+    && !servicesQuery.loading
+    && !servicesQuery.refreshing
+    && !servicesQuery.stale
+    && !servicesQuery.error
 
   async function assignService() {
-    if (lock.current || !activeAreaId || !serviceId) return
+    if (lock.current || !usagesVerified || !areaServicesVerified || !servicesCatalogVerified || !activeAreaId || !activeServiceId) return
     lock.current = true
     setAreaBusy(true)
     setAreaError('')
     setAreaSuccess('')
     try {
       await apiRequest(
-        `/ships/${encodeURIComponent(shipId)}/areas/${encodeURIComponent(activeAreaId)}/services/${encodeURIComponent(serviceId)}`,
+        `/ships/${encodeURIComponent(shipId)}/areas/${encodeURIComponent(activeAreaId)}/services/${encodeURIComponent(activeServiceId)}`,
         { method: 'PUT', body: { permissions: null, enabled: true } },
       )
       setServiceId('')
@@ -124,7 +172,7 @@ export function ShipAreaPosConfig({
   }
 
   async function unassignService(targetServiceId: string) {
-    if (lock.current || !activeAreaId) return
+    if (lock.current || !usagesVerified || !areaServicesVerified || !activeAreaId) return
     lock.current = true
     setAreaBusy(true)
     setAreaError('')
@@ -146,7 +194,7 @@ export function ShipAreaPosConfig({
 
   async function createTerminal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (lock.current || !activePosAreaId || !posCode.trim() || !posName.trim()) return
+    if (lock.current || !usagesVerified || !activePosAreaId || !posCode.trim() || !posName.trim()) return
     lock.current = true
     setPosBusy(true)
     setPosError('')
@@ -196,6 +244,14 @@ export function ShipAreaPosConfig({
           <p className={styles.configHint}>Chọn một boong ở phía trên để cấu hình dịch vụ cho khu vực 3D.</p>
         ) : areasOnDeck.length === 0 ? (
           <p className={styles.configHint}>Boong này chưa có khu vực dịch vụ trong mô hình 3D.</p>
+        ) : !usagesVerified ? (
+          <p className={styles.configHint}>Đang xác minh phân loại khu vực của phiên bản mô hình hiện hành.</p>
+        ) : serviceEligibleAreas.length === 0 ? (
+          <Notice title="Chưa có khu vực được phân loại dịch vụ trên boong này" tone="info">
+            <p>
+              Hãy phân loại ít nhất một khu vực trên boong này thành <strong>Khu vực dịch vụ</strong> ở mục Phân loại mục đích sử dụng khu vực phía trên trước khi gắn dịch vụ.
+            </p>
+          </Notice>
         ) : (
           <div className={styles.stack}>
             <div className={styles.filters}>
@@ -222,8 +278,8 @@ export function ShipAreaPosConfig({
               <Field htmlFor="area-pos-select-service" label="Dịch vụ áp dụng" hint={!activeAreaId ? 'Chọn khu vực trên boong trước để gắn dịch vụ.' : servicesQuery.loading ? 'Đang tải danh mục dịch vụ.' : undefined}>
                 <select
                   id="area-pos-select-service"
-                  value={serviceId}
-                  disabled={areaBusy || !activeAreaId || servicesQuery.loading}
+                  value={activeServiceId}
+                  disabled={areaBusy || !activeAreaId || !usagesVerified || !servicesCatalogVerified || !areaServicesVerified}
                   onChange={e => setServiceId(e.target.value)}
                 >
                   <option value="">{servicesQuery.loading ? 'Đang tải dịch vụ…' : 'Chọn dịch vụ để gắn'}</option>
@@ -236,7 +292,7 @@ export function ShipAreaPosConfig({
               </Field>
             </div>
             <div>
-              <Button busy={areaBusy} disabled={!activeAreaId || !serviceId} onClick={() => void assignService()}>
+              <Button busy={areaBusy} disabled={!usagesVerified || !areaServicesVerified || !servicesCatalogVerified || !activeAreaId || !activeServiceId} onClick={() => void assignService()}>
                 Gắn dịch vụ vào khu vực
               </Button>
             </div>
@@ -255,6 +311,7 @@ export function ShipAreaPosConfig({
             {activeAreaId && areaServicesQuery.loading && <Loading label="Đang tải dịch vụ đã gắn…" />}
             {activeAreaId && areaServicesQuery.error && (
               <Notice title="Không tải được dịch vụ của khu vực" tone="error">
+                <p>{areaServiceReadErrorMessage(areaServicesQuery.error)}</p>
                 <Button tone="secondary" onClick={areaServicesQuery.retry}>
                   Thử lại
                 </Button>
@@ -318,7 +375,15 @@ export function ShipAreaPosConfig({
           )
         )}
 
-        {deckId && areasOnDeck.length > 0 ? (
+        {deckId && areasOnDeck.length > 0 && !usagesVerified ? (
+          <p className={styles.configHint}>Đang xác minh phân loại khu vực trước khi đăng ký máy POS.</p>
+        ) : deckId && areasOnDeck.length > 0 && posEligibleAreas.length === 0 ? (
+          <Notice title="Chưa có khu vực đủ điều kiện đặt máy POS trên boong này" tone="info">
+            <p>
+              Máy POS chỉ đăng ký được tại <strong>Khu vực dịch vụ</strong> hoặc <strong>Khu vực hoạt động</strong>. Hãy phân loại khu vực ở mục phía trên trước khi đăng ký máy POS.
+            </p>
+          </Notice>
+        ) : deckId && posEligibleAreas.length > 0 ? (
           <form className={styles.stack} noValidate onSubmit={createTerminal}>
             <div className={styles.posFormGrid}>
               <Field
@@ -334,7 +399,7 @@ export function ShipAreaPosConfig({
                   onChange={e => setPosAreaId(e.target.value)}
                 >
                   <option value="">Chọn khu vực trên boong</option>
-                  {areasOnDeck.map(area => (
+                  {posEligibleAreas.map(area => (
                     <option key={area.id} value={area.id}>
                       {areaLabel(area)}
                     </option>

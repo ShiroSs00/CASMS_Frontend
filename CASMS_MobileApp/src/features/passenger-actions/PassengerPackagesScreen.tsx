@@ -2,21 +2,23 @@ import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AnimatedProgressBar } from '@/components/passenger/AnimatedProgressBar';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing } from '@/constants/ocevie';
+import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import {
   resolveActivityMedia,
   resolveBrandArtwork,
   resolveExcursionMedia,
   resolveServiceMedia,
 } from '@/constants/passenger-media';
+import { ApiError } from '@/lib/api';
 import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 
-import { entitlementInclusions, entitlementStates, EntitlementSummary, entitlementTone } from './EntitlementSummary';
+import { entitlementInclusions, EntitlementSummary, entitlementTone } from './EntitlementSummary';
 import { useOnboardEntitlements, useOnboardKey, useOnboardSelection } from './onboard-context';
-import type { Entitlement } from './onboard-contracts';
+import { entitlementStateInfo, type Entitlement } from './onboard-contracts';
 import { ErrorNotice, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 
 export function PassengerPackagesScreen() {
@@ -44,21 +46,40 @@ function PackageWorkspace() {
   const { bookingId } = useLocalSearchParams<{ bookingId?: string }>();
   const selection = useOnboardSelection(typeof bookingId === 'string' ? bookingId : '');
   const entitlements = useOnboardEntitlements(selection);
-  const [selected, setSelected] = useState<Entitlement | null>(null);
+  // Track selected grantId (never stale object snapshots) so opened detail updates live on refresh.
+  const [selectedGrantId, setSelectedGrantId] = useState<string | null>(null);
 
-  const rows = (entitlements.data ?? []).filter(row => row.bookingPassengerId === selection.bookingPassengerId);
-  const activeRows = rows.filter(row => row.status === 'ACTIVE');
-  const inactiveRows = rows.filter(row => row.status !== 'ACTIVE');
+  const authDenied = entitlements.error instanceof ApiError && [401, 403].includes(entitlements.error.status);
+  const rows = authDenied
+    ? []
+    : (entitlements.data ?? []).filter(row => row.bookingPassengerId === selection.bookingPassengerId);
+  const usableRows = rows.filter(row => entitlementStateInfo(row).canUseNow);
+  const futureReservableRows = rows.filter(row => {
+    const info = entitlementStateInfo(row);
+    return !info.canUseNow && info.canReserve;
+  });
+  const unavailableRows = rows.filter(row => {
+    const info = entitlementStateInfo(row);
+    return !info.canUseNow && !info.canReserve;
+  });
+  const selected = !authDenied && selectedGrantId
+    ? (rows.find(row => row.grantId === selectedGrantId) ?? null)
+    : null;
+  const showingStaleData = !authDenied && !!entitlements.error && rows.length > 0;
 
   const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
-    const tasks: Promise<unknown>[] = [entitlements.refetch(), selection.source.refetch()];
+    const tasks: Promise<unknown>[] = [
+      entitlements.refetch(),
+      selection.source.refetch(),
+    ];
     if (selection.bookingId) tasks.push(selection.booking.refetch());
     await Promise.allSettled(tasks);
   });
 
   function renderBenefitCard(row: Entitlement) {
     const media = benefitMedia(row);
-    const tone = entitlementTone(row.status);
+    const stateInfo = entitlementStateInfo(row);
+    const tone = entitlementTone(row.status, stateInfo.kind);
     const isUnlimited = row.inclusion === 'UNLIMITED_INCLUDED';
     const unit = row.serviceUnitCode ?? row.usageUnit ?? '';
     const hasQuotaNumbers =
@@ -76,7 +97,7 @@ function PackageWorkspace() {
         key={row.grantId}
         accessibilityRole="button"
         accessibilityLabel={`${row.benefitName}. Xem chi tiết quyền lợi`}
-        onPress={() => { if (!selected) setSelected(row); }}
+        onPress={() => { if (!selectedGrantId) setSelectedGrantId(row.grantId); }}
         android_ripple={{ color: brand.tealSoft }}
         style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
         <View style={styles.cardTop}>
@@ -86,7 +107,7 @@ function PackageWorkspace() {
           <View style={styles.cardBody}>
             <View style={[styles.badge, { backgroundColor: tone.background }]}>
               <Text style={[styles.badgeText, { color: tone.foreground }]}>
-                {entitlementStates[row.status] ?? 'Cần kiểm tra'}
+                {stateInfo.label}
               </Text>
             </View>
             <Text style={styles.cardTitle}>{row.benefitName}</Text>
@@ -100,19 +121,17 @@ function PackageWorkspace() {
               ? entitlementInclusions.UNLIMITED_INCLUDED
               : row.remainingQuantity != null
                 ? `Còn lại: ${row.remainingQuantity}${unit ? ` ${unit}` : ''}`
-                : entitlementInclusions[row.inclusion] ?? 'Cần kiểm tra tại quầy'}
+                : entitlementInclusions[row.inclusion] ?? 'Chưa có định mức từ hệ thống'}
           </Text>
           <Text style={styles.detailHint}>Chi tiết ›</Text>
         </View>
 
         {usedRatio !== null && (
-          <View
-            accessibilityRole="progressbar"
+          <AnimatedProgressBar
+            ratio={usedRatio / 100}
+            color={usedRatio >= 100 ? statusColors.error.foreground : brand.teal}
             accessibilityLabel="Tỷ lệ quyền lợi đã sử dụng"
-            accessibilityValue={{ min: 0, max: 100, now: usedRatio }}
-            style={styles.track}>
-            <View style={[styles.fill, { width: `${usedRatio}%` }]} />
-          </View>
+          />
         )}
       </Pressable>
     );
@@ -138,49 +157,76 @@ function PackageWorkspace() {
           {entitlements.fetchStatus === 'paused' && (
             <Text style={ui.body}>Đang chờ kết nối để cập nhật quyền lợi. Hãy kiểm tra mạng.</Text>
           )}
+          {showingStaleData && (
+            <Text style={ui.caption}>
+              Đang hiển thị dữ liệu quyền lợi đã lưu tạm do lỗi kết nối. Kéo xuống để xác minh lại thông tin mới nhất từ máy chủ.
+            </Text>
+          )}
           {!!selection.bookingPassengerId && entitlements.isSuccess && !rows.length && (
             <EmptyState
               title="Chưa có quyền lợi được cấp"
-              description="Hệ thống chưa trả về quyền lợi cho hồ sơ trong chuyến này. Liên hệ quầy nếu bạn cần kiểm tra."
+              description="Hệ thống chưa ghi nhận quyền lợi đã mua cho hồ sơ của bạn trong chuyến này. Liên hệ quầy dịch vụ nếu bạn cần kiểm tra."
             />
           )}
 
           {rows.length > 0 && (
             <View style={styles.overviewCard}>
               <Text style={styles.overviewEyebrow}>{selection.voyage?.cruiseName ?? 'Chuyến đi hiện tại'}</Text>
-              <Text style={styles.overviewCount}>{activeRows.length} quyền lợi đang hiệu lực</Text>
+              <Text style={styles.overviewCount}>{usableRows.length} quyền lợi đang có thể sử dụng</Text>
               <Text style={styles.overviewSub}>
-                Chạm từng mục để xem thời hạn áp dụng, điều kiện và lượt sử dụng đã ghi nhận.
+                {futureReservableRows.length > 0
+                  ? `${futureReservableRows.length} quyền lợi mở đặt trước theo lịch · Chạm từng mục để xem chi tiết.`
+                  : 'Chạm từng mục để xem thời hạn áp dụng, lượt chờ xử lý và định mức đã sử dụng.'}
               </Text>
             </View>
           )}
 
-          {activeRows.length > 0 && (
+          {usableRows.length > 0 && (
             <View style={styles.section}>
-              <SectionHeading title="Đang hiệu lực" />
-              {activeRows.map(renderBenefitCard)}
+              <SectionHeading title="Đang có thể sử dụng" />
+              {usableRows.map(renderBenefitCard)}
             </View>
           )}
 
-          {inactiveRows.length > 0 && (
+          {futureReservableRows.length > 0 && (
             <View style={styles.section}>
-              <SectionHeading title="Không còn hiệu lực" />
-              {inactiveRows.map(renderBenefitCard)}
+              <SectionHeading title="Chưa đến hạn sử dụng (có thể đặt trước)" />
+              {futureReservableRows.map(renderBenefitCard)}
+            </View>
+          )}
+
+          {unavailableRows.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeading title="Đã dùng hết, hết hạn hoặc chưa khả dụng" />
+              {unavailableRows.map(renderBenefitCard)}
             </View>
           )}
 
           <Text style={ui.caption}>
-            Quyền lợi và định mức do hệ thống xác nhận. Thay đổi gói sau đặt chỗ cần được kiểm tra với nhân viên.
+            Quyền lợi và định mức do hệ thống xác nhận riêng cho hồ sơ hành khách của bạn.
           </Text>
 
           <PassengerSheet
             expanded
-            visible={!!selected}
-            contentKey={selected?.grantId}
+            visible={!!selectedGrantId && !authDenied}
+            contentKey={selectedGrantId ?? undefined}
             title="Chi tiết quyền lợi"
-            onClose={() => setSelected(null)}>
-            {selected && <EntitlementSummary rows={[selected]} variant="detail" />}
-            <PassengerButton label="Đóng" onPress={() => setSelected(null)} />
+            onClose={() => setSelectedGrantId(null)}>
+            {entitlements.isFetching && (
+              <Text style={ui.caption}>Đang cập nhật dữ liệu quyền lợi mới nhất…</Text>
+            )}
+            {showingStaleData && (
+              <Text style={ui.caption}>Dữ liệu đang hiển thị là bản lưu tạm chưa xác minh mới nhất.</Text>
+            )}
+            {selected ? (
+              <EntitlementSummary rows={[selected]} variant="detail" />
+            ) : (
+              <EmptyState
+                title="Quyền lợi không còn trong danh sách hiện tại"
+                description="Quyền lợi này không còn khả dụng trong dữ liệu mới nhất của hồ sơ. Hãy đóng và kiểm tra lại danh sách."
+              />
+            )}
+            <PassengerButton label="Đóng" onPress={() => setSelectedGrantId(null)} />
           </PassengerSheet>
         </>
       )}
@@ -189,6 +235,25 @@ function PackageWorkspace() {
 }
 
 const styles = StyleSheet.create({
+  tabRow: { flexDirection: 'row', gap: spacing.xs },
+  tabChip: {
+    flex: 1,
+    minHeight: 42,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+    backgroundColor: lightTheme.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabChipActive: {
+    backgroundColor: brand.tealSoft,
+    borderColor: brand.teal,
+  },
+  tabText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: lightTheme.textSecondary },
+  tabTextActive: { color: brand.tealDark, fontWeight: '700' },
   overviewCard: {
     backgroundColor: brand.navy,
     borderRadius: controls.cardRadius,

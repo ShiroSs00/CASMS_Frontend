@@ -1,7 +1,11 @@
-import type { ReactNode } from 'react'
-import { Badge, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { useCallback, useState, type ReactNode } from 'react'
+import { Badge, Button, DataTable, Empty, Notice, Panel, RecordFacts } from '@/shared/ui'
+import { useSessionAccess } from '@/shared/auth'
 import type { BookingDetail } from '../api/real-booking-api'
-import { bookingMoney } from '../model/booking-presentation'
+import { getContractHtml } from '../api/contract-document-api'
+import { ContractDocumentViewer } from './ContractDocumentViewer'
+import { bookingRoomEvidence } from '../model/cabin-only-booking'
+import { bookingMoney, cabinTypeName } from '../model/booking-presentation'
 import { useDeadlinePassed } from '@/shared/lib/use-deadline'
 import { bookingBirthDate, bookingContractStatus, bookingNationalityName, bookingStatusName, bookingWhen } from '../model/real-booking-view'
 import { BookingInstallments } from './BookingInstallments'
@@ -35,7 +39,15 @@ export function BookingPaymentFacts({ booking }: { booking: BookingDetail }) {
 
 export function BookingRecord({ booking, contractAction, summaryInHeader = false }:
   { booking: BookingDetail; contractAction?: ReactNode; summaryInHeader?: boolean }) {
+  const access = useSessionAccess()
+  const [contractViewerOpen, setContractViewerOpen] = useState(false)
+  const canReadContract = access.status === 'ready' && access.canDo('BOOKING_READ')
+  const loadContract = useCallback(
+    (signal: AbortSignal) => getContractHtml(booking.bookingId, signal),
+    [booking.bookingId],
+  )
   const holdExpired = useDeadlinePassed(booking.holdExpiresAt, booking.bookingStatus === 'Draft')
+  const rooms = bookingRoomEvidence(booking)
   return <div className={styles.sections}>
     <Panel title="Thông tin chuyến">
       <RecordFacts entries={[
@@ -60,13 +72,21 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
       )}
     </Panel>
     <Panel title="Hành khách và cabin" className={styles.table}>
+      {rooms.mode === 'cabin-only' && <div className={styles.registerResults}>
+        <p>Bán phòng độc lập</p>
+        <dl>{rooms.groups.map(room => <div key={room.groupKey}>
+          <dt>Phòng {room.members[0].cabinNumber ?? 'chưa rõ số'} · {cabinTypeName(room.cabinType)} · {room.members.length} khách</dt>
+          <dd>{room.members.map(person => person.fullName).join(', ')}</dd>
+        </div>)}</dl>
+      </div>}
+      {rooms.mode === 'unverified' && <Notice title="Chưa xác minh được phương án đặt chỗ">Bảng dưới hiển thị phân phòng thực tế. Hồ sơ chưa cung cấp bằng chứng để xác minh loại đặt chỗ và nhóm phòng.</Notice>}
       {booking.passengers.length ? <DataTable label="Hành khách đặt chỗ" headers={['Hành khách', 'Ngày sinh / Quốc tịch', 'Liên hệ', 'Cabin', 'Gói đã chọn', 'Trạng thái']}>
         {booking.passengers.map(person => <tr key={person.bookingPassengerId}>
           <th scope="row">{person.fullName}{booking.representativeBookingPassengerId === person.bookingPassengerId && <small className={styles.helper}>Người đại diện đặt chỗ</small>}</th>
           <td>{bookingBirthDate(person.dateOfBirth)}<br />{bookingNationalityName(person.nationality)}</td>
           <td>{person.email ?? 'Chưa cung cấp'}<br />{person.phoneNumber ?? 'Chưa cung cấp'}</td>
           <td>{person.cabinNumber ?? (person.cabinSelectionMode === 'CATEGORY_HOLD' ? 'Giữ chỗ theo hạng' : 'Chưa phân cabin')}</td>
-          <td>{person.selectedFare?.templateName ?? person.tourPackageName ?? 'Chưa chọn gói'}</td>
+          <td>{person.selectedFare?.templateName ?? person.tourPackageName ?? (rooms.mode === 'cabin-only' ? 'Phòng độc lập' : rooms.mode === 'unverified' ? '—' : 'Chưa chọn gói')}</td>
           <td><Badge label={person.participationStatus === 'Active' ? 'Tham gia' : 'Đã hủy'} tone={person.participationStatus === 'Active' ? 'success' : 'neutral'} /></td>
         </tr>)}
       </DataTable> : <Empty title="Chưa có thông tin hành khách" />}
@@ -79,6 +99,22 @@ export function BookingRecord({ booking, contractAction, summaryInHeader = false
         ['Ghi nhận bản ký lúc', bookingWhen(booking.contractAcceptedAt)],
       ]} />
       {booking.contractSigningInstructions && <p>{booking.contractSigningInstructions}</p>}
+      {canReadContract && (
+        <div className={styles.actions}>
+          <Button tone="secondary" size="compact" autoWidth onClick={() => setContractViewerOpen(true)}>
+            Xem &amp; in hợp đồng
+          </Button>
+        </div>
+      )}
+      <ContractDocumentViewer
+        open={contractViewerOpen}
+        scopeKey={`admin-record:${access.userId ?? ''}:${booking.bookingId}`}
+        bookingReference={booking.bookingReference}
+        contractStatus={booking.contractStatus}
+        contractDocumentReference={booking.contractDocumentReference}
+        loadHtml={loadContract}
+        onClose={() => setContractViewerOpen(false)}
+      />
       {contractAction}
     </Panel>
     <Panel id={summaryInHeader ? 'booking-payment' : undefined} title="Thanh toán">

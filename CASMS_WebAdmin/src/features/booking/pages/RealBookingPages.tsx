@@ -177,7 +177,7 @@ export function RealBookingDetail({ related }: { related?: (bookingId: string) =
         </div>
         <aside id="booking-actions" aria-label="Xử lý đặt chỗ" className={agentStyles.sections}>
           <CruisePackageBookingCabin key={`alloc:${bookingId}`} booking={booking} onChanged={() => actionCompleted('Đã xếp phòng cho nhóm khách')} />
-          <BookingOperations key={`ops:${bookingId}`} booking={booking} legacyCancelAllowed={legacyCancelId === bookingId} onChanged={actionCompleted}
+          <BookingOperations key={`ops:${bookingId}`} booking={booking} dataStale={detail.stale} legacyCancelAllowed={legacyCancelId === bookingId} onChanged={actionCompleted}
             onRead={latest => { if (detail.data) setReadback({ source: detail.data, booking: latest }); }} />
           <StaffCancellation confirmRequest key={`cancel:${bookingId}`} bookingId={bookingId} bookingStatus={booking.bookingStatus} formatDate={bookingWhen}
             onChanged={detail.retry} onLegacyAvailable={setLegacyCancelId} />

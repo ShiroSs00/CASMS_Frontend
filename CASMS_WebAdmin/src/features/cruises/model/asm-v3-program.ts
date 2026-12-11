@@ -30,6 +30,9 @@ const programLabels = {
 
 export function resolveIssueTarget(issue: CompletionIssue): { tab: AsmWorkspaceTab; label: string; extra?: AsmTaskLink } | null {
   const id = issue.id || undefined
+  if (issue.code === 'SERVICE_PACKAGE_PROGRAM_MISSING') {
+    return { tab: 'packages', label: 'Rà soát gói dịch vụ', extra: { resourceKind: issue.kind === 'ACTIVITY' || issue.kind === 'SERVICE' ? issue.kind : undefined, resourceId: id } }
+  }
   if (issue.code === 'PACKAGE_COVERAGE_INCOMPLETE') {
     return { tab: 'program', label: 'Đối chiếu dịch vụ thuộc gói', extra: { programKind: 'serving-windows', resourceKind: 'SERVICE_COVERAGE', resourceId: id } }
   }
@@ -58,3 +61,20 @@ export function asmIssueText(issue: CompletionIssue) {
   if (issue.code === 'V3_PROGRAM_SUPPLY_REQUIRED') return 'Chương trình chưa có nguồn cung phù hợp.'
   return issue.message
 }
+
+export {
+  createPendingProgramRemoval,
+  evaluateProgramRemovalReadback,
+  extractAffectedPackages,
+  formatProgramRemovalError,
+  listPendingProgramRemovals,
+  loadPendingProgramRemoval,
+  pendingProgramRemovalKey,
+  pendingProgramRemovalLegacyV2Key,
+  PROGRAM_REMOVAL_ERROR_MESSAGES,
+  savePendingProgramRemoval,
+  type AffectedPackage,
+  type PendingProgramRemoval,
+  type PendingProgramRemovalKind,
+  type ProgramRemovalReadbackResult,
+} from '@/shared/lib/program-removal'

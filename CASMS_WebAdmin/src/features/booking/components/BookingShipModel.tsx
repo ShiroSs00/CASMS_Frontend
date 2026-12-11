@@ -7,13 +7,26 @@ import styles from './LiveBooking.module.css'
 export type BookingModelContext = {
   shipId: string; cruiseId: string; selectedCabinId?: string
   cabins: Array<{ cabinId: string; remainingCapacity: number }>
-  onSelectCabin: (id: string) => void
+  onSelectCabin?: (id: string) => void
 }
 export type BookingModelRenderer = (context: BookingModelContext) => ReactNode
 
-export function BookingShipModel({ shipId, cabins, render }: { shipId: string; cabins: AvailableCabin[]; render: BookingModelRenderer }) {
+export function BookingShipModel({ shipId, cabins, render, roomSelection }: {
+  shipId: string; cabins: AvailableCabin[]; render: BookingModelRenderer
+  roomSelection?: { cabinId: string; eligibleIds: string[] }
+}) {
   const { draft, setDraft, setErrors } = useLiveBooking()
   const [requestedPerson, setPerson] = useState(0)
+  if (roomSelection) {
+    const allowed = new Set(roomSelection.eligibleIds)
+    const inventory = cabins.map(cabin => ({
+      cabinId: cabin.cabinId,
+      remainingCapacity: allowed.has(cabin.cabinId) ? 1 : 0,
+    }))
+    return render({
+      shipId, cruiseId: draft.cruiseId, selectedCabinId: roomSelection.cabinId || undefined, cabins: inventory,
+    })
+  }
   const person = Math.min(requestedPerson, draft.passengers.length - 1)
   const inventory = cabins.map(cabin => ({ cabinId: cabin.cabinId, remainingCapacity: Math.max(0, cabin.remainingCapacity - draft.passengers.filter((other, index) => index !== person && other.cabinId === cabin.cabinId).length) }))
   function select(id: string) {

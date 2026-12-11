@@ -9,16 +9,21 @@ import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { motion } from '@/constants/motion';
 import { appEntryTokens as entry } from '@/constants/ocevie';
 import { useAuth } from '@/features/auth/session-store';
+import { SessionRestoreUnavailableView } from './SessionRestoreUnavailableView';
 
 export function PassengerLaunchScreen({ restoringOnly = false }: { restoringOnly?: boolean }) {
   const status = useAuth(state => state.status);
 
   useEffect(() => {
-    if (status === 'restoring' || restoringOnly) return;
+    if (status === 'restoring' || status === 'restore-unavailable' || restoringOnly) return;
     router.replace(status === 'authenticated'
       ? '/loading'
       : { pathname: '/login', params: { state: status } });
   }, [status, restoringOnly]);
+
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="dark" />;
+  }
 
   return (
     <SafeAreaView

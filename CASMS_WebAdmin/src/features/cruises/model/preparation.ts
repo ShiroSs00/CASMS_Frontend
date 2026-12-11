@@ -2,7 +2,7 @@ import type { useSessionAccess } from '@/shared/auth'
 import type { CruiseDetailView, ReadinessCheck } from './cruise-view'
 export const departureSections = [
   ['departure-start', 'Chuẩn bị xuất bến'], ['operation', 'Vận hành chuyến'], ['transaction-policy', 'Chính sách giao dịch'], ['overview', 'Tổng quan'], ['schedule', 'Lịch trình'], ['resources', 'Tàu và quy định'],
-  ['program', 'Chương trình'], ['fare-packages', 'Gói du thuyền'], ['staff', 'Nhân sự chuyến khởi hành'], ['preparation', 'Hồ sơ xét duyệt'], ['sales', 'Cấu hình bán'], ['guidance', 'Hướng dẫn trước chuyến'], ['checks', 'Xác nhận và mở bán'], ['handoff', 'Bàn giao vận hành'], ['changes', 'Thay đổi lịch và theo dõi xử lý'],
+  ['program', 'Chương trình'], ['fare-packages', 'Gói du thuyền'], ['regulations', 'Quy định'], ['staff', 'Nhân sự chuyến khởi hành'], ['preparation', 'Hồ sơ xét duyệt'], ['sales', 'Cấu hình bán'], ['guidance', 'Hướng dẫn trước chuyến'], ['checks', 'Xác nhận và mở bán'], ['handoff', 'Bàn giao vận hành'], ['changes', 'Thay đổi lịch và theo dõi xử lý'],
 ] as const
 export type DepartureSection = typeof departureSections[number][0]
 export function preparationSection(value: string | null): DepartureSection {

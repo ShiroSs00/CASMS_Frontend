@@ -30,6 +30,7 @@ import {CruiseExcursionCommercialEditor} from './CruiseExcursionCommercialEditor
 import {ScopedProgramEditor,type EditableProgram} from './ScopedProgramEditor'
 import { asmSupplyApi, decodeCompletionIssues, selectionsFor, type SupplyTarget } from '../api/asm-v3-api'
 import { AsmSupplyRow, AsmSupplySelection } from './AsmSupplySelection'
+import { guidanceIntentScopeKey, type GuidanceMutationIntent } from '../model/internal-guidance'
 import { ProgramSupplyWorkspace } from './ProgramSupplyWorkspace'
 import { ServiceSalePriceEditor, type ServicePriceWriteStatus } from './ServiceSalePriceEditor'
 import { scheduleSupplyBlocker, type SupplyOccurrence } from '../model/service-supply'
@@ -51,6 +52,7 @@ type CruiseProgramsProps = CruiseTimeRange & {
   asmActive?: boolean
   asmCanReadSupply?: boolean
   asmCanWriteSupply?: boolean
+  onOpenPackages?: () => void
 }
 
 export function CruisePrograms(props: CruiseProgramsProps) {
@@ -58,7 +60,7 @@ export function CruisePrograms(props: CruiseProgramsProps) {
   return <CruiseProgramsInner key={`${props.cruiseId}:${access.userId ?? 'anon'}`} {...props} />
 }
 
-function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false,asmActive=true,asmCanReadSupply=false,asmCanWriteSupply=false}:CruiseProgramsProps){
+function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged,programWork=false,initialKind,autoOpenCreate=false,embedded=false,asmActive=true,asmCanReadSupply=false,asmCanWriteSupply=false,onOpenPackages}:CruiseProgramsProps){
  const [routeParams, setRouteParams] = useSearchParams()
  const requestedKind = routeParams.get('programKind')
  const focusedId = programWork && requestedKind ? routeParams.get('occurrenceId') : null
@@ -69,6 +71,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
  const [servicePriceWrites, setServicePriceWrites] = useState<Record<string, ServicePriceWriteStatus>>({})
  const [handledFocus, setHandledFocus] = useState('')
  const [supplyTarget, setSupplyTarget] = useState<SupplyTarget | null>(null)
+ const [pendingGuidanceIntents, setPendingGuidanceIntents] = useState<Record<string, GuidanceMutationIntent>>({})
  const [programCheckOpen, setProgramCheckOpen] = useState(routeParams.get('programCheck') === '1')
  const [locationsOpen, setLocationsOpen] = useState(routeParams.get('locations') === '1')
  const [locationService, setLocationService] = useState<{ id: string; name: string } | null>(null)
@@ -893,7 +896,7 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
 
    {editingExcursion&&editable&&<CruiseExcursionCommercialEditor key={editingExcursion.entry.id} cruiseId={cruiseId} entry={editingExcursion.entry} revision={editingExcursion.revision} onClose={()=>setEditingExcursion(null)} onSaved={()=>{setEditingExcursion(null);setEpoch(n=>n+1);onChanged()}}/>}
 
-   {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}}/>}
+   {editingProgram&&editable&&<ScopedProgramEditor cruiseId={cruiseId} kind={editingProgram.kind} entry={editingProgram.entry} options={data.options} revision={data.plan.windows.expectedRevision} departure={departure} arrival={arrival} onClose={()=>setEditingProgram(null)} onSaved={()=>{setEditingProgram(null);setEpoch(n=>n+1);onChanged()}} onOpenPackages={onOpenPackages}/>}
    {kind==='packages'&&editable&&crm&&<div className={styles.disclosureBody}><DeparturePackageManager cruiseId={cruiseId} onChanged={()=>{setEpoch(n=>n+1);onChanged()}}/></div>}
    {crm&&fixed&&(!fixedActivity||!data.options.ship.id)&&<Notice title={businessCopy('cruise.itinerary.FIXED')}>{fixedActivity?'Phân công tàu trước khi thêm hoạt động.':businessErrorMessage('FIXED_ITINERARY_READ_ONLY','')}</Notice>}
    {creating&&['activities'].includes(kind)&&<Modal wide quiet={kind==='activities'} variant="drawer" busy={busy} title={'Thêm '+titles[kind].toLocaleLowerCase('vi')} onClose={()=>{setSelectedStopId('');setCreating(false)}} footer={<><Button tone="secondary" disabled={busy} data-overlay-dismiss onClick={()=>{setSelectedStopId('');setCreating(false)}}>Hủy</Button><Button type="submit" form="cruise-program-create" disabled={busy||uncertain||!canCreate||fixedActivity&&!source}>{busy?'Đang lưu…':kind==='activities'?'Thêm hoạt động':businessCopy('program.action.saveDraft')}</Button></>}>
@@ -989,10 +992,24 @@ function CruiseProgramsInner({cruiseId,departure,arrival,itineraryMode,onChanged
      />
    )}
   </>}
-   {programWork && asmActive && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} /></div>}
+   {programWork && asmActive && locationsOpen && <div hidden={kind !== 'serving-windows'}><ServiceLocationRequests cruiseId={cruiseId} focusService={locationService} onChanged={() => { setEpoch(n => n + 1); onChanged() }} onOpenPackages={onOpenPackages} /></div>}
    {supplyTarget && asmActive && <AsmSupplySelection cruiseId={cruiseId} target={supplyTarget}
-    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} revision={planQuery.data?.windows?.expectedRevision}
-    onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();planQuery.retry();onChanged()}} />}
+    rows={supplyQuery.data&&!supplyQuery.stale?selectionsFor(supplyQuery.data, supplyTarget):null} supplierNames={supplierNames} canEdit={canEditSupply(supplyTarget)} allowPlanning={Boolean(asmCanWriteSupply)} revision={planQuery.data?.windows?.expectedRevision}
+    pendingGuidanceIntent={supplyTarget.kind === 'ACTIVITY' ? (pendingGuidanceIntents[guidanceIntentScopeKey(access.userId, cruiseId, supplyTarget.id)] ?? null) : null}
+    onPendingGuidanceIntentChange={next => {
+      if (supplyTarget.kind !== 'ACTIVITY') return
+      const key = guidanceIntentScopeKey(access.userId, cruiseId, supplyTarget.id)
+      setPendingGuidanceIntents(prev => {
+        if (!next) {
+          if (!(key in prev)) return prev
+          const copy = { ...prev }
+          delete copy[key]
+          return copy
+        }
+        return { ...prev, [key]: next }
+      })
+    }}
+    onClose={()=>setSupplyTarget(null)} onChanged={()=>{supplyQuery.retry();planQuery.retry();activitiesQuery.retry();onChanged()}} />}
    {servicePriceTarget && asmActive && <ServiceSalePriceEditor key={`${cruiseId}:${servicePriceTarget.occurrence.id}`} cruiseId={cruiseId} occurrence={servicePriceTarget.occurrence}
     revision={servicePriceTarget.revision}
     blockedReason={servicePriceBlocker(servicePriceTarget.occurrence)}

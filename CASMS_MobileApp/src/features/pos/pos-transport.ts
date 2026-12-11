@@ -1,10 +1,41 @@
 import { verifySaleIntent } from './pos-lifecycle';
+import { verifyReversalSaleIdentity, type OriginalProductSaleSnapshot } from './reversal-journal-contract';
 import { terminalChoices } from '../passenger-actions/synced-contracts';
 import { terminalChoiceKey } from './terminal-choice';
 import { z } from 'zod';
 import { cardPreview, cardAssignment, claimCode, cardIdentifier } from '../passenger-actions/card-contracts';
 import { ApiError, type RequestOptions } from '../../lib/api/api-client';
-import { uuid, decode, context, service, request, activity, activityEntry, registration, participation, sale, statement, saleInput, salePrice, posSession, loginInput, type SaleInput, type SalePrice, type RequestAction, type AttendanceAction, type Credential, type ActivityAction } from './pos-contracts';
+import {
+  uuid,
+  decode,
+  context,
+  service,
+  availableMenuItem,
+  request,
+  activity,
+  activityEntry,
+  registration,
+  participation,
+  sale,
+  statement,
+  saleInput,
+  productSaleInput,
+  salePrice,
+  productReviewPrice,
+  reverseSaleInput,
+  idempotencyKeySchema,
+  posSession,
+  loginInput,
+  type SaleInput,
+  type ProductSaleInput,
+  type SalePrice,
+  type ProductReviewPrice,
+  type ReverseSaleInput,
+  type RequestAction,
+  type AttendanceAction,
+  type Credential,
+  type ActivityAction,
+} from './pos-contracts';
 type Transport = { request<T>(path: string, options?: RequestOptions): Promise<T> };
 
 export async function readTerminalChoicesWithClient(client: Transport, signal?: AbortSignal) {
@@ -45,6 +76,7 @@ export function createScopedPosApi(client: Transport, sessionToken: string) {
     context: async (signal?: AbortSignal) => decode(context, await call('/session', { signal })),
     close: () => call<void>('/session', { method: 'DELETE' }),
     services: async (signal?: AbortSignal) => decode(z.array(service), await call('/services', { signal })),
+    menuItems: async (signal?: AbortSignal) => decode(z.array(availableMenuItem), await call('/menu-items', { signal })),
     requests: async (signal?: AbortSignal) => decode(z.array(request), await call('/requests', { signal })),
     requestAction: async (id: string, action: RequestAction, fulfillment?: { fulfilledQuantity: number; unitCode: string }) => {
       const value = decode(request, await call(`/requests/${uuid.parse(id)}/actions/${action}`, { method: 'POST', body: fulfillment }));
@@ -76,10 +108,68 @@ export function createScopedPosApi(client: Transport, sessionToken: string) {
     recordSale: async (input: SaleInput, reviewed?: SalePrice) => {
       const parsed = saleInput.parse(input);
       const expected = salePrice.parse(reviewed);
-      return verifySaleIntent(decode(sale, await call('/sales/reviewed', { method: 'POST', body: { ...parsed, expectedUnitPrice: expected.amount, expectedCurrency: expected.currency } })), parsed, undefined, expected);
+      return verifySaleIntent(
+        decode(sale, await call('/sales/reviewed', {
+          method: 'POST',
+          body: {
+            ...parsed,
+            saleKind: 'SERVICE',
+            expectedUnitPrice: expected.amount,
+            expectedCurrency: expected.currency,
+          },
+        })),
+        parsed,
+        undefined,
+        expected,
+      );
+    },
+    recordProductSale: async (input: ProductSaleInput, reviewed: ProductReviewPrice, productId?: string) => {
+      const parsed = productSaleInput.parse(input);
+      const expected = productReviewPrice.parse(reviewed);
+      return verifySaleIntent(
+        decode(sale, await call('/sales/reviewed', {
+          method: 'POST',
+          body: {
+            saleKind: 'PRODUCT',
+            menuItemSelectionId: parsed.menuItemSelectionId,
+            bookingPassengerId: parsed.bookingPassengerId,
+            onboardAccountId: parsed.onboardAccountId,
+            quantity: parsed.quantity,
+            idempotencyKey: parsed.idempotencyKey,
+            reviewedUnitPrice: expected.amount,
+            expectedCurrency: expected.currency,
+            expectedApprovalRevision: expected.approvalRevision,
+          },
+        })),
+        parsed,
+        undefined,
+        expected,
+        { productId, approvalRevision: expected.approvalRevision },
+      );
+    },
+    reverseProductSale: async (
+      saleId: string,
+      input: ReverseSaleInput,
+      original?: OriginalProductSaleSnapshot,
+    ) => {
+      const parsedId = uuid.parse(saleId);
+      const parsed = reverseSaleInput.parse(input);
+      const body: Record<string, unknown> = {
+        reversalKind: parsed.reversalKind,
+        reason: parsed.reason,
+        ...(parsed.reversalKind === 'PHYSICAL_RETURN' ? { returnedQuantity: parsed.returnedQuantity } : {}),
+      };
+      const result = decode(sale, await call(`/sales/${parsedId}/reverse`, { method: 'POST', body }));
+      if (original) {
+        return verifyReversalSaleIdentity(original, result, true);
+      }
+      if (result.saleId.toLowerCase() !== parsedId.toLowerCase() || result.saleKind !== 'PRODUCT') {
+        throw new ApiError('Bản ghi hoàn trả không khớp giao dịch sản phẩm.', 502, 'POS_INVALID_RESPONSE');
+      }
+      return result;
     },
     saleByIdempotencyKey: async (key: string, signal?: AbortSignal) => decode(sale,
-      await call('/sales/by-idempotency-key', { query: { idempotencyKey: saleInput.shape.idempotencyKey.parse(key) }, signal })),
+      await call('/sales/by-idempotency-key', { query: { idempotencyKey: idempotencyKeySchema.parse(key) }, signal })),
     sale: async (id: string, signal?: AbortSignal) => {
       const result = decode(sale, await call(`/sales/${uuid.parse(id)}`, { signal }));
       if (result.saleId !== id.toLowerCase()) throw new ApiError('Bản ghi không khớp giao dịch.', 502, 'POS_INVALID_RESPONSE');

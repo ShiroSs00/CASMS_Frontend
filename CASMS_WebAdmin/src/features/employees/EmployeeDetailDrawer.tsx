@@ -5,7 +5,6 @@ import {
   formatGender,
   formatIsoDateToVn,
   resolveAccountStatusBadge,
-  resolveUnifiedEmployeeStatus,
   roleLabels,
   type EmployeeView,
   type UserLookup,
@@ -37,7 +36,6 @@ export function EmployeeDetailDrawer({
 }) {
   const profileBadge = accountStatus(employee.status)
   const accountBadge = resolveAccountStatusBadge(employee.status, linkedAccount?.status)
-  const unifiedStatus = resolveUnifiedEmployeeStatus(employee.status, linkedAccount?.status)
   const roleText = employee.roles.map(code => roleLabels[code] ?? code).join(', ') || 'Chưa phân vai trò'
   const positionTrimmed = employee.position?.trim() ?? ''
   const showPositionSeparately =
@@ -72,11 +70,9 @@ export function EmployeeDetailDrawer({
           <div className={styles.drawerProfileCopy}>
             <div className={styles.drawerProfileNameRow}>
               <strong className={styles.drawerProfileName}>{employee.fullName}</strong>
-              <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
             </div>
             <span className={styles.mutedText}>
               {employee.employeeCode}
-              {unifiedStatus.note ? ` · ${unifiedStatus.note}` : ''}
             </span>
           </div>
         </div>

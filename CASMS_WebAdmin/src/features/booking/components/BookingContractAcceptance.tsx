@@ -1,7 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { useSessionAccess } from '@/shared/auth'
 import { Button, Field, Modal, Notice } from '@/shared/ui'
 import { realBookingApi, type BookingDetail } from '../api/real-booking-api'
+import { getContractHtml } from '../api/contract-document-api'
+import { ContractDocumentViewer } from './ContractDocumentViewer'
 import { isBookingHoldExpired } from '../model/booking-hold-expiry'
 import { bookingMutationFailure } from '../model/booking-mutation'
 import styles from './BookingAgent.module.css'
@@ -44,6 +46,12 @@ function BookingContractAcceptanceContent({
   const [error, setError] = useState('')
   const [unknown, setUnknown] = useState(false)
   const [fieldError, setFieldError] = useState('')
+  const [viewerOpen, setViewerOpen] = useState(false)
+  const canReadContract = access.status === 'ready' && access.canDo('BOOKING_READ')
+  const loadContract = useCallback(
+    (signal: AbortSignal) => getContractHtml(booking.bookingId, signal),
+    [booking.bookingId],
+  )
 
   const holdExpired = isBookingHoldExpired(booking.bookingStatus, booking.holdExpiresAt)
   const allowed =
@@ -113,6 +121,22 @@ function BookingContractAcceptanceContent({
   return (
     <div className={styles.contractAction}>
       <p>Đối chiếu chữ ký và mã đặt chỗ trên hợp đồng trước khi ghi nhận bản ký.</p>
+      {canReadContract && (
+        <div className={styles.actions}>
+          <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setViewerOpen(true)}>
+            Xem &amp; in hợp đồng của đặt chỗ này
+          </Button>
+        </div>
+      )}
+      <ContractDocumentViewer
+        open={viewerOpen}
+        scopeKey={`admin-accept:${access.userId ?? ''}:${booking.bookingId}`}
+        bookingReference={booking.bookingReference}
+        contractStatus={booking.contractStatus}
+        contractDocumentReference={booking.contractDocumentReference}
+        loadHtml={loadContract}
+        onClose={() => setViewerOpen(false)}
+      />
       <form noValidate onSubmit={requestReview}>
         <Field
           htmlFor="booking-contract-document"

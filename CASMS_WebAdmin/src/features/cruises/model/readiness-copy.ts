@@ -20,6 +20,7 @@ const keys:Readonly<Record<string,BusinessCopyKey>>={
 }
 
 const explicitMessages:Readonly<Record<string,string>>={
+ ECONOMICS_FORECAST_INVALID:'Dự báo kinh tế của chuyến chưa hợp lệ hoặc còn thiếu dữ liệu đầu vào. Cần rà soát lại cơ cấu phòng, gói dịch vụ và giả định kinh tế.',
  PREPARATION_BUDGET_REQUIRED:'Lưu ngân sách vận hành hợp lệ trước khi gửi hồ sơ.',
  SHORE_EXCURSION_FINAL_PORT_WINDOW_TOO_SHORT:'Không đủ 2 giờ trước khi trả khách để tổ chức tour trên bờ.',
  NO_ELIGIBLE_CRUISE_PACKAGE:'Chưa có gói du thuyền đủ điều kiện mở bán.',
@@ -83,6 +84,7 @@ export function readinessMessage(code:string|null|undefined,message?:string|null
 
 // Reviewed against CruiseService readiness details. Never derive UI actions from API URLs.
 const actions:Readonly<Record<string,string>>={
+ ECONOMICS_FORECAST_INVALID:'Mở Phương án kinh tế để rà soát và cập nhật giả định dự báo kinh tế.',
  NO_SHIP_ASSIGNED:'Phân công tàu cho chuyến khởi hành.',
  SHIP_NOT_ACTIVE:'Đối chiếu trạng thái tàu hoặc chọn tàu khác đủ điều kiện.',
  SHIP_NOT_CONFIGURED:'Hoàn thiện cấu hình boong và cabin của tàu.',

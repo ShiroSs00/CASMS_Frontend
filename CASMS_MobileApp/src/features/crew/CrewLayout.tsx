@@ -10,6 +10,7 @@ import { useMotionPreference } from '@/components/passenger/useMotionPreference'
 import { brand, lightTheme, spacing } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace, loginLink } from '@/features/auth/workspace-navigation';
+import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 import { Loading } from '@/features/passenger-actions/PassengerActionUI';
 import { useCrewNavigation, useCrewNavigationLifecycle, type CrewRouteHref } from '@/hooks/use-crew-navigation';
 import { ApiError, getApiUrl } from '@/lib/api';
@@ -31,7 +32,7 @@ import {
   readCrewEmployee,
   type CrewEmployee,
 } from './crew-api';
-import { clearCrewPendingForScope } from './crew-pending-store';
+import { clearCrewPendingMemory, hydrateCrewPendingStore } from './crew-pending-store';
 
 type CrewWorkspace = {
   owner: string;
@@ -94,6 +95,9 @@ export default function CrewLayout() {
         <Loading text="Đang khôi phục phiên đăng nhập…" />
       </PosPage>
     );
+  }
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="light" />;
   }
   if (!login || !employee) return <Redirect href={loginLink(status, pathname)} />;
   if (isPassengerWorkspace(employee)) return <Redirect href="/home" />;
@@ -168,14 +172,14 @@ function CrewGate({ owner, signedInAt, backend }: { owner: string; signedInAt: n
   });
 
   const crewKey = useMemo(() => ['crew', backend, owner, signedInAt] as const, [backend, owner, signedInAt]);
-  const scopeKey = `${backend}:${owner}:${signedInAt}:crew`;
   useEffect(() => {
+    void hydrateCrewPendingStore(backend, owner);
     return () => {
       void queryClient.cancelQueries({ queryKey: crewKey });
       queryClient.removeQueries({ queryKey: crewKey });
-      clearCrewPendingForScope(scopeKey);
+      clearCrewPendingMemory();
     };
-  }, [crewKey, queryClient, scopeKey]);
+  }, [backend, crewKey, owner, queryClient]);
 
   // Silent foreground revalidation of /auth/me without triggering full-screen loading.
   const refetchMe = me.refetch;

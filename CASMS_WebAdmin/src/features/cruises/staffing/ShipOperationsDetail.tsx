@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, Empty, Loading, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
-import { PreparationEvidence } from '../components/PreparationEvidence'
 import { ServiceLocationRequests } from '../components/ServiceLocationRequests'
 import { ShipHandoffWorkItem } from '../components/CruiseWorkHandoff'
 import {
@@ -11,8 +11,7 @@ import {
   staffingStatusLabel,
   type StaffingRequest,
 } from './staffing-api'
-import { isShipManagerActionableStaffing, type ShipOperationCruise } from './ship-operations-model'
-import { StaffingV2 } from './StaffingV2'
+import type { ShipOperationCruise } from './ship-operations-model'
 import { ShipV3Review } from './ShipV3Review'
 import styles from './Staffing.module.css'
 
@@ -60,6 +59,7 @@ export function ShipOperationsDetail({
   onPlacementChanged?: () => void
   onSelectSection: (section: ShipOperationSection, options?: { requestId?: string; serviceId?: string }) => void
 }) {
+  const access = useSessionAccess()
   const [refreshTick, setRefreshTick] = useState(0)
   const [selectedRequestId, setSelectedRequestId] = useState(requestedRequestId)
 
@@ -76,23 +76,23 @@ export function ShipOperationsDetail({
     [activeRequestId],
   )
   const staffingQuery = useReadQuery(
-    `ship-ops-staffing:${cruiseId}:${activeRequestId}:${refreshTick}`,
+    `ship-ops-staffing:${access.userId ?? 'anon'}:${cruiseId}:${activeRequestId}:${refreshTick}`,
     loadDetail,
-    `ship-ops-staffing:${cruiseId}:${activeRequestId}`,
+    `ship-ops-staffing:${access.userId ?? 'anon'}:${cruiseId}:${activeRequestId}`,
   )
 
   const scopeMismatch = Boolean(cruiseId && staffingQuery.data && staffingQuery.data.cruiseId !== cruiseId)
   const listed = cruise?.staffingRequests.find(item => item.id === activeRequestId)
-  const readRequest = scopeMismatch ? null : staffingQuery.data ?? listed ?? null
-  const [knownV3, setKnownV3] = useState<StaffingRequest | null>(null)
-  if (readRequest?.workflowVersion === 'V3' && readRequest !== knownV3) setKnownV3(readRequest)
-  const request = scopeMismatch ? null : readRequest ?? (knownV3?.id === activeRequestId ? knownV3 : null)
-  const isV3 = request?.workflowVersion === 'V3'
-  const canEditStaffing = Boolean(request && isShipManagerActionableStaffing(request))
-  const assignedV3 = Boolean(request && inboxRequests?.some(item => item.id === request.id && item.cruiseId === request.cruiseId &&
-    item.workflowVersion === 'V3' && item.status === 'PENDING_SHIP_REVIEW'))
-  const managedByV3 = isV3 && !['CANCELLED', 'RETURNED'].includes(request.status)
-  const showHandoffTab = Boolean(cruise?.handoffTask && !cruise.managedByStaffingReview && !managedByV3)
+  const request = scopeMismatch ? null : staffingQuery.data ?? listed ?? null
+  const assignedToShip = Boolean(
+    staffingContextFresh
+    && request
+    && request.status === 'PENDING_SHIP_REVIEW'
+    && inboxRequests?.some(item => item.id === request.id && item.cruiseId === request.cruiseId &&
+      item.status === 'PENDING_SHIP_REVIEW'),
+  )
+  const managedByWorkflow = Boolean(request && !['CANCELLED', 'RETURNED'].includes(request.status))
+  const showHandoffTab = Boolean(cruise?.handoffTask && !cruise.managedByStaffingReview && !managedByWorkflow)
   const effectiveSection: ShipOperationSection =
     initialSection === 'handoff' && !showHandoffTab
       ? (hasStaffing ? 'staffing' : 'service-locations')
@@ -108,7 +108,7 @@ export function ShipOperationsDetail({
 
   const tabs: { key: ShipOperationSection; label: string }[] = []
   if (hasStaffing) {
-    tabs.push({ key: 'staffing', label: isV3 ? 'Phương án vận hành tàu' : 'Phương án phục vụ & POS' })
+    tabs.push({ key: 'staffing', label: 'Phương án vận hành tàu' })
   }
   tabs.push({
     key: 'service-locations',
@@ -174,7 +174,7 @@ export function ShipOperationsDetail({
                 tone={
                   request.status === 'OPS_APPROVED'
                     ? (staffingNeedsReview(request) ? 'warning' : 'success')
-                    : canEditStaffing
+                    : assignedToShip
                       ? 'warning'
                       : 'info'
                 }
@@ -188,7 +188,7 @@ export function ShipOperationsDetail({
       </div>
 
       {cruise && cruise.staffingRequests.length > 1 && effectiveSection === 'staffing' && (
-        <Panel title={isV3 ? 'Chọn yêu cầu của chuyến' : 'Chọn phiên bản yêu cầu nhân sự của chuyến'}>
+        <Panel title="Chọn yêu cầu của chuyến">
           <div className={styles.inlineActions}>
             {cruise.staffingRequests.map(req => (
               <Button
@@ -233,53 +233,25 @@ export function ShipOperationsDetail({
             </Notice>
           )}
           {scopeMismatch && <Notice title="Yêu cầu không thuộc chuyến đang xem" tone="warning">Mở lại yêu cầu từ danh sách công việc của chuyến.</Notice>}
-          {staffingQuery.error && request && !isV3 && (
-            <Notice tone="error" title="Chưa cập nhật được phiên bản mới nhất">
-              <p>Đang hiển thị dữ liệu gần nhất. Hãy tải lại trước khi thực hiện thao tác.</p>
-              <Button tone="secondary" size="compact" autoWidth onClick={staffingQuery.retry}>
-                Thử lại
-              </Button>
-            </Notice>
-          )}
-          {request && isV3 && <ShipV3Review
-            key={request.id}
+          {request && <ShipV3Review
+            key={`${access.userId ?? 'anon'}:${request.cruiseId}:${request.id}`}
             request={request}
-            assigned={assignedV3}
-            requestFresh={!staffingQuery.stale && staffingQuery.data?.id === request.id}
+            assigned={assignedToShip}
+            requestFresh={
+              staffingContextFresh
+              && !staffingQuery.loading
+              && !staffingQuery.refreshing
+              && !staffingQuery.stale
+              && !staffingQuery.error
+              && staffingQuery.data?.id === request.id
+              && staffingQuery.data?.cruiseId === request.cruiseId
+            }
             refreshKey={refreshTick}
             initialServiceId={requestedServiceId || undefined}
             onLocations={() => onSelectSection('service-locations')}
             onReload={refreshAll}
             onPlacementChanged={onPlacementChanged}
           />}
-          {request && !isV3 && (
-            <>
-              <StaffingV2
-                key={`${request.id}:${request.revision}`}
-                request={request}
-                refreshKey={refreshTick}
-                initialServiceId={requestedServiceId || undefined}
-                readOnly={!canEditStaffing}
-                unavailable={Boolean(staffingQuery.refreshing || staffingQuery.error)}
-                onChanged={() => {
-                  staffingQuery.retry()
-                  onChanged()
-                }}
-                onCompleted={() => {
-                  onChanged()
-                  onBack()
-                }}
-              />
-              {request.status === 'PENDING_SHIP_REVIEW' && (
-                <PreparationEvidence
-                  cruiseId={request.cruiseId}
-                  sectionCode="TECHNICAL_NAUTICAL"
-                  refreshKey={refreshTick}
-                  onChanged={refreshAll}
-                />
-              )}
-            </>
-          )}
         </div>
       )}
 

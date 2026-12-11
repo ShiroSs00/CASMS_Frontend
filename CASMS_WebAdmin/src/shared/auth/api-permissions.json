@@ -1,11 +1,265 @@
 [
   {
     "method": "GET",
-    "path": "/cruise-plans/{cruiseId}/insurance",
+    "path": "/suppliers/{id}/insurance-plans",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_READ"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_READ"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/insurance-plans",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}/retire",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/suppliers/{id}/insurance-plans/{planCode}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/workforce-requirements/{requirementId}",
+    "mode": "ANY",
+    "roles": [
+      "OPERATIONS_MANAGER",
+      "CRUISE_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/menu",
+    "mode": "ANY",
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/menu-options",
+    "mode": "ANY",
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "GET",
+    "path": "/tax-rates",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "PORT_READ"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/reference-options",
+    "mode": "ANY",
+    "roles": [
+      "ADMIN",
+      "OPERATIONS_MANAGER",
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/readiness",
+    "mode": "ANY",
+    "roles": [
+      "ADMIN",
+      "OPERATIONS_MANAGER",
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "GET",
+    "path": "/suppliers/{id}/supply-catalog",
+    "mode": "ANY",
+    "roles": [
+      "ADMIN",
+      "OPERATIONS_MANAGER",
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "permissions": []
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/contracts/{contractId}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/suppliers/{id}/contracts/{contractId}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings/{offeringId}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings/{offeringId}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings/{offeringId}/retire",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/suppliers/{id}/contracts/{contractId}/offerings/{offeringId}/stations/{shipId}",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/suppliers/{supplierId}/menus/aggregate",
+    "mode": "ALL",
+    "roles": [
+      "OPERATIONS_MANAGER"
+    ],
+    "permissions": [
+      "SUPPLIER_UPDATE"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/insurance/inbox",
     "mode": "ALL",
     "permissions": [],
     "roles": [
       "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:46"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance/plan-options",
+    "mode": "ALL",
+    "permissions": [
+      "SUPPLIER_READ"
+    ],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:41"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
     ],
     "source": "com/casms/ship/controller/CruiseInsuranceController.java:33"
   },
@@ -20,27 +274,111 @@
     "source": "com/casms/ship/controller/CruiseInsuranceController.java:39"
   },
   {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:68"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:75"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons/{selectionId}",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:88"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/insurance/optional-addons/{selectionId}/retire",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseInsuranceController.java:101"
+  },
+  {
     "method": "PUT",
     "path": "/cruise-plans/{cruiseId}/service-schedules/{id}/sale-price",
-    "mode": "ALL", "permissions": ["TOUR_PACKAGE_MANAGE"], "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "mode": "ALL",
+    "permissions": [
+      "TOUR_PACKAGE_MANAGE"
+    ],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseScopedProgramsController.java"
   },
   {
     "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER",
+      "SHIP_MANAGER",
+      "FINANCE_OFFICER"
+    ],
+    "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/service-supply/programs/ACTIVITY/{activityId}/internal-guidance",
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
+  },
+  {
+    "method": "GET",
     "path": "/cruise-plans/{cruiseId}/service-supply/programs/{kind}/{programId}/options",
-    "mode": "ALL", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
     "method": "POST",
     "path": "/cruise-plans/{cruiseId}/service-supply/programs/{kind}/{programId}",
-    "mode": "ALL", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
     "method": "DELETE",
     "path": "/cruise-plans/{cruiseId}/service-supply/programs/{kind}/{programId}",
-    "mode": "ALL", "permissions": [], "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "mode": "ALL",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
@@ -48,7 +386,10 @@
     "path": "/cruise-plans/{cruiseId}/service-supply",
     "mode": "ANY",
     "permissions": [],
-    "roles": ["CRUISE_MANAGER", "ACTIVITY_SERVICE_MANAGER"],
+    "roles": [
+      "CRUISE_MANAGER",
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
@@ -56,7 +397,9 @@
     "path": "/cruise-plans/{cruiseId}/service-supply/{scheduleId}/options",
     "mode": "ALL",
     "permissions": [],
-    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
@@ -64,7 +407,9 @@
     "path": "/cruise-plans/{cruiseId}/service-supply/{scheduleId}",
     "mode": "ALL",
     "permissions": [],
-    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
@@ -72,7 +417,9 @@
     "path": "/cruise-plans/{cruiseId}/service-supply/{scheduleId}",
     "mode": "ALL",
     "permissions": [],
-    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "com/casms/ship/controller/CruiseServiceSupplyController.java"
   },
   {
@@ -734,12 +1081,13 @@
   {
     "method": "GET",
     "path": "/ship-types",
-    "mode": "ALL",
+    "mode": "ANY",
     "permissions": [],
     "source": "com/casms/ship/controller/ShipTypeController.java",
     "roles": [
       "ADMIN",
-      "SHIP_MANAGER"
+      "SHIP_MANAGER",
+      "OPERATIONS_MANAGER"
     ]
   },
   {
@@ -1702,8 +2050,12 @@
     "method": "DELETE",
     "path": "/cruise/{cruiseId}/cruise-package-offers/{offerId}",
     "mode": "ALL",
-    "permissions": ["TOUR_PACKAGE_MANAGE"],
-    "roles": ["ACTIVITY_SERVICE_MANAGER"],
+    "permissions": [
+      "TOUR_PACKAGE_MANAGE"
+    ],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
     "source": "DepartureCruisePackageController.remove"
   },
   {
@@ -3066,6 +3418,46 @@
   },
   {
     "method": "GET",
+    "path": "/booking/{bookingId}/contract/print",
+    "mode": "ANY",
+    "permissions": [
+      "BOOKING_READ"
+    ],
+    "source": "com/casms/booking/controller/BookingController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/invoices/booking/{bookingId}",
+    "mode": "ANY",
+    "permissions": [
+      "INVOICE_GENERATE",
+      "PAYMENT_PROCESS"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/invoices/booking/{bookingId}",
+    "mode": "ANY",
+    "permissions": [
+      "PAYMENT_READ",
+      "INVOICE_GENERATE"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/invoices/{invoiceId}",
+    "mode": "ANY",
+    "permissions": [
+      "PAYMENT_READ",
+      "INVOICE_GENERATE",
+      "PAYMENT_PROCESS"
+    ],
+    "source": "com/casms/payment/controller/InvoiceController.java"
+  },
+  {
+    "method": "GET",
     "path": "/trip-schedule-versions/eligible-sources",
     "mode": "ANY",
     "permissions": [
@@ -3175,7 +3567,9 @@
     "mode": "ANY",
     "permissions": [
       "CRUISE_READ",
-      "BOOKING_READ"
+      "BOOKING_READ",
+      "CRUISE_PREPARATION_SUBMIT",
+      "CRUISE_PREPARATION_CONFIRM"
     ],
     "source": "com/casms/ship/controller/CruiseController.java"
   },
@@ -4899,10 +5293,23 @@
     "method": "GET",
     "path": "/servicepackage/products/{id}",
     "mode": "ANY",
-    "permissions": [
-      "PRODUCT_MANAGE"
-    ],
-    "source": "com/casms/servicepackage/controller/ServicepackageController.java:57"
+    "permissions": [],
+    "source": "com/casms/servicepackage/controller/ServicepackageController.java:57",
+    "anyOf": [
+      {
+        "mode": "ANY",
+        "permissions": [
+          "PRODUCT_MANAGE"
+        ]
+      },
+      {
+        "mode": "ANY",
+        "roles": [
+          "OPERATIONS_MANAGER"
+        ],
+        "permissions": []
+      }
+    ]
   },
   {
     "method": "GET",
@@ -5326,10 +5733,23 @@
     "method": "GET",
     "path": "/servicepackage/products",
     "mode": "ANY",
-    "permissions": [
-      "PRODUCT_MANAGE"
-    ],
-    "source": "com/casms/servicepackage/controller/ServicepackageController.java:56"
+    "permissions": [],
+    "source": "com/casms/servicepackage/controller/ServicepackageController.java:56",
+    "anyOf": [
+      {
+        "mode": "ANY",
+        "permissions": [
+          "PRODUCT_MANAGE"
+        ]
+      },
+      {
+        "mode": "ANY",
+        "roles": [
+          "OPERATIONS_MANAGER"
+        ],
+        "permissions": []
+      }
+    ]
   },
   {
     "method": "GET",
@@ -6789,5 +7209,190 @@
       "OPERATIONS_MANAGER"
     ],
     "source": "com/casms/ship/controller/CruisePreparationReviewController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/regulation-documents",
+    "mode": "ANY",
+    "permissions": [],
+    "anyOf": [
+      {
+        "mode": "ALL",
+        "permissions": [
+          "CRUISE_PREPARATION_SUBMIT"
+        ],
+        "roles": [
+          "CRUISE_MANAGER"
+        ]
+      },
+      {
+        "mode": "ALL",
+        "permissions": [
+          "TOUR_PACKAGE_MANAGE"
+        ],
+        "roles": [
+          "ACTIVITY_SERVICE_MANAGER"
+        ]
+      }
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationDocumentController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/regulation-documents/versions/{documentVersionId}",
+    "mode": "ANY",
+    "permissions": [],
+    "anyOf": [
+      {
+        "mode": "ALL",
+        "permissions": [
+          "CRUISE_PREPARATION_SUBMIT"
+        ],
+        "roles": [
+          "CRUISE_MANAGER"
+        ]
+      },
+      {
+        "mode": "ALL",
+        "permissions": [
+          "TOUR_PACKAGE_MANAGE"
+        ],
+        "roles": [
+          "ACTIVITY_SERVICE_MANAGER"
+        ]
+      }
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationDocumentController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/regulation-documents",
+    "mode": "ALL",
+    "permissions": [
+      "CRUISE_PREPARATION_SUBMIT"
+    ],
+    "roles": [
+      "CRUISE_MANAGER"
+    ],
+    "source": "com/casms/ship/controller/CruiseRegulationDocumentController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-packages/component-options",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-packages/catalog-templates",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/service-packages/from-template/{templatePackageId}",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-packages",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/service-packages",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "GET",
+    "path": "/cruise-plans/{cruiseId}/service-packages/{packageId}",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "CRUISE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "PUT",
+    "path": "/cruise-plans/{cruiseId}/service-packages/{packageId}",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "ACTIVITY_SERVICE_MANAGER",
+      "OPERATIONS_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/service-packages/{packageId}/activate",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "OPERATIONS_MANAGER",
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "POST",
+    "path": "/cruise-plans/{cruiseId}/service-packages/{packageId}/archive",
+    "mode": "ANY",
+    "permissions": [],
+    "roles": [
+      "OPERATIONS_MANAGER",
+      "ACTIVITY_SERVICE_MANAGER"
+    ],
+    "source": "com/casms/servicepackage/controller/CruiseServiceBundleController.java"
+  },
+  {
+    "method": "DELETE",
+    "path": "/cruise-plans/{cruiseId}/services/{serviceId}",
+    "mode": "ANY",
+    "permissions": [],
+    "anyOf": [
+      {
+        "mode": "ALL",
+        "permissions": [
+          "TOUR_PACKAGE_MANAGE"
+        ],
+        "roles": [
+          "ACTIVITY_SERVICE_MANAGER"
+        ]
+      }
+    ],
+    "source": "com/casms/ship/controller/CruiseScopedProgramsController.java"
   }
 ]

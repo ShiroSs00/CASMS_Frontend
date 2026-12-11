@@ -85,7 +85,9 @@ export function PassengerVoyagePickerScreen() {
       setNotice(
         result.reason === 'busy'
           ? 'Đang có thao tác cần hoàn tất trước khi đổi chuyến. Vui lòng đợi trong giây lát.'
-          : 'Chuyến đi này hiện không còn khả dụng. Vui lòng kéo xuống để cập nhật danh sách.',
+          : result.reason === 'updating'
+            ? 'Danh sách chuyến đi đang được cập nhật. Vui lòng đợi trong giây lát.'
+            : 'Chuyến đi này hiện không còn khả dụng. Vui lòng kéo xuống để cập nhật danh sách.',
       );
       return;
     }
@@ -98,11 +100,12 @@ export function PassengerVoyagePickerScreen() {
 
   const { refreshing: manualRefreshing, onRefresh } = usePassengerRefresh(async () => {
     setNotice(undefined);
-    await Promise.allSettled([active.context.me.refetch(), active.source.refetch()]);
+    await active.retryVoyages();
   });
 
   const loading = active.status === 'resolving' && active.source.fetchStatus !== 'paused';
   const paused = active.context.me.fetchStatus === 'paused' || active.source.fetchStatus === 'paused';
+  const updating = !loading && (active.context.me.isFetching || active.source.isFetching);
 
   return (
     <SafeAreaView
@@ -160,6 +163,11 @@ export function PassengerVoyagePickerScreen() {
                 <Text style={styles.noticeText}>{notice}</Text>
               </View>
             )}
+            {updating && !notice && (
+              <View style={styles.notice} accessibilityLiveRegion="polite">
+                <Text style={styles.noticeText}>Đang cập nhật danh sách chuyến đi…</Text>
+              </View>
+            )}
             {paused && (
               <EmptyState
                 title="Chưa thể kết nối"
@@ -170,7 +178,7 @@ export function PassengerVoyagePickerScreen() {
               <View style={styles.stateCard}>
                 <EmptyState
                   title="Chưa được cấp quyền xem chuyến đi"
-                  description="Vui lòng liên hệ hỗ trợ để kiểm tra quyền truy cập tài khoản của bạn."
+                  description="Tài khoản của bạn chưa được cấp quyền truy cập thông tin chuyến đi. Vui lòng liên hệ bộ phận hỗ trợ."
                   action="Liên hệ hỗ trợ"
                   onPress={() => { nav.openDetail('/support'); }}
                 />
@@ -250,7 +258,7 @@ export function PassengerVoyagePickerScreen() {
                   icon="arrow_forward"
                   variant={isCurrent ? 'secondary' : 'filled'}
                   loading={selectingKey === itemKey}
-                  disabled={selectingKey !== null && selectingKey !== itemKey}
+                  disabled={updating || (selectingKey !== null && selectingKey !== itemKey)}
                   onPress={() => handleSelect(item)}
                 />
               </PassengerImageCard>

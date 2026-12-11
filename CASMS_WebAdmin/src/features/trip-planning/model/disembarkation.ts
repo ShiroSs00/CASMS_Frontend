@@ -66,6 +66,10 @@ export function disembarkationEndLabel(stop: Stop) {
     || !Number.isInteger(stop.disembarkationMinutes) || !stop.disembarkationMinutes || stop.disembarkationMinutes < 1) return 'Chưa có giờ hợp lệ'
   const seconds = timeNumber(stop.disembarkationDayNumber!, stop.disembarkationStartTime!) + stop.disembarkationMinutes! * 60
   if (!Number.isFinite(seconds)) return 'Chưa có giờ hợp lệ'
-  const minute = Math.floor(seconds % 86400 / 60)
-  return `Ngày ${Math.floor(seconds / 86400) + 1} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+  const remDay = seconds % 86400
+  const hour = Math.floor(remDay / 3600)
+  const minute = Math.floor((remDay % 3600) / 60)
+  const sec = remDay % 60
+  const base = `Ngày ${Math.floor(seconds / 86400) + 1} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+  return sec > 0 ? `${base}:${String(Math.round(sec)).padStart(2, '0')}` : base
 }

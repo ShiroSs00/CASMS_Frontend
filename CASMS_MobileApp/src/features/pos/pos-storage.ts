@@ -1,4 +1,14 @@
-import { pendingSale, type PendingSale } from './sale-journal-contract';
+import {
+  isProductPendingSale,
+  pendingSale,
+  productPendingSale,
+  servicePendingSale,
+  type PendingSale,
+} from './sale-journal-contract';
+import {
+  pendingReversalSchema,
+  type PendingReversal,
+} from './reversal-journal-contract';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { z } from 'zod';
@@ -6,6 +16,7 @@ import { registerSessionCleanup, useAuth } from '@/features/auth/session-store';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { posSession, uuid, type PosSession } from './pos-api';
 export type { PendingSale } from './sale-journal-contract';
+export type { PendingReversal } from './reversal-journal-contract';
 
 const sessionKey = 'ocevie.pos.session.v1';
 const accessibility = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -92,7 +103,17 @@ useAuth.subscribe((next, previous) => {
   }
 });
 
-const journal = pendingSale.safeExtend({ terminalId: uuid.optional(), owner: uuid, areaId: uuid, cruiseId: uuid, signedInAt: z.number().optional() });
+const scopeExtension = {
+  terminalId: uuid.optional(),
+  owner: uuid,
+  areaId: uuid,
+  cruiseId: uuid,
+  signedInAt: z.number().optional(),
+};
+const journal = z.union([
+  servicePendingSale.safeExtend(scopeExtension),
+  productPendingSale.safeExtend(scopeExtension),
+]);
 export type SaleScope = { owner: string; terminalId: string; areaId: string; cruiseId: string; signedInAt?: number };
 export type PendingRecord =
   | { kind: 'own'; sale: PendingSale; previousSession?: boolean }
@@ -111,6 +132,34 @@ function safeParseJson<T>(raw: string, schema: z.ZodType<T>): T | null {
   }
 }
 
+function toPendingSale(saved: z.infer<typeof journal> | z.infer<typeof pendingSale>): PendingSale {
+  if (saved.saleKind === 'PRODUCT') {
+    return {
+      version: saved.version,
+      state: saved.state,
+      endpoint: saved.endpoint,
+      saleKind: 'PRODUCT',
+      input: saved.input,
+      productId: saved.productId,
+      serviceName: saved.serviceName,
+      unitCode: saved.unitCode,
+      taxIncluded: saved.taxIncluded,
+      reviewPrice: saved.reviewPrice,
+      originalRequest: saved.originalRequest,
+    };
+  }
+  return {
+    ...(saved.state ? { state: saved.state } : {}),
+    ...(saved.version ? { version: saved.version } : {}),
+    ...(saved.endpoint ? { endpoint: saved.endpoint } : {}),
+    ...(saved.saleKind ? { saleKind: saved.saleKind } : {}),
+    ...(saved.originalRequest ? { originalRequest: saved.originalRequest } : {}),
+    input: saved.input,
+    serviceName: saved.serviceName,
+    ...(saved.reviewPrice ? { reviewPrice: saved.reviewPrice } : {}),
+  };
+}
+
 export async function readPendingSale(scope: SaleScope, backend = getApiUrl()): Promise<PendingRecord | null> {
   const rawJournal = await SecureStore.getItemAsync(terminalKey(scope.terminalId));
   if (rawJournal) {
@@ -118,13 +167,14 @@ export async function readPendingSale(scope: SaleScope, backend = getApiUrl()): 
     if (!saved) return { kind: 'corrupted' };
     if (saved.backend !== backend || saved.owner !== scope.owner || saved.terminalId && saved.terminalId !== scope.terminalId
       || saved.areaId !== scope.areaId || saved.cruiseId !== scope.cruiseId) return { kind: 'blocked' };
+    const normalized = toPendingSale(saved);
     const legacy = await SecureStore.getItemAsync(legacyKey(scope));
     if (legacy) {
       const prior = safeParseJson(legacy, pendingSale);
       if (!prior) return { kind: 'corrupted' };
-      if (prior.backend !== backend || !samePendingSale(prior, saved)) return { kind: 'blocked' };
+      if (prior.backend !== backend || !samePendingSale(toPendingSale(prior), normalized)) return { kind: 'blocked' };
     }
-    return { kind: 'own', sale: { ...(saved.state ? { state: saved.state } : {}), ...(saved.version ? { version: saved.version } : {}), ...(saved.endpoint ? { endpoint: saved.endpoint } : {}), ...(saved.originalRequest ? { originalRequest: saved.originalRequest } : {}), input: saved.input, serviceName: saved.serviceName, ...(saved.reviewPrice ? { reviewPrice: saved.reviewPrice } : {}) },
+    return { kind: 'own', sale: normalized,
       ...(scope.signedInAt !== undefined && saved.signedInAt !== scope.signedInAt ? { previousSession: true } : {}) };
   }
   const raw = await SecureStore.getItemAsync(legacyKey(scope));
@@ -132,7 +182,7 @@ export async function readPendingSale(scope: SaleScope, backend = getApiUrl()): 
   const saved = safeParseJson(raw, pendingSale);
   if (!saved) return { kind: 'corrupted' };
   if (saved.backend !== backend) return { kind: 'blocked' };
-  return { kind: 'own', sale: { ...(saved.state ? { state: saved.state } : {}), ...(saved.version ? { version: saved.version } : {}), ...(saved.endpoint ? { endpoint: saved.endpoint } : {}), ...(saved.originalRequest ? { originalRequest: saved.originalRequest } : {}), input: saved.input, serviceName: saved.serviceName, ...(saved.reviewPrice ? { reviewPrice: saved.reviewPrice } : {}) },
+  return { kind: 'own', sale: toPendingSale(saved),
     ...(scope.signedInAt !== undefined ? { previousSession: true } : {}) };
 }
 
@@ -164,13 +214,36 @@ export function clearPendingSale(scope: SaleScope, expectedKey?: string) {
   });
 }
 
-function sameSaleInput(a: PendingSale['input'], b: PendingSale['input']) {
-  return a.idempotencyKey === b.idempotencyKey && a.serviceId === b.serviceId && a.bookingPassengerId === b.bookingPassengerId
-    && a.onboardAccountId === b.onboardAccountId && a.scheduleId === b.scheduleId && a.quantity === b.quantity;
-}
-
-function samePendingSale(a: Pick<PendingSale, 'input' | 'reviewPrice' | 'endpoint' | 'originalRequest'>, b: Pick<PendingSale, 'input' | 'reviewPrice' | 'endpoint' | 'originalRequest'>) {
-  return JSON.stringify(a.originalRequest) === JSON.stringify(b.originalRequest) && (a.endpoint ?? 'legacy') === (b.endpoint ?? 'legacy') && sameSaleInput(a.input, b.input) && a.reviewPrice?.amount === b.reviewPrice?.amount && a.reviewPrice?.currency === b.reviewPrice?.currency;
+function samePendingSale(a: PendingSale, b: PendingSale) {
+  if (isProductPendingSale(a) !== isProductPendingSale(b)) return false;
+  if (isProductPendingSale(a) && isProductPendingSale(b)) {
+    return (
+      a.input.idempotencyKey === b.input.idempotencyKey
+      && a.input.menuItemSelectionId === b.input.menuItemSelectionId
+      && a.productId === b.productId
+      && a.input.bookingPassengerId === b.input.bookingPassengerId
+      && a.input.onboardAccountId === b.input.onboardAccountId
+      && a.input.quantity === b.input.quantity
+      && a.reviewPrice.amount === b.reviewPrice.amount
+      && a.reviewPrice.currency === b.reviewPrice.currency
+      && a.reviewPrice.approvalRevision === b.reviewPrice.approvalRevision
+      && JSON.stringify(a.originalRequest) === JSON.stringify(b.originalRequest)
+    );
+  }
+  const sa = a as Exclude<PendingSale, { saleKind: 'PRODUCT' }>;
+  const sb = b as Exclude<PendingSale, { saleKind: 'PRODUCT' }>;
+  return (
+    JSON.stringify(sa.originalRequest) === JSON.stringify(sb.originalRequest)
+    && (sa.endpoint ?? 'legacy') === (sb.endpoint ?? 'legacy')
+    && sa.input.idempotencyKey === sb.input.idempotencyKey
+    && sa.input.serviceId === sb.input.serviceId
+    && sa.input.bookingPassengerId === sb.input.bookingPassengerId
+    && sa.input.onboardAccountId === sb.input.onboardAccountId
+    && sa.input.scheduleId === sb.input.scheduleId
+    && sa.input.quantity === sb.input.quantity
+    && sa.reviewPrice?.amount === sb.reviewPrice?.amount
+    && sa.reviewPrice?.currency === sb.reviewPrice?.currency
+  );
 }
 
 const activeSaleKeys = new Set<string>();
@@ -187,4 +260,78 @@ export function releaseActiveSaleLock(key: string): void {
 
 export function hasActiveSaleLock(): boolean {
   return activeSaleKeys.size > 0;
+}
+
+export type PendingReversalRecord =
+  | { kind: 'own'; reversal: PendingReversal; previousSession?: boolean }
+  | { kind: 'blocked' }
+  | { kind: 'corrupted' };
+
+const reversalTerminalKey = (terminalId: string) => `ocevie.pos.pending-reversal.${terminalId}`;
+
+function samePendingReversal(a: PendingReversal, b: PendingReversal) {
+  return (
+    a.originalSale.saleId === b.originalSale.saleId
+    && a.reversalKind === b.reversalKind
+    && a.reason === b.reason
+    && a.returnedQuantity === b.returnedQuantity
+  );
+}
+
+export async function readPendingReversal(scope: SaleScope, backend = getApiUrl()): Promise<PendingReversalRecord | null> {
+  if (Platform.OS === 'web') return null;
+  const raw = await SecureStore.getItemAsync(reversalTerminalKey(scope.terminalId));
+  if (!raw) return null;
+  const saved = safeParseJson(raw, pendingReversalSchema);
+  if (!saved) return { kind: 'corrupted' };
+  if (
+    saved.backend !== backend
+    || saved.owner !== scope.owner
+    || saved.terminalId !== scope.terminalId
+    || saved.areaId !== scope.areaId
+    || saved.cruiseId !== scope.cruiseId
+  ) {
+    return { kind: 'blocked' };
+  }
+  return {
+    kind: 'own',
+    reversal: {
+      version: saved.version,
+      state: saved.state,
+      originalSale: saved.originalSale,
+      reversalKind: saved.reversalKind,
+      reason: saved.reason,
+      ...(saved.returnedQuantity !== undefined ? { returnedQuantity: saved.returnedQuantity } : {}),
+    },
+    ...(scope.signedInAt !== undefined && saved.signedInAt !== scope.signedInAt ? { previousSession: true } : {}),
+  };
+}
+
+export function savePendingReversal(scope: SaleScope, reversal: PendingReversal) {
+  const backend = getApiUrl();
+  return serializeJournal(async () => {
+    if (Platform.OS === 'web') return;
+    const current = await readPendingReversal(scope, backend);
+    if (current && (current.kind !== 'own' || !samePendingReversal(current.reversal, reversal))) {
+      throw new ApiError('Còn yêu cầu hoàn trả khác đang chờ đối soát trên thiết bị.', 409, 'POS_SALE_BUSY');
+    }
+    const payload = pendingReversalSchema.parse({ ...reversal, ...scope, backend });
+    await SecureStore.setItemAsync(reversalTerminalKey(scope.terminalId), JSON.stringify(payload), accessibility);
+  });
+}
+
+export function clearPendingReversal(scope: SaleScope, expectedSaleId?: string) {
+  const backend = getApiUrl();
+  return serializeJournal(async () => {
+    if (Platform.OS === 'web') return;
+    const current = await readPendingReversal(scope, backend);
+    if (!current) return;
+    if (
+      current.kind !== 'own'
+      || (expectedSaleId && current.reversal.originalSale.saleId.toLowerCase() !== expectedSaleId.toLowerCase())
+    ) {
+      throw new ApiError('Hồ sơ hoàn trả chờ đối soát đã thay đổi.', 409, 'POS_SALE_BUSY');
+    }
+    await SecureStore.deleteItemAsync(reversalTerminalKey(scope.terminalId));
+  });
 }

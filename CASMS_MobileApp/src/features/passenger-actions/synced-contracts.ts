@@ -41,7 +41,7 @@ export function catalogueServices(catalogue: Catalogue): Service[] {
   return catalogue.services.map(row => ({ id: row.serviceId, code: '', name: row.serviceName, description: row.description,
     type: null, price: row.unitPrice, currency: row.currency, capacity: row.remainingCapacity, status: 'ACTIVE',
     unitCode: row.unitCode, requiresSchedule: row.requiresSchedule, canBuyPreCruise: row.canBuyPreCruise,
-    canBuyOnboard: row.canBuyOnboard, placements: row.placements,
+    canBuyOnboard: row.canBuyOnboard, canSellIndependently: row.canSellIndependently, placements: row.placements,
   }));
 }
 export function catalogueSchedules(catalogue: Catalogue, serviceId: string): ServiceSchedule[] {
@@ -60,7 +60,7 @@ export const folioStatement = z.object({ onboardAccountId: uuid, bookingReferenc
   transactions: z.array(z.object({ transactionId: uuid, transactionTime: instant, passengerName: text, outletOrLocation: text,
     description: text, transactionType: z.string().min(1), amount, currency, status: z.string().min(1) })),
   memberLimits: z.array(z.object({ passengerId: uuid, passengerName: text, memberRole: z.string(),
-    limitAmount: amount, spentAmount: amount, remainingAmount: amount, status: z.string() })),
+    limitAmount: amount.nonnegative(), spentAmount: amount.nonnegative(), remainingAmount: amount, status: z.string() })),
 });
 export type FolioAccount = z.infer<typeof folioAccount>;
 export function readFolioAccount(value: unknown, bookingId: string, cruiseId: string) {

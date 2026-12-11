@@ -1,6 +1,6 @@
 import {ApiError,apiRequest} from '@/shared/api'
 
-export type CruiseStaffAssignment={cruiseStaffId:string;cruiseId:string;userId:string;username:string;fullName:string|null;roleInCruise:string;status:string;assignedAt:string;assignedBy:string|null;assignedByName:string|null;endedAt:string|null;endedBy:string|null;endedByName:string|null;notes:string|null}
+export type CruiseStaffAssignment={cruiseStaffId:string;cruiseId:string;userId:string;username:string;fullName:string|null;roleInCruise:string;status:string;assignedAt:string;assignedBy:string|null;assignedByName:string|null;endedAt:string|null;endedBy:string|null;endedByName:string|null;notes:string|null;eligibleForInternalGuidance:boolean|null;internalGuidanceBlocker:string|null}
 export type CruiseStaffOptions={roles:string[];users:{userId:string;username:string;fullName:string|null;allowedRoles:string[]}[]}
 const root=(id:string)=>`/cruise/${encodeURIComponent(id)}/staff`
 const object=(v:unknown)=>{if(!v||typeof v!=='object'||Array.isArray(v))throw new ApiError('Chưa đọc được dữ liệu phân công.',502);return v as Record<string,unknown>}
@@ -11,7 +11,9 @@ const nullableText=(v:unknown)=>v==null?null:text(v)
 function assignment(value:unknown,cruiseId:string):CruiseStaffAssignment {
   const r=object(value);if(r.cruiseId!==cruiseId)throw new ApiError('Phân công không thuộc chuyến đang xem.',502)
   const rawFullName = typeof r.fullName === 'string' && r.fullName.trim() ? r.fullName.trim() : null
-  return {cruiseStaffId:id(r.cruiseStaffId),cruiseId,userId:id(r.userId),username:text(r.username),fullName:rawFullName,roleInCruise:text(r.roleInCruise),status:text(r.status),assignedAt:instant(r.assignedAt),assignedBy:r.assignedBy==null?null:id(r.assignedBy),assignedByName:nullableText(r.assignedByName),endedAt:r.endedAt==null?null:instant(r.endedAt),endedBy:r.endedBy==null?null:id(r.endedBy),endedByName:nullableText(r.endedByName),notes:typeof r.notes==='string'?r.notes:null}
+  const eligibleForInternalGuidance = typeof r.eligibleForInternalGuidance === 'boolean' ? r.eligibleForInternalGuidance : null
+  const internalGuidanceBlocker = typeof r.internalGuidanceBlocker === 'string' && r.internalGuidanceBlocker.trim() ? r.internalGuidanceBlocker.trim() : null
+  return {cruiseStaffId:id(r.cruiseStaffId),cruiseId,userId:id(r.userId),username:text(r.username),fullName:rawFullName,roleInCruise:text(r.roleInCruise),status:text(r.status),assignedAt:instant(r.assignedAt),assignedBy:r.assignedBy==null?null:id(r.assignedBy),assignedByName:nullableText(r.assignedByName),endedAt:r.endedAt==null?null:instant(r.endedAt),endedBy:r.endedBy==null?null:id(r.endedBy),endedByName:nullableText(r.endedByName),notes:typeof r.notes==='string'?r.notes:null,eligibleForInternalGuidance,internalGuidanceBlocker}
 }
 export const cruiseStaffApi={
   async list(cruiseId:string,signal?:AbortSignal){const value=await apiRequest<unknown>(root(cruiseId),{signal});if(!Array.isArray(value))throw new ApiError('Danh sách phân công chưa hợp lệ.',502);return value.map(v=>assignment(v,cruiseId))},

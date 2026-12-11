@@ -26,7 +26,7 @@ export function checkInWindowState(departureDatetime: string | null | undefined,
   return { state: 'closed', opensAtMs, departureMs };
 }
 
-export type HomeLifecycleStage = 'pre-departure' | 'checkin-open' | 'boarding-ready' | 'onboard' | 'closed';
+export type HomeLifecycleStage = 'pre-departure' | 'checkin-open' | 'checkin-closed' | 'boarding-ready' | 'onboard' | 'closed';
 
 export function homeLifecycleStage(input: {
   cruiseStatus?: PersonalVoyage['cruiseStatus'];
@@ -37,10 +37,11 @@ export function homeLifecycleStage(input: {
   const { cruiseStatus, departureDatetime, checkinStatus, now } = input;
   if (cruiseStatus === 'COMPLETED' || cruiseStatus === 'CANCELLED') return 'closed';
   if (cruiseStatus === 'IN_PROGRESS') return 'onboard';
+  if (cruiseStatus !== 'PUBLISHED') return 'pre-departure';
   if (checkinStatus === 'BoardingReady') return 'boarding-ready';
   const window = checkInWindowState(departureDatetime, now);
   if (window.state === 'open') return 'checkin-open';
-  if (window.state === 'closed') return 'onboard';
+  if (window.state === 'closed') return 'checkin-closed';
   return 'pre-departure';
 }
 

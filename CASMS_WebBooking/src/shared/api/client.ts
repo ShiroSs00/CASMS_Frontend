@@ -1,6 +1,7 @@
 import { shipModelErrorMessage } from './ship-model-errors'
 import { prepareCreateBody } from './create-body'
 import { businessErrorMessage } from './business-errors'
+import { resolveApiBaseUrl } from './api-base-url'
 import { apiPermissionRequirement, getSessionAccess, hasPermissions } from '@/shared/auth'
 
 type ApiEnvelope<T> = { success: boolean; message?: string; error?: string; code?: string; data?: T; details?: unknown }
@@ -46,7 +47,10 @@ export function subscribeApiUnauthorized(listener: () => void) {
   unauthorizedListeners.add(listener)
   return () => { unauthorizedListeners.delete(listener) }
 }
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+const baseUrl = resolveApiBaseUrl(
+  import.meta.env.PROD,
+  import.meta.env.PROD ? undefined : import.meta.env.VITE_API_BASE_URL,
+)
 
 /** Authenticated asset bytes; credentials are only sent through the configured API origin. */
 export async function apiAsset(path: string, signal: AbortSignal, progress?: (loaded: number, total: number) => void, publicModel = false): Promise<ArrayBuffer> {
@@ -180,4 +184,90 @@ export function apiRequest<T>(path: string, options: RequestOptions = {}): Promi
 // Raw endpoints must supply their own runtime decoder; JWT handling stays here.
 export function apiRequestRaw<T>(path: string, decode: (payload: unknown, status: number) => T, options: RequestOptions = {}): Promise<T> {
   return request(path, options, decode)
+}
+
+/**
+ * Authenticated or public HTML document transport (e.g. official A4 contract print HTML).
+ * Validates HTTP status and text/html Content-Type before reading; never logs PII HTML or sends bearer tokens in URLs.
+ */
+export async function apiRequestHtml(
+  path: string,
+  options: Pick<RequestOptions, 'query' | 'signal' | 'authenticated' | 'timeoutMs'> = {},
+): Promise<string> {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(options.query ?? {})) {
+    if (value !== undefined) query.set(key, String(value))
+  }
+  const headers: Record<string, string> = { Accept: 'text/html;charset=UTF-8, text/html;q=0.9' }
+  const requestToken = options.authenticated === false ? null : accessToken
+  const generation = sessionGeneration
+  const required = options.authenticated === false ? null : apiPermissionRequirement(path, 'GET')
+  if (required && (!requestToken || !hasPermissions(getSessionAccess(), required))) {
+    throw new ApiError('Bạn chưa được cấp quyền xem tài liệu hợp đồng này.', requestToken ? 403 : 401, 'ACCESS_DENIED')
+  }
+  if (requestToken) headers.Authorization = `Bearer ${requestToken}`
+  const controller = new AbortController()
+  activeRequests.add(controller)
+  const abort = () => controller.abort()
+  options.signal?.addEventListener('abort', abort, { once: true })
+  if (options.signal?.aborted) abort()
+  const timeout = setTimeout(abort, options.timeoutMs ?? 20000)
+  try {
+    const response = await fetch(`${baseUrl}${path}${query.size ? `?${query}` : ''}`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    })
+    if (generation !== sessionGeneration) {
+      throw new ApiError('Phiên đăng nhập đã thay đổi. Tài liệu của phiên cũ được bỏ qua.', 0, 'SESSION_CHANGED')
+    }
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!response.ok) {
+      if (response.status === 401 && requestToken && requestToken === accessToken) {
+        unauthorizedListeners.forEach(listener => listener())
+      }
+      let payload: ApiEnvelope<unknown> | null = null
+      if (/application\/json|\+json/i.test(contentType)) {
+        try { payload = await response.json() as ApiEnvelope<unknown> } catch { /* ignore malformed error JSON */ }
+      }
+      const serverMessage = typeof payload?.message === 'string' ? payload.message
+        : typeof payload?.error === 'string' ? payload.error : ''
+      const errorCode = payload?.code ?? payload?.error
+      throw new ApiError(
+        response.status === 401 ? 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.'
+          : response.status === 403 ? 'Bạn không có quyền xem hợp đồng của đặt chỗ này.'
+            : response.status === 404 ? 'Không tìm thấy hợp đồng cho đặt chỗ này.'
+              : businessErrorMessage(errorCode, serverMessage) || `Không thể tải tài liệu hợp đồng (HTTP ${response.status}).`,
+        response.status,
+        errorCode,
+        payload?.details ?? payload?.data,
+        serverMessage,
+      )
+    }
+    if (!/^text\/html\b/i.test(contentType.trim())) {
+      throw new ApiError('Nội dung hợp đồng trả về không đúng định dạng HTML.', response.status, 'INVALID_CONTRACT_CONTENT_TYPE')
+    }
+    const html = await response.text()
+    if (generation !== sessionGeneration) {
+      throw new ApiError('Phiên đăng nhập đã thay đổi. Tài liệu của phiên cũ được bỏ qua.', 0, 'SESSION_CHANGED')
+    }
+    if (required && !hasPermissions(getSessionAccess(), required)) {
+      throw new ApiError('Quyền truy cập đã thay đổi. Vui lòng tải lại dữ liệu.', 403, 'ACCESS_DENIED')
+    }
+    if (!html.trim() || !/(?:<!doctype\s+html\b|<html\b)/i.test(html)) {
+      throw new ApiError('Nội dung hợp đồng trả về không đầy đủ hoặc không hợp lệ.', response.status, 'INVALID_CONTRACT_HTML')
+    }
+    return html
+  } catch (error) {
+    if (generation !== sessionGeneration) {
+      throw new ApiError('Phiên đăng nhập đã thay đổi. Tài liệu của phiên cũ được bỏ qua.', 0, 'SESSION_CHANGED')
+    }
+    if (error instanceof ApiError || options.signal?.aborted) throw error
+    if (controller.signal.aborted) throw new ApiError('Tải hợp đồng quá thời gian. Vui lòng thử lại.', 0)
+    throw new ApiError('Không thể kết nối hệ thống để tải hợp đồng. Vui lòng thử lại.', 0)
+  } finally {
+    activeRequests.delete(controller)
+    clearTimeout(timeout)
+    options.signal?.removeEventListener('abort', abort)
+  }
 }

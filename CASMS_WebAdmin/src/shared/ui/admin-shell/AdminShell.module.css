@@ -525,6 +525,7 @@
     --workspace-sticky-top: 76px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--admin-header-height, 64px) minmax(0, 1fr);
+    overflow-x: clip;
   }
 
   .masthead {
@@ -554,15 +555,18 @@
     width: min(280px, 86vw);
     height: 100dvh;
     z-index: 50;
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - 24px));
     visibility: hidden;
+    pointer-events: none;
+    box-shadow: none;
     transition: transform 200ms var(--ease-standard, ease), visibility 200ms;
-    box-shadow: var(--shadow-floating);
   }
 
   .sidebarOpen {
     transform: translateX(0);
     visibility: visible;
+    pointer-events: auto;
+    box-shadow: var(--shadow-floating);
   }
 
   .mobileCloseBtn {

@@ -31,18 +31,169 @@
 .summaryBadges { display:flex; flex-wrap:wrap; gap:var(--space-2); margin-bottom:var(--space-5); }
 .validationRail { display:grid; gap:var(--space-3); padding-left:var(--space-5); border-left:1px solid var(--border-default); }
 .validationRail button { width:100%; text-align:left; justify-content:flex-start; }
-.regulationFilters, .regulationFilters > div:first-child { display:flex; flex-wrap:wrap; gap:var(--space-4); align-items:end; }
-.regulationFilters > div:first-child > * { flex:0 1 13rem; min-width:0; }
-.regulationFilters > div:first-child > *:has(input[type='search']) { flex-basis:20rem; }
-.effectiveTime input[type='datetime-local'] { width:100%; min-width:0; font-variant-numeric:tabular-nums; }
+.workspaceTabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-default);
+  margin-block-end: var(--space-4);
+}
+.workspaceTab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 var(--space-4);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+.workspaceTab:hover {
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+}
+.workspaceTab:focus-visible {
+  outline: 2px solid var(--brand-teal);
+  outline-offset: -2px;
+  border-radius: var(--radius-control);
+}
+.workspaceTabActive {
+  color: var(--brand-navy);
+  border-bottom-color: var(--brand-navy);
+}
+.filterToolbar {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface-default, #ffffff);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+}
+.filterRowPrimary {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.8fr) repeat(3, minmax(140px, 1fr)) minmax(160px, 1.1fr);
+  gap: var(--space-3);
+  align-items: end;
+}
+.filterRowSecondary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+  justify-content: space-between;
+}
+.filterLookup {
+  flex: 1 1 310px;
+  max-width: 420px;
+  min-width: 0;
+}
+.filterActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.reportToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+  padding: var(--space-4);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+}
+.reportScopeField {
+  flex: 1 1 200px;
+  max-width: 260px;
+  min-width: 0;
+}
+.reportDateField {
+  flex: 1 1 310px;
+  max-width: 420px;
+  min-width: 0;
+}
+.reportActionGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-left: auto;
+}
+.reportMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.metricCard {
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-default, #ffffff);
+  display: grid;
+  gap: var(--space-1);
+}
+.metricLabel {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.metricValue {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.ruleLink {
+  display: inline-block;
+  color: var(--brand-navy);
+  font-weight: 600;
+  text-decoration: none;
+}
+.ruleLink:hover {
+  text-decoration: underline;
+  color: var(--brand-teal);
+}
+.ruleCode {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.periodCell {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.periodSub {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.ruleEditorLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(260px, 3fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.ruleSummarySticky {
+  position: sticky;
+  top: var(--space-4);
+}
 .listWorkspace { display:grid; gap:var(--space-4); margin-block-end:var(--space-5); min-width:0; }
 @media(max-width:1100px) {
-  .formGrid, .regulationColumns { grid-template-columns:minmax(0,1fr); }
+  .formGrid, .regulationColumns, .ruleEditorLayout { grid-template-columns:minmax(0,1fr); }
+  .ruleSummarySticky { position:static; }
+  .filterRowPrimary { grid-template-columns:repeat(2, minmax(0, 1fr)); }
   .validationRail { padding-left:0; padding-top:var(--space-4); border-left:0; border-top:1px solid var(--border-default); }
 }
-@media(max-width:600px) {
-  .twoColumn { grid-template-columns:minmax(0,1fr); }
-  .regulationFilters > div:first-child > * { flex-basis:100%; }
+@media(max-width:640px) {
+  .twoColumn, .filterRowPrimary, .reportMetrics { grid-template-columns:minmax(0,1fr); }
+  .reportActionGroup { margin-left:0; width:100%; }
   .candidateRow { grid-template-columns:auto minmax(0,1fr); }
   .candidateRow > :last-child { grid-column:2; }
 }

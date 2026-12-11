@@ -25,3 +25,24 @@ test('catalog return accepts only local catalog queries', () => {
   assert.equal(catalogReturn('/cruises?page=2&cruiseType=ONE_DAY'), '/cruises?page=2&cruiseType=ONE_DAY')
   for (const url of ['https://evil.test', '//evil.test', '/cruises#x', '/cruises/../login', '/cruises?x=\\evil']) assert.equal(catalogReturn(url), '/cruises')
 })
+
+
+test('V3 room-only sale advances with approved whole-room price even when catalogue is fare-managed', () => {
+  const blank = initialLiveBooking()
+  const cruise = { cruiseId: 'c', shipId: 'ship', status: 'PUBLISHED', sellable: true,
+    saleScope: 'CABIN_ONLY', saleCurrency: 'VND', departureDatetime: '2099-06-01' }
+  const catalog = { cruiseId: 'c', fareManaged: true, offers: [] }
+  const cabins = [{ cabinId: 'a', capacity: 2, remainingCapacity: 2, approvedRoomPriceVnd: 4000000 }]
+  const person = { ...blank.passengers[0], cabinId: 'a', fullName: 'Fixture Guest',
+    email: 'fixture@example.test', phoneNumber: '0900000000' }
+  const draft = { ...blank, cruiseId: 'c', currency: 'VND', passengers: [person] }
+  const stage = (passengers, rooms = cabins, trip = cruise) => availableBookingStage(
+    { ...draft, passengers }, true, trip, rooms, [], catalog, true)
+  assert.equal(stage([person]), 4)
+  assert.equal(stage([{ ...person, fullName: '' }]), 3)
+  assert.equal(stage([{ ...person, cabinId: '' }]), 2)
+  assert.equal(stage([person], [{ ...cabins[0], remainingCapacity: 1 }]), 2)
+  assert.equal(stage([person], [{ ...cabins[0], approvedRoomPriceVnd: null }]), 2)
+  assert.equal(stage([{ ...person, farePackageOfferId: 'stale', farePackagePriceRevisionId: 'stale' }]), 2)
+  assert.equal(stage([person], cabins, { ...cruise, saleScope: 'WHOLE_CRUISE' }), 2)
+})

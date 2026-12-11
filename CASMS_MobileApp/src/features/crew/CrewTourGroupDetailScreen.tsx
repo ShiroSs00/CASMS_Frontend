@@ -4,14 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { spacing } from '@/constants/ocevie';
+import { controls, spacing } from '@/constants/ocevie';
 import { resolveExcursionMedia } from '@/constants/passenger-media';
+import { useAuth } from '@/features/auth/session-store';
 import { formatDeviceDateTime, formatTime, validTimeZone } from '@/features/itinerary/api-format';
 import { Loading } from '@/features/passenger-actions/PassengerActionUI';
 import { useCrewNavigation } from '@/hooks/use-crew-navigation';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { usePosRefresh } from '@/hooks/use-pos-refresh';
-import { ApiError } from '@/lib/api';
+import { ApiError, getApiUrl } from '@/lib/api';
+import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 
 import { posTheme } from '../pos/pos-theme';
 import {
@@ -55,7 +57,9 @@ import {
 import {
   clearPendingTourAttendance,
   setPendingTourAttendance,
+  useCrewPendingHydration,
   usePendingTourAttendanceMap,
+  type PendingTourAttendance,
 } from './crew-pending-store';
 
 type AttendanceActionKind = 'departure' | 'return';
@@ -81,6 +85,24 @@ function isGuideRevokedError(error: unknown): boolean {
     error.code !== 'CREW_PERMISSION_REVOKED' &&
     (error.status === 403 || error.code === 'CREW_GUIDE_REVOKED')
   );
+}
+
+function isCrewScopeActive(backend: string, owner: string, signedInAt: number): boolean {
+  const live = useAuth.getState();
+  return (
+    live.status === 'authenticated' &&
+    Boolean(live.session) &&
+    live.session!.expiresAt > Date.now() &&
+    live.session!.user.id === owner &&
+    live.session!.signedInAt === signedInAt &&
+    getApiUrl() === backend
+  );
+}
+
+function assertCrewScopeActive(backend: string, owner: string, signedInAt: number): void {
+  if (!isCrewScopeActive(backend, owner, signedInAt)) {
+    throw new ApiError('Phiên làm việc nhân viên đã thay đổi. Chưa gửi thao tác.', 409, 'CREW_SCOPE_CHANGED');
+  }
 }
 
 function isUncertainMutationError(error: unknown): boolean {
@@ -116,8 +138,10 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
   const mountedRef = useRef(true);
   const revokedHandledRef = useRef(false);
 
+  const journalHydration = useCrewPendingHydration(crew.backend, crew.owner);
   const pendingByAssignmentId = usePendingTourAttendanceMap(
-    crew.scopeKey,
+    crew.backend,
+    crew.owner,
     validGroupId ?? 'invalid',
   );
 
@@ -272,12 +296,25 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
     async (snapshotGroup: TourGroup, snapshotPassenger: TourGroupPassenger, kind: AttendanceActionKind) => {
       const id = snapshotPassenger.tourGroupPassengerId;
       if (busyRef.current.has(id)) return;
+      if (journalHydration.blocked) {
+        throw new ApiError(
+          journalHydration.status === 'failed'
+            ? 'Không thể đọc hồ sơ chờ đối soát trên thiết bị. Vui lòng thử lại hoặc liên hệ quản lý.'
+            : 'Hồ sơ chờ đối soát trên thiết bị bị lỗi định dạng. Vui lòng liên hệ quản lý trước khi thao tác tiếp.',
+          409,
+          'CREW_JOURNAL_BLOCKED',
+        );
+      }
+      if (!journalHydration.ready) {
+        throw new ApiError('Đang khôi phục trạng thái hồ sơ chờ đối soát. Vui lòng thử lại sau giây lát.', 409);
+      }
       if (pendingByAssignmentId[id]) {
         throw new ApiError('Hồ sơ hành khách này đang chờ đối soát kết quả trước đó.', 409);
       }
 
       markBusy(id, true);
       setBanner(null);
+      let persistedEntry: PendingTourAttendance | null = null;
       let mutationSent = false;
       try {
         // 1-2. Fresh employee identity & effective permission verification
@@ -326,7 +363,24 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
           );
         }
 
-        // 9. Send exactly one mutation
+        // 9. Persist durable recovery journal BEFORE sending the single mutation
+        const candidateEntry: PendingTourAttendance = {
+          backend: crew.backend,
+          owner: crew.owner,
+          tourGroupId: snapshotGroup.tourGroupId,
+          shoreExcursionId: snapshotGroup.shoreExcursionId,
+          tourGroupPassengerId: id,
+          passengerId: snapshotPassenger.passengerId,
+          action: kind,
+          expectedStatus: kind === 'departure' ? 'CHECKED_IN' : 'COMPLETED',
+          createdAt: Date.now(),
+        };
+        await setPendingTourAttendance(candidateEntry);
+        persistedEntry = candidateEntry;
+
+        // Revalidate live employee scope after journal persistence and before POST.
+        assertCrewScopeActive(crew.backend, crew.owner, crew.signedInAt);
+
         mutationSent = true;
         const raw =
           kind === 'departure'
@@ -338,8 +392,9 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
             : verifyReturnOutcome(freshPassenger, raw);
 
         updatePassengerRowInCache(verified);
-        clearPendingTourAttendance(crew.scopeKey, id);
-        if (mountedRef.current) {
+        await clearPendingTourAttendance(candidateEntry);
+        if (mountedRef.current && isCrewScopeActive(crew.backend, crew.owner, crew.signedInAt)) {
+          hapticSuccess();
           setBanner({
             tone: 'completed',
             title: kind === 'departure' ? 'Đã điểm danh khởi hành' : 'Đã xác nhận quay về',
@@ -353,27 +408,25 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         void queryClient.invalidateQueries({ queryKey: [...crew.key, 'tour-groups'] });
       } catch (error) {
         if (error instanceof ApiError && error.code === 'CREW_PERMISSION_REVOKED') {
+          if (persistedEntry) {
+            await clearPendingTourAttendance(persistedEntry).catch(() => {});
+          }
           void crew.refreshEmployee();
           throw error;
         }
         if (isGuideRevokedError(error)) {
+          if (persistedEntry) {
+            await clearPendingTourAttendance(persistedEntry).catch(() => {});
+          }
           handleGuideRevoked();
           return;
         }
         if (mutationSent && isUncertainMutationError(error)) {
-          setPendingTourAttendance({
-            scopeKey: crew.scopeKey,
-            backend: crew.backend,
-            owner: crew.owner,
-            tourGroupId: snapshotGroup.tourGroupId,
-            shoreExcursionId: snapshotGroup.shoreExcursionId,
-            tourGroupPassengerId: id,
-            passengerId: snapshotPassenger.passengerId,
-            action: kind,
-            expectedStatus: kind === 'departure' ? 'CHECKED_IN' : 'COMPLETED',
-            createdAt: Date.now(),
-          });
+          // Durable journal was already persisted prior to mutation; keep it for GET reconciliation.
           return;
+        }
+        if (persistedEntry) {
+          await clearPendingTourAttendance(persistedEntry).catch(() => {});
         }
         throw error;
       } finally {
@@ -385,6 +438,9 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
       detailKey,
       deviceTz,
       handleGuideRevoked,
+      journalHydration.blocked,
+      journalHydration.ready,
+      journalHydration.status,
       markBusy,
       passengersQuery,
       pendingByAssignmentId,
@@ -420,24 +476,25 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         }
 
         updatePassengerRowInCache(fresh);
-        const reachedExpected =
-          pending.action === 'departure'
+        const resolved =
+          fresh.assignmentStatus === 'CANCELLED' ||
+          (pending.action === 'departure'
             ? (fresh.assignmentStatus === 'CHECKED_IN' && Boolean(fresh.checkedInAt)) ||
               fresh.assignmentStatus === 'COMPLETED'
-            : fresh.assignmentStatus === 'COMPLETED' && Boolean(fresh.returnedAt);
+            : fresh.assignmentStatus === 'COMPLETED' && Boolean(fresh.returnedAt));
 
-        if (reachedExpected) {
-          clearPendingTourAttendance(crew.scopeKey, id);
+        if (resolved) {
+          await clearPendingTourAttendance(pending);
         }
 
         if (mountedRef.current) {
           setBanner({
-            tone: reachedExpected ? 'completed' : 'waiting',
-            title: reachedExpected
-              ? 'Trạng thái hệ thống đã khớp'
+            tone: resolved ? 'completed' : 'waiting',
+            title: resolved
+              ? 'Đã đối soát trạng thái hệ thống'
               : 'Hệ thống đang hiển thị trạng thái chưa thay đổi',
-            body: reachedExpected
-              ? `${crewPassengerDisplayName(fresh)} hiện ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}".`
+            body: resolved
+              ? `${crewPassengerDisplayName(fresh)} hiện ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}" trên máy chủ.`
               : `${crewPassengerDisplayName(fresh)} hiện vẫn ở trạng thái "${passengerAssignmentStatusMeta[fresh.assignmentStatus].label}". Chưa thể kết luận chắc chắn yêu cầu trước đã bị hủy; kiểm tra lại hoặc liên hệ quản lý trước khi thao tác tiếp.`,
           });
         }
@@ -612,6 +669,18 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
         </View>
       ) : null}
 
+      {journalHydration.blocked ? (
+        <Notice tone="error">
+          {journalHydration.status === 'failed'
+            ? 'Chưa thể kiểm tra thao tác điểm danh đang chờ trên thiết bị. Các thao tác điểm danh đang tạm khóa; vui lòng khởi động lại ứng dụng hoặc liên hệ quản lý.'
+            : 'Dữ liệu điểm danh lưu tạm trên thiết bị cần quản lý kiểm tra. Các thao tác điểm danh đang tạm khóa để tránh ghi trùng.'}
+        </Notice>
+      ) : !journalHydration.ready ? (
+        <Notice tone="warning">
+          Đang kiểm tra trạng thái điểm danh trước đó trên thiết bị. Các nút điểm danh sẽ sẵn sàng ngay khi hoàn tất.
+        </Notice>
+      ) : null}
+
       <View style={styles.infoCard}>
         <PosSectionHeader title="Lịch trình & điểm tập trung" />
         <FactRow label="Điểm tập trung" value={group.meetingPoint ?? 'Chưa cập nhật'} />
@@ -742,13 +811,16 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
             {PASSENGER_FILTERS.map(item => {
               const active = filter === item.key;
               const count = filterCounts[item.key];
-              if (item.key !== 'ALL' && count === 0) return null;
+              if (item.key !== 'ALL' && count === 0 && !active) return null;
               return (
                 <Pressable
                   key={item.key}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  onPress={() => setFilter(item.key)}
+                  onPress={() => {
+                    if (!active) hapticSelection();
+                    setFilter(item.key);
+                  }}
                   style={({ pressed }) => [
                     styles.chip,
                     active && styles.chipActive,
@@ -828,7 +900,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                         label="Điểm danh khởi hành"
                         variant="filled"
                         loading={isBusy}
-                        disabled={isBusy || confirm.pending}
+                        disabled={isBusy || confirm.pending || !journalHydration.ready || journalHydration.blocked}
                         onPress={() => promptAttendance(group, row, 'departure')}
                       />
                     ) : allowReturn ? (
@@ -836,7 +908,7 @@ export function CrewTourGroupDetailScreen({ groupId }: { groupId: string }) {
                         label="Xác nhận quay về"
                         variant="filled"
                         loading={isBusy}
-                        disabled={isBusy || confirm.pending}
+                        disabled={isBusy || confirm.pending || !journalHydration.ready || journalHydration.blocked}
                         onPress={() => promptAttendance(group, row, 'return')}
                       />
                     ) : null}
@@ -904,9 +976,9 @@ const styles = StyleSheet.create({
   metricCell: { flexGrow: 1, flexBasis: 108, minWidth: 100 },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   chip: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: controls.touch,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: posTheme.surface.border,

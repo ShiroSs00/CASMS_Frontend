@@ -5,7 +5,7 @@ import { cabinTypeLabel } from '@/shared/i18n/business-copy'
 import { Badge, Button, Loading, Notice } from '@/shared/ui'
 import { formatOperatingBudget } from '../api/preparation-api'
 import { packageIntents } from '../api/plan-packages'
-import { respondAsmHandoff } from '../api/asm-v3-api'
+import { readAsmHandoff, respondAsmHandoff, type AsmHandoffIntent } from '../api/asm-v3-api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import type { CruiseDetailView } from '../model/cruise-view'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
@@ -63,16 +63,33 @@ export function AsmCruiseOverview({
     ),
   )
 
+  const sessionActorId = access.userId?.trim() ?? ''
+
   async function acceptTask() {
-    if (!task || !task.canAccept || taskLoading || taskError || acceptLock.current) return
+    if (!task || !task.canAccept || task.status !== 'PENDING' || !sessionActorId || taskLoading || taskError || acceptLock.current) return
     acceptLock.current = true
     setAcceptBusy(true)
     setAcceptError('')
+    const intent: AsmHandoffIntent = {
+      cruiseId: cruise.cruiseId,
+      action: 'ACCEPT',
+      revision: task.revision,
+      response: '',
+      actorId: sessionActorId,
+    }
     try {
-      await respondAsmHandoff({ cruiseId: cruise.cruiseId, action: 'ACCEPT', revision: task.revision, response: '' })
+      await respondAsmHandoff(intent)
       onChanged()
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED' || mutationOutcomeUnknown(cause)) {
+      if (mutationOutcomeUnknown(cause)) {
+        const outcome = await readAsmHandoff(intent).catch(() => null)
+        if (outcome === 'confirmed') {
+          onChanged()
+          return
+        }
+        setAcceptError('Chưa xác nhận được trạng thái tiếp nhận trên máy chủ. Đang tải lại yêu cầu mới nhất để đối chiếu.')
+        onChanged()
+      } else if (cause instanceof ApiError && cause.code === 'HANDOFF_CHANGED') {
         setAcceptError('Trạng thái bàn giao vừa thay đổi trên máy chủ. Đang tải lại yêu cầu mới nhất.')
         onChanged()
       } else if (cause instanceof ApiError && cause.status === 401) {
@@ -136,12 +153,14 @@ export function AsmCruiseOverview({
           <div className={styles.dossierHeader}>
             <h2 className={styles.dossierTitle}>Yêu cầu chuẩn bị</h2>
             <div className={styles.actionsRow}>
-              {task.assignee && (
+              {task.assignee ? (
                 <span className={styles.avatarRow}>
                   <span className={styles.avatarBadge} aria-hidden="true">{staffInitials(task.assignee)}</span>
                   <span>{task.assignee}</span>
                 </span>
-              )}
+              ) : (task.status === 'IN_PROGRESS' || task.status === 'COMPLETED' || Boolean(task.assigneeId)) ? (
+                <span className={styles.readOnlyTag}>Đã tiếp nhận</span>
+              ) : null}
               <Badge label={taskStatusLabels[task.status]} tone={taskStatusTones[task.status]} />
             </div>
           </div>
@@ -154,9 +173,9 @@ export function AsmCruiseOverview({
             </Notice>
           )}
 
-          {task.canAccept && !taskLoading && !taskError && (
+          {task.canAccept && task.status === 'PENDING' && !taskLoading && !taskError && (
             <div className={styles.actionsRow}>
-              <Button busy={acceptBusy} autoWidth onClick={() => void acceptTask()}>
+              <Button busy={acceptBusy} disabled={!sessionActorId} autoWidth onClick={() => void acceptTask()}>
                 Tiếp nhận yêu cầu
               </Button>
             </div>

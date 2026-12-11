@@ -1,5 +1,6 @@
 import { ServiceRescheduleDialog } from './ServiceRescheduleDialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, Empty, Field, Modal, Notice, Panel } from '@/shared/ui'
@@ -27,9 +28,13 @@ import {
 } from '../model/passenger-service-requests'
 import styles from './LiveBooking.module.css'
 
+// Persist only a non-reversible payload fingerprint, never passenger free-text notes.
+async function requestFingerprint(signature: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(signature))
+  return 'sha256:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDetail }) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer) }, [])
   const access = useSessionAccess()
   const activePassengers = booking.passengers.filter(p => p.participationStatus === 'Active')
   const [selectedPassengerId, setSelectedPassengerId] = useState<string>(() => activePassengers[0]?.bookingPassengerId ?? '')
@@ -37,14 +42,32 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
     ? selectedPassengerId
     : (activePassengers[0]?.bookingPassengerId ?? '')
 
+  return <PassengerServiceRequestsContent
+    key={JSON.stringify([access.userId, booking.bookingId, booking.cruiseId, effectivePassengerId, access.status, access.roles, access.permissions])}
+    booking={booking} activePassengers={activePassengers} effectivePassengerId={effectivePassengerId}
+    onSelectPassenger={setSelectedPassengerId}
+  />
+}
+
+function PassengerServiceRequestsContent({ booking, activePassengers, effectivePassengerId, onSelectPassenger }: {
+  booking: BookingDetail
+  activePassengers: BookingDetail['passengers']
+  effectivePassengerId: string
+  onSelectPassenger: (id: string) => void
+}) {
+  const access = useSessionAccess()
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer) }, [])
   const canUseServices = booking.bookingStatus === 'Confirmed' && Boolean(effectivePassengerId)
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const catalogueQuery = useReadQuery(
     `passenger-catalogue:${access.userId ?? ''}:${effectivePassengerId}:${reloadNonce}:${canUseServices}`,
     useCallback(
-      signal => (canUseServices ? customerExtrasApi.passengerCatalogue(effectivePassengerId, signal) : Promise.resolve(null)),
-      [canUseServices, effectivePassengerId],
+      signal => (canUseServices ? customerExtrasApi.passengerCatalogue(effectivePassengerId, signal, booking.cruiseId) : Promise.resolve(null)),
+      [canUseServices, effectivePassengerId, booking.cruiseId],
     ),
   )
 
@@ -56,6 +79,30 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
     ),
   )
 
+  const recoveryKey = `service-request-pending:${access.userId}:${booking.bookingId}:${effectivePassengerId}:${booking.cruiseId}`
+  const [restoredIntent] = useState<{ signature: string; key: string } | null>(() => {
+    try {
+      let raw = sessionStorage.getItem(recoveryKey)
+      const legacyKey = `service-request-pending:${access.userId}:${booking.bookingId}:${effectivePassengerId}`
+      const legacyRaw = sessionStorage.getItem(legacyKey)
+      if (!raw && legacyRaw) {
+        const previous = JSON.parse(legacyRaw)
+        raw = JSON.stringify({ key: typeof previous?.key === 'string' ? previous.key : '', signature: 'unverifiable' })
+        sessionStorage.setItem(recoveryKey, raw)
+        sessionStorage.removeItem(legacyKey)
+      }
+      if (!raw) return null
+      const value = JSON.parse(raw)
+      if (value && typeof value.key === 'string' && value.key.length <= 100
+        && typeof value.signature === 'string' && /^sha256:[a-f0-9]{64}$/.test(value.signature)) {
+        return { key: value.key, signature: value.signature }
+      }
+      // Preserve an old/corrupt operation reference without retaining legacy plaintext notes.
+      const legacy = { key: typeof value?.key === 'string' && value.key.length <= 100 ? value.key : '', signature: 'unverifiable' }
+      sessionStorage.setItem(recoveryKey, JSON.stringify(legacy))
+      return legacy
+    } catch { return { key: '', signature: 'unverifiable' } }
+  })
   const [draft, setDraft] = useState<ServiceRequestDraft>({
     serviceId: '',
     serviceScheduleId: '',
@@ -66,10 +113,12 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [submitSuccess, setSubmitSuccess] = useState('')
-  const [submitUnknown, setSubmitUnknown] = useState(false)
+  const [submitUnknown, setSubmitUnknown] = useState(Boolean(restoredIntent))
   const [staleRecoveryNotice, setStaleRecoveryNotice] = useState('')
+  const [readbackWarning, setReadbackWarning] = useState('')
+  const [pendingChange, setPendingChange] = useState<{ kind: 'edit' | 'cancel'; id: string; quantity?: number; note?: string } | null>(null)
   const submitLock = useRef(false)
-  const idempotencyRef = useRef<{ signature: string; key: string } | null>(null)
+  const idempotencyRef = useRef<{ signature: string; key: string } | null>(restoredIntent)
 
   const [rescheduling, setRescheduling] = useState<CustomerServiceRequest | null>(null)
   const [cancelling, setCancelling] = useState<CustomerServiceRequest | null>(null)
@@ -103,9 +152,22 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
     requestsQuery.retry()
   }
 
+  async function readbackAfterMutation() {
+    try {
+      await Promise.all([
+        customerExtrasApi.requests(),
+        customerExtrasApi.passengerCatalogue(effectivePassengerId, undefined, booking.cruiseId),
+      ])
+      setReadbackWarning('')
+    } catch {
+      setReadbackWarning('Thao tác đã được ghi nhận, nhưng chưa tải lại được yêu cầu và quyền sử dụng. Hãy làm mới danh mục; không gửi lại thao tác vừa thực hiện.')
+    }
+    refreshAll()
+  }
+
   async function handleCreateSubmit(event: React.FormEvent) {
     event.preventDefault()
-    if (submitLock.current || submitting || catalogueQuery.loading || catalogueQuery.error) return
+    if (submitLock.current || submitting || submitUnknown || pendingChange || catalogueQuery.loading || catalogueQuery.error) return
     setAttempted(true)
     setSubmitError('')
     setSubmitSuccess('')
@@ -117,19 +179,20 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
     }
 
     const scheduleId = draft.serviceScheduleId || undefined
-    const signature = buildCreatePayloadSignature({
-      bookingPassengerId: effectivePassengerId,
-      serviceId: selectedEntry.serviceId,
-      serviceScheduleId: scheduleId,
-      quantity: draft.quantity,
-      note: draft.note,
-    })
-    const idem = resolveIdempotencyKey(idempotencyRef.current, signature)
-    idempotencyRef.current = idem
-
     submitLock.current = true
     setSubmitting(true)
+    let submitted = false
     try {
+      const signature = await requestFingerprint(JSON.stringify([
+        access.userId, booking.bookingId, booking.cruiseId,
+        buildCreatePayloadSignature({ bookingPassengerId: effectivePassengerId, serviceId: selectedEntry.serviceId, serviceScheduleId: scheduleId, quantity: draft.quantity, note: draft.note }),
+      ]))
+      if (!mounted.current) return
+      const idem = resolveIdempotencyKey(idempotencyRef.current, signature)
+      idempotencyRef.current = idem
+      try { sessionStorage.setItem(recoveryKey, JSON.stringify(idem)) }
+      catch { setSubmitError('Chưa lưu được tham chiếu yêu cầu. Chưa gửi yêu cầu dịch vụ; hãy kiểm tra bộ nhớ trình duyệt.'); return }
+      submitted = true
       await customerExtrasApi.createRequest({
         serviceId: selectedEntry.serviceId,
         bookingPassengerId: effectivePassengerId,
@@ -138,14 +201,17 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
         note: draft.note,
         idempotencyKey: idem.key,
       })
+      try { sessionStorage.removeItem(recoveryKey) } catch { /* Keep the operation reference for later readback. */ }
       idempotencyRef.current = null
       setSubmitUnknown(false)
       setDraft({ serviceId: '', serviceScheduleId: '', quantity: 1, note: '' })
       setAttempted(false)
       setSubmitSuccess(`Đã gửi yêu cầu dịch vụ "${selectedEntry.serviceName}" thành công.`)
-      refreshAll()
+      await readbackAfterMutation()
     } catch (cause) {
-      const uncertain = !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500
+      if (!mounted.current) return
+      const uncertain = submitted && (mutationOutcomeUnknown(cause) || cause instanceof ApiError && cause.status === 429)
+      if (!uncertain) { try { sessionStorage.removeItem(recoveryKey) } catch { /* Retain intent for readback if storage is unavailable. */ } }
       if (uncertain) {
         setSubmitUnknown(true)
         setSubmitError('Kết quả gửi yêu cầu chưa xác định do gián đoạn mạng. Bấm "Kiểm tra kết quả vừa gửi" trước khi tạo yêu cầu khác.')
@@ -160,7 +226,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
         setSubmitUnknown(false)
         setSubmitError(serviceRequestErrorCopy(cause))
         try {
-          const refreshed = await customerExtrasApi.passengerCatalogue(effectivePassengerId)
+          const refreshed = await customerExtrasApi.passengerCatalogue(effectivePassengerId, undefined, booking.cruiseId)
           const recovered = applyStaleCatalogueRecovery(draft, refreshed)
           setDraft(recovered.nextDraft)
           setAttempted(false)
@@ -175,7 +241,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
         catalogueQuery.retry()
       } else {
         setSubmitUnknown(false)
-        setSubmitError(serviceRequestErrorCopy(cause))
+        setSubmitError(submitted ? serviceRequestErrorCopy(cause) : 'Chưa xác minh được tham chiếu yêu cầu. Chưa gửi yêu cầu dịch vụ; hãy kiểm tra trình duyệt và thử lại.')
       }
     } finally {
       submitLock.current = false
@@ -191,16 +257,23 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
     setSubmitError('')
     try {
       const existing = await customerExtrasApi.requestByOperationKey(pendingKey)
+      const signature = await requestFingerprint(JSON.stringify([
+        access.userId, booking.bookingId, booking.cruiseId,
+        buildCreatePayloadSignature({ bookingPassengerId: existing.bookingPassengerId ?? '', serviceId: existing.serviceId, serviceScheduleId: existing.scheduleId ?? undefined, quantity: existing.quantity, note: existing.note ?? '' }),
+      ]))
+      if (!mounted.current) return
+      if (signature !== idempotencyRef.current?.signature || existing.bookingPassengerId !== effectivePassengerId) throw new Error('Yêu cầu đọc lại không khớp hành khách hoặc dữ liệu đã gửi. Vui lòng liên hệ bộ phận hỗ trợ.')
+      try { sessionStorage.removeItem(recoveryKey) } catch { /* Keep the operation reference for later readback. */ }
       idempotencyRef.current = null
       setSubmitUnknown(false)
       setDraft({ serviceId: '', serviceScheduleId: '', quantity: 1, note: '' })
       setAttempted(false)
       setSubmitSuccess(`Yêu cầu "${existing.serviceName ?? 'dịch vụ'}" đã được ghi nhận trước đó.`)
-      refreshAll()
+      await readbackAfterMutation()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 404) {
-        setSubmitUnknown(false)
-        setSubmitError('Yêu cầu vừa gửi chưa được ghi nhận trên hệ thống. Bạn có thể bấm gửi lại với cùng lựa chọn.')
+        setSubmitUnknown(true)
+        setSubmitError('Chưa tìm thấy yêu cầu vừa gửi. Kết quả vẫn cần đối chiếu; hãy kiểm tra lại sau hoặc liên hệ bộ phận hỗ trợ, không tạo yêu cầu khác.')
       } else {
         setSubmitError(serviceRequestErrorCopy(cause))
       }
@@ -210,8 +283,24 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
     }
   }
 
+  async function reconcilePendingChange() {
+    if (!pendingChange || editLock.current || cancelLock.current) return
+    editLock.current = true
+    try {
+      const saved = await customerExtrasApi.request(pendingChange.id)
+      const matched = saved.bookingPassengerId === effectivePassengerId && (pendingChange.kind === 'cancel'
+        ? saved.status === 'CANCELLED'
+        : saved.quantity === pendingChange.quantity && (saved.note ?? '') === pendingChange.note)
+      if (!matched) { setReadbackWarning('Trạng thái đọc lại chưa xác nhận được thao tác vừa gửi. Hãy kiểm tra lại sau hoặc liên hệ bộ phận hỗ trợ; không gửi lại thao tác.'); return }
+      // Matching current values do not identify which request committed.
+      setReadbackWarning('Dữ liệu hiện tại khớp nội dung cần cập nhật, nhưng chưa xác định được kết quả của thao tác đã gửi. Không gửi lại thao tác; liên hệ bộ phận hỗ trợ để đối chiếu.')
+    } catch {
+      setReadbackWarning('Chưa tải lại được yêu cầu vừa cập nhật. Hãy kiểm tra lại kết quả; không gửi lại thao tác.')
+    } finally { editLock.current = false }
+  }
+
   async function handleCancelConfirm() {
-    if (!cancelling || !canCancelServiceRequest(cancelling) || cancelLock.current || cancelBusy) return
+    if (pendingChange || !cancelling || !canCancelServiceRequest(cancelling) || cancelLock.current || cancelBusy) return
     cancelLock.current = true
     setCancelBusy(true)
     setCancelError('')
@@ -219,9 +308,12 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
       await customerExtrasApi.cancelRequest(cancelling.id)
       setCancelling(null)
       setEditSuccess('Đã hủy yêu cầu dịch vụ. Chỗ và quyền lợi liên quan đã được giải phóng theo chính sách.')
-      refreshAll()
+      await readbackAfterMutation()
     } catch (cause) {
-      setCancelError(serviceRequestErrorCopy(cause))
+      if (mutationOutcomeUnknown(cause)) {
+        setPendingChange({ kind: 'cancel', id: cancelling.id })
+        setCancelError('Chưa xác định được kết quả hủy. Kiểm tra lại kết quả trước khi tiếp tục.')
+      } else setCancelError(serviceRequestErrorCopy(cause))
     } finally {
       cancelLock.current = false
       setCancelBusy(false)
@@ -239,7 +331,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
 
   async function handleUpdateSubmit(event: React.FormEvent) {
     event.preventDefault()
-    if (!editing || !canEditServiceRequest(editing) || editLock.current || editBusy) return
+    if (pendingChange || !editing || !canEditServiceRequest(editing) || editLock.current || editBusy) return
     const errors = validateServiceRequestUpdate(editQuantity, editNote)
     if (errors.quantity || errors.note) {
       setEditError(errors.quantity ?? errors.note ?? 'Thông tin cập nhật không hợp lệ.')
@@ -252,12 +344,15 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
       await customerExtrasApi.updateRequest(editing.id, editQuantity, editNote)
       setEditing(null)
       setEditSuccess('Đã cập nhật yêu cầu dịch vụ thành công.')
-      refreshAll()
+      await readbackAfterMutation()
     } catch (cause) {
       if (isServiceNotRegisteredForCruiseError(cause)) {
         catalogueQuery.retry()
       }
-      setEditError(serviceRequestErrorCopy(cause))
+      if (mutationOutcomeUnknown(cause)) {
+        setPendingChange({ kind: 'edit', id: editing.id, quantity: editQuantity, note: editNote.trim() })
+        setEditError('Chưa xác định được kết quả cập nhật. Kiểm tra lại kết quả trước khi tiếp tục.')
+      } else setEditError(serviceRequestErrorCopy(cause))
     } finally {
       editLock.current = false
       setEditBusy(false)
@@ -288,9 +383,9 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
             <select
               id="passenger-catalogue-select"
               value={effectivePassengerId}
-              disabled={submitting}
+              disabled={submitting || submitUnknown || Boolean(pendingChange) || editBusy || cancelBusy || Boolean(editing || cancelling || rescheduling)}
               onChange={e => {
-                setSelectedPassengerId(e.target.value)
+                onSelectPassenger(e.target.value)
                 setDraft({ serviceId: '', serviceScheduleId: '', quantity: 1, note: '' })
                 setAttempted(false)
                 setSubmitError('')
@@ -307,6 +402,11 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
             </select>
           </Field>
         )}
+
+        {submitUnknown && <Notice tone="warning" title="Chưa xác nhận được kết quả gửi">
+          <p>{submitError || 'Có yêu cầu dịch vụ chưa xác định kết quả. Kiểm tra kết quả trước khi tiếp tục.'}</p>
+          <Button tone="secondary" size="compact" autoWidth disabled={submitting} onClick={() => void reconcilePendingCreate()}>Kiểm tra kết quả vừa gửi</Button>
+        </Notice>}
 
         {catalogueQuery.loading && (
           <p role="status">Đang tải danh mục dịch vụ khả dụng cho hành khách…</p>
@@ -342,7 +442,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                 <select
                   id="passenger-service-select"
                   value={draft.serviceId}
-                  disabled={submitting}
+                  disabled={submitting || submitUnknown}
                   onChange={e => {
                     setDraft(prev => ({ ...prev, serviceId: e.target.value, serviceScheduleId: '' }))
                     setSubmitError('')
@@ -404,7 +504,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                   <select
                     id="passenger-service-schedule"
                     value={draft.serviceScheduleId}
-                    disabled={submitting}
+                    disabled={submitting || submitUnknown}
                     onChange={e => {
                       setDraft(prev => ({ ...prev, serviceScheduleId: e.target.value }))
                       setSubmitError('')
@@ -436,7 +536,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                     min={1}
                     step={1}
                     value={draft.quantity}
-                    disabled={submitting}
+                    disabled={submitting || submitUnknown}
                     onChange={e => {
                       const next = Number.parseInt(e.target.value, 10)
                       setDraft(prev => ({ ...prev, quantity: Number.isFinite(next) ? next : 0 }))
@@ -455,7 +555,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                     maxLength={500}
                     placeholder="Ví dụ: dị ứng thực phẩm, yêu cầu giờ phục vụ…"
                     value={draft.note}
-                    disabled={submitting}
+                    disabled={submitting || submitUnknown}
                     onChange={e => {
                       setDraft(prev => ({ ...prev, note: e.target.value }))
                       setSubmitError('')
@@ -469,9 +569,9 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                   {staleRecoveryNotice}
                 </Notice>
               )}
-              {submitError && (
+              {submitError && !submitUnknown && (
                 <Notice tone="error" title={submitUnknown ? 'Chưa xác nhận được kết quả gửi' : 'Chưa thể gửi yêu cầu dịch vụ'}>
-                  <p style={{ margin: 0 }}>{submitError}</p>
+                  <p style={{ margin: 0 }}>{submitError || 'Có yêu cầu dịch vụ chưa xác định kết quả. Kiểm tra kết quả trước khi tiếp tục.'}</p>
                   {submitUnknown && (
                     <Button tone="secondary" size="compact" autoWidth disabled={submitting} onClick={() => void reconcilePendingCreate()}>
                       Kiểm tra kết quả vừa gửi
@@ -490,7 +590,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                   type="submit"
                   tone="primary"
                   autoWidth
-                  disabled={submitting || !selectedEntry || selectedEntry.remainingCapacity === 0}
+                  disabled={submitting || submitUnknown || !selectedEntry || selectedEntry.remainingCapacity === 0}
                 >
                   {submitting ? 'Đang gửi yêu cầu…' : 'Gửi yêu cầu dịch vụ'}
                 </Button>
@@ -498,6 +598,10 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
             </form>
           )
         )}
+
+        {readbackWarning && <Notice tone="warning" title="Cần tải lại dữ liệu dịch vụ">{readbackWarning}</Notice>}
+
+        {pendingChange && <Notice tone="warning" title="Cần đối chiếu yêu cầu vừa cập nhật"><Button tone="secondary" onClick={() => void reconcilePendingChange()}>Kiểm tra kết quả cập nhật</Button></Notice>}
 
         {/* Existing Passenger Service Requests */}
         <section aria-label="Yêu cầu dịch vụ đã gửi" className={styles.stack} style={{ marginTop: '12px' }}>
@@ -526,7 +630,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
           {passengerRequests.length > 0 && (
             <div style={{ display: 'grid', gap: '10px' }}>
               {passengerRequests.map(req => {
-                const statusInfo = SERVICE_REQUEST_STATUS_LABELS[req.status] ?? { label: req.status, tone: 'neutral' as const }
+                const statusInfo = SERVICE_REQUEST_STATUS_LABELS[req.status] ?? { label: 'Chưa xác định trạng thái', tone: 'neutral' as const }
                 const serviceName = req.serviceName || services.find(s => s.serviceId === req.serviceId)?.serviceName || `Dịch vụ #${req.serviceId.slice(0, 8)}`
                 const unitSnapshot = req.fulfillmentUnitCode || req.unitCode
                 const editable = canEditServiceRequest(req)
@@ -607,7 +711,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                 <Button tone="secondary" disabled={cancelBusy} onClick={() => setCancelling(null)}>
                   Quay lại
                 </Button>
-                <Button tone="danger" busy={cancelBusy} disabled={cancelBusy} onClick={() => void handleCancelConfirm()}>
+                <Button tone="danger" busy={cancelBusy} disabled={cancelBusy || Boolean(pendingChange)} onClick={() => void handleCancelConfirm()}>
                   Xác nhận hủy yêu cầu
                 </Button>
               </>
@@ -620,7 +724,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
               <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary, #506777)' }}>
                 Chỗ đã giữ và quyền lợi tương ứng sẽ được hoàn lại theo chính sách áp dụng.
               </p>
-              {cancelError && <Notice tone="error" title="Chưa thể hủy yêu cầu">{cancelError}</Notice>}
+              {cancelError && <Notice tone="error" title="Chưa thể hủy yêu cầu">{cancelError}{pendingChange && <Button tone="secondary" onClick={() => void reconcilePendingChange()}>Kiểm tra kết quả cập nhật</Button>}</Notice>}
             </div>
           </Modal>
         )}
@@ -634,7 +738,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
                 <Button tone="secondary" disabled={editBusy} onClick={() => setEditing(null)}>
                   Hủy
                 </Button>
-                <Button type="submit" form="passenger-service-edit-form" disabled={editBusy}>
+                <Button type="submit" form="passenger-service-edit-form" disabled={editBusy || Boolean(pendingChange)}>
                   {editBusy ? 'Đang lưu…' : 'Lưu thay đổi'}
                 </Button>
               </>
@@ -675,6 +779,7 @@ export function PassengerServiceRequestsPanel({ booking }: { booking: BookingDet
               {editError && (
                 <Notice tone="error" title="Chưa thể cập nhật yêu cầu">
                   {editError}
+                  {pendingChange && <Button tone="secondary" onClick={() => void reconcilePendingChange()}>Kiểm tra kết quả cập nhật</Button>}
                 </Notice>
               )}
             </form>

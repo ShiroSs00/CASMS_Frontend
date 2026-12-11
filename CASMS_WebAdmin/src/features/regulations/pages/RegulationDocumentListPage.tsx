@@ -1,53 +1,230 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { AdminShell } from '@/shared/ui/admin-shell'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { Link } from 'react-router'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Notice, PageHeader, Panel } from '@/shared/ui'
+import { RegulationWorkspaceTabs } from '../components/RegulationUI'
 import { regulationDocumentApi } from '../api/regulation-document-api'
-import { documentDate, documentRoot, documentScope, documentStatus, documentUrl, type DocumentStatus } from '../model/regulation-document'
+import {
+  documentDate,
+  documentRoot,
+  documentScope,
+  documentStatus,
+  documentStatusTones,
+  documentUrl,
+  effectiveApplicability,
+  type DocumentStatus,
+} from '../model/regulation-document'
 import styles from '../components/RegulationDocument.module.css'
 
-const size = 20
-export function RegulationDocumentListPage() {
+const PAGE_SIZE = 20
+
+function useCompactContainer(ref: RefObject<HTMLDivElement | null>, breakpoint = 900) {
+  const [compact, setCompact] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 1024 : false))
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const update = (width: number) => {
+      if (width > 0) setCompact(width < breakpoint)
+    }
+    update(node.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) update(entry.contentRect.width)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref, breakpoint])
+  return compact
+}
+
+function RegulationDocumentListPageContent() {
   const access = useSessionAccess()
   const [page, setPage] = useState(0)
   const [filters, setFilters] = useState<{ documentCode?: string; status?: DocumentStatus }>({})
-  const query = useReadQuery(JSON.stringify(['ops-regulation-documents', filters, page]), useCallback(
-    signal => regulationDocumentApi.list({ ...filters, page, size }, signal), [filters, page]))
+  const [filterFormKey, setFilterFormKey] = useState(0)
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const isCompact = useCompactContainer(surfaceRef, 960)
+
+  const query = useReadQuery(
+    JSON.stringify(['ops-regulation-documents', access.userId, filters, page]),
+    useCallback(signal => regulationDocumentApi.list({ ...filters, page, size: PAGE_SIZE }, signal), [filters, page]),
+  )
   const rows = query.data ?? []
-  function filter(event: FormEvent<HTMLFormElement>) {
+  const hasFilters = Boolean(filters.documentCode || filters.status)
+
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    setFilters({ documentCode: String(form.get('documentCode') ?? '').trim().toUpperCase() || undefined,
-      status: (String(form.get('status') ?? '') || undefined) as DocumentStatus | undefined })
+    setFilters({
+      documentCode: String(form.get('documentCode') ?? '').trim().toUpperCase() || undefined,
+      status: (String(form.get('status') ?? '') || undefined) as DocumentStatus | undefined,
+    })
     setPage(0)
   }
-  return <div className={styles.workspace}>
-    <PageHeader title="Văn bản quy định" description="Quản lý văn bản dùng chung theo phiên bản và ngày hiệu lực."
-      actions={access.has('REGULATION_CREATE') && <ButtonLink to={documentRoot + '/new'}>Tạo văn bản</ButtonLink>}/>
-    <ButtonLink tone="secondary" autoWidth to="/operations/regulations">Quy định cấu trúc lịch sử</ButtonLink>
-    <Panel>
-      <form className={styles.actions} onSubmit={filter}>
-        <Field htmlFor="document-code-filter" label="Mã văn bản"><input id="document-code-filter" name="documentCode" maxLength={60}/></Field>
-        <Field htmlFor="document-status-filter" label="Trạng thái"><select id="document-status-filter" name="status"><option value="">Tất cả</option>
-          {Object.entries(documentStatus).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
-        <Button type="submit" autoWidth>Lọc</Button>
-      </form>
-      {query.loading && <Loading label="Đang tải danh sách văn bản…"/>}
-      {query.error && <Notice title="Chưa tải được danh sách" tone="error">{query.error.message}<Button tone="secondary" onClick={query.retry}>Tải lại</Button></Notice>}
-      {!query.stale && !rows.length && <Empty title="Trang này không có văn bản phù hợp"/>}
-      {!!rows.length && <DataTable label="Văn bản theo mã và phiên bản" headers={['Mã và tên văn bản','Phiên bản','Phạm vi','Hiệu lực','Trạng thái']}>
-        {rows.map((row, index) => <tr key={row.id}>
-          <th scope="row">{(index === 0 || rows[index - 1].documentCode !== row.documentCode) && <small>{row.documentCode}</small>}
-            <ButtonLink tone="text" autoWidth to={documentUrl(row.id)}>{row.titleVi}</ButtonLink></th>
-          <td>{row.version}</td><td>{documentScope[row.scope]}</td><td>{documentDate(row.effectiveFrom)} – {documentDate(row.effectiveTo)}</td>
-          <td><Badge label={documentStatus[row.status]}/></td>
-        </tr>)}
-      </DataTable>}
-      <div className={styles.actions}>
-        <Button tone="secondary" disabled={!page || query.loading} onClick={() => setPage(page - 1)}>Trang trước</Button>
-        <span role="status">Trang {page + 1}</span>
-        <Button tone="secondary" disabled={query.stale || rows.length < size} onClick={() => setPage(page + 1)}>Trang sau</Button>
-      </div>
-    </Panel>
-  </div>
+
+  function resetFilters() {
+    setFilters({})
+    setPage(0)
+    setFilterFormKey(value => value + 1)
+  }
+
+  return (
+    <div className={styles.workspace}>
+      <PageHeader
+        title="Văn bản chính sách"
+        description="Tài liệu quy định theo phiên bản, ngày hiệu lực và quy trình phát hành."
+        actions={access.has('REGULATION_CREATE') && (
+          <ButtonLink to={documentRoot + '/new'}>Tạo văn bản</ButtonLink>
+        )}
+      />
+
+      <RegulationWorkspaceTabs active="documents" />
+
+      <Panel>
+        <form key={filterFormKey} className={styles.filterForm} onSubmit={applyFilters}>
+          <div className={styles.filterField}>
+            <Field htmlFor="document-code-filter" label="Mã văn bản (khớp chính xác)">
+              <input
+                id="document-code-filter"
+                name="documentCode"
+                maxLength={60}
+                placeholder="VD: REG-SAFETY-01"
+                defaultValue={filters.documentCode ?? ''}
+              />
+            </Field>
+          </div>
+          <div className={styles.filterField}>
+            <Field htmlFor="document-status-filter" label="Vòng đời văn bản">
+              <select id="document-status-filter" name="status" defaultValue={filters.status ?? ''}>
+                <option value="">Tất cả</option>
+                {Object.entries(documentStatus).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className={styles.actions}>
+            <Button type="submit" tone="secondary" size="compact" autoWidth>Áp dụng bộ lọc</Button>
+            {hasFilters && (
+              <Button type="button" tone="text" size="compact" autoWidth onClick={resetFilters}>
+                Đặt lại bộ lọc
+              </Button>
+            )}
+          </div>
+        </form>
+
+        {(query.loading || query.refreshing) && <Loading label="Đang tải danh sách văn bản…" />}
+        {query.error && (
+          <Notice title="Chưa tải được danh sách" tone="error">
+            <p>{query.error.message}</p>
+            <Button tone="secondary" size="compact" autoWidth onClick={query.retry}>Tải lại</Button>
+          </Notice>
+        )}
+        {!query.stale && !query.loading && !query.error && !rows.length && (
+          <Empty title={hasFilters ? 'Không có văn bản khớp với bộ lọc hiện tại' : 'Trang này chưa có văn bản quy định'}>
+            {hasFilters && (
+              <Button tone="secondary" size="compact" autoWidth onClick={resetFilters}>Đặt lại bộ lọc</Button>
+            )}
+          </Empty>
+        )}
+
+        <div ref={surfaceRef} className={styles.catalogSurface}>
+          {rows.length > 0 && (
+            isCompact ? (
+              <div className={styles.docCards} role="list" aria-label="Danh sách văn bản chính sách">
+                {rows.map(row => {
+                  const applicability = effectiveApplicability(row)
+                  return (
+                    <article key={row.id} data-doc-id={row.id} role="listitem" className={styles.docCard}>
+                      <div className={styles.cardHeader}>
+                        <div className={styles.cardIdentity}>
+                          <Link className={styles.docTitleLink} to={documentUrl(row.id)}>
+                            {row.titleVi}
+                          </Link>
+                          <span className={styles.metaCode}>
+                            {row.documentCode} · Phiên bản {row.version}
+                          </span>
+                        </div>
+                        <div className={styles.badgeGroup}>
+                          <Badge label={documentStatus[row.status]} tone={documentStatusTones[row.status]} />
+                          <Badge label={applicability.label} tone={applicability.tone} />
+                        </div>
+                      </div>
+
+                      <dl className={styles.cardMetaGrid}>
+                        <div>
+                          <dt>Phạm vi áp dụng</dt>
+                          <dd>{documentScope[row.scope]}</dd>
+                        </div>
+                        <div>
+                          <dt>Thời hạn hiệu lực</dt>
+                          <dd>
+                            <p className={styles.periodText}>{documentDate(row.effectiveFrom)} – {documentDate(row.effectiveTo)}</p>
+                            {row.effectiveTo && <p className={styles.mutedHint}>Không áp dụng từ {documentDate(row.effectiveTo)}</p>}
+                          </dd>
+                        </div>
+                      </dl>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className={styles.tableWrap}>
+                <DataTable
+                  label="Danh sách văn bản chính sách theo mã và phiên bản"
+                  headers={['Văn bản chính sách', 'Phiên bản', 'Phạm vi', 'Thời hạn hiệu lực', 'Vòng đời', 'Hiệu lực áp dụng']}
+                >
+                  {rows.map(row => {
+                    const applicability = effectiveApplicability(row)
+                    return (
+                      <tr key={row.id} data-doc-id={row.id}>
+                        <th scope="row">
+                          <Link className={styles.docTitleLink} to={documentUrl(row.id)}>
+                            {row.titleVi}
+                          </Link>
+                          <span className={styles.metaCode}>{row.documentCode}</span>
+                        </th>
+                        <td className={styles.versionBadge}>v{row.version}</td>
+                        <td>{documentScope[row.scope]}</td>
+                        <td>
+                          <p className={styles.periodText}>{documentDate(row.effectiveFrom)} – {documentDate(row.effectiveTo)}</p>
+                          {row.effectiveTo && <p className={styles.mutedHint}>Không áp dụng từ {documentDate(row.effectiveTo)}</p>}
+                        </td>
+                        <td>
+                          <div className={styles.badgeGroup}>
+                            <Badge label={documentStatus[row.status]} tone={documentStatusTones[row.status]} />
+                          </div>
+                        </td>
+                        <td>
+                          <div className={styles.badgeGroup}>
+                            <Badge label={applicability.label} tone={applicability.tone} />
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              </div>
+            )
+          )}
+        </div>
+
+        <div className={styles.pagination}>
+          <span role="status" className={styles.mutedHint}>Trang {page + 1}</span>
+          <div className={styles.actions}>
+            <Button tone="secondary" size="compact" autoWidth disabled={!page || query.loading} onClick={() => setPage(page - 1)}>
+              Trang trước
+            </Button>
+            <Button tone="secondary" size="compact" autoWidth disabled={query.stale || rows.length < PAGE_SIZE} onClick={() => setPage(page + 1)}>
+              Trang sau
+            </Button>
+          </div>
+        </div>
+      </Panel>
+    </div>
+  )
 }
+
+export function RegulationDocumentListPage() { return <AdminShell><RegulationDocumentListPageContent /></AdminShell> }

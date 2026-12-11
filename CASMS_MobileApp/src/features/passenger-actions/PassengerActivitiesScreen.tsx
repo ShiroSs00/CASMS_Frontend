@@ -7,6 +7,7 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImage } from '@/components/passenger/PassengerImage';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
+import { SegmentedControl } from '@/components/passenger/SegmentedControl';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { resolveActivityMedia, resolveExcursionMedia } from '@/constants/passenger-media';
 import { formatDeviceDateTime, formatDeviceTimeRange } from '@/features/itinerary/api-format';
@@ -18,6 +19,7 @@ import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
 import { ApiError, getApiUrl } from '@/lib/api';
 
 import { useOnboardEntitlements, useOnboardGuard, useOnboardKey, useOnboardSelection } from './onboard-context';
+import { entitlementStateInfo, matchingEntitlements } from './onboard-contracts';
 import { onboardError } from './onboard-errors';
 import { ConfirmAction, ErrorNotice, Input, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
@@ -216,7 +218,24 @@ function ActivitiesWorkspace() {
     if (!operation || lock.current || uncertain || !selection.ready) return;
     let amount = 1;
     try {
-      if (operation.kind === 'register' || operation.kind === 'edit') amount = positiveQuantity(quantity);
+      if (operation.kind === 'register' || operation.kind === 'edit') {
+        amount = positiveQuantity(quantity);
+        const resourceType =
+          operation.kind === 'register'
+            ? (operation.target.kind === 'activity' ? 'ACTIVITY' : 'EXCURSION')
+            : (operation.registration.activityId ? 'ACTIVITY' : 'EXCURSION');
+        const resourceId =
+          operation.kind === 'register'
+            ? operation.target.id
+            : (operation.registration.activityId ?? operation.registration.excursionId ?? '');
+        const matchedGrants = resourceId
+          ? matchingEntitlements(entitlements.data ?? [], selection.bookingPassengerId, resourceType, resourceId)
+          : [];
+        const hasNonExcludedGrant = matchedGrants.some(g => entitlementStateInfo(g).kind !== 'excluded');
+        if (hasNonExcludedGrant && amount !== 1) {
+          throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+        }
+      }
     } catch (error) {
       setValidation(error);
       return;
@@ -287,6 +306,22 @@ function ActivitiesWorkspace() {
           }
           if (!canRegister(status, captured.target.endTime, available, amount, Date.now())) {
             throw new Error('Hoạt động hoặc tour không còn mở hoặc không đủ chỗ cho số lượng này.');
+          }
+          // Fresh scoped entitlement preflight before registration.
+          const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+          assertCurrent();
+          assertScope();
+          const targetKind = captured.target.kind === 'activity' ? 'ACTIVITY' : 'EXCURSION';
+          const freshGrants = matchingEntitlements(freshEntitlements, person, targetKind, captured.target.id);
+          if (freshGrants.length > 0) {
+            const states = freshGrants.map(g => entitlementStateInfo(g, Date.now()));
+            if (states.some(s => s.canReserve) && amount !== 1) {
+              throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+            }
+            const nonExcluded = states.filter(s => s.kind !== 'excluded');
+            if (nonExcluded.length > 0 && nonExcluded.every(s => !s.canReserve)) {
+              throw new Error('Quyền lợi cho hoạt động hoặc tour này hiện không khả dụng, đã hết hạn hoặc đã dùng hết định mức.');
+            }
           }
           assertCurrent();
           assertScope();
@@ -364,6 +399,47 @@ function ActivitiesWorkspace() {
         }
         const timingError = registrationTimingError(captured.kind, resource, Date.now());
         if (timingError) throw new Error(timingError);
+        if (captured.kind === 'edit') {
+          // Verify operation-level entitlement identity independently of canReserve.
+          let opEntitlement = null;
+          try {
+            const opEntResp = await passengerApi.registrationFareEntitlement(latest.id, person);
+            assertCurrent();
+            assertScope();
+            opEntitlement = opEntResp.entitlement;
+          } catch (error) {
+            // If endpoint is forbidden/unavailable, fall back safely to scoped booking entitlements check below.
+            if (!(error instanceof ApiError && [403, 404].includes(error.status))) throw error;
+          }
+
+          if (opEntitlement) {
+            if (amount !== 1) {
+              throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+            }
+            const opState = entitlementStateInfo(opEntitlement, Date.now());
+            if (!opState.canReserve && opState.kind !== 'limited' && opState.kind !== 'unlimited') {
+              throw new Error('Quyền lợi gắn với đăng ký này hiện không còn khả dụng để chỉnh sửa.');
+            }
+          } else {
+            const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+            assertCurrent();
+            assertScope();
+            const editKind = latest.activityId ? 'ACTIVITY' : 'EXCURSION';
+            const editResourceId = latest.activityId ?? latest.excursionId ?? '';
+            const freshGrants = editResourceId
+              ? matchingEntitlements(freshEntitlements, person, editKind, editResourceId)
+              : [];
+            const nonExcluded = freshGrants.filter(g => entitlementStateInfo(g, Date.now()).kind !== 'excluded');
+            if (nonExcluded.length > 0) {
+              if (amount !== 1) {
+                throw new Error('Đăng ký theo quyền lợi áp dụng tối đa 1 suất cho mỗi hành khách.');
+              }
+              if (nonExcluded.every(g => !entitlementStateInfo(g, Date.now()).canReserve)) {
+                throw new Error('Quyền lợi cho hoạt động hoặc tour này hiện không khả dụng, đã hết hạn hoặc đã dùng hết định mức.');
+              }
+            }
+          }
+        }
         sent = true;
         const result =
           captured.kind === 'confirm'
@@ -448,8 +524,10 @@ function ActivitiesWorkspace() {
       disabledReason = 'Chuyến đi hiện không cho phép gửi đăng ký mới.';
     } else if (uncertain) {
       disabledReason = 'Đang có đăng ký chờ đối soát. Vui lòng đối soát trước khi đăng ký thêm.';
-    } else if (registrations.isFetching || !!registrations.error) {
-      disabledReason = 'Cần hoàn tất tải danh sách đăng ký hiện tại trước khi gửi đăng ký mới.';
+    } else if (registrations.error) {
+      disabledReason = 'Không tải được danh sách đăng ký hiện tại. Vui lòng thử lại trước khi gửi đăng ký mới.';
+    } else if (registrations.isFetching) {
+      disabledReason = 'Đang đồng bộ danh sách đăng ký hiện tại trước khi gửi đăng ký mới.';
     } else if (!canOpenNow) {
       disabledReason = target.available === 0
         ? 'Trải nghiệm đã hết chỗ.'
@@ -504,9 +582,14 @@ function ActivitiesWorkspace() {
           {!selection.allowsActions && selection.voyage && (
             <Text style={ui.body}>Chuyến đi đã kết thúc hoặc bị hủy. Bạn chỉ có thể xem lại hoạt động và đăng ký trước đó.</Text>
           )}
-          {(registrations.isFetching || !!registrations.error) && (
-            <Text style={ui.caption}>Đang đồng bộ danh sách đăng ký hiện tại trước khi gửi thay đổi.</Text>
-          )}
+          {registrations.error ? (
+            <ErrorNotice
+              error={registrations.error}
+              retry={() => { void registrations.refetch(); }}
+            />
+          ) : registrations.isFetching ? (
+            <Text style={ui.caption}>Đang đồng bộ danh sách đăng ký mới nhất…</Text>
+          ) : null}
           {(outcomeUnknown || pendingBelongsToCurrent) && (
             <View style={ui.card}>
               <Text style={ui.body}>
@@ -531,28 +614,16 @@ function ActivitiesWorkspace() {
             </Text>
           )}
 
-          <View style={styles.segmented} accessibilityRole="tablist">
-            {([
-              ['activities', 'Trên tàu', 0.9],
-              ['excursions', 'Tour trên bờ', 1.05],
-              ['registrations', 'Đăng ký của tôi', 1.25],
-            ] as const).map(([key, label, weight]) => {
-              const isSelected = tab === key;
-              return (
-                <Pressable
-                  key={key}
-                  accessibilityRole="tab"
-                  aria-selected={isSelected}
-                  accessibilityState={{ selected: isSelected }}
-                  onPress={() => setTab(key)}
-                  style={[styles.segment, { flex: weight }, isSelected && styles.segmentSelected]}>
-                  <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]} numberOfLines={1}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            accessibilityLabel="Chế độ xem hoạt động và tour"
+            selected={tab}
+            onSelect={setTab}
+            options={[
+              { key: 'activities', label: 'Trên tàu' },
+              { key: 'excursions', label: 'Tour trên bờ' },
+              { key: 'registrations', label: 'Đăng ký của tôi', ...(mine.length ? { count: mine.length } : {}) },
+            ]}
+          />
 
           {tab === 'activities' && (
             !context.can('ACTIVITY_READ') ? (

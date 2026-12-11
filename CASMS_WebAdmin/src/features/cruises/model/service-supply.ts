@@ -6,11 +6,15 @@ export type ServiceSupplySelection = {
   stationId: string | null; quantity: Decimal; unitCost: Decimal | null; currency: string | null
   unit: string | null; costComponent: string | null; engagementType: string | null
   status: string; activityId: string | null; excursionId: string | null
+  fulfillmentMode?: string | null
 }
+export type SupplyDataOrigin = 'OPERATIONAL' | 'ESTIMATE'
+
 export type ServiceSupplyOption = {
   offeringId: string; code: string; supplierId: string; supplierName: string; stationId: string | null
   unitCost: Decimal; currency: string; unit: string; costComponent: string; engagementType: string | null
   maxQuantity: number | null; selectable: boolean
+  planningReady: boolean; operationalReady: boolean; dataOrigin: SupplyDataOrigin; operationalBlockers: string[]
 }
 // These are the fields actually exposed by GET serving-windows. It does not expose status or operational_window_id.
 export type SupplySchedule = {
@@ -51,9 +55,67 @@ export function quantityError(value: string): string | null {
   }
   return null
 }
-export function optionSelectable(option: ServiceSupplyOption, kind: SupplyKind = 'SERVICE'): boolean {
-  return option.selectable && (kind !== 'SERVICE' || option.engagementType === 'SHORT_TERM'
-    || option.engagementType === 'LONG_TERM' && option.stationId !== null)
+export type SupplyOptionCategory = 'PLANNING' | 'OPERATIONAL' | 'INELIGIBLE'
+
+export const operationalBlockerLabels: Readonly<Record<string, string>> = {
+  SUPPLIER_NOT_VERIFIED: 'Nhà cung cấp chưa được xác minh.',
+  SUPPLIER_CONTRACT_NOT_SIGNED: 'Hợp đồng chưa hoàn tất ký kết.',
+}
+
+export function formatOperationalBlocker(code: string): string {
+  return operationalBlockerLabels[code] ?? 'Cần hoàn thiện điều kiện vận hành trước bước xác nhận.'
+}
+
+export function isOperationalOptionSelectable(option: ServiceSupplyOption, kind: SupplyKind = 'SERVICE'): boolean {
+  if (!option.selectable || !option.operationalReady || option.dataOrigin !== 'OPERATIONAL') return false
+  return kind !== 'SERVICE'
+    || option.engagementType === 'SHORT_TERM'
+    || (option.engagementType === 'LONG_TERM' && option.stationId !== null)
+}
+
+export function isPlanningOptionSelectable(option: ServiceSupplyOption, includePlanning: boolean): boolean {
+  return includePlanning
+    && option.selectable
+    && option.planningReady
+    && !option.operationalReady
+    && option.dataOrigin === 'ESTIMATE'
+}
+
+export function optionSelectable(
+  option: ServiceSupplyOption,
+  kind: SupplyKind = 'SERVICE',
+  includePlanning = false,
+): boolean {
+  return isOperationalOptionSelectable(option, kind) || isPlanningOptionSelectable(option, includePlanning)
+}
+
+export function needsPlanningEstimateFlag(option: ServiceSupplyOption, includePlanning: boolean): boolean {
+  return isPlanningOptionSelectable(option, includePlanning)
+}
+
+export function classifySupplyOption(
+  option: ServiceSupplyOption,
+  kind: SupplyKind = 'SERVICE',
+  includePlanning = false,
+): SupplyOptionCategory {
+  if (isOperationalOptionSelectable(option, kind)) return 'OPERATIONAL'
+  if (isPlanningOptionSelectable(option, includePlanning)) return 'PLANNING'
+  return 'INELIGIBLE'
+}
+
+export function optionMissingConditions(
+  option: ServiceSupplyOption,
+  kind: SupplyKind = 'SERVICE',
+): string[] {
+  const reasons: string[] = []
+  for (const code of option.operationalBlockers) {
+    const label = formatOperationalBlocker(code)
+    if (!reasons.includes(label)) reasons.push(label)
+  }
+  if (kind === 'SERVICE' && option.engagementType === 'LONG_TERM' && option.stationId === null) {
+    reasons.push('Chưa bố trí điểm phục vụ trên tàu.')
+  }
+  return reasons
 }
 /** Only reject known ineligible rows here. A row passing this check still needs positive BE options evidence. */
 export function scheduleSupplyBlocker(schedule: SupplySchedule, departure: string, arrival: string): string | null {

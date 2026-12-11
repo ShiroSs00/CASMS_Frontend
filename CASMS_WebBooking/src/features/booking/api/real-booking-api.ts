@@ -2,6 +2,8 @@ import { ApiError, apiRequest } from '@/shared/api';
 import { decodeBookingContext, decodeBookingSummary, type BookingContext, type BookingSummary } from '@/domain/booking-context';
 import { decodeCruisePackageBookingFields, type CabinSelectionMode, type CruisePackageCatalog, type CruisePackageBookingFields } from '@/domain/cruise-package';
 import { financialAmount, financialFlag } from '../model/booking-financials';
+import { normalizeVoucherCode } from './v3-addons-api';
+export type BookingSaleScope = 'WHOLE_CRUISE' | 'CABIN_ONLY' | 'SELECTED_PACKAGES';
 export type AvailableCabin = {
     cabinId: string;
     cabinNumber: string;
@@ -14,7 +16,21 @@ export type AvailableCabin = {
     isAccessible: boolean | null;
     priceMultiplier?: number | null;
     estimatedPrice?: number | null;
+    approvedRoomPriceVnd?: number | string | null;
 };
+export function approvedRoomPriceAmount(cabin: Pick<AvailableCabin, 'approvedRoomPriceVnd'> | null | undefined): number | null {
+    const raw = cabin?.approvedRoomPriceVnd;
+    if (raw == null) return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null;
+    if (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim())) {
+        const parsed = Number(raw.trim());
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+    return null;
+}
+export function parseBookingSaleScope(value: unknown): BookingSaleScope | null {
+    return value === 'WHOLE_CRUISE' || value === 'CABIN_ONLY' || value === 'SELECTED_PACKAGES' ? value : null;
+}
 export type BookingListItem = BookingSummary & {
     holdExpiresAt: string | null;
     contractStatus: string | null;
@@ -32,6 +48,10 @@ type BookingProfile = BookingContext['passengers'][number] & CruisePackageBookin
     nationality: string | null;
     email: string | null;
     phoneNumber: string | null;
+    cabinType?: string | null;
+    requestedCabinCategory?: string | null;
+    tourPackageType?: string | null;
+    agreedPackagePrice?: number | null;
 };
 export type BookingDetail = Omit<BookingContext, 'passengers'> & {
     passengers: BookingProfile[];
@@ -82,6 +102,10 @@ export type BookingPersonDraft = {
     cabinGroupKey?: string;
     farePackageOfferId?: string;
     farePackagePriceRevisionId?: string;
+    servicePackageId?: string;
+    servicePackageRevision?: number;
+    packageVoucherCode?: string;
+    optionalInsuranceSelectionId?: string;
 };
 export type BookingDraft = {
     cruiseId: string;
@@ -94,6 +118,9 @@ export type BookingDraft = {
 export type BookingCruiseOption = {
     saleCurrency?: 'VND' | 'USD';
     sellable?: boolean;
+    saleScope?: BookingSaleScope | null;
+    pricingPolicyVersion?: string;
+    cabinTypes?: { cabinType: string; approvedRoomPriceVnd?: number | null; baseFare?: number | null; sellable?: boolean }[];
     cruiseId: string;
     cruiseCode: string;
     cruiseName: string;
@@ -105,6 +132,77 @@ export type BookingCruiseOption = {
     departureDatetime: string;
     returnDatetime?: string;
 };
+export type BookingSaleMode =
+    | 'cabin-only'
+    | 'legacy-cabin-only'
+    | 'fare'
+    | 'legacy'
+    | 'unverified';
+export const bookingSaleModeLabels: Record<BookingSaleMode, string> = {
+    'cabin-only': 'Phòng độc lập — giá nguyên phòng',
+    'legacy-cabin-only': 'Chỗ trong cabin — giá theo khách',
+    fare: 'Gói du thuyền',
+    legacy: 'Chỗ trong cabin — giá theo khách',
+    unverified: 'Chưa thể xác minh phương thức bán',
+};
+export function isV3CabinOnlyCruise(
+    cruise: Pick<BookingCruiseOption, 'saleScope' | 'saleCurrency' | 'pricingPolicyVersion' | 'cabinTypes'> | null | undefined,
+    cabins?: readonly Pick<AvailableCabin, 'approvedRoomPriceVnd'>[] | null,
+): boolean {
+    if (!cruise || cruise.saleScope !== 'CABIN_ONLY' || cruise.saleCurrency !== 'VND' || Boolean(cruise.pricingPolicyVersion)) {
+        return false;
+    }
+    if (cruise.cabinTypes?.length) {
+        if (cruise.cabinTypes.some(type => type.baseFare != null || type.approvedRoomPriceVnd === undefined)) {
+            return false;
+        }
+        return cruise.cabinTypes.some(type => approvedRoomPriceAmount(type) !== null);
+    }
+    if (cabins && cabins.length > 0) {
+        return cabins.some(cabin => approvedRoomPriceAmount(cabin) !== null);
+    }
+    return false;
+}
+export function resolveBookingSaleMode(
+    cruise: Pick<BookingCruiseOption, 'cruiseId' | 'saleScope' | 'saleCurrency' | 'pricingPolicyVersion' | 'cabinTypes'> | null | undefined,
+    catalog?: CruisePackageCatalog | null,
+    cabins?: readonly Pick<AvailableCabin, 'approvedRoomPriceVnd'>[] | null,
+): BookingSaleMode {
+    if (!cruise) return 'unverified';
+    const { saleScope, saleCurrency, pricingPolicyVersion, cabinTypes } = cruise;
+    const hasRoomEvidence = Boolean(
+        cabinTypes?.some(type => approvedRoomPriceAmount(type) !== null)
+        || cabins?.some(cabin => approvedRoomPriceAmount(cabin) !== null),
+    );
+    if (saleScope === 'CABIN_ONLY') {
+        if (isV3CabinOnlyCruise(cruise, cabins)) {
+            if (catalog && catalog.cruiseId !== cruise.cruiseId) return 'unverified';
+            return 'cabin-only';
+        }
+        if (!saleCurrency || hasRoomEvidence || !pricingPolicyVersion) return 'unverified';
+        if (catalog !== undefined) {
+            if (!catalog || catalog.cruiseId !== cruise.cruiseId || catalog.fareManaged !== false || catalog.offers.length > 0) {
+                return 'unverified';
+            }
+        }
+        if (cabinTypes?.length && !cabinTypes.some(type => type.baseFare != null)) {
+            return 'unverified';
+        }
+        return 'legacy-cabin-only';
+    }
+    if (saleScope != null && saleScope !== 'WHOLE_CRUISE' && saleScope !== 'SELECTED_PACKAGES') {
+        return 'unverified';
+    }
+    if (hasRoomEvidence) return 'unverified';
+    if (catalog !== undefined) {
+        if (!catalog || catalog.cruiseId !== cruise.cruiseId) return 'unverified';
+        if (catalog.fareManaged) return 'fare';
+        if (saleScope === 'SELECTED_PACKAGES' || catalog.offers.length > 0) return 'unverified';
+        return 'legacy';
+    }
+    if (saleScope === 'SELECTED_PACKAGES') return 'unverified';
+    return 'legacy';
+}
 export function decodeBookingDetail(value: unknown): BookingDetail {
     const context = decodeBookingContext(value), row = value as Record<string, unknown>;
     if (['agreedFareAmount', 'requiredDepositAmount'].some(key => typeof row[key] !== 'number' || !Number.isFinite(row[key])) || typeof row.currency !== 'string' || !Array.isArray(row.installments))
@@ -118,11 +216,22 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
         throw new Error('Thông tin giá và hợp đồng đặt chỗ không hợp lệ.');
     const passengers = context.passengers.map((person, index) => {
         const source = (row.passengers as Record<string, unknown>[])[index];
-        if (['dateOfBirth', 'nationality', 'email', 'phoneNumber'].some(key => source[key] != null && typeof source[key] !== 'string')
+        if (['dateOfBirth', 'nationality', 'email', 'phoneNumber', 'cabinType', 'requestedCabinCategory'].some(key => source[key] != null && typeof source[key] !== 'string')
             || (source.dateOfBirth != null && (!/^\d{4}-\d{2}-\d{2}$/.test(String(source.dateOfBirth)) || !Number.isFinite(Date.parse(String(source.dateOfBirth))) || new Date(String(source.dateOfBirth)).toISOString().slice(0, 10) !== source.dateOfBirth)))
             throw new Error('Thông tin hồ sơ hành khách không hợp lệ.');
         // Do not render or carry the Backend's protected document-number field.
-        return { ...person, ...decodeCruisePackageBookingFields(source, person.bookingPassengerId, context.bookingId, context.bookingStatus), dateOfBirth: source.dateOfBirth ?? null, nationality: source.nationality ?? null, email: source.email ?? null, phoneNumber: source.phoneNumber ?? null };
+        return {
+            ...person,
+            ...decodeCruisePackageBookingFields(source, person.bookingPassengerId, context.bookingId, context.bookingStatus),
+            dateOfBirth: source.dateOfBirth ?? null,
+            nationality: source.nationality ?? null,
+            email: source.email ?? null,
+            phoneNumber: source.phoneNumber ?? null,
+            cabinType: typeof source.cabinType === 'string' && source.cabinType ? source.cabinType : null,
+            requestedCabinCategory: typeof source.requestedCabinCategory === 'string' && source.requestedCabinCategory ? source.requestedCabinCategory : null,
+            tourPackageType: typeof source.tourPackageType === 'string' && source.tourPackageType ? source.tourPackageType : null,
+            agreedPackagePrice: typeof source.agreedPackagePrice === 'number' && Number.isFinite(source.agreedPackagePrice) && source.agreedPackagePrice >= 0 ? source.agreedPackagePrice : null,
+        };
     });
     financialAmount(row.agreedFareAmount); financialAmount(row.requiredDepositAmount);
     const installments = row.installments.map(item => ({
@@ -149,7 +258,35 @@ export function decodeBookingDetail(value: unknown): BookingDetail {
         departureDatetime: row.departureDatetime ?? null, returnDatetime: row.returnDatetime ?? null,
     } as BookingDetail;
 }
-export function serializeCabinSelection(person: BookingPersonDraft, quote = false) {
+export function serializeV3PersonAddons(person: BookingPersonDraft) {
+    const addons: {
+        servicePackageId?: string;
+        servicePackageRevision?: number;
+        packageVoucherCode?: string;
+        optionalInsuranceSelectionId?: string;
+    } = {};
+    if (person.servicePackageId) {
+        addons.servicePackageId = person.servicePackageId;
+        if (typeof person.servicePackageRevision === 'number' && Number.isSafeInteger(person.servicePackageRevision) && person.servicePackageRevision >= 1) {
+            addons.servicePackageRevision = person.servicePackageRevision;
+        }
+        const voucher = normalizeVoucherCode(person.packageVoucherCode);
+        if (voucher) addons.packageVoucherCode = voucher;
+    }
+    if (person.optionalInsuranceSelectionId) {
+        addons.optionalInsuranceSelectionId = person.optionalInsuranceSelectionId;
+    }
+    return addons;
+}
+export function serializeCabinSelection(person: BookingPersonDraft, quote = false, options?: { cabinOnly?: boolean }) {
+    if (options?.cabinOnly) {
+        return {
+            cabinId: person.cabinId,
+            cabinSelectionMode: 'PHYSICAL_CABIN' as const,
+            cabinGroupKey: person.cabinId ? `CABIN:${person.cabinId}` : undefined,
+            ...serializeV3PersonAddons(person),
+        };
+    }
     const fare = Boolean(person.farePackageOfferId || person.farePackagePriceRevisionId || person.cabinSelectionMode === 'CATEGORY_HOLD');
     if (!fare)
         return { cabinId: person.cabinId, tourPackageId: person.tourPackageId || (quote ? null : undefined) };
@@ -157,8 +294,26 @@ export function serializeCabinSelection(person: BookingPersonDraft, quote = fals
         cabinSelectionMode: person.cabinSelectionMode, cabinGroupKey: person.cabinGroupKey?.trim() || undefined,
         farePackageOfferId: person.farePackageOfferId, farePackagePriceRevisionId: person.farePackagePriceRevisionId };
 }
-export function serializeBooking(draft: BookingDraft) {
-    return { cruiseId: draft.cruiseId, currency: draft.currency, paymentPlan: draft.paymentPlan, notes: draft.notes.trim() || undefined, ...(draft.bookForOthers ? { bookForOthers: true } : {}), passengers: draft.passengers.map(person => ({ fullName: person.fullName.trim(), ...serializeCabinSelection(person), dateOfBirth: person.dateOfBirth || undefined, nationality: person.nationality.trim() || undefined, documentType: person.documentType || undefined, documentNumber: person.documentNumber.trim() || undefined, email: person.email.trim() || undefined, phoneNumber: person.phoneNumber.replace(/[\s-]/g, '') || undefined })) };
+export function serializeBooking(draft: BookingDraft, options?: { cabinOnly?: boolean }) {
+    const cabinOnly = Boolean(options?.cabinOnly);
+    return {
+        cruiseId: draft.cruiseId,
+        currency: cabinOnly ? 'VND' : draft.currency,
+        ...(cabinOnly ? { cabinOnly: true } : {}),
+        paymentPlan: draft.paymentPlan,
+        notes: draft.notes.trim() || undefined,
+        ...(draft.bookForOthers ? { bookForOthers: true } : {}),
+        passengers: draft.passengers.map(person => ({
+            fullName: person.fullName.trim(),
+            ...serializeCabinSelection(person, false, { cabinOnly }),
+            dateOfBirth: person.dateOfBirth || undefined,
+            nationality: person.nationality.trim() || undefined,
+            documentType: person.documentType || undefined,
+            documentNumber: person.documentNumber.trim() || undefined,
+            email: person.email.trim() || undefined,
+            phoneNumber: person.phoneNumber.replace(/[\s-]/g, '') || undefined,
+        })),
+    };
 }
 export function bookingCruisePackageSelectionErrors(draft: BookingDraft, catalog: CruisePackageCatalog | null | undefined): Record<string, string> {
     const errors: Record<string, string> = {};
@@ -213,7 +368,7 @@ export function bookingPackageErrors(draft: BookingDraft, packages: {
     });
     return errors;
 }
-export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOption | undefined, cabins: AvailableCabin[] | null, now = Date.now(), step = 3): Record<string, string> {
+export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOption | undefined, cabins: AvailableCabin[] | null, now = Date.now(), step = 3, catalog?: CruisePackageCatalog | null): Record<string, string> {
     const errors: Record<string, string> = {};
     const used = new Map<string, number>(), cabinOwners = new Map<string, string>(), documents = new Set<string>();
     if (step !== 2) {
@@ -221,29 +376,52 @@ export function bookingFieldErrors(draft: BookingDraft, cruise: BookingCruiseOpt
             errors['real-booking-cruise'] = 'Chọn chuyến khởi hành đang mở bán và còn chỗ theo dữ liệu máy chủ.';
         if (!cabins || !draft.passengers.length)
             errors['real-booking-cruise'] = 'Cần danh sách phòng trống và ít nhất một hành khách.';
+        const saleMode = resolveBookingSaleMode(cruise, catalog, cabins);
+        if (cruise && !errors['real-booking-cruise'] && saleMode === 'unverified')
+            errors['real-booking-cruise'] = 'Chưa thể xác minh phương thức bán của chuyến khởi hành. Vui lòng tải lại dữ liệu trước khi tiếp tục.';
+        const isV3CabinOnly = saleMode === 'cabin-only';
+        const isAnyCabinOnly = saleMode === 'cabin-only' || saleMode === 'legacy-cabin-only';
         draft.passengers.forEach(person => { if (person.cabinId)
             used.set(person.cabinId, (used.get(person.cabinId) ?? 0) + 1); });
         draft.passengers.forEach((person, index) => {
             const fare = Boolean(person.farePackageOfferId || person.farePackagePriceRevisionId || person.cabinSelectionMode === 'CATEGORY_HOLD');
-            if (fare && (!person.farePackageOfferId || !person.farePackagePriceRevisionId))
-                errors[`person-${index}-farePackageOfferId`] = 'Chọn đúng gói vé và phiên bản giá cho hành khách.';
-            if (fare && !person.cabinSelectionMode)
-                errors[`person-${index}-cabinSelectionMode`] = 'Chọn cabin vật lý ngay hoặc giữ chỗ theo hạng.';
-            if (fare && person.tourPackageId)
-                errors[`person-${index}-tourPackageId`] = 'Cần bỏ lựa chọn gói dịch vụ cũ trước khi dùng gói vé.';
-            if (person.cabinSelectionMode === 'CATEGORY_HOLD') {
-                if (person.cabinId)
-                    errors[`person-${index}-cabinId`] = 'Không đồng thời chọn cabin vật lý và giữ chỗ theo hạng.';
-                return;
+            if (isAnyCabinOnly) {
+                if (person.cabinSelectionMode === 'CATEGORY_HOLD') {
+                    errors[`person-${index}-cabinId`] = 'Chuyến bán phòng độc lập không hỗ trợ giữ chỗ theo hạng; vui lòng chọn phòng cụ thể.';
+                    return;
+                }
+                if (person.farePackageOfferId || person.farePackagePriceRevisionId)
+                    errors[`person-${index}-farePackageOfferId`] = 'Chuyến bán phòng độc lập không áp dụng gói du thuyền.';
+                if (person.tourPackageId)
+                    errors[`person-${index}-tourPackageId`] = 'Chuyến bán phòng độc lập không áp dụng gói dịch vụ bán kèm.';
+            } else {
+                if (fare && (!person.farePackageOfferId || !person.farePackagePriceRevisionId))
+                    errors[`person-${index}-farePackageOfferId`] = 'Chọn đúng gói vé và phiên bản giá cho hành khách.';
+                if (fare && !person.cabinSelectionMode)
+                    errors[`person-${index}-cabinSelectionMode`] = 'Chọn cabin vật lý ngay hoặc giữ chỗ theo hạng.';
+                if (fare && person.tourPackageId)
+                    errors[`person-${index}-tourPackageId`] = 'Cần bỏ lựa chọn gói dịch vụ cũ trước khi dùng gói vé.';
+                if (person.cabinSelectionMode === 'CATEGORY_HOLD') {
+                    if (person.cabinId)
+                        errors[`person-${index}-cabinId`] = 'Không đồng thời chọn cabin vật lý và giữ chỗ theo hạng.';
+                    return;
+                }
             }
             const cabin = cabins?.find(item => item.cabinId === person.cabinId);
             const groupKey = person.cabinGroupKey?.trim() || (person.cabinId ? 'CABIN:' + person.cabinId : 'BOOKING_GROUP');
             const existingOwner = cabin ? cabinOwners.get(cabin.cabinId) : undefined;
+            const cabinCount = cabin ? (used.get(cabin.cabinId) ?? 0) : 0;
             if (!cabin)
                 errors[`person-${index}-cabinId`] = 'Vui lòng chọn phòng còn trống.';
             else if (existingOwner && existingOwner !== groupKey)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} đã được chọn cho nhóm khác; mỗi nhóm cần một phòng riêng.`;
-            else if ((used.get(cabin.cabinId) ?? 0) > cabin.remainingCapacity)
+            else if (isV3CabinOnly && cabin.remainingCapacity !== cabin.capacity)
+                errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} không còn trống nguyên phòng.`;
+            else if (isV3CabinOnly && approvedRoomPriceAmount(cabin) === null)
+                errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chưa có giá phòng được xác nhận.`;
+            else if (isV3CabinOnly && cabinCount > 2)
+                errors[`person-${index}-cabinId`] = `Phòng độc lập nhận tối đa 2 khách mỗi phòng (đang chọn ${cabinCount} khách cho phòng ${cabin.cabinNumber}).`;
+            else if (cabinCount > cabin.remainingCapacity)
                 errors[`person-${index}-cabinId`] = `Phòng ${cabin.cabinNumber} chỉ còn ${cabin.remainingCapacity} chỗ cho nhóm của bạn.`;
             else if (fare && cabin.remainingCapacity !== cabin.capacity)
                 errors[`person-${index}-cabinId`] = 'Cabin đã có phân bổ khác; chọn cabin còn nguyên khả năng đáp ứng nhóm.';
@@ -360,6 +538,9 @@ export const realBookingApi = {
                 body: { documentReference: documentReference?.trim() || undefined },
             }),
         );
+        if (data.bookingId !== bookingId || data.contractStatus !== 'Accepted') {
+            throw new ApiError('Chưa xác nhận được việc chấp nhận hợp đồng. Vui lòng tải lại hồ sơ để đối chiếu.', 502);
+        }
         return data;
     },
     async lookup(reference: string, email: string, phoneNumber: string, signal?: AbortSignal) { const data = decodeBookingDetail(await apiRequest<unknown>('/booking/lookup', { query: { reference: reference.trim(), email: email.trim() || undefined, phoneNumber: phoneNumber.trim() || undefined }, signal })); if (data.bookingReference !== reference.trim())
@@ -373,7 +554,7 @@ export const realBookingApi = {
         const data = await apiRequest<AvailableCabin[]>('/booking/available-cabins', { query: { cruiseId, ...filters }, signal });
         if (!Array.isArray(data) || data.some(item => !item || typeof item.cabinId !== 'string' || !item.cabinId || typeof item.cabinNumber !== 'string' || !item.cabinNumber || !Number.isSafeInteger(item.remainingCapacity) || item.remainingCapacity < 0 || !Number.isSafeInteger(item.capacity) || item.capacity < 1 || item.remainingCapacity > item.capacity))
             throw new Error('Thông tin phòng trống chưa đầy đủ.');
-        if (data.some(item => ['estimatedPrice', 'priceMultiplier'].some(key => { const value = item[key as 'estimatedPrice' | 'priceMultiplier']; return value != null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0); }) || (item.deckNumber != null && !Number.isSafeInteger(item.deckNumber)) || (item.isAccessible != null && typeof item.isAccessible !== 'boolean') || ['deckId', 'deckName', 'cabinType'].some(key => { const value = item[key as 'deckId' | 'deckName' | 'cabinType']; return value != null && typeof value !== 'string'; })))
+        if (data.some(item => ['estimatedPrice', 'priceMultiplier'].some(key => { const value = item[key as 'estimatedPrice' | 'priceMultiplier']; return value != null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0); }) || (item.approvedRoomPriceVnd != null && approvedRoomPriceAmount(item) === null) || (item.deckNumber != null && !Number.isSafeInteger(item.deckNumber)) || (item.isAccessible != null && typeof item.isAccessible !== 'boolean') || ['deckId', 'deckName', 'cabinType'].some(key => { const value = item[key as 'deckId' | 'deckName' | 'cabinType']; return value != null && typeof value !== 'string'; })))
             throw new Error('Thông tin boong hoặc giá tham chiếu phòng không hợp lệ.');
         return data;
     },
@@ -394,10 +575,17 @@ export const realBookingApi = {
                 cruiseId: string;
                 sellable: boolean;
                 transactionReady?: boolean;
+                saleScope?: string | null;
+                currency?: string;
             }>(`/cruise/${encodeURIComponent(item.cruiseId)}/sellability`, { signal });
             if (state.cruiseId !== item.cruiseId || typeof state.sellable !== 'boolean')
                 throw new ApiError('', 502);
-            return { ...item, sellable: state.sellable && state.transactionReady !== false };
+            return {
+                ...item,
+                sellable: state.sellable && state.transactionReady !== false,
+                saleScope: parseBookingSaleScope(state.saleScope),
+                saleCurrency: state.currency === 'VND' || state.currency === 'USD' ? state.currency : item.saleCurrency,
+            };
         }));
         return settled.flatMap(r => r.status === 'fulfilled' && r.value.sellable ? [r.value] : []);
     },

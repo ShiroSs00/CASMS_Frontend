@@ -34,129 +34,142 @@ export function TripListPage() {
 
 
   return (
-    <>
-      <PageHeader title="Khung chuyến"
-        actions={can('TRIP_CREATE') && !gateway.readOnly ? <ButtonLink to={`${root}/new?${new URLSearchParams({list:params.toString()})}`}>Tạo khung chuyến</ButtonLink> : undefined} />
-      <section className={styles.listPanel} aria-label="Khung chuyến">
-        <form
-          className={`${styles.filters} ${styles.tripFilters}`}
-          onSubmit={e => {
-            e.preventDefault()
-            setFilters(current => ({ ...current, search: searchText.trim() }))
-            setPage(0)
-          }}
-        >
-          <Field htmlFor="trip-search" label="Tìm khung chuyến">
-            <input
-              id="trip-search"
-              type="search"
-              placeholder="Mã hoặc tên khung chuyến"
-              value={searchText}
-              onChange={e => setSearchText(e.target.value)}
-            />
-          </Field>
-          <Field htmlFor="trip-scope-filter" label="Loại hành trình">
-            <select
-              id="trip-scope-filter"
-              value={filters.plannedScope}
-              onChange={e => {
-                setFilters(current => ({ ...current, plannedScope: e.target.value as TripFilters['plannedScope'] }))
-                setPage(0)
-              }}
-            >
-              <option value="">Tất cả loại hành trình</option>
-              <option value="DOMESTIC">Trong nước</option>
-              <option value="INTERNATIONAL">{businessCopy('source.scope.INTERNATIONAL')}</option>
-            </select>
-          </Field>
-          <Field htmlFor="trip-duration-filter" label="Thời lượng">
-            <select id="trip-duration-filter" value={filters.durationGroup} onChange={event => {
-              setFilters(current => ({ ...current, durationGroup: event.target.value as TripFilters['durationGroup'] }))
+    <div className={styles.listWorkspace}>
+      <PageHeader
+        title="Khung chuyến"
+        description="Quản lý danh mục khung chuyến, phiên bản lịch trình mẫu đã chốt và bản nháp đang biên tập."
+        actions={can('TRIP_CREATE') && !gateway.readOnly ? <ButtonLink to={`${root}/new?${new URLSearchParams({list:params.toString()})}`}>Tạo khung chuyến</ButtonLink> : undefined}
+      />
+      <section className={`${styles.listPanel} ${styles.listCard}`} aria-label="Danh sách khung chuyến">
+        <div className={styles.listToolbar}>
+          <form
+            className={`${styles.filters} ${styles.tripFilters}`}
+            onSubmit={e => {
+              e.preventDefault()
+              setFilters(current => ({ ...current, search: searchText.trim() }))
               setPage(0)
-            }}>
-              <option value="">Tất cả thời lượng</option>
-              <option value="SHORT">Ngắn ngày</option>
-              <option value="LONG">Dài ngày</option>
-            </select>
-          </Field>
-          <Field htmlFor="trip-status-filter" label="Trạng thái">
-            <select
-              id="trip-status-filter"
-              value={statusFilter}
-              onChange={e => {
-                setStatusFilter(e.target.value)
+            }}
+          >
+            <Field htmlFor="trip-search" label="Tìm khung chuyến">
+              <input
+                id="trip-search"
+                type="search"
+                placeholder="Mã hoặc tên khung chuyến"
+                value={searchText}
+                onChange={e => setSearchText(e.target.value)}
+              />
+            </Field>
+            <Field htmlFor="trip-scope-filter" label="Loại hành trình">
+              <select
+                id="trip-scope-filter"
+                value={filters.plannedScope}
+                onChange={e => {
+                  setFilters(current => ({ ...current, plannedScope: e.target.value as TripFilters['plannedScope'] }))
+                  setPage(0)
+                }}
+              >
+                <option value="">Tất cả loại hành trình</option>
+                <option value="DOMESTIC">Trong nước</option>
+                <option value="INTERNATIONAL">{businessCopy('source.scope.INTERNATIONAL')}</option>
+              </select>
+            </Field>
+            <Field htmlFor="trip-duration-filter" label="Thời lượng">
+              <select id="trip-duration-filter" value={filters.durationGroup} onChange={event => {
+                setFilters(current => ({ ...current, durationGroup: event.target.value as TripFilters['durationGroup'] }))
                 setPage(0)
-              }}
-            >
-              <option value="">Tất cả</option>
-              <option value="DRAFT">Bản nháp</option>
-              <option value="READY">Đã chốt</option>
-              <option value="ARCHIVED">Ngừng sử dụng</option>
-            </select>
-          </Field>
-          <Button type="submit" tone="secondary" autoWidth>
-            Tìm kiếm
-          </Button>
-        </form>
-
-        <div className={styles.resultsHead}>
-          <h2>
-            Khung chuyến
-            {!list.loading && !list.error && list.data && <span className={styles.resultCount}>{list.data.totalElements}</span>}
-          </h2>
-          {filtered && (
-            <Button tone="text" size="compact" onClick={resetFilters}>
-              Xóa bộ lọc
+              }}>
+                <option value="">Tất cả thời lượng</option>
+                <option value="SHORT">Ngắn ngày</option>
+                <option value="LONG">Dài ngày</option>
+              </select>
+            </Field>
+            <Field htmlFor="trip-status-filter" label="Trạng thái">
+              <select
+                id="trip-status-filter"
+                value={statusFilter}
+                onChange={e => {
+                  setStatusFilter(e.target.value)
+                  setPage(0)
+                }}
+              >
+                <option value="">Tất cả</option>
+                <option value="DRAFT">Bản nháp</option>
+                <option value="READY">Đã chốt</option>
+                <option value="ARCHIVED">Ngừng sử dụng</option>
+              </select>
+            </Field>
+            <Button type="submit" tone="secondary" autoWidth>
+              Tìm kiếm
             </Button>
-          )}
+          </form>
+
+          <div className={styles.listToolbarMeta} role="status" aria-live="polite">
+            <span>
+              {list.loading
+                ? 'Đang tải danh sách khung chuyến…'
+                : list.data
+                  ? <>Hiển thị <strong>{list.data.content.length}</strong> / <strong>{list.data.totalElements.toLocaleString('vi-VN')}</strong> khung chuyến{filtered ? ' phù hợp bộ lọc' : ''}</>
+                  : 'Chưa có dữ liệu'}
+            </span>
+            {filtered && (
+              <Button tone="text" size="compact" autoWidth onClick={resetFilters}>
+                Xóa bộ lọc
+              </Button>
+            )}
+          </div>
         </div>
 
         {list.loading ? (
-          <Loading label="Đang tải chuyến đi…" />
+          <div style={{ padding: '20px' }}><Loading label="Đang tải chuyến đi…" /></div>
         ) : list.error ? (
-          <Notice title="Chưa tải được danh sách" tone="error">
-            {list.error.message}
-            <Button onClick={list.retry}>Thử lại</Button>
-          </Notice>
+          <div style={{ padding: '20px' }}>
+            <Notice title="Chưa tải được danh sách" tone="error">
+              {list.error.message}
+              <Button onClick={list.retry}>Thử lại</Button>
+            </Notice>
+          </div>
         ) : !list.data?.content.length ? (
-          <Empty title={filtered ? 'Không tìm thấy chuyến phù hợp' : 'Chưa có chuyến đi'}>
-            <p>
-              {filtered
-                ? 'Thử đổi từ khóa hoặc xóa bộ lọc.'
-                : 'Bắt đầu bằng thông tin chuyến; lịch trình sẽ được tổ chức ngay trong chuyến đó.'}
-            </p>
-            {filtered ? (
-              <Button tone="secondary" onClick={resetFilters}>
-                Xóa bộ lọc
-              </Button>
-            ) : (
-              can('TRIP_CREATE') &&
-              !gateway.readOnly && (
-                <Link className={styles.primaryLink} to={`${root}/new?${new URLSearchParams({list:params.toString()})}`}>
-                  Tạo khung chuyến
-                </Link>
-              )
-            )}
-          </Empty>
+          <div style={{ padding: '20px' }}>
+            <Empty title={filtered ? 'Không tìm thấy chuyến phù hợp' : 'Chưa có chuyến đi'}>
+              <p>
+                {filtered
+                  ? 'Thử đổi từ khóa hoặc xóa bộ lọc.'
+                  : 'Bắt đầu bằng thông tin chuyến; lịch trình sẽ được tổ chức ngay trong chuyến đó.'}
+              </p>
+              {filtered ? (
+                <Button tone="secondary" onClick={resetFilters}>
+                  Xóa bộ lọc
+                </Button>
+              ) : (
+                can('TRIP_CREATE') &&
+                !gateway.readOnly && (
+                  <Link className={styles.primaryLink} to={`${root}/new?${new URLSearchParams({list:params.toString()})}`}>
+                    Tạo khung chuyến
+                  </Link>
+                )
+              )}
+            </Empty>
+          </div>
         ) : (
-          <DataTable
-            label="Khung chuyến"
-            headers={['Khung chuyến', 'Phạm vi và thời lượng', 'Phiên bản đã chốt', 'Bản nháp', 'Cập nhật', 'Thao tác']}
-          >
-            {list.data.content.map(trip => (
-              <TripListRow
-                key={trip.tripId}
-                trip={trip} listQuery={params.toString()}
-
-              />
-            ))}
-          </DataTable>
+          <div className={styles.listTableWrap}>
+            <DataTable
+              label="Khung chuyến"
+              headers={['Khung chuyến', 'Phạm vi và thời lượng', 'Phiên bản đã chốt', 'Bản nháp', 'Cập nhật', 'Thao tác']}
+            >
+              {list.data.content.map(trip => (
+                <TripListRow
+                  key={trip.tripId}
+                  trip={trip} listQuery={params.toString()}
+                />
+              ))}
+            </DataTable>
+          </div>
         )}
 
         {list.data && list.data.totalPages > 1 && (
           <div className={styles.pagination}>
             <span>
-              {list.data.totalElements} chuyến · Trang {page + 1}/{Math.max(1, list.data.totalPages)}
+              {list.data.totalElements.toLocaleString('vi-VN')} khung chuyến · Trang {page + 1}/{Math.max(1, list.data.totalPages)}
             </span>
             <div className={styles.actions}>
               <Button
@@ -179,9 +192,7 @@ export function TripListPage() {
           </div>
         )}
       </section>
-
-
-    </>
+    </div>
   )
 }
 

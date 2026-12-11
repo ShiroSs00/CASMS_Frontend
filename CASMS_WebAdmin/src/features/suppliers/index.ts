@@ -3,6 +3,7 @@ export { SupplierFormPage } from './pages/SupplierFormPage'
 export { SupplierDetailPage } from './pages/SupplierDetailPage'
 export { SupplierOperationsPage } from './operations/pages/SupplierOperationsPage'
 export { SupplierOperationsDetailPage } from './operations/pages/SupplierOperationsDetailPage'
+export { WorkforceRequirementsPage } from './operations/pages/WorkforceRequirementsPage'
 export { SupplierForm } from './components/SupplierForm'
 export { SupplierDetail } from './components/SupplierDetail'
 export { SupplierListView } from './components/SupplierListView'
@@ -19,3 +20,6 @@ export type {
   SupplierVerification,
   SupplierFilters,
 } from './model/supplier-list'
+
+export { SupplierCatalogBuilderPage } from './operations/pages/SupplierCatalogBuilderPage'
+export { SupplierCatalogDetailPage } from './operations/pages/SupplierCatalogDetailPage'

@@ -6,7 +6,7 @@ import type { BookingQuoteIntent } from '../api/booking-quote-api'
 import type { BookingPackageOption } from './LiveBookingFields'
 import { groupPassengers } from '../model/booking-party'
 import { cabinTypeName } from '../model/booking-presentation'
-import { financialMoney } from '../model/booking-financials'
+import { buildQuoteTaxFeeRows, financialMoney } from '../model/booking-financials'
 import { bookingBirthDate, bookingNationalityName, bookingWhen } from '../model/real-booking-view'
 import { bookingPlanLabels } from '../model/live-booking-navigation'
 import { UsdReference } from './UsdReference'
@@ -43,10 +43,13 @@ export function BookingReviewStep({
   path: (stage: number) => string
 }) {
   const quote = usable && intent ? intent.quote : null
-  const currency = quote?.currency ?? draft.currency
-  const fmt = (amount: number | null | undefined) => financialMoney(amount, currency)
+  const isCabinOnly = cruise?.saleScope === 'CABIN_ONLY'
+  const quoteCurrency = quote ? quote.currency : draft.currency
+  const fmt = (amount: number | null | undefined) => financialMoney(amount, quoteCurrency)
+  const fmtCatalog = (amount: number | null | undefined) => financialMoney(amount, draft.currency)
   const eligiblePlans = quote?.eligiblePaymentPlans?.length ? quote.eligiblePaymentPlans : null
   const milestones = quote?.installments ?? []
+  const taxFeeRows = quote ? buildQuoteTaxFeeRows(quote, quote.currency) : []
 
   return <div className={styles.section}>
     <Panel title="Thông tin hành trình">
@@ -91,10 +94,30 @@ export function BookingReviewStep({
                   <dt>Gói du thuyền</dt>
                   <dd>{fare.templateName} ({cabinTypeName(fare.cabinType)})</dd>
                 </div>}
-                {(quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
-                  <dt>Giá gói mỗi khách</dt>
-                  <dd>{fmt(quote?.lineItems?.[i]?.itemTotal ?? Number(fare?.amount))}</dd>
+                {isCabinOnly ? (quote?.lineItems?.[i]?.cabinPrice != null && (
+                  <div>
+                    <dt>Giá phòng</dt>
+                    <dd>{quote.lineItems[i].cabinPrice > 0 ? fmt(quote.lineItems[i].cabinPrice) : 'Đã bao gồm trong giá nguyên phòng'}</dd>
+                  </div>
+                )) : (quote?.lineItems?.[i]?.itemTotal != null || fare?.amount != null) && <div>
+                  <dt>{quote?.lineItems?.[i]?.itemTotal != null ? 'Giá gói theo báo giá mỗi khách' : 'Giá gói tham khảo mỗi khách'}</dt>
+                  <dd>{quote?.lineItems?.[i]?.itemTotal != null ? fmt(quote.lineItems[i].itemTotal) : fmtCatalog(Number(fare?.amount))}</dd>
                 </div>}
+                {isCabinOnly && quote?.lineItems?.[i]?.servicePackageId && (
+                  <div>
+                    <dt>Gói dịch vụ bổ sung</dt>
+                    <dd>
+                      {quote.lineItems[i].packageName ?? quote.lineItems[i].servicePackageId}
+                      {quote.lineItems[i].packagePrice != null ? ` · ${fmt(quote.lineItems[i].packagePrice)}` : ''}
+                    </dd>
+                  </div>
+                )}
+                {isCabinOnly && quote?.lineItems?.[i]?.optionalInsuranceSelectionId && (
+                  <div>
+                    <dt>Bảo hiểm bổ sung</dt>
+                    <dd>{fmt(quote.lineItems[i].optionalInsuranceAmount)}</dd>
+                  </div>
+                )}
                 {legacyPack && <div>
                   <dt>Gói dịch vụ</dt>
                   <dd>{legacyPack.name}</dd>
@@ -159,26 +182,50 @@ export function BookingReviewStep({
           </Notice>
         )}
 
-        {quote && !quoteLoading && <>
+        {quote && !quoteLoading && (() => {
+          const lines = quote.lineItems ?? []
+          const hasBundle = lines.some(l => Boolean(l.servicePackageId)) || (quote.subtotalPackageAmount ?? 0) > 0 || (quote.subtotalPackageGrossAmount ?? 0) > 0
+          const hasInsurance = lines.some(l => Boolean(l.optionalInsuranceSelectionId)) || (quote.subtotalInsuranceAmount ?? 0) > 0
+          const cabinSubtotal = quote.subtotalCabinAmount ?? (isCabinOnly ? lines.reduce((sum, l) => sum + (l.cabinPrice ?? 0), 0) : null)
+          const packageGross = quote.subtotalPackageGrossAmount ?? (hasBundle ? lines.reduce((sum, l) => sum + (l.servicePackageGrossPrice ?? l.packagePrice ?? 0), 0) : null)
+          const packageDiscount = quote.packageDiscountAmount ?? (hasBundle ? lines.reduce((sum, l) => sum + (l.servicePackageDiscountAmount ?? 0), 0) : null)
+          const packageNet = quote.subtotalPackageAmount ?? (hasBundle ? lines.reduce((sum, l) => sum + (l.packagePrice ?? 0), 0) : null)
+          const insuranceTotal = quote.subtotalInsuranceAmount ?? (hasInsurance ? lines.reduce((sum, l) => sum + (l.optionalInsuranceAmount ?? 0), 0) : null)
+          return <>
           <dl className={styles.quoteBreakdown}>
-            {quote.subtotalAmount != null && <div className={styles.quoteRow}>
-              <dt>Tạm tính gói du thuyền ({draft.passengers.length} khách)</dt>
+            {isCabinOnly ? <>
+              {cabinSubtotal != null && <div className={styles.quoteRow}>
+                <dt>Giá phòng ({groupPassengers(draft.passengers).length} phòng)</dt>
+                <dd>{fmt(cabinSubtotal)}</dd>
+              </div>}
+              {hasBundle && packageGross != null && <div className={styles.quoteRow}>
+                <dt>Giá gói dịch vụ trước ưu đãi</dt>
+                <dd>{fmt(packageGross)}</dd>
+              </div>}
+              {hasBundle && (packageDiscount ?? 0) > 0 && <div className={styles.quoteRow}>
+                <dt>Ưu đãi gói dịch vụ</dt>
+                <dd>-{fmt(packageDiscount)}</dd>
+              </div>}
+              {hasBundle && packageNet != null && <div className={styles.quoteRow}>
+                <dt>Giá gói dịch vụ sau ưu đãi</dt>
+                <dd>{fmt(packageNet)}</dd>
+              </div>}
+              {hasInsurance && insuranceTotal != null && <div className={styles.quoteRow}>
+                <dt>Bảo hiểm bổ sung</dt>
+                <dd>{fmt(insuranceTotal)}</dd>
+              </div>}
+            </> : quote.subtotalAmount != null && <div className={styles.quoteRow}>
+              <dt>{`Tạm tính gói du thuyền (${draft.passengers.length} khách)`}</dt>
               <dd>{fmt(quote.subtotalAmount)}</dd>
             </div>}
-            {quote.portFeesAmount != null && <div className={styles.quoteRow}>
-              <dt>Phí cảng</dt>
-              <dd>{fmt(quote.portFeesAmount)}</dd>
-            </div>}
-            {quote.taxesAmount != null && <div className={styles.quoteRow}>
-              <dt>Thuế áp dụng</dt>
-              <dd>{fmt(quote.taxesAmount)}</dd>
-            </div>}
-            {quote.portFeesAmount == null && quote.taxesAmount == null && quote.taxesAndFeesAmount != null && <div className={styles.quoteRow}>
-              <dt>Thuế và phí cảng</dt>
-              <dd>{fmt(quote.taxesAndFeesAmount)}</dd>
-            </div>}
+            {taxFeeRows.map(row => (
+              <div key={row.key} className={styles.quoteRow}>
+                <dt>{row.label}</dt>
+                <dd>{row.value}</dd>
+              </div>
+            ))}
             <div className={styles.quoteTotalRow}>
-              <dt>Tổng báo giá chính thức</dt>
+              <dt>Tổng tiền thanh toán</dt>
               <dd><p className={styles.price}>{fmt(quote.totalAmount)}</p></dd>
             </div>
           </dl>
@@ -200,7 +247,9 @@ export function BookingReviewStep({
                         </strong>
                         <span>
                           {idx === 0
-                            ? <>Hạn giữ phòng dự kiến: <strong>trong 30 phút sau khi xác nhận tạo đặt chỗ</strong> (mốc tham chiếu từ báo giá: {bookingWhen(m.dueAt)} · Giờ Việt Nam)</>
+                            ? (isCabinOnly
+                              ? <>Mốc tham chiếu đợt đầu từ báo giá: <strong>{bookingWhen(m.dueAt)}</strong> · Giờ Việt Nam (hạn giữ phòng chính thức do máy chủ cấp khi tạo đặt chỗ)</>
+                              : <>Hạn giữ phòng dự kiến: <strong>trong 30 phút sau khi xác nhận tạo đặt chỗ</strong> (mốc tham chiếu từ báo giá: {bookingWhen(m.dueAt)} · Giờ Việt Nam)</>)
                             : <>Hạn thanh toán: <strong>{bookingWhen(m.dueAt)}</strong> · Giờ Việt Nam</>}
                         </span>
                       </div>
@@ -216,7 +265,8 @@ export function BookingReviewStep({
           )}
 
           <p className={styles.muted}>Báo giá tự động có hiệu lực đến {bookingWhen(quote.expiresAt ?? undefined)} · Giờ Việt Nam.</p>
-        </>}
+        </>
+        })()}
 
         {intent && !usable && !quoteLoading && (
           <Notice title="Báo giá vừa hết hiệu lực" tone="warning">

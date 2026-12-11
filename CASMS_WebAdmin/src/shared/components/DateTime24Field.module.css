@@ -1,0 +1,252 @@
+/* OceVie Unified Vietnamese Date & 24-Hour DateTime Controls */
+
+.dateTimeGroup {
+  display: grid;
+  grid-template-columns: minmax(156px, 1.25fr) minmax(148px, 1fr);
+  gap: var(--space-2, 8px);
+  align-items: start;
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .dateTimeGroup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dateWrapper {
+  position: relative;
+  width: 100%;
+  min-width: 156px;
+}
+
+.dateControl {
+  display: flex;
+  align-items: stretch;
+  min-height: var(--ocevie-control-height-default, 44px);
+  width: 100%;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #718391);
+  border-radius: var(--radius-sm, 6px);
+  transition: border-color var(--motion-fast, 150ms) var(--ease-standard, ease),
+    box-shadow var(--motion-fast, 150ms) var(--ease-standard, ease);
+}
+
+.dateControl:hover:not(.isDisabled):not(.isReadOnly):not(.isInvalid) {
+  border-color: var(--fg, #0b2a4a);
+}
+
+.dateControl:focus-within:not(.isDisabled):not(.isInvalid) {
+  border-color: var(--fg-2, #0e6b7a);
+  box-shadow: 0 0 0 3px rgba(14, 107, 122, 0.22);
+}
+
+.isInvalid {
+  border-color: var(--danger, #b42318);
+  background: #fffafa;
+}
+
+.isInvalid:focus-within:not(.isDisabled) {
+  border-color: var(--danger, #b42318);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.2);
+}
+
+.isDisabled {
+  background: var(--ui-subtle, #f3f5f7);
+  border-color: var(--border-soft, #d5e0e4);
+  color: var(--muted, #506777);
+  cursor: not-allowed;
+}
+
+.isReadOnly {
+  background: var(--bg, #f8f6ec);
+  border-style: dashed;
+  border-color: var(--border, #718391);
+}
+
+.dateInput {
+  flex: 1 1 auto;
+  min-width: 108px;
+  width: 100%;
+  padding: 0 var(--space-2, 10px);
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  font-family: var(--font-body, "Be Vietnam Pro", sans-serif);
+  font-size: var(--text-base, 14px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg, #0b2a4a);
+}
+
+.dateInput::placeholder {
+  color: var(--muted, #506777);
+  opacity: 0.62;
+}
+
+.dateInput:disabled {
+  color: var(--muted, #506777);
+  cursor: not-allowed;
+}
+
+.calendarButton {
+  flex: 0 0 42px;
+  min-width: 42px;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-left: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: 0 var(--radius-sm, 6px) var(--radius-sm, 6px) 0;
+  background: transparent;
+  color: var(--fg-2, #0e6b7a);
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 150ms) var(--ease-standard, ease),
+    color var(--motion-fast, 150ms) var(--ease-standard, ease);
+}
+
+.calendarButton:hover:not(:disabled) {
+  background: var(--bg, #f8f6ec);
+  color: var(--fg, #0b2a4a);
+}
+
+.calendarButton:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: -2px;
+}
+
+.calendarButton:disabled {
+  color: var(--muted, #506777);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Top-Layer Accessible Vietnamese Calendar Popover */
+.calendarPopover:not(:popover-open) {
+  display: none;
+}
+
+.calendarPopover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 60;
+  width: 292px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--ocevie-shadow-dialog, 0 20px 56px rgba(6, 26, 43, 0.18));
+  padding: var(--space-3, 12px);
+  display: grid;
+  gap: var(--space-2, 8px);
+}
+
+.calendarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.calendarMonthLabel {
+  font-size: var(--text-sm, 13px);
+  font-weight: 700;
+  color: var(--fg, #0b2a4a);
+}
+
+.calendarNavBtn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface, #ffffff);
+  color: var(--fg, #0b2a4a);
+  cursor: pointer;
+}
+
+.calendarNavBtn:hover {
+  background: var(--bg, #f8f6ec);
+}
+
+.calendarNavBtn:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: 1px;
+}
+
+.weekdayRow {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+}
+
+.weekdayCell {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted, #506777);
+  padding: 4px 0;
+}
+
+.daysGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.dayCell {
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--fg, #0b2a4a);
+  font-size: var(--text-sm, 13px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dayCell:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--bg, #f8f6ec);
+  border-color: var(--border-soft, #d5e0e4);
+}
+
+.dayCell:focus-visible {
+  outline: 2px solid var(--fg-2, #0e6b7a);
+  outline-offset: -1px;
+}
+
+.dayCell:disabled,
+.dayCell[aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.daySelected {
+  background: var(--fg, #0b2a4a) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+}
+
+.dayToday:not(.daySelected) {
+  border-color: var(--fg-2, #0e6b7a);
+  font-weight: 600;
+}
+
+.calendarFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+}

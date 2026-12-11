@@ -12,8 +12,24 @@ export type CruiseType = (typeof CRUISE_TYPES)[number]
 export type CruiseStatus = (typeof CRUISE_STATUSES)[number]
 export type ShipStatus = (typeof SHIP_STATUSES)[number]
 
+export type PassengerScaleImpact = {
+  previousExpectedPassengerCount: number | null
+  currentExpectedPassengerCount: number | null
+  changed: boolean
+  workforceRequirementStatus: string
+  workforceRequirementCode: string | null
+  workforceRequirementMaxPassengers: number | null
+  selectedWorkforceTeamCount: number
+  selectedTeamsStillEligible: boolean
+  workforceBlockers: string[]
+  invalidatedPreparationSections: string[]
+  reviewRequiredAreas: string[]
+  blockers: string[]
+}
+
 export type CruiseRecord = {
   expectedPassengerCount?: number | null
+  passengerScaleImpact?: PassengerScaleImpact | null
   itineraryMode?: 'FIXED' | 'CUSTOM'
   plannedScope?: 'DOMESTIC' | 'INTERNATIONAL'
 

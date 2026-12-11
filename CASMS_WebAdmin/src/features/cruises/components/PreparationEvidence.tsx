@@ -52,7 +52,7 @@ const sectionMeta: Record<
   },
   SAFETY_CREW: {
     title: 'Nhân sự phục vụ trên tàu',
-    specialist: 'Quản lý tàu xác định nhu cầu → Nhân sự phân công → Quản lý tàu xác nhận → Quản lý lịch trình rà soát → Quản lý vận hành phê duyệt. Đây là điều kiện trước xuất bến.',
+    specialist: 'Quản lý tàu xác nhận mức độ sẵn sàng an toàn và nhân sự trước xuất bến (tách biệt với phân công đội nhân lực trong hồ sơ chuẩn bị).',
     targetSection: 'staff',
     targetLabel: 'Xem phân công nhân sự',
     stage: 'departure',

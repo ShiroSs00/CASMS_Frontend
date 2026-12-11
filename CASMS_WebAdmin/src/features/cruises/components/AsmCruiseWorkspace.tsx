@@ -5,13 +5,14 @@ import { useSessionAccess } from '@/shared/auth'
 import { SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { routes } from '@/shared/routing'
 import { Badge, ButtonLink, PageHeader, Tabs } from '@/shared/ui'
-import { DepartureCruisePackages } from '@/domain/cruise-package'
 import type { CruiseDetailView } from '../model/cruise-view'
 import { cruiseStatusLabels } from '../model/cruise-view'
 import { CruisePrograms } from './CruisePrograms'
-import { DeparturePackageManager } from './DeparturePackageManager'
 import { AsmCruiseOverview, type AsmWorkspaceTab } from './AsmCruiseOverview'
 import { AsmCruiseHandoff } from './AsmCruiseHandoff'
+import { AsmMenuWorkspace } from './AsmMenuWorkspace'
+import { AsmServiceBundleWorkspace } from './AsmServiceBundleWorkspace'
+import { ServiceLocationRequests } from './ServiceLocationRequests'
 import type { AsmTaskLink } from '../model/asm-v3-program'
 import type { CruiseWorkTask } from './CruiseWorkHandoff'
 import styles from './AsmCruiseWorkspace.module.css'
@@ -178,8 +179,10 @@ export function AsmCruiseWorkspace({
 
   const [visited, setVisited] = useState<AsmWorkspaceTab[]>([activeTab])
   if (!visited.includes(activeTab)) setVisited([...visited, activeTab])
+  const [supplySyncEpoch, setSupplySyncEpoch] = useState(0)
 
   const refreshWorkspace = () => {
+    setSupplySyncEpoch(n => n + 1)
     inboxQuery.retry()
     onReload()
   }
@@ -243,38 +246,54 @@ export function AsmCruiseWorkspace({
         )}
 
         {visited.includes('packages') && (
-          <div hidden={activeTab !== 'packages'}>
-          <DepartureCruisePackages
-            key={cruise.cruiseId}
-            shipName={detail.ship?.shipName}
-            cruiseId={cruise.cruiseId}
-            cruiseStatus={cruise.status}
-            initialOfferId={params.get('offerId') ?? undefined}
-            isAsmWorkspace
-            asmActive={activeTab === 'packages'}
-            asmCoverage={params.get('coverage') === '1'}
-            asmTourId={params.get('resourceKind') === 'SHORE' ? params.get('resourceId') ?? undefined : undefined}
-            onChanged={refreshWorkspace}
-            renderAssignment={onChanged => <DeparturePackageManager cruiseId={cruise.cruiseId} onChanged={onChanged} />}
-          /></div>
+          <div hidden={activeTab !== 'packages'} className={styles.tabPanel}>
+            <AsmServiceBundleWorkspace
+              cruiseId={cruise.cruiseId}
+              active={activeTab === 'packages'}
+              editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
+              onChanged={refreshWorkspace}
+              onNavigateProgram={() => setTab('program')}
+            />
+          </div>
         )}
 
         {visited.includes('program') && (
-          <div hidden={activeTab !== 'program'}>
-          <CruisePrograms
-            key={cruise.cruiseId}
-            cruiseId={cruise.cruiseId}
-            departure={cruise.departureDatetime}
-            arrival={cruise.returnDatetime}
-            itineraryMode={cruise.itineraryMode}
-            initialKind={initialProgramKind}
-            autoOpenCreate={autoOpenProgramCreate}
-            programWork
-            asmActive={activeTab === 'program'}
-            asmCanReadSupply={asmTask?.status === 'IN_PROGRESS' || asmTask?.status === 'COMPLETED'}
-            asmCanWriteSupply={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
-            onChanged={refreshWorkspace}
-          /></div>
+          <div hidden={activeTab !== 'program'} className={styles.tabPanel}>
+            <CruisePrograms
+              key={cruise.cruiseId}
+              cruiseId={cruise.cruiseId}
+              departure={cruise.departureDatetime}
+              arrival={cruise.returnDatetime}
+              itineraryMode={cruise.itineraryMode}
+              initialKind={initialProgramKind}
+              autoOpenCreate={autoOpenProgramCreate}
+              programWork
+              asmActive={activeTab === 'program'}
+              asmCanReadSupply={asmTask?.status === 'IN_PROGRESS' || asmTask?.status === 'COMPLETED'}
+              asmCanWriteSupply={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
+              onChanged={refreshWorkspace}
+              onOpenPackages={() => setTab('packages')}
+            />
+            <AsmMenuWorkspace
+              cruiseId={cruise.cruiseId}
+              active={activeTab === 'program'}
+              canRead={asmTask?.status === 'IN_PROGRESS' || asmTask?.status === 'COMPLETED'}
+              editable={taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true}
+              refreshEpoch={supplySyncEpoch}
+              onChanged={refreshWorkspace}
+            />
+          </div>
+        )}
+
+        {activeTab === 'locations' && (
+          <div className={styles.tabPanel}>
+            <ServiceLocationRequests
+              cruiseId={cruise.cruiseId}
+              unavailable={!(taskFresh && cruise.status === 'DRAFT' && asmTask?.status === 'IN_PROGRESS' && asmTask.canRespond === true)}
+              onChanged={refreshWorkspace}
+              onOpenPackages={() => setTab('packages')}
+            />
+          </div>
         )}
 
 

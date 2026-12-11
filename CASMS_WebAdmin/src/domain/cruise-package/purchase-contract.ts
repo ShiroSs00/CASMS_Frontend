@@ -46,7 +46,16 @@ export function decodeCruisePackageCatalog(value:unknown,cruiseId:string):Cruise
 }
 export function decodeCruisePackageBookingFields(value:unknown,passengerId:string,bookingId:string,status:string):CruisePackageBookingFields {
   const r=fareObject(value)
-  if(r.farePackageOfferId==null){if(r.selectedFare!=null||r.purchasedFare!=null||r.cabinSelectionMode==='CATEGORY_HOLD')throw new Error('Dữ liệu gói du thuyền hành khách không nhất quán.');return {cabinSelectionMode:null,cabinGroupKey:null,farePackageOfferId:null,fareCabinCategory:null,selectedFare:null,canSelectFareCabin:false,purchasedFare:null}}
+  if (r.farePackageOfferId == null) {
+    if (r.selectedFare != null || r.purchasedFare != null || r.cabinSelectionMode === 'CATEGORY_HOLD') throw new Error('Dữ liệu gói du thuyền hành khách không nhất quán.')
+    const key = typeof r.cabinGroupKey === 'string' ? r.cabinGroupKey : ''
+    const physicalGroup = r.cabinSelectionMode === 'PHYSICAL_CABIN'
+      && /^CABIN:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key)
+      && ['INTERIOR', 'OCEAN_VIEW', 'BALCONY', 'SUITE'].includes(String(r.requestedCabinCategory))
+      && (r.tourPackageId == null || r.tourPackageType === 'SERVICE_BUNDLE') && r.fareCabinCategory == null
+    return { cabinSelectionMode: physicalGroup ? 'PHYSICAL_CABIN' : null, cabinGroupKey: physicalGroup ? key : null,
+      farePackageOfferId: null, fareCabinCategory: null, selectedFare: null, canSelectFareCabin: false, purchasedFare: null }
+  }
   const selected=decodeCruisePackagePurchaseSelection(r.selectedFare),mode=decodeCabinSelectionMode(r.cabinSelectionMode),id=fareUuid(r.farePackageOfferId)
   if(selected.offerId!==id||selected.cabinType!==r.fareCabinCategory||typeof r.canSelectFareCabin!=='boolean'||mode==='CATEGORY_HOLD'&&r.cabinId!=null&&status!=='Confirmed')throw new Error('Gói du thuyền không khớp nhu cầu cabin của hành khách.')
   let purchased:CruisePackageBookingFields['purchasedFare']=null

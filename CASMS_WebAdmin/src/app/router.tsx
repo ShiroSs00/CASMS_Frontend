@@ -159,8 +159,6 @@ const asmRoutes: RouteObject[] = [
 const hrRoutes: RouteObject[] = [
   { path: '/hr', lazy: workspaceRoot('hr') },
   { path: '/hr/employees', lazy: featurePage(() => import('@/features/employees'), 'EmployeesPage') },
-  { path: '/hr/staffing', lazy: featurePage(() => import('@/features/cruises'), 'StaffingInboxPage') },
-  { path: '/hr/staffing/:cruiseId', lazy: featurePage(() => import('@/features/cruises'), 'StaffingInboxPage') },
 ]
 
 // =========================================================================
@@ -200,7 +198,13 @@ const operationsRoutes: RouteObject[] = [
   { path: '/operations/itinerary-history', lazy: featurePage(() => import('@/features/itineraries'), 'ItineraryHistoryPage') },
   { path: '/operations/passenger-tracking', lazy: featurePage(() => import('./pages/PassengerManifestPage'), 'PassengerManifestPage') },
   { path: '/operations/suppliers', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierOperationsPage') },
+  { path: '/operations/suppliers/new', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierFormPage') },
+  { path: '/operations/suppliers/:supplierId/catalog/:contractId/new', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierCatalogBuilderPage') },
+  { path: '/operations/suppliers/:supplierId/catalog/:contractId/:menuId/edit', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierCatalogBuilderPage') },
+  { path: '/operations/suppliers/:supplierId/catalog/:contractId/:menuId', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierCatalogDetailPage') },
   { path: '/operations/suppliers/:supplierId', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierOperationsDetailPage') },
+  { path: '/operations/suppliers/:supplierId/edit', lazy: featurePage(() => import('@/features/suppliers'), 'SupplierFormPage') },
+  { path: '/operations/workforce-requirements', lazy: featurePage(() => import('@/features/suppliers'), 'WorkforceRequirementsPage') },
 ]
 
 // =========================================================================
@@ -227,6 +231,8 @@ const financeRoutes: RouteObject[] = [
   { path: '/finance/transactions', lazy: staffAreaPage('finance') },
   { path: '/finance/bookings', lazy: featurePage(() => import('./pages/AdminBookingPages'), 'AdminBookingListPage') },
   { path: '/finance/bookings/:bookingId', lazy: featurePage(() => import('./pages/AdminBookingPages'), 'AdminBookingDetailPage') },
+  { path: '/finance/insurance', lazy: featurePage(() => import('@/features/cruises'), 'FinanceInsuranceInboxPage') },
+  { path: '/finance/insurance/:cruiseId', lazy: featurePage(() => import('@/features/cruises'), 'FinanceInsuranceDetailPage') },
 ]
 
 // =========================================================================

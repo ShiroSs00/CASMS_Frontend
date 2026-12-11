@@ -233,6 +233,15 @@ export function AdminShell({
       ]
     }
     if (
+      matchedRoute?.id === 'operations.regulations.list'
+      && searchParams.get('view') === 'reports'
+    ) {
+      return [
+        { label: parentLabel, to: canLink(parentPath) },
+        { label: 'Báo cáo' },
+      ]
+    }
+    if (
       (matchedRoute?.id === 'shipManagement.staffingReviews' || matchedRoute?.id === 'operations.staffingReviews')
       && (searchParams.get('cruiseId') || searchParams.get('requestId'))
     ) {

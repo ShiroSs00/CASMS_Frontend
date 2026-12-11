@@ -18,19 +18,39 @@ export function programLockReason(value: unknown): string | null {
   return programReadOnlyReason
 }
 
+export function extractProgramCruiseRevision(value: unknown): number | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as { windows?: { expectedRevision?: unknown }; cruiseRevision?: unknown }
+  const rev = record.windows?.expectedRevision ?? record.cruiseRevision
+  return typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= 0 ? rev : null
+}
+
 /** Scheduled occurrences use their saved Cruise scope; independent catalogue editing stays separate. */
 export function useActivityProgramAccess(cruiseId: string | null | undefined, catalogEntry = false) {
   const access = useSessionAccess()
   const requiresHandoff = access.roles.includes('ACTIVITY_SERVICE_MANAGER') && !catalogEntry
-  const query = useReadQuery(`activity-program-access:${access.userId}:${cruiseId}:${requiresHandoff}`,
-    useCallback(signal => requiresHandoff && cruiseId
-      ? apiRequest<unknown>(`/cruise-work/${encodeURIComponent(cruiseId)}/program-context`, { signal })
-      : Promise.resolve(null), [requiresHandoff, cruiseId]))
+  const needsCruiseRevision = Boolean(cruiseId && !catalogEntry)
+  const endpoint = requiresHandoff && cruiseId
+    ? `/cruise-work/${encodeURIComponent(cruiseId)}/program-context`
+    : needsCruiseRevision && cruiseId
+      ? `/cruise-plans/${encodeURIComponent(cruiseId)}`
+      : null
+  const query = useReadQuery(
+    `activity-program-access:${access.userId}:${cruiseId}:${requiresHandoff}:${needsCruiseRevision}`,
+    useCallback(signal => (endpoint ? apiRequest<unknown>(endpoint, { signal }) : Promise.resolve(null)), [endpoint]),
+  )
+  const cruiseRevision = !query.loading && !query.error && !query.stale
+    ? extractProgramCruiseRevision(query.data)
+    : null
   return {
     editable: !requiresHandoff || Boolean(cruiseId && !query.loading && !query.error && programWriteAllowed(query.data)),
     reason: !requiresHandoff ? null : query.loading ? 'Đang kiểm tra quyền sửa chương trình…'
       : query.error ? 'Chưa kiểm tra được quyền sửa chương trình. Tải lại trước khi chỉnh sửa.'
       : programLockReason(query.data),
+    cruiseRevision,
+    loading: query.loading,
+    error: query.error,
+    stale: query.stale,
     retry: query.retry,
   }
 }

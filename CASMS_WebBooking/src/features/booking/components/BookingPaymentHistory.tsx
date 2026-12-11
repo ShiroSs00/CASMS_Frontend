@@ -3,13 +3,20 @@ import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Notice, Panel } from '@/shared/ui'
 import { financialMoney } from '../model/booking-financials'
+import { isVerifiedBookingOwner } from '../model/booking-ownership'
 import { bookingWhen } from '../model/real-booking-view'
 import { decodePaymentHistory, paymentHistoryStatusLabels as states } from '../model/payment-history'
 import styles from './BookingPaymentHistory.module.css'
 
-export function BookingPaymentHistory({ bookingId }: { bookingId: string }) {
+export function BookingPaymentHistory({
+  bookingId,
+  bookedByUserId,
+}: {
+  bookingId: string
+  bookedByUserId?: string | null
+}) {
   const access = useSessionAccess()
-  const allowed = access.status === 'ready' && access.roles.includes('PASSENGER')
+  const allowed = isVerifiedBookingOwner(access, bookedByUserId)
     && access.permissions.some(p => p === 'PAYMENT_READ' || p === 'PAYMENT_REPORT')
   const query = useReadQuery(`customer-payment-history:${access.userId}:${bookingId}:${allowed}`,
     useCallback(async signal => allowed

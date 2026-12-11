@@ -4,6 +4,9 @@
 .rail { position: sticky; top: var(--workspace-sticky-top,24px); border-top: 4px solid #8e6b23; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .fields input { width: 100%; min-height: 44px; padding: 12px; border: 1px solid #cbd6dc; border-radius: 6px; font: inherit; }
+.bookingFilters { display: grid; grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) minmax(180px, 1fr) auto; gap: 16px; align-items: end; margin-bottom: 20px; }
+@media (max-width: 900px) { .bookingFilters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .bookingFilters { grid-template-columns: minmax(0, 1fr); } }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .steps a { display: flex; gap: 10px; align-items: center; min-height: 56px; padding: 12px 16px; border: 1px solid #ded8cc; border-radius: 10px; background: white; color: var(--brand-navy); font-weight: 600; }
 .steps [aria-current='step'] { background: var(--brand-navy); color: #fff; border-bottom: 3px solid #8e6b23; }
@@ -48,7 +51,11 @@
 .resultReference .reference { margin: 0; font-size: 28px; user-select: all; }
 .nextSteps { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 20px; padding: 0; list-style-position: inside; }
 .nextSteps li { line-height: 1.6; }
-.lookupGrid { display: grid; grid-template-columns: minmax(0, 740px) minmax(250px,1fr); gap: 28px; align-items: start; }
+.lookupGrid { display: grid; grid-template-columns: minmax(0, 740px) minmax(250px,1fr); grid-template-areas:"form help"; gap: 28px; align-items: start; }
+.lookupGrid:has(.lookupResults) { grid-template-areas:"form help" "results results"; }
+.lookupForm { grid-area:form; }
+.lookupResults { grid-area:results; }
+.lookupHelp { grid-area:help; }
 .lookupGrid form .draftFields { display: grid; gap: 20px; }
 .lookupContact { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .lookupHelp { padding: 24px; background: var(--color-cream-50); border: 1px solid #ded8cc; border-radius: var(--radius-sm); display: grid; gap: 16px; }
@@ -131,7 +138,7 @@
 .publicJourney .lookupGrid { grid-template-columns:minmax(0,1.6fr) minmax(240px,1fr); gap:40px; }
 .publicJourney .rail { background:#EAEDE1; border-radius:4px; box-shadow:none; }
 .publicJourney .resultReference { border-radius:4px; }
-@media(max-width:1000px) { .publicJourney .lookupGrid { grid-template-columns:1fr; gap:24px; } }
+@media(max-width:1000px) { .publicJourney .lookupGrid { grid-template-columns:1fr; grid-template-areas:"form" "help"; gap:24px; } .publicJourney .lookupGrid:has(.lookupResults) { grid-template-areas:"form" "results" "help"; } }
 
 @media(min-width:960px) {
   .publicJourney { padding-block:32px 72px; }
@@ -155,7 +162,7 @@
   .publicJourney .lookupHelp { padding:0 0 28px; border:1px solid #C8D8D2; border-radius:10px; background:white; overflow:hidden; gap:20px; }
   .publicJourney .lookupHelp > :not(figure) { margin-inline:28px; }
   .publicJourney .lookupHelp > figure { border-radius:0; }
-  .publicJourney .lookupGrid > section { padding:32px; }
+  .publicJourney .lookupGrid > .lookupForm { padding:32px; }
   .publicJourney .lookupGrid button[type='submit'] { min-height:50px; padding-inline:32px; background:var(--brand-teal); }
   .financeGrid { grid-template-columns:280px minmax(0,1fr); gap:24px; }
   .financeLookup { grid-column:1; grid-row:1/4; position:sticky; top:var(--workspace-sticky-top,24px); background:var(--brand-pearl); border-top:3px solid var(--brand-gold); }

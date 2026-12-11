@@ -2,10 +2,19 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { CancellationQueue } from '@/shared/cancellation'
 import { RefundHistory, RefundSummary } from '../components/RefundWorkspace'
 import { UsdDisplayRate } from '../components/UsdDisplayRate'
-import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
+import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Empty, Field, Modal, Notice, PageHeader, Panel, Tabs } from '@/shared/ui'
 import { realBookingApi } from '../api/real-booking-api'
+import {
+  canIssueBookingInvoice,
+  classifyInvoiceRecovery,
+  invoiceApi,
+  latestInvoiceVersion,
+  readInvoiceIntent,
+  writeInvoiceIntent,
+  type StoredInvoiceIntent,
+} from '../api/invoice-api'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { BookingInstallments } from '../components/BookingInstallments'
 import { PaymentLedger } from '../components/PaymentLedger'
@@ -193,7 +202,7 @@ function FinanceWorkspace() {
                 bookingStatus={detail.data?.bookingStatus ?? activeStatus}
                 holdExpiresAt={detail.data?.holdExpiresAt}
                 bookingTotalPaid={detail.data?.totalPaidAmount}
-                bookingOutstanding={detail.data?.collectibleOutstanding ?? detail.data?.outstandingBalance}
+                bookingOutstanding={detail.data?.collectibleOutstanding}
                 onChanged={() => { detail.retry(); list.retry() }}
               />
             </div>
@@ -205,7 +214,15 @@ function FinanceWorkspace() {
             </div>}
           </div>
           <div className={styles.financeDetailMain}>
-            <BookingInvoiceSettlementPanel key={selected.id + '-invoice-' + documentRevision} bookingId={selected.id} bookingReference={activeReference} amount={detail.data?.agreedFareAmount} currency={activeCurrency} />
+            <BookingInvoiceSettlementPanel
+              key={selected.id + '-invoice-' + documentRevision}
+              bookingId={selected.id}
+              bookingReference={activeReference}
+              bookingStatus={detail.data?.bookingStatus}
+              bookingFresh={Boolean(detail.data) && !detail.loading && !detail.error && !detail.stale}
+              amount={detail.data?.agreedFareAmount}
+              currency={detail.data?.currency ?? activeCurrency}
+            />
             <OnboardSettlement key={selected.id + '-settlement'} bookingId={selected.id} />
             <RefundHistory
               key={selected.id + '-refunds'}
@@ -320,26 +337,45 @@ function FinanceWorkspace() {
   </RealBookingFrame>
 }
 
-type BookingInvoiceRow = {
-  invoiceId: string
-  invoiceReference?: string | null
-  versionNo?: number | null
-  documentType?: string | null
-  status?: string | null
-  snapshotTotalAmount?: number | null
-  currency?: string | null
-  issuedAt?: string | null
-  lines?: { invoiceLineId: string; lineNo: number; descriptionSnapshot: string; quantitySnapshot: number; baseAmountSnapshot: number; taxAmountSnapshot: number; totalAmountSnapshot: number }[]
+const invoiceStatusLabels: Record<string, string> = {
+  Draft: 'Bản nháp',
+  Issued: 'Đã phát hành',
+  Superseded: 'Đã thay thế',
+  Voided: 'Đã hủy hiệu lực',
 }
 
-function BookingInvoiceSettlementPanel({ bookingId, bookingReference, amount, currency }: { bookingId: string; bookingReference: string; amount?: number; currency: string }) {
+const invoiceTypeLabels: Record<string, string> = {
+  BookingInvoice: 'Hóa đơn đặt chỗ',
+  PreliminaryFolio: 'Bảng kê tạm tính',
+  FinalStatement: 'Bảng quyết toán',
+  AdjustmentStatement: 'Chứng từ điều chỉnh',
+}
+
+function BookingInvoiceSettlementPanel({
+  bookingId,
+  bookingReference,
+  bookingStatus,
+  bookingFresh,
+  amount,
+  currency,
+}: {
+  bookingId: string
+  bookingReference: string
+  bookingStatus?: string | null
+  bookingFresh: boolean
+  amount?: number
+  currency: string
+}) {
   const access = useSessionAccess()
-  const canReadInvoices = access.status === 'ready' && (access.has('PAYMENT_READ') || access.has('INVOICE_GENERATE'))
-  const canGenerateInvoice = access.status === 'ready' && (access.has('INVOICE_GENERATE') || access.has('PAYMENT_PROCESS'))
+  const isFinance = access.status === 'ready'
+    && !access.roles.includes('PASSENGER')
+    && (access.roles.includes('FINANCE_OFFICER') || access.roles.includes('ADMIN'))
+  const canReadInvoices = isFinance && (access.has('PAYMENT_READ') || access.has('INVOICE_GENERATE'))
+  const canGenerateInvoice = isFinance && (access.has('INVOICE_GENERATE') || access.has('PAYMENT_PROCESS'))
   const invoices = useReadQuery(
     `finance-invoices:${access.userId}:${bookingId}:${canReadInvoices}`,
     useCallback(
-      (signal: AbortSignal) => (canReadInvoices ? apiRequest<BookingInvoiceRow[]>(`/invoices/booking/${encodeURIComponent(bookingId)}`, { signal }) : Promise.resolve(null)),
+      (signal: AbortSignal) => (canReadInvoices ? invoiceApi.listForBooking(bookingId, signal) : Promise.resolve(null)),
       [canReadInvoices, bookingId],
     ),
   )
@@ -347,68 +383,237 @@ function BookingInvoiceSettlementPanel({ bookingId, bookingReference, amount, cu
   const lock = useRef(false)
   const [expandedInvoice, setExpandedInvoice] = useState<string | null>(null)
   const [issuing, setIssuing] = useState(false)
-  const recoveryKey = `invoice-pending:${access.userId}:${bookingId}`
-  const [unknownVersion, setUnknownVersion] = useState<number | null>(() => {
-    try { const value = sessionStorage.getItem(recoveryKey); return value === null ? null : /^\d+$/.test(value) ? Number(value) : -1 } catch { return -1 }
-  })
-  const latestVersion = invoices.data?.reduce((version, invoice) => Math.max(version, invoice.versionNo ?? 0), 0) ?? 0
+  const actorId = access.userId ?? ''
+  const recoveryKey = `invoice-pending:${actorId}:${bookingId}`
+  const [intentState, setIntentState] = useState<{ scope: string; value: StoredInvoiceIntent | null }>(() => ({
+    scope: recoveryKey,
+    value: actorId ? readInvoiceIntent(recoveryKey, bookingId, actorId) : null,
+  }))
+  const storedIntent = intentState.scope === recoveryKey
+    ? intentState.value
+    : (actorId ? readInvoiceIntent(recoveryKey, bookingId, actorId) : null)
+  const setStoredIntent = (value: StoredInvoiceIntent | null) => setIntentState({ scope: recoveryKey, value })
+
+  const latestVersion = invoices.data ? latestInvoiceVersion(invoices.data) : 0
   const inspectedInvoice = invoices.data?.find(invoice => invoice.invoiceId === expandedInvoice)
-  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'warning'; message: string } | null>(null)
 
   if (!canReadInvoices && !canGenerateInvoice) return null
 
+  const issuanceEligible = canIssueBookingInvoice({
+    isFinance,
+    canReadInvoices,
+    canGenerateInvoice,
+    bookingStatus,
+    bookingFresh,
+    invoicesData: invoices.data,
+    invoicesLoading: invoices.loading,
+    invoicesError: Boolean(invoices.error),
+    invoicesStale: invoices.stale,
+    hasUnknownIntent: Boolean(storedIntent),
+  })
+
+  const recoveryOutcome = storedIntent && invoices.data && !invoices.loading && !invoices.error && !invoices.stale
+    ? classifyInvoiceRecovery(storedIntent, invoices.data)
+    : null
+
   async function generateInvoice() {
-    if (lock.current || unknownVersion !== null || invoices.loading || invoices.error || !canGenerateInvoice) return
+    if (lock.current || !issuanceEligible || !actorId) return
+    const expectedVersion = latestVersion
+    const intent: StoredInvoiceIntent = {
+      actorId,
+      bookingId,
+      expectedVersion,
+      state: 'pending',
+      createdAt: Date.now(),
+    }
+    if (!writeInvoiceIntent(recoveryKey, intent)) {
+      setFeedback({
+        tone: 'error',
+        message: 'Không lưu được trạng thái chống trùng phát hành trên trình duyệt; yêu cầu phát hành chưa được gửi.',
+      })
+      return
+    }
     lock.current = true
-    setBusy('invoice'); setFeedback(null)
+    setBusy('invoice')
+    setFeedback(null)
+    setStoredIntent(intent)
     try {
-      sessionStorage.setItem(recoveryKey, String(latestVersion))
-      const created = await apiRequest<BookingInvoiceRow>(`/invoices/booking/${encodeURIComponent(bookingId)}`, { method: 'POST', ifMatch: latestVersion })
-      sessionStorage.removeItem(recoveryKey)
-      setFeedback({ tone: 'success', message: created.invoiceReference ? `Đã lập chứng từ ${created.invoiceReference}.` : 'Đã lập chứng từ. Kiểm tra trạng thái phát hành trong danh sách.' })
+      const created = await invoiceApi.generateBookingInvoice(bookingId, expectedVersion)
+      const verifiedList = await invoiceApi.listForBooking(bookingId)
+      const persisted = verifiedList.find(item => item.invoiceId === created.invoiceId)
+      if (!persisted) {
+        const unknownIntent: StoredInvoiceIntent = { ...intent, state: 'unknown' }
+        writeInvoiceIntent(recoveryKey, unknownIntent)
+        setStoredIntent(unknownIntent)
+        setIssuing(false)
+        setFeedback({
+          tone: 'warning',
+          message: 'Đã nhận phản hồi nhưng chưa thấy chứng từ mới trong danh sách đối chiếu. Vui lòng tải lại để kiểm tra trước khi phát hành tiếp.',
+        })
+        invoices.retry()
+        return
+      }
+      writeInvoiceIntent(recoveryKey, null)
+      setStoredIntent(null)
+      setFeedback({
+        tone: 'success',
+        message: `Đã phát hành chứng từ ${created.invoiceReference} (Phiên bản ${created.versionNo}). Chứng từ mới không đồng nghĩa đã xác nhận thanh toán.`,
+      })
       setIssuing(false)
       invoices.retry()
     } catch (err) {
-      if (mutationOutcomeUnknown(err)) setUnknownVersion(latestVersion)
-      else { try { sessionStorage.removeItem(recoveryKey) } catch { setUnknownVersion(-1) } }
-      if (err instanceof ApiError && err.status === 409) { setIssuing(false); invoices.retry() }
-      setFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Chưa phát hành được hóa đơn.' })
+      if (mutationOutcomeUnknown(err)) {
+        const unknownIntent: StoredInvoiceIntent = { ...intent, state: 'unknown' }
+        writeInvoiceIntent(recoveryKey, unknownIntent)
+        setStoredIntent(unknownIntent)
+        setIssuing(false)
+        setFeedback({
+          tone: 'warning',
+          message: 'Chưa xác nhận được kết quả phát hành do kết nối gián đoạn. Không tự gửi lại; hãy tải lại danh sách để đối chiếu.',
+        })
+      } else {
+        writeInvoiceIntent(recoveryKey, null)
+        setStoredIntent(null)
+        if (err instanceof ApiError && (err.status === 409 || err.code === 'INVOICE_VERSION_CHANGED')) {
+          setIssuing(false)
+          invoices.retry()
+          setFeedback({
+            tone: 'error',
+            message: err.code === 'INVOICE_VERSION_CHANGED'
+              ? 'Đã có phiên bản hóa đơn mới hơn trên hệ thống. Danh sách đã được tải lại — vui lòng đối chiếu trước khi phát hành tiếp.'
+              : err.message,
+          })
+        } else {
+          setFeedback({ tone: 'error', message: err instanceof Error ? err.message : 'Chưa phát hành được hóa đơn.' })
+        }
+      }
     } finally {
       lock.current = false
       setBusy(null)
     }
   }
 
+  function acknowledgeRecovery() {
+    if (!writeInvoiceIntent(recoveryKey, null)) {
+      setFeedback({ tone: 'error', message: 'Chưa xóa được trạng thái đối chiếu trên trình duyệt.' })
+      return
+    }
+    setStoredIntent(null)
+    setIssuing(false)
+    setFeedback({
+      tone: 'warning',
+      message: 'Đã ghi nhận bạn đã kiểm tra danh sách chứng từ hiện tại. Không tự phát hành lại nếu chứng từ phù hợp đã tồn tại.',
+    })
+  }
+
   return (
     <Panel id="finance-booking-invoices" title="Hóa đơn đặt chỗ">
       <div className={styles.formActions}>
         {canGenerateInvoice && (
-          <Button size="compact" autoWidth busy={busy === 'invoice'} disabled={unknownVersion !== null || busy !== null || invoices.loading || Boolean(invoices.error)} onClick={() => setIssuing(true)}>
+          <Button
+            size="compact"
+            autoWidth
+            busy={busy === 'invoice'}
+            disabled={!issuanceEligible || busy !== null}
+            onClick={() => { setFeedback(null); setIssuing(true) }}
+          >
             {invoices.data?.length ? 'Phát hành phiên bản hóa đơn mới' : 'Xuất hóa đơn đặt chỗ'}
           </Button>
         )}
       </div>
-      {unknownVersion !== null && <Notice tone="warning" title="Chưa xác nhận được kết quả phát hành">
-        <p>Kiểm tra lại chứng từ trước khi phát hành tiếp để tránh tạo thêm phiên bản ngoài ý muốn.</p>
-        <Button tone="secondary" disabled={Boolean(busy)} onClick={invoices.retry}>Tải lại danh sách chứng từ</Button>
-        {unknownVersion >= 0 && latestVersion > unknownVersion && <Button tone="secondary" onClick={() => { try { sessionStorage.removeItem(recoveryKey); setUnknownVersion(null); setIssuing(false) } catch { setFeedback({ tone: 'error', message: 'Chưa lưu được kết quả đối chiếu trên trình duyệt.' }) } }}>Đã đối chiếu phiên bản {latestVersion}</Button>}
-      </Notice>}
-      {feedback && <Notice title={feedback.tone === 'success' ? 'Đã cập nhật' : 'Chưa thể thực hiện'} tone={feedback.tone}>{feedback.message}</Notice>}
+      {canGenerateInvoice && !canReadInvoices && (
+        <Notice tone="warning" title="Thiếu quyền đọc phiên bản hóa đơn hiện tại">
+          Không thể xác minh phiên bản hóa đơn hiện hành nên thao tác phát hành mới đang bị khóa an toàn (không mặc định phiên bản 0).
+        </Notice>
+      )}
+      {canGenerateInvoice && canReadInvoices && bookingFresh && bookingStatus !== 'Confirmed' && (
+        <Notice tone="info" title="Chưa đủ điều kiện phát hành hóa đơn đặt chỗ">
+          Chỉ được phát hành hóa đơn đặt chỗ khi đặt chỗ ở trạng thái <strong>Đã xác nhận</strong> (hiện tại: {bookingStatus ? bookingStatusName[bookingStatus] ?? bookingStatus : 'chưa xác định'}).
+        </Notice>
+      )}
+      {storedIntent && (
+        <Notice tone="warning" title="Chưa xác nhận được kết quả phát hành trước đó">
+          <p>
+            Không tự gửi lại yêu cầu phát hành. Hệ thống hiện chưa lưu thông tin người lập trên chứng từ để tự phân biệt thao tác của bạn với thao tác đồng thời khác — vui lòng tải lại và kiểm tra chứng từ cụ thể bên dưới.
+          </p>
+          {recoveryOutcome?.kind === 'new-booking-invoice' && (
+            <p>
+              Phát hiện chứng từ mới <strong>{recoveryOutcome.newest.invoiceReference}</strong> (Phiên bản {recoveryOutcome.newest.versionNo}, Hóa đơn đặt chỗ). Hãy kiểm tra chi tiết trước khi mở khóa.
+            </p>
+          )}
+          {recoveryOutcome?.kind === 'new-adjustment-statement' && (
+            <p>
+              Phát hiện chứng từ điều chỉnh mới <strong>{recoveryOutcome.newest.invoiceReference}</strong> (Phiên bản {recoveryOutcome.newest.versionNo}, phát sinh từ hoàn tiền). Không tự kết luận thao tác phát hành hóa đơn trước đó đã thành công.
+            </p>
+          )}
+          {recoveryOutcome?.kind === 'multiple-new-documents' && (
+            <p>
+              Phát hiện {recoveryOutcome.newer.length} chứng từ mới sau phiên bản {storedIntent.expectedVersion}. Vui lòng đối chiếu toàn bộ danh sách trước khi tiếp tục.
+            </p>
+          )}
+          {recoveryOutcome?.kind === 'no-new-document' && (
+            <p>
+              Chưa thấy chứng từ nào mới hơn phiên bản {Math.max(storedIntent.expectedVersion, 0)} trong danh sách hiện tại.
+            </p>
+          )}
+          <div className={styles.actions}>
+            <Button tone="secondary" size="compact" autoWidth disabled={Boolean(busy)} onClick={invoices.retry}>
+              Tải lại danh sách chứng từ
+            </Button>
+            {recoveryOutcome && (
+              <Button tone="secondary" size="compact" autoWidth disabled={Boolean(busy)} onClick={acknowledgeRecovery}>
+                Tôi đã kiểm tra chứng từ hiện tại
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
+      {feedback && (
+        <Notice
+          title={feedback.tone === 'success' ? 'Đã cập nhật' : feedback.tone === 'warning' ? 'Cần đối chiếu' : 'Chưa thể thực hiện'}
+          tone={feedback.tone}
+        >
+          {feedback.message}
+        </Notice>
+      )}
       {invoices.loading && <p role="status">Đang tải danh sách hóa đơn…</p>}
-      {invoices.error && <Notice title="Chưa tải được danh sách hóa đơn" tone="error"><Button tone="secondary" size="compact" autoWidth onClick={invoices.retry}>Tải lại</Button></Notice>}
+      {invoices.error && (
+        <Notice title="Chưa tải được danh sách hóa đơn" tone="error">
+          <Button tone="secondary" size="compact" autoWidth onClick={invoices.retry}>Tải lại</Button>
+        </Notice>
+      )}
       {invoices.data && (invoices.data.length > 0 ? (
-        <DataTable label="Hóa đơn của đặt chỗ" numericColumns={[3]} headers={['Số hóa đơn', 'Loại chứng từ', 'Trạng thái', 'Tổng tiền', 'Ngày phát hành', 'Nội dung']}>
+        <DataTable
+          label="Hóa đơn của đặt chỗ"
+          numericColumns={[3, 4]}
+          headers={['Số chứng từ', 'Loại chứng từ', 'Trạng thái', 'Tổng snapshot', 'Giá trị ròng', 'Ngày phát hành', 'Chi tiết']}
+        >
           {invoices.data.map(inv => {
-            const statusLabel = ({ Draft: 'Bản nháp', Issued: 'Đã phát hành', Superseded: 'Đã thay thế', Voided: 'Đã hủy hiệu lực' } as Record<string, string>)[inv.status ?? ''] ?? 'Chưa xác định'
+            const statusLabel = invoiceStatusLabels[inv.status] ?? 'Chưa xác định'
             const statusTone = inv.status === 'Issued' ? 'success' : inv.status === 'Draft' ? 'warning' : 'neutral'
             return (
               <tr key={inv.invoiceId}>
-                <td className={styles.monoCode}>{inv.invoiceReference ?? 'Chưa có số chứng từ'}{inv.versionNo != null && <small>Phiên bản {inv.versionNo}</small>}</td>
-                <td>{({ BookingInvoice: 'Hóa đơn đặt chỗ', PreliminaryFolio: 'Bảng kê tạm tính', FinalStatement: 'Bảng quyết toán', AdjustmentStatement: 'Chứng từ điều chỉnh' } as Record<string, string>)[inv.documentType ?? ''] ?? 'Chưa xác định'}</td>
+                <td className={styles.monoCode}>
+                  {inv.invoiceReference}
+                  <small>Phiên bản {inv.versionNo}</small>
+                </td>
+                <td>{invoiceTypeLabels[inv.documentType] ?? 'Chưa xác định'}</td>
                 <td><Badge label={statusLabel} tone={statusTone} /></td>
-                <td className={styles.numericCell}>{inv.snapshotTotalAmount != null && inv.currency ? bookingMoney(inv.snapshotTotalAmount, inv.currency) : 'Chưa có số tiền'}</td>
-                <td>{inv.issuedAt ? bookingWhen(inv.issuedAt) : '—'}</td>
-                <td><Button tone="text" size="compact" autoWidth aria-expanded={expandedInvoice === inv.invoiceId} onClick={() => setExpandedInvoice(expandedInvoice === inv.invoiceId ? null : inv.invoiceId)}>{expandedInvoice === inv.invoiceId ? 'Đóng chi tiết' : 'Xem chứng từ'}</Button></td>
+                <td className={styles.numericCell}>{bookingMoney(inv.snapshotTotalAmount, inv.currency)}</td>
+                <td className={styles.numericCell}>{bookingMoney(inv.snapshotNetAmountDue, inv.currency)}</td>
+                <td>{bookingWhen(inv.issuedAt)}</td>
+                <td>
+                  <Button
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    aria-expanded={expandedInvoice === inv.invoiceId}
+                    onClick={() => setExpandedInvoice(expandedInvoice === inv.invoiceId ? null : inv.invoiceId)}
+                  >
+                    {expandedInvoice === inv.invoiceId ? 'Đóng chi tiết' : 'Xem chứng từ'}
+                  </Button>
+                </td>
               </tr>
             )
           })}
@@ -416,18 +621,51 @@ function BookingInvoiceSettlementPanel({ bookingId, bookingReference, amount, cu
       ) : (
         <p className={styles.helper}>Chưa có hóa đơn nào được phát hành cho đặt chỗ này.</p>
       ))}
-      {inspectedInvoice && <section aria-label={`Nội dung ${inspectedInvoice.invoiceReference ?? 'chứng từ'}`}>
-        <h3>{inspectedInvoice.invoiceReference ?? 'Nội dung chứng từ'}</h3>
-        {inspectedInvoice.lines?.length ? <DataTable label="Chi tiết chứng từ" numericColumns={[1, 2, 3, 4]} headers={['Nội dung', 'Số lượng', 'Trước thuế', 'Thuế', 'Thành tiền']}>
-          {inspectedInvoice.lines.map(line => <tr key={line.invoiceLineId}><td>{line.descriptionSnapshot}</td><td className={styles.numericCell}>{line.quantitySnapshot}</td><td className={styles.numericCell}>{inspectedInvoice.currency && line.baseAmountSnapshot != null ? bookingMoney(line.baseAmountSnapshot, inspectedInvoice.currency) : 'Chưa có'}</td><td className={styles.numericCell}>{inspectedInvoice.currency && line.taxAmountSnapshot != null ? bookingMoney(line.taxAmountSnapshot, inspectedInvoice.currency) : 'Chưa có'}</td><td className={styles.numericCell}>{inspectedInvoice.currency && line.totalAmountSnapshot != null ? bookingMoney(line.totalAmountSnapshot, inspectedInvoice.currency) : 'Chưa có'}</td></tr>)}
-        </DataTable> : <p>Chứng từ chưa có chi tiết khoản mục.</p>}
-      </section>}
-      {issuing && unknownVersion === null && <Modal title={invoices.data?.length ? 'Phát hành phiên bản hóa đơn mới' : 'Phát hành hóa đơn đặt chỗ'} busy={busy !== null} onClose={() => { if (!busy) setIssuing(false) }} footer={<><Button tone="secondary" disabled={Boolean(busy)} onClick={() => setIssuing(false)}>Quay lại</Button><Button busy={Boolean(busy)} onClick={() => void generateInvoice()}>Phát hành chứng từ</Button></>}>
-        <p><strong>{bookingReference}</strong>{amount != null && currency ? ` · ${bookingMoney(amount, currency)}` : ''}</p>
-        <p>Hệ thống phát hành chứng từ theo giá trị đặt chỗ đang được lưu. Chứng từ mới không xác nhận đã thu tiền.</p>
-        {!!invoices.data?.length && <p>Hóa đơn hiện có được giữ trong lịch sử; thao tác này lập thêm phiên bản mới.</p>}
-        {feedback?.tone === 'error' && <Notice tone="error" title="Chưa phát hành được hóa đơn">{feedback.message}</Notice>}
-      </Modal>}
+      {inspectedInvoice && (
+        <section aria-label={`Nội dung ${inspectedInvoice.invoiceReference}`}>
+          <h3>
+            {inspectedInvoice.invoiceReference} · {invoiceTypeLabels[inspectedInvoice.documentType]} · Phiên bản {inspectedInvoice.versionNo}
+          </h3>
+          {inspectedInvoice.documentReference && (
+            <p className={styles.helper}>Mã tham chiếu chứng từ: {inspectedInvoice.documentReference}</p>
+          )}
+          {inspectedInvoice.lines.length ? (
+            <DataTable label="Chi tiết chứng từ" numericColumns={[1, 2, 3, 4]} headers={['Nội dung', 'Số lượng', 'Trước thuế', 'Thuế', 'Thành tiền']}>
+              {inspectedInvoice.lines.map(line => (
+                <tr key={line.invoiceLineId}>
+                  <td>{line.descriptionSnapshot}</td>
+                  <td className={styles.numericCell}>{line.quantitySnapshot}</td>
+                  <td className={styles.numericCell}>{bookingMoney(line.baseAmountSnapshot, inspectedInvoice.currency)}</td>
+                  <td className={styles.numericCell}>{bookingMoney(line.taxAmountSnapshot, inspectedInvoice.currency)}</td>
+                  <td className={styles.numericCell}>{bookingMoney(line.totalAmountSnapshot, inspectedInvoice.currency)}</td>
+                </tr>
+              ))}
+            </DataTable>
+          ) : (
+            <p>Chứng từ chưa có chi tiết khoản mục.</p>
+          )}
+        </section>
+      )}
+      {issuing && !storedIntent && (
+        <Modal
+          title={invoices.data?.length ? 'Phát hành phiên bản hóa đơn mới' : 'Phát hành hóa đơn đặt chỗ'}
+          busy={busy !== null}
+          onClose={() => { if (!busy) setIssuing(false) }}
+          footer={
+            <>
+              <Button tone="secondary" disabled={Boolean(busy)} onClick={() => setIssuing(false)}>Quay lại</Button>
+              <Button busy={Boolean(busy)} disabled={!issuanceEligible} onClick={() => void generateInvoice()}>
+                Phát hành chứng từ (If-Match v{latestVersion})
+              </Button>
+            </>
+          }
+        >
+          <p><strong>{bookingReference}</strong>{amount != null && currency ? ` · ${bookingMoney(amount, currency)}` : ''}</p>
+          <p>Hệ thống phát hành chứng từ theo giá trị đặt chỗ đang được lưu. Chứng từ mới không xác nhận đã thu tiền và không phải hóa đơn VAT doanh nghiệp.</p>
+          {!!invoices.data?.length && <p>Hóa đơn hiện có được giữ trong lịch sử; thao tác này lập thêm phiên bản mới.</p>}
+          {feedback?.tone === 'error' && <Notice tone="error" title="Chưa phát hành được hóa đơn">{feedback.message}</Notice>}
+        </Modal>
+      )}
     </Panel>
   )
 }

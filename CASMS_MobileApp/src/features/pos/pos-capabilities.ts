@@ -15,6 +15,7 @@ export type PosCapabilities = {
   canMutate: boolean;
   /** Menu / visibility capabilities derived from live employee, terminal, and resource permissions. */
   canReadServices: boolean;
+  canReadMenu: boolean;
   canReadRequests: boolean;
   canExecuteRequests: boolean;
   canAssignRequests: boolean;
@@ -23,6 +24,10 @@ export type PosCapabilities = {
   canRecordAttendance: boolean;
   canManageActivityLifecycle: boolean;
   canSellServices: boolean;
+  canSellProducts: boolean;
+  /** Backend statement endpoint currently requires at least one area service with SERVICE_SALE. */
+  canReadStatements: boolean;
+  canSellAny: boolean;
   /** Backend PassengerCardController requires POS_ACCESS + CHECKIN_BOARDING for preview/confirm/lookup. */
   canIssuePassengerCard: boolean;
   canLookupPassengerCard: boolean;
@@ -83,10 +88,16 @@ export function resolvePosCapabilities(input: {
   const canMutate = verified && terminalEnabled && hasPosAccess;
 
   const canReadServices = hasServicePermission(scope, 'SERVICE_READ');
+  const canReadMenu =
+    scope.terminal.permissions.includes('SERVICE_READ') ||
+    scope.terminal.permissions.includes('SERVICE_SALE');
   const canReadRequests = hasServicePermission(scope, 'SERVICE_REQUEST_READ');
   const canExecuteRequests = hasServicePermission(scope, 'SERVICE_REQUEST_EXECUTE');
   const canAssignRequests = hasServicePermission(scope, 'SERVICE_REQUEST_ASSIGN');
   const canSellServices = hasServicePermission(scope, 'SERVICE_SALE');
+  const canSellProducts = scope.terminal.permissions.includes('SERVICE_SALE');
+  const canReadStatements = canSellServices;
+  const canSellAny = canSellServices || canSellProducts;
 
   const canReadActivities = scope.terminal.permissions.includes('ACTIVITY_READ');
   const canRegisterActivity = canReadActivities && hasActivityPermission(scope, 'ACTIVITY_REGISTRATION', activities);
@@ -97,18 +108,20 @@ export function resolvePosCapabilities(input: {
   const canIssuePassengerCard = hasCardStaffAuthority;
   const canLookupPassengerCard = hasCardStaffAuthority;
 
-  const hasServiceArea = canReadServices || canSellServices;
+  const hasServiceArea = canReadServices || canReadMenu || canSellAny;
   const hasAnyOperationalTask =
     canReadServices ||
+    canReadMenu ||
     canReadRequests ||
     canReadActivities ||
-    canSellServices ||
+    canSellAny ||
     canIssuePassengerCard ||
     canLookupPassengerCard;
 
   return {
     canMutate,
     canReadServices,
+    canReadMenu,
     canReadRequests,
     canExecuteRequests,
     canAssignRequests,
@@ -117,6 +130,9 @@ export function resolvePosCapabilities(input: {
     canRecordAttendance,
     canManageActivityLifecycle,
     canSellServices,
+    canSellProducts,
+    canReadStatements,
+    canSellAny,
     canIssuePassengerCard,
     canLookupPassengerCard,
     hasServiceArea,

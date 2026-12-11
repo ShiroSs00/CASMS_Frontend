@@ -12,6 +12,7 @@ import type { SingleVoyageStatus } from './voyage-selection';
 import { ApiError } from '@/lib/api';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
+import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 
 export function PageIntro({ title, description }: {
   eyebrow?: string; title: string; description?: string; icon?: MaterialIconName;
@@ -52,6 +53,9 @@ export function LivePage({ title, permission, children, detail = true, selected 
   const context = usePassengerContext();
   const pathname = usePathname();
   const { bookingId } = useLocalSearchParams<{ bookingId?: string }>();
+  if (context.auth.status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="light" />;
+  }
   if (context.auth.status !== 'restoring' && context.auth.status !== 'authenticated') {
     return <Redirect href={loginLink(context.auth.status, pathname, bookingId)} />;
   }
@@ -136,8 +140,8 @@ export function SingleVoyageStatusView({
     return (
       <View style={ui.card}>
         <EmptyState
-          title="Bạn chưa thể sử dụng các tiện ích của chuyến đi này."
-          description="Vui lòng liên hệ đội ngũ hỗ trợ để kiểm tra quyền truy cập tài khoản."
+          title="Chưa được cấp quyền xem chuyến đi"
+          description="Tài khoản của bạn chưa được cấp quyền truy cập thông tin chuyến đi. Vui lòng liên hệ bộ phận hỗ trợ."
           action="Liên hệ hỗ trợ"
           onPress={() => { nav.openDetail('/support'); }}
         />

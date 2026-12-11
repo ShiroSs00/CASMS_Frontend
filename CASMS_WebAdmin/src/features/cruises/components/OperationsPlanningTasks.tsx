@@ -2,7 +2,7 @@ import { FixedServiceReservations } from '@/domain/service-reservations'
 import { useCallback, useState } from 'react'
 import { apiRequest, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
-import { Button, DataTable, Field, Loading, Notice, UnsavedForms, useWorkspaceChange } from '@/shared/ui'
+import { Button, DataTable, EntityIdentity, Field, Loading, Notice, UnsavedForms, useWorkspaceChange } from '@/shared/ui'
 import { journeyTime } from '@/shared/lib/journey-time'
 import { DisembarkationPlan } from './DisembarkationPlan'
 import { CruisePrivateRegulations } from './CruisePrivateRegulations'
@@ -29,7 +29,7 @@ function PlanningTasks(){
     {query.loading&&<Loading label="Đang tải chuyến đang chuẩn bị…"/>}
     {query.error&&<Notice title="Chưa tải được công việc chuẩn bị" tone="error"><p>{query.error.message}</p><Button onClick={query.retry}>Thử lại</Button></Notice>}
     {!query.loading&&!query.error&&query.data&&(query.data.content.length?<DataTable label="Chuyến cần chuẩn bị kế hoạch vận hành" headers={['Chuyến','Tàu','Khởi hành (giờ Việt Nam)','Người phụ trách','Thao tác']}>
-      {query.data.content.map(task=><tr key={task.cruiseId}><th scope="row">{task.cruiseName}<small>{task.cruiseCode}</small></th><td>{task.shipName??'Chưa gán tàu'}</td><td>{journeyTime(task.departureAt)}</td><td>{task.coordinatorName}</td><td><Button tone="secondary" size="compact" onClick={()=>setSelected(task)}>Chuẩn bị</Button></td></tr>)}
+      {query.data.content.map(task=><tr key={task.cruiseId}><th scope="row"><EntityIdentity name={task.cruiseName} code={task.cruiseCode} /></th><td>{task.shipName??'Chưa gán tàu'}</td><td>{journeyTime(task.departureAt)}</td><td>{task.coordinatorName}</td><td><Button tone="secondary" size="compact" onClick={()=>setSelected(task)}>Chuẩn bị</Button></td></tr>)}
     </DataTable>:<p>Không có chuyến đang chuẩn bị phù hợp.</p>)}
     {query.data&&(query.data.totalPages>1||page>0)&&<div className={styles.pagination}><span>{query.data.totalElements} chuyến · Trang {page+1}</span><Button tone="secondary" disabled={query.loading||page===0} onClick={()=>setPage(value=>value-1)}>Trang trước</Button><Button tone="secondary" disabled={query.loading||page+1>=query.data.totalPages} onClick={()=>setPage(value=>value+1)}>Trang sau</Button></div>}
   </section>

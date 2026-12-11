@@ -4,6 +4,16 @@ import { useSessionAccess } from '@/shared/auth'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, Panel, useUnsavedFormGuard } from '@/shared/ui'
 import { serviceTypes } from '@/shared/i18n/service-labels'
+import { asmSupplyApi } from '../api/asm-v3-api'
+import {
+  evaluateProgramRemovalReadback,
+  extractAffectedPackages,
+  formatProgramRemovalError,
+  listPendingProgramRemovals,
+  savePendingProgramRemoval,
+  type AffectedPackage,
+  type PendingProgramRemoval,
+} from '../model/asm-v3-program'
 import { formatOperatingBudget } from '../api/preparation-api'
 import {
   addProposalSelection,
@@ -119,6 +129,7 @@ type ServiceLocationRequestsProps = {
   shipManagerMode?: boolean
   placedServiceIds?: ReadonlySet<string>
   onAssignService?: (serviceId: string, assignmentRequestId: string | null) => void
+  onOpenPackages?: () => void
 }
 
 export function ServiceLocationRequests(props: ServiceLocationRequestsProps) {
@@ -134,6 +145,7 @@ function ServiceLocationRequestsInner({
   unavailable = false,
   shipManagerMode = false,
   onAssignService,
+  onOpenPackages,
 }: ServiceLocationRequestsProps) {
   const access = useSessionAccess()
   const id = useId()
@@ -159,10 +171,55 @@ function ServiceLocationRequestsInner({
   const [returnTarget, setReturnTarget] = useState<Request | null>(null)
   const [returnId, setReturnId] = useState('')
   const [reason, setReason] = useState('')
+  const [removeTarget, setRemoveTarget] = useState<Request | null>(null)
+  const [removeError, setRemoveError] = useState('')
+  const [removeAffectedPackages, setRemoveAffectedPackages] = useState<AffectedPackage[]>([])
+  const [pendingRemovals, setPendingRemovals] = useState<PendingProgramRemoval[]>(() =>
+    listPendingProgramRemovals(access.userId, cruiseId, 'SERVICE'),
+  )
+  const upsertPendingRemoval = useCallback((targetId: string, next: PendingProgramRemoval | null) => {
+    savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', targetId, next)
+    setPendingRemovals(listPendingProgramRemovals(access.userId, cruiseId, 'SERVICE'))
+  }, [access.userId, cruiseId])
+  const pendingRemoveUnknown = removeTarget
+    ? pendingRemovals.find(p => p.targetId === removeTarget.serviceId) ?? null
+    : pendingRemovals[0] ?? null
+  const removeUnknown = pendingRemovals.length > 0
+  const [reconcilingRemove, setReconcilingRemove] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [pendingCheck,setPendingCheck]=useState(false)
   const [batchMessage, setBatchMessage] = useState<{ tone: 'success' | 'warning' | 'error'; title: string; detail: string } | null>(null)
   const [error, setError] = useState<{ target: string; message: string; code?: string } | null>(null)
+
+  const reconcileUnknownRemoval = useCallback(async (targetIntent?: PendingProgramRemoval) => {
+    const intent = targetIntent ?? pendingRemoveUnknown
+    if (reconcilingRemove || !intent) return
+    setReconcilingRemove(true)
+    setRemoveError('')
+    try {
+      const latest = await apiRequest<View>(root)
+      const verdict = evaluateProgramRemovalReadback(intent, latest)
+      query.retry()
+      onChanged?.()
+      if (verdict.outcome === 'STILL_PRESENT') {
+        upsertPendingRemoval(intent.targetId, {
+          ...intent,
+          status: 'STILL_PRESENT',
+          observedRevision: verdict.observedRevision,
+        })
+        setRemoveError(
+          `Đối chiếu cho thấy dịch vụ "${intent.targetName}" vẫn đang còn trong chuyến (phiên bản ${verdict.observedRevision ?? 'mới nhất'}). Nếu vẫn muốn gỡ, vui lòng xác nhận lại bằng phiên bản mới nhất.`,
+        )
+      } else {
+        // INCONCLUSIVE: absence from service-locations alone does NOT prove complete cruise removal (D03-BE-PROGRAM-REMOVAL-READBACK-01).
+        setRemoveError(verdict.outcome === 'INCONCLUSIVE' ? verdict.reason : 'Chưa thể xác nhận kết quả gỡ dịch vụ.')
+      }
+    } catch (cause) {
+      setRemoveError(cause instanceof Error ? cause.message : 'Chưa thể đối chiếu dữ liệu chuyến từ máy chủ. Giữ khóa thao tác gỡ để tránh gửi trùng.')
+    } finally {
+      setReconcilingRemove(false)
+    }
+  }, [onChanged, pendingRemoveUnknown, query, reconcilingRemove, root, upsertPendingRemoval])
 
   const lock = useRef(false)
   const pendingBatchRef = useRef<{ signature: string; idempotencyKey: string; drafts: ProposalDraft[]; revision: number | undefined } | null>(null)
@@ -935,6 +992,20 @@ function ServiceLocationRequestsInner({
                                       Thu hồi
                                     </Button>
                                   )}
+                                  {!shipManagerMode && view.canPropose && typeof view.cruiseRevision === 'number' && (
+                                    <Button
+                                      size="compact"
+                                      tone="text"
+                                      disabled={busy || pendingCheck || removeUnknown || !current}
+                                      onClick={() => {
+                                        setRemoveTarget(request)
+                                        setRemoveError('')
+                                        setRemoveAffectedPackages([])
+                                      }}
+                                    >
+                                      Gỡ dịch vụ khỏi chuyến
+                                    </Button>
+                                  )}
                                   {!shipManagerMode && view.canPropose && (request.status === 'RETURNED' || request.status === 'WITHDRAWN') && !selected.some(item => item.id === request.serviceId) && (
                                     <Button
                                       size="compact"
@@ -983,6 +1054,167 @@ function ServiceLocationRequestsInner({
               )}
             </section>
           </>
+        )}
+
+        {pendingRemoveUnknown && !removeTarget && (
+          <Notice title="Chưa xác nhận được kết quả gỡ dịch vụ" tone="warning">
+            <p>
+              {pendingRemoveUnknown.status === 'STILL_PRESENT'
+                ? <>Dịch vụ <strong>{pendingRemoveUnknown.targetName}</strong> vẫn còn trong chuyến sau lần kiểm tra gần nhất (phiên bản chuyến: {pendingRemoveUnknown.observedRevision ?? view?.cruiseRevision ?? 'đang tải'}). Vui lòng mở lại xác nhận gỡ bằng phiên bản mới nhất nếu vẫn cần gỡ.</>
+                : <>Kết nối bị gián đoạn khi gỡ dịch vụ <strong>{pendingRemoveUnknown.targetName}</strong> khỏi chuyến (phiên bản dự kiến: {pendingRemoveUnknown.expectedRevision}). Thao tác gỡ đang được tạm khóa cho đến khi đối chiếu được dữ liệu xác thực từ máy chủ.</>}
+            </p>
+            {removeError && <p>{removeError}</p>}
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+              <Button size="compact" tone="secondary" busy={reconcilingRemove} onClick={() => void reconcileUnknownRemoval()}>
+                Đối chiếu lại dữ liệu chuyến
+              </Button>
+              {pendingRemoveUnknown.status === 'STILL_PRESENT' && (
+                <Button
+                  size="compact"
+                  tone="text"
+                  onClick={() => {
+                    upsertPendingRemoval(pendingRemoveUnknown.targetId, null)
+                    setRemoveError('')
+                  }}
+                >
+                  Đóng cảnh báo (đã xác nhận còn trên chuyến)
+                </Button>
+              )}
+            </div>
+          </Notice>
+        )}
+
+        {removeTarget && (
+          <Modal
+            title="Gỡ dịch vụ khỏi chuyến khởi hành"
+            description={removeTarget.serviceName}
+            busy={busyId === `remove:${removeTarget.serviceId}`}
+            onClose={() => {
+              if (busyId === `remove:${removeTarget.serviceId}`) return
+              setRemoveTarget(null)
+              setRemoveError('')
+              setRemoveAffectedPackages([])
+            }}
+            footer={
+              <>
+                <Button
+                  tone="secondary"
+                  disabled={busyId === `remove:${removeTarget.serviceId}`}
+                  onClick={() => {
+                    setRemoveTarget(null)
+                    setRemoveError('')
+                    setRemoveAffectedPackages([])
+                  }}
+                >
+                  Đóng
+                </Button>
+                {removeUnknown ? (
+                  <Button
+                    tone="secondary"
+                    busy={reconcilingRemove}
+                    onClick={() => void reconcileUnknownRemoval()}
+                  >
+                    Đối chiếu lại dữ liệu chuyến
+                  </Button>
+                ) : (
+                  <Button
+                    tone="danger"
+                    busy={busyId === `remove:${removeTarget.serviceId}`}
+                    disabled={busy || removeUnknown || typeof view?.cruiseRevision !== 'number'}
+                    onClick={async () => {
+                      if (lock.current || removeUnknown || !removeTarget || typeof view?.cruiseRevision !== 'number') return
+                      lock.current = true
+                      setBusyId(`remove:${removeTarget.serviceId}`)
+                      setRemoveError('')
+                      setRemoveAffectedPackages([])
+                      const removalIntent: PendingProgramRemoval = {
+                        userId: access.userId ?? '',
+                        cruiseId,
+                        kind: 'SERVICE',
+                        targetId: removeTarget.serviceId,
+                        targetName: removeTarget.serviceName,
+                        expectedRevision: view.cruiseRevision,
+                        createdAtMs: Date.now(),
+                        status: 'UNKNOWN',
+                      }
+                      savePendingProgramRemoval(access.userId, cruiseId, 'SERVICE', removeTarget.serviceId, removalIntent)
+                      try {
+                        await asmSupplyApi.removeCruiseService(cruiseId, removeTarget.serviceId, view.cruiseRevision)
+                        upsertPendingRemoval(removeTarget.serviceId, null)
+                        setRemoveTarget(null)
+                        setBatchMessage({
+                          tone: 'success',
+                          title: 'Đã gỡ dịch vụ khỏi chuyến',
+                          detail: `Dịch vụ "${removeTarget.serviceName}" đã được gỡ khỏi chương trình chuyến khởi hành (không xóa khỏi danh mục gốc).`,
+                        })
+                        query.retry()
+                        onChanged?.()
+                      } catch (cause) {
+                        if (cause instanceof ApiError) {
+                          setRemoveAffectedPackages(extractAffectedPackages(cause.details))
+                          setRemoveError(formatProgramRemovalError(cause.code, cause.message || 'Không thể gỡ dịch vụ khỏi chuyến.'))
+                        } else {
+                          setRemoveError(cause instanceof Error ? cause.message : 'Không thể gỡ dịch vụ khỏi chuyến.')
+                        }
+                        if (mutationOutcomeUnknown(cause)) {
+                          upsertPendingRemoval(removeTarget.serviceId, removalIntent)
+                        } else {
+                          upsertPendingRemoval(removeTarget.serviceId, null)
+                        }
+                        if (cause instanceof ApiError && cause.code === 'STALE_REVISION') {
+                          query.retry()
+                          onChanged?.()
+                        }
+                      } finally {
+                        lock.current = false
+                        setBusyId(null)
+                      }
+                    }}
+                  >
+                    Xác nhận gỡ dịch vụ khỏi chuyến
+                  </Button>
+                )}
+              </>
+            }
+          >
+            <div className={styles.section}>
+              <Notice title="Phạm vi thao tác" tone="warning">
+                <p>
+                  Thao tác này gỡ dịch vụ <strong>{removeTarget.serviceName}</strong> khỏi chuyến khởi hành hiện tại (không xóa khỏi danh mục gốc của hệ thống).
+                  Các phân công nháp và đề xuất bố trí liên quan có thể được hệ thống tự hủy; nếu dịch vụ đang nằm trong gói dịch vụ, đã có quyền lợi khách mua, nhân sự hoặc nhà cung cấp xác nhận, hệ thống sẽ chặn thao tác.
+                </p>
+              </Notice>
+              {removeError && <Notice title="Không thể gỡ dịch vụ khỏi chuyến" tone="error"><p>{removeError}</p></Notice>}
+              {removeAffectedPackages.length > 0 && (
+                <Notice title="Các gói dịch vụ đang sử dụng dịch vụ này" tone="error">
+                  <ul style={{ margin: '4px 0 8px', paddingLeft: '18px' }}>
+                    {removeAffectedPackages.map(pkg => (
+                      <li key={pkg.packageId}>
+                        <strong>{pkg.packageName}</strong> ({pkg.packageCode}) · Trạng thái: {pkg.status}
+                      </li>
+                    ))}
+                  </ul>
+                  {onOpenPackages && (
+                    <Button
+                      size="compact"
+                      tone="secondary"
+                      onClick={() => {
+                        setRemoveTarget(null)
+                        onOpenPackages()
+                      }}
+                    >
+                      Mở Gói và giá để điều chỉnh
+                    </Button>
+                  )}
+                </Notice>
+              )}
+              {removeUnknown && (
+                <Notice title="Chưa xác nhận được kết quả gỡ dịch vụ" tone="warning">
+                  <p>Kết nối bị gián đoạn trước khi máy chủ phản hồi. Vui lòng đối chiếu lại dữ liệu chuyến trước khi thực hiện lại để tránh gửi trùng.</p>
+                </Notice>
+              )}
+            </div>
+          </Modal>
         )}
 
         {catalogOpen && !shipManagerMode && view?.canPropose && (

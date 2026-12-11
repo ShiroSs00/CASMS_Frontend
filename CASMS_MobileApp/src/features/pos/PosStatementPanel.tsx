@@ -12,7 +12,7 @@ import { posTheme, type PosStatusTone } from './pos-theme';
 import { Notice, PosSectionHeader, PosStatusBadge, QueryState } from './pos-ui';
 
 const historyMeta: Record<string, { label: string; tone: PosStatusTone }> = {
-  CHARGE: { label: 'Ghi nhận dịch vụ', tone: 'active' },
+  CHARGE: { label: 'Ghi nhận sử dụng', tone: 'active' },
   ADJUSTMENT: { label: 'Điều chỉnh hạn mức', tone: 'neutral' },
   VOID: { label: 'Đảo ghi nhận', tone: 'waiting' },
   REFUND: { label: 'Hoàn hạn mức', tone: 'completed' },
@@ -32,8 +32,10 @@ export function PosStatementPanel({
   selectedSaleId,
   saleDetailQuery,
   verified,
+  canReverse = false,
   serviceNameById,
   onToggleSale,
+  onReverseSale,
 }: {
   statement: PosStatement;
   selectedSaleId: string;
@@ -45,8 +47,10 @@ export function PosStatementPanel({
     refetch: () => unknown;
   };
   verified: boolean;
+  canReverse?: boolean;
   serviceNameById: ReadonlyMap<string, string>;
   onToggleSale: (saleId: string) => void;
+  onReverseSale?: (sale: Sale) => void;
 }) {
   const deviceTz = useDeviceTimeZone();
   const { budget, history } = statement;
@@ -72,8 +76,13 @@ export function PosStatementPanel({
       ) : (
         <View style={styles.historyList}>
           {rows.map(row => {
-            const meta = historyMeta[row.type] ?? { label: row.type, tone: 'neutral' as PosStatusTone };
-            const canOpenSale = row.sourceType === 'POS_SALE' && !!row.sourceReferenceId;
+            const meta =
+              row.sourceType === 'POS_PRODUCT_REVERSAL'
+                ? { label: 'Hoàn trả sản phẩm', tone: 'waiting' as PosStatusTone }
+                : historyMeta[row.type] ?? { label: row.type, tone: 'neutral' as PosStatusTone };
+            const canOpenSale =
+              (row.sourceType === 'POS_SALE' || row.sourceType === 'POS_PRODUCT_REVERSAL')
+              && !!row.sourceReferenceId;
             const isSelected = canOpenSale && selectedSaleId === row.sourceReferenceId;
 
             return (
@@ -105,7 +114,10 @@ export function PosStatementPanel({
                     {saleDetailQuery.data && !saleDetailQuery.error && (
                       <PosSaleReceipt
                         sale={saleDetailQuery.data}
-                        serviceName={serviceNameById.get(saleDetailQuery.data.serviceId)}
+                        serviceName={saleDetailQuery.data.serviceId ? serviceNameById.get(saleDetailQuery.data.serviceId) : undefined}
+                        canReverse={canReverse}
+                        verified={verified}
+                        onReverse={onReverseSale}
                       />
                     )}
                   </View>

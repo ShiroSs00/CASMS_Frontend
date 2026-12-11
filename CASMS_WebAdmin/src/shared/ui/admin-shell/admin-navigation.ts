@@ -307,14 +307,6 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
   ],
   hr: [
     {
-      id: 'staffing',
-      label: 'Phân công nhân sự',
-      direct: true,
-      items: [
-        { icon: 'clipboardList', label: 'Phân công nhân sự', to: '/hr/staffing', permissionMode: 'ALL', permissions: ['CRUISE_STAFF_ASSIGN'] },
-      ],
-    },
-    {
       id: 'employees',
       label: 'Quản lý nhân viên',
       direct: true,
@@ -329,7 +321,6 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
       label: 'Hồ sơ cần quyết định',
       items: [
         { icon: 'clipboardCheck', label: 'Hồ sơ chuyến', to: '/operations/reviews', permissionMode: 'ALL', permissions: ['CRUISE_READ', 'ITINERARY_APPROVE'] },
-        { icon: 'userRoundCheck', label: 'Duyệt nhân sự', to: '/operations/staffing-reviews', permissionMode: 'ALL', permissions: ['CRUISE_VALIDATE'] },
       ],
     },
     {
@@ -349,6 +340,7 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
         { icon: 'mapPin', label: 'Điểm đến', to: '/operations/destinations', permissionMode: 'ANY', permissions: ['DESTINATION_READ'] },
         { icon: 'anchor', label: 'Cảng ghé', to: '/operations/ports', permissionMode: 'ANY', permissions: ['PORT_READ'] },
         { icon: 'building2', label: 'Nhà cung cấp', to: '/operations/suppliers', permissionMode: 'ALL', permissions: ['SUPPLIER_READ'], roles: ['OPERATIONS_MANAGER'] },
+        { icon: 'users', label: 'Định biên nhân lực', to: '/operations/workforce-requirements', permissionMode: 'ALL', permissions: ['SUPPLIER_READ'], roles: ['OPERATIONS_MANAGER'] },
         { icon: 'anchor', label: 'Thuế và phí cảng', to: '/operations/tax-rates', permissionMode: 'ANY', permissions: ['PORT_READ'] },
         { icon: 'shieldCheck', label: 'Quy định', to: '/operations/regulation-documents', permissionMode: 'ANY', permissions: ['REGULATION_READ'] },
       ],
@@ -373,6 +365,13 @@ const WORKSPACE_NAV_GROUPS: Readonly<Record<StaffWorkspaceId, readonly Workspace
       items: [
         { icon: 'wallet', label: 'Tài chính', to: '/finance/transactions', permissionMode: 'ANY', permissions: ['PAYMENT_READ', 'PAYMENT_REPORT'] },
         { icon: 'bookOpen', label: 'Danh sách đặt chỗ', to: '/finance/bookings', permissionMode: 'ANY', permissions: ['BOOKING_READ'] },
+      ],
+    },
+    {
+      id: 'finance-preparation',
+      label: 'Chuẩn bị chuyến',
+      items: [
+        { icon: 'shieldCheck', label: 'Bảo hiểm chuyến đi', to: '/finance/insurance', permissionMode: 'ALL', permissions: [], roles: ['FINANCE_OFFICER'] },
       ],
     },
   ],

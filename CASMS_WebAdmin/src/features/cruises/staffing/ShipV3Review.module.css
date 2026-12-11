@@ -49,3 +49,116 @@
 .record p, .record ul {
   margin-block: 0;
 }
+
+.serviceHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.serviceFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.serviceFacts dt {
+  color: var(--ui-muted);
+  font-size: var(--text-label);
+}
+
+.serviceFacts dd {
+  margin-inline-start: 0;
+  margin-block-start: var(--space-1);
+}
+
+.placementList {
+  padding-inline-start: 1.125rem;
+}
+
+.editor {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-md);
+  background: var(--ui-surface-subtle, var(--surface-muted));
+}
+
+.editorFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-3);
+}
+
+.attachedPosList {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.attachedPosItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-sm);
+  background: var(--ui-surface-subtle, var(--surface-muted));
+}
+
+.dialogStack {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dialogDeviceFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.dialogDeviceFacts dt {
+  color: var(--ui-muted);
+  font-size: var(--text-label);
+}
+
+.dialogDeviceFacts dd {
+  margin-inline-start: 0;
+  margin-block-start: var(--space-1);
+}
+
+.moveComparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-3);
+}
+
+.locationCard {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-md);
+  background: var(--ui-surface-subtle, var(--surface-muted));
+}
+
+.locationLabel {
+  color: var(--ui-muted);
+  font-size: var(--text-label);
+}

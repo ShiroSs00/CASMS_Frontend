@@ -70,7 +70,7 @@ export const STAFF_WORKSPACES: Readonly<Record<StaffWorkspaceId, StaffWorkspaceD
     prefix: '/hr',
     label: 'Quản lý nhân sự',
     shortLabel: 'Nhân sự',
-    defaultLandingPath: '/hr/staffing',
+    defaultLandingPath: '/hr/employees',
   },
   operations: {
     id: 'operations',
@@ -92,7 +92,7 @@ export const STAFF_WORKSPACES: Readonly<Record<StaffWorkspaceId, StaffWorkspaceD
     id: 'finance',
     role: 'FINANCE_OFFICER',
     prefix: '/finance',
-    label: 'Tài chính',
+    label: 'Chuyên viên tài chính',
     shortLabel: 'Tài chính',
     defaultLandingPath: '/finance/transactions',
   },
@@ -109,7 +109,7 @@ export const STAFF_WORKSPACES: Readonly<Record<StaffWorkspaceId, StaffWorkspaceD
     role: 'CUSTOMER_SERVICE',
     prefix: '/customer-service',
     label: 'Chăm sóc khách hàng',
-    shortLabel: 'CSKH',
+    shortLabel: 'Chăm sóc khách',
     defaultLandingPath: '/customer-service/bookings',
   },
 }
@@ -1163,25 +1163,6 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     isWorkspaceRoot: true,
   }),
   route({
-    id: 'hr.staffing.list',
-    workspace: 'hr',
-    path: '/hr/staffing',
-    allowedRoles: ['HR_MANAGER'],
-    permissionRequirements: [ALL_REQ(['CRUISE_STAFF_ASSIGN'], ['HR_MANAGER'])],
-    navigationKey: '/hr/staffing',
-    breadcrumbLabel: 'Phân công nhân sự',
-  }),
-  route({
-    id: 'hr.staffing.detail',
-    workspace: 'hr',
-    path: '/hr/staffing/:cruiseId',
-    allowedRoles: ['HR_MANAGER'],
-    permissionRequirements: [ALL_REQ(['CRUISE_STAFF_ASSIGN'], ['HR_MANAGER'])],
-    navigationKey: '/hr/staffing',
-    breadcrumbLabel: 'Chi tiết phân công',
-    parentRouteId: 'hr.staffing.list',
-  }),
-  route({
     id: 'hr.employees',
     workspace: 'hr',
     path: '/hr/employees',
@@ -1420,7 +1401,7 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['OPERATIONS_MANAGER'],
     permissionRequirements: [ANY_REQ(['REGULATION_READ'])],
     navigationKey: '/operations/regulation-documents',
-    breadcrumbLabel: 'Quy định',
+    breadcrumbLabel: 'Quy tắc vận hành',
   }),
   route({
     id: 'operations.regulations.new',
@@ -1489,8 +1470,21 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['OPERATIONS_MANAGER'],
     permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])],
     navigationKey: '/operations/suppliers',
-    breadcrumbLabel: 'Nhà cung cấp',
+    breadcrumbLabel: 'Nhà cung ứng',
   }),
+  route({
+    id: 'operations.suppliers.new',
+    workspace: 'operations',
+    path: '/operations/suppliers/new',
+    allowedRoles: ['OPERATIONS_MANAGER'],
+    permissionRequirements: [ALL_REQ(['SUPPLIER_CREATE'], ['OPERATIONS_MANAGER'])],
+    navigationKey: '/operations/suppliers',
+    breadcrumbLabel: 'Thêm nhà cung ứng',
+    parentRouteId: 'operations.suppliers.list',
+  }),
+  route({ id: 'operations.suppliers.catalog.new', workspace: 'operations', path: '/operations/suppliers/:supplierId/catalog/:contractId/new', allowedRoles: ['OPERATIONS_MANAGER'], permissionRequirements: [ALL_REQ(['SUPPLIER_READ','SUPPLIER_UPDATE'], ['OPERATIONS_MANAGER'])], navigationKey: '/operations/suppliers', breadcrumbLabel: 'Tạo danh mục', parentRouteId: 'operations.suppliers.detail' }),
+  route({ id: 'operations.suppliers.catalog.edit', workspace: 'operations', path: '/operations/suppliers/:supplierId/catalog/:contractId/:menuId/edit', allowedRoles: ['OPERATIONS_MANAGER'], permissionRequirements: [ALL_REQ(['SUPPLIER_READ','SUPPLIER_UPDATE'], ['OPERATIONS_MANAGER'])], navigationKey: '/operations/suppliers', breadcrumbLabel: 'Chỉnh sửa danh mục', parentRouteId: 'operations.suppliers.detail' }),
+  route({ id: 'operations.suppliers.catalog.detail', workspace: 'operations', path: '/operations/suppliers/:supplierId/catalog/:contractId/:menuId', allowedRoles: ['OPERATIONS_MANAGER'], permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])], navigationKey: '/operations/suppliers', breadcrumbLabel: 'Chi tiết danh mục', parentRouteId: 'operations.suppliers.detail' }),
   route({
     id: 'operations.suppliers.detail',
     workspace: 'operations',
@@ -1498,8 +1492,27 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     allowedRoles: ['OPERATIONS_MANAGER'],
     permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])],
     navigationKey: '/operations/suppliers',
-    breadcrumbLabel: 'Chi tiết nhà cung cấp',
+    breadcrumbLabel: 'Chi tiết nhà cung ứng',
     parentRouteId: 'operations.suppliers.list',
+  }),
+  route({
+    id: 'operations.suppliers.edit',
+    workspace: 'operations',
+    path: '/operations/suppliers/:supplierId/edit',
+    allowedRoles: ['OPERATIONS_MANAGER'],
+    permissionRequirements: [ALL_REQ(['SUPPLIER_UPDATE'], ['OPERATIONS_MANAGER'])],
+    navigationKey: '/operations/suppliers',
+    breadcrumbLabel: 'Chỉnh sửa nhà cung ứng',
+    parentRouteId: 'operations.suppliers.detail',
+  }),
+  route({
+    id: 'operations.workforceRequirements',
+    workspace: 'operations',
+    path: '/operations/workforce-requirements',
+    allowedRoles: ['OPERATIONS_MANAGER'],
+    permissionRequirements: [ALL_REQ(['SUPPLIER_READ'], ['OPERATIONS_MANAGER'])],
+    navigationKey: '/operations/workforce-requirements',
+    breadcrumbLabel: 'Định biên nhân lực tàu',
   }),
 
   // =========================================================================
@@ -1614,6 +1627,25 @@ export const WORKSPACE_ROUTES: readonly CompiledWorkspaceRoute[] = [
     navigationKey: '/finance/bookings',
     breadcrumbLabel: 'Chi tiết đặt chỗ',
     parentRouteId: 'finance.bookings.list',
+  }),
+  route({
+    id: 'finance.insurance.list',
+    workspace: 'finance',
+    path: '/finance/insurance',
+    allowedRoles: ['FINANCE_OFFICER'],
+    permissionRequirements: [ALL_REQ([], ['FINANCE_OFFICER'])],
+    navigationKey: '/finance/insurance',
+    breadcrumbLabel: 'Bảo hiểm chuyến đi',
+  }),
+  route({
+    id: 'finance.insurance.detail',
+    workspace: 'finance',
+    path: '/finance/insurance/:cruiseId',
+    allowedRoles: ['FINANCE_OFFICER'],
+    permissionRequirements: [ALL_REQ([], ['FINANCE_OFFICER'])],
+    navigationKey: '/finance/insurance',
+    breadcrumbLabel: 'Xác nhận bảo hiểm chuyến đi',
+    parentRouteId: 'finance.insurance.list',
   }),
 
   // =========================================================================
@@ -1736,6 +1768,9 @@ export function getWorkspaceRouteById(id: string): WorkspaceRoute | undefined {
 }
 
 export function matchWorkspaceRoute(pathname: string): WorkspaceRoute | null {
+  // This reserved legacy entry must reach the authorized provisioning redirect,
+  // rather than matching the generic Administrator ship-detail route with id="new".
+  if (pathname === '/admin/ships/new') return null
   if (!pathname || pathname.includes('\\') || pathname.includes('%') || (pathname.length > 1 && pathname.endsWith('/'))) {
     return null
   }

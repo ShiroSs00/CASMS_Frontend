@@ -24,6 +24,7 @@ import {decodeSaleReadiness} from '../model/departure-contract'
 import {useReadinessClock} from '../hooks/useReadinessClock'
 import {type CruiseRecord} from '../model/cruise-record'
 import {decodeSaleRecord,executeOpenSale,reconcilePendingOpenSale,type SaleRecord,type SaleScope} from '../model/sale-reconciliation'
+import { acquireCrmMutationLock } from '../model/crm-v3-workflow'
 import { ResumeSale } from './ResumeSale'
 import {StopSaleModal} from './StopSaleModal'
 const scopeLabels={WHOLE_CRUISE:'Bán kèm tất cả gói tour đang hoạt động',CABIN_ONLY:'Không bán kèm gói tour',SELECTED_PACKAGES:'Chọn gói tour bán kèm'} as const
@@ -74,6 +75,8 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
  async function open(){
   if(needsFares&&(fares.loading||fares.error||!selectedFares.length||selectedFares.some(id=>!eligibleFares?.some(f=>f.offer.id===id&&f.eligibility.eligible))))return
   if(!data||query.loading||query.error||(!approvedCabinOnly&&(packages.loading||packages.error))||sellability.loading||sellability.error||saleRecord.loading||saleRecord.error||activated||cruise.stoppedAt||blocked||lock.current||uncertain||!access.roles.includes('OPERATIONS_MANAGER')||!access.has('CRUISE_OPEN_SALE'))return
+  const release=acquireCrmMutationLock(access.userId,cruise.cruiseId)
+  if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất trước khi mở bán.');return}
   lock.current=true;setBusy(true);setError('');setSuccess('')
   try{
    const operationKey=JSON.stringify([cruise.cruiseId,data.cruiseRevision,data.fingerprint,scope,selection,offerSelection])
@@ -106,27 +109,32 @@ export function CruiseSale({cruise,onSection,onReview,onReady,onChanged}:{cruise
     ?'Đã xác nhận mở bán; chuyến vừa có cập nhật mới hơn từ hệ thống và đã được tải lại.'
     :needsFares?'Đã ghi nhận quyết định mở bán và phạm vi gói du thuyền.':'Đã ghi nhận quyết định mở bán vé cabin.')
    setConfirm(false);setEpoch(n=>n+1);plan.retry();onChanged?.()
-  }catch(reason){setError(reason instanceof ApiError&&!reason.code?reason.message:businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''));if(mutationOutcomeUnknown(reason))setUncertain(true)}finally{lock.current=false;setBusy(false)}
+  }catch(reason){setError(reason instanceof ApiError&&!reason.code?reason.message:businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''));if(mutationOutcomeUnknown(reason)){setUncertain(true);setConfirm(false)}}finally{release();lock.current=false;setBusy(false)}
  }
  async function reconcileSale(){
   if(lock.current)return
-  lock.current=true;setBusy(true);setError('')
+  const release=acquireCrmMutationLock(access.userId,cruise.cruiseId)
+  if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất rồi đối chiếu lại.');return}
+  lock.current=true;setBusy(true);setError('');setSuccess('')
   try{
    if(operation.current){
     const reconciled=await reconcilePendingOpenSale({cruiseId:cruise.cruiseId,eventIdentity:operation.current.id,saleScope:operation.current.scope,expectedRevision:operation.current.revision,offerIds:operation.current.offerIds})
     if(reconciled.outcome==='CONFIRMED'){
      setSuccess('Đã đối chiếu: quyết định mở bán đã được hệ thống ghi nhận.')
+     setUncertain(false);setConfirm(false);setEpoch(n=>n+1);onChanged?.()
     }else if(reconciled.outcome==='SUBSEQUENTLY_STOPPED'){
      setError('Đã đối chiếu: quyết định mở bán đã được ghi nhận nhưng chuyến hiện đang tạm dừng mở bán.')
+     setUncertain(false);setConfirm(false);setEpoch(n=>n+1);onChanged?.()
     }else{
-     setSuccess('Đã đối chiếu: yêu cầu trước chưa được ghi nhận trên hệ thống. Bạn có thể kiểm tra lại và gửi lại.')
+     setError('Dữ liệu máy chủ hiện vẫn ở phiên bản cũ nhưng chưa chứng minh yêu cầu mở bán trước đã kết thúc hoàn toàn. Hệ thống tiếp tục giữ khóa để tránh gửi trùng — bấm “Đối chiếu trạng thái hiện tại” lại sau vài giây.')
     }
+   }else{
+    setUncertain(false);setConfirm(false);setEpoch(n=>n+1);onChanged?.()
    }
-   setUncertain(false);setConfirm(false);setEpoch(n=>n+1)
-   saleRecord.retry();sellability.retry();query.retry();fares.retry();packages.retry();plan.retry();onChanged?.()
+   saleRecord.retry();sellability.retry();query.retry();fares.retry();packages.retry();plan.retry()
   }catch(reason){
    setError(reason instanceof ApiError&&!reason.code?reason.message:businessErrorMessage(reason instanceof ApiError?reason.code:undefined,''))
-  }finally{lock.current=false;setBusy(false)}
+  }finally{release();lock.current=false;setBusy(false)}
  }
  return <Panel title="Mở bán chuyến khởi hành">
   {stopSaleSuccess && <Notice title="Đã cập nhật" tone="success">{stopSaleSuccess}</Notice>}

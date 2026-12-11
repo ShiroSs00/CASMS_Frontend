@@ -31,6 +31,9 @@ export function decodeServiceSupplyOptions(value: unknown): ServiceSupplyOption[
     && text(item.offeringId) && text(item.code) && text(item.supplierId) && text(item.supplierName)
     && nullableText(item.stationId) && decimal(item.unitCost) && text(item.currency) && text(item.unit)
     && text(item.costComponent) && nullableText(item.engagementType) && typeof item.selectable === 'boolean'
+    && typeof item.planningReady === 'boolean' && typeof item.operationalReady === 'boolean'
+    && (item.dataOrigin === 'OPERATIONAL' || item.dataOrigin === 'ESTIMATE')
+    && Array.isArray(item.operationalBlockers) && item.operationalBlockers.every(text)
     && (item.maxQuantity === null || typeof item.maxQuantity === 'number'
       && Number.isSafeInteger(item.maxQuantity) && item.maxQuantity > 0))) throw invalid()
   return value
@@ -63,14 +66,24 @@ export const asmSupplyApi = {
   async list(cruiseId: string, signal?: AbortSignal) {
     return decodeServiceSupply(await apiRequest<unknown>(selectionPath(cruiseId), { signal }))
   },
-  async options(cruiseId: string, target: SupplyTarget, signal?: AbortSignal) {
-    return decodeServiceSupplyOptions(await apiRequest<unknown>(targetPath(cruiseId, target) + '/options', { signal }))
+  async options(cruiseId: string, target: SupplyTarget, signal?: AbortSignal, includePlanning = false) {
+    const query = includePlanning ? '?includePlanning=true' : ''
+    return decodeServiceSupplyOptions(await apiRequest<unknown>(targetPath(cruiseId, target) + '/options' + query, { signal }))
   },
-  async select(cruiseId: string, target: SupplyTarget, offeringId: string, quantity: string) {
+  async select(
+    cruiseId: string,
+    target: SupplyTarget,
+    offeringId: string,
+    quantity: string,
+    options?: { allowPlanningEstimate?: boolean },
+  ) {
     const problem = quantityError(quantity)
     if (problem) throw new ApiError(problem, 422)
+    const body: { offeringId: string; quantity: number; allowPlanningEstimate?: true } = options?.allowPlanningEstimate === true
+      ? { offeringId, quantity: Number(quantity), allowPlanningEstimate: true }
+      : { offeringId, quantity: Number(quantity) }
     const value = await apiRequest<unknown>(targetPath(cruiseId, target), {
-      method: 'POST', body: { offeringId, quantity: Number(quantity) },
+      method: 'POST', body,
     })
     if (!selection(value) || !value.supplierId || selectionKind(value) !== target.kind || selectionOccurrenceId(value) !== target.id
       || value.offeringId !== offeringId || value.status !== 'DRAFT' || Number(value.quantity) !== Number(quantity)) throw invalid()
@@ -79,6 +92,24 @@ export const asmSupplyApi = {
   cancel(cruiseId: string, target: SupplyTarget) {
     return apiRequest<void>(targetPath(cruiseId, target), { method: 'DELETE' })
   },
+  removeCruiseService(cruiseId: string, serviceId: string, expectedCruiseRevision: number) {
+    if (!Number.isSafeInteger(expectedCruiseRevision) || expectedCruiseRevision < 0) {
+      throw new ApiError('Thiếu phiên bản chuyến khởi hành hợp lệ để gỡ dịch vụ.', 409, 'STALE_REVISION')
+    }
+    return apiRequest<void>(`/cruise-plans/${encodeURIComponent(cruiseId)}/services/${encodeURIComponent(serviceId)}`, {
+      method: 'DELETE',
+      ifMatch: expectedCruiseRevision,
+    })
+  },
+  removeCruiseActivity(cruiseId: string, activityId: string, expectedCruiseRevision: number) {
+    if (!Number.isSafeInteger(expectedCruiseRevision) || expectedCruiseRevision < 0) {
+      throw new ApiError('Thiếu phiên bản chuyến khởi hành hợp lệ để gỡ hoạt động.', 409, 'STALE_REVISION')
+    }
+    return apiRequest<void>(`/cruise-plans/${encodeURIComponent(cruiseId)}/activities/${encodeURIComponent(activityId)}`, {
+      method: 'DELETE',
+      ifMatch: expectedCruiseRevision,
+    })
+  },
 }
 
 export type AsmHandoffIntent = {
@@ -86,30 +117,78 @@ export type AsmHandoffIntent = {
   action: 'ACCEPT' | 'COMPLETE' | 'RETURN'
   revision: number
   response: string
+  actorId: string
 }
 
-function matchesHandoff(task: CruiseWorkTask | undefined, intent: AsmHandoffIntent) {
+function normalizedId(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function hasAssigneeIdField(task: CruiseWorkTask | undefined): boolean {
+  return Boolean(task && Object.prototype.hasOwnProperty.call(task, 'assigneeId') && task.assigneeId !== undefined)
+}
+
+function unverifiedIdentityError(task: CruiseWorkTask | undefined): ApiError {
+  if (task && !hasAssigneeIdField(task)) {
+    return new ApiError(
+      'Máy chủ chưa trả định danh người phụ trách để xác minh thao tác. Tải lại và đối chiếu trạng thái trước khi thao tác tiếp.',
+      502,
+    )
+  }
+  return new ApiError(
+    'Chưa xác minh được định danh người thực hiện cho trạng thái bàn giao. Đối chiếu lại trạng thái trước khi thao tác tiếp.',
+    502,
+  )
+}
+
+export function matchesHandoff(task: CruiseWorkTask | undefined, intent: AsmHandoffIntent): boolean {
+  const actorId = normalizedId(intent.actorId)
+  if (!actorId || !task || task.cruiseId !== intent.cruiseId || task.group !== 'ASM') return false
   const status = { ACCEPT: 'IN_PROGRESS', COMPLETE: 'COMPLETED', RETURN: 'RETURNED' }[intent.action]
-  return !!task && task.cruiseId === intent.cruiseId && task.group === 'ASM' &&
-    task.revision === intent.revision + 1 && task.status === status && !!task.assignee &&
-    (intent.action === 'ACCEPT' ? task.canRespond === true : task.response === intent.response)
+  if (task.revision !== intent.revision + 1 || task.status !== status) return false
+  const assigneeId = normalizedId(task.assigneeId)
+  if (!assigneeId || assigneeId !== actorId) return false
+  if (intent.action === 'ACCEPT') return task.canRespond === true
+  return task.response === intent.response
+}
+
+export function classifyAsmHandoffReadback(
+  task: CruiseWorkTask | undefined,
+  intent: AsmHandoffIntent,
+): 'confirmed' | 'unchanged' | 'changed' {
+  const actorId = normalizedId(intent.actorId)
+  if (!actorId || !task || task.cruiseId !== intent.cruiseId || task.group !== 'ASM') return 'changed'
+  if (matchesHandoff(task, intent)) return 'confirmed'
+  if (task.revision !== intent.revision) return 'changed'
+  if (intent.action === 'ACCEPT') {
+    const assigneeId = normalizedId(task.assigneeId)
+    return task.status === 'PENDING' && task.canAccept === true && !assigneeId ? 'unchanged' : 'changed'
+  }
+  const assigneeId = normalizedId(task.assigneeId)
+  return task.status === 'IN_PROGRESS' && task.canRespond === true && Boolean(assigneeId) && assigneeId === actorId
+    ? 'unchanged'
+    : 'changed'
 }
 
 export async function readAsmHandoff(intent: AsmHandoffIntent) {
+  if (!normalizedId(intent.actorId)) {
+    throw new ApiError('Chưa xác minh được tài khoản phiên hiện hành để đối chiếu bàn giao.', 401)
+  }
   const tasks = await apiRequest<CruiseWorkTask[]>('/cruise-work/inbox')
   if (!Array.isArray(tasks)) throw new Error('Chưa đọc được yêu cầu chuẩn bị hiện hành.')
   const task = tasks.find(row => row.cruiseId === intent.cruiseId && row.group === 'ASM')
-  if (matchesHandoff(task, intent)) return 'confirmed'
-  const expected = intent.action === 'ACCEPT' ? 'PENDING' : 'IN_PROGRESS'
-  return task?.revision === intent.revision && task.status === expected &&
-    (intent.action === 'ACCEPT' ? task.canAccept : task.canRespond) ? 'unchanged' : 'changed'
+  return classifyAsmHandoffReadback(task, intent)
 }
 
 export async function respondAsmHandoff(intent: AsmHandoffIntent) {
-  const { cruiseId, ...body } = intent
+  if (!normalizedId(intent.actorId)) {
+    throw new ApiError('Chưa xác minh được phiên người dùng hiện hành. Vui lòng tải lại trang.', 401)
+  }
+  const { cruiseId, actorId: _actorId, ...body } = intent
+  void _actorId
   try {
     const task = await apiRequest<CruiseWorkTask>('/cruise-work/' + encodeURIComponent(cruiseId) + '/ASM', { method: 'PUT', body })
-    if (!matchesHandoff(task, intent)) throw new Error('Chưa xác nhận được trạng thái bàn giao.')
+    if (!matchesHandoff(task, intent)) throw unverifiedIdentityError(task)
   } catch (cause) {
     if (!mutationOutcomeUnknown(cause)) throw cause
     if (await readAsmHandoff(intent).catch(() => null) !== 'confirmed') throw cause

@@ -147,13 +147,13 @@ function NotificationInbox({
       .catch(() => {})
 
     async function connectSse(delayMs = 0) {
-      if (cancelled) return
+      if (cancelled || !authenticated) return
       if (delayMs > 0) {
         await new Promise(resolve => {
           reconnectTimer = setTimeout(resolve, delayMs)
         })
       }
-      if (cancelled) return
+      if (cancelled || !authenticated) return
       const token = getApiAccessToken()
       if (!token) return
 

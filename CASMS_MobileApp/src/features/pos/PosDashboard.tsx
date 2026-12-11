@@ -290,19 +290,19 @@ export function PosDashboard() {
                     onPress={() => { nav.navigate('/staff-pos/requests'); }}
                   />
                 )}
-                {capabilities.canReadServices && (
+                {(capabilities.canReadServices || capabilities.canReadMenu) && (
                   <PosActionTile
                     icon="room_service"
-                    title="Danh mục dịch vụ"
-                    subtitle="Xem dịch vụ và đơn giá áp dụng tại khu vực"
+                    title={capabilities.canReadMenu ? 'Dịch vụ & thực đơn' : 'Danh mục dịch vụ'}
+                    subtitle="Xem dịch vụ, thực đơn sản phẩm và đơn giá đã duyệt tại khu vực"
                     onPress={() => { nav.navigate('/staff-pos/services'); }}
                   />
                 )}
-                {capabilities.canSellServices && (
+                {capabilities.canSellAny && (
                   <PosActionTile
                     icon="account_balance_wallet"
-                    title="Ghi nhận dịch vụ"
-                    subtitle="Kiểm tra hạn mức hành khách và ghi nhận sử dụng"
+                    title="Ghi nhận sử dụng & bán hàng"
+                    subtitle="Kiểm tra hạn mức hành khách và ghi nhận dịch vụ hoặc sản phẩm"
                     onPress={() => { nav.navigate('/staff-pos/usage'); }}
                   />
                 )}

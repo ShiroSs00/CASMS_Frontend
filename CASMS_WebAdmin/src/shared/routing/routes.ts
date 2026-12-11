@@ -293,8 +293,11 @@ export const routes = {
     passengerTracking: (query?: QueryRecord) => buildUrl('/operations/passenger-tracking', query),
     suppliers: {
       list: (query?: QueryRecord) => buildUrl('/operations/suppliers', query),
+      new: (query?: QueryRecord) => buildUrl('/operations/suppliers/new', query),
       detail: (supplierId: string, query?: QueryRecord) =>
         buildUrl(`/operations/suppliers/${encodeSegment(supplierId)}`, query),
+      edit: (supplierId: string, query?: QueryRecord) =>
+        buildUrl(`/operations/suppliers/${encodeSegment(supplierId)}/edit`, query),
     },
   },
 
@@ -319,6 +322,11 @@ export const routes = {
       list: (query?: QueryRecord) => buildUrl('/finance/bookings', query),
       detail: (bookingId: string, query?: QueryRecord) =>
         buildUrl(`/finance/bookings/${encodeSegment(bookingId)}`, query),
+    },
+    insurance: {
+      list: (query?: QueryRecord) => buildUrl('/finance/insurance', query),
+      detail: (cruiseId: string, query?: QueryRecord) =>
+        buildUrl(`/finance/insurance/${encodeSegment(cruiseId)}`, query),
     },
   },
 

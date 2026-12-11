@@ -62,7 +62,7 @@ export type PassengerCheckinProps = {
 
 export function PassengerCheckinActions(props: PassengerCheckinProps) {
   const access = useSessionAccess()
-  return <PassengerCheckinContent key={`${access.userId}:${props.passengerId}:${access.canDo('CHECKIN_READ')}`} {...props} />
+  return <PassengerCheckinContent key={JSON.stringify([access.userId, props.bookingId, props.cruiseId, props.passengerId, access.permissions])} {...props} />
 }
 
 function PassengerCheckinContent({
@@ -76,6 +76,8 @@ function PassengerCheckinContent({
   onChanged,
 }: PassengerCheckinProps) {
   const access = useSessionAccess()
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const lock = useRef(false)
   const latestMutationVersionRef = useRef(0)
   const readSeqRef = useRef(0)
@@ -213,6 +215,7 @@ function PassengerCheckinContent({
       const row = action === 'start'
         ? await checkinApi.start(passengerId, trimmedName, normalizedPhone)
         : await checkinApi.complete(passengerId)
+      if (!mounted.current) return
       if (action === 'start' ? !['InProgress', 'BoardingReady'].includes(row.checkinStatus) : row.checkinStatus !== 'BoardingReady') {
         throw new Error('Chưa xác nhận được kết quả. Hãy đọc lại trạng thái trước khi gửi lại.')
       }
@@ -227,6 +230,15 @@ function PassengerCheckinContent({
       setEmergencyPhone('')
       setPhoneError('')
       onChanged?.()
+      try {
+        const persisted = await checkinApi.status(passengerId)
+        if (mounted.current) {
+          if (!persisted) setError('Thao tác đã được ghi nhận nhưng chưa đọc lại được hồ sơ. Hãy tải lại trạng thái; không gửi lại thao tác.')
+          else setResult(persisted)
+        }
+      } catch {
+        if (mounted.current) setError('Thao tác đã được ghi nhận nhưng chưa tải lại được hồ sơ. Hãy đọc lại trạng thái; không gửi lại thao tác.')
+      }
     } catch (reason) {
       const isUnknown = mutationOutcomeUnknown(reason)
       if (isUnknown) {

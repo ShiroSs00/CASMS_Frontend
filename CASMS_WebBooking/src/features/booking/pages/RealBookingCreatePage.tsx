@@ -5,8 +5,11 @@ import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { Button, ButtonLink, Field, Notice, Panel } from '@/shared/ui'
 import { cruisePackageApi } from '@/domain/cruise-package'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
-import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, realBookingApi } from '../api/real-booking-api'
-import { createQuotedBooking, quoteSelection, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
+import { bookingCruisePackageSelectionErrors, bookingFieldErrors, bookingPackageErrors, bookingSaleModeLabels, realBookingApi, resolveBookingSaleMode, type BookingSaleMode } from '../api/real-booking-api'
+import { buildRecoveryEvidence, createQuotedBooking, quoteSelection, reconcileRecoveredBooking, recoverQuotedBooking, requestBookingQuote } from '../api/booking-quote-api'
+import { bookingV3AddonsErrors, clearV3Addons, v3AddonsApi } from '../api/v3-addons-api'
+import { V3OptionalAddonsSection } from '../components/V3OptionalAddonsSection'
+import { reconcilePreviewWithQuote, requestCabinPricePreview } from '../api/cabin-price-preview-api'
 import { PassengerDetailsFields } from '../components/LiveBookingFields'
 import { BookingReadState, RealBookingFrame } from '../components/RealBookingUI'
 import { CruisePackageCabinSelection } from '../components/CruisePackageCabinSelection'
@@ -21,6 +24,7 @@ import { bookingStagePaths, bookingPlanLabels, catalogReturn, type BookingStage 
 import { groupPassengers } from '../model/booking-party'
 import { eligibleCabins } from '../model/booking-cabin-selection'
 import { bookingNow, quoteUsable, transactionState } from '../model/booking-transaction'
+import { pendingOwnerScope, readDurableBookingPending, writeDurableBookingPending, type DurableBookingPending } from '../model/booking-recovery'
 import { financialMoney } from '../model/booking-financials'
 import { bookingWhen } from '../model/real-booking-view'
 import { primaryPhotoForCruise } from '../model/cruise-port-photos'
@@ -56,13 +60,24 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const [quoteLoading, setQuoteLoading] = useState(false)
   const [quoteError, setQuoteError] = useState('')
   const [planFallbackNotice, setPlanFallbackNotice] = useState('')
+  const [priceMismatchNotice, setPriceMismatchNotice] = useState('')
+  const [priceMismatchAccepted, setPriceMismatchAccepted] = useState(false)
   const [changingCruise, setChangingCruise] = useState(false)
   const lastAutoQuotedRef = useRef<string>('')
-  const state = transactionState({ busy, quoteUnknown, uncertain, saved })
+  const ownerScope = pendingOwnerScope(access.userId)
+  const [pendingState, setPendingState] = useState<{ scope: string; record: DurableBookingPending | null; storageError: boolean }>(() => {
+    const initial = readDurableBookingPending(ownerScope)
+    return { scope: ownerScope, ...initial }
+  })
+  const currentPending = pendingState.scope === ownerScope
+    ? pendingState
+    : { scope: ownerScope, ...readDurableBookingPending(ownerScope) }
+  const pendingRecovery = currentPending.record
+  const pendingStorageError = currentPending.storageError
+  const state = transactionState({ busy, quoteUnknown, uncertain: uncertain || Boolean(pendingRecovery) || pendingStorageError, saved })
   const locked = state !== 'editable'
   const back = catalogReturn(params.get('from')), requestedCruise = params.get('cruiseId'), requestedOfferId = params.get('offerId')
   const appliedRequestedOfferRef = useRef<string>('')
-  const usable = quoteUsable(draft, quoteIntent, clock)
   // If user opens booking flow for a new cruise after finishing a previous booking, clear the old receipt
   useEffect(() => {
     if (saved && requestedCruise && requestedCruise !== saved.cruiseId) {
@@ -126,7 +141,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }, [quoteIntent])
   useEffect(() => {
     if (requestedCruise && requestedCruise !== draft.cruiseId && !locked) {
-      setDraft(d => ({ ...d, cruiseId: requestedCruise, currency: 'VND', passengers: d.passengers.map(p => ({ ...p, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }))
+      setDraft(d => ({ ...d, cruiseId: requestedCruise, currency: 'VND', passengers: d.passengers.map(p => clearV3Addons({ ...p, cabinId: '', tourPackageId: '', cabinSelectionMode: undefined, farePackageOfferId: undefined, farePackagePriceRevisionId: undefined })) }))
       setPartyConfirmed(false); setErrors({})
     }
   }, [requestedCruise, draft.cruiseId, locked, setDraft, setErrors, setPartyConfirmed])
@@ -155,6 +170,39 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const packages = useReadQuery('booking-cruise-packages:' + draft.cruiseId, useCallback(signal => realBookingApi.packagesForCruise(draft.cruiseId, signal), [draft.cruiseId]))
   const fares = useReadQuery('booking-fares:' + draft.cruiseId, useCallback(signal => draft.cruiseId ? cruisePackageApi.available(draft.cruiseId, signal) : Promise.resolve(null), [draft.cruiseId]))
   const selected = cruises.data?.find(c => c.cruiseId === draft.cruiseId)
+  const saleMode = resolveBookingSaleMode(selected, fares.data, cabins.data)
+  const isCabinOnly = saleMode === 'cabin-only'
+  const v3AddonsCruiseId = isCabinOnly ? draft.cruiseId : ''
+  const v3Bundles = useReadQuery('booking-v3-bundles:' + v3AddonsCruiseId, useCallback(signal => v3AddonsCruiseId ? v3AddonsApi.availableBundles(v3AddonsCruiseId, signal) : Promise.resolve(null), [v3AddonsCruiseId]))
+  const v3Insurance = useReadQuery('booking-v3-insurance:' + v3AddonsCruiseId, useCallback(signal => v3AddonsCruiseId ? v3AddonsApi.optionalInsuranceAddons(v3AddonsCruiseId, signal) : Promise.resolve(null), [v3AddonsCruiseId]))
+  const isUnverifiedMode = Boolean(selected) && !cruises.loading && !cabins.loading && !fares.loading && saleMode === 'unverified'
+  const usable = saleMode !== 'unverified' && quoteUsable(draft, quoteIntent, clock, { cabinOnly: isCabinOnly })
+  const prevSaleModeRef = useRef<{ cruiseId: string; mode: BookingSaleMode } | null>(null)
+  const [modeChangedNotice, setModeChangedNotice] = useState('')
+  // Mode-change safety (HF16): invalidate unused quote/preview and revalidate cabins if authoritative sale mode changes while editable.
+  useEffect(() => {
+    if (!selected || locked || cruises.loading || cabins.loading || fares.loading) return
+    const prev = prevSaleModeRef.current
+    if (prev && prev.cruiseId === selected.cruiseId && prev.mode !== saleMode) {
+      setQuoteIntent(null)
+      lastAutoQuotedRef.current = ''
+      setPriceMismatchNotice('')
+      setPriceMismatchAccepted(false)
+      setModeChangedNotice('Phương thức bán của chuyến vừa thay đổi từ máy chủ. Vui lòng kiểm tra lại phòng và báo giá trước khi tiếp tục.')
+      if (saleMode !== 'unverified') {
+        setDraft(current => {
+          const nextPassengers = current.passengers.map((p, i) => {
+            const base = saleMode !== 'cabin-only' ? clearV3Addons(p) : p
+            if (!base.cabinId || base.cabinSelectionMode === 'CATEGORY_HOLD') return base
+            const ok = eligibleCabins(cabins.data ?? [], current.passengers, i, saleMode === 'fare' ? fares.data : null, { cabinOnly: saleMode === 'cabin-only' }).some(c => c.cabinId === base.cabinId)
+            return ok ? base : { ...base, cabinId: '' }
+          })
+          return { ...current, passengers: nextPassengers }
+        })
+      }
+    }
+    prevSaleModeRef.current = { cruiseId: selected.cruiseId, mode: saleMode }
+  }, [selected, saleMode, locked, cruises.loading, cabins.loading, fares.loading, cabins.data, fares.data, setQuoteIntent, setDraft])
   useEffect(() => {
     const currency = selected?.saleCurrency === 'USD' ? 'USD' : 'VND'
     if (selected && !locked && draft.currency !== currency) setDraft(current => ({ ...current, currency }))
@@ -194,14 +242,20 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
     let invalid: Record<string, string> = {}
     if (stage === 1) {
       if (!selected?.sellable || Date.parse(selected.departureDatetime) <= bookingNow() || !draft.passengers.length) invalid['real-booking-cruise'] = 'Chọn chuyến đang mở bán và ít nhất một hành khách.'
+      else if (isUnverifiedMode) invalid['real-booking-cruise'] = 'Chưa thể xác minh phương thức bán của chuyến khởi hành. Vui lòng tải lại dữ liệu trước khi tiếp tục.'
     } else {
       const mode = stage === 2 ? 1 : stage === 3 ? 2 : 3
-      invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, mode)
+      invalid = bookingFieldErrors(draft, selected, cabins.data, undefined, mode, fares.data)
       if (mode !== 1 && (!access.userId || Boolean(draft.bookForOthers)) && !draft.passengers[0]?.email.trim()) invalid['person-0-email'] = 'Nhập email người đại diện để nhận hướng dẫn hợp đồng.'
       if (mode !== 2) {
-        Object.assign(invalid, bookingPackageErrors(draft, packages.data), bookingCruisePackageSelectionErrors(draft, fares.data))
+        Object.assign(invalid, bookingPackageErrors(draft, packages.data), isCabinOnly ? {} : bookingCruisePackageSelectionErrors(draft, fares.data))
+        if (isCabinOnly) Object.assign(invalid, bookingV3AddonsErrors(draft.passengers, draft.cruiseId, v3Bundles.data, v3Insurance.data, {
+          bundlesUnavailable: v3Bundles.loading || Boolean(v3Bundles.error),
+          insuranceUnavailable: v3Insurance.loading || Boolean(v3Insurance.error),
+        }))
+        const effectiveCatalog = saleMode === 'fare' ? fares.data : null
         draft.passengers.forEach((p, i) => {
-          if (p.cabinSelectionMode !== 'CATEGORY_HOLD' && !eligibleCabins(cabins.data ?? [], draft.passengers, i, fares.data).some(c => c.cabinId === p.cabinId)) invalid[`person-${i}-cabinId`] = 'Cabin không còn phù hợp với lựa chọn của cả nhóm. Vui lòng chọn lại.'
+          if (p.cabinSelectionMode !== 'CATEGORY_HOLD' && !eligibleCabins(cabins.data ?? [], draft.passengers, i, effectiveCatalog, { cabinOnly: isCabinOnly }).some(c => c.cabinId === p.cabinId)) invalid[`person-${i}-cabinId`] = 'Cabin không còn phù hợp với lựa chọn của cả nhóm. Vui lòng chọn lại.'
         })
       }
     }
@@ -211,32 +265,99 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }
   function showInvalid(invalid: Record<string, string>) {
     const id = Object.keys(invalid)[0]
-    const target = id === 'real-booking-cruise' ? 1 : /-(cabinId|tourPackageId|farePackageOfferId|cabinSelectionMode|cabinGroupKey)$/.test(id) ? 2 : 3
+    const target = id === 'real-booking-cruise' ? 1 : /-(cabinId|tourPackageId|farePackageOfferId|cabinSelectionMode|cabinGroupKey|servicePackageId|packageVoucherCode|optionalInsuranceSelectionId)$/.test(id) ? 2 : 3
     if (target !== step) navigate(path(target))
   }
   async function submit() {
-    if (submissionLockRef.current || locked || !quoteIntent || !quoteUsable(draft, quoteIntent)) return
+    if (submissionLockRef.current || locked || pendingRecovery || pendingStorageError || saleMode === 'unverified' || !quoteIntent || !quoteUsable(draft, quoteIntent, bookingNow(), { cabinOnly: isCabinOnly })) return
+    if (priceMismatchNotice && !priceMismatchAccepted) {
+      setError('Giá phòng đã cập nhật so với lúc xem trước. Vui lòng xác nhận đã rà soát báo giá mới trước khi tạo đặt chỗ.')
+      return
+    }
     const invalid = validate(4)
     if (Object.keys(invalid).length) { showInvalid(invalid); return }
+    const existing = readDurableBookingPending(ownerScope)
+    if (existing.record || existing.storageError) {
+      setPendingState({ scope: ownerScope, ...existing })
+      setUncertain(true)
+      setError('Đang có yêu cầu đặt chỗ chưa được đối chiếu. Vui lòng kiểm tra kết quả trước khi tạo đặt chỗ mới.')
+      return
+    }
     submissionLockRef.current = true; setBusy(true); setError('')
     let unknown = false
-    try { setSaved(await createQuotedBooking(draft, quoteIntent)) }
+    let writeStarted = false
+    const pendingRecord: DurableBookingPending = {
+      schemaVersion: 2,
+      ownerScope,
+      ...buildRecoveryEvidence(quoteIntent.quote, {
+        cruiseId: draft.cruiseId,
+        idempotencyKey: quoteIntent.idempotencyKey,
+        guestToken: quoteIntent.guestToken,
+      }),
+      quoteId: quoteIntent.quote.quoteId,
+      fingerprint: quoteIntent.quote.fingerprint,
+      createdAt: new Date().toISOString(),
+      state: 'PENDING_WRITE',
+    }
+    try {
+      const created = await createQuotedBooking(draft, quoteIntent, {
+        cabinOnly: isCabinOnly,
+        authenticatedUser: Boolean(access.userId),
+        beforeWrite: () => {
+          const persisted = writeDurableBookingPending(ownerScope, pendingRecord)
+          if (!persisted) {
+            setPendingState({ scope: ownerScope, record: null, storageError: true })
+            throw new ApiError('Không thể lưu trạng thái chống trùng giao dịch trên trình duyệt. Đặt chỗ chưa được gửi để đảm bảo an toàn.', 500, 'STORAGE_WRITE_FAILED')
+          }
+          writeStarted = true
+          setPendingState({ scope: ownerScope, record: pendingRecord, storageError: false })
+        },
+      })
+      const cleared = writeDurableBookingPending(ownerScope, null)
+      setPendingState({ scope: ownerScope, record: cleared ? null : pendingRecord, storageError: !cleared })
+      if (!cleared) {
+        setRecoveryFeedback('Đặt chỗ đã được ghi nhận thành công, nhưng trình duyệt chưa xóa được bản ghi chống trùng cục bộ. Không tạo thêm đặt chỗ mới trước khi làm mới phiên.')
+      } else if (pendingRecord.hasOptionalInsurance) {
+        setRecoveryFeedback('Đặt chỗ đã được tiếp nhận và đối chiếu phòng/tổng tiền. Hồ sơ chi tiết chưa hiển thị định danh bảo hiểm bổ sung đã mua (D06-BE-02).')
+      }
+      setSaved(created)
+    }
     catch (value) {
       const failure = bookingMutationFailure(value)
-      unknown = failure.uncertain; setUncertain(unknown); setError(failure.message)
-      if (!unknown) { setQuoteIntent(null); lastAutoQuotedRef.current = ''; cabins.retry(); packages.retry(); cruises.retry(); fares.retry() }
+      unknown = writeStarted && failure.uncertain
+      if (unknown) {
+        const uncertainRecord: DurableBookingPending = { ...pendingRecord, state: 'UNCERTAIN' }
+        const updated = writeDurableBookingPending(ownerScope, uncertainRecord)
+        // HF03-A: Never discard the previous durable record if the replacement write fails
+        setPendingState({ scope: ownerScope, record: updated ? uncertainRecord : pendingRecord, storageError: !updated })
+      } else if (writeStarted) {
+        const cleared = writeDurableBookingPending(ownerScope, null)
+        setPendingState({ scope: ownerScope, record: cleared ? null : pendingRecord, storageError: !cleared })
+      }
+      setUncertain(unknown)
+      setError(!writeStarted && value instanceof ApiError && value.code === 'STORAGE_WRITE_FAILED' ? value.message : failure.message)
+      if (!unknown) { setQuoteIntent(null); lastAutoQuotedRef.current = ''; cabins.retry(); packages.retry(); cruises.retry(); fares.retry(); if (isCabinOnly) { v3Bundles.retry(); v3Insurance.retry() } }
       requestAnimationFrame(() => heading.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } finally { submissionLockRef.current = unknown; setBusy(false) }
   }
 
-  const runAutoQuote = useCallback(async (targetDraft: typeof draft) => {
+  const runAutoQuote = useCallback(async (targetDraft: typeof draft, cabinOnly: boolean) => {
     if (submissionLockRef.current || locked) return
-    const key = quoteSelection(targetDraft)
+    const key = quoteSelection(targetDraft, { cabinOnly })
     lastAutoQuotedRef.current = key
     setQuoteLoading(true)
     setQuoteError('')
+    setPriceMismatchNotice('')
+    setPriceMismatchAccepted(false)
     try {
-      const nextIntent = await requestBookingQuote(targetDraft)
+      const preview = cabinOnly
+        ? await requestCabinPricePreview(targetDraft.cruiseId, targetDraft.passengers, { cabins: cabins.data })
+        : null
+      const nextIntent = await requestBookingQuote(targetDraft, { cabinOnly })
+      if (preview) {
+        const check = reconcilePreviewWithQuote(preview, nextIntent.quote)
+        if (!check.matched) setPriceMismatchNotice(check.reason ?? 'Giá phòng vừa cập nhật. Vui lòng rà soát lại báo giá mới.')
+      }
       const eligible = nextIntent.quote.eligiblePaymentPlans
       if (eligible.length > 0 && !eligible.includes(targetDraft.paymentPlan)) {
         const fallbackPlan = eligible.includes('DEPOSIT')
@@ -247,8 +368,8 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         const adjustedDraft = { ...targetDraft, paymentPlan: fallbackPlan }
         setDraft(current => (current.paymentPlan === fallbackPlan ? current : { ...current, paymentPlan: fallbackPlan }))
         setPlanFallbackNotice(`Phương án "${bookingPlanLabels[targetDraft.paymentPlan]}" không áp dụng do ngày khởi hành gần mốc thanh toán; hệ thống đã tự động chuyển sang "${bookingPlanLabels[fallbackPlan]}".`)
-        const adjustedIntent = await requestBookingQuote(adjustedDraft)
-        lastAutoQuotedRef.current = quoteSelection(adjustedDraft)
+        const adjustedIntent = await requestBookingQuote(adjustedDraft, { cabinOnly })
+        lastAutoQuotedRef.current = quoteSelection(adjustedDraft, { cabinOnly })
         setQuoteIntent(adjustedIntent)
         setClock(bookingNow())
         return
@@ -263,22 +384,26 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         setQuoteIntent(null)
         cabins.retry()
         fares.retry()
+        if (cabinOnly) {
+          v3Bundles.retry()
+          v3Insurance.retry()
+        }
       }
       setQuoteError(bookingTransactionFailure(value))
     } finally {
       setQuoteLoading(false)
     }
-  }, [cabins, fares, locked, setDraft, setQuoteIntent, setQuoteUnknown, submissionLockRef])
+  }, [cabins, fares, locked, setDraft, setQuoteIntent, setQuoteUnknown, submissionLockRef, v3Bundles, v3Insurance])
 
   // Never keep a stale quote after economic selection changes
-  const currentQuoteKey = quoteSelection(draft)
+  const currentQuoteKey = quoteSelection(draft, { cabinOnly: isCabinOnly })
   const activeQuoteIntent = quoteIntent && quoteIntent.selection === currentQuoteKey ? quoteIntent : null
   // Auto-fetch authoritative quote when entering Step 4 or switching payment plan — NO manual "Kiểm tra giá" click needed!
   useEffect(() => {
-    if (step !== 4 || locked || choicesLoading || Boolean(readError) || usable || quoteLoading) return
+    if (step !== 4 || locked || choicesLoading || Boolean(readError) || saleMode === 'unverified' || usable || quoteLoading) return
     if (lastAutoQuotedRef.current === currentQuoteKey) return
-    void runAutoQuote(draft)
-  }, [step, locked, choicesLoading, readError, usable, quoteLoading, currentQuoteKey, draft, runAutoQuote])
+    void runAutoQuote(draft, isCabinOnly)
+  }, [step, locked, choicesLoading, readError, saleMode, usable, quoteLoading, currentQuoteKey, draft, isCabinOnly, runAutoQuote])
 
   function handleSelectPlanOnReview(plan: typeof draft.paymentPlan) {
     if (plan === draft.paymentPlan || locked) return
@@ -290,10 +415,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   }
 
   function handleRefreshQuote() {
-    if (locked || quoteLoading) return
+    if (locked || quoteLoading || saleMode === 'unverified') return
     setQuoteIntent(null)
     lastAutoQuotedRef.current = ''
-    void runAutoQuote(draft)
+    void runAutoQuote(draft, isCabinOnly)
   }
 
   const [acceptedTerms, setAcceptedTerms] = useState(false)
@@ -302,25 +427,37 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
   const [recoveryFeedback, setRecoveryFeedback] = useState('')
   const termsCheckboxRef = useRef<HTMLInputElement>(null)
   async function handleRecoverBooking() {
-    if (!quoteIntent || recovering || submissionLockRef.current) return
+    const activeEvidence = pendingRecovery ?? (quoteIntent ? buildRecoveryEvidence(quoteIntent.quote, {
+      cruiseId: draft.cruiseId,
+      idempotencyKey: quoteIntent.idempotencyKey,
+      guestToken: quoteIntent.guestToken,
+    }) : null)
+    if (!activeEvidence || recovering || busy) return
     setRecovering(true)
     setRecoveryFeedback('')
     try {
-      const recovered = await recoverQuotedBooking({
-        cruiseId: draft.cruiseId,
-        idempotencyKey: quoteIntent.idempotencyKey,
-        guestToken: quoteIntent.guestToken,
-      })
+      const recovered = await recoverQuotedBooking(activeEvidence)
+      const check = reconcileRecoveredBooking(activeEvidence, recovered)
+      if (!check.verified && !check.partial && check.mismatchReason) {
+        setRecoveryFeedback(check.mismatchReason + ' Không tự tạo đặt chỗ khác.')
+        return
+      }
+      const cleared = writeDurableBookingPending(ownerScope, null)
+      setPendingState({ scope: ownerScope, record: cleared ? null : pendingRecovery, storageError: !cleared })
+      if (!cleared) {
+        setRecoveryFeedback('Đã đối chiếu đặt chỗ thành công nhưng trình duyệt chưa xóa được bản ghi chống trùng cục bộ. Không tạo thêm đặt chỗ mới trước khi làm mới phiên.')
+      } else if (check.partial && check.missingAttributions.length > 0) {
+        setRecoveryFeedback(`Đã đối chiếu đặt chỗ (xác minh một phần): ${check.missingAttributions.join(' ')}`)
+      }
+      submissionLockRef.current = false
       setSaved(recovered)
       setUncertain(false)
       setError('')
     } catch (value) {
       if (value instanceof ApiError && value.status === 404) {
-        setUncertain(false)
-        setError('')
-        setRecoveryFeedback('Hệ thống xác nhận yêu cầu trước chưa được ghi nhận. Bạn có thể bấm gửi lại với cùng mã giao dịch.')
+        setRecoveryFeedback('Chưa tìm thấy kết quả cho mã giao dịch này. Yêu cầu trước có thể chưa hoàn tất; không tự tạo đặt chỗ mới — hãy kiểm tra lại sau hoặc tra cứu đặt chỗ.')
       } else {
-        setRecoveryFeedback(value instanceof Error ? value.message : 'Chưa đối chiếu được kết quả từ máy chủ. Vui lòng thử lại.')
+        setRecoveryFeedback(bookingTransactionFailure(value))
       }
     } finally {
       setRecovering(false)
@@ -342,11 +479,15 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       return
     }
     setTermsError('')
-    if (usable) { await submit(); return }
-    await runAutoQuote(draft)
+    if (usable) {
+      await submit()
+      return
+    }
+    await runAutoQuote(draft, isCabinOnly)
   }
-  if (saved) return <RealBookingFrame><BookingReceipt booking={saved} headingRef={heading} onNew={() => {
-    setDraft(initialLiveBooking()); setPersonIds([crypto.randomUUID()]); setPartyConfirmed(false); setSaved(null); setQuoteIntent(null); setErrors({}); setError(''); setUncertain(false); setQuoteUnknown(false); submissionLockRef.current = false; navigate('/cruises')
+  if (saved) return <RealBookingFrame>{recoveryFeedback && <Notice title="Lưu ý đối chiếu đặt chỗ" tone={pendingStorageError ? 'warning' : 'info'}>{recoveryFeedback}</Notice>}<BookingReceipt booking={saved} headingRef={heading} onNew={() => {
+    if (pendingStorageError) return
+    setDraft(initialLiveBooking()); setPersonIds([crypto.randomUUID()]); setPartyConfirmed(false); setSaved(null); setQuoteIntent(null); setErrors({}); setError(''); setRecoveryFeedback(''); setUncertain(false); setQuoteUnknown(false); submissionLockRef.current = false; navigate('/cruises')
   }} /></RealBookingFrame>
   if (!locked && !choicesLoading && !readError && (!requestedCruise || requestedCruise === draft.cruiseId) && step > available) return <Navigate to={path(available)} replace />
   const selectedPhoto = selected ? primaryPhotoForCruise({
@@ -399,6 +540,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         </div>
       </div>
       <div className={flow.summaryPartyPill}>
+        <span>Phương thức bán</span>
+        <strong>{choicesLoading ? 'Đang tải thông tin giá và phòng…' : bookingSaleModeLabels[saleMode]}</strong>
+      </div>
+      <div className={flow.summaryPartyPill}>
         <span>Hành khách &amp; phòng</span>
         <strong>{draft.passengers.length} khách · {groupPassengers(draft.passengers).length} phòng</strong>
       </div>
@@ -434,8 +579,10 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
       )}
     </div>
   </>}>
-    {(uncertain || quoteUnknown) && <div ref={recovery} tabIndex={-1} role="region" aria-label="Cần đối chiếu kết quả"><Notice title={uncertain ? 'Cần kiểm tra kết quả trước khi đặt lại' : 'Chưa nhận được kết quả báo giá'} tone="warning"><p>{uncertain ? 'Hệ thống có thể đã tiếp nhận yêu cầu. Đã khóa gửi lại để tránh tạo trùng. Bấm đối chiếu kết quả bằng mã giao dịch trước khi thử lại.' : 'Chưa có mã báo giá để đối chiếu. Thông tin đã nhập được giữ; vui lòng liên hệ bộ phận hỗ trợ trước khi tiếp tục.'}</p>{recoveryFeedback && <p role="alert">{recoveryFeedback}</p>}<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>{uncertain && quoteIntent && <Button tone="primary" disabled={recovering} onClick={() => void handleRecoverBooking()}>{recovering ? 'Đang đối chiếu…' : 'Đối chiếu kết quả đặt chỗ'}</Button>}<ButtonLink tone="secondary" to="/booking/lookup">Tra cứu khi đã có mã</ButtonLink></div></Notice></div>}
+    {(uncertain || Boolean(pendingRecovery) || pendingStorageError || quoteUnknown) && <div ref={recovery} tabIndex={-1} role="region" aria-label="Cần đối chiếu kết quả"><Notice title={pendingStorageError ? 'Không đọc được trạng thái đối chiếu đặt chỗ' : (uncertain || pendingRecovery) ? 'Cần kiểm tra kết quả trước khi đặt lại' : 'Chưa nhận được kết quả báo giá'} tone="warning"><p>{pendingStorageError ? 'Trình duyệt không đọc hoặc không ghi được bản ghi chống trùng giao dịch. Đã khóa gửi đặt chỗ để đảm bảo an toàn; vui lòng tra cứu đặt chỗ hoặc liên hệ hỗ trợ.' : (uncertain || pendingRecovery) ? 'Hệ thống có thể đã tiếp nhận yêu cầu trước đó (trạng thái được giữ nguyên ngay cả khi tải lại trang). Đã khóa gửi lại để tránh tạo trùng. Bấm đối chiếu kết quả bằng mã giao dịch trước khi thử lại.' : 'Chưa có mã báo giá để đối chiếu. Thông tin đã nhập được giữ; vui lòng liên hệ bộ phận hỗ trợ trước khi tiếp tục.'}</p>{recoveryFeedback && <p role="alert">{recoveryFeedback}</p>}<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>{(uncertain || pendingRecovery) && (pendingRecovery || quoteIntent) && <Button tone="primary" disabled={recovering} onClick={() => void handleRecoverBooking()}>{recovering ? 'Đang đối chiếu…' : 'Đối chiếu kết quả đặt chỗ'}</Button>}<ButtonLink tone="secondary" to="/booking/lookup">Tra cứu khi đã có mã</ButtonLink></div></Notice></div>}
     {!uncertain && recoveryFeedback && <Notice title="Đã đối chiếu trạng thái" tone="info">{recoveryFeedback}</Notice>}
+    {modeChangedNotice && !uncertain && <Notice title="Phương thức bán đã cập nhật" tone="warning">{modeChangedNotice}</Notice>}
+    {isUnverifiedMode && !readError && <Notice title="Chưa thể xác minh phương thức bán" tone="warning">Dữ liệu giá hoặc danh mục gói của chuyến chưa đồng nhất để xác định phương thức bán. Vui lòng tải lại hoặc chọn hành trình khác.</Notice>}
     {error && !uncertain && !quoteUnknown && <Notice title="Chưa hoàn tất yêu cầu" tone="error">{error}</Notice>}
     <form noValidate onSubmit={next}>
       {Object.keys(errors).length > 0 && <Notice title="Vui lòng kiểm tra thông tin" tone="error"><ul>{Object.entries(errors).map(([id, message]) => <li key={id}><button type="button" className={styles.errorLink} onClick={() => { const field = document.getElementById(id); if (field) field.focus(); else showInvalid({ [id]: message }) }}>{message}</button></li>)}</ul></Notice>}
@@ -484,12 +631,38 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
               </div>
             </Panel>
           )}
-          <BookingPartyStep maxCabinCapacity={maxCabinCapacity} />
+          <BookingPartyStep maxCabinCapacity={maxCabinCapacity} cabinOnly={isCabinOnly} />
         </>}
         {step === 2 && <>
-          <BookingReadState {...cabins} publicResource="phòng trống" /><BookingReadState {...fares} publicResource="gói du thuyền" />
-          {packages.error && <Notice title="Chưa tải được gói dịch vụ tùy chọn" tone="warning"><Button tone="secondary" onClick={packages.retry}>Tải lại gói</Button></Notice>}
-          {!choicesLoading && !readError && fares.data && cabins.data && <CruisePackageCabinSelection catalog={fares.data} cabins={cabins.data} shipId={selected?.shipId} render={renderShipModel} packages={packages.data} />}
+          <BookingReadState {...cabins} publicResource="phòng trống" />{!isCabinOnly && <BookingReadState {...fares} publicResource="gói du thuyền" />}
+          {!isCabinOnly && packages.error && <Notice title="Chưa tải được gói dịch vụ tùy chọn" tone="warning"><Button tone="secondary" onClick={packages.retry}>Tải lại gói</Button></Notice>}
+          {!choicesLoading && !readError && !isUnverifiedMode && fares.data && cabins.data && <CruisePackageCabinSelection cabinOnly={isCabinOnly} saleMode={saleMode} catalog={fares.data} cabins={cabins.data} shipId={selected?.shipId} render={renderShipModel} packages={packages.data} />}
+          {!choicesLoading && !readError && isCabinOnly && cabins.data && (
+            <V3OptionalAddonsSection
+              cruiseId={draft.cruiseId}
+              passengers={draft.passengers}
+              cabins={cabins.data}
+              bundles={v3Bundles.data}
+              bundlesLoading={v3Bundles.loading}
+              bundlesError={v3Bundles.error}
+              onRetryBundles={v3Bundles.retry}
+              insuranceAddons={v3Insurance.data}
+              insuranceLoading={v3Insurance.loading}
+              insuranceError={v3Insurance.error}
+              onRetryInsurance={v3Insurance.retry}
+              errors={errors}
+              disabled={locked}
+              onUpdatePassenger={(pIndex, updater) => {
+                setQuoteIntent(null)
+                lastAutoQuotedRef.current = ''
+                setDraft(current => ({
+                  ...current,
+                  passengers: current.passengers.map((p, i) => (i === pIndex ? updater(p) : p)),
+                }))
+                setErrors({})
+              }}
+            />
+          )}
         </>}
         {step === 3 && <>
           <PassengerDetailsFields
@@ -552,6 +725,19 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
         </>}
         {step === 4 && (
           <>
+            {priceMismatchNotice && (
+              <Notice title="Giá phòng đã được cập nhật" tone="warning">
+                <p>{priceMismatchNotice}</p>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={priceMismatchAccepted}
+                    onChange={e => { setPriceMismatchAccepted(e.target.checked); if (e.target.checked) setError('') }}
+                  />
+                  <span>Tôi đã rà soát giá phòng mới và đồng ý tiếp tục tạo đặt chỗ.</span>
+                </label>
+              </Notice>
+            )}
             {planFallbackNotice && (
               <Notice title="Đã điều chỉnh kế hoạch thanh toán" tone="info">
                 {planFallbackNotice}
@@ -597,11 +783,15 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
               ? 'Đang tải dữ liệu chuyến, phòng trống và gói du thuyền từ máy chủ…'
               : readError
                 ? 'Không tải đủ dữ liệu bắt buộc từ máy chủ. Vui lòng thử tải lại trước khi tiếp tục.'
-                : step === 4 && quoteLoading
+                : isUnverifiedMode
+                  ? 'Chưa thể xác minh phương thức bán của chuyến khởi hành từ máy chủ.'
+                  : step === 4 && quoteLoading
                   ? 'Đang lấy báo giá và lịch thanh toán chính thức từ máy chủ…'
                   : step === 4 && !usable
                     ? 'Cần báo giá còn hiệu lực từ máy chủ trước khi xác nhận đặt chỗ.'
-                    : ''
+                    : step === 4 && Boolean(priceMismatchNotice) && !priceMismatchAccepted
+                      ? 'Vui lòng xác nhận đã rà soát giá phòng mới trước khi tạo đặt chỗ.'
+                      : ''
           return (
             <div className={flow.actions}>
               {step > 1 && <Button tone="secondary" onClick={() => navigate(path(step - 1))}>Quay lại</Button>}
@@ -617,7 +807,7 @@ export function RealBookingCreatePage({ step = 2, renderShipModel }: { step?: Bo
                     ? 'Tiếp tục nhập thông tin'
                     : step === 3
                       ? 'Xem xác nhận & lịch thanh toán'
-                      : 'Xác nhận đặt chỗ'}
+                      : 'Tạo đặt chỗ'}
               </Button>
               {submitDisabledReason && (
                 <p id="booking-submit-disabled-hint" className={styles.helper} role="status" aria-live="polite">

@@ -6,6 +6,7 @@ import { spacing } from '@/constants/ocevie';
 import { ApiError } from '@/lib/api';
 
 import type { PendingRecord, PendingSale } from './pos-storage';
+import { isProductPendingSale } from './sale-journal-contract';
 import { posTheme } from './pos-theme';
 import { Notice, PosStatusBadge, posError } from './pos-ui';
 
@@ -51,6 +52,10 @@ export function PosPendingTransaction({
   }
 
   const { sale, previousSession } = record;
+  const isProduct = isProductPendingSale(sale);
+  const qtyText = isProduct
+    ? `${sale.input.quantity}${sale.unitCode ? ` ${sale.unitCode}` : ''}`
+    : '1 lượt';
 
   return (
     <View style={styles.card}>
@@ -71,9 +76,15 @@ export function PosPendingTransaction({
         <Text style={styles.serviceName}>{sale.serviceName}</Text>
         <Text style={styles.priceLine}>
           {sale.reviewPrice
-            ? `${formatMoney(sale.reviewPrice.amount, sale.reviewPrice.currency)} · 1 lượt`
+            ? `${formatMoney(sale.reviewPrice.amount, sale.reviewPrice.currency)} × ${qtyText}`
             : 'Chưa có đơn giá xác nhận trong hồ sơ lưu'}
         </Text>
+        {isProduct && (
+          <Text style={ui.caption}>
+            Phiên bản duyệt #{sale.reviewPrice.approvalRevision}
+            {sale.taxIncluded ? ' · Giá đã gồm thuế' : ' · Tổng cuối cùng bao gồm thuế áp dụng'}
+          </Text>
+        )}
       </View>
 
       {!sale.reviewPrice && (
@@ -84,14 +95,16 @@ export function PosPendingTransaction({
 
       {!!sale.reviewPrice && !canReplay && (
         <Notice tone="warning">
-          Quyền ghi nhận dịch vụ này đã thay đổi trong phiên hiện tại. Liên hệ quản lý để đối soát.
+          Quyền ghi nhận mục này đã thay đổi trong phiên hiện tại. Liên hệ quản lý để đối soát.
         </Notice>
       )}
 
       <Disclosure title="Thông tin đối soát kỹ thuật">
         <Text selectable style={ui.caption}>
-          Hồ sơ hành khách: {sale.input.bookingPassengerId}
+          Loại giao dịch: {isProduct ? 'Sản phẩm thực đơn' : 'Dịch vụ'}
+          {'\n'}Hồ sơ hành khách: {sale.input.bookingPassengerId}
           {'\n'}Tài khoản: {sale.input.onboardAccountId}
+          {isProduct ? `\nMã thực đơn duyệt: ${sale.input.menuItemSelectionId}` : ''}
           {'\n'}Mã đối soát: {sale.input.idempotencyKey}
         </Text>
       </Disclosure>

@@ -1,6 +1,6 @@
 import { CruiseDepartureExperience, UnavailableCruise } from './CruiseDepartureExperience'
 import { PublicContact } from '@/shared/ui/PublicContact'
-import { useCallback, useId, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router'
 import { catalogReturn, cruiseDetailPath, cruiseDetailSections } from '../model/live-booking-navigation'
 import { bookingReadFailure } from '../model/booking-feedback'
@@ -109,6 +109,13 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
   const [params, setParams] = useSearchParams()
   const location = useLocation()
   const formId = useId()
+  const [filtersOpen, setFiltersOpen] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(min-width: 901px)').matches)
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 901px)')
+    const sync = () => setFiltersOpen(desktop.matches)
+    desktop.addEventListener('change', sync)
+    return () => desktop.removeEventListener('change', sync)
+  }, [])
 
   const keywordParam = params.get('q') ?? ''
   const monthParam = params.get('month') ?? ''
@@ -133,7 +140,9 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
 
   function clearFilters() {
     setDraftKeyword('')
-    setParams(new URLSearchParams(), { preventScrollReset: true })
+    const query = new URLSearchParams(params)
+    for (const key of ['q', 'month', 'port', 'ship', 'cruiseType', 'page']) query.delete(key)
+    setParams(query, { preventScrollReset: true })
   }
 
   function submitSearch(event: FormEvent) {
@@ -174,10 +183,11 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
   )
 
   const visibleItems = useMemo(() => {
-    const q = keywordParam.trim().toLowerCase()
+    const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLocaleLowerCase('vi')
+    const q = normalize(keywordParam.trim())
     const filtered = loadedItems.filter(item => {
       if (q) {
-        const haystack = [item.title, item.code, item.departurePort, item.returnPort, item.ship].filter(Boolean).join(' ').toLowerCase()
+        const haystack = normalize([item.title, item.code, item.departurePort, item.returnPort, item.ship].filter(Boolean).join(' '))
         if (!haystack.includes(q)) return false
       }
       if (monthParam && departureMonthKey(item.departure) !== monthParam) return false
@@ -203,6 +213,7 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
   )
 
   const hasAnyFilter = Boolean(cruiseType || keywordParam || monthParam || portParam || shipParam)
+  const filterCount = [cruiseType, monthParam, portParam, shipParam].filter(Boolean).length
 
   const resultsTitle = loading
     ? 'Đang tìm hải trình phù hợp…'
@@ -280,7 +291,9 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
 
         <div className={c.workspace}>
           <aside className={c.sidebar} aria-label="Bộ lọc hải trình">
-            <div className={c.filterPanel}>
+            <details className={c.filterPanel} open={filtersOpen} onToggle={event => setFiltersOpen(event.currentTarget.open)}>
+              <summary className={c.filterToggle}>Lọc hải trình{filterCount > 0 && <span>{filterCount} đang chọn</span>}</summary>
+              <div className={c.filterContents}>
               <div className={c.filterHead}>
                 <h2>Bộ lọc</h2>
                 {hasAnyFilter && (
@@ -338,19 +351,16 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
                   </div>
                 </div>
               )}
-            </div>
+              </div>
+            </details>
 
-            <div className={c.lookupBox}>
-              <strong>Đã có mã đặt chỗ?</strong>
-              <p>Mở lại lịch trình, xem trạng thái hợp đồng và tiến độ thanh toán của bạn.</p>
-              <Link className={c.lookupLink} to="/booking/lookup">Tra cứu đặt chỗ →</Link>
-            </div>
+
           </aside>
 
           <section className={c.resultsCol} aria-label="Danh sách hành trình">
             <div className={c.resultsTop}>
               <div className={c.resultsHeadingGroup}>
-                <h2>{resultsTitle}</h2>
+                <h2 role="status">{resultsTitle}</h2>
                 <p className={c.resultsSubnote}>Hiển thị giờ khởi hành theo giờ Việt Nam (UTC+7).</p>
               </div>
               <div className={c.sortControl}>
@@ -446,6 +456,11 @@ function LiveCruiseSearchPage({ page, cruiseType }: { page: number; cruiseType?:
               </nav>
             )}
           </section>
+            <div className={c.lookupBox}>
+              <strong>Đã có mã đặt chỗ?</strong>
+              <p>Mở lại lịch trình, xem trạng thái hợp đồng và tiến độ thanh toán của bạn.</p>
+              <Link className={c.lookupLink} to="/booking/lookup">Tra cứu đặt chỗ →</Link>
+            </div>
         </div>
       </div>
     </div>

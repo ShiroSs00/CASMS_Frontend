@@ -3,8 +3,9 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace } from '@/features/auth/workspace-navigation';
-import { createPassengerApi } from './passenger-api';
+import { createPassengerApi, type PersonalVoyage } from './passenger-api';
 import { personalPermissions, voyageAllowsActions, voyagePassenger } from './passenger-model';
+import type { UserMe } from './passenger-types';
 import {
   availableVoyages,
   bindVerifiedVoyage,
@@ -94,6 +95,88 @@ export function usePassengerAction<T = unknown>() {
   });
 }
 
+/**
+ * Scope-safe permission-aware retry sequence:
+ * 1) Bind to immutable initiating scope (backend, owner, signedInAt, exact query keys).
+ * 2) Revalidate /auth/me via QueryClient (deduplicating in-flight requests).
+ * 3) Recheck scope and validate userId, ACTIVE status, PASSENGER roles, and fresh permissions.
+ * 4) If BOOKING_READ is missing, cancel and remove stale voyage queries/cache for that scope.
+ * 5) Fetch /itineraries/mine only with freshly confirmed BOOKING_READ, then recheck scope.
+ */
+export function usePermissionAwareVoyageRetry(
+  _context?: ReturnType<typeof usePassengerContext>,
+  _voyages?: { refetch: () => Promise<unknown> },
+) {
+  const client = useQueryClient();
+  const owner = useAuth(state => state.session?.user.id);
+  const signedInAt = useAuth(state => state.session?.signedInAt);
+
+  return useCallback(async () => {
+    const expectedBackend = getApiUrl();
+    const expectedOwner = owner;
+    const expectedSignedInAt = signedInAt;
+    if (!expectedOwner || expectedSignedInAt === undefined) {
+      return;
+    }
+
+    function scopeMatches() {
+      const current = useAuth.getState();
+      return (
+        current.status === 'authenticated'
+        && !!current.session
+        && current.session.expiresAt > Date.now()
+        && current.session.user.id === expectedOwner
+        && current.session.signedInAt === expectedSignedInAt
+        && isPassengerWorkspace(current.session.user)
+        && getApiUrl() === expectedBackend
+      );
+    }
+
+    if (!scopeMatches()) {
+      return;
+    }
+
+    const meKey = ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'me'] as const;
+    const voyagesKey = ['passenger', expectedBackend, expectedOwner, expectedSignedInAt, 'voyages'] as const;
+
+    let freshMe: UserMe;
+    try {
+      freshMe = await client.fetchQuery({
+        queryKey: meKey,
+        queryFn: ({ signal }) => passengerApi.me(signal),
+        staleTime: 0,
+      });
+    } catch {
+      return;
+    }
+
+    if (!scopeMatches()) {
+      return;
+    }
+
+    const freshPermissions = personalPermissions(expectedOwner, freshMe);
+    if (!freshPermissions || !freshPermissions.includes('BOOKING_READ')) {
+      await client.cancelQueries({ queryKey: voyagesKey, exact: true });
+      client.removeQueries({ queryKey: voyagesKey, exact: true });
+      return;
+    }
+
+    try {
+      await client.fetchQuery({
+        queryKey: voyagesKey,
+        queryFn: ({ signal }) => passengerApi.voyages(signal),
+        staleTime: 0,
+      });
+    } catch {
+      return;
+    }
+
+    if (!scopeMatches()) {
+      client.removeQueries({ queryKey: voyagesKey, exact: true });
+    }
+  }, [client, owner, signedInAt]);
+}
+
 /** Shared Active Voyage Context backed by the verified /itineraries/mine query cache. */
 export function useSingleVoyage() {
   const client = useQueryClient();
@@ -167,39 +250,100 @@ export function useSingleVoyage() {
     !!cruiseId && !switching,
   );
   const cruise = context.can('CRUISE_READ') ? cruiseQuery.data : undefined;
+  const cruiseVerified = context.can('CRUISE_READ')
+    && cruiseQuery.isSuccess
+    && !cruiseQuery.error
+    && !cruiseQuery.isFetching
+    && !!cruise
+    && !!voyage
+    && cruise.cruiseId.toLowerCase() === voyage.cruiseId.toLowerCase();
   const lifecycle = cruise?.status ?? voyage?.cruiseStatus;
   const allowsActions = voyageAllowsActions(lifecycle);
   const ready = status === 'ready'
     && !!voyage
     && !!person
+    && !context.error
+    && !context.me.isFetching
     && !voyagesQuery.error
     && !voyagesQuery.isFetching
+    && booking.isSuccess
     && !booking.error
     && !booking.isFetching
-    && allowsActions;
+    && cruiseVerified
+    && voyageAllowsActions(cruise.status);
 
-  const selectVoyage = useCallback((targetBookingId: string, targetBookingPassengerId: string): { ok: boolean; reason?: 'busy' | 'invalid' } => {
-    if (!scope || !context.ready || voyagesQuery.error) return { ok: false, reason: 'invalid' };
+  const retryVoyages = usePermissionAwareVoyageRetry(context, voyagesQuery);
+
+  const selectVoyage = useCallback((targetBookingId: string, targetBookingPassengerId: string): { ok: boolean; reason?: 'busy' | 'updating' | 'invalid' } => {
+    // Atomic synchronous checks against live stores and QueryClient (no React render closures).
+    const currentAuth = useAuth.getState();
+    const currentSession = currentAuth.session;
+    const currentBackend = getApiUrl();
+    if (
+      currentAuth.status !== 'authenticated'
+      || !currentSession
+      || currentSession.expiresAt <= Date.now()
+      || !isPassengerWorkspace(currentSession.user)
+    ) {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (useVoyageSelection.getState().switching) {
+      return { ok: false, reason: 'updating' };
+    }
+
+    const liveOwner = currentSession.user.id;
+    const liveSignedInAt = currentSession.signedInAt;
+    const liveScope = { owner: liveOwner, apiUrl: currentBackend, signedInAt: liveSignedInAt };
+
+    const meKey = ['passenger', currentBackend, liveOwner, liveSignedInAt, 'me'] as const;
+    const voyagesKey = ['passenger', currentBackend, liveOwner, liveSignedInAt, 'voyages'] as const;
+    const meState = client.getQueryState<UserMe>(meKey);
+    const voyagesState = client.getQueryState<PersonalVoyage[]>(voyagesKey);
+
+    if (!meState || !voyagesState) return { ok: false, reason: 'invalid' };
+    if (
+      meState.fetchStatus === 'fetching'
+      || meState.fetchStatus === 'paused'
+      || voyagesState.fetchStatus === 'fetching'
+      || voyagesState.fetchStatus === 'paused'
+    ) {
+      return { ok: false, reason: 'updating' };
+    }
+    if (meState.status !== 'success' || meState.error || !meState.data) {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (voyagesState.status !== 'success' || voyagesState.error || !Array.isArray(voyagesState.data)) {
+      return { ok: false, reason: 'invalid' };
+    }
+
+    const latestPermissions = personalPermissions(liveOwner, meState.data);
+    if (!latestPermissions || !latestPermissions.includes('BOOKING_READ')) {
+      return { ok: false, reason: 'invalid' };
+    }
+
     if (client.isMutating() > 0) return { ok: false, reason: 'busy' };
-    const applied = selectActiveVoyage(scope, rows, targetBookingId, targetBookingPassengerId);
+
+    const applied = selectActiveVoyage(liveScope, voyagesState.data, targetBookingId, targetBookingPassengerId);
     if (!applied) return { ok: false, reason: 'invalid' };
+
     // Cancel in-flight reads from the previous voyage without clearing the voyages catalogue itself.
     void client.cancelQueries({
       predicate: query =>
         query.queryKey[0] === 'passenger'
-        && query.queryKey[1] === apiUrl
-        && query.queryKey[2] === owner
-        && query.queryKey[3] === signedInAt
+        && query.queryKey[1] === currentBackend
+        && query.queryKey[2] === liveOwner
+        && query.queryKey[3] === liveSignedInAt
         && query.queryKey[4] !== 'me'
         && query.queryKey[4] !== 'voyages'
         && query.queryKey[4] !== 'notifications',
     });
     return { ok: true };
-  }, [scope, context.ready, voyagesQuery.error, client, rows, apiUrl, owner, signedInAt]);
+  }, [client]);
 
   return {
     context,
     source: voyagesQuery,
+    retryVoyages,
     status,
     voyage,
     voyageCount: eligibleVoyages.length,

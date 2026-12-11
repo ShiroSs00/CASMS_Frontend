@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { useSessionAccess } from '@/shared/auth'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
 import { businessErrorMessage } from '@/shared/api/business-errors'
@@ -11,41 +12,36 @@ import { workspaceFromPathname } from '@/shared/routing'
 import { AccountAccess } from './AccountAccess'
 import { EmployeeDetailDrawer } from './EmployeeDetailDrawer'
 import { EmployeeImportModal } from './EmployeeImportModal'
+import {
+  canAccessEmployeeProfileOptions,
+  employeeProfileOptionsQueryKey,
+  getEmployeeProfileOptions,
+} from './employee-profile-api'
 import styles from './Employees.module.css'
 
 import {
   roleLabels,
   activeFilterRoles,
+  CUSTOM_OPTION,
+  departmentPositions,
+  departmentList,
   EMPLOYEE_CODE_REGEX,
   accountStatus,
   resolveAccountStatusBadge,
-  resolveUnifiedEmployeeStatus,
   validateDateOfBirth,
   validatePhone,
   suggestEmployeeCode,
+  resolveOrgSelectState,
   type UserLookup,
+  isInternalEmployee,
+  sameEmployeeFields,
+  validEmployeeOrganization,
+  type EmployeeProfileInput,
+  type EmployeeProfileOption,
   type EmployeeView,
   type UnifiedStaffRow,
   type EmployeeFieldErrors,
 } from './employee-model'
-import {
-  canAccessEmployeeProfileOptions,
-  employeeProfileOptionsQueryKey,
-  getEmployeeProfileOptions,
-  type EmployeeProfileOption,
-} from './employee-profile-api'
-import {
-  buildEmployeeCreateBody,
-  buildEmployeeUpdateBody,
-  getDepartmentsForRoles,
-  getPositionsForDepartment,
-  isHistoricalProfileOutsideCatalog,
-  reconcileProfileOnRoleChange,
-  validateAssignableRoleSelection,
-  validateProfilePairSelection,
-  verifyEmployeeMutationResponse,
-  type EmployeeProfilePair,
-} from './employee-profile-model'
 
 const EMP_PAGE_SIZE_OPTIONS = [10, 20, 50] as const
 
@@ -60,7 +56,55 @@ function apiErrorText(reason: unknown, fallback: string) {
   return fallback
 }
 
+function useEmployeeRows(employeeRecords: EmployeeView[] | null, accountRecords: UserLookup[] | null, admin: boolean) {
+  return useMemo<UnifiedStaffRow[]>(() => {
+    const employees = (employeeRecords ?? []).filter(employee => admin || isInternalEmployee(employee))
+    const employeeUserIds = new Set(employees.map(emp => emp.userId))
+    const empRows: UnifiedStaffRow[] = employees.map(emp => ({
+      kind: 'employee',
+      key: `emp:${emp.employeeId}`,
+      primaryName: emp.fullName,
+      secondaryLine: `${emp.employeeCode} · ${emp.email}`,
+      roleCodes: emp.roles,
+      roleText: emp.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò',
+      orgText: [emp.department, emp.position].filter(Boolean).join(' · ') || '—',
+      status: emp.status,
+      employee: emp,
+    }))
+    if (!admin) return empRows
+    const accountRows: UnifiedStaffRow[] = (accountRecords ?? [])
+      .filter(user => !employeeUserIds.has(user.id))
+      .map(user => {
+        const apiRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : null
+        const resolvedRoles = apiRoles ?? []
+        const roleText = resolvedRoles.length > 0
+          ? resolvedRoles.map(code => roleLabels[code] ?? code).join(', ')
+          : 'Chưa có dữ liệu vai trò'
+        const rawDisplay = user.displayName?.trim()
+        const distinctDisplay = rawDisplay && rawDisplay.toLowerCase() !== user.username.trim().toLowerCase() ? rawDisplay : null
+        return {
+          kind: 'account',
+          key: `usr:${user.id}`,
+          primaryName: distinctDisplay ?? user.username,
+          secondaryLine: distinctDisplay ? user.username : '',
+          roleCodes: resolvedRoles,
+          roleText,
+          orgText: 'Chưa lập hồ sơ nhân viên',
+          status: user.status,
+          user,
+        }
+      })
+    return [...empRows, ...accountRows]
+  }, [employeeRecords, accountRecords, admin])
+}
+
 export function EmployeesPage() {
+  const access = useSessionAccess()
+  const { pathname } = useLocation()
+  return <EmployeeWorkspace key={`${access.userId}:${workspaceFromPathname(pathname)}`} />
+}
+
+function EmployeeWorkspace() {
   const access = useSessionAccess()
   const { pathname } = useLocation()
   const [params, setParams] = useSearchParams()
@@ -69,12 +113,11 @@ export function EmployeesPage() {
   const selectedAccount = isAdmin ? params.get('account') : null
   const [accountStatusFilter, setAccountStatusFilter] = useState('')
   const allowed = access.has('USER_READ')
-  const isHrOrAdmin = access.roles.includes('ADMIN') || access.roles.includes('HR_MANAGER')
+  const isHrOrAdmin = access.roles.includes(isAdmin ? 'ADMIN' : 'HR_MANAGER')
   const canCreateEmployee = access.canDo('USER_CREATE') && isHrOrAdmin
   const canUpdateEmployee = access.canDo('USER_UPDATE') && isHrOrAdmin
   const canChangeStatus = access.canDo('USER_STATUS_CHANGE') && isHrOrAdmin
   const canListEmployees = allowed && isHrOrAdmin
-  const canLoadProfileOptions = canAccessEmployeeProfileOptions(access)
 
   const [creating, setCreating] = useState(false)
   const [importingExcel, setImportingExcel] = useState(false)
@@ -91,15 +134,23 @@ export function EmployeesPage() {
   const [dateOfBirth, setDateOfBirth] = useState('')
   const [address, setAddress] = useState('')
   const [deptSelect, setDeptSelect] = useState('')
+  const [deptCustom, setDeptCustom] = useState('')
   const [posSelect, setPosSelect] = useState('')
+  const [posCustom, setPosCustom] = useState('')
   const [role, setRole] = useState('')
-  const [roleChangeNotice, setRoleChangeNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
-  const [saveErrorCode, setSaveErrorCode] = useState<string | undefined>(undefined)
   const [fieldErrors, setFieldErrors] = useState<EmployeeFieldErrors>({})
   const [actionBanner, setActionBanner] = useState<{ tone: 'success' | 'error'; title: string; message: string } | null>(null)
   const lock = useRef(false)
+  const currentSession = useRef(false)
+  useLayoutEffect(() => {
+    currentSession.current = true
+    return () => { currentSession.current = false }
+  }, [])
+  const [pendingVerification, setPendingVerification] = useState<{ verify: () => Promise<EmployeeView>; confirm: (employee: EmployeeView) => void } | null>(null)
+  const [checkingWrite, setCheckingWrite] = useState(false)
+  const verificationError = 'Chưa xác minh được kết quả. Đối chiếu hồ sơ trước khi gửi lại.'
   const errorNoticeRef = useRef<HTMLDivElement | null>(null)
 
   // Edit modal state
@@ -111,14 +162,12 @@ export function EmployeesPage() {
   const [editDateOfBirth, setEditDateOfBirth] = useState('')
   const [editAddress, setEditAddress] = useState('')
   const [editDeptSelect, setEditDeptSelect] = useState('')
+  const [editDeptCustom, setEditDeptCustom] = useState('')
   const [editPosSelect, setEditPosSelect] = useState('')
-  const [editProfileChanged, setEditProfileChanged] = useState(false)
+  const [editPosCustom, setEditPosCustom] = useState('')
   const [editFieldErrors, setEditFieldErrors] = useState<EmployeeFieldErrors>({})
   const [editError, setEditError] = useState('')
-  const [editErrorCode, setEditErrorCode] = useState<string | undefined>(undefined)
   const [editBusy, setEditBusy] = useState(false)
-  const editLock = useRef(false)
-  const editErrorNoticeRef = useRef<HTMLDivElement | null>(null)
 
   // Inactivate modal state
   const [inactivatingEmployee, setInactivatingEmployee] = useState<EmployeeView | null>(null)
@@ -163,6 +212,9 @@ export function EmployeesPage() {
     const employees: EmployeeView[] = []
     for (let page = 0; ; page++) {
       const batch = await apiRequest<EmployeeView[]>('/employees', { query: { page, size: 100 }, signal })
+      if (!Array.isArray(batch) || batch.some(item => !item?.employeeId || !item.userId || typeof item.employeeCode !== 'string'
+        || typeof item.fullName !== 'string' || typeof item.email !== 'string' || !Array.isArray(item.roles)
+        || item.roles.some(code => typeof code !== 'string'))) throw new ApiError('Không đọc được hồ sơ nhân viên.', 502)
       employees.push(...batch)
       if (batch.length < 100) return employees
     }
@@ -170,25 +222,28 @@ export function EmployeesPage() {
 
   const loadRoles = useCallback(async (signal: AbortSignal) => {
     if (!canCreateEmployee) return [] as string[]
-    return apiRequest<string[]>('/employees/assignable-roles', { signal })
+    const roles = await apiRequest<string[]>('/employees/assignable-roles', { signal })
+    if (!Array.isArray(roles) || roles.some(item => typeof item !== 'string' || !item)) throw new ApiError('Danh mục vai trò chưa hợp lệ.', 502)
+    return [...new Set(roles)].filter(item => item !== 'PASSENGER' && item !== 'POS')
   }, [canCreateEmployee])
-
-  const loadProfileOptions = useCallback(async (signal: AbortSignal) => {
-    if (!canLoadProfileOptions) return [] as EmployeeProfileOption[]
-    return getEmployeeProfileOptions(signal)
-  }, [canLoadProfileOptions])
 
   const query = useReadQuery(`system-users:${access.userId}:${allowed}`, loadUsers)
   const employeesQuery = useReadQuery(`system-employees:${access.userId}:${canListEmployees}`, loadEmployees)
   const rolesQuery = useReadQuery(`system-assignable-roles:${access.userId}:${canCreateEmployee}`, loadRoles)
-  const profileOptionsQuery = useReadQuery(
-    employeeProfileOptionsQueryKey(access.userId, canLoadProfileOptions),
-    loadProfileOptions,
-  )
 
-  const profileOptions = useMemo(() => profileOptionsQuery.data ?? [], [profileOptionsQuery.data])
-  const profileOptionsReady = !profileOptionsQuery.loading && !profileOptionsQuery.error
-
+  const canLoadProfileOptions = canAccessEmployeeProfileOptions(access)
+  const needsOrg = !isAdmin && (creating || Boolean(editingEmployee)) && canLoadProfileOptions
+  const loadOrg = useCallback(async (signal: AbortSignal): Promise<EmployeeProfileOption[]> => {
+    if (!needsOrg) return []
+    return getEmployeeProfileOptions(signal)
+  }, [needsOrg])
+  const profileQuery = useReadQuery(employeeProfileOptionsQueryKey(access.userId, needsOrg), loadOrg)
+  const assignableRoles = rolesQuery.stale ? [] : rolesQuery.data ?? []
+  const canSubmitRole = !rolesQuery.stale && assignableRoles.includes(role)
+  const createOrg = (profileQuery.data ?? []).filter(option => option.role === role)
+  const editOrg = (profileQuery.data ?? []).filter(option => editingEmployee?.roles.includes(option.role))
+  const canManageRecord = (employee: EmployeeView) => isAdmin || (!employeesQuery.stale && isInternalEmployee(employee)
+    && employeesQuery.data?.some(item => item.employeeId === employee.employeeId && item.userId === employee.userId && isInternalEmployee(item)))
   const normalizedQuery = searchTerm.trim().toLocaleLowerCase('vi')
 
   const usersById = useMemo(() => {
@@ -197,45 +252,7 @@ export function EmployeesPage() {
     return map
   }, [query.data])
 
-  const unifiedRows = useMemo<UnifiedStaffRow[]>(() => {
-    const employees = employeesQuery.data ?? []
-    const employeeUserIds = new Set(employees.map(emp => emp.userId))
-    const empRows: UnifiedStaffRow[] = employees.map(emp => ({
-      kind: 'employee',
-      key: `emp:${emp.employeeId}`,
-      primaryName: emp.fullName,
-      secondaryLine: `${emp.employeeCode} · ${emp.email}`,
-      roleCodes: emp.roles,
-      roleText: emp.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò',
-      orgText: [emp.department, emp.position].filter(Boolean).join(' · ') || '—',
-      status: emp.status,
-      employee: emp,
-    }))
-    if (!isAdmin) return empRows
-    const accountRows: UnifiedStaffRow[] = (query.data ?? [])
-      .filter(user => !employeeUserIds.has(user.id))
-      .map(user => {
-        const apiRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : null
-        const resolvedRoles = apiRoles ?? []
-        const roleText = resolvedRoles.length > 0
-          ? resolvedRoles.map(code => roleLabels[code] ?? code).join(', ')
-          : 'Chưa có dữ liệu vai trò'
-        const rawDisplay = user.displayName?.trim()
-        const distinctDisplay = rawDisplay && rawDisplay.toLowerCase() !== user.username.trim().toLowerCase() ? rawDisplay : null
-        return {
-          kind: 'account',
-          key: `usr:${user.id}`,
-          primaryName: distinctDisplay ?? user.username,
-          secondaryLine: distinctDisplay ? user.username : '',
-          roleCodes: resolvedRoles,
-          roleText,
-          orgText: 'Chưa lập hồ sơ nhân viên',
-          status: user.status,
-          user,
-        }
-      })
-    return [...empRows, ...accountRows]
-  }, [employeesQuery.data, query.data, isAdmin])
+  const unifiedRows = useEmployeeRows(employeesQuery.data, query.data, isAdmin)
 
   const filteredRows = useMemo(() => unifiedRows.filter(row => {
     const userId = row.kind === 'employee' ? row.employee.userId : row.user.id
@@ -256,19 +273,6 @@ export function EmployeesPage() {
     return [row.primaryName, row.secondaryLine, row.roleText, row.orgText]
       .some(value => value.toLocaleLowerCase('vi').includes(normalizedQuery))
   }), [unifiedRows, usersById, accountStatusFilter, roleFilter, statusFilter, normalizedQuery])
-  const duplicateFullNames = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const emp of employeesQuery.data ?? []) {
-      const norm = emp.fullName.trim().toLocaleLowerCase('vi')
-      counts.set(norm, (counts.get(norm) ?? 0) + 1)
-    }
-    const dups = new Set<string>()
-    for (const [name, count] of counts) {
-      if (count > 1) dups.add(name)
-    }
-    return dups
-  }, [employeesQuery.data])
-
   const empTotalPages = Math.max(1, Math.ceil(filteredRows.length / empPageSize))
   const safeEmpPage = Math.min(empPage, empTotalPages)
   const pagedRows = filteredRows.slice((safeEmpPage - 1) * empPageSize, safeEmpPage * empPageSize)
@@ -283,11 +287,11 @@ export function EmployeesPage() {
     setDateOfBirth('')
     setAddress('')
     setDeptSelect('')
+    setDeptCustom('')
     setPosSelect('')
+    setPosCustom('')
     setRole('')
-    setRoleChangeNotice('')
     setSaveError('')
-    setSaveErrorCode(undefined)
     setFieldErrors({})
   }
 
@@ -297,62 +301,86 @@ export function EmployeesPage() {
     })
   }
 
-  function revealEditError() {
-    requestAnimationFrame(() => {
-      editErrorNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    })
-  }
-
   function handleRoleChange(nextRole: string) {
-    const reconciled = reconcileProfileOnRoleChange(profileOptions, nextRole, deptSelect, posSelect)
     setRole(nextRole)
-    setDeptSelect(reconciled.department)
-    setPosSelect(reconciled.position)
-    setRoleChangeNotice(
-      reconciled.cleared
-        ? 'Đã xóa lựa chọn bộ phận hoặc chức vụ trước đó do không còn phù hợp với vai trò mới.'
-        : '',
-    )
-    if (fieldErrors.role || fieldErrors.department || fieldErrors.position) {
-      setFieldErrors(prev => ({ ...prev, role: undefined, department: undefined, position: undefined }))
+    if (!isAdmin) { setDeptSelect(''); setPosSelect('') }
+    if (fieldErrors.role) setFieldErrors(prev => ({ ...prev, role: undefined }))
+  }
+
+  function resolveDepartmentValue(selectValue: string, customValue: string) {
+    return (selectValue === CUSTOM_OPTION ? customValue : selectValue).trim() || null
+  }
+
+  function resolvePositionValue(selectValue: string, customValue: string) {
+    return (selectValue === CUSTOM_OPTION ? customValue : selectValue).trim() || null
+  }
+
+  async function readEmployee(employeeId: string, userId?: string) {
+    const employee = await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(employeeId)}`)
+    if (employee?.employeeId !== employeeId || !employee.userId || (userId && employee.userId !== userId)
+      || typeof employee.fullName !== 'string' || typeof employee.email !== 'string'
+      || !Array.isArray(employee.roles) || (!isAdmin && !isInternalEmployee(employee))) throw new ApiError(verificationError, 502)
+    return employee
+  }
+
+  async function runProfileWrite(
+    write: () => Promise<EmployeeView>,
+    verify: (saved?: EmployeeView) => Promise<EmployeeView>,
+    confirm: (employee: EmployeeView) => void,
+  ) {
+    if (!currentSession.current) throw new ApiError('Phiên đăng nhập đã thay đổi.', 401)
+    let saved: EmployeeView | undefined
+    try {
+      saved = await write()
+    } catch (cause) {
+      if (mutationOutcomeUnknown(cause)) setPendingVerification({ verify: () => verify(), confirm })
+      throw cause
+    }
+    try {
+      confirm(await verify(saved))
+    } catch {
+      setPendingVerification({ verify: () => verify(), confirm })
+      throw new ApiError(verificationError, 502)
     }
   }
 
-  function handleCreateDepartmentChange(nextDept: string) {
-    setDeptSelect(nextDept)
-    setRoleChangeNotice('')
-    if (!nextDept) {
-      setPosSelect('')
-    } else {
-      const nextPositions = getPositionsForDepartment(profileOptions, [role], nextDept)
-      if (posSelect && !nextPositions.includes(posSelect)) {
-        setPosSelect('')
-      }
-    }
-    if (fieldErrors.department || fieldErrors.position) {
-      setFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
+  async function checkProfileWrite() {
+    if (!pendingVerification || lock.current || !canListEmployees) return
+    lock.current = true
+    setCheckingWrite(true)
+    try {
+      const verified = await pendingVerification.verify()
+      pendingVerification.confirm(verified)
+      setPendingVerification(null)
+    } catch {
+      setSaveError(verificationError)
+      setEditError(verificationError)
+      setInactivateError(verificationError)
+      setActionBanner({ tone: 'error', title: 'Kết quả chưa xác minh', message: verificationError })
+    } finally {
+      lock.current = false
+      setCheckingWrite(false)
     }
   }
 
-  function handleCreatePositionChange(nextPos: string) {
-    setPosSelect(nextPos)
-    setRoleChangeNotice('')
-    if (fieldErrors.position) {
-      setFieldErrors(prev => ({ ...prev, position: undefined }))
+  function ensureCurrentProfile(target: EmployeeView, current: EmployeeView) {
+    if (!sameEmployeeFields(current, target) || current.status !== target.status
+      || JSON.stringify([...current.roles].sort()) !== JSON.stringify([...target.roles].sort())) {
+      employeesQuery.retry()
+      throw new ApiError('Hồ sơ vừa thay đổi. Hãy mở lại bản mới trước khi lưu.', 409)
     }
   }
 
   async function submitEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (lock.current || !canCreateEmployee) return
+    if (lock.current || pendingVerification || !canCreateEmployee) return
     const code = employeeCode.trim()
     const name = fullName.trim()
     const mail = email.trim()
     const cleanGender = gender.trim()
     const cleanAddress = address.trim()
-    const selectedDept = deptSelect || null
-    const selectedPos = posSelect || null
-    const assignableRoles = rolesQuery.data ?? []
+    const cleanDept = resolveDepartmentValue(deptSelect, deptCustom)
+    const cleanPos = resolvePositionValue(posSelect, posCustom)
     const nextErrors: EmployeeFieldErrors = {}
     if (!code) nextErrors.employeeCode = 'Vui lòng nhập mã nhân viên.'
     else if (code.length > 50 || !EMPLOYEE_CODE_REGEX.test(code)) {
@@ -362,89 +390,78 @@ export function EmployeesPage() {
     else if (name.length > 180) nextErrors.fullName = 'Họ và tên tối đa 180 ký tự.'
     if (!mail) nextErrors.email = 'Vui lòng nhập email công việc.'
     else if (mail.length > 100) nextErrors.email = 'Email tối đa 100 ký tự.'
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
+    else if (!/^[^\s@]+@[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
     const phoneErr = validatePhone(phone)
     if (phoneErr) nextErrors.phone = phoneErr
     if (cleanGender.length > 50) nextErrors.gender = 'Giới tính tối đa 50 ký tự.'
     const dobErr = validateDateOfBirth(dateOfBirth)
     if (dobErr) nextErrors.dateOfBirth = dobErr
     if (cleanAddress.length > 350) nextErrors.address = 'Địa chỉ tối đa 350 ký tự.'
-    if (rolesQuery.error) {
-      nextErrors.role = 'Chưa tải được danh sách vai trò được phép phân công. Vui lòng tải lại.'
-    } else {
-      const roleErr = validateAssignableRoleSelection(role, assignableRoles)
-      if (roleErr) nextErrors.role = roleErr
+    if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
+    if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
+    if (!role) nextErrors.role = 'Vui lòng chọn vai trò.'
+    else if (!canSubmitRole) {
+      nextErrors.role = 'Vai trò đã chọn không thuộc danh sách vai trò được phép phân công.'
     }
-    if (selectedDept || selectedPos) {
-      if (profileOptionsQuery.loading || profileOptionsQuery.error) {
-        nextErrors.department = 'Danh mục bộ phận và chức vụ chưa sẵn sàng. Vui lòng tải lại danh mục hoặc để trống cả hai trường.'
-      } else if (!nextErrors.role) {
-        const pairErrors = validateProfilePairSelection(profileOptions, [role], selectedDept, selectedPos)
-        if (pairErrors.department) nextErrors.department = pairErrors.department
-        if (pairErrors.position) nextErrors.position = pairErrors.position
-      }
+    if (!isAdmin && (cleanDept || cleanPos) && (profileQuery.stale || !validEmployeeOrganization(createOrg, cleanDept, cleanPos))) {
+      nextErrors.position = 'Chọn cặp bộ phận và chức vụ được phép từ danh mục mới nhất.'
     }
     if (Object.keys(nextErrors).length > 0) {
       const formEl = event.currentTarget
       setFieldErrors(nextErrors)
       setSaveError('Vui lòng kiểm tra các thông tin còn thiếu hoặc chưa hợp lệ bên dưới.')
-      setSaveErrorCode(undefined)
       revealFormError()
       requestAnimationFrame(() => {
         formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       })
       return
     }
-    const payload = buildEmployeeCreateBody({
-      employeeCode: code,
-      fullName: name,
-      email: mail,
-      phone,
-      gender: cleanGender,
-      dateOfBirth,
-      address: cleanAddress,
-      department: selectedDept,
-      position: selectedPos,
-      role,
-    })
     lock.current = true
     setSaving(true)
     setSaveError('')
-    setSaveErrorCode(undefined)
     setFieldErrors({})
     try {
-      const rawCreated = await apiRequest<EmployeeView>('/employees', {
-        method: 'POST',
-        body: payload,
+      const allowedRoles = await loadRoles(new AbortController().signal)
+      if (!allowedRoles.includes(role)) throw new ApiError('', 403, 'EMPLOYEE_ROLE_FORBIDDEN')
+      const body = {
+        employeeCode: code, fullName: name, email: mail, phone: phone.trim() || null,
+        gender: cleanGender || null, dateOfBirth: dateOfBirth.trim() || null, address: cleanAddress || null,
+        department: cleanDept, position: cleanPos, role,
+      }
+      const matches = (employee: EmployeeView) => employee.employeeCode.toUpperCase() === code.toUpperCase()
+        && sameEmployeeFields(employee, body) && employee.roles.includes(role)
+      await runProfileWrite(() => apiRequest<EmployeeView>('/employees', { method: 'POST', body }), async saved => {
+        if (saved && (!saved.employeeId || !saved.userId || !Array.isArray(saved.roles) || !matches(saved))) throw new ApiError(verificationError, 502)
+        const scoped = saved ?? (await loadEmployees(new AbortController().signal)).find(item => matches(item))
+        if (!scoped) throw new ApiError(verificationError, 502)
+        const latest = await readEmployee(scoped.employeeId, scoped.userId)
+        if (!matches(latest)) throw new ApiError(verificationError, 502)
+        return latest
+      }, created => {
+        setActionBanner({
+          tone: 'success',
+          title: 'Đã bổ sung nhân sự mới',
+          message: created.status === 'PENDING_ACTIVATION'
+            ? `${created.fullName} (${created.employeeCode}) đang chờ kích hoạt. Yêu cầu gửi email đã vào hàng đợi.`
+            : `Đã xác minh hồ sơ ${created.fullName} (${created.employeeCode}).`,
+        })
+        setCreating(false)
+        resetForm()
+        employeesQuery.retry()
+        query.retry()
       })
-      const created = verifyEmployeeMutationResponse(rawCreated, {
-        fullName: payload.fullName,
-        email: payload.email,
-        role: payload.role,
-        department: payload.department,
-        position: payload.position,
-      })
-      setActionBanner({
-        tone: 'success',
-        title: 'Đã bổ sung nhân sự mới',
-        message: `Đã tạo nhân viên ${created.fullName} (${created.employeeCode}) với vai trò ${roleLabels[role] ?? role}. Tên đăng nhập là ${created.email}; email kích hoạt tài khoản (hiệu lực 7 ngày) đã được đưa vào hàng đợi gửi.`,
-      })
-      setCreating(false)
-      resetForm()
-      employeesQuery.retry()
-      query.retry()
     } catch (reason) {
       const text = apiErrorText(reason, 'Chưa tạo được tài khoản nhân viên.')
       if (reason instanceof ApiError) {
-        setSaveErrorCode(reason.code)
         if (reason.code === 'EMPLOYEE_EMAIL_EXISTS') setFieldErrors({ email: text })
         else if (reason.code === 'EMPLOYEE_CODE_EXISTS') setFieldErrors({ employeeCode: text })
-        else if (reason.code === 'EMPLOYEE_ROLE_FORBIDDEN') setFieldErrors({ role: text })
-        else if (reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
-          setFieldErrors({ department: text, position: text })
+        else if (reason.code === 'EMPLOYEE_ROLE_FORBIDDEN') {
+          setFieldErrors({ role: text })
+          rolesQuery.retry()
+        } else if (reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
+          setFieldErrors({ position: text })
+          profileQuery.retry()
         }
-      } else {
-        setSaveErrorCode(undefined)
       }
       setSaveError(text)
       revealFormError()
@@ -455,6 +472,10 @@ export function EmployeesPage() {
   }
 
   function openEditModal(emp: EmployeeView) {
+    if (!canManageRecord(emp) || pendingVerification) return
+    const org = isAdmin ? resolveOrgSelectState(emp.department, emp.position) : {
+      deptSelect: emp.department ?? '', posSelect: emp.position ?? '', deptCustom: '', posCustom: '',
+    }
     setEditingEmployee(emp)
     setEditFullName(emp.fullName)
     setEditEmail(emp.email)
@@ -462,184 +483,130 @@ export function EmployeesPage() {
     setEditGender(emp.gender ?? '')
     setEditDateOfBirth(emp.dateOfBirth ?? '')
     setEditAddress(emp.address ?? '')
-    setEditDeptSelect('')
-    setEditPosSelect('')
-    setEditProfileChanged(false)
+    setEditDeptSelect(org.deptSelect)
+    setEditDeptCustom(org.deptCustom)
+    setEditPosSelect(org.posSelect)
+    setEditPosCustom(org.posCustom)
     setEditFieldErrors({})
     setEditError('')
-    setEditErrorCode(undefined)
-  }
-
-  function handleEditDepartmentChange(nextDept: string) {
-    if (!editingEmployee) return
-    setEditProfileChanged(true)
-    setEditDeptSelect(nextDept)
-    if (!nextDept) {
-      setEditPosSelect('')
-    } else {
-      const currentPos = editProfileChanged ? editPosSelect : (editingEmployee.position ?? '')
-      const nextPositions = getPositionsForDepartment(profileOptions, editingEmployee.roles, nextDept)
-      setEditPosSelect(currentPos && nextPositions.includes(currentPos) ? currentPos : '')
-    }
-    if (editFieldErrors.department || editFieldErrors.position) {
-      setEditFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
-    }
-  }
-
-  function handleEditPositionChange(nextPos: string) {
-    if (!editingEmployee) return
-    const currentDept = editProfileChanged ? editDeptSelect : (editingEmployee.department ?? '')
-    setEditProfileChanged(true)
-    setEditDeptSelect(currentDept)
-    setEditPosSelect(nextPos)
-    if (editFieldErrors.position) {
-      setEditFieldErrors(prev => ({ ...prev, position: undefined }))
-    }
   }
 
   async function submitEditEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editingEmployee || editLock.current || editBusy || !canUpdateEmployee) return
+    if (!editingEmployee || lock.current || pendingVerification || !canUpdateEmployee || !canManageRecord(editingEmployee)) return
     const name = editFullName.trim()
     const mail = editEmail.trim()
     const cleanGender = editGender.trim()
     const cleanAddress = editAddress.trim()
-    const originalProfile: EmployeeProfilePair = {
-      department: editingEmployee.department === undefined ? null : editingEmployee.department,
-      position: editingEmployee.position === undefined ? null : editingEmployee.position,
-    }
-    const selectedProfile: EmployeeProfilePair = {
-      department: editDeptSelect || null,
-      position: editPosSelect || null,
-    }
+    const cleanDept = resolveDepartmentValue(editDeptSelect, editDeptCustom)
+    const cleanPos = resolvePositionValue(editPosSelect, editPosCustom)
     const nextErrors: EmployeeFieldErrors = {}
     if (!name) nextErrors.fullName = 'Vui lòng nhập họ và tên.'
     else if (name.length > 180) nextErrors.fullName = 'Họ và tên tối đa 180 ký tự.'
     if (!mail) nextErrors.email = 'Vui lòng nhập email công việc.'
     else if (mail.length > 100) nextErrors.email = 'Email tối đa 100 ký tự.'
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
+    else if (!/^[^\s@]+@[^\s@]+$/.test(mail)) nextErrors.email = 'Email chưa đúng định dạng.'
     const phoneErr = validatePhone(editPhone)
     if (phoneErr) nextErrors.phone = phoneErr
     if (cleanGender.length > 50) nextErrors.gender = 'Giới tính tối đa 50 ký tự.'
     const dobErr = validateDateOfBirth(editDateOfBirth)
     if (dobErr) nextErrors.dateOfBirth = dobErr
     if (cleanAddress.length > 350) nextErrors.address = 'Địa chỉ tối đa 350 ký tự.'
-    if (editProfileChanged) {
-      if (profileOptionsQuery.loading || profileOptionsQuery.error) {
-        nextErrors.department = 'Danh mục bộ phận và chức vụ chưa sẵn sàng. Vui lòng tải lại danh mục hoặc giữ nguyên giá trị đã lưu.'
-      } else {
-        const pairErrors = validateProfilePairSelection(
-          profileOptions,
-          editingEmployee.roles,
-          selectedProfile.department,
-          selectedProfile.position,
-        )
-        if (pairErrors.department) nextErrors.department = pairErrors.department
-        if (pairErrors.position) nextErrors.position = pairErrors.position
-      }
+    if (cleanDept && cleanDept.length > 150) nextErrors.department = 'Bộ phận tối đa 150 ký tự.'
+    if (cleanPos && cleanPos.length > 150) nextErrors.position = 'Chức vụ tối đa 150 ký tự.'
+    const orgChanged = cleanDept !== (editingEmployee.department ?? null) || cleanPos !== (editingEmployee.position ?? null)
+    if (!isAdmin && orgChanged && (cleanDept || cleanPos) && (profileQuery.stale || !validEmployeeOrganization(editOrg, cleanDept, cleanPos))) {
+      nextErrors.position = 'Chọn cặp bộ phận và chức vụ được phép từ danh mục mới nhất.'
     }
     if (Object.keys(nextErrors).length > 0) {
       const formEl = event.currentTarget
       setEditFieldErrors(nextErrors)
       setEditError('Vui lòng kiểm tra các thông tin còn thiếu hoặc chưa hợp lệ bên dưới.')
-      setEditErrorCode(undefined)
-      revealEditError()
       requestAnimationFrame(() => {
         formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       })
       return
     }
-    const payload = buildEmployeeUpdateBody({
-      fullName: name,
-      email: mail,
-      phone: editPhone,
-      gender: cleanGender,
-      dateOfBirth: editDateOfBirth,
-      address: cleanAddress,
-      originalProfile,
-      selectedProfile,
-      profileChanged: editProfileChanged,
-    })
-    editLock.current = true
+    lock.current = true
     setEditBusy(true)
     setEditError('')
-    setEditErrorCode(undefined)
     setEditFieldErrors({})
     try {
-      const rawUpdated = await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(editingEmployee.employeeId)}`, {
-        method: 'PUT',
-        body: payload,
+      const target = editingEmployee
+      const current = await readEmployee(target.employeeId, target.userId)
+      ensureCurrentProfile(target, current)
+      const body: EmployeeProfileInput = {
+        fullName: name, email: mail, phone: editPhone.trim() || null,
+        gender: cleanGender || null, dateOfBirth: editDateOfBirth.trim() || null,
+        address: cleanAddress || null, department: cleanDept, position: cleanPos,
+      }
+      const path = `/employees/${encodeURIComponent(target.employeeId)}`
+      await runProfileWrite(() => apiRequest<EmployeeView>(path, { method: 'PUT', body }), async saved => {
+        const matches = (record: EmployeeView) => record?.employeeId === target.employeeId && record.userId === target.userId
+          && sameEmployeeFields(record, body)
+        if (saved && !matches(saved)) throw new ApiError(verificationError, 502)
+        const latest = await readEmployee(target.employeeId, target.userId)
+        if (!matches(latest)) throw new ApiError(verificationError, 502)
+        return latest
+      }, updated => {
+        setEditingEmployee(null)
+        setActionBanner({ tone: 'success', title: 'Đã cập nhật hồ sơ nhân viên', message: `Đã đối chiếu hồ sơ ${updated.fullName} (${updated.employeeCode}).` })
+        employeesQuery.retry()
+        query.retry()
       })
-      const updated = verifyEmployeeMutationResponse(rawUpdated, {
-        employeeId: editingEmployee.employeeId,
-        fullName: payload.fullName,
-        email: payload.email,
-        department: payload.department,
-        position: payload.position,
-      })
-      setEditingEmployee(null)
-      setEditProfileChanged(false)
-      setActionBanner({
-        tone: 'success',
-        title: 'Đã cập nhật hồ sơ nhân viên',
-        message: `Đã lưu thay đổi cho ${updated.fullName} (${updated.employeeCode}).`,
-      })
-      employeesQuery.retry()
-      query.retry()
     } catch (reason) {
       const text = apiErrorText(reason, 'Chưa cập nhật được hồ sơ nhân viên.')
-      if (reason instanceof ApiError) {
-        setEditErrorCode(reason.code)
-        if (reason.code === 'EMPLOYEE_EMAIL_EXISTS') {
-          setEditFieldErrors({ email: text })
-        } else if (reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
-          setEditFieldErrors({ department: text, position: text })
-        }
-      } else {
-        setEditErrorCode(undefined)
+      if (reason instanceof ApiError && reason.code === 'EMPLOYEE_EMAIL_EXISTS') {
+        setEditFieldErrors({ email: text })
+      } else if (reason instanceof ApiError && reason.code === 'EMPLOYEE_PROFILE_OPTION_INVALID') {
+        setEditFieldErrors({ position: text })
+        profileQuery.retry()
       }
       setEditError(text)
-      revealEditError()
     } finally {
-      editLock.current = false
+      lock.current = false
       setEditBusy(false)
     }
   }
 
   async function submitInactivate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!inactivatingEmployee || inactivateBusy || !canChangeStatus) return
+    if (!inactivatingEmployee || lock.current || pendingVerification || !canChangeStatus || !canManageRecord(inactivatingEmployee) || inactivatingEmployee.userId === access.userId) return
     const reason = inactivateReason.trim()
-    if (!reason) {
-      setInactivateError('Vui lòng nhập lý do vô hiệu hóa tài khoản nhân viên.')
+    if (!reason || reason.length > 500) {
+      setInactivateError('Nhập lý do vô hiệu hóa từ 1 đến 500 ký tự.')
       return
     }
+    lock.current = true
     setInactivateBusy(true)
     setInactivateError('')
     try {
-      await apiRequest<EmployeeView>(`/employees/${encodeURIComponent(inactivatingEmployee.employeeId)}/inactivate`, {
-        method: 'POST',
-        body: { reason },
-      })
       const target = inactivatingEmployee
-      setInactivatingEmployee(null)
-      setInactivateReason('')
-      setActionBanner({
-        tone: 'success',
-        title: 'Đã vô hiệu hóa tài khoản nhân viên',
-        message: `Tài khoản ${target.fullName} (${target.employeeCode}) đã được chuyển sang trạng thái ngừng hoạt động.`,
+      ensureCurrentProfile(target, await readEmployee(target.employeeId, target.userId))
+      const path = `/employees/${encodeURIComponent(target.employeeId)}/inactivate`
+      await runProfileWrite(() => apiRequest<EmployeeView>(path, { method: 'POST', body: { reason } }), async saved => {
+        if (saved && (saved.employeeId !== target.employeeId || saved.userId !== target.userId || saved.status !== 'INACTIVE')) throw new ApiError(verificationError, 502)
+        const latest = await readEmployee(target.employeeId, target.userId)
+        if (latest.status !== 'INACTIVE') throw new ApiError(verificationError, 502)
+        return latest
+      }, latest => {
+        setInactivatingEmployee(null)
+        setInactivateReason('')
+        setActionBanner({ tone: 'success', title: 'Đã ngừng hoạt động hồ sơ', message: `Đã đối chiếu hồ sơ ${latest.fullName} (${latest.employeeCode}).` })
+        employeesQuery.retry()
+        query.retry()
       })
-      employeesQuery.retry()
-      query.retry()
     } catch (reasonErr) {
       setInactivateError(apiErrorText(reasonErr, 'Chưa thể vô hiệu hóa tài khoản nhân viên.'))
     } finally {
+      lock.current = false
       setInactivateBusy(false)
     }
   }
 
   async function retryActivationEmail(emp: EmployeeView) {
-    if (!canUpdateEmployee || retryingEmployeeId) return
+    if (!canUpdateEmployee || lock.current || pendingVerification || retryingEmployeeId || !canManageRecord(emp) || emp.status !== 'PENDING_ACTIVATION') return
+    lock.current = true
     setRetryingEmployeeId(emp.employeeId)
     setActionBanner(null)
     try {
@@ -655,60 +622,38 @@ export function EmployeesPage() {
       setActionBanner({
         tone: 'error',
         title: 'Chưa gửi lại được email kích hoạt',
-        message: apiErrorText(reasonErr, 'Chưa gửi lại được email kích hoạt. Vui lòng thử lại sau.'),
+        message: mutationOutcomeUnknown(reasonErr) ? 'Chưa xác minh được yêu cầu gửi email. Kiểm tra trạng thái hồ sơ trước khi gửi lại.' : apiErrorText(reasonErr, 'Chưa gửi lại được email kích hoạt.'),
       })
     } finally {
+      employeesQuery.retry()
+      query.retry()
+      lock.current = false
       setRetryingEmployeeId(null)
     }
   }
 
-  const createDepartments = useMemo(
-    () => (role ? getDepartmentsForRoles(profileOptions, [role]) : []),
-    [profileOptions, role],
-  )
-  const createPositions = useMemo(
-    () => (role && deptSelect ? getPositionsForDepartment(profileOptions, [role], deptSelect) : []),
-    [profileOptions, role, deptSelect],
-  )
-  const editOriginalProfile = useMemo<EmployeeProfilePair | null>(
-    () => editingEmployee
-      ? {
-          department: editingEmployee.department === undefined ? null : editingEmployee.department,
-          position: editingEmployee.position === undefined ? null : editingEmployee.position,
-        }
-      : null,
-    [editingEmployee],
-  )
-  const editHistoricalOutsideCatalog = useMemo(
-    () => Boolean(
-      editingEmployee &&
-      editOriginalProfile &&
-      profileOptionsReady &&
-      isHistoricalProfileOutsideCatalog(profileOptions, editingEmployee.roles, editOriginalProfile),
-    ),
-    [editingEmployee, editOriginalProfile, profileOptionsReady, profileOptions],
-  )
-  const editActiveDept = editProfileChanged ? editDeptSelect : (editingEmployee?.department ?? '')
-  const editActivePos = editProfileChanged ? editPosSelect : (editingEmployee?.position ?? '')
-  const editDepartments = useMemo(
-    () => (editingEmployee ? getDepartmentsForRoles(profileOptions, editingEmployee.roles) : []),
-    [profileOptions, editingEmployee],
-  )
-  const editPositions = useMemo(
-    () => (editingEmployee && editActiveDept ? getPositionsForDepartment(profileOptions, editingEmployee.roles, editActiveDept) : []),
-    [profileOptions, editingEmployee, editActiveDept],
-  )
-  const editHasSavedProfile = Boolean(editOriginalProfile?.department || editOriginalProfile?.position)
-  const editShowHistoricalSummary = Boolean(
-    editingEmployee &&
-    !editProfileChanged &&
-    (editHistoricalOutsideCatalog || (Boolean(profileOptionsQuery.error) && editHasSavedProfile)),
-  )
+  const departments = [...new Set(createOrg.map(option => option.department))]
+  const editDepartments = [...new Set([...editOrg.map(option => option.department), editingEmployee?.department ?? ''].filter(Boolean))]
+  const createPositions = isAdmin ? (departmentPositions[deptSelect] ?? [])
+    : [...new Set(createOrg.filter(option => option.department === deptSelect).map(option => option.position))]
+  const editPositions = isAdmin ? (departmentPositions[editDeptSelect] ?? []) : [...new Set([
+    ...editOrg.filter(option => option.department === editDeptSelect).map(option => option.position),
+    editingEmployee?.department === editDeptSelect ? editingEmployee?.position ?? '' : '',
+  ].filter(Boolean))]
+  const verifyButton = pendingVerification && <Button autoWidth busy={checkingWrite} onClick={() => void checkProfileWrite()}>Đối chiếu kết quả</Button>
+  const profileNotice = !isAdmin && profileQuery.stale && <div className={styles.formMessage}>
+    {profileQuery.error ? <Notice title="Chưa tải được bộ phận và chức vụ" tone="warning">
+      <p>Có thể lưu hồ sơ mà không đổi cặp bộ phận và chức vụ.</p>
+      <Button tone="secondary" onClick={profileQuery.retry}>Tải lại danh mục</Button>
+    </Notice> : <Loading label="Đang tải bộ phận và chức vụ…" />}
+  </div>
   const selectedRow = unifiedRows.find(row => (row.kind === 'employee' ? row.employee.userId : row.user.id) === selectedAccount)
   const detailEmployee = detailEmployeeId
-    ? (employeesQuery.data ?? []).find(emp => emp.employeeId === detailEmployeeId) ?? null
+    ? (employeesQuery.data ?? []).find(emp => emp.employeeId === detailEmployeeId && (isAdmin || isInternalEmployee(emp))) ?? null
     : null
-  const hasIdentityData = !query.error && (query.data?.length ?? 0) > 0
+  const hasIdentityData = !query.stale && (query.data?.length ?? 0) > 0
+  const listLoading = employeesQuery.loading || (isAdmin || Boolean(accountStatusFilter)) && query.loading
+  const listError = employeesQuery.error ?? (isAdmin || accountStatusFilter ? query.error : null)
 
   return (
     <AdminShell>
@@ -721,12 +666,14 @@ export function EmployeesPage() {
               <Button
                 tone="secondary"
                 autoWidth
+                disabled={Boolean(pendingVerification)}
                 onClick={() => setImportingExcel(true)}
               >
                 Nhập Excel
               </Button>
               <Button
                 autoWidth
+                disabled={Boolean(pendingVerification)}
                 onClick={() => {
                   resetForm()
                   setCreating(true)
@@ -739,6 +686,8 @@ export function EmployeesPage() {
         }
       />
 
+      {pendingVerification && !creating && !editingEmployee && !inactivatingEmployee &&
+        <Notice title="Cần đối chiếu thao tác nhân sự" tone="warning"><p>{verificationError}</p>{verifyButton}</Notice>}
       {actionBanner && (
         <Notice title={actionBanner.title} tone={actionBanner.tone}>
           {actionBanner.message}
@@ -809,22 +758,22 @@ export function EmployeesPage() {
               )}
             </div>
 
-            {!(query.loading || (canListEmployees && employeesQuery.loading)) && !query.error && !employeesQuery.error && (
+            {!listLoading && !listError && (
               <div style={{ fontSize: 'var(--text-sm, 13px)', color: 'var(--ui-muted)', fontVariantNumeric: 'tabular-nums' }}>
                 Hiển thị {filteredRows.length} / {unifiedRows.length} nhân sự
               </div>
             )}
 
-            {(query.loading || (canListEmployees && employeesQuery.loading)) && <Loading label="Đang tải danh sách nhân sự…" />}
-            {(query.error || employeesQuery.error) && (
+            {listLoading && <Loading label="Đang tải danh sách nhân sự…" />}
+            {listError && (
               <Notice title="Không tải được danh sách nhân sự" tone="error">
-                {(employeesQuery.error ?? query.error)?.message}{' '}
+                {listError.message}{' '}
                 <Button tone="secondary" size="compact" autoWidth onClick={() => { query.retry(); if (canListEmployees) employeesQuery.retry() }}>
                   Thử lại
                 </Button>
               </Notice>
             )}
-            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length === 0 && (
+            {!listLoading && !listError && filteredRows.length === 0 && (
               <Empty title={hasFilters ? 'Không tìm thấy nhân sự phù hợp' : 'Chưa có nhân sự nào trong danh sách'}>
                 {hasFilters && (
                   <Button tone="secondary" size="compact" autoWidth onClick={() => { setSearchTerm(''); setRoleFilter(''); setStatusFilter(''); setAccountStatusFilter(''); setEmpPage(1) }}>
@@ -833,7 +782,7 @@ export function EmployeesPage() {
                 )}
               </Empty>
             )}
-            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
+            {!listLoading && !listError && filteredRows.length > 0 && (
               isAdmin ? (
                 <DataTable
                   label="Danh sách tài khoản và phân quyền"
@@ -912,14 +861,12 @@ export function EmployeesPage() {
               ) : (
                 <DataTable
                   label="Danh sách nhân viên"
-                  headers={['Họ và tên', 'Vai trò', 'Bộ phận', 'Tình trạng', 'Chi tiết']}
+                  headers={['Nhân viên', 'Mã nhân viên', 'Chức vụ hoặc vai trò', 'Bộ phận', 'Trạng thái hồ sơ', 'Chi tiết']}
                 >
                   {pagedRows.map(row => {
                     if (row.kind !== 'employee') return null
                     const emp = row.employee
-                    const linkedAccount = usersById.get(emp.userId)
-                    const unifiedStatus = resolveUnifiedEmployeeStatus(emp.status, linkedAccount?.status)
-                    const hasDuplicateName = duplicateFullNames.has(emp.fullName.trim().toLocaleLowerCase('vi'))
+                    const profile = accountStatus(emp.status)
                     return (
                       <tr key={row.key}>
                         <th scope="row">
@@ -927,11 +874,11 @@ export function EmployeesPage() {
                             <EmployeeAvatar name={emp.fullName} userId={emp.userId} size="sm" />
                             <div className={styles.staffCellCopy}>
                               <span className={styles.staffName}>{emp.fullName}</span>
-                              {hasDuplicateName && <small className={styles.employeeCode}>{emp.employeeCode}</small>}
                             </div>
                           </div>
                         </th>
-                        <td>{row.roleText}</td>
+                        <td>{emp.employeeCode}</td>
+                        <td>{emp.position || row.roleText}</td>
                         <td>
                           <span className={emp.department ? undefined : styles.mutedText}>
                             {emp.department || 'Chưa cập nhật'}
@@ -939,8 +886,7 @@ export function EmployeesPage() {
                         </td>
                         <td>
                           <div className={styles.statusCell}>
-                            <Badge label={unifiedStatus.label} tone={unifiedStatus.tone} />
-                            {unifiedStatus.note && <span className={styles.statusNote}>{unifiedStatus.note}</span>}
+                            <Badge label={profile.label} tone={profile.tone} />
                           </div>
                         </td>
                         <td>
@@ -959,7 +905,7 @@ export function EmployeesPage() {
                 </DataTable>
               )
             )}
-            {!query.loading && !(canListEmployees && employeesQuery.loading) && !query.error && !employeesQuery.error && filteredRows.length > 0 && (
+            {!listLoading && !listError && filteredRows.length > 0 && (
               <HrPagination
                 page={safeEmpPage}
                 pageSize={empPageSize}
@@ -982,7 +928,7 @@ export function EmployeesPage() {
           variant="drawer"
           large
           busy={saving}
-          protectChanges={Boolean(employeeCode || fullName || email || phone || gender || dateOfBirth || address || deptSelect || posSelect || role)}
+          protectChanges={Boolean(employeeCode || fullName || email || phone || gender || dateOfBirth || address || deptSelect || deptCustom || posSelect || posCustom || role)}
           title="Thêm nhân viên mới"
           description="Liên kết kích hoạt có hiệu lực 7 ngày."
           onClose={() => setCreating(false)}
@@ -991,37 +937,16 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={saving} data-overlay-dismiss onClick={() => setCreating(false)}>
                 Hủy
               </Button>
-              <Button
-                type="submit"
-                form="create-employee-form"
-                busy={saving}
-                disabled={saving || rolesQuery.loading || Boolean(rolesQuery.error) || (rolesQuery.data?.length ?? 0) === 0}
-              >
+              {verifyButton || <Button type="submit" form="create-employee-form" busy={saving} disabled={saving || !canSubmitRole}>
                 {saving ? 'Đang tạo…' : 'Tạo nhân viên'}
-              </Button>
+              </Button>}
             </>
           }
         >
           <form id="create-employee-form" noValidate onSubmit={submitEmployee} className={styles.employeeForm}>
             {saveError && (
               <div ref={errorNoticeRef} className={styles.formMessage}>
-                <Notice title="Chưa tạo được nhân viên" tone="error">
-                  {saveError}
-                  {saveErrorCode === 'EMPLOYEE_PROFILE_OPTION_INVALID' && (
-                    <div className={styles.noticeActions}>
-                      <Button
-                        type="button"
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        disabled={saving || profileOptionsQuery.loading}
-                        onClick={() => profileOptionsQuery.retry()}
-                      >
-                        Tải lại danh mục
-                      </Button>
-                    </div>
-                  )}
-                </Notice>
+                <Notice title="Chưa tạo được nhân viên" tone="error">{saveError}</Notice>
               </div>
             )}
 
@@ -1091,7 +1016,7 @@ export function EmployeesPage() {
               />
             </Field>
 
-            <h3 className={styles.formHeading}>Thông tin tài khoản</h3>
+            <h3 className={styles.formHeading}>Thông tin công việc</h3>
             <Field htmlFor="emp-code" label="Mã nhân viên *" hint="Chữ không dấu, số, dấu chấm/gạch ngang/dưới (tối đa 50 ký tự)." error={fieldErrors.employeeCode}>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <input
@@ -1122,160 +1047,113 @@ export function EmployeesPage() {
                 </Button>
               </div>
             </Field>
-            <Field htmlFor="emp-email" label="Email đăng nhập *" hint="Nhân viên sẽ nhận email kích hoạt tài khoản sau khi tạo hồ sơ." error={fieldErrors.email}>
-              <input
-                id="emp-email"
-                type="email"
+            <Field htmlFor="emp-role" label="Vai trò *" error={fieldErrors.role}>
+              <select
+                id="emp-role"
                 required
-                maxLength={100}
-                value={email}
-                disabled={saving}
-                aria-invalid={Boolean(fieldErrors.email)}
-                onChange={e => {
-                  setEmail(e.target.value)
-                  if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
-                }}
-              />
-            </Field>
-
-            <h3 className={styles.formHeading}>Thông tin công việc</h3>
-            {rolesQuery.error && (
-              <div className={styles.formMessage}>
-                <Notice title="Chưa tải được danh sách vai trò" tone="error">
-                  {apiErrorText(rolesQuery.error, 'Không tải được danh sách vai trò được phép phân công.')}
-                  <div className={styles.noticeActions}>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => rolesQuery.retry()}>
-                      Thử lại
-                    </Button>
-                  </div>
-                </Notice>
-              </div>
-            )}
-            {profileOptionsQuery.error && (
-              <div className={styles.formMessage}>
-                <Notice title="Chưa tải được danh mục bộ phận và chức vụ" tone="error">
-                  {apiErrorText(profileOptionsQuery.error, 'Không tải được danh mục bộ phận và chức vụ.')} Bạn vẫn có thể để trống cả hai trường hoặc thử tải lại danh mục.
-                  <div className={styles.noticeActions}>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => profileOptionsQuery.retry()}>
-                      Tải lại danh mục
-                    </Button>
-                  </div>
-                </Notice>
-              </div>
-            )}
-            {roleChangeNotice && (
-              <div className={styles.formMessage} role="status">
-                <Notice title="Đã cập nhật lựa chọn công việc" tone="info">
-                  {roleChangeNotice}
-                </Notice>
-              </div>
-            )}
-            <div className={styles.detailSpanFull}>
-              <Field
-                htmlFor="emp-role"
-                label="Vai trò tài khoản *"
-                hint={
-                  !rolesQuery.loading && !rolesQuery.error && (rolesQuery.data?.length ?? 0) === 0
-                    ? 'Tài khoản hiện tại chưa được cấp quyền phân công vai trò nhân sự.'
-                    : 'Chọn vai trò trước để lọc bộ phận và chức vụ phù hợp.'
-                }
-                error={fieldErrors.role}
+                value={role}
+                disabled={saving || rolesQuery.stale || Boolean(pendingVerification)}
+                aria-invalid={Boolean(fieldErrors.role)}
+                onChange={e => handleRoleChange(e.target.value)}
               >
-                <select
-                  id="emp-role"
-                  required
-                  value={role}
-                  disabled={saving || rolesQuery.loading || Boolean(rolesQuery.error) || (rolesQuery.data?.length ?? 0) === 0}
-                  aria-invalid={Boolean(fieldErrors.role)}
-                  onChange={e => handleRoleChange(e.target.value)}
-                >
-                  <option value="">
-                    {rolesQuery.loading
-                      ? 'Đang tải vai trò…'
-                      : (rolesQuery.data?.length ?? 0) === 0
-                        ? 'Không có vai trò được phép phân công'
-                        : 'Chọn vai trò tài khoản'}
+                <option value="">{rolesQuery.loading || rolesQuery.refreshing ? 'Đang xác minh vai trò…' : 'Chọn vai trò'}</option>
+                {role && !assignableRoles.includes(role) && <option value={role} disabled>{roleLabels[role] ?? 'Vai trò đã chọn'} · Chưa xác minh</option>}
+                {assignableRoles.map(item => (
+                  <option key={item} value={item}>
+                    {roleLabels[item] ?? item}
                   </option>
-                  {(rolesQuery.data ?? []).filter(item => item !== 'PASSENGER' && item !== 'POS').map(item => (
-                    <option key={item} value={item}>
-                      {roleLabels[item] ?? item}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <Field
-              htmlFor="emp-dept"
-              label="Bộ phận"
-              hint={
-                !role
-                  ? 'Chọn vai trò tài khoản trước để xem bộ phận phù hợp.'
-                  : profileOptionsQuery.loading
-                    ? 'Đang tải danh mục bộ phận…'
-                    : profileOptionsQuery.error
-                      ? 'Chưa tải được danh mục bộ phận.'
-                      : createDepartments.length === 0
-                        ? 'Vai trò này chưa có bộ phận trong danh mục hiện hành; có thể để trống.'
-                        : 'Có thể để trống cả bộ phận và chức vụ.'
-              }
-              error={fieldErrors.department}
-            >
+                ))}
+              </select>
+            </Field>
+            {rolesQuery.error ? <div className={styles.formMessage}><Notice title="Chưa xác minh quyền cấp vai trò" tone="error">
+              <Button tone="secondary" onClick={rolesQuery.retry}>Tải lại vai trò</Button>
+            </Notice></div> : !rolesQuery.stale && !assignableRoles.length ? <div className={styles.formMessage}><Notice title="Không có vai trò được phép cấp" tone="warning">
+              <Button tone="secondary" onClick={rolesQuery.retry}>Tải lại vai trò</Button>
+            </Notice></div> : null}
+            {profileNotice}
+            <Field htmlFor="emp-dept" label="Bộ phận" error={fieldErrors.department}>
               <select
                 id="emp-dept"
                 value={deptSelect}
-                disabled={saving || !role || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || createDepartments.length === 0}
-                aria-invalid={Boolean(fieldErrors.department)}
-                onChange={e => handleCreateDepartmentChange(e.target.value)}
+                disabled={saving || (!isAdmin && (!role || profileQuery.stale))}
+                onChange={e => {
+                  const next = e.target.value
+                  setDeptSelect(next)
+                  if (next !== CUSTOM_OPTION) setDeptCustom('')
+                  const nextList = isAdmin ? departmentPositions[next] ?? [] : createOrg.filter(option => option.department === next).map(option => option.position)
+                  if (posSelect && posSelect !== CUSTOM_OPTION && !nextList.includes(posSelect)) {
+                    setPosSelect('')
+                  }
+                }}
               >
-                <option value="">
-                  {!role
-                    ? 'Chọn vai trò trước'
-                    : profileOptionsQuery.loading
-                      ? 'Đang tải bộ phận…'
-                      : 'Chưa chọn bộ phận'}
-                </option>
-                {createDepartments.map(item => (
+                <option value="">Chưa chọn bộ phận</option>
+                {(isAdmin ? departmentList : departments).map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
               </select>
             </Field>
-            <Field
-              htmlFor="emp-pos"
-              label="Chức vụ"
-              hint={
-                !role
-                  ? 'Chọn vai trò tài khoản và bộ phận trước.'
-                  : !deptSelect
-                    ? 'Chọn bộ phận để lọc chức vụ phù hợp.'
-                    : profileOptionsQuery.loading
-                      ? 'Đang tải danh mục chức vụ…'
-                      : createPositions.length === 0
-                        ? 'Chưa có chức vụ phù hợp cho bộ phận đã chọn.'
-                        : 'Chọn chức vụ theo danh mục của vai trò và bộ phận.'
-              }
-              error={fieldErrors.position}
-            >
+            {deptSelect === CUSTOM_OPTION && (
+              <Field htmlFor="emp-dept-custom" label="Tên bộ phận khác" error={fieldErrors.department}>
+                <input
+                  id="emp-dept-custom"
+                  maxLength={150}
+                  value={deptCustom}
+                  disabled={saving}
+                  placeholder="Nhập tên bộ phận"
+                  onChange={e => setDeptCustom(e.target.value)}
+                />
+              </Field>
+            )}
+            <Field htmlFor="emp-pos" label="Chức vụ" error={fieldErrors.position}>
               <select
                 id="emp-pos"
                 value={posSelect}
-                disabled={saving || !role || !deptSelect || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || createPositions.length === 0}
-                aria-invalid={Boolean(fieldErrors.position)}
-                onChange={e => handleCreatePositionChange(e.target.value)}
+                disabled={saving || (!isAdmin && (!deptSelect || profileQuery.stale))}
+                onChange={e => {
+                  const next = e.target.value
+                  setPosSelect(next)
+                  if (next !== CUSTOM_OPTION) setPosCustom('')
+                }}
               >
-                <option value="">
-                  {!role
-                    ? 'Chọn vai trò trước'
-                    : !deptSelect
-                      ? 'Chọn bộ phận trước'
-                      : profileOptionsQuery.loading
-                        ? 'Đang tải chức vụ…'
-                        : 'Chưa chọn chức vụ'}
-                </option>
+                <option value="">Chưa chọn chức vụ</option>
                 {createPositions.map(item => (
                   <option key={item} value={item}>{item}</option>
                 ))}
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
               </select>
             </Field>
+            {posSelect === CUSTOM_OPTION && (
+              <Field htmlFor="emp-pos-custom" label="Tên chức vụ khác" error={fieldErrors.position}>
+                <input
+                  id="emp-pos-custom"
+                  maxLength={150}
+                  value={posCustom}
+                  disabled={saving}
+                  placeholder="Nhập tên chức vụ"
+                  onChange={e => setPosCustom(e.target.value)}
+                />
+              </Field>
+            )}
+
+            <h3 className={styles.formHeading}>Tài khoản đăng nhập</h3>
+            <div className={styles.detailSpanFull}>
+              <Field htmlFor="emp-email" label="Email đăng nhập *" hint="Nhân viên sẽ nhận email kích hoạt tài khoản sau khi tạo hồ sơ." error={fieldErrors.email}>
+                <input
+                  id="emp-email"
+                  type="email"
+                  required
+                  maxLength={100}
+                  value={email}
+                  disabled={saving}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  onChange={e => {
+                    setEmail(e.target.value)
+                    if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }))
+                  }}
+                />
+              </Field>
+            </div>
           </form>
         </Modal>
       )}
@@ -1292,7 +1170,8 @@ export function EmployeesPage() {
             editGender !== (editingEmployee.gender ?? '') ||
             editDateOfBirth !== (editingEmployee.dateOfBirth ?? '') ||
             editAddress !== (editingEmployee.address ?? '') ||
-            editProfileChanged
+            resolveDepartmentValue(editDeptSelect, editDeptCustom) !== (editingEmployee.department ?? null) ||
+            resolvePositionValue(editPosSelect, editPosCustom) !== (editingEmployee.position ?? null)
           }
           title={`Cập nhật hồ sơ · ${editingEmployee.employeeCode}`}
           description={
@@ -1306,39 +1185,14 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={editBusy} data-overlay-dismiss onClick={() => setEditingEmployee(null)}>
                 Hủy
               </Button>
-              <Button
-                type="submit"
-                form="edit-employee-form"
-                busy={editBusy}
-                disabled={editBusy || (editProfileChanged && (profileOptionsQuery.loading || Boolean(profileOptionsQuery.error)))}
-              >
+              {verifyButton || <Button type="submit" form="edit-employee-form" busy={editBusy} disabled={editBusy || !canManageRecord(editingEmployee)}>
                 {editBusy ? 'Đang lưu…' : 'Lưu thay đổi'}
-              </Button>
+              </Button>}
             </>
           }
         >
           <form id="edit-employee-form" noValidate onSubmit={submitEditEmployee} className={styles.employeeForm}>
-            {editError && (
-              <div ref={editErrorNoticeRef} className={styles.formMessage}>
-                <Notice title="Chưa cập nhật được nhân viên" tone="error">
-                  {editError}
-                  {editErrorCode === 'EMPLOYEE_PROFILE_OPTION_INVALID' && (
-                    <div className={styles.noticeActions}>
-                      <Button
-                        type="button"
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        disabled={editBusy || profileOptionsQuery.loading}
-                        onClick={() => profileOptionsQuery.retry()}
-                      >
-                        Tải lại danh mục
-                      </Button>
-                    </div>
-                  )}
-                </Notice>
-              </div>
-            )}
+            {editError && <div className={styles.formMessage}><Notice title="Chưa cập nhật được nhân viên" tone="error">{editError}</Notice></div>}
 
             <h3 className={styles.formHeading}>Thông tin cá nhân</h3>
             <Field htmlFor="edit-emp-name" label="Họ và tên *" error={editFieldErrors.fullName}>
@@ -1396,7 +1250,78 @@ export function EmployeesPage() {
               <input id="edit-emp-address" maxLength={350} value={editAddress} disabled={editBusy} placeholder="Số nhà, đường, quận/huyện, tỉnh/thành…" onChange={e => setEditAddress(e.target.value)} />
             </Field>
 
-            <h3 className={styles.formHeading}>Thông tin tài khoản</h3>
+            <h3 className={styles.formHeading}>Thông tin công việc</h3>
+            <div className={styles.readonlyStrip}>
+              <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
+              <span>Vai trò: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
+            </div>
+            {profileNotice}
+            <Field htmlFor="edit-emp-dept" label="Bộ phận" error={editFieldErrors.department}>
+              <select
+                id="edit-emp-dept"
+                value={editDeptSelect}
+                disabled={editBusy || (!isAdmin && profileQuery.stale)}
+                onChange={e => {
+                  const next = e.target.value
+                  setEditDeptSelect(next)
+                  if (next !== CUSTOM_OPTION) setEditDeptCustom('')
+                  const nextList = isAdmin ? departmentPositions[next] ?? [] : editOrg.filter(option => option.department === next).map(option => option.position)
+                  if (editPosSelect && editPosSelect !== CUSTOM_OPTION && !nextList.includes(editPosSelect)) {
+                    setEditPosSelect('')
+                  }
+                }}
+              >
+                <option value="">Chưa chọn bộ phận</option>
+                {(isAdmin ? departmentList : editDepartments).map(item => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
+              </select>
+            </Field>
+            {editDeptSelect === CUSTOM_OPTION && (
+              <Field htmlFor="edit-emp-dept-custom" label="Tên bộ phận khác" error={editFieldErrors.department}>
+                <input
+                  id="edit-emp-dept-custom"
+                  maxLength={150}
+                  value={editDeptCustom}
+                  disabled={editBusy}
+                  placeholder="Nhập tên bộ phận"
+                  onChange={e => setEditDeptCustom(e.target.value)}
+                />
+              </Field>
+            )}
+            <Field htmlFor="edit-emp-pos" label="Chức vụ" error={editFieldErrors.position}>
+              <select
+                id="edit-emp-pos"
+                value={editPosSelect}
+                disabled={editBusy || (!isAdmin && (!editDeptSelect || profileQuery.stale))}
+                onChange={e => {
+                  const next = e.target.value
+                  setEditPosSelect(next)
+                  if (next !== CUSTOM_OPTION) setEditPosCustom('')
+                }}
+              >
+                <option value="">Chưa chọn chức vụ</option>
+                {editPositions.map(item => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
+                {isAdmin && <option value={CUSTOM_OPTION}>Khác (nhập tay)</option>}
+              </select>
+            </Field>
+            {editPosSelect === CUSTOM_OPTION && (
+              <Field htmlFor="edit-emp-pos-custom" label="Tên chức vụ khác" error={editFieldErrors.position}>
+                <input
+                  id="edit-emp-pos-custom"
+                  maxLength={150}
+                  value={editPosCustom}
+                  disabled={editBusy}
+                  placeholder="Nhập tên chức vụ"
+                  onChange={e => setEditPosCustom(e.target.value)}
+                />
+              </Field>
+            )}
+
+            <h3 className={styles.formHeading}>Tài khoản đăng nhập</h3>
             <div className={styles.detailSpanFull}>
               <Field
                 htmlFor="edit-emp-email"
@@ -1419,150 +1344,6 @@ export function EmployeesPage() {
                 />
               </Field>
             </div>
-
-            <h3 className={styles.formHeading}>Thông tin công việc</h3>
-            <div className={styles.readonlyStrip}>
-              <span>Mã nhân viên: <strong>{editingEmployee.employeeCode}</strong></span>
-              <span>Vai trò tài khoản hiện tại: <strong>{editingEmployee.roles.map(r => roleLabels[r] ?? r).join(', ') || 'Chưa phân vai trò'}</strong></span>
-            </div>
-            {profileOptionsQuery.error && (
-              <div className={styles.formMessage}>
-                <Notice title="Chưa tải được danh mục bộ phận và chức vụ" tone="error">
-                  {apiErrorText(profileOptionsQuery.error, 'Không tải được danh mục bộ phận và chức vụ.')} Bạn vẫn có thể lưu thông tin cá nhân nếu giữ nguyên bộ phận và chức vụ hiện tại.
-                  <div className={styles.noticeActions}>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => profileOptionsQuery.retry()}>
-                      Tải lại danh mục
-                    </Button>
-                  </div>
-                </Notice>
-              </div>
-            )}
-            {editShowHistoricalSummary ? (
-              <div className={styles.profileContextCard}>
-                <div className={styles.profileContextHeader}>
-                  <strong>Giá trị bộ phận và chức vụ đang sử dụng</strong>
-                  {editHistoricalOutsideCatalog && <Badge label="Danh mục trước đây" tone="warning" />}
-                </div>
-                <div className={styles.profileContextValues}>
-                  <span>Bộ phận: <strong>{editingEmployee.department || 'Chưa cập nhật'}</strong></span>
-                  <span>Chức vụ: <strong>{editingEmployee.position || 'Chưa cập nhật'}</strong></span>
-                </div>
-                {editHistoricalOutsideCatalog && (
-                  <p className={styles.mutedText} style={{ margin: 0 }}>
-                    Thông tin bộ phận và chức vụ này được lưu từ danh mục trước đây. Bạn có thể giữ nguyên hoặc chọn lại từ danh mục hiện tại.
-                  </p>
-                )}
-                {!profileOptionsQuery.error && (
-                  <div className={styles.profileContextActions}>
-                    <Button
-                      type="button"
-                      tone="secondary"
-                      size="compact"
-                      autoWidth
-                      disabled={editBusy || profileOptionsQuery.loading}
-                      onClick={() => {
-                        setEditProfileChanged(true)
-                        setEditDeptSelect('')
-                        setEditPosSelect('')
-                        setEditFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
-                      }}
-                    >
-                      Chọn lại từ danh mục hiện tại
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                {editHistoricalOutsideCatalog && editProfileChanged && (
-                  <div className={styles.profileContextCard}>
-                    <div className={styles.profileContextHeader}>
-                      <span>
-                        Đang thay đổi từ giá trị trước đây:{' '}
-                        <strong>{[editingEmployee.department, editingEmployee.position].filter(Boolean).join(' · ') || 'Trống'}</strong>
-                      </span>
-                      <Button
-                        type="button"
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        disabled={editBusy}
-                        onClick={() => {
-                          setEditProfileChanged(false)
-                          setEditDeptSelect('')
-                          setEditPosSelect('')
-                          setEditFieldErrors(prev => ({ ...prev, department: undefined, position: undefined }))
-                        }}
-                      >
-                        Giữ nguyên giá trị lịch sử
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                <Field
-                  htmlFor="edit-emp-dept"
-                  label="Bộ phận"
-                  hint={
-                    profileOptionsQuery.loading
-                      ? 'Đang tải danh mục bộ phận theo vai trò của nhân viên…'
-                      : profileOptionsQuery.error
-                        ? 'Chưa tải được danh mục bộ phận.'
-                        : editDepartments.length === 0
-                          ? 'Vai trò hiện tại của nhân viên chưa có bộ phận trong danh mục.'
-                          : 'Lọc theo vai trò hiện có của nhân viên. Có thể để trống cả hai trường.'
-                  }
-                  error={editFieldErrors.department}
-                >
-                  <select
-                    id="edit-emp-dept"
-                    value={editActiveDept}
-                    disabled={editBusy || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || (editDepartments.length === 0 && !editActiveDept)}
-                    aria-invalid={Boolean(editFieldErrors.department)}
-                    onChange={e => handleEditDepartmentChange(e.target.value)}
-                  >
-                    <option value="">
-                      {profileOptionsQuery.loading ? 'Đang tải bộ phận…' : 'Chưa chọn bộ phận'}
-                    </option>
-                    {editDepartments.map(item => (
-                      <option key={item} value={item}>{item}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field
-                  htmlFor="edit-emp-pos"
-                  label="Chức vụ"
-                  hint={
-                    !editActiveDept
-                      ? 'Chọn bộ phận trước để lọc chức vụ phù hợp.'
-                      : profileOptionsQuery.loading
-                        ? 'Đang tải danh mục chức vụ…'
-                        : editPositions.length === 0
-                          ? 'Chưa có chức vụ phù hợp cho bộ phận đã chọn.'
-                          : 'Chọn chức vụ theo danh mục hiện hành.'
-                  }
-                  error={editFieldErrors.position}
-                >
-                  <select
-                    id="edit-emp-pos"
-                    value={editActivePos}
-                    disabled={editBusy || !editActiveDept || profileOptionsQuery.loading || Boolean(profileOptionsQuery.error) || editPositions.length === 0}
-                    aria-invalid={Boolean(editFieldErrors.position)}
-                    onChange={e => handleEditPositionChange(e.target.value)}
-                  >
-                    <option value="">
-                      {!editActiveDept
-                        ? 'Chọn bộ phận trước'
-                        : profileOptionsQuery.loading
-                          ? 'Đang tải chức vụ…'
-                          : 'Chưa chọn chức vụ'}
-                    </option>
-                    {editPositions.map(item => (
-                      <option key={item} value={item}>{item}</option>
-                    ))}
-                  </select>
-                </Field>
-              </>
-            )}
           </form>
         </Modal>
       )}
@@ -1578,9 +1359,9 @@ export function EmployeesPage() {
               <Button tone="secondary" disabled={inactivateBusy} data-overlay-dismiss onClick={() => setInactivatingEmployee(null)}>
                 Hủy
               </Button>
-              <Button type="submit" form="inactivate-employee-form" tone="danger" busy={inactivateBusy} disabled={inactivateBusy}>
+              {verifyButton || <Button type="submit" form="inactivate-employee-form" tone="danger" busy={inactivateBusy} disabled={inactivateBusy || !canManageRecord(inactivatingEmployee)}>
                 {inactivateBusy ? 'Đang xử lý…' : 'Xác nhận vô hiệu hóa'}
-              </Button>
+              </Button>}
             </>
           }
         >
@@ -1609,9 +1390,9 @@ export function EmployeesPage() {
       {detailEmployee && !isAdmin && (
         <EmployeeDetailDrawer
           employee={detailEmployee}
-          linkedAccount={usersById.get(detailEmployee.userId)}
-          canUpdate={canUpdateEmployee}
-          canChangeStatus={canChangeStatus}
+          linkedAccount={query.stale ? undefined : usersById.get(detailEmployee.userId)}
+          canUpdate={canUpdateEmployee && Boolean(canManageRecord(detailEmployee)) && !pendingVerification}
+          canChangeStatus={canChangeStatus && Boolean(canManageRecord(detailEmployee)) && !pendingVerification}
           isSelf={detailEmployee.userId === access.userId}
           retryingActivation={retryingEmployeeId === detailEmployee.employeeId}
           onClose={() => setDetailEmployeeId(null)}
@@ -1624,7 +1405,7 @@ export function EmployeesPage() {
           }}
         />
       )}
-      {importingExcel && canCreateEmployee && (
+      {importingExcel && canCreateEmployee && !pendingVerification && (
         <EmployeeImportModal
           onClose={() => setImportingExcel(false)}
           onImported={count => {

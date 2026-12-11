@@ -27,5 +27,186 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   overflow-wrap: anywhere;
+}
+
+.optionSelected {
+  border-color: var(--fg-2);
+  box-shadow: 0 0 0 1px var(--fg-2);
+}
+
+.optionDisabled {
+  background: var(--bg);
+  opacity: 0.78;
+}
+
+.optionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.optionMeta {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.optionRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.optionPrice {
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.optionStatusPlanning {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.optionStatusOperational {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--success);
+}
+
+.optionStatusIneligible {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.optionBlockers {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+
+.optionBlockers ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+}
+
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.filterChip {
+  min-height: var(--ocevie-control-height-compact);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.filterChipActive {
+  border-color: var(--fg);
+  background: var(--surface-warm);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.filterChip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.planningNote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--warn);
+  background: var(--bg);
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+
+.estimateSummary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--border-soft);
+}
+
+.estimateValue {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.guidanceCard {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.guidanceSection {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--border-soft);
+}
+
+.guidanceModeGroup {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.guidanceModeOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-size: var(--text-base);
+  color: var(--fg);
+}
+
+.confirmBox {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.confirmActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }

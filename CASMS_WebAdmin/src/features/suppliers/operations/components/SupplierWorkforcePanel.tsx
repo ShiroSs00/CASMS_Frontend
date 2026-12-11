@@ -1,3 +1,4 @@
+import { useSupplierReferenceOptions } from '../model/useSupplierReferenceOptions'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, Button, DataTable, Empty, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import controls from '@/shared/ui/Controls.module.css'
@@ -10,7 +11,7 @@ import {
   MEMBER_STATUS_LABELS,
   memberCredentialWarning,
   memberStatusTone,
-  WORKFORCE_POSITION_SUGGESTIONS,
+  supplierPositionOptions, WORKFORCE_POSITION_LABELS,
   type SupplierClassificationDto,
   type SupplierMemberStatus,
   type SupplierWorkforceMemberDto,
@@ -28,6 +29,8 @@ export function SupplierWorkforcePanel({
   canUpdate: boolean
   onChanged?: () => Promise<void> | void
 }) {
+  const references = useSupplierReferenceOptions()
+  const positions = supplierPositionOptions(references.data, classification.capabilities)
   const [statusFilter, setStatusFilter] = useState<SupplierMemberStatus | ''>('')
   const [reloadKey, setReloadKey] = useState(0)
   const queryKey = `${supplierId}|${statusFilter}|${reloadKey}`
@@ -43,7 +46,8 @@ export function SupplierWorkforcePanel({
   const [draft, setDraft] = useState({
     memberCode: '',
     fullName: '',
-    positionCode: 'HOUSEKEEPER',
+    positionCode: '',
+    credentialType: '',
     credentialReference: '',
     credentialValidUntil: '',
     status: 'PENDING' as SupplierMemberStatus,
@@ -87,7 +91,8 @@ export function SupplierWorkforcePanel({
     setDraft({
       memberCode: '',
       fullName: '',
-      positionCode: 'HOUSEKEEPER',
+      positionCode: '',
+      credentialType: '',
       credentialReference: '',
       credentialValidUntil: '',
       status: 'PENDING',
@@ -102,6 +107,7 @@ export function SupplierWorkforcePanel({
       memberCode: member.memberCode,
       fullName: member.fullName,
       positionCode: member.positionCode,
+      credentialType: member.credentialType ?? '',
       credentialReference: member.credentialReference ?? '',
       credentialValidUntil: member.credentialValidUntil ?? '',
       status: member.status,
@@ -116,6 +122,7 @@ export function SupplierWorkforcePanel({
     if ((ref && !validUntil) || (!ref && validUntil)) {
       return 'Khi khai báo chứng từ năng lực cần nhập đầy đủ cả mã tham chiếu và ngày hết hạn.'
     }
+    if (!positions.includes(draft.positionCode)) return 'Chọn chức danh được máy chủ hỗ trợ cho năng lực nhà cung ứng.'
     if (draft.status === 'ACTIVE' && draft.positionCode.trim().toUpperCase() === 'CAPTAIN' && !ref) {
       return 'Chức danh CAPTAIN (Thuyền trưởng) bắt buộc có chứng từ năng lực còn hiệu lực khi chuyển sang Đang sử dụng.'
     }
@@ -144,6 +151,7 @@ export function SupplierWorkforcePanel({
         memberCode: draft.memberCode.trim(),
         fullName: draft.fullName.trim(),
         positionCode: draft.positionCode.trim(),
+        credentialType: draft.credentialType.trim() || null,
         credentialReference: draft.credentialReference.trim() || null,
         credentialValidUntil: draft.credentialValidUntil.trim() || null,
         status: 'PENDING',
@@ -165,6 +173,7 @@ export function SupplierWorkforcePanel({
   const handleUpdate = async (event: FormEvent) => {
     event.preventDefault()
     if (!canUpdate || !editTarget || inFlight.current) return
+    if (!positions.includes(draft.positionCode)) { setModalError('Chọn chức danh được máy chủ hỗ trợ cho năng lực nhà cung ứng.'); return }
     if (!draft.fullName.trim() || !draft.positionCode.trim()) {
       setModalError('Họ tên và chức danh không được để trống.')
       return
@@ -184,6 +193,7 @@ export function SupplierWorkforcePanel({
         memberCode: editTarget.memberCode,
         fullName: draft.fullName.trim(),
         positionCode: draft.positionCode.trim(),
+        credentialType: draft.credentialType.trim() || null,
         credentialReference: draft.credentialReference.trim() || null,
         credentialValidUntil: draft.credentialValidUntil.trim() || null,
         status: draft.status,
@@ -220,13 +230,13 @@ export function SupplierWorkforcePanel({
     <div className={styles.tabPanel}>
       <Panel
         title="Danh mục nhân sự nhà cung cấp bên ngoài"
-        subtitle="Quản lý roster nhân sự theo đối tác. Danh sách này không tạo tài khoản đăng nhập CASMS và chỉ hiển thị trong không gian OPS có quyền."
+        subtitle="Quản lý danh sách nhân sự theo đối tác. Danh sách này không tạo tài khoản đăng nhập hệ thống và chỉ hiển thị cho Quản lý vận hành có quyền."
       >
         {!hasCapability && (
           <div style={{ marginBottom: 'var(--space-3)' }}>
             <Notice tone="warning" title="Thiếu năng lực cung ứng nhân sự">
-              Nhà cung cấp chưa có năng lực Cung ứng thuyền viên (CREW_SUPPLY) hoặc Cung ứng nhân sự buồng phòng
-              (HOUSEKEEPING_CREW). Cần cập nhật ở tab Phân loại năng lực trước khi thêm hoặc kích hoạt nhân sự.
+              Nhà cung cấp chưa có năng lực Cung ứng thuyền viên hoặc Cung ứng nhân sự buồng phòng.
+              Cần cập nhật ở tab Phân loại năng lực trước khi thêm hoặc kích hoạt nhân sự.
             </Notice>
           </div>
         )}
@@ -271,7 +281,7 @@ export function SupplierWorkforcePanel({
 
         {panelSuccess && (
           <div style={{ marginBottom: 'var(--space-3)' }}>
-            <Notice tone="success" title="Đã cập nhật roster nhân sự">
+            <Notice tone="success" title="Đã cập nhật danh sách nhân sự">
               {panelSuccess}
             </Notice>
           </div>
@@ -287,7 +297,7 @@ export function SupplierWorkforcePanel({
             </Button>
           </Notice>
         ) : members.length === 0 ? (
-          <Empty title="Chưa có nhân sự nào trong roster">
+          <Empty title="Chưa có nhân sự nào trong danh sách">
             <p className={styles.subtext}>
               {statusFilter
                 ? 'Không có nhân sự phù hợp với bộ lọc trạng thái đang chọn.'
@@ -317,11 +327,16 @@ export function SupplierWorkforcePanel({
                   <td>
                     <strong>{member.fullName}</strong>
                   </td>
-                  <td>{member.positionCode}</td>
+                  <td>{WORKFORCE_POSITION_LABELS[member.positionCode]??'Chức danh chưa xác định'}</td>
                   <td>
-                    {member.credentialReference ? (
+                    {member.credentialReference || member.credentialType ? (
                       <div className={styles.nameCell}>
-                        <span className={styles.mono}>{member.credentialReference}</span>
+                        {member.credentialType && (
+                          <span className={styles.subtext}>{member.credentialType}</span>
+                        )}
+                        {member.credentialReference && (
+                          <span className={styles.mono}>{member.credentialReference}</span>
+                        )}
                         <span className={styles.subtext}>
                           Hiệu lực đến: {formatIsoDate(member.credentialValidUntil)}
                         </span>
@@ -395,23 +410,22 @@ export function SupplierWorkforcePanel({
                 required
               />
             </Field>
-            <Field htmlFor="wf-create-pos" label="Chức danh *" hint="Ví dụ: CAPTAIN, HOUSEKEEPER, SHIP_CREW">
+            <Field htmlFor="wf-create-pos" label="Chức danh *" hint="Chọn chức danh phù hợp với năng lực nhà cung ứng.">
+              <select id="wf-create-pos" className={controls.select} value={draft.positionCode} onChange={e => setDraft(d => ({ ...d, positionCode: e.target.value }))} required>
+                <option value="">Chọn chức danh</option>
+                {positions.map(code => <option key={code} value={code}>{WORKFORCE_POSITION_LABELS[code] ?? code}</option>)}
+                {draft.positionCode && !positions.includes(draft.positionCode) && <option value={draft.positionCode}>{draft.positionCode} — giá trị cũ chưa được hỗ trợ</option>}
+              </select>
+              {references.error && <span role="alert">{references.error}</span>}
+            </Field>
+            <Field htmlFor="wf-create-cred-type" label="Loại chứng chỉ" hint="Mã loại chứng chỉ theo định biên (nếu có)">
               <input
-                id="wf-create-pos"
-                list="wf-position-suggestions"
+                id="wf-create-cred-type"
                 className={controls.input}
                 maxLength={80}
-                value={draft.positionCode}
-                onChange={(e) => setDraft((d) => ({ ...d, positionCode: e.target.value }))}
-                required
+                value={draft.credentialType}
+                onChange={(e) => setDraft((d) => ({ ...d, credentialType: e.target.value }))}
               />
-              <datalist id="wf-position-suggestions">
-                {WORKFORCE_POSITION_SUGGESTIONS.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.label}
-                  </option>
-                ))}
-              </datalist>
             </Field>
             <div />
             <Field htmlFor="wf-create-cred-ref" label="Số / tham chiếu chứng từ (tùy chọn)">
@@ -462,7 +476,7 @@ export function SupplierWorkforcePanel({
             <Field htmlFor="wf-edit-code" label="Mã nhân sự" hint="Cố định sau khi tạo">
               <input id="wf-edit-code" className={controls.input} value={draft.memberCode} readOnly aria-readonly="true" />
             </Field>
-            <Field htmlFor="wf-edit-rev" label="Phiên bản đồng bộ (expectedRevision)">
+            <Field htmlFor="wf-edit-rev" label="Phiên bản đồng bộ">
               <input
                 id="wf-edit-rev"
                 className={controls.input}
@@ -482,22 +496,12 @@ export function SupplierWorkforcePanel({
               />
             </Field>
             <Field htmlFor="wf-edit-pos" label="Chức danh *">
-              <input
-                id="wf-edit-pos"
-                list="wf-position-suggestions-edit"
-                className={controls.input}
-                maxLength={80}
-                value={draft.positionCode}
-                onChange={(e) => setDraft((d) => ({ ...d, positionCode: e.target.value }))}
-                required
-              />
-              <datalist id="wf-position-suggestions-edit">
-                {WORKFORCE_POSITION_SUGGESTIONS.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.label}
-                  </option>
-                ))}
-              </datalist>
+              <select id="wf-edit-pos" className={controls.select} value={draft.positionCode} onChange={e => setDraft(d => ({ ...d, positionCode: e.target.value }))} required>
+                <option value="">Chọn chức danh</option>
+                {positions.map(code => <option key={code} value={code}>{WORKFORCE_POSITION_LABELS[code] ?? code}</option>)}
+                {draft.positionCode && !positions.includes(draft.positionCode) && <option value={draft.positionCode}>{draft.positionCode} — giá trị cũ chưa được hỗ trợ</option>}
+              </select>
+              {references.error && <span role="alert">{references.error}</span>}
             </Field>
             <Field htmlFor="wf-edit-status" label="Trạng thái sử dụng *">
               <select
@@ -511,7 +515,15 @@ export function SupplierWorkforcePanel({
                 <option value="INACTIVE">{MEMBER_STATUS_LABELS.INACTIVE}</option>
               </select>
             </Field>
-            <div />
+            <Field htmlFor="wf-edit-cred-type" label="Loại chứng chỉ">
+              <input
+                id="wf-edit-cred-type"
+                className={controls.input}
+                maxLength={80}
+                value={draft.credentialType}
+                onChange={(e) => setDraft((d) => ({ ...d, credentialType: e.target.value }))}
+              />
+            </Field>
             <Field htmlFor="wf-edit-cred-ref" label="Số / tham chiếu chứng từ">
               <input
                 id="wf-edit-cred-ref"

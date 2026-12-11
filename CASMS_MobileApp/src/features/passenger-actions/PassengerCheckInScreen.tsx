@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { ui } from '@/components/passenger/PassengerUI';
+import { VerifiedSuccessBadge } from '@/components/passenger/VerifiedSuccessBadge';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { checkInWindowState } from '@/features/home/voyage-home-model';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
@@ -51,6 +52,7 @@ export function PassengerCheckInScreen() {
   const { context, voyage, booking, person } = selection;
   const contractAccepted = booking.data && !booking.error ? booking.data.contractStatus === 'Accepted' : undefined;
   const checkInWindow = checkInWindowState(booking.data?.departureDatetime, now);
+  const unknownWindow = checkInWindow.state === 'unknown';
   const beforeWindow = checkInWindow.state === 'before-window';
   const afterDeparture = checkInWindow.state === 'closed';
   const opensAtIso = checkInWindow.state === 'before-window' ? new Date(checkInWindow.opensAtMs).toISOString() : undefined;
@@ -98,6 +100,7 @@ export function PassengerCheckInScreen() {
               departureDatetime={booking.data?.departureDatetime}
               contractAccepted={contractAccepted}
               hasAssignedCabin={Boolean(person?.cabinNumber)}
+              unknownWindow={unknownWindow}
               beforeWindow={beforeWindow}
               opensAtIso={opensAtIso}
               afterDeparture={afterDeparture}
@@ -112,7 +115,12 @@ export function PassengerCheckInScreen() {
 }
 
 function missingCheckin(error: unknown, passengerId: string) {
-  return error instanceof ApiError && error.status === 404 && error.code === 'RESOURCE_NOT_FOUND' && !!passengerId;
+  return (
+    error instanceof ApiError
+    && error.status === 404
+    && error.code === 'CHECKIN_RECORD_NOT_FOUND'
+    && !!passengerId
+  );
 }
 
 type CheckInRecord = Awaited<ReturnType<typeof passengerApi.checkin>>;
@@ -131,6 +139,7 @@ function PassengerCheckIn({
   departureDatetime,
   contractAccepted,
   hasAssignedCabin,
+  unknownWindow,
   beforeWindow,
   opensAtIso,
   afterDeparture,
@@ -142,6 +151,7 @@ function PassengerCheckIn({
   departureDatetime?: string | null;
   contractAccepted?: boolean;
   hasAssignedCabin: boolean;
+  unknownWindow: boolean;
   beforeWindow: boolean;
   opensAtIso?: string;
   afterDeparture: boolean;
@@ -152,7 +162,10 @@ function PassengerCheckIn({
   const deviceTz = useDeviceTimeZone();
   const context = usePassengerContext();
   const status = usePassengerQuery(['checkin', passengerId], signal => passengerApi.checkin(passengerId, signal), 'CHECKIN_READ');
-  const action = usePassengerAction();
+  const action = usePassengerAction<{
+    kind: 'already-boarding-ready' | 'contact-saved' | 'completed';
+    record: CheckInRecord;
+  }>();
   const lock = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -171,7 +184,7 @@ function PassengerCheckIn({
   const mayComplete = (current === 'InProgress' || current === 'Completed') && contactSaved && contractAccepted === true && hasAssignedCabin;
   const contact = emergencyContact(name, phone);
   const valid = contact.valid;
-  const ready = !closedVoyage && !beforeWindow && !afterDeparture && !refreshingVoyages && !status.isFetching && (!status.error || missing);
+  const ready = !closedVoyage && !unknownWindow && !beforeWindow && !afterDeparture && !refreshingVoyages && !status.isFetching && (!status.error || missing);
 
   async function submit() {
     if (
@@ -186,8 +199,11 @@ function PassengerCheckIn({
     setNotice(undefined);
     try {
       const step = confirm;
-      await action.mutateAsync(async assertCurrent => {
+      const outcome = await action.mutateAsync(async assertCurrent => {
         const liveWindow = checkInWindowState(departureDatetime, Date.now());
+        if (liveWindow.state === 'unknown') {
+          throw new Error('Chưa xác minh được thời điểm khởi hành để mở thủ tục trực tuyến.');
+        }
         if (liveWindow.state === 'before-window') {
           throw new Error('Chưa đến giờ mở thủ tục trực tuyến (3 giờ trước giờ khởi hành).');
         }
@@ -207,18 +223,82 @@ function PassengerCheckIn({
           if (!__DEV__ && !getApiUrl().startsWith('https://')) {
             throw new Error('Chưa thể gửi liên hệ khẩn cấp qua kết nối này.');
           }
-          return passengerApi.startCheckin(passengerId, contact.name, contact.phone);
+          try {
+            const saved = await passengerApi.startCheckin(passengerId, contact.name, contact.phone);
+            assertCurrent();
+            if (saved.bookingPassengerId.toLowerCase() !== passengerId.toLowerCase()) {
+              throw new Error('Hồ sơ check-in trả về không khớp hành khách.');
+            }
+            const contactMatches =
+              saved.emergencyContactName?.trim() === contact.name
+              && saved.emergencyContactPhone?.trim() === contact.phone;
+            if (saved.checkinStatus === 'BoardingReady' && !contactMatches) {
+              return { kind: 'already-boarding-ready' as const, record: saved };
+            }
+            if (!contactMatches) {
+              const verified = await passengerApi.checkin(passengerId);
+              assertCurrent();
+              if (
+                verified.bookingPassengerId.toLowerCase() === passengerId.toLowerCase()
+                && verified.emergencyContactName?.trim() === contact.name
+                && verified.emergencyContactPhone?.trim() === contact.phone
+              ) {
+                return { kind: 'contact-saved' as const, record: verified };
+              }
+              throw new Error('Chưa xác nhận được thông tin liên hệ khẩn cấp đã lưu. Vui lòng tải lại để kiểm tra.');
+            }
+            return { kind: 'contact-saved' as const, record: saved };
+          } catch (error) {
+            if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+              const reconciled = await passengerApi.checkin(passengerId).catch(() => undefined);
+              assertCurrent();
+              if (
+                reconciled
+                && reconciled.bookingPassengerId.toLowerCase() === passengerId.toLowerCase()
+                && reconciled.emergencyContactName?.trim() === contact.name
+                && reconciled.emergencyContactPhone?.trim() === contact.phone
+              ) {
+                return { kind: 'contact-saved' as const, record: reconciled };
+              }
+              throw new Error('Chưa xác nhận được kết quả lưu liên hệ khẩn cấp. Hãy tải lại trạng thái hồ sơ trước khi thử lại.');
+            }
+            throw error;
+          }
         }
-        if (step === 'complete' && state === 'BoardingReady') return latest;
+        if (step === 'complete' && state === 'BoardingReady') {
+          return { kind: 'already-boarding-ready' as const, record: latest! };
+        }
         if (step === 'complete' && hasEmergencyContact(latest) && (state === 'InProgress' || state === 'Completed')) {
-          return passengerApi.completeCheckin(passengerId);
+          try {
+            const completed = await passengerApi.completeCheckin(passengerId);
+            assertCurrent();
+            if (completed.bookingPassengerId.toLowerCase() !== passengerId.toLowerCase() || completed.checkinStatus !== 'BoardingReady') {
+              throw new Error('Chưa xác nhận được trạng thái đủ điều kiện lên tàu từ hệ thống.');
+            }
+            return { kind: 'completed' as const, record: completed };
+          } catch (error) {
+            if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+              const reconciled = await passengerApi.checkin(passengerId).catch(() => undefined);
+              assertCurrent();
+              if (reconciled?.bookingPassengerId.toLowerCase() === passengerId.toLowerCase() && reconciled.checkinStatus === 'BoardingReady') {
+                return { kind: 'completed' as const, record: reconciled };
+              }
+              throw new Error('Chưa xác nhận được kết quả hoàn tất thủ tục. Hãy tải lại trạng thái hồ sơ trước khi thử lại.');
+            }
+            throw error;
+          }
         }
         throw new Error('Trạng thái hồ sơ vừa thay đổi. Kiểm tra lại trước khi tiếp tục.');
       });
-      setNotice(step === 'start' ? 'Đã lưu thông tin liên hệ khẩn cấp.' : 'Hệ thống đã xác nhận bạn đủ điều kiện lên tàu.');
-      if (step === 'start') {
+      if (!mounted.current) return;
+      if (outcome.result.kind === 'already-boarding-ready') {
+        setNotice('Hồ sơ đã ở trạng thái đủ điều kiện lên tàu trước đó. Thông tin liên hệ khẩn cấp không bị ghi đè.');
+      } else if (outcome.result.kind === 'contact-saved') {
+        setNotice('Đã lưu thông tin liên hệ khẩn cấp.');
         setName('');
         setPhone('');
+      } else {
+        setNotice('Hệ thống đã xác nhận bạn đủ điều kiện lên tàu.');
       }
       setConfirm(undefined);
     } catch {
@@ -255,7 +335,15 @@ function PassengerCheckIn({
 
       {(record || missing) && (
         <View style={ui.card}>
-          <Text accessibilityRole="header" style={ui.sectionTitle}>{stageTitle}</Text>
+          <View style={styles.stageHeaderRow}>
+            {current === 'BoardingReady' && (
+              <VerifiedSuccessBadge
+                size={26}
+                animate={action.isSuccess && action.data?.result.kind === 'completed'}
+              />
+            )}
+            <Text accessibilityRole="header" style={[ui.sectionTitle, { flexShrink: 1 }]}>{stageTitle}</Text>
+          </View>
           {!!record?.boardingBlockReason && (
             <View style={styles.warnBox}>
               <Text style={styles.warnText}>{record.boardingBlockReason}</Text>
@@ -383,6 +471,7 @@ function PassengerCheckIn({
 }
 
 const styles = StyleSheet.create({
+  stageHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   summaryCard: {
     backgroundColor: brand.navy,
     borderRadius: controls.cardRadius,

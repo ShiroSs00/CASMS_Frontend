@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
 import { Badge, Button, DataTable, Field, Modal, Notice, Panel } from '@/shared/ui'
@@ -137,7 +137,16 @@ function PaymentLedgerContent({
   const canReconcileMatched = confirmReadback === 'matched'
   const confirmEvidenceConflicted = confirmReadback === 'conflicted'
   const confirmNotCommitted = confirmReadback === 'not_committed'
-  const holdExpired = isBookingHoldExpired(bookingStatus, holdExpiresAt)
+  const [holdClock, setHoldClock] = useState(Date.now)
+  useEffect(() => {
+    if (bookingStatus !== 'Draft' || !holdExpiresAt) return
+    const target = Date.parse(holdExpiresAt)
+    if (!Number.isFinite(target)) return
+    const remaining = target - Date.now()
+    const timer = setTimeout(() => setHoldClock(Date.now()), Math.max(0, remaining + 50))
+    return () => clearTimeout(timer)
+  }, [bookingStatus, holdExpiresAt])
+  const holdExpired = isBookingHoldExpired(bookingStatus, holdExpiresAt, holdClock)
   const bookingBlockedForCollection = bookingStatus === 'Cancelled' || holdExpired
   const frozen = Boolean(intent.record) || intent.storageError || confirmUnknown
   const rows = query.data ?? []
@@ -146,6 +155,12 @@ function PaymentLedgerContent({
 
   async function create(event: FormEvent) {
     event.preventDefault()
+    if (isBookingHoldExpired(bookingStatus, holdExpiresAt, Date.now())) {
+      setHoldClock(Date.now())
+      setError('Thời hạn giữ phòng đã hết. Không thể tạo giao dịch thu tiền mới.')
+      return
+    }
+    const parsedAmount = Number(amount)
     if (
       lock.current
       || bookingBlockedForCollection
@@ -153,16 +168,28 @@ function PaymentLedgerContent({
       || intent.storageError
       || !canWrite
       || !['USD', 'VND'].includes(currency)
-      || !Number.isFinite(Number(amount))
-      || Number(amount) <= 0
+      || !Number.isFinite(parsedAmount)
+      || parsedAmount <= 0
     ) {
+      return
+    }
+    if (currency === 'VND' && !Number.isSafeInteger(parsedAmount)) {
+      setError('Số tiền thu bằng VND phải là số đồng nguyên dương.')
+      return
+    }
+    if (bookingOutstanding == null && !intent.record) {
+      setError('Chưa xác minh được số dư còn được phép thu theo đặt chỗ. Tải lại hồ sơ trước khi tạo giao dịch mới.')
+      return
+    }
+    if (bookingOutstanding != null && !intent.record && parsedAmount > bookingOutstanding) {
+      setError('Số tiền yêu cầu thu vượt quá số tiền còn được phép thu theo đặt chỗ.')
       return
     }
     lock.current = true
     setBusy(true)
     setError('')
     try {
-      await intent.execute({ bookingId, requestedAmount: Number(amount), currency, paymentMethod: method }, paymentApi.create)
+      await intent.execute({ bookingId, requestedAmount: parsedAmount, currency, paymentMethod: method }, paymentApi.create)
       query.retry()
       onChanged()
       setAmount('')
@@ -183,6 +210,12 @@ function PaymentLedgerContent({
   }
 
   async function confirm() {
+    if (isBookingHoldExpired(bookingStatus, holdExpiresAt, Date.now())) {
+      setHoldClock(Date.now())
+      setPending(null)
+      setError('Thời hạn giữ phòng đã hết. Không thể xác nhận giao dịch thu tiền.')
+      return
+    }
     if (!pending || bookingBlockedForCollection || !isManualConfirmEligible(pending) || lock.current || confirmUnknown || intent.record || intent.storageError || !canWrite || !reference.trim()) {
       return
     }
@@ -392,6 +425,10 @@ function PaymentLedgerContent({
           {holdExpired
             ? 'Đặt chỗ nháp đã hết hạn giữ chỗ nên không thể tạo hoặc xác nhận khoản thu mới. Lịch sử giao dịch bên trên vẫn được giữ nguyên để bộ phận Tài chính đối soát.'
             : 'Đặt chỗ đã hủy nên không thể tạo hoặc xác nhận khoản thu mới. Lịch sử giao dịch bên trên vẫn được giữ nguyên để đối soát.'}
+        </Notice>
+      ) : bookingOutstanding == null && !intent.record ? (
+        <Notice title="Chưa xác minh được số dư còn được phép thu — khóa tạo giao dịch mới" tone="warning">
+          Chưa có thông tin số tiền còn được phép thu (collectibleOutstanding) từ hồ sơ đặt chỗ. Vui lòng tải lại đặt chỗ trước khi ghi nhận khoản thu mới.
         </Notice>
       ) : bookingOutstanding != null && bookingOutstanding <= 0 && !intent.record ? (
         <Notice title="Đặt chỗ đã thanh toán đủ" tone="success">

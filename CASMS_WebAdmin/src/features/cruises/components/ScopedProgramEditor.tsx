@@ -1,7 +1,18 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { ApiError, apiRequest, useReadQuery } from '@/shared/api'
+import { useSessionAccess } from '@/shared/auth'
 import { businessErrorMessage } from '@/shared/api/business-errors'
 import { Badge, Button, Field, Loading, Modal, Notice } from '@/shared/ui'
+import {
+  evaluateProgramRemovalReadback,
+  extractAffectedPackages,
+  formatProgramRemovalError,
+  loadPendingProgramRemoval,
+  savePendingProgramRemoval,
+  type AffectedPackage,
+  type PendingProgramRemoval,
+  type PendingProgramRemovalKind,
+} from '../model/asm-v3-program'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { formatIsoDateInZone, journeyTime, SHIP_TIME_ZONE, zonedInput } from '@/shared/lib/journey-time'
 import { programInstant } from '../model/program-time'
@@ -48,6 +59,7 @@ export function ScopedProgramEditor({
   arrival,
   onClose,
   onSaved,
+  onOpenPackages,
 }: {
   cruiseId: string
   kind: 'excursions' | 'serving-windows'
@@ -58,12 +70,23 @@ export function ScopedProgramEditor({
   arrival?: string
   onClose: () => void
   onSaved: () => void
+  onOpenPackages?: () => void
 }) {
+  const access = useSessionAccess()
   const root = `/cruise-plans/${encodeURIComponent(cruiseId)}/${kind}`
   const shore = kind === 'excursions'
+  const removalKind: PendingProgramRemovalKind = shore ? 'EXCURSION' : 'SERVING_WINDOW'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [unknown, setUnknown] = useState(false)
+  const [affectedPackages, setAffectedPackages] = useState<AffectedPackage[]>([])
+  const [pendingRemoval, setPendingRemoval] = useState<PendingProgramRemoval | null>(() =>
+    loadPendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id),
+  )
+  const updatePendingRemoval = useCallback((next: PendingProgramRemoval | null) => {
+    setPendingRemoval(next)
+    savePendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id, next)
+  }, [access.userId, cruiseId, entry.id, removalKind])
+  const [unknown, setUnknown] = useState(() => pendingRemoval !== null)
   const [deleting, setDeleting] = useState(false)
   const lock = useRef(false)
 
@@ -203,18 +226,73 @@ export function ScopedProgramEditor({
   }
 
   async function remove() {
-    if (lock.current || unknown) return
+    if (lock.current || unknown || pendingRemoval) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    setAffectedPackages([])
+    const intent: PendingProgramRemoval = {
+      userId: access.userId ?? '',
+      cruiseId,
+      kind: removalKind,
+      targetId: entry.id,
+      targetName: entry.name,
+      expectedRevision: revision,
+      createdAtMs: Date.now(),
+      status: 'UNKNOWN',
+    }
+    savePendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id, intent)
+    try {
+      await apiRequest(`${root}/${encodeURIComponent(entry.id)}`, { method: 'DELETE', ifMatch: revision })
+      const rows = await apiRequest<{ id?: string; shoreExcursionId?: string }[]>(root)
+      const verdict = evaluateProgramRemovalReadback(intent, rows)
+      if (verdict.outcome !== 'CONFIRMED_REMOVED') {
+        updatePendingRemoval(intent)
+        setUnknown(true)
+        setError(verdict.outcome === 'INCONCLUSIVE' ? verdict.reason : 'Chưa xác nhận được nội dung đã được gỡ khỏi chuyến.')
+        return
+      }
+      updatePendingRemoval(null)
+      onSaved()
+    } catch (reason) {
+      if (reason instanceof ApiError) {
+        setAffectedPackages(extractAffectedPackages(reason.details))
+        setError(formatProgramRemovalError(reason.code, businessErrorMessage(reason.code, reason.message || 'Không thể gỡ nội dung khỏi chuyến.')))
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Không thể gỡ nội dung khỏi chuyến.')
+      }
+      if (!(reason instanceof ApiError) || reason.status === 0 || reason.status >= 500) {
+        updatePendingRemoval(intent)
+        setUnknown(true)
+      } else {
+        savePendingProgramRemoval(access.userId, cruiseId, removalKind, entry.id, null)
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function reconcilePendingRemoval() {
+    if (!pendingRemoval || busy || lock.current) return
     lock.current = true
     setBusy(true)
     setError('')
     try {
-      await apiRequest(`${root}/${encodeURIComponent(entry.id)}`, { method: 'DELETE', ifMatch: revision })
-      const rows = await apiRequest<{ id: string }[]>(root)
-      if (rows.some(row => row.id === entry.id)) throw new ApiError('', 502)
-      onSaved()
-    } catch (reason) {
-      setError(businessErrorMessage(reason instanceof ApiError ? reason.code : undefined, ''))
-      if (!(reason instanceof ApiError) || reason.status === 0 || reason.status >= 500) setUnknown(true)
+      const rows = await apiRequest<unknown>(root)
+      const verdict = evaluateProgramRemovalReadback(pendingRemoval, rows)
+      if (verdict.outcome === 'CONFIRMED_REMOVED') {
+        updatePendingRemoval(null)
+        setUnknown(false)
+        onSaved()
+      } else if (verdict.outcome === 'STILL_PRESENT') {
+        updatePendingRemoval({ ...pendingRemoval, status: 'STILL_PRESENT' })
+        setError('Nội dung vẫn còn trong chương trình chuyến. Tải lại phiên bản mới nhất trước khi xác nhận gỡ lại.')
+      } else {
+        setError(verdict.reason)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa thể đối chiếu danh sách từ máy chủ. Giữ trạng thái chờ xác nhận.')
     } finally {
       lock.current = false
       setBusy(false)
@@ -236,7 +314,7 @@ export function ScopedProgramEditor({
           </Button>
           {deleting ? (
             <Button tone="danger" disabled={busy || unknown} onClick={() => void remove()}>
-              Xóa nội dung đã chọn
+              Gỡ khỏi chuyến
             </Button>
           ) : (
             <Button type="submit" form="scoped-program-edit" disabled={busy || unknown || !query.data || !zone}>
@@ -255,6 +333,25 @@ export function ScopedProgramEditor({
         <Notice title="Chưa tải được nội dung" tone="error">
           {query.error.message}
           <Button onClick={query.retry}>Tải lại</Button>
+        </Notice>
+      )}
+      {deleting && (
+        <Notice title={shore ? 'Xác nhận gỡ tour khỏi chuyến' : 'Xác nhận gỡ hoạt động khỏi chuyến'} tone="warning">
+          <p>
+            Thao tác này chỉ gỡ <strong>{entry.name}</strong> khỏi chương trình chuyến hiện tại, không xóa khỏi danh mục gốc.
+            Các phân công nháp liên quan có thể được hệ thống tự hủy; nếu đang nằm trong gói dịch vụ, đã có nhà cung cấp xác nhận hoặc khách đã mua quyền lợi, hệ thống sẽ chặn thao tác.
+          </p>
+        </Notice>
+      )}
+      {affectedPackages.length > 0 && (
+        <Notice title="Các gói dịch vụ đang sử dụng hạng mục này" tone="error">
+          <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
+            {affectedPackages.map(pkg => (
+              <li key={pkg.packageId}>
+                <strong>{pkg.packageName}</strong> ({pkg.packageCode}) · Trạng thái: {pkg.status}
+              </li>
+            ))}
+          </ul>
         </Notice>
       )}
       {query.data && !deleting && (
@@ -378,7 +475,43 @@ export function ScopedProgramEditor({
         </Notice>
       )}
       {error && <Notice title="Chưa lưu được thay đổi" tone="error">{error}</Notice>}
-      {unknown && <Notice title="Chưa xác định kết quả">Đóng và tải lại hồ sơ để đối chiếu trước khi gửi tiếp.</Notice>}
+      {affectedPackages.length > 0 && (
+        <Notice title="Các gói dịch vụ đang sử dụng nội dung này" tone="error">
+          <ul style={{ margin: '4px 0 8px', paddingLeft: '18px' }}>
+            {affectedPackages.map(pkg => (
+              <li key={pkg.packageId}>
+                <strong>{pkg.packageName}</strong> ({pkg.packageCode}) · Trạng thái: {pkg.status}
+              </li>
+            ))}
+          </ul>
+          {onOpenPackages && (
+            <Button
+              size="compact"
+              tone="secondary"
+              onClick={() => {
+                onClose()
+                onOpenPackages()
+              }}
+            >
+              Mở Gói và giá để điều chỉnh
+            </Button>
+          )}
+        </Notice>
+      )}
+      {unknown && (
+        <Notice title="Chưa xác định kết quả" tone="warning">
+          <p>
+            {pendingRemoval
+              ? `Thao tác gỡ "${pendingRemoval.targetName}" chưa xác nhận được kết quả từ máy chủ. Đối chiếu lại dữ liệu trước khi thực hiện tiếp.`
+              : 'Đóng và tải lại hồ sơ để đối chiếu trước khi gửi tiếp.'}
+          </p>
+          {pendingRemoval && (
+            <Button size="compact" tone="secondary" disabled={busy} onClick={() => void reconcilePendingRemoval()}>
+              Đối chiếu lại từ máy chủ
+            </Button>
+          )}
+        </Notice>
+      )}
     </Modal>
   )
 }

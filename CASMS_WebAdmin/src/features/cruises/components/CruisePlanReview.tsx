@@ -6,19 +6,28 @@ import { OperatingBudgetHistory } from './OperatingBudgetHistory'
 import type { ReactNode } from 'react'
 import {useLocation,useNavigate} from 'react-router'
 import {usePlanQuery} from '../hooks/usePlanQuery'
-import {evidenceRow,planEvidence} from '../model/plan-evidence'
+import {planEvidence} from '../model/plan-evidence'
 import {uniqueConditionCodes} from '../model/operations-issues'
 import {FrozenPlanPackages,PlanPackageSelection} from './PlanPackageSelection'
+import { CommercialChargeBreakdown } from './CommercialChargeBreakdown'
+import { selectCrmCommercialSource } from '../model/commercial-terms'
 import {allowedDepartureSections,type DepartureSection} from '../model/preparation'
 import {operationsConditionTarget,operationsStaffRole,planMakerReason} from '../model/operations-workflow'
 import {DeparturePricingPolicy} from './DeparturePricingPolicy'
 import {PlanSnapshot} from './PlanSnapshot'
-import { CrmDossierSummary, type CrmDossierData } from './CrmDossierSummary'
-import { commercialSubmission, isInitialPlanSubmission, saleScopeLabels } from '../model/crm-commercial-scope'
-import { crmV3StatusLabel } from '../model/crm-v3-workflow'
+import { CrmCabinRateProposals } from './CrmCabinRateProposals'
+import { CrmEconomics, CrmReadFeedback, type SharedQuery } from './CrmEconomics'
+import { CrmRegulationDocuments } from './CrmRegulationDocuments'
+import { CrmV3Progress } from './CrmV3Progress'
+import { CrmV3SupplySummary } from './CrmV3SupplySummary'
+import { CrmDossierInsurance } from './CrmDossierInsurance'
+import { CrmDossierWorkforce } from './CrmDossierWorkforce'
+import { CrmDossierPlacement } from './CrmDossierPlacement'
+import { CrmDossierMenus } from './CrmDossierMenus'
+import { crmV3Api, type CabinProposal, type CrmRead, type CurrentSaleTerms, type RegulationDocuments, type SupplyCosts } from '../api/crm-v3-api'
+import { saleTermsApi } from '../api/sale-terms'
+import { acquireCrmMutationLock, crmV3StatusLabel } from '../model/crm-v3-workflow'
 import {PreparationReviewSummary} from './PreparationReviewSummary'
-import {opsChargeCatalogTarget} from '../model/ops-v3-review'
-import {OpsV3ReviewSummary} from './OpsV3ReviewSummary'
 import { useCallback, useRef, useState } from 'react'
 import { useReadQuery } from '@/shared/api'
 import { useSessionAccess } from '@/shared/auth'
@@ -26,7 +35,7 @@ import { businessErrorMessage } from '@/shared/api/business-errors'
 import { ApiError, apiRequest } from '@/shared/api'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
-import { Badge, Button, ButtonLink, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Modal, Notice, Panel, RecordFacts, useFormChanges } from '@/shared/ui'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { evaluateDecisionEvidence, mainflowApi, type MainflowAction, type PlanDecisionIntent, type PlanView } from '../api/mainflow-api'
 import {preparationWallTime,preparationInstant} from '../model/preparation-time'
@@ -49,19 +58,27 @@ const recoveryStorageKey=(userId:string,cruiseId:string)=>`casms:plan-recovery:$
 function loadStoredIntent(userId:string|null|undefined,cruiseId:string):PlanDecisionIntent|null{
  if(!userId||!cruiseId)return null
  try{
-  const raw=sessionStorage.getItem(recoveryStorageKey(userId,cruiseId))
+  const key=recoveryStorageKey(userId,cruiseId)
+  const raw=localStorage.getItem(key)??sessionStorage.getItem(key)
   if(!raw)return null
   const parsed=JSON.parse(raw) as PlanDecisionIntent
   return parsed&&parsed.cruiseId===cruiseId&&parsed.userId===userId&&Number.isSafeInteger(parsed.expectedPlanRevision)?parsed:null
  }catch{return null}
 }
-function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:PlanDecisionIntent|null){
- if(!userId||!cruiseId)return
+function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:PlanDecisionIntent|null):boolean{
+ if(!userId||!cruiseId)return false
+ const key=recoveryStorageKey(userId,cruiseId)
  try{
-  const key=recoveryStorageKey(userId,cruiseId)
-  if(intent)sessionStorage.setItem(key,JSON.stringify(intent))
-  else sessionStorage.removeItem(key)
- }catch{/* Storage may be unavailable; the in-memory recovery state remains active. */}
+  if(intent){
+   const serialized=JSON.stringify(intent)
+   localStorage.setItem(key,serialized)
+   if(localStorage.getItem(key)!==serialized)return false
+  }else{
+   localStorage.removeItem(key)
+   sessionStorage.removeItem(key)
+  }
+  return true
+ }catch{return false}
 }
 function staffingApprovalMeta(status?:string|null):{label:string;tone:'neutral'|'info'|'success'|'warning'|'error'}{
  switch(status){
@@ -108,12 +125,12 @@ function conflictCopy(error:ApiError):string{
  }
 }
 type BudgetRead={data:import('../api/preparation-api').OperatingBudget|null;loading:boolean;refreshing?:boolean;error:Error|null;retry:()=>void}
-type CruisePlanReviewProps = {crmReview?:CrmDossierData;onRefreshCommercial?:()=>void;providedBudget?:BudgetRead;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection,focus?:string)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
+type CruisePlanReviewProps = {providedBudget?:BudgetRead;providedSupplyCosts?:SharedQuery<SupplyCosts>;providedCabinProposals?:SharedQuery<CabinProposal[]>;providedTerms?:CrmRead<CurrentSaleTerms>;providedRegulations?:CrmRead<RegulationDocuments>;packageSelectionPlacement?:'inline'|'external';readOnly?:boolean;historical?:boolean;cruiseId:string;refreshKey?:number|string;onChanged?:()=>void;onSection?:(section:DepartureSection,focus?:string)=>void;onReview?:()=>void;onNextStep?:()=>void;itineraryMode?:'FIXED'|'CUSTOM';embedded?:boolean;preparationContent?:ReactNode;mode?:'dossier'|'all'|'prepare'|'submit'|'review'|'ready'|'summary'}
 export function CruisePlanReview(props:CruisePlanReviewProps){
  const access=useSessionAccess()
  return <CruisePlanReviewContent key={`${access.userId}:${props.cruiseId}`} {...props}/>
 }
-function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
+function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCabinProposals,providedTerms,providedRegulations,cruiseId,refreshKey=0,onChanged,onSection,onReview,onNextStep,itineraryMode,mode='all',embedded=false,preparationContent,packageSelectionPlacement='inline',readOnly=false,historical=false}:CruisePlanReviewProps){
  const access=useSessionAccess(),[epoch,setEpoch]=useState(0)
  const navigate=useNavigate()
  const allowed=['CRUISE_MANAGER','OPERATIONS_MANAGER','SHIP_MANAGER'].some(role=>access.roles.includes(role))&&access.has('CRUISE_READ')
@@ -126,9 +143,24 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
 
  const readDossier=allowed&&action==='submit'&&access.has('CRUISE_PREPARATION_READ')
  const dossier=useReadQuery(`submit-dossier:${access.userId}:${access.status}:${cruiseId}:${epoch}:${refreshKey}:${readDossier}`,useCallback(signal=>readDossier?preparationApi.get(cruiseId,signal):Promise.resolve(null),[readDossier,cruiseId]))
+ const needsFallbackTerms = mode === 'dossier' && !historical && !providedTerms && allowed
+ const fallbackTerms = useReadQuery(
+   `dossier-terms:${cruiseId}:${epoch}:${refreshKey}:${needsFallbackTerms}`,
+   useCallback(signal => (needsFallbackTerms ? saleTermsApi.readCurrent(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsFallbackTerms]),
+   `dossier-terms:${cruiseId}`,
+ )
+ const termsQuery = providedTerms ?? fallbackTerms
+ const needsFallbackRegulations = mode === 'dossier' && !historical && !providedRegulations && access.has('CRUISE_PREPARATION_SUBMIT')
+ const fallbackRegulations = useReadQuery(
+   `dossier-regs:${cruiseId}:${epoch}:${refreshKey}:${needsFallbackRegulations}`,
+   useCallback(signal => (needsFallbackRegulations ? crmV3Api.regulations(cruiseId, signal) : Promise.resolve(null)), [cruiseId, needsFallbackRegulations]),
+   `dossier-regs:${cruiseId}`,
+ )
+ const regulationsQuery = providedRegulations ?? fallbackRegulations
  const dossierNav=useCrmDossierNavigation()
  const crmDossier=mode==='dossier'&&packageSelectionPlacement==='external'
- const [submitIssues,setSubmitIssues]=useState<string[]>([])
+ const readV3=crmDossier&&!historical&&access.has('CRUISE_PREPARATION_SUBMIT')
+ const currentRefreshKey=`${epoch}:${refreshKey}`
  const readDossierBudget=!readOnly&&allowed&&mode==='dossier'&&access.canDo('CRUISE_PREPARATION_SUBMIT')
  const hasProvidedBudget=Boolean(providedBudget)
  const fallbackBudget=useReadQuery(`dossier-budget:${access.userId}:${cruiseId}:${epoch}:${refreshKey}:${readDossierBudget}`,useCallback(signal=>readDossierBudget&&!hasProvidedBudget?preparationApi.operatingBudget(cruiseId,signal):Promise.resolve(null),[readDossierBudget,cruiseId,hasProvidedBudget]))
@@ -150,14 +182,12 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
   if(mode==='submit'||mode==='dossier')return ['submit','withdraw'].includes(action)
   return true
  }):[]
- const opsV3Review=ops&&mode==='review'&&data?.staffingApproval?.workflowVersion==='V3'
  const approvalNeedsReview=data?.planStatus==='APPROVED'&&(data.planBlockers.length>0||data.readyBlockers.includes('PLAN_APPROVAL_REQUIRED'))
- const submission=data ? commercialSubmission(data,crmDossier?crmReview?.commercial:undefined) : null
- const submissionBlocked=Boolean(submission?.blockers.length)
- const planCurrent=!query.loading&&!query.refreshing&&!query.error
- const readyToSubmit=Boolean(data&&planCurrent&&availableActions.includes('submit')&&!submissionBlocked)
+ const readyToSubmit=Boolean(data&&availableActions.includes('submit')&&data.planBlockers.length===0)
  async function reconcile(){
   if(lock.current)return
+  const release=acquireCrmMutationLock(access.userId,cruiseId)
+  if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất rồi đối chiếu lại.');return}
   lock.current=true;setBusy(true);setError('');setSuccess('');setRecoveryNotice(null)
   try{
    const actual=await mainflowApi.get(cruiseId)
@@ -186,20 +216,24 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     setEpoch(n=>n+1);query.retry();onChanged?.()
     setRecoveryNotice({tone:'error',title:'Phát hiện thay đổi mâu thuẫn',detail:'Hồ sơ đã được người khác xử lý. Thao tác của bạn chưa được xác nhận.'})
    }else if(result.outcome==='NOT_APPLIED'){
-    saveStoredIntent(access.userId,cruiseId,null)
-    setPendingIntent(null);setUncertain(false)
     setEpoch(n=>n+1);query.retry();onChanged?.()
-    setRecoveryNotice({tone:'warning',title:'Thao tác chưa được ghi nhận',detail:'Hệ thống xác nhận thao tác trước đó chưa được ghi nhận. Hãy kiểm tra lại hồ sơ trước khi gửi lại.'})
+    setRecoveryNotice({tone:'warning',title:'Dữ liệu máy chủ vẫn ở phiên bản cũ',detail:'Máy chủ hiện vẫn giữ phiên bản cũ nhưng chưa chứng minh yêu cầu trước đã kết thúc hoàn toàn. Hệ thống tiếp tục giữ khóa để tránh gửi trùng — bấm "Đối chiếu kết quả" lại sau vài giây.'})
    }else{
     setEpoch(n=>n+1);query.retry();onChanged?.()
     setRecoveryNotice({tone:'warning',title:'Chưa đủ bằng chứng đối chiếu',detail:'Chưa đủ dữ liệu để xác định kết quả. Vui lòng đối chiếu lại trước khi gửi tiếp.'})
    }
-  }catch(e){setError(safeError(e))}finally{lock.current=false;setBusy(false)}
+  }catch(e){setError(safeError(e))}finally{release();lock.current=false;setBusy(false)}
  }
  async function execute(){
   if(!data||!action||lock.current||uncertain||query.loading||query.refreshing||query.error||!availableActions.includes(action)||action==='approve'&&evidenceMissing)return
   if(action==='ready'?!(access.roles.includes('OPERATIONS_MANAGER')&&access.has('CRUISE_VALIDATE')):['submit','withdraw'].includes(action)?!crm:!ops)return
-  if(action==='submit'&&(!dossierValid||submissionBlocked))return
+  if(action==='submit'&&(!dossierValid||data.planBlockers.length>0))return
+  if(action==='approve'&&data.planBlockers.length>0){
+   setError('Hồ sơ còn điều kiện chưa đạt từ máy chủ (bao gồm dự báo kinh tế nếu có) nên không thể phê duyệt. Dùng "Yêu cầu chỉnh sửa" để trả hồ sơ.')
+   return
+  }
+  const release=acquireCrmMutationLock(access.userId,cruiseId)
+  if(!release){setError('Đang có thao tác khác xử lý trên hồ sơ chuyến này. Vui lòng chờ hoàn tất trước khi gửi.');return}
   const submissionMode:PlanDecisionIntent['submissionMode']=action==='submit'?(['SUBMITTED','APPROVED'].includes(data.planStatus)?'supplement':'initial'):null
   const capturedIntent:PlanDecisionIntent={
    cruiseId,
@@ -210,20 +244,24 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
    fingerprint:data.fingerprint,
    beforePlanStatus:data.planStatus,
    beforeReadyStatus:data.readyStatus,
+   beforeStaffing:data.staffingApproval??null,
    reason:reason.trim(),
    submissionMode,
-   saleScope:action==='submit'?submission?.saleScope:undefined,
    pendingPreparationCodes:action==='submit'?pendingSections.map(section=>section.sectionCode):[],
    preparationRevisions:action==='submit'?Object.fromEntries(coordinatorSections.map(section=>[section.sectionCode,section.revision])):{},
    recallPackages:action==='request-revision'&&recallPackages,
    recallSaleTerms:action==='request-revision'&&recallSaleTerms,
   }
+  if(!saveStoredIntent(access.userId,cruiseId,capturedIntent)){
+   release()
+   setError('Không thể lưu trạng thái khôi phục trước khi gửi quyết định. Vui lòng kiểm tra bộ nhớ trình duyệt rồi thử lại.')
+   return
+  }
   lock.current=true;setBusy(true);setError('');setSuccess('');setRecoveryNotice(null)
-  if (action==='submit') setSubmitIssues([])
   try{
    const actual=await mainflowApi.action(
     data,action,reason,
-    action==='submit'&&dossier.data?{preparationEvidence:evidence.trim(),pendingPreparationCodes:capturedIntent.pendingPreparationCodes,preparationRevisions:capturedIntent.preparationRevisions,saleScope:capturedIntent.saleScope}:undefined,
+    action==='submit'&&dossier.data?{preparationEvidence:evidence.trim(),pendingPreparationCodes:capturedIntent.pendingPreparationCodes,preparationRevisions:capturedIntent.preparationRevisions}:undefined,
     action==='request-revision'?{recallPackages,recallSaleTerms}:undefined,
     access.userId??undefined,
    )
@@ -231,7 +269,14 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     saveStoredIntent(access.userId,cruiseId,capturedIntent)
     setPendingIntent(capturedIntent)
     setUncertain(true)
-    setRecoveryNotice({tone:'warning',title:'Chưa hoàn tất đối chiếu kết quả',detail:'Thao tác đã gửi tới máy chủ nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại trước khi thao tác tiếp.'})
+    setAction(null)
+    setRecoveryNotice({
+     tone:'warning',
+     title:'Chưa hoàn tất đối chiếu kết quả',
+     detail:action==='approve'&&capturedIntent.beforeStaffing?.workflowVersion==='V3'
+      ?'Yêu cầu phê duyệt đã gửi tới máy chủ nhưng chưa xác minh được trạng thái phê duyệt đồng bộ của hồ sơ nhân sự liên kết. Không gửi lại phê duyệt — hãy bấm "Đối chiếu lại hồ sơ".'
+      :'Thao tác đã gửi tới máy chủ nhưng chưa tải lại được trạng thái hiện tại. Vui lòng đối chiếu lại trước khi thao tác tiếp.',
+    })
     setEpoch(n=>n+1);query.retry();onChanged?.()
     return
    }
@@ -244,13 +289,8 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
    setEpoch(n=>n+1);query.retry();onChanged?.()
   }
   catch(e){
-   if (crmDossier && action==='submit' && e instanceof ApiError) {
-    const nested = evidenceRow(e.details).blockers
-    if (Array.isArray(nested)) setSubmitIssues(uniqueConditionCodes(nested.filter((code): code is string => typeof code==='string' && Boolean(code.trim()))))
-    else if (e.code && crmDossierBlockerTarget(e.code)) setSubmitIssues([e.code])
-    if (e.status===409 || e.code==='PLAN_INCOMPLETE' || e.code?.startsWith('CABIN_ONLY_') || e.code?.startsWith('CABIN_RATE_')) onRefreshCommercial?.()
-   }
    if(e instanceof ApiError&&e.status===409){
+    saveStoredIntent(access.userId,cruiseId,null)
     setError(conflictCopy(e))
     setEpoch(n=>n+1);query.retry();dossier.retry();onChanged?.()
    }else{
@@ -260,11 +300,13 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     saveStoredIntent(access.userId,cruiseId,capturedIntent)
     setPendingIntent(capturedIntent)
     setUncertain(true)
+   }else if(!(e instanceof ApiError&&e.status===409)){
+    saveStoredIntent(access.userId,cruiseId,null)
    }
-  }finally{lock.current=false;setBusy(false)}
+  }finally{release();lock.current=false;setBusy(false)}
  }
  const packagePreparation = Boolean(mode === 'prepare' && manager && data?.cruisePackagePricing && ['DRAFT','WITHDRAWN','REVISION_REQUESTED'].includes(data.planStatus))
- const blockers = data ? uniqueConditionCodes(submission?.blockers ?? data.planBlockers).filter(code =>
+ const blockers = data ? uniqueConditionCodes(data.planBlockers).filter(code =>
    !(mode === 'prepare' && manager && ['ASM_HANDOFF_PENDING', 'SHIP_HANDOFF_PENDING'].includes(code))
    && (!packagePreparation || !packagePreparationBlockers.some(handled => handled === code))) : []
  const planConditions = (!readOnly || crmDossier && !historical) && data && blockers.length > 0 && (
@@ -279,12 +321,10 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
      const destination = target && target !== 'review' && target !== 'overview' ? allowedDepartureSections(access).find(([key]) => key === target) : null
      const message = planConditionMessage(code,manager,data.planStatus)
      const crmTarget = crmDossier ? crmDossierBlockerTarget(code) : null
-     const opsCatalog = ops && data.staffingApproval?.workflowVersion==='V3' && access.has('PORT_READ') ? opsChargeCatalogTarget(code) : null
      return (
       <li key={code}>
        {message && !data.programIssues?.some(issue=>issue.code===code) ? <div className={styles.conditionBody}><p>{message}</p></div>
         : <ProgramBlocker code={code} data={data} fixed={itineraryMode === 'FIXED'} />}
-       {opsCatalog && <ButtonLink tone="secondary" size="compact" autoWidth to={opsCatalog}>Đối chiếu danh mục</ButtonLink>}
        {crmTarget && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(crmTarget.section, crmTarget.focus)}>{crmTarget.label}</Button>}
        {!crmTarget && destination && onSection && <Button size="compact" autoWidth tone="secondary" onClick={() => onSection(destination[0])}>{destination[0] === 'fare-packages' ? 'Xem cấu hình gói' : `Mở ${destination[1].toLocaleLowerCase('vi-VN')}`}</Button>}
       </li>
@@ -315,9 +355,8 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
  const supplement=Boolean(data&&['SUBMITTED','APPROVED'].includes(data.planStatus))
  const submitLabel=supplement?'Gửi bổ sung hồ sơ':'Gửi hồ sơ xét duyệt'
  const actionLabel=(value:MainflowAction)=>value==='ready'?'Xác nhận sẵn sàng mở bán':value==='approve'?'Phê duyệt kế hoạch':value==='reject'?'Từ chối kế hoạch':value==='request-revision'?'Yêu cầu chỉnh sửa kế hoạch':businessCopy(actionKeys[value])
- const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&evidenceMissing)||(action==='submit'&&(!dossierValid||submissionBlocked))||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
+ const actionDialog=action&&<Modal busy={busy} title={action==='submit'?submitLabel:actionLabel(action)} onClose={()=>{if(!busy)setAction(null)}} footer={<><Button tone="secondary" disabled={busy} onClick={()=>setAction(null)}>Quay lại</Button><Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(action==='approve'&&(evidenceMissing||Boolean(data?.planBlockers.length)))||(action==='submit'&&(!dossierValid||Boolean(data?.planBlockers.length)))||(['reject','request-revision'].includes(action)&&!reason.trim())} onClick={()=>void execute()}>{busy?'Đang gửi…':action==='submit'?submitLabel:actionLabel(action)}</Button></>}>
    {action==='submit'&&<>
-    {crmDossier&&crmReview&&<p>Phương án thương mại · {saleScopeLabels[crmReview.commercial.scope]}</p>}
     <p><strong>{data?.cruiseCode}</strong> · {supplement?'Bổ sung các nhóm hồ sơ được trả lại hoặc chưa gửi.':data?.unifiedPackageReview?'Gửi kế hoạch, các gói và phiên bản giá đã chọn cùng thuế/phí để xét duyệt chung.':'Gửi kế hoạch và hồ sơ chuẩn bị cho Quản lý vận hành.'}</p>
     {dossier.loading&&<Loading label="Đang đối chiếu hồ sơ chuẩn bị…"/>}
     {dossier.error&&<Notice title="Chưa đọc được hồ sơ chuẩn bị" tone="error"><Button tone="secondary" onClick={dossier.retry}>Tải lại hồ sơ</Button></Notice>}
@@ -329,8 +368,8 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
      ] as const)}/>
      {pendingSections.length>0&&<Field htmlFor="departure-dossier-evidence" label={supplement?'Nội dung bổ sung hồ sơ *':'Nội dung và bằng chứng chuẩn bị *'} hint="Bắt buộc nhập tóm tắt chuẩn bị trước khi nộp hồ sơ cho Quản lý vận hành."><textarea id="departure-dossier-evidence" rows={5} value={evidence} onChange={event=>setEvidence(event.target.value)} required disabled={busy||uncertain}/></Field>}
     </>}
-    {data?.staffingApproval?.workflowVersion==='V3' ? <p>Gửi hồ sơ đồng thời xác nhận phần chuẩn bị của CRM. Quản lý vận hành xét duyệt kế hoạch, giá phòng, giá gói và điều khoản thương mại trong cùng hồ sơ.</p>
-      : <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự V2 trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự V2 và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự V2 và chưa mở bán chuyến.</p>}
+    {data?.staffingApproval?.workflowVersion==='V3' ? <p>Gửi hồ sơ đồng thời xác nhận phần chuẩn bị của Quản lý chuyến. Quản lý vận hành xét duyệt kế hoạch, giá phòng, giá gói và điều khoản thương mại trong cùng hồ sơ.</p>
+      : <p>{data?.unifiedPackageReview?'Quản lý vận hành duyệt kế hoạch, giá các gói đã chọn, thuế/phí và phương án nhân sự trong cùng hồ sơ.':'Quản lý vận hành xét duyệt kế hoạch, phương án nhân sự và các điều kiện thương mại.'} Nộp hồ sơ đồng thời xác nhận phương án nhân sự và chưa mở bán chuyến.</p>}
    </>}
    {action==='ready'&&<>
     <p>Xác nhận sẵn sàng thương mại trên bản kế hoạch, gói giá và thuế/phí đã được duyệt. Sau bước này vẫn cần quyết định mở bán riêng.</p>
@@ -363,12 +402,6 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     </fieldset>}
    </>}
    {error&&<Notice title="Chưa hoàn tất thao tác" tone="error">{error}</Notice>}
-   {crmDossier && action==='submit' && submitIssues.length>0 && data && <Notice tone="warning" title="Điều kiện máy chủ yêu cầu xử lý">
-    <ul>{submitIssues.map(code=>{const target=crmDossierBlockerTarget(code);return <li key={code}>
-      <ProgramBlocker code={code} data={data} fixed={false}/>
-      {target&&onSection&&<Button tone="text" size="compact" onClick={()=>{setAction(null);onSection(target.section,target.focus)}}>{target.label}</Button>}
-    </li>})}</ul>
-   </Notice>}
    {uncertain&&<Notice title="Chưa xác định kết quả"><p>Đọc lại trạng thái đã lưu trước khi gửi tiếp để tránh nộp trùng.</p><Button tone="secondary" disabled={busy} onClick={()=>void reconcile()}>Đối chiếu kết quả</Button></Notice>}
    <p>{businessCopy('cruise.plan.revision')}: {data?.revision}</p>{['reject','request-revision'].includes(action)&&<Field htmlFor="plan-reason" label={businessCopy(action==='reject'?'cruise.plan.rejectReason':'cruise.plan.revisionFeedback')}><textarea id="plan-reason" value={reason} onChange={e=>setReason(e.target.value)} required/></Field>}
   </Modal>
@@ -381,20 +414,17 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
    {data&&!query.loading&&!query.error&&<>
     <RecordFacts entries={[
       ['Hồ sơ kế hoạch', domainStatus('cruise.plan', data.planStatus)],
-      ['Xác nhận mở bán', data.readyNeedsRefresh || data.readyStatus==='INVALIDATED' ? 'Cần cập nhật xác nhận' : domainStatus('cruise.ready', data.readyStatus)],
+      ['Xác nhận mở bán', data.readyNeedsRefresh ? 'Cần cập nhật xác nhận' : domainStatus('cruise.ready', data.readyStatus)],
       ['Xác nhận lúc', data.readyAt ? journeyTime(data.readyAt, SHIP_TIME_ZONE) : 'Chưa xác nhận'],
     ]}/>
     <p className={styles.sectionMeta}>Xác nhận sẵn sàng không tự mở bán. Điều kiện khởi hành được kiểm tra riêng khi chuẩn bị xuất bến.</p>
     {readyBlockers.length ? <section aria-label="Điều kiện mở bán cần xử lý">
       <h3>Cần hoàn thiện</h3>
       <ul className={styles.conditionList}>{readyBlockers.map(code=>{
-        const v3 = data.staffingApproval?.workflowVersion === 'V3'
-        const catalog = v3 && access.has('PORT_READ') ? opsChargeCatalogTarget(code) : null
-        const target=v3 && (code.startsWith('INSURANCE_') || code.startsWith('STAFFING_') || code.startsWith('CRUISE_WORKFORCE_')) ? null : operationsConditionTarget(code)
+        const target=operationsConditionTarget(code)
         const destination=target&&target!=='review'?allowedDepartureSections(access).find(([key])=>key===target):null
         return <li key={code}>
           <ProgramBlocker code={code} data={data} fixed={itineraryMode==='FIXED'}/>
-          {catalog && <ButtonLink size="compact" tone="secondary" autoWidth to={catalog}>Đối chiếu danh mục</ButtonLink>}
           {target==='review'&&onReview?<Button tone="secondary" size="compact" autoWidth onClick={onReview}>Xem hồ sơ xét duyệt</Button>
             :destination&&onSection?<Button tone="secondary" size="compact" autoWidth onClick={()=>onSection(destination[0])}>Mở {destination[1].toLocaleLowerCase('vi-VN')}</Button>:null}
         </li>
@@ -402,7 +432,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     </section>:<p>{isReady?'Đã ghi nhận xác nhận sẵn sàng mở bán.':'Kết quả kiểm tra hiện tại không có điều kiện cản trở. Có thể xác nhận khi hệ thống cho phép.'}</p>}
     <div className={styles.planActions}>
       <Button tone="secondary" disabled={busy} onClick={query.retry}>Kiểm tra lại</Button>
-      {availableActions.includes('ready')&&(!isReady||data.readyNeedsRefresh)&&<Button disabled={busy||uncertain||!planCurrent||readyBlockers.length>0} onClick={()=>{setAction('ready');setReason('');setSuccess('')}}>{data.readyNeedsRefresh?'Cập nhật xác nhận sẵn sàng':'Xác nhận sẵn sàng mở bán'}</Button>}
+      {availableActions.includes('ready')&&(!isReady||data.readyNeedsRefresh)&&<Button disabled={busy||uncertain||readyBlockers.length>0} onClick={()=>{setAction('ready');setReason('');setSuccess('')}}>{data.readyNeedsRefresh?'Cập nhật xác nhận sẵn sàng':'Xác nhận sẵn sàng mở bán'}</Button>}
       {isReady&&onNextStep&&<Button disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)} onClick={onNextStep}>Xem phạm vi mở bán</Button>}
     </div>
    </>}
@@ -415,7 +445,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
  }
  const reviewActions=data&&availableActions.length>0&&<div className={styles.reviewDecision}>
   {availableActions.length>0&&<p>{manager?'Gửi hồ sơ chuyến khởi hành cho Quản lý vận hành.':'Quyết định kế hoạch'}</p>}
-  <div className={styles.planActions}>{availableActions.filter(a=>!opsV3Review||a!=='ready').map(a=><Button key={a} tone={a==='submit'||a==='approve'?'primary':a==='reject'?'danger':'secondary'} disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(a==='submit'&&submissionBlocked)||(a==='approve'&&evidenceMissing)} onClick={()=>{setAction(a);setReason('');setSuccess('')}}>{a==='submit'?submitLabel:actionLabel(a)}</Button>)}</div>
+  <div className={styles.planActions}>{availableActions.map(a=><Button key={a} tone={a==='submit'||a==='approve'?'primary':a==='reject'?'danger':'secondary'} disabled={busy||uncertain||query.loading||query.refreshing||Boolean(query.error)||(a==='submit'&&data.planBlockers.length>0)||(a==='approve'&&(evidenceMissing||data.planBlockers.length>0))} onClick={()=>{setAction(a);setReason('');setSuccess('')}}>{a==='submit'?submitLabel:actionLabel(a)}</Button>)}</div>
  </div>
  return <Panel className={`${styles.reviewPanel} ${mode==='review' ? styles.operationsReview : ''}`}>
   {mode!=='dossier'&&(<header className={styles.reviewHeader}><h2>{manager?'Hồ sơ chuyến khởi hành':'Xét duyệt hồ sơ chuyến khởi hành'}</h2><Button tone="text" disabled={busy||query.loading} onClick={query.retry}>Tải lại kế hoạch</Button></header>)}
@@ -428,7 +458,7 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
       <div><dt>Thời điểm gửi</dt><dd>{data.submittedAt ? journeyTime(data.submittedAt,SHIP_TIME_ZONE) : 'Chưa có bản gửi'}</dd></div>
       <div><dt>Người gửi</dt><dd>{data.submittedByName ? (({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', hr_manager: 'Quản lý nhân sự', admin: 'Quản trị viên' } as Record<string, string>)[data.submittedByName.toLowerCase()] ?? data.submittedByName) : 'Chưa có thông tin'}</dd></div>
       <div><dt>Trạng thái kế hoạch</dt><dd><Badge label={approvalNeedsReview?'Cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/></dd></div>
-      {data.staffingApproval&&<div><dt>{opsV3Review?'Phối hợp chuẩn bị':'Hồ sơ nhân sự'}</dt><dd><Badge label={opsV3Review?crmV3StatusLabel(data.staffingApproval.status):staffingApprovalMeta(data.staffingApproval.status).label} tone={staffingApprovalMeta(data.staffingApproval.status).tone}/></dd></div>}
+      {data.staffingApproval&&<div><dt>Hồ sơ nhân sự</dt><dd><Badge label={staffingApprovalMeta(data.staffingApproval.status).label} tone={staffingApprovalMeta(data.staffingApproval.status).tone}/></dd></div>}
     </dl>
    </section>}
    {mode!=='dossier'&&<div className={styles.reviewSummary}>
@@ -467,17 +497,42 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
           </Button>
         )}
         {availableActions.includes('submit') && (
-          <Button tone="primary" size="compact" autoWidth disabled={busy || uncertain || query.loading || query.refreshing || Boolean(query.error) || submissionBlocked} onClick={() => { setAction('submit'); setReason(''); setSuccess('') }}>
+          <Button tone="primary" size="compact" autoWidth disabled={busy || uncertain || query.loading || query.refreshing || Boolean(query.error) || data.planBlockers.length > 0} onClick={() => { setAction('submit'); setReason(''); setSuccess('') }}>
             {submitLabel}
           </Button>
         )}
       </div>
     </div>
 
+    {crmDossier && (
+      <div className={crmStyles.dossierContextBar} role="status">
+        <span>
+          <strong>
+            {historical
+              ? 'Bản lịch sử (chỉ xem)'
+              : data.planStatus === 'APPROVED'
+                ? 'Hồ sơ đã phê duyệt'
+                : data.planStatus === 'SUBMITTED'
+                  ? 'Hồ sơ đã nộp duyệt'
+                  : 'Hồ sơ nháp hiện tại'}
+          </strong>
+          {data.submittedRevision != null ? ` · Phiên bản đã nộp: ${data.submittedRevision}` : ' · Chưa nộp duyệt'}
+        </span>
+        <span>
+          {data.submittedSnapshot != null
+            ? 'Bản chụp đã nộp được giữ tách biệt với dữ liệu nháp hiện tại; các mục hỗ trợ trực tiếp được gắn nhãn riêng.'
+            : ['SUBMITTED', 'APPROVED'].includes(data.planStatus)
+              ? 'Chưa đọc được bản chụp đã nộp — không tự thay thế bằng dữ liệu nháp hiện tại.'
+              : 'Dữ liệu bên dưới phản ánh trạng thái nháp hiện tại trước khi nộp.'}
+        </span>
+      </div>
+    )}
+
+    <div className={crmDossier ? crmStyles.dossierShell : undefined}>
     {crmDossier&&<CrmDossierNavigation current={dossierNav.current} onChange={dossierNav.select}/>}
+    <div className={crmDossier ? crmStyles.dossierContent : undefined}>
     <CrmDossierSection name="summary" current={dossierNav.current} enabled={crmDossier}>
     {planConditions}
-    {crmDossier && crmReview && !historical && <RecordFacts entries={[[isInitialPlanSubmission(data.planStatus) ? 'Phương án đang chuẩn bị' : 'Phương án đã trình',saleScopeLabels[crmReview.commercial.scope]]]} />}
     {crmDossier && !historical && data.readyBlockers.length > 0 && <details>
       <summary>Điều kiện sẵn sàng mở bán ({uniqueConditionCodes(data.readyBlockers).length})</summary>
       <ul className={styles.conditionList}>{uniqueConditionCodes(data.readyBlockers).map(code=><li key={code}>
@@ -511,8 +566,12 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     {crmDossier&&data.submittedSnapshot!=null&&<section aria-label="Tóm tắt bản đã gửi"><h3>Bản hồ sơ đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="summary" includePricing={false}/></section>}
     </CrmDossierSection>
     <div className={crmDossier?crmStyles.dossierGrid:styles.dossierColumns}><CrmDossierSection name="terms" current={dossierNav.current} enabled={crmDossier}>
-    {packageSelectionPlacement==='external' && !crmReview && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Mở Gói và giá</Button>}
-    {crmDossier && crmReview && <CrmDossierSummary section="terms" data={crmReview} plan={data} planCurrent={planCurrent} onSection={onSection}/>}
+    {packageSelectionPlacement==='external' && onSection && <Button tone="secondary" autoWidth onClick={() => onSection('fare-packages')}>Xem gói và phiên bản giá đã chọn</Button>}
+    {!historical && crmDossier && <section aria-label="Điều khoản và giá phòng hiện tại"><h3>Dữ liệu hiện tại</h3>
+      <CrmReadFeedback query={termsQuery} label="thuế và phí cảng" />
+      {termsQuery.data && <CommercialChargeBreakdown evidence={selectCrmCommercialSource({ planStatus: data.planStatus, historical, currentTerms: termsQuery.data, submittedSnapshot: data.submittedSnapshot, submittedRevision: data.submittedRevision }).primary} allowOpsCatalogLinks={false} />}
+      {readV3 && <CrmCabinRateProposals cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan} providedQuery={providedCabinProposals}/>}
+    </section>}
     {crmDossier && data.submittedSnapshot!=null && <PlanSnapshot snapshot={data.submittedSnapshot} audience="crm" section="cabin-rates" includePricing={false}/>}
       <div className={styles.dossierMainCol}>
         {packageSelectionPlacement==='inline'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan} preparation onPackages={onSection && allowedDepartureSections(access).some(([key]) => key === 'fare-packages') ? () => onSection('fare-packages') : undefined}/>}
@@ -533,31 +592,57 @@ function CruisePlanReviewContent({crmReview,onRefreshCommercial,providedBudget,c
     {data.planStatus === 'APPROVED' && preparationContent}
     {crmDossier&&<>
       <CrmDossierSection name="economics" current={dossierNav.current} enabled>
-        {crmReview && <CrmDossierSummary section="economics" data={crmReview} plan={data} planCurrent={planCurrent} onSection={onSection}/>}
+        <h3>Phương án kinh tế hiện tại</h3>
+        {readV3 ? <CrmEconomics cruiseId={cruiseId} refreshKey={currentRefreshKey} canEdit={false} onChanged={refreshPlan} budgetQuery={providedBudget ? { ...providedBudget, refreshing: Boolean(providedBudget.refreshing) } : undefined} supplyCostsQuery={providedSupplyCosts} cabinProposalsQuery={providedCabinProposals}/>
+          : <p>Chưa có dữ liệu kinh tế để đối chiếu tại hồ sơ này.</p>}
+        {!historical && onSection && <Button tone="secondary" autoWidth onClick={()=>onSection('overview','crm-economics')}>Mở phương án kinh tế của chuyến</Button>}
+      </CrmDossierSection>
+      <CrmDossierSection name="workforce" current={dossierNav.current} enabled>
+        <h3>Nhân lực và tiến độ chuẩn bị</h3>
+        {data.staffingApproval?.workflowVersion==='V3' && !historical && <section className={crmStyles.coordination}>
+          <CrmV3Progress verified={!query.loading&&!query.refreshing&&!query.error} request={data.staffingApproval} onResults={()=>onSection?.('program','crm-program-results')} onDossier={()=>dossierNav.select('summary')}/>
+        </section>}
+        <CrmDossierWorkforce cruiseId={cruiseId} refreshKey={currentRefreshKey} requestId={data.staffingApproval?.requestId ?? null} snapshot={data.submittedSnapshot} historical={historical}/>
+        {!historical && onSection && <Button tone="secondary" autoWidth onClick={()=>onSection('staff','crm-coordination')}>Mở phối hợp nhân lực</Button>}
       </CrmDossierSection>
       <CrmDossierSection name="coordination" current={dossierNav.current} enabled>
-        {crmReview && <CrmDossierSummary section="coordination" data={crmReview} plan={data} planCurrent={planCurrent} onSection={onSection}/>}
+        <h3>Giá vốn và nguồn cung hiện tại</h3>
+        {readV3 ? <CrmV3SupplySummary cruiseId={cruiseId} refreshKey={currentRefreshKey} providedCosts={providedSupplyCosts}/>
+          : <p>Chưa có dữ liệu giá vốn nguồn cung để đối chiếu tại hồ sơ này.</p>}
+        {!historical && onSection && <Button tone="secondary" autoWidth onClick={()=>onSection('staff','crm-coordination')}>Xem phối hợp chuyến</Button>}
+      </CrmDossierSection>
+      <CrmDossierSection name="insurance" current={dossierNav.current} enabled>
+        <h3>Bảo hiểm chuyến (chỉ xem)</h3>
+        {historical ? <p>Bằng chứng bảo hiểm trực tiếp chỉ khả dụng trong giai đoạn chuẩn bị và vận hành.</p> : <CrmDossierInsurance cruiseId={cruiseId} refreshKey={currentRefreshKey}/>}
+      </CrmDossierSection>
+      <CrmDossierSection name="placement" current={dossierNav.current} enabled>
+        <h3>Vị trí phục vụ và máy POS (chỉ xem)</h3>
+        {historical ? <p>Dữ liệu bố trí vị trí phục vụ lịch sử được lưu trong bản chụp hồ sơ.</p> : <CrmDossierPlacement cruiseId={cruiseId} refreshKey={currentRefreshKey} requestId={data.staffingApproval?.requestId ?? null}/>}
+      </CrmDossierSection>
+      <CrmDossierSection name="menus" current={dossierNav.current} enabled>
+        <h3>Thực đơn nhà cung cấp và giá bán (chỉ xem)</h3>
+        <CrmDossierMenus cruiseId={cruiseId} refreshKey={currentRefreshKey} snapshot={data.submittedSnapshot} historical={historical}/>
       </CrmDossierSection>
       {(['schedule','program','regulations'] as const).map(group=><CrmDossierSection key={group} name={group} current={dossierNav.current} enabled>
-        {group!=='program' && crmReview && <CrmDossierSummary section={group} data={crmReview} plan={data} planCurrent={planCurrent} onSection={onSection}/>}
+        {group==='regulations' && readV3 && <section aria-label="Quy định đang áp dụng"><h3>Quy định hiện tại</h3><CrmRegulationDocuments cruiseId={cruiseId} query={regulationsQuery} canRead={readV3} canEdit={false} planStatus={data.planStatus} submittedSnapshot={data.submittedSnapshot} submittedRevision={data.submittedRevision} historical={historical} onChanged={refreshPlan}/></section>}
         {group==='program' && data.programIssues && !historical && <section aria-label="Các mục chương trình cần đối chiếu"><h3>Kết quả kiểm tra chương trình hiện tại</h3>
           {data.programIssues.length ? uniqueConditionCodes(data.programIssues.map(issue=>issue.code)).map(code=><ProgramBlocker key={code} code={code} data={data} fixed={false}/>)
             : <p>Chưa ghi nhận mục cần xử lý trong kết quả kiểm tra.</p>}
         </section>}
         {data.submittedSnapshot!=null ? <><h3>Bản hồ sơ đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false} audience="crm" section={group}/></>
           : <p>Chưa có bản hồ sơ đã gửi để đối chiếu phần này.</p>}
-        {!historical && onSection && group==='program' && <Button tone="secondary" onClick={()=>onSection('program','crm-program-results')}>Mở kết quả chương trình</Button>}
+        {!historical && onSection && <Button tone="secondary" autoWidth onClick={()=>onSection(group==='schedule'?'schedule':group==='program'?'program':'resources',group==='program'?'crm-program-results':group==='regulations'?'crm-regulation-documents':undefined)}>Mở dữ liệu hiện tại của chuyến</Button>}
       </CrmDossierSection>)}
       <CrmDossierSection name="history" current={dossierNav.current} enabled><h3>Lịch sử xét duyệt</h3>{data.recentEvents?.length?<ol className={crmStyles.decisionHistory}>{data.recentEvents.map(event=><li key={event.eventId}><strong>{({SUBMIT:'Gửi hồ sơ',SUPPLEMENT_PREPARATION:'Gửi bổ sung hồ sơ',WITHDRAW:'Thu hồi hồ sơ',APPROVE:'Phê duyệt',REJECT:'Từ chối',REQUEST_REVISION:'Yêu cầu bổ sung',SET_READY:'Xác nhận điều kiện vận hành'} as Record<string,string>)[event.action]??'Cập nhật hồ sơ'} · Phiên bản {event.revision}</strong><span>{event.occurredAt?journeyTime(event.occurredAt):'Chưa có thời điểm'}</span>{event.reason&&<p>{event.reason}</p>}</li>)}</ol>:<p>Chưa có sự kiện xét duyệt trong dữ liệu trả về.</p>}</CrmDossierSection>
     </>}
+    </div></div>
    </> : <>
    {planConditions}
-   {opsV3Review&&<OpsV3ReviewSummary plan={data} current={planCurrent} onReload={refreshPlan}/>}
-   {mode==='review'&&!opsV3Review&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}
+   {mode==='review'&&<PreparationReviewSummary audience="ops" cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} plan={data} planState={query.loading ? 'loading' : query.error ? 'error' : query.refreshing ? 'stale' : 'ready'} planError={query.error} onSection={onSection} onRefresh={refreshPlan}/>}
    {crm&&mode!=='submit'&&<PlanWindows key={`${cruiseId}:${packageSelectionPlacement==='external'?'crm':data.windows.expectedRevision}`} preserveDraftOnRefresh={packageSelectionPlacement==='external'} data={data} onSaved={()=>{setEpoch(n=>n+1);query.retry()}} editable={editablePlan}/>}
    {mode!=='submit'&&editablePlan&&data.cruisePackagePricing&&<PlanPackageSelection cruiseId={cruiseId} refreshKey={`${epoch}:${refreshKey}`} onSaved={refreshPlan}/>}
-   {!opsV3Review&&data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
-   {!opsV3Review&&data.submittedSnapshot!=null&&(mode==='review'
+   {data.unifiedPackageReview&&data.submittedSnapshot!=null&&<FrozenPlanPackages snapshot={data.submittedSnapshot}/>}
+   {data.submittedSnapshot!=null&&(mode==='review'
      ? <section className={styles.reviewEvidence} aria-label="Nội dung bản kế hoạch đã gửi"><h3>Nội dung bản kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={false}/></section>
      : <section className={styles.reviewEvidence} aria-label="Kế hoạch đã gửi"><h3>Kế hoạch đã gửi</h3><PlanSnapshot snapshot={data.submittedSnapshot} includePricing={mode!=='submit'}/></section>)}
    {preparationContent}
@@ -652,8 +737,7 @@ function PlanWindows({data,onSaved,editable=true,preserveDraftOnRefresh=false}:{
 }
 
 function crmDossierBlockerTarget(code: string): { section: DepartureSection; focus: string; label: string } | null {
- if (code.startsWith('CABIN_ONLY_') || code.startsWith('FARE_') || code.startsWith('COMMERCIAL_') || code.startsWith('SALE_TERMS_') || code==='CRM_COMMERCIAL_REFRESH_REQUIRED')
-  return {section:'fare-packages',focus:'crm-commercial-scope',label:'Mở Gói và giá'}
+ if (code === 'ECONOMICS_FORECAST_INVALID' || code.startsWith('FORECAST_')) return { section: 'overview', focus: 'crm-economics', label: 'Xem phương án kinh tế' }
  if (code.startsWith('CABIN_RATE_')) return { section: 'fare-packages', focus: 'crm-room-rates', label: 'Xem giá phòng' }
  if (code.startsWith('STAFFING_') || code.startsWith('INSURANCE_')) return { section: 'staff', focus: 'crm-coordination', label: 'Xem phối hợp chuyến' }
  if (code.startsWith('REGULATION_')) return { section: 'fare-packages', focus: 'crm-regulation-documents', label: 'Xem quy định áp dụng' }

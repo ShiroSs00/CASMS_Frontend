@@ -5,7 +5,9 @@ import styles from './BookingParty.module.css'
 export function BookingJourneyProgress({ labels, stage, available, locked, path }: {
   labels: readonly string[]; stage: BookingStage; available: number; locked: boolean; path: (stage: number) => string
 }) {
-  return <nav aria-label="Các bước đặt chỗ"><ol className={styles.progress}>
+  return <nav aria-label="Các bước đặt chỗ">
+    <p className={styles.currentStep}><span>Bước {stage} / {labels.length}</span><strong>{labels[stage - 1]}</strong></p>
+    <ol className={styles.progress}>
     {labels.map((label, i) => {
       const stepNumber = i + 1
       const isCurrent = stage === stepNumber
@@ -29,7 +31,7 @@ export function BookingJourneyProgress({ labels, stage, available, locked, path 
                 </svg>
               ) : stepNumber}
             </span>
-            <span>{label}</span>
+            <span className={styles.stepName}>{label}</span>
           </span>
         </Link>
       </li>

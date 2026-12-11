@@ -1,4 +1,5 @@
-export { AdminFrame, Badge, Button, ButtonLink, DataTable, Empty, Field, Loading, Modal, Notice, PageHeader, Panel } from './AdminUI'
+export { ActionOverflowMenu, AdminFrame, Badge, Button, ButtonLink, DataTable, Empty, EntityIdentity, Field, Loading, Modal, Notice, PageHeader, Panel, type OverflowMenuItem } from './AdminUI'
+export { useFieldContext, type FieldAccessibilityContext } from './field-context'
 export { TechnicalDetails } from './TechnicalDetails'
 export { Tabs } from './Tabs'
 export { FormErrorSummary } from './AdminUI'
@@ -15,3 +16,4 @@ export { useUnsavedFormGuard,useFormChanges,useWorkspaceChange } from './useUnsa
 export {UnsavedForms} from './UnsavedForms'
 export { ActionGuardReason, EvidencePreview, ReadinessIndicator, SectionStatus, UnknownData } from './WorkspaceStates'
 export { Icon, type IconName } from './Icon'
+export { SafeMarkdown } from './SafeMarkdown'

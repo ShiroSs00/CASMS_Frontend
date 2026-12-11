@@ -3,18 +3,14 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Button, Field, Notice, PageHeader, Panel } from '@/shared/ui'
 import styles from './CustomerLoginPage.module.css'
 import { useCustomerAuth } from './useCustomerAuth'
-
-function safeNextPath(raw: string | null): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/my-bookings'
-  return raw
-}
+import { safeLoginReference, safeNextPath } from './login-redirect'
 
 export function CustomerLoginPage() {
   const { status, login } = useCustomerAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const nextPath = safeNextPath(params.get('next'))
-  const reference = params.get('reference') ?? ''
+  const reference = safeLoginReference(params.get('reference'))
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -121,10 +117,10 @@ export function CustomerLoginPage() {
           </form>
         </Panel>
         <aside className={styles.help}>
-          <h2>Chưa có mật khẩu đăng nhập?</h2>
+          <h2>Chưa có thông tin đăng nhập?</h2>
           <p>
-            Sau khi đặt chỗ thành công, OceVie gửi tên đăng nhập và mật khẩu tạm qua email người đại diện. Vui lòng kiểm
-            tra hộp thư (kể cả mục Thư rác) để lấy thông tin đăng nhập.
+            Kiểm tra email người liên hệ (kể cả mục Thư rác) để nhận thông tin đặt chỗ và hướng dẫn đăng nhập. Nếu đã có
+            tài khoản, sử dụng thông tin đăng nhập hiện tại. Nếu chưa nhận được email, vui lòng liên hệ bộ phận hỗ trợ.
           </p>
           <p className={styles.helper}>
             Nếu chỉ cần xem thông tin đặt chỗ mà chưa thanh toán, bạn vẫn có thể dùng{' '}

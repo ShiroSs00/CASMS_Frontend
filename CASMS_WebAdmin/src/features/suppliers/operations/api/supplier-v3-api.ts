@@ -1,4 +1,6 @@
-import { apiRequest } from '@/shared/api/client'
+import type { SupplyCatalogView } from '../model/supply-catalog'
+import { isSupplierGroup, type SupplierReadinessDto, type SupplierReferenceOptions } from '../model/supplier-v3'
+import { ApiError, apiRequest } from '@/shared/api/client'
 import type {
   SupplierCapability,
   SupplierClassificationDto,
@@ -17,10 +19,13 @@ import type {
   SupplierWorkforceRequest,
 } from '../model/supplier-v3'
 
+export type ProductReference = { id: string; code: string; name: string; description: string | null; type: string; price: number | string; currency: string; status: string }
+
 export type ReferenceOption = {
   id: string
   label: string
   secondary?: string
+  unitCode?: string | null
 }
 
 export type ShipReference = {
@@ -93,6 +98,58 @@ type ExcursionDefinitionDto = {
 const encode = (value: string) => encodeURIComponent(value)
 
 export const supplierV3Api = {
+  products(signal?: AbortSignal) { return apiRequest<ProductReference[]>('/servicepackage/products', { signal }) },
+  product(productId: string, signal?: AbortSignal) { return apiRequest<ProductReference>(`/servicepackage/products/${encode(productId)}`, { signal }) },
+  async supplyCatalog(supplierId: string, contractId?: string, signal?: AbortSignal) {
+    const data = await apiRequest<SupplyCatalogView>(`/suppliers/${encode(supplierId)}/supply-catalog`, { query: { contractId }, signal })
+    const excursions = Array.isArray(data?.excursions) ? data.excursions : null
+    if (!data || data.supplierId !== supplierId || (contractId && data.contractId !== contractId)
+      || !Array.isArray(data.services) || !Array.isArray(data.activities) || !Array.isArray(data.products) || !excursions
+      || [...data.services, ...data.activities].some(p => !p || typeof p.offeringId !== 'string' || typeof p.contextName !== 'string' || !Array.isArray(p.blockers) || !Array.isArray(p.menuIds))
+      || data.products.some(p => !p || typeof p.menuItemId !== 'string' || typeof p.displayName !== 'string' || !Array.isArray(p.blockers))
+      || excursions.some(e => !e || typeof e.offeringId !== 'string' || typeof e.excursionId !== 'string' || typeof e.excursionName !== 'string' || typeof e.planningReady !== 'boolean' || typeof e.operationalReady !== 'boolean' || !Array.isArray(e.blockers))) {
+      throw new ApiError('Dữ liệu danh mục cung ứng chưa đầy đủ hoặc không đúng hợp đồng.', 502)
+    }
+    return { ...data, excursions }
+  },
+  async readiness(supplierId: string, signal?: AbortSignal) {
+    const data = await apiRequest<SupplierReadinessDto>(`/suppliers/${encode(supplierId)}/readiness`, { signal })
+    const booleans: Array<keyof SupplierReadinessDto> = ['classified', 'active', 'verified', 'planningReady', 'operationalReady', 'groupLocked']
+    const counts: Array<keyof SupplierReadinessDto> = ['activeContractCount', 'activeOfferingCount', 'activeMenuCount', 'activeTeamCount', 'activeRosterCount', 'insurancePlanCount', 'usableOfferingCount', 'missingMenuOfferingCount']
+    if (!data || data.supplierId !== supplierId
+      || !isSupplierGroup(data.supplierGroup)
+      || booleans.some(k => typeof data[k] !== 'boolean')
+      || counts.some(k => typeof data[k] !== 'number' || !Number.isSafeInteger(data[k]) || Number(data[k]) < 0)
+      || !Array.isArray(data.capabilities) || !Array.isArray(data.applicableActions)
+      || !Array.isArray(data.blockers) || !Array.isArray(data.groupLockReasons)
+      || data.groupLockReasons.some(reason => typeof reason !== 'string')) {
+      throw new ApiError('Chưa xác minh được điều kiện sẵn sàng từ máy chủ.', 502)
+    }
+    return data
+  },
+  async referenceOptions(signal?: AbortSignal) {
+    const data = await apiRequest<SupplierReferenceOptions>('/suppliers/reference-options', { signal })
+    if (!data || [data.units, data.crewPositions, data.housekeepingPositions].some(rows => !Array.isArray(rows) || rows.some(code => typeof code !== 'string' || !code))) throw new ApiError('Dữ liệu đơn vị và chức danh chưa hợp lệ.', 502)
+    return data
+  },
+  updateContract(supplierId: string, contractId: string, body: SupplierContractCreateRequest) {
+    return apiRequest<SupplierContractDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}`, { method: 'PUT', body })
+  },
+  deleteContract(supplierId: string, contractId: string) {
+    return apiRequest<void>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}`, { method: 'DELETE' })
+  },
+  updateOffering(supplierId: string, contractId: string, offeringId: string, body: SupplierOfferingCreateRequest) {
+    return apiRequest<SupplierOfferingDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}`, { method: 'PUT', body })
+  },
+  deleteOffering(supplierId: string, contractId: string, offeringId: string) {
+    return apiRequest<void>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}`, { method: 'DELETE' })
+  },
+  retireOffering(supplierId: string, contractId: string, offeringId: string, reason: string) {
+    return apiRequest<SupplierOfferingDto>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}/retire`, { method: 'POST', body: { reason } })
+  },
+  removeStation(supplierId: string, contractId: string, offeringId: string, shipId: string) {
+    return apiRequest<void>(`/suppliers/${encode(supplierId)}/contracts/${encode(contractId)}/offerings/${encode(offeringId)}/stations/${encode(shipId)}`, { method: 'DELETE' })
+  },
   async listClassifications(
     filters?: { capability?: SupplierCapability | ''; engagementType?: SupplierEngagement | '' },
     signal?: AbortSignal,
@@ -303,7 +360,7 @@ export const supplierV3Api = {
   },
 
   async listServiceOptions(signal?: AbortSignal): Promise<ReferenceOption[]> {
-    const rows = await apiRequest<Array<{ id: string; code?: string; name: string; status?: string }>>(
+    const rows = await apiRequest<Array<{ id: string; code?: string; name: string; status?: string; unitCode?: string | null }>>(
       '/servicepackage/services',
       { signal },
     )
@@ -313,6 +370,7 @@ export const supplierV3Api = {
         id: row.id,
         label: row.code ? `${row.name} (${row.code})` : row.name,
         secondary: row.status,
+        unitCode: typeof row.unitCode === 'string' && row.unitCode.trim() ? row.unitCode.trim() : null,
       }))
   },
 
@@ -335,15 +393,77 @@ export const supplierV3Api = {
     supplierId?: string,
     signal?: AbortSignal,
   ): Promise<ReferenceOption[]> {
-    const data = await apiRequest<PageDto<ExcursionDefinitionDto>>('/shore-excursions/definitions', {
+    const first = await apiRequest<PageDto<ExcursionDefinitionDto>>('/shore-excursions/definitions', {
       query: { ...(supplierId ? { supplierId } : {}), page: 0, size: 100 },
       signal,
     })
-    const rows = Array.isArray(data?.content) ? data.content : []
+    const rows = Array.isArray(first?.content) ? [...first.content] : []
+    const totalPages = typeof first?.totalPages === 'number' ? Math.min(first.totalPages, 20) : 1
+    for (let page = 1; page < totalPages; page += 1) {
+      const next = await apiRequest<PageDto<ExcursionDefinitionDto>>('/shore-excursions/definitions', {
+        query: { ...(supplierId ? { supplierId } : {}), page, size: 100 },
+        signal,
+      })
+      if (Array.isArray(next?.content)) rows.push(...next.content)
+    }
     return rows.map((row) => ({
       id: row.definitionId,
       label: row.excursionCode ? `${row.excursionName} (${row.excursionCode})` : row.excursionName,
       secondary: row.destinationName ?? undefined,
     }))
+  },
+
+  async listShipTypeOptions(signal?: AbortSignal): Promise<ReferenceOption[]> {
+    const data = await apiRequest<PageDto<{ shipTypeId?: string; id?: string; code?: string; name?: string; status?: string }>>(
+      '/ship-types',
+      { query: { page: 0, size: 100 }, signal },
+    )
+    const rows = Array.isArray(data?.content) ? data.content : []
+    return rows
+      .filter(row => row && (typeof row.shipTypeId === 'string' || typeof row.id === 'string'))
+      .map(row => {
+        const id = row.shipTypeId ?? row.id ?? ''
+        const name = row.name ?? row.code ?? id
+        return {
+          id,
+          label: row.code && row.name ? `${row.name} (${row.code})` : name,
+          secondary: row.status,
+        }
+      })
+  },
+
+  async listProductOptions(signal?: AbortSignal): Promise<ReferenceOption[]> {
+    const rows = await apiRequest<Array<{ id?: string; productId?: string; code?: string; productCode?: string; name?: string; productName?: string; status?: string }>>(
+      '/servicepackage/products',
+      { signal },
+    )
+    return (Array.isArray(rows) ? rows : [])
+      .filter(row => row && (typeof row.id === 'string' || typeof row.productId === 'string'))
+      .map(row => {
+        const id = row.id ?? row.productId ?? ''
+        const name = row.name ?? row.productName ?? id
+        const code = row.code ?? row.productCode
+        return {
+          id,
+          label: code ? `${name} (${code})` : name,
+          secondary: row.status,
+        }
+      })
+  },
+
+  async listTaxRateOptions(signal?: AbortSignal): Promise<Array<{ taxCode: string; label: string; active: boolean }>> {
+    const rows = await apiRequest<Array<{ id: string; data: { taxCode: string; nameVi: string; nameEn: string; rate: string | number; active: boolean } }>>('/tax-rates', { signal })
+    return rows.map(({ data }) => ({ taxCode: data.taxCode, label: `${data.nameVi} (${Number(data.rate) * 100}%)`, active: data.active }))
+  },
+
+  async listAllOfferings(supplierId: string, signal?: AbortSignal): Promise<Array<SupplierOfferingDto & { contractNumber?: string }>> {
+    const contracts = await supplierV3Api.listContracts(supplierId, signal)
+    const nested = await Promise.all(
+      contracts.map(async contract => {
+        const offerings = await supplierV3Api.listOfferings(supplierId, contract.contractId, signal)
+        return offerings.map(o => ({ ...o, contractNumber: contract.code }))
+      }),
+    )
+    return nested.flat()
   },
 }

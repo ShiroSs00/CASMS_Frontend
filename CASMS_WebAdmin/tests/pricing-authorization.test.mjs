@@ -30,7 +30,8 @@ test('pricing readback tolerates database timestamp precision without accepting 
  for(const patch of [{pricingPolicyId:'other'},{cruiseId:'other'},{revision:3},{status:'APPROVED'},{submittedBy:'other'},{snapshotHash:'other'},{currency:'VND'},{interiorBaseFare:301},{submittedAt:'2026-11-10T14:52:46Z'}])assert.equal(samePricingPolicy(saved,{...saved,...patch}),false)
 })
 import { requiresCruisePackages } from '../src/features/cruises/model/sale-selection.ts'
-test('only explicit Backend legacy CABIN_ONLY permission can omit fare offers',()=>{
+test('only explicit Backend CABIN_ONLY permission can omit fare offers',()=>{
+ assert.equal(requiresCruisePackages(true,'CABIN_ONLY',true),false)
  assert.equal(requiresCruisePackages(false,'CABIN_ONLY',true),false)
- for(const [unified,scope,allowed] of [[true,'CABIN_ONLY',true],[undefined,'CABIN_ONLY',true],[false,'CABIN_ONLY',undefined],[false,'CABIN_ONLY',null],[false,'CABIN_ONLY',false],[false,'WHOLE_CRUISE',true],[false,'SELECTED_PACKAGES',true]])assert.equal(requiresCruisePackages(unified,scope,allowed),true)
+ for(const [unified,scope,allowed] of [[true,'WHOLE_CRUISE',true],[true,'SELECTED_PACKAGES',true],[undefined,'CABIN_ONLY',true],[false,'CABIN_ONLY',undefined],[false,'CABIN_ONLY',null],[false,'CABIN_ONLY',false],[false,'WHOLE_CRUISE',true],[false,'SELECTED_PACKAGES',true]])assert.equal(requiresCruisePackages(unified,scope,allowed),true)
 })

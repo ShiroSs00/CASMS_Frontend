@@ -2,7 +2,7 @@ import { businessCopy, domainStatus } from '@/shared/i18n/business-copy'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useReadQuery } from '@/shared/api'
-import { Button, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, Field, Loading, Notice, Panel } from '@/shared/ui'
 import { Time24Field } from '@/shared/components/Time24Field'
 import { usePlanning, useSources, useUnsavedGuard } from '../hooks'
 import { failure } from '../api/live'
@@ -63,34 +63,157 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
     try {const input={...form,name:form.name.trim()},request=trip?{payload:input,key:''}:operation.begin(input);const saved=await gateway.saveInfo(request.payload,request.key,trip);if(!trip)operation.succeeded(saved.tripId);guard.allowLeave();navigate(`${root}/${saved.tripId}/schedule?${new URLSearchParams({list:navigation.get('list')??''})}`)} catch(e){if(!trip)operation.failed(e);setError(failure(e).message)} finally {lock.current=false;setBusy(false)}
   }
   return <div className={`${styles.info} ${styles.infoWorkspace}`}>
-    <header className={styles.heading}><div><h1>{trip?'Thông tin khung chuyến':'Tạo khung chuyến'}</h1>{trip?.tripCode&&<p className={styles.muted}>{trip.tripCode}</p>}</div><Link to={listHref(root)}>Về danh sách</Link></header><TripSteps stage="info" tripId={trip?.tripId}/>
+    <header className={styles.heading}><div><h1>{trip?'Thông tin khung chuyến':'Tạo khung chuyến'}</h1><div className={styles.editorMeta}>{trip?.tripCode&&<span>{trip.tripCode}</span>}{permitted&&<Badge tone={dirty?'warning':'neutral'} label={dirty?'Có thay đổi chưa lưu':trip?'Đã đồng bộ bản lưu':'Bản nháp mới'}/>}</div></div><Link to={listHref(root)}>Về danh sách</Link></header><TripSteps stage="info" tripId={trip?.tripId}/>
     {!full&&<Notice title={trip?'Phạm vi chỉnh sửa hiện có':'Chức năng tạo đang chờ cập nhật'} tone="warning">{trip?'Chế độ hiện tại chỉ lưu tên và giới thiệu. Thời lượng, nhiều miền/quốc gia của biểu mẫu mới chưa có hợp đồng lưu đầy đủ.':'Chưa thể tạo khung chuyến ở đây. Bạn có thể quay lại danh sách và mở lịch trình của chuyến đã có.'}</Notice>}
     {!permitted&&<Notice title="Chỉ xem thông tin chuyến">Tài khoản hoặc trạng thái chuyến hiện tại không cho phép chỉnh sửa.</Notice>}
     {trip?.durationIssue&&<Notice title="Cần đối soát thời lượng" tone="warning">{trip.durationIssue}</Notice>}{locked&&<Notice title="Thời lượng đã khóa">Chuyến đi có mẫu đã chốt nên không thể đổi số ngày. Nếu cần đổi thời lượng, hãy <Link to={`${root}/new`}>tạo khung chuyến mới</Link>.</Notice>}
-    {recovery&&<OperationRecovery operation={operation} onClose={()=>setRecovery(false)}/>}<Panel><form id="trip-info" className={styles.single} onSubmit={e=>void save(e)} noValidate>
-      <section className={styles.infoSection} aria-label="Tên và giới thiệu khung chuyến">
-      <Field htmlFor="trip-name" label="Tên khung chuyến *" error={show('name')}><input id="trip-name" value={form.name} maxLength={200} required disabled={!permitted||busy} aria-invalid={Boolean(show('name'))} onBlur={()=>setTouched(t=>({...t,name:true}))} onChange={e=>change('name',e.target.value)}/></Field>
-      <Field htmlFor="trip-description" label="Giới thiệu (tùy chọn)"><textarea id="trip-description" rows={3} value={form.description} disabled={!permitted||busy} onChange={e=>change('description',e.target.value)}/></Field>
+    {recovery&&<OperationRecovery operation={operation} onClose={()=>setRecovery(false)}/>}<Panel><form id="trip-info" className={styles.infoForm} onSubmit={e=>void save(e)} noValidate>
+      <section className={styles.infoSectionBlock} aria-labelledby="trip-identity-heading">
+        <div className={styles.infoSectionHeader}>
+          <h2 id="trip-identity-heading">1. Tên và giới thiệu khung chuyến</h2>
+        </div>
+        <Field htmlFor="trip-name" label="Tên khung chuyến *" error={show('name')}>
+          <input id="trip-name" value={form.name} maxLength={200} required disabled={!permitted||busy} aria-invalid={Boolean(show('name'))} onBlur={()=>setTouched(t=>({...t,name:true}))} onChange={e=>change('name',e.target.value)}/>
+        </Field>
+        <Field htmlFor="trip-description" label="Giới thiệu (tùy chọn)">
+          <textarea id="trip-description" rows={3} value={form.description} disabled={!permitted||busy} onChange={e=>change('description',e.target.value)}/>
+        </Field>
       </section>
-      <div className={styles.infoColumns}><section className={styles.infoSection} aria-labelledby="trip-scope-heading">
-        <h3 id="trip-scope-heading">Phạm vi hành trình</h3>
-      <Field htmlFor="trip-scope" label="Phạm vi *" error={show('scope')}><select id="trip-scope" value={form.scope} disabled={!permitted||busy||(!full&&Boolean(trip))} aria-invalid={Boolean(show('scope'))} onBlur={()=>setTouched(t=>({...t,scope:true}))} onChange={e=>change('scope',e.target.value as TripInfo['scope'])}><option value="">Chọn phạm vi</option><option value="DOMESTIC">Trong nước</option><option value="INTERNATIONAL">{businessCopy('source.scope.INTERNATIONAL')}</option></select></Field>
-      {form.scope&&<fieldset disabled={!permitted||busy||!full}><legend>{form.scope==='DOMESTIC'?'Chọn các miền *':'Chọn quốc gia/vùng lãnh thổ *'}</legend><CatalogChoices catalog={geography} values={form.scope==='DOMESTIC'?form.regionIds:form.countryCodes} onChange={values=>change(form.scope==='DOMESTIC'?'regionIds':'countryCodes',values)}/>{show(form.scope==='DOMESTIC'?'regions':'countries')&&<p className={styles.error} role="alert">{show(form.scope==='DOMESTIC'?'regions':'countries')}</p>}</fieldset>}
-      {scopeChanged&&<section aria-label="Đối chiếu cảng khi đổi phạm vi">{(scopeData.loading||portCatalog.loading)?<Loading label="Đang đối chiếu các lần ghé cảng…"/>:(scopeData.error||portCatalog.error)?<Notice title="Chưa đối chiếu được phạm vi" tone="warning">{scopeData.error?.message||portCatalog.error}<Button type="button" tone="secondary" onClick={()=>{scopeData.retry();portCatalog.retry()}}>Thử lại</Button></Notice>:Boolean(scopeData.data?.length)&&<Notice title="Các lần ghé cần xử lý trước khi đổi phạm vi" tone="warning"><ul>{scopeData.data?.map((issue,index)=><li key={issue.clientKey+':'+index}>{issue.message}</li>)}</ul><Link to={root+'/'+trip!.tripId+'/schedule'}>Mở lịch trình để xử lý</Link></Notice>}</section>}
+
+      <section className={styles.infoSectionBlock} aria-labelledby="trip-scope-duration-heading">
+        <div className={styles.infoSectionHeader}>
+          <h2 id="trip-scope-duration-heading">2. Phạm vi và thời lượng</h2>
+        </div>
+        <div className={styles.scopeDurationGrid}>
+          <div className={styles.infoSection}>
+            <Field htmlFor="trip-scope-domestic" label="Phạm vi hành trình *" error={show('scope')}>
+              <div
+                className={styles.segmentedGroup}
+                role="radiogroup"
+                aria-label="Phạm vi hành trình"
+                aria-invalid={Boolean(show('scope'))}
+              >
+                {([
+                  ['DOMESTIC', 'Trong nước'],
+                  ['INTERNATIONAL', businessCopy('source.scope.INTERNATIONAL')],
+                ] as const).map(([value, label]) => {
+                  const scopeDisabled = !permitted || busy || (!full && Boolean(trip))
+                  const selected = form.scope === value
+                  return (
+                    <label
+                      key={value}
+                      className={styles.segmentedOption}
+                      data-selected={selected}
+                      data-disabled={scopeDisabled}
+                    >
+                      <input
+                        id={value === 'DOMESTIC' ? 'trip-scope-domestic' : 'trip-scope-international'}
+                        type="radio"
+                        name="trip-scope"
+                        value={value}
+                        checked={selected}
+                        disabled={scopeDisabled}
+                        aria-invalid={Boolean(show('scope'))}
+                        onBlur={() => setTouched(t => ({ ...t, scope: true }))}
+                        onChange={() => {
+                          setTouched(t => ({ ...t, scope: true }))
+                          change('scope', value)
+                        }}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </Field>
+            {form.scope && (
+              <fieldset disabled={!permitted||busy||!full}>
+                <legend>{form.scope==='DOMESTIC'?'Các miền áp dụng *':'Quốc gia / vùng lãnh thổ áp dụng *'}</legend>
+                <CatalogChoices
+                  catalog={geography}
+                  values={form.scope==='DOMESTIC'?form.regionIds:form.countryCodes}
+                  disabled={!permitted||busy||!full}
+                  onChange={values=>change(form.scope==='DOMESTIC'?'regionIds':'countryCodes',values)}
+                />
+                {show(form.scope==='DOMESTIC'?'regions':'countries')&&<p className={styles.error} role="alert">{show(form.scope==='DOMESTIC'?'regions':'countries')}</p>}
+              </fieldset>
+            )}
+            {scopeChanged&&<section aria-label="Đối chiếu cảng khi đổi phạm vi">{(scopeData.loading||portCatalog.loading)?<Loading label="Đang đối chiếu các lần ghé cảng…"/>:(scopeData.error||portCatalog.error)?<Notice title="Chưa đối chiếu được phạm vi" tone="warning">{scopeData.error?.message||portCatalog.error}<Button type="button" tone="secondary" onClick={()=>{scopeData.retry();portCatalog.retry()}}>Thử lại</Button></Notice>:Boolean(scopeData.data?.length)&&<Notice title="Các lần ghé cần xử lý trước khi đổi phạm vi" tone="warning"><ul>{scopeData.data?.map((issue,index)=><li key={issue.clientKey+':'+index}>{issue.message}</li>)}</ul><Link to={root+'/'+trip!.tripId+'/schedule'}>Mở lịch trình để xử lý</Link></Notice>}</section>}
+          </div>
+
+          <div className={styles.infoSection}>
+            {(() => {
+              const durationOptions = durations.data.filter(item => supportedDuration(item.id))
+              const fallbackBand = form.durationBand || (trip ? (trip.durationDays <= 2 ? 'SHORT' : 'LONG') : '')
+              const durationDisabled = !permitted || busy || locked || (durations.loading && !trip) || Boolean(durations.error) || (gateway.mode === 'api' && Boolean(trip))
+              const durationError = durations.error || show('durationBand')
+              return (
+                <Field htmlFor="trip-band-SHORT" label="Nhóm thời lượng *" error={durationError}>
+                  {durations.loading && !durationOptions.length ? (
+                    <Loading label="Đang tải danh mục thời lượng…" />
+                  ) : durationOptions.length > 0 ? (
+                    <div
+                      className={styles.durationCards}
+                      role="radiogroup"
+                      aria-label="Nhóm thời lượng"
+                      aria-invalid={Boolean(durationError)}
+                    >
+                      {durationOptions.map(item => {
+                        const selected = fallbackBand === item.id
+                        const rangeHint = item.minDays != null && item.maxDays != null
+                          ? `${item.minDays}–${item.maxDays} ngày`
+                          : undefined
+                        return (
+                          <label
+                            key={item.id}
+                            className={styles.durationCard}
+                            data-selected={selected}
+                            data-disabled={durationDisabled}
+                          >
+                            <input
+                              id={`trip-band-${item.id}`}
+                              type="radio"
+                              name="trip-duration-band"
+                              value={item.id}
+                              checked={selected}
+                              disabled={durationDisabled}
+                              aria-invalid={Boolean(durationError)}
+                              onBlur={() => setTouched(t => ({ ...t, durationBand: true }))}
+                              onChange={() => {
+                                setTouched(t => ({ ...t, durationBand: true }))
+                                change('durationBand', item.id as TripInfo['durationBand'])
+                              }}
+                            />
+                            <strong>{item.label}</strong>
+                            {rangeHint && <small>{rangeHint}</small>}
+                          </label>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <p className={styles.muted}>Chưa có nhóm thời lượng hỗ trợ từ danh mục máy chủ.</p>
+                  )}
+                  {durations.error && <Button type="button" tone="text" onClick={durations.retry}>Tải lại thời lượng</Button>}
+                  {gateway.mode === 'api' && trip && !locked && (
+                    <small className={styles.muted}>Chuyến đang có giữ nguyên nhóm thời lượng để bảo toàn số ngày và nội dung ({trip.durationDays} ngày).</small>
+                  )}
+                  {trip && locked && <small className={styles.muted}>Hiện có {trip.durationDays} ngày (đã khóa cấu trúc).</small>}
+                </Field>
+              )
+            })()}
+          </div>
+        </div>
       </section>
-      <section className={styles.infoSection} aria-labelledby="trip-duration-heading">
-        <h3 id="trip-duration-heading">Thời lượng</h3>
-      {(() => {
-        const durationOptions = durations.data.filter(item => supportedDuration(item.id))
-        const effectiveOptions = durationOptions
-        const fallbackBand = form.durationBand || (trip ? (trip.durationDays <= 2 ? 'SHORT' : 'LONG') : '')
-        return <Field htmlFor="trip-band" label="Thời lượng *" error={durations.error||show('durationBand')}><select id="trip-band" value={fallbackBand} disabled={!permitted||busy||locked||(durations.loading&&!trip)||Boolean(durations.error)||(gateway.mode==='api'&&Boolean(trip))} aria-invalid={Boolean(show('durationBand'))} onBlur={()=>setTouched(t=>({...t,durationBand:true}))} onChange={e=>change('durationBand',e.target.value as TripInfo['durationBand'])}><option value="">{durations.loading&&!trip?'Đang tải thời lượng…':'Chọn thời lượng'}</option>{effectiveOptions.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select>{durations.error&&<Button type="button" tone="text" onClick={durations.retry}>Tải lại thời lượng</Button>}{gateway.mode==='api'&&trip&&!locked&&<small>Chuyến đang có giữ nhóm thời lượng để bảo toàn số ngày và nội dung. Chọn nhóm khác khi tạo chuyến mới.</small>}</Field>
-      })()}
-      {trip && <p className={styles.muted}>Hiện có {trip.durationDays} ngày.</p>}
-      </section>
-      </div><section className={styles.infoSection} aria-labelledby="trip-departure-window">
-        <h3 id="trip-departure-window">Khung giờ khởi hành</h3>
-        {windowLocked && <p className={styles.muted}>Khung giờ khởi hành đã khóa.</p>}
+
+      <section className={styles.infoSectionBlock} aria-labelledby="trip-departure-window">
+        <div className={styles.infoSectionHeader}>
+          <h2 id="trip-departure-window">3. Khung giờ khởi hành</h2>
+          <p>
+            {windowLocked
+              ? 'Khung giờ khởi hành đã khóa do chuyến đã có phiên bản chốt hoặc đang xử lý.'
+              : 'Khung giờ khởi hành (giờ Việt Nam) được dùng làm giới hạn giờ xuất bến cho các chuyến khởi hành tạo từ khung chuyến này.'}
+          </p>
+        </div>
         <div className={styles.departureTimeFields}>
           {([
             ['earliestDeparture', 'Giờ khởi hành sớm nhất'],
@@ -98,6 +221,7 @@ function InfoForm({trip:initial}:{trip?:Trip}) {
           ] as const).map(([field, label]) => (
             <Time24Field
               key={field}
+              variant="planning"
               id={'trip-' + field}
               label={requireWindow && !windowLocked ? label + ' *' : label}
               error={show(field)}

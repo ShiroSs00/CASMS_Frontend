@@ -41,18 +41,43 @@ function Schedule({initial}:{initial:Trip}) {
   const {gateway,can,root}=usePlanning(),[trip,setTrip]=useState(initial)
   const [params,setParams]=useSearchParams()
   const context=versionContext(trip.versions)
-  const fallback=params.get('view')==='published'?context.published?.versionId??'':context.working?.versionId??trip.versions?.filter(v=>v.status!=='CANCELLED').toSorted((a,b)=>b.versionNumber-a.versionNumber)[0]?.versionId??trip.versions?.toSorted((a,b)=>b.versionNumber-a.versionNumber)[0]?.versionId??''
-  const chosen=params.has('versionId')?params.get('versionId')!:fallback
-  useEffect(()=>{if(!params.has('versionId')&&fallback){const next=new URLSearchParams(params);next.set('versionId',fallback);setParams(next,{replace:true})}},[fallback,params,setParams])
-  const setChosen=(id:string)=>{const next=new URLSearchParams(params);next.set('versionId',id);next.delete('view');setParams(next)}
+  const isPublishedView=params.get('view')==='published'
+  const hasVersionParam=params.has('versionId')
+  const versionParam=params.get('versionId')??''
+  const fallback=isPublishedView?context.published?.versionId??'':context.working?.versionId??trip.versions?.filter(v=>v.status!=='CANCELLED').toSorted((a,b)=>b.versionNumber-a.versionNumber)[0]?.versionId??trip.versions?.toSorted((a,b)=>b.versionNumber-a.versionNumber)[0]?.versionId??''
+  const chosen=hasVersionParam?versionParam:fallback
+  useEffect(()=>{
+    if(!hasVersionParam&&fallback){
+      setParams(current=>{
+        if(current.has('versionId'))return current
+        const next=new URLSearchParams(current)
+        next.set('versionId',fallback)
+        return next
+      },{replace:true})
+    }
+  },[fallback,hasVersionParam,setParams])
+  const setChosen=useCallback((id:string)=>{
+    setParams(current=>{
+      const next=new URLSearchParams(current)
+      next.set('versionId',id)
+      next.delete('view')
+      return next
+    })
+  },[setParams])
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   const creating=useRef(false),[creationUnknown,setCreationUnknown]=useState(false)
-  const query=useReadQuery('planning-version:'+chosen,useCallback(async signal=>{
-    if(!chosen){if(params.get('view')==='published')throw new Error('Chuyến này hiện chưa có mẫu lịch trình đã chốt. Hãy mở bản nháp để tiếp tục.');if(params.has('versionId'))throw new Error('Liên kết thiếu mã phiên bản. Hãy chọn lại từ danh sách phiên bản của chuyến.');return null}
+  const emptyReason=chosen?'':isPublishedView?'published':hasVersionParam?'missing':''
+  const loadVersion=useCallback(async(signal:AbortSignal)=>{
+    if(!chosen){
+      if(emptyReason==='published')throw new Error('Chuyến này hiện chưa có mẫu lịch trình đã chốt. Hãy mở bản nháp để tiếp tục.')
+      if(emptyReason==='missing')throw new Error('Liên kết thiếu mã phiên bản. Hãy chọn lại từ danh sách phiên bản của chuyến.')
+      return null
+    }
     const version=await gateway.version(chosen,signal)
     if(version.tripId!==trip.tripId)throw new Error('Phiên bản trong liên kết không thuộc chuyến này. Không tự chuyển sang phiên bản khác.')
     return version
-  },[gateway,chosen,trip.tripId,params]))
+  },[gateway,chosen,trip.tripId,emptyReason])
+  const query=useReadQuery(`planning-version:${trip.tripId}:${chosen}`,loadVersion)
   async function reconcileVersions(){
     if(creating.current)return
     creating.current=true;setBusy(true)
@@ -106,6 +131,19 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   }
   const [version,setVersion]=useState(initial),[content,setContent]=useState<Content>(()=>normalizedContent(initial))
   const [selected,setSelected]=useState(1),[busy,setBusy]=useState(''),lock=useRef(false)
+  const dayLayoutRef = useRef<HTMLDivElement>(null)
+  const [dayListOpen, setDayListOpen] = useState(true)
+  useEffect(() => {
+    const layout = dayLayoutRef.current
+    if (!layout) return
+    let compact: boolean | undefined
+    const observer = new ResizeObserver(() => {
+      const next = layout.clientWidth <= 740
+      if (next !== compact) { compact = next; setDayListOpen(!next) }
+    })
+    observer.observe(layout)
+    return () => observer.disconnect()
+  }, [])
   const [fault,setFault]=useState<PlanningFault|null>(null),[message,setMessage]=useState(''),[report,setReport]=useState<Report|null>(null),[uncertain,setUncertain]=useState(false),[serverLocked,setServerLocked]=useState(false)
   const [history,setHistory]=useState(false),[compare,setCompare]=useState(false),[summaryOpen,setSummaryOpen]=useState(false)
   const [navigation]=useSearchParams()
@@ -115,6 +153,8 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   const [located,setLocated]=useState<Violation|null>(null)
   const [timelineSearch,setTimelineSearch]=useState(''),[timelineKind,setTimelineKind]=useState<'ALL'|'ONBOARD_ACTIVITY'|'SHORE_EXCURSION'>('ALL'),[timelinePage,setTimelinePage]=useState(1)
   const [removal,setRemoval]=useState<{kind:'stop'|'entry';key:string}|null>(null),[dayChange,setDayChange]=useState<{remove?:number}|null>(null)
+  const [pendingVersionId,setPendingVersionId]=useState<string|null>(null)
+  const versionSelectRef=useRef<HTMLSelectElement|null>(null)
   const dirty=JSON.stringify(content)!==JSON.stringify(normalizedContent(version)),guard=useUnsavedGuard(dirty,Boolean(busy))
   const versions=versionContext(trip.versions)
   const canEdit=version.status==='DRAFT'&&can('TRIP_PLAN_WRITE')&&!gateway.readOnly&&trip.status!=='ARCHIVED'
@@ -164,11 +204,11 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
   function edit(next:Content){if(!editable||lock.current)return;invalidateCheck();setContent({...next,stops:projectRoute(next).stops.map(stop=>withKnownDisembarkationDay(stop,next.days.length)),days:normalizeBoundaryDays(next.days)});setShowMissingFields(false);setFault(null);setLocated(null);setMessage('')}
   async function run(label:string,work:()=>Promise<void>,mutation:boolean|(()=>boolean)=true,onFault?:(fault:PlanningFault)=>void){
     if(lock.current)return;lock.current=true;setBusy(label);setFault(null);setMessage('')
-    try{await work()}catch(e){const error=failure(e);setFault(error);if((typeof mutation==='function'?mutation():mutation)&&(error.status===0||error.status===409||error.status>=500))setUncertain(true);onFault?.(error)}finally{lock.current=false;setBusy('')}
+    try{await work()}catch(e){const error=failure(e);setFault(error);if((typeof mutation==='function'?mutation():mutation)&&(error.status===0||error.status===408||error.status===409||error.status>=500))setUncertain(true);onFault?.(error)}finally{lock.current=false;setBusy('')}
   }
   async function save(){
     try{const saved=await gateway.save(version,{...content,stops:projectRoute(content).stops});accept(saved);return saved}
-    catch(e){const error=failure(e);if(error.status===0||error.status===409||error.status>=500)setUncertain(true);throw error}
+    catch(e){const error=failure(e);if(error.status===0||error.status===408||error.status===409||error.status>=500)setUncertain(true);throw error}
   }
   function locate(v:Violation){
     const target=violationTarget(v,content),stop=content.stops.find(s=>s.clientKey===target.key),entry=content.entries.find(e=>e.clientKey===target.key)
@@ -187,14 +227,68 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
       element?.focus({preventScroll:true})
     })
   }
-  function switchVersion(id:string){if(lock.current||id===version.versionId)return;invalidateCheck();guard.allowLeave();onSwitch(id)}
+  function closeVersionSwitchDialog(){
+    if(busy)return
+    setPendingVersionId(null)
+    requestAnimationFrame(()=>versionSelectRef.current?.focus())
+  }
+  function commitVersionSwitch(id:string){
+    setPendingVersionId(null)
+    invalidateCheck()
+    guard.allowLeave()
+    onSwitch(id)
+  }
+  function switchVersion(id:string){
+    if(lock.current||Boolean(busy)||uncertain||id===version.versionId||pendingVersionId!==null)return
+    if(!dirty){
+      commitVersionSwitch(id)
+      return
+    }
+    setPendingVersionId(id)
+  }
+  async function saveAndSwitchVersion(){
+    if(!pendingVersionId||lock.current||Boolean(busy)||uncertain||!editable)return
+    const targetId=pendingVersionId
+    let savedOk=false
+    await run('Đang lưu bản nháp…',async()=>{
+      await save()
+      savedOk=true
+    })
+    if(savedOk){
+      commitVersionSwitch(targetId)
+    }else{
+      setPendingVersionId(null)
+    }
+  }
   async function changeStructure(){
     if(!dayChange||!structureAllowed||!limits||affectedStops.length||affectedEntries.length||invalidFinal)return
     if(removeDay?(content.days.length<=limits[0]||(!gateway.supportsMiddleDayRemoval&&removeDay!==content.days.length)):content.days.length>=limits[1])return
+    const needsSave=dirty
     let savedFirst=false,managed=false
-    await run('Đang lưu và cập nhật ngày…',async()=>{
-      const saved=await save();savedFirst=true
-      try{const currentTrip=await gateway.getTrip(trip.tripId);setTrip(currentTrip);const result=await gateway.changeDay(currentTrip,saved,removeDay);managed=true;setTrip(result.trip);accept(result.version);setSelected(removeDay?Math.min(selected,result.version.days.length):result.version.days.length);setDayChange(null);setMessage('Đã cập nhật ngày.')}catch(e){const error=failure(e);setMessage(error.status===0||error.status>=500?'Đã lưu nháp; chưa xác định được kết quả thêm/xóa ngày.':`Đã lưu nháp, nhưng chưa ${removeDay?'xóa':'thêm'} được ngày.`);if(error.status===0||error.status>=500||error.stage==='reload')setUncertain(true);if(error.code==='TRIP_DURATION_LOCKED'){setServerLocked(true);try{const latest=await gateway.getTrip(trip.tripId);setTrip(latest)}catch{ /* Keep the lock reported by the mutation; never replace the local aggregate. */ }}throw error}
+    await run(needsSave?'Đang lưu và cập nhật ngày…':removeDay?'Đang xóa ngày…':'Đang thêm ngày…',async()=>{
+      const baseVersion=needsSave?await save():version
+      if(needsSave)savedFirst=true
+      try{
+        const currentTrip=await gateway.getTrip(trip.tripId)
+        setTrip(currentTrip)
+        const result=await gateway.changeDay(currentTrip,baseVersion,removeDay)
+        managed=true
+        setTrip(result.trip)
+        accept(result.version)
+        setSelected(removeDay?Math.min(selected,result.version.days.length):result.version.days.length)
+        setDayChange(null)
+        setMessage('Đã cập nhật ngày.')
+      }catch(e){
+        const error=failure(e)
+        if(savedFirst){
+          setMessage(error.status===0||error.status===408||error.status>=500?'Đã lưu nháp; chưa xác định được kết quả thêm/xóa ngày.':`Đã lưu nháp, nhưng chưa ${removeDay?'xóa':'thêm'} được ngày.`)
+        }else{
+          setMessage(error.status===0||error.status===408||error.status>=500?'Chưa xác định được kết quả thêm/xóa ngày.':`Chưa ${removeDay?'xóa':'thêm'} được ngày.`)
+        }
+        if(error.status===0||error.status===408||error.status>=500||error.stage==='reload')setUncertain(true)
+        if(error.code==='TRIP_DURATION_LOCKED'){setServerLocked(true);try{const latest=await gateway.getTrip(trip.tripId);setTrip(latest)}catch{ /* Keep the lock reported by the mutation; never replace the local aggregate. */ }}
+        throw error
+      }
     })
     if(savedFirst||managed)setDayChange(null)
   }
@@ -322,6 +416,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
             {trip.tripType && <span>{trip.tripType === 'ROUND_TRIP' ? 'Khứ hồi' : 'Một chiều'}</span>}
             {departureWindowLabel(trip) && <span>Khởi hành: {departureWindowLabel(trip)}</span>}
             <Badge tone={version.status === 'PUBLISHED' ? 'success' : version.status === 'DRAFT' || version.status === 'IN_REVIEW' ? 'warning' : 'neutral'} label={version.status === 'DRAFT' ? 'Bản nháp' : version.status === 'PUBLISHED' ? 'Đã chốt' : versionLabels[version.status]} />
+            {editable && <Badge tone={dirty ? 'warning' : 'neutral'} label={dirty ? 'Có thay đổi chưa lưu' : 'Đã lưu bản nháp'} />}
           </div>
         </div>
         <div className={styles.actions}>
@@ -334,7 +429,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
         <div className={styles.versionContext}>
           {(trip.versions?.length??0)>1 ? (
             <Field htmlFor="planning-version" label="Phiên bản">
-              <select id="planning-version" value={version.versionId} disabled={Boolean(busy)} onChange={e=>switchVersion(e.target.value)}>
+              <select ref={versionSelectRef} id="planning-version" value={version.versionId} disabled={Boolean(busy)||uncertain} onChange={e=>switchVersion(e.target.value)}>
                 {trip.versions?.toSorted((a,b)=>b.versionNumber-a.versionNumber).map(v=><option key={v.versionId} value={v.versionId}>Bản {v.versionNumber} — {v.status === 'DRAFT' ? 'Bản nháp' : v.status === 'PUBLISHED' ? 'Đã chốt' : versionLabels[v.status]}</option>)}
               </select>
             </Field>
@@ -351,9 +446,18 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     {trip.durationIssue&&<Notice title="Cần kiểm tra thời lượng" tone="warning">{trip.durationIssue}</Notice>}
     {fault&&<Notice title="Chưa hoàn tất thao tác" tone="error">{fault.message}{fault.code==='DUPLICATE_DESTINATION_VISIT'&&fault.violations[0]&&<Button tone="secondary" onClick={()=>locate(fault.violations[0])}>Mở lần ghé cần sửa</Button>}{uncertain&&<Button onClick={()=>setCompare(true)} disabled={Boolean(busy)}>Đối chiếu bản đã lưu</Button>}</Notice>}
 
-    <div className={`${styles.layout} ${styles.plannerLayout}`}>
+    <div ref={dayLayoutRef} className={`${styles.layout} ${styles.plannerLayout}`}>
       <nav className={`${styles.rail} ${styles.dayNavigator}`} aria-label="Hành trình">
         <h2>Hành trình {content.days.length} ngày</h2>
+        <div className={styles.dayJump}>
+          <Field htmlFor="planning-current-day" label="Ngày đang biên tập">
+            <select id="planning-current-day" value={day?.dayNumber ?? selected} aria-controls="planning-day-panel" onChange={event => setSelected(Number(event.target.value))}>
+              {routeDays.map(({day: item, role, place}) => <option key={item.key} value={item.dayNumber}>Ngày {item.dayNumber} · {role || place}</option>)}
+            </select>
+          </Field>
+        </div>
+        <details className={styles.dayNavigationDetails} open={dayListOpen} onToggle={event => setDayListOpen(event.currentTarget.open)}>
+          <summary>Danh sách ngày và việc cần làm</summary>
         <ol className={styles.routeDays}>{routeDays.map(({day: routeDay, role, place, points}) => {
           const dayIssues = mergePlanningViolations(violationRows,timingIssues).filter(issue => {
             if (issue.severity !== 'ERROR') return false
@@ -391,16 +495,40 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
             disabled={Boolean(busy)}
             onClick={()=>setDayChange({})}
           >{`+ Thêm Ngày ${content.days.length+1}`}</Button>}
-          {canRemoveDay&&day&&<Button tone="secondary" size="compact" disabled={Boolean(busy)} onClick={()=>setDayChange({remove:day.dayNumber})}>Xóa Ngày {day.dayNumber}</Button>}
+          {canRemoveDay&&day&&<Button tone="text" size="compact" className={styles.removeDayBtn} disabled={Boolean(busy)} onClick={()=>setDayChange({remove:day.dayNumber})}>Xóa Ngày {day.dayNumber}</Button>}
         </div>}
+        </details>
       </nav>
-      <section className={styles.plannerCanvas} id="planning-day-panel" aria-label="Ngày đang xem"><nav className={styles.plannerDayActions} aria-label="Chuyển ngày"><Button tone="text" size="compact" disabled={selected<=1} onClick={()=>setSelected(n=>n-1)}>Ngày trước</Button><span>Ngày {day?.dayNumber??selected}/{content.days.length}</span><Button tone="text" size="compact" disabled={selected>=content.days.length} onClick={()=>setSelected(n=>n+1)}>Ngày sau</Button></nav>{day?<DayPane key={day.key} content={content} day={day} editable={canEdit} busy={Boolean(busy)||uncertain} violation={located} violations={violationRows} departurePorts={{...ports,data:ports.data.filter(port=>portMatchesScope(port,trip.info))}} departureWindow={{earliest:trip.info.earliestDeparture,latest:trip.info.latestDeparture}} onDeparture={value=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,...value}:d)})} onDisembarkation={handleDisembarkation}
+      <section className={styles.plannerCanvas} id="planning-day-panel" aria-label="Ngày đang xem"><nav className={styles.plannerDayActions} aria-label="Chuyển ngày"><Button tone="text" size="compact" disabled={selected<=1} onClick={()=>setSelected(n=>n-1)}>Ngày trước</Button><span>Ngày {day?.dayNumber??selected}/{content.days.length}{day ? (day.dayNumber === 1 ? ' · Khởi hành' : day.dayNumber === content.days.length ? ' · Cảng cuối' : day.dayType === 'SEA_DAY' ? ' · Trên biển' : ' · Ghé cảng') : ''}</span><Button tone="text" size="compact" disabled={selected>=content.days.length} onClick={()=>setSelected(n=>n+1)}>Ngày sau</Button></nav>{day?<DayPane key={day.key} content={content} day={day} editable={canEdit} busy={Boolean(busy)||uncertain} violation={located} violations={violationRows} departurePorts={{...ports,data:ports.data.filter(port=>portMatchesScope(port,trip.info))}} departureWindow={{earliest:trip.info.earliestDeparture,latest:trip.info.latestDeparture}} onDeparture={value=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,...value}:d)})} onDisembarkation={handleDisembarkation}
         onTitle={title=>edit({...content,days:content.days.map(d=>d.key===day.key?{...d,title}:d)})}
         onType={dayType=>{if(dayType==='SEA_DAY'&&content.stops.some(s=>s.arrivalDayNumber<=day.dayNumber&&s.departureDayNumber>=day.dayNumber)){setMessage('Ngày còn lần ghé cảng. Hãy xử lý lần ghé và tham quan liên quan trước khi chuyển thành ngày trên biển.');return}edit({...content,days:content.days.map(d=>d.key===day.key?{...d,dayType}:d)})}}
         onStop={(stop,allAboardOnly)=>setStopDrawer({stop,allAboardOnly})} onEntry={(kind,entry,stopClientKey)=>setEntryDrawer({kind,entry,stopClientKey})}
         onRemoveStop={s=>setRemoval({kind:'stop',key:s.clientKey})} onRemoveEntry={e=>{if(e.kind!=='SERVING_WINDOW')setRemoval({kind:'entry',key:e.clientKey})}}
         />:<Empty title="Phiên bản chưa có ngày"/>}</section></div>
-    {summaryOpen&&<Modal wide quiet protectChanges={false} title="Toàn hành trình đang xem" onClose={()=>setSummaryOpen(false)}><ol className={styles.journeyOverview}>{routeDays.map(({day,role,place,points})=><li key={day.key}><Button tone="text" onClick={()=>{setSelected(day.dayNumber);setSummaryOpen(false)}}>Ngày {day.dayNumber} · {role || (day.dayType==='SEA_DAY'?'Trên biển':'Ghé cảng')}</Button><strong>{place}</strong>{points.map(point=><span key={point.key}>{point.name} · {point.clockLabel} {shortTime(point.clock)}</span>)}</li>)}</ol>
+    {summaryOpen&&<Modal wide quiet protectChanges={false} title="Toàn hành trình đang xem" description={departureWindowLabel(trip)?`Khung giờ khởi hành khung chuyến: ${departureWindowLabel(trip)}`:undefined} onClose={()=>setSummaryOpen(false)}>
+      <ol className={styles.journeyOverview}>
+        {routeDays.map(({day: routeDay, role, place, points}) => {
+          const isDepartureDay = routeDay.dayNumber === 1
+          const isFinalDay = routeDay.dayNumber === content.days.length
+          const roleText = role || (isDepartureDay && isFinalDay ? 'Khởi hành & kết thúc' : isDepartureDay ? 'Khởi hành' : isFinalDay ? 'Cảng cuối' : routeDay.dayType === 'SEA_DAY' ? 'Trên biển' : 'Ghé cảng')
+          return (
+            <li key={routeDay.key}>
+              <Button tone="text" onClick={()=>{setSelected(routeDay.dayNumber);setSummaryOpen(false)}}>
+                Ngày {routeDay.dayNumber} · {roleText}
+              </Button>
+              {points.length > 0 ? (
+                points.map(point => (
+                  <span key={point.key}>
+                    <strong>{point.name}</strong> · {point.clockLabel}{point.clock ? ` ${shortTime(point.clock)}` : (isDepartureDay && hasTripWindow ? ` (theo khung giờ ${departureWindowLabel(trip)})` : ' · Chưa đặt giờ')}
+                  </span>
+                ))
+              ) : (
+                <strong>{place}</strong>
+              )}
+            </li>
+          )
+        })}
+      </ol>
     {(()=>{
       const q=timelineSearch.trim().toLowerCase()
       const filteredEntries=content.entries.filter(entry=>{
@@ -410,10 +538,13 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
       })
       const portGroups=buildTripPortTimeline(content.stops,filteredEntries)
       const pagedGroups=paginateCollection(portGroups,timelinePage,5)
-      if(content.stops.length===0&&content.entries.length===0)return null
+      if(content.stops.length===0&&content.entries.length===0){
+        return <div className={styles.summaryTimeline}><Empty title="Chưa có chặng cảng hoặc chương trình trong phiên bản này"/></div>
+      }
       return (
+        <div className={styles.summaryTimeline}>
         <Panel title={`Dòng thời gian theo chặng cảng · ${content.days.length} ngày (24h HH:mm)`}>
-          <div style={{display:'flex',gap:'8px',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',marginBottom:'12px'}}>
+          <div className={styles.timelineToolbar}>
             <input
               type="search"
               aria-label="Tìm hoạt động hoặc tour bờ trong dòng thời gian"
@@ -421,7 +552,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
               value={timelineSearch}
               onChange={e=>{setTimelineSearch(e.target.value);setTimelinePage(1)}}
             />
-            <div style={{display:'flex',gap:'6px',flexWrap:'wrap'}} role="group" aria-label="Lọc loại chương trình">
+            <div className={styles.timelineFilters} role="group" aria-label="Lọc loại chương trình">
               <Button size="compact" autoWidth tone={timelineKind==='ALL'?'primary':'secondary'} onClick={()=>{setTimelineKind('ALL');setTimelinePage(1)}}>Tất cả ({content.entries.length})</Button>
               <Button size="compact" autoWidth tone={timelineKind==='ONBOARD_ACTIVITY'?'primary':'secondary'} onClick={()=>{setTimelineKind('ONBOARD_ACTIVITY');setTimelinePage(1)}}>Hoạt động trên tàu</Button>
               <Button size="compact" autoWidth tone={timelineKind==='SHORE_EXCURSION'?'primary':'secondary'} onClick={()=>{setTimelineKind('SHORE_EXCURSION');setTimelinePage(1)}}>Tour bờ</Button>
@@ -431,7 +562,7 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
           {pagedGroups.items.length===0?<Empty title="Không có mục chương trình khớp bộ lọc"/>:(
             <div style={{display:'grid',gap:'10px'}}>
               {pagedGroups.items.map(group=>(
-                <section key={group.key} style={{border:'1px solid var(--border-subtle, #D5E0E4)',borderRadius:'8px',padding:'10px 12px'}}>
+                <section key={group.key} style={{border:'1px solid var(--border-soft, #D5E0E4)',borderRadius:'8px',padding:'10px 12px'}}>
                   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'8px',flexWrap:'wrap',marginBottom:'6px'}}>
                     <strong>{group.label}</strong>
                     <span style={{fontVariantNumeric:'tabular-nums'}}>{group.dayRange} · {group.windowLabel}</span>
@@ -468,12 +599,16 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
             </div>
           )}
         </Panel>
+        </div>
       )
     })()}
     </Modal>}
     {located&&<div id="planning-located-error" tabIndex={-1}><Notice title="Cần sửa trước khi chốt" tone="warning">{located.message}{(located.entityType==='TRIP'||located.fieldPath?.startsWith('trip.'))&&<Link to={`${root}/${trip.tripId}/info`}>Mở thông tin chuyến</Link>}</Notice></div>}
     {version.status==='PUBLISHED'?<DepartureSourceSummary trip={trip} version={version}/>:<footer className={styles.footer} aria-label="Thao tác lịch trình" aria-busy={Boolean(busy)}>
-      <div className={styles.saveState} role="status"><span>{busy||message||(version.status==='DRAFT'?(dirty?'Có thay đổi chưa lưu':'Bản nháp đã lưu'):versionLabels[version.status])}</span></div>
+      <div className={styles.saveState} role="status">
+        {version.status==='DRAFT'&&!busy&&<span className={dirty?styles.unsavedDot:styles.savedDot} aria-hidden="true"/>}
+        <span>{busy||message||(version.status==='DRAFT'?(dirty?'Có thay đổi chưa lưu':'Bản nháp đã lưu'):versionLabels[version.status])}</span>
+      </div>
       <div className={styles.actions}>
         {showValidationResult&&<Button tone="text" size="compact" aria-controls="planning-validation" onClick={showValidation}>Đến kết quả kiểm tra</Button>}
         {editable&&<Button tone="secondary" busy={Boolean(busy)} disabled={!dirty||Boolean(busy)||uncertain} onClick={()=>void saveDraft()}>Lưu nháp</Button>}
@@ -486,7 +621,49 @@ function VersionEditor({initial,trip,setTrip,onSwitch,onNew,creatingRevision}:Ed
     {stopDrawer&&day&&<StopDrawer tripId={trip.tripId} tripRevision={trip.revision} tripInfo={trip.info} key={stopDrawer.stop?.clientKey??'new-stop'} content={content} dayNumber={day.dayNumber} readOnly={!editable||Boolean(busy)} stop={stopDrawer.stop} allAboardOnly={stopDrawer.allAboardOnly} violation={stopDrawer.violation} onClose={()=>setStopDrawer(null)} onApply={stop=>{edit({...content,stops:content.stops.some(s=>s.clientKey===stop.clientKey)?content.stops.map(s=>s.clientKey===stop.clientKey?stop:s):[...content.stops,stop]});setStopDrawer(null)}}/>}
     {entryDrawer&&day&&<EntryDrawer key={entryDrawer.entry?.clientKey??`${entryDrawer.kind}:${selected}:${entryDrawer.stopClientKey??'new'}`} content={content} dayNumber={day.dayNumber} readOnly={!editable||Boolean(busy)||entryDrawer.kind!=='SHORE_EXCURSION'} kind={entryDrawer.kind} entry={entryDrawer.entry} initialStopClientKey={entryDrawer.stopClientKey} violation={entryDrawer.violation} onClose={()=>setEntryDrawer(null)} onApply={entries=>{const keys=new Set(entries.map(e=>e.clientKey));edit({...content,entries:[...content.entries.filter(e=>!keys.has(e.clientKey)),...entries]});setEntryDrawer(null)}}/>}
     {removal&&!(removal.kind==='entry'&&content.entries.some(e=>e.clientKey===removal.key&&e.kind==='SERVING_WINDOW'))&&<Modal title={removal.kind==='stop'?'Xóa lần ghé cảng?':'Xóa mục chương trình?'} onClose={()=>setRemoval(null)} footer={<><Button tone="secondary" onClick={()=>setRemoval(null)}>Giữ lại</Button><Button tone="danger" disabled={!editable||Boolean(busy)||(removal.kind==='stop'&&content.entries.some(e=>e.stopClientKey===removal.key))} onClick={()=>{edit(removal.kind==='stop'?{...content,stops:content.stops.filter(s=>s.clientKey!==removal.key)}:{...content,entries:content.entries.filter(e=>e.clientKey!==removal.key)});setRemoval(null)}}>Xóa khỏi bản nháp</Button></>}><p>Mục này sẽ được bỏ khỏi lịch trình đang soạn.</p>{removal.kind==='stop'&&content.entries.some(e=>e.stopClientKey===removal.key)?<Notice title="Còn nội dung liên quan" tone="warning">Hãy xử lý các tham quan gắn với lần ghé này trước. Không tự xóa nội dung liên quan.</Notice>:<p>Mục qua nhiều ngày sẽ được xóa ở cả các ngày tiếp diễn.</p>}</Modal>}
-    {dayChange&&<Modal title={removeDay?`Xóa Ngày ${removeDay}?`:'Thêm ngày vào chuyến?'} onClose={()=>{if(!busy)setDayChange(null)}} footer={<><Button tone="secondary" disabled={Boolean(busy)} onClick={()=>setDayChange(null)}>Hủy</Button><Button tone={removeDay ? "danger" : "primary"} busy={Boolean(busy)} disabled={!structureAllowed||Boolean(affectedStops.length||affectedEntries.length||invalidFinal)} onClick={()=>void changeStructure()}>{removeDay ? `Xóa Ngày ${removeDay}` : `Thêm Ngày ${content.days.length+1}`}</Button></>}><p>Nội dung đang chỉnh sẽ được lưu trước. Số ngày sẽ thay đổi ở mọi phiên bản nháp của chuyến.</p>{!gateway.supportsMiddleDayRemoval&&<Notice title="Lưu trước khi thay đổi số ngày" tone="warning">Nội dung được lưu trước khi cập nhật số ngày. Nếu cập nhật số ngày thất bại, bản nháp đã lưu vẫn được giữ.</Notice>}{removeDay&&<p>Ảnh hưởng: {affectedStops.length} lần ghé cảng, {affectedEntries.length} mục chương trình bao phủ ngày này. Các mục qua ngày cũng được tính.</p>}{Boolean(affectedStops.length||affectedEntries.length)&&<Notice title="Chưa thể xóa ngày" tone="warning">Hãy xử lý các mục liên quan trước. Không tự xóa dữ liệu hoặc cắt mục qua ngày.</Notice>}{invalidFinal&&<Notice title="Cảng kết thúc chuyến đang ở ngày cuối" tone="warning">Bỏ lựa chọn cảng hành khách kết thúc chuyến trong bản nháp trước khi thêm ngày, rồi chọn lại ở ngày cuối mới.</Notice>}</Modal>}
+    {dayChange&&<Modal title={removeDay?`Xóa Ngày ${removeDay}?`:'Thêm ngày vào chuyến?'} onClose={()=>{if(!busy)setDayChange(null)}} footer={<><Button tone="secondary" disabled={Boolean(busy)} onClick={()=>setDayChange(null)}>Hủy</Button><Button tone={removeDay ? "danger" : "primary"} busy={Boolean(busy)} disabled={!structureAllowed||Boolean(affectedStops.length||affectedEntries.length||invalidFinal)} onClick={()=>void changeStructure()}>{removeDay ? `Xóa Ngày ${removeDay}` : `Thêm Ngày ${content.days.length+1}`}</Button></>}><p>{dirty?'Nội dung đang chỉnh sẽ được lưu trước. ':''}Số ngày sẽ thay đổi ở mọi phiên bản nháp của chuyến.</p>{dirty&&!gateway.supportsMiddleDayRemoval&&<Notice title="Lưu trước khi thay đổi số ngày" tone="warning">Nội dung được lưu trước khi cập nhật số ngày. Nếu cập nhật số ngày thất bại, bản nháp đã lưu vẫn được giữ.</Notice>}{removeDay&&<p>Ảnh hưởng: {affectedStops.length} lần ghé cảng, {affectedEntries.length} mục chương trình bao phủ ngày này. Các mục qua ngày cũng được tính.</p>}{Boolean(affectedStops.length||affectedEntries.length)&&<Notice title="Chưa thể xóa ngày" tone="warning">Hãy xử lý các mục liên quan trước. Không tự xóa dữ liệu hoặc cắt mục qua ngày.</Notice>}{invalidFinal&&<Notice title="Cảng kết thúc chuyến đang ở ngày cuối" tone="warning">Bỏ lựa chọn cảng hành khách kết thúc chuyến trong bản nháp trước khi thêm ngày, rồi chọn lại ở ngày cuối mới.</Notice>}</Modal>}
+    {pendingVersionId&&(()=>{
+      const targetVersion=trip.versions?.find(v=>v.versionId===pendingVersionId)
+      const targetLabel=targetVersion?`Bản ${targetVersion.versionNumber} — ${targetVersion.status==='DRAFT'?'Bản nháp':targetVersion.status==='PUBLISHED'?'Đã chốt':versionLabels[targetVersion.status]}`:undefined
+      return (
+        <Modal
+          title="Chuyển phiên bản lịch trình?"
+          description={targetLabel?`Đích chuyển: ${targetLabel}`:undefined}
+          busy={Boolean(busy)}
+          protectChanges={false}
+          onClose={closeVersionSwitchDialog}
+          footer={
+            <>
+              <Button tone="secondary" data-overlay-dismiss disabled={Boolean(busy)} onClick={closeVersionSwitchDialog}>
+                Tiếp tục chỉnh sửa
+              </Button>
+              <Button
+                tone="danger"
+                disabled={Boolean(busy)||uncertain}
+                onClick={()=>{
+                  if(lock.current||Boolean(busy)||uncertain)return
+                  commitVersionSwitch(pendingVersionId)
+                }}
+              >
+                Bỏ thay đổi
+              </Button>
+              <Button
+                tone="primary"
+                busy={Boolean(busy)}
+                disabled={Boolean(busy)||uncertain||!editable}
+                onClick={()=>void saveAndSwitchVersion()}
+              >
+                {busy?'Đang lưu…':'Lưu và chuyển phiên bản'}
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Phiên bản {version.versionNumber} đang có thay đổi chưa lưu. Bạn muốn lưu trước khi chuyển phiên bản, bỏ thay đổi hiện tại, hay tiếp tục chỉnh sửa?
+          </p>
+        </Modal>
+      )
+    })()}
     {history&&<HistoryDialog tripId={trip.tripId} versionId={version.versionId} onClose={()=>setHistory(false)}/>}
     {compare&&<ConflictDialog trip={trip} version={version} local={content} onClose={()=>setCompare(false)} onReconcile={(fault?.code==='STALE_REVISION'||fault?.code==='STALE_VALIDATION')?(serverTrip,serverVersion)=>{invalidateCheck();setTrip(serverTrip);setVersion(serverVersion);setUncertain(false);setFault(null);setCompare(false);setMessage('Đã đối chiếu bản mới. Kiểm tra nội dung cần giữ rồi tạo mẫu lại.')}:undefined} onReplace={(serverTrip,serverVersion)=>{setTrip(serverTrip);accept(serverVersion);setUncertain(false);setFault(null);setCompare(false);setSelected(n=>Math.min(n,serverVersion.days.length));setMessage('Đã dùng bản máy chủ theo xác nhận của bạn.')}}/>}{guard.prompt}
   </>

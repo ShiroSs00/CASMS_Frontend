@@ -18,6 +18,7 @@ import { usePosRefresh } from '@/hooks/use-pos-refresh';
 import { ApiError } from '@/lib/api';
 
 import { usePos, usePosRequests } from './PosLayout';
+import { PosProductMenuPanel } from './PosProductMenuPanel';
 import { PosServiceDetail } from './PosServiceDetail';
 import { derivePosSessionHealth, PosSessionStatus } from './PosSessionStatus';
 import { passengerReference } from './pos-access';
@@ -77,6 +78,19 @@ function normalizeSearch(value: string) {
     .trim();
 }
 
+function isOutsideUsageWindow(
+  usageStartsAt?: string | null,
+  usageEndsAt?: string | null,
+): boolean {
+  const nowMs = Date.now();
+  const startsAt = usageStartsAt ? Date.parse(usageStartsAt) : NaN;
+  const endsAt = usageEndsAt ? Date.parse(usageEndsAt) : NaN;
+  return (
+    (Number.isFinite(startsAt) && startsAt > nowMs) ||
+    (Number.isFinite(endsAt) && endsAt <= nowMs)
+  );
+}
+
 export function PosServices() {
   const pos = usePos();
   const nav = usePosNavigation(pos.scopeKey);
@@ -86,17 +100,36 @@ export function PosServices() {
   const [filter, setFilter] = useState<'all' | 'sale'>('all');
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
 
-  const allowed = pos.capabilities.canReadServices;
+  const canReadServices = pos.capabilities.canReadServices;
+  const canReadMenu = pos.capabilities.canReadMenu;
+  const [catalogueTab, setCatalogueTab] = useState<'services' | 'menu'>(
+    canReadServices ? 'services' : 'menu',
+  );
+  const activeTab =
+    catalogueTab === 'menu' && canReadMenu
+      ? 'menu'
+      : canReadServices
+        ? 'services'
+        : 'menu';
+
   const query = useQuery({
     queryKey: [...pos.key, 'services'],
     queryFn: ({ signal }) => pos.client.services(signal),
-    enabled: allowed,
+    enabled: canReadServices,
+    retry: false,
+  });
+
+  const menuQuery = useQuery({
+    queryKey: [...pos.key, 'menu-items'],
+    queryFn: ({ signal }) => pos.client.menuItems(signal),
+    enabled: canReadMenu,
     retry: false,
   });
 
   const { refreshing, onRefresh } = usePosRefresh(async () => {
     const tasks: Promise<unknown>[] = [pos.refreshSession()];
-    if (allowed) tasks.push(query.refetch());
+    if (canReadServices) tasks.push(query.refetch());
+    if (canReadMenu) tasks.push(menuQuery.refetch());
     await Promise.allSettled(tasks);
   });
 
@@ -140,24 +173,28 @@ export function PosServices() {
   const sidebarWidth = posUseNavigationRail(width, fontScale, horizontalInset) ? posTheme.metrics.railWidth : 0;
   const twoCol = posColumns(width, fontScale, { horizontalInset, sidebarWidth }) === 2;
 
-  if (!allowed) {
+  if (!canReadServices && !canReadMenu) {
     return (
-      <PosPage title="Danh mục dịch vụ" wide>
+      <PosPage title="Dịch vụ & thực đơn" wide>
         <PosEmptyState
           icon="lock"
-          title="Chưa có quyền xem danh mục dịch vụ"
-          description="Điểm phục vụ hoặc tài khoản hiện tại chưa được cấp quyền xem danh mục dịch vụ."
+          title="Chưa có quyền xem danh mục phục vụ"
+          description="Điểm phục vụ hoặc tài khoản hiện tại chưa được cấp quyền xem dịch vụ hoặc thực đơn sản phẩm."
         />
       </PosPage>
     );
   }
 
   return (
-    <PosPage title="Danh mục dịch vụ" wide refresh={onRefresh} refreshing={refreshing}>
+    <PosPage title="Dịch vụ & thực đơn" wide refresh={onRefresh} refreshing={refreshing}>
       <PosHeader
-        eyebrow="DANH MỤC DỊCH VỤ"
+        eyebrow={activeTab === 'menu' ? 'THỰC ĐƠN SẢN PHẨM' : 'DANH MỤC DỊCH VỤ'}
         title={pos.scope.terminal.name}
-        subtitle={`${readable.size} dịch vụ thuộc điểm phục vụ hiện tại`}
+        subtitle={
+          activeTab === 'menu'
+            ? 'Thực đơn đã phê duyệt tại điểm phục vụ hiện tại'
+            : `${readable.size} dịch vụ thuộc điểm phục vụ hiện tại`
+        }
         right={<PosSessionStatus health={health} compact onDark />}
       />
 
@@ -167,28 +204,21 @@ export function PosServices() {
         </Notice>
       )}
 
-      <PosSearchField
-        label="Tìm dịch vụ"
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Tên dịch vụ hoặc mã dịch vụ…"
-      />
-
-      {canFilterSale && (
+      {canReadServices && canReadMenu && (
         <View style={styles.chipRow}>
           {(
             [
-              ['all', 'Tất cả dịch vụ'],
-              ['sale', 'Có thể ghi nhận mới'],
+              ['services', 'Danh mục dịch vụ'],
+              ['menu', 'Thực đơn sản phẩm'],
             ] as const
           ).map(([id, label]) => {
-            const active = filter === id;
+            const active = activeTab === id;
             return (
               <Pressable
                 key={id}
-                accessibilityRole="button"
+                accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                onPress={() => setFilter(id)}
+                onPress={() => setCatalogueTab(id)}
                 style={[styles.chip, active && styles.chipActive]}>
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
               </Pressable>
@@ -197,76 +227,123 @@ export function PosServices() {
         </View>
       )}
 
-      <QueryState query={query} />
-
-      {!query.isPending && !query.error && rows.length === 0 && (
-        <PosEmptyState
-          icon="room_service"
-          title="Không có dịch vụ phù hợp"
-          description={search ? 'Thử thay đổi từ khóa tìm kiếm hoặc bỏ bộ lọc hiện tại.' : 'Điểm phục vụ này chưa có dịch vụ hoạt động.'}
-        />
-      )}
-
-      {rows.length > 0 && (
-        <View style={[styles.serviceGrid, twoCol && styles.serviceGridTwoCol]}>
-          {rows.map(item => {
-            const scoped = readable.get(item.serviceId);
-            const canSell = !!scoped?.permissions.includes('SERVICE_SALE');
-            const media = resolveServiceMedia({
-              id: item.serviceId,
-              code: item.code,
-              name: item.name,
-            });
-
-            return (
-              <Pressable
-                key={item.serviceId}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.name}. ${item.unitPrice !== null && item.currency ? money(item.unitPrice, item.currency) : 'Chưa có giá'}`}
-                onPress={() => setSelectedServiceId(item.serviceId)}
-                android_ripple={{ color: posTheme.brand.tealSoft }}
-                style={({ pressed }) => [
-                  styles.serviceCard,
-                  twoCol && styles.serviceCardHalf,
-                  pressed && styles.cardPressed,
-                ]}>
-                <View style={styles.serviceThumb}>
-                  <PassengerImage
-                    media={media}
-                    aspectRatio={1}
-                    recyclingKey={`pos-svc-${item.serviceId}`}
-                    accessibilityLabel={media.alt}
-                  />
-                </View>
-                <View style={styles.serviceBody}>
-                  <Text style={styles.serviceCode} numberOfLines={1}>{item.code}</Text>
-                  <Text style={styles.serviceName} numberOfLines={2}>{item.name}</Text>
-                  <Text style={styles.servicePrice}>
-                    {item.unitPrice !== null && item.currency
-                      ? money(item.unitPrice, item.currency)
-                      : 'Theo yêu cầu'}
-                  </Text>
-                  <PosStatusBadge
-                    label={canSell ? 'Ghi nhận mới' : 'Phục vụ yêu cầu'}
-                    tone={canSell ? 'completed' : 'neutral'}
-                  />
-                </View>
-                <MaterialIcon name="chevron_right" size={20} color={posTheme.text.muted} />
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-
-      <PosServiceDetail
-        service={selectedService}
-        canSell={!!selectedService?.permissions.includes('SERVICE_SALE')}
-        verified={pos.verified}
-        onClose={() => setSelectedServiceId(null)}
-        onStartSale={serviceId => {
-          nav.navigate({ pathname: '/staff-pos/usage', params: { serviceId } });
-        }}
+      <PosSearchField
+        label={activeTab === 'menu' ? 'Tìm sản phẩm' : 'Tìm dịch vụ'}
+        value={search}
+        onChangeText={setSearch}
+        placeholder={activeTab === 'menu' ? 'Tên sản phẩm, mã món hoặc mã thực đơn…' : 'Tên dịch vụ hoặc mã dịch vụ…'}
       />
+
+      {activeTab === 'menu' ? (
+        <PosProductMenuPanel
+          query={menuQuery}
+          terminalId={pos.scope.terminal.terminalId}
+          areaId={pos.scope.terminal.areaId}
+          search={search}
+          canSellProducts={pos.capabilities.canSellProducts}
+          verified={pos.verified}
+          twoCol={twoCol}
+          onStartProductSale={selectionId => {
+            nav.navigate({ pathname: '/staff-pos/usage', params: { saleKind: 'PRODUCT', selectionId } });
+          }}
+        />
+      ) : (
+        <>
+          {canFilterSale && (
+            <View style={styles.chipRow}>
+              {(
+                [
+                  ['all', 'Tất cả dịch vụ'],
+                  ['sale', 'Có thể ghi nhận mới'],
+                ] as const
+              ).map(([id, label]) => {
+                const active = filter === id;
+                return (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setFilter(id)}
+                    style={[styles.chip, active && styles.chipActive]}>
+                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          <QueryState query={query} />
+
+          {!query.isPending && !query.error && rows.length === 0 && (
+            <PosEmptyState
+              icon="room_service"
+              title="Không có dịch vụ phù hợp"
+              description={search ? 'Thử thay đổi từ khóa tìm kiếm hoặc bỏ bộ lọc hiện tại.' : 'Điểm phục vụ này chưa có dịch vụ hoạt động.'}
+            />
+          )}
+
+          {rows.length > 0 && (
+            <View style={[styles.serviceGrid, twoCol && styles.serviceGridTwoCol]}>
+              {rows.map(item => {
+                const scoped = readable.get(item.serviceId);
+                const canSell = !!scoped?.permissions.includes('SERVICE_SALE');
+                const media = resolveServiceMedia({
+                  id: item.serviceId,
+                  code: item.code,
+                  name: item.name,
+                });
+
+                return (
+                  <Pressable
+                    key={item.serviceId}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.name}. ${item.unitPrice !== null && item.currency ? money(item.unitPrice, item.currency) : 'Chưa có giá'}`}
+                    onPress={() => setSelectedServiceId(item.serviceId)}
+                    android_ripple={{ color: posTheme.brand.tealSoft }}
+                    style={({ pressed }) => [
+                      styles.serviceCard,
+                      twoCol && styles.serviceCardHalf,
+                      pressed && styles.cardPressed,
+                    ]}>
+                    <View style={styles.serviceThumb}>
+                      <PassengerImage
+                        media={media}
+                        aspectRatio={1}
+                        recyclingKey={`pos-svc-${item.serviceId}`}
+                        accessibilityLabel={media.alt}
+                      />
+                    </View>
+                    <View style={styles.serviceBody}>
+                      <Text style={styles.serviceCode} numberOfLines={1}>{item.code}</Text>
+                      <Text style={styles.serviceName} numberOfLines={2}>{item.name}</Text>
+                      <Text style={styles.servicePrice}>
+                        {item.unitPrice !== null && item.currency
+                          ? money(item.unitPrice, item.currency)
+                          : 'Theo yêu cầu'}
+                      </Text>
+                      <PosStatusBadge
+                        label={canSell ? 'Ghi nhận mới' : 'Phục vụ yêu cầu'}
+                        tone={canSell ? 'completed' : 'neutral'}
+                      />
+                    </View>
+                    <MaterialIcon name="chevron_right" size={20} color={posTheme.text.muted} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          <PosServiceDetail
+            service={selectedService}
+            canSell={!!selectedService?.permissions.includes('SERVICE_SALE')}
+            verified={pos.verified}
+            onClose={() => setSelectedServiceId(null)}
+            onStartSale={serviceId => {
+              nav.navigate({ pathname: '/staff-pos/usage', params: { serviceId } });
+            }}
+          />
+        </>
+      )}
     </PosPage>
   );
 }
@@ -340,6 +417,85 @@ export function PosRequests() {
       !actions(current, pos.owner, service.permissions).includes(action)
     ) {
       throw new ApiError('Yêu cầu hoặc phân công đã thay đổi. Kiểm tra lại danh sách.', 409, 'POS_REVERIFY');
+    }
+
+    if (action === 'complete' && current.fareBenefitSnapshotId) {
+      const canVerifyEntitlement = ['SERVICE_REQUEST_READ', 'SERVICE_REQUEST_CREATE', 'SERVICE_REQUEST_EXECUTE'].some(
+        permission => pos.employeePermissions.includes(permission),
+      );
+      if (!canVerifyEntitlement || !current.bookingPassengerId) {
+        throw new ApiError(
+          'Tài khoản chưa đủ quyền hoặc thiếu hồ sơ hành khách để xác minh quyền lợi trước khi hoàn tất phục vụ.',
+          403,
+        );
+      }
+      const entCheck = await readRequestEntitlement(
+        pos.owner,
+        pos.signedInAt,
+        current.id,
+        current.bookingPassengerId,
+      );
+      assertScope();
+      if (!entCheck.entitlement) {
+        throw new ApiError(
+          'Không xác minh được quyền lợi cho yêu cầu này. Không thể hoàn tất theo chế độ không quyền lợi.',
+          409,
+          'POS_REVERIFY',
+        );
+      }
+      if (entCheck.entitlement.grantId.toLowerCase() !== current.fareBenefitSnapshotId.toLowerCase()) {
+        throw new ApiError(
+          'Mã quyền lợi trả về không khớp hồ sơ yêu cầu dịch vụ. Liên hệ quản lý để đối soát.',
+          502,
+          'POS_INVALID_RESPONSE',
+        );
+      }
+      if (entCheck.entitlement.status !== 'ACTIVE') {
+        throw new ApiError(
+          'Quyền lợi gắn với yêu cầu này không còn ở trạng thái hiệu lực.',
+          409,
+          'POS_REVERIFY',
+        );
+      }
+      if (!['INCLUDED', 'UNLIMITED_INCLUDED', 'LIMITED_INCLUDED'].includes(entCheck.entitlement.inclusion)) {
+        throw new ApiError(
+          'Loại quyền lợi không hỗ trợ hoàn tất theo gói đã mua.',
+          409,
+          'POS_REVERIFY',
+        );
+      }
+      if (isOutsideUsageWindow(entCheck.entitlement.usageStartsAt, entCheck.entitlement.usageEndsAt)) {
+        throw new ApiError(
+          'Thời điểm hiện tại nằm ngoài thời hạn áp dụng của quyền lợi.',
+          409,
+          'BENEFIT_USAGE_WINDOW_INVALID',
+        );
+      }
+      const fulfillmentBlocker = entCheck.entitlement.blockers.find(b =>
+        ['ENTITLEMENT_EXHAUSTED', 'BENEFIT_USAGE_WINDOW_INVALID', 'ENTITLEMENT_NOT_ACTIVE', 'BENEFIT_USAGE_UNIT_UNSUPPORTED'].includes(b.code),
+      );
+      if (fulfillmentBlocker) {
+        throw new ApiError(fulfillmentBlocker.message || 'Quyền lợi đang bị chặn hoàn tất phục vụ.', 409, fulfillmentBlocker.code);
+      }
+      if (
+        entCheck.entitlement.inclusion === 'LIMITED_INCLUDED'
+        && entCheck.entitlement.remainingQuantity !== null
+        && entCheck.entitlement.remainingQuantity < current.quantity
+      ) {
+        throw new ApiError(
+          'Định mức quyền lợi còn lại không đủ để hoàn tất số lượng của yêu cầu này.',
+          409,
+          'ENTITLEMENT_EXHAUSTED',
+        );
+      }
+      if (!entCheck.entitlement.serviceUnitCode?.trim() || !current.fulfillmentUnitCode?.trim()
+        || entCheck.entitlement.serviceUnitCode !== current.fulfillmentUnitCode) {
+        throw new ApiError(
+          'Đơn vị phục vụ không khớp với quyền lợi đã duyệt. Liên hệ quản lý để kiểm tra.',
+          409,
+          'POS_FULFILLMENT_REQUIRED',
+        );
+      }
     }
 
     const result = await pos.client.requestAction(

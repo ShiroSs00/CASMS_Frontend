@@ -5,11 +5,13 @@ import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
+import { VerifiedSuccessBadge } from '@/components/passenger/VerifiedSuccessBadge';
 import { spacing } from '@/constants/ocevie';
 import { formatDeviceDateTime } from '@/features/itinerary/api-format';
 import { ConfirmAction } from '@/features/passenger-actions/PassengerActionUI';
 import { useDeviceTimeZone } from '@/hooks/use-device-time-zone';
 import { ApiError } from '@/lib/api';
+import { hapticRecognition, hapticSuccess } from '@/lib/haptics';
 
 import { usePos } from './PosLayout';
 import { cardReader, cardReadMessage, readNfcHardwareStatus, type NfcHardwareStatus } from './nfc-reader';
@@ -170,6 +172,7 @@ export function PosCardAction({
       const uid = await cardReader.read(owner);
       if (!mountedRef.current || version !== generation.current) return;
       pos.assertReady();
+      hapticRecognition();
       setNfcStatus('ready');
       if (preview) {
         setIdentifier(uid);
@@ -205,6 +208,7 @@ export function PosCardAction({
     setPhase('confirming');
     setMessage(undefined);
     let sent = false;
+    let cleared = false;
     let persisted: PendingCardIssue | null = null;
     try {
       pos.assertReady();
@@ -245,6 +249,11 @@ export function PosCardAction({
         );
       }
       await clearPendingCardIssue(recoveryScope, operationId);
+      cleared = true;
+      pos.assertReady();
+      if (mountedRef.current) {
+        hapticSuccess();
+      }
       uncertain.current = false;
       onJournalUpdated?.();
       if (mountedRef.current) {
@@ -256,6 +265,7 @@ export function PosCardAction({
       }
       onCompleted?.();
     } catch (error) {
+      if (cleared) return;
       if (mountedRef.current) {
         setPhase(sent ? 'uncertain' : 'idle');
         setConfirmOpen(false);
@@ -283,6 +293,7 @@ export function PosCardAction({
     localBusy.current = true;
     mutating.current = true;
     setPhase('looking');
+    let cleared = false;
     try {
       pos.assertReady();
       const result = await pos.client.lookupCard(targetCardId);
@@ -298,6 +309,8 @@ export function PosCardAction({
         );
       }
       await clearPendingCardIssue(recoveryScope, activePending.operationId);
+      cleared = true;
+      pos.assertReady();
       uncertain.current = false;
       onJournalUpdated?.();
       if (mountedRef.current) {
@@ -309,6 +322,7 @@ export function PosCardAction({
       }
       onCompleted?.();
     } catch {
+      if (cleared) return;
       if (mountedRef.current) {
         setPhase('uncertain');
         setMessage(
@@ -360,10 +374,13 @@ export function PosCardAction({
 
       {phase === 'done' && resultInfo ? (
         <View style={styles.doneBox}>
-          <PosStatusBadge
-            label={isIssueMode ? 'Đã cấp thẻ thành công' : 'Đã xác minh thẻ trong chuyến'}
-            tone="completed"
-          />
+          <View style={styles.doneHeaderRow}>
+            <VerifiedSuccessBadge size={24} animate />
+            <PosStatusBadge
+              label={isIssueMode ? 'Đã cấp thẻ thành công' : 'Đã xác minh thẻ trong chuyến'}
+              tone="completed"
+            />
+          </View>
           <Text style={styles.resultName}>{resultInfo.passengerName}</Text>
           {!!resultInfo.confirmedAt && (
             <Text style={styles.resultMeta}>
@@ -501,6 +518,11 @@ const styles = StyleSheet.create({
     borderColor: posTheme.status.completed.border,
     padding: spacing.md,
     gap: spacing.sm,
+  },
+  doneHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   resultName: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: posTheme.text.primary },
   resultMeta: { fontSize: 13, lineHeight: 18, color: posTheme.text.secondary },

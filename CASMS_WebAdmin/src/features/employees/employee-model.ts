@@ -15,6 +15,28 @@ export type EmployeeView = {
   roles: string[]
 }
 
+export type EmployeeProfileOption = { role: string; department: string; position: string }
+export type EmployeeProfileInput = Pick<EmployeeView, 'fullName' | 'email' | 'phone' | 'gender' | 'dateOfBirth' | 'address' | 'department' | 'position'>
+
+export function isInternalEmployee(employee: EmployeeView) {
+  return !employee.roles.includes('ADMIN') && employee.roles.some(role => activeFilterRoles.some(internalRole => internalRole === role))
+}
+
+export function sameEmployeeFields(employee: EmployeeView, expected: EmployeeProfileInput) {
+  return employee.fullName === expected.fullName
+    && employee.email.toLowerCase() === expected.email.toLowerCase()
+    && (employee.phone ?? null) === (expected.phone ?? null)
+    && (employee.gender ?? null) === (expected.gender ?? null)
+    && (employee.dateOfBirth ?? null) === (expected.dateOfBirth ?? null)
+    && (employee.address ?? null) === (expected.address ?? null)
+    && (employee.department ?? null) === (expected.department ?? null)
+    && (employee.position ?? null) === (expected.position ?? null)
+}
+
+export function validEmployeeOrganization(options: EmployeeProfileOption[], department: string | null, position: string | null) {
+  return (!department && !position) || options.some(option => option.department === department && option.position === position)
+}
+
 export { roleLabels } from '@/shared/i18n/role-labels'
 
 export const activeFilterRoles = [

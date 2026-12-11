@@ -12,6 +12,7 @@ import { useMotionPreference } from './useMotionPreference';
 export function PassengerButton({
   label,
   loadingLabel,
+  accessibilityLabel,
   onPress,
   icon,
   variant = 'filled',
@@ -21,6 +22,7 @@ export function PassengerButton({
 }: {
   label: string;
   loadingLabel?: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   icon?: MaterialIconName;
   variant?: 'filled' | 'text' | 'secondary' | 'premium' | 'danger';
@@ -76,13 +78,13 @@ export function PassengerButton({
     <Animated.View style={animatedStyle}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={loading ? `${label}, đang xử lý` : label}
+        accessibilityLabel={loading ? `${accessibilityLabel ?? label}, đang xử lý` : (accessibilityLabel ?? label)}
         accessibilityState={{ disabled: blocked, busy: loading }}
         disabled={blocked}
         onPress={onPress}
         onPressIn={() => {
           if (!shouldScale) return;
-          scale.set(withTiming(0.985, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
+          scale.set(withTiming(motion.pressScale, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
         }}
         onPressOut={() => {
           if (!shouldScale) return;
@@ -129,6 +131,7 @@ export function PassengerButton({
 const styles = StyleSheet.create({
   base: {
     borderRadius: controls.radius,
+    borderCurve: 'continuous',
     paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',

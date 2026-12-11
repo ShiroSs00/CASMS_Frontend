@@ -6,6 +6,7 @@ import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerImageCard } from '@/components/passenger/PassengerImageCard';
 import { EmptyState, FilterChips, PassengerSheet, SearchField, ui } from '@/components/passenger/PassengerUI';
+import { SegmentedControl } from '@/components/passenger/SegmentedControl';
 import { brand, controls, lightTheme, spacing, statusColors } from '@/constants/ocevie';
 import { resolveServiceMedia } from '@/constants/passenger-media';
 import { useAuth } from '@/features/auth/session-store';
@@ -20,7 +21,15 @@ import { ApiError, getApiUrl } from '@/lib/api';
 import { usePassengerCatalogue } from './catalogue-hooks';
 import { EntitlementSummary } from './EntitlementSummary';
 import { useOnboardEntitlements, useOnboardGuard, useOnboardKey, useOnboardSelection } from './onboard-context';
-import { filterServices, matchesRequestIntent, matchingEntitlements, ownRequests, serviceNoteFingerprint } from './onboard-contracts';
+import {
+  entitlementStateInfo,
+  evaluateServiceReservationQuota,
+  filterServices,
+  matchesRequestIntent,
+  matchingEntitlements,
+  ownRequests,
+  serviceNoteFingerprint,
+} from './onboard-contracts';
 import { onboardError } from './onboard-errors';
 import { Choice, ConfirmAction, ErrorNotice, Input, LivePage, Loading, SingleVoyageStatusView } from './PassengerActionUI';
 import { passengerApi, usePassengerAction, usePassengerContext, usePassengerQuery } from './passenger-hooks';
@@ -58,7 +67,7 @@ export function PassengerServiceRequestsScreen({ embedded = false }: { embedded?
 }
 
 function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
-  const params = useLocalSearchParams<{ bookingId?: string; tab?: string }>();
+  const params = useLocalSearchParams<{ bookingId?: string; tab?: string; serviceId?: string }>();
   const nav = usePassengerNavigation();
   const { stackActions } = usePassengerLayout();
   const selection = useOnboardSelection(typeof params.bookingId === 'string' ? params.bookingId : '');
@@ -68,6 +77,7 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const deviceTz = useDeviceTimeZone();
   const [category, setCategory] = useState('');
   const [detailId, setDetailId] = useState('');
+  const [dismissedServiceParam, setDismissedServiceParam] = useState('');
   const [inspectRequest, setInspectRequest] = useState<ServiceRequest | null>(null);
   const [requestFilter, setRequestFilter] = useState<'all' | 'active' | 'completed'>('all');
   const catalogue = usePassengerCatalogue({
@@ -101,6 +111,26 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
   const payloadRef = useRef<string | null>(null);
   const submitLock = useRef(false);
   const serviceId = operation?.kind === 'create' ? operation.service.id : '';
+  const requestedServiceId = typeof params.serviceId === 'string' ? params.serviceId.trim() : '';
+  const autoDetailId =
+    !detailId
+    && !operation
+    && requestedServiceId
+    && dismissedServiceParam !== requestedServiceId
+    && selection.status === 'ready'
+    && !selection.routeMismatch
+    && serviceRows?.some(s => s.id === requestedServiceId && s.status === 'ACTIVE')
+      ? requestedServiceId
+      : '';
+  const activeDetailId = detailId || autoDetailId;
+  const requestedServiceUnavailable =
+    Boolean(requestedServiceId)
+    && dismissedServiceParam !== requestedServiceId
+    && selection.status === 'ready'
+    && !selection.routeMismatch
+    && services.isSuccess
+    && !services.error
+    && !serviceRows?.some(s => s.id === requestedServiceId && s.status === 'ACTIVE');
   const slotsData = useMemo(
     () => (catalogue.data && serviceId ? catalogueSchedules(catalogue.data, serviceId) : undefined),
     [catalogue.data, serviceId],
@@ -250,6 +280,25 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
         if (!serviceRequestActions(latest.status).includes(captured.kind) || (captured.kind === 'edit' && latest.usageMode === 'ONBOARD')) {
           throw new Error('Trạng thái yêu cầu vừa thay đổi. Hãy tải lại.');
         }
+        if (captured.kind === 'edit' && latest.fareBenefitSnapshotId) {
+          const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+          assertCurrent();
+          assertScope();
+          const matchedGrant = freshEntitlements.find(
+            g => g.bookingPassengerId === person && g.grantId === latest.fareBenefitSnapshotId,
+          );
+          if (!matchedGrant) {
+            throw new Error('Không xác minh được quyền lợi gắn với yêu cầu này. Vui lòng tải lại.');
+          }
+          const grantState = entitlementStateInfo(matchedGrant, Date.now());
+          if (grantState.kind === 'inactive' || grantState.kind === 'expired' || grantState.kind === 'excluded' || grantState.kind === 'unknown') {
+            throw new Error('Quyền lợi gắn với yêu cầu này không còn khả dụng để chỉnh sửa.');
+          }
+          const quotaCheck = evaluateServiceReservationQuota(matchedGrant, amount, latest.id);
+          if (!quotaCheck.eligible) {
+            throw new Error(quotaCheck.reason ?? 'Số lượng chỉnh sửa vượt quá định mức quyền lợi còn lại.');
+          }
+        }
         const result = captured.kind === 'cancel'
           ? await passengerApi.cancelRequest(latest.id)
           : await passengerApi.updateRequest(latest.id, amount, note);
@@ -294,6 +343,30 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
       }
       if (fresh.price !== captured.service.price || fresh.currency !== captured.service.currency || fresh.requiresSchedule !== captured.service.requiresSchedule || fresh.preCruiseUsagePolicy !== captured.service.preCruiseUsagePolicy) {
         throw new Error('Giá hoặc điều kiện dịch vụ vừa thay đổi. Tải lại và mở lại xác nhận.');
+      }
+      // Fresh scoped entitlement preflight before creating a new request (after any historical recovery).
+      const freshEntitlements = await passengerApi.entitlements(selection.bookingId);
+      assertCurrent();
+      assertScope();
+      const serviceGrants = matchingEntitlements(freshEntitlements, person, 'SERVICE', captured.service.id);
+      if (serviceGrants.length === 1) {
+        const grant = serviceGrants[0];
+        const state = entitlementStateInfo(grant, Date.now());
+        if (state.kind === 'excluded' && fresh.canSellIndependently === false) {
+          throw new Error('Dịch vụ này không bán độc lập và không bao gồm trong gói quyền lợi hiện tại.');
+        }
+        if ((state.kind === 'inactive' || state.kind === 'expired' || state.kind === 'exhausted' || state.kind === 'blocked')
+          && fresh.canSellIndependently === false) {
+          throw new Error('Quyền lợi cho dịch vụ này hiện không khả dụng hoặc đã hết định mức.');
+        }
+        if (state.canReserve) {
+          const quotaCheck = evaluateServiceReservationQuota(grant, amount);
+          if (!quotaCheck.eligible) {
+            throw new Error(quotaCheck.reason ?? 'Số lượng yêu cầu vượt quá định mức quyền lợi còn lại.');
+          }
+        }
+      } else if (serviceGrants.length === 0 && fresh.canSellIndependently === false) {
+        throw new Error('Dịch vụ này không bán độc lập và hiện chưa có quyền lợi gói phù hợp để áp dụng.');
       }
       if (slotId) {
         const freshSlots = await passengerApi.scopedSchedules(person, selection.cruiseId, captured.service.id);
@@ -454,43 +527,76 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
           )}
           <ErrorNotice error={onboardError(validation)} />
 
-          <View style={styles.segmented} accessibilityRole="tablist">
-            {([
-              ['catalog', 'Khám phá'],
-              ['requests', own.length ? `Yêu cầu của tôi (${own.length})` : 'Yêu cầu của tôi'],
-            ] as const).map(([key, label]) => {
-              const isSelected = tab === key;
-              return (
-                <Pressable
-                  key={key}
-                  accessibilityRole="tab"
-                  aria-selected={isSelected}
-                  accessibilityState={{ selected: isSelected }}
-                  onPress={() => setTab(key)}
-                  style={[styles.segment, isSelected && styles.segmentSelected]}>
-                  <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]} numberOfLines={1}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            accessibilityLabel="Chế độ xem dịch vụ"
+            selected={tab}
+            onSelect={setTab}
+            options={[
+              { key: 'catalog', label: 'Khám phá' },
+              { key: 'requests', label: 'Yêu cầu của tôi', ...(own.length ? { count: own.length } : {}) },
+            ]}
+          />
 
           {tab === 'catalog' ? (
-            <>
-              <SearchField placeholder="Tìm dịch vụ trên tàu" value={search} onChangeText={setSearch} />
-              {!!categories.length && (
-                <FilterChips
-                  items={[{ key: '', label: 'Tất cả danh mục' }, ...categories.map(([key, label]) => ({ key, label }))]}
-                  selected={category}
-                  onSelect={setCategory}
-                />
-              )}
-              <ErrorNotice error={onboardError(services.error)} retry={() => { void services.refetch(); }} />
-              {services.isLoading && <CatalogueSkeleton />}
-              {!services.isPending && !services.error && !active.length && (
-                <EmptyState title={search ? 'Không tìm thấy dịch vụ' : 'Chưa có dịch vụ'} />
-              )}
+            !context.can('SERVICE_READ') ? (
+              <EmptyState
+                icon="lock"
+                title="Chưa có quyền xem danh mục dịch vụ"
+                description="Tài khoản hiện tại chưa được cấp quyền xem danh mục dịch vụ trên tàu."
+              />
+            ) : (
+              <>
+                {requestedServiceUnavailable && (
+                  <View style={ui.card}>
+                    <Text style={ui.sectionTitle}>Dịch vụ không còn khả dụng</Text>
+                    <Text style={ui.body}>
+                      Dịch vụ bạn chọn hiện không còn trong danh mục hoạt động của chuyến đi này.
+                    </Text>
+                    <PassengerButton
+                      compact
+                      variant="secondary"
+                      label="Về danh mục dịch vụ"
+                      onPress={() => setDismissedServiceParam(requestedServiceId)}
+                    />
+                  </View>
+                )}
+                <SearchField placeholder="Tìm dịch vụ trên tàu" value={search} onChangeText={setSearch} />
+                {!!categories.length && (
+                  <FilterChips
+                    items={[{ key: '', label: 'Tất cả danh mục' }, ...categories.map(([key, label]) => ({ key, label }))]}
+                    selected={category}
+                    onSelect={setCategory}
+                  />
+                )}
+                <ErrorNotice error={onboardError(services.error)} retry={() => { void services.refetch(); }} />
+                {services.fetchStatus === 'paused' && (
+                  <Text style={ui.body}>Đang chờ kết nối để tải danh mục dịch vụ.</Text>
+                )}
+                {services.isLoading && <CatalogueSkeleton />}
+                {selection.status === 'ready'
+                  && !selection.routeMismatch
+                  && services.isSuccess
+                  && !services.isPending
+                  && !services.error
+                  && !active.length && (
+                  <EmptyState
+                    title={search || category ? 'Không tìm thấy dịch vụ phù hợp' : 'Chưa có dịch vụ khả dụng'}
+                    description={
+                      search || category
+                        ? 'Thử xóa từ khóa tìm kiếm hoặc chuyển sang tất cả danh mục.'
+                        : 'Hiện chưa có dịch vụ nào mở cho chuyến đi của bạn.'
+                    }
+                    action={search || category ? 'Đặt lại bộ lọc' : undefined}
+                    onPress={
+                      search || category
+                        ? () => {
+                            setSearch('');
+                            setCategory('');
+                          }
+                        : undefined
+                    }
+                  />
+                )}
               {active.map(service => {
                 const media = resolveServiceMedia({
                   id: service.id,
@@ -536,7 +642,8 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                   </PassengerImageCard>
                 );
               })}
-            </>
+              </>
+            )
           ) : !requestPermissions.some(context.can) ? (
             <Text style={ui.body}>Tài khoản chưa có quyền xem yêu cầu dịch vụ.</Text>
           ) : (
@@ -551,9 +658,29 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                 onSelect={setRequestFilter}
               />
               <ErrorNotice error={requests.error} retry={() => { void requests.refetch(); }} />
+              {requests.fetchStatus === 'paused' && (
+                <Text style={ui.body}>Đang chờ kết nối để cập nhật yêu cầu của bạn.</Text>
+              )}
               {requests.isLoading && <Loading />}
-              {!selection.source.isPending && !selection.source.error && !!selection.bookingId && !requests.isPending && !requests.error && !visibleRequests.length && (
-                <EmptyState title="Chưa có yêu cầu dịch vụ" />
+              {selection.status === 'ready'
+                && !selection.routeMismatch
+                && !selection.source.isPending
+                && !selection.source.error
+                && !!selection.bookingId
+                && requests.isSuccess
+                && !requests.isPending
+                && !requests.error
+                && !visibleRequests.length && (
+                <EmptyState
+                  title={own.length > 0 && requestFilter !== 'all' ? 'Không có yêu cầu trong mục lọc này' : 'Chưa có yêu cầu dịch vụ'}
+                  description={
+                    own.length > 0 && requestFilter !== 'all'
+                      ? 'Bạn có thể chuyển sang "Tất cả" để xem toàn bộ yêu cầu đã gửi.'
+                      : 'Khi bạn gửi yêu cầu dịch vụ cho chuyến đi này, trạng thái xử lý sẽ hiển thị tại đây.'
+                  }
+                  action={own.length > 0 && requestFilter !== 'all' ? 'Xem tất cả yêu cầu' : undefined}
+                  onPress={own.length > 0 && requestFilter !== 'all' ? () => setRequestFilter('all') : undefined}
+                />
               )}
               {visibleRequests.map(request => {
                 const tone = requestStatusTone(request.status);
@@ -627,11 +754,11 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
             </>
           )}
 
-          {!!detailId && (
+          {!!activeDetailId && (
             <ServiceDetail
-              key={detailId}
+              key={activeDetailId}
               bookingId={selection.bookingId}
-              serviceId={detailId}
+              serviceId={activeDetailId}
               cruiseId={selection.cruiseId}
               personId={selection.bookingPassengerId}
               entitlements={entitlements.data ?? []}
@@ -640,10 +767,17 @@ function ServiceRequestsWorkspace({ embedded }: { embedded: boolean }) {
                 canCreate &&
                 context.can('SERVICE_REQUEST_CREATE') &&
                 operationLoaded &&
-                (!pendingOperation || (pendingOperation.serviceId === detailId && pendingOperation.bookingPassengerId === selection.bookingPassengerId))
+                (!pendingOperation || (pendingOperation.serviceId === activeDetailId && pendingOperation.bookingPassengerId === selection.bookingPassengerId))
               }
-              onClose={() => setDetailId('')}
-              onRequest={service => { setDetailId(''); open({ kind: 'create', service }); }}
+              onClose={() => {
+                if (requestedServiceId) setDismissedServiceParam(requestedServiceId);
+                setDetailId('');
+              }}
+              onRequest={service => {
+                if (requestedServiceId) setDismissedServiceParam(requestedServiceId);
+                setDetailId('');
+                open({ kind: 'create', service });
+              }}
             />
           )}
 

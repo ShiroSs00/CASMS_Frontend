@@ -10,6 +10,7 @@ import { useMotionPreference } from '@/components/passenger/useMotionPreference'
 import { brand, lightTheme, spacing } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace, loginLink } from '@/features/auth/workspace-navigation';
+import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 import { Loading } from '@/features/passenger-actions/PassengerActionUI';
 import {
   usePosNavigation,
@@ -91,6 +92,9 @@ export default function PosLayout() {
         <Loading text="Đang khôi phục phiên đăng nhập…" />
       </PosPage>
     );
+  }
+  if (status === 'restore-unavailable') {
+    return <SessionRestoreUnavailableView tone="light" />;
   }
   if (!login || !employee) return <Redirect href={loginLink(status, pathname)} />;
   if (isPassengerWorkspace(employee)) return <Redirect href="/home" />;
@@ -691,9 +695,9 @@ function ActiveSession({
     if (capabilities.canReadRequests) {
       items.push({ href: '/staff-pos/requests', label: 'Yêu cầu', icon: 'assignment_ind' });
     }
-    if (capabilities.canReadServices) {
-      items.push({ href: '/staff-pos/services', label: 'Dịch vụ', icon: 'room_service' });
-    } else if (capabilities.canSellServices) {
+    if (capabilities.canReadServices || capabilities.canReadMenu) {
+      items.push({ href: '/staff-pos/services', label: capabilities.canReadMenu && !capabilities.canReadServices ? 'Thực đơn' : 'Dịch vụ', icon: 'room_service' });
+    } else if (capabilities.canSellAny) {
       items.push({ href: '/staff-pos/usage', label: 'Hạn mức', icon: 'account_balance_wallet' });
     } else if (capabilities.canIssuePassengerCard || capabilities.canLookupPassengerCard) {
       items.push({ href: '/staff-pos/scanner', label: 'Quét thẻ', icon: 'qr_code_2' });
