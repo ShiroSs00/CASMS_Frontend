@@ -34,7 +34,7 @@ export const WORKFORCE_ROLE_DICTIONARY: Readonly<Record<string, WorkforceRoleMet
   DECK_HAND: { label: 'Thủy thủ boong', department: 'deck', order: 71 },
   DECK_CREW: { label: 'Thủy thủ boong', department: 'deck', order: 72 },
   ABLE_SEAMAN: { label: 'Thủy thủ lành nghề', department: 'deck', order: 73 },
-  SHIP_CREW: { label: 'Thuyền viên vận hành', department: 'deck', order: 80 },
+  SHIP_CREW: { label: 'Đội vận hành tàu', department: 'deck', order: 80 },
   CREW: { label: 'Thuyền viên', department: 'deck', order: 81 },
 
   // Kỹ thuật & Máy tàu
@@ -57,27 +57,31 @@ export const WORKFORCE_ROLE_DICTIONARY: Readonly<Record<string, WorkforceRoleMet
 
   // Buồng phòng & Phục vụ khách
   HOUSEKEEPING_SUPERVISOR: { label: 'Giám sát buồng phòng', department: 'hospitality', order: 10 },
-  HOUSEKEEPING: { label: 'Nhân viên buồng phòng', department: 'hospitality', order: 20 },
+  HOUSEKEEPING: { label: 'Nhân lực buồng phòng', department: 'hospitality', order: 20 },
   HOUSEKEEPING_STAFF: { label: 'Nhân viên buồng phòng', department: 'hospitality', order: 21 },
   CABIN_ATTENDANT: { label: 'Nhân viên buồng phòng', department: 'hospitality', order: 22 },
   CABIN_STEWARD: { label: 'Phục vụ cabin', department: 'hospitality', order: 30 },
   LAUNDRY: { label: 'Nhân viên giặt là', department: 'hospitality', order: 40 },
   CHIEF_STEWARD: { label: 'Quản lý phục vụ', department: 'hospitality', order: 50 },
   SERVICE_STAFF: { label: 'Nhân viên phục vụ', department: 'hospitality', order: 60 },
-  ONBOARD_STAFF: { label: 'Nhân viên phục vụ trên tàu', department: 'hospitality', order: 61 },
+  ONBOARD_STAFF: { label: 'Nhân viên trên tàu', department: 'hospitality', order: 61 },
   CHEF: { label: 'Bếp trưởng', department: 'hospitality', order: 70 },
   COOK: { label: 'Đầu bếp', department: 'hospitality', order: 71 },
-  TOUR_GUIDE: { label: 'Hướng dẫn viên', department: 'hospitality', order: 80 },
+  TOUR_GUIDE: { label: 'Hướng dẫn viên du lịch', department: 'hospitality', order: 80 },
   CUSTOMER_SERVICE: { label: 'Chăm sóc khách hàng', department: 'hospitality', order: 90 },
   CHECKIN_STAFF: { label: 'Nhân viên đón khách', department: 'hospitality', order: 95 },
 
   // Điều phối & Quản lý chuyến
   TOUR_COORDINATOR: { label: 'Điều phối viên tour', department: 'management', order: 9 },
-  PORT_COORDINATOR: { label: 'Điều phối cảng', department: 'management', order: 10 },
-  ACTIVITY_SERVICE_MANAGER: { label: 'Quản lý dịch vụ & hoạt động', department: 'management', order: 20 },
-  FINANCE_OFFICER: { label: 'Chuyên viên tài chính', department: 'management', order: 30 },
+  PORT_COORDINATOR: { label: 'Điều phối viên tại cảng', department: 'management', order: 10 },
+  CRUISE_MANAGER: { label: 'Quản lý lịch trình', department: 'management', order: 15 },
+  ACTIVITY_SERVICE_MANAGER: { label: 'Quản lý dịch vụ', department: 'management', order: 20 },
+  HR_MANAGER: { label: 'Quản lý nhân sự', department: 'management', order: 25 },
+  FINANCE_OFFICER: { label: 'Nhân viên tài chính', department: 'management', order: 30 },
+  BOOKING_AGENT: { label: 'Nhân viên đặt chuyến', department: 'management', order: 35 },
   SHIP_MANAGER: { label: 'Quản lý tàu', department: 'management', order: 40 },
-  OPERATIONS_MANAGER: { label: 'Quản lý vận hành', department: 'management', order: 50 },
+  OPERATIONS_MANAGER: { label: 'Quản lý vận hành tàu', department: 'management', order: 50 },
+  ADMIN: { label: 'Quản trị viên hệ thống', department: 'other', order: 99 },
 }
 
 export const WORKFORCE_ROLE_LABELS: Readonly<Record<string, string>> = Object.fromEntries(

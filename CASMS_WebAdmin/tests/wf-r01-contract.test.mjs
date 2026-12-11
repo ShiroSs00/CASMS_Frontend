@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { normalizeGroup, groupToForm, formToGroupRequest, coordinatorId, supplierCoverageLabel } from '../src/features/tour-groups/model/tour-group.ts'
 import { tourGroupApi } from '../src/features/tour-groups/api/tour-group-api.ts'
 import { readWorkforcePending, persistWorkforcePending, readCompanyStaffPending, persistCompanyStaffPending, companyStaffMutationConfirmed } from '../src/features/cruises/model/workforce-pending.ts'
+import { classifyWorkforceBlocker, classifyProgramSupplyIssue, formatStructuredApprovalError } from '../src/features/cruises/model/supplier-workforce.ts'
+import { businessErrorMessage } from '../src/shared/api/business-errors.ts'
+import { workforceRoleLabel } from '../src/shared/lib/workforce-roles.ts'
 import { setApiAccessToken } from '../src/shared/api/index.ts'
 import { setSessionAccess } from '../src/shared/auth/index.ts'
 const id='10000000-0000-4000-8000-000000000001', coordinator='10000000-0000-4000-8000-000000000002'
@@ -66,4 +69,57 @@ test('company staff recovery survives reload, rejects other scope and requires e
  assert.equal(companyStaffMutationConfirmed(managers,summary),false)
  summary.managers={financeOfficerId:'f',shipManagerId:'s',operationsManagerId:'o'}
  assert.equal(companyStaffMutationConfirmed(managers,summary),true)
+})
+
+test('FE-WF-06 structured approval error classifies internal vs supplier blockers without raw codes',()=>{
+ assert.equal(classifyWorkforceBlocker('V3_OPERATIONS_MANAGER_REQUIRED'),'internal')
+ assert.equal(classifyWorkforceBlocker('V3_FINANCE_OFFICER_REQUIRED'),'internal')
+ assert.equal(classifyWorkforceBlocker('V3_SHIP_MANAGER_REQUIRED'),'internal')
+ assert.equal(classifyWorkforceBlocker('V3_CAPTAIN_REQUIRED'),'supplier')
+ assert.equal(classifyWorkforceBlocker('HOUSEKEEPING_CAPTAIN_FORBIDDEN:HK-1'),'supplier')
+ assert.equal(classifyWorkforceBlocker('UNMAPPED_FUTURE_CODE'),'other')
+
+ const wfMsg=formatStructuredApprovalError('CRUISE_WORKFORCE_INCOMPLETE',{blockers:['V3_OPERATIONS_MANAGER_REQUIRED','V3_CAPTAIN_REQUIRED']})
+ assert.ok(wfMsg && wfMsg.includes('Nhân sự nội bộ:') && wfMsg.includes('Nhân lực nhà cung cấp:'))
+ assert.equal(wfMsg.includes('V3_OPERATIONS_MANAGER_REQUIRED'),false)
+ assert.equal(wfMsg.includes('V3_CAPTAIN_REQUIRED'),false)
+
+ assert.equal(classifyProgramSupplyIssue('V3_INTERNAL_GUIDANCE_INVALID'),'internal')
+ assert.equal(classifyProgramSupplyIssue('V3_INTERNAL_GUIDANCE_CONFLICT'),'internal')
+ assert.equal(classifyProgramSupplyIssue('V3_PROGRAM_SUPPLY_REQUIRED'),'supplier')
+ assert.equal(classifyProgramSupplyIssue('V3_PROGRAM_PRICE_REQUIRED'),'supplier')
+
+ const supplyMsg=formatStructuredApprovalError('V3_PROGRAM_SUPPLY_INCOMPLETE',{
+  issues:[
+   {code:'V3_INTERNAL_GUIDANCE_INVALID',message:'Hoạt động nội bộ thiếu nhân sự đang hoạt động.'},
+   {code:'V3_PROGRAM_SUPPLY_REQUIRED',message:'Chưa có nguồn cung hợp lệ.'},
+  ],
+ })
+ assert.ok(supplyMsg && supplyMsg.includes('Thực hiện nội bộ:') && supplyMsg.includes('Nguồn cung và điều kiện thương mại:'))
+})
+
+test('FE-WF-NAM-01 business errors and canonical role labels avoid raw technical leakage',()=>{
+ const r01Codes=[
+  'SERVICE_SUPPLIER_EXECUTED',
+  'ACTIVITY_SUPPLIER_EXECUTED',
+  'EMPLOYEE_PROFILE_REQUIRED',
+  'CRUISE_COORDINATOR_CANNOT_BE_MANAGER',
+  'V3_INTERNAL_GUIDANCE_STAFF_REQUIRED',
+  'V3_INTERNAL_GUIDANCE_CONFLICT',
+  'V3_INTERNAL_GUIDANCE_CONFIRMED_ASSIGNMENT_CONFLICT',
+  'CRUISE_WORKFORCE_INCOMPLETE',
+  'V3_PROGRAM_SUPPLY_INCOMPLETE',
+ ]
+ for(const code of r01Codes){
+  const msg=businessErrorMessage(code,'')
+  assert.notEqual(msg,'Không thể hoàn tất thao tác. Vui lòng tải lại và thử lại.',`Missing message for ${code}`)
+  assert.equal(msg.includes(code),false,`Raw code leaked in ${code}`)
+ }
+ assert.equal(workforceRoleLabel('FINANCE_OFFICER'),'Nhân viên tài chính')
+ assert.equal(workforceRoleLabel('OPERATIONS_MANAGER'),'Quản lý vận hành tàu')
+ assert.equal(workforceRoleLabel('PORT_COORDINATOR'),'Điều phối viên tại cảng')
+ assert.equal(workforceRoleLabel('ONBOARD_STAFF'),'Nhân viên trên tàu')
+ assert.equal(workforceRoleLabel('TOUR_GUIDE'),'Hướng dẫn viên du lịch')
+ assert.equal(workforceRoleLabel('SHIP_CREW'),'Đội vận hành tàu')
+ assert.equal(workforceRoleLabel('HOUSEKEEPING'),'Nhân lực buồng phòng')
 })

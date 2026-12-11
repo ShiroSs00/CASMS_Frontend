@@ -103,8 +103,8 @@ export function ExcursionTourGroupsPanel({
       ) : (
         <DataTable
           label="Nhóm khách trong tour"
-          numericColumns={[2]}
-          headers={['Mã nhóm', 'Điều phối viên nội bộ', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
+          numericColumns={[3]}
+          headers={['Mã nhóm', 'Nguồn cung hướng dẫn viên', 'Điều phối viên nội bộ', 'Đã phân bổ / Sức chứa', 'Giờ tập trung', 'Trạng thái', 'Tiến độ giai đoạn', 'Thao tác']}
         >
           {groups.map((group) => {
             const detailUrl = cruiseId ? routes.asm.programs.groupDetail(cruiseId, excursionId, group.tourGroupId, navQuery) : routes.asm.catalog.tourGroups.detail(group.tourGroupId)
@@ -115,6 +115,24 @@ export function ExcursionTourGroupsPanel({
                   <Link className={styles.link} to={detailUrl}>
                     <strong>{group.groupCode}</strong>
                   </Link>
+                </td>
+                <td>
+                  <Badge
+                    label={
+                      group.supplierCoverageConfirmed === true
+                        ? 'Đã xác nhận cung ứng'
+                        : group.supplierCoverageConfirmed === false
+                          ? 'Chưa xác nhận cung ứng'
+                          : 'Chưa đối chiếu'
+                    }
+                    tone={
+                      group.supplierCoverageConfirmed === true
+                        ? 'success'
+                        : group.supplierCoverageConfirmed === false
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                  />
                 </td>
                 <td>
                   {coordinatorId(group) ? (

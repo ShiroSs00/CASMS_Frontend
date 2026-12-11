@@ -3,6 +3,7 @@ import { useSessionAccess } from '@/shared/auth'
 import { companyStaffMutationConfirmed, persistCompanyStaffPending, readCompanyStaffPending, type PendingCompanyStaffMutation } from '../model/workforce-pending'
 import { useMemo, useRef, useState } from 'react'
 import { ApiError } from '@/shared/api'
+import { businessErrorMessage } from '@/shared/api/business-errors'
 import { mutationOutcomeUnknown } from '@/shared/lib/mutation-outcome'
 import { Badge, Button, DataTable, Empty, Field, Notice } from '@/shared/ui'
 import { supplierWorkforceApi } from '../api/supplier-workforce-api'
@@ -99,9 +100,9 @@ function AssignedManagersContent({
 
   const missingRoleNames = useMemo(() => {
     const missing: string[] = []
-    if (!financeId) missing.push('Phụ trách tài chính')
+    if (!financeId) missing.push('Nhân viên tài chính')
     if (!shipId) missing.push('Quản lý tàu')
-    if (!opsId) missing.push('Quản lý vận hành')
+    if (!opsId) missing.push('Quản lý vận hành tàu')
     return missing
   }, [financeId, shipId, opsId])
 
@@ -155,11 +156,11 @@ function AssignedManagersContent({
         setError(
           cause.code === 'CRUISE_STAFFING_ALREADY_DISPATCHED'
             ? formatManagerEditBlocker('CRUISE_STAFFING_ALREADY_DISPATCHED')
-            : cause.message || formatManagerEditBlocker('CRUISE_STAFFING_ALREADY_DISPATCHED'),
+            : businessErrorMessage(cause.code, cause.message),
         )
         onMutated()
       } else {
-        setError(cause instanceof ApiError ? cause.message : 'Chưa lưu được người phụ trách chuyến.')
+        setError(cause instanceof ApiError ? businessErrorMessage(cause.code, cause.message) : 'Chưa lưu được người phụ trách chuyến.')
       }
     } finally {
       lock.current = false
@@ -183,7 +184,7 @@ function AssignedManagersContent({
       if (!isCurrent()) return
       if (mutationOutcomeUnknown(cause)) setUncertain(true)
       else clearPending()
-      setStaffError(cause instanceof ApiError ? cause.message : 'Chưa thêm được nhân sự nội bộ.')
+      setStaffError(cause instanceof ApiError ? businessErrorMessage(cause.code, cause.message) : 'Chưa thêm được nhân sự nội bộ.')
     } finally {
       lock.current = false
       setStaffBusy('')
@@ -230,7 +231,7 @@ function AssignedManagersContent({
           <div className={styles.managersGrid}>
             <Field
               htmlFor="v3-mgr-finance"
-              label="Phụ trách tài chính *"
+              label="Nhân viên tài chính *"
               hint={!refreshing && managerOptions.finance.length === 0
                 ? 'Hiện chưa có ứng viên khả dụng cho vị trí này. Kiểm tra lại lịch phân công, quyền hoặc phạm vi tàu.'
                 : undefined}
@@ -241,7 +242,7 @@ function AssignedManagersContent({
                 disabled={busy || refreshing || uncertain}
                 onChange={e => { setFinanceId(e.target.value); setSavedMsg(''); setError('') }}
               >
-                <option value="">Chọn Phụ trách tài chính</option>
+                <option value="">Chọn Nhân viên tài chính</option>
                 {financeId && !managerOptions.finance.some(p => p.userId === financeId) && (
                   <option value={financeId}>{nameByUserId.get(financeId) ?? 'Người phụ trách đã xác nhận'}</option>
                 )}
