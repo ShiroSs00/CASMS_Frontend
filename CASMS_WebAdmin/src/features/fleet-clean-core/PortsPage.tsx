@@ -1,0 +1,284 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import {
+  Button,
+  DataTable,
+  Empty,
+  EntityIdentity,
+  Field,
+  ListFilters,
+  Loading,
+  Modal,
+  Notice,
+  PageHeader,
+  Panel,
+} from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  createPort,
+  createPortDestination,
+  listPortDestinations,
+  listPorts,
+  type FleetDestination,
+  type FleetPage,
+  type FleetPort,
+} from './fleet-api'
+import styles from './FleetWorkspace.module.css'
+
+export function PortsPage({ canManage = false }: { canManage?: boolean }) {
+  const [draftQuery, setDraftQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
+  const [reloadTick, setReloadTick] = useState(0)
+  const listKey = `${appliedQuery}|${reloadTick}`
+
+  const [portsPage, setPortsPage] = useState<FleetPage<FleetPort> | null>(null)
+  const [settledKey, setSettledKey] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<string | null>(null)
+
+  const [selectedPort, setSelectedPort] = useState<FleetPort | null>(null)
+  const [destinations, setDestinations] = useState<readonly FleetDestination[]>([])
+  const [destError, setDestError] = useState<string | null>(null)
+
+  const [modal, setModal] = useState<'port' | 'destination' | null>(null)
+  const [code, setCode] = useState('')
+  const [name, setName] = useState('')
+  const [countryOrDetails, setCountryOrDetails] = useState('VN')
+  const [formError, setFormError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const loading = settledKey !== listKey
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listPorts({ q: appliedQuery, page: 0, size: 50, signal: controller.signal })
+      .then(res => {
+        if (!controller.signal.aborted) {
+          setPortsPage(res)
+          setError(null)
+          setSettledKey(listKey)
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh mục cảng.')
+        setSettledKey(listKey)
+      })
+    return () => controller.abort()
+  }, [appliedQuery, listKey])
+
+  useEffect(() => {
+    if (!selectedPort) return
+    const controller = new AbortController()
+    listPortDestinations({ portId: selectedPort.id, signal: controller.signal })
+      .then(res => {
+        if (!controller.signal.aborted) {
+          setDestinations(res.items)
+          setDestError(null)
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setDestError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách điểm đến.')
+      })
+    return () => controller.abort()
+  }, [selectedPort, reloadTick])
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (saving) return
+    if (!code.trim() || !name.trim()) {
+      setFormError('Vui lòng nhập đầy đủ mã và tên.')
+      return
+    }
+    setSaving(true)
+    setFormError(null)
+    try {
+      if (modal === 'port') {
+        const created = await createPort({ code, name, countryCode: countryOrDetails || 'VN' })
+        setSelectedPort(created)
+        setFeedback(`Đã tạo cảng ${created.name} (${created.code}).`)
+      } else if (modal === 'destination' && selectedPort) {
+        const created = await createPortDestination({
+          portId: selectedPort.id,
+          code,
+          name,
+          details: countryOrDetails,
+        })
+        setFeedback(`Đã thêm điểm đến ${created.name} cho cảng ${selectedPort.name}.`)
+      }
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu dữ liệu.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className={styles.stack}>
+      <PageHeader
+        title="Cảng và điểm đến"
+        description="Quản lý danh mục cảng dừng và điểm đến bờ phục vụ khai báo địa điểm hoạt động của đối tác cung ứng."
+        actions={
+          canManage ? (
+            <Button
+              type="button"
+              tone="primary"
+              autoWidth
+              onClick={() => {
+                setCode('')
+                setName('')
+                setCountryOrDetails('VN')
+                setFormError(null)
+                setModal('port')
+              }}
+            >
+              Thêm cảng mới
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+
+      <div className={styles.splitGrid}>
+        <Panel title="Danh mục cảng">
+          <ListFilters
+            label="Tìm cảng"
+            onSubmit={e => {
+              e.preventDefault()
+              setAppliedQuery(draftQuery)
+            }}
+            actions={
+              <Button type="submit" tone="secondary" autoWidth>
+                Tìm kiếm
+              </Button>
+            }
+          >
+            <Field htmlFor="ports-search" label="Tìm theo tên hoặc mã cảng">
+              <input
+                id="ports-search"
+                type="search"
+                placeholder="Nhập tên hoặc mã cảng…"
+                value={draftQuery}
+                onChange={e => setDraftQuery(e.target.value)}
+              />
+            </Field>
+          </ListFilters>
+
+          {error && <Notice tone="error" title="Không thể tải danh mục cảng">{error}</Notice>}
+          {loading && !portsPage && <Loading label="Đang tải danh mục cảng…" />}
+          {!loading && !error && portsPage && portsPage.items.length === 0 && <Empty title="Chưa có cảng nào" />}
+
+          {portsPage && portsPage.items.length > 0 && (
+            <DataTable label="Danh mục cảng" headers={['Cảng', 'Quốc gia', '']}>
+              {portsPage.items.map(port => (
+                <tr key={port.id}>
+                  <td className={styles.nowrap}>
+                    <EntityIdentity name={port.name} code={port.code} />
+                  </td>
+                  <td className={styles.nowrap}>{port.countryCode}</td>
+                  <td>
+                    <div className={styles.actionRow}>
+                      <Button
+                        type="button"
+                        tone={selectedPort?.id === port.id ? 'primary' : 'secondary'}
+                        size="compact"
+                        autoWidth
+                        onClick={() => setSelectedPort(port)}
+                      >
+                        {selectedPort?.id === port.id ? 'Đang xem' : 'Điểm đến'}
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+        </Panel>
+
+        <Panel
+          title={selectedPort ? `Điểm đến thuộc ${selectedPort.name}` : 'Điểm đến bờ'}
+          actions={
+            canManage && selectedPort ? (
+              <Button
+                type="button"
+                tone="secondary"
+                size="compact"
+                autoWidth
+                onClick={() => {
+                  setCode('')
+                  setName('')
+                  setCountryOrDetails('')
+                  setFormError(null)
+                  setModal('destination')
+                }}
+              >
+                Thêm điểm đến
+              </Button>
+            ) : undefined
+          }
+        >
+          {!selectedPort ? (
+            <Empty title="Chọn một cảng để xem danh sách điểm đến bờ" />
+          ) : destError ? (
+            <Notice tone="error" title="Không thể tải điểm đến">{destError}</Notice>
+          ) : destinations.length === 0 ? (
+            <Empty title="Cảng này chưa có điểm đến bờ nào" />
+          ) : (
+            <DataTable label="Điểm đến bờ" headers={['Điểm đến', 'Mô tả']}>
+              {destinations.map(dest => (
+                <tr key={dest.id}>
+                  <td className={styles.nowrap}>
+                    <EntityIdentity name={dest.name} code={dest.code} />
+                  </td>
+                  <td>{dest.details ?? '—'}</td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+        </Panel>
+      </div>
+
+      {modal && (
+        <Modal
+          title={modal === 'port' ? 'Thêm cảng mới' : `Thêm điểm đến cho ${selectedPort?.name ?? ''}`}
+          onClose={() => { if (!saving) setModal(null) }}
+          busy={saving}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" form="cc-port-form" tone="primary" autoWidth busy={saving}>
+                {saving ? 'Đang lưu…' : 'Lưu'}
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-port-form" className={styles.formStack} onSubmit={handleSubmit} noValidate>
+            {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
+            <Field htmlFor="port-code" label="Mã *">
+              <input id="port-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} />
+            </Field>
+            <Field htmlFor="port-name" label="Tên *">
+              <input id="port-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
+            </Field>
+            {modal === 'port' ? (
+              <Field htmlFor="port-country" label="Mã quốc gia *" hint="Ví dụ: VN">
+                <input id="port-country" type="text" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving} />
+              </Field>
+            ) : (
+              <Field htmlFor="dest-details" label="Mô tả chi tiết">
+                <input id="dest-details" type="text" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving} />
+              </Field>
+            )}
+          </form>
+        </Modal>
+      )}
+    </div>
+  )
+}

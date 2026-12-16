@@ -1,0 +1,1105 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import {
+  ActionOverflowMenu,
+  Badge,
+  Button,
+  DataTable,
+  Empty,
+  EntityIdentity,
+  Field,
+  ListFilters,
+  ListFooter,
+  Loading,
+  Modal,
+  Notice,
+  PageHeader,
+  Panel,
+  type OverflowMenuItem,
+} from '@/shared/ui'
+import {
+  CleanCoreApiError,
+  type CleanCoreOperationalBlocker,
+} from '@/shared/api/clean-core-errors'
+import {
+  CLEAN_CORE_HUMAN_ROLES,
+  CLEAN_CORE_ROLE_LABELS,
+  type CleanCoreHumanRole,
+} from '@/shared/api/clean-core-roles'
+import {
+  ADMIN_USER_STATUS_LABELS,
+  ADMIN_USER_STATUSES,
+  changeAdminUserRole,
+  disableAdminUser,
+  enableAdminUser,
+  inviteAdminUser,
+  listAdminUsers,
+  resetAdminUserActivation,
+  validateChangeRoleInput,
+  validateInviteAccountInput,
+  type AdminUserInvitation,
+  type AdminUserPage,
+  type AdminUserSort,
+  type AdminUserStatus,
+  type AdminUserSummary,
+} from './admin-users-api'
+import styles from './AdminUsers.module.css'
+
+const PAGE_SIZE = 20
+
+function statusTone(status: AdminUserStatus): 'success' | 'warning' | 'neutral' {
+  if (status === 'ACTIVE') return 'success'
+  if (status === 'PENDING') return 'warning'
+  return 'neutral'
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return new Intl.DateTimeFormat('vi-VN', {
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  }).format(date)
+}
+
+function blockerEntityLabel(entityType: string): string {
+  if (entityType === 'SHIP') return 'Tàu'
+  if (entityType === 'CRUISE') return 'Chuyến đi'
+  return entityType
+}
+
+function blockerAssignmentLabel(assignmentType: string): string {
+  if ((CLEAN_CORE_HUMAN_ROLES as readonly string[]).includes(assignmentType)) {
+    return CLEAN_CORE_ROLE_LABELS[assignmentType as CleanCoreHumanRole]
+  }
+  return assignmentType
+}
+
+function blockerStatusLabel(status: string): string {
+  switch (status) {
+    case 'ACTIVE':
+      return 'Đang hoạt động'
+    case 'DRAFT':
+      return 'Bản nháp'
+    case 'PENDING_APPROVAL':
+      return 'Chờ phê duyệt'
+    case 'APPROVED':
+      return 'Đã phê duyệt'
+    case 'IN_PROGRESS':
+      return 'Đang thực hiện'
+    case 'INACTIVE':
+      return 'Ngừng hoạt động'
+    default:
+      return status
+  }
+}
+
+function blockerHandoffHint(entityType: string): string {
+  if (entityType === 'SHIP') return 'Cần Quản lý vận hành bàn giao phụ trách tàu trước.'
+  if (entityType === 'CRUISE') return 'Cần Quản lý vận hành bàn giao phụ trách chuyến đi trước.'
+  return 'Cần bàn giao phân công vận hành còn hiệu lực trước khi thử lại.'
+}
+
+function OperationalBlockersTable({ blockers }: { blockers: readonly CleanCoreOperationalBlocker[] }) {
+  return (
+    <div className={styles.blockerSection}>
+      <p style={{ margin: 0, fontSize: '0.875rem' }}>
+        Quản trị hệ thống có thể xem danh sách công việc đang phụ thuộc bên dưới; việc bàn giao do Quản lý vận hành thực hiện.
+      </p>
+      <table className={styles.blockerList}>
+        <thead>
+          <tr>
+            <th scope="col">Đối tượng</th>
+            <th scope="col">Mã</th>
+            <th scope="col">Vai trò phân công</th>
+            <th scope="col">Trạng thái</th>
+            <th scope="col">Hướng xử lý</th>
+          </tr>
+        </thead>
+        <tbody>
+          {blockers.map(item => (
+            <tr key={`${item.entityType}-${item.entityId}-${item.assignmentType}`}>
+              <td>{blockerEntityLabel(item.entityType)}</td>
+              <td><code>{item.entityCode}</code></td>
+              <td>{blockerAssignmentLabel(item.assignmentType)}</td>
+              <td>{blockerStatusLabel(item.entityStatus)}</td>
+              <td>{blockerHandoffHint(item.entityType)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function OneTimeInvitationView({
+  title,
+  username,
+  invitation,
+}: {
+  title: string
+  username: string
+  invitation: AdminUserInvitation
+}) {
+  const [copiedField, setCopiedField] = useState<'token' | 'link' | null>(null)
+  const activationLink =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/activate#token=${encodeURIComponent(invitation.token)}`
+      : `/activate#token=${encodeURIComponent(invitation.token)}`
+
+  async function copyText(value: string, field: 'token' | 'link') {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedField(field)
+    } catch {
+      setCopiedField(null)
+    }
+  }
+
+  return (
+    <div className={styles.formStack}>
+      <Notice tone="success" title={title}>
+        Tài khoản <strong>{username}</strong> đã được cấp mã kích hoạt mới. Hệ thống không tự động gửi
+        email; hãy sao chép mã hoặc liên kết dưới đây và gửi qua kênh nội bộ an toàn.
+      </Notice>
+
+      <div className={styles.tokenBox}>
+        <strong>Mã kích hoạt (hiển thị một lần)</strong>
+        <code className={styles.tokenCode}>{invitation.token}</code>
+        <span style={{ fontSize: '0.8125rem', color: 'var(--muted, #506777)' }}>
+          Hết hạn lúc: {formatDateTime(invitation.expiresAt)}
+        </span>
+        <div className={styles.tokenActions}>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => copyText(invitation.token, 'token')}>
+            {copiedField === 'token' ? 'Đã sao chép mã' : 'Sao chép mã kích hoạt'}
+          </Button>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => copyText(activationLink, 'link')}>
+            {copiedField === 'link' ? 'Đã sao chép liên kết' : 'Sao chép liên kết kích hoạt'}
+          </Button>
+        </div>
+      </div>
+
+      <Notice tone="warning" title="Lưu ý bảo mật">
+        Sau khi đóng hộp thoại này, mã kích hoạt sẽ không thể xem lại. Nếu người dùng làm mất mã sau khi đã
+        kích hoạt, bạn có thể dùng thao tác Cấp lại mã kích hoạt.
+      </Notice>
+    </div>
+  )
+}
+
+type ActiveModal =
+  | { kind: 'invite' }
+  | { kind: 'reset'; user: AdminUserSummary }
+  | { kind: 'change-role'; user: AdminUserSummary }
+  | { kind: 'disable'; user: AdminUserSummary }
+  | { kind: 'enable'; user: AdminUserSummary }
+  | null
+
+export function AdminUsersPage({ currentUserId = null }: { currentUserId?: string | null }) {
+  // Filter draft & committed query state
+  const [draftQuery, setDraftQuery] = useState('')
+  const [draftRole, setDraftRole] = useState<CleanCoreHumanRole | ''>('')
+  const [draftStatus, setDraftStatus] = useState<AdminUserStatus | ''>('')
+  const [draftSort, setDraftSort] = useState<AdminUserSort>('username,asc')
+
+  const [appliedQuery, setAppliedQuery] = useState('')
+  const [appliedRole, setAppliedRole] = useState<CleanCoreHumanRole | ''>('')
+  const [appliedStatus, setAppliedStatus] = useState<AdminUserStatus | ''>('')
+  const [appliedSort, setAppliedSort] = useState<AdminUserSort>('username,asc')
+  const [page, setPage] = useState(0)
+  const [reloadTick, setReloadTick] = useState(0)
+
+  const requestKey = `${appliedQuery}|${appliedRole}|${appliedStatus}|${page}|${appliedSort}|${reloadTick}`
+
+  // List state (loading derived from requestKey !== settledKey to avoid sync setState in effect)
+  const [data, setData] = useState<AdminUserPage | null>(null)
+  const [settledKey, setSettledKey] = useState<string>('')
+  const [listError, setListError] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'info'; title: string; message: string } | null>(null)
+
+  const loading = settledKey !== requestKey
+
+  // Modal state
+  const [modal, setModal] = useState<ActiveModal>(null)
+  const [mutating, setMutating] = useState(false)
+  const [modalError, setModalError] = useState<CleanCoreApiError | null>(null)
+
+  // Invite form state
+  const [inviteUsername, setInviteUsername] = useState('')
+  const [inviteRole, setInviteRole] = useState<CleanCoreHumanRole | ''>('OPERATIONS_MANAGER')
+  const [inviteSupplierId, setInviteSupplierId] = useState('')
+  const [inviteFieldErrors, setInviteFieldErrors] = useState<{ username?: string; role?: string; supplierId?: string }>({})
+  const [createdInvitation, setCreatedInvitation] = useState<{ username: string; invitation: AdminUserInvitation } | null>(null)
+
+  // Reset result state
+  const [resetInvitation, setResetInvitation] = useState<AdminUserInvitation | null>(null)
+
+  // Change role form state
+  const [targetRole, setTargetRole] = useState<CleanCoreHumanRole | ''>('')
+  const [targetSupplierId, setTargetSupplierId] = useState('')
+  const [roleFieldErrors, setRoleFieldErrors] = useState<{ role?: string; supplierId?: string }>({})
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listAdminUsers({
+      q: appliedQuery,
+      role: appliedRole,
+      status: appliedStatus,
+      page,
+      size: PAGE_SIZE,
+      sort: appliedSort,
+      signal: controller.signal,
+    })
+      .then(result => {
+        if (!controller.signal.aborted) {
+          setData(result)
+          setListError(null)
+          setSettledKey(requestKey)
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setListError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách tài khoản.')
+        setSettledKey(requestKey)
+      })
+    return () => controller.abort()
+  }, [appliedQuery, appliedRole, appliedStatus, page, appliedSort, requestKey])
+
+  function closeModal() {
+    if (mutating) return
+    setModal(null)
+    setModalError(null)
+    setCreatedInvitation(null)
+    setResetInvitation(null)
+    setInviteFieldErrors({})
+    setRoleFieldErrors({})
+  }
+
+  function openInviteModal() {
+    setInviteUsername('')
+    setInviteRole('OPERATIONS_MANAGER')
+    setInviteSupplierId('')
+    setInviteFieldErrors({})
+    setCreatedInvitation(null)
+    setModalError(null)
+    setModal({ kind: 'invite' })
+  }
+
+  function openResetModal(user: AdminUserSummary) {
+    setResetInvitation(null)
+    setModalError(null)
+    setModal({ kind: 'reset', user })
+  }
+
+  function openChangeRoleModal(user: AdminUserSummary) {
+    setTargetRole(user.role)
+    setTargetSupplierId(user.supplierId ?? '')
+    setRoleFieldErrors({})
+    setModalError(null)
+    setModal({ kind: 'change-role', user })
+  }
+
+  function openDisableModal(user: AdminUserSummary) {
+    setModalError(null)
+    setModal({ kind: 'disable', user })
+  }
+
+  function openEnableModal(user: AdminUserSummary) {
+    setModalError(null)
+    setModal({ kind: 'enable', user })
+  }
+
+  function handleApplyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setPage(0)
+    setAppliedQuery(draftQuery)
+    setAppliedRole(draftRole)
+    setAppliedStatus(draftStatus)
+    setAppliedSort(draftSort)
+  }
+
+  function handleResetFilters() {
+    setDraftQuery('')
+    setDraftRole('')
+    setDraftStatus('')
+    setDraftSort('username,asc')
+    setAppliedQuery('')
+    setAppliedRole('')
+    setAppliedStatus('')
+    setAppliedSort('username,asc')
+    setPage(0)
+  }
+
+  async function handleInviteSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (mutating) return
+    const errors = validateInviteAccountInput({
+      username: inviteUsername,
+      role: inviteRole,
+      supplierId: inviteSupplierId,
+    })
+    setInviteFieldErrors(errors)
+    setModalError(null)
+    if (errors.username || errors.role || errors.supplierId || !inviteRole) return
+
+    setMutating(true)
+    try {
+      const invitation = await inviteAdminUser({
+        username: inviteUsername,
+        role: inviteRole,
+        supplierId: inviteRole === 'SUPPLIER' ? inviteSupplierId : null,
+      })
+      setCreatedInvitation({ username: inviteUsername.trim(), invitation })
+      setFeedback({
+        tone: 'success',
+        title: 'Đã mời tài khoản mới',
+        message: `Tài khoản ${inviteUsername.trim()} đã được tạo ở trạng thái Chờ kích hoạt.`,
+      })
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(
+        err instanceof CleanCoreApiError
+          ? err
+          : new CleanCoreApiError({ message: 'Không thể mời tài khoản mới.', status: 500, kind: 'network' }),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  async function handleResetConfirm(user: AdminUserSummary) {
+    if (mutating) return
+    setMutating(true)
+    setModalError(null)
+    try {
+      const invitation = await resetAdminUserActivation({ userId: user.id })
+      setResetInvitation(invitation)
+      setFeedback({
+        tone: 'success',
+        title: 'Đã cấp lại mã kích hoạt',
+        message: `Mã kích hoạt mới đã được tạo cho tài khoản ${user.username}.`,
+      })
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(
+        err instanceof CleanCoreApiError
+          ? err
+          : new CleanCoreApiError({ message: 'Không thể cấp lại mã kích hoạt.', status: 500, kind: 'network' }),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  async function handleChangeRoleSubmit(event: FormEvent, user: AdminUserSummary) {
+    event.preventDefault()
+    if (mutating) return
+    const errors = validateChangeRoleInput({
+      role: targetRole,
+      supplierId: targetSupplierId,
+    })
+    setRoleFieldErrors(errors)
+    setModalError(null)
+    if (errors.role || errors.supplierId || !targetRole) return
+
+    setMutating(true)
+    try {
+      const updated = await changeAdminUserRole({
+        userId: user.id,
+        role: targetRole,
+        supplierId: targetRole === 'SUPPLIER' ? targetSupplierId : null,
+      })
+      setFeedback({
+        tone: 'success',
+        title: 'Đã cập nhật vai trò',
+        message: `Tài khoản ${updated.username} đã chuyển sang vai trò ${CLEAN_CORE_ROLE_LABELS[updated.role]}. Phiên cũ của tài khoản này đã bị vô hiệu hóa ở máy chủ.`,
+      })
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(
+        err instanceof CleanCoreApiError
+          ? err
+          : new CleanCoreApiError({ message: 'Không thể đổi vai trò tài khoản.', status: 500, kind: 'network' }),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  async function handleDisableConfirm(user: AdminUserSummary) {
+    if (mutating) return
+    setMutating(true)
+    setModalError(null)
+    try {
+      const updated = await disableAdminUser({ userId: user.id })
+      setFeedback({
+        tone: 'success',
+        title: 'Đã vô hiệu hóa tài khoản',
+        message: `Tài khoản ${updated.username} đã chuyển sang trạng thái Đã vô hiệu hóa.`,
+      })
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(
+        err instanceof CleanCoreApiError
+          ? err
+          : new CleanCoreApiError({ message: 'Không thể vô hiệu hóa tài khoản.', status: 500, kind: 'network' }),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  async function handleEnableConfirm(user: AdminUserSummary) {
+    if (mutating) return
+    setMutating(true)
+    setModalError(null)
+    try {
+      const updated = await enableAdminUser({ userId: user.id })
+      setFeedback({
+        tone: 'success',
+        title: 'Đã kích hoạt lại tài khoản',
+        message: `Tài khoản ${updated.username} đã hoạt động trở lại. Người dùng cần đăng nhập lại để tạo phiên mới.`,
+      })
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(
+        err instanceof CleanCoreApiError
+          ? err
+          : new CleanCoreApiError({ message: 'Không thể kích hoạt lại tài khoản.', status: 500, kind: 'network' }),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  function buildRowMenuItems(user: AdminUserSummary): OverflowMenuItem[] {
+    const items: OverflowMenuItem[] = [
+      {
+        id: 'reset',
+        label: 'Cấp lại mã kích hoạt',
+        disabled: user.status !== 'ACTIVE',
+        onSelect: () => openResetModal(user),
+      },
+      {
+        id: 'change-role',
+        label: 'Đổi vai trò',
+        disabled: user.status === 'DISABLED',
+        onSelect: () => openChangeRoleModal(user),
+      },
+    ]
+    if (user.status === 'DISABLED') {
+      items.push({
+        id: 'enable',
+        label: 'Kích hoạt lại tài khoản',
+        dividerBefore: true,
+        onSelect: () => openEnableModal(user),
+      })
+    } else {
+      items.push({
+        id: 'disable',
+        label: 'Vô hiệu hóa tài khoản',
+        danger: true,
+        dividerBefore: true,
+        onSelect: () => openDisableModal(user),
+      })
+    }
+    return items
+  }
+
+  const total = data?.total ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const hasFilters = Boolean(appliedQuery || appliedRole || appliedStatus || appliedSort !== 'username,asc')
+
+  return (
+    <div className={styles.stack}>
+      <PageHeader
+        title="Quản lý tài khoản"
+        description="Mời tài khoản mới, cấp lại mã kích hoạt, thay đổi vai trò và quản lý trạng thái hoạt động của nhân sự và đối tác."
+        actions={
+          <Button type="button" tone="primary" autoWidth onClick={openInviteModal}>
+            Mời tài khoản mới
+          </Button>
+        }
+      />
+
+      {feedback && (
+        <Notice tone={feedback.tone} title={feedback.title}>
+          {feedback.message}
+        </Notice>
+      )}
+
+      <Panel title="Danh sách tài khoản">
+        <ListFilters
+          label="Bộ lọc tài khoản"
+          onSubmit={handleApplyFilters}
+          actions={
+            <>
+              <Button type="submit" tone="secondary" autoWidth>
+                Lọc
+              </Button>
+              {hasFilters && (
+                <Button type="button" tone="text" autoWidth onClick={handleResetFilters}>
+                  Đặt lại
+                </Button>
+              )}
+            </>
+          }
+        >
+          <Field htmlFor="admin-users-search" label="Tìm theo tên đăng nhập">
+            <input
+              id="admin-users-search"
+              type="search"
+              placeholder="Nhập tên đăng nhập..."
+              value={draftQuery}
+              onChange={e => setDraftQuery(e.target.value)}
+            />
+          </Field>
+
+          <Field htmlFor="admin-users-role" label="Vai trò">
+            <select
+              id="admin-users-role"
+              value={draftRole}
+              onChange={e => setDraftRole(e.target.value as CleanCoreHumanRole | '')}
+            >
+              <option value="">Tất cả vai trò</option>
+              {CLEAN_CORE_HUMAN_ROLES.map(role => (
+                <option key={role} value={role}>
+                  {CLEAN_CORE_ROLE_LABELS[role]}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field htmlFor="admin-users-status" label="Trạng thái">
+            <select
+              id="admin-users-status"
+              value={draftStatus}
+              onChange={e => setDraftStatus(e.target.value as AdminUserStatus | '')}
+            >
+              <option value="">Tất cả trạng thái</option>
+              {ADMIN_USER_STATUSES.map(status => (
+                <option key={status} value={status}>
+                  {ADMIN_USER_STATUS_LABELS[status]}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field htmlFor="admin-users-sort" label="Sắp xếp">
+            <select
+              id="admin-users-sort"
+              value={draftSort}
+              onChange={e => setDraftSort(e.target.value as AdminUserSort)}
+            >
+              <option value="username,asc">Tên đăng nhập (A → Z)</option>
+              <option value="username,desc">Tên đăng nhập (Z → A)</option>
+              <option value="role,asc">Vai trò (A → Z)</option>
+              <option value="role,desc">Vai trò (Z → A)</option>
+              <option value="status,asc">Trạng thái (A → Z)</option>
+              <option value="status,desc">Trạng thái (Z → A)</option>
+            </select>
+          </Field>
+        </ListFilters>
+
+        {listError && (
+          <div style={{ marginTop: '12px' }}>
+            <Notice tone="error" title="Không thể tải danh sách tài khoản">
+              <p style={{ margin: '0 0 8px' }}>{listError}</p>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Thử lại
+              </Button>
+            </Notice>
+          </div>
+        )}
+
+        {loading && !data && <Loading label="Đang tải danh sách tài khoản…" />}
+
+        {!loading && !listError && data && data.items.length === 0 && (
+          <Empty title={hasFilters ? 'Không tìm thấy tài khoản phù hợp bộ lọc' : 'Chưa có tài khoản nào'}>
+            <p style={{ margin: '8px 0 12px' }}>
+              {hasFilters
+                ? 'Hãy điều chỉnh từ khóa tìm kiếm hoặc xóa bộ lọc để xem toàn bộ danh sách.'
+                : 'Bắt đầu bằng thao tác mời tài khoản mới.'}
+            </p>
+            {hasFilters ? (
+              <Button type="button" tone="secondary" autoWidth onClick={handleResetFilters}>
+                Xóa bộ lọc
+              </Button>
+            ) : (
+              <Button type="button" tone="primary" autoWidth onClick={openInviteModal}>
+                Mời tài khoản mới
+              </Button>
+            )}
+          </Empty>
+        )}
+
+        {data && data.items.length > 0 && (
+          <div className={styles.tableContainer}>
+            <DataTable
+              label="Danh sách tài khoản hệ thống"
+              headers={['Tài khoản', 'Vai trò', 'Trạng thái', 'Tàu phụ trách', 'Chuyến phụ trách', '']}
+              numericColumns={[3, 4]}
+            >
+              {data.items.map(user => {
+                const isSelf = currentUserId === user.id
+                const supplierMeta = user.supplierId
+                  ? `Đơn vị cung ứng: ${user.supplierId.slice(0, 8)}…${user.supplierStatus ? ` (${blockerStatusLabel(user.supplierStatus)})` : ''}`
+                  : null
+                return (
+                  <tr key={user.id}>
+                    <td className={styles.accountCell}>
+                      <EntityIdentity
+                        name={
+                          <>
+                            {user.username}
+                            {isSelf && (
+                              <span className={styles.selfTag}>
+                                <Badge label="Bạn" tone="info" />
+                              </span>
+                            )}
+                          </>
+                        }
+                        meta={supplierMeta}
+                      />
+                    </td>
+                    <td className={styles.roleCell}>{CLEAN_CORE_ROLE_LABELS[user.role]}</td>
+                    <td className={styles.statusCell}>
+                      <Badge label={ADMIN_USER_STATUS_LABELS[user.status]} tone={statusTone(user.status)} />
+                    </td>
+                    <td className={styles.numericCell}>
+                      {user.activeShipAssignmentCount > 0 ? (
+                        <Badge label={String(user.activeShipAssignmentCount)} tone="info" />
+                      ) : (
+                        '0'
+                      )}
+                    </td>
+                    <td className={styles.numericCell}>
+                      {user.activeCruiseAssignmentCount > 0 ? (
+                        <Badge label={String(user.activeCruiseAssignmentCount)} tone="info" />
+                      ) : (
+                        '0'
+                      )}
+                    </td>
+                    <td>
+                      <div className={styles.actionCell}>
+                        <ActionOverflowMenu
+                          label={`Thao tác cho ${user.username}`}
+                          items={buildRowMenuItems(user)}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </DataTable>
+
+            <ListFooter
+              summary={`Hiển thị ${data.items.length} / ${total} tài khoản${loading ? ' (đang cập nhật…)' : ''}`}
+            >
+              <div className={styles.pagerRow}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  disabled={page <= 0 || loading}
+                  onClick={() => setPage(p => Math.max(0, p - 1))}
+                >
+                  Trang trước
+                </Button>
+                <span className={styles.pageIndicator}>
+                  Trang {page + 1} / {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  disabled={page + 1 >= totalPages || loading}
+                  onClick={() => setPage(p => p + 1)}
+                >
+                  Trang sau
+                </Button>
+              </div>
+            </ListFooter>
+          </div>
+        )}
+      </Panel>
+
+      {/* Invite Account Modal */}
+      {modal?.kind === 'invite' && (
+        <Modal
+          title={createdInvitation ? 'Mã kích hoạt tài khoản mới' : 'Mời tài khoản mới'}
+          description={
+            createdInvitation
+              ? 'Sao chép và gửi thông tin kích hoạt cho người dùng.'
+              : 'Tài khoản mới sẽ ở trạng thái Chờ kích hoạt cho đến khi người dùng đặt mật khẩu.'
+          }
+          onClose={closeModal}
+          busy={mutating}
+          protectChanges={!createdInvitation}
+          footer={
+            createdInvitation ? (
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="primary" autoWidth onClick={closeModal}>
+                  Hoàn tất
+                </Button>
+              </div>
+            ) : (
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                  Hủy
+                </Button>
+                <Button
+                  type="submit"
+                  form="cc-invite-account-form"
+                  tone="primary"
+                  autoWidth
+                  busy={mutating}
+                >
+                  {mutating ? 'Đang tạo lời mời…' : 'Tạo lời mời'}
+                </Button>
+              </div>
+            )
+          }
+        >
+          {createdInvitation ? (
+            <OneTimeInvitationView
+              title="Tạo lời mời thành công"
+              username={createdInvitation.username}
+              invitation={createdInvitation.invitation}
+            />
+          ) : (
+            <form id="cc-invite-account-form" className={styles.formStack} onSubmit={handleInviteSubmit} noValidate>
+              {modalError && (
+                <Notice tone="error" title="Không thể tạo lời mời">
+                  {modalError.message}
+                </Notice>
+              )}
+
+              <Field
+                htmlFor="invite-username"
+                label="Tên đăng nhập *"
+                hint="Từ 3–100 ký tự, bắt đầu bằng chữ hoặc số (cho phép ., _, @, -)."
+                error={inviteFieldErrors.username}
+              >
+                <input
+                  id="invite-username"
+                  type="text"
+                  autoComplete="off"
+                  value={inviteUsername}
+                  onChange={e => setInviteUsername(e.target.value)}
+                  disabled={mutating}
+                />
+              </Field>
+
+              <Field htmlFor="invite-role" label="Vai trò *" error={inviteFieldErrors.role}>
+                <select
+                  id="invite-role"
+                  value={inviteRole}
+                  onChange={e => {
+                    const nextRole = e.target.value as CleanCoreHumanRole | ''
+                    setInviteRole(nextRole)
+                    if (nextRole !== 'SUPPLIER') setInviteSupplierId('')
+                  }}
+                  disabled={mutating}
+                >
+                  {CLEAN_CORE_HUMAN_ROLES.map(role => (
+                    <option key={role} value={role}>
+                      {CLEAN_CORE_ROLE_LABELS[role]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              {inviteRole === 'SUPPLIER' && (
+                <Field
+                  htmlFor="invite-supplier-id"
+                  label="Mã đơn vị cung ứng *"
+                  hint="Nhập mã định danh của đơn vị cung ứng đang hoạt động."
+                  error={inviteFieldErrors.supplierId}
+                >
+                  <input
+                    id="invite-supplier-id"
+                    type="text"
+                    placeholder="Nhập mã định danh đơn vị cung ứng"
+                    value={inviteSupplierId}
+                    onChange={e => setInviteSupplierId(e.target.value)}
+                    disabled={mutating}
+                  />
+                </Field>
+              )}
+            </form>
+          )}
+        </Modal>
+      )}
+
+      {/* Reset Activation Modal */}
+      {modal?.kind === 'reset' && (
+        <Modal
+          title="Cấp lại mã kích hoạt"
+          description={`Tài khoản: ${modal.user.username}`}
+          onClose={closeModal}
+          busy={mutating}
+          protectChanges={false}
+          footer={
+            resetInvitation ? (
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="primary" autoWidth onClick={closeModal}>
+                  Đóng
+                </Button>
+              </div>
+            ) : (
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                  Hủy
+                </Button>
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  busy={mutating}
+                  onClick={() => handleResetConfirm(modal.user)}
+                >
+                  {mutating ? 'Đang cấp mã…' : 'Xác nhận cấp lại mã'}
+                </Button>
+              </div>
+            )
+          }
+        >
+          {resetInvitation ? (
+            <OneTimeInvitationView
+              title="Cấp lại mã kích hoạt thành công"
+              username={modal.user.username}
+              invitation={resetInvitation}
+            />
+          ) : (
+            <div className={styles.formStack}>
+              {modalError && (
+                <Notice tone="error" title="Không thể cấp lại mã kích hoạt">
+                  {modalError.message}
+                </Notice>
+              )}
+              <Notice tone="info" title="Xác nhận cấp lại thông tin kích hoạt">
+                Hệ thống sẽ tạo mã kích hoạt mới có hiệu lực trong 60 phút cho tài khoản đang hoạt động{' '}
+                <strong>{modal.user.username}</strong> và thay thế mã kích hoạt cũ (nếu có).
+              </Notice>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {/* Change Role Modal */}
+      {modal?.kind === 'change-role' && (
+        <Modal
+          title={modalError?.code === 'OPERATIONAL_BLOCKER' ? 'Cần bàn giao trước khi đổi vai trò' : 'Thay đổi vai trò tài khoản'}
+          description={`Tài khoản: ${modal.user.username} — Vai trò hiện tại: ${CLEAN_CORE_ROLE_LABELS[modal.user.role]}`}
+          onClose={closeModal}
+          busy={mutating}
+          wide={Boolean(modalError?.blockers?.length)}
+          footer={
+            modalError?.code === 'OPERATIONAL_BLOCKER' ? (
+              <div className={styles.modalFooter}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  onClick={() => {
+                    setReloadTick(t => t + 1)
+                    closeModal()
+                  }}
+                >
+                  Tải lại danh sách
+                </Button>
+                <Button type="button" tone="primary" autoWidth onClick={closeModal}>
+                  Đã hiểu
+                </Button>
+              </div>
+            ) : (
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                  Hủy
+                </Button>
+                <Button
+                  type="submit"
+                  form="cc-change-role-form"
+                  tone="primary"
+                  autoWidth
+                  busy={mutating}
+                >
+                  {mutating ? 'Đang cập nhật…' : 'Lưu vai trò mới'}
+                </Button>
+              </div>
+            )
+          }
+        >
+          <form
+            id="cc-change-role-form"
+            className={styles.formStack}
+            onSubmit={event => handleChangeRoleSubmit(event, modal.user)}
+            noValidate
+          >
+            {currentUserId === modal.user.id && (
+              <Notice tone="warning" title="Thao tác trên tài khoản của chính bạn">
+                Việc đổi vai trò sẽ làm mất hiệu lực phiên đăng nhập hiện tại trên máy chủ; bạn sẽ cần
+                đăng nhập lại sau khi cập nhật.
+              </Notice>
+            )}
+
+            {modalError && (
+              <Notice tone="error" title="Không thể thay đổi vai trò">
+                <p style={{ margin: 0 }}>{modalError.message}</p>
+                {modalError.blockers && modalError.blockers.length > 0 && (
+                  <OperationalBlockersTable blockers={modalError.blockers} />
+                )}
+              </Notice>
+            )}
+
+            <Field htmlFor="change-role-select" label="Vai trò mới *" error={roleFieldErrors.role}>
+              <select
+                id="change-role-select"
+                value={targetRole}
+                onChange={e => {
+                  const nextRole = e.target.value as CleanCoreHumanRole | ''
+                  setTargetRole(nextRole)
+                  if (nextRole !== 'SUPPLIER') setTargetSupplierId('')
+                }}
+                disabled={mutating}
+              >
+                {CLEAN_CORE_HUMAN_ROLES.map(role => (
+                  <option key={role} value={role}>
+                    {CLEAN_CORE_ROLE_LABELS[role]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            {targetRole === 'SUPPLIER' && (
+              <Field
+                htmlFor="change-role-supplier-id"
+                label="Mã đơn vị cung ứng *"
+                hint="Nhập mã định danh của đơn vị cung ứng đang hoạt động."
+                error={roleFieldErrors.supplierId}
+              >
+                <input
+                  id="change-role-supplier-id"
+                  type="text"
+                  placeholder="Nhập mã định danh đơn vị cung ứng"
+                  value={targetSupplierId}
+                  onChange={e => setTargetSupplierId(e.target.value)}
+                  disabled={mutating}
+                />
+              </Field>
+            )}
+          </form>
+        </Modal>
+      )}
+
+      {/* Disable Account Modal */}
+      {modal?.kind === 'disable' && (
+        <Modal
+          title={modalError?.code === 'OPERATIONAL_BLOCKER' ? 'Cần bàn giao trước khi vô hiệu hóa' : 'Vô hiệu hóa tài khoản'}
+          description={`Tài khoản: ${modal.user.username}`}
+          onClose={closeModal}
+          busy={mutating}
+          protectChanges={false}
+          wide={Boolean(modalError?.blockers?.length)}
+          footer={
+            modalError?.code === 'OPERATIONAL_BLOCKER' ? (
+              <div className={styles.modalFooter}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  onClick={() => {
+                    setReloadTick(t => t + 1)
+                    closeModal()
+                  }}
+                >
+                  Tải lại danh sách
+                </Button>
+                <Button type="button" tone="primary" autoWidth onClick={closeModal}>
+                  Đã hiểu
+                </Button>
+              </div>
+            ) : (
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                  Hủy
+                </Button>
+                <Button
+                  type="button"
+                  tone="danger"
+                  autoWidth
+                  busy={mutating}
+                  onClick={() => handleDisableConfirm(modal.user)}
+                >
+                  {mutating ? 'Đang vô hiệu hóa…' : 'Xác nhận vô hiệu hóa'}
+                </Button>
+              </div>
+            )
+          }
+        >
+          <div className={styles.formStack}>
+            {modalError && (
+              <Notice tone="error" title="Không thể vô hiệu hóa tài khoản">
+                <p style={{ margin: 0 }}>{modalError.message}</p>
+                {modalError.blockers && modalError.blockers.length > 0 && (
+                  <OperationalBlockersTable blockers={modalError.blockers} />
+                )}
+              </Notice>
+            )}
+
+            <Notice tone="warning" title="Tác động khi vô hiệu hóa">
+              Tài khoản <strong>{modal.user.username}</strong> sẽ bị thu hồi mọi mã kích hoạt chưa dùng,
+              thu hồi phiên ngoại tuyến và không thể đăng nhập cho đến khi được kích hoạt lại.
+            </Notice>
+          </div>
+        </Modal>
+      )}
+
+      {/* Enable Account Modal */}
+      {modal?.kind === 'enable' && (
+        <Modal
+          title="Kích hoạt lại tài khoản"
+          description={`Tài khoản: ${modal.user.username}`}
+          onClose={closeModal}
+          busy={mutating}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                Hủy
+              </Button>
+              <Button
+                type="button"
+                tone="primary"
+                autoWidth
+                busy={mutating}
+                onClick={() => handleEnableConfirm(modal.user)}
+              >
+                {mutating ? 'Đang kích hoạt…' : 'Xác nhận kích hoạt lại'}
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.formStack}>
+            {modalError && (
+              <Notice tone="error" title="Không thể kích hoạt lại tài khoản">
+                {modalError.message}
+              </Notice>
+            )}
+
+            <Notice tone="info" title="Xác nhận khôi phục quyền truy cập">
+              Tài khoản <strong>{modal.user.username}</strong> ({CLEAN_CORE_ROLE_LABELS[modal.user.role]})
+              sẽ chuyển sang trạng thái Đang hoạt động. Người dùng cần đăng nhập lại để tạo phiên mới.
+            </Notice>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

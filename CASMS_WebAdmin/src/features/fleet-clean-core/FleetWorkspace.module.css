@@ -1,0 +1,155 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.splitGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.viewerSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.metaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.metaItem {
+  padding: 10px 12px;
+  border: 1px solid var(--border, #d5e0e4);
+  border-radius: 8px;
+  background: var(--pearl, #f8f6ec);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metaLabel {
+  font-size: 0.75rem;
+  color: var(--muted, #506777);
+}
+
+.metaValue {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--navy, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--border, #d5e0e4);
+  padding-bottom: 8px;
+}
+
+.tabButton {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted, #506777);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabButton:hover {
+  background: var(--pearl, #f8f6ec);
+  color: var(--navy, #0b2a4a);
+}
+
+.tabButtonActive {
+  background: rgba(14, 107, 122, 0.12);
+  border-color: var(--teal, #0e6b7a);
+  color: var(--navy, #0b2a4a);
+}
+
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.modalFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.actionRow {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.numericCell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.inspectorList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.inspectorBtn {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #d5e0e4);
+  background: #ffffff;
+  color: var(--navy, #0b2a4a);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspectorBtnActive {
+  border-color: var(--teal, #0e6b7a);
+  background: rgba(14, 107, 122, 0.08);
+  font-weight: 600;
+}
+
+@media (max-width: 1024px) {
+  .splitGrid,
+  .viewerSplit {
+    grid-template-columns: 1fr;
+  }
+}

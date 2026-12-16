@@ -1,0 +1,59 @@
+.authPage {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--pearl, #f8f6ec);
+}
+
+.authCard {
+  width: 100%;
+  max-width: 448px;
+}
+
+.authHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.authHeader h1 {
+  margin: 4px 0 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+.authHeader p {
+  margin: 0;
+  color: var(--muted, #506777);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.authForm {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.passwordRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.passwordRow input {
+  width: 100%;
+  min-width: 0;
+}
+
+.passwordRow button {
+  width: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
