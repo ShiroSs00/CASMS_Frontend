@@ -1,0 +1,474 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { useNavigate, useParams } from 'react-router'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Empty,
+  EntityIdentity,
+  Field,
+  Loading,
+  Modal,
+  Notice,
+  PageHeader,
+  Panel,
+} from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  createCruiseTemplate,
+  createTemplateVersion,
+  formatRelativeOffsetVi,
+  listCruiseTemplates,
+  listRouteLegs,
+  listTemplateVersions,
+  formatVndAmount,
+  type CruiseTemplateSummary,
+  type RouteLegView,
+  type TemplateVersionView,
+} from './planning-api'
+import type { PlanningPortOption } from './RouteLegsPage'
+import styles from './PlanningWorkspace.module.css'
+
+type DraftStopRow = {
+  portId: string
+  arrivalOffsetMinutes: string
+  departureOffsetMinutes: string
+  disembarkPrepMinutes: string
+  allAboardBufferMinutes: string
+  shipPortFeeVnd: string
+}
+
+export function TemplatesPage({
+  loadPorts,
+}: {
+  loadPorts: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
+}) {
+  const navigate = useNavigate()
+  const { templateId: routeTemplateId } = useParams<{ templateId?: string }>()
+  const [reloadTick, setReloadTick] = useState(0)
+  const [templates, setTemplates] = useState<readonly CruiseTemplateSummary[]>([])
+  const [versions, setVersions] = useState<readonly TemplateVersionView[]>([])
+  const [ports, setPorts] = useState<readonly PlanningPortOption[]>([])
+  const [routeLegs, setRouteLegs] = useState<readonly RouteLegView[]>([])
+  const [settledTick, setSettledTick] = useState(-1)
+  const [error, setError] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<string | null>(null)
+
+  const [modal, setModal] = useState<'create-template' | 'create-version' | null>(null)
+  const [showRawOffsets, setShowRawOffsets] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  // Template create form
+  const [tplCode, setTplCode] = useState('')
+  const [tplName, setTplName] = useState('')
+  const [tplDays, setTplDays] = useState('3')
+
+  // Template version create form
+  const [verDays, setVerDays] = useState('3')
+  const [verNights, setVerNights] = useState('2')
+  const [verSourceRef, setVerSourceRef] = useState('')
+  const [stopRows, setStopRows] = useState<DraftStopRow[]>([])
+  const [legRouteIds, setLegRouteIds] = useState<string[]>([])
+
+  const loading = settledTick !== reloadTick
+  const portById = new Map(ports.map(p => [p.id, p]))
+  const selectedTemplate = routeTemplateId ? templates.find(t => t.id === routeTemplateId) ?? null : null
+
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([
+      listCruiseTemplates({ signal: controller.signal }),
+      loadPorts(controller.signal).catch(() => [] as readonly PlanningPortOption[]),
+      listRouteLegs({ status: 'ACTIVE', signal: controller.signal }).catch(() => [] as readonly RouteLegView[]),
+    ])
+      .then(([tpls, portList, legs]) => {
+        if (!controller.signal.aborted) {
+          setTemplates(tpls)
+          setPorts(portList)
+          setRouteLegs(legs)
+          setError(null)
+          setSettledTick(reloadTick)
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải thư viện khung chuyến.')
+        setSettledTick(reloadTick)
+      })
+    return () => controller.abort()
+  }, [reloadTick, loadPorts])
+
+  useEffect(() => {
+    if (!routeTemplateId) return
+    const controller = new AbortController()
+    listTemplateVersions({ templateId: routeTemplateId, signal: controller.signal })
+      .then(v => {
+        if (!controller.signal.aborted) setVersions(v)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setVersions([])
+      })
+    return () => controller.abort()
+  }, [routeTemplateId, reloadTick])
+
+  async function handleCreateTemplate(e: FormEvent) {
+    e.preventDefault()
+    if (saving) return
+    const days = Number(tplDays)
+    if (!tplCode.trim() || !tplName.trim() || !Number.isInteger(days) || days < 1) {
+      setFormError('Vui lòng nhập mã khung chuyến, tên khung chuyến và số ngày hợp lệ.')
+      return
+    }
+    setSaving(true)
+    setFormError(null)
+    try {
+      const created = await createCruiseTemplate({ code: tplCode, name: tplName, durationDays: days })
+      setFeedback(`Đã tạo khung chuyến ${created.name} (${created.code}). Tiếp theo hãy tạo phiên bản lịch trình chuẩn.`)
+      setModal(null)
+      setReloadTick(t => t + 1)
+      navigate(`/cm/templates/${created.id}`)
+    } catch (err) {
+      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo khung chuyến.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function openCreateVersionModal() {
+    if (!selectedTemplate) return
+    const p1 = ports[0]?.id ?? ''
+    const p2 = ports[1]?.id ?? p1
+    setVerDays(String(selectedTemplate.durationDays))
+    setVerNights(String(Math.max(0, selectedTemplate.durationDays - 1)))
+    setVerSourceRef('')
+    setStopRows([
+      { portId: p1, arrivalOffsetMinutes: '0', departureOffsetMinutes: '0', disembarkPrepMinutes: '15', allAboardBufferMinutes: '30', shipPortFeeVnd: '2000000' },
+      { portId: p2, arrivalOffsetMinutes: '240', departureOffsetMinutes: '720', disembarkPrepMinutes: '15', allAboardBufferMinutes: '30', shipPortFeeVnd: '2500000' },
+      { portId: p1, arrivalOffsetMinutes: '2880', departureOffsetMinutes: '2880', disembarkPrepMinutes: '15', allAboardBufferMinutes: '30', shipPortFeeVnd: '2000000' },
+    ])
+    setLegRouteIds([routeLegs[0]?.id ?? '', routeLegs[1]?.id ?? routeLegs[0]?.id ?? ''])
+    setFormError(null)
+    setModal('create-version')
+  }
+
+  async function handleCreateVersion(e: FormEvent) {
+    e.preventDefault()
+    if (saving || !selectedTemplate) return
+    if (stopRows.length < 2) {
+      setFormError('Phiên bản khung chuyến cần tối thiểu 2 điểm dừng.')
+      return
+    }
+    setSaving(true)
+    setFormError(null)
+    try {
+      const stops = stopRows.map((row, idx) => ({
+        seq: idx + 1,
+        portId: row.portId,
+        arrivalOffsetMinutes: Number(row.arrivalOffsetMinutes),
+        departureOffsetMinutes: Number(row.departureOffsetMinutes),
+        disembarkPrepMinutes: row.disembarkPrepMinutes.trim() ? Number(row.disembarkPrepMinutes) : null,
+        allAboardBufferMinutes: row.allAboardBufferMinutes.trim() ? Number(row.allAboardBufferMinutes) : null,
+        shipPortFeeVnd: row.shipPortFeeVnd.trim() ? Number(row.shipPortFeeVnd) : 0,
+      }))
+      const legs = stopRows.slice(0, -1).map((_, idx) => ({
+        seq: idx + 1,
+        fromStopSeq: idx + 1,
+        toStopSeq: idx + 2,
+        routeLegVersionId: legRouteIds[idx] || null,
+      }))
+      const created = await createTemplateVersion({
+        templateId: selectedTemplate.id,
+        durationDays: Number(verDays),
+        durationNights: Number(verNights),
+        stops,
+        legs,
+        sourceReference: verSourceRef || null,
+      })
+      setFeedback(`Đã phát hành phiên bản v${created.version} cho khung chuyến ${selectedTemplate.name}.`)
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản khung chuyến.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className={styles.stack}>
+      {!routeTemplateId ? (
+        <>
+          <PageHeader
+            title="Thư viện khung chuyến"
+            description="Mọi chuyến du thuyền mới đều được khởi tạo từ khung chuyến và một phiên bản đang áp dụng cụ thể. Chọn một khung để xem chi tiết điểm dừng, chặng và các phiên bản."
+            actions={
+              <Button
+                type="button"
+                tone="primary"
+                autoWidth
+                onClick={() => {
+                  setTplCode('')
+                  setTplName('')
+                  setTplDays('3')
+                  setFormError(null)
+                  setModal('create-template')
+                }}
+              >
+                Tạo khung chuyến
+              </Button>
+            }
+          />
+
+          {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+          {error && <Notice tone="error" title="Không thể tải dữ liệu">{error}</Notice>}
+
+          <Panel title={`Khung chuyến hiện có (${templates.length})`}>
+            {loading && templates.length === 0 ? (
+              <Loading label="Đang tải thư viện khung chuyến…" />
+            ) : templates.length === 0 ? (
+              <Empty title="Chưa có khung chuyến nào">
+                <p style={{ margin: '8px 0 0' }}>Hãy tạo khung chuyến đầu tiên và phát hành phiên bản lịch trình chuẩn để lập chuyến du thuyền.</p>
+              </Empty>
+            ) : (
+              <DataTable label="Danh sách khung chuyến" headers={['Khung chuyến', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
+                {templates.map(t => (
+                  <tr key={t.id}>
+                    <td className={styles.nowrap}>
+                      <EntityIdentity name={t.name} code={t.code} />
+                    </td>
+                    <td className={styles.numericCell}>{t.durationDays} ngày {Math.max(0, t.durationDays - 1)} đêm</td>
+                    <td className={styles.nowrap}>
+                      <Badge label={t.status === 'ACTIVE' ? 'Đang áp dụng' : 'Ngừng áp dụng'} tone={t.status === 'ACTIVE' ? 'success' : 'neutral'} />
+                    </td>
+                    <td>
+                      <div className={styles.actionRow}>
+                        <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/cm/templates/${t.id}`)}>
+                          Mở chi tiết
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </DataTable>
+            )}
+          </Panel>
+        </>
+      ) : (
+        <>
+          <PageHeader
+            title={selectedTemplate ? `${selectedTemplate.name} (${selectedTemplate.code})` : 'Chi tiết khung chuyến'}
+            description="Xem chi tiết các phiên bản lịch trình chuẩn, mốc thời gian tương đối theo ngày/giờ, chặng kết nối và khởi tạo chuyến mới từ phiên bản cụ thể."
+            breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: '/cm/templates' }]}
+            actions={
+              <div className={styles.actionRow}>
+                <Button type="button" tone="text" autoWidth onClick={() => navigate('/cm/templates')}>
+                  Quay lại danh sách
+                </Button>
+                {selectedTemplate && (
+                  <Button type="button" tone="primary" autoWidth onClick={openCreateVersionModal}>
+                    Tạo phiên bản mới
+                  </Button>
+                )}
+              </div>
+            }
+          />
+
+          {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+          {error && <Notice tone="error" title="Không thể tải dữ liệu">{error}</Notice>}
+
+          {loading && !selectedTemplate ? (
+            <Panel><Loading label="Đang tải chi tiết khung chuyến…" /></Panel>
+          ) : !selectedTemplate ? (
+            <Panel><Empty title="Không tìm thấy khung chuyến yêu cầu" /></Panel>
+          ) : (
+            <Panel title={`Phiên bản lịch trình (${versions.length})`}>
+              {versions.length === 0 ? (
+                <Empty title="Khung chuyến chưa có phiên bản lịch trình chuẩn nào" />
+              ) : (
+                <div className={styles.stack}>
+                  {versions.map(ver => (
+                    <div key={ver.id} className={styles.readinessCard}>
+                      <div className={styles.cardHeaderRow}>
+                        <strong>
+                          Phiên bản v{ver.version} · {ver.durationDays} ngày {ver.durationNights} đêm
+                        </strong>
+                        <div className={styles.actionRow}>
+                          <Badge
+                            label={ver.status === 'ACTIVE' ? 'Đang áp dụng' : 'Ngừng áp dụng'}
+                            tone={ver.status === 'ACTIVE' ? 'success' : 'neutral'}
+                          />
+                          {ver.status === 'ACTIVE' && (
+                            <Button
+                              type="button"
+                              tone="primary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => navigate(`/cm/cruises/new?templateId=${selectedTemplate.id}&versionId=${ver.id}`)}
+                            >
+                              Lập chuyến từ phiên bản này
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <div className={styles.metaText} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <span>
+                          {ver.stops.length} điểm dừng · {ver.legs.length} chặng kết nối
+                          {ver.sourceReference ? ` · Nguồn xác nhận: ${ver.sourceReference}` : ''}
+                        </span>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={showRawOffsets} onChange={e => setShowRawOffsets(e.target.checked)} />
+                          Hiện offset phút kỹ thuật
+                        </label>
+                      </div>
+                      {ver.stops.length > 0 && (
+                        <DataTable
+                          label={`Điểm dừng phiên bản ${ver.version}`}
+                          headers={['Thứ tự', 'Cảng dừng', 'Mốc đến dự kiến', 'Mốc rời dự kiến', 'Phí cảng dự kiến']}
+                          numericColumns={[0, 4]}
+                        >
+                          {ver.stops.map(s => {
+                            const port = portById.get(s.portId)
+                            const fmtDay = (min: number) => {
+                              const full = formatRelativeOffsetVi(min)
+                              return showRawOffsets ? full : full.replace(/\s*\([^)]*\)$/, '')
+                            }
+                            return (
+                              <tr key={s.seq}>
+                                <td className={styles.numericCell}>#{s.seq}</td>
+                                <td className={styles.nowrap}>
+                                  <EntityIdentity name={port?.name ?? 'Cảng dừng'} code={port?.code ?? '—'} />
+                                </td>
+                                <td className={styles.nowrap}>{fmtDay(s.arrivalOffsetMinutes)}</td>
+                                <td className={styles.nowrap}>{fmtDay(s.departureOffsetMinutes)}</td>
+                                <td className={styles.numericCell}>{formatVndAmount(s.shipPortFeeVnd ?? 0)}</td>
+                              </tr>
+                            )
+                          })}
+                        </DataTable>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          )}
+        </>
+      )}
+
+      {modal === 'create-template' && (
+        <Modal
+          title="Tạo khung chuyến mới"
+          onClose={() => { if (!saving) setModal(null) }}
+          busy={saving}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="submit" form="cc-tpl-create-form" tone="primary" autoWidth busy={saving}>Lưu khung chuyến</Button>
+            </div>
+          }
+        >
+          <form id="cc-tpl-create-form" className={styles.formStack} onSubmit={handleCreateTemplate} noValidate>
+            {formError && <Notice tone="error" title="Không thể tạo khung chuyến">{formError}</Notice>}
+            <Field htmlFor="tpl-code" label="Mã khung chuyến *" hint="Ví dụ: HL-3N2D">
+              <input id="tpl-code" type="text" value={tplCode} onChange={e => setTplCode(e.target.value)} disabled={saving} />
+            </Field>
+            <Field htmlFor="tpl-name" label="Tên khung chuyến *">
+              <input id="tpl-name" type="text" value={tplName} onChange={e => setTplName(e.target.value)} disabled={saving} />
+            </Field>
+            <Field htmlFor="tpl-days" label="Số ngày dự kiến *">
+              <input id="tpl-days" type="number" min={1} value={tplDays} onChange={e => setTplDays(e.target.value)} disabled={saving} />
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {modal === 'create-version' && selectedTemplate && (
+        <Modal
+          title={`Tạo phiên bản lịch trình — ${selectedTemplate.code}`}
+          onClose={() => { if (!saving) setModal(null) }}
+          busy={saving}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="submit" form="cc-tpl-ver-form" tone="primary" autoWidth busy={saving}>Phát hành phiên bản</Button>
+            </div>
+          }
+        >
+          <form id="cc-tpl-ver-form" className={styles.formStack} onSubmit={handleCreateVersion} noValidate>
+            {formError && <Notice tone="error" title="Không thể tạo phiên bản">{formError}</Notice>}
+            <div className={styles.formGrid}>
+              <Field htmlFor="ver-days" label="Số ngày *">
+                <input id="ver-days" type="number" min={1} value={verDays} onChange={e => setVerDays(e.target.value)} disabled={saving} />
+              </Field>
+              <Field htmlFor="ver-nights" label="Số đêm *">
+                <input id="ver-nights" type="number" min={0} value={verNights} onChange={e => setVerNights(e.target.value)} disabled={saving} />
+              </Field>
+              <Field htmlFor="ver-src" label="Nguồn tham chiếu">
+                <input id="ver-src" type="text" value={verSourceRef} onChange={e => setVerSourceRef(e.target.value)} disabled={saving} />
+              </Field>
+            </div>
+            {stopRows.map((row, idx) => (
+              <div key={idx} className={styles.readinessCard}>
+                <strong>Điểm dừng #{idx + 1}</strong>
+                <div className={styles.formGrid}>
+                  <Field htmlFor={`stop-port-${idx}`} label="Cảng dừng *">
+                    <select
+                      id={`stop-port-${idx}`}
+                      value={row.portId}
+                      onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, portId: e.target.value } : r)))}
+                    >
+                      {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                    </select>
+                  </Field>
+                  <Field htmlFor={`stop-arr-${idx}`} label="Mốc đến (phút từ lúc khởi hành)">
+                    <input
+                      id={`stop-arr-${idx}`}
+                      type="number"
+                      value={row.arrivalOffsetMinutes}
+                      onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, arrivalOffsetMinutes: e.target.value } : r)))}
+                    />
+                  </Field>
+                  <Field htmlFor={`stop-dep-${idx}`} label="Mốc rời (phút từ lúc khởi hành)">
+                    <input
+                      id={`stop-dep-${idx}`}
+                      type="number"
+                      value={row.departureOffsetMinutes}
+                      onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, departureOffsetMinutes: e.target.value } : r)))}
+                    />
+                  </Field>
+                  <Field htmlFor={`stop-fee-${idx}`} label="Phí cảng dự kiến (VND)">
+                    <input
+                      id={`stop-fee-${idx}`}
+                      type="number"
+                      min={0}
+                      value={row.shipPortFeeVnd}
+                      onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, shipPortFeeVnd: e.target.value } : r)))}
+                    />
+                  </Field>
+                </div>
+                {idx < stopRows.length - 1 && (
+                  <Field htmlFor={`leg-ref-${idx}`} label={`Chặng nối #${idx + 1} → #${idx + 2}`}>
+                    <select
+                      id={`leg-ref-${idx}`}
+                      value={legRouteIds[idx] ?? ''}
+                      onChange={e => setLegRouteIds(prev => prev.map((id, i) => (i === idx ? e.target.value : id)))}
+                    >
+                      <option value="">— Chưa gán chặng xác nhận —</option>
+                      {routeLegs.map(rl => (
+                        <option key={rl.id} value={rl.id}>
+                          {rl.originPortCode} → {rl.destinationPortCode} (v{rl.version}, {rl.requiredSailingMinutes}p)
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+              </div>
+            ))}
+          </form>
+        </Modal>
+      )}
+    </div>
+  )
+}

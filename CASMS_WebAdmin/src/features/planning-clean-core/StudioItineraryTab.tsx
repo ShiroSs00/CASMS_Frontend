@@ -1,0 +1,847 @@
+import { useState, type FormEvent } from 'react'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Empty,
+  Field,
+  Modal,
+  Notice,
+  Panel,
+} from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  commitItineraryMutation,
+  formatDurationVi,
+  formatSlackVi,
+  formatVnDateTime,
+  formatVndAmount,
+  previewInsertStop,
+  previewItineraryMutation,
+  type CruiseDetail,
+  type CruiseItineraryView,
+  type InsertStopOptionView,
+  type InsertStopPreviewResponse,
+  type ItineraryMutationRequest,
+  type ItineraryPreviewResponse,
+  type OfferingWindowView,
+  type RouteLegView,
+} from './planning-api'
+import type { PlanningPortOption } from './RouteLegsPage'
+import styles from './PlanningWorkspace.module.css'
+
+function feasibilityTone(status: string): 'success' | 'warning' | 'error' | 'neutral' {
+  if (status === 'FEASIBLE') return 'success'
+  if (status === 'BLOCKED') return 'error'
+  if (status === 'WARNING') return 'warning'
+  return 'neutral'
+}
+
+function feasibilityLabel(status: string): string {
+  if (status === 'FEASIBLE') return 'Khả thi'
+  if (status === 'BLOCKED') return 'Có cản trở'
+  if (status === 'WARNING') return 'Cần lưu ý'
+  return 'Chưa đủ dữ liệu'
+}
+
+export function StudioItineraryTab({
+  cruise,
+  itinerary,
+  windows,
+  ports,
+  routeLegs,
+  canEdit,
+  canPlanActivities,
+  onPlanStopActivities,
+  onMutated,
+}: {
+  cruise: CruiseDetail
+  itinerary: CruiseItineraryView | null
+  windows: readonly OfferingWindowView[]
+  ports: readonly PlanningPortOption[]
+  routeLegs: readonly RouteLegView[]
+  canEdit: boolean
+  canPlanActivities: boolean
+  onPlanStopActivities?: (stopId: string) => void
+  onMutated: (feedback: string) => Promise<void>
+}) {
+  const [selectedStopId, setSelectedStopId] = useState<string | null>(null)
+  const [selectedLegId, setSelectedLegId] = useState<string | null>(null)
+  const [showSchematic, setShowSchematic] = useState(false)
+
+  // UXF-11: 3-step Insert-stop state (1: pick position/port -> 2: compare options -> 3: impact panel)
+  const [openInsert, setOpenInsert] = useState(false)
+  const [insertStep, setInsertStep] = useState<1 | 2>(1)
+  const [afterStopId, setAfterStopId] = useState('')
+  const [beforeStopId, setBeforeStopId] = useState('')
+  const [candidatePortId, setCandidatePortId] = useState('')
+  const [requestedStayMin, setRequestedStayMin] = useState('180')
+  const [routeABId, setRouteABId] = useState('')
+  const [routeBCId, setRouteBCId] = useState('')
+  const [insertPreview, setInsertPreview] = useState<InsertStopPreviewResponse | null>(null)
+  const [selectedInsertMode, setSelectedInsertMode] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [modalError, setModalError] = useState<string | null>(null)
+
+  // Impact preview & commit state
+  const [pendingCandidate, setPendingCandidate] = useState<ItineraryMutationRequest | null>(null)
+  const [impactPreview, setImpactPreview] = useState<ItineraryPreviewResponse | null>(null)
+  const [remapByWindowId, setRemapByWindowId] = useState<Record<string, string>>({})
+  const [removeWindowIds, setRemoveWindowIds] = useState<readonly string[]>([])
+  const [changeReason, setChangeReason] = useState('')
+  const [commitError, setCommitError] = useState<string | null>(null)
+
+  const stops = itinerary?.stops ?? []
+  const legs = itinerary?.legs ?? []
+  const activeStop = stops.find(s => s.id === selectedStopId) ?? stops[0] ?? null
+  const activeLeg = legs.find(l => l.id === selectedLegId) ?? null
+  const portById = new Map(ports.map(p => [p.id, p]))
+  const portLabel = (portId: string, fallbackCode: string) => portById.get(portId)?.name ?? fallbackCode
+
+  function openInsertStopModal() {
+    if (stops.length < 2) return
+    setAfterStopId(stops[0].id)
+    setBeforeStopId(stops[1].id)
+    setCandidatePortId(ports[0]?.id ?? '')
+    setRequestedStayMin('180')
+    setRouteABId('')
+    setRouteBCId('')
+    setInsertPreview(null)
+    setInsertStep(1)
+    setModalError(null)
+    setOpenInsert(true)
+  }
+
+  async function handleInsertStopPreview(e: FormEvent) {
+    e.preventDefault()
+    if (!itinerary || busy) return
+    if (!afterStopId || !beforeStopId || !candidatePortId) {
+      setModalError('Vui lòng chọn cặp điểm dừng liền kề và cảng muốn chèn.')
+      return
+    }
+    setBusy(true)
+    setModalError(null)
+    try {
+      const res = await previewInsertStop({
+        cruiseId: cruise.id,
+        revision: itinerary.revision,
+        afterStopId,
+        beforeStopId,
+        candidatePortId,
+        requestedStayMinutes: Number(requestedStayMin) || 180,
+        routeABId: routeABId || null,
+        routeBCId: routeBCId || null,
+      })
+      setInsertPreview(res)
+      setSelectedInsertMode(res.options.find(o => o.feasible)?.mode ?? res.options[0]?.mode ?? null)
+      setInsertStep(2)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước phương án chèn điểm dừng.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleBuildCandidateFromOption(option: InsertStopOptionView) {
+    if (!itinerary || !insertPreview || busy) return
+    const afterIdx = stops.findIndex(s => s.id === insertPreview.afterStopId)
+    if (afterIdx < 0) return
+
+    const shiftMs = (option.downstreamShiftMinutes ?? 0) * 60_000
+    const newStopArrival = option.candidateEarliestArrivalAt ?? stops[afterIdx].departureAt
+    const newStopDeparture = option.candidateLatestDepartureAt
+      ?? new Date(new Date(newStopArrival).getTime() + option.requestedStayMinutes * 60_000).toISOString()
+
+    const nextStops = [
+      ...stops.slice(0, afterIdx + 1).map((s, idx) => ({
+        stopId: s.id,
+        seq: idx + 1,
+        portId: s.portId,
+        arrivalAt: s.arrivalAt,
+        earliestDisembarkAt: s.earliestDisembarkAt,
+        allAboardDeadlineAt: s.allAboardDeadlineAt,
+        departureAt: s.departureAt,
+        shipPortFeeVnd: s.shipPortFeeVnd,
+      })),
+      {
+        stopId: null,
+        seq: afterIdx + 2,
+        portId: insertPreview.candidatePortId,
+        arrivalAt: newStopArrival,
+        departureAt: newStopDeparture,
+        shipPortFeeVnd: 0,
+      },
+      ...stops.slice(afterIdx + 1).map((s, idx) => ({
+        stopId: s.id,
+        seq: afterIdx + 3 + idx,
+        portId: s.portId,
+        arrivalAt: new Date(new Date(s.arrivalAt).getTime() + shiftMs).toISOString(),
+        earliestDisembarkAt: s.earliestDisembarkAt ? new Date(new Date(s.earliestDisembarkAt).getTime() + shiftMs).toISOString() : null,
+        allAboardDeadlineAt: s.allAboardDeadlineAt ? new Date(new Date(s.allAboardDeadlineAt).getTime() + shiftMs).toISOString() : null,
+        departureAt: new Date(new Date(s.departureAt).getTime() + shiftMs).toISOString(),
+        shipPortFeeVnd: s.shipPortFeeVnd,
+      })),
+    ]
+
+    const nextLegs = nextStops.slice(0, -1).map((_, idx) => {
+      let rlId: string | null
+      if (idx === afterIdx) rlId = routeABId || null
+      else if (idx === afterIdx + 1) rlId = routeBCId || null
+      else if (idx < afterIdx) rlId = legs[idx]?.routeLegVersionId ?? null
+      else rlId = legs[idx - 1]?.routeLegVersionId ?? null
+      return { seq: idx + 1, fromStopSeq: idx + 1, toStopSeq: idx + 2, routeLegVersionId: rlId }
+    })
+
+    const candidate: ItineraryMutationRequest = {
+      revision: itinerary.revision,
+      newDepartureAt: cruise.departureAt,
+      newReturnAt: option.shiftedCruiseReturnAt ?? cruise.returnAt,
+      stops: nextStops,
+      legs: nextLegs,
+      remapOfferingWindowToStopId: remapByWindowId,
+      removeOfferingWindowIds: removeWindowIds,
+      reason: changeReason || `Chèn điểm dừng theo phương án ${option.mode === 'SHIFT_DOWNSTREAM_SCHEDULE' ? 'dời lịch phía sau' : 'giữ nguyên lịch phía sau'}`,
+    }
+
+    setBusy(true)
+    setModalError(null)
+    setCommitError(null)
+    try {
+      const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setPendingCandidate(candidate)
+      setImpactPreview(preview)
+      setOpenInsert(false)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đánh giá tác động thay đổi hải trình.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRePreviewCurrentCandidate() {
+    if (!pendingCandidate || !itinerary || busy) return
+    const updated: ItineraryMutationRequest = {
+      ...pendingCandidate,
+      revision: itinerary.revision,
+      remapOfferingWindowToStopId: remapByWindowId,
+      removeOfferingWindowIds: removeWindowIds,
+      reason: changeReason || pendingCandidate.reason,
+    }
+    setBusy(true)
+    setCommitError(null)
+    try {
+      const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: updated })
+      setPendingCandidate(updated)
+      setImpactPreview(preview)
+    } catch (err) {
+      setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật đánh giá tác động.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleCommitItinerary() {
+    if (!pendingCandidate || !impactPreview || busy) return
+    setBusy(true)
+    setCommitError(null)
+    try {
+      await commitItineraryMutation({ cruiseId: cruise.id, body: pendingCandidate })
+      setPendingCandidate(null)
+      setImpactPreview(null)
+      setRemapByWindowId({})
+      setRemoveWindowIds([])
+      await onMutated('Đã lưu thay đổi hải trình và cập nhật đồng bộ chi phí cảng, đội ngũ và khung dịch vụ.')
+    } catch (err) {
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setCommitError('Kế hoạch đã được cập nhật bởi phiên làm việc khác. Đang tải lại dữ liệu mới nhất — vui lòng đánh giá lại trước khi lưu.')
+        await onMutated('Đã tải lại hải trình phiên bản mới nhất.')
+      } else {
+        setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu thay đổi hải trình.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!itinerary) {
+    return <Panel><Empty title="Chưa có dữ liệu hải trình cho chuyến du thuyền này" /></Panel>
+  }
+
+  return (
+    <div className={styles.stack}>
+      <div className={styles.actionRow}>
+        <Badge label={`Hải trình: ${feasibilityLabel(itinerary.overallStatus)}`} tone={feasibilityTone(itinerary.overallStatus)} />
+        <span className={styles.metaText}>
+          {stops.length} điểm dừng · {legs.length} chặng di chuyển
+        </span>
+        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowSchematic(v => !v)}>
+          {showSchematic ? 'Thu gọn sơ đồ' : 'Hiện sơ đồ tuyến'}
+        </Button>
+        {canEdit && stops.length >= 2 && (
+          <Button type="button" tone="primary" size="compact" autoWidth onClick={openInsertStopModal}>
+            Chèn điểm dừng
+          </Button>
+        )}
+      </div>
+
+      {itinerary.issues.length > 0 && (
+        <Notice tone={itinerary.overallStatus === 'BLOCKED' ? 'error' : 'warning'} title="Các vấn đề cần lưu ý trên hải trình">
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {itinerary.issues.map((iss, idx) => (
+              <li key={`${iss.code}-${idx}`}>{iss.message}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+
+      {/* UXF-C: Master-Detail with Timeline PRIMARY (Left) + Selected Stop/Leg Detail (Right) + Collapsible Schematic */}
+      {showSchematic && (
+        <div className={styles.schematicBox}>
+          <div className={styles.cardHeaderRow}>
+            <strong>Sơ đồ kết nối điểm dừng</strong>
+            <Badge label="Sơ đồ lập kế hoạch" tone="neutral" />
+          </div>
+          <p className={styles.schematicDisclaimer}>
+            Sơ đồ kết nối điểm dừng, không phải tuyến hàng hải. Thời gian di chuyển và độ khả thi do hệ thống tính từ chặng đã xác nhận.
+          </p>
+          {stops.length === 0 ? (
+            <Empty title="Chưa có điểm dừng nào" />
+          ) : (
+            <svg className={styles.schematicSvg} style={{ height: 210 }} viewBox="0 0 600 210" role="img" aria-label="Sơ đồ kết nối điểm dừng">
+              {stops.map((stop, idx) => {
+                const x = stops.length === 1 ? 300 : 80 + (idx * 440) / (stops.length - 1)
+                const y = idx % 2 === 0 ? 78 : 126
+                const next = stops[idx + 1]
+                const nextX = next ? 80 + ((idx + 1) * 440) / (stops.length - 1) : x
+                const nextY = next ? ((idx + 1) % 2 === 0 ? 78 : 126) : y
+                const isSelected = activeStop?.id === stop.id
+                const name = portLabel(stop.portId, stop.portCode)
+                return (
+                  <g key={stop.id}>
+                    {next && (
+                      <line
+                        x1={x}
+                        y1={y}
+                        x2={nextX}
+                        y2={nextY}
+                        stroke="#0d4b5e"
+                        strokeWidth={2.5}
+                        strokeDasharray="6 4"
+                      />
+                    )}
+                    <g
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => { setSelectedStopId(stop.id); setSelectedLegId(null) }}
+                    >
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={isSelected ? 18 : 14}
+                        fill={isSelected ? '#0d4b5e' : '#ffffff'}
+                        stroke="#0d4b5e"
+                        strokeWidth={2.5}
+                      />
+                      <text x={x} y={y + 5} textAnchor="middle" fontSize="12" fontWeight="700" fill={isSelected ? '#ffffff' : '#0d4b5e'}>
+                        {stop.seq}
+                      </text>
+                      <text x={x} y={y + 32} textAnchor="middle" fontSize="11" fontWeight="600" fill="#122938">
+                        {name}
+                      </text>
+                      <text x={x} y={y + 46} textAnchor="middle" fontSize="10" fill="#506777">
+                        {stop.portCode}
+                      </text>
+                    </g>
+                  </g>
+                )
+              })}
+            </svg>
+          )}
+        </div>
+      )}
+
+      <div className={styles.itinerarySplit}>
+        {/* Master (Left): Timeline as primary working surface */}
+        <div className={styles.timelineList}>
+          {stops.map((stop, idx) => {
+            const outgoingLeg = legs.find(l => l.fromStopId === stop.id)
+            const stopWinCount = windows.filter(w => w.cruisePortId === stop.id).length
+            return (
+              <div key={stop.id} className={styles.stack} style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className={`${styles.timelineCard} ${activeStop?.id === stop.id && !activeLeg ? styles.timelineCardSelected : ''}`.trim()}
+                  onClick={() => { setSelectedStopId(stop.id); setSelectedLegId(null) }}
+                >
+                  <div className={styles.cardHeaderRow}>
+                    <span>
+                      <strong>#{stop.seq} · {portLabel(stop.portId, stop.portCode)}</strong>{' '}
+                      <span className={styles.metaText}>({stop.portCode})</span>
+                    </span>
+                    <Badge
+                      label={stopWinCount > 0 ? `${stopWinCount} hoạt động đã bố trí` : 'Chưa bố trí tour'}
+                      tone={stopWinCount > 0 ? 'success' : 'neutral'}
+                    />
+                  </div>
+                  <div className={styles.metaText}>
+                    {formatVnDateTime(stop.arrivalAt)} → {formatVnDateTime(stop.departureAt)} · Phí cảng: {formatVndAmount(stop.shipPortFeeVnd)}
+                  </div>
+                  <div className={styles.metaText}>
+                    Lưu cảng: <strong>{formatDurationVi(stop.portStayMinutes)}</strong> · Quỹ tham quan trên bờ: <strong>{formatDurationVi(stop.shoreAvailableMinutes)}</strong>
+                  </div>
+                </button>
+
+                {outgoingLeg && idx < stops.length - 1 && (() => {
+                  const nextStop = stops[idx + 1]
+                  return (
+                    <div className={styles.stack} style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className={styles.legConnector}
+                        style={{ border: activeLeg?.id === outgoingLeg.id ? '1px solid #0d4b5e' : undefined, cursor: 'pointer', textAlign: 'left' }}
+                        onClick={() => setSelectedLegId(outgoingLeg.id)}
+                      >
+                        <span>
+                          <strong>{portLabel(outgoingLeg.fromPortId, outgoingLeg.fromPortCode)} → {portLabel(outgoingLeg.toPortId, outgoingLeg.toPortCode)}</strong> ·{' '}
+                          Cần {formatDurationVi(outgoingLeg.requiredSailingMinutes)} / Phân bổ {formatDurationVi(outgoingLeg.allocatedSailingMinutes)} ({formatSlackVi(outgoingLeg.slackMinutes)})
+                        </span>
+                        <Badge label={feasibilityLabel(outgoingLeg.status)} tone={feasibilityTone(outgoingLeg.status)} />
+                      </button>
+                      {canEdit && nextStop && (
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <Button
+                            type="button"
+                            tone="text"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              setAfterStopId(stop.id)
+                              setBeforeStopId(nextStop.id)
+                              setInsertPreview(null)
+                              setModalError(null)
+                              setInsertStep(1)
+                              setOpenInsert(true)
+                            }}
+                          >
+                            + Chèn điểm dừng giữa #{stop.seq} và #{nextStop.seq}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Detail (Right): Selected Stop or Leg Detail Panel with direct contextual action */}
+        <div className={styles.schematicBox}>
+          {activeLeg ? (
+            <div className={styles.stack} style={{ gap: 10 }}>
+              <div className={styles.cardHeaderRow}>
+                <strong>
+                  Chặng #{activeLeg.seq}: {portLabel(activeLeg.fromPortId, activeLeg.fromPortCode)} → {portLabel(activeLeg.toPortId, activeLeg.toPortCode)}
+                </strong>
+                <Badge label={feasibilityLabel(activeLeg.status)} tone={feasibilityTone(activeLeg.status)} />
+              </div>
+              <div className={styles.metaText}>
+                Khởi hành: <strong>{formatVnDateTime(activeLeg.plannedDepartureAt)}</strong> · Dự kiến đến: <strong>{formatVnDateTime(activeLeg.plannedArrivalAt)}</strong>
+              </div>
+              <div className={styles.metaText}>
+                Di chuyển xác nhận: {formatDurationVi(activeLeg.confirmedDurationMinutesSnapshot)} ·
+                Dự phòng: {formatDurationVi(activeLeg.bufferMinutesSnapshot)} ·
+                Tối thiểu cần: <strong>{formatDurationVi(activeLeg.requiredSailingMinutes)}</strong>
+              </div>
+              <div className={styles.metaText}>
+                Quỹ thời gian phân bổ: {formatDurationVi(activeLeg.allocatedSailingMinutes)} ·
+                Chênh lệch: <strong>{formatSlackVi(activeLeg.slackMinutes)}</strong>
+                {activeLeg.provenanceSnapshot ? ` · Nguồn: ${activeLeg.provenanceSnapshot}` : ''}
+              </div>
+            </div>
+          ) : activeStop ? (
+            <div className={styles.stack} style={{ gap: 10 }}>
+              <div className={styles.cardHeaderRow}>
+                <strong>Điểm dừng #{activeStop.seq}: {portLabel(activeStop.portId, activeStop.portCode)}</strong>
+                <Badge
+                  label={activeStop.shoreAccessApplicable ? 'Có tiếp cận bờ' : 'Không lên bờ'}
+                  tone={activeStop.shoreAccessApplicable ? 'success' : 'neutral'}
+                />
+              </div>
+              <div className={styles.metaText}>Mã cảng: {activeStop.portCode} · Phí cảng dự kiến: <strong>{formatVndAmount(activeStop.shipPortFeeVnd)}</strong></div>
+              <div className={styles.kpiGrid}>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Đến cảng → Rời cảng</span>
+                  <span className={styles.metaText}>{formatVnDateTime(activeStop.arrivalAt)} → {formatVnDateTime(activeStop.departureAt)}</span>
+                  <span className={styles.kpiValue}>{formatDurationVi(activeStop.portStayMinutes)}</span>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Xuống bờ → Hạn trở lại tàu</span>
+                  <span className={styles.metaText}>{formatVnDateTime(activeStop.earliestDisembarkAt)} → {formatVnDateTime(activeStop.allAboardDeadlineAt)}</span>
+                  <span className={styles.kpiValue}>{formatDurationVi(activeStop.shoreAvailableMinutes)}</span>
+                </div>
+              </div>
+              <div className={styles.metaText}>
+                Hoạt động đã gắn với điểm dừng này: <strong>{windows.filter(w => w.cruisePortId === activeStop.id).length} khung phục vụ</strong>
+              </div>
+              {canPlanActivities && activeStop.shoreAccessApplicable && onPlanStopActivities && (
+                <div className={styles.actionRow}>
+                  <Button
+                    type="button"
+                    tone="primary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => onPlanStopActivities(activeStop.id)}
+                  >
+                    Bố trí hoạt động tại {portLabel(activeStop.portId, activeStop.portCode)} →
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Empty title="Chọn một điểm dừng hoặc chặng trên timeline để xem chi tiết" />
+          )}
+        </div>
+      </div>
+
+      {/* Impact Preview & Explicit KEEP / REMAP / REMOVE Panel */}
+      {impactPreview && pendingCandidate && (
+        <Panel
+          title="Đánh giá tác động thay đổi hải trình (chưa lưu)"
+          actions={
+            <div className={styles.actionRow}>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => { setImpactPreview(null); setPendingCandidate(null) }}>
+                Hủy thay đổi
+              </Button>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRePreviewCurrentCandidate()}>
+                Đánh giá lại
+              </Button>
+              <Button
+                type="button"
+                tone="primary"
+                size="compact"
+                autoWidth
+                busy={busy}
+                disabled={impactPreview.overallStatus === 'BLOCKED'}
+                onClick={() => void handleCommitItinerary()}
+              >
+                Lưu hải trình
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.stack}>
+            {commitError && <Notice tone="error" title="Không thể lưu hải trình">{commitError}</Notice>}
+            <div className={styles.kpiGrid}>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Phí cảng trước → sau</span>
+                <span className={styles.kpiValue}>
+                  {formatVndAmount(impactPreview.beforePortFeeVnd)} → {formatVndAmount(impactPreview.afterPortFeeVnd)}
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Số ngày tính công đội ngũ</span>
+                <span className={styles.kpiValue}>
+                  {impactPreview.beforeBillableDays} → {impactPreview.afterBillableDays} ngày
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Chênh lệch chi phí đội ngũ</span>
+                <span className={styles.kpiValue}>{formatVndAmount(impactPreview.teamCostDeltaVnd)}</span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Đánh giá thời tiết cần xem lại</span>
+                <span className={styles.kpiValue}>{impactPreview.weatherReviewsInvalidated} mục</span>
+              </div>
+            </div>
+
+            {impactPreview.affectedEntities.length > 0 && (
+              <DataTable label="Các đối tượng chịu tác động" headers={['Nhóm đối tượng', 'Loại tác động', 'Chi tiết']}>
+                {impactPreview.affectedEntities.map((ae, idx) => (
+                  <tr key={`${ae.entityType}-${idx}`}>
+                    <td className={styles.nowrap}><strong>{ae.entityType}</strong></td>
+                    <td className={styles.nowrap}>{ae.impactKind}</td>
+                    <td>{ae.detail}</td>
+                  </tr>
+                ))}
+              </DataTable>
+            )}
+
+            {windows.length > 0 && (
+              <div className={styles.stack}>
+                <strong>Xử lý tường minh các khung phục vụ hiện có (Giữ nguyên / Gán điểm dừng / Gỡ bỏ)</strong>
+                <DataTable label="Xử lý khung phục vụ khi đổi hải trình" headers={['Khung phục vụ', 'Hành động', 'Điểm dừng gán mới (nếu chuyển)']}>
+                  {windows.map(w => {
+                    const isRemoved = removeWindowIds.includes(w.id)
+                    const mappedStop = remapByWindowId[w.id] ?? ''
+                    return (
+                      <tr key={w.id}>
+                        <td className={styles.nowrap}>{formatVnDateTime(w.startsAt)} → {formatVnDateTime(w.endsAt)}</td>
+                        <td className={styles.nowrap}>
+                          <select
+                            aria-label={`Hành động khung ${w.seq}`}
+                            value={isRemoved ? 'REMOVE' : mappedStop ? 'REMAP' : 'KEEP'}
+                            onChange={e => {
+                              const mode = e.target.value
+                              if (mode === 'REMOVE') {
+                                setRemoveWindowIds(prev => (prev.includes(w.id) ? prev : [...prev, w.id]))
+                                setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
+                              } else if (mode === 'REMAP') {
+                                setRemoveWindowIds(prev => prev.filter(id => id !== w.id))
+                                setRemapByWindowId(prev => ({ ...prev, [w.id]: stops[0]?.id ?? '' }))
+                              } else {
+                                setRemoveWindowIds(prev => prev.filter(id => id !== w.id))
+                                setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
+                              }
+                            }}
+                          >
+                            <option value="KEEP">Giữ nguyên</option>
+                            <option value="REMAP">Gán sang điểm dừng khác (không đổi giờ)</option>
+                            <option value="REMOVE">Gỡ bỏ khung phục vụ</option>
+                          </select>
+                        </td>
+                        <td>
+                          {mappedStop ? (
+                            <select
+                              aria-label={`Chọn điểm dừng cho khung ${w.seq}`}
+                              value={mappedStop}
+                              onChange={e => setRemapByWindowId(prev => ({ ...prev, [w.id]: e.target.value }))}
+                            >
+                              {stops.map(s => <option key={s.id} value={s.id}>#{s.seq} {s.portCode}</option>)}
+                            </select>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              </div>
+            )}
+
+            <Field htmlFor="itin-reason" label="Lý do điều chỉnh hải trình">
+              <input id="itin-reason" type="text" value={changeReason} onChange={e => setChangeReason(e.target.value)} />
+            </Field>
+          </div>
+        </Panel>
+      )}
+
+      {/* UXF-11 & TASK 03: Progressive 3-Step Insert-Stop Modal (selectable comparison cards + single Xem ảnh hưởng CTA) */}
+      {openInsert && (() => {
+        const afterStop = stops.find(s => s.id === afterStopId) ?? stops[0]
+        const beforeStop = stops.find(s => s.id === beforeStopId) ?? stops[1]
+        const candPort = portById.get(candidatePortId)
+        const afterName = afterStop ? portLabel(afterStop.portId, afterStop.portCode) : 'Điểm dừng trước'
+        const beforeName = beforeStop ? portLabel(beforeStop.portId, beforeStop.portCode) : 'Điểm dừng sau'
+        const candName = candPort ? candPort.name : 'Điểm dừng mới'
+        const previewMatchesInput =
+          Boolean(insertPreview)
+          && insertPreview?.afterStopId === afterStopId
+          && insertPreview?.beforeStopId === beforeStopId
+          && insertPreview?.candidatePortId === candidatePortId
+        const selectedOption = previewMatchesInput && insertPreview
+          ? insertPreview.options.find(o => o.mode === selectedInsertMode) ?? null
+          : null
+
+        return (
+          <Modal
+            title="Chèn điểm dừng mới vào hải trình"
+            onClose={() => { if (!busy) setOpenInsert(false) }}
+            busy={busy}
+            large
+            footer={
+              <div className={styles.modalFooter}>
+                {insertStep === 2 ? (
+                  <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setInsertStep(1)}>
+                    Quay lại chọn vị trí
+                  </Button>
+                ) : (
+                  <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setOpenInsert(false)}>
+                    Hủy
+                  </Button>
+                )}
+                {insertStep === 1 && (
+                  <Button type="submit" form="cc-insert-stop-form" tone="primary" autoWidth busy={busy}>
+                    So sánh hai phương án
+                  </Button>
+                )}
+                {insertStep === 2 && (
+                  <Button
+                    type="button"
+                    tone="primary"
+                    autoWidth
+                    busy={busy}
+                    disabled={!selectedOption}
+                    onClick={() => { if (selectedOption) void handleBuildCandidateFromOption(selectedOption) }}
+                  >
+                    Xem ảnh hưởng
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            <div className={styles.stack}>
+              <div className={styles.stepperRow}>
+                <span className={`${styles.stepperPill} ${insertStep === 1 ? styles.stepperPillActive : ''}`}>
+                  1. Chọn vị trí & điểm dừng
+                </span>
+                <span className={`${styles.stepperPill} ${insertStep === 2 ? styles.stepperPillActive : ''}`}>
+                  2. So sánh giữ lịch / dời lịch
+                </span>
+                <span className={styles.stepperPill}>
+                  3. Đánh giá tác động & lưu
+                </span>
+              </div>
+
+              {modalError && <Notice tone="error" title="Không thể xem trước">{modalError}</Notice>}
+
+              {insertStep === 1 && (
+                <form id="cc-insert-stop-form" className={styles.formStack} onSubmit={handleInsertStopPreview} noValidate>
+                  <div className={styles.formGrid}>
+                    <Field htmlFor="ins-after" label="Chèn sau điểm dừng *">
+                      <select
+                        id="ins-after"
+                        value={afterStopId}
+                        onChange={e => {
+                          const nextAfterId = e.target.value
+                          setAfterStopId(nextAfterId)
+                          setInsertPreview(null)
+                          const idx = stops.findIndex(s => s.id === nextAfterId)
+                          if (idx >= 0 && stops[idx + 1]) {
+                            setBeforeStopId(stops[idx + 1].id)
+                          }
+                        }}
+                      >
+                        {stops.slice(0, -1).map(s => (
+                          <option key={s.id} value={s.id}>#{s.seq} {portLabel(s.portId, s.portCode)} ({s.portCode})</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field htmlFor="ins-before" label="Trước điểm dừng *">
+                      <select
+                        id="ins-before"
+                        value={beforeStopId}
+                        onChange={e => { setBeforeStopId(e.target.value); setInsertPreview(null) }}
+                      >
+                        {stops.slice(1).map(s => (
+                          <option key={s.id} value={s.id}>#{s.seq} {portLabel(s.portId, s.portCode)} ({s.portCode})</option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                  <div className={styles.formGrid}>
+                    <Field htmlFor="ins-port" label="Cảng / điểm dừng mới *">
+                      <select
+                        id="ins-port"
+                        value={candidatePortId}
+                        onChange={e => { setCandidatePortId(e.target.value); setInsertPreview(null) }}
+                      >
+                        {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                      </select>
+                    </Field>
+                    <Field htmlFor="ins-stay" label="Thời gian lưu cảng mong muốn (phút) *">
+                      <input
+                        id="ins-stay"
+                        type="number"
+                        min={15}
+                        value={requestedStayMin}
+                        onChange={e => { setRequestedStayMin(e.target.value); setInsertPreview(null) }}
+                      />
+                    </Field>
+                  </div>
+                  <div className={styles.formGrid}>
+                    <Field htmlFor="ins-ab" label={`Chặng ${afterName} → ${candName} (tùy chọn)`}>
+                      <select
+                        id="ins-ab"
+                        value={routeABId}
+                        onChange={e => { setRouteABId(e.target.value); setInsertPreview(null) }}
+                      >
+                        <option value="">Tự khớp chặng đang áp dụng</option>
+                        {routeLegs.map(rl => (
+                          <option key={rl.id} value={rl.id}>
+                            {portLabel(rl.originPortId, rl.originPortCode)} → {portLabel(rl.destinationPortId, rl.destinationPortCode)} ({formatDurationVi(rl.requiredSailingMinutes)})
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field htmlFor="ins-bc" label={`Chặng ${candName} → ${beforeName} (tùy chọn)`}>
+                      <select
+                        id="ins-bc"
+                        value={routeBCId}
+                        onChange={e => { setRouteBCId(e.target.value); setInsertPreview(null) }}
+                      >
+                        <option value="">Tự khớp chặng đang áp dụng</option>
+                        {routeLegs.map(rl => (
+                          <option key={rl.id} value={rl.id}>
+                            {portLabel(rl.originPortId, rl.originPortCode)} → {portLabel(rl.destinationPortId, rl.destinationPortCode)} ({formatDurationVi(rl.requiredSailingMinutes)})
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                </form>
+              )}
+
+              {insertStep === 2 && previewMatchesInput && insertPreview && (
+                <div className={styles.stack}>
+                  <p className={styles.metaText} style={{ margin: 0 }}>
+                    Đang chèn <strong>{candName}</strong> vào giữa <strong>{afterName}</strong> và <strong>{beforeName}</strong> (thời gian lưu cảng yêu cầu: <strong>{formatDurationVi(Number(requestedStayMin) || 180)}</strong>). Chọn một phương án rồi bấm <strong>Xem ảnh hưởng</strong> (chưa lưu hải trình).
+                  </p>
+                  <div className={styles.optionCompareGrid} role="radiogroup" aria-label="Chọn phương án chèn điểm dừng">
+                    {insertPreview.options.map(opt => {
+                      const isSelected = selectedInsertMode === opt.mode
+                      return (
+                        <label
+                          key={opt.mode}
+                          className={styles.readinessCard}
+                          style={{
+                            cursor: 'pointer',
+                            borderColor: isSelected ? 'var(--teal, #0e6b7a)' : undefined,
+                            background: isSelected ? '#f2f9fa' : undefined,
+                          }}
+                        >
+                          <div className={styles.cardHeaderRow}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                              <input
+                                type="radio"
+                                name="insert-option-mode"
+                                value={opt.mode}
+                                checked={isSelected}
+                                onChange={() => setSelectedInsertMode(opt.mode)}
+                              />
+                              <strong>
+                                {opt.mode === 'KEEP_DOWNSTREAM_SCHEDULE'
+                                  ? 'Phương án 1: Giữ nguyên lịch phía sau'
+                                  : 'Phương án 2: Dời lịch các điểm phía sau'}
+                              </strong>
+                            </span>
+                            <Badge label={opt.feasible ? 'Khả thi' : 'Không đủ quỹ thời gian'} tone={opt.feasible ? 'success' : 'error'} />
+                          </div>
+                          <div className={styles.metaText}>
+                            Đến sớm nhất: {formatVnDateTime(opt.candidateEarliestArrivalAt)} · Rời muộn nhất: {formatVnDateTime(opt.candidateLatestDepartureAt)}
+                          </div>
+                          <div className={styles.metaText}>
+                            Lưu cảng tối đa: <strong>{formatDurationVi(opt.maxStayMinutes)}</strong> ·
+                            Chênh lệch quỹ thời gian: <strong>{formatSlackVi(opt.remainingSlackMinutes)}</strong>
+                          </div>
+                          {opt.shiftedCruiseReturnAt && (
+                            <div className={styles.metaText}>
+                              Ngày trở về mới: <strong>{formatVnDateTime(opt.shiftedCruiseReturnAt)}</strong> (dời thêm {formatDurationVi(opt.downstreamShiftMinutes)})
+                            </div>
+                          )}
+                          {opt.issues.length > 0 && (
+                            <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: '0.8rem' }}>
+                              {opt.issues.map((iss, i) => <li key={i}>{iss.message}</li>)}
+                            </ul>
+                          )}
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </Modal>
+        )
+      })()}
+    </div>
+  )
+}

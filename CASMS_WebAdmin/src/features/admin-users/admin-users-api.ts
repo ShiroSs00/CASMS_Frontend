@@ -1,0 +1,449 @@
+/**
+ * Clean Core Admin Account Management API & runtime decoders (P01-C).
+ * Verified against BE CoreApi.java, RbacAdminApi.java, AccountService.java @ 9d2cbd76 (V25 RBAC-R2).
+ */
+
+import { cleanCoreRequest } from '@/shared/api/clean-core-client'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  CLEAN_CORE_HUMAN_ROLES,
+  type CleanCoreHumanRole,
+} from '@/shared/api/clean-core-roles'
+
+export const ADMIN_USER_STATUSES = ['PENDING', 'ACTIVE', 'DISABLED'] as const
+export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number]
+
+export const ADMIN_USER_SORTS = [
+  'username,asc',
+  'username,desc',
+  'role,asc',
+  'role,desc',
+  'status,asc',
+  'status,desc',
+] as const
+export type AdminUserSort = (typeof ADMIN_USER_SORTS)[number]
+
+export const ADMIN_USER_STATUS_LABELS: Readonly<Record<AdminUserStatus, string>> = {
+  PENDING: 'Chờ kích hoạt',
+  ACTIVE: 'Đang hoạt động',
+  DISABLED: 'Đã vô hiệu hóa',
+}
+
+export type AdminUserSummary = {
+  id: string
+  username: string
+  role: CleanCoreHumanRole
+  status: AdminUserStatus
+  supplierId: string | null
+  supplierStatus: string | null
+  activeShipAssignmentCount: number
+  activeCruiseAssignmentCount: number
+}
+
+export type AdminUserPage = {
+  items: readonly AdminUserSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+export type AdminUserInvitation = {
+  userId: string
+  token: string
+  expiresAt: string
+}
+
+export type AdminUserStatusView = {
+  id: string
+  username: string
+  role: CleanCoreHumanRole
+  status: AdminUserStatus
+  supplierId: string | null
+}
+
+export type AdminUserRoleChangeResult = {
+  id: string
+  username: string
+  role: CleanCoreHumanRole
+  supplierId: string | null
+}
+
+export type ListAdminUsersParams = {
+  q?: string
+  role?: CleanCoreHumanRole | ''
+  status?: AdminUserStatus | ''
+  page?: number
+  size?: number
+  sort?: AdminUserSort
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}
+
+const STRICT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const USERNAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9_.@-]{2,99}$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function assertUuid(value: unknown, code: string, message: string): string {
+  if (typeof value !== 'string' || !STRICT_UUID.test(value)) {
+    throw new CleanCoreApiError({ message, status: 502, kind: 'malformed', code })
+  }
+  return value
+}
+
+function assertRole(value: unknown): CleanCoreHumanRole {
+  if (typeof value !== 'string' || !(CLEAN_CORE_HUMAN_ROLES as readonly string[]).includes(value)) {
+    throw new CleanCoreApiError({
+      message: 'Vai trò tài khoản trả về không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_ADMIN_USER_ROLE',
+    })
+  }
+  return value as CleanCoreHumanRole
+}
+
+function assertStatus(value: unknown): AdminUserStatus {
+  if (typeof value !== 'string' || !(ADMIN_USER_STATUSES as readonly string[]).includes(value)) {
+    throw new CleanCoreApiError({
+      message: 'Trạng thái tài khoản trả về không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_ADMIN_USER_STATUS',
+    })
+  }
+  return value as AdminUserStatus
+}
+
+function assertOptionalUuid(value: unknown, code: string): string | null {
+  if (value === null || value === undefined) return null
+  return assertUuid(value, code, 'Mã định danh liên kết trả về không hợp lệ.')
+}
+
+function assertNonNegativeInt(value: unknown, code: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new CleanCoreApiError({
+      message: 'Số lượng phân công trả về không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code,
+    })
+  }
+  return value
+}
+
+export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
+  if (!isRecord(raw)) {
+    throw new CleanCoreApiError({
+      message: 'Dữ liệu tài khoản không đúng định dạng.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_ADMIN_USER_ITEM',
+    })
+  }
+  const id = assertUuid(raw.id, 'INVALID_ADMIN_USER_ID', 'Mã tài khoản không hợp lệ.')
+  if (typeof raw.username !== 'string' || !raw.username.trim()) {
+    throw new CleanCoreApiError({
+      message: 'Tên đăng nhập trong danh sách tài khoản không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_ADMIN_USER_USERNAME',
+    })
+  }
+  const role = assertRole(raw.role)
+  const status = assertStatus(raw.status)
+  const supplierId = assertOptionalUuid(raw.supplierId, 'INVALID_ADMIN_USER_SUPPLIER_ID')
+  const supplierStatus = typeof raw.supplierStatus === 'string' && raw.supplierStatus.trim()
+    ? raw.supplierStatus.trim()
+    : null
+  const activeShipAssignmentCount = assertNonNegativeInt(
+    raw.activeShipAssignmentCount,
+    'INVALID_ACTIVE_SHIP_COUNT',
+  )
+  const activeCruiseAssignmentCount = assertNonNegativeInt(
+    raw.activeCruiseAssignmentCount,
+    'INVALID_ACTIVE_CRUISE_COUNT',
+  )
+  return {
+    id,
+    username: raw.username.trim(),
+    role,
+    status,
+    supplierId,
+    supplierStatus,
+    activeShipAssignmentCount,
+    activeCruiseAssignmentCount,
+  }
+}
+
+export function decodeAdminUserPage(raw: unknown): AdminUserPage {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) {
+    throw new CleanCoreApiError({
+      message: 'Phản hồi danh sách tài khoản không đúng cấu trúc.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_ADMIN_USER_PAGE',
+    })
+  }
+  const total = assertNonNegativeInt(raw.total, 'INVALID_ADMIN_USER_TOTAL')
+  const page = assertNonNegativeInt(raw.page, 'INVALID_ADMIN_USER_PAGE_INDEX')
+  const size = assertNonNegativeInt(raw.size, 'INVALID_ADMIN_USER_PAGE_SIZE')
+  return {
+    items: raw.items.map(decodeAdminUserSummary),
+    total,
+    page,
+    size,
+  }
+}
+
+export function decodeAdminUserInvitation(raw: unknown): AdminUserInvitation {
+  if (!isRecord(raw)) {
+    throw new CleanCoreApiError({
+      message: 'Phản hồi mã kích hoạt không đúng cấu trúc.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_INVITATION_DTO',
+    })
+  }
+  const userId = assertUuid(raw.userId, 'INVALID_INVITATION_USER_ID', 'Mã tài khoản kích hoạt không hợp lệ.')
+  if (typeof raw.token !== 'string' || !raw.token.trim()) {
+    throw new CleanCoreApiError({
+      message: 'Mã kích hoạt trả về không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_INVITATION_TOKEN',
+    })
+  }
+  if (typeof raw.expiresAt !== 'string' || !raw.expiresAt.trim()) {
+    throw new CleanCoreApiError({
+      message: 'Thời điểm hết hạn mã kích hoạt không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_INVITATION_EXPIRES_AT',
+    })
+  }
+  return {
+    userId,
+    token: raw.token.trim(),
+    expiresAt: raw.expiresAt.trim(),
+  }
+}
+
+export function decodeAdminUserStatusView(raw: unknown): AdminUserStatusView {
+  if (!isRecord(raw)) {
+    throw new CleanCoreApiError({
+      message: 'Phản hồi trạng thái tài khoản không đúng cấu trúc.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_STATUS_VIEW_DTO',
+    })
+  }
+  return {
+    id: assertUuid(raw.id, 'INVALID_STATUS_VIEW_ID', 'Mã tài khoản không hợp lệ.'),
+    username: typeof raw.username === 'string' && raw.username.trim()
+      ? raw.username.trim()
+      : (() => {
+          throw new CleanCoreApiError({
+            message: 'Tên đăng nhập không hợp lệ.',
+            status: 502,
+            kind: 'malformed',
+            code: 'INVALID_STATUS_VIEW_USERNAME',
+          })
+        })(),
+    role: assertRole(raw.role),
+    status: assertStatus(raw.status),
+    supplierId: assertOptionalUuid(raw.supplierId, 'INVALID_STATUS_VIEW_SUPPLIER_ID'),
+  }
+}
+
+export function decodeAdminUserRoleChangeResult(raw: unknown): AdminUserRoleChangeResult {
+  if (!isRecord(raw)) {
+    throw new CleanCoreApiError({
+      message: 'Phản hồi cập nhật vai trò không đúng cấu trúc.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_ROLE_CHANGE_DTO',
+    })
+  }
+  return {
+    id: assertUuid(raw.id, 'INVALID_ROLE_CHANGE_ID', 'Mã tài khoản không hợp lệ.'),
+    username: typeof raw.username === 'string' && raw.username.trim()
+      ? raw.username.trim()
+      : (() => {
+          throw new CleanCoreApiError({
+            message: 'Tên đăng nhập không hợp lệ.',
+            status: 502,
+            kind: 'malformed',
+            code: 'INVALID_ROLE_CHANGE_USERNAME',
+          })
+        })(),
+    role: assertRole(raw.role),
+    supplierId: assertOptionalUuid(raw.supplierId, 'INVALID_ROLE_CHANGE_SUPPLIER_ID'),
+  }
+}
+
+export function validateInviteAccountInput(params: {
+  username: string
+  role: CleanCoreHumanRole | ''
+  supplierId: string
+}): { username?: string; role?: string; supplierId?: string } {
+  const errors: { username?: string; role?: string; supplierId?: string } = {}
+  const trimmedUsername = params.username.trim()
+  if (!trimmedUsername) {
+    errors.username = 'Vui lòng nhập tên đăng nhập.'
+  } else if (!USERNAME_REGEX.test(trimmedUsername)) {
+    errors.username = 'Tên đăng nhập cần từ 3–100 ký tự, bắt đầu bằng chữ hoặc số (chỉ gồm chữ, số, ., _, @, -).'
+  }
+  if (!params.role) {
+    errors.role = 'Vui lòng chọn vai trò cho tài khoản.'
+  }
+  const trimmedSupplierId = params.supplierId.trim()
+  if (params.role === 'SUPPLIER') {
+    if (!trimmedSupplierId) {
+      errors.supplierId = 'Tài khoản Đối tác cung ứng bắt buộc có mã đơn vị cung ứng đang hoạt động.'
+    } else if (!STRICT_UUID.test(trimmedSupplierId)) {
+      errors.supplierId = 'Mã đơn vị cung ứng chưa đúng định dạng.'
+    }
+  } else if (trimmedSupplierId) {
+    errors.supplierId = 'Chỉ vai trò Đối tác cung ứng mới được phép gắn mã đơn vị cung ứng.'
+  }
+  return errors
+}
+
+export function validateChangeRoleInput(params: {
+  role: CleanCoreHumanRole | ''
+  supplierId: string
+}): { role?: string; supplierId?: string } {
+  const errors: { role?: string; supplierId?: string } = {}
+  if (!params.role) {
+    errors.role = 'Vui lòng chọn vai trò mới.'
+  }
+  const trimmedSupplierId = params.supplierId.trim()
+  if (params.role === 'SUPPLIER') {
+    if (!trimmedSupplierId) {
+      errors.supplierId = 'Chuyển sang vai trò Đối tác cung ứng bắt buộc có mã đơn vị cung ứng đang hoạt động.'
+    } else if (!STRICT_UUID.test(trimmedSupplierId)) {
+      errors.supplierId = 'Mã đơn vị cung ứng chưa đúng định dạng.'
+    }
+  } else if (trimmedSupplierId) {
+    errors.supplierId = 'Vai trò này không được gắn mã đơn vị cung ứng.'
+  }
+  return errors
+}
+
+export async function listAdminUsers(params: ListAdminUsersParams = {}): Promise<AdminUserPage> {
+  const query: Record<string, string | number | undefined> = {
+    page: params.page ?? 0,
+    size: params.size ?? 20,
+    sort: params.sort ?? 'username,asc',
+  }
+  if (params.q && params.q.trim()) query.q = params.q.trim()
+  if (params.role) query.role = params.role
+  if (params.status) query.status = params.status
+
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/admin/users',
+    auth: 'required',
+    context: 'admin-users',
+    query,
+    signal: params.signal,
+    decode: raw => decodeAdminUserPage(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function inviteAdminUser(params: {
+  username: string
+  role: CleanCoreHumanRole
+  supplierId: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<AdminUserInvitation> {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/admin/users',
+    auth: 'required',
+    context: 'admin-users',
+    body: {
+      username: params.username.trim(),
+      role: params.role,
+      supplierId: params.role === 'SUPPLIER' ? params.supplierId?.trim() || null : null,
+    },
+    signal: params.signal,
+    decode: raw => decodeAdminUserInvitation(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function resetAdminUserActivation(params: {
+  userId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<AdminUserInvitation> {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/admin/users/${params.userId}/reset`,
+    auth: 'required',
+    context: 'admin-users',
+    signal: params.signal,
+    decode: raw => decodeAdminUserInvitation(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function changeAdminUserRole(params: {
+  userId: string
+  role: CleanCoreHumanRole
+  supplierId: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<AdminUserRoleChangeResult> {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/admin/users/${params.userId}/role`,
+    auth: 'required',
+    context: 'admin-users',
+    body: {
+      role: params.role,
+      supplierId: params.role === 'SUPPLIER' ? params.supplierId?.trim() || null : null,
+    },
+    signal: params.signal,
+    decode: raw => decodeAdminUserRoleChangeResult(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function disableAdminUser(params: {
+  userId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<AdminUserStatusView> {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/admin/users/${params.userId}/disable`,
+    auth: 'required',
+    context: 'admin-users',
+    signal: params.signal,
+    decode: raw => decodeAdminUserStatusView(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function enableAdminUser(params: {
+  userId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<AdminUserStatusView> {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/admin/users/${params.userId}/enable`,
+    auth: 'required',
+    context: 'admin-users',
+    signal: params.signal,
+    decode: raw => decodeAdminUserStatusView(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}

@@ -3,10 +3,63 @@ import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, normalizePath } from 'vite'
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 
-export function resolveApiProxyTarget(mode: string, env: Record<string, string>): string {
+function validateCleanCoreProxyOrigin(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    throw new Error('CASMS_CLEAN_CORE_API_TARGET (or CASMS_API_PROXY_TARGET) is required in backend-clean-core mode; refusing silent fallback to legacy 8080 or remote origin.')
+  }
+  if (trimmed.startsWith('//') || /\s/.test(trimmed) || trimmed.includes('\\')) {
+    throw new Error('Invalid Clean Core proxy target: protocol-relative URLs, whitespace, and backslashes are not allowed.')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`Invalid Clean Core proxy target URL ("${trimmed}").`)
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error(`Invalid Clean Core proxy protocol "${parsed.protocol}"; expected http: or https:.`)
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    throw new Error(`Clean Core proxy target must point to a loopback host (127.0.0.1/localhost/::1); refusing remote host "${parsed.hostname}".`)
+  }
+  if (!parsed.port || !/^\d+$/.test(parsed.port)) {
+    throw new Error('Clean Core proxy target must specify an explicit loopback port confirmed for be01a.')
+  }
+  if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Error('Clean Core proxy target must be a clean HTTP(S) loopback origin without credentials, path, query, or hash.')
+  }
+  return parsed.origin
+}
+
+export function resolveApiProxyTarget(mode: string, env: Record<string, string>, command: 'serve' | 'build' = 'serve'): string {
   const configured = (env.CASMS_API_PROXY_TARGET || '').trim()
+  const runtimeFlag = (env.VITE_CASMS_RUNTIME_MODE || '').trim()
+
+  if (mode !== 'backend-clean-core' && runtimeFlag === 'clean-core') {
+    throw new Error(`Conflicting environment: VITE_CASMS_RUNTIME_MODE=clean-core is forbidden in "${mode}" mode; use "--mode backend-clean-core" so Clean Core isolation guards apply.`)
+  }
+
+  if (mode === 'backend-clean-core') {
+    if (runtimeFlag && runtimeFlag !== 'clean-core') {
+      throw new Error(`Conflicting environment: mode "backend-clean-core" cannot run with VITE_CASMS_RUNTIME_MODE="${runtimeFlag}".`)
+    }
+    const cleanOnly = (env.CASMS_CLEAN_CORE_API_TARGET || '').trim()
+    if (cleanOnly && configured && cleanOnly.replace(/\/+$/, '') !== configured.replace(/\/+$/, '')) {
+      throw new Error('Conflicting Clean Core proxy targets: CASMS_CLEAN_CORE_API_TARGET and CASMS_API_PROXY_TARGET must match when both are set.')
+    }
+    const cleanTarget = cleanOnly || configured
+    const viteBase = (env.VITE_API_BASE_URL || '/api').trim()
+    if (viteBase !== '/api') {
+      throw new Error(`VITE_API_BASE_URL must be "/api" in backend-clean-core mode (got "${viteBase}"); refusing non-proxy or double /api base URL.`)
+    }
+    if (command === 'build' && !cleanTarget) {
+      return 'http://127.0.0.1:8081'
+    }
+    return validateCleanCoreProxyOrigin(cleanTarget)
+  }
   if (mode === 'deploy') {
     if (!configured) {
       throw new Error('CASMS_API_PROXY_TARGET is required in deploy mode; refusing silent fallback to http://127.0.0.1:8080.')
@@ -28,10 +81,10 @@ export function resolveApiProxyTarget(mode: string, env: Record<string, string>)
   return configured || 'http://127.0.0.1:8080'
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const appDir = fileURLToPath(new URL('.', import.meta.url))
   const env = loadEnv(mode, appDir, '')
-  const apiTarget = resolveApiProxyTarget(mode, env)
+  const apiTarget = resolveApiProxyTarget(mode, env, command)
   const target = new URL(apiTarget)
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('CASMS_API_PROXY_TARGET must be an HTTP(S) origin without credentials or a path.')
   return {

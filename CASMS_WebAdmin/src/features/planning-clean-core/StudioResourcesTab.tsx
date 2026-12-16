@@ -1,0 +1,1153 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Empty,
+  Field,
+  Modal,
+  Notice,
+  Panel,
+} from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  COVERAGE_MODE_LABELS,
+  TEAM_ROLE_LABELS,
+  addCruiseOffering,
+  assignCruiseManager,
+  createOfferingWindow,
+  createWeatherReview,
+  deleteCruiseOffering,
+  deleteOfferingWindow,
+  formatDurationVi,
+  formatSlackVi,
+  formatVnDateTime,
+  formatVndAmount,
+  listStopEligibleActivities,
+  patchCruiseOffering,
+  patchOfferingWindow,
+  previewOfferingWindow,
+  refreshWeatherReferences,
+  replaceCruiseTeams,
+  type CoverageMode,
+  type CruiseDetail,
+  type CruiseItineraryView,
+  type CruiseManagerView,
+  type CruiseOfferingView,
+  type EligibleActivitiesResponse,
+  type EligibleActivityItem,
+  type OfferingWindowPreviewResponse,
+  type OfferingWindowView,
+  type TeamRole,
+  type WeatherReferenceView,
+  type WeatherReviewView,
+} from './planning-api'
+import styles from './PlanningWorkspace.module.css'
+
+export type PlanningCandidatePickerRenderer = (props: {
+  selectedId: string | null
+  onSelect: (candidate: { id: string; username: string }) => void
+}) => ReactNode
+
+export type EligibleCrewTeamOption = {
+  id: string
+  contractId: string
+  code: string
+  name: string
+  teamType: TeamRole
+  headcount: number
+  pricePerDayVnd: number
+}
+
+function isoToVnDatetimeLocal(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d)
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+}
+
+export function StudioResourcesTab({
+  mode,
+  initialStopId,
+  cruise,
+  itinerary,
+  assignments,
+  offerings,
+  windows,
+  weatherRefs,
+  weatherReviews,
+  crewTeamOptions,
+  canEditTeamsAndAssign,
+  canEditCommercial,
+  renderAsmPicker,
+  onMutated,
+}: {
+  mode: 'resources' | 'program'
+  initialStopId?: string | null
+  cruise: CruiseDetail
+  itinerary: CruiseItineraryView | null
+  assignments: readonly CruiseManagerView[]
+  offerings: readonly CruiseOfferingView[]
+  windows: readonly OfferingWindowView[]
+  weatherRefs: readonly WeatherReferenceView[]
+  weatherReviews: readonly WeatherReviewView[]
+  crewTeamOptions: readonly EligibleCrewTeamOption[]
+  canEditTeamsAndAssign: boolean
+  canEditCommercial: boolean
+  renderAsmPicker?: PlanningCandidatePickerRenderer
+  onMutated: (feedback: string) => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [conflictWindowIds, setConflictWindowIds] = useState<readonly string[]>([])
+
+  // ASM assignment
+  const [selectedAsm, setSelectedAsm] = useState<{ id: string; username: string } | null>(null)
+
+  // Crew team assignment
+  const [shipCrewTeamId, setShipCrewTeamId] = useState(
+    cruise.teams.find(t => t.teamRole === 'SHIP_CREW')?.supplierTeamId ?? '',
+  )
+  const [housekeepingTeamId, setHousekeepingTeamId] = useState(
+    cruise.teams.find(t => t.teamRole === 'HOUSEKEEPING_CREW')?.supplierTeamId ?? '',
+  )
+
+  // Shore Tour Discovery (GET /cruises/{id}/stops/{stopId}/eligible-activities)
+  // UXF-01 + Sub-prompt D: Strict stop context, pre-selected from Itinerary jump, AbortController + seq guard
+  const stops = itinerary?.stops ?? []
+  const [discoveryStopId, setDiscoveryStopId] = useState(initialStopId || stops[0]?.id || '')
+  const activeDiscoveryStopId = stops.some(s => s.id === discoveryStopId) ? discoveryStopId : (stops[0]?.id ?? '')
+  const [proposedStartLocal, setProposedStartLocal] = useState('')
+  const [requestedHeadcount, setRequestedHeadcount] = useState(String(cruise.effectiveMaxPassengers || cruise.maxPassengers || 20))
+  const [discoveryResult, setDiscoveryResult] = useState<EligibleActivitiesResponse | null>(null)
+  const [discoveryContextKey, setDiscoveryContextKey] = useState<string>('')
+  const [discovering, setDiscovering] = useState(false)
+  const discoverySeqRef = useRef(0)
+  const discoveryAbortRef = useRef<AbortController | null>(null)
+
+  // Integrated contextual tour add + window schedule modal (with partial-save recovery)
+  const [scheduleTourTarget, setScheduleTourTarget] = useState<EligibleActivityItem | null>(null)
+  const [tourWinStart, setTourWinStart] = useState('')
+  const [tourWinEnd, setTourWinEnd] = useState('')
+  const [tourWinCap, setTourWinCap] = useState('')
+  const [partialSavedOffering, setPartialSavedOffering] = useState<CruiseOfferingView | null>(null)
+  const [tourModalError, setTourModalError] = useState<string | null>(null)
+  const [showDiscovery, setShowDiscovery] = useState(Boolean(initialStopId))
+
+  const currentDiscoveryKey = `${cruise.id}|${activeDiscoveryStopId}|${proposedStartLocal}|${requestedHeadcount}`
+  const isDiscoveryCurrent =
+    Boolean(discoveryResult)
+    && discoveryResult?.cruiseId === cruise.id
+    && discoveryResult?.stopId === activeDiscoveryStopId
+    && discoveryContextKey === currentDiscoveryKey
+
+  // Auto-run discovery when jumped contextually from an Itinerary Stop
+  useEffect(() => {
+    if (mode !== 'program' || !initialStopId || !stops.some(s => s.id === initialStopId)) return
+    const controller = new AbortController()
+    discoveryAbortRef.current?.abort()
+    discoveryAbortRef.current = controller
+    const seq = ++discoverySeqRef.current
+    const requestKey = `${cruise.id}|${initialStopId}||${cruise.effectiveMaxPassengers || cruise.maxPassengers || 20}`
+    listStopEligibleActivities({
+      cruiseId: cruise.id,
+      stopId: initialStopId,
+      requestedHeadcount: cruise.effectiveMaxPassengers || cruise.maxPassengers || 20,
+      signal: controller.signal,
+    })
+      .then(res => {
+        if (controller.signal.aborted || seq !== discoverySeqRef.current) return
+        if (res.cruiseId === cruise.id && res.stopId === initialStopId) {
+          setShowDiscovery(true)
+          setDiscoveryResult(res)
+          setDiscoveryContextKey(requestKey)
+        }
+      })
+      .catch(() => {
+        // Non-blocking; user can retry explicitly
+      })
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, initialStopId, cruise.id])
+
+  useEffect(() => {
+    return () => {
+      discoveryAbortRef.current?.abort()
+    }
+  }, [])
+
+  function invalidateDiscovery() {
+    discoveryAbortRef.current?.abort()
+    discoverySeqRef.current += 1
+    setDiscoveryResult(null)
+    setDiscoveryContextKey('')
+    setDiscovering(false)
+  }
+
+  // Window modal (supports both create & edit)
+  const [windowModalOffering, setWindowModalOffering] = useState<CruiseOfferingView | null>(null)
+  const [editingWindow, setEditingWindow] = useState<OfferingWindowView | null>(null)
+  const [winStopId, setWinStopId] = useState('')
+  const [winStartsLocal, setWinStartsLocal] = useState('')
+  const [winEndsLocal, setWinEndsLocal] = useState('')
+  const [winCapacity, setWinCapacity] = useState(String(cruise.effectiveMaxPassengers || cruise.maxPassengers || 20))
+  const [winPreview, setWinPreview] = useState<OfferingWindowPreviewResponse | null>(null)
+
+  // Weather review modal
+  const [openWeatherReview, setOpenWeatherReview] = useState(false)
+  const [wxRefId, setWxRefId] = useState('')
+  const [wxImpact, setWxImpact] = useState('')
+  const [wxDecision, setWxDecision] = useState('MONITOR')
+  const [wxReason, setWxReason] = useState('')
+
+  const shipCrewOptions = crewTeamOptions.filter(t => t.teamType === 'SHIP_CREW')
+  const housekeepingOptions = crewTeamOptions.filter(t => t.teamType === 'HOUSEKEEPING_CREW')
+
+  async function handleAssignAsm() {
+    if (!selectedAsm || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await assignCruiseManager({
+        cruiseId: cruise.id,
+        managerUserId: selectedAsm.id,
+        assignmentType: 'ACTIVITY_SERVICE_MANAGER',
+        revision: cruise.revision,
+      })
+      await onMutated(`Đã phân công Quản lý hoạt động và dịch vụ (${selectedAsm.username}) phụ trách chương trình chuyến.`)
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể phân công nhân sự phụ trách.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSaveTeams(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const nextTeams: { teamRole: TeamRole; supplierTeamId: string; contractId: string }[] = []
+    const sc = shipCrewOptions.find(t => t.id === shipCrewTeamId)
+    const hk = housekeepingOptions.find(t => t.id === housekeepingTeamId)
+    if (sc) nextTeams.push({ teamRole: 'SHIP_CREW', supplierTeamId: sc.id, contractId: sc.contractId })
+    if (hk) nextTeams.push({ teamRole: 'HOUSEKEEPING_CREW', supplierTeamId: hk.id, contractId: hk.contractId })
+    if (nextTeams.length === 0) {
+      setError('Vui lòng chọn ít nhất một đội ngũ thuê ngoài hợp lệ.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await replaceCruiseTeams({ cruiseId: cruise.id, teams: nextTeams, revision: cruise.revision })
+      await onMutated('Đã cập nhật đội ngũ thuê ngoài và đồng bộ chi phí quản lý chuyến.')
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật đội ngũ thuê ngoài.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runDiscovery(targetStopId: string, headcountOverride?: string) {
+    if (!targetStopId) return
+    const effectiveHeadcount = headcountOverride !== undefined ? headcountOverride : requestedHeadcount
+    discoveryAbortRef.current?.abort()
+    const controller = new AbortController()
+    discoveryAbortRef.current = controller
+    const seq = ++discoverySeqRef.current
+    const requestKey = `${cruise.id}|${targetStopId}|${proposedStartLocal}|${effectiveHeadcount}`
+
+    setDiscovering(true)
+    setDiscoveryResult(null)
+    setDiscoveryContextKey('')
+    setError(null)
+    try {
+      const res = await listStopEligibleActivities({
+        cruiseId: cruise.id,
+        stopId: targetStopId,
+        proposedStartAt: proposedStartLocal ? new Date(proposedStartLocal).toISOString() : undefined,
+        requestedHeadcount: effectiveHeadcount ? Number(effectiveHeadcount) : undefined,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || seq !== discoverySeqRef.current) return
+      if (res.cruiseId !== cruise.id || res.stopId !== targetStopId) {
+        setError('Phản hồi tra cứu không khớp với điểm dừng đang chọn. Vui lòng thử lại.')
+        return
+      }
+      setDiscoveryResult(res)
+      setDiscoveryContextKey(requestKey)
+    } catch (err) {
+      if (controller.signal.aborted || seq !== discoverySeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tra cứu hoạt động bờ phù hợp cho điểm dừng.')
+    } finally {
+      if (seq === discoverySeqRef.current) setDiscovering(false)
+    }
+  }
+
+  async function handleDiscoverShoreActivities(e: FormEvent) {
+    e.preventDefault()
+    await runDiscovery(activeDiscoveryStopId)
+  }
+
+  function openScheduleTourModal(item: EligibleActivityItem) {
+    if (!isDiscoveryCurrent || !item.placementId || !item.candidateRateId) return
+    setScheduleTourTarget(item)
+    setPartialSavedOffering(null)
+    setTourModalError(null)
+    const startIso = item.feasibleIntervalStart ?? item.earliestStartAt
+    const durMin = item.requiredTourMinutes ?? 120
+    const endIso = startIso
+      ? new Date(new Date(startIso).getTime() + durMin * 60_000).toISOString()
+      : item.feasibleIntervalEnd
+    setTourWinStart(isoToVnDatetimeLocal(startIso))
+    setTourWinEnd(isoToVnDatetimeLocal(endIso))
+    setTourWinCap(String(Math.min(item.confirmedCapacity ?? 24, Number(requestedHeadcount) || 24)))
+  }
+
+  async function handleConfirmTourAndWindow(e: FormEvent) {
+    e.preventDefault()
+    if (busy || !scheduleTourTarget || !tourWinStart || !tourWinEnd) return
+    setBusy(true)
+    setTourModalError(null)
+    let savedOffering = partialSavedOffering
+    let currentRev = cruise.revision
+    try {
+      if (!savedOffering) {
+        if (!scheduleTourTarget.placementId || !scheduleTourTarget.candidateRateId) return
+        savedOffering = await addCruiseOffering({
+          cruiseId: cruise.id,
+          offeringId: scheduleTourTarget.offeringId,
+          placementId: scheduleTourTarget.placementId,
+          rateId: scheduleTourTarget.candidateRateId,
+          coverageMode: 'SCHEDULED_WINDOWS',
+          revision: currentRev,
+        })
+        setPartialSavedOffering(savedOffering)
+        currentRev += 1
+      }
+      await createOfferingWindow({
+        cruiseId: cruise.id,
+        cruiseOfferingId: savedOffering.id,
+        cruisePortId: activeDiscoveryStopId || null,
+        seq: 1,
+        startsAt: new Date(tourWinStart).toISOString(),
+        endsAt: new Date(tourWinEnd).toISOString(),
+        capacity: Number(tourWinCap) || 20,
+        revision: currentRev,
+      })
+      const name = scheduleTourTarget.offeringName
+      setScheduleTourTarget(null)
+      setPartialSavedOffering(null)
+      await onMutated(`Đã thêm "${name}" và lưu khung giờ phục vụ vào chương trình chuyến.`)
+    } catch (err) {
+      const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể lưu khung phục vụ cho hoạt động.'
+      if (savedOffering) {
+        setTourModalError(`Dịch vụ "${scheduleTourTarget.offeringName}" đã được tạo nháp nhưng lưu khung giờ thất bại: ${msg}. Hãy điều chỉnh khung giờ rồi thử lại hoặc gỡ bản nháp này.`)
+      } else {
+        setTourModalError(msg)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDiscardPartialTour() {
+    if (busy || !partialSavedOffering) return
+    setBusy(true)
+    setTourModalError(null)
+    try {
+      await deleteCruiseOffering({
+        cruiseId: cruise.id,
+        cruiseOfferingId: partialSavedOffering.id,
+        revision: cruise.revision + 1,
+      })
+      setPartialSavedOffering(null)
+      setScheduleTourTarget(null)
+      await onMutated('Đã gỡ dịch vụ nháp chưa có khung giờ.')
+    } catch (err) {
+      setTourModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể gỡ dịch vụ nháp.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleToggleCoverageMode(off: CruiseOfferingView, nextMode: CoverageMode) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    setConflictWindowIds([])
+    try {
+      await patchCruiseOffering({
+        cruiseId: cruise.id,
+        cruiseOfferingId: off.id,
+        coverageMode: nextMode,
+        revision: cruise.revision,
+      })
+      await onMutated(`Đã chuyển chế độ bao phủ của "${off.offeringName}" sang ${COVERAGE_MODE_LABELS[nextMode]}.`)
+    } catch (err) {
+      if (err instanceof CleanCoreApiError && err.code === 'OFFERING_UPDATE_WINDOW_CONFLICT') {
+        const ids = (err.blockers ?? []).map(b => b.entityId).filter((id): id is string => Boolean(id))
+        setConflictWindowIds(ids)
+        setError('Không thể đổi đơn giá hoặc chế độ bao phủ vì có khung phục vụ hiện tại bị xung đột. Vui lòng chỉnh sửa hoặc gỡ các khung được đánh dấu trước khi thử lại.')
+      } else {
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật dịch vụ chương trình.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDeleteOffering(off: CruiseOfferingView) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteCruiseOffering({ cruiseId: cruise.id, cruiseOfferingId: off.id, revision: cruise.revision })
+      await onMutated(`Đã gỡ "${off.offeringName}" khỏi chương trình chuyến.`)
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể gỡ dịch vụ khỏi chương trình (kiểm tra xem dịch vụ còn nằm trong gói hoặc khung phục vụ không).')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handlePreviewWindow() {
+    if (!windowModalOffering || !winStartsLocal || !winEndsLocal || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await previewOfferingWindow({
+        cruiseId: cruise.id,
+        cruiseOfferingId: windowModalOffering.id,
+        cruisePortId: winStopId || null,
+        startsAt: new Date(winStartsLocal).toISOString(),
+        endsAt: new Date(winEndsLocal).toISOString(),
+        capacity: Number(winCapacity) || 20,
+      })
+      setWinPreview(res)
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kiểm tra khả thi khung phục vụ.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSaveWindow(e: FormEvent) {
+    e.preventDefault()
+    if (!windowModalOffering || !winStartsLocal || !winEndsLocal || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      if (editingWindow) {
+        await patchOfferingWindow({
+          cruiseId: cruise.id,
+          windowId: editingWindow.id,
+          cruisePortId: winStopId || null,
+          startsAt: new Date(winStartsLocal).toISOString(),
+          endsAt: new Date(winEndsLocal).toISOString(),
+          capacity: Number(winCapacity) || 20,
+          revision: cruise.revision,
+        })
+      } else {
+        const existingCount = windows.filter(w => w.cruiseOfferingId === windowModalOffering.id).length
+        await createOfferingWindow({
+          cruiseId: cruise.id,
+          cruiseOfferingId: windowModalOffering.id,
+          cruisePortId: winStopId || null,
+          seq: existingCount + 1,
+          startsAt: new Date(winStartsLocal).toISOString(),
+          endsAt: new Date(winEndsLocal).toISOString(),
+          capacity: Number(winCapacity) || 20,
+          revision: cruise.revision,
+        })
+      }
+      const label = editingWindow ? 'Đã cập nhật khung phục vụ' : 'Đã lưu khung phục vụ'
+      const offName = windowModalOffering.offeringName
+      setWindowModalOffering(null)
+      setEditingWindow(null)
+      setWinPreview(null)
+      await onMutated(`${label} cho "${offName}".`)
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu khung phục vụ.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDeleteWindow(win: OfferingWindowView) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteOfferingWindow({ cruiseId: cruise.id, windowId: win.id, revision: cruise.revision })
+      setConflictWindowIds(prev => prev.filter(id => id !== win.id))
+      await onMutated('Đã gỡ khung phục vụ.')
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể gỡ khung phục vụ.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRefreshWeather() {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await refreshWeatherReferences({ cruiseId: cruise.id })
+      await onMutated('Đã làm mới dữ liệu tham chiếu thời tiết cho các điểm dừng và chặng di chuyển.')
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể làm mới dữ liệu thời tiết.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleCreateWeatherReview(e: FormEvent) {
+    e.preventDefault()
+    if (busy || !wxImpact.trim() || !wxReason.trim()) {
+      setError('Vui lòng nhập nhận định ảnh hưởng và lý do quyết định đánh giá thời tiết.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await createWeatherReview({
+        cruiseId: cruise.id,
+        weatherReferenceId: wxRefId || null,
+        observedImpact: wxImpact,
+        decision: wxDecision,
+        reason: wxReason,
+      })
+      setOpenWeatherReview(false)
+      await onMutated('Đã ghi nhận đánh giá thời tiết theo thẩm quyền.')
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu đánh giá thời tiết.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const activeAsmAssignment = assignments.find(a => a.active && a.assignmentType === 'ACTIVITY_SERVICE_MANAGER')
+
+  return (
+    <div className={styles.stack}>
+      {error && <Notice tone="error" title="Thao tác chưa hoàn tất">{error}</Notice>}
+
+      {/* PL-08: Assignment & Rental Teams (Resources workspace only) */}
+      {mode === 'resources' && (
+      <Panel title="Phân công phụ trách & đội ngũ thuê ngoài">
+        <div className={styles.stack}>
+          <div>
+            <strong>Phân công điều phối dịch vụ & hoạt động: </strong>
+            {activeAsmAssignment ? (
+              <Badge label="Đã phân công Quản lý hoạt động & dịch vụ" tone="success" />
+            ) : (
+              <Badge label="Chưa phân công" tone="warning" />
+            )}
+          </div>
+          {canEditTeamsAndAssign && renderAsmPicker && (
+            <div className={styles.stack}>
+              {renderAsmPicker({
+                selectedId: selectedAsm?.id ?? null,
+                onSelect: setSelectedAsm,
+              })}
+              <div className={styles.actionRow}>
+                <Button type="button" tone="primary" size="compact" autoWidth disabled={!selectedAsm || busy} onClick={() => void handleAssignAsm()}>
+                  Phân công Quản lý hoạt động & dịch vụ
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {cruise.teams.length > 0 && (
+            <DataTable
+              label="Đội ngũ thuê ngoài đã gán"
+              headers={['Vai trò đội ngũ', 'Số nhân sự', 'Số ngày tính công', 'Đơn giá / ngày', 'Tổng chi phí']}
+              numericColumns={[1, 2, 3, 4]}
+            >
+              {cruise.teams.map(t => (
+                <tr key={t.id}>
+                  <td className={styles.nowrap}><strong>{TEAM_ROLE_LABELS[t.teamRole]}</strong></td>
+                  <td className={styles.numericCell}>{t.headcountInfo} người</td>
+                  <td className={styles.numericCell}>{t.billableDays} ngày</td>
+                  <td className={styles.numericCell}>{formatVndAmount(t.dayRateVnd)}</td>
+                  <td className={styles.numericCell}><strong>{formatVndAmount(t.totalCostVnd)}</strong></td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+
+          {canEditTeamsAndAssign && (
+            <form className={styles.formStack} onSubmit={handleSaveTeams} noValidate>
+              <div className={styles.formGrid}>
+                <Field htmlFor="team-ship" label="Đội thuyền viên vận hành (bao phủ suốt chuyến)">
+                  <select id="team-ship" value={shipCrewTeamId} onChange={e => setShipCrewTeamId(e.target.value)}>
+                    <option value="">— Chọn đội thuyền viên —</option>
+                    {shipCrewOptions.map(t => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {formatVndAmount(t.pricePerDayVnd)}/ngày)</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field htmlFor="team-hk" label="Đội buồng phòng & phục vụ (bao phủ suốt chuyến)">
+                  <select id="team-hk" value={housekeepingTeamId} onChange={e => setHousekeepingTeamId(e.target.value)}>
+                    <option value="">— Chọn đội buồng phòng —</option>
+                    {housekeepingOptions.map(t => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {formatVndAmount(t.pricePerDayVnd)}/ngày)</option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <div className={styles.actionRow}>
+                <Button type="submit" tone="primary" size="compact" autoWidth busy={busy}>Lưu đội ngũ thuê ngoài</Button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Panel>
+      )}
+
+      {/* TASK 02 & TASK 03: Program-first Activity Workspace */}
+      {mode === 'program' && (
+      <Panel
+        title={`Chương trình đã bố trí (${offerings.length} dịch vụ · ${windows.length} khung giờ)`}
+        actions={
+          canEditCommercial && stops.length > 0 ? (
+            <Button
+              type="button"
+              tone={showDiscovery ? 'secondary' : 'primary'}
+              size="compact"
+              autoWidth
+              onClick={() => setShowDiscovery(v => !v)}
+            >
+              {showDiscovery ? 'Thu gọn tra cứu' : 'Thêm hoạt động trên bờ'}
+            </Button>
+          ) : undefined
+        }
+      >
+        {offerings.length === 0 ? (
+          <Empty title="Chưa có dịch vụ hoặc hoạt động nào trong chương trình chuyến" />
+        ) : (
+          <div className={styles.stack}>
+            {windows.length > 0 && (
+              <div className={styles.stack} style={{ gap: 8 }}>
+                <strong>Lịch khung giờ hoạt động theo thời gian & điểm dừng</strong>
+                {[...windows]
+                  .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+                  .map(w => {
+                    const parent = offerings.find(o => o.id === w.cruiseOfferingId)
+                    const stop = stops.find(s => s.id === w.cruisePortId)
+                    const isConflicting = conflictWindowIds.includes(w.id)
+                    return (
+                      <div key={w.id} className={styles.readinessCard}>
+                        <div className={styles.cardHeaderRow}>
+                          <div>
+                            <strong>{parent?.offeringName ?? 'Dịch vụ chương trình'}</strong>{' '}
+                            {stop && <span className={styles.metaText}>· Điểm dừng #{stop.seq} ({stop.portCode})</span>}
+                          </div>
+                          <div className={styles.actionRow}>
+                            <Badge
+                              label={parent?.sourceKind === 'SHIP_INCLUDED' ? 'Hoạt động tàu' : 'Dịch vụ thương mại'}
+                              tone={parent?.sourceKind === 'SHIP_INCLUDED' ? 'neutral' : 'success'}
+                            />
+                            {isConflicting ? <Badge label="Xung đột đơn giá / chế độ" tone="error" /> : <Badge label="Đã lưu" tone="success" />}
+                          </div>
+                        </div>
+                        <div className={styles.cardHeaderRow}>
+                          <span className={styles.metaText}>
+                            Thời gian: <strong>{formatVnDateTime(w.startsAt)} → {formatVnDateTime(w.endsAt)}</strong> · Sức chứa: <strong>{w.capacity} khách</strong>
+                          </span>
+                          {canEditCommercial && parent && !parent.frozen && (
+                            <div className={styles.actionRow}>
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                disabled={busy}
+                                onClick={() => {
+                                  setWindowModalOffering(parent)
+                                  setEditingWindow(w)
+                                  setWinStopId(w.cruisePortId ?? '')
+                                  setWinStartsLocal(isoToVnDatetimeLocal(w.startsAt))
+                                  setWinEndsLocal(isoToVnDatetimeLocal(w.endsAt))
+                                  setWinCapacity(String(w.capacity))
+                                  setWinPreview(null)
+                                }}
+                              >
+                                Sửa khung giờ
+                              </Button>
+                              <Button type="button" tone="text" size="compact" autoWidth disabled={busy} onClick={() => void handleDeleteWindow(w)}>
+                                Xóa khung giờ
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+              </div>
+            )}
+
+            <div className={styles.stack} style={{ gap: 8 }}>
+              <strong>Danh mục dịch vụ trong chương trình ({offerings.length})</strong>
+              <DataTable
+                label="Dịch vụ và hoạt động trong chuyến"
+                headers={['Dịch vụ / Hoạt động', 'Nguồn', 'Chế độ bao phủ', 'Đơn giá / khách', 'Khung phục vụ', '']}
+                numericColumns={[3]}
+              >
+                {offerings.map(off => {
+                  const offWindows = windows.filter(w => w.cruiseOfferingId === off.id)
+                  const needsWindow = off.coverageMode === 'SCHEDULED_WINDOWS' && offWindows.length === 0
+                  return (
+                    <tr key={off.id}>
+                      <td className={styles.nowrap}><strong>{off.offeringName}</strong></td>
+                      <td className={styles.nowrap}>
+                        <Badge
+                          label={off.sourceKind === 'SHIP_INCLUDED' ? 'Hoạt động tàu' : 'Dịch vụ thương mại'}
+                          tone={off.sourceKind === 'SHIP_INCLUDED' ? 'neutral' : 'success'}
+                        />
+                      </td>
+                      <td className={styles.nowrap}>
+                        {canEditCommercial && !off.frozen && off.sourceKind === 'COMMERCIAL' ? (
+                          <select
+                            aria-label={`Chế độ bao phủ ${off.offeringName}`}
+                            value={off.coverageMode}
+                            disabled={busy}
+                            onChange={e => void handleToggleCoverageMode(off, e.target.value as CoverageMode)}
+                          >
+                            <option value="FULL_VOYAGE">Suốt chuyến</option>
+                            <option value="SCHEDULED_WINDOWS">Theo khung phục vụ</option>
+                          </select>
+                        ) : (
+                          COVERAGE_MODE_LABELS[off.coverageMode]
+                        )}
+                      </td>
+                      <td className={styles.numericCell}>
+                        {off.sourceKind === 'SHIP_INCLUDED' ? 'Bao gồm theo tàu' : formatVndAmount(off.pricePerPassengerVnd)}
+                      </td>
+                      <td className={styles.nowrap}>
+                        {needsWindow ? (
+                          <Badge label="Cần thêm khung phục vụ" tone="warning" />
+                        ) : (
+                          `${offWindows.length} khung`
+                        )}
+                      </td>
+                      <td>
+                        {canEditCommercial && !off.frozen && (
+                          <div className={styles.actionRow}>
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => {
+                                setWindowModalOffering(off)
+                                setEditingWindow(null)
+                                setWinStopId(stops[0]?.id ?? '')
+                                setWinStartsLocal('')
+                                setWinEndsLocal('')
+                                setWinCapacity(String(cruise.effectiveMaxPassengers || cruise.maxPassengers || 20))
+                                setWinPreview(null)
+                              }}
+                            >
+                              Thêm khung giờ
+                            </Button>
+                            <Button type="button" tone="text" size="compact" autoWidth disabled={busy} onClick={() => void handleDeleteOffering(off)}>
+                              Gỡ khỏi chương trình
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </DataTable>
+            </div>
+          </div>
+        )}
+      </Panel>
+      )}
+
+      {/* TASK 01 & TASK 03: Contextual Tour Discovery (opens on demand or via ?stopId= deep-link; card layout with zero hidden CTAs) */}
+      {mode === 'program' && canEditCommercial && stops.length > 0 && showDiscovery && (
+        <Panel title="Tra cứu hoạt động trên bờ khả thi theo điểm dừng">
+          <div className={styles.stack}>
+            <form className={styles.formGrid} onSubmit={handleDiscoverShoreActivities} noValidate>
+              <Field htmlFor="disc-stop" label="Điểm dừng trên hải trình *">
+                <select
+                  id="disc-stop"
+                  value={activeDiscoveryStopId}
+                  onChange={e => {
+                    setDiscoveryStopId(e.target.value)
+                    invalidateDiscovery()
+                  }}
+                >
+                  {stops.map(s => (
+                    <option key={s.id} value={s.id}>
+                      Điểm dừng #{s.seq} · {s.portCode} ({formatVnDateTime(s.arrivalAt)} → {formatVnDateTime(s.departureAt)})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field htmlFor="disc-start" label="Giờ khởi hành tour dự kiến (tùy chọn)">
+                <input
+                  id="disc-start"
+                  type="datetime-local"
+                  value={proposedStartLocal}
+                  onChange={e => {
+                    setProposedStartLocal(e.target.value)
+                    invalidateDiscovery()
+                  }}
+                />
+              </Field>
+              <Field htmlFor="disc-pax" label="Số khách dự kiến">
+                <input
+                  id="disc-pax"
+                  type="number"
+                  min={1}
+                  value={requestedHeadcount}
+                  onChange={e => {
+                    const nextVal = e.target.value
+                    setRequestedHeadcount(nextVal)
+                    invalidateDiscovery()
+                    const parsed = Number(nextVal)
+                    if (Number.isInteger(parsed) && parsed >= 1 && activeDiscoveryStopId) {
+                      void runDiscovery(activeDiscoveryStopId, nextVal)
+                    }
+                  }}
+                />
+              </Field>
+              <div style={{ alignSelf: 'end' }}>
+                <Button type="submit" tone="secondary" autoWidth busy={discovering}>
+                  {discovering ? 'Đang tra cứu…' : 'Tra cứu lại'}
+                </Button>
+              </div>
+            </form>
+
+            {isDiscoveryCurrent && discoveryResult && (
+              <div className={styles.stack}>
+                <p className={styles.metaText} style={{ margin: 0 }}>
+                  Điểm dừng đang tra cứu: <strong>#{stops.find(s => s.id === discoveryResult.stopId)?.seq ?? '—'} {stops.find(s => s.id === discoveryResult.stopId)?.portCode ?? ''}</strong> ·{' '}
+                  Số khách đang kiểm tra: <strong>{requestedHeadcount} khách</strong> ·{' '}
+                  Khung xuống bờ → hạn trở lại tàu: {formatVnDateTime(discoveryResult.earliestDisembarkAt)} → {formatVnDateTime(discoveryResult.allAboardDeadlineAt)} ·{' '}
+                  Thời gian khả dụng trên bờ: <strong>{formatDurationVi(discoveryResult.shoreAvailableMinutes)}</strong>
+                </p>
+                {discoveryResult.activities.length === 0 ? (
+                  <Empty title="Không tìm thấy hoạt động trên bờ nào tại cảng dừng này" />
+                ) : (
+                  <div className={styles.stack} style={{ gap: 10 }}>
+                    {discoveryResult.activities.map(act => {
+                      const existingOff = offerings.find(o => o.offeringId === act.offeringId)
+                      const hasCapacityBlocker = act.issues.some(i => i.code === 'CAPACITY_EXCEEDED')
+                      return (
+                        <div key={act.offeringId} className={styles.readinessCard}>
+                          <div className={styles.cardHeaderRow}>
+                            <div>
+                              <strong>{act.offeringName}</strong>{' '}
+                              <span className={styles.metaText}>({act.offeringCode})</span>
+                            </div>
+                            <div className={styles.actionRow}>
+                              {existingOff && <Badge label="Đã có trong chương trình" tone="neutral" />}
+                              <Badge
+                                label={act.status === 'FEASIBLE' ? 'Phù hợp' : act.status === 'BLOCKED' ? 'Không phù hợp' : 'Thiếu dữ liệu'}
+                                tone={act.status === 'FEASIBLE' ? 'success' : act.status === 'BLOCKED' ? 'error' : 'warning'}
+                              />
+                            </div>
+                          </div>
+                          <div className={styles.metaText}>
+                            Thời lượng cần: <strong>{formatDurationVi(act.requiredTourMinutes)}</strong> ·{' '}
+                            Sức chứa xác nhận: <strong>{act.confirmedCapacity !== null ? `${act.confirmedCapacity} khách` : '—'}</strong> ·{' '}
+                            Khung khả thi:{' '}
+                            <strong>
+                              {act.feasibleIntervalStart && act.feasibleIntervalEnd
+                                ? `${formatVnDateTime(act.feasibleIntervalStart)} → ${formatVnDateTime(act.feasibleIntervalEnd)}`
+                                : '—'}
+                            </strong>
+                          </div>
+                          <div className={styles.cardHeaderRow}>
+                            <span className={styles.metaText}>
+                              {act.issues.length > 0
+                                ? act.issues.map(i => i.message).join('; ')
+                                : act.slackMinutes !== null
+                                  ? `${formatSlackVi(act.slackMinutes)} trước hạn trở lại tàu`
+                                  : 'Đạt điều kiện khung giờ, sức chứa và hợp đồng'}
+                            </span>
+                            <div className={styles.actionRow}>
+                              {act.status === 'BLOCKED' && hasCapacityBlocker && act.confirmedCapacity !== null && (
+                                <Button
+                                  type="button"
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  disabled={discovering}
+                                  onClick={() => {
+                                    const nextCap = String(act.confirmedCapacity)
+                                    setRequestedHeadcount(nextCap)
+                                    void runDiscovery(activeDiscoveryStopId, nextCap)
+                                  }}
+                                >
+                                  Sử dụng {act.confirmedCapacity} khách
+                                </Button>
+                              )}
+                              {act.status === 'FEASIBLE' && act.placementId && act.candidateRateId && (
+                                existingOff ? (
+                                  <Button
+                                    type="button"
+                                    tone="secondary"
+                                    size="compact"
+                                    autoWidth
+                                    disabled={busy || !isDiscoveryCurrent}
+                                    onClick={() => {
+                                      const startIso = act.feasibleIntervalStart ?? act.earliestStartAt
+                                      const durMin = act.requiredTourMinutes ?? 120
+                                      const endIso = startIso
+                                        ? new Date(new Date(startIso).getTime() + durMin * 60_000).toISOString()
+                                        : act.feasibleIntervalEnd
+                                      setWindowModalOffering(existingOff)
+                                      setEditingWindow(null)
+                                      setWinStopId(activeDiscoveryStopId)
+                                      setWinStartsLocal(isoToVnDatetimeLocal(startIso))
+                                      setWinEndsLocal(isoToVnDatetimeLocal(endIso))
+                                      setWinCapacity(String(Math.min(act.confirmedCapacity ?? 24, Number(requestedHeadcount) || 24)))
+                                      setWinPreview(null)
+                                    }}
+                                  >
+                                    Thêm khung giờ
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    tone="primary"
+                                    size="compact"
+                                    autoWidth
+                                    disabled={busy || !isDiscoveryCurrent}
+                                    onClick={() => openScheduleTourModal(act)}
+                                  >
+                                    Bố trí hoạt động
+                                  </Button>
+                                )
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Panel>
+      )}
+
+      {/* PL-10: Weather Reference & Human Review (Resources workspace only) */}
+      {mode === 'resources' && (
+      <Panel
+        title={`Tham chiếu thời tiết & đánh giá (${weatherRefs.length} điểm tham chiếu · ${weatherReviews.length} đánh giá)`}
+        actions={
+          <div className={styles.actionRow}>
+            <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRefreshWeather()}>
+              Làm mới thời tiết
+            </Button>
+            {(canEditTeamsAndAssign || canEditCommercial) && (
+              <Button
+                type="button"
+                tone="primary"
+                size="compact"
+                autoWidth
+                onClick={() => {
+                  setWxRefId(weatherRefs[0]?.id ?? '')
+                  setWxImpact('')
+                  setWxDecision('MONITOR')
+                  setWxReason('')
+                  setOpenWeatherReview(true)
+                }}
+              >
+                Ghi nhận đánh giá thời tiết
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <div className={styles.stack}>
+          <p className={styles.metaText} style={{ margin: 0 }}>
+            Dữ liệu thời tiết chỉ mang tính tham chiếu hỗ trợ rà soát. Thiếu dữ liệu hoặc quá hạn dự báo không đồng nghĩa an toàn hay tự động hủy chuyến.
+          </p>
+          {weatherRefs.length === 0 ? (
+            <Empty title="Chưa có dữ liệu tham chiếu thời tiết" />
+          ) : (
+            <DataTable label="Tham chiếu thời tiết" headers={['Vị trí', 'Nguồn', 'Thời điểm dự báo', 'Trạng thái dữ liệu', 'Cảnh báo nguồn']}>
+              {weatherRefs.map(wx => (
+                <tr key={wx.id}>
+                  <td className={styles.nowrap}><strong>{wx.locationLabel}</strong></td>
+                  <td className={styles.nowrap}>{wx.providerSource}</td>
+                  <td className={styles.nowrap}>{formatVnDateTime(wx.forecastValidAt)}</td>
+                  <td className={styles.nowrap}>
+                    <Badge
+                      label={wx.availabilityStatus === 'AVAILABLE' ? 'Có dữ liệu' : wx.availabilityStatus === 'STALE' ? 'Dữ liệu cũ' : 'Chưa có dữ liệu'}
+                      tone={wx.availabilityStatus === 'AVAILABLE' ? 'success' : 'warning'}
+                    />
+                  </td>
+                  <td>{wx.sourceWarning ?? '—'}</td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+          {weatherReviews.length > 0 && (
+            <DataTable label="Lịch sử đánh giá thời tiết" headers={['Thời điểm', 'Ảnh hưởng ghi nhận', 'Quyết định', 'Lý do', 'Trạng thái']}>
+              {weatherReviews.map(rev => (
+                <tr key={rev.id}>
+                  <td className={styles.nowrap}>{formatVnDateTime(rev.reviewedAt)}</td>
+                  <td>{rev.observedImpact}</td>
+                  <td className={styles.nowrap}><strong>{rev.decision}</strong></td>
+                  <td>{rev.reason}</td>
+                  <td className={styles.nowrap}>
+                    <Badge label={rev.reviewStatus === 'VALID' ? 'Còn hiệu lực' : 'Cần đánh giá lại'} tone={rev.reviewStatus === 'VALID' ? 'success' : 'warning'} />
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+        </div>
+      </Panel>
+      )}
+
+      {/* Integrated Contextual Tour + Window Modal (Sub-prompt D with partial-failure recovery) */}
+      {scheduleTourTarget && (
+        <Modal
+          title={`Bố trí khung giờ — ${scheduleTourTarget.offeringName}`}
+          onClose={() => { if (!busy) { setScheduleTourTarget(null); setPartialSavedOffering(null) } }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              {partialSavedOffering ? (
+                <Button type="button" tone="danger" autoWidth disabled={busy} onClick={() => void handleDiscardPartialTour()}>
+                  Gỡ dịch vụ nháp
+                </Button>
+              ) : (
+                <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setScheduleTourTarget(null)}>
+                  Hủy
+                </Button>
+              )}
+              <Button type="submit" form="cc-tour-schedule-form" tone="primary" autoWidth busy={busy}>
+                {partialSavedOffering ? 'Thử lưu khung giờ' : 'Lưu hoạt động'}
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-tour-schedule-form" className={styles.formStack} onSubmit={handleConfirmTourAndWindow} noValidate>
+            {tourModalError && <Notice tone="error" title="Chưa hoàn tất lưu khung giờ">{tourModalError}</Notice>}
+            <p className={styles.metaText} style={{ margin: 0 }}>
+              Khung khả thi liên tục do hệ thống xác nhận:{' '}
+              <strong>{formatVnDateTime(scheduleTourTarget.feasibleIntervalStart)} → {formatVnDateTime(scheduleTourTarget.feasibleIntervalEnd)}</strong> ·{' '}
+              Thời lượng tour: <strong>{formatDurationVi(scheduleTourTarget.requiredTourMinutes)}</strong>
+            </p>
+            <div className={styles.formGrid}>
+              <Field htmlFor="tour-win-start" label="Bắt đầu phục vụ *">
+                <input id="tour-win-start" type="datetime-local" value={tourWinStart} onChange={e => setTourWinStart(e.target.value)} />
+              </Field>
+              <Field htmlFor="tour-win-end" label="Kết thúc phục vụ *">
+                <input id="tour-win-end" type="datetime-local" value={tourWinEnd} onChange={e => setTourWinEnd(e.target.value)} />
+              </Field>
+            </div>
+            <Field htmlFor="tour-win-cap" label="Sức chứa khung phục vụ (khách) *" hint={`Tối đa đối tác xác nhận: ${scheduleTourTarget.confirmedCapacity ?? '—'} khách.`}>
+              <input id="tour-win-cap" type="number" min={1} value={tourWinCap} onChange={e => setTourWinCap(e.target.value)} />
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {/* Add / Edit Offering Window Modal */}
+      {windowModalOffering && (
+        <Modal
+          title={`${editingWindow ? 'Chỉnh sửa khung phục vụ' : 'Thêm khung phục vụ'} — ${windowModalOffering.offeringName}`}
+          onClose={() => { if (!busy) { setWindowModalOffering(null); setEditingWindow(null) } }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setWindowModalOffering(null); setEditingWindow(null) }}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => void handlePreviewWindow()}>Kiểm tra khả thi</Button>
+              <Button type="submit" form="cc-win-form" tone="primary" autoWidth busy={busy}>
+                Lưu khung giờ
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-win-form" className={styles.formStack} onSubmit={handleSaveWindow} noValidate>
+            <Field htmlFor="win-stop" label="Điểm dừng gắn liền (nếu là hoạt động bờ)">
+              <select id="win-stop" value={winStopId} onChange={e => setWinStopId(e.target.value)}>
+                <option value="">— Hoạt động trên tàu / không gắn điểm dừng —</option>
+                {stops.map(s => <option key={s.id} value={s.id}>#{s.seq} {s.portCode}</option>)}
+              </select>
+            </Field>
+            <div className={styles.formGrid}>
+              <Field htmlFor="win-start" label="Bắt đầu *">
+                <input id="win-start" type="datetime-local" value={winStartsLocal} onChange={e => setWinStartsLocal(e.target.value)} />
+              </Field>
+              <Field htmlFor="win-end" label="Kết thúc *">
+                <input id="win-end" type="datetime-local" value={winEndsLocal} onChange={e => setWinEndsLocal(e.target.value)} />
+              </Field>
+            </div>
+            <Field htmlFor="win-cap" label="Sức chứa khung phục vụ (khách) *">
+              <input id="win-cap" type="number" min={1} value={winCapacity} onChange={e => setWinCapacity(e.target.value)} />
+            </Field>
+            {winPreview && (
+              <Notice tone={winPreview.status === 'FEASIBLE' ? 'success' : 'warning'} title={`Kết quả kiểm tra: ${winPreview.status === 'FEASIBLE' ? 'Khả thi' : 'Cần điều chỉnh'}`}>
+                {winPreview.issues.length === 0
+                  ? 'Khung thời gian phù hợp với lịch dừng cảng, sức chứa và hiệu lực đơn giá.'
+                  : winPreview.issues.map(i => i.message).join('; ')}
+              </Notice>
+            )}
+          </form>
+        </Modal>
+      )}
+
+      {/* Weather Review Modal */}
+      {openWeatherReview && (
+        <Modal
+          title="Ghi nhận đánh giá thời tiết"
+          onClose={() => { if (!busy) setOpenWeatherReview(false) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setOpenWeatherReview(false)}>Hủy</Button>
+              <Button type="submit" form="cc-wx-review-form" tone="primary" autoWidth busy={busy}>Lưu đánh giá</Button>
+            </div>
+          }
+        >
+          <form id="cc-wx-review-form" className={styles.formStack} onSubmit={handleCreateWeatherReview} noValidate>
+            <Field htmlFor="wx-ref" label="Điểm tham chiếu thời tiết">
+              <select id="wx-ref" value={wxRefId} onChange={e => setWxRefId(e.target.value)}>
+                <option value="">— Đánh giá chung toàn chuyến —</option>
+                {weatherRefs.map(wx => <option key={wx.id} value={wx.id}>{wx.locationLabel} ({formatVnDateTime(wx.forecastValidAt)})</option>)}
+              </select>
+            </Field>
+            <Field htmlFor="wx-impact" label="Ảnh hưởng quan sát được *">
+              <input id="wx-impact" type="text" value={wxImpact} onChange={e => setWxImpact(e.target.value)} />
+            </Field>
+            <Field htmlFor="wx-dec" label="Quyết định xử lý *">
+              <select id="wx-dec" value={wxDecision} onChange={e => setWxDecision(e.target.value)}>
+                <option value="MONITOR">Tiếp tục theo dõi</option>
+                <option value="PROCEED">Giữ kế hoạch hiện tại</option>
+                <option value="ADJUST_SCHEDULE">Đề xuất điều chỉnh lịch</option>
+              </select>
+            </Field>
+            <Field htmlFor="wx-reason" label="Lý do & căn cứ *">
+              <input id="wx-reason" type="text" value={wxReason} onChange={e => setWxReason(e.target.value)} />
+            </Field>
+          </form>
+        </Modal>
+      )}
+    </div>
+  )
+}

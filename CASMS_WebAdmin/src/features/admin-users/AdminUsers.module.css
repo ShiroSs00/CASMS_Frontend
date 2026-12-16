@@ -1,0 +1,128 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tableContainer :global([role='region']) {
+  padding-bottom: 120px;
+}
+
+.accountCell {
+  white-space: nowrap;
+}
+
+.roleCell {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.statusCell {
+  white-space: nowrap;
+}
+
+.numericCell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.assignmentBadges {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.actionCell {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modalFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tokenBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #d5e0e4);
+  background: var(--pearl, #f8f6ec);
+}
+
+.tokenCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  word-break: break-all;
+  color: var(--navy, #0b2a4a);
+  user-select: all;
+}
+
+.tokenActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.blockerSection {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.blockerList {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.blockerList th,
+.blockerList td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, #d5e0e4);
+  vertical-align: top;
+}
+
+.blockerList code {
+  white-space: nowrap;
+}
+
+.blockerList th {
+  font-weight: 600;
+  color: var(--muted, #506777);
+  background: var(--pearl, #f8f6ec);
+}
+
+.pagerRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pageIndicator {
+  font-size: 0.875rem;
+  color: var(--muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.selfTag {
+  margin-left: 6px;
+}

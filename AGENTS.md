@@ -30,6 +30,7 @@ Use the installed UI/UX skills when relevant. Use OpenDesign's frontend-design g
 - A visual redesign must not change business rules, status meaning, role permissions, booking behavior, pricing, or approval/sale lifecycle.
 - Do not invent statuses, defaults, prices, deadlines, fees, or operational rules.
 - Preserve established Vietnamese terminology and labels. Do not expose internal implementation codes as customer-facing copy.
+- **Product Identity & Technical Abstraction (P01–P07):** CASMS is the system name and **OceVie** is the official product brand/Design System. Never expose architecture or implementation terms (`Clean Core`, `BE01A`, `V25`, `RBAC-R1/R2`, `Legacy Mode`, `CC-FE-*`, `P01..P07`, `API`, `DTO`, `Endpoint`, raw enums, HTTP status codes, stack traces, or `OPS`/`ASM`/`CM`/`CRM` abbreviations as primary labels) in standard user-facing UI, copy, or accessibility labels. Keep technical identifiers (`clean-core-*`, enums, API paths, DTOs, `backend-clean-core` mode) strictly inside code and developer diagnostics.
 - If a UI improvement requires a business decision or changes workflow semantics, stop and request clarification instead of guessing.
 
 ## Implementation workflow

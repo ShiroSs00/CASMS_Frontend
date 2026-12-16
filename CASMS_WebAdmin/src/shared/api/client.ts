@@ -1,6 +1,7 @@
 import { shipModelErrorMessage } from './ship-model-errors'
 import { prepareCreateBody } from './create-body'
 import { businessErrorMessage } from './business-errors'
+import { assertLegacyTransportAllowed } from './clean-core-env'
 import { apiPermissionRequirement, getSessionAccess, hasPermissions } from '@/shared/auth'
 
 type ApiEnvelope<T> = { success: boolean; message?: string; error?: string; code?: string; data?: T; details?: unknown; traceId?: string }
@@ -51,6 +52,7 @@ const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
 /** Authenticated asset bytes; credentials are only sent through the configured API origin. */
 export async function apiAsset(path: string, signal: AbortSignal, progress?: (loaded: number, total: number) => void, publicModel = false): Promise<ArrayBuffer> {
+  assertLegacyTransportAllowed('apiAsset')
   if (!(publicModel ? /^\/ships\/[^/]+\/public-model\/[^/]+\/assets\/[\w./-]+\.glb$/.test(path) : /^\/ships\/[^/]+\/models\/[^/]+\/assets\//.test(path) || /^\/ship-model-assets\/[a-z0-9-]{1,80}\/versions\/[a-zA-Z0-9._-]{1,80}\/assets\/[\w./-]+\.glb$/.test(path)) || path.includes('..') || /[?#\\]/.test(path)) throw new ApiError('Đường dẫn asset không hợp lệ.', 400)
   const token = publicModel ? null : accessToken, generation = sessionGeneration
   const required = apiPermissionRequirement(path)
@@ -105,6 +107,7 @@ export async function apiAsset(path: string, signal: AbortSignal, progress?: (lo
 }
 
 async function request<T>(path: string, options: RequestOptions, decode: (payload: unknown, status: number) => T): Promise<T> {
+  assertLegacyTransportAllowed(`apiRequest:${path}`)
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) query.set(key, String(value))

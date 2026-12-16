@@ -1,0 +1,2334 @@
+/**
+ * Clean Core P03 Cruise Planning Studio API adapters & strict decoders.
+ * Verified against BE V28 (256a230a): CruiseApi.java, CruiseDtos.java,
+ * ItineraryApi.java, ItineraryDtos.java, P03_1_REVISION_CONTRACT.md, P03_1_CF09_CONTRACT.md.
+ *
+ * Pure module (zero React/DOM imports) for direct Node testability.
+ */
+
+import { cleanCoreRequest } from '@/shared/api/clean-core-client'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+
+export type FeasibilityStatus = 'FEASIBLE' | 'WARNING' | 'BLOCKED' | 'UNKNOWN'
+export type CruiseStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
+export type SaleControl = 'NOT_OPEN' | 'OPEN' | 'SUSPENDED' | 'CLOSED'
+export type SaleState = 'NOT_YET_OPEN' | 'OPEN' | 'CLOSED' | 'SUSPENDED' | 'SOLD_OUT'
+export type TeamRole = 'SHIP_CREW' | 'HOUSEKEEPING_CREW'
+export type CostGroup = 'MANAGEMENT' | 'OPERATION'
+export type CostType = 'SHIP_CREW_RENTAL' | 'HOUSEKEEPING_RENTAL' | 'FUEL' | 'SHIP_PORT_FEE' | 'OTHER'
+export type CoverageMode = 'FULL_VOYAGE' | 'SCHEDULED_WINDOWS'
+
+export type FeasibilityIssue = {
+  code: string
+  severity: string
+  message: string
+  entityId: string | null
+}
+
+export type RouteLegView = {
+  id: string
+  originPortId: string
+  originPortCode: string
+  destinationPortId: string
+  destinationPortCode: string
+  shipModelVersionId: string | null
+  shipId: string | null
+  version: number
+  confirmedTravelMinutes: number
+  planningBufferMinutes: number
+  requiredSailingMinutes: number
+  distanceNauticalMiles: number | null
+  effectiveFrom: string | null
+  effectiveTo: string | null
+  status: string
+  sourceReference: string | null
+  confirmedByExternal: string | null
+  confirmedAt: string | null
+  revision: number
+}
+
+export type PortDetailView = {
+  id: string
+  code: string
+  name: string
+  countryCode: string
+  pointKind: string
+  shoreAccessConfirmed: boolean
+  latitude: number | null
+  longitude: number | null
+  status: string
+  sourceReference: string | null
+  confirmedByExternal: string | null
+  confirmedAt: string | null
+  revision: number
+}
+
+export type CruiseTemplateSummary = {
+  id: string
+  code: string
+  name: string
+  durationDays: number
+  standardRegulationIds: readonly string[]
+  status: string
+  revision: number
+}
+
+export type TemplateStopSpec = {
+  seq: number
+  portId: string
+  arrivalOffsetMinutes: number
+  departureOffsetMinutes: number
+  disembarkPrepMinutes: number | null
+  allAboardBufferMinutes: number | null
+  shipPortFeeVnd: number | null
+}
+
+export type TemplateLegSpec = {
+  seq: number
+  fromStopSeq: number
+  toStopSeq: number
+  routeLegVersionId: string | null
+}
+
+export type TemplateVersionView = {
+  id: string
+  templateId: string
+  version: number
+  durationDays: number
+  durationNights: number
+  stops: readonly TemplateStopSpec[]
+  legs: readonly TemplateLegSpec[]
+  standardRegulationIds: readonly string[]
+  status: string
+  sourceReference: string | null
+  createdAt: string | null
+}
+
+export type MaterializedStopPreview = {
+  seq: number
+  portId: string
+  portCode: string
+  countryCode: string
+  plannedArrivalAt: string
+  earliestDisembarkAt: string | null
+  allAboardDeadlineAt: string | null
+  plannedDepartureAt: string
+  portStayMinutes: number
+  shoreAvailableMinutes: number | null
+  shipPortFeeVnd: number
+}
+
+export type MaterializedLegPreview = {
+  seq: number
+  fromStopSeq: number
+  toStopSeq: number
+  fromPortId: string
+  toPortId: string
+  routeLegVersionId: string | null
+  plannedDepartureAt: string
+  plannedArrivalAt: string
+  confirmedTravelMinutes: number | null
+  planningBufferMinutes: number | null
+  requiredSailingMinutes: number | null
+  planningEarliestArrivalAt: string | null
+  allocatedSailingMinutes: number
+  slackMinutes: number | null
+  status: FeasibilityStatus
+  issues: readonly FeasibilityIssue[]
+}
+
+export type TemplateMaterializePreview = {
+  templateId: string
+  templateVersionId: string
+  shipId: string
+  departureAt: string
+  computedReturnAt: string
+  durationDays: number
+  durationNights: number
+  overallStatus: FeasibilityStatus
+  stops: readonly MaterializedStopPreview[]
+  legs: readonly MaterializedLegPreview[]
+  issues: readonly FeasibilityIssue[]
+}
+
+export type CruiseReviewEventView = {
+  id: string
+  cruiseId: string
+  decision: string
+  actorUserId: string
+  reviewedRevision: number
+  reason: string | null
+  createdAt: string
+}
+
+export type CruiseCabinTypeSummary = {
+  cabinTypeId: string
+  cabinTypeCode: string
+  cabinTypeName: string
+  minOccupancy: number
+  maxOccupancy: number
+  totalInventory: number
+  roomPriceVnd: number | null
+  priceConfigured: boolean
+  frozen: boolean
+}
+
+export type CruisePortView = {
+  id: string
+  seq: number
+  portId: string
+  portCode: string
+  countryCode: string
+  arrivalAt: string
+  departureAt: string
+  shipPortFeeVnd: number
+}
+
+export type CruiseTeamView = {
+  id: string
+  teamRole: TeamRole
+  supplierId: string
+  supplierTeamId: string
+  contractId: string
+  headcountInfo: number
+  billableDays: number
+  dayRateVnd: number
+  totalCostVnd: number
+  validFrom: string | null
+  validTo: string | null
+  frozen: boolean
+}
+
+export type ServicePackageView = {
+  id: string
+  code: string
+  name: string
+  unitPriceVnd: number
+  commissionUnitVnd: number
+  supplierPayableUnitVnd: number
+  status: string
+  frozen: boolean
+  revision: number
+  cruiseOfferingIds: readonly string[]
+}
+
+export type ReadinessBlocker = {
+  entityId: string | null
+  code: string
+  message: string
+}
+
+export type ReadinessGroupCheck = {
+  group: string
+  status: string
+  blockerCount: number
+  warningCount: number
+  unknownCount: number
+}
+
+export type CruiseDetail = {
+  id: string
+  code: string
+  title: string
+  shipId: string
+  modelVersionId: string | null
+  templateId: string | null
+  templateVersionId: string | null
+  departureAt: string
+  returnAt: string
+  saleOpenAt: string
+  saleCloseAt: string
+  scopeCountry: string
+  maxPassengers: number
+  effectiveMaxPassengers: number
+  status: CruiseStatus
+  saleControl: SaleControl
+  saleState: SaleState
+  publicDisplayEligible: boolean
+  sellable: boolean
+  transactionReady: boolean
+  departureReady: boolean
+  revision: number
+  createdBy: string | null
+  submittedBy: string | null
+  approvedBy: string | null
+  approvedAt: string | null
+  latestReviewEvent: CruiseReviewEventView | null
+  cabinTypes: readonly CruiseCabinTypeSummary[]
+  ports: readonly CruisePortView[]
+  teams: readonly CruiseTeamView[]
+  packages: readonly ServicePackageView[]
+  blockers: readonly ReadinessBlocker[]
+}
+
+export type CruiseStopDetail = {
+  id: string
+  seq: number
+  portId: string
+  portCode: string
+  countryCode: string
+  arrivalAt: string
+  earliestDisembarkAt: string | null
+  allAboardDeadlineAt: string | null
+  departureAt: string
+  shoreAccessApplicable: boolean
+  portStayMinutes: number
+  shoreAvailableMinutes: number | null
+  shipPortFeeVnd: number
+}
+
+export type CruiseLegView = {
+  id: string
+  seq: number
+  fromStopId: string
+  toStopId: string
+  fromPortId: string
+  fromPortCode: string
+  toPortId: string
+  toPortCode: string
+  routeLegVersionId: string | null
+  confirmedDurationMinutesSnapshot: number | null
+  bufferMinutesSnapshot: number | null
+  requiredSailingMinutes: number | null
+  plannedDepartureAt: string
+  plannedArrivalAt: string
+  planningEarliestArrivalAt: string | null
+  allocatedSailingMinutes: number
+  slackMinutes: number | null
+  provenanceSnapshot: string | null
+  status: FeasibilityStatus
+  issues: readonly FeasibilityIssue[]
+}
+
+export type CruiseItineraryView = {
+  cruiseId: string
+  revision: number
+  overallStatus: FeasibilityStatus
+  stops: readonly CruiseStopDetail[]
+  legs: readonly CruiseLegView[]
+  issues: readonly FeasibilityIssue[]
+}
+
+export type InsertStopOptionView = {
+  mode: string
+  feasible: boolean
+  candidateEarliestArrivalAt: string | null
+  candidateLatestDepartureAt: string | null
+  maxStayMinutes: number | null
+  requestedStayMinutes: number
+  remainingSlackMinutes: number | null
+  downstreamShiftMinutes: number | null
+  shiftedCruiseReturnAt: string | null
+  issues: readonly FeasibilityIssue[]
+}
+
+export type InsertStopPreviewResponse = {
+  cruiseId: string
+  revision: number
+  afterStopId: string
+  beforeStopId: string
+  candidatePortId: string
+  options: readonly InsertStopOptionView[]
+}
+
+export type ItineraryStopMutation = {
+  stopId: string | null
+  seq: number
+  portId: string
+  arrivalAt: string
+  earliestDisembarkAt?: string | null
+  allAboardDeadlineAt?: string | null
+  departureAt: string
+  shipPortFeeVnd?: number | null
+  timingSourceRef?: string | null
+}
+
+export type ItineraryLegMutation = {
+  seq: number
+  fromStopSeq: number
+  toStopSeq: number
+  routeLegVersionId: string | null
+}
+
+export type ItineraryMutationRequest = {
+  revision: number
+  newDepartureAt: string
+  newReturnAt: string
+  stops: readonly ItineraryStopMutation[]
+  legs: readonly ItineraryLegMutation[]
+  remapOfferingWindowToStopId?: Record<string, string>
+  removeOfferingWindowIds?: readonly string[]
+  reason?: string
+}
+
+export type AffectedEntitySummary = {
+  entityType: string
+  entityId: string | null
+  impactKind: string
+  detail: string
+}
+
+export type ItineraryPreviewResponse = {
+  cruiseId: string
+  currentRevision: number
+  candidateFingerprint: string
+  overallStatus: FeasibilityStatus
+  beforePortFeeVnd: number
+  afterPortFeeVnd: number
+  beforeBillableDays: number
+  afterBillableDays: number
+  teamCostDeltaVnd: number
+  weatherReviewsInvalidated: number
+  candidateStops: readonly CruiseStopDetail[]
+  candidateLegs: readonly MaterializedLegPreview[]
+  affectedEntities: readonly AffectedEntitySummary[]
+  issues: readonly FeasibilityIssue[]
+}
+
+export type CruiseManagerView = {
+  id: string
+  cruiseId: string
+  managerUserId: string
+  assignmentType: string
+  assignedBy: string | null
+  assignedAt: string
+  active: boolean
+}
+
+export type CruiseOfferingView = {
+  id: string
+  offeringId: string
+  placementId: string | null
+  sourceKind: string
+  supplierId: string | null
+  contractId: string | null
+  rateId: string | null
+  menuId: string | null
+  offeringName: string
+  pricePerPassengerVnd: number
+  commissionRate: number
+  coverageMode: CoverageMode
+  frozen: boolean
+}
+
+export type OfferingWindowView = {
+  id: string
+  cruiseOfferingId: string
+  cruisePortId: string | null
+  seq: number
+  startsAt: string
+  endsAt: string
+  capacity: number
+}
+
+export type EligibleActivityItem = {
+  offeringId: string
+  offeringCode: string
+  offeringName: string
+  supplierId: string
+  placementId: string | null
+  destinationId: string | null
+  destinationPortId: string | null
+  candidateRateId: string | null
+  status: FeasibilityStatus
+  requiredTourMinutes: number | null
+  earliestStartAt: string | null
+  latestStartAt: string | null
+  feasibleIntervalStart: string | null
+  feasibleIntervalEnd: string | null
+  slackMinutes: number | null
+  confirmedCapacity: number | null
+  issues: readonly FeasibilityIssue[]
+}
+
+export type EligibleActivitiesResponse = {
+  cruiseId: string
+  stopId: string
+  portId: string
+  portStayMinutes: number
+  shoreAvailableMinutes: number | null
+  earliestDisembarkAt: string | null
+  allAboardDeadlineAt: string | null
+  activities: readonly EligibleActivityItem[]
+}
+
+export type OfferingWindowPreviewResponse = {
+  cruiseId: string
+  cruiseOfferingId: string
+  status: FeasibilityStatus
+  issues: readonly FeasibilityIssue[]
+}
+
+export type WeatherReferenceView = {
+  id: string
+  cruiseId: string
+  cruisePortId: string | null
+  cruiseLegId: string | null
+  providerSource: string
+  locationLabel: string
+  latitude: number | null
+  longitude: number | null
+  forecastValidAt: string | null
+  forecastIssuedAt: string | null
+  fetchedAt: string | null
+  values: Record<string, unknown>
+  units: Record<string, string>
+  availabilityStatus: string
+  sourceWarning: string | null
+}
+
+export type WeatherReviewView = {
+  id: string
+  cruiseId: string
+  cruisePortId: string | null
+  cruiseLegId: string | null
+  offeringWindowId: string | null
+  weatherReferenceId: string | null
+  observedImpact: string
+  reviewStatus: string
+  decision: string
+  reason: string
+  actorId: string
+  actorRole: string
+  reviewedAt: string
+}
+
+export type CruiseCabinView = {
+  id: string
+  shipCabinId: string
+  cabinTypeId: string
+  cabinTypeCode: string
+  cabinCode: string
+  minOccupancy: number
+  maxOccupancy: number
+  roomPriceVnd: number | null
+  status: string
+}
+
+export type CruiseCostView = {
+  id: string
+  costGroup: CostGroup
+  costType: CostType
+  description: string
+  estimatedVnd: number
+  actualVnd: number | null
+  derivedSource: string
+}
+
+export type OccupancyScenario = {
+  label: string
+  occupancyPercent: number
+  passengers: number
+  feasible: boolean
+  roomAllocationByType: Record<string, number>
+  packageAllocation: Record<string, number>
+  projectedRoomRevenueVnd: number
+  projectedGrossPackageVnd: number
+  projectedCommissionVnd: number
+  projectedSupplierPayableVnd: number
+  projectedCompanyRevenueVnd: number
+  totalCostVnd: number
+  projectedProfitVnd: number
+  infeasibilityReason: string | null
+}
+
+export type BreakEvenResult = {
+  basis: string
+  targetProfitVnd: number
+  feasibilityStatus: string
+  minimumPassengers: number | null
+  roomAllocationByType: Record<string, number>
+  packageAllocation: Record<string, number>
+  projectedRoomRevenueVnd: number | null
+  projectedCommissionVnd: number | null
+  totalCostVnd: number | null
+  projectedProfitVnd: number | null
+  reason: string | null
+}
+
+export type CruiseEconomicsReport = {
+  cruiseId: string
+  effectiveMaxPassengers: number
+  managementCostVnd: number
+  operationCostVnd: number
+  totalCostVnd: number
+  actualRevenueVnd: number | null
+  actualCostVnd: number | null
+  actualProfitVnd: number | null
+  statedScenario: OccupancyScenario | null
+  occupancyScenarios: readonly OccupancyScenario[]
+  statedMixBreakEven: BreakEvenResult | null
+  optimisticBreakEven: BreakEvenResult | null
+  blockers: readonly string[]
+}
+
+export type CruiseReadiness = {
+  planningReady: boolean
+  approvalReady: boolean
+  sellable: boolean
+  publicDisplayEligible: boolean
+  transactionReady: boolean
+  departureReady: boolean
+  saleState: SaleState
+  blockers: readonly ReadinessBlocker[]
+  checks: readonly ReadinessGroupCheck[]
+  issues: readonly FeasibilityIssue[]
+}
+
+// --- Vietnamese Display Labels (Zero Raw Enums in UI) ---
+
+export const CRUISE_STATUS_LABELS: Readonly<Record<CruiseStatus, string>> = {
+  DRAFT: 'Bản nháp',
+  PENDING_APPROVAL: 'Chờ phê duyệt',
+  APPROVED: 'Đã phê duyệt',
+  IN_PROGRESS: 'Đang khởi hành',
+  COMPLETED: 'Đã hoàn thành',
+  CANCELLED: 'Đã hủy',
+}
+
+export const SALE_STATE_LABELS: Readonly<Record<SaleState, string>> = {
+  NOT_YET_OPEN: 'Chưa mở bán',
+  OPEN: 'Đang mở bán',
+  SUSPENDED: 'Tạm dừng bán',
+  CLOSED: 'Đã đóng bán',
+  SOLD_OUT: 'Hết phòng',
+}
+
+export const SALE_CONTROL_LABELS: Readonly<Record<SaleControl, string>> = {
+  NOT_OPEN: 'Chưa mở bán',
+  OPEN: 'Đang mở bán',
+  SUSPENDED: 'Tạm dừng bán',
+  CLOSED: 'Đã đóng bán',
+}
+
+export const COVERAGE_MODE_LABELS: Readonly<Record<CoverageMode, string>> = {
+  FULL_VOYAGE: 'Suốt chuyến',
+  SCHEDULED_WINDOWS: 'Theo khung phục vụ',
+}
+
+export const TEAM_ROLE_LABELS: Readonly<Record<TeamRole, string>> = {
+  SHIP_CREW: 'Đội thuyền viên vận hành',
+  HOUSEKEEPING_CREW: 'Đội buồng phòng & phục vụ',
+}
+
+export const COST_GROUP_LABELS: Readonly<Record<CostGroup, string>> = {
+  MANAGEMENT: 'Chi phí quản lý & đội ngũ',
+  OPERATION: 'Chi phí vận hành chuyến',
+}
+
+export const COST_TYPE_LABELS: Readonly<Record<CostType, string>> = {
+  SHIP_CREW_RENTAL: 'Thuê đội thuyền viên',
+  HOUSEKEEPING_RENTAL: 'Thuê đội buồng phòng',
+  FUEL: 'Nhiên liệu vận hành',
+  SHIP_PORT_FEE: 'Phí cảng & neo đậu',
+  OTHER: 'Chi phí vận hành khác',
+}
+
+export const READINESS_GROUP_LABELS: Readonly<Record<string, string>> = {
+  SHIP_AND_ASSIGNMENT: 'Tàu & phân công phụ trách',
+  CABIN_AND_PRICING: 'Phòng bán & giá phòng',
+  ROUTE_AND_ITINERARY: 'Tuyến di chuyển & hải trình',
+  PORT_AND_SHORE_WINDOW: 'Cảng dừng & khung lên bờ',
+  ACTIVITY_AND_SERVICE: 'Chương trình dịch vụ & hoạt động',
+  SUPPLIER_CONTRACT_AND_RATE: 'Hợp đồng & đơn giá đối tác',
+  RENTAL_TEAMS: 'Đội ngũ thuê ngoài',
+  PACKAGE_CAPACITY: 'Gói dịch vụ & sức chứa',
+  COST_COMPLETENESS: 'Dự toán chi phí',
+  REGULATIONS: 'Quy định chuyến du thuyền',
+  WEATHER_REFERENCE: 'Tham chiếu thời tiết',
+  DEPARTURE_INSPECTION: 'Kiểm tra trước khởi hành',
+  PAYMENT_READINESS: 'Sẵn sàng thanh toán',
+}
+
+export const REVIEW_DECISION_LABELS: Readonly<Record<string, string>> = {
+  SUBMITTED: 'Đã gửi phê duyệt',
+  APPROVED: 'Đã phê duyệt kế hoạch',
+  REJECTED: 'Trả lại bản nháp để chỉnh sửa',
+  CANCELLED: 'Đã hủy kế hoạch',
+}
+
+export function formatIfMatchRevision(revision: number): Record<string, string> {
+  return { 'If-Match': `"${revision}"` }
+}
+
+export function formatVnDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d)
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`
+}
+
+export function formatDurationVi(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) return 'Chưa xác nhận'
+  const abs = Math.round(Math.abs(minutes))
+  const h = Math.floor(abs / 60)
+  const m = abs % 60
+  if (h === 0) return `${m} phút`
+  if (m === 0) return `${h} giờ`
+  return `${h} giờ ${m} phút`
+}
+
+export function formatSlackVi(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) return 'Chưa xác nhận'
+  const rounded = Math.round(minutes)
+  if (rounded === 0) return 'Vừa đủ (0 phút)'
+  if (rounded < 0) return `Thiếu ${formatDurationVi(Math.abs(rounded))}`
+  return `Dư ${formatDurationVi(rounded)}`
+}
+
+export function formatRelativeOffsetVi(offsetMinutes: number): string {
+  const safe = Math.max(0, Math.round(offsetMinutes))
+  const day = Math.floor(safe / 1440) + 1
+  const rem = safe % 1440
+  const hh = String(Math.floor(rem / 60)).padStart(2, '0')
+  const mm = String(rem % 60).padStart(2, '0')
+  return `Ngày ${day} · +${hh}:${mm} (${safe.toLocaleString('vi-VN')} phút)`
+}
+
+export function formatCountryLabel(code: string | null | undefined): string {
+  if (!code) return '—'
+  const upper = code.trim().toUpperCase()
+  if (upper === 'VN') return 'Việt Nam'
+  return upper
+}
+
+export function formatBreakEvenStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case 'ACHIEVABLE':
+      return 'Khả thi đạt mục tiêu'
+    case 'INFEASIBLE':
+      return 'Không khả thi với cấu hình hiện tại'
+    case 'INSUFFICIENT_DATA':
+      return 'Chưa đủ dữ liệu giá hoặc chi phí'
+    default:
+      return status || 'Chưa xác định'
+  }
+}
+
+export function formatUnavailabilityReason(reason: string): string {
+  switch (reason) {
+    case 'SHIP_MAINTENANCE_OVERLAP':
+      return 'Tàu có lịch bảo trì trùng khung ngày khởi hành'
+    case 'COMMITTED_CRUISE_OVERLAP':
+      return 'Tàu đã được phân bổ cho chuyến khác đã phê duyệt'
+    case 'NO_AVAILABLE_CABINS':
+      return 'Không còn phòng khả dụng trong khoảng thời gian này'
+    case 'SHIP_NOT_ACTIVE':
+      return 'Tàu hiện không ở trạng thái đang khai thác'
+    default:
+      return reason
+  }
+}
+
+export function formatVndAmount(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) return 'Chưa có dữ liệu'
+  return `${Math.round(amount).toLocaleString('vi-VN')} ₫`
+}
+
+// --- Safe Decoders ---
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function malformed(code: string): never {
+  throw new CleanCoreApiError({
+    message: 'Dữ liệu kế hoạch chuyến du thuyền trả về không đúng định dạng.',
+    status: 502,
+    kind: 'malformed',
+    code,
+  })
+}
+
+function str(o: Record<string, unknown>, key: string, fallback = ''): string {
+  const v = o[key]
+  return typeof v === 'string' ? v : fallback
+}
+
+function optStr(o: Record<string, unknown>, key: string): string | null {
+  const v = o[key]
+  return typeof v === 'string' && v.trim() ? v.trim() : null
+}
+
+function num(o: Record<string, unknown>, key: string, fallback = 0): number {
+  const v = o[key]
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
+  return fallback
+}
+
+function optNum(o: Record<string, unknown>, key: string): number | null {
+  const v = o[key]
+  if (v === null || v === undefined) return null
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
+  return null
+}
+
+function decodeIssues(raw: unknown): readonly FeasibilityIssue[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).map(x => ({
+    code: str(x, 'code'),
+    severity: str(x, 'severity', 'INFO'),
+    message: str(x, 'message'),
+    entityId: optStr(x, 'entityId'),
+  }))
+}
+
+function decodeReviewEvent(raw: unknown): CruiseReviewEventView | null {
+  if (!isRecord(raw)) return null
+  return {
+    id: str(raw, 'id'),
+    cruiseId: str(raw, 'cruiseId'),
+    decision: str(raw, 'decision'),
+    actorUserId: str(raw, 'actorUserId'),
+    reviewedRevision: num(raw, 'reviewedRevision'),
+    reason: optStr(raw, 'reason'),
+    createdAt: str(raw, 'createdAt'),
+  }
+}
+
+export function decodeRouteLeg(raw: unknown): RouteLegView {
+  if (!isRecord(raw)) malformed('INVALID_ROUTE_LEG')
+  return {
+    id: str(raw, 'id'),
+    originPortId: str(raw, 'originPortId'),
+    originPortCode: str(raw, 'originPortCode'),
+    destinationPortId: str(raw, 'destinationPortId'),
+    destinationPortCode: str(raw, 'destinationPortCode'),
+    shipModelVersionId: optStr(raw, 'shipModelVersionId'),
+    shipId: optStr(raw, 'shipId'),
+    version: num(raw, 'version', 1),
+    confirmedTravelMinutes: num(raw, 'confirmedTravelMinutes'),
+    planningBufferMinutes: num(raw, 'planningBufferMinutes'),
+    requiredSailingMinutes: num(raw, 'requiredSailingMinutes'),
+    distanceNauticalMiles: optNum(raw, 'distanceNauticalMiles'),
+    effectiveFrom: optStr(raw, 'effectiveFrom'),
+    effectiveTo: optStr(raw, 'effectiveTo'),
+    status: str(raw, 'status', 'ACTIVE'),
+    sourceReference: optStr(raw, 'sourceReference'),
+    confirmedByExternal: optStr(raw, 'confirmedByExternal'),
+    confirmedAt: optStr(raw, 'confirmedAt'),
+    revision: num(raw, 'revision', 1),
+  }
+}
+
+export function decodePortDetail(raw: unknown): PortDetailView {
+  if (!isRecord(raw)) malformed('INVALID_PORT_DETAIL')
+  return {
+    id: str(raw, 'id'),
+    code: str(raw, 'code'),
+    name: str(raw, 'name'),
+    countryCode: str(raw, 'countryCode'),
+    pointKind: str(raw, 'pointKind', 'PORT'),
+    shoreAccessConfirmed: Boolean(raw.shoreAccessConfirmed),
+    latitude: optNum(raw, 'latitude'),
+    longitude: optNum(raw, 'longitude'),
+    status: str(raw, 'status', 'ACTIVE'),
+    sourceReference: optStr(raw, 'sourceReference'),
+    confirmedByExternal: optStr(raw, 'confirmedByExternal'),
+    confirmedAt: optStr(raw, 'confirmedAt'),
+    revision: num(raw, 'revision', 1),
+  }
+}
+
+export function decodeTemplateSummary(raw: unknown): CruiseTemplateSummary {
+  if (!isRecord(raw)) malformed('INVALID_TEMPLATE')
+  return {
+    id: str(raw, 'id'),
+    code: str(raw, 'code'),
+    name: str(raw, 'name'),
+    durationDays: num(raw, 'durationDays', 1),
+    standardRegulationIds: Array.isArray(raw.standardRegulationIds)
+      ? raw.standardRegulationIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    status: str(raw, 'status', 'ACTIVE'),
+    revision: num(raw, 'revision', 1),
+  }
+}
+
+export function decodeTemplateVersion(raw: unknown): TemplateVersionView {
+  if (!isRecord(raw)) malformed('INVALID_TEMPLATE_VERSION')
+  return {
+    id: str(raw, 'id'),
+    templateId: str(raw, 'templateId'),
+    version: num(raw, 'version', 1),
+    durationDays: num(raw, 'durationDays', 1),
+    durationNights: num(raw, 'durationNights', 0),
+    stops: Array.isArray(raw.stops)
+      ? raw.stops.filter(isRecord).map(s => ({
+          seq: num(s, 'seq'),
+          portId: str(s, 'portId'),
+          arrivalOffsetMinutes: num(s, 'arrivalOffsetMinutes'),
+          departureOffsetMinutes: num(s, 'departureOffsetMinutes'),
+          disembarkPrepMinutes: optNum(s, 'disembarkPrepMinutes'),
+          allAboardBufferMinutes: optNum(s, 'allAboardBufferMinutes'),
+          shipPortFeeVnd: optNum(s, 'shipPortFeeVnd'),
+        }))
+      : [],
+    legs: Array.isArray(raw.legs)
+      ? raw.legs.filter(isRecord).map(l => ({
+          seq: num(l, 'seq'),
+          fromStopSeq: num(l, 'fromStopSeq'),
+          toStopSeq: num(l, 'toStopSeq'),
+          routeLegVersionId: optStr(l, 'routeLegVersionId'),
+        }))
+      : [],
+    standardRegulationIds: Array.isArray(raw.standardRegulationIds)
+      ? raw.standardRegulationIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    status: str(raw, 'status', 'ACTIVE'),
+    sourceReference: optStr(raw, 'sourceReference'),
+    createdAt: optStr(raw, 'createdAt'),
+  }
+}
+
+function decodeMaterializedLeg(raw: unknown): MaterializedLegPreview {
+  if (!isRecord(raw)) malformed('INVALID_MAT_LEG')
+  return {
+    seq: num(raw, 'seq'),
+    fromStopSeq: num(raw, 'fromStopSeq'),
+    toStopSeq: num(raw, 'toStopSeq'),
+    fromPortId: str(raw, 'fromPortId'),
+    toPortId: str(raw, 'toPortId'),
+    routeLegVersionId: optStr(raw, 'routeLegVersionId'),
+    plannedDepartureAt: str(raw, 'plannedDepartureAt'),
+    plannedArrivalAt: str(raw, 'plannedArrivalAt'),
+    confirmedTravelMinutes: optNum(raw, 'confirmedTravelMinutes'),
+    planningBufferMinutes: optNum(raw, 'planningBufferMinutes'),
+    requiredSailingMinutes: optNum(raw, 'requiredSailingMinutes'),
+    planningEarliestArrivalAt: optStr(raw, 'planningEarliestArrivalAt'),
+    allocatedSailingMinutes: num(raw, 'allocatedSailingMinutes'),
+    slackMinutes: optNum(raw, 'slackMinutes'),
+    status: str(raw, 'status', 'UNKNOWN') as FeasibilityStatus,
+    issues: decodeIssues(raw.issues),
+  }
+}
+
+export function decodeMaterializePreview(raw: unknown): TemplateMaterializePreview {
+  if (!isRecord(raw)) malformed('INVALID_MATERIALIZE_PREVIEW')
+  return {
+    templateId: str(raw, 'templateId'),
+    templateVersionId: str(raw, 'templateVersionId'),
+    shipId: str(raw, 'shipId'),
+    departureAt: str(raw, 'departureAt'),
+    computedReturnAt: str(raw, 'computedReturnAt'),
+    durationDays: num(raw, 'durationDays', 1),
+    durationNights: num(raw, 'durationNights', 0),
+    overallStatus: str(raw, 'overallStatus', 'UNKNOWN') as FeasibilityStatus,
+    stops: Array.isArray(raw.stops)
+      ? raw.stops.filter(isRecord).map(s => ({
+          seq: num(s, 'seq'),
+          portId: str(s, 'portId'),
+          portCode: str(s, 'portCode'),
+          countryCode: str(s, 'countryCode'),
+          plannedArrivalAt: str(s, 'plannedArrivalAt'),
+          earliestDisembarkAt: optStr(s, 'earliestDisembarkAt'),
+          allAboardDeadlineAt: optStr(s, 'allAboardDeadlineAt'),
+          plannedDepartureAt: str(s, 'plannedDepartureAt'),
+          portStayMinutes: num(s, 'portStayMinutes'),
+          shoreAvailableMinutes: optNum(s, 'shoreAvailableMinutes'),
+          shipPortFeeVnd: num(s, 'shipPortFeeVnd'),
+        }))
+      : [],
+    legs: Array.isArray(raw.legs) ? raw.legs.map(decodeMaterializedLeg) : [],
+    issues: decodeIssues(raw.issues),
+  }
+}
+
+export function decodeServicePackage(raw: unknown): ServicePackageView {
+  if (!isRecord(raw)) malformed('INVALID_PACKAGE')
+  return {
+    id: str(raw, 'id'),
+    code: str(raw, 'code'),
+    name: str(raw, 'name'),
+    unitPriceVnd: num(raw, 'unitPriceVnd'),
+    commissionUnitVnd: num(raw, 'commissionUnitVnd'),
+    supplierPayableUnitVnd: num(raw, 'supplierPayableUnitVnd'),
+    status: str(raw, 'status', 'ACTIVE'),
+    frozen: Boolean(raw.frozen),
+    revision: num(raw, 'revision', 1),
+    cruiseOfferingIds: Array.isArray(raw.cruiseOfferingIds)
+      ? raw.cruiseOfferingIds.filter((x): x is string => typeof x === 'string')
+      : [],
+  }
+}
+
+export function decodeCruiseDetail(raw: unknown): CruiseDetail {
+  if (!isRecord(raw)) malformed('INVALID_CRUISE_DETAIL')
+  return {
+    id: str(raw, 'id'),
+    code: str(raw, 'code'),
+    title: str(raw, 'title'),
+    shipId: str(raw, 'shipId'),
+    modelVersionId: optStr(raw, 'modelVersionId'),
+    templateId: optStr(raw, 'templateId'),
+    templateVersionId: optStr(raw, 'templateVersionId'),
+    departureAt: str(raw, 'departureAt'),
+    returnAt: str(raw, 'returnAt'),
+    saleOpenAt: str(raw, 'saleOpenAt'),
+    saleCloseAt: str(raw, 'saleCloseAt'),
+    scopeCountry: str(raw, 'scopeCountry', 'VN'),
+    maxPassengers: num(raw, 'maxPassengers'),
+    effectiveMaxPassengers: num(raw, 'effectiveMaxPassengers'),
+    status: str(raw, 'status', 'DRAFT') as CruiseStatus,
+    saleControl: str(raw, 'saleControl', 'NOT_OPEN') as SaleControl,
+    saleState: str(raw, 'saleState', 'NOT_YET_OPEN') as SaleState,
+    publicDisplayEligible: Boolean(raw.publicDisplayEligible),
+    sellable: Boolean(raw.sellable),
+    transactionReady: Boolean(raw.transactionReady),
+    departureReady: Boolean(raw.departureReady),
+    revision: num(raw, 'revision', 1),
+    createdBy: optStr(raw, 'createdBy'),
+    submittedBy: optStr(raw, 'submittedBy'),
+    approvedBy: optStr(raw, 'approvedBy'),
+    approvedAt: optStr(raw, 'approvedAt'),
+    latestReviewEvent: decodeReviewEvent(raw.latestReviewEvent),
+    cabinTypes: Array.isArray(raw.cabinTypes)
+      ? raw.cabinTypes.filter(isRecord).map(c => ({
+          cabinTypeId: str(c, 'cabinTypeId'),
+          cabinTypeCode: str(c, 'cabinTypeCode'),
+          cabinTypeName: str(c, 'cabinTypeName'),
+          minOccupancy: num(c, 'minOccupancy', 1),
+          maxOccupancy: num(c, 'maxOccupancy', 2),
+          totalInventory: num(c, 'totalInventory'),
+          roomPriceVnd: optNum(c, 'roomPriceVnd'),
+          priceConfigured: Boolean(c.priceConfigured),
+          frozen: Boolean(c.frozen),
+        }))
+      : [],
+    ports: Array.isArray(raw.ports)
+      ? raw.ports.filter(isRecord).map(p => ({
+          id: str(p, 'id'),
+          seq: num(p, 'seq'),
+          portId: str(p, 'portId'),
+          portCode: str(p, 'portCode'),
+          countryCode: str(p, 'countryCode'),
+          arrivalAt: str(p, 'arrivalAt'),
+          departureAt: str(p, 'departureAt'),
+          shipPortFeeVnd: num(p, 'shipPortFeeVnd'),
+        }))
+      : [],
+    teams: Array.isArray(raw.teams)
+      ? raw.teams.filter(isRecord).map(t => ({
+          id: str(t, 'id'),
+          teamRole: str(t, 'teamRole', 'SHIP_CREW') as TeamRole,
+          supplierId: str(t, 'supplierId'),
+          supplierTeamId: str(t, 'supplierTeamId'),
+          contractId: str(t, 'contractId'),
+          headcountInfo: num(t, 'headcountInfo'),
+          billableDays: num(t, 'billableDays'),
+          dayRateVnd: num(t, 'dayRateVnd'),
+          totalCostVnd: num(t, 'totalCostVnd'),
+          validFrom: optStr(t, 'validFrom'),
+          validTo: optStr(t, 'validTo'),
+          frozen: Boolean(t.frozen),
+        }))
+      : [],
+    packages: Array.isArray(raw.packages) ? raw.packages.map(decodeServicePackage) : [],
+    blockers: Array.isArray(raw.blockers)
+      ? raw.blockers.filter(isRecord).map(b => ({
+          entityId: optStr(b, 'entityId'),
+          code: str(b, 'code'),
+          message: str(b, 'message'),
+        }))
+      : [],
+  }
+}
+
+function decodeStopDetail(raw: unknown): CruiseStopDetail {
+  if (!isRecord(raw)) malformed('INVALID_STOP_DETAIL')
+  return {
+    id: str(raw, 'id'),
+    seq: num(raw, 'seq'),
+    portId: str(raw, 'portId'),
+    portCode: str(raw, 'portCode'),
+    countryCode: str(raw, 'countryCode'),
+    arrivalAt: str(raw, 'arrivalAt'),
+    earliestDisembarkAt: optStr(raw, 'earliestDisembarkAt'),
+    allAboardDeadlineAt: optStr(raw, 'allAboardDeadlineAt'),
+    departureAt: str(raw, 'departureAt'),
+    shoreAccessApplicable: Boolean(raw.shoreAccessApplicable),
+    portStayMinutes: num(raw, 'portStayMinutes'),
+    shoreAvailableMinutes: optNum(raw, 'shoreAvailableMinutes'),
+    shipPortFeeVnd: num(raw, 'shipPortFeeVnd'),
+  }
+}
+
+export function decodeCruiseItinerary(raw: unknown): CruiseItineraryView {
+  if (!isRecord(raw)) malformed('INVALID_ITINERARY')
+  return {
+    cruiseId: str(raw, 'cruiseId'),
+    revision: num(raw, 'revision', 1),
+    overallStatus: str(raw, 'overallStatus', 'UNKNOWN') as FeasibilityStatus,
+    stops: Array.isArray(raw.stops) ? raw.stops.map(decodeStopDetail) : [],
+    legs: Array.isArray(raw.legs)
+      ? raw.legs.filter(isRecord).map(l => ({
+          id: str(l, 'id'),
+          seq: num(l, 'seq'),
+          fromStopId: str(l, 'fromStopId'),
+          toStopId: str(l, 'toStopId'),
+          fromPortId: str(l, 'fromPortId'),
+          fromPortCode: str(l, 'fromPortCode'),
+          toPortId: str(l, 'toPortId'),
+          toPortCode: str(l, 'toPortCode'),
+          routeLegVersionId: optStr(l, 'routeLegVersionId'),
+          confirmedDurationMinutesSnapshot: optNum(l, 'confirmedDurationMinutesSnapshot'),
+          bufferMinutesSnapshot: optNum(l, 'bufferMinutesSnapshot'),
+          requiredSailingMinutes: optNum(l, 'requiredSailingMinutes'),
+          plannedDepartureAt: str(l, 'plannedDepartureAt'),
+          plannedArrivalAt: str(l, 'plannedArrivalAt'),
+          planningEarliestArrivalAt: optStr(l, 'planningEarliestArrivalAt'),
+          allocatedSailingMinutes: num(l, 'allocatedSailingMinutes'),
+          slackMinutes: optNum(l, 'slackMinutes'),
+          provenanceSnapshot: optStr(l, 'provenanceSnapshot'),
+          status: str(l, 'status', 'UNKNOWN') as FeasibilityStatus,
+          issues: decodeIssues(l.issues),
+        }))
+      : [],
+    issues: decodeIssues(raw.issues),
+  }
+}
+
+export function decodeCruiseOffering(raw: unknown): CruiseOfferingView {
+  if (!isRecord(raw)) malformed('INVALID_CRUISE_OFFERING')
+  return {
+    id: str(raw, 'id'),
+    offeringId: str(raw, 'offeringId'),
+    placementId: optStr(raw, 'placementId'),
+    sourceKind: str(raw, 'sourceKind', 'COMMERCIAL'),
+    supplierId: optStr(raw, 'supplierId'),
+    contractId: optStr(raw, 'contractId'),
+    rateId: optStr(raw, 'rateId'),
+    menuId: optStr(raw, 'menuId'),
+    offeringName: str(raw, 'offeringName'),
+    pricePerPassengerVnd: num(raw, 'pricePerPassengerVnd'),
+    commissionRate: num(raw, 'commissionRate'),
+    coverageMode: (str(raw, 'coverageMode', 'FULL_VOYAGE') === 'SCHEDULED_WINDOWS'
+      ? 'SCHEDULED_WINDOWS'
+      : 'FULL_VOYAGE'),
+    frozen: Boolean(raw.frozen),
+  }
+}
+
+export function decodeOfferingWindow(raw: unknown): OfferingWindowView {
+  if (!isRecord(raw)) malformed('INVALID_OFFERING_WINDOW')
+  return {
+    id: str(raw, 'id'),
+    cruiseOfferingId: str(raw, 'cruiseOfferingId'),
+    cruisePortId: optStr(raw, 'cruisePortId'),
+    seq: num(raw, 'seq', 1),
+    startsAt: str(raw, 'startsAt'),
+    endsAt: str(raw, 'endsAt'),
+    capacity: num(raw, 'capacity'),
+  }
+}
+
+export function decodeCruiseCost(raw: unknown): CruiseCostView {
+  if (!isRecord(raw)) malformed('INVALID_CRUISE_COST')
+  return {
+    id: str(raw, 'id'),
+    costGroup: str(raw, 'costGroup', 'OPERATION') as CostGroup,
+    costType: str(raw, 'costType', 'OTHER') as CostType,
+    description: str(raw, 'description'),
+    estimatedVnd: num(raw, 'estimatedVnd'),
+    actualVnd: optNum(raw, 'actualVnd'),
+    derivedSource: str(raw, 'derivedSource', 'MANUAL'),
+  }
+}
+
+function decodeScenario(raw: unknown): OccupancyScenario | null {
+  if (!isRecord(raw)) return null
+  const mapNums = (v: unknown): Record<string, number> => {
+    if (!isRecord(v)) return {}
+    const out: Record<string, number> = {}
+    for (const [k, val] of Object.entries(v)) {
+      if (typeof val === 'number' && Number.isFinite(val)) out[k] = val
+    }
+    return out
+  }
+  return {
+    label: str(raw, 'label'),
+    occupancyPercent: num(raw, 'occupancyPercent'),
+    passengers: num(raw, 'passengers'),
+    feasible: Boolean(raw.feasible),
+    roomAllocationByType: mapNums(raw.roomAllocationByType),
+    packageAllocation: mapNums(raw.packageAllocation),
+    projectedRoomRevenueVnd: num(raw, 'projectedRoomRevenueVnd'),
+    projectedGrossPackageVnd: num(raw, 'projectedGrossPackageVnd'),
+    projectedCommissionVnd: num(raw, 'projectedCommissionVnd'),
+    projectedSupplierPayableVnd: num(raw, 'projectedSupplierPayableVnd'),
+    projectedCompanyRevenueVnd: num(raw, 'projectedCompanyRevenueVnd'),
+    totalCostVnd: num(raw, 'totalCostVnd'),
+    projectedProfitVnd: num(raw, 'projectedProfitVnd'),
+    infeasibilityReason: optStr(raw, 'infeasibilityReason'),
+  }
+}
+
+function decodeBreakEven(raw: unknown): BreakEvenResult | null {
+  if (!isRecord(raw)) return null
+  const mapNums = (v: unknown): Record<string, number> => {
+    if (!isRecord(v)) return {}
+    const out: Record<string, number> = {}
+    for (const [k, val] of Object.entries(v)) {
+      if (typeof val === 'number' && Number.isFinite(val)) out[k] = val
+    }
+    return out
+  }
+  return {
+    basis: str(raw, 'basis'),
+    targetProfitVnd: num(raw, 'targetProfitVnd'),
+    feasibilityStatus: str(raw, 'feasibilityStatus'),
+    minimumPassengers: optNum(raw, 'minimumPassengers'),
+    roomAllocationByType: mapNums(raw.roomAllocationByType),
+    packageAllocation: mapNums(raw.packageAllocation),
+    projectedRoomRevenueVnd: optNum(raw, 'projectedRoomRevenueVnd'),
+    projectedCommissionVnd: optNum(raw, 'projectedCommissionVnd'),
+    totalCostVnd: optNum(raw, 'totalCostVnd'),
+    projectedProfitVnd: optNum(raw, 'projectedProfitVnd'),
+    reason: optStr(raw, 'reason'),
+  }
+}
+
+export function decodeEconomicsReport(raw: unknown): CruiseEconomicsReport {
+  if (!isRecord(raw)) malformed('INVALID_ECONOMICS')
+  return {
+    cruiseId: str(raw, 'cruiseId'),
+    effectiveMaxPassengers: num(raw, 'effectiveMaxPassengers'),
+    managementCostVnd: num(raw, 'managementCostVnd'),
+    operationCostVnd: num(raw, 'operationCostVnd'),
+    totalCostVnd: num(raw, 'totalCostVnd'),
+    actualRevenueVnd: optNum(raw, 'actualRevenueVnd'),
+    actualCostVnd: optNum(raw, 'actualCostVnd'),
+    actualProfitVnd: optNum(raw, 'actualProfitVnd'),
+    statedScenario: decodeScenario(raw.statedScenario),
+    occupancyScenarios: Array.isArray(raw.occupancyScenarios)
+      ? raw.occupancyScenarios.map(decodeScenario).filter((x): x is OccupancyScenario => x !== null)
+      : [],
+    statedMixBreakEven: decodeBreakEven(raw.statedMixBreakEven),
+    optimisticBreakEven: decodeBreakEven(raw.optimisticBreakEven),
+    blockers: Array.isArray(raw.blockers) ? raw.blockers.filter((x): x is string => typeof x === 'string') : [],
+  }
+}
+
+export function decodeReadiness(raw: unknown): CruiseReadiness {
+  if (!isRecord(raw)) malformed('INVALID_READINESS')
+  return {
+    planningReady: Boolean(raw.planningReady),
+    approvalReady: Boolean(raw.approvalReady),
+    sellable: Boolean(raw.sellable),
+    publicDisplayEligible: Boolean(raw.publicDisplayEligible),
+    transactionReady: Boolean(raw.transactionReady),
+    departureReady: Boolean(raw.departureReady),
+    saleState: str(raw, 'saleState', 'NOT_YET_OPEN') as SaleState,
+    blockers: Array.isArray(raw.blockers)
+      ? raw.blockers.filter(isRecord).map(b => ({
+          entityId: optStr(b, 'entityId'),
+          code: str(b, 'code'),
+          message: str(b, 'message'),
+        }))
+      : [],
+    checks: Array.isArray(raw.checks)
+      ? raw.checks.filter(isRecord).map(c => ({
+          group: str(c, 'group'),
+          status: str(c, 'status'),
+          blockerCount: num(c, 'blockerCount'),
+          warningCount: num(c, 'warningCount'),
+          unknownCount: num(c, 'unknownCount'),
+        }))
+      : [],
+    issues: decodeIssues(raw.issues),
+  }
+}
+
+// --- API Functions ---
+
+export function listRouteLegs(params: {
+  originPortId?: string
+  destinationPortId?: string
+  status?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
+  const query: Record<string, string | undefined> = {}
+  if (params.originPortId) query.originPortId = params.originPortId
+  if (params.destinationPortId) query.destinationPortId = params.destinationPortId
+  if (params.status) query.status = params.status
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/route-legs',
+    auth: 'required',
+    query,
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeRouteLeg) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createRouteLeg(params: {
+  originPortId: string
+  destinationPortId: string
+  shipModelVersionId?: string | null
+  shipId?: string | null
+  confirmedTravelMinutes: number
+  planningBufferMinutes: number
+  distanceNauticalMiles?: number | null
+  effectiveFrom?: string | null
+  effectiveTo?: string | null
+  sourceReference?: string | null
+  confirmedByExternal?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/route-legs',
+    auth: 'required',
+    body: {
+      originPortId: params.originPortId,
+      destinationPortId: params.destinationPortId,
+      shipModelVersionId: params.shipModelVersionId || null,
+      shipId: params.shipId || null,
+      confirmedTravelMinutes: params.confirmedTravelMinutes,
+      planningBufferMinutes: params.planningBufferMinutes,
+      distanceNauticalMiles: params.distanceNauticalMiles ?? null,
+      effectiveFrom: params.effectiveFrom || null,
+      effectiveTo: params.effectiveTo || null,
+      status: 'ACTIVE',
+      sourceReference: params.sourceReference?.trim() || null,
+      confirmedByExternal: params.confirmedByExternal?.trim() || null,
+      confirmedAt: new Date().toISOString(),
+    },
+    signal: params.signal,
+    decode: decodeRouteLeg,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function retireRouteLeg(params: { id: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/route-legs/${params.id}/retire`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeRouteLeg,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function getPortDetail(params: { portId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ports/${params.portId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodePortDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruiseTemplates(params: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/cruise-templates',
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeTemplateSummary) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createCruiseTemplate(params: {
+  code: string
+  name: string
+  durationDays: number
+  standardRegulationIds?: readonly string[]
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/cruise-templates',
+    auth: 'required',
+    body: {
+      code: params.code.trim().toUpperCase(),
+      name: params.name.trim(),
+      durationDays: params.durationDays,
+      itinerarySnapshot: {},
+      standardRegulationIds: params.standardRegulationIds ?? [],
+    },
+    signal: params.signal,
+    decode: decodeTemplateSummary,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listTemplateVersions(params: { templateId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruise-templates/${params.templateId}/versions`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeTemplateVersion) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createTemplateVersion(params: {
+  templateId: string
+  durationDays: number
+  durationNights: number
+  stops: readonly TemplateStopSpec[]
+  legs: readonly TemplateLegSpec[]
+  sourceReference?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruise-templates/${params.templateId}/versions`,
+    auth: 'required',
+    body: {
+      durationDays: params.durationDays,
+      durationNights: params.durationNights,
+      stops: params.stops,
+      legs: params.legs,
+      standardRegulationIds: [],
+      sourceReference: params.sourceReference?.trim() || null,
+    },
+    signal: params.signal,
+    decode: decodeTemplateVersion,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function previewTemplateMaterialize(params: {
+  templateId: string
+  templateVersionId: string
+  shipId: string
+  departureAt: string
+  scopeCountry: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruise-templates/${params.templateId}/materialize-preview`,
+    auth: 'required',
+    body: {
+      templateVersionId: params.templateVersionId,
+      shipId: params.shipId,
+      departureAt: params.departureAt,
+      scopeCountry: params.scopeCountry.trim().toUpperCase(),
+    },
+    signal: params.signal,
+    decode: decodeMaterializePreview,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruises(params: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/cruises',
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeCruiseDetail) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function getCruiseDetail(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createCruise(params: {
+  code: string
+  title: string
+  shipId: string
+  templateId: string
+  templateVersionId: string
+  departureAt: string
+  returnAt: string
+  saleOpenAt: string
+  saleCloseAt: string
+  scopeCountry: string
+  maxPassengers: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/cruises',
+    auth: 'required',
+    body: {
+      code: params.code.trim().toUpperCase(),
+      title: params.title.trim(),
+      shipId: params.shipId,
+      templateId: params.templateId,
+      templateVersionId: params.templateVersionId,
+      departureAt: params.departureAt,
+      returnAt: params.returnAt,
+      saleOpenAt: params.saleOpenAt,
+      saleCloseAt: params.saleCloseAt,
+      scopeCountry: params.scopeCountry.trim().toUpperCase(),
+      maxPassengers: params.maxPassengers,
+    },
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- Itinerary (PL-06 / PL-07) ---
+
+export function getCruiseItinerary(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/itinerary`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeCruiseItinerary,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function previewInsertStop(params: {
+  cruiseId: string
+  revision: number
+  afterStopId: string
+  beforeStopId: string
+  candidatePortId: string
+  requestedStayMinutes: number
+  routeABId?: string | null
+  routeBCId?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/itinerary/insert-stop-preview`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      afterStopId: params.afterStopId,
+      beforeStopId: params.beforeStopId,
+      candidatePortId: params.candidatePortId,
+      requestedStayMinutes: params.requestedStayMinutes,
+      routeABId: params.routeABId || null,
+      routeBCId: params.routeBCId || null,
+    },
+    signal: params.signal,
+    decode: (raw): InsertStopPreviewResponse => {
+      if (!isRecord(raw)) malformed('INVALID_INSERT_STOP_PREVIEW')
+      return {
+        cruiseId: str(raw, 'cruiseId'),
+        revision: num(raw, 'revision'),
+        afterStopId: str(raw, 'afterStopId'),
+        beforeStopId: str(raw, 'beforeStopId'),
+        candidatePortId: str(raw, 'candidatePortId'),
+        options: Array.isArray(raw.options)
+          ? raw.options.filter(isRecord).map(o => ({
+              mode: str(o, 'mode'),
+              feasible: Boolean(o.feasible),
+              candidateEarliestArrivalAt: optStr(o, 'candidateEarliestArrivalAt'),
+              candidateLatestDepartureAt: optStr(o, 'candidateLatestDepartureAt'),
+              maxStayMinutes: optNum(o, 'maxStayMinutes'),
+              requestedStayMinutes: num(o, 'requestedStayMinutes'),
+              remainingSlackMinutes: optNum(o, 'remainingSlackMinutes'),
+              downstreamShiftMinutes: optNum(o, 'downstreamShiftMinutes'),
+              shiftedCruiseReturnAt: optStr(o, 'shiftedCruiseReturnAt'),
+              issues: decodeIssues(o.issues),
+            }))
+          : [],
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function previewItineraryMutation(params: {
+  cruiseId: string
+  body: ItineraryMutationRequest
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/itinerary/preview`,
+    auth: 'required',
+    body: params.body,
+    signal: params.signal,
+    decode: (raw): ItineraryPreviewResponse => {
+      if (!isRecord(raw)) malformed('INVALID_ITINERARY_PREVIEW')
+      return {
+        cruiseId: str(raw, 'cruiseId'),
+        currentRevision: num(raw, 'currentRevision'),
+        candidateFingerprint: str(raw, 'candidateFingerprint'),
+        overallStatus: str(raw, 'overallStatus', 'UNKNOWN') as FeasibilityStatus,
+        beforePortFeeVnd: num(raw, 'beforePortFeeVnd'),
+        afterPortFeeVnd: num(raw, 'afterPortFeeVnd'),
+        beforeBillableDays: num(raw, 'beforeBillableDays'),
+        afterBillableDays: num(raw, 'afterBillableDays'),
+        teamCostDeltaVnd: num(raw, 'teamCostDeltaVnd'),
+        weatherReviewsInvalidated: num(raw, 'weatherReviewsInvalidated'),
+        candidateStops: Array.isArray(raw.candidateStops) ? raw.candidateStops.map(decodeStopDetail) : [],
+        candidateLegs: Array.isArray(raw.candidateLegs) ? raw.candidateLegs.map(decodeMaterializedLeg) : [],
+        affectedEntities: Array.isArray(raw.affectedEntities)
+          ? raw.affectedEntities.filter(isRecord).map(e => ({
+              entityType: str(e, 'entityType'),
+              entityId: optStr(e, 'entityId'),
+              impactKind: str(e, 'impactKind'),
+              detail: str(e, 'detail'),
+            }))
+          : [],
+        issues: decodeIssues(raw.issues),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+/**
+ * Canonical V28 itinerary commit uses PUT /api/cruises/{id}/itinerary (NOT /commit).
+ */
+export function commitItineraryMutation(params: {
+  cruiseId: string
+  body: ItineraryMutationRequest
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/itinerary`,
+    auth: 'required',
+    body: params.body,
+    signal: params.signal,
+    decode: decodeCruiseItinerary,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- Assignments & Teams (PL-08) ---
+
+export function listCruiseAssignments(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/assignments`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.filter(isRecord).map(a => ({
+            id: str(a, 'id'),
+            cruiseId: str(a, 'cruiseId'),
+            managerUserId: str(a, 'managerUserId'),
+            assignmentType: str(a, 'assignmentType'),
+            assignedBy: optStr(a, 'assignedBy'),
+            assignedAt: str(a, 'assignedAt'),
+            active: Boolean(a.active),
+          }))
+        : ([] as readonly CruiseManagerView[]),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function assignCruiseManager(params: {
+  cruiseId: string
+  managerUserId: string
+  assignmentType: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/manager`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: { managerUserId: params.managerUserId, assignmentType: params.assignmentType },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function replaceCruiseTeams(params: {
+  cruiseId: string
+  teams: readonly { teamRole: TeamRole; supplierTeamId: string; contractId: string }[]
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/teams`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: params.teams,
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- Program Offerings, Windows & Discovery (PL-09) ---
+
+export function listCruiseOfferings(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/offerings`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeCruiseOffering) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function addCruiseOffering(params: {
+  cruiseId: string
+  offeringId: string
+  placementId?: string | null
+  rateId?: string | null
+  menuId?: string | null
+  coverageMode: CoverageMode
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/offerings`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      offeringId: params.offeringId,
+      placementId: params.placementId || null,
+      rateId: params.rateId || null,
+      menuId: params.menuId || null,
+      coverageMode: params.coverageMode,
+    },
+    signal: params.signal,
+    decode: decodeCruiseOffering,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function patchCruiseOffering(params: {
+  cruiseId: string
+  cruiseOfferingId: string
+  placementId?: string | null
+  rateId?: string | null
+  menuId?: string | null
+  coverageMode?: CoverageMode
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/cruises/${params.cruiseId}/offerings/${params.cruiseOfferingId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      ...(params.placementId !== undefined ? { placementId: params.placementId } : {}),
+      ...(params.rateId !== undefined ? { rateId: params.rateId } : {}),
+      ...(params.menuId !== undefined ? { menuId: params.menuId } : {}),
+      ...(params.coverageMode ? { coverageMode: params.coverageMode } : {}),
+    },
+    signal: params.signal,
+    decode: decodeCruiseOffering,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function deleteCruiseOffering(params: {
+  cruiseId: string
+  cruiseOfferingId: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'DELETE',
+    path: `/cruises/${params.cruiseId}/offerings/${params.cruiseOfferingId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruiseWindows(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/windows`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeOfferingWindow) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listStopEligibleActivities(params: {
+  cruiseId: string
+  stopId: string
+  proposedStartAt?: string
+  requestedHeadcount?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const query: Record<string, string | number | undefined> = {}
+  if (params.proposedStartAt) query.proposedStartAt = params.proposedStartAt
+  if (params.requestedHeadcount !== undefined) query.requestedHeadcount = params.requestedHeadcount
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/stops/${params.stopId}/eligible-activities`,
+    auth: 'required',
+    query,
+    signal: params.signal,
+    decode: (raw): EligibleActivitiesResponse => {
+      if (!isRecord(raw)) malformed('INVALID_ELIGIBLE_ACTIVITIES')
+      return {
+        cruiseId: str(raw, 'cruiseId'),
+        stopId: str(raw, 'stopId'),
+        portId: str(raw, 'portId'),
+        portStayMinutes: num(raw, 'portStayMinutes'),
+        shoreAvailableMinutes: optNum(raw, 'shoreAvailableMinutes'),
+        earliestDisembarkAt: optStr(raw, 'earliestDisembarkAt'),
+        allAboardDeadlineAt: optStr(raw, 'allAboardDeadlineAt'),
+        activities: Array.isArray(raw.activities)
+          ? raw.activities.filter(isRecord).map(a => ({
+              offeringId: str(a, 'offeringId'),
+              offeringCode: str(a, 'offeringCode'),
+              offeringName: str(a, 'offeringName'),
+              supplierId: str(a, 'supplierId'),
+              placementId: optStr(a, 'placementId'),
+              destinationId: optStr(a, 'destinationId'),
+              destinationPortId: optStr(a, 'destinationPortId'),
+              candidateRateId: optStr(a, 'candidateRateId'),
+              status: str(a, 'status', 'UNKNOWN') as FeasibilityStatus,
+              requiredTourMinutes: optNum(a, 'requiredTourMinutes'),
+              earliestStartAt: optStr(a, 'earliestStartAt'),
+              latestStartAt: optStr(a, 'latestStartAt'),
+              feasibleIntervalStart: optStr(a, 'feasibleIntervalStart'),
+              feasibleIntervalEnd: optStr(a, 'feasibleIntervalEnd'),
+              slackMinutes: optNum(a, 'slackMinutes'),
+              confirmedCapacity: optNum(a, 'confirmedCapacity'),
+              issues: decodeIssues(a.issues),
+            }))
+          : [],
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function previewOfferingWindow(params: {
+  cruiseId: string
+  cruiseOfferingId: string
+  cruisePortId?: string | null
+  startsAt: string
+  endsAt: string
+  capacity: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/offering-window-preview`,
+    auth: 'required',
+    body: {
+      cruiseOfferingId: params.cruiseOfferingId,
+      cruisePortId: params.cruisePortId || null,
+      startsAt: params.startsAt,
+      endsAt: params.endsAt,
+      capacity: params.capacity,
+    },
+    signal: params.signal,
+    decode: (raw): OfferingWindowPreviewResponse => {
+      if (!isRecord(raw)) malformed('INVALID_WINDOW_PREVIEW')
+      return {
+        cruiseId: str(raw, 'cruiseId'),
+        cruiseOfferingId: str(raw, 'cruiseOfferingId'),
+        status: str(raw, 'status', 'UNKNOWN') as FeasibilityStatus,
+        issues: decodeIssues(raw.issues),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createOfferingWindow(params: {
+  cruiseId: string
+  cruiseOfferingId: string
+  cruisePortId?: string | null
+  seq: number
+  startsAt: string
+  endsAt: string
+  capacity: number
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/offerings/${params.cruiseOfferingId}/windows`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      cruisePortId: params.cruisePortId || null,
+      seq: params.seq,
+      startsAt: params.startsAt,
+      endsAt: params.endsAt,
+      capacity: params.capacity,
+    },
+    signal: params.signal,
+    decode: decodeOfferingWindow,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function patchOfferingWindow(params: {
+  cruiseId: string
+  windowId: string
+  cruisePortId?: string | null
+  seq?: number
+  startsAt?: string
+  endsAt?: string
+  capacity?: number
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/cruises/${params.cruiseId}/windows/${params.windowId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      ...(params.cruisePortId !== undefined ? { cruisePortId: params.cruisePortId } : {}),
+      ...(params.seq !== undefined ? { seq: params.seq } : {}),
+      ...(params.startsAt ? { startsAt: params.startsAt } : {}),
+      ...(params.endsAt ? { endsAt: params.endsAt } : {}),
+      ...(params.capacity !== undefined ? { capacity: params.capacity } : {}),
+    },
+    signal: params.signal,
+    decode: decodeOfferingWindow,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function deleteOfferingWindow(params: {
+  cruiseId: string
+  windowId: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'DELETE',
+    path: `/cruises/${params.cruiseId}/windows/${params.windowId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- Weather (PL-10) ---
+
+export function listWeatherReferences(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/weather-references`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.filter(isRecord).map(w => ({
+            id: str(w, 'id'),
+            cruiseId: str(w, 'cruiseId'),
+            cruisePortId: optStr(w, 'cruisePortId'),
+            cruiseLegId: optStr(w, 'cruiseLegId'),
+            providerSource: str(w, 'providerSource'),
+            locationLabel: str(w, 'locationLabel'),
+            latitude: optNum(w, 'latitude'),
+            longitude: optNum(w, 'longitude'),
+            forecastValidAt: optStr(w, 'forecastValidAt'),
+            forecastIssuedAt: optStr(w, 'forecastIssuedAt'),
+            fetchedAt: optStr(w, 'fetchedAt'),
+            values: isRecord(w.values) ? w.values : {},
+            units: isRecord(w.units) ? (w.units as Record<string, string>) : {},
+            availabilityStatus: str(w, 'availabilityStatus', 'UNAVAILABLE'),
+            sourceWarning: optStr(w, 'sourceWarning'),
+          }))
+        : ([] as readonly WeatherReferenceView[]),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function refreshWeatherReferences(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/weather-references/refresh`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.length : 0),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listWeatherReviews(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/weather-reviews`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.filter(isRecord).map(r => ({
+            id: str(r, 'id'),
+            cruiseId: str(r, 'cruiseId'),
+            cruisePortId: optStr(r, 'cruisePortId'),
+            cruiseLegId: optStr(r, 'cruiseLegId'),
+            offeringWindowId: optStr(r, 'offeringWindowId'),
+            weatherReferenceId: optStr(r, 'weatherReferenceId'),
+            observedImpact: str(r, 'observedImpact'),
+            reviewStatus: str(r, 'reviewStatus'),
+            decision: str(r, 'decision'),
+            reason: str(r, 'reason'),
+            actorId: str(r, 'actorId'),
+            actorRole: str(r, 'actorRole'),
+            reviewedAt: str(r, 'reviewedAt'),
+          }))
+        : ([] as readonly WeatherReviewView[]),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createWeatherReview(params: {
+  cruiseId: string
+  cruisePortId?: string | null
+  cruiseLegId?: string | null
+  offeringWindowId?: string | null
+  weatherReferenceId?: string | null
+  observedImpact: string
+  decision: string
+  reason: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/weather-reviews`,
+    auth: 'required',
+    body: {
+      cruisePortId: params.cruisePortId || null,
+      cruiseLegId: params.cruiseLegId || null,
+      offeringWindowId: params.offeringWindowId || null,
+      weatherReferenceId: params.weatherReferenceId || null,
+      observedImpact: params.observedImpact.trim(),
+      decision: params.decision,
+      reason: params.reason.trim(),
+    },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- Packages, Cabins, Costs & Economics (PL-11 / PL-12) ---
+
+export function listCruisePackages(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/packages`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeServicePackage) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createCruisePackage(params: {
+  cruiseId: string
+  code: string
+  name: string
+  cruiseOfferingIds: readonly string[]
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/packages`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      code: params.code.trim().toUpperCase(),
+      name: params.name.trim(),
+      cruiseOfferingIds: params.cruiseOfferingIds,
+    },
+    signal: params.signal,
+    decode: decodeServicePackage,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function patchCruisePackage(params: {
+  cruiseId: string
+  packageId: string
+  name: string
+  status?: string
+  cruiseOfferingIds: readonly string[]
+  packageRevision: number
+  cruiseRevision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/cruises/${params.cruiseId}/packages/${params.packageId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.cruiseRevision),
+    body: {
+      name: params.name.trim(),
+      ...(params.status ? { status: params.status } : {}),
+      cruiseOfferingIds: params.cruiseOfferingIds,
+      revision: params.packageRevision,
+    },
+    signal: params.signal,
+    decode: decodeServicePackage,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function deleteCruisePackage(params: {
+  cruiseId: string
+  packageId: string
+  cruiseRevision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'DELETE',
+    path: `/cruises/${params.cruiseId}/packages/${params.packageId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.cruiseRevision),
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruiseCabins(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/cabins`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.filter(isRecord).map(c => ({
+            id: str(c, 'id'),
+            shipCabinId: str(c, 'shipCabinId'),
+            cabinTypeId: str(c, 'cabinTypeId'),
+            cabinTypeCode: str(c, 'cabinTypeCode'),
+            cabinCode: str(c, 'cabinCode'),
+            minOccupancy: num(c, 'minOccupancy', 1),
+            maxOccupancy: num(c, 'maxOccupancy', 2),
+            roomPriceVnd: optNum(c, 'roomPriceVnd'),
+            status: str(c, 'status', 'AVAILABLE'),
+          }))
+        : ([] as readonly CruiseCabinView[]),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function putCruiseCabinPrices(params: {
+  cruiseId: string
+  prices: readonly { cabinTypeId: string; roomPriceVnd: number }[]
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/cabin-prices`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: params.prices,
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruiseCosts(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/costs`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeCruiseCost) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createCruiseCost(params: {
+  cruiseId: string
+  costGroup: CostGroup
+  costType: CostType
+  description: string
+  estimatedVnd: number
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/costs`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      costGroup: params.costGroup,
+      costType: params.costType,
+      description: params.description.trim(),
+      estimatedVnd: params.estimatedVnd,
+    },
+    signal: params.signal,
+    decode: decodeCruiseCost,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function patchCruiseCost(params: {
+  cruiseId: string
+  costId: string
+  description: string
+  estimatedVnd: number
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/cruises/${params.cruiseId}/costs/${params.costId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: { description: params.description.trim(), estimatedVnd: params.estimatedVnd },
+    signal: params.signal,
+    decode: decodeCruiseCost,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function deleteCruiseCost(params: {
+  cruiseId: string
+  costId: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'DELETE',
+    path: `/cruises/${params.cruiseId}/costs/${params.costId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function evaluateCruiseEconomics(params: {
+  cruiseId: string
+  targetProfitVnd: number
+  scenarioRoomsByCabinType?: Record<string, number>
+  scenarioPassengersByPackage?: Record<string, number>
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/economics`,
+    auth: 'required',
+    body: {
+      targetProfitVnd: params.targetProfitVnd,
+      scenarioRoomsByCabinType: params.scenarioRoomsByCabinType ?? {},
+      scenarioPassengersByPackage: params.scenarioPassengersByPackage ?? {},
+    },
+    signal: params.signal,
+    decode: decodeEconomicsReport,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- Readiness, Review History, Lifecycle & Sale (PL-13 / PL-14 / PL-15) ---
+
+export function getCruiseReadiness(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/readiness`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeReadiness,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruiseReviewHistory(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/review-history`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.map(decodeReviewEvent).filter((x): x is CruiseReviewEventView => x !== null)
+        : [],
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function transitionCruiseLifecycle(params: {
+  cruiseId: string
+  action: 'submit' | 'approve' | 'reject' | 'cancel' | 'sale/open' | 'sale/suspend' | 'sale/close'
+  revision: number
+  reason?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/${params.action}`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      ...(params.reason?.trim() ? { reason: params.reason.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
