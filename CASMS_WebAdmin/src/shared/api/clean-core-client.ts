@@ -24,11 +24,12 @@ const UUID_SEG = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
 // Extensible per slice; P01 + P02 register exact verified BE V25 paths (no wildcard all).
 const APPROVED_JSON_PATHS: readonly RegExp[] = [
-  // P01 IAM, Admin Account Management, Assignment Candidates
+  // P01 IAM, Admin Account Management, Assignment Candidates, V37 Change Password
   /^\/auth\/register$/,
   /^\/auth\/login$/,
   /^\/auth\/activate$/,
   /^\/auth\/me$/,
+  /^\/auth\/change-password$/,
   /^\/admin\/users$/,
   new RegExp(`^/admin/users/${UUID_SEG}/(reset|role|disable|enable)$`, 'i'),
   /^\/assignments\/candidates$/,
@@ -47,6 +48,8 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/ships/${UUID_SEG}/manager/(reassign|history)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/decommission$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/(decks|areas|cabins|offering-placements|pos-devices)$`, 'i'),
+  new RegExp(`^/ships/${UUID_SEG}/offering-placements/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/ships/${UUID_SEG}/offering-placements/${UUID_SEG}/retire$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/areas/${UUID_SEG}$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/cabins/${UUID_SEG}$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/pos-devices/${UUID_SEG}$`, 'i'),
@@ -70,7 +73,9 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/suppliers/${UUID_SEG}/contracts/${UUID_SEG}/rates/${UUID_SEG}/(approve|reject|retire)$`, 'i'),
   new RegExp(`^/suppliers/${UUID_SEG}/teams/${UUID_SEG}/(approve|retire)$`, 'i'),
   new RegExp(`^/offerings/${UUID_SEG}/shore-terms$`, 'i'),
-  /^\/supplier\/me\/(contracts|offerings|products|menus|teams|dashboard)$/,
+  /^\/supplier\/me\/(contracts|offerings|products|menus|teams|dashboard|analytics)$/,
+  new RegExp(`^/internal/suppliers/${UUID_SEG}/dashboard$`, 'i'),
+  /^\/dashboards\/(admin|cruise-manager|operations|ship-manager|staff-manager)$/,
   new RegExp(`^/supplier/me/contracts/${UUID_SEG}/rates$`, 'i'),
   new RegExp(`^/supplier/me/offerings/${UUID_SEG}$`, 'i'),
   new RegExp(`^/supplier/me/offerings/${UUID_SEG}/(activate|retire|shore-location|shore-terms)$`, 'i'),
@@ -80,17 +85,24 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   /^\/internal\/ship-activities$/,
   new RegExp(`^/internal/ship-activities/${UUID_SEG}$`, 'i'),
   new RegExp(`^/internal/ship-activities/${UUID_SEG}/(activate|retire)$`, 'i'),
-  // P03 Cruise Planning Studio (V28)
+  // P03 Cruise Planning Studio (V28 -> V37)
   /^\/regulations$/,
   /^\/cruise-templates$/,
   new RegExp(`^/cruise-templates/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/cruise-templates/${UUID_SEG}/retire$`, 'i'),
   new RegExp(`^/cruise-templates/${UUID_SEG}/versions$`, 'i'),
   new RegExp(`^/cruise-templates/${UUID_SEG}/versions/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/cruise-templates/${UUID_SEG}/versions/${UUID_SEG}/retire$`, 'i'),
   new RegExp(`^/cruise-templates/${UUID_SEG}/materialize-preview$`, 'i'),
   /^\/cruises$/,
   new RegExp(`^/cruises/${UUID_SEG}$`, 'i'),
-  new RegExp(`^/cruises/${UUID_SEG}/(itinerary|ports|cabins|cabin-prices|assignments|manager|teams|offerings|windows|packages|costs|readiness|review-history|submit|approve|reject|cancel|economics|offering-window-preview|weather-references|weather-reviews)$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/(itinerary|ports|cabins|cabin-prices|assignments|manager|teams|offerings|windows|packages|costs|readiness|review-history|submit|approve|reject|cancel|economics|offering-window-preview|weather-references|weather-reviews|shore-confirmations|ship-replacement|regulations)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/itinerary/(insert-stop-preview|preview)$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/ship-replacement/preview$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/cabins/reconcile$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/cabin-prices/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/teams/(SHIP_CREW|HOUSEKEEPING_CREW)$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/shore-confirmations/${UUID_SEG}/revoke$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/stops/${UUID_SEG}/eligible-activities$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/offerings/${UUID_SEG}$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/offerings/${UUID_SEG}/windows$`, 'i'),
@@ -100,6 +112,34 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/cruises/${UUID_SEG}/sale/(open|suspend|close)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/weather-references/refresh$`, 'i'),
 ]
+
+export type CleanCoreResponseMeta = {
+  status: number
+  headers: Headers
+  cruiseRevision: number | null
+}
+
+/**
+ * Parses canonical cruise revision from BE V30+ response headers:
+ * prefers X-Cruise-Revision, falls back to integer ETag ("5" or 5).
+ * Returns null if header is missing, CORS-hidden, or non-integer (never guesses).
+ */
+export function parseCruiseRevisionHeader(headers: Headers): number | null {
+  const rawRev = headers.get('x-cruise-revision')
+  if (rawRev && /^\d+$/.test(rawRev.trim())) {
+    const parsed = Number(rawRev.trim())
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed
+  }
+  const rawEtag = headers.get('etag')
+  if (rawEtag) {
+    const trimmed = rawEtag.trim().replace(/^W\//i, '').replace(/^"(.*)"$/, '$1').trim()
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed)
+      if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed
+    }
+  }
+  return null
+}
 
 export type CleanCoreRequestOptions<T> = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -114,6 +154,7 @@ export type CleanCoreRequestOptions<T> = {
   context?: CleanCoreErrorContext
   bearerOverride?: string
   expectedGeneration?: number
+  onResponseMeta?: (meta: CleanCoreResponseMeta) => void
   decode: (raw: unknown, status: number) => T
   fetchImpl?: typeof fetch
 }
@@ -246,13 +287,29 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '')
-      if (response.status === 401 && options.auth === 'required') {
+      // Do not treat wrong current password (401 in change-password) as expired session logout
+      if (response.status === 401 && options.auth === 'required' && context !== 'change-password') {
         notifyCleanCoreUnauthorized(generation)
       }
       throw parseCleanCoreHttpError(response.status, errorText, response.headers.get('content-type'), context)
     }
 
+    const responseMeta: CleanCoreResponseMeta = {
+      status: response.status,
+      headers: response.headers,
+      cruiseRevision: parseCruiseRevisionHeader(response.headers),
+    }
+
     if (response.status === 204) {
+      if (generation !== getCleanCoreSessionGeneration()) {
+        throw new CleanCoreApiError({
+          message: 'Phiên đăng nhập đã thay đổi. Phản hồi cũ đã bị hủy bỏ.',
+          status: 0,
+          kind: 'abort',
+          code: 'SESSION_CHANGED',
+        })
+      }
+      options.onResponseMeta?.(responseMeta)
       return options.decode(undefined, 204)
     }
 
@@ -288,6 +345,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       })
     }
 
+    options.onResponseMeta?.(responseMeta)
     return options.decode(parsed, response.status)
   } catch (err) {
     if (err instanceof CleanCoreApiError) throw err
@@ -309,7 +367,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       })
     }
     throw new CleanCoreApiError({
-      message: 'Không thể kết nối tới máy chủ Clean Core. Vui lòng kiểm tra kết nối mạng.',
+      message: 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng.',
       status: 0,
       kind: 'network',
       code: 'NETWORK_ERROR',
@@ -319,6 +377,23 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
     clearTimeout(timer)
     untrack()
     options.signal?.removeEventListener('abort', onExternalAbort)
+  }
+}
+
+/** Backward-compatible companion returning decoded payload alongside canonical HTTP metadata & revision header. */
+export async function cleanCoreRequestWithMeta<T>(
+  options: Omit<CleanCoreRequestOptions<T>, 'onResponseMeta'>,
+): Promise<{ data: T; meta: CleanCoreResponseMeta }> {
+  let capturedMeta: CleanCoreResponseMeta | null = null
+  const data = await cleanCoreRequest({
+    ...options,
+    onResponseMeta: meta => {
+      capturedMeta = meta
+    },
+  })
+  return {
+    data,
+    meta: capturedMeta ?? { status: 200, headers: new Headers(), cruiseRevision: null },
   }
 }
 

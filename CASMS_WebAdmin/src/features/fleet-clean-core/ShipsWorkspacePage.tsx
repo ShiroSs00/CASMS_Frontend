@@ -14,6 +14,8 @@ import {
   Notice,
   PageHeader,
   Panel,
+  ReferencePicker,
+  type ReferencePickerOption,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
@@ -738,7 +740,7 @@ export function ShipsWorkspacePage({
                         <EntityIdentity name={ship.name} code={ship.code} />
                       </td>
                       <td className={styles.nowrap}>
-                        {ship.registrationNumber} ({ship.registrationCountry})
+                        {ship.registrationNumber} ({ship.registrationCountry === 'VN' ? 'Việt Nam' : ship.registrationCountry})
                       </td>
                       <td className={styles.numericCell}>{ship.operatingCapacity} khách</td>
                       <td className={styles.nowrap}>
@@ -805,7 +807,7 @@ export function ShipsWorkspacePage({
           <PageHeader
             variant="detail"
             title={`${activeShip.name} (${activeShip.code})`}
-            description={`Số đăng ký: ${activeShip.registrationNumber} (${activeShip.registrationCountry}) · Sức chứa khai thác: ${activeShip.operatingCapacity} khách`}
+            description={`Số đăng ký: ${activeShip.registrationNumber} (${activeShip.registrationCountry === 'VN' ? 'Việt Nam' : activeShip.registrationCountry}) · Sức chứa khai thác tàu: ${activeShip.operatingCapacity} khách${matchedModel?.version?.manifest?.capacity ? ` · Thiết kế mô hình: ${matchedModel.version.manifest.capacity} khách` : ''}`}
             breadcrumbItems={[{ label: isShipManager ? 'Tàu của tôi' : 'Đội tàu', to: basePath }]}
             meta={
               <Badge label={FLEET_SHIP_STATUS_LABELS[activeShip.status] ?? activeShip.status} tone={shipStatusTone(activeShip.status)} />
@@ -1358,8 +1360,24 @@ export function ShipsWorkspacePage({
         </Modal>
       )}
 
-      {/* Create Cabin Modal */}
-      {modal === 'create-cabin' && (
+      {/* Create Cabin Modal (SC-FE01C: Model-assisted cabin selection) */}
+      {modal === 'create-cabin' && (() => {
+        const manifestCabins = matchedModel?.version?.manifest?.cabins ?? []
+        const modelCabinOptions: ReferencePickerOption[] = manifestCabins.map(mc => {
+          const boundBy = cabins.find(c => c.modelCabinCode && c.modelCabinCode.toUpperCase() === mc.code.toUpperCase())
+          return {
+            id: mc.code,
+            name: mc.name || mc.code,
+            code: mc.code,
+            meta: `Boong ${mc.deckCode}`,
+            badgeLabel: boundBy ? `Đã gắn phòng ${boundBy.code}` : 'Chưa liên kết',
+            badgeTone: boundBy ? 'warning' : 'success',
+            disabled: Boolean(boundBy),
+            disabledReason: boundBy ? `Mã mô hình này đã liên kết với phòng ${boundBy.code}.` : undefined,
+          }
+        })
+        const chosenType = cabinTypes.find(ct => ct.id === cabinTypeId)
+        return (
         <Modal
           title="Khai báo phòng mới trên tàu"
           onClose={closeModal}
@@ -1373,28 +1391,91 @@ export function ShipsWorkspacePage({
         >
           <form id="cc-create-cabin-form" className={styles.formStack} onSubmit={handleCreateCabin} noValidate>
             {modalError && <Notice tone="error" title="Không thể thêm phòng">{modalError}</Notice>}
-            <Field htmlFor="cabin-deck" label="Boong tàu *">
-              <select id="cabin-deck" value={cabinDeckCode} onChange={e => setCabinDeckCode(e.target.value)} disabled={mutating}>
+            {modelCabinOptions.length > 0 && (
+              <ReferencePicker
+                label="Chọn phòng từ mô hình 3D (gợi ý tự động boong & mã phòng)"
+                searchPlaceholder="Tìm theo mã phòng mô hình hoặc boong…"
+                options={modelCabinOptions}
+                value={cabinModelCode}
+                disabled={mutating}
+                onChange={nextCode => {
+                  setCabinModelCode(nextCode)
+                  const matched = manifestCabins.find(m => m.code === nextCode)
+                  if (matched) {
+                    if (matched.deckCode) setCabinDeckCode(matched.deckCode)
+                    if (!cabinCode.trim()) setCabinCode(matched.code)
+                  }
+                }}
+              />
+            )}
+            <Field
+              htmlFor="cabin-deck"
+              label="Boong tàu *"
+              hint={
+                cabinModelCode && manifestCabins.some(m => m.code === cabinModelCode)
+                  ? 'Boong được đồng bộ theo phòng mô hình 3D đã chọn (đổi boong sẽ bỏ liên kết mô hình cũ để tránh lệch boong).'
+                  : undefined
+              }
+            >
+              <select
+                id="cabin-deck"
+                value={cabinDeckCode}
+                onChange={e => {
+                  const nextDeck = e.target.value
+                  setCabinDeckCode(nextDeck)
+                  const matched = manifestCabins.find(m => m.code === cabinModelCode)
+                  if (matched && matched.deckCode && matched.deckCode !== nextDeck) {
+                    setCabinModelCode('')
+                  }
+                }}
+                disabled={mutating}
+              >
                 {decks.map(d => <option key={d.code} value={d.code}>{d.name} ({d.code})</option>)}
               </select>
             </Field>
-            <Field htmlFor="cabin-type" label="Hạng phòng *">
+            <Field
+              htmlFor="cabin-type"
+              label="Hạng phòng *"
+              hint={chosenType ? `Sức chứa quy định: ${chosenType.minOccupancy}–${chosenType.maxOccupancy} khách / phòng.` : undefined}
+            >
               <select id="cabin-type" value={cabinTypeId} onChange={e => setCabinTypeId(e.target.value)} disabled={mutating}>
                 {cabinTypes.map(ct => <option key={ct.id} value={ct.id}>{ct.name} ({ct.minOccupancy}–{ct.maxOccupancy} khách)</option>)}
               </select>
             </Field>
-            <Field htmlFor="cabin-code" label="Mã phòng *" hint="Ví dụ: D1-101">
+            <Field htmlFor="cabin-code" label="Mã phòng vật lý *" hint="Mã kinh doanh dùng khi mở bán và vận hành (VD: D1-101).">
               <input id="cabin-code" type="text" value={cabinCode} onChange={e => setCabinCode(e.target.value)} disabled={mutating} />
             </Field>
-            <Field htmlFor="cabin-model-code" label="Mã phòng trong mô hình 3D (tùy chọn)" hint="Khớp với mã phòng khai báo trong hồ sơ kỹ thuật mô hình.">
-              <input id="cabin-model-code" type="text" value={cabinModelCode} onChange={e => setCabinModelCode(e.target.value)} disabled={mutating} />
-            </Field>
+            {modelCabinOptions.length === 0 && (
+              <Field htmlFor="cabin-model-code" label="Mã phòng trong mô hình 3D (tùy chọn)" hint="Khớp với mã phòng khai báo trong hồ sơ kỹ thuật mô hình.">
+                <input id="cabin-model-code" type="text" value={cabinModelCode} onChange={e => setCabinModelCode(e.target.value)} disabled={mutating} />
+              </Field>
+            )}
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
-      {/* Edit Cabin Modal */}
-      {modal === 'edit-cabin' && editCabinTarget && (
+      {/* Edit Cabin Modal (SC-FE01C: Model-assisted binding update) */}
+      {modal === 'edit-cabin' && editCabinTarget && (() => {
+        const manifestCabins = (matchedModel?.version?.manifest?.cabins ?? []).filter(
+          mc => !editCabinTarget.deckCode || mc.deckCode === editCabinTarget.deckCode,
+        )
+        const modelCabinOptions: ReferencePickerOption[] = manifestCabins.map(mc => {
+          const boundBy = cabins.find(
+            c => c.id !== editCabinTarget.id && c.modelCabinCode && c.modelCabinCode.toUpperCase() === mc.code.toUpperCase(),
+          )
+          return {
+            id: mc.code,
+            name: mc.name || mc.code,
+            code: mc.code,
+            meta: `Boong ${mc.deckCode}`,
+            badgeLabel: boundBy ? `Đã gắn phòng ${boundBy.code}` : mc.code === editCabinTarget.modelCabinCode ? 'Đang gắn phòng này' : 'Chưa liên kết',
+            badgeTone: boundBy ? 'warning' : 'success',
+            disabled: Boolean(boundBy),
+            disabledReason: boundBy ? `Đang liên kết với phòng ${boundBy.code}.` : undefined,
+          }
+        })
+        return (
         <Modal
           title={`Cập nhật phòng: ${editCabinTarget.code}`}
           onClose={closeModal}
@@ -1420,12 +1501,24 @@ export function ShipsWorkspacePage({
                 <option value="MAINTENANCE">Đang bảo trì</option>
               </select>
             </Field>
-            <Field htmlFor="edit-cabin-model-code" label="Mã phòng trong mô hình 3D">
-              <input id="edit-cabin-model-code" type="text" value={cabinModelCode} onChange={e => setCabinModelCode(e.target.value)} disabled={mutating} />
-            </Field>
+            {modelCabinOptions.length > 0 ? (
+              <ReferencePicker
+                label="Liên kết phòng trong mô hình 3D"
+                searchPlaceholder="Tìm mã phòng mô hình…"
+                options={modelCabinOptions}
+                value={cabinModelCode}
+                disabled={mutating}
+                onChange={setCabinModelCode}
+              />
+            ) : (
+              <Field htmlFor="edit-cabin-model-code" label="Mã phòng trong mô hình 3D">
+                <input id="edit-cabin-model-code" type="text" value={cabinModelCode} onChange={e => setCabinModelCode(e.target.value)} disabled={mutating} />
+              </Field>
+            )}
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {/* Create Maintenance Block Modal */}
       {modal === 'create-maintenance' && (

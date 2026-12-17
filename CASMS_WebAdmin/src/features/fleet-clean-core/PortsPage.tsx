@@ -24,6 +24,12 @@ import {
 } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
 
+function formatPortCountry(code: string): string {
+  const normalized = code.trim().toUpperCase()
+  if (normalized === 'VN') return 'Việt Nam'
+  return code || '—'
+}
+
 export function PortsPage({ canManage = false }: { canManage?: boolean }) {
   const [draftQuery, setDraftQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
@@ -180,7 +186,7 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                   <td className={styles.nowrap}>
                     <EntityIdentity name={port.name} code={port.code} />
                   </td>
-                  <td className={styles.nowrap}>{port.countryCode}</td>
+                  <td className={styles.nowrap}>{formatPortCountry(port.countryCode)}</td>
                   <td>
                     <div className={styles.actionRow}>
                       <Button
@@ -268,8 +274,10 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
               <input id="port-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
             </Field>
             {modal === 'port' ? (
-              <Field htmlFor="port-country" label="Mã quốc gia *" hint="Ví dụ: VN">
-                <input id="port-country" type="text" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving} />
+              <Field htmlFor="port-country" label="Quốc gia *">
+                <select id="port-country" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving}>
+                  <option value="VN">Việt Nam</option>
+                </select>
               </Field>
             ) : (
               <Field htmlFor="dest-details" label="Mô tả chi tiết">

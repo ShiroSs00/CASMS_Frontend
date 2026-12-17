@@ -19,6 +19,7 @@ import {
   transitionCruiseLifecycle,
   type CruiseDetail,
   type CruiseReadiness,
+  type CruiseRegulationView,
   type CruiseReviewEventView,
 } from './planning-api'
 import styles from './PlanningWorkspace.module.css'
@@ -36,15 +37,23 @@ export type StudioSectionKey =
 export function StudioReviewTab({
   cruise,
   readiness,
+  readinessError,
+  regulations = [],
+  regulationsError,
   reviewHistory,
   actorMode,
+  onReload,
   onNavigateSection,
   onMutated,
 }: {
   cruise: CruiseDetail
   readiness: CruiseReadiness | null
+  readinessError?: string | null
+  regulations?: readonly CruiseRegulationView[]
+  regulationsError?: string | null
   reviewHistory: readonly CruiseReviewEventView[]
   actorMode: 'cm' | 'asm' | 'ops'
+  onReload?: () => void
   onNavigateSection: (section: StudioSectionKey) => void
   onMutated: (feedback: string) => Promise<void>
 }) {
@@ -166,7 +175,7 @@ export function StudioReviewTab({
                     tone="primary"
                     autoWidth
                     busy={busy}
-                    disabled={Boolean(readiness && !readiness.approvalReady)}
+                    disabled={!readiness || !readiness.approvalReady}
                     onClick={() => { setError(null); setApproveOpen(true) }}
                   >
                     Phê duyệt kế hoạch
@@ -247,12 +256,17 @@ export function StudioReviewTab({
             <div className={styles.availabilityBanner}>
               <div className={styles.stack} style={{ gap: 4 }}>
                 <strong>
-                  {readiness?.planningReady
-                    ? 'Hồ sơ đã đạt đủ điều kiện lập kế hoạch để gửi phê duyệt'
-                    : `Còn ${readiness?.blockers.length ?? 0} điểm cần hoàn thiện trước khi gửi duyệt`}
+                  {readiness
+                    ? (readiness.planningReady
+                        ? 'Hồ sơ đã đạt đủ điều kiện lập kế hoạch để gửi phê duyệt'
+                        : `Còn ${readiness.blockers.length} điểm cần hoàn thiện trước khi gửi duyệt`)
+                    : readinessError
+                      ? 'Chưa thể xác minh điều kiện gửi duyệt do lỗi tải dữ liệu'
+                      : 'Đang kiểm tra điều kiện gửi duyệt…'}
                 </strong>
                 <span className={styles.metaText}>
-                  Trạng thái hiện tại: {CRUISE_STATUS_LABELS[cruise.status]} · {warningCount} lưu ý tham khảo (không chặn gửi duyệt)
+                  Trạng thái hiện tại: {CRUISE_STATUS_LABELS[cruise.status]}
+                  {readiness ? ` · ${warningCount} lưu ý tham khảo (không chặn gửi duyệt)` : ''}
                 </span>
               </div>
               {canSubmit && (
@@ -261,7 +275,7 @@ export function StudioReviewTab({
                   tone="primary"
                   autoWidth
                   busy={busy}
-                  disabled={Boolean(readiness && !readiness.planningReady)}
+                  disabled={!readiness || !readiness.planningReady}
                   onClick={() => void handleAction('submit', 'Đã gửi hồ sơ kế hoạch chuyến du thuyền sang Quản lý vận hành phê duyệt.')}
                 >
                   Gửi phê duyệt kế hoạch
@@ -270,6 +284,20 @@ export function StudioReviewTab({
             </div>
           </div>
         </Panel>
+      )}
+
+      {/* Batch 01C: Explicit readiness load error (never masked as 0 blockers) */}
+      {!readiness && readinessError && (
+        <Notice tone="error" title="Không tải được trạng thái sẵn sàng của hồ sơ">
+          <div className={styles.cardHeaderRow}>
+            <span>{readinessError} Các thao tác gửi duyệt và phê duyệt tạm khóa cho đến khi dữ liệu được xác minh.</span>
+            {onReload && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                Tải lại
+              </Button>
+            )}
+          </div>
+        </Notice>
       )}
 
       {/* UXF-05/06 & TASK 05: All 6 readiness flags strictly separated, business-task language */}
@@ -370,6 +398,40 @@ export function StudioReviewTab({
           </div>
         </Panel>
       )}
+
+      {/* Batch 02H: Cruise Regulations (actual title, version, scope & body from GET /cruises/{id}/regulations) */}
+      <Panel title={`Quy định áp dụng cho chuyến (${regulations.length})`}>
+        {regulationsError ? (
+          <Notice tone="error" title="Không tải được quy định áp dụng">
+            <div className={styles.cardHeaderRow}>
+              <span>{regulationsError}</span>
+              {onReload && (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                  Tải lại
+                </Button>
+              )}
+            </div>
+          </Notice>
+        ) : regulations.length === 0 ? (
+          <Empty title="Chưa có quy định gắn với hồ sơ chuyến này" />
+        ) : (
+          <div className={styles.stack} style={{ gap: 8 }}>
+            {regulations.map(reg => (
+              <div key={reg.regulationId} className={styles.readinessCard}>
+                <div className={styles.cardHeaderRow}>
+                  <strong>{reg.title}</strong>
+                  <div className={styles.actionRow}>
+                    <Badge label={reg.code} tone="neutral" />
+                    <Badge label={`Phiên bản ${reg.version}`} tone="neutral" />
+                    {reg.scopeKind && <Badge label={reg.scopeKind} tone="neutral" />}
+                  </div>
+                </div>
+                <p style={{ margin: '6px 0 0', fontSize: '0.875rem', whiteSpace: 'pre-wrap' }}>{reg.body}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
 
       {/* Chronological Review History Timeline */}
       <Panel title={`Lịch sử gửi duyệt & phản hồi (${reviewHistory.length})`}>

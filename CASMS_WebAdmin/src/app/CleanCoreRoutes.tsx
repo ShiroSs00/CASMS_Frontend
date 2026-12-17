@@ -270,6 +270,29 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
   const role = actorMode === 'cm' ? 'CRUISE_MANAGER' : actorMode === 'asm' ? 'ACTIVITY_SERVICE_MANAGER' : 'OPERATIONS_MANAGER'
   const [contextualNav, setContextualNav] = useState<CleanCoreContextualNav | null>(null)
   const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
+  const loadShipsFn = useCallback(async (signal?: AbortSignal) => (await listShips({ page: 0, size: 50, signal })).items, [])
+  const loadShoreCandidatesFn = useCallback(async (signal?: AbortSignal) => {
+    const supPage = await listSuppliers({ page: 0, size: 50, signal }).catch(() => ({ items: [] }))
+    const offPages = await Promise.all(
+      supPage.items
+        .filter(s => s.status === 'ACTIVE')
+        .map(async s => {
+          const page = await listOfferings({ scope: s.id, signal }).catch(() => ({ items: [] }))
+          return page.items
+            .filter(o => o.locationType === 'ONSHORE' && o.status !== 'RETIRED')
+            .map(o => ({
+              offeringId: o.id,
+              code: o.code,
+              name: o.name,
+              supplierName: s.name,
+              durationMinutes: o.durationMinutes,
+              capacity: o.capacity,
+              status: o.status,
+            }))
+        }),
+    )
+    return offPages.flat()
+  }, [])
   const loadCrewTeamsFn = useCallback(async (signal?: AbortSignal): Promise<readonly EligibleCrewTeamOption[]> => {
     const supPage = await listSuppliers({ page: 0, size: 50, signal }).catch(() => ({ items: [] }))
     const teamPages = await Promise.all(
@@ -296,6 +319,8 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
       <CruiseStudioPage
         actorMode={actorMode}
         loadPorts={loadPortsFn}
+        loadShips={actorMode === 'cm' ? loadShipsFn : undefined}
+        loadShoreOfferingCandidates={actorMode === 'asm' ? loadShoreCandidatesFn : undefined}
         loadCrewTeamOptions={actorMode === 'cm' ? loadCrewTeamsFn : undefined}
         renderAsmPicker={actorMode === 'cm' ? renderAsmCandidatePicker : undefined}
         onContextualNavChange={setContextualNav}

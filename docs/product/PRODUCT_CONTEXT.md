@@ -67,3 +67,7 @@ Không bịa persona, survey, phỏng vấn, citation, luật hàng hải hoặc
 
 ## V28 product delta
 CF-02/03/04/09 and ITX-OQ04 approved by PO 16/12/2026. Mandatory template; tour in package; room/voyage + package/pax; commission within gross; actual supply interval coverage. See DECISION_LOG and P03_PRODUCT_SPEC. P03 implementation authorized, P04 deferred. Original research transcript and reports remain unverified.
+
+## V37 consolidated delta & P04 handoff (17/12/2026)
+- **Backend frozen contract:** V37 (`a6f32909b6bac41b871ee5eeba02f92242176367`, 292 runtime HTTP operations). P01–P03 merged to FE `main` (`b9b26785`, PR #141, PO UX accepted) and synchronized with V37 delta on branch `feat/p01-p03-v37-alignment` (source & fixture verified; `LIVE_INTEGRATION_PENDING`).
+- **P04 handoff (documentation only — not implemented):** BE V32–V34 added public package benefits, public available cabins, public cruise/ship projections, phone registration, passenger activation/recovery, provisioning status, and protected passenger trip/ship-map assets. Remaining P04 open items: public 3D pre-booking unverified, refund/payout policy (`CF-05`) OPEN, SMTP/SMS provider configuration pending, capacity vs actual offering windows and idempotency fingerprint passenger/contact fields to be reconciled in P04 analysis.

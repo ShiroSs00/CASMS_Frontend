@@ -1,10 +1,12 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation } from 'react-router'
-import { BrandLogo, Button, Notice, PageHeader, Panel } from '@/shared/ui'
+import { BrandLogo, Button, Field, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
   CLEAN_CORE_ROLE_HOME,
   CLEAN_CORE_ROLE_LABELS,
+  changeCleanCorePassword,
   type WebAdminCleanCoreRole,
 } from './clean-core-iam'
 import styles from './CleanCoreShell.module.css'
@@ -127,6 +129,49 @@ export function CleanCoreShell({
   const { status, session, logout } = useCleanCoreAuth()
   const location = useLocation()
   const [navOpen, setNavOpen] = useState(false)
+  const [pwdOpen, setPwdOpen] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false)
+  const [showNewPwd, setShowNewPwd] = useState(false)
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false)
+  const [pwdSuccess, setPwdSuccess] = useState(false)
+  const [pwdBusy, setPwdBusy] = useState(false)
+  const [pwdError, setPwdError] = useState<string | null>(null)
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault()
+    if (pwdBusy) return
+    if (!currentPassword) {
+      setPwdError('Vui lòng nhập mật khẩu hiện tại.')
+      return
+    }
+    if (newPassword.length < 12) {
+      setPwdError('Mật khẩu mới phải có ít nhất 12 ký tự.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPwdError('Xác nhận mật khẩu mới không khớp.')
+      return
+    }
+    setPwdBusy(true)
+    setPwdError(null)
+    try {
+      await changeCleanCorePassword({ currentPassword, newPassword })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setShowCurrentPwd(false)
+      setShowNewPwd(false)
+      setShowConfirmPwd(false)
+      setPwdSuccess(true)
+    } catch (err) {
+      setPwdError(err instanceof CleanCoreApiError ? err.message : 'Không thể đổi mật khẩu.')
+    } finally {
+      setPwdBusy(false)
+    }
+  }
 
   if (status !== 'authenticated' || !session) {
     const returnTo = encodeURIComponent(location.pathname)
@@ -166,6 +211,23 @@ export function CleanCoreShell({
             <span className={styles.accountUser}>{session.identity.username}</span>
             <span className={styles.accountRole}>{CLEAN_CORE_ROLE_LABELS[currentRole]}</span>
           </div>
+          <button
+            type="button"
+            className={styles.logoutButton}
+            onClick={() => {
+              setCurrentPassword('')
+              setNewPassword('')
+              setConfirmPassword('')
+              setShowCurrentPwd(false)
+              setShowNewPwd(false)
+              setShowConfirmPwd(false)
+              setPwdSuccess(false)
+              setPwdError(null)
+              setPwdOpen(true)
+            }}
+          >
+            Đổi mật khẩu
+          </button>
           <button type="button" className={styles.logoutButton} onClick={logout}>
             Đăng xuất
           </button>
@@ -284,6 +346,149 @@ export function CleanCoreShell({
           )}
         </main>
       </div>
+
+      {pwdOpen && (
+        <Modal
+          title="Đổi mật khẩu tài khoản"
+          onClose={() => {
+            if (pwdBusy) return
+            if (pwdSuccess) {
+              setPwdOpen(false)
+              logout()
+              return
+            }
+            setPwdOpen(false)
+          }}
+          busy={pwdBusy}
+          footer={
+            pwdSuccess ? (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  onClick={() => {
+                    setPwdOpen(false)
+                    logout()
+                  }}
+                >
+                  Đăng nhập lại ngay
+                </Button>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <Button type="button" tone="secondary" autoWidth disabled={pwdBusy} onClick={() => setPwdOpen(false)}>
+                  Hủy
+                </Button>
+                <Button
+                  type="submit"
+                  form="cc-change-pwd-form"
+                  tone="primary"
+                  autoWidth
+                  busy={pwdBusy}
+                  disabled={!currentPassword || newPassword.length < 12 || newPassword !== confirmPassword}
+                >
+                  Lưu mật khẩu mới
+                </Button>
+              </div>
+            )
+          }
+        >
+          {pwdSuccess ? (
+            <Notice tone="success" title="Đã đổi mật khẩu thành công">
+              Phiên đăng nhập cũ đã được thu hồi để bảo mật. Vui lòng đăng nhập lại bằng mật khẩu mới.
+            </Notice>
+          ) : (
+            <form id="cc-change-pwd-form" style={{ display: 'flex', flexDirection: 'column', gap: 12 }} onSubmit={handleChangePassword} noValidate>
+              {pwdError && <Notice tone="error" title="Không thể đổi mật khẩu">{pwdError}</Notice>}
+              <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
+                Sau khi đổi mật khẩu thành công, phiên hiện tại sẽ kết thúc và bạn cần đăng nhập lại bằng mật khẩu mới.
+              </p>
+              <Field htmlFor="cc-cur-pwd" label="Mật khẩu hiện tại *">
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    id="cc-cur-pwd"
+                    type={showCurrentPwd ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={e => setCurrentPassword(e.target.value)}
+                    disabled={pwdBusy}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    aria-pressed={showCurrentPwd}
+                    onClick={() => setShowCurrentPwd(v => !v)}
+                  >
+                    {showCurrentPwd ? 'Ẩn' : 'Hiện'}
+                  </Button>
+                </div>
+              </Field>
+              <Field
+                htmlFor="cc-new-pwd"
+                label="Mật khẩu mới *"
+                hint={
+                  newPassword.length > 0 && newPassword.length < 12
+                    ? `Còn thiếu ${12 - newPassword.length} ký tự (tối thiểu 12 ký tự).`
+                    : 'Tối thiểu 12 ký tự, nên kết hợp chữ hoa, chữ thường, số và ký tự đặc biệt.'
+                }
+              >
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    id="cc-new-pwd"
+                    type={showNewPwd ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={e => setNewPassword(e.target.value)}
+                    disabled={pwdBusy}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    aria-pressed={showNewPwd}
+                    onClick={() => setShowNewPwd(v => !v)}
+                  >
+                    {showNewPwd ? 'Ẩn' : 'Hiện'}
+                  </Button>
+                </div>
+              </Field>
+              <Field
+                htmlFor="cc-cfm-pwd"
+                label="Xác nhận mật khẩu mới *"
+                error={confirmPassword && confirmPassword !== newPassword ? 'Xác nhận mật khẩu mới chưa khớp.' : undefined}
+              >
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    id="cc-cfm-pwd"
+                    type={showConfirmPwd ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={e => setConfirmPassword(e.target.value)}
+                    disabled={pwdBusy}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    aria-pressed={showConfirmPwd}
+                    onClick={() => setShowConfirmPwd(v => !v)}
+                  >
+                    {showConfirmPwd ? 'Ẩn' : 'Hiện'}
+                  </Button>
+                </div>
+              </Field>
+            </form>
+          )}
+        </Modal>
+      )}
     </div>
   )
 }

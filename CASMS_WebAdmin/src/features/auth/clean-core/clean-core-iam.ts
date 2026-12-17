@@ -322,3 +322,53 @@ export function captureCleanCoreActivationToken(browser: Pick<Window, 'location'
   }
   return null
 }
+
+/**
+ * Batch 03A (V37): Self-service password change for authenticated accounts.
+ * Sends ONLY { currentPassword, newPassword } to POST /api/auth/change-password (HTTP 204).
+ * Caller must invalidate local session immediately upon success so old JWT is never reused.
+ */
+export async function changeCleanCorePassword(params: {
+  currentPassword: string
+  newPassword: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<void> {
+  if (!params.currentPassword) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập mật khẩu hiện tại.',
+      status: 400,
+      kind: 'config',
+      code: 'CURRENT_PASSWORD_REQUIRED',
+    })
+  }
+  if (!params.newPassword || params.newPassword.length < 12) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu mới phải có ít nhất 12 ký tự.',
+      status: 400,
+      kind: 'config',
+      code: 'NEW_PASSWORD_TOO_SHORT',
+    })
+  }
+  if (params.currentPassword === params.newPassword) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu mới phải khác mật khẩu hiện tại.',
+      status: 400,
+      kind: 'config',
+      code: 'PASSWORD_UNCHANGED',
+    })
+  }
+  await cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/change-password',
+    auth: 'required',
+    context: 'change-password',
+    body: {
+      currentPassword: params.currentPassword,
+      newPassword: params.newPassword,
+    },
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+}

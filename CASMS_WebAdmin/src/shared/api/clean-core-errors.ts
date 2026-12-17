@@ -11,6 +11,7 @@ export type CleanCoreErrorContext =
   | 'register'
   | 'activate'
   | 'me'
+  | 'change-password'
   | 'asset'
   | 'admin-users'
   | 'assignments'
@@ -127,6 +128,12 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
   if (context === 'login' && status === 401) {
     return 'Tên đăng nhập hoặc mật khẩu không đúng, hoặc tài khoản chưa được kích hoạt.'
   }
+  if (context === 'change-password' && status === 401) {
+    return 'Mật khẩu hiện tại không đúng. Vui lòng kiểm tra lại.'
+  }
+  if (context === 'change-password' && status === 400) {
+    return 'Mật khẩu mới chưa đáp ứng yêu cầu bảo mật (tối thiểu 12 ký tự và khác mật khẩu hiện tại).'
+  }
   if (context === 'register' && status === 409) {
     return 'Tên đăng nhập đã tồn tại. Vui lòng chọn tên đăng nhập khác.'
   }
@@ -153,6 +160,7 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
   if (status === 403) return 'Bạn không có quyền truy cập hoặc thực hiện thao tác trên tài nguyên này.'
   if (status === 404) return 'Không tìm thấy tài nguyên yêu cầu hoặc tài nguyên không khả dụng.'
   if (status === 409) return 'Xung đột dữ liệu hoặc phiên bản đã thay đổi. Vui lòng tải lại dữ liệu mới nhất trước khi thử lại.'
+  if (status === 428) return 'Thiếu thông tin phiên bản đồng bộ của hồ sơ. Vui lòng tải lại dữ liệu mới nhất trước khi thực hiện lại.'
   if (status === 422) {
     return code
       ? 'Yêu cầu không đáp ứng quy tắc nghiệp vụ hiện hành. Vui lòng kiểm tra lại điều kiện áp dụng.'

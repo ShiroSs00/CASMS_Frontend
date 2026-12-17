@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   DataTable,
+  DurationInput,
   Empty,
   EntityIdentity,
   Field,
@@ -14,6 +15,14 @@ import {
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
+  computeCommissionBreakdownVnd,
+  formatDurationHmVi,
+  formatVnDateOnly,
+  PRODUCT_UNIT_SUGGESTIONS,
+  suggestBusinessCode,
+} from '@/shared/lib/smart-data-entry'
+import {
+  buildPreservedShoreTermsUpsert,
   createMenu,
   createOffering,
   createProduct,
@@ -46,6 +55,7 @@ import {
   type OfferingKind,
   type OfferingLocationType,
   type ShoreLocationView,
+  type ShoreTermsView,
   type SupplierContract,
 } from './catalog-api'
 import styles from './CatalogWorkspace.module.css'
@@ -160,7 +170,8 @@ export function SupplierPortalPage({
   const [shoreLoaded, setShoreLoaded] = useState<ShoreLocationView | null>(null)
   const [shoreLoading, setShoreLoading] = useState(false)
 
-  // Shore terms form (mutually exclusive durationBasis)
+  // Shore terms form (mutually exclusive durationBasis; preserves canonical fields on PUT)
+  const [existingShoreTerms, setExistingShoreTerms] = useState<ShoreTermsView | null>(null)
   const [durationBasis, setDurationBasis] = useState<'TOTAL_INCLUSIVE' | 'COMPONENT_BASED'>('TOTAL_INCLUSIVE')
   const [totalDur, setTotalDur] = useState('150')
   const [outMin, setOutMin] = useState('20')
@@ -499,29 +510,28 @@ export function SupplierPortalPage({
     setMutating(true)
     setModalError(null)
     try {
-      await putOfferingShoreTerms({
-        offeringId: shoreOffTarget.id,
-        body:
-          durationBasis === 'TOTAL_INCLUSIVE'
-            ? {
-                durationBasis: 'TOTAL_INCLUSIVE',
-                totalDurationMinutes: Number(totalDur),
-                availabilityWindows: [],
-                tripSpecificConfirmed: false,
-                sourceReference: shoreSourceRef.trim() || null,
-              }
-            : {
-                durationBasis: 'COMPONENT_BASED',
-                outboundTransferMinutes: Number(outMin),
-                activityDurationMinutes: Number(actMin),
-                returnTransferMinutes: Number(retMin),
-                tourBufferMinutes: Number(bufMin),
-                availabilityWindows: [],
-                tripSpecificConfirmed: false,
-                sourceReference: shoreSourceRef.trim() || null,
-              },
-      })
-      setFeedback(`Đã lưu điều kiện hoạt động bờ cho ${shoreOffTarget.name}.`)
+      const body = buildPreservedShoreTermsUpsert(
+        existingShoreTerms,
+        durationBasis === 'TOTAL_INCLUSIVE'
+          ? {
+              durationBasis: 'TOTAL_INCLUSIVE',
+              totalDurationMinutes: Number(totalDur),
+              sourceReference: shoreSourceRef.trim() || null,
+            }
+          : {
+              durationBasis: 'COMPONENT_BASED',
+              outboundTransferMinutes: Number(outMin),
+              activityDurationMinutes: Number(actMin),
+              returnTransferMinutes: Number(retMin),
+              tourBufferMinutes: Number(bufMin),
+              sourceReference: shoreSourceRef.trim() || null,
+            },
+      )
+      await putOfferingShoreTerms({ offeringId: shoreOffTarget.id, body })
+      // Canonical readback after PUT replacement
+      const canonical = await getOfferingShoreTerms({ offeringId: shoreOffTarget.id }).catch(() => null)
+      if (canonical) setExistingShoreTerms(canonical)
+      setFeedback(`Đã lưu điều kiện hoạt động bờ cho ${shoreOffTarget.name} (các trường hiệu lực, sức chứa & khung giờ sẵn sàng hiện có đã được bảo toàn).`)
       setModal(null)
     } catch (err) {
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu điều kiện hoạt động bờ.')
@@ -532,11 +542,13 @@ export function SupplierPortalPage({
 
   async function openShoreTermsModal(o: CatalogOffering) {
     setShoreOffTarget(o)
+    setExistingShoreTerms(null)
     setModalError(null)
     setShoreLoading(true)
     setModal('shore-terms')
     try {
       const existing = await getOfferingShoreTerms({ offeringId: o.id })
+      setExistingShoreTerms(existing)
       setDurationBasis(existing.durationBasis)
       setTotalDur(existing.totalDurationMinutes !== null ? String(existing.totalDurationMinutes) : '150')
       setOutMin(existing.outboundTransferMinutes !== null ? String(existing.outboundTransferMinutes) : '20')
@@ -546,6 +558,7 @@ export function SupplierPortalPage({
       setShoreSourceRef(existing.sourceReference ?? '')
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 404) {
+        setExistingShoreTerms(null)
         setDurationBasis('TOTAL_INCLUSIVE')
         setTotalDur('150')
         setOutMin('20')
@@ -949,8 +962,15 @@ export function SupplierPortalPage({
           <form id="cc-sup-offering-form" className={styles.formStack} onSubmit={handleCreateOffering} noValidate>
             {modalError && <Notice tone="error" title="Không thể tạo">{modalError}</Notice>}
             <div className={styles.formGrid}>
-              <Field htmlFor="off-code" label="Mã *"><input id="off-code" type="text" value={offCode} onChange={e => setOffCode(e.target.value)} disabled={mutating} /></Field>
               <Field htmlFor="off-name" label="Tên *"><input id="off-name" type="text" value={offName} onChange={e => setOffName(e.target.value)} disabled={mutating} /></Field>
+              <Field htmlFor="off-code" label="Mã *">
+                <div className={styles.actionRow}>
+                  <input id="off-code" type="text" value={offCode} onChange={e => setOffCode(e.target.value)} disabled={mutating} style={{ flex: 1 }} />
+                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating || !offName.trim()} onClick={() => setOffCode(suggestBusinessCode(offName, 'OFF'))}>
+                    Gợi ý mã
+                  </Button>
+                </div>
+              </Field>
             </div>
             <div className={styles.formGrid}>
               <Field htmlFor="off-kind" label="Phân loại *">
@@ -992,9 +1012,21 @@ export function SupplierPortalPage({
         >
           <form id="cc-sup-prod-form" className={styles.formStack} onSubmit={handleCreateProduct} noValidate>
             {modalError && <Notice tone="error" title="Không thể lưu">{modalError}</Notice>}
-            <Field htmlFor="prod-code" label="Mã sản phẩm / món *"><input id="prod-code" type="text" value={prodCode} onChange={e => setProdCode(e.target.value)} disabled={mutating} /></Field>
             <Field htmlFor="prod-name" label="Tên sản phẩm / món *"><input id="prod-name" type="text" value={prodName} onChange={e => setProdName(e.target.value)} disabled={mutating} /></Field>
-            <Field htmlFor="prod-unit" label="Đơn vị tính *" hint="Ví dụ: Phần, Ly, Suất (không khai báo giá bán lẻ)."><input id="prod-unit" type="text" value={prodUnit} onChange={e => setProdUnit(e.target.value)} disabled={mutating} /></Field>
+            <Field htmlFor="prod-code" label="Mã sản phẩm / món *">
+              <div className={styles.actionRow}>
+                <input id="prod-code" type="text" value={prodCode} onChange={e => setProdCode(e.target.value)} disabled={mutating} style={{ flex: 1 }} />
+                <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating || !prodName.trim()} onClick={() => setProdCode(suggestBusinessCode(prodName, 'PRD'))}>
+                  Gợi ý mã
+                </Button>
+              </div>
+            </Field>
+            <Field htmlFor="prod-unit" label="Đơn vị tính *" hint="Chọn đơn vị phổ biến hoặc tự nhập (không khai báo giá bán lẻ).">
+              <input id="prod-unit" list="cc-prod-unit-suggestions" type="text" value={prodUnit} onChange={e => setProdUnit(e.target.value)} disabled={mutating} />
+              <datalist id="cc-prod-unit-suggestions">
+                {PRODUCT_UNIT_SUGGESTIONS.map(u => <option key={u} value={u} />)}
+              </datalist>
+            </Field>
           </form>
         </Modal>
       )}
@@ -1058,36 +1090,79 @@ export function SupplierPortalPage({
         </Modal>
       )}
 
-      {modal === 'rate' && selectedContract && (
-        <Modal
-          title={`Đề xuất đơn giá thỏa thuận — ${selectedContract.code}`}
-          onClose={closeModal}
-          busy={mutating}
-          footer={
-            <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-sup-rate-form" tone="primary" autoWidth busy={mutating}>Gửi đề xuất</Button>
-            </div>
-          }
-        >
-          <form id="cc-sup-rate-form" className={styles.formStack} onSubmit={handleProposeRate} noValidate>
-            {modalError && <Notice tone="error" title="Không thể gửi đề xuất">{modalError}</Notice>}
-            <Field htmlFor="rate-off" label="Dịch vụ / hoạt động *">
-              <select id="rate-off" value={rateOffId} onChange={e => setRateOffId(e.target.value)} disabled={mutating}>
-                {offerings.map(o => <option key={o.id} value={o.id}>{o.name} ({o.code})</option>)}
-              </select>
-            </Field>
-            <div className={styles.formGrid}>
-              <Field htmlFor="rate-vnd" label="Đơn giá thỏa thuận (VNĐ) *"><input id="rate-vnd" type="text" value={rateVnd} onChange={e => setRateVnd(e.target.value)} disabled={mutating} /></Field>
-              <Field htmlFor="rate-comm" label="Tỷ lệ hoa hồng (%) *"><input id="rate-comm" type="number" min={0} max={100} step="0.01" value={rateCommPct} onChange={e => setRateCommPct(e.target.value)} disabled={mutating} /></Field>
-            </div>
-            <div className={styles.formGrid}>
-              <Field htmlFor="rate-from" label="Hiệu lực từ *"><input id="rate-from" type="date" value={rateFrom} onChange={e => setRateFrom(e.target.value)} disabled={mutating} /></Field>
-              <Field htmlFor="rate-to" label="Hiệu lực đến *"><input id="rate-to" type="date" value={rateTo} onChange={e => setRateTo(e.target.value)} disabled={mutating} /></Field>
-            </div>
-          </form>
-        </Modal>
-      )}
+      {modal === 'rate' && selectedContract && (() => {
+        const parsedGross = parseExactVnd(rateVnd)
+        const parsedCommPct = Number(rateCommPct)
+        const breakdown = parsedGross !== null ? computeCommissionBreakdownVnd(parsedGross, parsedCommPct) : null
+        const outOfContractRange =
+          (rateFrom && rateFrom < selectedContract.validFrom)
+          || (rateTo && rateTo > selectedContract.validTo)
+          || (rateFrom && rateTo && rateFrom > rateTo)
+
+        return (
+          <Modal
+            title={`Đề xuất đơn giá thỏa thuận — ${selectedContract.code}`}
+            onClose={closeModal}
+            busy={mutating}
+            footer={
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+                <Button type="submit" form="cc-sup-rate-form" tone="primary" autoWidth busy={mutating}>Gửi đề xuất</Button>
+              </div>
+            }
+          >
+            <form id="cc-sup-rate-form" className={styles.formStack} onSubmit={handleProposeRate} noValidate>
+              {modalError && <Notice tone="error" title="Không thể gửi đề xuất">{modalError}</Notice>}
+              <Notice tone="info" title={`Hiệu lực hợp đồng: ${formatVnDateOnly(selectedContract.validFrom)} → ${formatVnDateOnly(selectedContract.validTo)}`}>
+                Đơn giá đề xuất nên nằm trong kỳ hiệu lực hợp đồng. Theo quy tắc thương mại, hoa hồng đã bao gồm trong đơn giá thỏa thuận.
+              </Notice>
+              <Field htmlFor="rate-off" label="Dịch vụ / hoạt động *">
+                <select id="rate-off" value={rateOffId} onChange={e => setRateOffId(e.target.value)} disabled={mutating}>
+                  {offerings.map(o => <option key={o.id} value={o.id}>{o.name} ({o.code})</option>)}
+                </select>
+              </Field>
+              <div className={styles.formGrid}>
+                <Field
+                  htmlFor="rate-vnd"
+                  label="Đơn giá thỏa thuận (VNĐ) *"
+                  hint={parsedGross !== null ? `Hiển thị: ${formatVnd(parsedGross)}` : 'Nhập số nguyên VNĐ không âm.'}
+                >
+                  <input id="rate-vnd" type="text" value={rateVnd} onChange={e => setRateVnd(e.target.value)} disabled={mutating} />
+                </Field>
+                <Field htmlFor="rate-comm" label="Tỷ lệ hoa hồng (%) *"><input id="rate-comm" type="number" min={0} max={100} step="0.01" value={rateCommPct} onChange={e => setRateCommPct(e.target.value)} disabled={mutating} /></Field>
+              </div>
+              {breakdown && (
+                <div className={styles.readinessCard} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--oc-border, #d8dfe6)' }}>
+                  <strong>Phân bổ giá tham chiếu (hoa hồng đã nằm trong đơn giá)</strong>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 8 }}>
+                    <div>
+                      <div className={styles.metaText}>Đơn giá thỏa thuận</div>
+                      <strong>{formatVnd(breakdown.grossPriceVnd)}</strong>
+                    </div>
+                    <div>
+                      <div className={styles.metaText}>Hoa hồng công ty ({rateCommPct || '0'}%)</div>
+                      <strong>{formatVnd(breakdown.companyCommissionVnd)}</strong>
+                    </div>
+                    <div>
+                      <div className={styles.metaText}>Phải trả nhà cung cấp</div>
+                      <strong>{formatVnd(breakdown.supplierPayableVnd)}</strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div className={styles.formGrid}>
+                <Field htmlFor="rate-from" label="Hiệu lực từ *"><input id="rate-from" type="date" value={rateFrom} onChange={e => setRateFrom(e.target.value)} disabled={mutating} /></Field>
+                <Field htmlFor="rate-to" label="Hiệu lực đến *"><input id="rate-to" type="date" value={rateTo} onChange={e => setRateTo(e.target.value)} disabled={mutating} /></Field>
+              </div>
+              {outOfContractRange && (
+                <Notice tone="warning" title="Khoảng hiệu lực vượt ngoài kỳ hợp đồng">
+                  Kỳ hiệu lực đơn giá ({formatVnDateOnly(rateFrom)} → {formatVnDateOnly(rateTo)}) cần nằm trong khoảng hợp đồng ({formatVnDateOnly(selectedContract.validFrom)} → {formatVnDateOnly(selectedContract.validTo)}).
+                </Notice>
+              )}
+            </form>
+          </Modal>
+        )
+      })()}
 
       {modal === 'team' && (
         <Modal
@@ -1140,9 +1215,17 @@ export function SupplierPortalPage({
         >
           <form id="cc-shore-terms-form" className={styles.formStack} onSubmit={handleSaveShoreTerms} noValidate>
             {modalError && <Notice tone="error" title="Không thể lưu điều kiện">{modalError}</Notice>}
-            <Notice tone="info" title="Lưu ý cập nhật toàn phần">
-              Thao tác này ghi mới hoặc thay thế toàn bộ thông số thời lượng hoạt động bờ. Chọn một trong hai cách tính thời lượng để tránh cộng trùng.
+            <Notice tone="info" title="Bảo toàn dữ liệu điều kiện hiện có">
+              Cập nhật thời lượng hoặc nguồn xác nhận sẽ giữ nguyên các trường hiệu lực, sức chứa xác nhận, khung giờ sẵn sàng và trạng thái xác nhận theo chuyến đã khai báo trước đó.
             </Notice>
+            {existingShoreTerms && (
+              <div style={{ padding: 10, borderRadius: 6, border: '1px solid var(--oc-border, #d8dfe6)', fontSize: '0.8125rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 6 }}>
+                <div><strong>Sức chứa xác nhận:</strong> {existingShoreTerms.confirmedCapacity != null ? `${existingShoreTerms.confirmedCapacity} khách` : 'Chưa khai báo'}</div>
+                <div><strong>Kỳ hiệu lực:</strong> {existingShoreTerms.effectiveFrom || existingShoreTerms.effectiveTo ? `${formatVnDateOnly(existingShoreTerms.effectiveFrom)} → ${formatVnDateOnly(existingShoreTerms.effectiveTo)}` : 'Chưa khai báo'}</div>
+                <div><strong>Khung giờ sẵn sàng:</strong> {existingShoreTerms.availabilityWindows.length > 0 ? existingShoreTerms.availabilityWindows.map(w => `${w.start}–${w.end}`).join(', ') : 'Chưa khai báo'}</div>
+                <div><strong>Xác nhận theo chuyến:</strong> {existingShoreTerms.tripSpecificConfirmed ? 'Yêu cầu xác nhận riêng' : 'Không bắt buộc'}</div>
+              </div>
+            )}
             <Field htmlFor="shore-basis" label="Cách tính thời lượng *">
               <select id="shore-basis" value={durationBasis} onChange={e => setDurationBasis(e.target.value as 'TOTAL_INCLUSIVE' | 'COMPONENT_BASED')} disabled={mutating}>
                 <option value="TOTAL_INCLUSIVE">Tổng thời lượng trọn gói</option>
@@ -1150,14 +1233,31 @@ export function SupplierPortalPage({
               </select>
             </Field>
             {durationBasis === 'TOTAL_INCLUSIVE' ? (
-              <Field htmlFor="shore-total" label="Tổng thời lượng (phút) *"><input id="shore-total" type="number" min={1} value={totalDur} onChange={e => setTotalDur(e.target.value)} disabled={mutating} /></Field>
+              <DurationInput
+                label="Tổng thời lượng trọn gói *"
+                valueMinutes={Number(totalDur) || 0}
+                onChangeMinutes={mins => setTotalDur(String(mins))}
+                disabled={mutating}
+                hint="Nhập theo giờ và phút (hệ thống tự quy đổi sang phút tiêu chuẩn)."
+              />
             ) : (
-              <div className={styles.formGrid}>
-                <Field htmlFor="shore-out" label="Di chuyển đi (phút)"><input id="shore-out" type="number" min={0} value={outMin} onChange={e => setOutMin(e.target.value)} disabled={mutating} /></Field>
-                <Field htmlFor="shore-act" label="Hoạt động chính (phút) *"><input id="shore-act" type="number" min={1} value={actMin} onChange={e => setActMin(e.target.value)} disabled={mutating} /></Field>
-                <Field htmlFor="shore-ret" label="Di chuyển về (phút)"><input id="shore-ret" type="number" min={0} value={retMin} onChange={e => setRetMin(e.target.value)} disabled={mutating} /></Field>
-                <Field htmlFor="shore-buf" label="Dự phòng (phút)"><input id="shore-buf" type="number" min={0} value={bufMin} onChange={e => setBufMin(e.target.value)} disabled={mutating} /></Field>
-              </div>
+              <>
+                <div className={styles.formGrid}>
+                  <Field htmlFor="shore-out" label="Di chuyển đi (phút)"><input id="shore-out" type="number" min={0} value={outMin} onChange={e => setOutMin(e.target.value)} disabled={mutating} /></Field>
+                  <Field htmlFor="shore-act" label="Hoạt động chính (phút) *"><input id="shore-act" type="number" min={1} value={actMin} onChange={e => setActMin(e.target.value)} disabled={mutating} /></Field>
+                  <Field htmlFor="shore-ret" label="Di chuyển về (phút)"><input id="shore-ret" type="number" min={0} value={retMin} onChange={e => setRetMin(e.target.value)} disabled={mutating} /></Field>
+                  <Field htmlFor="shore-buf" label="Dự phòng (phút)"><input id="shore-buf" type="number" min={0} value={bufMin} onChange={e => setBufMin(e.target.value)} disabled={mutating} /></Field>
+                </div>
+                <p className={styles.metaText} style={{ margin: 0 }}>
+                  Tổng thời lượng tham chiếu:{' '}
+                  <strong>
+                    {formatDurationHmVi(
+                      (Number(outMin) || 0) + (Number(actMin) || 0) + (Number(retMin) || 0) + (Number(bufMin) || 0),
+                    )}
+                  </strong>
+                  {' '}({(Number(outMin) || 0) + (Number(actMin) || 0) + (Number(retMin) || 0) + (Number(bufMin) || 0)} phút).
+                </p>
+              </>
             )}
             <Field htmlFor="shore-ref" label="Nguồn xác nhận tham chiếu"><input id="shore-ref" type="text" value={shoreSourceRef} onChange={e => setShoreSourceRef(e.target.value)} disabled={mutating} /></Field>
           </form>

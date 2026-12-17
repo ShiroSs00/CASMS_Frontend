@@ -818,8 +818,8 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               {inviteRole === 'SUPPLIER' && (
                 <Field
                   htmlFor="invite-supplier-id"
-                  label="Mã đơn vị cung ứng *"
-                  hint="Nhập mã định danh của đơn vị cung ứng đang hoạt động."
+                  label="Mã định danh đơn vị cung ứng *"
+                  hint="Tạm thời nhập mã định danh đơn vị cung ứng đang hoạt động (tính năng chọn theo tên nhà cung cấp đang chờ bổ sung quyền tra cứu danh mục cho Quản trị viên)."
                   error={inviteFieldErrors.supplierId}
                 >
                   <input
