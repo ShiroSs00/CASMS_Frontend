@@ -1451,16 +1451,123 @@ export function createPortDestination(params: {
   })
 }
 
-// --- C2: Onboard Offering Placements ---
+// --- C2: Onboard Offering Placements (V29/V37 Lifecycle: 02A) ---
 
-export function listShipOfferingPlacements(params: { shipId: string; page?: number; size?: number; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+export type FleetPlacementStatusFilter = 'ACTIVE' | 'RETIRED' | 'ALL'
+
+export type FleetOfferingPlacementDetail = FleetOfferingLocation & {
+  status: string
+  revision: number
+  affectedCruiseIds: readonly string[]
+  affectedWindowCount: number
+  affectedPosCount: number
+}
+
+function decodeOfferingPlacementDetail(raw: unknown): FleetOfferingPlacementDetail {
+  const base = decodeOfferingLocation(raw)
+  if (!isRecord(raw)) malformed('INVALID_PLACEMENT_DETAIL', 'Dữ liệu chi tiết bố trí dịch vụ không hợp lệ.')
+  const cruiseIds = Array.isArray(raw.affectedCruiseIds)
+    ? raw.affectedCruiseIds.filter((v): v is string => typeof v === 'string')
+    : []
+  return {
+    ...base,
+    status: typeof raw.status === 'string' ? raw.status : 'ACTIVE',
+    revision: optNum(raw, 'revision') ?? 0,
+    affectedCruiseIds: cruiseIds,
+    affectedWindowCount: optNum(raw, 'affectedWindowCount') ?? 0,
+    affectedPosCount: optNum(raw, 'affectedPosCount') ?? 0,
+  }
+}
+
+export function listShipOfferingPlacements(params: {
+  shipId: string
+  status?: FleetPlacementStatusFilter
+  page?: number
+  size?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const query: Record<string, string | number | undefined> = { page: params.page ?? 0, size: params.size ?? 50 }
+  if (params.status) query.status = params.status
   return cleanCoreRequest({
     method: 'GET',
     path: `/ships/${params.shipId}/offering-placements`,
     auth: 'required',
-    query: { page: params.page ?? 0, size: params.size ?? 50 },
+    query,
     signal: params.signal,
     decode: raw => decodePage(raw, decodeOfferingLocation, 'INVALID_PLACEMENT_PAGE'),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function getShipOfferingPlacementDetail(params: {
+  shipId: string
+  placementId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ships/${params.shipId}/offering-placements/${params.placementId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeOfferingPlacementDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function patchShipOfferingPlacement(params: {
+  shipId: string
+  placementId: string
+  operatingConditions: string | null
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/ships/${params.shipId}/offering-placements/${params.placementId}`,
+    auth: 'required',
+    body: {
+      operatingConditions: params.operatingConditions?.trim() || null,
+      revision: params.revision,
+    },
+    signal: params.signal,
+    decode: decodeOfferingPlacementDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function retireShipOfferingPlacement(params: {
+  shipId: string
+  placementId: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ships/${params.shipId}/offering-placements/${params.placementId}/retire`,
+    auth: 'required',
+    body: { revision: params.revision },
+    signal: params.signal,
+    decode: decodeOfferingPlacementDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function deleteShipOfferingPlacement(params: {
+  shipId: string
+  placementId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'DELETE',
+    path: `/ships/${params.shipId}/offering-placements/${params.placementId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: () => undefined,
     fetchImpl: params.fetchImpl,
   })
 }

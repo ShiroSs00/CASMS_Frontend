@@ -16,6 +16,7 @@ import {
   COST_TYPE_LABELS,
   createCruiseCost,
   createCruisePackage,
+  deleteCruiseCabinPrice,
   deleteCruiseCost,
   deleteCruisePackage,
   evaluateCruiseEconomics,
@@ -178,6 +179,22 @@ export function StudioCommercialTab({
       await onMutated('Đã lưu bảng giá phòng theo hạng phòng (VND / phòng / chuyến).')
     } catch (err) {
       setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu giá phòng.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDeleteCabinPrice(cabinTypeId: string, cabinTypeName: string) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteCruiseCabinPrice({ cruiseId: cruise.id, cabinTypeId, revision: cruise.revision })
+      setCabinPriceInputs(prev => ({ ...prev, [cabinTypeId]: '' }))
+      setEconStale(true)
+      await onMutated(`Đã gỡ giá phòng hạng "${cabinTypeName}". Dự toán và trạng thái rà soát cần được cập nhật lại.`)
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể gỡ giá phòng.')
     } finally {
       setBusy(false)
     }
@@ -390,7 +407,7 @@ export function StudioCommercialTab({
           <form className={styles.stack} onSubmit={handleSaveCabinPrices} noValidate>
             <DataTable
               label="Bảng giá phòng theo hạng phòng"
-              headers={['Hạng phòng', 'Số khách / phòng', 'Số phòng mở bán', 'Giá phòng / chuyến (VND)', 'Trạng thái']}
+              headers={['Hạng phòng', 'Số khách / phòng', 'Số phòng mở bán', 'Giá phòng / chuyến (VND)', 'Trạng thái', '']}
               numericColumns={[2, 3]}
             >
               {cruise.cabinTypes.map(ct => (
@@ -416,6 +433,20 @@ export function StudioCommercialTab({
                   </td>
                   <td className={styles.nowrap}>
                     <Badge label={ct.priceConfigured ? 'Đã cấu hình' : 'Chưa đặt giá'} tone={ct.priceConfigured ? 'success' : 'warning'} />
+                  </td>
+                  <td className={styles.nowrap}>
+                    {canEditPricingAndCosts && !ct.frozen && ct.priceConfigured && (
+                      <Button
+                        type="button"
+                        tone="text"
+                        size="compact"
+                        autoWidth
+                        disabled={busy}
+                        onClick={() => void handleDeleteCabinPrice(ct.cabinTypeId, ct.cabinTypeName)}
+                      >
+                        Gỡ giá
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -547,6 +578,25 @@ export function StudioCommercialTab({
                   />
                 </Field>
               ))}
+              {(() => {
+                const enteredRooms = cruise.cabinTypes.reduce((sum, ct) => {
+                  const raw = scenarioRooms[ct.cabinTypeId]?.trim()
+                  const n = raw ? Number(raw) : ct.totalInventory
+                  return sum + (Number.isFinite(n) && n > 0 ? n : 0)
+                }, 0)
+                const enteredPkgPax = packages.reduce((sum, p) => {
+                  const raw = scenarioPax[p.id]?.trim()
+                  const n = raw ? Number(raw) : 0
+                  return sum + (Number.isFinite(n) && n > 0 ? n : 0)
+                }, 0)
+                return (
+                  <p className={styles.metaText} style={{ margin: 0 }}>
+                    Quy mô giả định: <strong>{enteredRooms}</strong> phòng
+                    {enteredPkgPax > 0 ? ` · ${enteredPkgPax} lượt khách chọn gói` : ''}
+                    {' '}(số khách và doanh thu chính thức sẽ do hệ thống tính).
+                  </p>
+                )
+              })()}
               {packages.map(pkg => (
                 <Field key={pkg.id} htmlFor={`sc-pkg-${pkg.id}`} label={`Số khách chọn ${pkg.name}`}>
                   <input
@@ -728,6 +778,9 @@ export function StudioCommercialTab({
             </Field>
             <div className={styles.stack} style={{ gap: 6 }}>
               <strong style={{ fontSize: '0.875rem' }}>Chọn dịch vụ / hoạt động thương mại trong gói *</strong>
+              <p className={styles.metaText} style={{ margin: 0 }}>
+                Giá gói được tổng hợp từ đơn giá dịch vụ đã duyệt; hoa hồng công ty đã nằm trong đơn giá dịch vụ.
+              </p>
               {commercialOfferings.map(off => (
                 <label key={off.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.875rem' }}>
                   <input

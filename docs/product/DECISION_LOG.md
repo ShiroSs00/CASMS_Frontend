@@ -42,7 +42,7 @@
 | CF-04 P0 Commission basis | BE per-offering per pax, HALF_UP VND, gross includes commission. | APPROVED (PO 16/12/2026): commission nằm trong giá, payable = gross − commission; settlement theo confirmed booking snapshot. | RESOLVED; P03–P06. Không tính theo POS usage. |
 | CF-05 P0 Refund | `cancelBooking` chỉ PENDING_PAYMENT, confirmed trả 409; H05 late payment REFUND_REQUIRED | Chính sách hủy/hoàn chưa chốt. Không mô phỏng hoàn tiền hoặc tự confirmed. | PO+BE; P04/06 chỉ hiển thị canonical exceptions/handoff. |
 | CF-06 P1 Public 3D | V17 internal GLB authenticated, passenger không có quyền; V25 FleetModels mở rộng internal roles; chưa có evidence public disclosure contract mới | Khách khám phá 3D chỉ nếu disclosure-gated contract rõ. | BE; P04 public catalogue không bị chặn; không public/bypass GLB. |
-| CF-07 P0 Draft editing | V27/V28 offering/window/package/cost CRUD, template read, review history; chưa thấy general PATCH cruise hoặc DELETE draft. | PARTIAL RESOLUTION — chỉ triển khai action có contract. | Không tạo endpoint giả. Missing action cụ thể không block toàn P03. |
+| CF-07 P0 Draft editing | V27/V28 offering/window/package/cost CRUD, template read, review history; **V37 (`a6f32909`) added** `PATCH /api/cruises/{id}` (title/scopeCountry/maxPassengers/saleOpenAt/saleCloseAt with `If-Match`), `ship-replacement/preview` + `ship-replacement`, `cabins/reconcile`, `DELETE cabin-prices/{id}` & `DELETE teams/{role}`, plus template `PATCH`/`retire`. General `DELETE` draft cruise remains absent. | PARTIAL RESOLUTION (RECONCILED V37) — FE implements all verified V37 draft mutation endpoints with mandatory `If-Match`. | Do not invent `DELETE /api/cruises/{id}`; missing draft delete does not block P03/P04. |
 | CF-08 P0 Approved amendment | H04/HITX freeze snapshots; actual events BE06 khác planning | Sau duyệt/có booking đổi lịch, notification/refund/entitlement chưa chốt | PO+BE; keep freeze, no direct mutate, không tự reschedule. |
 | CF-09 P1 Crew/terms dates | V27 coverageMode, V28 discovery/impact/window guard. | APPROVED (PO 16/12/2026): contract/rate bao phủ thời gian cung ứng đã lập; không bắt buộc mọi offering bao phủ cả chuyến. | RESOLVED source V28; FULL_VOYAGE continuous/crew; SCHEDULED_WINDOWS discrete; one rate/offering là AS-IS implementation. |
 | CF-10 P1 Admin handoff | V22 OPERATIONAL_BLOCKER với blockers[]; V25 handoff qua OPS/CM theo loại | Admin không có quyền tự bàn giao mọi đối tượng; cần đúng actor nhận việc | P01/P02/P03; link/label có permission, không giả route/action. |
@@ -83,3 +83,19 @@ Each gate is a contract verification/dependency, not a confirmed bug or approval
 
 ## P03 authorization — 16/12/2026
 PO explicitly requested complete Product Specification V28, update Context Pack, P02 delta and master implementation prompt. Scope FE-only P03 + P02 delta, no BE/Mobile, no duplicate audit. Git write/deploy not authorized. See P03_PRODUCT_SPEC.md.
+
+## V37 consolidated delta & open contract gaps — 17/12/2026
+- **P01–P03 V28 merged to FE `main` (`b9b26785`, PR #141):** PO UX accepted.
+- **BE V37 alignment (`a6f32909`, 292 ops):** Synchronized on `feat/p01-p03-v37-alignment` preserving all approved decisions (`CF-01–04`, `CF-09`, `ITX-OQ04`).
+- **`SUPPLIER_CRUISE_DISCOVERY_CONTRACT_GAP` (OPEN):** BE V37 `GET /api/cruises` is internal staff-only and `/api/supplier/me/...` has no supplier cruise discovery list endpoint; FE implemented assigned ASM shore confirmation (`GET/POST/revoke`) and did not bypass internal cruise authorization for `SUPPLIER`.
+- **P04 handoff open items (documentation only):** Public 3D pre-booking disclosure (`CF-06`), refund/payout policy (`CF-05`), SMTP/SMS provider configuration, capacity vs actual offering windows, and idempotency fingerprint passenger/contact fields remain OPEN for P04.
+- **Deferred P2:** Role-specific dashboards (`GET /api/dashboards/*`, `GET /api/supplier/me/analytics`) deferred cleanly to avoid diluting P0/P1 acceptance gates or altering PO-accepted P01–P03 navigation.
+
+## SC-FE Smart Data Entry & Backend Dependencies — 17/12/2026
+- **`SC-DEC-01` (APPROVED — PO):** Option C — Structured Data & Backend Business Validation. FE implements only independent smart data entry & decision support improvements without Option B workarounds for missing Backend contracts.
+- **Backend Business Handoff Dependencies (PENDING BE — `SC-BE01..06`):**
+  - `SC-BE01` / `SC-BE02`: Structured operating/service conditions for onboard placements & shore locations (FE retains existing text `operatingConditions` honestly).
+  - `SC-BE03`: Supplier cruise discovery endpoint (`SUPPLIER_CRUISE_DISCOVERY_CONTRACT_GAP`; ASM shore confirmation uses authorized supplier onshore offerings picker).
+  - `SC-BE04` (`SC-BE04_ADMIN_SUPPLIER_LOOKUP_PENDING`): Admin-authorized supplier lookup for `SUPPLIER` account invitation (`CommercialCatalog.java` currently denies `ADMIN` on `GET /api/suppliers`; FE keeps manual supplier ID fallback with clear explanation and zero RBAC bypass).
+  - `SC-BE05`: Unbound cabin candidate projection / atomic batch cabin provisioning (FE currently assists single-cabin creation from `matchedModel.version.manifest.cabins`).
+  - `SC-BE06`: Canonical POS device type catalogue (`V7` uses free regex varchar; FE keeps confirmed `HANDHELD_POS` localization).

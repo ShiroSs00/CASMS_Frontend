@@ -61,7 +61,7 @@ Version 3.0 (P03 V28). Đọc theo slice. `CTX-BR-*` là ID truy vết đề xu�
 - Weather: SR-DEC-09 APPROVED reference and authority. Adapter in BE AS-IS; no invented threshold, unknown/outside horizon doesn't mean safe or unsafe. No automatic sale closure, cancellation, payment/refund or route decision. Review by authorised actor per contract + PO policy; record provenance. No Captain role invented.
 
 
-Canonical endpoint and DTO mapping: P03_PRODUCT_SPEC §4, V28 sources. Any old ITX trace proposal is explanatory; V28 source and approved decisions control.
+Canonical endpoint and DTO mapping: P03_PRODUCT_SPEC §4, V28 sources (historical) & V37 `a6f32909` delta (mandatory `If-Match` 428/400/409 + `X-Cruise-Revision`/`ETag` including 204 DELETE, zero client-side `+1` revision arithmetic, placement lifecycle, trip-specific shore confirmations, template lifecycle, draft cruise PATCH, ship replacement preview/commit, explicit cabin reconciliation, price/team DELETE, cruise regulations, and self-service change password with local session invalidation). Any old ITX trace proposal is explanatory; V37 source and approved decisions control.
 
 ## D. Customer booking — P04 (MF3)
 

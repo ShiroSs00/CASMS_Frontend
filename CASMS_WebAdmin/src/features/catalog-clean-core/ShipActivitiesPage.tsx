@@ -16,6 +16,7 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   createOffering,
   formatCatalogStatusLabel,
+  getShipIncludedActivityDetail,
   listOfferings,
   transitionOffering,
   type CatalogOffering,
@@ -36,6 +37,22 @@ export function ShipActivitiesPage() {
   const [dur, setDur] = useState('60')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [detailItem, setDetailItem] = useState<CatalogOffering | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+
+  async function openDetail(id: string) {
+    setDetailLoading(true)
+    setDetailError(null)
+    try {
+      const full = await getShipIncludedActivityDetail({ activityId: id })
+      setDetailItem(full)
+    } catch (err) {
+      setDetailError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải chi tiết hoạt động.')
+    } finally {
+      setDetailLoading(false)
+    }
+  }
 
   const loading = settledTick !== reloadTick
 
@@ -120,6 +137,16 @@ export function ShipActivitiesPage() {
                 </td>
                 <td>
                   <div className={styles.actionRow}>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={detailLoading}
+                      onClick={() => void openDetail(item.id)}
+                    >
+                      Chi tiết
+                    </Button>
                     {item.status === 'DRAFT' && (
                       <Button
                         type="button"
@@ -187,6 +214,36 @@ export function ShipActivitiesPage() {
               <Field htmlFor="sa-dur" label="Thời lượng (phút)"><input id="sa-dur" type="number" min={1} value={dur} onChange={e => setDur(e.target.value)} disabled={saving} /></Field>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {detailError && <Notice tone="error" title="Không thể xem chi tiết">{detailError}</Notice>}
+
+      {detailItem && (
+        <Modal
+          title={`Chi tiết hoạt động trên tàu — ${detailItem.name}`}
+          onClose={() => setDetailItem(null)}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="primary" autoWidth onClick={() => setDetailItem(null)}>Đóng</Button>
+            </div>
+          }
+        >
+          <div className={styles.stack}>
+            <div className={styles.actionRow}>
+              <Badge label={detailItem.code} tone="neutral" />
+              <Badge label={formatCatalogStatusLabel(detailItem.status)} tone={detailItem.status === 'ACTIVE' ? 'success' : 'neutral'} />
+              <Badge label="Hoạt động đi kèm theo tàu (SHIP_INCLUDED)" tone="neutral" />
+            </div>
+            <p style={{ margin: 0 }}>
+              <strong>Sức chứa:</strong> {detailItem.capacity !== null ? `${detailItem.capacity} khách` : 'Chưa giới hạn'} ·{' '}
+              <strong>Thời lượng:</strong> {detailItem.durationMinutes !== null ? `${detailItem.durationMinutes} phút` : '—'} ·{' '}
+              <strong>Yêu cầu đặt trước:</strong> {detailItem.requiresReservation ? 'Có' : 'Không'}
+            </p>
+            <p className={styles.metaText} style={{ margin: 0 }}>
+              Phạm vi: Hoạt động chung miễn phí đi kèm trên tàu — không tính giá thương mại riêng, không cộng vào giá gói nghỉ dưỡng và không yêu cầu hợp đồng/đơn giá nhà cung cấp.
+            </p>
+          </div>
         </Modal>
       )}
     </div>

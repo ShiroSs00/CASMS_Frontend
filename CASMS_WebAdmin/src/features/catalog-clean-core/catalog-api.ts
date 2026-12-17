@@ -945,6 +945,67 @@ export function getOfferingShoreTerms(params: {
   })
 }
 
+export function buildPreservedShoreTermsUpsert(
+  existing: ShoreTermsView | null,
+  edits:
+    | {
+        durationBasis: 'TOTAL_INCLUSIVE'
+        totalDurationMinutes: number
+        sourceReference: string | null
+      }
+    | {
+        durationBasis: 'COMPONENT_BASED'
+        outboundTransferMinutes: number
+        activityDurationMinutes: number
+        returnTransferMinutes: number
+        tourBufferMinutes: number
+        sourceReference: string | null
+      },
+): ShoreTermsUpsert {
+  const preserved: Pick<
+    ShoreTermsUpsert,
+    | 'availabilityWindows'
+    | 'tripSpecificConfirmed'
+    | 'confirmedCapacity'
+    | 'effectiveFrom'
+    | 'effectiveTo'
+    | 'confirmedByExternal'
+    | 'confirmedAt'
+  > = {
+    availabilityWindows: existing ? existing.availabilityWindows.map(w => ({ start: w.start, end: w.end })) : [],
+    tripSpecificConfirmed: existing ? existing.tripSpecificConfirmed : false,
+    ...(existing?.confirmedCapacity !== undefined ? { confirmedCapacity: existing.confirmedCapacity } : {}),
+    ...(existing?.effectiveFrom !== undefined ? { effectiveFrom: existing.effectiveFrom } : {}),
+    ...(existing?.effectiveTo !== undefined ? { effectiveTo: existing.effectiveTo } : {}),
+    ...(existing?.confirmedByExternal !== undefined ? { confirmedByExternal: existing.confirmedByExternal } : {}),
+    ...(existing?.confirmedAt !== undefined ? { confirmedAt: existing.confirmedAt } : {}),
+  }
+
+  if (edits.durationBasis === 'TOTAL_INCLUSIVE') {
+    return {
+      ...preserved,
+      durationBasis: 'TOTAL_INCLUSIVE',
+      totalDurationMinutes: edits.totalDurationMinutes,
+      outboundTransferMinutes: null,
+      activityDurationMinutes: null,
+      returnTransferMinutes: null,
+      tourBufferMinutes: existing?.tourBufferMinutes ?? 0,
+      sourceReference: edits.sourceReference,
+    }
+  }
+
+  return {
+    ...preserved,
+    durationBasis: 'COMPONENT_BASED',
+    totalDurationMinutes: null,
+    outboundTransferMinutes: edits.outboundTransferMinutes,
+    activityDurationMinutes: edits.activityDurationMinutes,
+    returnTransferMinutes: edits.returnTransferMinutes,
+    tourBufferMinutes: edits.tourBufferMinutes,
+    sourceReference: edits.sourceReference,
+  }
+}
+
 export function putOfferingShoreTerms(params: {
   offeringId: string
   body: ShoreTermsUpsert
@@ -1120,6 +1181,23 @@ export function transitionCrewTeam(params: {
     body: { revision: params.revision },
     signal: params.signal,
     decode: raw => decodeCrewTeamPackage(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- 02B: SHIP_INCLUDED Activity Detail (GET /api/internal/ship-activities/{id}) ---
+
+export function getShipIncludedActivityDetail(params: {
+  activityId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/internal/ship-activities/${params.activityId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => decodeCatalogOffering(raw),
     fetchImpl: params.fetchImpl,
   })
 }

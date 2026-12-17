@@ -6,7 +6,7 @@
  * Pure module (zero React/DOM imports) for direct Node testability.
  */
 
-import { cleanCoreRequest } from '@/shared/api/clean-core-client'
+import { cleanCoreRequest, cleanCoreRequestWithMeta } from '@/shared/api/clean-core-client'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 
 export type FeasibilityStatus = 'FEASIBLE' | 'WARNING' | 'BLOCKED' | 'UNKNOWN'
@@ -1337,11 +1337,17 @@ export function getPortDetail(params: { portId: string; signal?: AbortSignal; fe
   })
 }
 
-export function listCruiseTemplates(params: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+export function listCruiseTemplates(
+  params: { status?: string; q?: string; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+) {
+  const query: Record<string, string | undefined> = {}
+  if (params.status && params.status !== 'ALL') query.status = params.status
+  if (params.q && params.q.trim()) query.q = params.q.trim()
   return cleanCoreRequest({
     method: 'GET',
     path: '/cruise-templates',
     auth: 'required',
+    query,
     signal: params.signal,
     decode: raw => (Array.isArray(raw) ? raw.map(decodeTemplateSummary) : []),
     fetchImpl: params.fetchImpl,
@@ -1390,6 +1396,7 @@ export function createTemplateVersion(params: {
   durationNights: number
   stops: readonly TemplateStopSpec[]
   legs: readonly TemplateLegSpec[]
+  standardRegulationIds?: readonly string[]
   sourceReference?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
@@ -1403,7 +1410,7 @@ export function createTemplateVersion(params: {
       durationNights: params.durationNights,
       stops: params.stops,
       legs: params.legs,
-      standardRegulationIds: [],
+      standardRegulationIds: params.standardRegulationIds ?? [],
       sourceReference: params.sourceReference?.trim() || null,
     },
     signal: params.signal,
@@ -2329,6 +2336,463 @@ export function transitionCruiseLifecycle(params: {
     },
     signal: params.signal,
     decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// =============================================================================
+// V37 Consolidated Delta — Canonical Revision & Lifecycle Adapters (Batch 01–02)
+// =============================================================================
+
+/**
+ * Resolves authoritative cruise revision after a mutation:
+ * prefers server-emitted X-Cruise-Revision / ETag header; falls back to canonical GET /cruises/{id}.
+ * Never performs client-side revision arithmetic (+1).
+ */
+export async function resolveAuthoritativeCruiseRevision(params: {
+  cruiseId: string
+  headerRevision: number | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<number> {
+  if (params.headerRevision !== null && Number.isInteger(params.headerRevision) && params.headerRevision >= 0) {
+    return params.headerRevision
+  }
+  const latest = await getCruiseDetail({
+    cruiseId: params.cruiseId,
+    signal: params.signal,
+    fetchImpl: params.fetchImpl,
+  })
+  return latest.revision
+}
+
+export async function addCruiseOfferingWithRevision(params: {
+  cruiseId: string
+  offeringId: string
+  placementId?: string | null
+  rateId?: string | null
+  menuId?: string | null
+  coverageMode: CoverageMode
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{ offering: CruiseOfferingView; cruiseRevision: number | null }> {
+  const { data, meta } = await cleanCoreRequestWithMeta({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/offerings`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      offeringId: params.offeringId,
+      placementId: params.placementId || null,
+      rateId: params.rateId || null,
+      menuId: params.menuId || null,
+      coverageMode: params.coverageMode,
+    },
+    signal: params.signal,
+    decode: decodeCruiseOffering,
+    fetchImpl: params.fetchImpl,
+  })
+  return { offering: data, cruiseRevision: meta.cruiseRevision }
+}
+
+// --- 02C: Trip-specific Shore Confirmation ---
+
+export type ShoreTripConfirmationView = {
+  id: string
+  cruiseId: string
+  cruisePortId: string
+  offeringId: string
+  supplierId: string | null
+  confirmedStartsAt: string
+  confirmedEndsAt: string
+  confirmedCapacity: number
+  status: string
+  sourceReference: string | null
+  confirmedByUserId: string | null
+  createdAt: string | null
+  revokedAt: string | null
+}
+
+export type ShoreTripConfirmationCreate = {
+  cruisePortId: string
+  offeringId: string
+  confirmedStartsAt: string
+  confirmedEndsAt: string
+  confirmedCapacity: number
+  sourceReference?: string
+}
+
+function decodeShoreConfirmation(raw: unknown): ShoreTripConfirmationView {
+  if (!isRecord(raw)) malformed('INVALID_SHORE_CONFIRMATION')
+  return {
+    id: str(raw, 'id'),
+    cruiseId: str(raw, 'cruiseId'),
+    cruisePortId: str(raw, 'cruisePortId'),
+    offeringId: str(raw, 'offeringId'),
+    supplierId: optStr(raw, 'supplierId'),
+    confirmedStartsAt: str(raw, 'confirmedStartsAt'),
+    confirmedEndsAt: str(raw, 'confirmedEndsAt'),
+    confirmedCapacity: num(raw, 'confirmedCapacity'),
+    status: str(raw, 'status', 'ACTIVE'),
+    sourceReference: optStr(raw, 'sourceReference'),
+    confirmedByUserId: optStr(raw, 'confirmedByUserId') ?? optStr(raw, 'createdBy'),
+    createdAt: optStr(raw, 'createdAt'),
+    revokedAt: optStr(raw, 'revokedAt'),
+  }
+}
+
+export function listShoreConfirmations(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/shore-confirmations`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeShoreConfirmation) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createShoreConfirmation(params: {
+  cruiseId: string
+  body: ShoreTripConfirmationCreate
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/shore-confirmations`,
+    auth: 'required',
+    body: {
+      cruisePortId: params.body.cruisePortId,
+      offeringId: params.body.offeringId,
+      confirmedStartsAt: params.body.confirmedStartsAt,
+      confirmedEndsAt: params.body.confirmedEndsAt,
+      confirmedCapacity: params.body.confirmedCapacity,
+      ...(params.body.sourceReference?.trim() ? { sourceReference: params.body.sourceReference.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: decodeShoreConfirmation,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function revokeShoreConfirmation(params: {
+  cruiseId: string
+  confirmationId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/shore-confirmations/${params.confirmationId}/revoke`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeShoreConfirmation,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- 02D: Cruise Template Lifecycle ---
+
+export function patchCruiseTemplate(params: {
+  templateId: string
+  name?: string
+  durationDays?: number
+  standardRegulationIds?: readonly string[]
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/cruise-templates/${params.templateId}`,
+    auth: 'required',
+    body: {
+      ...(params.name !== undefined ? { name: params.name.trim() } : {}),
+      ...(params.durationDays !== undefined ? { durationDays: params.durationDays } : {}),
+      ...(params.standardRegulationIds !== undefined ? { standardRegulationIds: params.standardRegulationIds } : {}),
+      revision: params.revision,
+    },
+    signal: params.signal,
+    decode: decodeTemplateSummary,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function retireCruiseTemplate(params: { templateId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruise-templates/${params.templateId}/retire`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeTemplateSummary,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function retireCruiseTemplateVersion(params: {
+  templateId: string
+  versionId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruise-templates/${params.templateId}/versions/${params.versionId}/retire`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeTemplateVersion,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- 02E: Draft Cruise Editing ---
+
+export type CruiseDraftPatch = {
+  title?: string
+  scopeCountry?: string
+  maxPassengers?: number
+  saleOpenAt?: string
+  saleCloseAt?: string
+}
+
+export function patchCruiseDraft(params: {
+  cruiseId: string
+  body: CruiseDraftPatch
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/cruises/${params.cruiseId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: params.body,
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+// --- 02F: Ship Replacement & Cabin Reconciliation ---
+
+export type ShipReplacementPreview = {
+  previousShipId: string
+  previousShipCode: string
+  candidateShipId: string
+  candidateShipCode: string
+  candidateModelVersionId: string | null
+  shipAvailable: boolean
+  availableCabinCount: number
+  usableCabinCapacity: number
+  capacityUpperBound: number
+  invalidatedOfferingIds: readonly string[]
+  invalidatedWindowIds: readonly string[]
+  affectedCabinTypeIds: readonly string[]
+  incompatibleLegIds: readonly string[]
+  blockers: readonly string[]
+  requiredActions: readonly string[]
+}
+
+export type CabinReconcileResult = {
+  beforeCabinCount: number
+  afterCabinCount: number
+  addedCount: number
+  removedCount: number
+  usableCabinCapacity: number
+  effectiveMaxPassengers: number
+}
+
+function decodeStringList(raw: unknown): readonly string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
+}
+
+export function previewShipReplacement(params: {
+  cruiseId: string
+  candidateShipId: string
+  confirmInvalidateResources?: boolean
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/ship-replacement/preview`,
+    auth: 'required',
+    body: {
+      candidateShipId: params.candidateShipId,
+      ...(params.confirmInvalidateResources !== undefined
+        ? { confirmInvalidateResources: params.confirmInvalidateResources }
+        : {}),
+    },
+    signal: params.signal,
+    decode: (raw): ShipReplacementPreview => {
+      if (!isRecord(raw)) malformed('INVALID_SHIP_REPLACEMENT_PREVIEW')
+      return {
+        previousShipId: str(raw, 'previousShipId'),
+        previousShipCode: str(raw, 'previousShipCode'),
+        candidateShipId: str(raw, 'candidateShipId'),
+        candidateShipCode: str(raw, 'candidateShipCode'),
+        candidateModelVersionId: optStr(raw, 'candidateModelVersionId'),
+        shipAvailable: Boolean(raw.shipAvailable),
+        availableCabinCount: num(raw, 'availableCabinCount'),
+        usableCabinCapacity: num(raw, 'usableCabinCapacity'),
+        capacityUpperBound: num(raw, 'capacityUpperBound'),
+        invalidatedOfferingIds: decodeStringList(raw.invalidatedOfferingIds),
+        invalidatedWindowIds: decodeStringList(raw.invalidatedWindowIds),
+        affectedCabinTypeIds: decodeStringList(raw.affectedCabinTypeIds),
+        incompatibleLegIds: decodeStringList(raw.incompatibleLegIds),
+        blockers: decodeStringList(raw.blockers),
+        requiredActions: decodeStringList(raw.requiredActions),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function replaceCruiseShip(params: {
+  cruiseId: string
+  candidateShipId: string
+  confirmInvalidateResources?: boolean
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/ship-replacement`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: {
+      candidateShipId: params.candidateShipId,
+      ...(params.confirmInvalidateResources !== undefined
+        ? { confirmInvalidateResources: params.confirmInvalidateResources }
+        : {}),
+    },
+    signal: params.signal,
+    decode: decodeCruiseDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function reconcileCruiseCabins(params: {
+  cruiseId: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{ result: CabinReconcileResult; cruiseRevision: number | null }> {
+  const { data, meta } = await cleanCoreRequestWithMeta({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/cabins/reconcile`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    signal: params.signal,
+    decode: (raw): CabinReconcileResult => {
+      if (!isRecord(raw)) malformed('INVALID_CABIN_RECONCILE')
+      return {
+        beforeCabinCount: num(raw, 'beforeCabinCount'),
+        afterCabinCount: num(raw, 'afterCabinCount'),
+        addedCount: num(raw, 'addedCount'),
+        removedCount: num(raw, 'removedCount'),
+        usableCabinCapacity: num(raw, 'usableCabinCapacity'),
+        effectiveMaxPassengers: num(raw, 'effectiveMaxPassengers'),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+  return { result: data, cruiseRevision: meta.cruiseRevision }
+}
+
+// --- 02G: Cabin Price & Rental Team Removal (204 + revision headers) ---
+
+export async function deleteCruiseCabinPrice(params: {
+  cruiseId: string
+  cabinTypeId: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{ cruiseRevision: number | null }> {
+  const { meta } = await cleanCoreRequestWithMeta({
+    method: 'DELETE',
+    path: `/cruises/${params.cruiseId}/cabin-prices/${params.cabinTypeId}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+  return { cruiseRevision: meta.cruiseRevision }
+}
+
+export async function deleteCruiseTeam(params: {
+  cruiseId: string
+  teamRole: TeamRole
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{ cruiseRevision: number | null }> {
+  const { meta } = await cleanCoreRequestWithMeta({
+    method: 'DELETE',
+    path: `/cruises/${params.cruiseId}/teams/${params.teamRole}`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    signal: params.signal,
+    decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+  return { cruiseRevision: meta.cruiseRevision }
+}
+
+// --- 02H: Cruise Regulations ---
+
+export type CruiseRegulationView = {
+  regulationId: string
+  code: string
+  version: number
+  scopeKind: string
+  title: string
+  body: string
+}
+
+export function listRegulations(params: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/regulations',
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.filter(isRecord).map((r): CruiseRegulationView => ({
+            regulationId: str(r, 'regulationId') || str(r, 'id'),
+            code: str(r, 'code'),
+            version: num(r, 'version', 1),
+            scopeKind: str(r, 'scopeKind'),
+            title: str(r, 'title'),
+            body: str(r, 'body'),
+          }))
+        : [],
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listCruiseRegulations(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/regulations`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw =>
+      Array.isArray(raw)
+        ? raw.filter(isRecord).map((r): CruiseRegulationView => ({
+            regulationId: str(r, 'regulationId') || str(r, 'id'),
+            code: str(r, 'code'),
+            version: num(r, 'version', 1),
+            scopeKind: str(r, 'scopeKind'),
+            title: str(r, 'title'),
+            body: str(r, 'body'),
+          }))
+        : [],
     fetchImpl: params.fetchImpl,
   })
 }
