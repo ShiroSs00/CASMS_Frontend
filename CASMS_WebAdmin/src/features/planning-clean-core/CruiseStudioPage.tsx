@@ -17,6 +17,7 @@ import {
   SALE_STATE_LABELS,
   formatCountryLabel,
   formatVnDateTime,
+  getCruiseDepartureReadiness,
   getCruiseDetail,
   getCruiseItinerary,
   getCruiseReadiness,
@@ -44,6 +45,7 @@ import {
   type CruiseReadiness,
   type CruiseRegulationView,
   type CruiseReviewEventView,
+  type DepartureReadinessView,
   type OfferingWindowView,
   type RouteLegView,
   type ServicePackageView,
@@ -163,9 +165,11 @@ export function CruiseStudioPage({
   const [packages, setPackages] = useState<readonly ServicePackageView[]>([])
   const [costs, setCosts] = useState<readonly CruiseCostView[]>([])
   const [readiness, setReadiness] = useState<CruiseReadiness | null>(null)
+  const [departureReadiness, setDepartureReadiness] = useState<DepartureReadinessView | null>(null)
   const [reviewHistory, setReviewHistory] = useState<readonly CruiseReviewEventView[]>([])
   const [weatherRefs, setWeatherRefs] = useState<readonly WeatherReferenceView[]>([])
   const [weatherReviews, setWeatherReviews] = useState<readonly WeatherReviewView[]>([])
+  const [weatherError, setWeatherError] = useState<string | null>(null)
   const [ports, setPorts] = useState<readonly PlanningPortOption[]>([])
   const [ships, setShips] = useState<readonly { id: string; code: string; name: string }[]>([])
   const [routeLegs, setRouteLegs] = useState<readonly RouteLegView[]>([])
@@ -230,7 +234,7 @@ export function CruiseStudioPage({
           listWeatherReferences({ cruiseId, signal }),
           listWeatherReviews({ cruiseId, signal }),
           loadPorts(signal),
-          listRouteLegs({ status: 'ACTIVE', signal }),
+          listRouteLegs({ status: 'CONFIRMED', signal }),
           loadCrewTeamOptions ? loadCrewTeamOptions(signal) : Promise.resolve([] as readonly EligibleCrewTeamOption[]),
           listShoreConfirmations({ cruiseId, signal }),
           listCruiseRegulations({ cruiseId, signal }),
@@ -238,6 +242,7 @@ export function CruiseStudioPage({
           loadShoreOfferingCandidates
             ? loadShoreOfferingCandidates(signal)
             : Promise.resolve([] as readonly ShoreOfferingCandidateOption[]),
+          getCruiseDepartureReadiness({ cruiseId, signal }).catch(() => null),
         ])
         if (signal.aborted) return
         const [
@@ -258,6 +263,7 @@ export function CruiseStudioPage({
           regsRes,
           shipsRes,
           shoreCandRes,
+          depReadyRes,
         ] = settled
 
         setCruise(detail)
@@ -268,9 +274,17 @@ export function CruiseStudioPage({
         setPackages(pkgsRes.status === 'fulfilled' && pkgsRes.value.length > 0 ? pkgsRes.value : detail.packages)
         setCosts(costsRes.status === 'fulfilled' ? costsRes.value : [])
         setReadiness(readyRes.status === 'fulfilled' ? readyRes.value : null)
+        setDepartureReadiness(depReadyRes.status === 'fulfilled' ? depReadyRes.value : null)
         setReviewHistory(histRes.status === 'fulfilled' ? histRes.value : [])
         setWeatherRefs(wxRefsRes.status === 'fulfilled' ? wxRefsRes.value : [])
         setWeatherReviews(wxRevsRes.status === 'fulfilled' ? wxRevsRes.value : [])
+        setWeatherError(
+          wxRefsRes.status === 'rejected'
+            ? settledErrorMessage(wxRefsRes.reason, 'Không thể tải dữ liệu tham chiếu thời tiết.')
+            : wxRevsRes.status === 'rejected'
+              ? settledErrorMessage(wxRevsRes.reason, 'Không thể tải lịch sử đánh giá thời tiết.')
+              : null,
+        )
         setPorts(portsRes.status === 'fulfilled' ? portsRes.value : [])
         setRouteLegs(legsRes.status === 'fulfilled' ? legsRes.value : [])
         setCrewTeamOptions(teamsRes.status === 'fulfilled' ? teamsRes.value : [])
@@ -654,6 +668,7 @@ export function CruiseStudioPage({
           shoreConfirmations={shoreConfirmations}
           weatherRefs={weatherRefs}
           weatherReviews={weatherReviews}
+          weatherError={weatherError}
           crewTeamOptions={crewTeamOptions}
           shoreOfferingCandidates={shoreOfferingCandidates}
           canEditTeamsAndAssign={canEditItineraryAndTeams}
@@ -683,6 +698,7 @@ export function CruiseStudioPage({
           cruise={cruise}
           readiness={readiness}
           readinessError={sectionErrors.readiness}
+          departureReadiness={departureReadiness}
           regulations={regulations}
           regulationsError={sectionErrors.regulations}
           reviewHistory={reviewHistory}

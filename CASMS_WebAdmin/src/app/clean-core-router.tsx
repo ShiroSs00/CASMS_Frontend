@@ -3,7 +3,6 @@ import {
   CleanCoreActivatePage,
   CleanCoreLoginPage,
   CleanCoreNotAvailablePage,
-  CleanCoreRoleWorkspacePlaceholder,
   CleanCoreRootRedirect,
 } from '@/features/auth'
 import {
@@ -26,6 +25,7 @@ import {
   CleanCoreOpsRouteLegsRoute,
   CleanCoreShipCabinTypesRoute,
   CleanCoreShipManagerFleetRoute,
+  CleanCoreStaffOperationsRoute,
   CleanCoreSupplierSectionRoute,
 } from './CleanCoreRoutes'
 import { RouteErrorPage } from './RouteErrorPage'
@@ -94,8 +94,8 @@ export function createCleanCoreAdminRouter() {
         { path: '/supplier/teams', element: <CleanCoreSupplierSectionRoute section="teams" /> },
         // SHARED SCOPED ROUTES
         { path: '/assignments/candidates', Component: CleanCoreAssignmentCandidatesRoute },
-        // P05 ROLE
-        { path: '/staff', element: <CleanCoreRoleWorkspacePlaceholder requiredRole="STAFF_MANAGER" /> },
+        // P05 / FE-08 STAFF_MANAGER Port Operations
+        { path: '/staff', Component: CleanCoreStaffOperationsRoute },
         { path: '*', Component: CleanCoreNotAvailablePage },
       ],
     },

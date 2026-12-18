@@ -28,6 +28,7 @@ import {
   formatSlackVi,
   formatVnDateTime,
   formatVndAmount,
+  formatWeatherAvailabilityLabel,
   listStopEligibleActivities,
   patchCruiseOffering,
   patchOfferingWindow,
@@ -107,6 +108,7 @@ export function StudioResourcesTab({
   shoreOfferingCandidates = [],
   weatherRefs,
   weatherReviews,
+  weatherError,
   crewTeamOptions,
   canEditTeamsAndAssign,
   canEditCommercial,
@@ -127,6 +129,7 @@ export function StudioResourcesTab({
   shoreOfferingCandidates?: readonly ShoreOfferingCandidateOption[]
   weatherRefs: readonly WeatherReferenceView[]
   weatherReviews: readonly WeatherReviewView[]
+  weatherError?: string | null
   crewTeamOptions: readonly EligibleCrewTeamOption[]
   canEditTeamsAndAssign: boolean
   canEditCommercial: boolean
@@ -666,6 +669,7 @@ export function StudioResourcesTab({
         observedImpact: wxImpact,
         decision: wxDecision,
         reason: wxReason,
+        revision: cruise.revision,
       })
       setOpenWeatherReview(false)
       await onMutated('Đã ghi nhận đánh giá thời tiết theo thẩm quyền.')
@@ -1146,30 +1150,47 @@ export function StudioResourcesTab({
       >
         <div className={styles.stack}>
           <p className={styles.metaText} style={{ margin: 0 }}>
-            Dữ liệu thời tiết chỉ mang tính tham chiếu hỗ trợ rà soát. Thiếu dữ liệu hoặc quá hạn dự báo không đồng nghĩa an toàn hay tự động hủy chuyến.
+            Dữ liệu thời tiết chỉ mang tính tham chiếu hỗ trợ Quản lý vận hành rà soát. Thiếu dữ liệu hoặc khu vực chưa xác định tuyệt đối không có nghĩa là &ldquo;An toàn&rdquo; và không tự động hủy chuyến hay thay đổi giờ lịch trình.
           </p>
-          {weatherRefs.length === 0 ? (
-            <Empty title="Chưa có dữ liệu tham chiếu thời tiết" />
-          ) : (
-            <DataTable label="Tham chiếu thời tiết" headers={['Vị trí', 'Nguồn', 'Thời điểm dự báo', 'Trạng thái dữ liệu', 'Cảnh báo nguồn']}>
-              {weatherRefs.map(wx => (
-                <tr key={wx.id}>
-                  <td className={styles.nowrap}><strong>{wx.locationLabel}</strong></td>
-                  <td className={styles.nowrap}>{wx.providerSource}</td>
-                  <td className={styles.nowrap}>{formatVnDateTime(wx.forecastValidAt)}</td>
-                  <td className={styles.nowrap}>
-                    <Badge
-                      label={wx.availabilityStatus === 'AVAILABLE' ? 'Có dữ liệu' : wx.availabilityStatus === 'STALE' ? 'Dữ liệu cũ' : 'Chưa có dữ liệu'}
-                      tone={wx.availabilityStatus === 'AVAILABLE' ? 'success' : 'warning'}
-                    />
-                  </td>
-                  <td>{wx.sourceWarning ?? '—'}</td>
-                </tr>
-              ))}
-            </DataTable>
+          {weatherError && (
+            <Notice tone="error" title="Lỗi tải dữ liệu thời tiết">
+              {weatherError}
+            </Notice>
           )}
+          {!weatherError && weatherRefs.length === 0 ? (
+            <Empty title="Chưa có dữ liệu thời tiết tham chiếu" />
+          ) : weatherRefs.length > 0 ? (
+            <DataTable
+              label="Tham chiếu thời tiết"
+              headers={['Điểm dừng / Phạm vi', 'Nguồn', 'Khung ảnh hưởng / Cập nhật', 'Trạng thái dữ liệu', 'Cảnh báo nguồn']}
+            >
+              {weatherRefs.map(wx => {
+                const avail = formatWeatherAvailabilityLabel(wx.availabilityStatus)
+                const stopMatch = wx.cruisePortId ? stops.find(s => s.id === wx.cruisePortId) : null
+                return (
+                  <tr key={wx.id}>
+                    <td className={styles.nowrap}>
+                      <strong>{wx.locationLabel || 'Chưa xác định khu vực'}</strong>
+                      {stopMatch && (
+                        <div className={styles.metaText}>Điểm dừng #{stopMatch.seq} ({stopMatch.portCode})</div>
+                      )}
+                    </td>
+                    <td className={styles.nowrap}>{wx.providerSource || '—'}</td>
+                    <td className={styles.nowrap}>
+                      <div>Dự báo: {formatVnDateTime(wx.forecastValidAt)}</div>
+                      {wx.fetchedAt && <div className={styles.metaText}>Cập nhật: {formatVnDateTime(wx.fetchedAt)}</div>}
+                    </td>
+                    <td className={styles.nowrap}>
+                      <Badge label={avail.label} tone={avail.tone} />
+                    </td>
+                    <td>{wx.sourceWarning ?? '—'}</td>
+                  </tr>
+                )
+              })}
+            </DataTable>
+          ) : null}
           {weatherReviews.length > 0 && (
-            <DataTable label="Lịch sử đánh giá thời tiết" headers={['Thời điểm', 'Ảnh hưởng ghi nhận', 'Quyết định', 'Lý do', 'Trạng thái']}>
+            <DataTable label="Lịch sử nhận xét & đánh giá thời tiết" headers={['Thời điểm', 'Ảnh hưởng ghi nhận', 'Quyết định', 'Lý do', 'Trạng thái rà soát']}>
               {weatherReviews.map(rev => (
                 <tr key={rev.id}>
                   <td className={styles.nowrap}>{formatVnDateTime(rev.reviewedAt)}</td>
@@ -1177,7 +1198,10 @@ export function StudioResourcesTab({
                   <td className={styles.nowrap}><strong>{rev.decision}</strong></td>
                   <td>{rev.reason}</td>
                   <td className={styles.nowrap}>
-                    <Badge label={rev.reviewStatus === 'VALID' ? 'Còn hiệu lực' : 'Cần đánh giá lại'} tone={rev.reviewStatus === 'VALID' ? 'success' : 'warning'} />
+                    <Badge
+                      label={rev.reviewStatus === 'VALID' ? 'Còn hiệu lực' : 'Cần xem xét lại'}
+                      tone={rev.reviewStatus === 'VALID' ? 'success' : 'warning'}
+                    />
                   </td>
                 </tr>
               ))}

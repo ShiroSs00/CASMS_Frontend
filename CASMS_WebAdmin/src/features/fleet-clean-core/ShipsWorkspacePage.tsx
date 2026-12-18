@@ -45,8 +45,10 @@ import {
   patchShipArea,
   patchShipCabin,
   patchShipDeviceStatus,
+  patchShipPlanningSpeed,
   reassignShipManager,
   registerShipDevice,
+  validateShipSpeedInput,
   type FleetArea,
   type FleetAreaStatus,
   type FleetCabinType,
@@ -141,6 +143,7 @@ export function ShipsWorkspacePage({
   const [modal, setModal] = useState<
     | 'create-ship'
     | 'edit-ship'
+    | 'planning-speed'
     | 'create-cabin'
     | 'edit-cabin'
     | 'edit-area'
@@ -154,6 +157,7 @@ export function ShipsWorkspacePage({
   >(null)
   const [mutating, setMutating] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
+  const [staleConflict, setStaleConflict] = useState(false)
 
   // Create ship form (omits managerUserId — server self-assigns)
   const [shipCode, setShipCode] = useState('')
@@ -163,6 +167,15 @@ export function ShipsWorkspacePage({
   const [shipRegCountry, setShipRegCountry] = useState('VN')
   const [shipCapacity, setShipCapacity] = useState('60')
   const [shipStatus, setShipStatus] = useState<'ACTIVE' | 'INACTIVE' | 'MAINTENANCE'>('ACTIVE')
+  const [shipMaxSpeed, setShipMaxSpeed] = useState('')
+  const [shipMaxSpeedSource, setShipMaxSpeedSource] = useState('')
+  const [shipCruisingSpeed, setShipCruisingSpeed] = useState('')
+  const [shipCruisingSpeedSource, setShipCruisingSpeedSource] = useState('')
+
+  // OPS planning speed modal state
+  const [planningSpeedKnots, setPlanningSpeedKnots] = useState('')
+  const [planningSpeedSource, setPlanningSpeedSource] = useState('')
+  const [planningSpeedReason, setPlanningSpeedReason] = useState('')
 
   // Cabin create / edit form
   const [cabinCode, setCabinCode] = useState('')
@@ -329,6 +342,13 @@ export function ShipsWorkspacePage({
     if (!mutating) {
       setModal(null)
       setModalError(null)
+      setStaleConflict(false)
+    }
+  }
+
+  function invalidateDraftPreview(shipId: string) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('casms:draft-preview-invalidate', { detail: { shipId } }))
     }
   }
 
@@ -340,8 +360,21 @@ export function ShipsWorkspacePage({
       setModalError('Vui lòng nhập đầy đủ mã tàu, tên tàu, mô hình, số đăng ký và sức chứa khai thác hợp lệ.')
       return
     }
+    const speedCheck = validateShipSpeedInput({
+      maxSpeedRaw: shipMaxSpeed,
+      maxSpeedSource: shipMaxSpeedSource,
+      cruisingSpeedRaw: shipCruisingSpeed,
+      cruisingSpeedSource: shipCruisingSpeedSource,
+      requireMaxSource: Boolean(shipMaxSpeed.trim()),
+      requireCruisingSource: Boolean(shipCruisingSpeed.trim()),
+    })
+    if (!speedCheck.valid) {
+      setModalError(speedCheck.error)
+      return
+    }
     setMutating(true)
     setModalError(null)
+    setStaleConflict(false)
     try {
       const created = await createShip({
         code: shipCode,
@@ -350,6 +383,12 @@ export function ShipsWorkspacePage({
         registrationNumber: shipRegNo,
         registrationCountry: shipRegCountry || 'VN',
         operatingCapacity: cap,
+        ...(speedCheck.maxSpeedKnots !== null
+          ? { maxSpeedKnots: speedCheck.maxSpeedKnots, maxSpeedSource: shipMaxSpeedSource.trim() }
+          : {}),
+        ...(speedCheck.cruisingSpeedKnots !== null
+          ? { cruisingSpeedKnots: speedCheck.cruisingSpeedKnots, cruisingSpeedSource: shipCruisingSpeedSource.trim() }
+          : {}),
       })
       setSelectedShip(created)
       setActiveTab('overview')
@@ -371,8 +410,43 @@ export function ShipsWorkspacePage({
       setModalError('Vui lòng nhập tên tàu và sức chứa khai thác hợp lệ.')
       return
     }
+
+    const prevMaxStr = selectedShip.maxSpeedKnots !== null ? String(selectedShip.maxSpeedKnots) : ''
+    const prevMaxSrc = selectedShip.maxSpeedSource ?? ''
+    const prevCruiseStr = selectedShip.cruisingSpeedKnots !== null ? String(selectedShip.cruisingSpeedKnots) : ''
+    const prevCruiseSrc = selectedShip.cruisingSpeedSource ?? ''
+
+    const maxChanged = shipMaxSpeed.trim() !== prevMaxStr || shipMaxSpeedSource.trim() !== prevMaxSrc
+    const cruiseChanged = shipCruisingSpeed.trim() !== prevCruiseStr || shipCruisingSpeedSource.trim() !== prevCruiseSrc
+
+    let maxSpeedPayload: { maxSpeedKnots?: number; maxSpeedSource?: string } = {}
+    let cruisingSpeedPayload: { cruisingSpeedKnots?: number; cruisingSpeedSource?: string } = {}
+
+    if (maxChanged || cruiseChanged) {
+      const speedCheck = validateShipSpeedInput({
+        maxSpeedRaw: maxChanged ? shipMaxSpeed : selectedShip.maxSpeedKnots,
+        maxSpeedSource: maxChanged ? shipMaxSpeedSource : selectedShip.maxSpeedSource,
+        cruisingSpeedRaw: cruiseChanged ? shipCruisingSpeed : selectedShip.cruisingSpeedKnots,
+        cruisingSpeedSource: cruiseChanged ? shipCruisingSpeedSource : selectedShip.cruisingSpeedSource,
+        requireMaxSource: maxChanged && Boolean(shipMaxSpeed.trim()),
+        requireCruisingSource: cruiseChanged && Boolean(shipCruisingSpeed.trim()),
+        effectiveMaxSpeedKnots: selectedShip.maxSpeedKnots,
+      })
+      if (!speedCheck.valid) {
+        setModalError(speedCheck.error)
+        return
+      }
+      if (maxChanged && speedCheck.maxSpeedKnots !== null) {
+        maxSpeedPayload = { maxSpeedKnots: speedCheck.maxSpeedKnots, maxSpeedSource: shipMaxSpeedSource.trim() }
+      }
+      if (cruiseChanged && speedCheck.cruisingSpeedKnots !== null) {
+        cruisingSpeedPayload = { cruisingSpeedKnots: speedCheck.cruisingSpeedKnots, cruisingSpeedSource: shipCruisingSpeedSource.trim() }
+      }
+    }
+
     setMutating(true)
     setModalError(null)
+    setStaleConflict(false)
     try {
       const updated = await patchShip({
         shipId: selectedShip.id,
@@ -380,13 +454,65 @@ export function ShipsWorkspacePage({
         operatingCapacity: cap,
         status: shipStatus,
         revision: selectedShip.revision,
+        ...maxSpeedPayload,
+        ...cruisingSpeedPayload,
       })
       setSelectedShip(updated)
+      invalidateDraftPreview(updated.id)
       setFeedback({ title: 'Đã cập nhật thông tin tàu', message: `Thông tin tàu ${updated.name} đã được lưu.` })
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật thông tin tàu.')
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setStaleConflict(true)
+        setModalError('Thông tin tàu đã thay đổi. Tải lại để xem bản mới nhất.')
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật thông tin tàu.')
+      }
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  async function handlePatchPlanningSpeed(e: FormEvent) {
+    e.preventDefault()
+    if (mutating || !selectedShip) return
+    const check = validateShipSpeedInput({
+      cruisingSpeedRaw: planningSpeedKnots,
+      cruisingSpeedSource: planningSpeedSource,
+      requireCruisingSource: true,
+      effectiveMaxSpeedKnots: selectedShip.maxSpeedKnots,
+    })
+    if (!check.valid || check.cruisingSpeedKnots === null) {
+      setModalError(check.error ?? 'Vui lòng nhập tốc độ hành trình hợp lệ và nguồn xác minh.')
+      return
+    }
+    setMutating(true)
+    setModalError(null)
+    setStaleConflict(false)
+    try {
+      const updated = await patchShipPlanningSpeed({
+        shipId: selectedShip.id,
+        revision: selectedShip.revision,
+        cruisingSpeedKnots: check.cruisingSpeedKnots,
+        cruisingSpeedSource: planningSpeedSource.trim(),
+        reason: planningSpeedReason.trim() || undefined,
+      })
+      setSelectedShip(updated)
+      invalidateDraftPreview(updated.id)
+      setFeedback({
+        title: 'Đã cập nhật tốc độ lập kế hoạch',
+        message: `Tốc độ hành trình của tàu ${updated.name} đã cập nhật thành ${updated.cruisingSpeedKnots ?? check.cruisingSpeedKnots} kn. Các lịch trình đã phê duyệt không bị thay đổi.`,
+      })
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setStaleConflict(true)
+        setModalError('Thông tin tàu đã thay đổi. Tải lại để xem bản mới nhất.')
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật tốc độ lập kế hoạch.')
+      }
     } finally {
       setMutating(false)
     }
@@ -680,6 +806,11 @@ export function ShipsWorkspacePage({
                     setShipRegNo('')
                     setShipRegCountry('VN')
                     setShipCapacity('60')
+                    setShipMaxSpeed('')
+                    setShipMaxSpeedSource('')
+                    setShipCruisingSpeed('')
+                    setShipCruisingSpeedSource('')
+                    setStaleConflict(false)
                     setModalError(null)
                     setModal('create-ship')
                   }}
@@ -827,6 +958,11 @@ export function ShipsWorkspacePage({
                       setShipName(activeShip.name)
                       setShipCapacity(String(activeShip.operatingCapacity))
                       setShipStatus(activeShip.status === 'MAINTENANCE' || activeShip.status === 'INACTIVE' ? activeShip.status : 'ACTIVE')
+                      setShipMaxSpeed(activeShip.maxSpeedKnots !== null ? String(activeShip.maxSpeedKnots) : '')
+                      setShipMaxSpeedSource(activeShip.maxSpeedSource ?? '')
+                      setShipCruisingSpeed(activeShip.cruisingSpeedKnots !== null ? String(activeShip.cruisingSpeedKnots) : '')
+                      setShipCruisingSpeedSource(activeShip.cruisingSpeedSource ?? '')
+                      setStaleConflict(false)
                       setModalError(null)
                       setModal('edit-ship')
                     }}
@@ -836,6 +972,22 @@ export function ShipsWorkspacePage({
                 )}
                 {isOps && activeShip.status !== 'DECOMMISSIONED' && (
                   <>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => {
+                        setPlanningSpeedKnots(activeShip.cruisingSpeedKnots !== null ? String(activeShip.cruisingSpeedKnots) : '')
+                        setPlanningSpeedSource(activeShip.cruisingSpeedSource ?? '')
+                        setPlanningSpeedReason('')
+                        setStaleConflict(false)
+                        setModalError(null)
+                        setModal('planning-speed')
+                      }}
+                    >
+                      Cập nhật tốc độ lập kế hoạch
+                    </Button>
                     <Button
                       type="button"
                       tone="secondary"
@@ -947,6 +1099,38 @@ export function ShipsWorkspacePage({
                       </ul>
                     )}
                   </div>
+                </div>
+
+                <div className={styles.stack} aria-label="Thông số hành trình">
+                  <strong>Thông số hành trình</strong>
+                  <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--muted, #506777)' }}>
+                    Đơn vị kn là hải lý/giờ (1 kn = 1 hải lý/giờ). Cập nhật thông số hành trình sẽ làm mới kết quả xem trước bản nháp nhưng không thay đổi lịch trình đã phê duyệt.
+                  </p>
+                  <DataTable
+                    label="Thông số hành trình tàu"
+                    headers={['Thông số', 'Giá trị', 'Nguồn xác minh']}
+                  >
+                    <tr>
+                      <td>Tốc độ tối đa (kn)</td>
+                      <td className={styles.numericCell}>
+                        {activeShip.maxSpeedKnots !== null ? `${activeShip.maxSpeedKnots} kn` : 'Chưa cấu hình'}
+                      </td>
+                      <td>
+                        {activeShip.maxSpeedSource ?? 'Chưa cấu hình'}
+                        {activeShip.maxSpeedUpdatedAt ? ` · Cập nhật ${new Date(activeShip.maxSpeedUpdatedAt).toLocaleString('vi-VN')}` : ''}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>Tốc độ hành trình (kn)</td>
+                      <td className={styles.numericCell}>
+                        {activeShip.cruisingSpeedKnots !== null ? `${activeShip.cruisingSpeedKnots} kn` : 'Chưa cấu hình'}
+                      </td>
+                      <td>
+                        {activeShip.cruisingSpeedSource ?? 'Chưa cấu hình'}
+                        {activeShip.cruisingSpeedUpdatedAt ? ` · Cập nhật ${new Date(activeShip.cruisingSpeedUpdatedAt).toLocaleString('vi-VN')}` : ''}
+                      </td>
+                    </tr>
+                  </DataTable>
                 </div>
 
                 {isOps && (
@@ -1324,6 +1508,28 @@ export function ShipsWorkspacePage({
             <Field htmlFor="ship-cap" label="Sức chứa khai thác (khách) *">
               <input id="ship-cap" type="number" min={1} value={shipCapacity} onChange={e => setShipCapacity(e.target.value)} disabled={mutating} />
             </Field>
+            <div className={styles.stack}>
+              <strong>Thông số hành trình (tùy chọn)</strong>
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--muted, #506777)' }}>
+                Đơn vị kn là hải lý/giờ (0 &lt; giá trị ≤ 60 kn, tối đa 2 chữ số thập phân). Khi khai báo tốc độ phải nhập nguồn xác minh tương ứng.
+              </p>
+              <div className={styles.formGrid}>
+                <Field htmlFor="ship-max-speed" label="Tốc độ tối đa (kn)" hint="Hải lý/giờ (kn)">
+                  <input id="ship-max-speed" type="number" step="0.01" min="0.01" max="60" placeholder="Chưa cấu hình" value={shipMaxSpeed} onChange={e => setShipMaxSpeed(e.target.value)} disabled={mutating} />
+                </Field>
+                <Field htmlFor="ship-max-speed-source" label="Nguồn xác minh tốc độ tối đa">
+                  <input id="ship-max-speed-source" type="text" placeholder="VD: Hồ sơ đăng kiểm VR-2026" value={shipMaxSpeedSource} onChange={e => setShipMaxSpeedSource(e.target.value)} disabled={mutating} />
+                </Field>
+              </div>
+              <div className={styles.formGrid}>
+                <Field htmlFor="ship-cruising-speed" label="Tốc độ hành trình (kn)" hint="Không vượt quá tốc độ tối đa">
+                  <input id="ship-cruising-speed" type="number" step="0.01" min="0.01" max="60" placeholder="Chưa cấu hình" value={shipCruisingSpeed} onChange={e => setShipCruisingSpeed(e.target.value)} disabled={mutating} />
+                </Field>
+                <Field htmlFor="ship-cruising-speed-source" label="Nguồn tốc độ hành trình">
+                  <input id="ship-cruising-speed-source" type="text" placeholder="VD: Nhật ký vận hành thực tế" value={shipCruisingSpeedSource} onChange={e => setShipCruisingSpeedSource(e.target.value)} disabled={mutating} />
+                </Field>
+              </div>
+            </div>
           </form>
         </Modal>
       )}
@@ -1337,7 +1543,23 @@ export function ShipsWorkspacePage({
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-edit-ship-form" tone="primary" autoWidth busy={mutating}>Lưu thay đổi</Button>
+              {staleConflict && (
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  disabled={mutating}
+                  onClick={() => {
+                    setModal(null)
+                    setModalError(null)
+                    setStaleConflict(false)
+                    setReloadTick(t => t + 1)
+                  }}
+                >
+                  Tải lại bản mới nhất
+                </Button>
+              )}
+              <Button type="submit" form="cc-edit-ship-form" tone="primary" autoWidth busy={mutating} disabled={staleConflict}>Lưu thay đổi</Button>
             </div>
           }
         >
@@ -1355,6 +1577,78 @@ export function ShipsWorkspacePage({
                 <option value="MAINTENANCE">Đang bảo trì</option>
                 <option value="INACTIVE">Tạm ngưng</option>
               </select>
+            </Field>
+            <div className={styles.stack}>
+              <strong>Thông số hành trình</strong>
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--muted, #506777)' }}>
+                Đơn vị kn là hải lý/giờ. Bỏ trống hoặc giữ nguyên nếu không thay đổi tốc độ.
+              </p>
+              <div className={styles.formGrid}>
+                <Field htmlFor="edit-ship-max-speed" label="Tốc độ tối đa (kn)" hint="Hải lý/giờ (kn)">
+                  <input id="edit-ship-max-speed" type="number" step="0.01" min="0.01" max="60" placeholder="Chưa cấu hình" value={shipMaxSpeed} onChange={e => setShipMaxSpeed(e.target.value)} disabled={mutating} />
+                </Field>
+                <Field htmlFor="edit-ship-max-speed-source" label="Nguồn xác minh tốc độ tối đa">
+                  <input id="edit-ship-max-speed-source" type="text" placeholder="Chưa cấu hình" value={shipMaxSpeedSource} onChange={e => setShipMaxSpeedSource(e.target.value)} disabled={mutating} />
+                </Field>
+              </div>
+              <div className={styles.formGrid}>
+                <Field htmlFor="edit-ship-cruising-speed" label="Tốc độ hành trình (kn)" hint="Không vượt quá tốc độ tối đa">
+                  <input id="edit-ship-cruising-speed" type="number" step="0.01" min="0.01" max="60" placeholder="Chưa cấu hình" value={shipCruisingSpeed} onChange={e => setShipCruisingSpeed(e.target.value)} disabled={mutating} />
+                </Field>
+                <Field htmlFor="edit-ship-cruising-speed-source" label="Nguồn tốc độ hành trình">
+                  <input id="edit-ship-cruising-speed-source" type="text" placeholder="Chưa cấu hình" value={shipCruisingSpeedSource} onChange={e => setShipCruisingSpeedSource(e.target.value)} disabled={mutating} />
+                </Field>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* OPS Planning Speed Modal */}
+      {modal === 'planning-speed' && selectedShip && isOps && (
+        <Modal
+          title="Cập nhật tốc độ lập kế hoạch"
+          description="Cập nhật tốc độ hành trình dùng để gợi ý giờ đến cho các lịch trình nháp. Không thay đổi các lịch trình đã phê duyệt."
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              {staleConflict && (
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  disabled={mutating}
+                  onClick={() => {
+                    setModal(null)
+                    setModalError(null)
+                    setStaleConflict(false)
+                    setReloadTick(t => t + 1)
+                  }}
+                >
+                  Tải lại bản mới nhất
+                </Button>
+              )}
+              <Button type="submit" form="cc-planning-speed-form" tone="primary" autoWidth busy={mutating} disabled={staleConflict}>
+                Lưu tốc độ lập kế hoạch
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-planning-speed-form" className={styles.formStack} onSubmit={handlePatchPlanningSpeed} noValidate>
+            {modalError && <Notice tone="error" title="Không thể cập nhật tốc độ lập kế hoạch">{modalError}</Notice>}
+            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--muted, #506777)' }}>
+              Tốc độ tối đa hiện tại: <strong>{selectedShip.maxSpeedKnots !== null ? `${selectedShip.maxSpeedKnots} kn` : 'Chưa cấu hình'}</strong> · Đơn vị kn là hải lý/giờ.
+            </p>
+            <Field htmlFor="ops-cruising-speed" label="Tốc độ hành trình (kn) *" hint="Lớn hơn 0, tối đa 60 kn, tối đa 2 chữ số thập phân">
+              <input id="ops-cruising-speed" type="number" step="0.01" min="0.01" max="60" placeholder="VD: 12" value={planningSpeedKnots} onChange={e => setPlanningSpeedKnots(e.target.value)} disabled={mutating} />
+            </Field>
+            <Field htmlFor="ops-cruising-speed-source" label="Nguồn tốc độ hành trình *">
+              <input id="ops-cruising-speed-source" type="text" placeholder="VD: Nhật ký hành trình Q4/2026" value={planningSpeedSource} onChange={e => setPlanningSpeedSource(e.target.value)} disabled={mutating} />
+            </Field>
+            <Field htmlFor="ops-cruising-speed-reason" label="Lý do điều chỉnh (tùy chọn)">
+              <input id="ops-cruising-speed-reason" type="text" placeholder="VD: Hiệu chỉnh theo điều kiện khai thác thực tế" value={planningSpeedReason} onChange={e => setPlanningSpeedReason(e.target.value)} disabled={mutating} />
             </Field>
           </form>
         </Modal>

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router'
 import {
   Badge,
   Button,
@@ -13,6 +14,7 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   commitItineraryMutation,
   formatDurationVi,
+  formatFeasibilityIssueVi,
   formatSlackVi,
   formatVnDateTime,
   formatVndAmount,
@@ -27,6 +29,12 @@ import {
   type OfferingWindowView,
   type RouteLegView,
 } from './planning-api'
+import {
+  deduplicateFeasibilityIssues,
+  formatIctArrivalReference,
+  formatStrictKnots,
+  formatStrictMinutes,
+} from './draft-leg-preview-helpers'
 import type { PlanningPortOption } from './RouteLegsPage'
 import styles from './PlanningWorkspace.module.css'
 
@@ -91,6 +99,10 @@ export function StudioItineraryTab({
   const [changeReason, setChangeReason] = useState('')
   const [commitError, setCommitError] = useState<string | null>(null)
 
+  const location = useLocation()
+  const carriedState = (location.state as { pendingDraftStops?: readonly { seq: number; portId: string; arrivalAt: string; departureAt: string }[] } | null) ?? null
+  const [carriedDraftStops, setCarriedDraftStops] = useState(carriedState?.pendingDraftStops ?? null)
+
   const stops = itinerary?.stops ?? []
   const legs = itinerary?.legs ?? []
   const activeStop = stops.find(s => s.id === selectedStopId) ?? stops[0] ?? null
@@ -112,9 +124,15 @@ export function StudioItineraryTab({
     setOpenInsert(true)
   }
 
+  const effectiveCanEdit = canEdit && cruise.status === 'DRAFT'
+
+  function isInsertOptionSelectable(opt: InsertStopOptionView): boolean {
+    return opt.feasible && Boolean(opt.candidateEarliestArrivalAt)
+  }
+
   async function handleInsertStopPreview(e: FormEvent) {
     e.preventDefault()
-    if (!itinerary || busy) return
+    if (!itinerary || busy || !effectiveCanEdit) return
     if (!afterStopId || !beforeStopId || !candidatePortId) {
       setModalError('Vui lòng chọn cặp điểm dừng liền kề và cảng muốn chèn.')
       return
@@ -133,7 +151,8 @@ export function StudioItineraryTab({
         routeBCId: routeBCId || null,
       })
       setInsertPreview(res)
-      setSelectedInsertMode(res.options.find(o => o.feasible)?.mode ?? res.options[0]?.mode ?? null)
+      const firstSelectable = res.options.find(isInsertOptionSelectable)
+      setSelectedInsertMode(firstSelectable?.mode ?? null)
       setInsertStep(2)
     } catch (err) {
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước phương án chèn điểm dừng.')
@@ -143,12 +162,16 @@ export function StudioItineraryTab({
   }
 
   async function handleBuildCandidateFromOption(option: InsertStopOptionView) {
-    if (!itinerary || !insertPreview || busy) return
+    if (!itinerary || !insertPreview || busy || !effectiveCanEdit) return
+    if (!isInsertOptionSelectable(option) || !option.candidateEarliestArrivalAt) {
+      setModalError('Phương án này không khả thi hoặc chưa có mốc giờ đến hợp lệ từ máy chủ.')
+      return
+    }
     const afterIdx = stops.findIndex(s => s.id === insertPreview.afterStopId)
     if (afterIdx < 0) return
 
     const shiftMs = (option.downstreamShiftMinutes ?? 0) * 60_000
-    const newStopArrival = option.candidateEarliestArrivalAt ?? stops[afterIdx].departureAt
+    const newStopArrival = option.candidateEarliestArrivalAt
     const newStopDeparture = option.candidateLatestDepartureAt
       ?? new Date(new Date(newStopArrival).getTime() + option.requestedStayMinutes * 60_000).toISOString()
 
@@ -240,6 +263,49 @@ export function StudioItineraryTab({
     }
   }
 
+  async function handlePreviewCarriedDraftStops() {
+    if (!itinerary || !carriedDraftStops || carriedDraftStops.length < 2 || busy || !effectiveCanEdit) return
+    const nextStops = carriedDraftStops.map((cs, idx) => {
+      const matched = stops[idx]
+      return {
+        stopId: matched && matched.portId === cs.portId ? matched.id : null,
+        seq: idx + 1,
+        portId: cs.portId,
+        arrivalAt: cs.arrivalAt,
+        earliestDisembarkAt: matched?.earliestDisembarkAt ?? null,
+        allAboardDeadlineAt: matched?.allAboardDeadlineAt ?? null,
+        departureAt: cs.departureAt,
+        shipPortFeeVnd: matched?.shipPortFeeVnd ?? 0,
+      }
+    })
+    const nextLegs = nextStops.slice(0, -1).map((_, idx) => ({
+      seq: idx + 1,
+      fromStopSeq: idx + 1,
+      toStopSeq: idx + 2,
+      routeLegVersionId: legs[idx]?.routeLegVersionId ?? null,
+    }))
+    const candidate: ItineraryMutationRequest = {
+      revision: itinerary.revision,
+      newDepartureAt: nextStops[0].departureAt,
+      newReturnAt: nextStops[nextStops.length - 1].arrivalAt,
+      stops: nextStops,
+      legs: nextLegs,
+      reason: 'Áp dụng giờ đến đã chọn khi khởi tạo chuyến',
+    }
+    setBusy(true)
+    setCommitError(null)
+    try {
+      const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setPendingCandidate(candidate)
+      setImpactPreview(preview)
+      setCarriedDraftStops(null)
+    } catch (err) {
+      setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước tác động cho giờ đến đã chọn.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleCommitItinerary() {
     if (!pendingCandidate || !impactPreview || busy) return
     setBusy(true)
@@ -253,8 +319,9 @@ export function StudioItineraryTab({
       await onMutated('Đã lưu thay đổi hải trình và cập nhật đồng bộ chi phí cảng, đội ngũ và khung dịch vụ.')
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 409) {
-        setCommitError('Kế hoạch đã được cập nhật bởi phiên làm việc khác. Đang tải lại dữ liệu mới nhất — vui lòng đánh giá lại trước khi lưu.')
-        await onMutated('Đã tải lại hải trình phiên bản mới nhất.')
+        setImpactPreview(null)
+        setCommitError('Kế hoạch đã thay đổi ở phiên bản mới hơn (409). Vui lòng bấm Đánh giá lại trước khi lưu.')
+        await onMutated('Đã tải lại hải trình phiên bản mới nhất. Cần đánh giá lại tác động trước khi lưu.')
       } else {
         setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu thay đổi hải trình.')
       }
@@ -277,12 +344,30 @@ export function StudioItineraryTab({
         <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowSchematic(v => !v)}>
           {showSchematic ? 'Thu gọn sơ đồ' : 'Hiện sơ đồ tuyến'}
         </Button>
-        {canEdit && stops.length >= 2 && (
+        {effectiveCanEdit && stops.length >= 2 && (
           <Button type="button" tone="primary" size="compact" autoWidth onClick={openInsertStopModal}>
             Chèn điểm dừng
           </Button>
         )}
       </div>
+
+      {effectiveCanEdit && carriedDraftStops && carriedDraftStops.length >= 2 && !impactPreview && (
+        <Notice tone="info" title="Có giờ đến đã chọn từ bước tạo chuyến">
+          <div className={styles.cardHeaderRow}>
+            <span>
+              Bạn đã điều chỉnh giờ cho {carriedDraftStops.length} điểm dừng khi tạo chuyến. Xem trước tác động để xác nhận và lưu vào bản nháp hải trình.
+            </span>
+            <div className={styles.actionRow}>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setCarriedDraftStops(null)}>
+                Bỏ qua
+              </Button>
+              <Button type="button" tone="primary" size="compact" autoWidth busy={busy} onClick={() => void handlePreviewCarriedDraftStops()}>
+                Xem trước & áp dụng giờ đã chọn
+              </Button>
+            </div>
+          </div>
+        </Notice>
+      )}
 
       {itinerary.issues.length > 0 && (
         <Notice tone={itinerary.overallStatus === 'BLOCKED' ? 'error' : 'warning'} title="Các vấn đề cần lưu ý trên hải trình">
@@ -402,11 +487,12 @@ export function StudioItineraryTab({
                       >
                         <span>
                           <strong>{portLabel(outgoingLeg.fromPortId, outgoingLeg.fromPortCode)} → {portLabel(outgoingLeg.toPortId, outgoingLeg.toPortCode)}</strong> ·{' '}
-                          Cần {formatDurationVi(outgoingLeg.requiredSailingMinutes)} / Phân bổ {formatDurationVi(outgoingLeg.allocatedSailingMinutes)} ({formatSlackVi(outgoingLeg.slackMinutes)})
+                          Tối thiểu cần: <strong>{formatStrictMinutes(outgoingLeg.minimumTravelMinutes)}</strong> ·{' '}
+                          Phân bổ: {formatStrictMinutes(outgoingLeg.allocatedSailingMinutes)} ({outgoingLeg.slackMinutes !== null ? formatSlackVi(outgoingLeg.slackMinutes) : '—'})
                         </span>
                         <Badge label={feasibilityLabel(outgoingLeg.status)} tone={feasibilityTone(outgoingLeg.status)} />
                       </button>
-                      {canEdit && nextStop && (
+                      {effectiveCanEdit && nextStop && (
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                           <Button
                             type="button"
@@ -448,15 +534,34 @@ export function StudioItineraryTab({
                 Khởi hành: <strong>{formatVnDateTime(activeLeg.plannedDepartureAt)}</strong> · Dự kiến đến: <strong>{formatVnDateTime(activeLeg.plannedArrivalAt)}</strong>
               </div>
               <div className={styles.metaText}>
-                Di chuyển xác nhận: {formatDurationVi(activeLeg.confirmedDurationMinutesSnapshot)} ·
-                Dự phòng: {formatDurationVi(activeLeg.bufferMinutesSnapshot)} ·
-                Tối thiểu cần: <strong>{formatDurationVi(activeLeg.requiredSailingMinutes)}</strong>
+                Giờ đến sớm nhất: <strong>{formatIctArrivalReference(activeLeg.earliestArrivalAt, activeLeg.plannedDepartureAt)}</strong> ·{' '}
+                Giờ đề xuất: <strong>{formatIctArrivalReference(activeLeg.recommendedArrivalAt, activeLeg.plannedDepartureAt)}</strong>
               </div>
               <div className={styles.metaText}>
-                Quỹ thời gian phân bổ: {formatDurationVi(activeLeg.allocatedSailingMinutes)} ·
-                Chênh lệch: <strong>{formatSlackVi(activeLeg.slackMinutes)}</strong>
-                {activeLeg.provenanceSnapshot ? ` · Nguồn: ${activeLeg.provenanceSnapshot}` : ''}
+                Thời gian xác nhận: <strong>{formatStrictMinutes(activeLeg.confirmedDurationMinutesSnapshot)}</strong> ·{' '}
+                Dự phòng bắt buộc: <strong>{formatStrictMinutes(activeLeg.mandatoryBufferMinutes)}</strong> ·{' '}
+                Dự phòng bổ sung: <strong>{formatStrictMinutes(activeLeg.optionalReserveMinutes)}</strong> ·{' '}
+                Tối thiểu cần: <strong>{formatStrictMinutes(activeLeg.minimumTravelMinutes)}</strong>
               </div>
+              <div className={styles.metaText}>
+                Quỹ thời gian phân bổ: <strong>{formatStrictMinutes(activeLeg.allocatedSailingMinutes)}</strong> ·{' '}
+                Chênh lệch: <strong>{activeLeg.slackMinutes !== null ? formatSlackVi(activeLeg.slackMinutes) : '—'}</strong> ·{' '}
+                Khoảng cách: <strong>{activeLeg.confirmedDistanceNauticalMiles !== null ? `${activeLeg.confirmedDistanceNauticalMiles} NM` : '—'}</strong>
+              </div>
+              <div className={styles.metaText}>
+                Tốc độ tối đa: <strong>{formatStrictKnots(activeLeg.vesselMaxSpeedKnots)}</strong> ·{' '}
+                Tốc độ hành trình: <strong>{formatStrictKnots(activeLeg.vesselCruisingSpeedKnots)}</strong>
+                {activeLeg.cruisingSpeedSource ? ` (${activeLeg.cruisingSpeedSource})` : ''} ·{' '}
+                Tốc độ TB yêu cầu: <strong>{formatStrictKnots(activeLeg.requiredAverageSpeedKnots)}</strong>
+                {activeLeg.provenanceSnapshot ? ` · Nguồn snapshot: ${activeLeg.provenanceSnapshot}` : ''}
+              </div>
+              {activeLeg.issues.length > 0 && (
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: '0.82rem' }}>
+                  {deduplicateFeasibilityIssues(activeLeg.issues).map((iss, idx) => (
+                    <li key={`${iss.code}-${idx}`}>{formatFeasibilityIssueVi(iss)}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           ) : activeStop ? (
             <div className={styles.stack} style={{ gap: 10 }}>
@@ -669,8 +774,8 @@ export function StudioItineraryTab({
                     tone="primary"
                     autoWidth
                     busy={busy}
-                    disabled={!selectedOption}
-                    onClick={() => { if (selectedOption) void handleBuildCandidateFromOption(selectedOption) }}
+                    disabled={!selectedOption || !isInsertOptionSelectable(selectedOption)}
+                    onClick={() => { if (selectedOption && isInsertOptionSelectable(selectedOption)) void handleBuildCandidateFromOption(selectedOption) }}
                   >
                     Xem ảnh hưởng
                   </Button>
@@ -780,20 +885,45 @@ export function StudioItineraryTab({
                 </form>
               )}
 
-              {insertStep === 2 && previewMatchesInput && insertPreview && (
+              {insertStep === 2 && previewMatchesInput && insertPreview && (() => {
+                const allBlocked = insertPreview.options.length > 0 && insertPreview.options.every(opt => !isInsertOptionSelectable(opt))
+                const minMissingMinutes = insertPreview.options
+                  .map(o => (o.remainingSlackMinutes !== null && o.remainingSlackMinutes < 0 ? Math.abs(Math.round(o.remainingSlackMinutes)) : null))
+                  .filter((v): v is number => v !== null)
+                  .sort((a, b) => a - b)[0] ?? null
+                return (
                 <div className={styles.stack}>
+                  {allBlocked && (
+                    <Notice tone="error" title="Cả hai phương án giữ lịch và dời lịch đều đang bị chặn">
+                      <div className={styles.stack} style={{ gap: 6 }}>
+                        <span>
+                          Không thể chèn điểm dừng với cấu hình hiện tại
+                          {minMissingMinutes !== null ? ` (còn thiếu ít nhất ${formatStrictMinutes(minMissingMinutes)} quỹ thời gian)` : ''}.
+                          Hãy quay lại bước 1 để giảm thời gian lưu cảng, đổi cảng chèn hoặc kiểm tra hiệu lực tuyến.
+                        </span>
+                        <div>
+                          <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setInsertStep(1)}>
+                            Quay lại điều chỉnh
+                          </Button>
+                        </div>
+                      </div>
+                    </Notice>
+                  )}
                   <p className={styles.metaText} style={{ margin: 0 }}>
                     Đang chèn <strong>{candName}</strong> vào giữa <strong>{afterName}</strong> và <strong>{beforeName}</strong> (thời gian lưu cảng yêu cầu: <strong>{formatDurationVi(Number(requestedStayMin) || 180)}</strong>). Chọn một phương án rồi bấm <strong>Xem ảnh hưởng</strong> (chưa lưu hải trình).
                   </p>
                   <div className={styles.optionCompareGrid} role="radiogroup" aria-label="Chọn phương án chèn điểm dừng">
                     {insertPreview.options.map(opt => {
-                      const isSelected = selectedInsertMode === opt.mode
+                      const selectable = isInsertOptionSelectable(opt)
+                      const isSelected = selectedInsertMode === opt.mode && selectable
+                      const dedupedOptIssues = deduplicateFeasibilityIssues(opt.issues)
                       return (
                         <label
                           key={opt.mode}
                           className={styles.readinessCard}
                           style={{
-                            cursor: 'pointer',
+                            cursor: selectable ? 'pointer' : 'not-allowed',
+                            opacity: selectable ? 1 : 0.78,
                             borderColor: isSelected ? 'var(--teal, #0e6b7a)' : undefined,
                             background: isSelected ? '#f2f9fa' : undefined,
                           }}
@@ -805,31 +935,37 @@ export function StudioItineraryTab({
                                 name="insert-option-mode"
                                 value={opt.mode}
                                 checked={isSelected}
-                                onChange={() => setSelectedInsertMode(opt.mode)}
+                                disabled={!selectable}
+                                onChange={() => { if (selectable) setSelectedInsertMode(opt.mode) }}
                               />
                               <strong>
                                 {opt.mode === 'KEEP_DOWNSTREAM_SCHEDULE'
-                                  ? 'Phương án 1: Giữ nguyên lịch phía sau'
-                                  : 'Phương án 2: Dời lịch các điểm phía sau'}
+                                  ? 'Giữ lịch các điểm sau'
+                                  : 'Dời lịch các điểm sau'}
                               </strong>
                             </span>
-                            <Badge label={opt.feasible ? 'Khả thi' : 'Không đủ quỹ thời gian'} tone={opt.feasible ? 'success' : 'error'} />
+                            <Badge
+                              label={selectable ? 'Khả thi' : 'Bị chặn'}
+                              tone={selectable ? 'success' : 'error'}
+                            />
                           </div>
                           <div className={styles.metaText}>
-                            Đến sớm nhất: {formatVnDateTime(opt.candidateEarliestArrivalAt)} · Rời muộn nhất: {formatVnDateTime(opt.candidateLatestDepartureAt)}
+                            Đến sớm nhất: <strong>{formatIctArrivalReference(opt.candidateEarliestArrivalAt, afterStop?.departureAt)}</strong> ·{' '}
+                            Rời muộn nhất: <strong>{formatIctArrivalReference(opt.candidateLatestDepartureAt, afterStop?.departureAt)}</strong>
                           </div>
                           <div className={styles.metaText}>
-                            Lưu cảng tối đa: <strong>{formatDurationVi(opt.maxStayMinutes)}</strong> ·
-                            Chênh lệch quỹ thời gian: <strong>{formatSlackVi(opt.remainingSlackMinutes)}</strong>
+                            Thời gian có thể lưu cảng: <strong>{formatStrictMinutes(opt.maxStayMinutes)}</strong> ·{' '}
+                            Chênh lệch quỹ thời gian: <strong>{opt.remainingSlackMinutes !== null ? formatSlackVi(opt.remainingSlackMinutes) : '—'}</strong>
                           </div>
-                          {opt.shiftedCruiseReturnAt && (
+                          {opt.downstreamShiftMinutes !== null && (
                             <div className={styles.metaText}>
-                              Ngày trở về mới: <strong>{formatVnDateTime(opt.shiftedCruiseReturnAt)}</strong> (dời thêm {formatDurationVi(opt.downstreamShiftMinutes)})
+                              Số phút cần dời: <strong>{formatStrictMinutes(opt.downstreamShiftMinutes)}</strong>
+                              {opt.shiftedCruiseReturnAt ? ` · Ngày về mới: ${formatVnDateTime(opt.shiftedCruiseReturnAt)}` : ''}
                             </div>
                           )}
-                          {opt.issues.length > 0 && (
+                          {dedupedOptIssues.length > 0 && (
                             <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: '0.8rem' }}>
-                              {opt.issues.map((iss, i) => <li key={i}>{iss.message}</li>)}
+                              {dedupedOptIssues.map((iss, i) => <li key={`${iss.code}-${i}`}>{formatFeasibilityIssueVi(iss)}</li>)}
                             </ul>
                           )}
                         </label>
@@ -837,7 +973,8 @@ export function StudioItineraryTab({
                     })}
                   </div>
                 </div>
-              )}
+                )
+              })()}
             </div>
           </Modal>
         )

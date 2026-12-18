@@ -23,7 +23,16 @@ export type FeasibilityIssue = {
   severity: string
   message: string
   entityId: string | null
+  field?: string | null
+  suggestion?: string | null
+  stopSeq?: number | null
+  fromStopSeq?: number | null
+  toStopSeq?: number | null
+  legSeq?: number | null
 }
+
+export type RouteLegStatus = 'DRAFT' | 'CONFIRMED' | 'RETIRED'
+export type RouteLegBufferClassification = 'MANDATORY' | 'OPTIONAL'
 
 export type RouteLegView = {
   id: string
@@ -31,11 +40,14 @@ export type RouteLegView = {
   originPortCode: string
   destinationPortId: string
   destinationPortCode: string
+  direction: string | null
   shipModelVersionId: string | null
   shipId: string | null
   version: number
   confirmedTravelMinutes: number
   planningBufferMinutes: number
+  bufferClassification: RouteLegBufferClassification
+  optionalReserveMinutes: number | null
   requiredSailingMinutes: number
   distanceNauticalMiles: number | null
   effectiveFrom: string | null
@@ -126,14 +138,86 @@ export type MaterializedLegPreview = {
   toPortId: string
   routeLegVersionId: string | null
   plannedDepartureAt: string
-  plannedArrivalAt: string
+  plannedArrivalAt: string | null
   confirmedTravelMinutes: number | null
   planningBufferMinutes: number | null
   requiredSailingMinutes: number | null
+  minimumTravelMinutes: number | null
+  recommendedTravelMinutes: number | null
+  mandatoryBufferMinutes: number | null
+  optionalReserveMinutes: number | null
   planningEarliestArrivalAt: string | null
-  allocatedSailingMinutes: number
+  earliestArrivalAt: string | null
+  recommendedArrivalAt: string | null
+  confirmedDistanceNauticalMiles: number | null
+  vesselMaxSpeedKnots: number | null
+  vesselCruisingSpeedKnots: number | null
+  cruisingSpeedSource: string | null
+  requiredAverageSpeedKnots: number | null
+  allocatedSailingMinutes: number | null
   slackMinutes: number | null
   status: FeasibilityStatus
+  issues: readonly FeasibilityIssue[]
+}
+
+export type DraftLegPreviewStopInput = {
+  seq: number
+  portId: string
+  arrivalAt: string | null
+  departureAt: string | null
+}
+
+export type DraftLegPreviewPinInput = {
+  seq: number
+  fromStopSeq: number
+  toStopSeq: number
+  routeLegVersionId: string
+}
+
+export type DraftLegsPreviewRequest = {
+  shipId: string
+  cruiseId?: string | null
+  stops: readonly DraftLegPreviewStopInput[]
+  legs?: readonly DraftLegPreviewPinInput[]
+}
+
+export type DraftLegPreviewView = {
+  seq: number
+  fromStopSeq: number
+  toStopSeq: number
+  fromPortId: string
+  fromPortCode: string | null
+  toPortId: string
+  toPortCode: string | null
+  routeLegVersionId: string | null
+  plannedDepartureAt: string | null
+  plannedArrivalAt: string | null
+  confirmedTravelMinutes: number | null
+  planningBufferMinutes: number | null
+  requiredSailingMinutes: number | null
+  minimumTravelMinutes: number | null
+  recommendedTravelMinutes: number | null
+  mandatoryBufferMinutes: number | null
+  optionalReserveMinutes: number | null
+  planningEarliestArrivalAt: string | null
+  earliestArrivalAt: string | null
+  recommendedArrivalAt: string | null
+  confirmedDistanceNauticalMiles: number | null
+  vesselMaxSpeedKnots: number | null
+  vesselCruisingSpeedKnots: number | null
+  cruisingSpeedSource: string | null
+  requiredAverageSpeedKnots: number | null
+  allocatedSailingMinutes: number | null
+  slackMinutes: number | null
+  status: FeasibilityStatus
+  issues: readonly FeasibilityIssue[]
+}
+
+export type DraftLegsPreviewResponse = {
+  shipId: string
+  cruiseId: string | null
+  overallStatus: FeasibilityStatus
+  legs: readonly DraftLegPreviewView[]
   issues: readonly FeasibilityIssue[]
 }
 
@@ -290,10 +374,21 @@ export type CruiseLegView = {
   confirmedDurationMinutesSnapshot: number | null
   bufferMinutesSnapshot: number | null
   requiredSailingMinutes: number | null
+  minimumTravelMinutes: number | null
+  recommendedTravelMinutes: number | null
+  mandatoryBufferMinutes: number | null
+  optionalReserveMinutes: number | null
   plannedDepartureAt: string
-  plannedArrivalAt: string
+  plannedArrivalAt: string | null
   planningEarliestArrivalAt: string | null
-  allocatedSailingMinutes: number
+  earliestArrivalAt: string | null
+  recommendedArrivalAt: string | null
+  confirmedDistanceNauticalMiles: number | null
+  vesselMaxSpeedKnots: number | null
+  vesselCruisingSpeedKnots: number | null
+  cruisingSpeedSource: string | null
+  requiredAverageSpeedKnots: number | null
+  allocatedSailingMinutes: number | null
   slackMinutes: number | null
   provenanceSnapshot: string | null
   status: FeasibilityStatus
@@ -775,14 +870,89 @@ function optNum(o: Record<string, unknown>, key: string): number | null {
   return null
 }
 
+const FEASIBILITY_STATUS_SET: ReadonlySet<FeasibilityStatus> = new Set([
+  'FEASIBLE',
+  'WARNING',
+  'BLOCKED',
+  'UNKNOWN',
+])
+
+export function normalizeFeasibilityStatus(raw: unknown): FeasibilityStatus {
+  if (typeof raw === 'string' && FEASIBILITY_STATUS_SET.has(raw as FeasibilityStatus)) {
+    return raw as FeasibilityStatus
+  }
+  return 'UNKNOWN'
+}
+
+/** UNKNOWN is never treated as success/feasible. */
+export function isFeasibilitySuccessStatus(status: FeasibilityStatus | string | null | undefined): boolean {
+  return status === 'FEASIBLE' || status === 'WARNING'
+}
+
+function sanitizeIssueText(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  // Reject stack traces, raw JSON blobs, or SQL/HTML noise
+  if (
+    trimmed.startsWith('{')
+    || trimmed.startsWith('[')
+    || trimmed.startsWith('<')
+    || /\n\s*at\s+[A-Za-z0-9_$.]+\(/.test(trimmed)
+    || /\b(NullPointerException|IllegalArgumentException|RuntimeException|SQLException)\b/.test(trimmed)
+  ) {
+    return null
+  }
+  return trimmed
+}
+
+export const FEASIBILITY_ISSUE_COPY_VI: Readonly<Record<string, string>> = {
+  ARRIVAL_TIME_NOT_SELECTED: 'Chọn giờ đến để hệ thống kiểm tra tính khả thi của chặng.',
+  ROUTE_NOT_CONFIRMED: 'Chưa có tuyến có hướng đã xác nhận phù hợp cho cặp cảng này.',
+  ROUTE_NOT_APPLICABLE: 'Tuyến không áp dụng cho tàu, chiều di chuyển hoặc ngày khởi hành đã chọn.',
+  ROUTE_EXPIRED_AFTER_SHIFT: 'Tuyến bị hết hiệu lực khi dời lịch sang ngày mới.',
+  ROUTE_DISTANCE_UNVERIFIED: 'Tuyến chưa có khoảng cách hải trình (NM) được xác minh. Chưa thể tính mốc đến.',
+  SHIP_MAX_SPEED_UNVERIFIED: 'Tàu chưa có tốc độ tối đa (kn) được xác minh. Chưa thể tính mốc đến.',
+  SHIP_CRUISING_SPEED_UNCONFIGURED: 'Tàu chưa cấu hình tốc độ hành trình (kn); chỉ có mốc đến sớm nhất để tham khảo.',
+  LEG_TIME_INSUFFICIENT: 'Thời gian di chuyển phân bổ chưa đủ so với thời lượng tối thiểu của chặng.',
+  LEG_MAX_SPEED_EXCEEDED: 'Thời gian di chuyển yêu cầu tốc độ vượt quá tốc độ tối đa của tàu.',
+  ARRIVAL_EARLIER_THAN_RECOMMENDED: 'Giờ đã chọn hợp lệ nhưng sớm hơn đề xuất.',
+  STOP_NOT_ELIGIBLE: 'Cảng dừng chưa đủ điều kiện áp dụng cho lịch trình này.',
+  STOP_TIME_INVALID: 'Mốc thời gian tại điểm dừng không hợp lệ. Vui lòng kiểm tra lại giờ đến và giờ rời.',
+  SHIP_INSPECTION_MISSING: 'Chưa có hồ sơ kiểm tra tàu trước khởi hành.',
+  T3_INSPECTION_NOT_READY: 'Hồ sơ kiểm tra tàu trước khởi hành chưa đạt trạng thái Đã sẵn sàng.',
+}
+
+export function formatFeasibilityIssueVi(issue: FeasibilityIssue): string {
+  const mapped = issue.code ? FEASIBILITY_ISSUE_COPY_VI[issue.code] : undefined
+  if (mapped) return mapped
+  const safeSuggestion = sanitizeIssueText(issue.suggestion)
+  if (safeSuggestion) return safeSuggestion
+  const safeMessage = sanitizeIssueText(issue.message)
+  if (safeMessage) return safeMessage
+  return 'Cần kiểm tra lại thông số lịch trình và điều kiện áp dụng.'
+}
+
 function decodeIssues(raw: unknown): readonly FeasibilityIssue[] {
   if (!Array.isArray(raw)) return []
-  return raw.filter(isRecord).map(x => ({
-    code: str(x, 'code'),
-    severity: str(x, 'severity', 'INFO'),
-    message: str(x, 'message'),
-    entityId: optStr(x, 'entityId'),
-  }))
+  return raw.filter(isRecord).map(x => {
+    const code = str(x, 'code')
+    const rawMsg = sanitizeIssueText(optStr(x, 'message'))
+    const rawSuggestion = sanitizeIssueText(optStr(x, 'suggestion'))
+    const message = rawMsg ?? rawSuggestion ?? (code && FEASIBILITY_ISSUE_COPY_VI[code] ? FEASIBILITY_ISSUE_COPY_VI[code] : 'Cần kiểm tra lại điều kiện lịch trình.')
+    return {
+      code,
+      severity: str(x, 'severity', 'INFO'),
+      message,
+      entityId: optStr(x, 'entityId'),
+      field: optStr(x, 'field'),
+      suggestion: rawSuggestion,
+      stopSeq: optNum(x, 'stopSeq'),
+      fromStopSeq: optNum(x, 'fromStopSeq'),
+      toStopSeq: optNum(x, 'toStopSeq'),
+      legSeq: optNum(x, 'legSeq'),
+    }
+  })
 }
 
 function decodeReviewEvent(raw: unknown): CruiseReviewEventView | null {
@@ -800,27 +970,49 @@ function decodeReviewEvent(raw: unknown): CruiseReviewEventView | null {
 
 export function decodeRouteLeg(raw: unknown): RouteLegView {
   if (!isRecord(raw)) malformed('INVALID_ROUTE_LEG')
+  const rawClass = optStr(raw, 'bufferClassification')
+  const bufferClassification: RouteLegBufferClassification =
+    rawClass === 'MANDATORY' ? 'MANDATORY' : 'OPTIONAL'
   return {
     id: str(raw, 'id'),
     originPortId: str(raw, 'originPortId'),
     originPortCode: str(raw, 'originPortCode'),
     destinationPortId: str(raw, 'destinationPortId'),
     destinationPortCode: str(raw, 'destinationPortCode'),
+    direction: optStr(raw, 'direction'),
     shipModelVersionId: optStr(raw, 'shipModelVersionId'),
     shipId: optStr(raw, 'shipId'),
     version: num(raw, 'version', 1),
     confirmedTravelMinutes: num(raw, 'confirmedTravelMinutes'),
     planningBufferMinutes: num(raw, 'planningBufferMinutes'),
+    bufferClassification,
+    optionalReserveMinutes: optNum(raw, 'optionalReserveMinutes'),
     requiredSailingMinutes: num(raw, 'requiredSailingMinutes'),
     distanceNauticalMiles: optNum(raw, 'distanceNauticalMiles'),
     effectiveFrom: optStr(raw, 'effectiveFrom'),
     effectiveTo: optStr(raw, 'effectiveTo'),
-    status: str(raw, 'status', 'ACTIVE'),
+    status: str(raw, 'status', 'DRAFT'),
     sourceReference: optStr(raw, 'sourceReference'),
     confirmedByExternal: optStr(raw, 'confirmedByExternal'),
     confirmedAt: optStr(raw, 'confirmedAt'),
     revision: num(raw, 'revision', 1),
   }
+}
+
+export const ROUTE_LEG_STATUS_LABELS: Readonly<Record<string, string>> = {
+  CONFIRMED: 'Đã xác nhận',
+  DRAFT: 'Bản nháp',
+  RETIRED: 'Đã ngừng sử dụng',
+}
+
+export function isRouteLegEffectiveOnDate(
+  leg: Pick<RouteLegView, 'effectiveFrom' | 'effectiveTo'>,
+  dateYmd: string,
+): boolean {
+  if (!dateYmd) return true
+  if (leg.effectiveFrom && dateYmd < leg.effectiveFrom) return false
+  if (leg.effectiveTo && dateYmd > leg.effectiveTo) return false
+  return true
 }
 
 export function decodePortDetail(raw: unknown): PortDetailView {
@@ -903,14 +1095,71 @@ function decodeMaterializedLeg(raw: unknown): MaterializedLegPreview {
     toPortId: str(raw, 'toPortId'),
     routeLegVersionId: optStr(raw, 'routeLegVersionId'),
     plannedDepartureAt: str(raw, 'plannedDepartureAt'),
-    plannedArrivalAt: str(raw, 'plannedArrivalAt'),
+    plannedArrivalAt: optStr(raw, 'plannedArrivalAt'),
     confirmedTravelMinutes: optNum(raw, 'confirmedTravelMinutes'),
     planningBufferMinutes: optNum(raw, 'planningBufferMinutes'),
     requiredSailingMinutes: optNum(raw, 'requiredSailingMinutes'),
+    minimumTravelMinutes: optNum(raw, 'minimumTravelMinutes'),
+    recommendedTravelMinutes: optNum(raw, 'recommendedTravelMinutes'),
+    mandatoryBufferMinutes: optNum(raw, 'mandatoryBufferMinutes'),
+    optionalReserveMinutes: optNum(raw, 'optionalReserveMinutes'),
     planningEarliestArrivalAt: optStr(raw, 'planningEarliestArrivalAt'),
-    allocatedSailingMinutes: num(raw, 'allocatedSailingMinutes'),
+    earliestArrivalAt: optStr(raw, 'earliestArrivalAt'),
+    recommendedArrivalAt: optStr(raw, 'recommendedArrivalAt'),
+    confirmedDistanceNauticalMiles: optNum(raw, 'confirmedDistanceNauticalMiles'),
+    vesselMaxSpeedKnots: optNum(raw, 'vesselMaxSpeedKnots'),
+    vesselCruisingSpeedKnots: optNum(raw, 'vesselCruisingSpeedKnots'),
+    cruisingSpeedSource: optStr(raw, 'cruisingSpeedSource'),
+    requiredAverageSpeedKnots: optNum(raw, 'requiredAverageSpeedKnots'),
+    allocatedSailingMinutes: optNum(raw, 'allocatedSailingMinutes'),
     slackMinutes: optNum(raw, 'slackMinutes'),
-    status: str(raw, 'status', 'UNKNOWN') as FeasibilityStatus,
+    status: normalizeFeasibilityStatus(raw.status),
+    issues: decodeIssues(raw.issues),
+  }
+}
+
+export function decodeDraftLegPreview(raw: unknown): DraftLegPreviewView {
+  if (!isRecord(raw)) malformed('INVALID_DRAFT_LEG_PREVIEW')
+  return {
+    seq: num(raw, 'seq'),
+    fromStopSeq: num(raw, 'fromStopSeq'),
+    toStopSeq: num(raw, 'toStopSeq'),
+    fromPortId: str(raw, 'fromPortId'),
+    fromPortCode: optStr(raw, 'fromPortCode'),
+    toPortId: str(raw, 'toPortId'),
+    toPortCode: optStr(raw, 'toPortCode'),
+    routeLegVersionId: optStr(raw, 'routeLegVersionId'),
+    plannedDepartureAt: optStr(raw, 'plannedDepartureAt'),
+    plannedArrivalAt: optStr(raw, 'plannedArrivalAt'),
+    confirmedTravelMinutes: optNum(raw, 'confirmedTravelMinutes'),
+    planningBufferMinutes: optNum(raw, 'planningBufferMinutes'),
+    requiredSailingMinutes: optNum(raw, 'requiredSailingMinutes'),
+    minimumTravelMinutes: optNum(raw, 'minimumTravelMinutes'),
+    recommendedTravelMinutes: optNum(raw, 'recommendedTravelMinutes'),
+    mandatoryBufferMinutes: optNum(raw, 'mandatoryBufferMinutes'),
+    optionalReserveMinutes: optNum(raw, 'optionalReserveMinutes'),
+    planningEarliestArrivalAt: optStr(raw, 'planningEarliestArrivalAt'),
+    earliestArrivalAt: optStr(raw, 'earliestArrivalAt'),
+    recommendedArrivalAt: optStr(raw, 'recommendedArrivalAt'),
+    confirmedDistanceNauticalMiles: optNum(raw, 'confirmedDistanceNauticalMiles'),
+    vesselMaxSpeedKnots: optNum(raw, 'vesselMaxSpeedKnots'),
+    vesselCruisingSpeedKnots: optNum(raw, 'vesselCruisingSpeedKnots'),
+    cruisingSpeedSource: optStr(raw, 'cruisingSpeedSource'),
+    requiredAverageSpeedKnots: optNum(raw, 'requiredAverageSpeedKnots'),
+    allocatedSailingMinutes: optNum(raw, 'allocatedSailingMinutes'),
+    slackMinutes: optNum(raw, 'slackMinutes'),
+    status: normalizeFeasibilityStatus(raw.status),
+    issues: decodeIssues(raw.issues),
+  }
+}
+
+export function decodeDraftLegsPreview(raw: unknown): DraftLegsPreviewResponse {
+  if (!isRecord(raw)) malformed('INVALID_DRAFT_LEGS_PREVIEW')
+  return {
+    shipId: str(raw, 'shipId'),
+    cruiseId: optStr(raw, 'cruiseId'),
+    overallStatus: normalizeFeasibilityStatus(raw.overallStatus),
+    legs: Array.isArray(raw.legs) ? raw.legs.map(decodeDraftLegPreview) : [],
     issues: decodeIssues(raw.issues),
   }
 }
@@ -1086,13 +1335,24 @@ export function decodeCruiseItinerary(raw: unknown): CruiseItineraryView {
           confirmedDurationMinutesSnapshot: optNum(l, 'confirmedDurationMinutesSnapshot'),
           bufferMinutesSnapshot: optNum(l, 'bufferMinutesSnapshot'),
           requiredSailingMinutes: optNum(l, 'requiredSailingMinutes'),
+          minimumTravelMinutes: optNum(l, 'minimumTravelMinutes'),
+          recommendedTravelMinutes: optNum(l, 'recommendedTravelMinutes'),
+          mandatoryBufferMinutes: optNum(l, 'mandatoryBufferMinutes'),
+          optionalReserveMinutes: optNum(l, 'optionalReserveMinutes'),
           plannedDepartureAt: str(l, 'plannedDepartureAt'),
-          plannedArrivalAt: str(l, 'plannedArrivalAt'),
+          plannedArrivalAt: optStr(l, 'plannedArrivalAt'),
           planningEarliestArrivalAt: optStr(l, 'planningEarliestArrivalAt'),
-          allocatedSailingMinutes: num(l, 'allocatedSailingMinutes'),
+          earliestArrivalAt: optStr(l, 'earliestArrivalAt'),
+          recommendedArrivalAt: optStr(l, 'recommendedArrivalAt'),
+          confirmedDistanceNauticalMiles: optNum(l, 'confirmedDistanceNauticalMiles'),
+          vesselMaxSpeedKnots: optNum(l, 'vesselMaxSpeedKnots'),
+          vesselCruisingSpeedKnots: optNum(l, 'vesselCruisingSpeedKnots'),
+          cruisingSpeedSource: optStr(l, 'cruisingSpeedSource'),
+          requiredAverageSpeedKnots: optNum(l, 'requiredAverageSpeedKnots'),
+          allocatedSailingMinutes: optNum(l, 'allocatedSailingMinutes'),
           slackMinutes: optNum(l, 'slackMinutes'),
           provenanceSnapshot: optStr(l, 'provenanceSnapshot'),
-          status: str(l, 'status', 'UNKNOWN') as FeasibilityStatus,
+          status: normalizeFeasibilityStatus(l.status),
           issues: decodeIssues(l.issues),
         }))
       : [],
@@ -1282,14 +1542,68 @@ export function createRouteLeg(params: {
   shipId?: string | null
   confirmedTravelMinutes: number
   planningBufferMinutes: number
+  bufferClassification?: RouteLegBufferClassification
+  optionalReserveMinutes?: number | null
   distanceNauticalMiles?: number | null
-  effectiveFrom?: string | null
-  effectiveTo?: string | null
-  sourceReference?: string | null
-  confirmedByExternal?: string | null
+  effectiveFrom: string
+  effectiveTo: string
+  status?: 'DRAFT' | 'CONFIRMED'
+  sourceReference: string
+  confirmedByExternal: string
+  confirmedAt: string
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
+  const effectiveFrom = params.effectiveFrom?.trim() ?? ''
+  const effectiveTo = params.effectiveTo?.trim() ?? ''
+  const sourceReference = params.sourceReference?.trim() ?? ''
+  const confirmedByExternal = params.confirmedByExternal?.trim() ?? ''
+  const confirmedAt = params.confirmedAt?.trim() ?? ''
+
+  if (!effectiveFrom || !effectiveTo) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập đầy đủ ngày bắt đầu và ngày kết thúc hiệu lực của chặng.',
+      status: 400,
+      kind: 'config',
+      code: 'ROUTE_LEG_EFFECTIVE_DATES_REQUIRED',
+    })
+  }
+  if (effectiveTo < effectiveFrom) {
+    throw new CleanCoreApiError({
+      message: 'Ngày kết thúc hiệu lực không được trước ngày bắt đầu hiệu lực.',
+      status: 400,
+      kind: 'config',
+      code: 'ROUTE_LEG_EFFECTIVE_DATES_INVALID',
+    })
+  }
+  if (!confirmedAt || Number.isNaN(Date.parse(confirmedAt))) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập thời điểm xác nhận thực tế hợp lệ (không được để trống).',
+      status: 400,
+      kind: 'config',
+      code: 'ROUTE_LEG_CONFIRMED_AT_REQUIRED',
+    })
+  }
+  if (!sourceReference) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập tài liệu hoặc nguồn xác nhận của chặng.',
+      status: 400,
+      kind: 'config',
+      code: 'ROUTE_LEG_SOURCE_REFERENCE_REQUIRED',
+    })
+  }
+  if (!confirmedByExternal) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập đơn vị xác nhận bên ngoài của chặng.',
+      status: 400,
+      kind: 'config',
+      code: 'ROUTE_LEG_CONFIRMED_BY_REQUIRED',
+    })
+  }
+
+  const targetStatus: 'DRAFT' | 'CONFIRMED' = params.status === 'DRAFT' ? 'DRAFT' : 'CONFIRMED'
+  const bufferClassification: RouteLegBufferClassification =
+    params.bufferClassification === 'MANDATORY' ? 'MANDATORY' : 'OPTIONAL'
   return cleanCoreRequest({
     method: 'POST',
     path: '/route-legs',
@@ -1301,13 +1615,18 @@ export function createRouteLeg(params: {
       shipId: params.shipId || null,
       confirmedTravelMinutes: params.confirmedTravelMinutes,
       planningBufferMinutes: params.planningBufferMinutes,
+      bufferClassification,
+      optionalReserveMinutes:
+        params.optionalReserveMinutes !== undefined && params.optionalReserveMinutes !== null
+          ? params.optionalReserveMinutes
+          : null,
       distanceNauticalMiles: params.distanceNauticalMiles ?? null,
-      effectiveFrom: params.effectiveFrom || null,
-      effectiveTo: params.effectiveTo || null,
-      status: 'ACTIVE',
-      sourceReference: params.sourceReference?.trim() || null,
-      confirmedByExternal: params.confirmedByExternal?.trim() || null,
-      confirmedAt: new Date().toISOString(),
+      effectiveFrom,
+      effectiveTo,
+      status: targetStatus,
+      sourceReference,
+      confirmedByExternal,
+      confirmedAt,
     },
     signal: params.signal,
     decode: decodeRouteLeg,
@@ -1567,6 +1886,115 @@ export function previewInsertStop(params: {
           : [],
       }
     },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function buildDraftLegsPreviewPayload(input: DraftLegsPreviewRequest): {
+  shipId: string
+  cruiseId?: string
+  stops: readonly DraftLegPreviewStopInput[]
+  legs?: readonly DraftLegPreviewPinInput[]
+} {
+  const shipId = input.shipId.trim()
+  if (!shipId) {
+    throw new CleanCoreApiError({
+      message: 'Cần chọn tàu trước khi xem trước thời gian di chuyển.',
+      status: 400,
+      kind: 'config',
+      code: 'PREVIEW_SHIP_REQUIRED',
+    })
+  }
+  const orderedStops = [...input.stops]
+    .sort((a, b) => a.seq - b.seq)
+    .map(stop => ({
+      seq: stop.seq,
+      portId: stop.portId.trim(),
+      arrivalAt: stop.arrivalAt && stop.arrivalAt.trim() ? stop.arrivalAt.trim() : null,
+      departureAt: stop.departureAt && stop.departureAt.trim() ? stop.departureAt.trim() : null,
+    }))
+
+  if (orderedStops.length < 2) {
+    throw new CleanCoreApiError({
+      message: 'Cần ít nhất hai cảng dừng để xem trước thời gian chặng.',
+      status: 400,
+      kind: 'config',
+      code: 'PREVIEW_MIN_STOPS_REQUIRED',
+    })
+  }
+
+  for (let i = 0; i < orderedStops.length; i += 1) {
+    if (!orderedStops[i].portId) {
+      throw new CleanCoreApiError({
+        message: 'Mọi điểm dừng trong chuỗi xem trước phải chọn cảng hợp lệ.',
+        status: 400,
+        kind: 'config',
+        code: 'PREVIEW_STOP_PORT_REQUIRED',
+      })
+    }
+    if (i < orderedStops.length - 1 && !orderedStops[i].departureAt) {
+      throw new CleanCoreApiError({
+        message: 'Mọi điểm dừng trừ điểm cuối phải có giờ rời cảng trước khi xem trước.',
+        status: 400,
+        kind: 'config',
+        code: 'PREVIEW_DEPARTURE_REQUIRED',
+      })
+    }
+  }
+
+  const validPairs = new Set<string>()
+  for (let i = 0; i < orderedStops.length - 1; i += 1) {
+    validPairs.add(`${orderedStops[i].seq}->${orderedStops[i + 1].seq}`)
+  }
+
+  const pinnedLegs: DraftLegPreviewPinInput[] = []
+  if (input.legs && input.legs.length > 0) {
+    const seenPairs = new Set<string>()
+    const seenSeqs = new Set<number>()
+    for (const leg of input.legs) {
+      const routeLegVersionId = leg.routeLegVersionId?.trim() ?? ''
+      if (!routeLegVersionId) continue
+      const pairKey = `${leg.fromStopSeq}->${leg.toStopSeq}`
+      if (!validPairs.has(pairKey) || seenPairs.has(pairKey) || seenSeqs.has(leg.seq)) {
+        continue
+      }
+      seenPairs.add(pairKey)
+      seenSeqs.add(leg.seq)
+      pinnedLegs.push({
+        seq: leg.seq,
+        fromStopSeq: leg.fromStopSeq,
+        toStopSeq: leg.toStopSeq,
+        routeLegVersionId,
+      })
+    }
+  }
+
+  const cruiseId = input.cruiseId?.trim()
+  return {
+    shipId,
+    ...(cruiseId ? { cruiseId } : {}),
+    stops: orderedStops,
+    ...(pinnedLegs.length > 0 ? { legs: pinnedLegs } : {}),
+  }
+}
+
+/**
+ * SC-FE-R1 Draft itinerary leg preview (POST /api/itinerary/legs/preview).
+ * Works with or without cruiseId; never calls /api/route-legs/estimate.
+ */
+export function previewDraftLegs(params: {
+  request: DraftLegsPreviewRequest
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const payload = buildDraftLegsPreviewPayload(params.request)
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/itinerary/legs/preview',
+    auth: 'required',
+    body: payload,
+    signal: params.signal,
+    decode: decodeDraftLegsPreview,
     fetchImpl: params.fetchImpl,
   })
 }
@@ -2033,6 +2461,58 @@ export function listWeatherReviews(params: { cruiseId: string; signal?: AbortSig
   })
 }
 
+export type DepartureReadinessView = {
+  cruiseId: string
+  departureReady: boolean
+  inspectionStatus: string | null
+  blockers: readonly ReadinessBlocker[]
+  issues: readonly FeasibilityIssue[]
+}
+
+export function getCruiseDepartureReadiness(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/departure-readiness`,
+    auth: 'required',
+    signal: params.signal,
+    decode: (raw): DepartureReadinessView => {
+      if (!isRecord(raw)) malformed('INVALID_DEPARTURE_READINESS')
+      return {
+        cruiseId: str(raw, 'cruiseId', params.cruiseId),
+        departureReady: Boolean(raw.departureReady),
+        inspectionStatus: optStr(raw, 'inspectionStatus'),
+        blockers: Array.isArray(raw.blockers)
+          ? raw.blockers.filter(isRecord).map(b => ({
+              entityId: optStr(b, 'entityId'),
+              code: str(b, 'code'),
+              message: str(b, 'message'),
+            }))
+          : [],
+        issues: decodeIssues(raw.issues),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function formatWeatherAvailabilityLabel(status: string | null | undefined): {
+  label: string
+  tone: 'success' | 'warning' | 'neutral'
+} {
+  switch (status) {
+    case 'AVAILABLE':
+      return { label: 'Có dữ liệu tham chiếu', tone: 'success' }
+    case 'STALE':
+      return { label: 'Dữ liệu cũ — cần làm mới', tone: 'warning' }
+    case 'UNRESOLVED_LOCATION':
+    case 'UNKNOWN_AREA':
+    case 'UNRESOLVED_AREA':
+      return { label: 'Chưa xác định khu vực', tone: 'warning' }
+    default:
+      return { label: 'Chưa có dữ liệu thời tiết', tone: 'neutral' }
+  }
+}
+
 export function createWeatherReview(params: {
   cruiseId: string
   cruisePortId?: string | null
@@ -2042,6 +2522,7 @@ export function createWeatherReview(params: {
   observedImpact: string
   decision: string
   reason: string
+  revision?: number
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
@@ -2049,6 +2530,7 @@ export function createWeatherReview(params: {
     method: 'POST',
     path: `/cruises/${params.cruiseId}/weather-reviews`,
     auth: 'required',
+    headers: params.revision !== undefined ? formatIfMatchRevision(params.revision) : undefined,
     body: {
       cruisePortId: params.cruisePortId || null,
       cruiseLegId: params.cruiseLegId || null,

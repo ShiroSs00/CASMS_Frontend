@@ -20,12 +20,20 @@ const DEFAULT_TIMEOUT_MS = 15000
 
 const ALLOWED_HEADER_NAMES = new Set(['idempotency-key', 'accept'])
 
-// Extensible per batch; CC-FE-01 registers verified IAM foundation paths only.
+const UUID_SEG = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+
+// Extensible per batch; CC-FE-01 IAM + SC-FE-R1 FE-09 P04 Public Catalog & Quote paths.
 const APPROVED_JSON_PATHS: readonly RegExp[] = [
   /^\/auth\/register$/,
   /^\/auth\/login$/,
   /^\/auth\/activate$/,
   /^\/auth\/me$/,
+  /^\/public\/cruises$/,
+  new RegExp(`^/public/cruises/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/public/cruises/${UUID_SEG}/quote$`, 'i'),
+  /^\/bookings$/,
+  /^\/bookings\/me$/,
+  new RegExp(`^/bookings/${UUID_SEG}$`, 'i'),
 ]
 
 export type CleanCoreRequestOptions<T> = {
