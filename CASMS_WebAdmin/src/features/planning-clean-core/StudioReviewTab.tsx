@@ -15,12 +15,14 @@ import {
   REVIEW_DECISION_LABELS,
   SALE_CONTROL_LABELS,
   SALE_STATE_LABELS,
+  formatFeasibilityIssueVi,
   formatVnDateTime,
   transitionCruiseLifecycle,
   type CruiseDetail,
   type CruiseReadiness,
   type CruiseRegulationView,
   type CruiseReviewEventView,
+  type DepartureReadinessView,
 } from './planning-api'
 import styles from './PlanningWorkspace.module.css'
 
@@ -38,6 +40,7 @@ export function StudioReviewTab({
   cruise,
   readiness,
   readinessError,
+  departureReadiness,
   regulations = [],
   regulationsError,
   reviewHistory,
@@ -49,6 +52,7 @@ export function StudioReviewTab({
   cruise: CruiseDetail
   readiness: CruiseReadiness | null
   readinessError?: string | null
+  departureReadiness?: DepartureReadinessView | null
   regulations?: readonly CruiseRegulationView[]
   regulationsError?: string | null
   reviewHistory: readonly CruiseReviewEventView[]
@@ -156,7 +160,9 @@ export function StudioReviewTab({
                     tone={cruise.status === 'APPROVED' ? 'success' : cruise.status === 'PENDING_APPROVAL' ? 'warning' : 'neutral'}
                   />
                   <Badge label={`Bán: ${SALE_STATE_LABELS[cruise.saleState]}`} tone={cruise.saleState === 'OPEN' ? 'success' : 'neutral'} />
-                  <span className={styles.metaText}>Điều khiển: {SALE_CONTROL_LABELS[cruise.saleControl]}</span>
+                  {SALE_CONTROL_LABELS[cruise.saleControl] !== SALE_STATE_LABELS[cruise.saleState] && (
+                    <span className={styles.metaText}>Điều khiển: {SALE_CONTROL_LABELS[cruise.saleControl]}</span>
+                  )}
                 </div>
                 <span className={styles.metaText}>
                   {readiness
@@ -205,7 +211,7 @@ export function StudioReviewTab({
             </div>
             {canControlSale && (
               <p className={styles.metaText} style={{ margin: 0 }}>
-                Phê duyệt kế hoạch không tự động mở bán. Quản lý vận hành chủ động mở bán, tạm dừng hoặc đóng bán độc lập.
+                Phê duyệt kế hoạch không tự động mở bán. Bản chụp hải trình đã phê duyệt được khóa cố định và không bị thay đổi khi tốc độ tàu master cập nhật. Quản lý vận hành chủ động mở bán, tạm dừng hoặc đóng bán độc lập.
               </p>
             )}
 
@@ -338,10 +344,46 @@ export function StudioReviewTab({
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Sẵn sàng khởi hành</span>
                 <span className={styles.kpiValue}>
-                  <Badge label={readiness.departureReady ? 'Sẵn sàng khởi hành' : 'Chưa kiểm tra khởi hành'} tone={readiness.departureReady ? 'success' : 'neutral'} />
+                  <Badge
+                    label={
+                      (departureReadiness?.departureReady ?? readiness.departureReady)
+                        ? 'Đã sẵn sàng'
+                        : departureReadiness?.inspectionStatus === 'PENDING'
+                          ? 'Chờ kiểm tra'
+                          : departureReadiness?.blockers.some(b => b.code === 'SHIP_INSPECTION_MISSING')
+                            || readiness.blockers.some(b => b.code === 'SHIP_INSPECTION_MISSING')
+                            ? 'Chưa có hồ sơ kiểm tra tàu'
+                            : 'Chưa sẵn sàng khởi hành'
+                    }
+                    tone={(departureReadiness?.departureReady ?? readiness.departureReady) ? 'success' : 'warning'}
+                  />
                 </span>
               </div>
             </div>
+
+            {departureReadiness && !departureReadiness.departureReady && (
+              <Notice
+                tone={departureReadiness.inspectionStatus === 'PENDING' ? 'warning' : 'error'}
+                title={
+                  departureReadiness.inspectionStatus === 'PENDING'
+                    ? 'Hồ sơ kiểm tra tàu: Chờ kiểm tra'
+                    : 'Chưa đủ điều kiện khởi hành'
+                }
+              >
+                <p style={{ margin: '4px 0 0' }}>
+                  Tàu chưa hoàn tất kiểm tra trước khởi hành. Bạn vẫn có thể phê duyệt kế hoạch nếu các điều kiện khác đã đáp ứng.
+                </p>
+                {departureReadiness.blockers.length > 0 && (
+                  <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                    {departureReadiness.blockers.map((b, idx) => (
+                      <li key={`${b.code}-${idx}`}>
+                        {formatFeasibilityIssueVi({ code: b.code, severity: 'ERROR', message: b.message, entityId: b.entityId })}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Notice>
+            )}
 
             {readiness.blockers.length > 0 && (
               <Notice tone="error" title={`Còn ${readiness.blockers.length} điểm chặn cần xử lý`}>

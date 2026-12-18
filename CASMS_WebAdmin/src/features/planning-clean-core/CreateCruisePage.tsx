@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import {
   Badge,
@@ -26,6 +26,16 @@ import {
   type TemplateMaterializePreview,
   type TemplateVersionView,
 } from './planning-api'
+import type { PlanningPortOption } from './RouteLegsPage'
+import {
+  extractContiguousPreviewStops,
+  isEligiblePlanningPort,
+  toIctDateTimeLocal,
+  toIctOffsetTimestamp,
+  type EditablePreviewStop,
+} from './draft-leg-preview-helpers'
+import { useDraftLegsPreview } from './useDraftLegsPreview'
+import { DraftLegPreviewCard } from './DraftLegPreviewCard'
 import styles from './PlanningWorkspace.module.css'
 
 export type PlanningShipOption = {
@@ -63,6 +73,7 @@ export type PlanningShipAvailability = {
 export function CreateCruisePage({
   loadShips,
   loadShipsAvailability,
+  loadPorts,
 }: {
   loadShips: (signal?: AbortSignal) => Promise<readonly PlanningShipOption[]>
   loadShipsAvailability: (
@@ -70,6 +81,7 @@ export function CreateCruisePage({
     returnAt: string,
     signal?: AbortSignal,
   ) => Promise<readonly PlanningShipAvailability[]>
+  loadPorts?: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
 }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -77,6 +89,7 @@ export function CreateCruisePage({
   const [templates, setTemplates] = useState<readonly CruiseTemplateSummary[]>([])
   const [versions, setVersions] = useState<readonly TemplateVersionView[]>([])
   const [ships, setShips] = useState<readonly PlanningShipOption[]>([])
+  const [ports, setPorts] = useState<readonly PlanningPortOption[]>([])
   const [loadingInit, setLoadingInit] = useState(true)
   const [initError, setInitError] = useState<string | null>(null)
 
@@ -87,6 +100,12 @@ export function CreateCruisePage({
   const [shipId, setShipId] = useState('')
   const [departureLocal, setDepartureLocal] = useState('')
   const [scopeCountry, setScopeCountry] = useState('VN')
+
+  // FE-04 Draft leg preview stops (no temporary cruise created)
+  const [draftStops, setDraftStops] = useState<readonly EditablePreviewStop[]>([
+    { seq: 1, portId: '', arrivalLocal: '', departureLocal: '' },
+    { seq: 2, portId: '', arrivalLocal: '', departureLocal: '' },
+  ])
 
   // Coupled preview + availability (invalidated whenever template/version/ship/departure changes)
   const [preview, setPreview] = useState<TemplateMaterializePreview | null>(null)
@@ -108,12 +127,14 @@ export function CreateCruisePage({
     Promise.all([
       listCruiseTemplates({ signal: controller.signal }),
       loadShips(controller.signal),
+      loadPorts ? loadPorts(controller.signal).catch(() => [] as readonly PlanningPortOption[]) : Promise.resolve([] as readonly PlanningPortOption[]),
     ])
-      .then(([tpls, shipList]) => {
+      .then(([tpls, shipList, portList]) => {
         if (!controller.signal.aborted) {
           const activeTpls = tpls.filter(t => t.status === 'ACTIVE')
           setTemplates(activeTpls)
           setShips(shipList)
+          setPorts(portList)
           setTemplateId(prev => (prev && activeTpls.some(t => t.id === prev) ? prev : activeTpls[0]?.id ?? ''))
           setShipId(prev => (prev && shipList.some(s => s.id === prev) ? prev : shipList[0]?.id ?? ''))
           setInitError(null)
@@ -127,7 +148,7 @@ export function CreateCruisePage({
         setLoadingInit(false)
       })
     return () => controller.abort()
-  }, [loadShips])
+  }, [loadShips, loadPorts])
 
   useEffect(() => {
     if (!templateId) return
@@ -159,7 +180,11 @@ export function CreateCruisePage({
       setPreviewError('Vui lòng chọn đầy đủ khung chuyến, phiên bản đang áp dụng, tàu và thời điểm khởi hành.')
       return
     }
-    const departureIso = new Date(departureLocal).toISOString()
+    const departureIso = toIctOffsetTimestamp(departureLocal)
+    if (!departureIso) {
+      setPreviewError('Thời điểm khởi hành không hợp lệ.')
+      return
+    }
     setPreviewing(true)
     setPreviewError(null)
     setCreateError(null)
@@ -174,6 +199,16 @@ export function CreateCruisePage({
       const avail = await loadShipsAvailability(departureIso, mat.computedReturnAt)
       setPreview(mat)
       setAvailabilityList(avail)
+      if (mat.stops.length >= 2) {
+        setDraftStops(
+          mat.stops.map(s => ({
+            seq: s.seq,
+            portId: s.portId,
+            arrivalLocal: toIctDateTimeLocal(s.plannedArrivalAt),
+            departureLocal: toIctDateTimeLocal(s.plannedDepartureAt),
+          })),
+        )
+      }
       const selectedAvail = avail.find(a => a.shipId === shipId)
       if (selectedAvail && !maxPassengers) {
         setMaxPassengers(String(selectedAvail.feasibleGuestUpperBound || selectedAvail.shipOperatingCapacity))
@@ -185,6 +220,37 @@ export function CreateCruisePage({
     } finally {
       setPreviewing(false)
     }
+  }
+
+  const eligiblePorts = useMemo(() => ports.filter(isEligiblePlanningPort), [ports])
+  const portById = useMemo(() => new Map(ports.map(p => [p.id, p])), [ports])
+  const contiguousPreviewStops = useMemo(() => extractContiguousPreviewStops(draftStops), [draftStops])
+  const legPreview = useDraftLegsPreview({
+    shipId,
+    cruiseId: null,
+    stops: contiguousPreviewStops,
+    enabled: Boolean(shipId && contiguousPreviewStops.length >= 2),
+  })
+
+  function updateDraftStop(seq: number, patch: Partial<EditablePreviewStop>) {
+    setDraftStops(prev => prev.map(s => (s.seq === seq ? { ...s, ...patch } : s)))
+  }
+
+  function addDraftStop() {
+    setDraftStops(prev => [...prev, { seq: prev.length + 1, portId: '', arrivalLocal: '', departureLocal: '' }])
+  }
+
+  function removeDraftStop(seq: number) {
+    setDraftStops(prev => {
+      if (prev.length <= 2) return prev
+      return prev.filter(s => s.seq !== seq).map((s, i) => ({ ...s, seq: i + 1 }))
+    })
+  }
+
+  function focusDraftStop(stopSeq: number, field?: string | null) {
+    const suffix = field?.toLowerCase().includes('port') ? 'port' : field?.toLowerCase().includes('departure') ? 'dep' : 'arr'
+    const el = document.getElementById(`draft-stop-${stopSeq}-${suffix}`)
+    el?.focus()
   }
 
   const selectedAvailability = availabilityList.find(a => a.shipId === shipId) ?? null
@@ -209,12 +275,33 @@ export function CreateCruisePage({
         templateVersionId,
         departureAt: preview.departureAt,
         returnAt: preview.computedReturnAt,
-        saleOpenAt: new Date(saleOpenLocal).toISOString(),
-        saleCloseAt: new Date(saleCloseLocal).toISOString(),
+        saleOpenAt: toIctOffsetTimestamp(saleOpenLocal) ?? new Date(saleOpenLocal).toISOString(),
+        saleCloseAt: toIctOffsetTimestamp(saleCloseLocal) ?? new Date(saleCloseLocal).toISOString(),
         scopeCountry,
         maxPassengers: maxPax,
       })
-      navigate(`/cm/cruises/${created.id}`, { replace: true })
+      const carriedStops = draftStops
+        .filter(s => s.portId && toIctOffsetTimestamp(s.arrivalLocal) && toIctOffsetTimestamp(s.departureLocal))
+        .map(s => ({
+          seq: s.seq,
+          portId: s.portId,
+          arrivalAt: toIctOffsetTimestamp(s.arrivalLocal)!,
+          departureAt: toIctOffsetTimestamp(s.departureLocal)!,
+        }))
+      const hasCustomTiming = carriedStops.length >= 2 && (
+        carriedStops.length !== preview.stops.length
+        || carriedStops.some((s, idx) => {
+          const orig = preview.stops[idx]
+          return !orig || orig.portId !== s.portId || orig.plannedArrivalAt !== s.arrivalAt || orig.plannedDepartureAt !== s.departureAt
+        })
+      )
+      navigate(
+        hasCustomTiming ? `/cm/cruises/${created.id}?section=itinerary` : `/cm/cruises/${created.id}`,
+        {
+          replace: true,
+          state: hasCustomTiming ? { pendingDraftStops: carriedStops } : undefined,
+        },
+      )
     } catch (err) {
       setCreateError(
         err instanceof CleanCoreApiError
@@ -339,6 +426,125 @@ export function CreateCruisePage({
               </div>
             </div>
           </Panel>
+
+          {/* R1.1-03: Thời gian di chuyển — liên kết trực tiếp với lịch trình bản nháp */}
+          {ports.length > 0 && (
+            <Panel
+              title="Thời gian di chuyển"
+              actions={
+                <div className={styles.actionRow}>
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={addDraftStop}>
+                    + Thêm điểm dừng
+                  </Button>
+                  {legPreview.error && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={legPreview.retry}>
+                      Thử lại
+                    </Button>
+                  )}
+                </div>
+              }
+            >
+              <div className={styles.stack}>
+                <p className={styles.metaText} style={{ margin: 0 }}>
+                  Chọn tàu, các cảng dừng và giờ rời để đối chiếu giờ đến sớm nhất và giờ đề xuất theo giờ Việt Nam. Nếu bạn điều chỉnh giờ tại đây, lựa chọn sẽ được mang thẳng sang bước rà soát hải trình sau khi khởi tạo bản nháp.
+                </p>
+                {legPreview.loading && <Loading label="Đang tính thời gian di chuyển…" />}
+                {legPreview.error && (
+                  <Notice tone="error" title="Không thể kiểm tra thời gian di chuyển">
+                    {legPreview.error}
+                  </Notice>
+                )}
+                {legPreview.preview && legPreview.preview.issues.length > 0 && (
+                  <Notice tone={legPreview.preview.overallStatus === 'BLOCKED' ? 'error' : 'warning'} title="Lưu ý cấp hải trình">
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      {legPreview.preview.issues.map((iss, idx) => (
+                        <li key={`${iss.code}-${idx}`}>{iss.message}</li>
+                      ))}
+                    </ul>
+                  </Notice>
+                )}
+
+                <div className={styles.stack} style={{ gap: 12 }}>
+                  {draftStops.map((stop, idx) => {
+                    const isLast = idx === draftStops.length - 1
+                    const matchedLeg = legPreview.preview?.legs.find(
+                      l => l.fromStopSeq === stop.seq && l.toStopSeq === stop.seq + 1,
+                    )
+                    const nextStop = draftStops[idx + 1]
+                    const fromPort = portById.get(stop.portId)
+                    const toPort = nextStop ? portById.get(nextStop.portId) : undefined
+                    const portOptions = stop.portId && !eligiblePorts.some(p => p.id === stop.portId) && fromPort
+                      ? [fromPort, ...eligiblePorts]
+                      : eligiblePorts
+
+                    return (
+                      <div key={stop.seq} className={styles.stack} style={{ gap: 8 }}>
+                        <div className={styles.readinessCard}>
+                          <div className={styles.cardHeaderRow}>
+                            <strong>Điểm dừng #{stop.seq}</strong>
+                            {draftStops.length > 2 && (
+                              <Button type="button" tone="text" size="compact" autoWidth onClick={() => removeDraftStop(stop.seq)}>
+                                Xóa điểm dừng
+                              </Button>
+                            )}
+                          </div>
+                          <div className={styles.formGrid}>
+                            <Field htmlFor={`draft-stop-${stop.seq}-port`} label="Cảng dừng *">
+                              <select
+                                id={`draft-stop-${stop.seq}-port`}
+                                value={stop.portId}
+                                onChange={e => updateDraftStop(stop.seq, { portId: e.target.value })}
+                              >
+                                <option value="">Chọn cảng đủ điều kiện…</option>
+                                {portOptions.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} ({p.code})
+                                  </option>
+                                ))}
+                              </select>
+                            </Field>
+                            <Field htmlFor={`draft-stop-${stop.seq}-arr`} label={idx === 0 ? 'Giờ đến (tùy chọn)' : 'Giờ đến dự kiến (ICT)'}>
+                              <input
+                                id={`draft-stop-${stop.seq}-arr`}
+                                type="datetime-local"
+                                value={stop.arrivalLocal}
+                                onChange={e => updateDraftStop(stop.seq, { arrivalLocal: e.target.value })}
+                              />
+                            </Field>
+                            <Field htmlFor={`draft-stop-${stop.seq}-dep`} label={isLast ? 'Giờ rời (tùy chọn)' : 'Giờ rời cảng (ICT) *'}>
+                              <input
+                                id={`draft-stop-${stop.seq}-dep`}
+                                type="datetime-local"
+                                value={stop.departureLocal}
+                                onChange={e => updateDraftStop(stop.seq, { departureLocal: e.target.value })}
+                              />
+                            </Field>
+                          </div>
+                        </div>
+
+                        {matchedLeg && nextStop && (
+                          <DraftLegPreviewCard
+                            leg={matchedLeg}
+                            fromPortLabel={fromPort ? `${fromPort.name} (${fromPort.code})` : matchedLeg.fromPortCode ?? `Điểm #${stop.seq}`}
+                            toPortLabel={toPort ? `${toPort.name} (${toPort.code})` : matchedLeg.toPortCode ?? `Điểm #${nextStop.seq}`}
+                            loading={legPreview.loading}
+                            hasError={Boolean(legPreview.error)}
+                            onApplyRecommended={iso => {
+                              const nextLocal = toIctDateTimeLocal(iso)
+                              if (nextLocal) {
+                                updateDraftStop(nextStop.seq, { arrivalLocal: nextLocal })
+                              }
+                            }}
+                            onFocusStop={focusDraftStop}
+                          />
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </Panel>
+          )}
 
           {preview && (
             <>

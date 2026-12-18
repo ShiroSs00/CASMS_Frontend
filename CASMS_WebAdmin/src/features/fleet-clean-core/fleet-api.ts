@@ -83,6 +83,14 @@ export type FleetShip = {
   status: FleetShipStatus
   revision: number
   decommissionReason: string | null
+  maxSpeedKnots: number | null
+  maxSpeedSource: string | null
+  cruisingSpeedKnots: number | null
+  cruisingSpeedSource: string | null
+  maxSpeedUpdatedAt?: string | null
+  maxSpeedUpdatedBy?: string | null
+  cruisingSpeedUpdatedAt?: string | null
+  cruisingSpeedUpdatedBy?: string | null
 }
 
 export type FleetArea = {
@@ -478,6 +486,14 @@ export function decodeShip(raw: unknown): FleetShip {
     status,
     revision: reqNum(raw, 'revision', 'INVALID_SHIP_REVISION'),
     decommissionReason: optStr(raw, 'decommissionReason'),
+    maxSpeedKnots: optNum(raw, 'maxSpeedKnots'),
+    maxSpeedSource: optStr(raw, 'maxSpeedSource'),
+    cruisingSpeedKnots: optNum(raw, 'cruisingSpeedKnots'),
+    cruisingSpeedSource: optStr(raw, 'cruisingSpeedSource'),
+    maxSpeedUpdatedAt: optStr(raw, 'maxSpeedUpdatedAt'),
+    maxSpeedUpdatedBy: optStr(raw, 'maxSpeedUpdatedBy'),
+    cruisingSpeedUpdatedAt: optStr(raw, 'cruisingSpeedUpdatedAt'),
+    cruisingSpeedUpdatedBy: optStr(raw, 'cruisingSpeedUpdatedBy'),
   }
 }
 
@@ -859,6 +875,84 @@ export function getShip(params: { shipId: string; signal?: AbortSignal; fetchImp
 /**
  * RBAC-R2 self-assignment: NEVER send managerUserId; server assigns actor automatically.
  */
+export type ShipSpeedValidationResult = {
+  valid: boolean
+  error: string | null
+  maxSpeedKnots: number | null
+  cruisingSpeedKnots: number | null
+}
+
+function parseSpeedKnots(raw: string | number | null | undefined, label: string): { value: number | null; error: string | null } {
+  if (raw === null || raw === undefined) return { value: null, error: null }
+  const text = typeof raw === 'number' ? String(raw) : raw.trim()
+  if (!text) return { value: null, error: null }
+  const normalized = text.replace(',', '.')
+  const num = Number(normalized)
+  if (!Number.isFinite(num) || num <= 0 || num > 60) {
+    return { value: null, error: `${label} phải lớn hơn 0 và không vượt quá 60 kn.` }
+  }
+  // At most 2 significant decimal digits (e.g. 12.50 is 12.5 -> ok; 12.345 -> rejected)
+  const scaled = Math.round(num * 100)
+  if (Math.abs(num * 100 - scaled) > 1e-6) {
+    return { value: null, error: `${label} chỉ cho phép tối đa 2 chữ số thập phân có nghĩa.` }
+  }
+  return { value: scaled / 100, error: null }
+}
+
+export function validateShipSpeedInput(input: {
+  maxSpeedRaw?: string | number | null
+  maxSpeedSource?: string | null
+  cruisingSpeedRaw?: string | number | null
+  cruisingSpeedSource?: string | null
+  requireMaxSource?: boolean
+  requireCruisingSource?: boolean
+  effectiveMaxSpeedKnots?: number | null
+}): ShipSpeedValidationResult {
+  const maxParsed = parseSpeedKnots(input.maxSpeedRaw, 'Tốc độ tối đa (kn)')
+  if (maxParsed.error) {
+    return { valid: false, error: maxParsed.error, maxSpeedKnots: null, cruisingSpeedKnots: null }
+  }
+  const cruiseParsed = parseSpeedKnots(input.cruisingSpeedRaw, 'Tốc độ hành trình (kn)')
+  if (cruiseParsed.error) {
+    return { valid: false, error: cruiseParsed.error, maxSpeedKnots: maxParsed.value, cruisingSpeedKnots: null }
+  }
+
+  const maxLimit = maxParsed.value ?? input.effectiveMaxSpeedKnots ?? null
+  if (cruiseParsed.value !== null && maxLimit !== null && cruiseParsed.value > maxLimit) {
+    return {
+      valid: false,
+      error: `Tốc độ hành trình (${cruiseParsed.value} kn) không được vượt quá tốc độ tối đa (${maxLimit} kn).`,
+      maxSpeedKnots: maxParsed.value,
+      cruisingSpeedKnots: cruiseParsed.value,
+    }
+  }
+
+  if ((maxParsed.value !== null && (input.requireMaxSource ?? true)) && !(input.maxSpeedSource?.trim())) {
+    return {
+      valid: false,
+      error: 'Vui lòng nhập Nguồn xác minh tốc độ tối đa khi khai báo hoặc thay đổi tốc độ tối đa.',
+      maxSpeedKnots: maxParsed.value,
+      cruisingSpeedKnots: cruiseParsed.value,
+    }
+  }
+
+  if ((cruiseParsed.value !== null && (input.requireCruisingSource ?? true)) && !(input.cruisingSpeedSource?.trim())) {
+    return {
+      valid: false,
+      error: 'Vui lòng nhập Nguồn tốc độ hành trình khi khai báo hoặc thay đổi tốc độ hành trình.',
+      maxSpeedKnots: maxParsed.value,
+      cruisingSpeedKnots: cruiseParsed.value,
+    }
+  }
+
+  return {
+    valid: true,
+    error: null,
+    maxSpeedKnots: maxParsed.value,
+    cruisingSpeedKnots: cruiseParsed.value,
+  }
+}
+
 export function createShip(params: {
   code: string
   name: string
@@ -866,6 +960,10 @@ export function createShip(params: {
   registrationNumber: string
   registrationCountry: string
   operatingCapacity: number
+  maxSpeedKnots?: number | null
+  maxSpeedSource?: string | null
+  cruisingSpeedKnots?: number | null
+  cruisingSpeedSource?: string | null
   reason?: string
   signal?: AbortSignal
   fetchImpl?: typeof fetch
@@ -881,6 +979,10 @@ export function createShip(params: {
       registrationNumber: params.registrationNumber.trim(),
       registrationCountry: params.registrationCountry.trim().toUpperCase(),
       operatingCapacity: params.operatingCapacity,
+      ...(params.maxSpeedKnots !== undefined && params.maxSpeedKnots !== null ? { maxSpeedKnots: params.maxSpeedKnots } : {}),
+      ...(params.maxSpeedSource?.trim() ? { maxSpeedSource: params.maxSpeedSource.trim() } : {}),
+      ...(params.cruisingSpeedKnots !== undefined && params.cruisingSpeedKnots !== null ? { cruisingSpeedKnots: params.cruisingSpeedKnots } : {}),
+      ...(params.cruisingSpeedSource?.trim() ? { cruisingSpeedSource: params.cruisingSpeedSource.trim() } : {}),
       ...(params.reason?.trim() ? { reason: params.reason.trim() } : {}),
     },
     signal: params.signal,
@@ -895,6 +997,10 @@ export function patchShip(params: {
   operatingCapacity: number
   status: 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE'
   revision: number
+  maxSpeedKnots?: number
+  maxSpeedSource?: string
+  cruisingSpeedKnots?: number
+  cruisingSpeedSource?: string
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
@@ -907,6 +1013,52 @@ export function patchShip(params: {
       operatingCapacity: params.operatingCapacity,
       status: params.status,
       revision: params.revision,
+      ...(params.maxSpeedKnots !== undefined ? { maxSpeedKnots: params.maxSpeedKnots } : {}),
+      ...(params.maxSpeedSource !== undefined ? { maxSpeedSource: params.maxSpeedSource.trim() } : {}),
+      ...(params.cruisingSpeedKnots !== undefined ? { cruisingSpeedKnots: params.cruisingSpeedKnots } : {}),
+      ...(params.cruisingSpeedSource !== undefined ? { cruisingSpeedSource: params.cruisingSpeedSource.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: raw => decodeShip(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+/**
+ * SC-FE-R1 Operations Manager planning speed update:
+ * PATCH /api/ships/{id}/planning-speed — sends ONLY revision, cruisingSpeedKnots, cruisingSpeedSource, optional reason.
+ */
+export function patchShipPlanningSpeed(params: {
+  shipId: string
+  revision: number
+  cruisingSpeedKnots: number
+  cruisingSpeedSource: string
+  reason?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const check = validateShipSpeedInput({
+    cruisingSpeedRaw: params.cruisingSpeedKnots,
+    cruisingSpeedSource: params.cruisingSpeedSource,
+    requireCruisingSource: true,
+  })
+  if (!check.valid || check.cruisingSpeedKnots === null) {
+    throw new CleanCoreApiError({
+      message: check.error ?? 'Tốc độ hành trình và nguồn xác minh không hợp lệ.',
+      status: 400,
+      kind: 'config',
+      code: 'INVALID_PLANNING_SPEED',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/ships/${params.shipId}/planning-speed`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      cruisingSpeedKnots: check.cruisingSpeedKnots,
+      cruisingSpeedSource: params.cruisingSpeedSource.trim(),
+      ...(params.reason?.trim() ? { reason: params.reason.trim() } : {}),
     },
     signal: params.signal,
     decode: raw => decodeShip(raw),

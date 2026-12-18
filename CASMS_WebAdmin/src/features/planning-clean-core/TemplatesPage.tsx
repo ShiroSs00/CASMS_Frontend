@@ -127,7 +127,7 @@ export function TemplatesPage({
     Promise.all([
       listCruiseTemplates({ status: statusFilter, q: searchQuery, signal: controller.signal }),
       loadPorts(controller.signal).catch(() => [] as readonly PlanningPortOption[]),
-      listRouteLegs({ status: 'ACTIVE', signal: controller.signal }).catch(() => [] as readonly RouteLegView[]),
+      listRouteLegs({ status: 'CONFIRMED', signal: controller.signal }).catch(() => [] as readonly RouteLegView[]),
       listRegulations({ signal: controller.signal }).catch(() => [] as readonly CruiseRegulationView[]),
     ])
       .then(([tpls, portList, legs, regList]) => {

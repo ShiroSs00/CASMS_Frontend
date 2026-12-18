@@ -43,7 +43,7 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   /^\/ships$/,
   /^\/ships\/availability$/,
   new RegExp(`^/ships/${UUID_SEG}$`, 'i'),
-  new RegExp(`^/ships/${UUID_SEG}/(availability|model-binding|maintenance-blocks)$`, 'i'),
+  new RegExp(`^/ships/${UUID_SEG}/(availability|model-binding|maintenance-blocks|planning-speed)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/maintenance-blocks/${UUID_SEG}/cancel$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/manager/(reassign|history)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/decommission$`, 'i'),
@@ -63,6 +63,8 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/ports/${UUID_SEG}/destinations$`, 'i'),
   /^\/route-legs$/,
   new RegExp(`^/route-legs/${UUID_SEG}/retire$`, 'i'),
+  // SC-FE-R1 Draft Itinerary Leg Preview
+  /^\/itinerary\/legs\/preview$/,
   // P02-B Suppliers, Contracts, Rates, Teams, Offerings, Products, Menus, Ship Activities
   /^\/suppliers$/,
   new RegExp(`^/suppliers/${UUID_SEG}$`, 'i'),
@@ -96,7 +98,7 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/cruise-templates/${UUID_SEG}/materialize-preview$`, 'i'),
   /^\/cruises$/,
   new RegExp(`^/cruises/${UUID_SEG}$`, 'i'),
-  new RegExp(`^/cruises/${UUID_SEG}/(itinerary|ports|cabins|cabin-prices|assignments|manager|teams|offerings|windows|packages|costs|readiness|review-history|submit|approve|reject|cancel|economics|offering-window-preview|weather-references|weather-reviews|shore-confirmations|ship-replacement|regulations)$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/(itinerary|ports|cabins|cabin-prices|assignments|manager|teams|offerings|windows|packages|costs|readiness|departure-readiness|review-history|submit|approve|reject|cancel|economics|offering-window-preview|weather-references|weather-reviews|shore-confirmations|ship-replacement|regulations)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/itinerary/(insert-stop-preview|preview)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/ship-replacement/preview$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/cabins/reconcile$`, 'i'),
@@ -111,6 +113,11 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/cruises/${UUID_SEG}/costs/${UUID_SEG}$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/sale/(open|suspend|close)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/weather-references/refresh$`, 'i'),
+  // SC-FE-R1 FE-08 Port & Trip Operations
+  new RegExp(`^/cruises/${UUID_SEG}/(operational-timeline|timing-incidents|operational-estimates|actual-itinerary)$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/timing-incidents/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/operational-estimates/preview$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/stops/${UUID_SEG}/actual-events$`, 'i'),
 ]
 
 export type CleanCoreResponseMeta = {

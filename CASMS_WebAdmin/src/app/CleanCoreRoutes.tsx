@@ -30,6 +30,7 @@ import {
   CreateCruisePage,
   CruisesListPage,
   CruiseStudioPage,
+  PortOperationsWorkspacePage,
   RouteLegsPage,
   TemplatesPage,
   type EligibleCrewTeamOption,
@@ -259,9 +260,18 @@ export function CleanCoreCreateCruiseRoute() {
       listShipsAvailability({ departureAt, returnAt, signal }),
     [],
   )
+  const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
   return (
     <CleanCoreShell allowedRoles={['CRUISE_MANAGER']}>
-      <CreateCruisePage loadShips={loadShipsFn} loadShipsAvailability={loadAvailFn} />
+      <CreateCruisePage loadShips={loadShipsFn} loadShipsAvailability={loadAvailFn} loadPorts={loadPortsFn} />
+    </CleanCoreShell>
+  )
+}
+
+export function CleanCoreStaffOperationsRoute() {
+  return (
+    <CleanCoreShell allowedRoles={['STAFF_MANAGER']}>
+      <PortOperationsWorkspacePage actorRole="STAFF_MANAGER" />
     </CleanCoreShell>
   )
 }
