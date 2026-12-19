@@ -9,17 +9,16 @@
     "npm": ">=11.0.0 <12.0.0"
   },
   "scripts": {
-    "dev": "vite --port 5173 --strictPort",
-    "dev:deploy": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','deploy','--port','5173','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_API_BASE_URL:'/api',CASMS_API_PROXY_TARGET:'https://fcraft.io.vn'}}).on('exit',c=>process.exit(c??1)))\"",
-    "dev:local": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','backend-local','--port','5173','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_API_BASE_URL:'/api',CASMS_API_PROXY_TARGET:'http://127.0.0.1:8080'}}).on('exit',c=>process.exit(c??1)))\"",
-    "dev:clean-core": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','--mode','backend-clean-core','--port','5173','--strictPort'],{stdio:'inherit',shell:true,env:{...process.env,VITE_CASMS_RUNTIME_MODE:'clean-core',VITE_API_BASE_URL:'/api'}}).on('exit',c=>process.exit(c??1)))\"",
-    "build": "tsc -b && vite build",
-    "build:clean-core": "node -e \"import('node:child_process').then(m=>m.spawn('npx',['vite','build','--mode','backend-clean-core'],{stdio:'inherit',shell:true,env:{...process.env,VITE_CASMS_RUNTIME_MODE:'clean-core',VITE_API_BASE_URL:'/api'}}).on('exit',c=>process.exit(c??1)))\"",
-    "test:clean-core": "node --test ./tests/clean-core-foundation.test.mjs ./tests/clean-core-sc-fe-r1.test.mjs",
+    "dev": "npm run dev:clean-core",
+    "dev:local": "npm run dev:clean-core",
+    "dev:clean-core": "vite --mode backend-clean-core --port 5173 --strictPort",
+    "build": "tsc -b && vite build --mode backend-clean-core",
+    "build:clean-core": "npm run build",
+    "test:clean-core": "node --test ./tests/clean-core-runtime.test.mjs && node --test ./tests/clean-core-foundation.test.mjs ./tests/clean-core-sc-fe-r1.test.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings 0",
     "test:production-api": "node --test ./tests/production-api.test.mjs",
-    "preview": "vite preview --port 5173 --strictPort"
+    "preview": "vite preview --mode backend-clean-core --port 5173 --strictPort"
   },
   "dependencies": {
     "react": "^19.2.8",

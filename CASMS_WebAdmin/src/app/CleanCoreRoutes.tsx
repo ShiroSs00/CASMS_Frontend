@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react'
-import { CleanCoreShell, useCleanCoreAuth, type CleanCoreContextualNav } from '@/features/auth'
+import { CleanCoreShell, useCleanCoreAuth, type CleanCoreContextualNav } from '@/features/auth/clean-core'
 import { AdminUsersPage } from '@/features/admin-users'
 import { AssignmentCandidatePicker, AssignmentCandidatesPage } from '@/features/assignments'
-import { CleanCoreModelCanvas } from '@/features/ship-model-viewer'
+import { CleanCoreModelCanvas } from '@/features/ship-model-viewer/clean-core'
 import {
   CabinTypesPage,
   listPortDestinations,

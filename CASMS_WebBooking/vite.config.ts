@@ -82,6 +82,9 @@ export function resolveApiProxyTarget(mode: string, env: Record<string, string>,
 }
 
 export default defineConfig(({ mode, command }) => {
+  if (mode !== 'backend-clean-core') {
+    throw new Error('Use npm run dev, build or preview with backend-clean-core mode.')
+  }
   const appDir = fileURLToPath(new URL('.', import.meta.url))
   const env = loadEnv(mode, appDir, '')
   const apiTarget = resolveApiProxyTarget(mode, env, command)
@@ -104,6 +107,14 @@ export default defineConfig(({ mode, command }) => {
     react(),
   ],
   server: {
+    host: '127.0.0.1',
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+    },
+  },
+  preview: {
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,

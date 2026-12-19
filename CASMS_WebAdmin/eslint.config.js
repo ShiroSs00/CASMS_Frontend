@@ -65,7 +65,11 @@ function isPublicEntry(target) {
     target.relativePath === moduleRoot ||
     target.relativePath === `${moduleRoot}/index` ||
     target.relativePath === `${moduleRoot}/index.ts` ||
-    target.relativePath === `${moduleRoot}/index.tsx`
+    target.relativePath === `${moduleRoot}/index.tsx` ||
+    target.relativePath === `${moduleRoot}/clean-core` ||
+    target.relativePath === `${moduleRoot}/clean-core.ts` ||
+    target.relativePath === `${moduleRoot}/clean-core/index` ||
+    target.relativePath === `${moduleRoot}/clean-core/index.ts`
   )
 }
 
