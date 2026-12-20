@@ -86,7 +86,14 @@ export default defineConfig(({ mode, command }) => {
     throw new Error('Use npm run dev, build or preview with backend-clean-core mode.')
   }
   const appDir = fileURLToPath(new URL('.', import.meta.url))
-  const env = loadEnv(mode, appDir, '')
+  // Static builds use same-origin rewrites. Only dev and preview need a local proxy.
+  if (command === 'build') {
+    process.env.VITE_CASMS_RUNTIME_MODE = 'clean-core'
+    process.env.VITE_API_BASE_URL = '/api'
+  }
+  const env = command === 'build'
+    ? { VITE_CASMS_RUNTIME_MODE: 'clean-core', VITE_API_BASE_URL: '/api' }
+    : loadEnv(mode, appDir, '')
   const apiTarget = resolveApiProxyTarget(mode, env, command)
   const target = new URL(apiTarget)
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('CASMS_API_PROXY_TARGET must be an HTTP(S) origin without credentials or a path.')
