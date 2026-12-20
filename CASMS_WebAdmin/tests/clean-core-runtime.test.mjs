@@ -20,7 +20,8 @@ test('Clean Core is the only web entry and build retains typecheck', () => {
 
 test('API precedes the SPA fallback and keeps the prefix once', () => {
   const { rewrites, buildCommand } = JSON.parse(read('vercel.json'))
-  assert.equal(buildCommand, 'npm run build')
+  assert.equal(buildCommand, 'npm run build:clean-core')
+  assert.equal(rewrites[0].destination, 'https://fcraft.io.vn/api/:path*')
   assert.equal(rewrites[0].source, '/api/:path*')
   const target = new URL(rewrites[0].destination)
   assert.equal(target.protocol, 'https:')
