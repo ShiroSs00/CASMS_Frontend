@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { fetchModelVersionAsset } from '@/shared/api/clean-core-asset'
-import { ModelCanvas } from './ModelCanvas'
+import { ModelCanvasCore } from './ModelCanvasCore'
 
 export type CleanCoreModelCanvasProps = {
   modelId: string
@@ -33,7 +33,7 @@ export function CleanCoreModelCanvas({
   )
 
   return (
-    <ModelCanvas
+    <ModelCanvasCore
       ship={modelId}
       model={versionId}
       file={`${versionId}.glb`}

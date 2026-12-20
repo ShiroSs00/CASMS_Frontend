@@ -6,8 +6,8 @@ import {
   CleanCoreCustomerMyBookingsPlaceholder,
   CleanCoreCustomerNotAvailablePage,
   CleanCoreCustomerRegisterPage,
-} from '@/features/customer-auth'
-import { CleanCorePublicCruisesPage } from '@/features/booking'
+} from '@/features/customer-auth/clean-core'
+import { CleanCorePublicCruisesPage } from '@/features/booking/clean-core'
 import { RouteErrorPage } from './RouteErrorPage'
 import { RouteLoading } from './RouteLoading'
 

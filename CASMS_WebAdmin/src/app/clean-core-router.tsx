@@ -4,7 +4,7 @@ import {
   CleanCoreLoginPage,
   CleanCoreNotAvailablePage,
   CleanCoreRootRedirect,
-} from '@/features/auth'
+} from '@/features/auth/clean-core'
 import {
   CleanCoreAdminModelsRoute,
   CleanCoreAdminUsersRoute,
