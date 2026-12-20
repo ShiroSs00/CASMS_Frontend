@@ -8,6 +8,7 @@ import {
   buildBookingCreatePayload,
   cancelCleanCoreBooking,
   canCancelBookingUi,
+  computeEarliestHoldDeadlineMs,
   createCleanCoreBooking,
   decodeBookingDetail,
   evaluatePaymentActionGuard,
@@ -17,6 +18,7 @@ import {
   listMyCleanCoreBookings,
   resolvePaymentDisplayMode,
 } from '../src/features/booking/api/clean-core-bookings-api.ts'
+import { createBookingSubmitOrchestrator } from '../src/features/booking/lib/booking-submit-orchestrator.ts'
 
 const BOOKING_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const CRUISE_ID = '8a3534d8-9c4d-5581-9103-b553dc3f7536'
@@ -291,5 +293,269 @@ test('T17: Cancel sends revision & handles 409; myBookings filters cruisePhase; 
     assert.equal('conflictReason' in prov.passengers[0], false)
   } finally {
     clearCleanCoreSession()
+  }
+})
+
+test('Hotfix Task 01: Payment integrity fails closed on null/malformed deadlines, invalid/missing/unsafe amounts, and non-VND currency', () => {
+  const beforeDeadline = Date.parse('2026-12-20T10:10:00Z')
+  const validBase = makeSampleBooking()
+
+  // 1. Both deadlines null -> blocked, never fabricates EXPIRED
+  const bothNull = makeSampleBooking({
+    holdExpiresAt: null,
+    paymentInstruction: { ...validBase.paymentInstruction, expiresAt: null },
+  })
+  assert.equal(computeEarliestHoldDeadlineMs(bothNull), null)
+  const gBothNull = evaluatePaymentActionGuard(bothNull, beforeDeadline)
+  assert.equal(gBothNull.canPay, false)
+  assert.equal(gBothNull.isExpiredByClock, false)
+  assert.equal(resolvePaymentDisplayMode(bothNull, false, beforeDeadline).mode, 'blocked')
+
+  // 2. Single required deadline missing -> blocked
+  const missingPiExpiry = makeSampleBooking({
+    paymentInstruction: { ...validBase.paymentInstruction, expiresAt: null },
+  })
+  assert.equal(evaluatePaymentActionGuard(missingPiExpiry, beforeDeadline).canPay, false)
+  assert.equal(resolvePaymentDisplayMode(missingPiExpiry, false, beforeDeadline).mode, 'blocked')
+
+  // 3. Malformed deadline string (invalid or missing timezone offset) -> computeEarliestHoldDeadlineMs null & blocked
+  for (const badDate of ['not-a-date', '2026-12-20 10:15:00', '2026-99-99T10:15:00Z']) {
+    const badHold = makeSampleBooking({ holdExpiresAt: badDate })
+    assert.equal(computeEarliestHoldDeadlineMs(badHold), null)
+    assert.equal(evaluatePaymentActionGuard(badHold, beforeDeadline).canPay, false)
+    assert.equal(resolvePaymentDisplayMode(badHold, false, beforeDeadline).mode, 'blocked')
+
+    const badPi = makeSampleBooking({
+      paymentInstruction: { ...validBase.paymentInstruction, expiresAt: badDate },
+    })
+    assert.equal(computeEarliestHoldDeadlineMs(badPi), null)
+    assert.equal(evaluatePaymentActionGuard(badPi, beforeDeadline).canPay, false)
+    assert.equal(resolvePaymentDisplayMode(badPi, false, beforeDeadline).mode, 'blocked')
+  }
+
+  // 4. Missing amounts must NOT coerce to 0 and pass equality check
+  const missingAmounts = makeSampleBooking({
+    totalAmountVnd: undefined,
+    paymentInstruction: { ...validBase.paymentInstruction, expectedAmountVnd: undefined },
+  })
+  assert.equal(Number.isNaN(missingAmounts.totalAmountVnd), true)
+  assert.equal(Number.isNaN(missingAmounts.paymentInstruction.expectedAmountVnd), true)
+  assert.equal(evaluatePaymentActionGuard(missingAmounts, beforeDeadline).canPay, false)
+  assert.equal(resolvePaymentDisplayMode(missingAmounts, false, beforeDeadline).mode, 'blocked')
+
+  // 5. Zero, negative, fractional, or unsafe integer amounts -> blocked
+  for (const badAmount of [0, -500000, 3959000.5, Number.MAX_SAFE_INTEGER + 2, Number.NaN]) {
+    const badAmtBooking = makeSampleBooking({
+      totalAmountVnd: badAmount,
+      paymentInstruction: { ...validBase.paymentInstruction, expectedAmountVnd: badAmount },
+    })
+    assert.equal(evaluatePaymentActionGuard(badAmtBooking, beforeDeadline).canPay, false)
+    assert.equal(resolvePaymentDisplayMode(badAmtBooking, false, beforeDeadline).mode, 'blocked')
+  }
+
+  // 6. Currency must strictly match VND (no silent fallback to VND when omitted)
+  for (const badCurrency of ['USD', '', undefined, null]) {
+    const badBookingCur = makeSampleBooking({ currency: badCurrency })
+    assert.equal(evaluatePaymentActionGuard(badBookingCur, beforeDeadline).canPay, false)
+    assert.equal(resolvePaymentDisplayMode(badBookingCur, false, beforeDeadline).mode, 'blocked')
+
+    const badPiCur = makeSampleBooking({
+      paymentInstruction: { ...validBase.paymentInstruction, currency: badCurrency },
+    })
+    assert.equal(evaluatePaymentActionGuard(badPiCur, beforeDeadline).canPay, false)
+    assert.equal(resolvePaymentDisplayMode(badPiCur, false, beforeDeadline).mode, 'blocked')
+  }
+})
+
+test('Hotfix Task 02: 3-stage checkout orchestrator isolates quote timeout, price change, POST timeout retry, readback GET-only retry, double click & payload change', async () => {
+  const baseBody = {
+    cruiseId: CRUISE_ID,
+    servicePackageId: PKG_ID,
+    rooms: [
+      {
+        cruiseCabinId: CABIN_ID,
+        passengers: [{ fullName: 'Khách A', dateOfBirth: '1995-04-10', nationality: 'VN' }],
+      },
+    ],
+    bookerContactEmail: 'a@example.invalid',
+  }
+
+  const baseQuote = {
+    cruiseId: CRUISE_ID,
+    servicePackageId: PKG_ID,
+    packageCode: 'BREAKFAST',
+    packageName: 'Bữa sáng vịnh Bắc',
+    passengerCount: 1,
+    roomTotalVnd: 3389000,
+    packageUnitPriceVnd: 570000,
+    packageTotalVnd: 570000,
+    totalAmountVnd: 3959000,
+    currency: 'VND',
+    sellable: true,
+    transactionReady: true,
+    rooms: [],
+  }
+
+  // Case 1: Stage A quote timeout NEVER sets ambiguousSubmit, NEVER POSTs, and retry re-runs Stage A
+  {
+    let quoteCalls = 0
+    let postCalls = 0
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => {
+        quoteCalls += 1
+        if (quoteCalls === 1) {
+          throw new CleanCoreApiError({ message: 'Timeout', status: 0, kind: 'timeout', code: 'TIMEOUT' })
+        }
+        return baseQuote
+      },
+      postBooking: async () => {
+        postCalls += 1
+        return makeSampleBooking()
+      },
+      readbackBooking: async () => makeSampleBooking(),
+      generateKey: () => 'key-stage-a',
+    })
+
+    const r1 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(r1.outcome, 'quote_failed')
+    assert.equal(orch.getState().ambiguousSubmit, null)
+    assert.equal(postCalls, 0)
+
+    // Retry must run Stage A again before POSTing
+    const r2 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(r2.outcome, 'completed')
+    assert.equal(quoteCalls, 2)
+    assert.equal(postCalls, 1)
+  }
+
+  // Case 2: Stage A quote price changed -> blocks POST until user re-confirms updated quote
+  {
+    let postCalls = 0
+    const updatedQuote = { ...baseQuote, totalAmountVnd: 4200000 }
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => updatedQuote,
+      postBooking: async () => {
+        postCalls += 1
+        return makeSampleBooking({ totalAmountVnd: 4200000 })
+      },
+      readbackBooking: async () => makeSampleBooking({ totalAmountVnd: 4200000 }),
+      generateKey: () => 'key-price-change',
+    })
+
+    const r1 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(r1.outcome, 'price_changed')
+    assert.equal(postCalls, 0)
+
+    const r2 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: updatedQuote })
+    assert.equal(r2.outcome, 'completed')
+    assert.equal(postCalls, 1)
+  }
+
+  // Case 3: Stage B POST timeout preserves Idempotency-Key; payload change blocked; retryAmbiguousPost reuses exact same key
+  {
+    const sentKeys = []
+    let postCalls = 0
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => baseQuote,
+      postBooking: async ({ idempotencyKey }) => {
+        postCalls += 1
+        sentKeys.push(idempotencyKey)
+        if (postCalls === 1) {
+          throw new CleanCoreApiError({ message: 'POST timeout', status: 0, kind: 'timeout', code: 'TIMEOUT' })
+        }
+        return makeSampleBooking()
+      },
+      readbackBooking: async () => makeSampleBooking(),
+      generateKey: () => `key-gen-${sentKeys.length + 1}`,
+    })
+
+    const r1 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(r1.outcome, 'post_ambiguous')
+    assert.equal(orch.getState().ambiguousSubmit?.key, 'key-gen-1')
+
+    // Changing payload while ambiguous is unresolved -> payload_changed & NO POST
+    const rChanged = await orch.submitFresh({
+      cruiseId: CRUISE_ID,
+      requestBody: { ...baseBody, bookerContactEmail: 'changed@example.invalid' },
+      reviewedQuote: baseQuote,
+    })
+    assert.equal(rChanged.outcome, 'payload_changed')
+    assert.equal(postCalls, 1)
+
+    // Accidental fresh submit with same payload is blocked until user picks explicit retry/clear
+    const rBlocked = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(rBlocked.outcome, 'blocked_ambiguous_unresolved')
+    assert.equal(postCalls, 1)
+
+    // Explicit retry sends exact same Idempotency-Key
+    const rRetry = await orch.retryAmbiguousPost({ reviewedQuote: baseQuote })
+    assert.equal(rRetry.outcome, 'completed')
+    assert.deepEqual(sentKeys, ['key-gen-1', 'key-gen-1'])
+  }
+
+  // Case 4: Stage B 201 + Stage C GET readback fails -> retryReadbackOnly calls GET ONLY, NEVER POSTs again
+  {
+    let postCalls = 0
+    let getCalls = 0
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => baseQuote,
+      postBooking: async () => {
+        postCalls += 1
+        return makeSampleBooking()
+      },
+      readbackBooking: async () => {
+        getCalls += 1
+        if (getCalls === 1) {
+          throw new CleanCoreApiError({ message: 'Readback failed', status: 503, kind: 'server', code: 'UNAVAILABLE' })
+        }
+        return makeSampleBooking()
+      },
+      generateKey: () => 'key-readback',
+    })
+
+    const r1 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(r1.outcome, 'readback_failed')
+    assert.equal(postCalls, 1)
+    assert.equal(getCalls, 1)
+
+    // Attempting submitFresh while pendingReadback exists must NEVER POST
+    const rBlocked = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(rBlocked.outcome, 'blocked_pending_readback')
+    assert.equal(postCalls, 1)
+
+    // retryReadbackOnly calls GET only
+    const r2 = await orch.retryReadbackOnly()
+    assert.equal(r2.outcome, 'completed')
+    assert.equal(postCalls, 1)
+    assert.equal(getCalls, 2)
+  }
+
+  // Case 5: Double click (concurrent submitFresh) is ignored while in-flight
+  {
+    let postCalls = 0
+    let releaseQuote
+    const quoteBarrier = new Promise(resolve => {
+      releaseQuote = resolve
+    })
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => {
+        await quoteBarrier
+        return baseQuote
+      },
+      postBooking: async () => {
+        postCalls += 1
+        return makeSampleBooking()
+      },
+      readbackBooking: async () => makeSampleBooking(),
+      generateKey: () => 'key-dblclick',
+    })
+
+    const p1 = orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    const p2 = orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    releaseQuote()
+    const [res1, res2] = await Promise.all([p1, p2])
+    assert.equal(res1.outcome, 'completed')
+    assert.equal(res2.outcome, 'ignored_in_flight')
+    assert.equal(postCalls, 1)
   }
 })

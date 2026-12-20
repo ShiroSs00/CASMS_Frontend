@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router'
 import { Badge, Button, CleanCoreDateInput, Field, Loading, Notice, Panel } from '@/shared/ui'
 import { CLEAN_CORE_COUNTRIES, getCleanCoreCountryLabel } from '@/shared/lib/clean-core-countries'
-import { createIdempotencyAttempt } from '@/shared/api/clean-core-client'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   getPublicCruiseDetail,
@@ -11,9 +10,7 @@ import {
   type PublicCruiseQuoteResponse,
 } from '../api/clean-core-public-booking-api'
 import {
-  buildBookingCreatePayload,
   createCleanCoreBooking,
-  fingerprintBookingPayload,
   getCleanCoreBookingDetail,
 } from '../api/clean-core-bookings-api'
 import { getPassengerProfile, type PassengerProfileView } from '../api/clean-core-passenger-api'
@@ -23,6 +20,12 @@ import {
   validatePassengerSlot,
   type PassengerFieldErrors,
 } from '../lib/booking-selection'
+import {
+  createBookingSubmitOrchestrator,
+  type AmbiguousBookingSubmit,
+  type BookingSubmitOutcome,
+  type PendingBookingReadback,
+} from '../lib/booking-submit-orchestrator'
 import { formatDateTimeIct, formatLocalDateVn, formatVnd, maskEmail } from '../lib/clean-core-format'
 import { useCleanCoreBookingSession } from '../state/booking-session-hooks'
 import styles from './CleanCoreBooking.module.css'
@@ -58,18 +61,16 @@ export function CleanCoreCheckoutPage({
 
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [ambiguousSubmit, setAmbiguousSubmit] = useState<{
-    key: string
-    fingerprint: string
-    payload: NonNullable<ReturnType<typeof buildBookingCreateRequestFromState>>
-  } | null>(null)
-  const [createdPendingReadback, setCreatedPendingReadback] = useState<{
-    bookingId: string
-    bookingCode: string
-    priceDiffNote: string | null
-  } | null>(null)
+  const [ambiguousSubmit, setAmbiguousSubmit] = useState<AmbiguousBookingSubmit | null>(null)
+  const [createdPendingReadback, setCreatedPendingReadback] = useState<PendingBookingReadback | null>(null)
 
-  const idempotencyRef = useRef(createIdempotencyAttempt())
+  const submitOrchestratorRef = useRef(
+    createBookingSubmitOrchestrator({
+      recheckQuote: requestPublicCruiseQuote,
+      postBooking: createCleanCoreBooking,
+      readbackBooking: getCleanCoreBookingDetail,
+    }),
+  )
 
   // Ensure passenger slots exist
   useEffect(() => {
@@ -227,124 +228,92 @@ export function CleanCoreCheckoutPage({
     }
   }
 
-  async function executeCreateBooking(
-    requestBody: NonNullable<ReturnType<typeof buildBookingCreateRequestFromState>>,
-    retryKey?: string,
-  ) {
-    if (!cruiseId || submitting) return
-    setSubmitting(true)
-    setSubmitError(null)
-    setPriceChangedNotice(null)
-
-    try {
-      // Re-check quote right before fresh submission (skip if retrying an exact ambiguous snapshot)
-      if (!retryKey && reviewedQuote) {
-        const latestQuote = await requestPublicCruiseQuote({
-          cruiseId,
-          body: {
-            servicePackageId: requestBody.servicePackageId,
-            rooms: requestBody.rooms.map(r => ({
-              cruiseCabinId: r.cruiseCabinId,
-              passengerCount: r.passengers.length,
-            })),
-          },
-        })
-        if (!latestQuote.sellable || !latestQuote.transactionReady) {
-          setReviewedQuote(latestQuote)
-          setSubmitError('Chuyến du thuyền hiện tạm dừng nhận giữ chỗ mới. Lựa chọn của bạn vẫn được giữ nguyên.')
-          return
-        }
-        if (latestQuote.totalAmountVnd !== reviewedQuote.totalAmountVnd) {
-          const diff = latestQuote.totalAmountVnd - reviewedQuote.totalAmountVnd
-          setReviewedQuote(latestQuote)
-          dispatch({ type: 'SET_QUOTE', quote: latestQuote, forVersion: state.selectionVersion })
-          setPriceChangedNotice(
-            `Giá vừa thay đổi ${diff > 0 ? '+' : ''}${formatVnd(diff)} (từ ${formatVnd(reviewedQuote.totalAmountVnd)} sang ${formatVnd(latestQuote.totalAmountVnd)}). Vui lòng xem lại tổng tiền mới trước khi xác nhận giữ chỗ.`,
-          )
-          return
-        }
-      }
-
-      const serialized = buildBookingCreatePayload(requestBody)
-      const fingerprint = fingerprintBookingPayload(serialized)
-      const idempotencyKey = retryKey ?? idempotencyRef.current.keyFor(fingerprint)
-
-      const created = await createCleanCoreBooking({
-        body: requestBody,
-        idempotencyKey,
-      })
-
-      // 201 created! Clear idempotency attempt & ambiguous state.
-      idempotencyRef.current.reset()
-      setAmbiguousSubmit(null)
-
-      const priceDiffNote =
-        reviewedQuote && created.totalAmountVnd !== reviewedQuote.totalAmountVnd
-          ? `Số tiền đơn vừa tạo (${formatVnd(created.totalAmountVnd)}) khác báo giá vừa xem (${formatVnd(reviewedQuote.totalAmountVnd)}). Vui lòng kiểm tra kỹ trước khi chuyển khoản.`
-          : null
-
-      // Readback GET /bookings/{id} before opening payment instructions
-      try {
-        await getCleanCoreBookingDetail({ bookingId: created.id })
+  function applySubmitOutcome(result: BookingSubmitOutcome) {
+    switch (result.outcome) {
+      case 'ignored_in_flight':
+        return
+      case 'completed':
+        setAmbiguousSubmit(null)
+        setCreatedPendingReadback(null)
         dispatch({ type: 'RESET_ALL' })
-        navigate(`/my-bookings/${created.id}`, {
+        navigate(`/my-bookings/${result.bookingId}`, {
           replace: true,
-          state: priceDiffNote ? { priceDiffNote } : undefined,
+          state: result.priceDiffNote ? { priceDiffNote: result.priceDiffNote } : undefined,
         })
-      } catch {
-        // Readback failed AFTER 201 -> preserve bookingCode/id and allow GET retry ONLY (NEVER re-POST!)
-        setCreatedPendingReadback({
-          bookingId: created.id,
-          bookingCode: created.bookingCode,
-          priceDiffNote,
-        })
-      }
-    } catch (err) {
-      if (err instanceof CleanCoreApiError) {
-        if (err.kind === 'timeout' || err.kind === 'network') {
-          const serialized = buildBookingCreatePayload(requestBody)
-          const fingerprint = fingerprintBookingPayload(serialized)
-          const usedKey = retryKey ?? idempotencyRef.current.keyFor(fingerprint)
-          setAmbiguousSubmit({ key: usedKey, fingerprint, payload: requestBody })
-          setSubmitError(
-            'Chưa xác định được kết quả đặt chỗ do gián đoạn mạng hoặc quá thời gian chờ. Bạn nên kiểm tra "Đơn của tôi" trước hoặc thử gửi lại đúng yêu cầu này.',
-          )
-        } else if (err.code === 'IDEMPOTENCY_PAYLOAD_CHANGED') {
-          setSubmitError(
-            'Thông tin đã thay đổi so với lần gửi trước chưa rõ kết quả. Vui lòng kiểm tra "Đơn của tôi" để tránh tạo trùng đơn trước khi bắt đầu yêu cầu mới.',
-          )
-        } else {
-          setSubmitError(err.message)
-        }
-      } else {
-        setSubmitError('Không thể xác nhận giữ chỗ lúc này. Vui lòng kiểm tra lại.')
-      }
-    } finally {
-      setSubmitting(false)
+        return
+      case 'blocked_pending_readback':
+        setCreatedPendingReadback(result.pendingReadback)
+        return
+      case 'readback_failed':
+        setAmbiguousSubmit(null)
+        setCreatedPendingReadback(result.pendingReadback)
+        setSubmitError(result.message)
+        return
+      case 'not_sellable':
+        setReviewedQuote(result.latestQuote)
+        setSubmitError(result.message)
+        return
+      case 'price_changed':
+        setReviewedQuote(result.latestQuote)
+        dispatch({ type: 'SET_QUOTE', quote: result.latestQuote, forVersion: state.selectionVersion })
+        setPriceChangedNotice(result.message)
+        return
+      case 'post_ambiguous':
+      case 'blocked_ambiguous_unresolved':
+        setAmbiguousSubmit(result.ambiguousSubmit)
+        setSubmitError(result.message)
+        return
+      case 'quote_missing':
+      case 'quote_failed':
+      case 'payload_changed':
+      case 'post_failed':
+        setSubmitError(result.message)
+        return
     }
   }
 
   async function handleConfirmBooking() {
+    if (!cruiseId || submitting) return
     const requestBody = buildBookingCreateRequestFromState(state)
     if (!requestBody) {
       setSubmitError('Dữ liệu đặt chỗ chưa đầy đủ. Vui lòng quay lại kiểm tra.')
       return
     }
-    await executeCreateBooking(requestBody)
+    setSubmitting(true)
+    setSubmitError(null)
+    setPriceChangedNotice(null)
+    try {
+      const result = await submitOrchestratorRef.current.submitFresh({
+        cruiseId,
+        requestBody,
+        reviewedQuote,
+      })
+      applySubmitOutcome(result)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleRetryAmbiguousPost() {
+    if (submitting) return
+    setSubmitting(true)
+    setSubmitError(null)
+    setPriceChangedNotice(null)
+    try {
+      const result = await submitOrchestratorRef.current.retryAmbiguousPost({ reviewedQuote })
+      applySubmitOutcome(result)
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   async function handleRetryReadback() {
-    if (!createdPendingReadback) return
+    if (!createdPendingReadback || submitting) return
     setSubmitting(true)
     setSubmitError(null)
     try {
-      await getCleanCoreBookingDetail({ bookingId: createdPendingReadback.bookingId })
-      const target = `/my-bookings/${createdPendingReadback.bookingId}`
-      const note = createdPendingReadback.priceDiffNote
-      dispatch({ type: 'RESET_ALL' })
-      navigate(target, { replace: true, state: note ? { priceDiffNote: note } : undefined })
-    } catch (err) {
-      setSubmitError(err instanceof CleanCoreApiError ? err.message : 'Chưa tải được chi tiết đơn vừa tạo. Vui lòng thử lại.')
+      const result = await submitOrchestratorRef.current.retryReadbackOnly()
+      applySubmitOutcome(result)
     } finally {
       setSubmitting(false)
     }
@@ -718,7 +687,7 @@ export function CleanCoreCheckoutPage({
                       size="compact"
                       autoWidth
                       disabled={submitting}
-                      onClick={() => void executeCreateBooking(ambiguousSubmit.payload, ambiguousSubmit.key)}
+                      onClick={() => void handleRetryAmbiguousPost()}
                     >
                       Thử gửi lại đúng yêu cầu này
                     </Button>
@@ -727,8 +696,9 @@ export function CleanCoreCheckoutPage({
                       tone="text"
                       size="compact"
                       autoWidth
+                      disabled={submitting}
                       onClick={() => {
-                        idempotencyRef.current.reset()
+                        submitOrchestratorRef.current.clearAmbiguousSubmit()
                         setAmbiguousSubmit(null)
                         setSubmitError(null)
                       }}
@@ -814,7 +784,7 @@ export function CleanCoreCheckoutPage({
                   type="button"
                   tone="primary"
                   busy={submitting}
-                  disabled={submitting || !reviewedQuote}
+                  disabled={submitting || !reviewedQuote || Boolean(ambiguousSubmit)}
                   onClick={() => void handleConfirmBooking()}
                 >
                   {submitting ? 'Đang tạo đơn giữ chỗ…' : 'Xác nhận giữ chỗ'}

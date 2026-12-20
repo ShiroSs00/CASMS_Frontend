@@ -164,7 +164,9 @@ export type BookingProvisioningStatusView = {
 }
 
 const STRICT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const STRICT_ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
 const APPROVED_PAYMENT_QR_HOSTS = new Set(['qr.sepay.vn', 'img.vietqr.io', 'api.vietqr.io'])
+const REQUIRED_PAYMENT_CURRENCY = 'VND'
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -183,6 +185,26 @@ function optStr(o: Record<string, unknown>, key: string): string | null {
 function num(o: Record<string, unknown>, key: string, fallback = 0): number {
   const v = o[key]
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+}
+
+/**
+ * Preserves missing/non-numeric monetary fields as NaN rather than silently coercing to 0.
+ */
+function rawMoneyNum(o: Record<string, unknown>, key: string): number {
+  const v = o[key]
+  return typeof v === 'number' ? v : Number.NaN
+}
+
+export function isPositiveSafeVndAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+export function parseStrictDeadlineMs(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!STRICT_ISO_INSTANT.test(trimmed)) return null
+  const ms = Date.parse(trimmed)
+  return Number.isFinite(ms) ? ms : null
 }
 
 function normalizeBookingStatus(raw: unknown): BookingStatus {
@@ -230,15 +252,22 @@ export function isSafePaymentQrUrl(raw: string | null | undefined): boolean {
   }
 }
 
+/**
+ * Computes the earliest valid hold/instruction deadline in epoch milliseconds.
+ * Fail-closed: returns null if no deadline exists OR if any provided deadline field is malformed.
+ */
 export function computeEarliestHoldDeadlineMs(booking: Pick<BookingDetail, 'holdExpiresAt' | 'paymentInstruction'>): number | null {
   const candidates: number[] = []
-  if (booking.holdExpiresAt) {
-    const ms = Date.parse(booking.holdExpiresAt)
-    if (Number.isFinite(ms)) candidates.push(ms)
+  if (booking.holdExpiresAt !== null && booking.holdExpiresAt !== undefined && booking.holdExpiresAt !== '') {
+    const ms = parseStrictDeadlineMs(booking.holdExpiresAt)
+    if (ms === null) return null
+    candidates.push(ms)
   }
-  if (booking.paymentInstruction?.expiresAt) {
-    const ms = Date.parse(booking.paymentInstruction.expiresAt)
-    if (Number.isFinite(ms)) candidates.push(ms)
+  const piExpiresAt = booking.paymentInstruction?.expiresAt
+  if (piExpiresAt !== null && piExpiresAt !== undefined && piExpiresAt !== '') {
+    const ms = parseStrictDeadlineMs(piExpiresAt)
+    if (ms === null) return null
+    candidates.push(ms)
   }
   if (candidates.length === 0) return null
   return Math.min(...candidates)
@@ -253,7 +282,8 @@ export type PaymentActionGuard = {
 
 /**
  * Evaluates whether payment transfer instructions may be actively shown.
- * Never infers EXPIRED on client side; shows "checking hold deadline" when clock passes deadline while server still says PENDING_PAYMENT.
+ * Fail-closed on missing/malformed deadlines, invalid/zero/unsafe/mismatched amounts, or non-VND currency.
+ * Never infers EXPIRED or PAID on client side; shows "checking hold deadline" when clock passes deadline while server still says PENDING_PAYMENT.
  */
 export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number = Date.now()): PaymentActionGuard {
   const deadlineMs = computeEarliestHoldDeadlineMs(booking)
@@ -280,12 +310,38 @@ export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number
       blockReason: 'Hướng dẫn chuyển khoản hiện không còn hiệu lực. Vui lòng tải lại để cập nhật.',
     }
   }
+  if (booking.currency !== REQUIRED_PAYMENT_CURRENCY || instruction.currency !== REQUIRED_PAYMENT_CURRENCY) {
+    return {
+      canPay: false,
+      isExpiredByClock: false,
+      isQrUrlTrusted,
+      blockReason: 'Đơn vị tiền tệ của hướng dẫn thanh toán không hợp lệ. Đã tạm ẩn hướng dẫn chuyển khoản, vui lòng tải lại thông tin.',
+    }
+  }
+  if (!isPositiveSafeVndAmount(booking.totalAmountVnd) || !isPositiveSafeVndAmount(instruction.expectedAmountVnd)) {
+    return {
+      canPay: false,
+      isExpiredByClock: false,
+      isQrUrlTrusted,
+      blockReason: 'Số tiền thanh toán không hợp lệ hoặc chưa đầy đủ. Đã tạm ẩn hướng dẫn chuyển khoản, vui lòng tải lại thông tin.',
+    }
+  }
   if (instruction.expectedAmountVnd !== booking.totalAmountVnd) {
     return {
       canPay: false,
-      isExpiredByClock,
+      isExpiredByClock: false,
       isQrUrlTrusted,
       blockReason: 'Số tiền chuyển khoản và tổng tiền đơn hàng chưa khớp. Đã tạm khóa hướng dẫn, vui lòng tải lại.',
+    }
+  }
+  const holdDeadlineMs = parseStrictDeadlineMs(booking.holdExpiresAt)
+  const instructionDeadlineMs = parseStrictDeadlineMs(instruction.expiresAt)
+  if (holdDeadlineMs === null || instructionDeadlineMs === null || deadlineMs === null) {
+    return {
+      canPay: false,
+      isExpiredByClock: false,
+      isQrUrlTrusted,
+      blockReason: 'Không xác định được thời hạn thanh toán hợp lệ. Đã tạm ẩn hướng dẫn chuyển khoản, vui lòng tải lại thông tin.',
     }
   }
   if (isExpiredByClock) {
@@ -402,8 +458,8 @@ export function decodeBookingDetail(raw: unknown): BookingDetail {
       accountNumber: optStr(pi, 'accountNumber'),
       accountName: str(pi, 'accountName'),
       paymentReference: str(pi, 'paymentReference'),
-      expectedAmountVnd: num(pi, 'expectedAmountVnd', 0),
-      currency: str(pi, 'currency', 'VND'),
+      expectedAmountVnd: rawMoneyNum(pi, 'expectedAmountVnd'),
+      currency: str(pi, 'currency', '').trim(),
       qrUrl: optStr(pi, 'qrUrl'),
       expiresAt: optStr(pi, 'expiresAt'),
       status: str(pi, 'status'),
@@ -425,11 +481,11 @@ export function decodeBookingDetail(raw: unknown): BookingDetail {
     bookingStatus: normalizeBookingStatus(raw.bookingStatus),
     paymentStatus: normalizePaymentStatus(raw.paymentStatus),
     passengerCount: num(raw, 'passengerCount', 0),
-    roomTotalVnd: num(raw, 'roomTotalVnd', 0),
-    packageUnitPriceVnd: num(raw, 'packageUnitPriceVnd', 0),
-    packageTotalVnd: num(raw, 'packageTotalVnd', 0),
-    totalAmountVnd: num(raw, 'totalAmountVnd', 0),
-    currency: str(raw, 'currency', 'VND'),
+    roomTotalVnd: rawMoneyNum(raw, 'roomTotalVnd'),
+    packageUnitPriceVnd: rawMoneyNum(raw, 'packageUnitPriceVnd'),
+    packageTotalVnd: rawMoneyNum(raw, 'packageTotalVnd'),
+    totalAmountVnd: rawMoneyNum(raw, 'totalAmountVnd'),
+    currency: str(raw, 'currency', '').trim(),
     holdExpiresAt: optStr(raw, 'holdExpiresAt'),
     paymentReference: optStr(raw, 'paymentReference'),
     createdAt: str(raw, 'createdAt'),
