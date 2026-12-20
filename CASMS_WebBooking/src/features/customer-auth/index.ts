@@ -4,9 +4,10 @@ export { CustomerLoginPage } from './CustomerLoginPage'
 export { CleanCoreCustomerAuthProvider } from './clean-core/CleanCoreCustomerAuthProvider'
 export {
   CleanCoreCustomerActivatePage,
-  CleanCoreCustomerHomePage,
+  CleanCoreCustomerForgotPasswordPage,
   CleanCoreCustomerLoginPage,
-  CleanCoreCustomerMyBookingsPlaceholder,
   CleanCoreCustomerNotAvailablePage,
+  CleanCoreCustomerProfilePage,
   CleanCoreCustomerRegisterPage,
+  CleanCoreCustomerResetPasswordPage,
 } from './clean-core/CleanCoreCustomerScreens'

@@ -1,0 +1,752 @@
+/* OceVie Design System — Clean Core P04 Customer Booking Journey */
+
+.container {
+  max-width: var(--container-max, 1440px);
+  margin: 0 auto;
+  padding: var(--space-6, 24px) var(--container-gutter-desktop, 32px) var(--space-12, 48px);
+  display: grid;
+  gap: var(--space-6, 24px);
+}
+
+.containerWithStickyBar {
+  padding-bottom: 112px;
+}
+
+.hero {
+  position: relative;
+  border-radius: var(--radius-lg, 16px);
+  overflow: hidden;
+  background: linear-gradient(135deg, #061a2b 0%, #0b2a4a 58%, #0e6b7a 100%);
+  color: #ffffff;
+  padding: var(--space-8, 32px);
+  display: grid;
+  gap: var(--space-5, 20px);
+  border: 1px solid rgba(212, 175, 55, 0.25);
+}
+
+.heroMedia {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.heroContent {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-4, 16px);
+  max-width: 780px;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ocevie-brand-gold, #d4af37);
+}
+
+.heroTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 3vw, 2.35rem);
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.heroSubtitle {
+  margin: 0;
+  font-size: var(--text-lg, 16px);
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  align-items: center;
+}
+
+.filterPanel {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-lg, 16px);
+  padding: var(--space-5, 20px);
+  display: grid;
+  gap: var(--space-4, 16px);
+}
+
+.filterPrimaryRow {
+  display: grid;
+  gap: var(--space-3, 12px);
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  align-items: end;
+}
+
+.filterAdvancedRow {
+  display: grid;
+  gap: var(--space-3, 12px);
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+  align-items: end;
+}
+
+.filterToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--surface-warm, #f3ebdd);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  color: var(--fg, #0b2a4a);
+  font-size: var(--text-sm, 13px);
+  font-weight: 500;
+}
+
+.chipRemove {
+  background: transparent;
+  border: 0;
+  color: var(--fg, #0b2a4a);
+  cursor: pointer;
+  padding: 0 2px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.chipRemove:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 4px;
+}
+
+.cardGrid {
+  display: grid;
+  gap: var(--space-5, 20px);
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+}
+
+.cardGridCompact {
+  display: grid;
+  gap: var(--space-5, 20px);
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+}
+
+.bookingSingleRow {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-lg, 16px);
+  padding: var(--space-5, 20px);
+  display: grid;
+  gap: var(--space-5, 20px);
+  grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr);
+  align-items: center;
+}
+
+.bookingSingleSide {
+  display: grid;
+  gap: var(--space-3, 12px);
+  padding-left: var(--space-5, 20px);
+  border-left: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.cruiseCard {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-lg, 16px);
+  padding: var(--space-5, 20px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  overflow: hidden;
+  transition: border-color var(--motion-fast, 150ms) var(--ease-standard), box-shadow var(--motion-fast, 150ms) var(--ease-standard);
+}
+
+.cardVisual {
+  position: relative;
+  margin: calc(var(--space-5, 20px) * -1) calc(var(--space-5, 20px) * -1) 0;
+  height: 132px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #061a2b 0%, #0b2a4a 60%, #0e6b7a 100%);
+  display: flex;
+  align-items: flex-end;
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+}
+
+.cardVisualImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.78;
+}
+
+.cardVisualScrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(6, 26, 43, 0.1) 0%, rgba(6, 26, 43, 0.72) 100%);
+}
+
+.cardVisualCaption {
+  position: relative;
+  z-index: 1;
+  color: #ffffff;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+}
+
+.priceEmphasis {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--fg, #0b2a4a);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cruiseCard:hover {
+  border-color: var(--border, #718391);
+  box-shadow: var(--elev-raised, 0 2px 8px rgba(6, 26, 43, 0.08));
+}
+
+.cardBadgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.cardTop {
+  display: grid;
+  gap: 6px;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl, 18px);
+  line-height: 1.38;
+  color: var(--fg, #0b2a4a);
+}
+
+.jumpNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+}
+
+.jumpLink {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm, 6px);
+  color: var(--fg, #0b2a4a);
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--bg, #f8f6ec);
+  border: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.jumpLink:hover {
+  border-color: var(--fg-2, #0e6b7a);
+  color: var(--fg-2, #0e6b7a);
+}
+
+.jumpLink:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.anchorSection {
+  scroll-margin-top: 96px;
+}
+
+.detailsDisclosure {
+  margin-top: 4px;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.detailsDisclosure summary {
+  cursor: pointer;
+  color: var(--fg-2, #0e6b7a);
+  font-weight: 600;
+}
+
+.cabinTypeButton {
+  text-align: left;
+  border: 1.5px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  padding: var(--space-3, 12px);
+  background: var(--surface, #ffffff);
+  display: grid;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--fg, #0b2a4a);
+}
+
+.cabinTypeButton:hover {
+  border-color: var(--fg-2, #0e6b7a);
+}
+
+.cabinTypeButton:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.cabinTypeButtonActive {
+  border-color: var(--fg, #0b2a4a);
+  box-shadow: 0 0 0 1px var(--fg, #0b2a4a);
+  background: #fdfcf7;
+}
+
+.desktopSummaryActions {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.mobileSheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 72px;
+  z-index: 29;
+  background: var(--surface, #ffffff);
+  border-top: 1px solid var(--border, #718391);
+  box-shadow: 0 -8px 24px rgba(6, 26, 43, 0.14);
+  padding: var(--space-4, 16px);
+  max-height: 60dvh;
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.metaList {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-base, 14px);
+  color: var(--muted, #506777);
+}
+
+.metaRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.priceBox {
+  margin-top: auto;
+  padding: var(--space-3, 12px);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-warm, #f3ebdd);
+  display: grid;
+  gap: 4px;
+}
+
+.priceLine {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.priceValue {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.priceHighlight {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-lg, 16px);
+  font-weight: 700;
+  color: var(--fg, #0b2a4a);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.priceNote {
+  margin: 2px 0 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.pageHeader {
+  display: grid;
+  gap: 6px;
+}
+
+.pageHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.375rem, 2.2vw, 1.875rem);
+  line-height: 1.2;
+  color: var(--fg, #0b2a4a);
+}
+
+.pageCruiseTitle {
+  margin: 0;
+  font-size: var(--text-md, 15px);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--fg, #0b2a4a);
+}
+
+.twoColLayout {
+  display: grid;
+  gap: var(--space-6, 24px);
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+}
+
+.mainStack {
+  display: grid;
+  gap: var(--space-5, 20px);
+  min-width: 0;
+}
+
+.stickyAside {
+  position: sticky;
+  top: 84px;
+  display: grid;
+  gap: var(--space-4, 16px);
+}
+
+.itineraryList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.itineraryStop {
+  border-left: 3px solid var(--fg-2, #0e6b7a);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  background: var(--bg, #f8f6ec);
+  border-radius: 0 var(--radius-md, 10px) var(--radius-md, 10px) 0;
+  display: grid;
+  gap: 6px;
+}
+
+.allAboardHighlight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm, 6px);
+  background: rgba(153, 87, 0, 0.12);
+  color: var(--warn, #995700);
+  font-weight: 600;
+  font-size: var(--text-sm, 13px);
+  font-variant-numeric: tabular-nums;
+}
+
+.packageGrid {
+  display: grid;
+  gap: var(--space-4, 16px);
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.selectableCard {
+  border: 1.5px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  padding: var(--space-4, 16px);
+  background: var(--surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.selectableCardFooter {
+  margin-top: auto;
+  padding-top: var(--space-2, 8px);
+}
+
+.selectableCardActive {
+  border-color: var(--fg, #0b2a4a);
+  box-shadow: 0 0 0 1px var(--fg, #0b2a4a);
+  background: #fdfcf7;
+}
+
+.cabinGroup {
+  display: grid;
+  gap: var(--space-3, 12px);
+  padding-bottom: var(--space-4, 16px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.cabinGroup:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.cabinList {
+  display: grid;
+  gap: var(--space-3, 12px);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.cabinItem {
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  padding: var(--space-3, 12px);
+  background: var(--surface, #ffffff);
+  display: grid;
+  gap: var(--space-2, 8px);
+}
+
+.cabinItemSelected {
+  border-color: var(--fg-2, #0e6b7a);
+  background: rgba(14, 107, 122, 0.05);
+}
+
+.stepperRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+.stepperControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summaryList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  font-size: var(--text-base, 14px);
+}
+
+.summaryRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.summaryTotal {
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+  font-weight: 700;
+  font-size: var(--text-lg, 16px);
+  color: var(--fg, #0b2a4a);
+}
+
+.mobileStickyBar {
+  display: none;
+}
+
+.passengerCard {
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  padding: var(--space-4, 16px);
+  background: var(--surface, #ffffff);
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.formGrid {
+  display: grid;
+  gap: var(--space-3, 12px);
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+
+.paymentBox {
+  display: grid;
+  gap: var(--space-4, 16px);
+  grid-template-columns: minmax(0, 1fr) 240px;
+  align-items: start;
+}
+
+.qrFrame {
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  padding: var(--space-3, 12px);
+  background: #ffffff;
+  display: grid;
+  place-items: center;
+  gap: var(--space-2, 8px);
+  text-align: center;
+}
+
+.qrImage {
+  width: 200px;
+  height: 200px;
+  object-fit: contain;
+  display: block;
+}
+
+.countdownPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--surface-warm, #f3ebdd);
+  color: var(--fg, #0b2a4a);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.benefitList {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm, 13px);
+  color: var(--fg, #0b2a4a);
+}
+
+.mutedText {
+  margin: 0;
+  color: var(--muted, #506777);
+  font-size: var(--text-sm, 13px);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  align-items: center;
+}
+
+.tabBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+  padding-bottom: var(--space-2, 8px);
+}
+
+.tabBtn {
+  height: var(--ocevie-control-height-compact, 36px);
+  padding: 0 14px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted, #506777);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabBtnActive {
+  background: var(--fg, #0b2a4a);
+  color: #ffffff;
+}
+
+.tabBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 1024px) {
+  .twoColLayout {
+    grid-template-columns: 1fr;
+  }
+
+  .stickyAside {
+    position: static;
+  }
+
+  .paymentBox {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .container {
+    padding: var(--space-4, 16px) var(--container-gutter-phone, 16px) var(--space-8, 32px);
+  }
+
+  .containerWithStickyBar {
+    padding-bottom: 120px;
+  }
+
+  .hero {
+    padding: var(--space-5, 20px);
+  }
+
+  .cardGrid,
+  .cardGridCompact,
+  .bookingSingleRow {
+    grid-template-columns: 1fr;
+  }
+
+  .bookingSingleSide {
+    padding-left: 0;
+    padding-top: var(--space-3, 12px);
+    border-left: 0;
+    border-top: 1px solid var(--border-soft, #d5e0e4);
+  }
+
+  .desktopSummaryActions {
+    display: none;
+  }
+
+  .mobileStickyBar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background: var(--surface, #ffffff);
+    border-top: 1px solid var(--border, #718391);
+    box-shadow: 0 -4px 16px rgba(6, 26, 43, 0.1);
+    padding: var(--space-3, 12px) var(--space-4, 16px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3, 12px);
+  }
+}

@@ -1,0 +1,968 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { Badge, Button, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  BENEFIT_CATEGORY_LABELS,
+  COVERAGE_MODE_LABELS,
+  getPublicCruiseAvailableCabins,
+  getPublicCruiseDetail,
+  resolvePublicCruiseAvailabilityView,
+  type PublicAvailableCabin,
+  type PublicAvailableCabinsResponse,
+  type PublicBenefitItem,
+  type PublicCruiseDetail,
+} from '../api/clean-core-public-booking-api'
+import {
+  suggestCabinAllocation,
+  validateSelectionForQuote,
+  type SelectedCabinRoom,
+} from '../lib/booking-selection'
+import {
+  formatDateIct,
+  formatDateTimeIct,
+  formatDurationLabel,
+  formatTimeIct,
+  formatVnd,
+} from '../lib/clean-core-format'
+import {
+  useBookingQuote,
+  useCleanCoreBookingSession,
+} from '../state/booking-session-hooks'
+import styles from './CleanCoreBooking.module.css'
+
+function BenefitCardList({
+  items,
+  emptyText,
+  unknownText = 'Chưa có thông tin quyền lợi.',
+}: {
+  items: readonly PublicBenefitItem[] | null
+  emptyText: string
+  unknownText?: string
+}) {
+  if (items === null) {
+    return <p className={styles.mutedText}>{unknownText}</p>
+  }
+  if (items.length === 0) {
+    return <p className={styles.mutedText}>{emptyText}</p>
+  }
+  return (
+    <ul className={styles.benefitList}>
+      {items.map(item => (
+        <li key={item.cruiseOfferingId || item.name}>
+          <strong>{item.name}</strong>{' '}
+          <span className={styles.mutedText}>
+            ({BENEFIT_CATEGORY_LABELS[item.benefitCategory] ?? item.benefitCategory}
+            {item.locationSummary ? ` · ${item.locationSummary}` : ''})
+          </span>
+          {(item.description || item.usageConditions || item.scheduledWindows.length > 0 || item.coverageMode) && (
+            <details className={styles.detailsDisclosure}>
+              <summary>Xem điều kiện &amp; khung giờ</summary>
+              <div style={{ display: 'grid', gap: 4, paddingTop: 4 }}>
+                {item.coverageMode && (
+                  <div>Hình thức: {COVERAGE_MODE_LABELS[item.coverageMode] ?? item.coverageMode}</div>
+                )}
+                {item.description && <div>{item.description}</div>}
+                {item.usageConditions && <div>Điều kiện áp dụng: {item.usageConditions}</div>}
+                {item.scheduledWindows.length > 0 && (
+                  <div>
+                    Khung giờ:{' '}
+                    {item.scheduledWindows.map(w => (
+                      <span key={w.windowId} className={styles.tabular} style={{ marginRight: 10 }}>
+                        {formatDateTimeIct(w.startsAt)}–{formatTimeIct(w.endsAt)} (tối đa {w.capacity} khách)
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthenticated?: boolean }) {
+  const { cruiseId } = useParams<{ cruiseId: string }>()
+  const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const { state, dispatch } = useCleanCoreBookingSession()
+  const { quote, isQuoteFresh, quoting, quoteError, requestQuote, clearQuoteError } = useBookingQuote()
+
+  const [detail, setDetail] = useState<PublicCruiseDetail | null>(null)
+  const [availability, setAvailability] = useState<PublicAvailableCabinsResponse | null>(null)
+  const [totalAvailableCabinsCount, setTotalAvailableCabinsCount] = useState<number | null>(null)
+  const [detailSettledKey, setDetailSettledKey] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [cabinsSettledKey, setCabinsSettledKey] = useState('')
+  const [cabinsError, setCabinsError] = useState<string | null>(null)
+  const [reloadTick, setReloadTick] = useState(0)
+
+  // Optional filters for GET /available-cabins
+  const [filterCabinTypeId, setFilterCabinTypeId] = useState('')
+  const [filterRoomOccupancy, setFilterRoomOccupancy] = useState('')
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null)
+  const [pendingSuggestion, setPendingSuggestion] = useState<SelectedCabinRoom[] | null>(null)
+  const [suggestionError, setSuggestionError] = useState<string | null>(null)
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
+
+  const roomsRef = useRef(state.rooms)
+  useEffect(() => {
+    roomsRef.current = state.rooms
+  }, [state.rooms])
+
+  const initialPaxParam = Number(searchParams.get('passengers'))
+
+  // Bind cruiseId into session selection (clears selection from another cruise)
+  useEffect(() => {
+    if (!cruiseId) return
+    dispatch({
+      type: 'SET_CRUISE',
+      cruiseId,
+      initialPassengers: Number.isInteger(initialPaxParam) && initialPaxParam >= 1 ? initialPaxParam : undefined,
+    })
+  }, [cruiseId, dispatch, initialPaxParam])
+
+  const detailRequestKey = `${cruiseId ?? ''}|${reloadTick}`
+  const loading = Boolean(cruiseId) && detailSettledKey !== detailRequestKey
+
+  // Load cruise detail
+  useEffect(() => {
+    if (!cruiseId) return
+    const controller = new AbortController()
+    getPublicCruiseDetail({ cruiseId, signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted) return
+        if (!res.publicDisplayEligible) {
+          setDetail(null)
+          setError('Chuyến này hiện không còn hiển thị công khai.')
+        } else {
+          setDetail(res)
+          setError(null)
+        }
+        setDetailSettledKey(detailRequestKey)
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setDetail(null)
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải chi tiết chuyến du thuyền.')
+        setDetailSettledKey(detailRequestKey)
+      })
+    return () => controller.abort()
+  }, [cruiseId, detailRequestKey])
+
+  const cabinsRequestKey = `${detail?.id ?? ''}|${detail?.sellable ? '1' : '0'}|${filterCabinTypeId}|${filterRoomOccupancy}|${reloadTick}`
+  const cabinsLoading = Boolean(detail?.sellable) && cabinsSettledKey !== cabinsRequestKey
+
+  // Load available cabins when sellable
+  useEffect(() => {
+    if (!cruiseId || !detail?.sellable) return
+    const controller = new AbortController()
+    const parsedRoomOcc = filterRoomOccupancy.trim() ? Number(filterRoomOccupancy) : undefined
+    getPublicCruiseAvailableCabins({
+      cruiseId,
+      cabinTypeId: filterCabinTypeId || undefined,
+      requestedOccupancy: parsedRoomOcc && Number.isInteger(parsedRoomOcc) && parsedRoomOcc >= 1 ? parsedRoomOcc : undefined,
+      signal: controller.signal,
+    })
+      .then(res => {
+        if (controller.signal.aborted) return
+        setAvailability(res)
+        setCabinsError(null)
+        if (!filterCabinTypeId && !filterRoomOccupancy.trim()) {
+          setTotalAvailableCabinsCount(res.cabins.filter(c => c.available).length)
+          const availIds = new Set(res.cabins.filter(c => c.available).map(c => c.cruiseCabinId))
+          const missingCodes = roomsRef.current
+            .filter(r => !availIds.has(r.cruiseCabinId))
+            .map(r => r.cabinCode)
+          if (missingCodes.length > 0) {
+            setRemovedNotice(`Phòng ${missingCodes.join(', ')} hiện không còn trống. Vui lòng chọn phòng khác thay thế.`)
+          }
+          dispatch({ type: 'RECONCILE_INVENTORY', availableCabins: res.cabins })
+        }
+        setCabinsSettledKey(cabinsRequestKey)
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setCabinsError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phòng trống.')
+        setCabinsSettledKey(cabinsRequestKey)
+      })
+    return () => controller.abort()
+  }, [cabinsRequestKey, cruiseId, detail?.sellable, dispatch, filterCabinTypeId, filterRoomOccupancy])
+
+  async function handleRequestQuoteClick() {
+    const res = await requestQuote()
+    if (res.errorStatus === 409 || res.errorStatus === 422) {
+      setReloadTick(t => t + 1)
+    }
+  }
+
+  const groupedCabins = useMemo(() => {
+    const cabins = availability?.cabins ?? []
+    const groups = new Map<string, { cabinTypeId: string; cabinTypeName: string; cabins: PublicAvailableCabin[] }>()
+    for (const cabin of cabins) {
+      const existing = groups.get(cabin.cabinTypeId)
+      if (existing) {
+        existing.cabins.push(cabin)
+      } else {
+        groups.set(cabin.cabinTypeId, {
+          cabinTypeId: cabin.cabinTypeId,
+          cabinTypeName: cabin.cabinTypeName,
+          cabins: [cabin],
+        })
+      }
+    }
+    return [...groups.values()]
+  }, [availability])
+
+  const remainingCapacity = availability?.remainingPassengerCapacity ?? detail?.remainingPassengerCapacity ?? 0
+  const validation = useMemo(
+    () => validateSelectionForQuote(state, remainingCapacity),
+    [remainingCapacity, state],
+  )
+
+  const selectedPackage = useMemo(
+    () => detail?.packages.find(p => p.packageId === state.servicePackageId) ?? null,
+    [detail?.packages, state.servicePackageId],
+  )
+
+  const estimatedRoomsSubtotal = useMemo(
+    () => state.rooms.reduce((sum, r) => sum + r.approvedRoomPriceVnd, 0),
+    [state.rooms],
+  )
+  const estimatedPackageSubtotal = selectedPackage ? selectedPackage.unitPriceVnd * state.totalPassengers : 0
+  const estimatedTotal = estimatedRoomsSubtotal + estimatedPackageSubtotal
+
+  function handleBuildSuggestion() {
+    setSuggestionError(null)
+    if (!availability) {
+      setSuggestionError('Chưa có danh sách phòng trống để đề xuất.')
+      return
+    }
+    const proposal = suggestCabinAllocation(availability.cabins, state.totalPassengers, remainingCapacity)
+    if (!proposal) {
+      setSuggestionError(`Chưa tìm được tổ hợp phòng phù hợp cho ${state.totalPassengers} khách với số phòng hiện có.`)
+      setPendingSuggestion(null)
+      return
+    }
+    setPendingSuggestion(proposal)
+  }
+
+  function handleApplySuggestion() {
+    if (!pendingSuggestion) return
+    dispatch({ type: 'APPLY_SUGGESTION', rooms: pendingSuggestion })
+    setPendingSuggestion(null)
+    setRemovedNotice(null)
+    clearQuoteError()
+  }
+
+  function handleProceedToCheckout() {
+    if (!detail || !quote || !isQuoteFresh) return
+    if (!quote.sellable || !quote.transactionReady || !detail.sellable || !detail.transactionReady) return
+    dispatch({ type: 'SYNC_PASSENGER_SLOTS' })
+    const checkoutPath = `/cruises/${detail.id}/checkout`
+    if (!isAuthenticated) {
+      navigate(`/login?next=${encodeURIComponent(checkoutPath)}`)
+      return
+    }
+    navigate(checkoutPath)
+  }
+
+  if (loading) {
+    return (
+      <div className={styles.container}>
+        <Loading label="Đang tải chi tiết chuyến du thuyền…" />
+      </div>
+    )
+  }
+
+  if (error || !detail) {
+    return (
+      <div className={styles.container}>
+        <Notice tone="error" title="Chuyến du thuyền không khả dụng">
+          <p style={{ margin: '0 0 12px' }}>{error ?? 'Chuyến du thuyền không tồn tại hoặc không còn hiển thị công khai.'}</p>
+          <div className={styles.actionRow}>
+            <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/cruises')}>
+              Quay về danh sách chuyến
+            </Button>
+            <Button type="button" tone="primary" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+              Thử tải lại
+            </Button>
+          </div>
+        </Notice>
+      </div>
+    )
+  }
+
+  const availView = resolvePublicCruiseAvailabilityView(detail)
+  const quoteFlagMismatch = Boolean(
+    quote && isQuoteFresh && (quote.sellable !== detail.sellable || quote.transactionReady !== detail.transactionReady),
+  )
+  const canProceedToBooking = Boolean(
+    quote
+      && isQuoteFresh
+      && !quoteFlagMismatch
+      && detail.sellable
+      && detail.transactionReady
+      && quote.sellable
+      && quote.transactionReady,
+  )
+
+  const hasCabinFilter = Boolean(filterCabinTypeId || filterRoomOccupancy.trim())
+  const filteredCabinsCount = availability?.cabins.filter(c => c.available).length ?? 0
+  const departureDateStr = formatDateIct(detail.departureAt)
+
+  const missingStepTarget = !state.servicePackageId
+    ? { href: '#sec-packages', label: 'Đi tới bước chọn gói dịch vụ' }
+    : !validation.valid
+      ? { href: '#sec-cabins', label: 'Đi tới bước chọn phòng' }
+      : null
+
+  return (
+    <div className={`${styles.container} ${availView.canRequestQuote ? styles.containerWithStickyBar : ''}`}>
+      <header style={{ display: 'grid', gap: 10 }}>
+        <div className={styles.actionRow}>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(-1)}>
+            ← Quay lại
+          </Button>
+          <Badge label={availView.label} tone={availView.tone} />
+        </div>
+        <h1 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>{detail.title}</h1>
+        <div className={styles.metaList}>
+          <span>
+            Tàu: <strong>{detail.shipSummary?.name ?? 'Đang cập nhật'}</strong>
+            {detail.shipSummary?.operatingCapacity ? ` · Sức chứa khai thác ${detail.shipSummary.operatingCapacity} khách` : ''}
+          </span>
+          <span className={styles.tabular}>
+            Khởi hành: <strong>{formatDateTimeIct(detail.departureAt)}</strong> → Kết thúc: <strong>{formatDateTimeIct(detail.returnAt)}</strong> · {formatDurationLabel(detail.durationDays, detail.departureAt, detail.returnAt)}
+          </span>
+          <span className={styles.tabular}>
+            Sức chứa còn lại: <strong>{remainingCapacity} khách</strong>
+          </span>
+        </div>
+
+        <nav className={styles.jumpNav} aria-label="Lối tắt nội dung chuyến">
+          <a className={styles.jumpLink} href="#sec-itinerary">Lịch trình</a>
+          <a className={styles.jumpLink} href="#sec-packages">Chọn gói</a>
+          <a className={styles.jumpLink} href="#sec-cabins">Chọn phòng</a>
+          {availView.canRequestQuote && <a className={styles.jumpLink} href="#sec-quote">Báo giá</a>}
+        </nav>
+      </header>
+
+      {availView.reason && (
+        <Notice tone={availView.tone === 'info' ? 'info' : 'warning'} title={availView.label}>
+          {availView.reason}
+        </Notice>
+      )}
+
+      <div className={styles.twoColLayout}>
+        <div className={styles.mainStack}>
+          {/* 1. Itinerary */}
+          <div id="sec-itinerary" className={styles.anchorSection}>
+            <Panel title="Lịch trình các điểm dừng" subtitle="Giờ địa phương Việt Nam (24 giờ)">
+              {detail.itinerary.length === 0 ? (
+                <Empty title="Chưa có lịch trình chi tiết công bố" />
+              ) : (
+                <ol className={styles.itineraryList}>
+                  {detail.itinerary.map(stop => {
+                    const arrivalDateStr = stop.arrivalAt ? formatDateIct(stop.arrivalAt) : null
+                    const departureDateStopStr = stop.departureAt ? formatDateIct(stop.departureAt) : null
+                    const isOvernightStop = Boolean(arrivalDateStr && departureDateStopStr && arrivalDateStr !== departureDateStopStr)
+                    const isNextDay = Boolean(arrivalDateStr && arrivalDateStr !== departureDateStr)
+                    return (
+                      <li key={`${stop.seq}-${stop.portCode}`} className={styles.itineraryStop}>
+                        <div className={styles.metaRow}>
+                          <strong>
+                            Điểm dừng {stop.seq}: {stop.portName ?? stop.portCode}
+                          </strong>
+                          {(isOvernightStop || isNextDay) && (
+                            <Badge label={isOvernightStop ? 'Qua đêm tại điểm dừng' : `Ngày ${arrivalDateStr}`} tone="info" />
+                          )}
+                        </div>
+                        <div className={styles.mutedText}>
+                          {stop.arrivalAt && (
+                            <span className={styles.tabular} style={{ marginRight: 16 }}>
+                              Đến dự kiến: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
+                            </span>
+                          )}
+                          {stop.departureAt && (
+                            <span className={styles.tabular}>
+                              Rời dự kiến: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {(stop.earliestDisembarkAt || stop.allAboardDeadlineAt) && (
+                          <div className={styles.actionRow}>
+                            {stop.earliestDisembarkAt && (
+                              <span className={styles.mutedText}>
+                                Rời tàu sớm nhất: <strong className={styles.tabular}>{formatDateTimeIct(stop.earliestDisembarkAt)}</strong>
+                              </span>
+                            )}
+                            {stop.allAboardDeadlineAt && (
+                              <span className={styles.allAboardHighlight}>
+                                Hạn lên tàu lại: {formatDateTimeIct(stop.allAboardDeadlineAt)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+            </Panel>
+          </div>
+
+          {/* 2. Ship-included benefits */}
+          <Panel
+            title="Quyền lợi chung trên tàu"
+            subtitle="Áp dụng chung cho hành khách trên tàu, tách riêng với quyền lợi từng gói dịch vụ."
+          >
+            <BenefitCardList
+              items={detail.shipIncludedBenefits}
+              emptyText="Chưa có quyền lợi chung riêng biệt được công bố."
+            />
+          </Panel>
+
+          {/* 3. Package comparison & selection */}
+          <div id="sec-packages" className={styles.anchorSection}>
+            <Panel
+              title="Chọn 1 gói dịch vụ chung cho cả đoàn"
+              subtitle="Mọi hành khách trong cùng đơn sử dụng chung một gói dịch vụ đã chọn."
+            >
+              {detail.packages.length === 0 ? (
+                <Empty title="Chưa có gói dịch vụ nào được mở cho chuyến này" />
+              ) : (
+                <div className={styles.packageGrid}>
+                  {detail.packages.map(pkg => {
+                    const selected = state.servicePackageId === pkg.packageId
+                    return (
+                      <div
+                        key={pkg.packageId}
+                        className={`${styles.selectableCard} ${selected ? styles.selectableCardActive : ''}`}
+                      >
+                        <div style={{ display: 'grid', gap: 6 }}>
+                          <strong>{pkg.name}</strong>
+                          <span className={styles.priceHighlight}>{formatVnd(pkg.unitPriceVnd)} / khách</span>
+                        </div>
+                        <BenefitCardList
+                          items={pkg.benefits}
+                          emptyText="Gói này chưa có quyền lợi bổ sung."
+                          unknownText="Chưa có thông tin quyền lợi của gói."
+                        />
+                        {availView.canRequestQuote && (
+                          <div className={styles.selectableCardFooter}>
+                            <Button
+                              type="button"
+                              tone={selected ? 'primary' : 'secondary'}
+                              size="compact"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                dispatch({ type: 'SET_PACKAGE', servicePackageId: pkg.packageId })
+                                clearQuoteError()
+                              }}
+                            >
+                              {selected ? 'Đang chọn gói này' : 'Chọn gói này'}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </Panel>
+          </div>
+
+          {/* 4. Cabin types overview & concrete cabin selection */}
+          <div id="sec-cabins" className={styles.anchorSection}>
+            <Panel
+              title="Hạng phòng & chọn phòng cụ thể"
+              subtitle="Giá hiển thị là giá trọn mỗi phòng. Bấm vào hạng phòng để lọc nhanh danh sách phòng trống bên dưới."
+            >
+              {detail.cabinTypes.length > 0 && (
+                <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
+                  <div className={styles.filterToolbar}>
+                    <strong style={{ fontSize: '0.92rem' }}>Các hạng phòng trên chuyến</strong>
+                    {hasCabinFilter && (
+                      <Button
+                        type="button"
+                        tone="text"
+                        size="compact"
+                        autoWidth
+                        onClick={() => {
+                          setFilterCabinTypeId('')
+                          setFilterRoomOccupancy('')
+                        }}
+                      >
+                        Xóa bộ lọc phòng
+                      </Button>
+                    )}
+                  </div>
+                  <div className={styles.cabinList}>
+                    {detail.cabinTypes.map(ct => {
+                      const active = filterCabinTypeId === ct.cabinTypeId
+                      return (
+                        <button
+                          key={ct.cabinTypeId}
+                          type="button"
+                          aria-pressed={active}
+                          className={`${styles.cabinTypeButton} ${active ? styles.cabinTypeButtonActive : ''}`}
+                          onClick={() => setFilterCabinTypeId(prev => (prev === ct.cabinTypeId ? '' : ct.cabinTypeId))}
+                        >
+                          <div className={styles.metaRow}>
+                            <strong>{ct.name}</strong>
+                            <Badge label={`Còn ${ct.availableCabins} phòng`} tone={active ? 'info' : 'neutral'} />
+                          </div>
+                          <div className={styles.mutedText}>Sức chứa: {ct.minOccupancy}–{ct.maxOccupancy} khách/phòng</div>
+                          <div className={styles.priceHighlight}>{formatVnd(ct.roomPriceVnd)} / phòng</div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {!availView.canRequestQuote ? (
+                <Notice tone="info" title="Chưa mở chọn phòng">
+                  Chuyến hiện chưa mở bán nên không thể chọn phòng hay xem báo giá.
+                </Notice>
+              ) : (
+                <div style={{ display: 'grid', gap: 16 }}>
+                  <div className={styles.filterPrimaryRow}>
+                    <Field htmlFor="cc-detail-pax" label="Tổng số hành khách của nhóm *">
+                      <input
+                        id="cc-detail-pax"
+                        type="number"
+                        min={1}
+                        max={Math.max(1, remainingCapacity)}
+                        value={state.totalPassengers}
+                        onChange={e => {
+                          const val = Number(e.target.value)
+                          if (Number.isFinite(val) && val >= 1) {
+                            dispatch({ type: 'SET_TOTAL_PASSENGERS', totalPassengers: val })
+                            setPendingSuggestion(null)
+                            clearQuoteError()
+                          }
+                        }}
+                      />
+                    </Field>
+
+                    <Field htmlFor="cc-cabin-type-filter" label="Lọc theo hạng phòng">
+                      <select
+                        id="cc-cabin-type-filter"
+                        value={filterCabinTypeId}
+                        onChange={e => setFilterCabinTypeId(e.target.value)}
+                      >
+                        <option value="">Tất cả hạng phòng</option>
+                        {detail.cabinTypes.map(ct => (
+                          <option key={ct.cabinTypeId} value={ct.cabinTypeId}>
+                            {ct.name} ({ct.availableCabins} phòng)
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+
+                    <Field htmlFor="cc-room-occ-filter" label="Số khách trong 1 phòng (tùy chọn)">
+                      <input
+                        id="cc-room-occ-filter"
+                        type="number"
+                        min={1}
+                        max={10}
+                        placeholder="Ví dụ: 2"
+                        value={filterRoomOccupancy}
+                        onChange={e => setFilterRoomOccupancy(e.target.value)}
+                      />
+                    </Field>
+
+                    <Button type="button" tone="secondary" autoWidth onClick={handleBuildSuggestion}>
+                      Đề xuất chia phòng
+                    </Button>
+                  </div>
+
+                  {suggestionError && (
+                    <Notice tone="warning" title="Chưa có đề xuất tự động">
+                      {suggestionError}
+                    </Notice>
+                  )}
+
+                  {pendingSuggestion && (
+                    <Notice tone="info" title="Đề xuất phân bổ phòng (chưa bảo đảm giữ chỗ)">
+                      <p style={{ margin: '0 0 8px' }}>
+                        Đề xuất cho {state.totalPassengers} khách:{' '}
+                        {pendingSuggestion.map(r => `Phòng ${r.cabinCode} (${r.cabinTypeName}, ${r.passengerCount} khách)`).join(' · ')}.
+                        Tình trạng phòng thực tế được kiểm tra lại khi xem báo giá và tạo đơn.
+                      </p>
+                      <div className={styles.actionRow}>
+                        <Button type="button" tone="primary" size="compact" autoWidth onClick={handleApplySuggestion}>
+                          Áp dụng đề xuất này
+                        </Button>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setPendingSuggestion(null)}>
+                          Bỏ qua
+                        </Button>
+                      </div>
+                    </Notice>
+                  )}
+
+                  {removedNotice && (
+                    <Notice tone="warning" title="Tình trạng phòng vừa thay đổi">
+                      {removedNotice}
+                    </Notice>
+                  )}
+
+                  <div className={styles.filterToolbar}>
+                    <span className={styles.mutedText}>
+                      {hasCabinFilter && totalAvailableCabinsCount !== null
+                        ? `Đang hiển thị ${filteredCabinsCount} / ${totalAvailableCabinsCount} phòng trống theo bộ lọc (các phòng bạn đã chọn vẫn được giữ nguyên).`
+                        : totalAvailableCabinsCount !== null
+                          ? `Tổng cộng ${totalAvailableCabinsCount} phòng trống có thể chọn.`
+                          : ''}
+                    </span>
+                  </div>
+
+                  <Notice
+                    tone={validation.valid ? 'success' : 'info'}
+                    title={
+                      validation.valid
+                        ? `Đã xếp đủ ${validation.assignedCount}/${state.totalPassengers} khách vào ${state.rooms.length} phòng`
+                        : validation.message ?? `Đã xếp ${validation.assignedCount}/${state.totalPassengers} khách`
+                    }
+                  >
+                    {validation.valid
+                      ? 'Bạn có thể bấm "Xem báo giá" để nhận báo giá theo lựa chọn hiện tại.'
+                      : 'Chọn thêm phòng hoặc điều chỉnh số khách từng phòng cho khớp tổng số khách của nhóm.'}
+                  </Notice>
+
+                  {cabinsError && (
+                    <Notice tone="error" title="Không thể tải danh sách phòng trống">
+                      <p style={{ margin: '0 0 8px' }}>{cabinsError}</p>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                        Tải lại danh sách phòng
+                      </Button>
+                    </Notice>
+                  )}
+
+                  {cabinsLoading ? (
+                    <Loading label="Đang tải danh sách phòng trống…" />
+                  ) : groupedCabins.length === 0 ? (
+                    <Empty title="Không có phòng trống phù hợp với bộ lọc hiện tại">
+                      {hasCabinFilter && (
+                        <div style={{ marginTop: 10 }}>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              setFilterCabinTypeId('')
+                              setFilterRoomOccupancy('')
+                            }}
+                          >
+                            Xem lại tất cả phòng trống
+                          </Button>
+                        </div>
+                      )}
+                    </Empty>
+                  ) : (
+                    <div style={{ display: 'grid', gap: 16 }}>
+                      {groupedCabins.map(group => (
+                        <div key={group.cabinTypeId} className={styles.cabinGroup}>
+                          <strong>{group.cabinTypeName} ({group.cabins.length} phòng)</strong>
+                          <div className={styles.cabinList}>
+                            {group.cabins.map(cabin => {
+                              const selectedRoom = state.rooms.find(r => r.cruiseCabinId === cabin.cruiseCabinId)
+                              return (
+                                <div
+                                  key={cabin.cruiseCabinId}
+                                  className={`${styles.cabinItem} ${selectedRoom ? styles.cabinItemSelected : ''}`}
+                                >
+                                  <div className={styles.metaRow}>
+                                    <strong>Phòng {cabin.cabinCode}</strong>
+                                    <Badge
+                                      label={selectedRoom ? 'Đã chọn' : cabin.available ? 'Còn trống' : 'Không khả dụng'}
+                                      tone={selectedRoom ? 'info' : cabin.available ? 'success' : 'neutral'}
+                                    />
+                                  </div>
+                                  <div className={styles.mutedText}>
+                                    Sức chứa: {cabin.minOccupancy}–{cabin.maxOccupancy} khách
+                                  </div>
+                                  <div className={styles.priceValue}>{formatVnd(cabin.approvedRoomPriceVnd)} / phòng</div>
+
+                                  {selectedRoom ? (
+                                    <div style={{ display: 'grid', gap: 8 }}>
+                                      <div className={styles.stepperRow}>
+                                        <span className={styles.mutedText}>Số khách:</span>
+                                        <div className={styles.stepperControl}>
+                                          <Button
+                                            type="button"
+                                            tone="secondary"
+                                            size="compact"
+                                            autoWidth
+                                            disabled={selectedRoom.passengerCount <= selectedRoom.minOccupancy}
+                                            aria-label={`Giảm số khách phòng ${cabin.cabinCode}`}
+                                            onClick={() => {
+                                              dispatch({
+                                                type: 'SET_ROOM_PASSENGER_COUNT',
+                                                cruiseCabinId: cabin.cruiseCabinId,
+                                                passengerCount: selectedRoom.passengerCount - 1,
+                                              })
+                                              clearQuoteError()
+                                            }}
+                                          >
+                                            −
+                                          </Button>
+                                          <strong className={styles.tabular}>{selectedRoom.passengerCount}</strong>
+                                          <Button
+                                            type="button"
+                                            tone="secondary"
+                                            size="compact"
+                                            autoWidth
+                                            disabled={selectedRoom.passengerCount >= selectedRoom.maxOccupancy}
+                                            aria-label={`Tăng số khách phòng ${cabin.cabinCode}`}
+                                            onClick={() => {
+                                              dispatch({
+                                                type: 'SET_ROOM_PASSENGER_COUNT',
+                                                cruiseCabinId: cabin.cruiseCabinId,
+                                                passengerCount: selectedRoom.passengerCount + 1,
+                                              })
+                                              clearQuoteError()
+                                            }}
+                                          >
+                                            +
+                                          </Button>
+                                        </div>
+                                      </div>
+                                      <Button
+                                        type="button"
+                                        tone="text"
+                                        size="compact"
+                                        autoWidth
+                                        onClick={() => {
+                                          dispatch({ type: 'REMOVE_CABIN', cruiseCabinId: cabin.cruiseCabinId })
+                                          clearQuoteError()
+                                        }}
+                                      >
+                                        Bỏ phòng {cabin.cabinCode}
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      tone="secondary"
+                                      size="compact"
+                                      disabled={!cabin.available}
+                                      onClick={() => {
+                                        dispatch({ type: 'ADD_CABIN', cabin })
+                                        clearQuoteError()
+                                      }}
+                                    >
+                                      Chọn phòng {cabin.cabinCode}
+                                    </Button>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </Panel>
+          </div>
+
+          {/* 5. Regulations */}
+          <Panel title="Quy định hành trình" subtitle="Áp dụng cho hành khách tham gia chuyến du thuyền.">
+            {detail.regulations.length === 0 ? (
+              <p className={styles.mutedText}>Chưa có quy định bổ sung công bố cho chuyến này.</p>
+            ) : (
+              <div style={{ display: 'grid', gap: 12 }}>
+                {detail.regulations.map(reg => (
+                  <article key={`${reg.code}-${reg.version}`}>
+                    <strong>{reg.title}</strong>
+                    <p className={styles.mutedText} style={{ marginTop: 4 }}>{reg.body}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        {/* Sticky summary & Quote sidebar */}
+        <aside id="sec-quote" className={`${styles.stickyAside} ${styles.anchorSection}`} aria-label="Tóm tắt lựa chọn và báo giá">
+          <Panel title="Tóm tắt lựa chọn">
+            <ul className={styles.summaryList}>
+              <li className={styles.summaryRow}>
+                <span>Tổng số hành khách</span>
+                <strong className={styles.tabular}>{state.totalPassengers} khách</strong>
+              </li>
+              <li className={styles.summaryRow}>
+                <span>Gói dịch vụ chung</span>
+                <strong>{selectedPackage ? selectedPackage.name : 'Chưa chọn'}</strong>
+              </li>
+              <li className={styles.summaryRow}>
+                <span>Số phòng đã chọn</span>
+                <strong className={styles.tabular}>{state.rooms.length} phòng</strong>
+              </li>
+              {state.rooms.map(r => (
+                <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
+                  <span>Phòng {r.cabinCode} ({r.cabinTypeName}, {r.passengerCount} khách)</span>
+                  <span className={styles.priceValue}>{formatVnd(r.approvedRoomPriceVnd)}</span>
+                </li>
+              ))}
+              {state.rooms.length > 0 && selectedPackage && !isQuoteFresh && (
+                <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
+                  <span>Tạm tính chưa báo giá</span>
+                  <span className={styles.priceHighlight}>{formatVnd(estimatedTotal)}</span>
+                </li>
+              )}
+            </ul>
+
+            {availView.canRequestQuote && (
+              <div className={styles.desktopSummaryActions}>
+                {missingStepTarget && (
+                  <a className={styles.jumpLink} href={missingStepTarget.href}>
+                    {missingStepTarget.label} →
+                  </a>
+                )}
+
+                <Button
+                  type="button"
+                  tone={isQuoteFresh ? 'secondary' : 'primary'}
+                  busy={quoting}
+                  disabled={!validation.valid || quoting}
+                  onClick={() => void handleRequestQuoteClick()}
+                >
+                  {quoting ? 'Đang tính báo giá…' : isQuoteFresh ? 'Cập nhật lại báo giá' : 'Xem báo giá'}
+                </Button>
+
+                {quoteError && (
+                  <Notice tone="error" title="Không thể lấy báo giá">
+                    {quoteError}
+                  </Notice>
+                )}
+
+                {quote && isQuoteFresh && (
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    <Notice tone="success" title="Báo giá tham khảo">
+                      <p style={{ margin: '0 0 8px', fontWeight: 600 }}>Báo giá chưa giữ phòng.</p>
+                      <ul className={styles.summaryList}>
+                        {quote.rooms.map(r => (
+                          <li key={r.cruiseCabinId} className={styles.summaryRow}>
+                            <span>Phòng {r.cabinCode} ({r.cabinTypeName}, {r.passengerCount} khách)</span>
+                            <span className={styles.priceValue}>{formatVnd(r.roomPriceVnd)}</span>
+                          </li>
+                        ))}
+                        <li className={styles.summaryRow}>
+                          <span>Tổng tiền phòng</span>
+                          <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
+                        </li>
+                        <li className={styles.summaryRow}>
+                          <span>Gói ({formatVnd(quote.packageUnitPriceVnd)} × {quote.passengerCount} khách)</span>
+                          <span className={styles.priceValue}>{formatVnd(quote.packageTotalVnd)}</span>
+                        </li>
+                        <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
+                          <span>Tổng cộng ({quote.currency})</span>
+                          <span className={styles.priceHighlight}>{formatVnd(quote.totalAmountVnd)}</span>
+                        </li>
+                      </ul>
+                    </Notice>
+
+                    {quoteFlagMismatch ? (
+                      <Notice tone="warning" title="Trạng thái mở bán cần kiểm tra lại">
+                        <p style={{ margin: '0 0 8px' }}>
+                          Trạng thái chuyến vừa thay đổi giữa lúc xem chi tiết và báo giá. Vui lòng tải lại trước khi tiếp tục.
+                        </p>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                          Tải lại trạng thái chuyến
+                        </Button>
+                      </Notice>
+                    ) : canProceedToBooking ? (
+                      <Button type="button" tone="primary" onClick={handleProceedToCheckout}>
+                        Tiếp tục đặt chỗ
+                      </Button>
+                    ) : (
+                      <Notice tone="info" title="Chỉ xem giá · Chưa nhận đặt chỗ">
+                        Bạn có thể chọn thử và xem giá. Chuyến này hiện chưa nhận đặt chỗ.
+                      </Notice>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </Panel>
+        </aside>
+      </div>
+
+      {/* Mobile expandable summary sheet + single sticky bar */}
+      {availView.canRequestQuote && mobileSheetOpen && (
+        <div className={styles.mobileSheet} role="region" aria-label="Chi tiết báo giá nhanh">
+          <div className={styles.filterToolbar}>
+            <strong>{isQuoteFresh && quote ? 'Báo giá tham khảo (chưa giữ phòng)' : 'Tóm tắt lựa chọn'}</strong>
+            <Button type="button" tone="text" size="compact" autoWidth onClick={() => setMobileSheetOpen(false)}>
+              Đóng
+            </Button>
+          </div>
+          {quote && isQuoteFresh ? (
+            <ul className={styles.summaryList}>
+              <li className={styles.summaryRow}>
+                <span>Tổng tiền phòng</span>
+                <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
+              </li>
+              <li className={styles.summaryRow}>
+                <span>Gói ({formatVnd(quote.packageUnitPriceVnd)} × {quote.passengerCount} khách)</span>
+                <span className={styles.priceValue}>{formatVnd(quote.packageTotalVnd)}</span>
+              </li>
+              <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
+                <span>Tổng cộng</span>
+                <span className={styles.priceHighlight}>{formatVnd(quote.totalAmountVnd)}</span>
+              </li>
+            </ul>
+          ) : (
+            <p className={styles.mutedText}>
+              {validation.message ?? `Đã chọn ${state.rooms.length} phòng cho ${state.totalPassengers} khách.`}
+            </p>
+          )}
+        </div>
+      )}
+
+      {availView.canRequestQuote && (
+        <div className={styles.mobileStickyBar} aria-label="Thanh thao tác nhanh">
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen(v => !v)}
+            style={{ background: 'transparent', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }}
+            aria-expanded={mobileSheetOpen}
+          >
+            <div className={styles.mutedText}>
+              {isQuoteFresh && quote ? 'Báo giá (chưa giữ phòng) ▴' : 'Tạm tính lựa chọn ▴'}
+            </div>
+            <strong className={styles.priceHighlight}>
+              {isQuoteFresh && quote ? formatVnd(quote.totalAmountVnd) : formatVnd(estimatedTotal)}
+            </strong>
+          </button>
+          {canProceedToBooking ? (
+            <Button type="button" tone="primary" autoWidth onClick={handleProceedToCheckout}>
+              Tiếp tục đặt chỗ
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              tone="primary"
+              autoWidth
+              busy={quoting}
+              disabled={!validation.valid || quoting}
+              onClick={() => void handleRequestQuoteClick()}
+            >
+              {quoting ? 'Đang tính…' : 'Xem báo giá'}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

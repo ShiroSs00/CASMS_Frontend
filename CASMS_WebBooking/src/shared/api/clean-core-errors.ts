@@ -5,7 +5,20 @@
  */
 
 export type CleanCoreErrorKind = 'http' | 'network' | 'timeout' | 'abort' | 'malformed' | 'config'
-export type CleanCoreErrorContext = 'login' | 'register' | 'activate' | 'me' | 'asset' | 'default'
+export type CleanCoreErrorContext =
+  | 'login'
+  | 'register'
+  | 'activate'
+  | 'me'
+  | 'asset'
+  | 'quote'
+  | 'booking'
+  | 'cancel'
+  | 'profile'
+  | 'claim'
+  | 'qr'
+  | 'phone-auth'
+  | 'default'
 
 export type CleanCoreStructuredIssue = {
   code?: string
@@ -71,6 +84,30 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
   if (context === 'activate' && status === 400) {
     return 'Liên kết hoặc mã kích hoạt không hợp lệ, đã hết hạn hoặc đã được sử dụng.'
   }
+  if (context === 'phone-auth' && status === 400) {
+    return 'Thông tin xác minh hoặc mã OTP chưa hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra lại.'
+  }
+  if (context === 'phone-auth' && status === 409) {
+    return 'Số điện thoại này đã được đăng ký hoặc đang chờ xử lý. Vui lòng đăng nhập hoặc khôi phục mật khẩu.'
+  }
+  if (context === 'booking' && status === 409) {
+    return 'Tình trạng phòng, gói dịch vụ hoặc trạng thái chuyến vừa thay đổi. Vui lòng tải lại để kiểm tra trước khi xác nhận.'
+  }
+  if (context === 'booking' && status === 422) {
+    return 'Thông tin phân bổ phòng hoặc hành khách chưa đáp ứng quy tắc của chuyến. Vui lòng kiểm tra lại từng mục.'
+  }
+  if (context === 'booking' && status === 503) {
+    return 'Hệ thống tạm dừng tiếp nhận giữ chỗ mới. Lựa chọn của bạn vẫn được giữ nguyên, vui lòng kiểm tra lại sau.'
+  }
+  if (context === 'cancel' && status === 409) {
+    return 'Trạng thái đơn đặt chỗ vừa thay đổi (có thể đã được thanh toán hoặc hết hạn). Hệ thống đã tải lại thông tin mới nhất.'
+  }
+  if (context === 'profile' && status === 409) {
+    return 'Hồ sơ của bạn vừa được cập nhật ở nơi khác. Vui lòng tải lại dữ liệu mới nhất trước khi lưu.'
+  }
+  if (context === 'claim' && status === 400) {
+    return 'Mã xác minh chưa đúng hoặc đã hết hạn. Vui lòng kiểm tra lại.'
+  }
   if (status === 400) return 'Dữ liệu gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các trường thông tin.'
   if (status === 401) return 'Phiên đăng nhập đã hết hạn hoặc không còn hợp lệ. Vui lòng đăng nhập lại.'
   if (status === 403) return 'Bạn không có quyền truy cập hoặc thực hiện thao tác trên tài nguyên này.'
@@ -81,7 +118,8 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
       ? 'Yêu cầu không đáp ứng quy tắc nghiệp vụ hiện hành. Vui lòng kiểm tra lại.'
       : 'Dữ liệu không đáp ứng quy tắc nghiệp vụ. Vui lòng kiểm tra lại.'
   }
-  if (status === 503) return 'Dịch vụ thanh toán hoặc hệ thống hiện tạm thời chưa sẵn sàng. Vui lòng thử lại sau.'
+  if (status === 429) return 'Bạn đang gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng chờ một lát rồi thử lại.'
+  if (status === 503) return 'Dịch vụ hiện tạm thời chưa sẵn sàng. Vui lòng thử lại sau.'
   if (status >= 500) return 'Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau ít phút.'
   return 'Yêu cầu chưa thể thực hiện lúc này. Vui lòng thử lại sau.'
 }

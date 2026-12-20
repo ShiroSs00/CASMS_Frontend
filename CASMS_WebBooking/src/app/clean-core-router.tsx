@@ -1,18 +1,29 @@
 import { createBrowserRouter } from 'react-router'
 import {
   CleanCoreCustomerActivatePage,
-  CleanCoreCustomerHomePage,
+  CleanCoreCustomerForgotPasswordPage,
   CleanCoreCustomerLoginPage,
-  CleanCoreCustomerMyBookingsPlaceholder,
   CleanCoreCustomerNotAvailablePage,
+  CleanCoreCustomerProfilePage,
   CleanCoreCustomerRegisterPage,
+  CleanCoreCustomerResetPasswordPage,
 } from '@/features/customer-auth/clean-core'
-import { CleanCorePublicCruisesPage } from '@/features/booking/clean-core'
+import {
+  CleanCoreBookingDetailRoute,
+  CleanCoreCheckoutRoute,
+  CleanCoreCruiseDetailRoute,
+  CleanCoreCruisesCatalogRoute,
+  CleanCoreDiscoveryHomeRoute,
+  CleanCoreMyBookingsRoute,
+  CleanCoreMyTripsRoute,
+  CleanCorePersonalTripRoute,
+} from './CleanCoreRouteWrappers'
+import { CleanCoreBookingLayout } from './layouts/CleanCoreBookingLayout'
 import { RouteErrorPage } from './RouteErrorPage'
 import { RouteLoading } from './RouteLoading'
 
 /**
- * Isolated Clean Core router for WebBooking (CC-FE-01E + SC-FE-R1 FE-09).
+ * Isolated Clean Core router for WebBooking (P04-01 through P04-07).
  */
 export function createCleanCoreBookingRouter() {
   return createBrowserRouter([
@@ -20,15 +31,27 @@ export function createCleanCoreBookingRouter() {
       ErrorBoundary: RouteErrorPage,
       HydrateFallback: RouteLoading,
       children: [
-        { path: '/', Component: CleanCoreCustomerHomePage },
-        { path: '/cruises', Component: CleanCorePublicCruisesPage },
-        { path: '/cruises/:cruiseId', Component: CleanCorePublicCruisesPage },
+        {
+          Component: CleanCoreBookingLayout,
+          children: [
+            { path: '/', Component: CleanCoreDiscoveryHomeRoute },
+            { path: '/cruises', Component: CleanCoreCruisesCatalogRoute },
+            { path: '/cruises/:cruiseId', Component: CleanCoreCruiseDetailRoute },
+            { path: '/cruises/:cruiseId/checkout', Component: CleanCoreCheckoutRoute },
+            { path: '/my-bookings', Component: CleanCoreMyBookingsRoute },
+            { path: '/my-bookings/:bookingId', Component: CleanCoreBookingDetailRoute },
+            { path: '/my-trips', Component: CleanCoreMyTripsRoute },
+            { path: '/my-trips/:bookingId', Component: CleanCorePersonalTripRoute },
+            { path: '/profile', Component: CleanCoreCustomerProfilePage },
+            { path: '*', Component: CleanCoreCustomerNotAvailablePage },
+          ],
+        },
         { path: '/login', Component: CleanCoreCustomerLoginPage },
         { path: '/register', Component: CleanCoreCustomerRegisterPage },
         { path: '/activate', Component: CleanCoreCustomerActivatePage },
         { path: '/activate-booking-account', Component: CleanCoreCustomerActivatePage },
-        { path: '/my-bookings', Component: CleanCoreCustomerMyBookingsPlaceholder },
-        { path: '*', Component: CleanCoreCustomerNotAvailablePage },
+        { path: '/forgot-password', Component: CleanCoreCustomerForgotPasswordPage },
+        { path: '/reset-password', Component: CleanCoreCustomerResetPasswordPage },
       ],
     },
   ])

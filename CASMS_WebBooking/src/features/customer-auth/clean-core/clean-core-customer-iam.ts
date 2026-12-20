@@ -5,7 +5,7 @@
  * - Self-registration sends explicit { username, password, role: 'PASSENGER' } ONLY (no extra fields).
  */
 
-import { cleanCoreRequest } from '../../../shared/api/clean-core-client.ts'
+import { canonicalRevision, cleanCoreRequest } from '../../../shared/api/clean-core-client.ts'
 import { CleanCoreApiError } from '../../../shared/api/clean-core-errors.ts'
 import {
   beginCleanCoreAuthAttempt,
@@ -298,12 +298,25 @@ export async function activateCleanCorePassenger(params: {
   })
 }
 
+const UUID_PATH_SEG = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const ALLOWED_NEXT_PATH_PATTERNS: readonly RegExp[] = [
+  /^\/$/,
+  /^\/cruises$/,
+  new RegExp(`^/cruises/${UUID_PATH_SEG}$`, 'i'),
+  new RegExp(`^/cruises/${UUID_PATH_SEG}/checkout$`, 'i'),
+  /^\/my-bookings$/,
+  new RegExp(`^/my-bookings/${UUID_PATH_SEG}$`, 'i'),
+  /^\/my-trips$/,
+  new RegExp(`^/my-trips/${UUID_PATH_SEG}$`, 'i'),
+  /^\/profile$/,
+]
+
 export function safeCleanCoreCustomerNextPath(raw: string | null | undefined): string {
   const fallback = '/my-bookings'
   if (typeof raw !== 'string') return fallback
   const trimmed = raw.trim()
   if (!trimmed || trimmed !== raw || !trimmed.startsWith('/') || trimmed.startsWith('//')) return fallback
-  if (/%2f|%5c|%00|%0a|%0d/i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return fallback
+  if (/%2f|%5c|%00|%0a|%0d|\.\./i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return fallback
   for (let i = 0; i < trimmed.length; i += 1) {
     const code = trimmed.charCodeAt(i)
     if (code < 0x20 || code === 0x7f || code === 0x5c) return fallback
@@ -318,15 +331,329 @@ export function safeCleanCoreCustomerNextPath(raw: string | null | undefined): s
   if (parsed.origin !== 'https://ocevie.invalid' || parsed.username || parsed.password || parsed.hash) {
     return fallback
   }
-  for (const key of parsed.searchParams.keys()) {
-    if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase()) || key.toLowerCase() === 'next' || key.toLowerCase() === 'returnto') {
+  for (const [key, val] of parsed.searchParams.entries()) {
+    const lower = key.toLowerCase()
+    if (
+      SENSITIVE_QUERY_KEYS.has(lower)
+      || lower === 'next'
+      || lower === 'returnto'
+      || lower === 'otp'
+      || lower === 'code'
+      || (lower === 'passengers' && !/^\d+$/.test(val))
+    ) {
       return fallback
     }
   }
-  if (parsed.pathname === '/my-bookings' || parsed.pathname === '/') {
-    return parsed.pathname
+  if (!ALLOWED_NEXT_PATH_PATTERNS.some(pattern => pattern.test(parsed.pathname))) {
+    return fallback
   }
-  return fallback
+  if (parsed.pathname === '/cruises' && parsed.search) {
+    return `${parsed.pathname}${parsed.search}`
+  }
+  return parsed.pathname
+}
+
+export type PhoneRegistrationResponse = {
+  userId: string
+  username: string
+  normalizedPhone: string
+  phoneVerified: boolean
+}
+
+export type GenericRecoveryResponse = {
+  accepted: boolean
+  message: string
+}
+
+export function validatePhoneInput(phone: string): string | undefined {
+  const trimmed = phone.trim()
+  if (!trimmed) return 'Vui lòng nhập số điện thoại.'
+  if (trimmed.length < 8 || trimmed.length > 40 || !/^[0-9+\s().-]+$/.test(trimmed)) {
+    return 'Số điện thoại chưa đúng định dạng.'
+  }
+  return undefined
+}
+
+export function validatePasswordStrength(password: string, label = 'Mật khẩu'): string | undefined {
+  if (!password) return `Vui lòng nhập ${label.toLowerCase()}.`
+  if (password.length < 12) return `${label} cần tối thiểu 12 ký tự.`
+  if (utf8ByteLength(password) > 72) return `${label} quá dài. Vui lòng sử dụng mật khẩu ngắn hơn.`
+  return undefined
+}
+
+export async function registerCleanCorePassengerByPhone(params: {
+  phone: string
+  password: string
+  fullName?: string
+  dateOfBirth?: string
+  nationality?: string
+  personalEmail?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<PhoneRegistrationResponse> {
+  const body: Record<string, unknown> = {
+    phone: params.phone.trim(),
+    password: params.password,
+  }
+  if (params.fullName?.trim()) body.fullName = params.fullName.trim()
+  if (params.dateOfBirth?.trim()) body.dateOfBirth = params.dateOfBirth.trim()
+  if (params.nationality?.trim()) body.nationality = params.nationality.trim().toUpperCase()
+  if (params.personalEmail?.trim()) body.personalEmail = params.personalEmail.trim()
+
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/register-phone',
+    auth: 'public',
+    context: 'phone-auth',
+    body,
+    signal: params.signal,
+    decode: (raw, status): PhoneRegistrationResponse => {
+      if (status !== 201 || !isRecord(raw) || typeof raw.userId !== 'string' || !STRICT_UUID.test(raw.userId)) {
+        throw new CleanCoreApiError({
+          message: 'Phản hồi đăng ký bằng số điện thoại không hợp lệ.',
+          status: status === 201 ? 502 : status,
+          kind: 'malformed',
+          code: 'INVALID_PHONE_REGISTER_DTO',
+        })
+      }
+      return {
+        userId: raw.userId,
+        username: typeof raw.username === 'string' ? raw.username : '',
+        normalizedPhone: typeof raw.normalizedPhone === 'string' ? raw.normalizedPhone : params.phone.trim(),
+        phoneVerified: raw.phoneVerified === true,
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function activateCleanCorePassengerByPhone(params: {
+  phone: string
+  otpCode: string
+  password: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<void> {
+  await cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/activate-passenger',
+    auth: 'public',
+    context: 'phone-auth',
+    body: {
+      phone: params.phone.trim(),
+      otpCode: params.otpCode.trim(),
+      password: params.password,
+    },
+    signal: params.signal,
+    decode: (_raw, status) => {
+      if (status !== 204) {
+        throw new CleanCoreApiError({
+          message: 'Phản hồi kích hoạt tài khoản qua OTP không đúng định dạng mong đợi.',
+          status,
+          kind: 'malformed',
+          code: 'UNEXPECTED_ACTIVATION_STATUS',
+        })
+      }
+      return undefined
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function resendCleanCorePassengerActivation(params: {
+  phone: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<GenericRecoveryResponse> {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/activate-passenger/resend',
+    auth: 'public',
+    context: 'phone-auth',
+    body: { phone: params.phone.trim() },
+    signal: params.signal,
+    decode: (raw): GenericRecoveryResponse => {
+      if (!isRecord(raw)) {
+        return { accepted: true, message: 'Nếu số điện thoại hợp lệ, mã xác minh sẽ được gửi.' }
+      }
+      return {
+        accepted: raw.accepted === true,
+        message: typeof raw.message === 'string' && raw.message.trim()
+          ? raw.message.trim()
+          : 'Nếu số điện thoại hợp lệ, mã xác minh sẽ được gửi.',
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function requestCleanCoreForgotPassword(params: {
+  phone: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<GenericRecoveryResponse> {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/forgot-password',
+    auth: 'public',
+    context: 'phone-auth',
+    body: { phone: params.phone.trim() },
+    signal: params.signal,
+    decode: (raw): GenericRecoveryResponse => {
+      if (!isRecord(raw)) {
+        return { accepted: true, message: 'Nếu tài khoản tồn tại, hướng dẫn khôi phục đã được tiếp nhận.' }
+      }
+      return {
+        accepted: raw.accepted === true,
+        message: typeof raw.message === 'string' && raw.message.trim()
+          ? raw.message.trim()
+          : 'Nếu tài khoản tồn tại, hướng dẫn khôi phục đã được tiếp nhận.',
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function resetCleanCorePassword(params: {
+  phone: string
+  code: string
+  newPassword: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<void> {
+  await cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/reset-password',
+    auth: 'public',
+    context: 'phone-auth',
+    body: {
+      phone: params.phone.trim(),
+      code: params.code.trim(),
+      newPassword: params.newPassword,
+    },
+    signal: params.signal,
+    decode: (_raw, status) => {
+      if (status !== 204) {
+        throw new CleanCoreApiError({
+          message: 'Phản hồi đặt lại mật khẩu không đúng định dạng mong đợi.',
+          status,
+          kind: 'malformed',
+          code: 'UNEXPECTED_RESET_STATUS',
+        })
+      }
+      return undefined
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function changeCleanCorePassword(params: {
+  currentPassword: string
+  newPassword: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<void> {
+  await cleanCoreRequest({
+    method: 'POST',
+    path: '/auth/change-password',
+    auth: 'required',
+    context: 'phone-auth',
+    body: {
+      currentPassword: params.currentPassword,
+      newPassword: params.newPassword,
+    },
+    signal: params.signal,
+    decode: (_raw, status) => {
+      if (status !== 204) {
+        throw new CleanCoreApiError({
+          message: 'Phản hồi đổi mật khẩu không đúng định dạng mong đợi.',
+          status,
+          kind: 'malformed',
+          code: 'UNEXPECTED_CHANGE_PASSWORD_STATUS',
+        })
+      }
+      return undefined
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type CustomerProfileView = {
+  userId: string
+  username: string
+  normalizedPhone: string | null
+  phoneVerified: boolean
+  fullName: string | null
+  dateOfBirth: string | null
+  nationality: string | null
+  personalEmail: string | null
+  emailVerified: boolean
+  revision: number
+}
+
+function decodeCustomerProfile(raw: unknown): CustomerProfileView {
+  if (!isRecord(raw) || typeof raw.userId !== 'string' || !STRICT_UUID.test(raw.userId)) {
+    throw new CleanCoreApiError({
+      message: 'Dữ liệu hồ sơ hành khách không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_PASSENGER_PROFILE',
+    })
+  }
+  return {
+    userId: raw.userId,
+    username: typeof raw.username === 'string' ? raw.username : '',
+    normalizedPhone: typeof raw.normalizedPhone === 'string' && raw.normalizedPhone.trim() ? raw.normalizedPhone.trim() : null,
+    phoneVerified: raw.phoneVerified === true,
+    fullName: typeof raw.fullName === 'string' && raw.fullName.trim() ? raw.fullName.trim() : null,
+    dateOfBirth: typeof raw.dateOfBirth === 'string' && raw.dateOfBirth.trim() ? raw.dateOfBirth.trim() : null,
+    nationality: typeof raw.nationality === 'string' && raw.nationality.trim() ? raw.nationality.trim() : null,
+    personalEmail: typeof raw.personalEmail === 'string' && raw.personalEmail.trim() ? raw.personalEmail.trim() : null,
+    emailVerified: raw.emailVerified === true,
+    revision: typeof raw.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : 0,
+  }
+}
+
+export function getCleanCoreCustomerProfile(params: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/passenger/me/profile',
+    auth: 'required',
+    context: 'profile',
+    signal: params.signal,
+    decode: decodeCustomerProfile,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function updateCleanCoreCustomerProfile(params: {
+  body: {
+    revision: number
+    fullName?: string | null
+    dateOfBirth?: string | null
+    nationality?: string | null
+    personalEmail?: string | null
+  }
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const rev = canonicalRevision(params.body.revision)
+  const payload: Record<string, unknown> = { revision: rev }
+  if (params.body.fullName !== undefined) payload.fullName = params.body.fullName?.trim() || null
+  if (params.body.dateOfBirth !== undefined) payload.dateOfBirth = params.body.dateOfBirth?.trim() || null
+  if (params.body.nationality !== undefined) payload.nationality = params.body.nationality?.trim().toUpperCase() || null
+  if (params.body.personalEmail !== undefined) payload.personalEmail = params.body.personalEmail?.trim() || null
+
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: '/passenger/me/profile',
+    auth: 'required',
+    context: 'profile',
+    body: payload,
+    signal: params.signal,
+    decode: decodeCustomerProfile,
+    fetchImpl: params.fetchImpl,
+  })
 }
 
 export function captureCleanCorePassengerActivationToken(browser: Pick<Window, 'location' | 'history'>): string | null {

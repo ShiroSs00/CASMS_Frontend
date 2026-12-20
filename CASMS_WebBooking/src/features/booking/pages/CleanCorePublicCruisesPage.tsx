@@ -1,261 +1,774 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router'
-import { Badge, Button, Empty, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Badge, Button, CleanCoreDateInput, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
-  getPublicCruiseDetail,
   listPublicCruises,
+  PUBLIC_CRUISE_SORT_OPTIONS,
   PUBLIC_SALE_STATE_LABELS,
-  requestPublicCruiseQuote,
-  resolvePublicCruiseCta,
-  type PublicCruiseDetail,
-  type PublicCruiseQuoteResponse,
+  resolvePublicCruiseAvailabilityView,
+  validatePublicCruiseFilters,
+  type PublicCruiseSaleState,
+  type PublicCruiseSort,
   type PublicCruiseSummary,
 } from '../api/clean-core-public-booking-api'
+import { formatDateTimeIct, formatDurationLabel, formatVnd } from '../lib/clean-core-format'
+import styles from './CleanCoreBooking.module.css'
 
-function formatVnd(amount: number | null): string {
-  if (amount === null || !Number.isFinite(amount)) return 'Liên hệ'
-  return `${Math.round(amount).toLocaleString('vi-VN')} ₫`
+const PAGE_SIZE = 12
+
+type FilterState = {
+  q: string
+  originPortCode: string
+  destinationPortCode: string
+  departureFrom: string
+  departureTo: string
+  passengers: string
+  minDays: string
+  maxDays: string
+  minPriceVnd: string
+  maxPriceVnd: string
+  country: string
+  saleState: string
+  sort: PublicCruiseSort
 }
 
-function formatDateIct(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(d)
+function readFiltersFromParams(sp: URLSearchParams): FilterState {
+  const sortRaw = sp.get('sort') ?? 'DEPARTURE_ASC'
+  const validSort = PUBLIC_CRUISE_SORT_OPTIONS.some(o => o.value === sortRaw)
+    ? (sortRaw as PublicCruiseSort)
+    : 'DEPARTURE_ASC'
+  return {
+    q: sp.get('q') ?? '',
+    originPortCode: sp.get('originPortCode') ?? '',
+    destinationPortCode: sp.get('destinationPortCode') ?? '',
+    departureFrom: sp.get('departureFrom') ?? '',
+    departureTo: sp.get('departureTo') ?? '',
+    passengers: sp.get('passengers') ?? '',
+    minDays: sp.get('minDays') ?? '',
+    maxDays: sp.get('maxDays') ?? '',
+    minPriceVnd: sp.get('minPriceVnd') ?? '',
+    maxPriceVnd: sp.get('maxPriceVnd') ?? '',
+    country: sp.get('country') ?? '',
+    saleState: sp.get('saleState') ?? '',
+    sort: validSort,
+  }
 }
 
-export function CleanCorePublicCruisesPage() {
+function resolveVerifiedOriginPortImage(originPortCode: string | null): { src: string; alt: string } | null {
+  if (!originPortCode) return null
+  const upper = originPortCode.trim().toUpperCase()
+  if (upper.startsWith('F1-HL-')) {
+    return { src: '/images/ports/ha-long-bay.webp', alt: 'Vịnh Hạ Long' }
+  }
+  if (upper.startsWith('F1-DN-')) {
+    return { src: '/images/ports/da-nang-panorama.webp', alt: 'Bờ biển Đà Nẵng' }
+  }
+  return null
+}
+
+function parseOptionalInt(raw: string): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const n = Number(trimmed)
+  return Number.isFinite(n) ? n : undefined
+}
+
+export function CleanCorePublicCruisesPage({
+  isHome = false,
+  isAuthenticated = false,
+}: {
+  isHome?: boolean
+  isAuthenticated?: boolean
+}) {
   const navigate = useNavigate()
-  const { cruiseId } = useParams<{ cruiseId?: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
 
-  const [cruises, setCruises] = useState<readonly PublicCruiseSummary[]>([])
-  const [detail, setDetail] = useState<PublicCruiseDetail | null>(null)
+  const searchKey = searchParams.toString()
+  const [syncedSearchKey, setSyncedSearchKey] = useState(searchKey)
+  const [draft, setDraft] = useState<FilterState>(() => readFiltersFromParams(searchParams))
+  const [debouncedQ, setDebouncedQ] = useState(() => readFiltersFromParams(searchParams).q)
+
+  if (syncedSearchKey !== searchKey) {
+    setSyncedSearchKey(searchKey)
+    const next = readFiltersFromParams(searchParams)
+    setDraft(next)
+    setDebouncedQ(next.q)
+  }
+
+  const [showAdvanced, setShowAdvanced] = useState(
+    () =>
+      Boolean(
+        draft.destinationPortCode
+        || draft.minDays
+        || draft.maxDays
+        || draft.minPriceVnd
+        || draft.maxPriceVnd
+        || draft.country
+        || draft.saleState,
+      ),
+  )
+
+  const [items, setItems] = useState<readonly PublicCruiseSummary[]>([])
+  const [knownPorts, setKnownPorts] = useState<readonly { code: string; name: string }[]>([])
+  const [page, setPage] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
   const [settledKey, setSettledKey] = useState('')
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const requestSeqRef = useRef(0)
 
-  const requestKey = `${cruiseId ?? 'list'}|${reloadTick}`
-  const loading = settledKey !== requestKey
-
-  // Quote inputs (preserved on recoverable quote rejection)
-  const [packageId, setPackageId] = useState('')
-  const [cabinTypeId, setCabinTypeId] = useState('')
-  const [cabinQty, setCabinQty] = useState('1')
-  const [passengerCount, setPassengerCount] = useState('2')
-  const [quoting, setQuoting] = useState(false)
-  const [quoteError, setQuoteError] = useState<string | null>(null)
-  const [quote, setQuote] = useState<PublicCruiseQuoteResponse | null>(null)
-
+  // Debounce text search input
   useEffect(() => {
-    const controller = new AbortController()
-    if (cruiseId) {
-      getPublicCruiseDetail({ cruiseId, signal: controller.signal })
-        .then(res => {
-          if (!controller.signal.aborted) {
-            setDetail(res)
-            setPackageId(prev => (prev && res.packages.some(p => p.id === prev) ? prev : res.packages[0]?.id ?? ''))
-            setCabinTypeId(prev => (prev && res.cabinTypes.some(c => c.cabinTypeId === prev) ? prev : res.cabinTypes[0]?.cabinTypeId ?? ''))
-            setError(null)
-            setSettledKey(requestKey)
-          }
-        })
-        .catch(err => {
-          if (controller.signal.aborted) return
-          if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-          setDetail(null)
-          setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải thông tin chuyến du thuyền.')
-          setSettledKey(requestKey)
-        })
-    } else {
-      listPublicCruises({ signal: controller.signal })
-        .then(list => {
-          if (!controller.signal.aborted) {
-            setCruises(list)
-            setDetail(null)
-            setError(null)
-            setSettledKey(requestKey)
-          }
-        })
-        .catch(err => {
-          if (controller.signal.aborted) return
-          if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-          setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách chuyến du thuyền.')
-          setSettledKey(requestKey)
-        })
-    }
-    return () => controller.abort()
-  }, [cruiseId, requestKey])
+    const timer = window.setTimeout(() => {
+      setDebouncedQ(draft.q)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draft.q])
 
-  async function handleRequestQuote(e: FormEvent) {
-    e.preventDefault()
-    if (!detail || quoting) return
-    const cta = resolvePublicCruiseCta(detail)
-    if (!cta.canRequestQuote) return
-    const qty = Number(cabinQty)
-    const pax = Number(passengerCount)
-    if (!packageId || !cabinTypeId || !Number.isInteger(qty) || qty < 1 || !Number.isInteger(pax) || pax < 1) {
-      setQuoteError('Vui lòng chọn gói dịch vụ chung, hạng phòng và số lượng hợp lệ.')
-      return
+  const parsedPassengers = parseOptionalInt(draft.passengers)
+  const parsedMinDays = parseOptionalInt(draft.minDays)
+  const parsedMaxDays = parseOptionalInt(draft.maxDays)
+  const parsedMinPrice = parseOptionalInt(draft.minPriceVnd)
+  const parsedMaxPrice = parseOptionalInt(draft.maxPriceVnd)
+
+  const filterErrors = useMemo(
+    () =>
+      validatePublicCruiseFilters({
+        departureFrom: draft.departureFrom || undefined,
+        departureTo: draft.departureTo || undefined,
+        minDays: parsedMinDays,
+        maxDays: parsedMaxDays,
+        minPriceVnd: parsedMinPrice,
+        maxPriceVnd: parsedMaxPrice,
+        passengers: parsedPassengers,
+      }),
+    [draft.departureFrom, draft.departureTo, parsedMaxDays, parsedMaxPrice, parsedMinDays, parsedMinPrice, parsedPassengers],
+  )
+
+  const hasFilterValidationError = Boolean(
+    filterErrors.departureRange || filterErrors.daysRange || filterErrors.priceRange || filterErrors.passengers,
+  )
+
+  const activeQueryKey = JSON.stringify({
+    q: debouncedQ.trim(),
+    originPortCode: draft.originPortCode,
+    destinationPortCode: draft.destinationPortCode.trim(),
+    departureFrom: draft.departureFrom,
+    departureTo: draft.departureTo,
+    passengers: parsedPassengers,
+    minDays: parsedMinDays,
+    maxDays: parsedMaxDays,
+    minPriceVnd: parsedMinPrice,
+    maxPriceVnd: parsedMaxPrice,
+    country: draft.country.trim().toUpperCase(),
+    saleState: draft.saleState,
+    sort: draft.sort,
+  })
+
+  // Sync URL params on /cruises when filters change
+  useEffect(() => {
+    if (isHome || hasFilterValidationError) return
+    const nextParams = new URLSearchParams()
+    if (debouncedQ.trim()) nextParams.set('q', debouncedQ.trim())
+    if (draft.originPortCode) nextParams.set('originPortCode', draft.originPortCode)
+    if (draft.destinationPortCode.trim()) nextParams.set('destinationPortCode', draft.destinationPortCode.trim())
+    if (draft.departureFrom) nextParams.set('departureFrom', draft.departureFrom)
+    if (draft.departureTo) nextParams.set('departureTo', draft.departureTo)
+    if (draft.passengers.trim()) nextParams.set('passengers', draft.passengers.trim())
+    if (draft.minDays.trim()) nextParams.set('minDays', draft.minDays.trim())
+    if (draft.maxDays.trim()) nextParams.set('maxDays', draft.maxDays.trim())
+    if (draft.minPriceVnd.trim()) nextParams.set('minPriceVnd', draft.minPriceVnd.trim())
+    if (draft.maxPriceVnd.trim()) nextParams.set('maxPriceVnd', draft.maxPriceVnd.trim())
+    if (draft.country.trim()) nextParams.set('country', draft.country.trim().toUpperCase())
+    if (draft.saleState) nextParams.set('saleState', draft.saleState)
+    if (draft.sort && draft.sort !== 'DEPARTURE_ASC') nextParams.set('sort', draft.sort)
+
+    if (nextParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextParams, { replace: true })
     }
-    setQuoting(true)
-    setQuoteError(null)
-    try {
-      const res = await requestPublicCruiseQuote({
-        cruiseId: detail.id,
-        body: {
-          packageId,
-          passengerCount: pax,
-          cabinSelections: [{ cabinTypeId, quantity: qty }],
-        },
+  }, [
+    activeQueryKey,
+    debouncedQ,
+    draft.country,
+    draft.departureFrom,
+    draft.departureTo,
+    draft.destinationPortCode,
+    draft.maxDays,
+    draft.maxPriceVnd,
+    draft.minDays,
+    draft.minPriceVnd,
+    draft.originPortCode,
+    draft.passengers,
+    draft.saleState,
+    draft.sort,
+    hasFilterValidationError,
+    isHome,
+    searchParams,
+    setSearchParams,
+  ])
+
+  const requestKey = `${activeQueryKey}|${reloadTick}`
+  const loading = !hasFilterValidationError && settledKey !== requestKey
+
+  // Fetch page 0 whenever filters change
+  useEffect(() => {
+    if (hasFilterValidationError) return
+    const controller = new AbortController()
+    const seq = ++requestSeqRef.current
+
+    listPublicCruises({
+      q: debouncedQ.trim() || undefined,
+      originPortCode: draft.originPortCode || undefined,
+      destinationPortCode: draft.destinationPortCode.trim() || undefined,
+      departureFrom: draft.departureFrom || undefined,
+      departureTo: draft.departureTo || undefined,
+      passengers: parsedPassengers,
+      minDays: parsedMinDays,
+      maxDays: parsedMaxDays,
+      minPriceVnd: parsedMinPrice,
+      maxPriceVnd: parsedMaxPrice,
+      country: draft.country.trim() || undefined,
+      saleState: (draft.saleState || undefined) as PublicCruiseSaleState | undefined,
+      sort: draft.sort,
+      page: 0,
+      size: PAGE_SIZE,
+      signal: controller.signal,
+    })
+      .then(list => {
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return
+        const eligible = list.filter(c => c.publicDisplayEligible)
+        setItems(eligible)
+        setPage(0)
+        setHasMore(list.length >= PAGE_SIZE)
+        setError(null)
+        setKnownPorts(prev => {
+          const map = new Map(prev.map(p => [p.code, p.name]))
+          for (const c of eligible) {
+            if (c.originPortCode && c.originPortName) {
+              map.set(c.originPortCode, c.originPortName)
+            }
+          }
+          return [...map.entries()]
+            .map(([code, name]) => ({ code, name }))
+            .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+        })
+        setSettledKey(requestKey)
       })
-      setQuote(res)
+      .catch(err => {
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách chuyến du thuyền.')
+        setSettledKey(requestKey)
+      })
+
+    return () => controller.abort()
+  }, [
+    debouncedQ,
+    draft.country,
+    draft.departureFrom,
+    draft.departureTo,
+    draft.destinationPortCode,
+    draft.originPortCode,
+    draft.saleState,
+    draft.sort,
+    hasFilterValidationError,
+    parsedMaxDays,
+    parsedMaxPrice,
+    parsedMinDays,
+    parsedMinPrice,
+    parsedPassengers,
+    requestKey,
+  ])
+
+  async function handleLoadMore() {
+    if (loadingMore || loading || !hasMore || hasFilterValidationError) return
+    const nextPage = page + 1
+    const seq = requestSeqRef.current
+    setLoadingMore(true)
+    setError(null)
+    try {
+      const list = await listPublicCruises({
+        q: debouncedQ.trim() || undefined,
+        originPortCode: draft.originPortCode || undefined,
+        destinationPortCode: draft.destinationPortCode.trim() || undefined,
+        departureFrom: draft.departureFrom || undefined,
+        departureTo: draft.departureTo || undefined,
+        passengers: parsedPassengers,
+        minDays: parsedMinDays,
+        maxDays: parsedMaxDays,
+        minPriceVnd: parsedMinPrice,
+        maxPriceVnd: parsedMaxPrice,
+        country: draft.country.trim() || undefined,
+        saleState: (draft.saleState || undefined) as PublicCruiseSaleState | undefined,
+        sort: draft.sort,
+        page: nextPage,
+        size: PAGE_SIZE,
+      })
+      if (seq !== requestSeqRef.current) return
+      const eligible = list.filter(c => c.publicDisplayEligible)
+      setItems(prev => {
+        const seen = new Set(prev.map(i => i.id))
+        const merged = [...prev]
+        for (const item of eligible) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id)
+            merged.push(item)
+          }
+        }
+        return merged
+      })
+      setPage(nextPage)
+      setHasMore(list.length >= PAGE_SIZE)
     } catch (err) {
-      setQuote(null)
-      if (err instanceof CleanCoreApiError && (err.status === 409 || err.status === 422)) {
-        setQuoteError('Điều kiện mở bán hoặc số phòng trống vừa thay đổi. Đã tải lại trạng thái mới nhất; lựa chọn của bạn vẫn được giữ nguyên.')
-        setReloadTick(t => t + 1)
-      } else {
-        setQuoteError(err instanceof CleanCoreApiError ? err.message : 'Không thể lấy báo giá lúc này.')
-      }
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải thêm chuyến du thuyền.')
     } finally {
-      setQuoting(false)
+      setLoadingMore(false)
     }
   }
 
+  function clearAllFilters() {
+    const empty: FilterState = {
+      q: '',
+      originPortCode: '',
+      destinationPortCode: '',
+      departureFrom: '',
+      departureTo: '',
+      passengers: '',
+      minDays: '',
+      maxDays: '',
+      minPriceVnd: '',
+      maxPriceVnd: '',
+      country: '',
+      saleState: '',
+      sort: 'DEPARTURE_ASC',
+    }
+    setDraft(empty)
+    setDebouncedQ('')
+    if (!isHome) setSearchParams({}, { replace: true })
+  }
+
+  function handleHomeSearchSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (hasFilterValidationError) return
+    const nextParams = new URLSearchParams()
+    if (draft.q.trim()) nextParams.set('q', draft.q.trim())
+    if (draft.originPortCode) nextParams.set('originPortCode', draft.originPortCode)
+    if (draft.departureFrom) nextParams.set('departureFrom', draft.departureFrom)
+    if (draft.passengers.trim()) nextParams.set('passengers', draft.passengers.trim())
+    const qs = nextParams.toString()
+    navigate(qs ? `/cruises?${qs}` : '/cruises')
+  }
+
+  const activeChips: { key: string; label: string; onClear: () => void }[] = []
+  if (draft.q.trim()) activeChips.push({ key: 'q', label: `Từ khóa: ${draft.q.trim()}`, onClear: () => setDraft(d => ({ ...d, q: '' })) })
+  if (draft.originPortCode) {
+    const portLabel = knownPorts.find(p => p.code === draft.originPortCode)?.name ?? draft.originPortCode
+    activeChips.push({ key: 'origin', label: `Nơi đi: ${portLabel}`, onClear: () => setDraft(d => ({ ...d, originPortCode: '' })) })
+  }
+  if (draft.departureFrom) activeChips.push({ key: 'from', label: `Từ ngày: ${draft.departureFrom}`, onClear: () => setDraft(d => ({ ...d, departureFrom: '' })) })
+  if (draft.departureTo) activeChips.push({ key: 'to', label: `Đến ngày: ${draft.departureTo}`, onClear: () => setDraft(d => ({ ...d, departureTo: '' })) })
+  if (draft.passengers.trim()) activeChips.push({ key: 'pax', label: `${draft.passengers.trim()} khách`, onClear: () => setDraft(d => ({ ...d, passengers: '' })) })
+  if (draft.saleState) {
+    const st = PUBLIC_SALE_STATE_LABELS[draft.saleState as PublicCruiseSaleState] ?? draft.saleState
+    activeChips.push({ key: 'state', label: `Trạng thái: ${st}`, onClear: () => setDraft(d => ({ ...d, saleState: '' })) })
+  }
+  if (draft.minPriceVnd || draft.maxPriceVnd) {
+    activeChips.push({
+      key: 'price',
+      label: `Giá phòng: ${draft.minPriceVnd ? formatVnd(Number(draft.minPriceVnd)) : '0 ₫'} – ${draft.maxPriceVnd ? formatVnd(Number(draft.maxPriceVnd)) : 'không giới hạn'}`,
+      onClear: () => setDraft(d => ({ ...d, minPriceVnd: '', maxPriceVnd: '' })),
+    })
+  }
+  if (draft.minDays || draft.maxDays) {
+    activeChips.push({
+      key: 'days',
+      label: `Thời lượng: ${draft.minDays || '1'}–${draft.maxDays || '∞'} ngày`,
+      onClear: () => setDraft(d => ({ ...d, minDays: '', maxDays: '' })),
+    })
+  }
+
   return (
-    <main style={{ maxWidth: 1120, margin: '0 auto', padding: '24px 16px 64px', display: 'grid', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ margin: 0 }}>{cruiseId && detail ? detail.title : 'Khám phá chuyến du thuyền OceVie'}</h1>
-          <p style={{ margin: '6px 0 0', color: 'var(--muted, #506777)' }}>
-            {cruiseId
-              ? 'Thông tin hải trình công bố, hạng phòng và gói dịch vụ chung cho hành khách.'
-              : 'Danh sách các chuyến du thuyền công khai theo trạng thái mở bán thực tế.'}
+    <div className={styles.container}>
+      {isHome ? (
+        <section className={styles.hero} aria-label="Giới thiệu OceVie">
+          <img
+            src="/images/ports/ha-long-bay.webp"
+            alt=""
+            className={styles.heroMedia}
+            aria-hidden="true"
+          />
+          <div className={styles.heroContent}>
+            <p className={styles.eyebrow}>HẢI TRÌNH DU THUYỀN OCEVIE</p>
+            <h1 className={styles.heroTitle}>Tìm chuyến du thuyền cho kỳ nghỉ của bạn</h1>
+            <p className={styles.heroSubtitle}>
+              Xem lịch trình công bố, so sánh quyền lợi các gói dịch vụ, chọn phòng theo nhu cầu và xem báo giá tham khảo trước khi đăng nhập.
+            </p>
+            <div className={styles.heroActions}>
+              <Button type="button" tone="primary" autoWidth onClick={() => navigate('/cruises')}>
+                Khám phá tất cả chuyến
+              </Button>
+              {isAuthenticated ? (
+                <>
+                  <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/my-bookings')}>
+                    Đơn tôi đặt
+                  </Button>
+                  <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/my-trips')}>
+                    Chuyến tôi tham gia
+                  </Button>
+                </>
+              ) : (
+                <Link to="/login" style={{ color: '#ffffff', fontWeight: 600, textDecoration: 'underline' }}>
+                  Đăng nhập tài khoản hành khách
+                </Link>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <header>
+          <h1 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>Khám phá chuyến du thuyền OceVie</h1>
+          <p className={styles.mutedText} style={{ marginTop: 6 }}>
+            Lọc theo điểm khởi hành, thời gian, ngân sách phòng và số khách. Giá hiển thị tách rõ giá phòng khởi điểm và gói dịch vụ theo từng khách.
           </p>
+        </header>
+      )}
+
+      <form
+        className={styles.filterPanel}
+        onSubmit={isHome ? handleHomeSearchSubmit : e => e.preventDefault()}
+        noValidate
+        aria-label="Bộ lọc tìm kiếm chuyến du thuyền"
+      >
+        <div className={styles.filterPrimaryRow}>
+          <Field htmlFor="cc-filter-q" label="Tìm chuyến, tàu hoặc điểm đến">
+            <input
+              id="cc-filter-q"
+              type="search"
+              placeholder="Tên tàu hoặc điểm đến"
+              value={draft.q}
+              onChange={e => setDraft(d => ({ ...d, q: e.target.value }))}
+            />
+          </Field>
+
+          <Field htmlFor="cc-filter-origin" label="Cảng khởi hành">
+            <select
+              id="cc-filter-origin"
+              value={draft.originPortCode}
+              onChange={e => setDraft(d => ({ ...d, originPortCode: e.target.value }))}
+            >
+              <option value="">Tất cả cảng khởi hành</option>
+              {knownPorts.map(port => (
+                <option key={port.code} value={port.code}>
+                  {port.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field htmlFor="cc-filter-from" label="Khởi hành từ ngày (dd/MM/yyyy)" error={filterErrors.departureRange}>
+            <CleanCoreDateInput
+              id="cc-filter-from"
+              value={draft.departureFrom}
+              onChangeIso={nextIso => setDraft(d => ({ ...d, departureFrom: nextIso.startsWith('PARTIAL:') || nextIso.startsWith('INVALID:') ? '' : nextIso }))}
+            />
+          </Field>
+
+          <Field htmlFor="cc-filter-pax" label="Số hành khách" error={filterErrors.passengers}>
+            <input
+              id="cc-filter-pax"
+              type="number"
+              min={1}
+              step={1}
+              placeholder="Ví dụ: 2"
+              value={draft.passengers}
+              onChange={e => setDraft(d => ({ ...d, passengers: e.target.value }))}
+            />
+          </Field>
+
+          {isHome && (
+            <Button type="submit" tone="primary" autoWidth disabled={hasFilterValidationError}>
+              Tìm chuyến
+            </Button>
+          )}
         </div>
-        <Button type="button" tone="secondary" autoWidth onClick={() => navigate(cruiseId ? '/cruises' : '/')}>
-          {cruiseId ? 'Quay lại danh sách chuyến' : 'Về trang chủ'}
-        </Button>
-      </div>
 
-      {error && <Notice tone="error" title="Không thể tải dữ liệu">{error}</Notice>}
-      {loading && <Loading label="Đang tải dữ liệu chuyến du thuyền…" />}
+        {!isHome && (
+          <>
+            <div className={styles.filterToolbar}>
+              <div className={styles.actionRow}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  aria-expanded={showAdvanced}
+                  onClick={() => setShowAdvanced(v => !v)}
+                >
+                  {showAdvanced ? 'Ẩn bộ lọc nâng cao' : 'Bộ lọc nâng cao'}
+                </Button>
+                {activeChips.length > 0 && (
+                  <Button type="button" tone="text" size="compact" autoWidth onClick={clearAllFilters}>
+                    Xóa tất cả bộ lọc
+                  </Button>
+                )}
+              </div>
 
-      {!loading && !cruiseId && (
-        cruises.length === 0 ? (
-          <Panel><Empty title="Hiện chưa có chuyến du thuyền nào được công bố" /></Panel>
-        ) : (
-          <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))' }}>
-            {cruises.map(c => {
-              const cta = resolvePublicCruiseCta(c)
+              <div style={{ minWidth: 220 }}>
+                <Field htmlFor="cc-filter-sort" label="Sắp xếp theo">
+                  <select
+                    id="cc-filter-sort"
+                    value={draft.sort}
+                    onChange={e => setDraft(d => ({ ...d, sort: e.target.value as PublicCruiseSort }))}
+                  >
+                    {PUBLIC_CRUISE_SORT_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+            </div>
+
+            {showAdvanced && (
+              <div className={styles.filterAdvancedRow}>
+                <Field htmlFor="cc-filter-to" label="Khởi hành đến ngày (dd/MM/yyyy)">
+                  <CleanCoreDateInput
+                    id="cc-filter-to"
+                    value={draft.departureTo}
+                    onChangeIso={nextIso => setDraft(d => ({ ...d, departureTo: nextIso.startsWith('PARTIAL:') || nextIso.startsWith('INVALID:') ? '' : nextIso }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-dest" label="Mã điểm đến (nếu có)">
+                  <input
+                    id="cc-filter-dest"
+                    type="text"
+                    placeholder="Ví dụ: F1-HL-CV"
+                    value={draft.destinationPortCode}
+                    onChange={e => setDraft(d => ({ ...d, destinationPortCode: e.target.value }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-min-days" label="Số ngày tối thiểu" error={filterErrors.daysRange}>
+                  <input
+                    id="cc-filter-min-days"
+                    type="number"
+                    min={1}
+                    value={draft.minDays}
+                    onChange={e => setDraft(d => ({ ...d, minDays: e.target.value }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-max-days" label="Số ngày tối đa">
+                  <input
+                    id="cc-filter-max-days"
+                    type="number"
+                    min={1}
+                    value={draft.maxDays}
+                    onChange={e => setDraft(d => ({ ...d, maxDays: e.target.value }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-min-price" label="Giá phòng từ (VND)" error={filterErrors.priceRange}>
+                  <input
+                    id="cc-filter-min-price"
+                    type="number"
+                    min={0}
+                    step={100000}
+                    placeholder="Ví dụ: 2000000"
+                    value={draft.minPriceVnd}
+                    onChange={e => setDraft(d => ({ ...d, minPriceVnd: e.target.value }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-max-price" label="Giá phòng đến (VND)">
+                  <input
+                    id="cc-filter-max-price"
+                    type="number"
+                    min={0}
+                    step={100000}
+                    placeholder="Ví dụ: 6000000"
+                    value={draft.maxPriceVnd}
+                    onChange={e => setDraft(d => ({ ...d, maxPriceVnd: e.target.value }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-country" label="Quốc gia">
+                  <input
+                    id="cc-filter-country"
+                    type="text"
+                    maxLength={2}
+                    placeholder="VN"
+                    value={draft.country}
+                    onChange={e => setDraft(d => ({ ...d, country: e.target.value }))}
+                  />
+                </Field>
+
+                <Field htmlFor="cc-filter-state" label="Trạng thái mở bán">
+                  <select
+                    id="cc-filter-state"
+                    value={draft.saleState}
+                    onChange={e => setDraft(d => ({ ...d, saleState: e.target.value }))}
+                  >
+                    <option value="">Tất cả trạng thái</option>
+                    <option value="OPEN">Đang mở bán</option>
+                    <option value="NOT_YET_OPEN">Sắp mở bán</option>
+                    <option value="SOLD_OUT">Đã hết chỗ</option>
+                    <option value="SUSPENDED">Tạm dừng bán</option>
+                    <option value="CLOSED">Đã đóng bán</option>
+                  </select>
+                </Field>
+              </div>
+            )}
+
+            {activeChips.length > 0 && (
+              <div className={styles.chipRow} aria-label="Bộ lọc đang áp dụng">
+                {activeChips.map(chip => (
+                  <span key={chip.key} className={styles.chip}>
+                    {chip.label}
+                    <button
+                      type="button"
+                      className={styles.chipRemove}
+                      aria-label={`Bỏ lọc ${chip.label}`}
+                      onClick={chip.onClear}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </form>
+
+      {error && (
+        <Notice tone="error" title="Không thể tải danh sách chuyến du thuyền">
+          <p style={{ margin: '0 0 8px' }}>{error}</p>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+            Thử tải lại
+          </Button>
+        </Notice>
+      )}
+
+      {loading ? (
+        <Loading label="Đang tải danh sách chuyến du thuyền…" />
+      ) : items.length === 0 ? (
+        <Empty title={activeChips.length > 0 ? 'Không có chuyến phù hợp với bộ lọc hiện tại' : 'Hiện chưa có chuyến du thuyền nào được công bố'}>
+          {activeChips.length > 0 ? (
+            <div style={{ marginTop: 12 }}>
+              <Button type="button" tone="secondary" autoWidth onClick={clearAllFilters}>
+                Xóa bộ lọc để xem tất cả chuyến
+              </Button>
+            </div>
+          ) : (
+            <p className={styles.mutedText}>Vui lòng quay lại sau khi lịch khởi hành mới được công bố.</p>
+          )}
+        </Empty>
+      ) : (
+        <>
+          <div className={styles.filterToolbar}>
+            <p className={styles.mutedText} role="status">
+              {isHome && items.length > 6
+                ? `Hiển thị 6 trên ${items.length} chuyến đã tải`
+                : `Hiển thị ${items.length} chuyến${hasMore ? '+' : ''}${activeChips.length > 0 ? ' theo bộ lọc hiện tại' : ''}`}
+            </p>
+            {isHome && items.length > 6 && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/cruises')}>
+                Xem tất cả {items.length} chuyến
+              </Button>
+            )}
+          </div>
+
+          <div
+            className={(isHome ? items.slice(0, 6) : items).length <= 2 ? styles.cardGridCompact : styles.cardGrid}
+            aria-label="Danh sách chuyến du thuyền"
+          >
+            {(isHome ? items.slice(0, 6) : items).map(cruise => {
+              const availability = resolvePublicCruiseAvailabilityView(cruise)
+              const detailLink = parsedPassengers && parsedPassengers >= 1
+                ? `/cruises/${cruise.id}?passengers=${parsedPassengers}`
+                : `/cruises/${cruise.id}`
+              const portVisual = resolveVerifiedOriginPortImage(cruise.originPortCode)
               return (
-                <Panel key={c.id} title={c.title}>
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <strong>{c.shipName}</strong>
-                      <Badge
-                        label={PUBLIC_SALE_STATE_LABELS[c.saleState] ?? c.saleState}
-                        tone={c.sellable ? 'success' : 'neutral'}
-                      />
+                <article key={cruise.id} className={styles.cruiseCard}>
+                  <div className={styles.cardVisual}>
+                    {portVisual && (
+                      <img src={portVisual.src} alt="" aria-hidden="true" className={styles.cardVisualImg} />
+                    )}
+                    <div className={styles.cardVisualScrim} aria-hidden="true" />
+                    <div className={styles.cardVisualCaption}>
+                      <span>{cruise.shipName}</span>
+                      <span className={styles.tabular}>
+                        {formatDurationLabel(cruise.durationDays, cruise.departureAt, cruise.returnAt)}
+                      </span>
                     </div>
-                    <div style={{ fontSize: '0.88rem', color: 'var(--muted, #506777)' }}>
-                      Khởi hành: <strong>{formatDateIct(c.departureAt)}</strong> · {c.durationDays} ngày {c.durationNights} đêm
-                    </div>
-                    <div style={{ fontSize: '0.88rem' }}>
-                      Giá ước tính tối thiểu: <strong>{formatVnd(c.minimumEstimatedBookingPriceVnd)}</strong>
-                    </div>
-                    <Button type="button" tone={c.sellable ? 'primary' : 'secondary'} onClick={() => navigate(`/cruises/${c.id}`)}>
-                      {c.sellable ? cta.label : 'Xem chi tiết hải trình'}
-                    </Button>
                   </div>
-                </Panel>
+
+                  <div className={styles.cardBadgeRow}>
+                    <Badge label={availability.label} tone={availability.tone} />
+                  </div>
+
+                  <div className={styles.cardTop}>
+                    <h2 className={styles.cardTitle}>{cruise.title}</h2>
+                  </div>
+
+                  <div className={styles.metaList}>
+                    {cruise.originPortName && (
+                      <div>Cảng khởi hành: <strong>{cruise.originPortName}</strong></div>
+                    )}
+                    <div className={styles.tabular}>
+                      Giờ khởi hành: <strong>{formatDateTimeIct(cruise.departureAt)}</strong>
+                    </div>
+                    <div className={styles.metaRow}>
+                      <span className={styles.tabular}>Phòng còn: <strong>{cruise.availableCabins}</strong></span>
+                      <span className={styles.tabular}>Sức chứa còn: <strong>{cruise.remainingPassengerCapacity} khách</strong></span>
+                    </div>
+                  </div>
+
+                  <div className={styles.priceBox}>
+                    <div className={styles.priceLine}>
+                      <span>Tổng ước tính tối thiểu</span>
+                      <span className={styles.priceEmphasis}>{formatVnd(cruise.minimumEstimatedBookingPriceVnd)}</span>
+                    </div>
+                    <div className={styles.priceLine}>
+                      <span>Giá phòng từ</span>
+                      <span className={styles.priceValue}>{formatVnd(cruise.startingRoomPriceVnd)}</span>
+                    </div>
+                    <div className={styles.priceLine}>
+                      <span>Gói dịch vụ từ</span>
+                      <span className={styles.priceValue}>
+                        {cruise.startingPackagePriceVnd !== null ? `${formatVnd(cruise.startingPackagePriceVnd)}/khách` : 'Chưa công bố'}
+                      </span>
+                    </div>
+                    <p className={styles.priceNote}>
+                      Giá tham khảo tối thiểu cho 1 phòng; tổng thực tế phụ thuộc số khách và phòng bạn chọn.
+                    </p>
+                  </div>
+
+                  <Button
+                    type="button"
+                    tone={availability.canProceedBooking ? 'primary' : 'secondary'}
+                    onClick={() => navigate(detailLink)}
+                  >
+                    Xem hành trình
+                  </Button>
+                </article>
               )
             })}
           </div>
-        )
+
+          {!isHome && hasMore && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <Button type="button" tone="secondary" autoWidth busy={loadingMore} onClick={() => void handleLoadMore()}>
+                {loadingMore ? 'Đang tải thêm…' : 'Tải thêm chuyến'}
+              </Button>
+            </div>
+          )}
+        </>
       )}
-
-      {!loading && cruiseId && detail && (() => {
-        const cta = resolvePublicCruiseCta(detail)
-        return (
-          <div style={{ display: 'grid', gap: 20 }}>
-            <Panel title={`Hải trình & trạng thái mở bán (${detail.code})`}>
-              <div style={{ display: 'grid', gap: 10 }}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Badge label={PUBLIC_SALE_STATE_LABELS[detail.saleState]} tone={detail.sellable ? 'success' : 'neutral'} />
-                  <span>Tàu: <strong>{detail.shipName}</strong></span>
-                  <span>Khởi hành: <strong>{formatDateIct(detail.departureAt)}</strong> → <strong>{formatDateIct(detail.returnAt)}</strong></span>
-                </div>
-                {cta.reason && <Notice tone="info" title={cta.label}>{cta.reason}</Notice>}
-                {detail.stops.length > 0 && (
-                  <ol style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-                    {detail.stops.map(s => (
-                      <li key={s.seq}>
-                        <strong>{s.portName ?? s.portCode}</strong> ({s.portCode}) · Đến: {formatDateIct(s.arrivalAt)} · Rời: {formatDateIct(s.departureAt)}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-            </Panel>
-
-            <Panel title="Lấy báo giá theo phòng & gói dịch vụ chung">
-              {!cta.canRequestQuote ? (
-                <Notice tone="info" title={cta.label}>
-                  Chuyến du thuyền hiện chưa mở đặt chỗ. Bạn vẫn có thể tham khảo lịch trình công bố ở trên.
-                </Notice>
-              ) : (
-                <form onSubmit={handleRequestQuote} noValidate style={{ display: 'grid', gap: 12 }}>
-                  {quoteError && <Notice tone="error" title="Không thể lấy báo giá">{quoteError}</Notice>}
-                  <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-                    <Field htmlFor="bk-pkg" label="Gói dịch vụ chung cho hành khách *">
-                      <select id="bk-pkg" value={packageId} onChange={e => setPackageId(e.target.value)} disabled={quoting}>
-                        {detail.packages.map(p => (
-                          <option key={p.id} value={p.id}>{p.name} ({formatVnd(p.unitPriceVnd)}/khách)</option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field htmlFor="bk-cabin" label="Hạng phòng *">
-                      <select id="bk-cabin" value={cabinTypeId} onChange={e => setCabinTypeId(e.target.value)} disabled={quoting}>
-                        {detail.cabinTypes.map(c => (
-                          <option key={c.cabinTypeId} value={c.cabinTypeId}>
-                            {c.cabinTypeName} ({formatVnd(c.roomPriceVnd)} · còn {c.availableCabins} phòng)
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field htmlFor="bk-qty" label="Số phòng *">
-                      <input id="bk-qty" type="number" min={1} value={cabinQty} onChange={e => setCabinQty(e.target.value)} disabled={quoting} />
-                    </Field>
-                    <Field htmlFor="bk-pax" label="Số hành khách *">
-                      <input id="bk-pax" type="number" min={1} value={passengerCount} onChange={e => setPassengerCount(e.target.value)} disabled={quoting} />
-                    </Field>
-                  </div>
-                  <div>
-                    <Button type="submit" tone="primary" autoWidth busy={quoting}>
-                      {quoting ? 'Đang tính báo giá…' : cta.label}
-                    </Button>
-                  </div>
-                  {quote && (
-                    <Notice tone="success" title="Báo giá tham khảo từ máy chủ">
-                      Tổng tiền phòng: <strong>{formatVnd(quote.roomTotalVnd)}</strong> · Tổng gói dịch vụ: <strong>{formatVnd(quote.packageTotalVnd)}</strong> ·{' '}
-                      <strong>Tổng cộng: {formatVnd(quote.totalVnd)}</strong>
-                    </Notice>
-                  )}
-                </form>
-              )}
-            </Panel>
-          </div>
-        )
-      })()}
-    </main>
+    </div>
   )
 }

@@ -1,0 +1,705 @@
+{
+  "capturedOn": "2026-12-20",
+  "scope": "Public API sample for offline tests only. The request bodies were reconstructed from the verified examples. Do not replay fixed IDs online.",
+  "cases": {
+    "catalog": {
+      "method": "GET",
+      "path": "/api/public/cruises",
+      "status": 200,
+      "request": null,
+      "response": [
+        {
+          "id": "8a3534d8-9c4d-5581-9103-b553dc3f7536",
+          "code": "F2-CR-0221",
+          "title": "Sóng Xanh – Cảng tàu khách quốc tế Hạ Long / Cửa Vạn / Hang Trinh Nữ – 2N1Đ – 22/12/2026",
+          "departureAt": "2026-12-22T03:00:00Z",
+          "returnAt": "2026-12-23T03:50:00Z",
+          "saleOpenAt": "2026-11-17T04:00:00Z",
+          "saleCloseAt": "2026-12-21T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 40,
+          "saleState": "OPEN",
+          "sellable": true,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 2541000,
+          "durationDays": 2,
+          "originPortCode": "F1-HL-QT",
+          "originPortName": "Cảng tàu khách quốc tế Hạ Long",
+          "shipName": "OceVie Sóng Xanh",
+          "availableCabins": 9,
+          "remainingPassengerCapacity": 19,
+          "startingPackagePriceVnd": 570000,
+          "minimumEstimatedBookingPriceVnd": 3111000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "5e94fa3f-1750-5114-acb3-bd4543f1e303",
+          "code": "F2-CR-0222",
+          "title": "Duyên Hải – Tiên Sa / Bãi Bụt Sơn Trà / Bãi Bắc Sơn Trà – 2N1Đ – 22/12/2026",
+          "departureAt": "2026-12-22T03:00:00Z",
+          "returnAt": "2026-12-23T02:03:00Z",
+          "saleOpenAt": "2026-11-17T04:00:00Z",
+          "saleCloseAt": "2026-12-21T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 24,
+          "saleState": "OPEN",
+          "sellable": true,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 2357000,
+          "durationDays": 2,
+          "originPortCode": "F1-DN-TS",
+          "originPortName": "Tiên Sa",
+          "shipName": "OceVie Duyên Hải",
+          "availableCabins": 4,
+          "remainingPassengerCapacity": 13,
+          "startingPackagePriceVnd": 440000,
+          "minimumEstimatedBookingPriceVnd": 2797000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "efe7015e-0982-5a99-bf81-cf01a2ced639",
+          "code": "F2-CR-0223",
+          "title": "Sắc Biển – An Thới / Hòn Mây Rút / Hòn Gầm Ghì – 2N1Đ – 23/12/2026",
+          "departureAt": "2026-12-23T03:00:00Z",
+          "returnAt": "2026-12-24T02:09:00Z",
+          "saleOpenAt": "2026-11-18T04:00:00Z",
+          "saleCloseAt": "2026-12-22T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 20,
+          "saleState": "OPEN",
+          "sellable": true,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 2310000,
+          "durationDays": 2,
+          "originPortCode": "F1-PQ-AT",
+          "originPortName": "An Thới",
+          "shipName": "OceVie Sắc Biển",
+          "availableCabins": 5,
+          "remainingPassengerCapacity": 11,
+          "startingPackagePriceVnd": 580000,
+          "minimumEstimatedBookingPriceVnd": 2890000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "4afa4fe4-380b-5258-9d4e-467c8ad25e90",
+          "code": "F2-CR-0224",
+          "title": "Hải Âu – Cảng tàu khách quốc tế Hạ Long / Thiên Cảnh Sơn / Vông Viêng – 2N1Đ – 24/12/2026",
+          "departureAt": "2026-12-24T03:00:00Z",
+          "returnAt": "2026-12-25T04:12:00Z",
+          "saleOpenAt": "2026-11-19T04:00:00Z",
+          "saleCloseAt": "2026-12-23T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 62,
+          "saleState": "OPEN",
+          "sellable": true,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 2796000,
+          "durationDays": 2,
+          "originPortCode": "F1-HL-QT",
+          "originPortName": "Cảng tàu khách quốc tế Hạ Long",
+          "shipName": "OceVie Hải Âu",
+          "availableCabins": 21,
+          "remainingPassengerCapacity": 44,
+          "startingPackagePriceVnd": 520000,
+          "minimumEstimatedBookingPriceVnd": 3316000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "d1e57896-fb19-59e9-b704-99b6d0c1f128",
+          "code": "F2-CR-0225",
+          "title": "Biển Ngọc – Bến tàu du lịch Nha Trang / Hòn Tằm / Hòn Mun – 3N2Đ – 25/12/2026",
+          "departureAt": "2026-12-25T03:00:00Z",
+          "returnAt": "2026-12-27T01:33:00Z",
+          "saleOpenAt": "2026-11-20T04:00:00Z",
+          "saleCloseAt": "2026-12-24T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 78,
+          "saleState": "OPEN",
+          "sellable": true,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 6675000,
+          "durationDays": 3,
+          "originPortCode": "F1-NT-VT",
+          "originPortName": "Bến tàu du lịch Nha Trang",
+          "shipName": "OceVie Biển Ngọc",
+          "availableCabins": 21,
+          "remainingPassengerCapacity": 46,
+          "startingPackagePriceVnd": 600000,
+          "minimumEstimatedBookingPriceVnd": 7275000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "724aefd8-765e-5ef4-a4bd-631855af3707",
+          "code": "F2-CR-0233",
+          "title": "Vịnh Ngọc – Tuần Châu / Đảo Ti Tốp / Hang Trinh Nữ – 2N1Đ – 12/01/2027",
+          "departureAt": "2027-01-12T03:00:00Z",
+          "returnAt": "2027-01-13T02:48:00Z",
+          "saleOpenAt": "2026-12-20T17:00:00Z",
+          "saleCloseAt": "2027-01-11T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 40,
+          "saleState": "NOT_YET_OPEN",
+          "sellable": false,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 2541000,
+          "durationDays": 2,
+          "originPortCode": "F1-HL-TC",
+          "originPortName": "Tuần Châu",
+          "shipName": "OceVie Vịnh Ngọc",
+          "availableCabins": 20,
+          "remainingPassengerCapacity": 40,
+          "startingPackagePriceVnd": 530000,
+          "minimumEstimatedBookingPriceVnd": 3071000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "eec30aed-51dd-59ca-949b-c3a21604c463",
+          "code": "F2-CR-0234",
+          "title": "Nam Hải – Cầu tàu du lịch Côn Đảo / Hòn Bảy Cạnh / Hòn Cau – 2N1Đ – 12/01/2027",
+          "departureAt": "2027-01-12T03:00:00Z",
+          "returnAt": "2027-01-13T02:00:00Z",
+          "saleOpenAt": "2026-12-20T17:00:00Z",
+          "saleCloseAt": "2027-01-11T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 40,
+          "saleState": "NOT_YET_OPEN",
+          "sellable": false,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 2541000,
+          "durationDays": 2,
+          "originPortCode": "F1-CD-CT",
+          "originPortName": "Cầu tàu du lịch Côn Đảo",
+          "shipName": "OceVie Nam Hải",
+          "availableCabins": 20,
+          "remainingPassengerCapacity": 40,
+          "startingPackagePriceVnd": 600000,
+          "minimumEstimatedBookingPriceVnd": 3141000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "c22ce273-9fea-5b16-afdb-4c2fbc9c0c36",
+          "code": "F2-CR-0235",
+          "title": "Thiên Lam – Tuần Châu / Hang Sáng Tối / Việt Hải – 3N2Đ – 12/01/2027",
+          "departureAt": "2027-01-12T03:00:00Z",
+          "returnAt": "2027-01-14T02:48:00Z",
+          "saleOpenAt": "2026-12-20T17:00:00Z",
+          "saleCloseAt": "2027-01-11T23:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 74,
+          "saleState": "NOT_YET_OPEN",
+          "sellable": false,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 5868000,
+          "durationDays": 3,
+          "originPortCode": "F1-HL-TC",
+          "originPortName": "Tuần Châu",
+          "shipName": "OceVie Thiên Lam",
+          "availableCabins": 37,
+          "remainingPassengerCapacity": 74,
+          "startingPackagePriceVnd": 560000,
+          "minimumEstimatedBookingPriceVnd": 6428000,
+          "publicDisplayEligible": true
+        },
+        {
+          "id": "134b7942-a870-4772-9506-e6f211ae9fe8",
+          "code": "REL03F24098-CR",
+          "title": "Release 03 QA Cruise REL03F24098",
+          "departureAt": "2027-05-10T02:00:00Z",
+          "returnAt": "2027-05-11T01:48:00Z",
+          "saleOpenAt": "2026-12-19T00:00:00Z",
+          "saleCloseAt": "2027-05-09T02:00:00Z",
+          "scopeCountry": "VN",
+          "maxPassengers": 30,
+          "saleState": "OPEN",
+          "sellable": true,
+          "transactionReady": false,
+          "startingRoomPriceVnd": 4000000,
+          "durationDays": 2,
+          "originPortCode": "F1-HL-TC",
+          "originPortName": "Tuần Châu",
+          "shipName": "OceVie Vịnh Ngọc",
+          "availableCabins": 20,
+          "remainingPassengerCapacity": 30,
+          "startingPackagePriceVnd": 180000,
+          "minimumEstimatedBookingPriceVnd": 4180000,
+          "publicDisplayEligible": true
+        }
+      ]
+    },
+    "detail": {
+      "method": "GET",
+      "path": "/api/public/cruises/8a3534d8-9c4d-5581-9103-b553dc3f7536",
+      "status": 200,
+      "request": null,
+      "response": {
+        "id": "8a3534d8-9c4d-5581-9103-b553dc3f7536",
+        "code": "F2-CR-0221",
+        "title": "Sóng Xanh – Cảng tàu khách quốc tế Hạ Long / Cửa Vạn / Hang Trinh Nữ – 2N1Đ – 22/12/2026",
+        "departureAt": "2026-12-22T03:00:00Z",
+        "returnAt": "2026-12-23T03:50:00Z",
+        "saleOpenAt": "2026-11-17T04:00:00Z",
+        "saleCloseAt": "2026-12-21T23:00:00Z",
+        "scopeCountry": "VN",
+        "maxPassengers": 40,
+        "saleState": "OPEN",
+        "sellable": true,
+        "transactionReady": false,
+        "itinerary": [
+          {
+            "seq": 1,
+            "portCode": "F1-HL-QT",
+            "portName": "Cảng tàu khách quốc tế Hạ Long",
+            "countryCode": "VN",
+            "arrivalAt": "2026-12-22T03:00:00Z",
+            "departureAt": "2026-12-22T03:00:00Z",
+            "earliestDisembarkAt": null,
+            "allAboardDeadlineAt": null
+          },
+          {
+            "seq": 2,
+            "portCode": "F1-HL-CV",
+            "portName": "Cửa Vạn",
+            "countryCode": "VN",
+            "arrivalAt": "2026-12-22T05:32:00Z",
+            "departureAt": "2026-12-22T10:32:00Z",
+            "earliestDisembarkAt": "2026-12-22T05:47:00Z",
+            "allAboardDeadlineAt": "2026-12-22T10:17:00Z"
+          },
+          {
+            "seq": 3,
+            "portCode": "F1-HL-TN",
+            "portName": "Hang Trinh Nữ",
+            "countryCode": "VN",
+            "arrivalAt": "2026-12-22T11:51:00Z",
+            "departureAt": "2026-12-23T01:51:00Z",
+            "earliestDisembarkAt": "2026-12-22T12:06:00Z",
+            "allAboardDeadlineAt": "2026-12-23T01:36:00Z"
+          },
+          {
+            "seq": 4,
+            "portCode": "F1-HL-QT",
+            "portName": "Cảng tàu khách quốc tế Hạ Long",
+            "countryCode": "VN",
+            "arrivalAt": "2026-12-23T03:50:00Z",
+            "departureAt": "2026-12-23T03:50:00Z",
+            "earliestDisembarkAt": null,
+            "allAboardDeadlineAt": null
+          }
+        ],
+        "cabinTypes": [
+          {
+            "cabinTypeId": "00be47b6-67e0-5bf6-ab85-2bcda4941d1d",
+            "code": "F1-BALCONY",
+            "name": "Balcony",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "availableCabins": 1,
+            "roomPriceVnd": 3389000
+          },
+          {
+            "cabinTypeId": "b0f3d3fc-c414-5877-ab24-e2b9e92b39cf",
+            "code": "F1-DELUXE",
+            "name": "Deluxe",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "availableCabins": 1,
+            "roomPriceVnd": 2541000
+          },
+          {
+            "cabinTypeId": "8026775e-ed7b-5a68-9006-cec1a32bf30e",
+            "code": "F1-FAMILY",
+            "name": "Family twin",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "availableCabins": 2,
+            "roomPriceVnd": 3631000
+          },
+          {
+            "cabinTypeId": "d0951a94-40e6-5346-ba33-c913b83a13bc",
+            "code": "F1-PREMIUM",
+            "name": "Premium suite",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "availableCabins": 2,
+            "roomPriceVnd": 5687000
+          },
+          {
+            "cabinTypeId": "feaeb8ad-b40f-5872-8d5a-c017b138ff47",
+            "code": "F1-SUITE",
+            "name": "Suite",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "availableCabins": 3,
+            "roomPriceVnd": 4719000
+          }
+        ],
+        "packages": [
+          {
+            "packageId": "d28fdef3-e1c3-5d24-acdf-d6682f6c3921",
+            "code": "BREAKFAST",
+            "name": "Bữa sáng vịnh Bắc + Khám phá Cửa Vạn",
+            "unitPriceVnd": 570000,
+            "benefits": [
+              {
+                "cruiseOfferingId": "7df8063e-1da1-5634-b47a-39af92f915cc",
+                "benefitCategory": "SHORE_ACTIVITY",
+                "name": "Khám phá Cửa Vạn",
+                "description": "Gói mô phỏng nghiệp vụ; giá ước tính, không phải báo giá nhà cung cấp thật.",
+                "locationSummary": "Cửa Vạn",
+                "coverageMode": "SCHEDULED_WINDOWS",
+                "usageConditions": "Xác nhận lịch chuyến và quyền tiếp cận điểm đến trước khi tổ chức; không thay thế giấy phép.",
+                "scheduledWindows": [
+                  {
+                    "windowId": "d666fc8d-ed67-503f-864e-328131655a25",
+                    "seq": 1,
+                    "cruisePortId": "1fc21000-61b5-55f3-ae35-4374b44e0fcc",
+                    "startsAt": "2026-12-22T05:47:00Z",
+                    "endsAt": "2026-12-22T07:47:00Z",
+                    "capacity": 36
+                  }
+                ]
+              },
+              {
+                "cruiseOfferingId": "f84521b3-d8dc-58a3-8909-cac03c9069bd",
+                "benefitCategory": "ONBOARD_SERVICE",
+                "name": "Bữa sáng vịnh Bắc",
+                "description": "Gói mô phỏng nghiệp vụ; giá ước tính, không phải báo giá nhà cung cấp thật.",
+                "locationSummary": "Nhà hàng",
+                "coverageMode": "FULL_VOYAGE",
+                "usageConditions": "Theo khu vực và lịch đã duyệt",
+                "scheduledWindows": []
+              }
+            ]
+          },
+          {
+            "packageId": "f0d57b10-b60f-5ddb-b230-8fcc165e29b2",
+            "code": "DINNER",
+            "name": "Set tối hải sản vịnh Bắc + Trò chơi gia đình",
+            "unitPriceVnd": 790000,
+            "benefits": [
+              {
+                "cruiseOfferingId": "bc4c4f68-bcc9-5fde-b8c6-61818bae750a",
+                "benefitCategory": "ONBOARD_ACTIVITY",
+                "name": "Trò chơi gia đình",
+                "description": "Gói mô phỏng nghiệp vụ; giá ước tính, không phải báo giá nhà cung cấp thật.",
+                "locationSummary": "Sân thượng",
+                "coverageMode": "SCHEDULED_WINDOWS",
+                "usageConditions": "Theo khu vực và lịch đã duyệt",
+                "scheduledWindows": [
+                  {
+                    "windowId": "7d55f12b-c950-5285-b7be-a59983864631",
+                    "seq": 1,
+                    "cruisePortId": null,
+                    "startsAt": "2026-12-22T04:15:00Z",
+                    "endsAt": "2026-12-22T05:00:00Z",
+                    "capacity": 16
+                  }
+                ]
+              },
+              {
+                "cruiseOfferingId": "f521a83c-ff7a-5786-8798-9c112e205658",
+                "benefitCategory": "ONBOARD_SERVICE",
+                "name": "Set tối hải sản vịnh Bắc",
+                "description": "Gói mô phỏng nghiệp vụ; giá ước tính, không phải báo giá nhà cung cấp thật.",
+                "locationSummary": "Nhà hàng",
+                "coverageMode": "FULL_VOYAGE",
+                "usageConditions": "Theo khu vực và lịch đã duyệt",
+                "scheduledWindows": []
+              }
+            ]
+          },
+          {
+            "packageId": "4919ee97-779c-585c-9819-47fc7780ddf2",
+            "code": "LUNCH",
+            "name": "Bữa trưa hải sản miền Bắc + Vẽ tranh biển",
+            "unitPriceVnd": 660000,
+            "benefits": [
+              {
+                "cruiseOfferingId": "aea7dd5a-6f49-5487-bf21-916b38c90480",
+                "benefitCategory": "ONBOARD_SERVICE",
+                "name": "Bữa trưa hải sản miền Bắc",
+                "description": "Gói mô phỏng nghiệp vụ; giá ước tính, không phải báo giá nhà cung cấp thật.",
+                "locationSummary": "Nhà hàng",
+                "coverageMode": "FULL_VOYAGE",
+                "usageConditions": "Theo khu vực và lịch đã duyệt",
+                "scheduledWindows": []
+              },
+              {
+                "cruiseOfferingId": "d524e8c4-4269-5702-9092-e1f81ea5fce2",
+                "benefitCategory": "ONBOARD_ACTIVITY",
+                "name": "Vẽ tranh biển",
+                "description": "Gói mô phỏng nghiệp vụ; giá ước tính, không phải báo giá nhà cung cấp thật.",
+                "locationSummary": "Phòng trải nghiệm",
+                "coverageMode": "SCHEDULED_WINDOWS",
+                "usageConditions": "Theo khu vực và lịch đã duyệt",
+                "scheduledWindows": [
+                  {
+                    "windowId": "70a9ebc8-9bc3-5df6-8b15-ac0468ad9264",
+                    "seq": 1,
+                    "cruisePortId": null,
+                    "startsAt": "2026-12-22T03:15:00Z",
+                    "endsAt": "2026-12-22T04:15:00Z",
+                    "capacity": 16
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "durationDays": 2,
+        "shipSummary": {
+          "shipId": "047f34bd-c576-5ec2-a934-d8f32e7ca7c9",
+          "code": "OCV-02",
+          "name": "OceVie Sóng Xanh",
+          "operatingCapacity": 40
+        },
+        "remainingPassengerCapacity": 19,
+        "shipIncludedBenefits": [
+          {
+            "cruiseOfferingId": "8fe657a2-d276-543d-a50e-4e1de22e55e0",
+            "benefitCategory": "SHIP_INCLUDED",
+            "name": "Giới thiệu hành trình trên tàu",
+            "description": "Hoạt động miễn phí do tàu tổ chức; không có payable NCC",
+            "locationSummary": "Phòng trải nghiệm",
+            "coverageMode": "SCHEDULED_WINDOWS",
+            "usageConditions": "Tuân thủ lịch tàu",
+            "scheduledWindows": [
+              {
+                "windowId": "1a2e210d-5213-5d74-a4fd-6dca899afb0f",
+                "seq": 1,
+                "cruisePortId": null,
+                "startsAt": "2026-12-22T05:00:00Z",
+                "endsAt": "2026-12-22T05:30:00Z",
+                "capacity": 20
+              }
+            ]
+          },
+          {
+            "cruiseOfferingId": "d8826de2-4567-5b69-bbd1-6eed856d8d16",
+            "benefitCategory": "SHIP_INCLUDED",
+            "name": "Ngắm bình minh cùng đoàn",
+            "description": "Hoạt động miễn phí do tàu tổ chức; không có payable NCC",
+            "locationSummary": "Sân thượng",
+            "coverageMode": "SCHEDULED_WINDOWS",
+            "usageConditions": "Tuân thủ lịch tàu",
+            "scheduledWindows": [
+              {
+                "windowId": "558689ad-25f1-5987-9ba6-e3f048c80090",
+                "seq": 1,
+                "cruisePortId": null,
+                "startsAt": "2026-12-22T23:00:00Z",
+                "endsAt": "2026-12-22T23:30:00Z",
+                "capacity": 16
+              }
+            ]
+          }
+        ],
+        "regulations": [
+          {
+            "code": "F1-SAFETY",
+            "version": 1,
+            "scopeKind": "COMMON",
+            "title": "An toàn hành khách",
+            "body": "Tuân thủ hướng dẫn nhân viên; không tự vào khu kỹ thuật."
+          },
+          {
+            "code": "F1-SERVICES",
+            "version": 1,
+            "scopeKind": "COMMON",
+            "title": "Sử dụng dịch vụ",
+            "body": "Xuất trình mã hành khách tại quầy, sử dụng quyền lợi theo gói và lịch hoạt động."
+          },
+          {
+            "code": "F1-SHORE",
+            "version": 1,
+            "scopeKind": "COMMON",
+            "title": "Hoạt động trên bờ",
+            "body": "Chỉ tham gia chương trình đã xác nhận, tuân thủ hướng dẫn và điều kiện tại điểm đến."
+          },
+          {
+            "code": "F1-TIME",
+            "version": 1,
+            "scopeKind": "COMMON",
+            "title": "Thời gian tập trung",
+            "body": "Tuân thủ giờ tập trung và giờ đóng lối lên tàu đã công bố."
+          }
+        ],
+        "publicDisplayEligible": true
+      }
+    },
+    "available": {
+      "method": "GET",
+      "path": "/api/public/cruises/8a3534d8-9c4d-5581-9103-b553dc3f7536/available-cabins",
+      "status": 200,
+      "request": null,
+      "response": {
+        "cruiseId": "8a3534d8-9c4d-5581-9103-b553dc3f7536",
+        "saleState": "OPEN",
+        "sellable": true,
+        "transactionReady": false,
+        "remainingPassengerCapacity": 19,
+        "eligibilityNote": "Final eligibility including shared package and offering capacity is validated at quote and booking creation.",
+        "cabins": [
+          {
+            "cruiseCabinId": "18fb733c-0cf8-5c26-8bac-53f17c5c6eb7",
+            "cabinTypeId": "00be47b6-67e0-5bf6-ab85-2bcda4941d1d",
+            "cabinTypeCode": "F1-BALCONY",
+            "cabinTypeName": "Balcony",
+            "cabinCode": "202",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 3389000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "4e908407-ba97-5c72-bb07-0cd956cd3c42",
+            "cabinTypeId": "b0f3d3fc-c414-5877-ab24-e2b9e92b39cf",
+            "cabinTypeCode": "F1-DELUXE",
+            "cabinTypeName": "Deluxe",
+            "cabinCode": "106",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 2541000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "6e9a4e86-cd66-53be-bad8-d4208b16743c",
+            "cabinTypeId": "8026775e-ed7b-5a68-9006-cec1a32bf30e",
+            "cabinTypeCode": "F1-FAMILY",
+            "cabinTypeName": "Family twin",
+            "cabinCode": "204",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 3631000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "a34bb9e4-7b51-5038-8fe4-361b2f66f623",
+            "cabinTypeId": "8026775e-ed7b-5a68-9006-cec1a32bf30e",
+            "cabinTypeCode": "F1-FAMILY",
+            "cabinTypeName": "Family twin",
+            "cabinCode": "209",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 3631000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "23ad9f33-dd6e-5f9e-b9b3-219e1597042b",
+            "cabinTypeId": "d0951a94-40e6-5346-ba33-c913b83a13bc",
+            "cabinTypeCode": "F1-PREMIUM",
+            "cabinTypeName": "Premium suite",
+            "cabinCode": "110",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 5687000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "e4f5920a-9c99-5785-a909-470e8a464317",
+            "cabinTypeId": "d0951a94-40e6-5346-ba33-c913b83a13bc",
+            "cabinTypeCode": "F1-PREMIUM",
+            "cabinTypeName": "Premium suite",
+            "cabinCode": "205",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 5687000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "272134b7-5384-5b69-a219-2f536c494c5f",
+            "cabinTypeId": "feaeb8ad-b40f-5872-8d5a-c017b138ff47",
+            "cabinTypeCode": "F1-SUITE",
+            "cabinTypeName": "Suite",
+            "cabinCode": "103",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 4719000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "7f570e67-20b0-5380-b8f2-50ebeae3f63f",
+            "cabinTypeId": "feaeb8ad-b40f-5872-8d5a-c017b138ff47",
+            "cabinTypeCode": "F1-SUITE",
+            "cabinTypeName": "Suite",
+            "cabinCode": "108",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 4719000,
+            "available": true
+          },
+          {
+            "cruiseCabinId": "e323a731-4b09-5dee-ac18-e2d9d08ef0d4",
+            "cabinTypeId": "feaeb8ad-b40f-5872-8d5a-c017b138ff47",
+            "cabinTypeCode": "F1-SUITE",
+            "cabinTypeName": "Suite",
+            "cabinCode": "203",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "approvedRoomPriceVnd": 4719000,
+            "available": true
+          }
+        ]
+      }
+    },
+    "quote": {
+      "method": "POST",
+      "path": "/api/public/cruises/8a3534d8-9c4d-5581-9103-b553dc3f7536/quote",
+      "status": 200,
+      "request": {
+        "servicePackageId": "d28fdef3-e1c3-5d24-acdf-d6682f6c3921",
+        "rooms": [
+          {
+            "cruiseCabinId": "18fb733c-0cf8-5c26-8bac-53f17c5c6eb7",
+            "passengerCount": 1
+          }
+        ]
+      },
+      "response": {
+        "cruiseId": "8a3534d8-9c4d-5581-9103-b553dc3f7536",
+        "servicePackageId": "d28fdef3-e1c3-5d24-acdf-d6682f6c3921",
+        "packageCode": "BREAKFAST",
+        "packageName": "Bữa sáng vịnh Bắc + Khám phá Cửa Vạn",
+        "passengerCount": 1,
+        "roomTotalVnd": 3389000,
+        "packageUnitPriceVnd": 570000,
+        "packageTotalVnd": 570000,
+        "totalAmountVnd": 3959000,
+        "currency": "VND",
+        "sellable": true,
+        "transactionReady": false,
+        "rooms": [
+          {
+            "cruiseCabinId": "18fb733c-0cf8-5c26-8bac-53f17c5c6eb7",
+            "cabinTypeId": "00be47b6-67e0-5bf6-ab85-2bcda4941d1d",
+            "cabinCode": "202",
+            "cabinTypeName": "Balcony",
+            "minOccupancy": 1,
+            "maxOccupancy": 2,
+            "passengerCount": 1,
+            "roomPriceVnd": 3389000
+          }
+        ]
+      }
+    },
+    "rejectedLegacyShape": {
+      "method": "POST",
+      "path": "/api/public/cruises/8a3534d8-9c4d-5581-9103-b553dc3f7536/quote",
+      "status": 400,
+      "request": {
+        "packageId": "d28fdef3-e1c3-5d24-acdf-d6682f6c3921",
+        "passengerCount": 1,
+        "cabinSelections": [
+          {
+            "cabinTypeId": "00be47b6-67e0-5bf6-ab85-2bcda4941d1d",
+            "quantity": 1
+          }
+        ]
+      },
+      "response": {
+        "status": 400,
+        "error": "Bad Request"
+      }
+    }
+  }
+}
