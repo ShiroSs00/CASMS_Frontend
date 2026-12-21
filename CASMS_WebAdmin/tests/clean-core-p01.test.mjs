@@ -1,5 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {
+  SHIP_TIME_ZONE,
+  wallTimeToInstant,
+} from '../src/shared/lib/journey-time.ts'
+import {
+  decodeModelDetail,
+  formatShipSpeedSourceLabel,
+  getShipModelDetail,
+  listModelCabinCandidates,
+  listPosDeviceTypes,
+  listShipDecks,
+  patchShipCabin,
+} from '../src/features/fleet-clean-core/fleet-api.ts'
+import {
+  buildCleanCoreBreadcrumbs,
+  getCleanCoreNavGroups,
+} from '../src/features/auth/clean-core/clean-core-nav.ts'
 import { CleanCoreApiError, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
 import { clearCleanCoreSession, setCleanCoreAccessToken } from '../src/shared/api/clean-core-session.ts'
 import { validateCleanCoreRelativePath } from '../src/shared/api/clean-core-client.ts'
@@ -257,4 +274,261 @@ test('P01-D: Assignment Candidates scope guards and GET /api/assignments/candida
     err => err instanceof CleanCoreApiError && err.status === 403,
   )
   clearCleanCoreSession()
+})
+
+test('P01-UX-00: getCleanCoreNavGroups covers all 8 roles with icons; breadcrumbs stay Vietnamese without UUID/role leak', () => {
+  const allRoles = [
+    'ADMIN',
+    'OPERATIONS_MANAGER',
+    'CRUISE_MANAGER',
+    'ACTIVITY_SERVICE_MANAGER',
+    'SHIP_MANAGER',
+    'STAFF_MANAGER',
+    'FINANCE_OFFICER',
+    'SUPPLIER',
+  ]
+  for (const role of allRoles) {
+    const groups = getCleanCoreNavGroups(role)
+    assert.ok(groups.length >= 1, `Role ${role} must have nav groups`)
+    for (const g of groups) {
+      assert.ok(g.items.length >= 1)
+      for (const item of g.items) {
+        assert.ok(item.to.startsWith('/'))
+        assert.ok(item.icon.length > 0)
+      }
+    }
+  }
+
+  // Deep UUID route never leaks UUID into breadcrumbs
+  const adminGroups = getCleanCoreNavGroups('ADMIN')
+  assert.deepEqual(
+    adminGroups[0].items.map(i => i.to),
+    ['/admin/users', '/admin/models', '/admin/cabin-types'],
+  )
+  const adminCtCrumbs = buildCleanCoreBreadcrumbs({
+    pathname: '/admin/cabin-types',
+    role: 'ADMIN',
+    navGroups: adminGroups,
+    isAllowed: true,
+  })
+  assert.deepEqual(adminCtCrumbs, [{ label: 'Danh mục hạng phòng' }])
+
+  const opsGroups = getCleanCoreNavGroups('OPERATIONS_MANAGER')
+  const detailCrumbs = buildCleanCoreBreadcrumbs({
+    pathname: '/ops/fleet/11111111-1111-4111-8111-111111111111',
+    role: 'OPERATIONS_MANAGER',
+    navGroups: opsGroups,
+    isAllowed: true,
+  })
+  assert.deepEqual(detailCrumbs, [
+    { label: 'Đội tàu', to: '/ops/fleet' },
+    { label: 'Chi tiết' },
+  ])
+
+  // Contextual navigation produces readable Vietnamese hierarchy & links only allowed backTo
+  const ctxCrumbs = buildCleanCoreBreadcrumbs({
+    pathname: '/ops/fleet/11111111-1111-4111-8111-111111111111',
+    role: 'OPERATIONS_MANAGER',
+    navGroups: opsGroups,
+    isAllowed: true,
+    contextualNav: {
+      backTo: '/ops/fleet',
+      backLabel: 'Đội tàu',
+      title: 'OceVie Sóng Xanh',
+      activeKey: 'cabins',
+      groups: [{ title: 'Cấu hình', items: [{ key: 'cabins', label: 'Phòng thực tế' }] }],
+      onSelect: () => {},
+    },
+  })
+  assert.deepEqual(ctxCrumbs, [
+    { label: 'Đội tàu', to: '/ops/fleet' },
+    { label: 'OceVie Sóng Xanh' },
+    { label: 'Phòng thực tế' },
+  ])
+
+  // Unauthorized role accessing /admin/models gets denied breadcrumb linking to own home only
+  const cmGroups = getCleanCoreNavGroups('CRUISE_MANAGER')
+  const deniedCrumbs = buildCleanCoreBreadcrumbs({
+    pathname: '/admin/models',
+    role: 'CRUISE_MANAGER',
+    navGroups: cmGroups,
+    isAllowed: false,
+  })
+  assert.equal(deniedCrumbs[0].to, '/cm/cruises')
+  assert.equal(deniedCrumbs[1].label, 'Không có quyền truy cập')
+})
+
+test('P01-UX-01 (UI-01): getShipModelDetail decodes latestVersion & versionCount, supports 0 active versions, and rejects mismatched modelId', async () => {
+  const M1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'
+  const M2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+  const V1 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
+
+  setCleanCoreAccessToken('token-admin')
+  try {
+    const detail = await getShipModelDetail({
+      modelId: M1,
+      fetchImpl: async url => {
+        assert.equal(url, `/api/ship-models/${M1}`)
+        return jsonResponse({
+          id: M1,
+          code: 'OV-35M-V1',
+          name: 'OceVie Sóng Xanh',
+          status: 'ACTIVE',
+          versionCount: 21,
+          latestVersion: {
+            id: V1,
+            modelId: M1,
+            version: 21,
+            binaryAssetAvailable: true,
+            manifest: { capacity: 40, decks: [], areas: [], cabins: [] },
+          },
+        })
+      },
+    })
+    assert.equal(detail.versionCount, 21)
+    assert.equal(detail.latestVersion?.version, 21)
+    assert.equal(detail.latestVersion?.manifest.capacity, 40)
+
+    // 0 active versions -> latestVersion is null, versionCount is 0
+    const emptyDetail = decodeModelDetail({
+      id: M1,
+      code: 'OV-EMPTY',
+      name: 'Mẫu trống',
+      status: 'ACTIVE',
+      versionCount: 0,
+      latestVersion: null,
+    })
+    assert.equal(emptyDetail.latestVersion, null)
+    assert.equal(emptyDetail.versionCount, 0)
+
+    // Mismatched modelId in latestVersion -> fail-closed malformed error
+    assert.throws(
+      () => decodeModelDetail({
+        id: M1,
+        code: 'OV-BAD',
+        name: 'Mẫu lệch',
+        status: 'ACTIVE',
+        versionCount: 1,
+        latestVersion: {
+          id: V1,
+          modelId: M2,
+          version: 1,
+          binaryAssetAvailable: false,
+          manifest: { capacity: 40, decks: [], areas: [], cabins: [] },
+        },
+      }),
+      err => err instanceof CleanCoreApiError && err.code === 'MODEL_VERSION_MISMATCH',
+    )
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('P01-UX-00-R1: listShipDecks decodes ModelDeck[] array and rejects non-array payload fail-closed', async () => {
+  const SHIP_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'
+  setCleanCoreAccessToken('token-ops')
+  try {
+    const decks = await listShipDecks({
+      shipId: SHIP_ID,
+      fetchImpl: async url => {
+        assert.equal(url, `/api/ships/${SHIP_ID}/decks`)
+        return jsonResponse([
+          { code: 'D1', name: 'Boong chính', ordinal: 1 },
+          { code: 'D2', name: 'Boong thượng', ordinal: 2 },
+        ])
+      },
+    })
+    assert.equal(decks.length, 2)
+    assert.equal(decks[0].code, 'D1')
+    assert.equal(decks[1].ordinal, 2)
+
+    await assert.rejects(
+      () => listShipDecks({
+        shipId: SHIP_ID,
+        fetchImpl: async () => jsonResponse({ items: [], total: 0, page: 0, size: 20 }),
+      }),
+      err => err instanceof CleanCoreApiError && err.code === 'INVALID_DECKS',
+    )
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('P01-UX-03: model-cabin-candidates, pos-device-types, 3-way patchShipCabin unlink, and speed source labels', async () => {
+  const SHIP_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'
+  const CABIN_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
+  setCleanCoreAccessToken('token-sm')
+  try {
+    const candidates = await listModelCabinCandidates({
+      shipId: SHIP_ID,
+      fetchImpl: async url => {
+        assert.equal(url, `/api/ships/${SHIP_ID}/model-cabin-candidates`)
+        return jsonResponse([
+          {
+            modelCabinCode: 'M-D3-301',
+            name: 'Suite 301',
+            deckCode: 'D3',
+            bound: false,
+            boundShipCabinId: null,
+            boundPhysicalCode: null,
+            boundCabinTypeId: null,
+            boundStatus: null,
+          },
+        ])
+      },
+    })
+    assert.equal(candidates.length, 1)
+    assert.equal(candidates[0].modelCabinCode, 'M-D3-301')
+    assert.equal(candidates[0].bound, false)
+
+    const posTypes = await listPosDeviceTypes({
+      fetchImpl: async url => {
+        assert.equal(url, '/api/pos-device-types')
+        return jsonResponse([
+          { code: 'HANDHELD_POS', displayName: 'Máy POS cầm tay', description: 'Di động' },
+        ])
+      },
+    })
+    assert.equal(posTypes[0].displayName, 'Máy POS cầm tay')
+
+    // 3-way PATCH contract: omit vs '' (unlink) vs 'M-D3-301' (bind)
+    const sentBodies = []
+    const mockPatchFetch = async (_url, init) => {
+      sentBodies.push(JSON.parse(String(init.body)))
+      return jsonResponse({
+        id: CABIN_ID,
+        shipId: SHIP_ID,
+        modelVersionId: UID_1,
+        deckCode: 'D3',
+        cabinTypeId: UID_2,
+        cabinTypeCode: 'SUITE',
+        code: 'P-D3-01',
+        modelCabinCode: null,
+        minOccupancy: 1,
+        maxOccupancy: 2,
+        status: 'ACTIVE',
+        revision: 2,
+        affectedDraftCruiseIds: [],
+      })
+    }
+
+    await patchShipCabin({ shipId: SHIP_ID, cabinId: CABIN_ID, status: 'ACTIVE', revision: 1, fetchImpl: mockPatchFetch })
+    await patchShipCabin({ shipId: SHIP_ID, cabinId: CABIN_ID, modelCabinCode: '', revision: 1, fetchImpl: mockPatchFetch })
+    await patchShipCabin({ shipId: SHIP_ID, cabinId: CABIN_ID, modelCabinCode: 'M-D3-301', revision: 1, fetchImpl: mockPatchFetch })
+
+    assert.equal('modelCabinCode' in sentBodies[0], false)
+    assert.equal(sentBodies[1].modelCabinCode, '')
+    assert.equal(sentBodies[2].modelCabinCode, 'M-D3-301')
+
+    assert.equal(formatShipSpeedSourceLabel('SIMULATED_DEFAULT'), 'Ước tính mô phỏng mặc định (chưa chứng nhận)')
+    assert.equal(formatShipSpeedSourceLabel('Hồ sơ đăng kiểm VR-2026'), 'Hồ sơ đăng kiểm VR-2026')
+    assert.equal(formatShipSpeedSourceLabel(null), 'Chưa cấu hình')
+
+    // R2-04: ICT overnight maintenance wall time -> exact UTC instants independent of host TZ
+    assert.equal(wallTimeToInstant('2026-12-22T22:00', SHIP_TIME_ZONE), '2026-12-22T15:00:00.000Z')
+    assert.equal(wallTimeToInstant('2026-12-23T06:00', SHIP_TIME_ZONE), '2026-12-22T23:00:00.000Z')
+    assert.throws(() => wallTimeToInstant('2026-02-31T10:00', SHIP_TIME_ZONE))
+  } finally {
+    clearCleanCoreSession()
+  }
 })

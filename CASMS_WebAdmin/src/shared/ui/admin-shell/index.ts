@@ -1,4 +1,10 @@
 export { AdminShell } from './AdminShell'
+export {
+  AdminShellFrame,
+  type AdminShellBreadcrumb,
+  type AdminShellNavGroup,
+  type AdminShellNavItem,
+} from './AdminShellFrame'
 export { AdminAccountContext, AdminRoleContext } from './admin-account-context'
 export {
   adminWorkspaces,

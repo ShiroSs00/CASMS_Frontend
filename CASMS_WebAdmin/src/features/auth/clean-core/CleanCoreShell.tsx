@@ -1,6 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation } from 'react-router'
-import { BrandLogo, Button, Field, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Button, Field, Icon, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import {
+  AdminShellFrame,
+  type AdminShellNavGroup,
+} from '@/shared/ui/admin-shell'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
@@ -9,112 +13,132 @@ import {
   changeCleanCorePassword,
   type WebAdminCleanCoreRole,
 } from './clean-core-iam'
+import {
+  buildCleanCoreBreadcrumbs,
+  getCleanCoreNavGroups,
+  type CleanCoreContextualNav,
+  type CleanCoreContextualNavGroup,
+  type CleanCoreContextualNavItem,
+} from './clean-core-nav'
+import accountStyles from '../components/AdminAccountActions.module.css'
 import styles from './CleanCoreShell.module.css'
 
-type CleanCoreNavItem = {
-  to: string
-  label: string
-}
+export type { CleanCoreContextualNav, CleanCoreContextualNavGroup, CleanCoreContextualNavItem }
 
-type CleanCoreNavGroup = {
-  title: string
-  items: readonly CleanCoreNavItem[]
-}
-
-function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly CleanCoreNavGroup[] {
-  switch (role) {
-    case 'ADMIN':
-      return [{
-        title: 'Quản trị',
-        items: [
-          { to: '/admin/users', label: 'Quản lý tài khoản' },
-          { to: '/admin/models', label: 'Mô hình tàu' },
-        ],
-      }]
-    case 'OPERATIONS_MANAGER':
-      return [{
-        title: 'Vận hành',
-        items: [
-          { to: '/ops/cruises', label: 'Phê duyệt & mở bán' },
-          { to: '/ops/route-legs', label: 'Chặng di chuyển' },
-          { to: '/ops/fleet', label: 'Đội tàu' },
-          { to: '/ops/cabin-types', label: 'Danh mục hạng phòng' },
-          { to: '/ops/ports', label: 'Cảng và điểm đến' },
-          { to: '/assignments/candidates', label: 'Ứng viên phân công' },
-        ],
-      }]
-    case 'CRUISE_MANAGER':
-      return [{
-        title: 'Kế hoạch chuyến',
-        items: [
-          { to: '/cm/cruises', label: 'Chuyến du thuyền' },
-          { to: '/cm/templates', label: 'Khung chuyến' },
-          { to: '/cm/route-legs', label: 'Tra cứu chặng' },
-          { to: '/assignments/candidates', label: 'Ứng viên phân công' },
-        ],
-      }]
-    case 'ACTIVITY_SERVICE_MANAGER':
-      return [{
-        title: 'Dịch vụ và đối tác',
-        items: [
-          { to: '/asm/cruises', label: 'Chuyến được phân công' },
-          { to: '/asm/suppliers', label: 'Đối tác cung ứng' },
-          { to: '/asm/ship-activities', label: 'Hoạt động trên tàu' },
-          { to: '/asm/placements', label: 'Bố trí dịch vụ' },
-          { to: '/asm/ports', label: 'Cảng và điểm đến' },
-        ],
-      }]
-    case 'SHIP_MANAGER':
-      return [{
-        title: 'Quản lý tàu',
-        items: [
-          { to: '/ship/fleet', label: 'Tàu của tôi' },
-          { to: '/ship/cabin-types', label: 'Danh mục hạng phòng' },
-        ],
-      }]
-    case 'STAFF_MANAGER':
-      return [{
-        title: 'Nhân sự chuyến',
-        items: [{ to: '/staff', label: 'Không gian làm việc' }],
-      }]
-    case 'FINANCE_OFFICER':
-      return [{
-        title: 'Tài chính',
-        items: [{ to: '/finance/contracts', label: 'Hợp đồng và đơn giá' }],
-      }]
-    case 'SUPPLIER':
-      return [{
-        title: 'Không gian cung ứng',
-        items: [
-          { to: '/supplier/offerings', label: 'Dịch vụ và hoạt động' },
-          { to: '/supplier/products', label: 'Sản phẩm / món' },
-          { to: '/supplier/menus', label: 'Thực đơn' },
-          { to: '/supplier/contracts', label: 'Hợp đồng và đơn giá' },
-          { to: '/supplier/teams', label: 'Đội thuê ngoài' },
-        ],
-      }]
+function deriveInitials(username: string): string {
+  const cleaned = username.trim()
+  if (!cleaned) return 'NV'
+  const words = cleaned.split(/[\s._-]+/).filter(Boolean)
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[words.length - 1][0]}`.toLocaleUpperCase('vi-VN')
   }
+  return cleaned.slice(0, 2).toLocaleUpperCase('vi-VN')
 }
 
-export type CleanCoreContextualNavItem = {
-  key: string
-  label: string
-  badge?: string
-}
+function CleanCoreAccountMenu({
+  username,
+  roleLabel,
+  onOpenChangePassword,
+  onLogout,
+}: {
+  username: string
+  roleLabel: string
+  onOpenChangePassword: () => void
+  onLogout: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
 
-export type CleanCoreContextualNavGroup = {
-  title: string
-  items: readonly CleanCoreContextualNavItem[]
-}
+  useEffect(() => {
+    if (!open) return
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
+        setOpen(false)
+      }
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open])
 
-export type CleanCoreContextualNav = {
-  backTo: string
-  backLabel: string
-  title: string
-  subtitle?: string
-  activeKey: string
-  groups: readonly CleanCoreContextualNavGroup[]
-  onSelect: (key: string) => void
+  const initials = deriveInitials(username)
+
+  return (
+    <div ref={containerRef} className={accountStyles.account} data-open={open ? 'true' : 'false'}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={accountStyles.trigger}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`Tài khoản ${username}, ${roleLabel}`}
+        onClick={() => setOpen(prev => !prev)}
+      >
+        <span className={accountStyles.avatar} aria-hidden="true">
+          {initials}
+        </span>
+        <span className={accountStyles.identity}>
+          <span className={accountStyles.username}>{username}</span>
+          <span className={accountStyles.role}>{roleLabel}</span>
+        </span>
+        <span className={accountStyles.chevron} aria-hidden="true">
+          <Icon name="chevronDown" size={16} />
+        </span>
+      </button>
+
+      {open && (
+        <div id={menuId} role="menu" aria-label="Thông tin tài khoản" className={accountStyles.menu}>
+          <div className={accountStyles.menuHeader}>
+            <strong className={accountStyles.menuName}>{username}</strong>
+            <span className={accountStyles.menuRole}>{roleLabel}</span>
+            <span className={accountStyles.email}>
+              Phiên đăng nhập sẽ kết thúc khi bạn đóng hoặc tải lại trang.
+            </span>
+          </div>
+
+          <div className={accountStyles.menuDivider} role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className={accountStyles.workspaceBtn}
+            onClick={() => {
+              setOpen(false)
+              onOpenChangePassword()
+            }}
+          >
+            <span>Đổi mật khẩu</span>
+            <Icon name="shieldCheck" size={15} />
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={accountStyles.logoutBtn}
+            onClick={() => {
+              setOpen(false)
+              onLogout()
+            }}
+          >
+            <Icon name="logOut" size={15} />
+            <span>Đăng xuất</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function CleanCoreShell({
@@ -128,7 +152,6 @@ export function CleanCoreShell({
 }) {
   const { status, session, logout } = useCleanCoreAuth()
   const location = useLocation()
-  const [navOpen, setNavOpen] = useState(false)
   const [pwdOpen, setPwdOpen] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -179,42 +202,46 @@ export function CleanCoreShell({
   }
 
   const currentRole = session.identity.role
-  const navGroups = getCleanCoreNavGroups(currentRole)
+  const roleLabel = CLEAN_CORE_ROLE_LABELS[currentRole]
+  const rawGroups = getCleanCoreNavGroups(currentRole)
   const isAllowed = allowedRoles.includes(currentRole)
   const ownHome = CLEAN_CORE_ROLE_HOME[currentRole]
 
+  const frameNavGroups: AdminShellNavGroup[] = rawGroups.map(group => ({
+    id: group.title,
+    label: group.title,
+    items: group.items.map(item => ({
+      to: item.to,
+      label: item.label,
+      icon: item.icon,
+      active: location.pathname === item.to || location.pathname.startsWith(`${item.to}/`),
+    })),
+  }))
+
+  const breadcrumbs = buildCleanCoreBreadcrumbs({
+    pathname: location.pathname,
+    role: currentRole,
+    navGroups: rawGroups,
+    contextualNav,
+    isAllowed,
+  })
+  const currentCrumb = breadcrumbs[breadcrumbs.length - 1]?.label ?? roleLabel
+  const documentTitle = `OceVie — ${roleLabel}${currentCrumb !== roleLabel ? ` / ${currentCrumb}` : ''}`
+
   return (
-    <div className={styles.shell}>
-      <a href="#cc-main-content" className={styles.skipLink}>
-        Chuyển tới nội dung chính
-      </a>
-
-      <header className={styles.masthead}>
-        <div className={styles.mastheadLeft}>
-          <button
-            type="button"
-            className={styles.menuToggle}
-            aria-expanded={navOpen}
-            aria-controls="cc-sidebar-nav"
-            onClick={() => setNavOpen(open => !open)}
-          >
-            {navOpen ? 'Đóng menu' : 'Menu'}
-          </button>
-          <BrandLogo variant="light" compact />
-          <span style={{ fontFamily: 'var(--font-heading, Sora, sans-serif)', fontWeight: 600, fontSize: '0.9375rem', letterSpacing: '0.02em', color: '#ffffff' }}>
-            OceVie
-          </span>
-        </div>
-
-        <div className={styles.mastheadRight}>
-          <div className={styles.accountMeta}>
-            <span className={styles.accountUser}>{session.identity.username}</span>
-            <span className={styles.accountRole}>{CLEAN_CORE_ROLE_LABELS[currentRole]}</span>
-          </div>
-          <button
-            type="button"
-            className={styles.logoutButton}
-            onClick={() => {
+    <>
+      <AdminShellFrame
+        workspaceHome={ownHome}
+        workspaceTitle={roleLabel}
+        documentTitle={documentTitle}
+        breadcrumbs={breadcrumbs}
+        navGroups={frameNavGroups}
+        hasContextualNav={Boolean(contextualNav)}
+        account={
+          <CleanCoreAccountMenu
+            username={session.identity.username}
+            roleLabel={roleLabel}
+            onOpenChangePassword={() => {
               setCurrentPassword('')
               setNewPassword('')
               setConfirmPassword('')
@@ -225,189 +252,131 @@ export function CleanCoreShell({
               setPwdError(null)
               setPwdOpen(true)
             }}
-          >
-            Đổi mật khẩu
-          </button>
-          <button type="button" className={styles.logoutButton} onClick={logout}>
-            Đăng xuất
-          </button>
-        </div>
-      </header>
-
-      <div className={styles.body}>
-        <aside
-          id="cc-sidebar-nav"
-          className={`${styles.sidebar} ${navOpen ? styles.sidebarOpen : ''}`.trim()}
-          aria-label="Điều hướng công việc"
-        >
-          {contextualNav ? (
-            <nav aria-label="Điều hướng theo ngữ cảnh hồ sơ">
-              <Link
-                to={contextualNav.backTo}
-                className={styles.contextBackLink}
-                onClick={() => setNavOpen(false)}
-              >
-                ← {contextualNav.backLabel}
-              </Link>
-              <div className={styles.contextHeader}>
-                <div className={styles.contextTitle}>{contextualNav.title}</div>
-                {contextualNav.subtitle && (
-                  <div className={styles.contextSubtitle}>{contextualNav.subtitle}</div>
-                )}
-              </div>
-              {contextualNav.groups.map(group => (
-                <div key={group.title} className={styles.contextGroup}>
-                  <p className={styles.navSectionLabel}>{group.title}</p>
-                  <ul className={styles.navList}>
-                    {group.items.map(item => {
-                      const active = contextualNav.activeKey === item.key
-                      return (
-                        <li key={item.key}>
-                          <button
-                            type="button"
-                            className={`${styles.navLink} ${styles.contextNavBtn} ${active ? styles.navLinkActive : ''}`.trim()}
-                            aria-current={active ? 'page' : undefined}
-                            onClick={() => {
-                              contextualNav.onSelect(item.key)
-                              setNavOpen(false)
-                            }}
-                          >
-                            <span>{item.label}</span>
-                            {item.badge && <span className={styles.contextBadge}>{item.badge}</span>}
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-              <div className={styles.contextDivider}>
-                <Link
-                  to={ownHome}
-                  className={styles.contextBackLink}
-                  onClick={() => setNavOpen(false)}
-                >
-                  Danh mục chung
-                </Link>
-              </div>
-            </nav>
-          ) : (
-            <nav aria-label="Danh mục chức năng">
-              {navGroups.map(group => (
-                <div key={group.title}>
-                  <p className={styles.navSectionLabel}>{group.title}</p>
-                  <ul className={styles.navList}>
-                    {group.items.map(item => {
-                      const active = location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
-                      return (
-                        <li key={item.to}>
-                          <Link
-                            to={item.to}
-                            className={`${styles.navLink} ${active ? styles.navLinkActive : ''}`.trim()}
-                            aria-current={active ? 'page' : undefined}
-                            onClick={() => setNavOpen(false)}
-                          >
-                            {item.label}
-                          </Link>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </nav>
-          )}
-
-          <div className={styles.sidebarFoot}>
-            Vì lý do bảo mật, phiên đăng nhập sẽ kết thúc khi bạn đóng hoặc tải lại trang.
-          </div>
-        </aside>
-
-        <main id="cc-main-content" className={styles.main}>
-          {isAllowed ? (
-            children
-          ) : (
-            <Panel>
-              <PageHeader
-                title="Bạn không có quyền truy cập trang này"
-                description="Quyền truy cập theo vai trò tài khoản"
-              />
-              <Notice tone="error" title="Không có quyền truy cập">
-                Tài khoản hiện tại có vai trò{' '}
-                <strong>{CLEAN_CORE_ROLE_LABELS[currentRole]}</strong> và không có quyền mở trang này.
+            onLogout={logout}
+          />
+        }
+        contextualSidebar={
+          contextualNav
+            ? ({ closeMobileMenu }) => (
+                <nav aria-label="Điều hướng theo ngữ cảnh hồ sơ">
+                  <Link
+                    to={contextualNav.backTo}
+                    className={styles.contextBackLink}
+                    onClick={closeMobileMenu}
+                  >
+                    <Icon name="arrowLeft" size={16} />
+                    <span>{contextualNav.backLabel}</span>
+                  </Link>
+                  <div className={styles.contextHeader}>
+                    <div className={styles.contextTitle}>{contextualNav.title}</div>
+                    {contextualNav.subtitle && (
+                      <div className={styles.contextSubtitle}>{contextualNav.subtitle}</div>
+                    )}
+                  </div>
+                  {contextualNav.groups.map(group => (
+                    <div key={group.title} className={styles.contextGroup}>
+                      <p className={styles.navSectionLabel}>{group.title}</p>
+                      <ul className={styles.navList}>
+                        {group.items.map(item => {
+                          const active = contextualNav.activeKey === item.key
+                          return (
+                            <li key={item.key}>
+                              <button
+                                type="button"
+                                className={`${styles.navLink} ${styles.contextNavBtn} ${active ? styles.navLinkActive : ''}`.trim()}
+                                aria-current={active ? 'page' : undefined}
+                                onClick={() => {
+                                  contextualNav.onSelect(item.key)
+                                  closeMobileMenu()
+                                  requestAnimationFrame(() => document.getElementById('admin-shell-main')?.focus())
+                                }}
+                              >
+                                <span>{item.label}</span>
+                                {item.badge && <span className={styles.contextBadge}>{item.badge}</span>}
+                              </button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                  <div className={styles.contextDivider}>
+                    <Link
+                      to={ownHome}
+                      className={styles.contextBackLink}
+                      onClick={closeMobileMenu}
+                    >
+                      Danh mục chung
+                    </Link>
+                  </div>
+                </nav>
+              )
+            : undefined
+        }
+      >
+        {isAllowed ? (
+          children
+        ) : (
+          <div style={{ display: 'grid', gap: '20px', maxWidth: '720px' }}>
+            <PageHeader
+              title="Không có quyền truy cập"
+              description="Tài khoản hiện tại không được phân quyền truy cập màn hình này."
+            />
+            <Panel title="Điều hướng về không gian làm việc của bạn">
+              <Notice tone="warning" title={`Vai trò hiện tại: ${roleLabel}`}>
+                Vui lòng quay về màn hình làm việc được cấp quyền hoặc đăng xuất để chuyển tài khoản khác.
               </Notice>
-              <div style={{ marginTop: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <Link to={ownHome}>Về không gian làm việc của bạn</Link>
+              <div style={{ marginTop: '16px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                <Link to={ownHome} style={{ textDecoration: 'none' }}>
+                  <Button type="button" tone="primary" autoWidth>
+                    Về màn hình của tôi
+                  </Button>
+                </Link>
                 <Button type="button" tone="secondary" autoWidth onClick={logout}>
                   Đăng xuất
                 </Button>
               </div>
             </Panel>
-          )}
-        </main>
-      </div>
+          </div>
+        )}
+      </AdminShellFrame>
 
       {pwdOpen && (
         <Modal
           title="Đổi mật khẩu tài khoản"
+          description="Cập nhật mật khẩu đăng nhập mới (tối thiểu 12 ký tự)."
           onClose={() => {
-            if (pwdBusy) return
-            if (pwdSuccess) {
-              setPwdOpen(false)
-              logout()
-              return
-            }
-            setPwdOpen(false)
+            if (!pwdBusy) setPwdOpen(false)
           }}
           busy={pwdBusy}
           footer={
-            pwdSuccess ? (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                <Button
-                  type="button"
-                  tone="primary"
-                  autoWidth
-                  onClick={() => {
-                    setPwdOpen(false)
-                    logout()
-                  }}
-                >
-                  Đăng nhập lại ngay
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', width: '100%' }}>
+              <Button type="button" tone="secondary" autoWidth disabled={pwdBusy} onClick={() => setPwdOpen(false)}>
+                Đóng
+              </Button>
+              {!pwdSuccess && (
+                <Button type="submit" form="cc-change-password-form" tone="primary" autoWidth busy={pwdBusy}>
+                  {pwdBusy ? 'Đang cập nhật…' : 'Lưu mật khẩu mới'}
                 </Button>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                <Button type="button" tone="secondary" autoWidth disabled={pwdBusy} onClick={() => setPwdOpen(false)}>
-                  Hủy
-                </Button>
-                <Button
-                  type="submit"
-                  form="cc-change-pwd-form"
-                  tone="primary"
-                  autoWidth
-                  busy={pwdBusy}
-                  disabled={!currentPassword || newPassword.length < 12 || newPassword !== confirmPassword}
-                >
-                  Lưu mật khẩu mới
-                </Button>
-              </div>
-            )
+              )}
+            </div>
           }
         >
           {pwdSuccess ? (
             <Notice tone="success" title="Đã đổi mật khẩu thành công">
-              Phiên đăng nhập cũ đã được thu hồi để bảo mật. Vui lòng đăng nhập lại bằng mật khẩu mới.
+              Mật khẩu mới đã được áp dụng cho các lần đăng nhập tiếp theo của tài khoản <strong>{session.identity.username}</strong>.
             </Notice>
           ) : (
-            <form id="cc-change-pwd-form" style={{ display: 'flex', flexDirection: 'column', gap: 12 }} onSubmit={handleChangePassword} noValidate>
-              {pwdError && <Notice tone="error" title="Không thể đổi mật khẩu">{pwdError}</Notice>}
-              <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
-                Sau khi đổi mật khẩu thành công, phiên hiện tại sẽ kết thúc và bạn cần đăng nhập lại bằng mật khẩu mới.
-              </p>
-              <Field htmlFor="cc-cur-pwd" label="Mật khẩu hiện tại *">
-                <div style={{ display: 'flex', gap: 8 }}>
+            <form id="cc-change-password-form" onSubmit={handleChangePassword} noValidate style={{ display: 'grid', gap: '14px' }}>
+              {pwdError && (
+                <Notice tone="error" title="Chưa thể đổi mật khẩu">
+                  {pwdError}
+                </Notice>
+              )}
+              <Field htmlFor="cc-pwd-current" label="Mật khẩu hiện tại *">
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input
-                    id="cc-cur-pwd"
+                    id="cc-pwd-current"
                     type={showCurrentPwd ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={currentPassword}
@@ -415,30 +384,15 @@ export function CleanCoreShell({
                     disabled={pwdBusy}
                     style={{ flex: 1 }}
                   />
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    aria-pressed={showCurrentPwd}
-                    onClick={() => setShowCurrentPwd(v => !v)}
-                  >
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowCurrentPwd(v => !v)}>
                     {showCurrentPwd ? 'Ẩn' : 'Hiện'}
                   </Button>
                 </div>
               </Field>
-              <Field
-                htmlFor="cc-new-pwd"
-                label="Mật khẩu mới *"
-                hint={
-                  newPassword.length > 0 && newPassword.length < 12
-                    ? `Còn thiếu ${12 - newPassword.length} ký tự (tối thiểu 12 ký tự).`
-                    : 'Tối thiểu 12 ký tự, nên kết hợp chữ hoa, chữ thường, số và ký tự đặc biệt.'
-                }
-              >
-                <div style={{ display: 'flex', gap: 8 }}>
+              <Field htmlFor="cc-pwd-new" label="Mật khẩu mới *" hint="Ít nhất 12 ký tự.">
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input
-                    id="cc-new-pwd"
+                    id="cc-pwd-new"
                     type={showNewPwd ? 'text' : 'password'}
                     autoComplete="new-password"
                     value={newPassword}
@@ -446,26 +400,15 @@ export function CleanCoreShell({
                     disabled={pwdBusy}
                     style={{ flex: 1 }}
                   />
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    aria-pressed={showNewPwd}
-                    onClick={() => setShowNewPwd(v => !v)}
-                  >
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowNewPwd(v => !v)}>
                     {showNewPwd ? 'Ẩn' : 'Hiện'}
                   </Button>
                 </div>
               </Field>
-              <Field
-                htmlFor="cc-cfm-pwd"
-                label="Xác nhận mật khẩu mới *"
-                error={confirmPassword && confirmPassword !== newPassword ? 'Xác nhận mật khẩu mới chưa khớp.' : undefined}
-              >
-                <div style={{ display: 'flex', gap: 8 }}>
+              <Field htmlFor="cc-pwd-confirm" label="Xác nhận mật khẩu mới *">
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input
-                    id="cc-cfm-pwd"
+                    id="cc-pwd-confirm"
                     type={showConfirmPwd ? 'text' : 'password'}
                     autoComplete="new-password"
                     value={confirmPassword}
@@ -473,14 +416,7 @@ export function CleanCoreShell({
                     disabled={pwdBusy}
                     style={{ flex: 1 }}
                   />
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    aria-pressed={showConfirmPwd}
-                    onClick={() => setShowConfirmPwd(v => !v)}
-                  >
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowConfirmPwd(v => !v)}>
                     {showConfirmPwd ? 'Ẩn' : 'Hiện'}
                   </Button>
                 </div>
@@ -489,6 +425,6 @@ export function CleanCoreShell({
           )}
         </Modal>
       )}
-    </div>
+    </>
   )
 }
