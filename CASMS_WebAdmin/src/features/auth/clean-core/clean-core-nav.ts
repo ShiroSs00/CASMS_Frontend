@@ -1,0 +1,167 @@
+import type { IconName } from '../../../shared/ui/Icon.tsx'
+import type { AdminShellBreadcrumb } from '../../../shared/ui/admin-shell/AdminShellFrame.tsx'
+import {
+  CLEAN_CORE_ROLE_HOME,
+  CLEAN_CORE_ROLE_LABELS,
+  type WebAdminCleanCoreRole,
+} from './clean-core-iam.ts'
+
+export type CleanCoreNavItem = {
+  to: string
+  label: string
+  icon: IconName
+}
+
+export type CleanCoreNavGroup = {
+  title: string
+  items: readonly CleanCoreNavItem[]
+}
+
+export type CleanCoreContextualNavItem = {
+  key: string
+  label: string
+  badge?: string
+}
+
+export type CleanCoreContextualNavGroup = {
+  title: string
+  items: readonly CleanCoreContextualNavItem[]
+}
+
+export type CleanCoreContextualNav = {
+  backTo: string
+  backLabel: string
+  title: string
+  subtitle?: string
+  activeKey: string
+  groups: readonly CleanCoreContextualNavGroup[]
+  onSelect: (key: string) => void
+}
+
+export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly CleanCoreNavGroup[] {
+  switch (role) {
+    case 'ADMIN':
+      return [{
+        title: 'Quản trị',
+        items: [
+          { to: '/admin/users', label: 'Quản lý tài khoản', icon: 'users' },
+          { to: '/admin/models', label: 'Mô hình tàu', icon: 'ship' },
+          { to: '/admin/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
+        ],
+      }]
+    case 'OPERATIONS_MANAGER':
+      return [{
+        title: 'Vận hành',
+        items: [
+          { to: '/ops/cruises', label: 'Phê duyệt & mở bán', icon: 'calendarCheck' },
+          { to: '/ops/route-legs', label: 'Chặng di chuyển', icon: 'route' },
+          { to: '/ops/fleet', label: 'Đội tàu', icon: 'anchor' },
+          { to: '/ops/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
+          { to: '/ops/ports', label: 'Cảng và điểm đến', icon: 'mapPin' },
+          { to: '/assignments/candidates', label: 'Ứng viên phân công', icon: 'userRoundCheck' },
+        ],
+      }]
+    case 'CRUISE_MANAGER':
+      return [{
+        title: 'Kế hoạch chuyến',
+        items: [
+          { to: '/cm/cruises', label: 'Chuyến du thuyền', icon: 'calendarRange' },
+          { to: '/cm/templates', label: 'Khung chuyến', icon: 'clipboardList' },
+          { to: '/cm/route-legs', label: 'Tra cứu chặng', icon: 'route' },
+          { to: '/assignments/candidates', label: 'Ứng viên phân công', icon: 'userRoundCheck' },
+        ],
+      }]
+    case 'ACTIVITY_SERVICE_MANAGER':
+      return [{
+        title: 'Dịch vụ và đối tác',
+        items: [
+          { to: '/asm/cruises', label: 'Chuyến được phân công', icon: 'calendarCheck' },
+          { to: '/asm/suppliers', label: 'Đối tác cung ứng', icon: 'building2' },
+          { to: '/asm/ship-activities', label: 'Hoạt động trên tàu', icon: 'conciergeBell' },
+          { to: '/asm/placements', label: 'Bố trí dịch vụ', icon: 'layers' },
+          { to: '/asm/ports', label: 'Cảng và điểm đến', icon: 'mapPin' },
+        ],
+      }]
+    case 'SHIP_MANAGER':
+      return [{
+        title: 'Quản lý tàu',
+        items: [
+          { to: '/ship/fleet', label: 'Tàu của tôi', icon: 'ship' },
+          { to: '/ship/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
+        ],
+      }]
+    case 'STAFF_MANAGER':
+      return [{
+        title: 'Nhân sự chuyến',
+        items: [{ to: '/staff', label: 'Không gian làm việc', icon: 'usersRound' }],
+      }]
+    case 'FINANCE_OFFICER':
+      return [{
+        title: 'Tài chính',
+        items: [{ to: '/finance/contracts', label: 'Hợp đồng và đơn giá', icon: 'wallet' }],
+      }]
+    case 'SUPPLIER':
+      return [{
+        title: 'Không gian cung ứng',
+        items: [
+          { to: '/supplier/offerings', label: 'Dịch vụ và hoạt động', icon: 'conciergeBell' },
+          { to: '/supplier/products', label: 'Sản phẩm / món', icon: 'package' },
+          { to: '/supplier/menus', label: 'Thực đơn', icon: 'bookOpen' },
+          { to: '/supplier/contracts', label: 'Hợp đồng và đơn giá', icon: 'receiptText' },
+          { to: '/supplier/teams', label: 'Đội thuê ngoài', icon: 'usersRound' },
+        ],
+      }]
+  }
+}
+
+export function buildCleanCoreBreadcrumbs(params: {
+  pathname: string
+  role: WebAdminCleanCoreRole
+  navGroups: readonly CleanCoreNavGroup[]
+  contextualNav?: CleanCoreContextualNav | null
+  isAllowed: boolean
+}): AdminShellBreadcrumb[] {
+  const { pathname, role, navGroups, contextualNav, isAllowed } = params
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  const roleLabel = CLEAN_CORE_ROLE_LABELS[role]
+  const allItems = navGroups.flatMap(g => g.items)
+  const matchedItem = allItems.find(
+    item => normalized === item.to || normalized.startsWith(`${item.to}/`),
+  )
+
+  if (!isAllowed) {
+    return [{ label: roleLabel, to: CLEAN_CORE_ROLE_HOME[role] }, { label: 'Không có quyền truy cập' }]
+  }
+
+  if (contextualNav) {
+    const activeSub = contextualNav.groups
+      .flatMap(g => g.items)
+      .find(item => item.key === contextualNav.activeKey)
+    const backAllowed = allItems.some(
+      i => contextualNav.backTo === i.to || contextualNav.backTo.startsWith(`${i.to}/`),
+    )
+    const crumbs: AdminShellBreadcrumb[] = [
+      {
+        label: matchedItem?.label ?? contextualNav.backLabel,
+        to: backAllowed ? contextualNav.backTo : undefined,
+      },
+      { label: contextualNav.title },
+    ]
+    if (activeSub && activeSub.label !== contextualNav.title) {
+      crumbs.push({ label: activeSub.label })
+    }
+    return crumbs
+  }
+
+  if (matchedItem) {
+    if (normalized === matchedItem.to) {
+      return [{ label: matchedItem.label }]
+    }
+    if (normalized.endsWith('/new')) {
+      return [{ label: matchedItem.label, to: matchedItem.to }, { label: 'Tạo mới' }]
+    }
+    return [{ label: matchedItem.label, to: matchedItem.to }, { label: 'Chi tiết' }]
+  }
+
+  return [{ label: roleLabel }]
+}

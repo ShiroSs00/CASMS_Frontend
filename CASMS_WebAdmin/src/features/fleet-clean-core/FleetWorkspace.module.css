@@ -65,6 +65,7 @@
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
+  scroll-margin-top: calc(var(--admin-header-height, 64px) + 24px);
 }
 
 .tabButton:hover {
@@ -108,6 +109,170 @@
   white-space: nowrap;
 }
 
+.modelIdentityCell {
+  min-width: 180px;
+  max-width: 360px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.modelNameBtn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary, #0b2a4a);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+  max-width: 100%;
+}
+
+.modelNameBtn:hover .modelNameText {
+  color: var(--brand-teal, #0e6b7a);
+  text-decoration: underline;
+}
+
+.modelNameBtn:focus-visible {
+  outline: 2px solid var(--brand-teal, #0e6b7a);
+  outline-offset: 2px;
+}
+
+.modelNameText {
+  font-weight: 600;
+  color: var(--brand-teal, #0e6b7a);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  line-height: 1.35;
+}
+
+.modelCodeText {
+  font-size: 0.8125rem;
+  color: var(--muted, #506777);
+  font-variant-numeric: tabular-nums;
+}
+
+.modelMobileOpenCue {
+  display: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--brand-teal, #0e6b7a);
+  margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .modelMobileOpenCue {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .modelDesktopActionCol {
+    display: none;
+  }
+}
+
+.modalSection {
+  border: 1px solid var(--border, #d5e0e4);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-default, #ffffff);
+}
+
+.modalSectionTitle {
+  padding: 0 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary, #0b2a4a);
+}
+
+.modalFormScrollPadding {
+  padding-bottom: 16px;
+}
+
+.detailHeaderActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dangerActionGroup {
+  display: inline-flex;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border, #d5e0e4);
+}
+
+.listHintNote {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted, #506777);
+}
+
+.unloadedCell {
+  color: var(--muted, #506777);
+}
+
+.detailTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  scroll-margin-top: calc(var(--admin-header-height, 64px) + 24px);
+}
+
+.detailTitle {
+  margin: 0;
+  font-family: var(--font-heading, Sora, sans-serif);
+  font-size: 1.375rem;
+  line-height: 1.25;
+  color: var(--text-primary, #0b2a4a);
+  scroll-margin-top: calc(var(--admin-header-height, 64px) + 24px);
+}
+
+.detailTitle:focus {
+  outline: 2px solid var(--brand-teal, #0e6b7a);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.versionHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.versionPager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+  color: var(--muted, #506777);
+}
+
+.filePreviewBox {
+  padding: 10px 12px;
+  border: 1px solid var(--border-default, #d5e0e4);
+  border-radius: 8px;
+  background: var(--surface-subtle, #f4f6f8);
+  font-size: 0.875rem;
+  display: grid;
+  gap: 4px;
+}
+
 .numericCell {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -135,10 +300,43 @@
   color: var(--navy, #0b2a4a);
   font: inherit;
   font-size: 0.875rem;
+  line-height: 1.4;
   cursor: pointer;
   display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 12px;
+}
+
+.inspectorBtn:focus-visible {
+  outline: 2px solid var(--brand-teal, #0e6b7a);
+  outline-offset: 2px;
+}
+
+.inspectorPrimary {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.deckToken {
+  white-space: nowrap;
+  display: inline-block;
+  color: var(--muted, #506777);
+  font-weight: 500;
+}
+
+.inspectorTypeTag {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--brand-teal, #0e6b7a);
+  background: var(--surface-tinted, #edf5f5);
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .inspectorBtnActive {

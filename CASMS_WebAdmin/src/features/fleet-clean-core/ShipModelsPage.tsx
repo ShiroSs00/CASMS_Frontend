@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Badge,
   Button,
   DataTable,
   Empty,
-  EntityIdentity,
   Field,
+  Icon,
   ListFilters,
   ListFooter,
   Loading,
@@ -17,15 +17,38 @@ import {
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   FLEET_AREA_TYPE_LABELS,
+  getShipModelDetail,
   importModelVersionBundle,
   importShipModelBundle,
   listModelVersions,
   listShipModels,
   type FleetModel,
+  type FleetModelDetail,
   type FleetModelVersion,
   type FleetPage,
 } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
+
+const MAX_BUNDLE_BYTES = 64 * 1024 * 1024
+const MODEL_PAGE_SIZE = 20
+const VERSION_PAGE_SIZE = 20
+
+const MODEL_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: 'Đang hoạt động',
+  RETIRED: 'Ngừng sử dụng',
+  INACTIVE: 'Tạm ngừng',
+}
+
+function formatModelStatusLabel(status: string): string {
+  return MODEL_STATUS_LABELS[status] ?? 'Không xác định'
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
 
 export type ModelViewerRenderer = (props: {
   modelId: string
@@ -36,6 +59,35 @@ export type ModelViewerRenderer = (props: {
   selectionContext?: string
 }) => ReactNode
 
+type ModelDetailCacheEntry =
+  | { status: 'loaded'; detail: FleetModelDetail }
+  | { status: 'forbidden'; error: string }
+  | { status: 'error'; error: string }
+
+type DetailSlice = {
+  modelId: string
+  settledKey: string
+  status: 'idle' | 'loaded' | 'forbidden' | 'error'
+  detail: FleetModelDetail | null
+  error: string | null
+}
+
+type VersionsSlice = {
+  modelId: string
+  page: number
+  total: number
+  items: readonly FleetModelVersion[]
+  settledKey: string
+  error: string | null
+  forbidden: boolean
+}
+
+type ImportFieldErrors = {
+  code?: string
+  name?: string
+  file?: string
+}
+
 export function ShipModelsPage({
   canImport = false,
   renderViewer,
@@ -43,6 +95,7 @@ export function ShipModelsPage({
   canImport?: boolean
   renderViewer?: ModelViewerRenderer
 }) {
+  // List state (preserved across opening/closing detail)
   const [draftQuery, setDraftQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -52,355 +105,919 @@ export function ShipModelsPage({
   const [modelsPage, setModelsPage] = useState<FleetPage<FleetModel> | null>(null)
   const [settledKey, setSettledKey] = useState('')
   const [listError, setListError] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null)
+  const [listForbidden, setListForbidden] = useState(false)
+  const [feedback, setFeedback] = useState<{ title: string; message: string; readbackWarning?: boolean } | null>(null)
 
+  // Detail & version state (isolated per modelId; per-session cache never fires N GETs on list load)
   const [selectedModel, setSelectedModel] = useState<FleetModel | null>(null)
-  const [versions, setVersions] = useState<readonly FleetModelVersion[]>([])
   const [selectedVersion, setSelectedVersion] = useState<FleetModelVersion | null>(null)
+  const [detailCache, setDetailCache] = useState<Record<string, ModelDetailCacheEntry>>({})
+  const [detailReloadTick, setDetailReloadTick] = useState(0)
+  const [detailSlice, setDetailSlice] = useState<DetailSlice>({
+    modelId: '',
+    settledKey: '',
+    status: 'idle',
+    detail: null,
+    error: null,
+  })
+  const [versionsPageIndex, setVersionsPageIndex] = useState(0)
+  const [versionsReloadTick, setVersionsReloadTick] = useState(0)
+  const [versionsSlice, setVersionsSlice] = useState<VersionsSlice>({
+    modelId: '',
+    page: 0,
+    total: 0,
+    items: [],
+    settledKey: '',
+    error: null,
+    forbidden: false,
+  })
   const [selectedNode, setSelectedNode] = useState('')
-  const [versionsError, setVersionsError] = useState<string | null>(null)
+  const [selectedAreaKey, setSelectedAreaKey] = useState('')
+  const [structureTab, setStructureTab] = useState<'areas' | 'decks' | 'cabins'>('areas')
 
-  // Import modals
+  // Focus & scroll preservation for List <-> Detail
+  const savedScrollYRef = useRef(0)
+  const lastOpenedModelIdRef = useRef<string | null>(null)
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null)
+
+  // Import modal state
   const [importModal, setImportModal] = useState<'new-model' | 'new-version' | null>(null)
+  const [importTargetModel, setImportTargetModel] = useState<FleetModel | null>(null)
   const [importCode, setImportCode] = useState('')
   const [importName, setImportName] = useState('')
   const [importFile, setImportFile] = useState<File | null>(null)
+  const [importFieldErrors, setImportFieldErrors] = useState<ImportFieldErrors>({})
   const [importError, setImportError] = useState<string | null>(null)
+  const [importAmbiguousTimeout, setImportAmbiguousTimeout] = useState(false)
   const [importing, setImporting] = useState(false)
+  const importLockRef = useRef(false)
 
-  const loading = settledKey !== listKey
+  const loadingList = settledKey !== listKey
 
+  // Fetch ship model library (abortable; stale responses discarded)
   useEffect(() => {
     const controller = new AbortController()
-    listShipModels({ q: appliedQuery, page, size: 20, signal: controller.signal })
+    listShipModels({ q: appliedQuery, page, size: MODEL_PAGE_SIZE, signal: controller.signal })
       .then(result => {
-        if (!controller.signal.aborted) {
-          setModelsPage(result)
-          setListError(null)
-          setSettledKey(listKey)
-        }
+        if (controller.signal.aborted) return
+        setModelsPage(result)
+        setListError(null)
+        setListForbidden(false)
+        setSettledKey(listKey)
       })
       .catch(err => {
         if (controller.signal.aborted) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        setListError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải thư viện mô hình tàu.')
+        const isForbidden = err instanceof CleanCoreApiError && err.status === 403
+        setListForbidden(isForbidden)
+        setListError(
+          isForbidden
+            ? 'Bạn không có quyền xem thư viện mô hình tàu.'
+            : err instanceof CleanCoreApiError
+              ? err.message
+              : 'Không thể tải thư viện mô hình tàu.',
+        )
         setSettledKey(listKey)
       })
     return () => controller.abort()
   }, [appliedQuery, page, listKey])
 
+  // Fetch model detail (GET /ship-models/{id}) strictly isolated to selectedModel.id
+  const activeModelId = selectedModel?.id ?? ''
+  const detailRequestKey = `${activeModelId}|${detailReloadTick}`
+  const loadingDetail = Boolean(activeModelId) && detailSlice.settledKey !== detailRequestKey
+
   useEffect(() => {
-    if (!selectedModel) return
+    if (!activeModelId) return
     const controller = new AbortController()
-    listModelVersions({ modelId: selectedModel.id, page: 0, size: 20, signal: controller.signal })
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setVersions(res.items)
-          setSelectedVersion(prev =>
-            prev && res.items.some(v => v.id === prev.id) ? prev : res.items[0] ?? selectedModel.version ?? null,
-          )
-          setVersionsError(null)
-        }
+    getShipModelDetail({ modelId: activeModelId, signal: controller.signal })
+      .then(detail => {
+        if (controller.signal.aborted) return
+        setDetailSlice({
+          modelId: activeModelId,
+          settledKey: detailRequestKey,
+          status: 'loaded',
+          detail,
+          error: null,
+        })
+        setDetailCache(prev => ({
+          ...prev,
+          [activeModelId]: { status: 'loaded', detail },
+        }))
+        // Default viewing version to confirmed latestVersion ONLY if user hasn't picked a version for this modelId
+        setSelectedVersion(prev => {
+          if (prev && prev.modelId === activeModelId) return prev
+          return detail.latestVersion
+        })
       })
       .catch(err => {
         if (controller.signal.aborted) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        setVersionsError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phiên bản mô hình.')
+        const isForbidden = err instanceof CleanCoreApiError && err.status === 403
+        const msg = isForbidden
+          ? 'Bạn không có quyền xem mô hình này.'
+          : err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể tải chi tiết mô hình tàu.'
+        setDetailSlice({
+          modelId: activeModelId,
+          settledKey: detailRequestKey,
+          status: isForbidden ? 'forbidden' : 'error',
+          detail: null,
+          error: msg,
+        })
+        setDetailCache(prev => ({
+          ...prev,
+          [activeModelId]: isForbidden
+            ? { status: 'forbidden', error: msg }
+            : { status: 'error', error: msg },
+        }))
       })
     return () => controller.abort()
-  }, [selectedModel, reloadTick])
+  }, [activeModelId, detailRequestKey])
+
+  // Fetch paginated versions strictly isolated to selectedModel.id
+  const versionsRequestKey = `${activeModelId}|${versionsPageIndex}|${versionsReloadTick}`
+  const loadingVersions = Boolean(activeModelId) && versionsSlice.settledKey !== versionsRequestKey
+
+  useEffect(() => {
+    if (!activeModelId) return
+    const controller = new AbortController()
+    listModelVersions({
+      modelId: activeModelId,
+      page: versionsPageIndex,
+      size: VERSION_PAGE_SIZE,
+      signal: controller.signal,
+    })
+      .then(res => {
+        if (controller.signal.aborted) return
+        const safeItems = res.items.filter(v => v.modelId === activeModelId)
+        setVersionsSlice({
+          modelId: activeModelId,
+          page: res.page,
+          total: res.total,
+          items: safeItems,
+          settledKey: versionsRequestKey,
+          error: null,
+          forbidden: false,
+        })
+        // Never overwrite an already-valid selectedVersion (e.g., latestVersion v21) with res.items[0]
+        setSelectedVersion(prev => {
+          if (prev && prev.modelId === activeModelId) {
+            const refreshed = safeItems.find(v => v.id === prev.id)
+            return refreshed ?? prev
+          }
+          if (selectedModel?.id === activeModelId && selectedModel.version) {
+            return selectedModel.version
+          }
+          return prev
+        })
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        const isForbidden = err instanceof CleanCoreApiError && err.status === 403
+        setVersionsSlice({
+          modelId: activeModelId,
+          page: versionsPageIndex,
+          total: 0,
+          items: [],
+          settledKey: versionsRequestKey,
+          error: isForbidden
+            ? 'Bạn không có quyền xem lịch sử phiên bản của mô hình này.'
+            : err instanceof CleanCoreApiError
+              ? err.message
+              : 'Không thể tải danh sách phiên bản mô hình.',
+          forbidden: isForbidden,
+        })
+      })
+    return () => controller.abort()
+  }, [activeModelId, selectedModel, versionsPageIndex, versionsRequestKey])
+
+  function openModelDetail(model: FleetModel) {
+    savedScrollYRef.current = window.scrollY
+    lastOpenedModelIdRef.current = model.id
+    const cached = detailCache[model.id]
+    const initialVersion =
+      cached?.status === 'loaded' ? cached.detail.latestVersion : model.version
+    setSelectedModel(model)
+    setSelectedVersion(initialVersion)
+    setVersionsPageIndex(0)
+    setSelectedNode('')
+    setSelectedAreaKey('')
+    setStructureTab('areas')
+    setDetailSlice({
+      modelId: model.id,
+      settledKey: '',
+      status: 'idle',
+      detail: null,
+      error: null,
+    })
+    setVersionsSlice({
+      modelId: model.id,
+      page: 0,
+      total: 0,
+      items: [],
+      settledKey: '',
+      error: null,
+      forbidden: false,
+    })
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+      detailHeadingRef.current?.focus({ preventScroll: true })
+    })
+  }
+
+  function closeModelDetail() {
+    const returnModelId = lastOpenedModelIdRef.current
+    const savedY = savedScrollYRef.current
+    setSelectedModel(null)
+    setSelectedVersion(null)
+    setSelectedNode('')
+    setSelectedAreaKey('')
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'auto' })
+      if (returnModelId) {
+        document.getElementById(`fleet-model-open-${returnModelId}`)?.focus()
+      }
+    })
+  }
 
   function openNewModelModal() {
+    if (!canImport) return
+    setImportTargetModel(null)
     setImportCode('')
     setImportName('')
     setImportFile(null)
+    setImportFieldErrors({})
     setImportError(null)
+    setImportAmbiguousTimeout(false)
     setImportModal('new-model')
   }
 
   function openNewVersionModal() {
+    if (!selectedModel || !canImport) return
+    if (activeDetailForbidden || loadingDetail || !activeDetail || activeDetail.status !== 'ACTIVE') {
+      return
+    }
+    setImportTargetModel({ ...selectedModel, status: activeDetail.status })
     setImportFile(null)
+    setImportFieldErrors({})
     setImportError(null)
+    setImportAmbiguousTimeout(false)
     setImportModal('new-version')
   }
 
   async function handleImportSubmit(event: FormEvent) {
     event.preventDefault()
-    if (importing) return
+    if (importLockRef.current || importing) return
+
+    if (importModal === 'new-model' && !canImport) {
+      setImportError('Bạn không có quyền nhập mô hình tàu mới.')
+      return
+    }
+    if (importModal === 'new-version') {
+      const currentStatus =
+        activeDetail && importTargetModel && activeDetail.id === importTargetModel.id
+          ? activeDetail.status
+          : importTargetModel?.status
+      if (!canImport || activeDetailForbidden) {
+        setImportError('Bạn không có quyền nhập phiên bản mới cho mô hình này.')
+        return
+      }
+      if (currentStatus !== 'ACTIVE') {
+        setImportError('Mô hình đã ngừng sử dụng, không thể nhập phiên bản mới.')
+        return
+      }
+    }
+
+    const nextFieldErrors: ImportFieldErrors = {}
+    let firstInvalidId: string | null = null
+
+    if (importModal === 'new-model') {
+      if (!importCode.trim()) {
+        nextFieldErrors.code = 'Vui lòng nhập mã mô hình.'
+        firstInvalidId ??= 'model-import-code'
+      } else if (importCode.trim().length > 64) {
+        nextFieldErrors.code = 'Mã mô hình không vượt quá 64 ký tự.'
+        firstInvalidId ??= 'model-import-code'
+      }
+      if (!importName.trim()) {
+        nextFieldErrors.name = 'Vui lòng nhập tên mô hình.'
+        firstInvalidId ??= 'model-import-name'
+      } else if (importName.trim().length > 200) {
+        nextFieldErrors.name = 'Tên mô hình không vượt quá 200 ký tự.'
+        firstInvalidId ??= 'model-import-name'
+      }
+    }
+
     if (!importFile) {
-      setImportError('Vui lòng chọn tệp nén gói mô hình (.zip).')
-      return
+      nextFieldErrors.file = 'Vui lòng chọn tệp nén gói mô hình (.zip).'
+      firstInvalidId ??= 'model-import-file'
+    } else if (!importFile.name.toLowerCase().endsWith('.zip')) {
+      nextFieldErrors.file = 'Gói mô hình phải là tệp định dạng .zip.'
+      firstInvalidId ??= 'model-import-file'
+    } else if (importFile.size === 0) {
+      nextFieldErrors.file = 'Tệp .zip đang rỗng. Vui lòng chọn tệp hợp lệ.'
+      firstInvalidId ??= 'model-import-file'
+    } else if (importFile.size > MAX_BUNDLE_BYTES) {
+      nextFieldErrors.file = 'Dung lượng tệp nén vượt quá giới hạn tối đa 64 MiB.'
+      firstInvalidId ??= 'model-import-file'
     }
-    if (importFile.size > 64 * 1024 * 1024) {
-      setImportError('Dung lượng gói mô hình vượt quá giới hạn tối đa 64 MB.')
-      return
-    }
-    if (importModal === 'new-model' && (!importCode.trim() || !importName.trim())) {
-      setImportError('Vui lòng nhập đầy đủ mã mô hình và tên mô hình.')
+
+    setImportFieldErrors(nextFieldErrors)
+    if (firstInvalidId) {
+      setImportError('Vui lòng kiểm tra lại các trường được đánh dấu trước khi tải lên.')
+      document.getElementById(firstInvalidId)?.focus()
       return
     }
 
+    importLockRef.current = true
     setImporting(true)
     setImportError(null)
+    setImportAmbiguousTimeout(false)
+
     try {
       if (importModal === 'new-model') {
         const created = await importShipModelBundle({
-          code: importCode,
-          name: importName,
-          file: importFile,
+          code: importCode.trim(),
+          name: importName.trim(),
+          file: importFile!,
         })
+        setImportModal(null)
         setSelectedModel(created)
         setSelectedVersion(created.version)
+        if (created.version) {
+          setDetailCache(prev => ({
+            ...prev,
+            [created.id]: {
+              status: 'loaded',
+              detail: {
+                id: created.id,
+                code: created.code,
+                name: created.name,
+                status: created.status,
+                latestVersion: created.version,
+                versionCount: 1,
+              },
+            },
+          }))
+        }
+        setVersionsPageIndex(0)
+        setSelectedNode('')
+        setSelectedAreaKey('')
         setFeedback({
           title: 'Đã nhập mô hình tàu mới',
           message: `Mô hình ${created.name} (${created.code}) đã được xác minh và lưu vào thư viện.`,
         })
-      } else if (importModal === 'new-version' && selectedModel) {
-        const version = await importModelVersionBundle({
-          modelId: selectedModel.id,
-          file: importFile,
+        // Readback list & detail (if GET fails later, POST is never retried)
+        setReloadTick(t => t + 1)
+        setDetailReloadTick(t => t + 1)
+        setVersionsReloadTick(t => t + 1)
+      } else if (importModal === 'new-version' && importTargetModel) {
+        const target = importTargetModel
+        const createdVersion = await importModelVersionBundle({
+          modelId: target.id,
+          file: importFile!,
         })
-        setSelectedVersion(version)
+        setImportModal(null)
+        setSelectedModel(prev =>
+          prev && prev.id === target.id
+            ? { ...prev, version: createdVersion }
+            : prev,
+        )
+        setDetailCache(prev => {
+          const existing = prev[target.id]
+          const prevCount = existing?.status === 'loaded' ? existing.detail.versionCount : 0
+          return {
+            ...prev,
+            [target.id]: {
+              status: 'loaded',
+              detail: {
+                id: target.id,
+                code: target.code,
+                name: target.name,
+                status: target.status,
+                latestVersion: createdVersion,
+                versionCount: Math.max(prevCount + 1, createdVersion.version),
+              },
+            },
+          }
+        })
+        setSelectedVersion(createdVersion)
+        setSelectedNode('')
+        setSelectedAreaKey('')
         setFeedback({
           title: 'Đã nhập phiên bản mô hình mới',
-          message: `Phiên bản v${version.version} của mô hình ${selectedModel.name} đã được thêm vào thư viện.`,
+          message: `Phiên bản ${createdVersion.version} của mô hình ${target.name} (${target.code}) đã được lưu và chọn hiển thị.`,
         })
+        setReloadTick(t => t + 1)
+        setDetailReloadTick(t => t + 1)
+        setVersionsReloadTick(t => t + 1)
       }
-      setImportModal(null)
-      setReloadTick(t => t + 1)
     } catch (err) {
-      setImportError(
-        err instanceof CleanCoreApiError
-          ? err.message
-          : 'Không thể nhập gói mô hình. Nếu mất kết nối, hãy tải lại danh sách để kiểm tra trước khi thử lại.',
-      )
+      if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
+        setImportAmbiguousTimeout(true)
+        setImportError(
+          'Mất kết nối hoặc quá thời gian chờ khi tải gói lên. Hệ thống không tự gửi lại để tránh trùng lặp — vui lòng kiểm tra danh sách mô hình hoặc lịch sử phiên bản trước khi thử lại.',
+        )
+      } else {
+        setImportError(
+          err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể nhập gói mô hình lúc này. Vui lòng kiểm tra cấu trúc tệp .zip và thử lại.',
+        )
+      }
     } finally {
+      importLockRef.current = false
       setImporting(false)
     }
   }
 
-  const activeManifest = selectedVersion?.manifest ?? null
-  const total = modelsPage?.total ?? 0
-  const totalPages = Math.max(1, Math.ceil(total / 20))
+  // Strictly isolated detail & versions for the currently open model
+  const activeDetail = detailSlice.modelId === activeModelId && detailSlice.status === 'loaded' ? detailSlice.detail : null
+  const activeDetailError = detailSlice.modelId === activeModelId && (detailSlice.status === 'error' || detailSlice.status === 'forbidden')
+    ? detailSlice.error
+    : null
+  const activeDetailForbidden = detailSlice.modelId === activeModelId && detailSlice.status === 'forbidden'
+  const effectiveModelStatus = activeDetail?.status ?? selectedModel?.status ?? ''
+  const canImportVersion = Boolean(
+    canImport
+      && !loadingDetail
+      && activeDetail
+      && activeDetail.status === 'ACTIVE'
+      && !activeDetailForbidden,
+  )
+  const cachedSelected = selectedModel ? detailCache[selectedModel.id] : undefined
+  const confirmedLatestVersion =
+    activeDetail
+      ? activeDetail.latestVersion
+      : cachedSelected?.status === 'loaded'
+        ? cachedSelected.detail.latestVersion
+        : (selectedModel?.version ?? null)
+
+  const visibleVersions = versionsSlice.modelId === activeModelId ? versionsSlice.items : []
+  const totalVersions = versionsSlice.modelId === activeModelId ? versionsSlice.total : 0
+  const totalVersionPages = Math.max(1, Math.ceil(totalVersions / VERSION_PAGE_SIZE))
+  const versionsError = versionsSlice.modelId === activeModelId ? versionsSlice.error : null
+  const versionsForbidden = versionsSlice.modelId === activeModelId && versionsSlice.forbidden
+
+  const activeVersionForModel =
+    !activeDetailForbidden && selectedVersion && selectedModel && selectedVersion.modelId === selectedModel.id
+      ? selectedVersion
+      : null
+  const activeManifest = activeVersionForModel?.manifest ?? null
+
+  const totalModels = modelsPage?.total ?? 0
+  const totalModelPages = Math.max(1, Math.ceil(totalModels / MODEL_PAGE_SIZE))
+  const hasActiveFilter = Boolean(appliedQuery.trim())
+  const hasAnyFilterInput = Boolean(draftQuery.trim() || appliedQuery.trim())
+  const hasUnloadedSummaryRows = Boolean(
+    modelsPage?.items.some(m => !m.version && detailCache[m.id]?.status !== 'loaded'),
+  )
 
   return (
     <div className={styles.stack}>
-      <PageHeader
-        title="Mô hình tàu"
-        description="Quản lý thư viện mô hình tàu đã xác minh, phiên bản cấu trúc boong/khu vực và xem trực quan 3D."
-        actions={
-          canImport ? (
-            <Button type="button" tone="primary" autoWidth onClick={openNewModelModal}>
-              Nhập mô hình
-            </Button>
-          ) : undefined
-        }
-      />
-
-      {feedback && (
-        <Notice tone="success" title={feedback.title}>
-          {feedback.message}
-        </Notice>
-      )}
-
-      <Panel title="Thư viện mô hình tàu">
-        <ListFilters
-          label="Tìm kiếm mô hình tàu"
-          onSubmit={e => {
-            e.preventDefault()
-            setPage(0)
-            setAppliedQuery(draftQuery)
-          }}
-          actions={
-            <>
-              <Button type="submit" tone="secondary" autoWidth>
-                Tìm kiếm
-              </Button>
-              {appliedQuery && (
-                <Button
-                  type="button"
-                  tone="text"
-                  autoWidth
-                  onClick={() => {
-                    setDraftQuery('')
-                    setAppliedQuery('')
-                    setPage(0)
-                  }}
-                >
-                  Đặt lại
-                </Button>
-              )}
-            </>
-          }
-        >
-          <Field htmlFor="fleet-model-search" label="Tìm theo tên hoặc mã mô hình">
-            <input
-              id="fleet-model-search"
-              type="search"
-              placeholder="Nhập tên hoặc mã mô hình…"
-              value={draftQuery}
-              onChange={e => setDraftQuery(e.target.value)}
-            />
-          </Field>
-        </ListFilters>
-
-        {listError && (
-          <div style={{ marginTop: '12px' }}>
-            <Notice tone="error" title="Không thể tải danh sách mô hình">
-              <p style={{ margin: '0 0 8px' }}>{listError}</p>
-              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
-                Thử lại
-              </Button>
-            </Notice>
-          </div>
-        )}
-
-        {loading && !modelsPage && <Loading label="Đang tải thư viện mô hình tàu…" />}
-
-        {!loading && !listError && modelsPage && modelsPage.items.length === 0 && (
-          <Empty title="Chưa có mô hình tàu nào">
-            {canImport && (
-              <div style={{ marginTop: '10px' }}>
+      {!selectedModel ? (
+        <>
+          <PageHeader
+            title="Mô hình tàu"
+            description="Quản lý thư viện mô hình tàu đã xác minh, phiên bản cấu trúc boong/khu vực và xem trực quan 3D."
+            actions={
+              canImport ? (
                 <Button type="button" tone="primary" autoWidth onClick={openNewModelModal}>
-                  Nhập mô hình đầu tiên
+                  Nhập mô hình mới
                 </Button>
+              ) : undefined
+            }
+          />
+
+          {feedback && (
+            <Notice tone="success" title={feedback.title}>
+              {feedback.message}
+            </Notice>
+          )}
+
+          <Panel title="Thư viện mô hình tàu">
+            <ListFilters
+              label="Tìm kiếm mô hình tàu"
+              onSubmit={e => {
+                e.preventDefault()
+                setPage(0)
+                setAppliedQuery(draftQuery.trim())
+              }}
+              actions={
+                <>
+                  <Button type="submit" tone="secondary" autoWidth disabled={loadingList}>
+                    Tìm kiếm
+                  </Button>
+                  {hasAnyFilterInput && (
+                    <Button
+                      type="button"
+                      tone="text"
+                      autoWidth
+                      onClick={() => {
+                        setDraftQuery('')
+                        setAppliedQuery('')
+                        setPage(0)
+                      }}
+                    >
+                      Xóa bộ lọc
+                    </Button>
+                  )}
+                </>
+              }
+            >
+              <Field htmlFor="fleet-model-search" label="Tìm theo tên mô hình">
+                <input
+                  id="fleet-model-search"
+                  type="search"
+                  maxLength={100}
+                  placeholder="Nhập tên mô hình…"
+                  value={draftQuery}
+                  onChange={e => setDraftQuery(e.target.value)}
+                />
+              </Field>
+            </ListFilters>
+
+            {listError && (
+              <div style={{ marginTop: '12px' }}>
+                <Notice
+                  tone="error"
+                  title={listForbidden ? 'Không có quyền truy cập thư viện mô hình' : 'Không thể tải danh sách mô hình'}
+                >
+                  <p style={{ margin: '0 0 8px' }}>{listError}</p>
+                  {!listForbidden && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                      Thử lại
+                    </Button>
+                  )}
+                </Notice>
               </div>
             )}
-          </Empty>
-        )}
 
-        {modelsPage && modelsPage.items.length > 0 && (
-          <>
-            <DataTable
-              label="Danh sách mô hình tàu"
-              headers={['Mô hình', 'Phiên bản hiện hành', 'Sức chứa thiết kế', 'Mô hình 3D', 'Trạng thái', '']}
-              numericColumns={[2]}
+            {loadingList && <Loading label="Đang tải thư viện mô hình tàu…" />}
+
+            {!loadingList && !listError && modelsPage && modelsPage.items.length === 0 && (
+              hasActiveFilter ? (
+                <Empty title="Không tìm thấy mô hình phù hợp">
+                  <p style={{ margin: '0 0 10px' }}>
+                    Không có mô hình nào khớp với từ khóa “{appliedQuery}”. Thử đổi từ khóa hoặc xóa bộ lọc để xem toàn bộ thư viện.
+                  </p>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    autoWidth
+                    onClick={() => {
+                      setDraftQuery('')
+                      setAppliedQuery('')
+                      setPage(0)
+                    }}
+                  >
+                    Xóa bộ lọc
+                  </Button>
+                </Empty>
+              ) : (
+                <Empty title="Chưa có mô hình tàu nào">
+                  {canImport && (
+                    <div style={{ marginTop: '10px' }}>
+                      <Button type="button" tone="primary" autoWidth onClick={openNewModelModal}>
+                        Nhập mô hình đầu tiên
+                      </Button>
+                    </div>
+                  )}
+                </Empty>
+              )
+            )}
+
+            {!loadingList && !listError && modelsPage && modelsPage.items.length > 0 && (
+              <>
+                {hasUnloadedSummaryRows && (
+                  <p className={styles.listHintNote}>
+                    Thông tin phiên bản hiện hành, sức chứa thiết kế và tệp 3D được tải khi mở chi tiết từng mô hình.
+                  </p>
+                )}
+
+                <DataTable
+                  label="Danh sách mô hình tàu"
+                  headers={['Mô hình', 'Phiên bản hiện hành', 'Sức chứa thiết kế', 'Mô hình 3D', 'Trạng thái', 'Thao tác']}
+                  numericColumns={[2]}
+                >
+                  {modelsPage.items.map(model => {
+                    const cached = detailCache[model.id]
+                    const latestVer =
+                      cached?.status === 'loaded'
+                        ? cached.detail.latestVersion
+                        : model.version
+                    const confirmedEmpty =
+                      cached?.status === 'loaded' && cached.detail.latestVersion === null
+                    const cap = latestVer?.manifest.capacity
+                    return (
+                      <tr key={model.id}>
+                        <td className={styles.modelIdentityCell}>
+                          <button
+                            id={`fleet-model-open-${model.id}`}
+                            type="button"
+                            className={styles.modelNameBtn}
+                            onClick={() => openModelDetail(model)}
+                          >
+                            <span className={styles.modelNameText}>{model.name}</span>
+                            <span className={styles.modelCodeText}>{model.code}</span>
+                            <span className={styles.modelMobileOpenCue} aria-hidden="true">Xem chi tiết →</span>
+                          </button>
+                        </td>
+                        <td className={styles.nowrap}>
+                          {latestVer
+                            ? `Phiên bản ${latestVer.version}`
+                            : confirmedEmpty
+                              ? 'Chưa có phiên bản'
+                              : <span className={styles.unloadedCell} aria-label="Chưa tải — mở chi tiết để xem">—</span>}
+                        </td>
+                        <td className={styles.numericCell}>
+                          {latestVer
+                            ? (cap !== null && cap !== undefined ? `${cap.toLocaleString('vi-VN')} khách` : 'Chưa rõ')
+                            : confirmedEmpty
+                              ? <span className={styles.unloadedCell} aria-label="Chưa có dữ liệu">—</span>
+                              : <span className={styles.unloadedCell} aria-label="Chưa tải — mở chi tiết để xem">—</span>}
+                        </td>
+                        <td className={styles.nowrap}>
+                          {latestVer ? (
+                            <Badge
+                              label={latestVer.binaryAssetAvailable ? 'Có tệp 3D' : 'Chỉ có thông số'}
+                              tone={latestVer.binaryAssetAvailable ? 'success' : 'neutral'}
+                            />
+                          ) : confirmedEmpty ? (
+                            <span className={styles.unloadedCell} aria-label="Chưa có dữ liệu">—</span>
+                          ) : (
+                            <span className={styles.unloadedCell} aria-label="Chưa tải — mở chi tiết để xem">—</span>
+                          )}
+                        </td>
+                        <td className={styles.nowrap}>
+                          <Badge
+                            label={formatModelStatusLabel(model.status)}
+                            tone={model.status === 'ACTIVE' ? 'success' : 'neutral'}
+                          />
+                        </td>
+                        <td className={`${styles.nowrap} ${styles.modelDesktopActionCol}`.trim()}>
+                          <div className={styles.actionRow}>
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => openModelDetail(model)}
+                            >
+                              Xem chi tiết
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+
+                <ListFooter summary={`Hiển thị ${modelsPage.items.length} / ${totalModels.toLocaleString('vi-VN')} mô hình`}>
+                  <div className={styles.actionRow}>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={page <= 0 || loadingList}
+                      onClick={() => setPage(p => Math.max(0, p - 1))}
+                    >
+                      Trang trước
+                    </Button>
+                    <span aria-live="polite" style={{ fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
+                      Trang {page + 1} / {totalModelPages}
+                    </span>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={page + 1 >= totalModelPages || loadingList}
+                      onClick={() => setPage(p => p + 1)}
+                    >
+                      Trang sau
+                    </Button>
+                  </div>
+                </ListFooter>
+              </>
+            )}
+          </Panel>
+        </>
+      ) : (
+        <>
+          <div className={styles.detailTopBar}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={closeModelDetail}>
+              <Icon name="arrowLeft" size={16} />
+              <span>Quay lại danh sách</span>
+            </Button>
+            {canImportVersion && (
+              <Button type="button" tone="primary" autoWidth onClick={openNewVersionModal}>
+                Nhập phiên bản mới
+              </Button>
+            )}
+          </div>
+
+          <header className={styles.stack} style={{ gap: '6px' }}>
+            <h1 ref={detailHeadingRef} tabIndex={-1} className={styles.detailTitle}>
+              {selectedModel.name}
+            </h1>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
+              <span>Mã mô hình: <strong>{selectedModel.code}</strong></span>
+              <Badge
+                label={formatModelStatusLabel(effectiveModelStatus)}
+                tone={effectiveModelStatus === 'ACTIVE' ? 'success' : 'neutral'}
+              />
+              {!activeDetailForbidden && confirmedLatestVersion && (
+                <Badge label={`Phiên bản hiện hành: v${confirmedLatestVersion.version}`} tone="info" />
+              )}
+              {!activeDetailForbidden && activeVersionForModel && (
+                <Badge label={`Đang xem: v${activeVersionForModel.version}`} tone="success" />
+              )}
+            </div>
+          </header>
+
+          {loadingDetail && <Loading label="Đang tải chi tiết mô hình tàu…" />}
+
+          {activeDetailError && (
+            <Notice
+              tone="error"
+              title={activeDetailForbidden ? 'Không có quyền truy cập mô hình' : 'Không thể tải chi tiết mô hình'}
             >
-              {modelsPage.items.map(model => {
-                const isSelected = selectedModel?.id === model.id
-                const cap = model.version?.manifest.capacity
-                return (
-                  <tr key={model.id}>
-                    <td className={styles.nowrap}>
-                      <EntityIdentity name={model.name} code={model.code} />
-                    </td>
-                    <td className={styles.nowrap}>
-                      {model.version ? `Phiên bản ${model.version.version}` : 'Chưa có phiên bản'}
-                    </td>
-                    <td className={styles.numericCell}>
-                      {cap !== null && cap !== undefined ? `${cap} khách` : 'Chưa rõ'}
-                    </td>
-                    <td className={styles.nowrap}>
-                      <Badge
-                        label={model.version?.binaryAssetAvailable ? 'Có tệp 3D' : 'Chỉ có thông số'}
-                        tone={model.version?.binaryAssetAvailable ? 'success' : 'neutral'}
-                      />
-                    </td>
-                    <td className={styles.nowrap}>
-                      <Badge
-                        label={model.status === 'ACTIVE' ? 'Đang hoạt động' : model.status}
-                        tone={model.status === 'ACTIVE' ? 'success' : 'neutral'}
-                      />
-                    </td>
-                    <td>
+              <p style={{ margin: '0 0 8px' }}>{activeDetailError}</p>
+              {activeDetailForbidden ? (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={closeModelDetail}>
+                  Quay lại danh sách
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setDetailReloadTick(t => t + 1)
+                    setVersionsReloadTick(t => t + 1)
+                  }}
+                >
+                  Thử lại
+                </Button>
+              )}
+            </Notice>
+          )}
+
+          {!activeDetailForbidden && effectiveModelStatus === 'RETIRED' && !loadingDetail && (
+            <Notice tone="info" title="Mô hình đã ngừng sử dụng">
+              Bạn vẫn có thể tra cứu lịch sử phiên bản được phép xem. Không thể nhập thêm phiên bản mới cho mô hình này.
+            </Notice>
+          )}
+
+          {!activeDetailForbidden && !loadingDetail && !activeDetailError && activeDetail && activeDetail.latestVersion === null && visibleVersions.length === 0 && (
+            <Notice tone="info" title="Chưa có phiên bản đang hoạt động">
+              Mô hình này hiện chưa có phiên bản thiết kế nào ở trạng thái hoạt động.
+            </Notice>
+          )}
+
+          {feedback && (
+            <Notice tone="success" title={feedback.title}>
+              {feedback.message}
+            </Notice>
+          )}
+
+          {listError && (
+            <Notice tone="warning" title="Chưa tải lại được danh sách thư viện">
+              <p style={{ margin: '0 0 8px' }}>
+                Dữ liệu vừa lưu vẫn được giữ nguyên. Bấm tải lại để đồng bộ danh sách thư viện (không gửi lại tệp).
+              </p>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Tải lại danh sách
+              </Button>
+            </Notice>
+          )}
+
+          {!activeDetailForbidden && (
+          <Panel
+            title="Chọn phiên bản mô hình"
+            subtitle={
+              totalVersions > 0
+                ? `Tổng cộng ${totalVersions} phiên bản đã lưu. Phiên bản hiện hành được đánh dấu riêng với phiên bản đang xem.`
+                : 'Chọn phiên bản để xem thông số cấu trúc và mô hình 3D tương ứng.'
+            }
+            actions={
+              confirmedLatestVersion && activeVersionForModel?.id !== confirmedLatestVersion.id ? (
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setSelectedVersion(confirmedLatestVersion)
+                    setSelectedNode('')
+                    setSelectedAreaKey('')
+                  }}
+                >
+                  Về phiên bản hiện hành (v{confirmedLatestVersion.version})
+                </Button>
+              ) : undefined
+            }
+          >
+            <div className={styles.stack}>
+              {versionsError && (
+                <Notice
+                  tone="error"
+                  title={versionsForbidden ? 'Không có quyền xem lịch sử phiên bản' : 'Không thể tải danh sách phiên bản'}
+                >
+                  <p style={{ margin: '0 0 8px' }}>{versionsError}</p>
+                  {!versionsForbidden && (
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => setVersionsReloadTick(t => t + 1)}
+                    >
+                      Thử lại
+                    </Button>
+                  )}
+                </Notice>
+              )}
+
+              {loadingVersions && <Loading label="Đang tải danh sách phiên bản…" />}
+
+              {!loadingVersions && !versionsError && visibleVersions.length > 0 && (
+                <>
+                  <div className={styles.tabBar} role="tablist" aria-label="Phiên bản mô hình">
+                    {visibleVersions.map(v => {
+                      const isCurrent = confirmedLatestVersion?.id === v.id
+                      const isViewing = activeVersionForModel?.id === v.id
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isViewing}
+                          className={`${styles.tabButton} ${isViewing ? styles.tabButtonActive : ''}`.trim()}
+                          onClick={() => {
+                            setSelectedVersion(v)
+                            setSelectedNode('')
+                            setSelectedAreaKey('')
+                          }}
+                        >
+                          Phiên bản {v.version}{isCurrent ? ' (Hiện hành)' : ''}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {totalVersionPages > 1 && (
+                    <div className={styles.versionHeaderRow}>
+                      <span className={styles.versionPager}>
+                        Hiển thị {visibleVersions.length} / {totalVersions} phiên bản · Trang {versionsPageIndex + 1} / {totalVersionPages}
+                      </span>
                       <div className={styles.actionRow}>
                         <Button
                           type="button"
-                          tone={isSelected ? 'primary' : 'secondary'}
+                          tone="secondary"
                           size="compact"
                           autoWidth
-                          onClick={() => {
-                            setSelectedModel(model)
-                            setSelectedVersion(model.version)
-                            setSelectedNode('')
-                          }}
+                          disabled={versionsPageIndex <= 0 || loadingVersions}
+                          onClick={() => setVersionsPageIndex(p => Math.max(0, p - 1))}
                         >
-                          {isSelected ? 'Đang xem' : 'Xem chi tiết'}
+                          Trang phiên bản trước
+                        </Button>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={versionsPageIndex + 1 >= totalVersionPages || loadingVersions}
+                          onClick={() => setVersionsPageIndex(p => p + 1)}
+                        >
+                          Trang phiên bản sau
                         </Button>
                       </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </DataTable>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </Panel>
+          )}
 
-            <ListFooter summary={`Hiển thị ${modelsPage.items.length} / ${total} mô hình`}>
-              <div className={styles.actionRow}>
-                <Button
-                  type="button"
-                  tone="secondary"
-                  size="compact"
-                  autoWidth
-                  disabled={page <= 0 || loading}
-                  onClick={() => setPage(p => Math.max(0, p - 1))}
-                >
-                  Trang trước
-                </Button>
-                <span style={{ fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
-                  Trang {page + 1} / {totalPages}
-                </span>
-                <Button
-                  type="button"
-                  tone="secondary"
-                  size="compact"
-                  autoWidth
-                  disabled={page + 1 >= totalPages || loading}
-                  onClick={() => setPage(p => p + 1)}
-                >
-                  Trang sau
-                </Button>
-              </div>
-            </ListFooter>
-          </>
-        )}
-      </Panel>
-
-      {selectedModel && (
-        <Panel
-          title={`Chi tiết mô hình: ${selectedModel.name}`}
-          subtitle={`Mã mô hình: ${selectedModel.code}`}
-          actions={
-            canImport ? (
-              <Button type="button" tone="secondary" size="compact" autoWidth onClick={openNewVersionModal}>
-                Nhập phiên bản mới
-              </Button>
-            ) : undefined
-          }
-        >
-          <div className={styles.stack}>
-            {versionsError && (
-              <Notice tone="error" title="Không thể tải lịch sử phiên bản">
-                {versionsError}
-              </Notice>
-            )}
-
-            {versions.length > 0 && (
-              <div className={styles.tabBar} role="tablist" aria-label="Phiên bản mô hình">
-                {versions.map(v => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedVersion?.id === v.id}
-                    className={`${styles.tabButton} ${selectedVersion?.id === v.id ? styles.tabButtonActive : ''}`.trim()}
-                    onClick={() => {
-                      setSelectedVersion(v)
-                      setSelectedNode('')
-                    }}
-                  >
-                    Phiên bản {v.version}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {selectedVersion && activeManifest && (
-              <>
+          {activeVersionForModel && activeManifest && (
+            <Panel
+              title={`Thiết kế & cấu trúc — Phiên bản ${activeVersionForModel.version}`}
+              subtitle="Phòng tham khảo thuộc hồ sơ thiết kế mô hình, không phải phòng mở bán trên chuyến."
+            >
+              <div className={styles.stack}>
                 <div className={styles.metaGrid}>
                   <div className={styles.metaItem}>
                     <span className={styles.metaLabel}>Sức chứa thiết kế</span>
                     <span className={styles.metaValue}>
-                      {activeManifest.capacity !== null ? `${activeManifest.capacity} khách` : 'Chưa có dữ liệu'}
+                      {activeManifest.capacity !== null ? `${activeManifest.capacity.toLocaleString('vi-VN')} khách` : 'Chưa có dữ liệu'}
                     </span>
                   </div>
                   <div className={styles.metaItem}>
@@ -408,7 +1025,7 @@ export function ShipModelsPage({
                     <span className={styles.metaValue}>{activeManifest.decks.length}</span>
                   </div>
                   <div className={styles.metaItem}>
-                    <span className={styles.metaLabel}>Số khu vực thiết kế</span>
+                    <span className={styles.metaLabel}>Khu vực thiết kế</span>
                     <span className={styles.metaValue}>{activeManifest.areas.length}</span>
                   </div>
                   <div className={styles.metaItem}>
@@ -419,59 +1036,137 @@ export function ShipModelsPage({
 
                 <div className={styles.viewerSplit}>
                   <div>
-                    {selectedVersion.binaryAssetAvailable && renderViewer ? (
+                    {activeVersionForModel.binaryAssetAvailable && renderViewer ? (
                       renderViewer({
                         modelId: selectedModel.id,
-                        versionId: selectedVersion.id,
+                        versionId: activeVersionForModel.id,
                         selectedNode,
-                        onPick: setSelectedNode,
+                        onPick: node => {
+                          setSelectedNode(node)
+                          const matched = activeManifest.areas.find(a => a.code === node)
+                          setSelectedAreaKey(matched ? `${matched.deckCode}:${matched.code}` : '')
+                        },
                         selectionLabel: selectedNode || undefined,
                         selectionContext: selectedNode ? 'Đối tượng đang chọn trên mô hình' : undefined,
                       })
                     ) : (
-                      <Notice tone="info" title="Chưa có mô hình 3D để hiển thị">
-                        Phiên bản này hiện chỉ có thông số cấu trúc (boong, khu vực, phòng tham khảo). Bạn có thể
-                        nhập gói mô hình đầy đủ để xem trực quan 3D.
+                      <Notice tone="info" title="Phiên bản này chưa có tệp mô hình 3D">
+                        Bạn vẫn có thể tra cứu đầy đủ danh sách boong, khu vực thiết kế và phòng tham khảo ở bảng bên cạnh.
                       </Notice>
                     )}
                   </div>
 
                   <div className={styles.stack}>
-                    <strong>Cấu trúc khu vực thiết kế ({activeManifest.areas.length})</strong>
-                    {activeManifest.areas.length === 0 ? (
-                      <p style={{ margin: 0, color: 'var(--muted, #506777)', fontSize: '0.875rem' }}>
-                        Chưa có khu vực nào được khai báo trong thông số mô hình.
-                      </p>
-                    ) : (
-                      <ul className={styles.inspectorList}>
-                        {activeManifest.areas.map(area => (
-                          <li key={`${area.deckCode}-${area.code}`}>
-                            <button
-                              type="button"
-                              className={`${styles.inspectorBtn} ${selectedNode === area.code ? styles.inspectorBtnActive : ''}`.trim()}
-                              onClick={() => setSelectedNode(area.code)}
-                            >
-                              <span>
-                                {area.name} ({area.code}) — Boong {area.deckCode}
-                              </span>
-                              <span>{FLEET_AREA_TYPE_LABELS[area.areaType]}</span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
+                    <div className={styles.tabBar} role="tablist" aria-label="Thành phần cấu trúc phiên bản">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={structureTab === 'areas'}
+                        className={`${styles.tabButton} ${structureTab === 'areas' ? styles.tabButtonActive : ''}`.trim()}
+                        onClick={() => setStructureTab('areas')}
+                      >
+                        Khu vực ({activeManifest.areas.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={structureTab === 'decks'}
+                        className={`${styles.tabButton} ${structureTab === 'decks' ? styles.tabButtonActive : ''}`.trim()}
+                        onClick={() => setStructureTab('decks')}
+                      >
+                        Boong ({activeManifest.decks.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={structureTab === 'cabins'}
+                        className={`${styles.tabButton} ${structureTab === 'cabins' ? styles.tabButtonActive : ''}`.trim()}
+                        onClick={() => setStructureTab('cabins')}
+                      >
+                        Phòng tham khảo ({activeManifest.cabins.length})
+                      </button>
+                    </div>
+
+                    {structureTab === 'areas' && (
+                      activeManifest.areas.length === 0 ? (
+                        <p style={{ margin: 0, color: 'var(--muted, #506777)', fontSize: '0.875rem' }}>
+                          Chưa có khu vực nào được khai báo trong thông số mô hình.
+                        </p>
+                      ) : (
+                        <ul className={styles.inspectorList}>
+                          {activeManifest.areas.map(area => {
+                            const areaKey = `${area.deckCode}:${area.code}`
+                            const isPicked = selectedAreaKey === areaKey || (!selectedAreaKey && selectedNode === area.code)
+                            return (
+                              <li key={areaKey}>
+                                <button
+                                  type="button"
+                                  className={`${styles.inspectorBtn} ${isPicked ? styles.inspectorBtnActive : ''}`.trim()}
+                                  onClick={() => {
+                                    setSelectedAreaKey(areaKey)
+                                    setSelectedNode(area.code)
+                                  }}
+                                >
+                                  <span className={styles.inspectorPrimary}>
+                                    {area.name} ({area.code}) —{' '}
+                                    <span className={styles.deckToken}>Boong {area.deckCode}</span>
+                                  </span>
+                                  <span className={styles.inspectorTypeTag}>
+                                    {FLEET_AREA_TYPE_LABELS[area.areaType]}
+                                  </span>
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )
+                    )}
+
+                    {structureTab === 'decks' && (
+                      activeManifest.decks.length === 0 ? (
+                        <p style={{ margin: 0, color: 'var(--muted, #506777)', fontSize: '0.875rem' }}>
+                          Chưa có thông tin boong.
+                        </p>
+                      ) : (
+                        <ul className={styles.inspectorList}>
+                          {activeManifest.decks.map(deck => (
+                            <li key={deck.code} className={styles.inspectorBtn} style={{ cursor: 'default' }}>
+                              <span><strong>{deck.name}</strong> ({deck.code})</span>
+                              <span>{deck.ordinal !== null ? `Tầng ${deck.ordinal}` : '—'}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    )}
+
+                    {structureTab === 'cabins' && (
+                      activeManifest.cabins.length === 0 ? (
+                        <p style={{ margin: 0, color: 'var(--muted, #506777)', fontSize: '0.875rem' }}>
+                          Chưa có phòng tham khảo trong phiên bản này.
+                        </p>
+                      ) : (
+                        <ul className={styles.inspectorList}>
+                          {activeManifest.cabins.map(cabin => (
+                            <li key={`${cabin.deckCode}:${cabin.code}`} className={styles.inspectorBtn} style={{ cursor: 'default' }}>
+                              <span><strong>{cabin.name}</strong> ({cabin.code})</span>
+                              <span>Boong {cabin.deckCode}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
                     )}
                   </div>
                 </div>
-              </>
-            )}
-          </div>
-        </Panel>
+              </div>
+            </Panel>
+          )}
+        </>
       )}
 
       {importModal && (
         <Modal
           title={importModal === 'new-model' ? 'Nhập mô hình tàu mới' : 'Nhập phiên bản mô hình mới'}
-          description="Tải lên gói nén (.zip) chứa thông số thiết kế và tệp mô hình 3D chuẩn (tối đa 64 MB)."
+          description="Bước 1: Kiểm tra thông tin đích · Bước 2: Chọn gói .zip hợp lệ · Bước 3: Tải lên để máy chủ xác minh."
           onClose={() => {
             if (!importing) setImportModal(null)
           }}
@@ -481,8 +1176,8 @@ export function ShipModelsPage({
               <Button type="button" tone="secondary" autoWidth disabled={importing} onClick={() => setImportModal(null)}>
                 Hủy
               </Button>
-              <Button type="submit" form="cc-import-model-form" tone="primary" autoWidth busy={importing}>
-                {importing ? 'Đang nhập và xác minh…' : 'Tải lên và xác minh'}
+              <Button type="submit" form="cc-import-model-form" tone="primary" autoWidth busy={importing} disabled={importing}>
+                {importing ? 'Đang tải lên và xác minh…' : 'Tải lên và xác minh'}
               </Button>
             </div>
           }
@@ -490,27 +1185,59 @@ export function ShipModelsPage({
           <form id="cc-import-model-form" className={styles.formStack} onSubmit={handleImportSubmit} noValidate>
             {importError && (
               <Notice tone="error" title="Không thể nhập mô hình">
-                {importError}
+                <p style={{ margin: 0 }}>{importError}</p>
+                {importAmbiguousTimeout && (
+                  <div style={{ marginTop: '10px' }}>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => {
+                        setImportModal(null)
+                        setReloadTick(t => t + 1)
+                        setVersionsReloadTick(t => t + 1)
+                      }}
+                    >
+                      Đóng và kiểm tra danh sách
+                    </Button>
+                  </div>
+                )}
+              </Notice>
+            )}
+
+            {importModal === 'new-version' && importTargetModel && (
+              <Notice tone="info" title="Mô hình đích nhận phiên bản mới">
+                <strong>{importTargetModel.name}</strong> · Mã: <strong>{importTargetModel.code}</strong>
+                {importTargetModel.version ? ` · Phiên bản hiện hành: v${importTargetModel.version.version}` : ''}
               </Notice>
             )}
 
             {importModal === 'new-model' && (
               <>
-                <Field htmlFor="model-import-code" label="Mã mô hình *" hint="Ví dụ: OV-35M-V1">
+                <Field htmlFor="model-import-code" label="Mã mô hình *" hint="Ví dụ: OV-35M-V1 (tối đa 64 ký tự)" error={importFieldErrors.code}>
                   <input
                     id="model-import-code"
                     type="text"
+                    maxLength={64}
                     value={importCode}
-                    onChange={e => setImportCode(e.target.value)}
+                    onChange={e => {
+                      setImportCode(e.target.value)
+                      if (importFieldErrors.code) setImportFieldErrors(prev => ({ ...prev, code: undefined }))
+                    }}
                     disabled={importing}
                   />
                 </Field>
-                <Field htmlFor="model-import-name" label="Tên mô hình *">
+                <Field htmlFor="model-import-name" label="Tên mô hình *" hint="Tối đa 200 ký tự" error={importFieldErrors.name}>
                   <input
                     id="model-import-name"
                     type="text"
+                    maxLength={200}
                     value={importName}
-                    onChange={e => setImportName(e.target.value)}
+                    onChange={e => {
+                      setImportName(e.target.value)
+                      if (importFieldErrors.name) setImportFieldErrors(prev => ({ ...prev, name: undefined }))
+                    }}
                     disabled={importing}
                   />
                 </Field>
@@ -520,16 +1247,28 @@ export function ShipModelsPage({
             <Field
               htmlFor="model-import-file"
               label="Gói tệp mô hình (.zip) *"
-              hint="Gói phải gồm tệp mô tả cấu trúc ở thư mục gốc và tệp mô hình 3D tương ứng."
+              hint="Giới hạn tệp nén tải lên tối đa 64 MiB; tổng dữ liệu sau giải nén tối đa 64 MiB và không quá 100 tệp. Tệp chỉ được xác minh sau khi tải lên máy chủ."
+              error={importFieldErrors.file}
             >
               <input
                 id="model-import-file"
                 type="file"
                 accept=".zip,application/zip"
-                onChange={e => setImportFile(e.target.files?.[0] ?? null)}
+                onChange={e => {
+                  const picked = e.target.files?.[0] ?? null
+                  setImportFile(picked)
+                  if (importFieldErrors.file) setImportFieldErrors(prev => ({ ...prev, file: undefined }))
+                }}
                 disabled={importing}
               />
             </Field>
+
+            {importFile && (
+              <div className={styles.filePreviewBox}>
+                <div>Tệp đã chọn: <strong>{importFile.name}</strong></div>
+                <div>Dung lượng tệp nén: <strong>{formatFileSize(importFile.size)}</strong></div>
+              </div>
+            )}
           </form>
         </Modal>
       )}

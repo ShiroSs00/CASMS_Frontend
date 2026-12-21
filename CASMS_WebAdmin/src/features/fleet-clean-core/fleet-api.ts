@@ -72,6 +72,15 @@ export type FleetModel = {
   version: FleetModelVersion | null
 }
 
+export type FleetModelDetail = {
+  id: string
+  code: string
+  name: string
+  status: string
+  latestVersion: FleetModelVersion | null
+  versionCount: number
+}
+
 export type FleetShip = {
   id: string
   code: string
@@ -258,6 +267,23 @@ export type FleetShipAvailability = {
   feasibleGuestUpperBound: number
   cabinBreakdown: readonly FleetCabinTypeAvailability[]
   areaSummary: FleetAreaAvailabilitySummary
+}
+
+export type FleetModelCabinCandidate = {
+  modelCabinCode: string
+  name: string
+  deckCode: string
+  bound: boolean
+  boundShipCabinId: string | null
+  boundPhysicalCode: string | null
+  boundCabinTypeId: string | null
+  boundStatus: string | null
+}
+
+export type FleetDeviceTypeReference = {
+  code: string
+  displayName: string
+  description: string | null
 }
 
 export type FleetDevice = {
@@ -463,12 +489,41 @@ export function decodeModelVersion(raw: unknown): FleetModelVersion {
 
 export function decodeModel(raw: unknown): FleetModel {
   if (!isRecord(raw)) malformed('INVALID_MODEL', 'Dữ liệu mô hình tàu không hợp lệ.')
+  const id = reqUuid(raw, 'id', 'INVALID_MODEL_ID')
+  const version = raw.version ? decodeModelVersion(raw.version) : null
+  if (version && version.modelId !== id) {
+    malformed('MODEL_VERSION_MISMATCH', 'Phiên bản mô hình không khớp với mã định danh mô hình.')
+  }
   return {
-    id: reqUuid(raw, 'id', 'INVALID_MODEL_ID'),
+    id,
     code: reqStr(raw, 'code', 'INVALID_MODEL_CODE'),
     name: reqStr(raw, 'name', 'INVALID_MODEL_NAME'),
     status: reqStr(raw, 'status', 'INVALID_MODEL_STATUS'),
-    version: raw.version ? decodeModelVersion(raw.version) : null,
+    version,
+  }
+}
+
+export function decodeModelDetail(raw: unknown): FleetModelDetail {
+  if (!isRecord(raw)) malformed('INVALID_MODEL_DETAIL', 'Dữ liệu chi tiết mô hình tàu không hợp lệ.')
+  const id = reqUuid(raw, 'id', 'INVALID_MODEL_ID')
+  const latestVersion = raw.latestVersion ? decodeModelVersion(raw.latestVersion) : null
+  if (latestVersion && latestVersion.modelId !== id) {
+    malformed('MODEL_VERSION_MISMATCH', 'Phiên bản hiện hành không khớp với mô hình đang xem.')
+  }
+  const rawCount = raw.versionCount
+  const versionCount =
+    typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0
+      ? rawCount
+      : latestVersion
+        ? 1
+        : 0
+  return {
+    id,
+    code: reqStr(raw, 'code', 'INVALID_MODEL_CODE'),
+    name: reqStr(raw, 'name', 'INVALID_MODEL_NAME'),
+    status: reqStr(raw, 'status', 'INVALID_MODEL_STATUS'),
+    latestVersion,
+    versionCount,
   }
 }
 
@@ -786,6 +841,17 @@ export function listShipModels(params: { q?: string; page?: number; size?: numbe
     query,
     signal: params.signal,
     decode: raw => decodePage(raw, decodeModel, 'INVALID_MODEL_PAGE'),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function getShipModelDetail(params: { modelId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ship-models/${params.modelId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => decodeModelDetail(raw),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1240,25 +1306,94 @@ export function patchShipCabin(params: {
   cabinId: string
   cabinTypeId?: string
   status?: string
-  modelCabinCode?: string | null
+  /**
+   * 3-way BE contract (CruisePlanningService.java L161-163):
+   * - undefined: omit field (keep existing model_cabin_code)
+   * - '': send empty string (explicitly unlink model_cabin_code -> null in DB)
+   * - non-empty string: bind/change to that model cabin code
+   */
+  modelCabinCode?: string
   revision: number
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
+  const body: Record<string, unknown> = { revision: params.revision }
+  if (params.cabinTypeId) body.cabinTypeId = params.cabinTypeId
+  if (params.status) body.status = params.status
+  if (params.modelCabinCode !== undefined) {
+    body.modelCabinCode = params.modelCabinCode.trim()
+  }
   return cleanCoreRequest({
     method: 'PATCH',
     path: `/ships/${params.shipId}/cabins/${params.cabinId}`,
     auth: 'required',
-    body: {
-      ...(params.cabinTypeId ? { cabinTypeId: params.cabinTypeId } : {}),
-      ...(params.status ? { status: params.status } : {}),
-      ...(params.modelCabinCode !== undefined ? { modelCabinCode: params.modelCabinCode?.trim() || null } : {}),
-      revision: params.revision,
-    },
+    body,
     signal: params.signal,
     decode: raw => decodeShipCabin(raw),
     fetchImpl: params.fetchImpl,
   })
+}
+
+export function listModelCabinCandidates(params: {
+  shipId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ships/${params.shipId}/model-cabin-candidates`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_MODEL_CABIN_CANDIDATES', 'Danh sách phòng trên mô hình không hợp lệ.')
+      return raw.filter(isRecord).map(r => ({
+        modelCabinCode: reqStr(r, 'modelCabinCode', 'INVALID_MODEL_CABIN_CANDIDATES'),
+        name: typeof r.name === 'string' ? r.name : '',
+        deckCode: reqStr(r, 'deckCode', 'INVALID_MODEL_CABIN_CANDIDATES'),
+        bound: Boolean(r.bound),
+        boundShipCabinId: optStr(r, 'boundShipCabinId'),
+        boundPhysicalCode: optStr(r, 'boundPhysicalCode'),
+        boundCabinTypeId: optStr(r, 'boundCabinTypeId'),
+        boundStatus: optStr(r, 'boundStatus'),
+      })) as readonly FleetModelCabinCandidate[]
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listPosDeviceTypes(params: {
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/pos-device-types',
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_POS_DEVICE_TYPES', 'Danh mục loại thiết bị POS không hợp lệ.')
+      return raw.filter(isRecord).map(r => ({
+        code: reqStr(r, 'code', 'INVALID_POS_DEVICE_TYPES'),
+        displayName: reqStr(r, 'displayName', 'INVALID_POS_DEVICE_TYPES'),
+        description: optStr(r, 'description'),
+      })) as readonly FleetDeviceTypeReference[]
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+const SIMULATED_SPEED_SOURCES: Record<string, string> = {
+  SIMULATED: 'Ước tính mô phỏng (chưa chứng nhận)',
+  SIMULATED_DEFAULT: 'Ước tính mô phỏng mặc định (chưa chứng nhận)',
+  DEMO_ESTIMATE: 'Ước tính thử nghiệm (chưa chứng nhận)',
+  ESTIMATED: 'Ước tính vận hành (chưa chứng nhận)',
+  SYSTEM_ESTIMATE: 'Ước tính hệ thống (chưa chứng nhận)',
+}
+
+export function formatShipSpeedSourceLabel(source: string | null | undefined): string {
+  if (!source || !source.trim()) return 'Chưa cấu hình'
+  const normalized = source.trim().toUpperCase().replace(/[\s-]+/g, '_')
+  return SIMULATED_SPEED_SOURCES[normalized] ?? source.trim()
 }
 
 // --- V26/V28 Model Binding, Maintenance Blocks & Ship Availability ---

@@ -57,11 +57,15 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault()
-    if (saving) return
-    const min = Number(minOcc)
-    const max = Number(maxOcc)
-    if (!code.trim() || !name.trim() || !Number.isInteger(min) || min < 1 || !Number.isInteger(max) || max < min) {
-      setFormError('Vui lòng nhập mã, tên hạng phòng và số khách tối thiểu/tối đa hợp lệ.')
+    if (saving || !canCreate) return
+    const minStr = minOcc.trim()
+    const maxStr = maxOcc.trim()
+    const minValid = /^[1-9]\d*$/.test(minStr)
+    const maxValid = /^[1-9]\d*$/.test(maxStr)
+    const min = minValid ? Number(minStr) : NaN
+    const max = maxValid ? Number(maxStr) : NaN
+    if (!code.trim() || !name.trim() || !minValid || !maxValid || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max < min) {
+      setFormError('Vui lòng nhập mã, tên hạng phòng và số khách tối thiểu/tối đa là số nguyên dương (tối đa ≥ tối thiểu).')
       return
     }
     setSaving(true)
@@ -84,7 +88,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
 
   async function handleEdit(event: FormEvent) {
     event.preventDefault()
-    if (saving || !editTarget) return
+    if (saving || !editTarget || !canCreate) return
     if (!editName.trim()) {
       setFormError('Vui lòng nhập tên hạng phòng.')
       return
@@ -115,7 +119,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         description="Chuẩn hóa các hạng phòng dùng chung cho việc khai báo phòng trên tàu và lập giá chuyến du thuyền."
         actions={
           canCreate ? (
-            <Button type="button" tone="primary" autoWidth onClick={() => { setFormError(null); setOpenCreate(true) }}>
+            <Button type="button" tone="primary" autoWidth onClick={() => { setFeedback(null); setFormError(null); setOpenCreate(true) }}>
               Thêm hạng phòng
             </Button>
           ) : undefined
@@ -162,6 +166,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
                         size="compact"
                         autoWidth
                         onClick={() => {
+                          setFeedback(null)
                           setEditTarget(ct)
                           setEditName(ct.name)
                           setEditStatus(ct.status)
@@ -179,7 +184,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         )}
       </Panel>
 
-      {openCreate && (
+      {canCreate && openCreate && (
         <Modal
           title="Thêm hạng phòng mới"
           onClose={() => { if (!saving) setOpenCreate(false) }}
@@ -215,7 +220,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         </Modal>
       )}
 
-      {editTarget && (
+      {canCreate && editTarget && (
         <Modal
           title={`Cập nhật hạng phòng ${editTarget.code}`}
           onClose={() => { if (!saving) setEditTarget(null) }}

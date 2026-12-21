@@ -6,6 +6,7 @@ import {
   CleanCoreRootRedirect,
 } from '@/features/auth/clean-core'
 import {
+  CleanCoreAdminCabinTypesRoute,
   CleanCoreAdminModelsRoute,
   CleanCoreAdminUsersRoute,
   CleanCoreAsmPlacementsRoute,
@@ -49,6 +50,7 @@ export function createCleanCoreAdminRouter() {
         { path: '/admin', element: <Navigate to="/admin/users" replace /> },
         { path: '/admin/users', Component: CleanCoreAdminUsersRoute },
         { path: '/admin/models', Component: CleanCoreAdminModelsRoute },
+        { path: '/admin/cabin-types', Component: CleanCoreAdminCabinTypesRoute },
         // OPERATIONS_MANAGER
         { path: '/ops', element: <Navigate to="/ops/fleet" replace /> },
         { path: '/ops/fleet', Component: CleanCoreOpsFleetRoute },

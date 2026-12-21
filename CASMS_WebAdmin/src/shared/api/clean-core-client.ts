@@ -43,7 +43,7 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   /^\/ships$/,
   /^\/ships\/availability$/,
   new RegExp(`^/ships/${UUID_SEG}$`, 'i'),
-  new RegExp(`^/ships/${UUID_SEG}/(availability|model-binding|maintenance-blocks|planning-speed)$`, 'i'),
+  new RegExp(`^/ships/${UUID_SEG}/(availability|model-binding|model-cabin-candidates|maintenance-blocks|planning-speed)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/maintenance-blocks/${UUID_SEG}/cancel$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/manager/(reassign|history)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/decommission$`, 'i'),
@@ -56,6 +56,7 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/ships/${UUID_SEG}/pos-devices/${UUID_SEG}/placements$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/pos-placements/${UUID_SEG}$`, 'i'),
   /^\/cabin-types$/,
+  /^\/pos-device-types$/,
   new RegExp(`^/cabin-types/${UUID_SEG}$`, 'i'),
   // P02-C1 Ports & Destinations + P03 Route Legs
   /^\/ports$/,

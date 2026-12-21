@@ -64,6 +64,14 @@ export function CleanCoreAdminModelsRoute() {
   )
 }
 
+export function CleanCoreAdminCabinTypesRoute() {
+  return (
+    <CleanCoreShell allowedRoles={['ADMIN']}>
+      <CabinTypesPage canCreate />
+    </CleanCoreShell>
+  )
+}
+
 export function CleanCoreAssignmentCandidatesRoute() {
   const { session } = useCleanCoreAuth()
   return (
@@ -96,7 +104,7 @@ export function CleanCoreOpsFleetRoute() {
 export function CleanCoreOpsCabinTypesRoute() {
   return (
     <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
-      <CabinTypesPage canCreate />
+      <CabinTypesPage canCreate={false} />
     </CleanCoreShell>
   )
 }
