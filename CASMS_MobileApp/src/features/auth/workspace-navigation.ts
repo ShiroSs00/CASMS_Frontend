@@ -1,40 +1,61 @@
 import type { Href } from 'expo-router';
-import { crewDestination } from '../crew/crew-access';
-import { posDestination } from '../pos/pos-access';
+import type { HumanRole } from './session-model';
 
-export function isPassengerWorkspace(user: { roles: readonly string[] } | undefined) {
-  return !!user?.roles.length && user.roles.every(role => role === 'PASSENGER');
+const CLEAN_CORE_ROLE_LABELS: Record<string, string> = {
+  PASSENGER: 'Hành khách',
+  ADMIN: 'Quản trị hệ thống',
+  SHIP_MANAGER: 'Quản lý tàu',
+  CRUISE_MANAGER: 'Quản lý chuyến đi',
+  OPERATIONS_MANAGER: 'Quản lý vận hành',
+  ACTIVITY_SERVICE_MANAGER: 'Quản lý dịch vụ & hoạt động',
+  STAFF_MANAGER: 'Quản lý nhân sự',
+  FINANCE_OFFICER: 'Kế toán & tài chính',
+  SUPPLIER: 'Đối tác cung cấp',
+};
+
+export function workspaceRoleLabel(role: string | readonly string[] | undefined | null): string {
+  const first = Array.isArray(role) ? role[0] : role;
+  if (!first || typeof first !== 'string') return 'Chưa xác định';
+  return CLEAN_CORE_ROLE_LABELS[first] ?? first;
 }
 
-export function workspaceDestination(user: Parameters<typeof posDestination>[0]): Href | null {
+export type WorkspaceUserLike = {
+  role?: HumanRole | string;
+  roles: readonly string[];
+  effectivePermissions?: readonly string[] | null;
+};
+
+export function isPassengerWorkspace(user: WorkspaceUserLike | undefined) {
+  if (!user) return false;
+  if (user.role !== undefined) return user.role === 'PASSENGER';
+  return user.roles.length === 1 && user.roles[0] === 'PASSENGER';
+}
+
+/**
+ * Clean Core MOB-01 workspace destination:
+ * - PASSENGER -> '/home' (foundation gated safely until MOB-02).
+ * - All other 8 HumanRoles -> null (no legacy POS/Crew workspace access;
+ *   operational attendance moves to MOB-05, POS is device-credential authenticated).
+ */
+export function workspaceDestination(user: WorkspaceUserLike | undefined): Href | null {
+  if (!user) return null;
   if (isPassengerWorkspace(user)) return '/home';
-  if (crewDestination(user)) return '/crew' as Href;
-  if (posDestination(user)) return '/staff-pos';
   return null;
 }
 
-const passengerRoutes = new Set(['/home', '/account', '/itinerary', '/services', '/notifications', '/cruise',
-  '/ship-explorer', '/select-voyage', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
-  '/check-in', '/spending']);
-const posRoutes = new Set(['/staff-pos', '/staff-pos/activities', '/staff-pos/requests', '/staff-pos/scanner',
-  '/staff-pos/services', '/staff-pos/session', '/staff-pos/usage']);
-const crewStaticRoutes = new Set(['/crew', '/crew/activities', '/crew/tours', '/crew/account']);
-const crewGroupRoutePattern = /^\/crew\/tours\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const crewActivityRoutePattern = /^\/crew\/activities\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const routesWithBooking = ['/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr'] as const;
+const passengerRoutes = new Set([
+  '/home', '/account', '/itinerary', '/services',
+  '/ship-explorer', '/select-voyage', '/passenger-services', '/passenger-activities',
+  '/passenger-packages', '/passenger-qr', '/check-in', '/passenger-bookings',
+]);
+const routesWithBooking = [
+  '/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
+] as const;
 const bookingIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-function isCrewRoute(path: string) {
-  return (
-    crewStaticRoutes.has(path) ||
-    crewGroupRoutePattern.test(path) ||
-    crewActivityRoutePattern.test(path)
-  );
-}
 
 export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefined {
   if (typeof path !== 'string') return;
-  if (passengerRoutes.has(path) || posRoutes.has(path) || isCrewRoute(path)) {
+  if (passengerRoutes.has(path)) {
     const route = routesWithBooking.find(value => value === path);
     if (route && typeof bookingId === 'string' && bookingIdPattern.test(bookingId)) {
       return { pathname: route, params: { bookingId } };
@@ -45,23 +66,29 @@ export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefi
 
 export function loginLink(status: string, path: string, bookingId?: unknown): Href {
   const target = workspaceLink(path, bookingId);
-  return { pathname: '/login', params: {
-    state: status === 'expired' ? 'expired' : 'default',
-    ...(target && status === 'anonymous' ? { returnTo: path, ...(routesWithBooking.some(value => value === path)
-      && typeof bookingId === 'string' && bookingIdPattern.test(bookingId) ? { bookingId } : {}) } : {}),
-  } };
+  return {
+    pathname: '/login',
+    params: {
+      state: status === 'expired' ? 'expired' : 'default',
+      ...(target && status === 'anonymous'
+        ? {
+            returnTo: path,
+            ...(routesWithBooking.some(value => value === path)
+              && typeof bookingId === 'string'
+              && bookingIdPattern.test(bookingId)
+              ? { bookingId }
+              : {}),
+          }
+        : {}),
+    },
+  };
 }
 
-export function landingLink(user: Parameters<typeof posDestination>[0], path?: unknown, bookingId?: unknown): Href | null {
+export function landingLink(user: WorkspaceUserLike | undefined, path?: unknown, bookingId?: unknown): Href | null {
   const destination = workspaceDestination(user);
   const target = workspaceLink(path, bookingId);
-  if (destination && target && typeof path === 'string') {
-    if (destination === '/home' && passengerRoutes.has(path)) return target;
-    if (String(destination) === '/crew') {
-      if (isCrewRoute(path)) return target;
-      if (posRoutes.has(path) && posDestination(user)) return target;
-    }
-    if (destination === '/staff-pos' && posRoutes.has(path)) return target;
+  if (destination === '/home' && target && typeof path === 'string' && passengerRoutes.has(path)) {
+    return target;
   }
   return destination;
 }

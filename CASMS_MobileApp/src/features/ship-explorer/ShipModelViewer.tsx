@@ -4,7 +4,6 @@ import type { WebViewMessageEvent, WebViewProps } from 'react-native-webview';
 
 import { brand, controls, spacing, statusColors } from '@/constants/ocevie';
 
-import { fetchPublicModelAssetBase64 } from './ship-explorer-api';
 import { parseViewerEvent, type ViewerCameraView, type ViewerHostCommand } from './viewer-bridge';
 import { SHIP_VIEWER_HTML } from './viewer/ship-viewer-html';
 
@@ -57,6 +56,11 @@ export const ShipModelViewer = forwardRef<
     height: number;
     selectedNode?: string | null;
     selectionColor?: 'gold' | 'teal';
+    loadGlbBase64?: (
+      signal: AbortSignal,
+      onProgress?: (progress: { loaded: number; total: number }) => void,
+    ) => Promise<{ base64: string }>;
+    assetCacheKey?: string;
     onPickCandidates?: (candidates: string[]) => void;
     onSelectionResult?: (nodeName: string, found: boolean) => void;
     onWebGLUnavailable?: () => void;
@@ -69,6 +73,8 @@ export const ShipModelViewer = forwardRef<
     height,
     selectedNode,
     selectionColor = 'gold',
+    loadGlbBase64,
+    assetCacheKey,
     onPickCandidates,
     onSelectionResult,
     onWebGLUnavailable,
@@ -143,24 +149,25 @@ export const ShipModelViewer = forwardRef<
     if (!ready) return;
     const controller = new AbortController();
     const generation = ++generationRef.current;
-    const requestId = `${modelId}:${assetPath}:${generation}`;
+    const keyPart = assetCacheKey ?? `${modelId}:${assetPath}`;
+    const requestId = `${keyPart}:${generation}`;
     activeRequestIdRef.current = requestId;
 
     setState('loading');
     setErrorText(null);
     setProgress(null);
 
-    void fetchPublicModelAssetBase64({
-      shipId,
-      modelId,
-      assetPath,
-      signal: controller.signal,
-      onProgress: next => {
-        if (!controller.signal.aborted && generationRef.current === generation) {
-          setProgress(next);
-        }
-      },
-    })
+    const handleProgress = (next: { loaded: number; total: number } | null) => {
+      if (!controller.signal.aborted && generationRef.current === generation) {
+        setProgress(next);
+      }
+    };
+
+    const loadPromise = loadGlbBase64
+      ? loadGlbBase64(controller.signal, handleProgress)
+      : Promise.reject(new Error('Không có bộ nạp mô hình 3D hợp lệ cho phiên hiện tại.'));
+
+    void loadPromise
       .then(({ base64 }) => {
         if (controller.signal.aborted || generationRef.current !== generation) return;
         postCommand({ type: 'LOAD_GLB', requestId, generation, base64 });
@@ -174,7 +181,7 @@ export const ShipModelViewer = forwardRef<
     return () => {
       controller.abort();
     };
-  }, [assetPath, modelId, postCommand, ready, reloadSeq, shipId]);
+  }, [assetCacheKey, assetPath, loadGlbBase64, modelId, postCommand, ready, reloadSeq, shipId]);
 
   useEffect(() => {
     if (!ready || state !== 'loaded') return;

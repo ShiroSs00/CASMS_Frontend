@@ -1,8 +1,10 @@
-import { PassengerCardScreen } from '@/features/passenger-actions/PassengerCardScreen';
-import { useSelectedItinerary } from '@/features/itinerary/itinerary-api';
-import { getApiUrl } from '@/lib/api';
+import { VerifiedPassengerGuard } from '@/features/auth/VerifiedPassengerGuard';
+import { PassengerQrWorkspace } from '@/features/passenger-clean-core/PassengerQrWorkspace';
 
 export default function PassengerQrRoute() {
-  const { context, voyage, activationSeq } = useSelectedItinerary();
-  return <PassengerCardScreen key={JSON.stringify([getApiUrl(), context.owner, context.auth.session?.signedInAt, activationSeq, voyage?.bookingId, voyage?.bookingPassengerId, voyage?.cruiseId])} />;
+  return (
+    <VerifiedPassengerGuard>
+      <PassengerQrWorkspace />
+    </VerifiedPassengerGuard>
+  );
 }

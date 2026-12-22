@@ -1,6 +1,6 @@
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { type Href, Redirect, useLocalSearchParams } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,203 +8,121 @@ import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
 import { authActions, useAuth } from '@/features/auth/session-store';
-import { isPassengerWorkspace, landingLink, loginLink, workspaceDestination } from '@/features/auth/workspace-navigation';
-import { passengerApi, usePassengerContext, usePassengerQuery, usePermissionAwareVoyageRetry } from '@/features/passenger-actions/passenger-hooks';
-import { resolveSingleVoyage, useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
-import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
-import { usePassengerRefresh } from '@/hooks/use-passenger-refresh';
-import { ApiError, getApiUrl } from '@/lib/api';
+import { resolveUnifiedAuthState } from '@/features/auth/passenger-guard-decision';
+import { isPassengerWorkspace, loginLink, workspaceRoleLabel } from '@/features/auth/workspace-navigation';
+import { resolveOperationalCapabilities } from '@/features/pos-clean-core/operations-api';
 import { SessionRestoreUnavailableView } from './SessionRestoreUnavailableView';
 
-function loadingErrorCopy(error: unknown) {
-  if (error instanceof ApiError) {
-    if (error.status === 401) {
-      return {
-        title: 'Phiên đăng nhập đã hết hạn',
-        description: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
-        canRetry: false,
-        signOutLabel: 'Đăng nhập lại',
-      };
-    }
-    if (error.status === 403) {
-      return {
-        title: 'Chưa được cấp quyền truy cập',
-        description: 'Tài khoản này chưa có quyền mở thông tin chuyến đi. Vui lòng liên hệ đơn vị cấp tài khoản.',
-        canRetry: false,
-        signOutLabel: 'Đăng xuất',
-      };
-    }
-    if (error.status === 0) {
-      return {
-        title: 'Chưa thể kết nối',
-        description: 'Chưa thể kết nối. Vui lòng kiểm tra mạng và thử lại.',
-        canRetry: true,
-        signOutLabel: 'Đăng xuất',
-      };
-    }
-  }
-  return {
-    title: 'Không thể tải thông tin chuyến đi',
-    description: 'Đã có sự cố khi tải dữ liệu chuyến đi. Vui lòng thử lại sau ít phút.',
-    canRetry: true,
-    signOutLabel: 'Đăng xuất',
-  };
+function formatExpiryTime(expiresAt: number) {
+  const date = new Date(expiresAt);
+  if (!Number.isFinite(date.getTime())) return '—';
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mo = String(date.getMonth() + 1).padStart(2, '0');
+  return `${hh}:${mm} (${dd}/${mo})`;
 }
 
-/** Restore the session and load voyage context before opening the passenger workspace. */
+/**
+ * Clean Core MOB-01 post-authentication gate.
+ * - Restoring / restore-unavailable: never grant stale authority.
+ * - Authenticated PASSENGER: safe foundation screen (no legacy API requests until MOB-02).
+ * - Other valid Clean Core HumanRoles: recognized identity with explicit workspace-unavailable state.
+ */
 export function PassengerLoadingScreen() {
-  const nav = usePassengerNavigation();
   const status = useAuth(state => state.status);
+  const mode = useAuth(state => state.mode);
   const session = useAuth(state => state.session);
-  const savedSelection = useVoyageSelection(state => state.selection);
+  const offlineResumedSession = useAuth(state => state.offlineResumedSession);
+  const offlineAuthority = useAuth(state => state.offlineAuthority);
   const { returnTo, bookingId } = useLocalSearchParams<{ returnTo?: string; bookingId?: string }>();
-  const isPassenger = isPassengerWorkspace(session?.user);
-  const context = usePassengerContext();
-  const voyages = usePassengerQuery(['voyages'], passengerApi.voyages, 'BOOKING_READ', isPassenger);
-  const retryPermissionAware = usePermissionAwareVoyageRetry(context, voyages);
   const logoutLockRef = useRef(false);
-
-  const { refreshing: retrying, onRefresh: retryAll } = usePassengerRefresh(retryPermissionAware);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutWarning, setLogoutWarning] = useState<string>();
 
   function handleLogout() {
     if (logoutLockRef.current) return;
     logoutLockRef.current = true;
-    void authActions.logout().finally(() => {
+    setLoggingOut(true);
+    setLogoutWarning(undefined);
+    void authActions.logout().then(result => {
+      if (!result.localStorageCleared) {
+        setLogoutWarning(
+          'Phiên hiện tại đã bị thu hồi trong bộ nhớ ứng dụng, nhưng chưa thể xóa hoàn toàn trên bộ nhớ bảo mật thiết bị. Vui lòng thử đăng xuất lại.',
+        );
+      }
+    }).finally(() => {
       logoutLockRef.current = false;
+      setLoggingOut(false);
     });
   }
 
-  if (status === 'restoring') {
-    return <PassengerEntryLoading caption="Đang mở ứng dụng…" />;
+  if (status === 'restoring' || status === 'authenticating') {
+    return <PassengerEntryLoading caption="Đang xác minh phiên đăng nhập…" />;
+  }
+  // MOB07-R02: When user explicitly resumed a valid offline workspace, route directly to authorized workspace.
+  const unifiedAuth = resolveUnifiedAuthState({
+    status,
+    mode,
+    session,
+    offlineResumedSession,
+    offlineAuthority,
+  });
+  const activeOfflineSession = unifiedAuth === 'OFFLINE_RESUMED_VALID' ? offlineResumedSession : null;
+
+  if (activeOfflineSession) {
+    if (isPassengerWorkspace(activeOfflineSession.user)) {
+      return <Redirect href="/home" />;
+    }
+    if (resolveOperationalCapabilities(activeOfflineSession.user.role).canAccessWorkspace) {
+      return <Redirect href={'/operations' as Href} />;
+    }
   }
   if (status === 'restore-unavailable') {
     return <SessionRestoreUnavailableView tone="dark" />;
   }
-  if (status !== 'authenticated') {
+  if (status !== 'authenticated' || !session) {
     return <Redirect href={loginLink(status, returnTo ?? '', bookingId)} />;
   }
 
-  const workspace = workspaceDestination(session?.user);
-  const landing = landingLink(session?.user, returnTo, bookingId);
-  if ((workspace === '/crew' || workspace === '/staff-pos') && landing) {
-    return <Redirect href={landing} />;
+  const isPassenger = isPassengerWorkspace(session.user);
+  const opsCaps = resolveOperationalCapabilities(session.user.role);
+  const roleLabel = workspaceRoleLabel(session.user.roles);
+
+  if (isPassenger) {
+    return <Redirect href="/home" />;
+  }
+  if (opsCaps.canAccessWorkspace) {
+    return <Redirect href={'/operations' as Href} />;
   }
 
-  if (!landing) {
-    return (
-      <PassengerEntryLoading>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle} accessibilityRole="header">Tài khoản chưa được cấp quyền</Text>
-          <Text style={styles.cardBody}>
-            Tài khoản này chưa thể truy cập ứng dụng hành khách. Vui lòng liên hệ đơn vị cấp tài khoản để kiểm tra.
+  return (
+    <PassengerEntryLoading>
+      <View style={styles.card}>
+        <Text style={styles.cardTitle} accessibilityRole="header">
+          Không gian làm việc chưa khả dụng
+        </Text>
+        <Text style={styles.cardBody}>
+          Tài khoản <Text style={styles.strong}>{session.user.username}</Text> đã đăng nhập thành công với vai trò{' '}
+          <Text style={styles.strong}>{roleLabel}</Text>. Phiên bản di động hiện tại chỉ hỗ trợ nền tảng hành khách;
+          nghiệp vụ vận hành và điểm danh sẽ được mở ở giai đoạn tiếp theo.
+        </Text>
+        <Text style={styles.meta}>Phiên hiện tại hết hạn lúc {formatExpiryTime(session.expiresAt)}.</Text>
+        {logoutWarning && (
+          <Text style={styles.warning} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {logoutWarning}
           </Text>
-          <View style={styles.actions}>
-            <PassengerButton label="Đăng xuất" onPress={handleLogout} />
-          </View>
+        )}
+        <View style={styles.actions}>
+          <PassengerButton
+            label="Đăng xuất"
+            loading={loggingOut}
+            onPress={handleLogout}
+          />
         </View>
-      </PassengerEntryLoading>
-    );
-  }
-
-  const error = context.error ?? voyages.error;
-  if (error) {
-    const copy = loadingErrorCopy(error);
-    return (
-      <PassengerEntryLoading>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle} accessibilityRole="header">{copy.title}</Text>
-          <Text style={styles.cardBody} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {copy.description}
-          </Text>
-          <View style={styles.actions}>
-            {copy.canRetry && (
-              <PassengerButton
-                label="Thử lại"
-                loading={retrying}
-                onPress={retryAll}
-              />
-            )}
-            <PassengerButton
-              label={copy.signOutLabel}
-              variant={copy.canRetry ? 'text' : 'filled'}
-              onPress={handleLogout}
-            />
-          </View>
-        </View>
-      </PassengerEntryLoading>
-    );
-  }
-
-  if (context.me.fetchStatus === 'paused' || voyages.fetchStatus === 'paused') {
-    return (
-      <PassengerEntryLoading>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle} accessibilityRole="header">Chưa thể kết nối</Text>
-          <Text style={styles.cardBody} accessibilityLiveRegion="polite">
-            Chưa thể kết nối. Vui lòng kiểm tra mạng và thử lại.
-          </Text>
-          <View style={styles.actions}>
-            <PassengerButton
-              label="Thử lại"
-              loading={retrying}
-              onPress={retryAll}
-            />
-            <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
-          </View>
-        </View>
-      </PassengerEntryLoading>
-    );
-  }
-
-  if (context.ready && !context.can('BOOKING_READ')) {
-    return (
-      <PassengerEntryLoading>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle} accessibilityRole="header">Chưa được cấp quyền xem chuyến đi</Text>
-          <Text style={styles.cardBody}>
-            Tài khoản của bạn chưa được cấp quyền truy cập thông tin chuyến đi. Vui lòng liên hệ bộ phận hỗ trợ.
-          </Text>
-          <View style={styles.actions}>
-            <PassengerButton label="Liên hệ hỗ trợ" onPress={() => { nav.openDetail('/support'); }} />
-            <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
-          </View>
-        </View>
-      </PassengerEntryLoading>
-    );
-  }
-
-  if (context.ready && voyages.isSuccess) {
-    if (session) {
-      const resolution = resolveSingleVoyage(
-        { owner: session.user.id, apiUrl: getApiUrl(), signedInAt: session.signedInAt },
-        savedSelection,
-        voyages.data ?? [],
-      );
-      if (resolution.status === 'selection-required') {
-        return <Redirect href="/select-voyage" />;
-      }
-      if (resolution.status === 'no-voyage') {
-        return (
-          <PassengerEntryLoading>
-            <View style={styles.card}>
-              <Text style={styles.cardTitle} accessibilityRole="header">Chưa có chuyến đi khả dụng</Text>
-              <Text style={styles.cardBody}>
-                Hành trình của bạn sẽ hiển thị sau khi đặt chỗ được xác nhận và liên kết với tài khoản.
-              </Text>
-              <View style={styles.actions}>
-                <PassengerButton label="Thử lại" loading={retrying} onPress={retryAll} />
-                <PassengerButton label="Liên hệ hỗ trợ" variant="secondary" onPress={() => { nav.openDetail('/support'); }} />
-                <PassengerButton label="Đăng xuất" variant="text" onPress={handleLogout} />
-              </View>
-            </View>
-          </PassengerEntryLoading>
-        );
-      }
-    }
-    return <Redirect href={landing} />;
-  }
-
-  return <PassengerEntryLoading caption="Đang tải thông tin chuyến đi…" />;
+      </View>
+    </PassengerEntryLoading>
+  );
 }
 
 function PassengerEntryLoading({ caption, children }: { caption?: string; children?: ReactNode }) {
@@ -222,11 +140,11 @@ function PassengerEntryLoading({ caption, children }: { caption?: string; childr
               style={styles.status}
               accessible
               accessibilityRole="progressbar"
-              accessibilityLabel={caption ?? 'Đang tải thông tin chuyến đi'}
+              accessibilityLabel={caption ?? 'Đang xác minh phiên đăng nhập'}
               accessibilityLiveRegion="polite"
               accessibilityState={{ busy: true }}>
               <ActivityIndicator size="small" color={entry.loading.onDark} accessible={false} />
-              <Text style={styles.caption}>{caption ?? 'Đang tải thông tin chuyến đi…'}</Text>
+              <Text style={styles.caption}>{caption ?? 'Đang xác minh phiên đăng nhập…'}</Text>
             </View>
           )}
         </View>
@@ -283,6 +201,18 @@ const styles = StyleSheet.create({
   cardBody: {
     ...entry.typography.body,
     color: entry.text.onLightSecondary,
+  },
+  strong: {
+    fontWeight: '700',
+    color: entry.text.onLight,
+  },
+  meta: {
+    ...entry.typography.caption,
+    color: entry.text.onLightSecondary,
+  },
+  warning: {
+    ...entry.typography.caption,
+    color: entry.error.foreground,
   },
   actions: {
     marginTop: 4,

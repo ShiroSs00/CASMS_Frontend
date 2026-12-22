@@ -1,2 +1,2 @@
-import { PassengerSupportScreen } from '@/features/support/PassengerSupportScreen';
-export default function RecoveryRoute() { return <PassengerSupportScreen recovery />; }
+import { PassengerPasswordRecoveryScreen } from '@/features/auth/PassengerPasswordRecoveryScreen';
+export default function RecoveryRoute() { return <PassengerPasswordRecoveryScreen />; }

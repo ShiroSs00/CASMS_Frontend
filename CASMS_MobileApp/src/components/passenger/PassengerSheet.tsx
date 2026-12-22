@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { brand, lightTheme, overlays } from '@/constants/ocevie';
 import { motion } from '@/constants/motion';
 import { useAuth } from '@/features/auth/session-store';
-import { useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
+import { useSelectedTrip } from '@/features/passenger-clean-core/passenger-trip-store';
 import { MaterialIcon } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
 import { startSheetTransition } from './sheet-presence';
@@ -15,8 +15,8 @@ export function PassengerSheet({ visible, title, children, onClose, dismissible 
   const insets = useSafeAreaInsets();
   const reduced = useMotionPreference();
   const sessionEpoch = useAuth(state => state.session?.signedInAt ?? 0);
-  const activationSeq = useVoyageSelection(state => state.selection?.activationSeq ?? 0);
-  const scopeKey = `${sessionEpoch}:${activationSeq}`;
+  const selectionSeq = useSelectedTrip(state => state.selectionSeq);
+  const scopeKey = `${sessionEpoch}:${selectionSeq}`;
   const closingRef = useRef(false);
 
   const [progress] = useState(() => new Animated.Value(0));

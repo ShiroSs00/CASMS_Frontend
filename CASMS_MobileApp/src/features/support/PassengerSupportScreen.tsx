@@ -119,11 +119,6 @@ export function PassengerSupportScreen({ recovery = false }: { recovery?: boolea
               icon="qr_code_2"
               onPress={() => { nav.openDetail('/passenger-qr'); }}
             />
-            <ActionRow
-              title="Thông báo của tôi"
-              icon="notifications"
-              onPress={() => { nav.openTab('/notifications'); }}
-            />
           </View>
         </View>
 

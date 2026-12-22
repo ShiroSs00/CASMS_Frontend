@@ -1,3 +1,9 @@
-import { PassengerPackagesScreen } from '@/features/passenger-actions/PassengerPackagesScreen';
-import { AccountBoundScreen } from '@/features/passenger-actions/AccountBoundScreen';
-export default function PackagesRoute() { return <AccountBoundScreen component={PassengerPackagesScreen} />; }
+import { VerifiedPassengerGuard } from '@/features/auth/VerifiedPassengerGuard';
+import { CleanCorePackagesScreen } from '@/features/passenger-clean-core/PassengerServicesWorkspace';
+export default function PassengerPackagesStandaloneRoute() {
+  return (
+    <VerifiedPassengerGuard>
+      <CleanCorePackagesScreen />
+    </VerifiedPassengerGuard>
+  );
+}

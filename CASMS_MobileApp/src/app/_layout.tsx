@@ -1,4 +1,3 @@
-import { NotificationSync } from '@/features/notifications/NotificationSync';
 import { MotionPreferenceProvider, useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -14,6 +13,13 @@ import { passengerLightColors } from '@/constants/passenger-light-theme';
 import { queryClient } from '@/lib/query-client';
 import { syncAppQueryFocus } from '@/lib/app-query-focus';
 import { authActions } from '@/features/auth/session-store';
+import {
+  handleAppForegroundResume,
+  initializeOfflineRuntime,
+  probeBackendConnectivity,
+  startConnectivityMonitor,
+  stopConnectivityMonitor,
+} from '@/features/offline-clean-core/offline-lifecycle';
 import { usePassengerNavigationLifecycle } from '@/hooks/use-passenger-navigation';
 import { apiConfiguration } from '@/lib/api';
 
@@ -35,13 +41,21 @@ function RootContent() {
   const reduced = useMotionPreference();
   usePassengerNavigationLifecycle();
   useEffect(() => {
+    void initializeOfflineRuntime();
+    void probeBackendConnectivity();
+    startConnectivityMonitor();
     void authActions.restore();
     syncAppQueryFocus(AppState.currentState, Platform.OS);
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') authActions.resume();
+      if (state === 'active') {
+        void handleAppForegroundResume();
+      }
       syncAppQueryFocus(state, Platform.OS);
     });
-    return () => subscription.remove();
+    return () => {
+      stopConnectivityMonitor();
+      subscription.remove();
+    };
   }, []);
 
   const pathname = usePathname();
@@ -50,7 +64,6 @@ function RootContent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <NotificationSync />
       <StatusBar style={darkEntry ? 'light' : 'dark'} />
       <Stack screenOptions={{
         headerShown: false,

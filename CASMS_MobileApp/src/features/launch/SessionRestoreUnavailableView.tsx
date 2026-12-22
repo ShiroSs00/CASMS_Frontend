@@ -14,9 +14,11 @@ import { authActions, useAuth } from '@/features/auth/session-store';
  */
 export function SessionRestoreUnavailableView({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
   const restoreError = useAuth(state => state.restoreError);
+  const offlineAuthority = useAuth(state => state.offlineAuthority);
   const [retrying, setRetrying] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const actionLockRef = useRef(false);
+  const canResumeOffline = offlineAuthority?.state === 'OFFLINE_RESUMED_VALID';
 
   async function handleRetry() {
     if (actionLockRef.current) return;
@@ -65,6 +67,14 @@ export function SessionRestoreUnavailableView({ tone = 'dark' }: { tone?: 'dark'
                 disabled={signingOut}
                 onPress={() => { void handleRetry(); }}
               />
+              {canResumeOffline && (
+                <PassengerButton
+                  label="Tiếp tục chế độ ngoại tuyến (chỉ đọc / dữ liệu đã chuẩn bị)"
+                  variant="secondary"
+                  disabled={retrying || signingOut}
+                  onPress={() => { authActions.resumeOfflineWorkspace(); }}
+                />
+              )}
               <PassengerButton
                 label="Đăng xuất"
                 variant="text"
